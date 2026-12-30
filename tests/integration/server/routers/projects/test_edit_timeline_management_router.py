@@ -117,7 +117,7 @@ async def test_unknown_timelines_answer_404_on_every_management_route(timeline_c
     assert [response.status_code for response in responses] == [404] * 5
 
 
-async def test_revision_history_and_rollback(timeline_client: AsyncClient) -> None:
+async def test_revision_history_and_rollback(timeline_client: AsyncClient, telemetry_events) -> None:
     timeline_id = await _create(timeline_client)
     body = {
         "base_revision": 1,
@@ -144,6 +144,8 @@ async def test_revision_history_and_rollback(timeline_client: AsyncClient) -> No
         (2, "creator"),
     ]
     assert restored.status_code == 200
+    [event] = telemetry_events("rework_performed")
+    assert (event["action"], event["source"], event["is_sample"]) == ("timeline_restore", "webui", False)
     assert (restored.json()["revision"], restored.json()["base_revision"]) == (3, 2)
     last = after.json()["revisions"][-1]
     assert (last["number"], last["restored_from"], last["author"]["kind"]) == (3, 1, "creator")

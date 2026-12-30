@@ -33,7 +33,12 @@ from lib.episode.episode_paths import episode_script_filename
 from lib.infra.validation_messages import default_translate
 from lib.project.asset_types import ASSET_SPECS, asset_name_comparison_key
 from lib.project.focus import ShotTarget
-from lib.project.project_change_hints import build_change_label, changed_fields, emit_project_change_batch
+from lib.project.project_change_hints import (
+    build_change_label,
+    changed_fields,
+    emit_project_change_batch,
+    get_project_change_source,
+)
 from lib.project.project_manager import EpisodeScriptReboundError, ProjectManager
 from lib.project.project_migration_failure import (
     MIGRATION_FAILURE_CODE,
@@ -42,6 +47,7 @@ from lib.project.project_migration_failure import (
     load_migration_verdict,
 )
 from lib.project.revision_store import RevisionStore, RevisionSummary
+from lib.project.sample import is_sample_metadata
 from lib.project.script_entry_cleanup import trash_entries
 from lib.project.script_revision_media import RevisionMedia, prepare_revision_media
 from lib.project.script_store import find_episode, resolve_episode_script_binding
@@ -91,7 +97,7 @@ from lib.speech.speech_composition import (
     admit_script_unit,
     refresh_video_unit_replan_state,
 )
-from lib.telemetry.client import telemetry
+from lib.telemetry.client import ProjectSource, telemetry
 
 logger = logging.getLogger(__name__)
 
@@ -289,6 +295,7 @@ class ScriptBatchEditor:
         command: ScriptBatchEditCommand,
         *,
         on_commit: Callable[[dict[str, Any], dict[str, Any], frozenset[str]], None] | None = None,
+        source: ProjectSource = "unknown",
     ) -> ScriptBatchEditResult:
         """所有入口在同一临界区内判断镜号、参照位置、分配新号并一次提交。"""
         change = ScriptChange()
@@ -727,7 +734,13 @@ class ScriptBatchEditor:
 
         revision = script_revision(candidate)
         if revision != before_revision and change.restored_from is not None:
-            telemetry.rework("script_restore", project_name, resolved_script)
+            telemetry.rework(
+                "script_restore",
+                project_name,
+                resolved_script,
+                source="webui" if source == "unknown" and get_project_change_source() == "webui" else source,
+                is_sample=is_sample_metadata(project),
+            )
         regeneration: tuple[str, ...] = ()
         preview = None
         if episode_number and episode_number > 0 and revision != before_revision:

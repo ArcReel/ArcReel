@@ -36,6 +36,24 @@ def test_opt_out_precedes_force_and_test_detection():
             assert not is_telemetry_enabled({**forced, **override})
 
 
+def test_rework_defaults_and_recording_failure(monkeypatch):
+    client = TelemetryClient()
+    monkeypatch.setattr(client, "_enabled", True)
+    client.rework("script_restore", "missing_project", "private_target")
+    [event] = client._queue
+    assert event["properties"]["is_sample"] is False
+    assert event["properties"]["source"] == "unknown"
+    assert "missing_project" not in str(event)
+    assert "private_target" not in str(event)
+
+    def unavailable(*args):
+        raise OSError
+
+    monkeypatch.setattr(client, "record", unavailable)
+    client.rework("timeline_restore", "missing_project", "private_target", source="webui")
+    assert len(client._queue) == 1
+
+
 def test_usage_windows_separate_currencies_and_sum_costs(monkeypatch):
     now = 0
     monkeypatch.setattr(client.time, "monotonic", lambda: now)

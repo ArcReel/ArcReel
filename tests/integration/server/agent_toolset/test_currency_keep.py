@@ -38,7 +38,10 @@ def _select(root: Path, key: ArtifactKey, resource: str, name: str, path: str):
     register_current_artifact(root, key, artifact_path=path, basis=basis)
 
 
-async def test_upsert_keeps_only_named_sheets_and_rolls_back_on_failure(ctx, monkeypatch):
+async def test_upsert_keeps_only_named_sheets_and_rolls_back_on_failure(ctx, monkeypatch, telemetry_events):
+    from server.services.runtime import CallerContext
+
+    ctx.caller = CallerContext(user_id=ctx.caller.user_id, source="mcp")
     pm = ctx.pm
     root = pm.get_project_path("demo")
     for name in ("Alice", "Bob"):
@@ -59,6 +62,8 @@ async def test_upsert_keeps_only_named_sheets_and_rolls_back_on_failure(ctx, mon
     candidate = CandidateSelection("group", 1, "batch", datetime.now(UTC).isoformat())
     assert (await edit({"Alice": {"description": "蓝衣"}}, keep_existing_images=True)).value
     assert statuses() == {"Alice": "current", "Bob": "stale"}
+    [event] = telemetry_events("rework_performed")
+    assert (event["action"], event["source"], event["is_sample"]) == ("basis_keep", "mcp", False)
     histories = VersionManager(root).resource_records([("characters", name) for name in ("Alice", "Bob")])["characters"]
     assert not candidate.may_select(histories["Alice"])
     assert candidate.may_select(histories["Bob"])
@@ -137,7 +142,8 @@ async def test_script_patch_keep_is_atomic_and_preserves_video_regeneration(ctx,
     assert [e["properties"] for e in telemetry._queue if e["event"] == "rework_performed"] == [
         {
             "action": "basis_keep",
-            "source": "agent",
+            "source": "session_mcp",
+            "is_sample": False,
             "resource_type": "storyboards",
             "project_hash": telemetry.anon_ref("demo"),
             "target_hash": telemetry.anon_ref("E1S01"),

@@ -292,6 +292,7 @@ async def test_keep_acknowledges_full_basis_for_selected_version(sheet_client, s
     assert [e["properties"] for e in telemetry._queue if e["event"] == "rework_performed"] == [
         {
             "action": "basis_keep",
+            "is_sample": False,
             "source": "webui",
             "resource_type": "characters",
             "project_hash": telemetry.anon_ref(PROJECT),

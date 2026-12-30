@@ -600,7 +600,9 @@ async def test_asset_and_version_projections_only_report_matching_pending_versio
     assert [v["version"] for v in history["versions"] if v.get("evaluation_state") == "pending"] == [1]
 
 
-def test_restore_reports_overturn_within_same_group(tmp_path, monkeypatch, db_factory, evaluation_events):
+def test_restore_reports_overturn_within_same_group(
+    tmp_path, monkeypatch, db_factory, evaluation_events, telemetry_events
+):
     from lib.artifacts.version_manager import MediaEvaluationRecord
     from lib.telemetry.client import telemetry
 
@@ -608,7 +610,8 @@ def test_restore_reports_overturn_within_same_group(tmp_path, monkeypatch, db_fa
     pm.update_project(
         "demo",
         lambda project: project.update(
-            characters={"Alice": {"description": "desc", "character_sheet": "characters/Alice.png"}}
+            is_onboarding_sample=True,
+            characters={"Alice": {"description": "desc", "character_sheet": "characters/Alice.png"}},
         ),
     )
     vm = VersionManager(root)
@@ -629,6 +632,8 @@ def test_restore_reports_overturn_within_same_group(tmp_path, monkeypatch, db_fa
     with _make_client(monkeypatch, pm, db_factory) as client:
         assert client.post("/api/v1/projects/demo/versions/characters/Alice/restore/1").status_code == 200
 
+    [event] = telemetry_events("rework_performed")
+    assert (event["action"], event["source"], event["is_sample"]) == ("version_rollback", "webui", True)
     assert evaluation_events() == [
         {
             "phase": "feedback",

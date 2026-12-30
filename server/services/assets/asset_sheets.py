@@ -20,6 +20,8 @@ from lib.infra.async_thread import run_sync_transaction
 from lib.project.asset_types import ASSET_SPECS, asset_name_comparison_key
 from lib.project.project_change_hints import build_change_label, emit_project_change_batch
 from lib.project.project_manager import ProjectManager
+from lib.project.sample import is_sample_metadata
+from lib.telemetry.client import ProjectSource
 from server.services.admission.asset_sheet_batch import (
     AssetBatchEpisodeNotFound,
     active_asset_unit_ids,
@@ -182,7 +184,9 @@ def asset_sheet_status_summary(result: AssetSheetStatusResult) -> str:
     )
 
 
-def keep_edited_sheets(projects: ProjectManager, project_name: str, asset_type: str, names: set[str]) -> None:
+def keep_edited_sheets(
+    projects: ProjectManager, project_name: str, asset_type: str, names: set[str], *, source: ProjectSource = "webui"
+) -> None:
     project = projects.load_project(project_name)
     directory = projects.get_project_path(project_name)
     resolver = active_artifact_currency_resolver(directory, project)
@@ -193,7 +197,16 @@ def keep_edited_sheets(projects: ProjectManager, project_name: str, asset_type: 
                 continue
             key = unit.candidate.artifact_key
             assert key is not None
-            keep_selected_image(directory, resolver, key, unit.resource_type, unit.name, unit.candidate.artifact_path)
+            keep_selected_image(
+                directory,
+                resolver,
+                key,
+                unit.resource_type,
+                unit.name,
+                unit.candidate.artifact_path,
+                source=source,
+                is_sample=is_sample_metadata(project),
+            )
 
 
 class KeepAssetSheetRequest(BaseModel):
@@ -203,7 +216,9 @@ class KeepAssetSheetRequest(BaseModel):
     keep_token: str = Field(min_length=1, description="get_asset_sheet_status 返回的这张设定图的 keep_token")
 
 
-def keep_asset_sheet(projects: ProjectManager, project_name: str, request: KeepAssetSheetRequest) -> bool:
+def keep_asset_sheet(
+    projects: ProjectManager, project_name: str, request: KeepAssetSheetRequest, *, source: ProjectSource = "webui"
+) -> bool:
     """与换版和改描述共持项目写锁，清单再按原登记做比较交换。"""
     directory = projects.get_project_path(project_name)
     with projects.locked_project_snapshot(project_name) as project:
@@ -220,6 +235,8 @@ def keep_asset_sheet(projects: ProjectManager, project_name: str, request: KeepA
             unit.resource_type,
             unit.name,
             unit.candidate.artifact_path,
+            source=source,
+            is_sample=is_sample_metadata(project),
             keep_token=request.keep_token,
         ):
             return False
@@ -243,7 +260,9 @@ def keep_asset_sheet(projects: ProjectManager, project_name: str, request: KeepA
 async def keep_sheet(
     request: ToolRequest[KeepAssetSheetRequest], scope: ProjectScope, caller: CallerContext, services: Services
 ) -> ToolOutcome[dict[str, str]]:
-    if not await run_sync_transaction(keep_asset_sheet, services.projects, scope.project_name, request.value):
+    if not await run_sync_transaction(
+        keep_asset_sheet, services.projects, scope.project_name, request.value, source=caller.source
+    ):
         return tool_problem(
             "设定图或描述已变，请重新读取 get_asset_sheet_status 后核对。",
             code="asset_sheet_changed",

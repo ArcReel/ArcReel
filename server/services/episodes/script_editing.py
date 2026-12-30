@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from lib.artifacts.artifact_currency import ArtifactCurrencyResolver
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus
 from lib.infra.async_thread import run_sync_transaction
+from lib.project.sample import is_onboarding_sample_project
 from lib.script.patch_operations import (
     AdShotInput,
     AuthoringShot,
@@ -31,6 +32,7 @@ from lib.script.script_batch_edit import (
 )
 from lib.script.script_models import get_generated_assets
 from lib.script.script_skeleton import resolve_kind_items
+from lib.telemetry.client import telemetry
 from server.services.currency.asset_sheet_keep import keep_selected_image
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem, ToolRequest
 
@@ -146,7 +148,7 @@ class ScriptPatchResult(ScriptBatchEditResult):
 async def patch_episode_script(
     request: ToolRequest[PatchEpisodeScriptRequest],
     scope: ProjectScope,
-    _caller: CallerContext,
+    caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[ScriptPatchResult]:
     command = request.value.command()
@@ -157,6 +159,7 @@ async def patch_episode_script(
         before = {row[field]: row for row in original.get(kind, [])}
         directory = services.projects.get_project_path(scope.project_name)
         resolver = ArtifactCurrencyResolver(directory)
+        is_sample = telemetry.enabled and is_onboarding_sample_project(services.projects, scope.project_name)
         for item in items:
             uid = item[field]
             previous = before.get(uid)
@@ -167,7 +170,9 @@ async def patch_episode_script(
             if not path or path != get_generated_assets(previous).get("storyboard_image"):
                 continue
             key = ArtifactKey.episode_storyboard(candidate["episode"], uid)
-            accepted = keep_selected_image(directory, resolver, key, "storyboards", uid, path)
+            accepted = keep_selected_image(
+                directory, resolver, key, "storyboards", uid, path, source=caller.source, is_sample=is_sample
+            )
             if not accepted or item.get("video_prompt") != previous.get("video_prompt"):
                 continue
             if video := assets.get("video_clip"):
@@ -185,6 +190,7 @@ async def patch_episode_script(
             scope.project_name,
             command,
             on_commit=keep if request.value.keep_existing_images else None,
+            source=caller.source,
         )
     except FileNotFoundError:
         return ToolOutcome(problem=ToolProblem("script_not_found", f"剧本不存在: {request.value.script}"))

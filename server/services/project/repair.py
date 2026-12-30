@@ -168,7 +168,7 @@ def _format_upsert(table: str, result: dict[str, Any]) -> str:
 async def upsert_project_assets(
     request: ToolRequest[UpsertProjectAssetsRequest],
     scope: ProjectScope,
-    _caller: CallerContext,
+    caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[PatchProjectResult]:
     value = request.value
@@ -182,7 +182,9 @@ async def upsert_project_assets(
             for look in fields.get("derivatives", {})
         )
         if names:
-            keep_edited_sheets(services.projects, scope.project_name, resolve_asset_type(value.table), names)
+            keep_edited_sheets(
+                services.projects, scope.project_name, resolve_asset_type(value.table), names, source=caller.source
+            )
 
     try:
         changes = await run_sync_transaction(

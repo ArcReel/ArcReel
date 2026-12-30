@@ -45,7 +45,7 @@ from lib.jianying_draft.results import JianyingDraftStatus
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import get_project_manager
 from lib.telemetry.client import telemetry
-from lib.telemetry.project_events import record_project_event
+from lib.telemetry.project_events import record_project_event, record_rework
 from server.http.auth import DOWNLOAD_TOKEN_EXPIRY_SECONDS, CurrentUser, verify_download_token
 from server.http.dependencies import require_project_migration_ok
 from server.http.i18n import Locale, Translator
@@ -415,7 +415,7 @@ async def restore_edit_timeline_revision(
                 revision=body.revision,
                 author=RevisionAuthor(kind="creator", user_id=user.id),
             )
-        telemetry.rework("timeline_restore", project_name, timeline_id)
+        await record_rework("timeline_restore", project_name, timeline_id, source="webui")
         return result
     except EditTimelineError as exc:
         raise edit_timeline_api_error(exc) from exc

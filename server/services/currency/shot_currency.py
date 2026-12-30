@@ -9,6 +9,7 @@ from lib.artifacts.version_manager import KEPT_SHEET_BASIS_DIGEST, VersionManage
 from lib.generation.generation_result import observe_artifact_status
 from lib.project.project_change_hints import build_change_label, emit_project_change_batch
 from lib.project.project_manager import ProjectManager, find_episode
+from lib.project.sample import is_sample_metadata
 from lib.script.script_models import get_generated_assets
 from lib.script.script_skeleton import SKELETON_ENTITY_TYPES, SKELETON_ITEM_LABEL_KEYS, resolve_kind_items
 from server.services.currency.asset_sheet_keep import generation_prompt as generation_prompt
@@ -82,7 +83,17 @@ def keep_storyboard_image(
         key = ArtifactKey.episode_storyboard(episode_id, unit_id)
         try:
             resolver = active_artifact_currency_resolver(directory, project)
-            if not keep_selected_image(directory, resolver, key, "storyboards", unit_id, path, keep_token=keep_token):
+            if not keep_selected_image(
+                directory,
+                resolver,
+                key,
+                "storyboards",
+                unit_id,
+                path,
+                source="webui",
+                is_sample=is_sample_metadata(project),
+                keep_token=keep_token,
+            ):
                 return False
         except ArtifactManifestError, OSError, ValueError:
             return False

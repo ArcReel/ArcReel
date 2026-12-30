@@ -26,6 +26,7 @@ from lib.telemetry.config import (
     official_service_url,
 )
 
+type ProjectSource = Literal["webui", "agent", "mcp", "session_mcp", "unknown"]
 type EventName = Literal[
     "instance_started",
     "onboarding_closed",
@@ -354,16 +355,30 @@ class TelemetryClient:
         if phase is not None:
             self.record("media_evaluation", {"phase": phase, **properties})
 
-    def rework(self, action: str, project: str, target: str, *, resource_type: str | None = None) -> None:
-        self.record(
-            "rework_performed",
-            {
-                "action": action,
-                "project_hash": self.anon_ref(project),
-                "target_hash": self.anon_ref(target),
-                "resource_type": resource_type,
-            },
-        )
+    def rework(
+        self,
+        action: str,
+        project: str,
+        target: str,
+        *,
+        resource_type: str | None = None,
+        source: ProjectSource = "unknown",
+        is_sample: bool = False,
+    ) -> None:
+        if not self.enabled:
+            return
+        with suppress(Exception):
+            self.record(
+                "rework_performed",
+                {
+                    "action": action,
+                    "project_hash": self.anon_ref(project),
+                    "target_hash": self.anon_ref(target),
+                    "resource_type": resource_type,
+                    "source": source,
+                    "is_sample": is_sample,
+                },
+            )
 
     def provider_tested(
         self,
