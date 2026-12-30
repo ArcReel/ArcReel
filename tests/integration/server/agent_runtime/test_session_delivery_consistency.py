@@ -515,6 +515,8 @@ async def test_command_grant_covers_later_shell_requests(conversation):
         async with asyncio.timeout(2):
             later = await first.request_approval(request.model_copy(update={"approval_id": "second"}))
         assert later.decision == "allow_once"
+
+
 async def test_retried_delegation_after_restart_returns_original_result_per_parent(conversation):
     from server.agent_runtime.delegated_runner import DriverDelegatedSessionRunner
     from server.agent_runtime.delegation import DelegatedTaskOrchestrator, DelegateTaskRequest
