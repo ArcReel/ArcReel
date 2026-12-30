@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from lib.agent.permissions import (
     DEFAULT_PERMISSION_MODE,
+    PERMISSION_MODES,
     SESSION_ALLOWABLE_CATEGORIES,
     ApprovalCategory,
     PermissionMode,
@@ -19,11 +20,17 @@ from server.agent_toolset.toolset import tool_risk
 from server.services.media.generation import generation_request_for_tool
 
 DELEGATE_TASK_TOOL_NAME = "delegate_task"
-DELEGATE_TASK_RISK = ToolRisk.GENERATE
+DELEGATE_TASK_RISK = ToolRisk.READ_ONLY
+ORCHESTRATION_RISKS = {
+    DELEGATE_TASK_TOOL_NAME: DELEGATE_TASK_RISK,
+    "orchestrator_capabilities": ToolRisk.READ_ONLY,
+    "task_status": ToolRisk.READ_ONLY,
+    "task_cancel": ToolRisk.EDIT,
+}
 
 
 def _risk(name: str, arguments: dict[str, Any]) -> ToolRisk | None:
-    return DELEGATE_TASK_RISK if name == DELEGATE_TASK_TOOL_NAME else tool_risk(name, arguments)
+    return ORCHESTRATION_RISKS.get(name) or tool_risk(name, arguments)
 
 
 @dataclass
@@ -113,11 +120,14 @@ class SessionPermissions:
         """Return a denial before constructing services, writing, or calling any upstream."""
         if self.unavailable or (not self.ready and risk is not ToolRisk.READ_ONLY):
             return "Session or tool unavailable"
-        if self.native_auto or self.mode == "full-access" or risk is ToolRisk.READ_ONLY:
+        mode = self.mode
+        if self.parent and PERMISSION_MODES.index(self.parent.mode) < PERMISSION_MODES.index(mode):
+            mode = self.parent.mode
+        if (self.native_auto and mode == "auto") or mode == "full-access" or risk is ToolRisk.READ_ONLY:
             return None
-        if self.mode == "auto" and risk is not ToolRisk.DESTRUCTIVE:
+        if mode == "auto" and risk is not ToolRisk.DESTRUCTIVE:
             return None
-        if self.mode == "auto-accept-edits" and risk is ToolRisk.EDIT:
+        if mode == "auto-accept-edits" and risk is ToolRisk.EDIT:
             return None
         answer = await self._ask(
             ApprovalRequest(

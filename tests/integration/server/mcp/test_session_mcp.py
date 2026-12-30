@@ -1061,9 +1061,7 @@ async def test_session_grants_follow_request_risk_and_expire_on_tightening(autho
         ({"target": "asset_sheets", "asset_type": "character"}, {"asset_type": "character", "force": False}),
     ],
 )
-async def test_delegated_generation_needs_parent_approval_even_after_delegate_allowed_once(
-    authorized_host, arguments, scope
-):
+async def test_only_child_generation_needs_parent_approval(authorized_host, arguments, scope):
     service, driver, host, effects = authorized_host
     manager = service.session_manager
     sid = await manager.send_new_session("work", "first", permission_mode="auto-accept-edits", locale="en")
@@ -1086,15 +1084,13 @@ async def test_delegated_generation_needs_parent_approval_even_after_delegate_al
                 "delegate_task", {"role": "general", "task": "generate", "mode": "wait"}, meta={"callId": "task-1"}
             )
         )
-        for decision in ("allow_once", "deny"):
-            prompt = (await wait_message(stream, "approval"))["approval"]
-            assert prompt["category"] == "generate"
-            assert prompt["session_id"] == sid
-            if decision == "deny":
-                assert prompt["tool_name"].endswith("submit_generation")
-                assert prompt["estimate_request"]["action"] == "asset"
-                assert all(prompt["estimate_request"][k] == v for k, v in scope.items())
-            await service.respond_approval(sid, prompt["approval_id"], ApprovalResolution(decision=decision))
+        prompt = (await wait_message(stream, "approval"))["approval"]
+        assert prompt["category"] == "generate"
+        assert prompt["session_id"] == sid
+        assert prompt["tool_name"].endswith("submit_generation")
+        assert prompt["estimate_request"]["action"] == "asset"
+        assert all(prompt["estimate_request"][k] == v for k, v in scope.items())
+        await service.respond_approval(sid, prompt["approval_id"], ApprovalResolution(decision="deny"))
         result = (await call).structured_content["delegated_task"]
         child = driver.opened_specs[-1]
         assert child.permission_mode == "auto-accept-edits"
