@@ -93,7 +93,7 @@ flowchart TB
 | --- | --- |
 | 工具声明与双宿主共享 | `server/agent_toolset/` 单源声明工具契约与风险级别，内嵌回环 MCP（`server/mcp/session_mcp.py`）与外部 `/mcp` 共享同一套声明与异步批次句柄。见 [ADR 0010](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0010-generation-batch-receipts.md) 与 [ADR 0027](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0027-agent-host-trust.md)。 |
 | 会话串行与完成唤醒 | `keyed_locks.py` 串行化单会话内的消息、切模、分支与自主唤醒；异步批次通过持久化对账确保任务完成后可靠唤醒。见 [ADR 0018](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0018-conversation-delivery.md)。 |
-| 单层委派 | 回环 MCP 的 `delegate_task` 仅向主会话开放，子会话继承父会话的连接、模型与权限上限。 |
+| 单层委派 | 仅主会话可通过回环 MCP 发现目标、委派、查询和取消子任务。子会话默认继承连接与模型，可指定其他可用引擎和模型，权限不超过父会话。 |
 | 便携记忆 | 全局记忆落在 `users/<user_id>/memory-facts.json`，项目记忆落在 `.arcreel/memory-facts.json`，按作用域加锁并原子写入。见 [ADR 0020](https://github.com/ArcReel/ArcReel/blob/main/docs/adr/0020-portable-agent-context.md)。 |
 
 所有项目共用 `agent_runtime_profile/AGENTS.md`。`lib/agent/skill_files.py` 按「项目启用 → 全局 → 内置」优先级解析技能，`lib/agent/profile_manifest.py` 将生效技能同步到 `.agents/skills/` 并维护 Claude Code 链接与 `CLAUDE.md` 桥接。
