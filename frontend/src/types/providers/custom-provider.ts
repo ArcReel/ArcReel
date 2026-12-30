@@ -174,6 +174,7 @@ export interface DiscoveredModel {
 }
 
 export interface CustomProviderCreateRequest {
+  setup_method?: "preset" | "manual" | "import" | "unknown";
   display_name: string;
   discovery_format: DiscoveryFormat;
   base_url: string;

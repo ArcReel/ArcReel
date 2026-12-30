@@ -152,3 +152,30 @@ async def test_kling_credential_group_switching_rotation_and_whitespace_persiste
         )
         assert rotate_legacy.status_code == 204
         assert await _stored_secrets(legacy_id) == ("NEW-API", "OLD-AK", "OLD-SK")
+
+
+def test_credential_events_ignore_labels_and_unchanged_secrets(db_factory, monkeypatch):
+    from collections import deque
+
+    from lib.telemetry.client import telemetry
+
+    monkeypatch.setattr(telemetry, "_enabled", True)
+    monkeypatch.setattr(telemetry, "_queue", deque())
+    with _client(db_factory) as client:
+        path = "/api/v1/providers/openai/credentials"
+        body = {"name": "private_label", "api_key": "private_key", "base_url": "https://relay.example.org/v1"}
+        created = client.post(path, json=body)
+        assert created.status_code == 201
+        url = f"{path}/{created.json()['id']}"
+        assert client.patch(url, json={**body, "name": "renamed"}).status_code == 204
+        assert len(telemetry._queue) == 1
+        assert client.patch(url, json={"api_key": "another_key"}).status_code == 204
+        assert client.patch(url, json={"base_url": "https://127.0.0.1/private"}).status_code == 204
+        assert client.post(f"{url}/activate").status_code == 204
+    assert [(e["event"], e["properties"]) for e in telemetry._queue] == [
+        (
+            "provider_configured",
+            {"provider_kind": "builtin", "setup_method": "builtin", "has_enabled_model": True, "provider_host": host},
+        )
+        for host in ("example.org", "example.org", "loopback", "loopback")
+    ]

@@ -6,7 +6,8 @@
 
 import logging
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from contextlib import suppress
 from dataclasses import asdict, dataclass
 from typing import Annotated, Any, Literal
 
@@ -76,6 +77,7 @@ from lib.telemetry.client import telemetry
 from server.http.auth import reject_embedded_agent
 from server.http.i18n import Translator
 from server.routers.providers._connectivity import ConnectivityCheckResponse, connectivity_response_from_result
+from server.routers.providers._usage import CustomSetupMethod, configuration_changed, record_custom_provider
 
 
 def _validate_endpoint(value: str) -> str:
@@ -207,6 +209,7 @@ class ModelInput(BaseModel):
 
 
 class CreateProviderRequest(BaseModel):
+    setup_method: CustomSetupMethod = "unknown"
     display_name: str
     discovery_format: DiscoveryFormatLiteral
     base_url: str
@@ -219,6 +222,7 @@ class CreateProviderRequest(BaseModel):
 
 
 class UpdateProviderRequest(BaseModel):
+    setup_method: CustomSetupMethod = "unknown"
     display_name: str | None = None
     base_url: str | None = None
     api_key: str | None = None
@@ -232,6 +236,7 @@ class FullUpdateProviderRequest(BaseModel):
     启停与设置。传列表时整体替换。
     """
 
+    setup_method: CustomSetupMethod = "unknown"
     display_name: str
     base_url: str
     api_key: str | None = None
@@ -948,6 +953,10 @@ CUSTOM_MODEL_SETTING_FIELDS = frozenset(
 )
 
 
+def _model_settings(rows: Iterable[CustomProviderModel]) -> dict[str, tuple[object, ...]]:
+    return {row.model_id: tuple(getattr(row, field) for field in CUSTOM_MODEL_SETTING_FIELDS) for row in rows}
+
+
 def _row_to_input(row: CustomProviderModel, changes: Mapping[str, object] | None = None) -> ModelInput:
     data: dict[str, object] = {
         "model_id": row.model_id,
@@ -1313,6 +1322,7 @@ async def create_provider(
     await invalidate_provider_caches(request)
     await session.refresh(provider)
     models = await repo.list_models(provider.id)
+    record_custom_provider(provider, models, body.setup_method)
     return _provider_to_response(
         provider,
         models,
@@ -1366,11 +1376,14 @@ async def update_provider(
     if provider is None:
         raise HTTPException(status_code=404, detail=_t("provider_not_found"))
 
+    changed = configuration_changed(provider, kwargs.keys() - {"display_name"})
     await seed_starter_agent(session, provider.provider_id)
     await session.commit()
     await invalidate_provider_caches(request)
     await session.refresh(provider)
     models = await repo.list_models(provider_id)
+    if changed:
+        record_custom_provider(provider, models, body.setup_method)
     return _provider_to_response(
         provider,
         models,
@@ -1428,6 +1441,7 @@ async def full_update_provider(
     provider = await repo.update_provider(provider_id, **kwargs)
     if provider is None:
         raise HTTPException(status_code=404, detail=_t("provider_not_found"))
+    changed = configuration_changed(provider, kwargs.keys() - {"display_name"})
     if models is not None:
         await repo.replace_models(provider_id, [m.to_db_dict(specs[m.endpoint]) for m in models])
         removed_model_ids = stored_models.keys() - {m.model_id for m in models}
@@ -1438,6 +1452,12 @@ async def full_update_provider(
     await cleanup_project_model_refs(provider_id, removed_model_ids)
     await session.refresh(provider)
     saved_models = await repo.list_models(provider_id)
+    if telemetry.enabled:
+        with suppress(Exception):
+            if changed or (
+                models is not None and _model_settings(stored_models.values()) != _model_settings(saved_models)
+            ):
+                record_custom_provider(provider, saved_models, body.setup_method)
     return _provider_to_response(
         provider,
         saved_models,

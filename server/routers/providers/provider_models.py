@@ -80,6 +80,7 @@ from lib.project.script_store import ModelReferenceUpdateError
 from lib.script.script_models import ShotModel
 from server.http.auth import reject_embedded_agent
 from server.http.i18n import Translator
+from server.routers.providers._usage import enabled_models, record_model_changes
 from server.routers.providers.catalog import NewEntryBody, build_new_entry
 from server.routers.providers.custom_providers import (
     CUSTOM_MODEL_SETTING_FIELDS,
@@ -625,6 +626,7 @@ async def set_provider_model_enabled(
 
     自定义供应商开放哪些媒体类型由已启用的模型决定，启停后与其他模型改动一样清缓存、刷新 worker 的容量表。
     """
+    before = await enabled_models(session, provider_id)
     if is_custom_provider(provider_id):
         db_id = await _custom_db_id(session, provider_id, _t)
         repo = CustomProviderRepository(session)
@@ -638,6 +640,7 @@ async def set_provider_model_enabled(
             await session.flush()
             await seed_starter_agent(session, provider_id)
         await session.commit()
+        await record_model_changes(session, provider_id, before)
         await invalidate_provider_caches(request)
         item = next((i for i in await _custom_items(session, provider_id, db_id) if i.model_id == body.model_id), None)
         if item is None:
@@ -651,6 +654,7 @@ async def set_provider_model_enabled(
     if body.enabled:
         await seed_starter_agent(session, provider_id)
     await session.commit()
+    await record_model_changes(session, provider_id, before)
     await invalidate_provider_caches(request)
     return await _one_builtin_item(session, provider_id, body.model_id, _t)
 
@@ -682,6 +686,7 @@ async def add_provider_model(
     内置供应商：对上官方收录的模型即启用它，对不上的作为用户添加的模型。自定义供应商：没给调用端点时按名字推断，
     这个媒体类型还没有默认模型时新模型成为默认。
     """
+    before = await enabled_models(session, provider_id)
     if is_custom_provider(provider_id):
         db_id = await _custom_db_id(session, provider_id, _t)
         row = await add_custom_model(
@@ -696,6 +701,7 @@ async def add_provider_model(
         model_id = row.model_id
         await seed_starter_agent(session, provider_id)
         await session.commit()
+        await record_model_changes(session, provider_id, before)
         await invalidate_provider_caches(request)
         item = next((i for i in await _custom_items(session, provider_id, db_id) if i.model_id == model_id), None)
         if item is None:
@@ -716,6 +722,7 @@ async def add_provider_model(
         raise _raise_for(exc, _t) from exc
     await session.commit()
     await reload_user_added_models(session)
+    await record_model_changes(session, provider_id, before)
     await invalidate_provider_caches(request)
     await _seed_after_add(session, provider_id)
     return AddProviderModelResponse(
@@ -817,6 +824,7 @@ async def batch_provider_models(
     ids = set(body.model_ids)
     deleting = body.action == "delete"
     enabled = body.action == "enable"
+    before = await enabled_models(session, provider_id) if not deleting else None
     db_id = None
     if is_custom_provider(provider_id):
         db_id = await _custom_db_id(session, provider_id, _t)
@@ -849,6 +857,7 @@ async def batch_provider_models(
     await session.commit()
     if deleting and db_id is None:
         await reload_user_added_models(session)
+    await record_model_changes(session, provider_id, before)
     await invalidate_provider_caches(request)
     if deleting and db_id is not None:
         await cleanup_project_model_refs(db_id, ids)
@@ -874,6 +883,7 @@ async def sync_provider_models(
     found = await discover_provider_models(provider_id, _t, session)
     if found.not_applicable:
         raise HTTPException(status_code=422, detail=found.reason or _t("discovery_not_applicable_builtin"))
+    before = await enabled_models(session, provider_id)
     result = ModelSyncResponse(warnings=[w.message for w in found.warnings])
     db_id = None
     rows: dict[str, CustomProviderModel] = {}
@@ -924,6 +934,7 @@ async def sync_provider_models(
         await session.commit()
         if db_id is None:
             await reload_user_added_models(session)
+        await record_model_changes(session, provider_id, before)
         await invalidate_provider_caches(request)
         if result.added:
             await _seed_after_add(session, provider_id)
@@ -1437,6 +1448,7 @@ async def _save_provider_model(
     session: AsyncSession,
     target: str | None = None,
 ) -> ProviderModelDetail:
+    before = await enabled_models(session, provider_id) if body.enabled is not None or body.is_default else None
     if target is None:
         saved = await _commit_provider_model(provider_id, model_id, body, _t, session)
     else:
@@ -1460,6 +1472,7 @@ async def _save_provider_model(
         await reload_user_entries(session)
     if saved.custom_id is None:
         await reload_user_added_models(session)
+    await record_model_changes(session, provider_id, before)
     await invalidate_provider_caches(request)
     if saved.custom_id is not None:
         return await _custom_detail(session, provider_id, saved.custom_id, saved.model_id, _t)

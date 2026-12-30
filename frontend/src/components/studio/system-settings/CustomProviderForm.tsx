@@ -262,6 +262,7 @@ export function CustomProviderForm({
         return savedForm;
       }
       const created = await API.createCustomProvider({
+        setup_method: sponsor ? "preset" : initialEndpoint || models.some((row) => row.importedWorkflow) ? "import" : "manual",
         display_name: value.displayName,
         discovery_format: discoveryFormat,
         base_url: value.baseUrl,
@@ -281,7 +282,7 @@ export function CustomProviderForm({
       }
       onSaved(openCreated.current ? created : undefined);
     },
-    [formatOf, deriveModels, t, existing, catalogInitialized, catalogEndpoints, initialEndpoint, savedMultiplier, onSaved],
+    [formatOf, deriveModels, t, existing, catalogInitialized, catalogEndpoints, initialEndpoint, sponsor, savedMultiplier, onSaved],
   );
 
   const unit = useEditUnit({ source, save, allowNavigation });
@@ -326,7 +327,7 @@ export function CustomProviderForm({
     if (isComfyui) endpoint = comfyuiEndpoints[0]?.key;
     else if (discoveryFormat === "anthropic") endpoint = "anthropic-messages";
     const row = newModelRow(workflow
-      ? { endpoint: workflow.key, model_id: workflow.display_name }
+      ? { endpoint: workflow.key, model_id: workflow.display_name, importedWorkflow: true }
       : endpoint ? { endpoint } : undefined);
     updateModels((rows) => [...rows, row]);
     setExpanded((prev) => new Set(prev).add(row.key));

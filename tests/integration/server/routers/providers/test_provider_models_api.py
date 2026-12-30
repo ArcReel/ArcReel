@@ -1194,3 +1194,36 @@ def test_add_and_list_priced_decision_model(models_client: TestClient, monkeypat
     }
     assert response.json()["model"]["price"] == expected
     assert _models(models_client, "gemini-aistudio")["gemini-judge"]["price"] == expected
+
+
+async def test_only_changed_model_enablement_records_configuration(models_client, db_factory, monkeypatch):
+    from collections import deque
+
+    from lib.telemetry.client import telemetry
+
+    async with db_factory() as session:
+        provider = await CustomProviderRepository(session).create_provider(
+            display_name="private_label",
+            discovery_format="openai",
+            base_url="https://tenant.example.org/private",
+            api_key="private_key",
+            models=[{"model_id": "private_model", "display_name": "private", "endpoint": "openai-chat"}],
+        )
+        await session.commit()
+        path = f"/api/v1/providers/{provider.provider_id}/models"
+    monkeypatch.setattr(telemetry, "_enabled", True)
+    monkeypatch.setattr(telemetry, "_queue", deque())
+    for enabled in (True, False, False):
+        assert (
+            models_client.put(f"{path}/enabled", json={"model_id": "private_model", "enabled": enabled}).status_code
+            == 200
+        )
+    for _ in range(2):
+        assert (
+            models_client.post(f"{path}/batch", json={"model_ids": ["private_model"], "action": "enable"}).status_code
+            == 204
+        )
+    for _ in range(2):
+        assert models_client.patch(f"{path}/private_model", json={"enabled": False}).status_code == 200
+    assert [e["properties"]["has_enabled_model"] for e in telemetry._queue] == [False, True, False]
+    assert "private" not in str(telemetry._queue)

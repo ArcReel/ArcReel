@@ -16,6 +16,7 @@ import { isComfyuiEndpoint, withDurationsOverride, type DiscoveryFormat } from "
 
 
 export interface ModelRow {
+  importedWorkflow?: boolean;
   key: string;
   model_id: string;
   display_name: string;

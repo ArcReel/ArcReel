@@ -65,6 +65,7 @@ from server.http.auth import reject_embedded_agent
 from server.http.i18n import Locale, Translator, load_display_names_or_builtin
 from server.routers._validators import split_video_backend_query
 from server.routers.providers._connectivity import ConnectivityCheckResponse, connectivity_response_from_result
+from server.routers.providers._usage import configuration_changed, record_builtin_provider
 from server.routers.providers.custom_providers import invalidate_provider_caches
 from server.services.tasks.video_caps import resolve_project_video_capabilities
 
@@ -765,6 +766,7 @@ async def create_credential(
         await seed_provider_recommendations(session, provider_id)
     await seed_starter_agent(session, provider_id)
     await session.commit()
+    await record_builtin_provider(session, cred)
     await invalidate_provider_caches(request)
     return _cred_to_response(cred)
 
@@ -805,8 +807,11 @@ async def update_credential(
         kwargs[key] = None
     if kwargs:
         await repo.update(cred_id, **kwargs)
+        changed = configuration_changed(cred, _CREDENTIAL_KEYS)
         await seed_starter_agent(session, provider_id)
         await session.commit()
+        if changed:
+            await record_builtin_provider(session, cred)
         if cred.is_active:
             await invalidate_provider_caches(request)
     return Response(status_code=204)
@@ -852,10 +857,11 @@ async def activate_credential(
 ) -> Response:
     _validate_provider(provider_id, _t)
     repo = CredentialRepository(session)
-    await _get_credential_or_404(repo, provider_id, cred_id, _t)
+    cred = await _get_credential_or_404(repo, provider_id, cred_id, _t)
     await repo.activate(cred_id, provider_id)
     await seed_starter_agent(session, provider_id)
     await session.commit()
+    await record_builtin_provider(session, cred)
     await invalidate_provider_caches(request)
     return Response(status_code=204)
 
@@ -923,6 +929,7 @@ async def upload_vertex_credential(
         await seed_provider_recommendations(session, "gemini-vertex")
 
     await session.commit()
+    await record_builtin_provider(session, cred)
     await invalidate_provider_caches(request)
 
     await session.refresh(cred)
