@@ -40,7 +40,13 @@ from lib.material.storage import (
     normalize_project_media_path,
 )
 from lib.project import deleted_projects
-from lib.project.asset_derivatives import DERIVATIVE_RESOURCE_TYPES
+from lib.project.asset_derivatives import (
+    DERIVATIVE_RESOURCE_TYPES,
+    derivative_artifact_id,
+    derivative_resource_type,
+    derivative_sheet_relative_path,
+    derivative_table,
+)
 from lib.project.asset_types import ASSET_SPECS, asset_name_comparison_key, build_asset_entry
 from lib.project.data_validator import DataValidator
 from lib.project.project_manager import ProjectManager
@@ -257,6 +263,23 @@ class ProjectArchiveImportRepairer:
                     versions_payload=versions_payload,
                 ):
                     project_changed = True
+                if spec.supports_derivatives:
+                    deriv_resource_type = derivative_resource_type(spec.asset_type)
+                    for deriv_name, deriv_entry in derivative_table(entry).items():
+                        if not isinstance(deriv_entry, dict):
+                            continue
+                        if self._repair_path_to_canonical(
+                            project_dir,
+                            deriv_entry,
+                            field_name=spec.sheet_field,
+                            canonical_rel=derivative_sheet_relative_path(spec.asset_type, name, deriv_name),
+                            location=f"{spec.bucket_key}[{name}].derivatives[{deriv_name}].{spec.sheet_field}",
+                            diagnostics=diagnostics,
+                            resource_type=deriv_resource_type,
+                            resource_id=derivative_artifact_id(name, deriv_name),
+                            versions_payload=versions_payload,
+                        ):
+                            project_changed = True
                 if spec.asset_type == "product" and self._repair_product_references(
                     project_dir, name, entry, diagnostics
                 ):

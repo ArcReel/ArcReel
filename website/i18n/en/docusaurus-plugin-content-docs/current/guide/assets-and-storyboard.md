@@ -36,7 +36,7 @@ When one scene needs another camera angle, a corner of the room, or different li
 - **Generate a variant sheet.** Click **Generate variant sheet** to edit the base scene sheet using the **Scene changes** text. The project style is not added to this prompt because the base sheet already carries it, and the sheet shows no people. The base scene must have a sheet first, and regenerating the base sheet marks generated variant sheets stale.
 - **Upload a variant sheet.** Choose **Upload variant sheet** from the variant menu. Uploaded sheets do not require a base scene sheet and do not go stale when you edit descriptions or regenerate the base scene sheet.
 
-Tasks for a scene's base sheet and variant sheets also serialize on that scene. In batch fills, a variant waits until its scene's sheet is ready before it is submitted.
+Tasks for a scene's base sheet and variant sheets are mutually exclusive, while different variants of the same scene do not block each other. In batch fills, a variant waits until its scene's sheet is ready before it is submitted.
 
 ### Merge duplicate assets {#merge-assets}
 
@@ -50,7 +50,7 @@ Characters support two **Merge as** modes:
 Scenes also support two **Merge as** modes:
 
 - **Merge into base scene.** The merged scene's name and aliases become aliases of the kept scene. Script and prompt references rewrite to the kept scene, and variants move under the kept scene (same-named variants fold together case-insensitively). The kept scene's description and sheet stay unchanged.
-- **Merge as variant.** The merged scene becomes a variant of the kept scene using its description, with its sheet awaiting generation (or folds into an existing same-named variant). References point to the variant, and the merged name is not added as an alias.
+- **Merge as variant.** The merged scene becomes a variant of the kept scene using its description, with its sheet awaiting generation (or folds into an existing same-named variant). References to the merged base scene point to this variant, the merged name is not added as an alias, and any existing variants under the merged scene also move under the kept scene (same-named variants fold case-insensitively).
 
 Before confirming, the dialog lists rewritten references per episode and counts of storyboard images and videos that will become stale. Discarded descriptions, sheets, version history, voice settings, and reference audio move to project trash for 30 days. See [Files view and project trash](./files-and-trash.md).
 

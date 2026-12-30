@@ -24,4 +24,5 @@ it("opens a scene variant and rejects a missing variant even when a namesake cha
   expect(openFocus).toHaveBeenCalledExactlyOnceWith(target, undefined);
   result.current({ ...target, asset_id: "城堡/盔甲" });
   expect(useAppStore.getState().toast?.tone).toBe("warning");
+  expect(openFocus).toHaveBeenCalledTimes(1);
 });

@@ -156,9 +156,9 @@ async def require_asset_idle(
             # Only siblings of the selected paid result can still be running.
             # CandidateSelection respects the manual selection timestamp.
             continue
-        if kind == target.asset_type and task_id == parent_task_id and batch_id is not None:
+        if kind == target.asset_type and parent_task_id is not None and batch_id is not None:
             member = await session.scalar(
-                select(BatchTask.task_id).where(BatchTask.batch_id == batch_id, BatchTask.task_id == parent_task_id)
+                select(BatchTask.task_id).where(BatchTask.batch_id == batch_id, BatchTask.task_id == task_id)
             )
             if member is not None:
                 continue
