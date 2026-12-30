@@ -87,6 +87,7 @@ export function createTimelineProjector(): TimelineProjector {
   let pendingGroups = new Set<SubagentGroup>();
   let subagentOutcomes = new Map<string, ContentBlock>();
   let toolUseSites = new Map<string, ToolUseSite>();
+  let taskSites = new Map<string, Set<ToolUseSite>>();
   let turnViewCache = new WeakMap<InternalTurn, { version: number; turn: Turn }>();
   let composed: Turn[] = [];
   let composedDirty = true;
@@ -102,6 +103,7 @@ export function createTimelineProjector(): TimelineProjector {
     pendingGroups = new Set();
     subagentOutcomes = new Map();
     toolUseSites = new Map();
+    taskSites = new Map();
     turnViewCache = new WeakMap();
     composed = [];
     composedDirty = true;
@@ -222,6 +224,22 @@ export function createTimelineProjector(): TimelineProjector {
     return group.fold;
   }
 
+  function recordTaskOutcome(keys: (string | null | undefined)[], outcome: ContentBlock): void {
+    const touched = new Set<ToolUseSite>();
+    for (const rawKey of keys) {
+      if (!rawKey) continue;
+      subagentOutcomes.set(rawKey, outcome);
+      const site = toolUseSites.get(rawKey);
+      if (site) touched.add(site);
+      const linked = taskSites.get(rawKey);
+      if (linked) {
+        for (const s of linked) touched.add(s);
+      }
+    }
+    for (const site of touched) touch(site.fold, site.turn);
+    composedDirty = true;
+  }
+
   function subagentKey(toolId: string, entry: TimelineEntry): string {
     return toolUseSites.has(toolId) ? toolId : entry.delegated_session_id ?? toolId;
   }
@@ -259,7 +277,15 @@ export function createTimelineProjector(): TimelineProjector {
         if (isDelegation(site.block)) {
           const receipt = delegationReceipt(entry, resultText);
           site.block.task_info = receipt;
-          if (receipt.task_id) registerToolUse(site.fold, site.turn, site.block, receipt.task_id);
+          if (receipt.task_id) {
+            registerToolUse(site.fold, site.turn, site.block, receipt.task_id);
+            let linked = taskSites.get(receipt.task_id);
+            if (!linked) {
+              linked = new Set();
+              taskSites.set(receipt.task_id, linked);
+            }
+            linked.add(site);
+          }
         }
         site.block.is_error = Boolean(entry.is_error);
         touch(site.fold, site.turn);
@@ -320,15 +346,38 @@ export function createTimelineProjector(): TimelineProjector {
           ],
           entry,
         );
+        if (entry.source_kind === "delegated_task" && (entry.delegated_session_id || entry.tool_use_id)) {
+          const payload = entry.terminal_payload;
+          const payloadStatus =
+            (typeof payload?.task_status === "string" && payload.task_status) ||
+            (typeof payload?.status === "string" && payload.status) ||
+            (entry.reason === "delegated_task_interrupted_on_restart" ? "interrupted" : undefined);
+          const taskId =
+            (typeof payload?.task_id === "string" && payload.task_id) || entry.delegated_session_id || undefined;
+          recordTaskOutcome([entry.tool_use_id, entry.delegated_session_id, taskId], {
+            type: "task_progress",
+            status: "task_notification",
+            task_id: taskId,
+            target_engine_kind:
+              typeof payload?.target_engine_kind === "string" ? payload.target_engine_kind : undefined,
+            target_model: typeof payload?.target_model === "string" ? payload.target_model : undefined,
+            title: typeof payload?.title === "string" ? payload.title : undefined,
+            description: typeof payload?.description === "string" ? payload.description : "",
+            summary: typeof payload?.summary === "string" ? payload.summary : undefined,
+            task_status: payloadStatus,
+            tool_use_id: entry.tool_use_id ?? undefined,
+          });
+        }
         return;
       }
       if (entry.subtype === "subagent_outcome") {
-        if (entry.tool_use_id) {
-          const key = subagentKey(entry.tool_use_id, entry);
-          subagentOutcomes.set(key, {
+        if (entry.tool_use_id || entry.task_id || entry.delegated_session_id) {
+          const key = entry.tool_use_id ? subagentKey(entry.tool_use_id, entry) : undefined;
+          const taskId = entry.task_id ?? entry.delegated_session_id ?? undefined;
+          recordTaskOutcome([key, entry.tool_use_id, taskId], {
             type: "task_progress",
             status: "task_notification",
-            task_id: entry.task_id ?? entry.delegated_session_id ?? undefined,
+            task_id: taskId,
             target_engine_kind: entry.target_engine_kind ?? undefined,
             target_model: entry.target_model ?? undefined,
             title: entry.title ?? undefined,
@@ -336,11 +385,8 @@ export function createTimelineProjector(): TimelineProjector {
             summary: entry.summary ?? undefined,
             task_status: entry.task_status ?? undefined,
             timeout_seconds: entry.timeout_seconds ?? undefined,
-            tool_use_id: entry.tool_use_id,
+            tool_use_id: entry.tool_use_id ?? undefined,
           });
-          const site = toolUseSites.get(key);
-          if (site) touch(site.fold, site.turn);
-          composedDirty = true;
         }
         return;
       }

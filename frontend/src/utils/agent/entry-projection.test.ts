@@ -658,4 +658,49 @@ describe("wakeup_terminal_result and subagent timeout projection", () => {
       timeout_seconds: 120,
     });
   });
+
+  it("syncs terminal outcome to idempotent retry tool calls sharing the same task_id", () => {
+    const projector = createTimelineProjector();
+    const call1 = entry({ type: "assistant", content: [{ type: "tool_use", id: "call-1", name: "delegate_task", input: { title: "Check" } }] });
+    const receipt1 = entry({ type: "tool_result", tool_use_id: "call-1", content: '{"delegated_task":{"task_id":"sub-retry","status":"queued"}}' });
+    const sep = entry({ type: "user", content: "retry?" });
+    const call2 = entry({ type: "assistant", content: [{ type: "tool_use", id: "call-2", name: "delegate_task", input: { title: "Check" } }] });
+    const receipt2 = entry({ type: "tool_result", tool_use_id: "call-2", content: '{"delegated_task":{"task_id":"sub-retry","status":"queued"}}' });
+    // Warm the incremental turn cache across separate turns before outcome arrives.
+    const before = projector.project([call1, receipt1, sep, call2, receipt2]);
+    expect(before[0].content[0].task_info?.task_status).toBe("queued");
+    expect(before[2].content[0].task_info?.task_status).toBe("queued");
+
+    const outcome = entry({
+      type: "system", subtype: "subagent_outcome", tool_use_id: "call-1", delegated_session_id: "sub-retry",
+      task_status: "completed", summary: "All good",
+    });
+    const after = projector.project([call1, receipt1, sep, call2, receipt2, outcome]);
+    expect(after[0].content[0].task_info).toMatchObject({ task_id: "sub-retry", task_status: "completed", summary: "All good" });
+    expect(after[2].content[0].task_info).toMatchObject({ task_id: "sub-retry", task_status: "completed", summary: "All good" });
+  });
+
+  it("merges restart recovery wakeup_terminal_result into the delegated task card", () => {
+    const projector = createTimelineProjector();
+    const call = entry({ type: "assistant", content: [{ type: "tool_use", id: "call-1", name: "delegate_task", input: { title: "Audit" } }] });
+    const receipt = entry({ type: "tool_result", tool_use_id: "call-1", content: '{"delegated_task":{"task_id":"sub-lost","status":"queued"}}' });
+    expect(projector.project([call, receipt])[0].content[0].task_info?.task_status).toBe("queued");
+
+    const wakeup = entry({
+      type: "system",
+      subtype: "wakeup_terminal_result",
+      source_kind: "delegated_task",
+      operation: "delegate_task:general",
+      delegated_session_id: "sub-lost",
+      reason: "delegated_task_interrupted_on_restart",
+      delivery_id: "del-lost",
+      terminal_payload: { status: "interrupted", summary: "Interrupted on server restart" },
+    });
+    const after = projector.project([call, receipt, wakeup]);
+    expect(after[0].content[0].task_info).toMatchObject({
+      task_id: "sub-lost",
+      task_status: "interrupted",
+      summary: "Interrupted on server restart",
+    });
+  });
 });
