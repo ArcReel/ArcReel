@@ -5,12 +5,14 @@ import json
 import stat
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx2
 import pytest
 from fastapi import FastAPI
 
+from arcreel_catalog_core import TextFacts
 from lib.agent.permissions import PermissionModeUnsupportedError
 from lib.agent.pricing import UpstreamApiBinding
 from lib.mcp_registry.models import ResolvedMcpServer
@@ -1265,6 +1267,25 @@ def test_pi_provider_api_root(protocol, path, expected):
     assert config["providers"]["arcreel"]["baseUrl"] == "https://example.org" + expected
 
 
+def test_pi_catalog_media_inputs(monkeypatch):
+    facts = TextFacts(image_input=True, audio_input=True, video_input=True)
+    monkeypatch.setattr(
+        "server.agent_runtime.drivers.pi.catalog.find_entry",
+        lambda *a, **kw: SimpleNamespace(facts=facts, context_length=None),
+    )
+
+    def inputs(**kwargs):
+        config = build_pi_models_config(
+            protocol="gemini", base_url="https://example.org", model_ids=["custom"], explicit_key_ref=False, **kwargs
+        )
+        return config["providers"]["arcreel"]["models"][0]["input"]
+
+    assert inputs() == ["text", "image", "audio", "video"]
+    assert inputs(supported_inputs=("text", "image")) == ["text", "image"]
+    facts = TextFacts()
+    assert inputs() == ["text"]
+
+
 def test_pi_catalog_limits_and_unknown_fallback():
     config = build_pi_models_config(
         protocol="openai_chat",
@@ -1273,6 +1294,7 @@ def test_pi_catalog_limits_and_unknown_fallback():
         explicit_key_ref=False,
     )
     known, unknown = config["providers"]["arcreel"]["models"]
+    assert unknown["input"] == ["text", "image"]
     assert (known["contextWindow"], known["maxTokens"]) == (1000000, 32768)
     assert (unknown["contextWindow"], unknown["maxTokens"]) == (128000, 16384)
 

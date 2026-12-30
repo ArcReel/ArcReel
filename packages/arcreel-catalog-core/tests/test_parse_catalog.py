@@ -1,15 +1,35 @@
 """实例侧从宽：不认识的内容不阻断读入，只有结构无法解析时整份拒收。"""
 
 import pytest
-from catalog_factories import catalog
+from catalog_factories import catalog, text_entry
 
 from arcreel_catalog_core import (
     CatalogFormatError,
     DurationConstraints,
     ImageFacts,
+    TextFacts,
     VideoFacts,
+    check_entry,
+    dump_entry,
     parse_catalog,
+    parse_entry,
 )
+
+
+def test_optional_media_inputs_round_trip_without_changing_legacy_text_facts():
+    raw = text_entry()
+    legacy = parse_entry(raw)
+    assert dump_entry(legacy)["facts"] == raw["facts"]
+    assert isinstance(legacy.facts, TextFacts)
+    assert not legacy.facts.audio_input
+    assert not legacy.facts.video_input
+    raw["facts"].update(audio_input=True, video_input=True)
+    assert not check_entry(raw)
+    entry = parse_entry(raw)
+    assert entry.facts == TextFacts(
+        image_input=True, structured_output=True, max_output_tokens=65536, audio_input=True, video_input=True
+    )
+    assert dump_entry(entry)["facts"] == raw["facts"]
 
 
 def test_unknown_fields_are_ignored():
