@@ -839,3 +839,68 @@ async def test_first_turn_title_and_episode_survive_reload(title_client, monkeyp
             assert [event["title"] for event in updates if "title" in event] == [expected]
     finally:
         release.set()
+
+
+async def test_cancel_delegated_task_checks_project_and_parent_before_stopping_child(tmp_path, monkeypatch):
+    from server.agent_runtime.delegated_runner import DriverDelegatedSessionRunner
+    from server.agent_runtime.delegation import DelegatedTaskOrchestrator, DelegateTaskRequest
+    from server.mcp.session_mcp import SessionMCPTokenRegistry
+    from server.services.runtime import CallerContext, ProjectScope
+
+    starting = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def start(handle):
+        starting.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+
+    driver = FakeEngineDriver(before_start=start)
+    engine, factory, service, _, root = await _make_env(tmp_path, driver)
+    bind_session_factory(monkeypatch, factory)
+    monkeypatch.setattr(assistant, "assistant_service", service)
+    app = FastAPI()
+    app.include_router(assistant.router, prefix="/api/v1/projects/{project_name}/assistant")
+    register_error_handlers(app)
+    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="admin", role="admin")
+    orchestrator = DelegatedTaskOrchestrator(
+        token_registry=SessionMCPTokenRegistry(),
+        mcp_url_provider=lambda: "http://127.0.0.1/mcp",
+        runner=DriverDelegatedSessionRunner(drivers=service.session_manager.drivers, meta_store=service.meta_store),
+        session_factory=factory,
+        wakeup_coordinator=service.wakeup_coordinator,
+    )
+    app.state.delegation_orchestrator = orchestrator
+    try:
+        await service.meta_store.create("demo", "owner")
+        await service.meta_store.create("demo", "other")
+        child = await orchestrator.delegate(
+            DelegateTaskRequest(task="review"),
+            scope=ProjectScope(project_name="demo", data_root=root),
+            caller=CallerContext(user_id=DEFAULT_USER_ID, source="session_mcp", session_id="owner"),
+        )
+        assert child.value
+        task_id = child.value.task_id
+        async with (
+            asyncio.timeout(5),
+            httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client,
+        ):
+            await starting.wait()
+            status = await orchestrator.task_status("owner", task_id)
+            assert status.value
+            assert status.value.status == "starting"
+            url = f"/api/v1/projects/demo/assistant/sessions/owner/delegated-tasks/{task_id}/cancel"
+            assert (await client.post(url.replace("demo", "wrong"))).status_code == 404
+            assert (await client.post(url.replace("owner", "other"))).status_code == 404
+            assert not stopped.is_set()
+            response = await client.post(url)
+            assert response.status_code == 200
+            assert response.json()["status"] == "cancelled"
+            assert stopped.is_set()
+            assert (await client.post(url)).json() == response.json()
+    finally:
+        await orchestrator.stop()
+        await service.shutdown()
+        await engine.dispose()

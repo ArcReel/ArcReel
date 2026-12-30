@@ -35,6 +35,7 @@ from lib.infra.api_errors import (
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.project.focus import AssetTarget, EpisodeTarget, ShotTarget
 from server.agent_runtime.attachments import MediaAttachmentRef, UnsupportedMedia, UploadTooLarge
+from server.agent_runtime.delegation import DelegatedTaskOrchestrator, DelegateTaskResult
 from server.agent_runtime.driver import ApprovalResolution, CapabilityUnsupportedError, EngineAccountMismatchError
 from server.agent_runtime.failure_observation import build_startup_failure_observation
 from server.agent_runtime.models import ActiveSession, SessionMeta
@@ -570,6 +571,20 @@ async def stream_entries(
         )
         async for event in service.stream_startup_failure_events(session_id, detail["failure"]):
             yield event
+
+
+@router.post("/sessions/{session_id}/delegated-tasks/{task_id}/cancel")
+async def cancel_delegated_task(
+    project_name: str, session_id: str, task_id: str, request: Request, _t: Translator
+) -> DelegateTaskResult:
+    await _validate_session_ownership(get_assistant_service(), session_id, project_name, _t)
+    orchestrator: DelegatedTaskOrchestrator | None = getattr(request.app.state, "delegation_orchestrator", None)
+    if orchestrator is None:
+        raise HTTPException(status_code=503)
+    outcome = await orchestrator.task_cancel(session_id, task_id)
+    if outcome.value is None:
+        raise NotFoundError("task_not_found", id=task_id)
+    return outcome.value
 
 
 @router.post("/sessions/{session_id}/interrupt")

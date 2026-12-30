@@ -181,7 +181,9 @@ async def test_import_marks_stripped_args_and_url_secrets_missing_on_readback(
         assert all(row["needs_secrets"] for row in rows.values())
 
 
+@pytest.mark.parametrize("include_external", [False, True])
 async def test_session_manager_and_general_delegation_respect_mcp_registry_boundaries(
+    include_external: bool,
     session_factory: Any,
     tmp_path: Path,
 ) -> None:
@@ -241,6 +243,7 @@ async def test_session_manager_and_general_delegation_respect_mcp_registry_bound
     outcome = await runner.run_delegated_session(
         DelegatedSessionSpec(
             delegated_session_id="child-general-1",
+            include_third_party_mcp=include_external,
             parent_session_id=parent_id,
             parent_tool_call_id="toolu_1",
             project_name="demo",
@@ -259,13 +262,10 @@ async def test_session_manager_and_general_delegation_respect_mcp_registry_bound
     assert general_spec.role == "general"
     prompt = general_spec.append_system_prompt
     assert str(project_dir) in prompt
-    assert "video_units[]" in prompt
-    assert "@[AssetName]" in prompt
-    assert "Use natural light" in prompt
-    assert "memory_search" in prompt
+    assert "Use natural light" not in prompt
     assert "memory_save" not in prompt
     assert "memory_forget" not in prompt
-    assert [s.name for s in general_spec.mcp_servers] == ["shared-docs"]
+    assert [s.name for s in general_spec.mcp_servers] == (["shared-docs"] if include_external else [])
 
 
 @pytest.mark.parametrize(

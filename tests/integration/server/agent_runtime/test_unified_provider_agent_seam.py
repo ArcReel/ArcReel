@@ -17,7 +17,7 @@ from lib.db.repositories.agent_repo import AgentRepository
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
-from server.agent_runtime.delegation import DelegateTaskRequest
+from server.agent_runtime.delegation import DelegateTaskRequest, DelegateTaskTarget
 from server.agent_runtime.driver import DriverRegistry, EngineCapabilities
 from server.agent_runtime.event_log import EventLogStore
 from server.agent_runtime.fake_driver import FakeEngineDriver
@@ -338,6 +338,26 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
             assert delegated_host_general.problem is None
             assert delegated_host_general.value is not None
             assert delegated_host_general.value.status == "completed"
+            relay = await orchestrator.delegate(
+                DelegateTaskRequest(
+                    task="check relay",
+                    mode="wait",
+                    target=DelegateTaskTarget(provider_id=cp_provider_id, model="relay-resp-model"),
+                ),
+                scope=scope,
+                caller=CallerContext(user_id=DEFAULT_USER_ID, source="session_mcp", session_id=ant_sid),
+            )
+            assert relay.value
+            assert relay.value.status == "completed"
+            assert (relay.value.engine_kind, relay.value.model) == ("codex", "relay-resp-model")
+            relay_spec = codex.opened_specs[-1]
+            assert relay_spec.role == "general"
+            assert relay_spec.agent_id is None
+            assert relay_spec.api_binding
+            assert relay_spec.api_binding.api_key == "sk-relay-secret"
+            assert relay_spec.api_binding.wire_protocol == "openai_responses"
+            assert relay_spec.model == "relay-resp-model"
+            assert relay_spec.reasoning_effort is None
             await orchestrator.drain()
             await service.wakeup_coordinator.drain()
 
@@ -349,7 +369,6 @@ async def test_unified_provider_agent_routing_isolation_and_delegation(
             spec.role == "general" and spec.api_binding is not None and spec.api_binding.credential_id == ant_cred_a_id
             for spec in claude.opened_specs
         )
-        assert all(spec.role != "general" for spec in codex.opened_specs)
         for spec in [*claude.opened_specs, *codex.opened_specs]:
             if spec.role != "main":
                 assert spec.env_overrides.get("ARCREEL_API_TOKEN") == ""

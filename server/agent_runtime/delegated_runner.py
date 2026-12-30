@@ -1,12 +1,15 @@
 """Production DelegatedSessionRunner running single-layer child sessions on DriverRegistry."""
 
-import asyncio
 import logging
+from typing import Any
 from uuid import uuid4
 
+from lib.agent.permissions import PermissionMode
 from lib.agent.session_config import (
     InvalidAgentSelectionError,
     ResolvedRuntimeSource,
+    evaluate_agent_model_capability,
+    list_agent_model_options,
     resolve_session_runtime_source,
 )
 from lib.backends.providers import PROVIDER_ANTHROPIC, CallStatus
@@ -22,28 +25,32 @@ from server.agent_runtime.cli_manager import get_explicit_cli_paths_from_setting
 from server.agent_runtime.delegation import (
     DelegatedExecutionOutcome,
     DelegatedSessionSpec,
+    resolve_child_permission_mode,
+)
+from server.agent_runtime.delegation_targets import (
+    DelegatedRuntime,
+    DelegateTaskTarget,
+    capability_listing,
+    select_child_config,
 )
 from server.agent_runtime.driver import (
     DriverRegistry,
+    EngineError,
     EngineSessionSpec,
 )
 from server.agent_runtime.event_log import (
     SdkMessageNormalizer,
 )
-from server.agent_runtime.session_store import SessionMetaStore
-from server.agent_runtime.usage_extraction import TurnUsageMeter
-
-logger = logging.getLogger(__name__)
-
-
-from server.agent_runtime.driver import EngineError
 from server.agent_runtime.session_models import (
     agent_model_call,
-    build_append_system_prompt,
     build_process_env_overrides,
     load_session_mcp_servers,
 )
-from server.services.decision_service import active_target
+from server.agent_runtime.session_store import SessionMetaStore
+from server.agent_runtime.usage_extraction import TurnUsageMeter
+from server.services.runtime import ToolProblem
+
+logger = logging.getLogger(__name__)
 
 
 class DriverDelegatedSessionRunner:
@@ -65,7 +72,9 @@ class DriverDelegatedSessionRunner:
         self._ledger = ledger or Ledger(session_factory=self._session_factory)
 
     async def run_delegated_session(self, spec: DelegatedSessionSpec) -> DelegatedExecutionOutcome:
-        runtime_source, settings, model = await self._resolve_child_source(spec)
+        runtime = spec.runtime or await self.resolve_child_source(spec.parent_session_id, spec.target)
+        runtime_source = runtime.source
+        model = runtime_source.model
         engine_kind = runtime_source.engine_kind
         driver = self._drivers.require(engine_kind)
 
@@ -77,27 +86,20 @@ class DriverDelegatedSessionRunner:
         )
         user_id = spec.user_id or DEFAULT_USER_ID
         locale = spec.locale or DEFAULT_LOCALE
-        context = await asyncio.to_thread(
-            build_append_system_prompt,
-            decision_target=await active_target(),
-            project_name=spec.project_name,
-            project_cwd=project_cwd,
-            data_root=spec.data_root,
-            locale=locale,
-            user_id=user_id,
-            can_write_memory=False,
-        )
         role_prompt = (
-            "You are a managed general child agent for a bounded subtask. "
-            "Use the provided ArcReel MCP tools, do not delegate further, and return a concise summary."
+            "Complete only the assigned subtask. Use ArcReel MCP tools for project data. "
+            "Do not delegate or write memory. Return a concise summary.\n"
+            f"Project: {spec.project_name} ({project_cwd}). Preferred user response locale: `{locale}`."
         )
-        child_mcp_servers = await load_session_mcp_servers(
-            self._session_factory,
-            data_root=spec.data_root,
-            project_name=spec.project_name,
-            session_id=spec.parent_session_id,
-            user_id=user_id,
-        )
+        child_mcp_servers = ()
+        if spec.include_third_party_mcp:
+            child_mcp_servers = await load_session_mcp_servers(
+                self._session_factory,
+                data_root=spec.data_root,
+                project_name=spec.project_name,
+                session_id=spec.parent_session_id,
+                user_id=user_id,
+            )
 
         permissions = spec.permissions or SessionPermissions(mode="approval-required")
         requested = permissions.mode
@@ -112,13 +114,15 @@ class DriverDelegatedSessionRunner:
             connection=runtime_source.connection,
             api_binding=runtime_source.api_binding,
             model=model,
+            agent_id=runtime_source.agent_id,
+            reasoning_effort=runtime.reasoning_effort,
             permission_mode=driver.capabilities.resolve_permission_mode(requested),
             on_approval=permissions.engine_approval,
             mcp_url=spec.mcp_url,
             mcp_bearer_token=spec.mcp_bearer_token,
             mcp_servers=child_mcp_servers,
-            explicit_cli_path=get_explicit_cli_paths_from_settings(settings).get(engine_kind),
-            append_system_prompt=f"{role_prompt}\n{context}",
+            explicit_cli_path=runtime.explicit_cli_path,
+            append_system_prompt=role_prompt,
             env_overrides=env_overrides,
             pricing=runtime_source.pricing,
         )
@@ -134,18 +138,39 @@ class DriverDelegatedSessionRunner:
 
         try:
             await handle.start()
+            if permissions.unavailable:
+                raise InvalidAgentSelectionError("Parent session is closed")
+            ceiling = permissions.parent.mode if permissions.parent else requested
+            negotiated = resolve_child_permission_mode(ceiling, spec.permission_mode, handle.capabilities)
+            if isinstance(negotiated, ToolProblem):
+                raise InvalidAgentSelectionError(negotiated.detail)
+            if negotiated != requested:
+                requested = negotiated
+                await handle.set_permission_mode(requested)
             if (
                 requested == "auto"
                 and permissions.parent
+                and permissions.parent.mode == "auto"
                 and permissions.parent.native_auto != handle.capabilities.native_auto
             ):
                 # Neither native intent review nor the static rule is a subset of the other.
-                requested = "auto-accept-edits"
+                requested = handle.capabilities.resolve_permission_mode("auto-accept-edits")
                 await handle.set_permission_mode(requested)
             permissions.activate(requested, handle.capabilities)
-            await handle.send_message(spec.task, message_uuid=str(uuid4()))
+            receipt = await handle.send_message(spec.task, message_uuid=str(uuid4()))
+            if receipt.accepted_by_engine and spec.on_running:
+                spec.on_running()
             async for frame in handle.events():
                 msg_type = frame.get("type")
+                if (
+                    not receipt.accepted_by_engine
+                    and spec.on_running
+                    and (
+                        msg_type == "assistant"
+                        or (msg_type == "command_lifecycle" and frame.get("state") in ("accepted", "started"))
+                    )
+                ):
+                    spec.on_running()
                 if msg_type == "assistant":
                     usage_meter.observe(frame)
                 for entry in normalizer.normalize(
@@ -184,7 +209,7 @@ class DriverDelegatedSessionRunner:
                             exc_info=True,
                         )
             try:
-                await handle.close()
+                await handle.close(interrupt_first=not result_seen)
             except EngineError, OSError, TimeoutError, RuntimeError:
                 logger.debug(
                     "delegated child handle close failed delegated_session_id=%s",
@@ -242,19 +267,31 @@ class DriverDelegatedSessionRunner:
         except Exception:
             logger.exception("记录委派子会话用量失败 delegated_session_id=%s", spec.delegated_session_id)
 
-    async def _resolve_child_source(
-        self,
-        spec: DelegatedSessionSpec,
-    ) -> tuple[ResolvedRuntimeSource, dict[str, str], str | None]:
-        parent_meta = await self._meta_store.get(spec.parent_session_id)
+    async def capabilities(self, parent_session_id: str, mode: PermissionMode, search: str | None) -> dict[str, Any]:
+        parent = await self._meta_store.get(parent_session_id)
+        if parent is None:
+            raise InvalidAgentSelectionError("Parent session no longer exists")
         async with self._session_factory() as db:
-            settings = await SystemSettingRepository(db).get_all()
-            if parent_meta is None:
-                raise InvalidAgentSelectionError("Parent session no longer exists")
-            cfg = parent_meta
+            options = await list_agent_model_options(
+                db, enabled_drivers=self._drivers.engine_kinds, user_id=parent.user_id
+            )
+            return capability_listing(parent, mode, options, self._drivers, search)
+
+    async def resolve_child_source(self, parent_session_id: str, target: DelegateTaskTarget | None) -> DelegatedRuntime:
+        parent = await self._meta_store.get(parent_session_id)
+        if parent is None:
+            raise InvalidAgentSelectionError("Parent session no longer exists")
+        async with self._session_factory() as db:
+            cfg = parent
+            if target is not None:
+                options = await list_agent_model_options(
+                    db, enabled_drivers=self._drivers.engine_kinds, user_id=parent.user_id
+                )
+                cfg = select_child_config(parent, target, options)
             source = await resolve_session_runtime_source(
                 db,
                 source_kind=cfg.source_kind,
+                user_id=parent.user_id,
                 agent_id=cfg.agent_id,
                 provider_id=cfg.provider_id,
                 credential_type=cfg.credential_type,
@@ -264,6 +301,22 @@ class DriverDelegatedSessionRunner:
                 state_namespace=cfg.state_namespace,
                 model=cfg.model,
             )
-            if source.source_kind == "direct" and source.engine_kind not in self._drivers.engine_kinds:
-                raise InvalidAgentSelectionError(f"direct connection requires enabled engine {source.engine_kind!r}")
-            return source, settings, cfg.model or source.model
+            driver = self._drivers.get(source.engine_kind)
+            if driver is None or source.engine_kind != cfg.engine_kind:
+                raise InvalidAgentSelectionError(f"Engine {cfg.engine_kind!r} is unavailable or the binding changed")
+            effort = cfg.reasoning_effort
+            if target and effort:
+                cap = evaluate_agent_model_capability(
+                    provider_id=cfg.provider_id, model=cfg.model, entry_binding=source.pricing.entry_binding
+                )
+                if cap.reasoning_efforts_known and effort not in cap.allowed_reasoning_efforts:
+                    if target.reasoning_effort:
+                        raise InvalidAgentSelectionError(f"Unsupported reasoning effort {effort!r} for {cfg.model!r}")
+                    effort = None
+            settings = await SystemSettingRepository(db).get_all()
+            return DelegatedRuntime(
+                source,
+                driver.capabilities,
+                effort,
+                get_explicit_cli_paths_from_settings(settings).get(source.engine_kind),
+            )
