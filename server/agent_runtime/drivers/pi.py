@@ -350,6 +350,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         self._spec = spec
         self._cli_path = cli_path
         self._explicit_key_ref = False
+        self._allow_project_extensions = False
         self._process: asyncio.subprocess.Process | None = None
         self._temp_dir: Path | None = None
         self._agent_dir: Path | None = None
@@ -509,6 +510,8 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         ]
         if self._spec.role == "probe":
             cli_args.extend(["--no-builtin-tools", "--no-extensions"])
+        elif not self._allow_project_extensions:
+            cli_args.append("--no-extensions")
 
         if api_binding is not None:
             cli_args.extend(["--provider", _PI_CUSTOM_PROVIDER_ID])
@@ -542,20 +545,23 @@ class PiSessionHandle(SubprocessSessionHandleBase):
             data_root=self._spec.data_root,
         )
 
-        if self._spec.api_binding is not None and self._spec.api_binding.api_key.strip():
+        if self._spec.role != "probe":
             version = await probe_cli_version(
                 cli_path, await asyncio.to_thread(build_agent_cli_env), timeout_seconds=5.0
             )
             match = re.search(r"\bv?([0-9]+)[.]([0-9]+)[.][0-9]+\b", version or "")
             if match:
-                # Pi 0.77 introduced explicit environment variable references.
-                self._explicit_key_ref = (int(match[1]), int(match[2])) >= (0, 77)
+                parsed_version = (int(match[1]), int(match[2]))
+                self._explicit_key_ref = parsed_version >= (0, 77)
+                self._allow_project_extensions = parsed_version >= (0, 79)
             else:
-                logger.warning(
-                    "Unable to parse Pi CLI version from %r; assuming modern explicit env-ref syntax",
-                    cli_path,
-                )
+                if self._spec.api_binding is not None and self._spec.api_binding.api_key.strip():
+                    logger.warning(
+                        "Unable to parse Pi CLI version from %r; assuming modern explicit env-ref syntax",
+                        cli_path,
+                    )
                 self._explicit_key_ref = True
+                self._allow_project_extensions = False
         cli_args, env = await run_sync_transaction(self._prepare_runtime_files_and_env)
         cmd = [cli_path, *cli_args]
 

@@ -642,7 +642,10 @@ async def test_pi_driver_extension_injection_anti_shadowing_and_isolation(
     assert "AUTH_PASSWORD" not in captured["env"]
     assert "DATABASE_URL" not in captured["env"]
     assert "KLING_API_KEY" not in captured["env"]
-    assert "--no-extensions" not in captured["args"]
+    if version == "1.10.0":
+        assert "--no-extensions" not in captured["args"]
+    else:
+        assert "--no-extensions" in captured["args"]
     assert captured["env"]["ARCREEL_PI_API_KEY"] == "sk-pi-gateway-secret"
     provider = json.loads(captured["models_text"])["providers"]["arcreel"]
     assert provider["api"] == "openai-completions"
