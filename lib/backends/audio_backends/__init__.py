@@ -36,6 +36,7 @@ __all__ = [
 ]
 
 from lib.backends.audio_backends.ark_agent_plan import ArkAgentPlanAudioBackend
+from lib.backends.audio_backends.breezeblue import BreezeBlueAudioBackend
 from lib.backends.audio_backends.dashscope import DashScopeAudioBackend
 from lib.backends.audio_backends.dashscope_speech_synthesizer import DashScopeSpeechSynthesizerBackend
 from lib.backends.audio_backends.gemini import GeminiAudioBackend
@@ -43,12 +44,14 @@ from lib.backends.audio_backends.grok import GrokAudioBackend
 from lib.backends.audio_backends.minimax import MiniMaxAudioBackend
 from lib.backends.providers import (
     PROVIDER_ARK_AGENT_PLAN,
+    PROVIDER_BREEZEBLUE,
     PROVIDER_DASHSCOPE,
     PROVIDER_GEMINI,
     PROVIDER_GROK,
     PROVIDER_MINIMAX,
 )
 
+register_backend(PROVIDER_BREEZEBLUE, BreezeBlueAudioBackend)
 register_backend(PROVIDER_DASHSCOPE, DashScopeAudioBackend)
 register_backend(PROVIDER_MINIMAX, MiniMaxAudioBackend)
 register_backend(PROVIDER_GEMINI, GeminiAudioBackend)

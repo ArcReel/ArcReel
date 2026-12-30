@@ -305,6 +305,18 @@ def endpoint_profile(
             return AudioCapabilities(voices=DASHSCOPE_VOICES if model == _QWEN3_TTS_FLASH else ())
         case "dashscope-speech-synthesizer":
             return AudioCapabilities(voices=voices_for_model(model), supports_speed=True, speed_bounds=(0.5, 2.0))
+        case "breezeblue-tts":
+            return AudioCapabilities(
+                supported_voice_sources=frozenset(
+                    {VoiceSourceKind.PRESET, VoiceSourceKind.DESIGN, VoiceSourceKind.REFERENCE}
+                ),
+                supports_dynamic_voices=True,
+                supports_speed=True,
+                speed_bounds=(0.5, 2.0),
+                supports_direction=True,
+                supports_paralinguistic_tags=True,
+                max_reference_audio_count=1,
+            )
         case "grok-tts":
             return AudioCapabilities(
                 voices=GROK_VOICES,

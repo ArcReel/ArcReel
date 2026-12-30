@@ -124,6 +124,7 @@ _DASHSCOPE_AUDIO_ENDPOINTS = ("dashscope-tts", "dashscope-speech-synthesizer")
 _specs += [_audio_spec("dashscope", endpoint, endpoint) for endpoint in _DASHSCOPE_AUDIO_ENDPOINTS]
 _specs += [
     _audio_spec("minimax", "minimax-tts"),
+    _audio_spec("breezeblue", "breezeblue-tts"),
     _audio_spec("grok", "grok-tts"),
     _audio_spec("ark-agent-plan", "ark-agent-plan-tts"),
     *(_audio_spec(provider_id, "gemini-tts", _GEMINI_REGISTRY_BACKEND) for provider_id in _GEMINI_BACKEND_TYPES),

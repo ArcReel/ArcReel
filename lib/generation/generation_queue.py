@@ -42,9 +42,10 @@ from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPES
 from lib.project.asset_types import ASSET_SPECS
 from lib.project.focus import WindowSource
 from lib.project.project_change_hints import current_origin
-from lib.project.project_manager import ProjectManager
+from lib.project.project_manager import ProjectManager, get_project_manager
 from lib.project.project_migration_guard import assert_project_migration_ok
 from lib.script.shot_models import resolve_grid_spec
+from lib.speech.voice_preview import discard_voice_upload
 from lib.telemetry.client import telemetry
 
 if TYPE_CHECKING:
@@ -638,7 +639,6 @@ class GenerationQueue:
         self, project_name: str, payload: dict[str, Any], task_id: str, *, action: Literal["pin", "release"]
     ) -> None:
         from lib.edit_timeline.store import EditTimelineStore
-        from lib.project.project_manager import get_project_manager
 
         timeline_id, revision = payload.get("timeline_id"), payload.get("revision")
         if not isinstance(timeline_id, str) or not isinstance(revision, int):
@@ -671,6 +671,17 @@ class GenerationQueue:
         if telemetry.enabled and repo.terminal_tasks:
             await record_terminal_tasks(repo.terminal_tasks, self._project_manager)
         # 所有终态（含取消、级联失败、重启中断）在任务事务提交后才释放引用。
+        for task in repo.terminal_tasks:
+            if task["task_type"] != "voice_sample":
+                continue
+            payload = task["payload_json"] or {}
+            if payload.get("voice_source_kind") == "reference" and (staged := payload.get("reference_audio_path")):
+                try:
+                    projects = self._project_manager or get_project_manager()
+                    directory = await asyncio.to_thread(projects.get_project_path, task["project_name"])
+                    await run_sync_transaction(discard_voice_upload, directory, staged)
+                except Exception:
+                    logger.exception("无法清理声音样例临时录音 task_id=%s", task["task_id"])
         for project, task_id, payload in repo.finished_renders:
             try:
                 await run_noninterruptible_async(

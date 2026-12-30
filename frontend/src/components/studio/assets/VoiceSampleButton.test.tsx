@@ -72,6 +72,51 @@ describe("VoiceSampleButton", () => {
     useConfigStatusStore.setState({ availableMediaTypes: [] });
   });
 
+  it("keeps the preset-only dialog compact even when the character has a voice style", async () => {
+    mockVoiceSampleEnqueue();
+    render(<VoiceSampleButton projectName="demo" characterName="艾莉" voiceStyle="温柔低沉" onSaved={vi.fn()} />);
+    await openSampleModal();
+    expect(screen.queryByRole("button", { name: "音色设计" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "声音克隆" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("演绎指导（可选）")).not.toBeInTheDocument();
+  });
+
+  it.each(["design", "preset", "reference"])("uses the active %s fields and clears an outdated preview", async (mode) => {
+    const { generate, task } = mockVoiceSampleEnqueue();
+    vi.mocked(API.getAudioBackendVoices).mockResolvedValue({
+      configured: true,
+      provider_id: "breezeblue",
+      model: "breeze-tts-2",
+      supported_voice_sources: ["design", "preset", "reference"],
+      supports_direction: true,
+      voices: [{ id: "V", label: "Blue · personal" }],
+    });
+    render(<VoiceSampleButton projectName="demo" characterName="艾莉" voiceStyle="温柔低沉" onSaved={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /用 TTS 生成参考音频/ }));
+    expect(await screen.findByLabelText("音色描述")).toHaveValue("温柔低沉");
+    expect(screen.getByRole("button", { name: "音色设计" })).toHaveAttribute("aria-pressed", "true");
+    const clip = new File(["sample"], "voice.wav", { type: "audio/wav" });
+    if (mode === "reference") {
+      fireEvent.click(screen.getByRole("button", { name: "声音克隆" }));
+      fireEvent.change(screen.getByLabelText("参考录音"), { target: { files: [clip] } });
+    } else if (mode === "preset") {
+      fireEvent.click(screen.getByRole("button", { name: "预设音色" }));
+      fireEvent.change(screen.getByLabelText("演绎指导（可选）"), { target: { value: "轻声" } });
+    }
+    const sampleText = (screen.queryByLabelText("试听文案") as HTMLTextAreaElement | null)?.value ?? "";
+    await submitSample();
+    const selection = {
+      design: { voice_source_kind: mode, voice_description: "温柔低沉" },
+      reference: { voice_source_kind: mode, reference_audio: clip },
+      preset: { voice_source_kind: mode, voice: "V", direction: "轻声" },
+    }[mode];
+    expect(generate).toHaveBeenCalledWith("demo", "艾莉", sampleText, selection);
+    seedTaskState({ tasks: [{ ...task, status: "succeeded", result: { file_path: "audio/preview.wav" } }] });
+    expect(await screen.findByRole("button", { name: "确认并保存" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: mode === "design" ? "声音克隆" : "音色设计" }));
+    expect(screen.queryByRole("button", { name: "确认并保存" })).not.toBeInTheDocument();
+  });
+
   it("keeps cancel disabled after the enqueue request resolves but before the task row lands in the store", async () => {
     setAudioConfigured(true);
     vi.spyOn(API, "getAudioBackendVoices").mockResolvedValue({

@@ -35,7 +35,7 @@ from lib.speech.narration_config import (
     TTS_SPEED_FIELD,
     TTS_VOICE_FIELD,
 )
-from lib.video_runtime.audio import AudioRuntime, assemble_audio
+from lib.video_runtime.audio import AudioRuntime, assemble_audio, voice_options
 from server.services.admission.asset_prompt_preview import render_asset_prompt
 from server.services.admission.image_references import (
     check_grid_image_limit,
@@ -456,6 +456,8 @@ async def _resolve_audio_capabilities(
     try:
         target = await AudioRuntime(services.capabilities).resolve(project)
         backend = await assemble_audio(target.spec)
+        profile = backend.audio_capabilities()
+        voices, voices_unavailable = await voice_options(backend, profile)
     except ModelNotInCatalogError as exc:
         return {
             "configured": False,
@@ -485,16 +487,17 @@ async def _resolve_audio_capabilities(
             "problem": {"code": "capabilities_unresolved", "detail": str(exc)},
             **base,
         }
-    try:
-        voices = await asyncio.wait_for(backend.list_voices(), timeout=10)
-    except Exception:
-        voices = list(backend.audio_capabilities().voices)
     return {
         "configured": True,
         "provider_id": target.provider_id,
         "model": backend.model,
         "capabilities": sorted(cap.value for cap in backend.capabilities),
-        "voices": [{"id": v.id, "label": i18n_message(v.label)} for v in voices],
+        "supported_voice_sources": sorted(profile.supported_voice_sources),
+        "supports_direction": profile.supports_direction,
+        "voices_unavailable": voices_unavailable,
+        "voices": [
+            {"id": v.id, "label": v.label if profile.supports_dynamic_voices else i18n_message(v.label)} for v in voices
+        ],
         **base,
     }
 
@@ -505,7 +508,7 @@ async def get_model_capabilities(
     _caller: CallerContext,
     services: Services,
 ) -> ToolOutcome[dict[str, Any]]:
-    """统一查询项目图像/视频/宫格/音频模型能力与可用音色（只读，不调用供应商）。"""
+    """统一查询项目图像/视频/宫格/音频模型能力与可用音色（动态音色会读取供应商目录）。"""
     media_type = request.value.media_type
     try:
         project = await asyncio.to_thread(services.projects.load_project, scope.project_name)

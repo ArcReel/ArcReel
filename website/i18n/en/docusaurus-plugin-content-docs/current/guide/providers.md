@@ -27,6 +27,7 @@ Each connection profile under a vendor stores its own credentials, billing mode,
 | Volcengine Ark (Pay-as-you-go) | Text, image, video | Metered | OpenAI Chat | No |
 | Volcengine Ark Agent Plan | Text, image, video, audio | Subscription | Anthropic, OpenAI Chat | No |
 | Volcengine Ark Coding Plan | Text | Subscription | Anthropic, OpenAI Chat | No |
+| BreezeBlue | Audio | Metered | No | No |
 | Grok | Text, image, video, audio | Metered | OpenAI Chat | Yes |
 | OpenAI | Text, image, decision | Metered | OpenAI Responses, OpenAI Chat | Yes |
 | Anthropic | Text | Metered | Anthropic | Yes |
@@ -110,12 +111,14 @@ Click a model row to open its settings drawer and expand advanced options. All c
 
 ### Voiceover (TTS) model notes {#tts-models}
 
-ArcReel supports Alibaba DashScope (Qwen TTS and qwen-audio TTS), MiniMax, Gemini (AI Studio and Vertex AI), Grok, Volcengine Ark Agent Plan (Doubao TTS 2.0), and compatible custom TTS endpoints.
+ArcReel supports Alibaba DashScope (Qwen TTS and qwen-audio TTS), MiniMax, Gemini (AI Studio and Vertex AI), BreezeBlue, Grok, Volcengine Ark Agent Plan (Doubao TTS 2.0), and compatible custom TTS endpoints.
 
 - **Audition a voice.** In global default models or the Voice tab of project settings, select a voice and click **Audition**. This uses your unsaved settings without creating a project task. Your provider may charge for synthesis. Models that support direction show a field for tone or pacing. You can refresh dynamic voice lists.
 - **Narration and subtitles.** ArcReel sends event tags such as `[叹气]`, `[笑]`, and `(laugh)` to the speech model unchanged. Their effect depends on the model. Subtitle previews and the editable bundle’s JSON, WebVTT, and SRT files omit these tags and retain ordinary parenthetical notes.
-- **Voice lists.** The dropdown lists voices only when official documentation confirms compatibility with that exact model ID. DashScope, MiniMax, Ark Agent Plan, and custom providers also accept manually entered voice IDs such as cloned voices. Switching the default TTS model clears narration speed and resets the voice to the new model's first suggested voice.
-- **Narration speed ranges.** DashScope qwen-audio and Ark Agent Plan Doubao 2.0 accept `0.5` to `2.0`. Grok TTS accepts `0.7` to `1.5`. Out-of-range values fail before submission at zero cost.
+- **Voice lists.** Static lists include voices only when official documentation confirms compatibility with that exact model ID. DashScope, MiniMax, Ark Agent Plan, and custom providers also accept manually entered voice IDs such as cloned voices. Switching the default TTS model clears narration speed and resets the voice to the new model's first suggested voice.
+- **Narration speed ranges.** BreezeBlue, DashScope qwen-audio and Ark Agent Plan Doubao 2.0 accept `0.5` to `2.0`. Grok TTS accepts `0.7` to `1.5`. Out-of-range values fail before submission at zero cost.
+- **BreezeBlue narration.** Enter your [BreezeBlue](https://docs.breezeblue.ai) API key in provider settings. The default base URL is `https://api.breeze.blue`. For a proxy, change the URL or select the `breezeblue-tts` endpoint for `breeze-tts-2` under a custom provider. Select a built-in voice or a personal voice saved in your account, add optional direction and audition it.
+- **BreezeBlue character samples.** Click **Generate with TTS** under character reference audio. If the character has a voice style, **Voice design** opens with that description filled in. You can also choose **Preset voice** to read your text or **Voice cloning** to upload a recording you have permission to use (WAV, MP3, M4A or FLAC, at least 3 seconds, up to 5 MB). The provider chooses the words for a clone preview. Listen, then confirm to use the 2–10 second clip as character reference audio. Design and cloning leave no saved voice in your provider account.
 - **DashScope endpoints.** Qwen TTS (`qwen3-tts`) and qwen-audio TTS (`qwen-audio-3.0-tts`, `qwen-audio-3.1-tts`) use separate endpoints with non-interchangeable voices, and each qwen-audio model uses its own voice list. ArcReel prefills the speech synthesis endpoint for Flash and Plus models. It leaves the endpoint blank for Next models such as `qwen-audio-3.1-tts-next` and skips them during automatic sync.
 - **Ark Agent Plan TTS.** Reuses the configured Agent Plan API key without extra AK/SK credentials and supports Doubao 2.0 voices only (not 1.0 voices).
 

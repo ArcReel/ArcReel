@@ -27,6 +27,7 @@ sidebar_position: 6
 | 火山方舟（按量付费） | 文本、图片、视频 | 按量付费 | OpenAI Chat | 不支持 |
 | 火山方舟 Agent Plan | 文本、图片、视频、配音 | 套餐 / 订阅 | Anthropic、OpenAI Chat | 不支持 |
 | 火山方舟 Coding Plan | 文本 | 套餐 / 订阅 | Anthropic、OpenAI Chat | 不支持 |
+| BreezeBlue | 配音 | 按量付费 | 不支持 | 不支持 |
 | Grok | 文本、图片、视频、配音 | 按量付费 | OpenAI Chat | 支持 |
 | OpenAI | 文本、图片、决策 | 按量付费 | OpenAI Responses、OpenAI Chat | 支持 |
 | Anthropic | 文本 | 按量付费 | Anthropic | 支持 |
@@ -110,12 +111,14 @@ sidebar_position: 6
 
 ### 旁白配音（TTS）模型要点 {#tts-models}
 
-ArcReel 支持阿里百炼（Qwen TTS 与 qwen-audio TTS）、MiniMax、Gemini（AI Studio 与 Vertex AI）、Grok、火山方舟 Agent Plan（豆包语音合成模型 2.0）及兼容的自定义 TTS 接口。
+ArcReel 支持阿里百炼（Qwen TTS 与 qwen-audio TTS）、MiniMax、Gemini（AI Studio 与 Vertex AI）、BreezeBlue、Grok、火山方舟 Agent Plan（豆包语音合成模型 2.0）及兼容的自定义 TTS 接口。
 
 - **试听旁白**。在全局默认模型或项目设置的「配音」中，选择音色后点击「试听」。试听采用当前未保存的设置，不会创建项目任务。供应商可能收取合成费用。支持演绎指导的模型可填写语气或节奏，支持动态音色的模型可刷新音色列表。
 - **旁白与字幕**。旁白中的 `[叹气]`、`[笑]`、`(laugh)` 等事件标签会原样交给语音模型，实际效果取决于模型。字幕预览与可编辑下载包中的 JSON、WebVTT 和 SRT 字幕会省略这些标签，保留普通括号注释。
-- **音色列表**。下拉框只列出官方确认适用于该精确型号的常用音色。未列出音色时，百炼、MiniMax、方舟 Agent Plan 和自定义供应商仍可手填自定义音色 ID（如复刻音色），切换默认 TTS 模型时会清空配音语速并重置为新模型的首个建议音色。
-- **语速范围**。阿里百炼 qwen-audio 端点与火山方舟 Agent Plan 豆包 2.0 端点支持 `0.5` 到 `2.0` 倍速，Grok TTS 支持 `0.7` 到 `1.5` 倍速。超出范围的任务会在提交前拒绝，不产生费用。
+- **音色列表**。静态列表只列出官方确认适用于该型号的常用音色。未列出音色时，百炼、MiniMax、方舟 Agent Plan 和自定义供应商仍可手填自定义音色 ID（如复刻音色），切换默认 TTS 模型时会清空配音语速并重置为新模型的首个建议音色。
+- **语速范围**。BreezeBlue、阿里百炼 qwen-audio 端点与火山方舟 Agent Plan 豆包 2.0 端点支持 `0.5` 到 `2.0` 倍速，Grok TTS 支持 `0.7` 到 `1.5` 倍速。超出范围的任务会在提交前拒绝，不产生费用。
+- **BreezeBlue 旁白**。在供应商设置中填写 [BreezeBlue](https://docs.breezeblue.ai) API Key，默认接口地址为 `https://api.breeze.blue`。使用代理时可改地址，或在自定义供应商中为 `breeze-tts-2` 选择 `breezeblue-tts` 端点。音色列表包含预设音色和账户已保存的个人音色。选择后可填写演绎指导并试听。
+- **BreezeBlue 角色样本**。在角色参考音频中点击「用 TTS 生成参考音频」。角色已有音色描述时，弹窗默认进入「音色设计」并带入描述。也可选择「预设音色」朗读文案，或在「声音克隆」中上传获授权的 WAV、MP3、M4A 或 FLAC 录音（至少 3 秒，最大 5 MB）。克隆试听由供应商生成，不能指定台词。试听满意后点击「确认并保存」，将 2～10 秒的样本设为角色参考音频。设计与克隆不会在供应商账户中保存音色。
 - **百炼端点区分**。Qwen TTS（`qwen3-tts`）与 qwen-audio TTS（`qwen-audio-3.0-tts`、`qwen-audio-3.1-tts`）分别使用独立端点，两者音色不通用，且 qwen-audio 各型号音色各自独立。ArcReel 为 qwen-audio 的 Flash 和 Plus 型号预填语音合成端点，遇到 `qwen-audio-3.1-tts-next` 等 Next 型号时留空，自动同步会跳过这些型号。
 - **方舟 Agent Plan 语音**。直接复用已配置的 Agent Plan API Key，无需额外配置 AK/SK，仅支持豆包语音合成模型 2.0 音色（不支持 1.0 音色）。
 

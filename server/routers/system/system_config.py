@@ -54,7 +54,7 @@ from lib.infra.httpx_shared import get_http_client
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.market.sources import PROXY_PREFIX_SETTING
 from lib.speech.narration_config import parse_tts_backend
-from lib.video_runtime.audio import assemble_audio, default_narration_tts, resolve_audio_spec_for_model
+from lib.video_runtime.audio import assemble_audio, default_narration_tts, resolve_audio_spec_for_model, voice_options
 from lib.video_runtime.text import inspect_text_model_capabilities, run_text_model_test
 from server.http.auth import reject_embedded_agent
 from server.http.dependencies import get_config_service
@@ -628,7 +628,7 @@ async def get_tts_model_capabilities(
     if profile.supports_dynamic_voices:
         try:
             audio = await _resolve_settings_audio(*pair)
-            voices = await asyncio.wait_for(audio.list_voices(), timeout=10)
+            voices, voices_unavailable = await voice_options(audio, profile)
         except Exception:
             # 保留静态能力，让用户能重试或手填已有音色。
             voices_unavailable = True

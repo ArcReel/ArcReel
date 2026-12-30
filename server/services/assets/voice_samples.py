@@ -9,23 +9,33 @@
 
 import asyncio
 import logging
-from typing import Any
+from pathlib import Path
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from lib.artifacts.formal_write import project_metadata_lock
-from lib.backends.voice_sources import PresetVoice
+from lib.backends.voice_sources import AudioReferenceClip, DesignedVoice, PresetVoice, ReferenceVoice, VoiceSource
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.resolver import NoAvailableProviderError
 from lib.generation.asset_admission import AssetResourceBusy, AssetTarget, idle_asset_write
 from lib.generation.generation_queue import ActiveTaskRequestConflict
 from lib.generation.generation_queue_client import TaskSpec
 from lib.i18n import _ as i18n_message
-from lib.infra.async_thread import run_sync_transaction
+from lib.infra.api_errors import BadRequestError
+from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.path_safety import safe_exists, safe_join
 from lib.project.asset_types import resolve_asset_key, validate_asset_name
 from lib.project.project_change_hints import build_change_label, emit_project_change_batch, project_change_source
 from lib.project.project_manager import ProjectManager
+from lib.speech.audio_utils import probe_audio_duration_seconds
+from lib.speech.voice_preview import (
+    REFERENCE_MAX_BYTES,
+    REFERENCE_MIME,
+    discard_voice_upload,
+    stage_voice_upload,
+    staged_voice_path,
+)
 from lib.video_runtime.audio import AudioRuntime
 from server.services.runtime import (
     CallerContext,
@@ -41,25 +51,96 @@ from server.services.runtime import (
 VOICE_SAMPLE_TEXT_MAX_LENGTH = 200
 
 
-class GenerateCharacterVoiceSampleRequest(BaseModel):
+class VoiceSampleInput(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    character_name: str = Field(min_length=1, description="目标角色名")
-    voice: str = Field(
-        min_length=1,
-        description="音色 ID（可先调用 get_model_capabilities(media_type='audio') 查询当前音频模型可用音色）",
+    voice_source_kind: Literal["preset", "design", "reference"] = "preset"
+    voice: str | None = Field(default=None, description="预设音色 ID，preset 必填")
+    voice_description: str | None = Field(
+        default=None, max_length=2000, description="设计音色的描述，省略时使用角色 voice_style"
+    )
+    direction: str | None = Field(default=None, max_length=1000, description="预设音色的演绎指导")
+    reference_audio_path: str | None = Field(
+        default=None, description="克隆用的项目内音频相对路径，至少 3 秒，最大 5 MB"
     )
     text: str = Field(
-        min_length=1,
-        max_length=VOICE_SAMPLE_TEXT_MAX_LENGTH,
-        description=f"试听台词文本（1-{VOICE_SAMPLE_TEXT_MAX_LENGTH} 字符）",
+        default="", description="试听台词，预设与设计模式必填，最多 200 字。克隆模式由供应商生成试听片段。"
     )
+
+
+class GenerateCharacterVoiceSampleRequest(VoiceSampleInput):
+    character_name: str = Field(min_length=1, description="目标角色名")
+
+
+def _read_reference(project_dir: Path, relative: str) -> tuple[str, bytes]:
+    if Path(relative).is_absolute():
+        raise ValueError
+    path = safe_join(project_dir, relative, require_file=True)
+    suffix = path.suffix.lower()
+    if suffix not in REFERENCE_MIME or path.stat().st_size > REFERENCE_MAX_BYTES:
+        raise ValueError
+    return suffix, path.read_bytes()
+
+
+async def voice_sample_payload(
+    value: VoiceSampleInput,
+    character: dict,
+    project_dir: Path,
+    upload: tuple[str, bytes] | None = None,
+) -> dict[str, Any]:
+    """入队时冻结描述和录音。队列只持有项目相对路径，不保存上传内容。"""
+    kind = value.voice_source_kind
+    if kind != "reference" and not value.text.strip():
+        raise BadRequestError("prompt_text_empty")
+    if len(value.text.strip()) > VOICE_SAMPLE_TEXT_MAX_LENGTH:
+        raise BadRequestError("voice_sample_text_too_long", max_length=VOICE_SAMPLE_TEXT_MAX_LENGTH)
+    direction = (value.direction or "").strip()
+    if direction and kind != "preset":
+        raise BadRequestError("narration_tts_direction_unsupported")
+    if kind == "preset":
+        voice = (value.voice or "").strip()
+        if not voice:
+            raise BadRequestError("voice_sample_voice_required")
+        return {"voice": voice, **({"direction": direction} if direction else {})}
+    if kind == "design":
+        description = (value.voice_description or character.get("voice_style") or "").strip()
+        if not description:
+            raise BadRequestError("voice_sample_description_required")
+        return {"voice_source_kind": kind, "voice_description": description}
+
+    try:
+        suffix, content = upload or await asyncio.to_thread(
+            _read_reference, project_dir, value.reference_audio_path or ""
+        )
+        if suffix not in REFERENCE_MIME or len(content) > REFERENCE_MAX_BYTES:
+            raise ValueError
+        duration = await probe_audio_duration_seconds(content, suffix)
+        if duration is None or duration < 3:
+            raise ValueError
+    except (ValueError, OSError) as exc:
+        raise BadRequestError("voice_sample_reference_invalid") from exc
+    staged = await run_sync_transaction(stage_voice_upload, project_dir, suffix, content)
+    return {"voice_source_kind": kind, "reference_audio_path": staged}
+
+
+def sample_source(project_dir: Path, payload: dict[str, Any]) -> VoiceSource:
+    match payload.get("voice_source_kind", "preset"):
+        case "design":
+            return DesignedVoice(payload["voice_description"])
+        case "reference":
+            path = staged_voice_path(project_dir, payload["reference_audio_path"])
+            return ReferenceVoice((AudioReferenceClip(path),))
+        case "preset":
+            return PresetVoice(payload.get("voice") or "")
+        case _:
+            raise ValueError("Invalid voice source")
 
 
 class GenerateCharacterVoiceSampleResult(BaseModel):
     character_name: str
     task_id: str
-    voice: str
+    voice: str | None
+    voice_source_kind: str
     text: str
     deduped: bool = False
     confirmed: bool = False
@@ -89,27 +170,17 @@ async def generate_character_voice_sample(
 ) -> ToolOutcome[GenerateCharacterVoiceSampleResult]:
     value = request.value
     text = value.text.strip()
-    if not text:
-        return tool_problem("试听台词文本不能为空", code="prompt_text_empty")
-    try:
-        voice = PresetVoice(value.voice).voice_id
-    except ValueError:
-        return tool_problem(
-            "音色 ID 不能为空；请先调用 get_model_capabilities(media_type='audio') 查询可用音色",
-            code="voice_sample_voice_required",
-            action="get_model_capabilities",
-        )
 
-    def _load() -> tuple[dict[str, Any], str]:
+    def _load() -> tuple[dict[str, Any], str, Path]:
         project = services.projects.load_project(scope.project_name)
         char_name = validate_asset_name(value.character_name)
         canonical = resolve_asset_key(project.get("characters"), char_name)
         if canonical is None:
             raise KeyError(char_name)
-        return project, canonical
+        return project, canonical, services.projects.get_project_path(scope.project_name)
 
     try:
-        project, char_name = await asyncio.to_thread(_load)
+        project, char_name, project_dir = await asyncio.to_thread(_load)
     except ValueError:
         return tool_problem(f"角色名不合法: {value.character_name!r}", code="asset_invalid_name")
     except KeyError:
@@ -143,12 +214,18 @@ async def generate_character_voice_sample(
         return tool_error("generate_character_voice_sample", exc)
 
     try:
+        payload = await voice_sample_payload(value, project["characters"][char_name], project_dir)
+    except BadRequestError as exc:
+        return tool_problem(i18n_message(exc.key, max_length=VOICE_SAMPLE_TEXT_MAX_LENGTH), code=exc.key)
+
+    enqueued: dict[str, Any] = {}
+    try:
         spec = TaskSpec.from_request(
             task_type="voice_sample",
             media_type="audio",
             resource_id=char_name,
-            prompt=text,
-            extra_payload={"voice": voice},
+            prompt=text or char_name,
+            extra_payload=payload,
             source="agent",
         )
         enqueued = await services.queue.enqueue_task(
@@ -170,12 +247,16 @@ async def generate_character_voice_sample(
         )
     except Exception as exc:
         return tool_error("generate_character_voice_sample", exc)
+    finally:
+        if (not enqueued or enqueued.get("deduped")) and (staged := payload.get("reference_audio_path")):
+            await run_noninterruptible_sync(discard_voice_upload, project_dir, staged)
 
     return ToolOutcome(
         value=GenerateCharacterVoiceSampleResult(
             character_name=char_name,
             task_id=str(enqueued["task_id"]),
-            voice=voice,
+            voice=payload.get("voice"),
+            voice_source_kind=value.voice_source_kind,
             text=text,
             deduped=bool(enqueued.get("deduped", False)),
             confirmed=False,
@@ -317,7 +398,7 @@ async def confirm_character_voice_sample(
 
 def generate_character_voice_sample_summary(value: GenerateCharacterVoiceSampleResult) -> str:
     return (
-        f"已提交角色「{value.character_name}」声音样例候选任务（task_id={value.task_id}，voice={value.voice}）；"
+        f"已提交角色「{value.character_name}」声音样例候选任务（task_id={value.task_id}，voice={value.voice or value.voice_source_kind}）；"
         "尚未绑定角色参考音频，待试听确认后调用 confirm_character_voice_sample 采用。"
     )
 

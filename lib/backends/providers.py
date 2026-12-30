@@ -12,6 +12,7 @@ from arcreel_catalog_core import DecisionFacts, MediaType
 PROVIDER_GEMINI = "gemini"
 PROVIDER_ARK = "ark"
 PROVIDER_ARK_AGENT_PLAN = "ark-agent-plan"
+PROVIDER_BREEZEBLUE = "breezeblue"
 PROVIDER_GROK = "grok"
 PROVIDER_OPENAI = "openai"
 PROVIDER_VIDU = "vidu"

@@ -184,6 +184,7 @@ def _official_hosts() -> dict[str, str]:
         "anthropic": "api.anthropic.com",
         "dashscope": "dashscope.aliyuncs.com dashscope-intl.aliyuncs.com",
         "ark": "ark.cn-beijing.volces.com",
+        "breezeblue": "api.breeze.blue",
         "grok": "api.x.ai",
         "deepseek": "api.deepseek.com",
         "vidu": "api.vidu.cn api.vidu.com",

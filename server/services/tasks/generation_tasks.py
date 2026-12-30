@@ -49,7 +49,7 @@ from lib.artifacts.visual_artifact_provenance import (
     project_basis_records_asset_names,
     project_basis_style_description,
 )
-from lib.backends.voice_sources import PresetVoice
+from lib.backends.voice_sources import PresetVoice, ReferenceVoice
 from lib.config.resolver import video_bucket_for_generation_mode
 from lib.config.service import DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS
 from lib.db.base import DEFAULT_USER_ID
@@ -149,6 +149,7 @@ from lib.speech.narration_delivery import (
 from lib.speech.speech_artifact_provenance import build_video_duration_basis, with_staged_reference_audio
 from lib.speech.speech_composition import SpeechAdmissionError, admit_script_unit
 from server.services.admission.reference_admission import input_refusal_error
+from server.services.assets.voice_samples import sample_source
 from server.services.currency.video_artifact_currency import (
     VideoArtifactCommitter,
     complete_video_artifact_commit,
@@ -878,18 +879,14 @@ async def execute_character_voice_sample_task(
 ) -> dict[str, Any]:
     """为角色参考音频候选生成一段 TTS 试听样本（预览用，不写入角色资产）。
 
-    ``resource_id`` 是角色名；文本与音色显式来自 payload（``prompt`` = 待合成文本，
-    ``voice`` = 用户选定的音色 id），不回落任何全局旁白配置。生成产物须满足与
+    ``resource_id`` 是角色名；预设、设计或克隆参数来自入队快照，不回落全局旁白配置。生成产物须满足与
     参考音频上传同口径的校验（格式经落盘扩展名固定为 wav、时长 2-10 秒、≤15MB）；
     校验失败直接抛错让任务落 failed，不静默放行不合规样本。
     """
     character_name = validate_asset_name(resource_id)
     text = payload.get("prompt")
-    voice = payload.get("voice")
     if not isinstance(text, str) or not text.strip():
         raise ValueError("voice sample 任务需要非空 payload.prompt（待合成文本）")
-    if not isinstance(voice, str) or not voice.strip():
-        raise ValueError("voice sample 任务需要 payload.voice（音色 id）")
     if not task_id:
         raise ValueError("voice sample 任务需要 task_id")
 
@@ -908,10 +905,13 @@ async def execute_character_voice_sample_task(
 
     await get_generation_queue().refresh_running_request(task_id, project, ctx.audio.provider_model, None)
     sample_id = voice_sample_resource_id(character_name, task_id)
+    project_dir = await asyncio.to_thread(get_project_manager().get_project_path, project_name)
+    source = await asyncio.to_thread(sample_source, project_dir, payload)
     _, version = await generator.generate_audio_async(
-        text=text.strip(),
+        text="" if isinstance(source, ReferenceVoice) else text.strip(),
         resource_id=sample_id,
-        voice_source=PresetVoice(voice),
+        voice_source=source,
+        direction=payload.get("direction"),
         speed=None,
         task_id=task_id,
         target_resource=("characters", character_name),
@@ -939,7 +939,8 @@ async def execute_character_voice_sample_task(
         "resource_type": "audio",
         "resource_id": sample_id,
         "character_name": character_name,
-        "voice": voice.strip(),
+        "voice": source.voice_id if isinstance(source, PresetVoice) else None,
+        "voice_source_kind": source.kind,
         "duration_seconds": duration,
     }
 

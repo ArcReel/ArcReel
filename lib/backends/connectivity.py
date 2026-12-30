@@ -46,6 +46,7 @@ from lib.backends.probe_clients import (
     open_google_vertex_probe_client,
     open_openai_probe_client,
     openai_probe_extra_headers,
+    probe_breezeblue_connection,
     resolve_builtin_openai_base_url,
     validate_probe_base_url,
 )
@@ -426,6 +427,7 @@ BUILTIN_CONNECTIVITY_PROBES: dict[str, BuiltinProbeSpec] = {
     "gemini-vertex": BuiltinProbeSpec("list_models", _probe_gemini_vertex),
     "ark": BuiltinProbeSpec("list_tasks", _probe_ark),
     "ark-agent-plan": BuiltinProbeSpec("list_tasks", _probe_ark),
+    "breezeblue": BuiltinProbeSpec("list_models", probe_breezeblue_connection),
     "grok": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("grok")),
     "openai": BuiltinProbeSpec("list_models", _make_builtin_openai_probe("openai")),
     "anthropic": BuiltinProbeSpec("list_models", _make_builtin_anthropic_probe("anthropic")),

@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 import { Loader2, Mic, Pause, Play } from "lucide-react";
 import { enqueueCharacterVoiceSample } from "@/actions/generation";
 import { API } from "@/api";
+import type { VoiceSampleSelection } from "@/api/generation";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -19,7 +21,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAppStore } from "@/stores/app-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
 import { useTasksStore } from "@/stores/tasks-store";
-import { isTerminalStatus } from "@/types";
+import { isTerminalStatus, type VoiceSourceKind } from "@/types";
 import { isAssetBusy, useAssetBusy } from "./model/assetBusyGuard";
 import { useTrackWrite } from "./model/useAssetWrites";
 import { errMsg } from "@/utils/async";
@@ -34,6 +36,7 @@ interface VoiceOption {
 interface VoiceSampleButtonProps {
   projectName: string;
   characterName: string;
+  voiceStyle?: string;
   busy?: boolean;
   onSaved: () => Promise<unknown> | void;
 }
@@ -41,6 +44,7 @@ interface VoiceSampleButtonProps {
 export function VoiceSampleButton({
   projectName,
   characterName,
+  voiceStyle = "",
   busy = false,
   onSaved,
 }: VoiceSampleButtonProps) {
@@ -52,6 +56,13 @@ export function VoiceSampleButton({
   const [voicesConfigured, setVoicesConfigured] = useState(true);
   const [voices, setVoices] = useState<VoiceOption[]>([]);
   const [selectedVoice, setSelectedVoice] = useState("");
+  const [sources, setSources] = useState<VoiceSourceKind[]>([]);
+  const [mode, setMode] = useState<"design" | "preset" | "reference">("preset");
+  const [description, setDescription] = useState("");
+  const [reference, setReference] = useState<File | null>(null);
+  const [canDirect, setCanDirect] = useState(false);
+  const [direction, setDirection] = useState("");
+  const styleOnOpen = useRef("");
   const [text, setText] = useState("");
   const [taskId, setTaskId] = useState<string | null>(null);
   const [localSubmitting, setLocalSubmitting] = useState(false);
@@ -86,6 +97,10 @@ export function VoiceSampleButton({
       .then((res) => {
         if (controller.signal.aborted) return;
         setVoicesConfigured(res.configured);
+        const kinds = res.supported_voice_sources ?? ["preset"];
+        setSources(kinds);
+        setCanDirect(!!res.supports_direction);
+        setMode(kinds.includes("design") && styleOnOpen.current ? "design" : "preset");
         setVoices(res.voices);
         setSelectedVoice((prev) => prev || res.voices[0]?.id || "");
       })
@@ -107,6 +122,14 @@ export function VoiceSampleButton({
       useAppStore.getState().pushToast(t("voice_sample_resource_busy"), "error");
       return;
     }
+    styleOnOpen.current = voiceStyle.trim();
+    setDescription(styleOnOpen.current);
+    setMode("preset");
+    setSources([]);
+    setCanDirect(false);
+    setDirection("");
+    setReference(null);
+    setVoices([]);
     setText(t("voice_sample_text_default"));
     setSelectedVoice("");
     setTaskId(null);
@@ -117,6 +140,7 @@ export function VoiceSampleButton({
 
   const close = () => {
     if (generating || confirming) return;
+    setReference(null);
     setOpen(false);
   };
 
@@ -137,10 +161,24 @@ export function VoiceSampleButton({
     invalidateStalePreview();
   };
 
+  const tooLarge = !!reference && reference.size > 5 * 1024 * 1024;
+  const ready = !voicesLoading && voicesConfigured && (mode === "reference"
+    ? !!reference && !tooLarge
+    : !!text.trim() && !!(mode === "design" ? description : selectedVoice).trim());
+
   const handleGenerate = async () => {
     const trimmed = text.trim();
     const voice = selectedVoice.trim();
-    if (!trimmed || !voice || generating || confirming) return;
+    if (!ready || generating || confirming) return;
+    let selection: VoiceSampleSelection = voice;
+    if (mode === "reference") {
+      if (!reference) return;
+      selection = { voice_source_kind: mode, reference_audio: reference };
+    } else if (mode === "design") {
+      selection = { voice_source_kind: mode, voice_description: description.trim() };
+    } else if (direction.trim()) {
+      selection = { voice_source_kind: mode, voice, direction: direction.trim() };
+    }
     if (busy || isAssetBusy("voice", "character", projectName, characterName)) {
       useAppStore.getState().pushToast(t("voice_sample_resource_busy"), "error");
       return;
@@ -149,7 +187,7 @@ export function VoiceSampleButton({
     setTaskId(null);
     setIsPreviewPlaying(false);
     try {
-      const res = await enqueueCharacterVoiceSample(projectName, characterName, trimmed, voice);
+      const res = await enqueueCharacterVoiceSample(projectName, characterName, mode === "reference" ? "" : trimmed, selection);
       setTaskId(res.taskIds[0] ?? null);
     } catch (err) {
       useAppStore.getState().pushToast(errMsg(err), "error");
@@ -167,6 +205,7 @@ export function VoiceSampleButton({
     setConfirming(true);
     try {
       await track(API.confirmCharacterVoiceSample(projectName, characterName, taskId).then(() => onSaved()));
+      setReference(null);
       setOpen(false);
       setTaskId(null);
     } catch (err) {
@@ -211,34 +250,109 @@ export function VoiceSampleButton({
               <p className="text-sm text-muted-foreground">{t("voice_sample_not_configured_hint")}</p>
             ) : (
               <div className="flex flex-col gap-4">
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor={voiceFieldId}>{t("voice_sample_voice_label")}</Label>
-                  <NarrationVoiceInput
-                    id={voiceFieldId}
-                    value={selectedVoice}
-                    onChange={handleVoiceChange}
-                    voices={voices}
-                    loading={voicesLoading}
-                    disabled={voicesLoading || locked}
-                    aria-describedby={`${voiceFieldId}-hint`}
-                  />
-                  <p id={`${voiceFieldId}-hint`} className="text-xs text-muted-foreground">
-                    {voiceHint}
-                  </p>
-                </div>
-
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor={textFieldId}>{t("voice_sample_text_label")}</Label>
-                  <Textarea
-                    id={textFieldId}
-                    value={text}
-                    onChange={(e) => handleTextChange(e.target.value)}
-                    maxLength={VOICE_SAMPLE_TEXT_MAX_LENGTH}
-                    rows={3}
-                    disabled={locked}
-                  />
-                  <p className="text-xs text-muted-foreground">{t("voice_sample_text_hint")}</p>
-                </div>
+                {sources.includes("design") && (
+                  <div className="flex flex-wrap gap-1 rounded-lg bg-muted p-1">
+                    {(["design", "preset", "reference"] as const).filter((kind) => sources.includes(kind)).map((kind) => (
+                      <Button
+                        key={kind}
+                        size="sm"
+                        className="flex-1"
+                        variant={mode === kind ? "outline" : "ghost"}
+                        aria-pressed={mode === kind}
+                        disabled={locked}
+                        onClick={() => {
+                          if (mode === kind) return;
+                          setMode(kind);
+                          setReference(null);
+                          setTaskId(null);
+                          setIsPreviewPlaying(false);
+                        }}
+                      >
+                        {t(`voice_sample_${kind}`)}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+                {mode === "design" ? (
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor={voiceFieldId}>{t("voice_sample_description")}</Label>
+                    <Textarea
+                      id={voiceFieldId}
+                      value={description}
+                      disabled={locked}
+                      maxLength={2000}
+                      rows={3}
+                      onChange={(e) => {
+                        setDescription(e.target.value);
+                        invalidateStalePreview();
+                      }}
+                    />
+                  </div>
+                ) : mode === "reference" ? (
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor={voiceFieldId}>{t("voice_sample_recording")}</Label>
+                    <Input
+                      type="file"
+                      id={voiceFieldId}
+                      accept=".mp3,.wav,.m4a,.flac"
+                      aria-describedby={`${voiceFieldId}-hint`}
+                      disabled={locked}
+                      onChange={(e) => {
+                        setReference(e.target.files?.[0] ?? null);
+                        invalidateStalePreview();
+                      }}
+                    />
+                    <p id={`${voiceFieldId}-hint`} className={tooLarge ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
+                      {t("voice_sample_reference_hint")}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor={voiceFieldId}>{t("voice_sample_voice_label")}</Label>
+                    <NarrationVoiceInput
+                      id={voiceFieldId}
+                      value={selectedVoice}
+                      onChange={handleVoiceChange}
+                      voices={voices}
+                      loading={voicesLoading}
+                      disabled={voicesLoading || locked}
+                      aria-describedby={`${voiceFieldId}-hint`}
+                    />
+                    <p id={`${voiceFieldId}-hint`} className="text-xs text-muted-foreground">
+                      {voiceHint}
+                    </p>
+                  </div>
+                )}
+                {mode === "preset" && canDirect && (
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor={`${voiceFieldId}-direction`}>{t("tts_direction")}</Label>
+                    <Input
+                      id={`${voiceFieldId}-direction`}
+                      value={direction}
+                      disabled={locked}
+                      maxLength={1000}
+                      placeholder={t("tts_direction_hint")}
+                      onChange={(e) => {
+                        setDirection(e.target.value);
+                        invalidateStalePreview();
+                      }}
+                    />
+                  </div>
+                )}
+                {mode !== "reference" && (
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor={textFieldId}>{t("voice_sample_text_label")}</Label>
+                    <Textarea
+                      id={textFieldId}
+                      value={text}
+                      onChange={(e) => handleTextChange(e.target.value)}
+                      maxLength={VOICE_SAMPLE_TEXT_MAX_LENGTH}
+                      rows={3}
+                      disabled={locked}
+                    />
+                    <p className="text-xs text-muted-foreground">{t("voice_sample_text_hint")}</p>
+                  </div>
+                )}
 
                 {(missing || failed) && (
                   <p role="alert" className="text-sm text-destructive">
@@ -283,7 +397,7 @@ export function VoiceSampleButton({
             <Button
               variant={succeeded ? "outline" : "default"}
               onClick={() => void handleGenerate()}
-              disabled={busy || occupied || locked || !voicesConfigured || !selectedVoice.trim() || text.trim().length === 0}
+              disabled={busy || occupied || locked || !ready}
             >
               {generating ? (
                 <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />

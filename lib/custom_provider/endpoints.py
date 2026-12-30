@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 from arcreel_market_core.aspect_size import IMAGE_TIER_SHORT_EDGE, VIDEO_TIER_SHORT_EDGE, short_edge_to_resolution
 from arcreel_market_core.endpoint_definition.kinds import COMFYUI_KIND
 from arcreel_market_core.endpoint_definition.media_type import definition_media_type
+from lib.backends.audio_backends.breezeblue import BreezeBlueAudioBackend
 from lib.backends.audio_backends.dashscope import DashScopeAudioBackend
 from lib.backends.audio_backends.dashscope_speech_synthesizer import (
     SPEECH_SYNTHESIZER_PATH,
@@ -27,6 +28,7 @@ from lib.backends.audio_backends.dashscope_speech_synthesizer import (
 from lib.backends.audio_backends.gemini import GeminiAudioBackend
 from lib.backends.audio_backends.minimax import MiniMaxAudioBackend
 from lib.backends.audio_backends.openai import OpenAIAudioBackend
+from lib.backends.breezeblue_shared import breezeblue_base_url
 from lib.backends.dashscope_shared import dashscope_native_base_url
 from lib.backends.decision_backends import (
     DecisionBackend,
@@ -494,6 +496,21 @@ def _build_dashscope_tts(
     return CustomAudioBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
 
 
+def _build_breezeblue_tts(
+    provider: ProviderConnection, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
+) -> CustomAudioBackend:
+    delegate = BreezeBlueAudioBackend(
+        api_key=provider.api_key,
+        base_url=provider.base_url,
+        model=model_id,
+        provider_name=provider.provider_id,
+        transport_layer=path_override_layer(
+            _BREEZEBLUE_REQUESTS, path_overrides, provider.base_url, breezeblue_base_url(provider.base_url), model_id
+        ),
+    )
+    return CustomAudioBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
+
+
 def _build_minimax_tts(
     provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
 ) -> CustomAudioBackend:
@@ -640,6 +657,14 @@ _OPENROUTER_IMAGES_REQUESTS = _python_requests(
     "as_is",
     ("generate", "cp_request_generate", OPENROUTER_IMAGES_PATH),
     ("model_catalog", "cp_request_model_catalog", OPENROUTER_MODELS_PATH),
+)
+_BREEZEBLUE_REQUESTS = _python_requests(
+    "ensure_v1",
+    ("generate", "cp_request_generate", "/text-to-speech/{{ voice_id }}"),
+    ("voices", "cp_request_voices", "/voices"),
+    ("design", "voice_sample_design", "/voice-previews/design"),
+    ("clone", "voice_sample_reference", "/voice-previews/clone"),
+    ("stream", "cp_request_result", "/voice-previews/{{ generated_voice_id }}/stream"),
 )
 _MINIMAX_TTS_REQUESTS = _python_requests("ensure_v1", ("generate", "cp_request_generate", "/t2a_v2"))
 _GEMINI_GENERATE_REQUESTS = _python_requests(
@@ -1227,6 +1252,16 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
         requests=_GEMINI_INTERACTIONS_VIDEO_REQUESTS,
         metering_backend=GeminiInteractionsVideoBackend,
         describe_video=GeminiInteractionsVideoBackend.describe_video_endpoint,
+    ),
+    "breezeblue-tts": EndpointSpec(
+        key="breezeblue-tts",
+        media_type="audio",
+        family="breezeblue",
+        display_name_key="endpoint_breezeblue_tts_display",
+        request_method="POST",
+        request_path_template="/v1/text-to-speech/{voice_id}",
+        build_backend=_build_breezeblue_tts,
+        requests=_BREEZEBLUE_REQUESTS,
     ),
     "minimax-tts": EndpointSpec(
         key="minimax-tts",

@@ -16,6 +16,15 @@ import XiaomiMiMoMono from "@lobehub/icons/es/XiaomiMiMo/components/Mono";
 import ZhipuColor from "@lobehub/icons/es/Zhipu/components/Color";
 import { type ComponentType, type SVGProps, useId } from "react";
 
+function BreezeBlueLogo(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" strokeLinecap="round" strokeWidth="2.5" aria-hidden="true" {...props}>
+      <path stroke="#168BE8" d="M3 10h11a3.5 3.5 0 1 0-3.5-3.5" />
+      <path stroke="#2563EB" d="M6 14h12a3 3 0 1 1-3 3M3 18h6" />
+    </svg>
+  );
+}
+
 function ModelGoLogo(props: SVGProps<SVGSVGElement>) {
   const id = useId();
   return (
@@ -166,6 +175,7 @@ const ICON_REGISTRY: Record<string, ComponentType<{ className?: string }>> = {
   anthropic: AnthropicMono,
   gemini: GeminiColor,
   vertexai: VertexAIColor,
+  breezeblue: BreezeBlueLogo,
   grok: GrokMono,
   volcengine: VolcengineColor,
   bailian: BailianColor,

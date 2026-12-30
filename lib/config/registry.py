@@ -5,6 +5,7 @@ from typing import Literal
 from arcreel_catalog_core import AGENT_WIRE_PROTOCOLS
 from lib.backends.agnes_shared import AGNES_BASE_URL
 from lib.backends.ark_shared import ARK_BASE_URL
+from lib.backends.breezeblue_shared import BREEZEBLUE_BASE_URL
 from lib.backends.dashscope_shared import DASHSCOPE_BASE_URL
 from lib.backends.gemini_shared import OFFICIAL_GOOGLE_AISTUDIO_BASE_URL
 from lib.backends.minimax_shared import MINIMAX_BASE_URL, MINIMAX_INTL_BASE_URL
@@ -77,6 +78,7 @@ class VendorMeta:
 VENDOR_REGISTRY: dict[str, VendorMeta] = {
     "google": VendorMeta(id="google", display_name="Google", icon_key="gemini"),
     "ark": VendorMeta(id="ark", display_name="火山方舟", icon_key="volcengine"),
+    "breezeblue": VendorMeta(id="breezeblue", display_name="BreezeBlue", icon_key="breezeblue"),
     "grok": VendorMeta(id="grok", display_name="Grok", icon_key="grok"),
     "openai": VendorMeta(id="openai", display_name="OpenAI", icon_key="openai"),
     "anthropic": VendorMeta(id="anthropic", display_name="Anthropic", icon_key="anthropic"),
@@ -401,6 +403,14 @@ PROVIDER_REGISTRY: dict[str, ProviderMeta] = {
             "openai_chat": ARK_CODING_PLAN_OPENAI_BASE_URL,
             "anthropic": ARK_CODING_PLAN_ANTHROPIC_BASE_URL,
         },
+    ),
+    "breezeblue": ProviderMeta(
+        display_name="BreezeBlue",
+        vendor_id="breezeblue",
+        required_keys=["api_key"],
+        optional_keys=["base_url", "audio_max_workers"],
+        secret_keys=["api_key"],
+        default_base_url=BREEZEBLUE_BASE_URL,
     ),
     "grok": ProviderMeta(
         display_name="Grok",
