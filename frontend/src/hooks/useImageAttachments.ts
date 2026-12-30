@@ -96,6 +96,13 @@ export function attachmentToImagePayload(image: AttachedImage): ImagePayload {
   };
 }
 
+export function imageFileError(file: File) {
+  if (file.type === "image/gif") return "image_gif_unsupported_hint";
+  if (file.size > MAX_IMAGE_FILE_BYTES) return "image_too_large_hint";
+  if (!file.size) return "image_unreadable_hint";
+  return null;
+}
+
 export function useImageAttachments(initialImages: AttachedImage[] | (() => AttachedImage[]) = []) {
   const { t } = useTranslation("dashboard");
   const tRef = useRef(t);
@@ -186,12 +193,9 @@ export function useImageAttachments(initialImages: AttachedImage[] | (() => Atta
     const generation = generationRef.current;
     const imageFiles = files.filter((file) => {
       if (!file.type.startsWith("image/")) return false;
-      if (file.type === "image/gif") {
-        setError(t("image_gif_unsupported_hint", { name: file.name }));
-        return false;
-      }
-      if (file.size <= MAX_IMAGE_FILE_BYTES) return true;
-      setError(t("image_too_large_hint", { name: file.name }));
+      const hint = imageFileError(file);
+      if (!hint) return true;
+      setError(t(hint, { name: file.name }));
       return false;
     });
     const remainingCapacity = Math.max(

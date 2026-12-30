@@ -82,12 +82,15 @@ export function MessageEditor({
         <Bubble variant="tinted" align="end" className="w-full max-w-[85%]">
           <BubbleContent className="w-full">
             <div className="flex flex-col gap-2"
-              onDragOver={event => event.preventDefault()}
+              onDragOver={event => {
+                if (Array.from(event.dataTransfer?.types ?? []).includes("Files")) event.preventDefault();
+              }}
               onDrop={event => {
+                if (!Array.from(event.dataTransfer?.types ?? []).includes("Files")) return;
                 event.preventDefault();
                 if (!attachDisabled) addFiles(Array.from(event.dataTransfer.files));
               }}>
-              <ChatMedia media={media} uploads={uploads} onRemove={removeMedia} />
+              <ChatMedia media={media} uploads={uploads} onRemove={submitting ? undefined : removeMedia} />
               {images.length > 0 && (
                 <div className="flex flex-wrap gap-2 pt-1.5 pr-1.5">
                   {images.map(({ id, dataUrl }, index) => (
