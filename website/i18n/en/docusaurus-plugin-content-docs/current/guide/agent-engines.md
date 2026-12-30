@@ -17,7 +17,7 @@ ArcReel supports three connection methods, namely **Provider model** (reuses key
 | --- | --- | --- | --- |
 | Claude Code | Subscription, Provider model | Anthropic Messages (overridable to Pi) | Yes |
 | Codex | Subscription, Provider model | OpenAI Responses (overridable to Pi) | Summary branch |
-| Pi | Provider model | OpenAI Chat Completions, Gemini (also supports Anthropic and Responses) | Summary branch |
+| Pi | Provider model | OpenAI Chat Completions, Gemini (also supports Anthropic and Responses) | Yes |
 | Antigravity | Subscription | Not applicable | Summary branch |
 | Local program (ACP) | Local program | Not applicable | Summary branch |
 
@@ -43,6 +43,8 @@ Open **Settings → Agent → Harness** to inspect installed versions, path sour
 - **Linux and macOS.** Check for updates and install or upgrade Claude Code, Codex, Antigravity, and Pi directly from the **Harness** page. Installations can be cancelled and switch over only after version verification.
 - **Windows.** Install and update managed Pi automatically from the **Harness** page (checksum verified, without interrupting sessions on the previous version). For Claude Code, Codex, or Antigravity, run the official PowerShell command shown on the card and refresh.
 - **Docker and Desktop.** Both Desktop builds and the official Docker image pre-bundle standalone Pi (the official Docker image also bundles Node.js). For host setup, environment variables, and persistent volumes, see [Deployment and operations](../ops/deployment.md).
+
+Agent scripts can run `ffmpeg` directly in the project directory. ArcReel uses the system executable when available and supplies the bundled version otherwise.
 
 #### Restricted networks and proxy setup {#cli-install-network}
 
@@ -77,7 +79,8 @@ Your prompt defines how far the Agent should go, and the permission tier control
 | **Full access** | Every action runs automatically, including paid generation, deletion, and overwrite. |
 
 - **Effective tier and child sessions.** If a Harness does not support the selected tier, ArcReel falls back to the closest stricter tier and explains why; if no stricter supported tier exists, the session refuses to start with an error rather than weakening permissions. Child sessions inherit the parent session's upper bound and cannot delegate again.
-- **Allow for this session.** Approval cards offer **Allow for this session** only for project edits and file writes, and tightening the tier resets those grants. Paid generation, deletion or overwrite, shell execution, and third-party MCP elicitations always require individual confirmation when not auto-allowed by the active tier.
+- **Allow for this session.** Approval cards offer **Allow for session** for project edits, file writes, and commands. The grant covers all later requests in that category, including different commands. Tightening the tier clears those grants. Paid generation, deletion, overwrites, and third-party MCP elicitations have no session grant.
+- **Scripts and network access.** Codex allows workspace scripts to access the network in **Auto-accept edits** and **Auto**. Local ACP programs can request text file access in the workspace and run commands in the project directory. Commands run as the host user. Approve only trusted operations.
 - **Container boundaries.** The official Docker image runs as a non-root user by default so Claude Code supports all four tiers. If a custom runtime restricts **Full access** for Claude Code, switch to a non-root user per [Deployment and operations](../ops/deployment.md) or switch the Agent Harness to Codex or Pi.
 
 ## Session operations {#session-operations}
@@ -88,7 +91,7 @@ Multiple sessions can run concurrently in the same project, controlled from the 
 - **Reference project items.** Type `@` or click the add-reference action to attach episodes, shots, assets, or products as context. Navigating the canvas does not overwrite selected references.
 - **Rename sessions inline.** Sessions launched from assisted splitting, script generation, or shot splitting take the action name as their title. Click the session title at the top of the Agent panel to edit inline, press Enter or click away to save, or press Esc to cancel.
 - **Approval feedback, queues, and steering.** Click **Allow** or **Deny** on an approval card, or type feedback and send to deny with revision instructions. Messages sent while the Agent runs enter a persistent queue; click **Steer** to merge into the active turn or **Run next** to move to the front. After an interruption, messages whose delivery cannot be verified appear as **Delivery unknown** so you can check history before clicking **Send now**.
-- **Branch and rewrite.** Once queued messages are cleared, select **Stop and continue from here** on an earlier message to branch (native branch on Claude Code; summary branch on other Harnesses). The original session remains read-only and submitted generation jobs continue untouched.
+- **Branch and rewrite.** Once queued messages are cleared, select **Stop and continue from here** on an earlier message to branch (Claude Code and Pi use a native branch when an anchor is available, otherwise ArcReel sends a summary). The original session remains read-only and submitted generation jobs continue untouched.
 - **Compact context.** Type `/` at the start of a message in an existing session (with no attached images or `@` references) and pick **Compact context** to send `/compact`. Claude Code and Pi accept extra instructions on what to preserve; Codex accepts bare `/compact`; ACP shows it when supported. Sending `/compact` while the Agent is running waits for the current turn to finish before running, and completed compaction displays a **Context compacted** marker.
 
 ### Manage session context and token spend {#session-cost-and-context}
