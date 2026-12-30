@@ -178,8 +178,6 @@ class UnscopedToolDeclaration[RequestT: BaseModel, ResultT]:
 
 type AgentToolDeclaration = ToolDeclaration[Any, Any] | UnscopedToolDeclaration[Any, Any]
 
-MIGRATION_REFUSAL_NOTE = "项目数据升级失败时拒绝执行，返回 project_migration_failed problem。"
-
 
 def invalid_request_problem(exc: ValidationError) -> ToolProblem:
     errors = [
@@ -246,7 +244,6 @@ async def invoke_unscoped_declaration(
 
 __all__ = [
     "BLOCKED",
-    "MIGRATION_REFUSAL_NOTE",
     "READ_CHECK",
     "AgentToolDeclaration",
     "Blocked",

@@ -5,9 +5,7 @@ from typing import Literal
 from mcp.types import ToolAnnotations
 
 from server.agent_toolset.declaration import (
-    MIGRATION_REFUSAL_NOTE,
     AgentToolDeclaration,
-    Blocked,
     ToolDeclaration,
     ToolRisk,
 )
@@ -40,10 +38,7 @@ def tool_description(declaration: AgentToolDeclaration, *, host: Literal["sessio
     description = risk_description(declaration.risk, declaration.description)
     if declaration.request_risk is not None:
         description = "最高风险" + description
-    if isinstance(declaration, ToolDeclaration):
-        if isinstance(declaration.migration, Blocked):
-            description += MIGRATION_REFUSAL_NOTE
-        if declaration.long_task:
-            description += "\n\n提交后立即返回批次句柄 generation_batch。" + _LONG_TASK_NOTE[host]
-            description += "可用 cancel_generation 取消排队任务。"
+    if isinstance(declaration, ToolDeclaration) and declaration.long_task:
+        description += "\n\n提交后立即返回批次句柄 generation_batch。" + _LONG_TASK_NOTE[host]
+        description += "可用 cancel_generation 取消排队任务。"
     return description
