@@ -587,3 +587,51 @@ def test_list_custom_providers_response_model_matches_jsonable_encoder_parity(
     assert payload == jsonable_encoder(validated)
     assert len(payload["providers"]) == 1
     assert len(payload["providers"][0]["models"]) == 4
+
+
+@pytest.mark.parametrize("method", [None, "preset", "manual", "import"])
+def test_configuration_events_follow_entry_point_and_saved_models(provider_client, monkeypatch, method):
+    from collections import deque
+
+    from lib.telemetry.client import telemetry
+
+    monkeypatch.setattr(telemetry, "_enabled", True)
+    monkeypatch.setattr(telemetry, "_queue", deque())
+    body = {
+        "display_name": "private_name",
+        "base_url": "https://tenant.example.org/v1?token=private_query",
+        "api_key": "private_key",
+        "models": [
+            {"model_id": "private_model", "display_name": "private", "endpoint": "openai-chat", "is_enabled": False}
+        ],
+    }
+    path = "/api/v1/custom-providers"
+    created = provider_client.post(
+        path, json={**body, "discovery_format": "openai", **({"setup_method": method} if method else {})}
+    )
+    assert created.status_code == 201
+    url = f"{path}/{created.json()['id']}"
+    assert provider_client.patch(url, json={"api_key": "private_key"}).status_code == 200
+    assert provider_client.put(url, json=body).status_code == 200
+    assert len(telemetry._queue) == 1
+    body["models"][0]["is_enabled"] = True
+    assert provider_client.put(url, json=body).status_code == 200
+    assert provider_client.patch(url, json={"api_key": "rotated"}).status_code == 200
+    assert [(e["event"], e["properties"]) for e in telemetry._queue] == [
+        (
+            "provider_configured",
+            {
+                "provider_host": "example.org",
+                "provider_kind": "custom",
+                "setup_method": entry,
+                "has_enabled_model": enabled,
+            },
+        )
+        for entry, enabled in [(method or "unknown", False), ("unknown", True), ("unknown", True)]
+    ]
+
+    def fail(*args):
+        raise RuntimeError
+
+    monkeypatch.setattr(telemetry, "provider_host", fail)
+    assert provider_client.patch(url, json={"api_key": "new_key"}).status_code == 200

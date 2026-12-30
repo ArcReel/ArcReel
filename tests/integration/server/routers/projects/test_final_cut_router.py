@@ -75,7 +75,7 @@ async def _authorized(client: AsyncClient, timeline: str, kind: str, **options: 
 
 
 async def test_submit_queues_a_render_task_and_status_reads_missing_until_rendered(
-    tmp_path: Path, timeline_project: ProjectManager, final_cut_client: AsyncClient
+    tmp_path: Path, timeline_project: ProjectManager, final_cut_client: AsyncClient, telemetry_events
 ) -> None:
     _install(timeline_project, tmp_path, "E1U1")
     _install(timeline_project, tmp_path, "E1U2")
@@ -134,6 +134,7 @@ async def test_submit_queues_a_render_task_and_status_reads_missing_until_render
     older = await fetch(2)
     assert older.status_code == 200
     assert older.content != original
+    assert [e["source"] for e in telemetry_events("delivery_completed")] == ["webui", "webui"]
 
 
 async def test_omitted_options_follow_the_project_and_burn_subtitles_while_narration_needs_tts(
@@ -273,7 +274,7 @@ async def _commit_boards(projects: ProjectManager, timeline: str, revision: int,
 
 
 async def test_storyboard_status_and_download_pin_the_actual_revision(
-    timeline_project: ProjectManager, final_cut_client: AsyncClient
+    timeline_project: ProjectManager, final_cut_client: AsyncClient, telemetry_events
 ) -> None:
     timeline = await _timeline(timeline_project)
     url = f"/api/v1/projects/demo/edit-timelines/{timeline}/storyboards/images"
@@ -298,6 +299,8 @@ async def test_storyboard_status_and_download_pin_the_actual_revision(
     success, replay = sorted((first, second), key=lambda response: response.status_code)
     assert success.status_code == 200
     assert success.content == b"second"
+    [delivery] = telemetry_events("delivery_completed")
+    assert (delivery["source"], delivery["kind"]) == ("webui", "images")
     assert replay.status_code == 401
     assert "content-disposition" not in replay.headers
 
@@ -344,3 +347,65 @@ async def test_storyboard_download_survives_replacement_before_response_opens_fi
     assert (await final_cut_client.get(url, params=params)).content == b"first"
     retry = await _authorized(final_cut_client, timeline, "images", version=1, revision=1)
     assert (await final_cut_client.get(url, params=retry)).status_code == 404
+
+
+@pytest.mark.parametrize("kind", ["images", "pdf", "animatic", "final_cut", "jianying_draft"])
+async def test_export_rejections_are_distinct_from_status_reads(kind, timeline_project, final_cut_client, monkeypatch):
+    from collections import deque
+
+    from lib.project.project_manager import bind_project_manager
+    from lib.telemetry.client import telemetry
+
+    await asyncio.to_thread(
+        timeline_project.update_project, "demo", lambda project: project.update(is_onboarding_sample=True)
+    )
+    monkeypatch.setattr(telemetry, "_enabled", True)
+    monkeypatch.setattr(telemetry, "_queue", deque())
+    with bind_project_manager(timeline_project):
+        created = await final_cut_client.post(
+            "/api/v1/projects/demo/episodes/1/edit-timelines", json={"name": "private_title", "from": "script"}
+        )
+        assert created.status_code == 201
+        timeline_id = created.json()["timeline"]["id"]
+        route = kind.replace("_", "-") if kind in ("final_cut", "jianying_draft") else f"storyboards/{kind}"
+        path = f"/api/v1/projects/demo/edit-timelines/{timeline_id}/{route}"
+        await final_cut_client.get(path)
+        response = await final_cut_client.post(path, params={"revision": 1})
+        assert response.status_code == 409
+    created_event, blocked = telemetry._queue
+    common = {"project_hash": telemetry.anon_ref("demo"), "source": "webui", "is_sample": True}
+    assert created_event["event"] == "timeline_created"
+    assert created_event["properties"] == {**common, "creation_method": "from_script"}
+    assert blocked["event"] == "delivery_blocked"
+    code = f"{kind}_blocked" if kind in ("final_cut", "jianying_draft") else "storyboard_export_missing"
+    assert blocked["properties"] == {**common, "kind": kind, "failure_code": code}
+
+
+@pytest.mark.parametrize("kind", ["final_cut", "jianying_draft"])
+async def test_tool_copy_and_preflight_preserve_source(timeline_project, kind, monkeypatch):
+    from collections import deque
+
+    from lib.telemetry.client import telemetry
+    from server.services.presentation.edit_timelines import CreateTimelineRequest, create_timeline
+    from server.services.presentation.timeline_export import ExportTimelineRequest, export_timeline
+    from server.services.runtime import CallerContext, ProjectScope, Services, ToolRequest
+
+    original = await _timeline(timeline_project)
+    monkeypatch.setattr(telemetry, "_enabled", True)
+    monkeypatch.setattr(telemetry, "_queue", deque())
+    scope = ProjectScope("demo", timeline_project.projects_dir)
+    caller = CallerContext(user_id="private_user", source="session_mcp")
+    services = Services.defaults(timeline_project)
+    result = await create_timeline(
+        ToolRequest(CreateTimelineRequest(name="private_copy", timeline=original)), scope, caller, services
+    )
+    assert result.value
+    request = ExportTimelineRequest(format=kind, timeline=result.value.timeline.id)
+    export = await export_timeline(ToolRequest(request), scope, caller, services)
+    assert export.problem
+    copied, blocked = telemetry._queue
+    common = {"project_hash": telemetry.anon_ref("demo"), "source": "session_mcp", "is_sample": False}
+    assert copied["event"] == "timeline_created"
+    assert copied["properties"] == {**common, "creation_method": "copy"}
+    assert blocked["event"] == "delivery_blocked"
+    assert blocked["properties"] == {**common, "kind": kind, "failure_code": export.problem.code}

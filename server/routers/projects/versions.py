@@ -32,6 +32,7 @@ from lib.project.project_manager import get_project_manager
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 from lib.script.grid.grid_access import ensure_grid_writable
 from lib.telemetry.client import telemetry
+from lib.telemetry.project_events import record_rework
 from server.services.currency.artifact_version_restore import (
     is_typed_media_version_restorable,
 )
@@ -299,7 +300,7 @@ async def restore_resource_version(
             except Exception:
                 logger.warning("Evaluation feedback unavailable")
 
-        telemetry.rework("version_rollback", project_name, resource_id, resource_type=resource_type)
+        await record_rework("version_rollback", project_name, resource_id, source="webui", resource_type=resource_type)
         return response
 
     try:

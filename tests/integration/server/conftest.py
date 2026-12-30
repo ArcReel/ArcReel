@@ -342,11 +342,16 @@ def active_episode_tasks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any
 
 
 @pytest.fixture
-def evaluation_events(monkeypatch):
+def telemetry_events(monkeypatch):
     from collections import deque
 
     from lib.telemetry.client import telemetry
 
     monkeypatch.setattr(telemetry, "_enabled", True)
     monkeypatch.setattr(telemetry, "_queue", deque())
-    return lambda: [event["properties"] for event in telemetry._queue if event["event"] == "media_evaluation"]
+    return lambda name: [event["properties"] for event in telemetry._queue if event["event"] == name]
+
+
+@pytest.fixture
+def evaluation_events(telemetry_events):
+    return lambda: telemetry_events("media_evaluation")

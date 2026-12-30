@@ -1,6 +1,7 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { CustomProviderInfo, SponsorPreset } from "@/types";
+import { systemApi } from "@/api/system";
 import { ProviderGallery } from "./ProviderGallery";
 import { providerGroups, sponsorsToOffer } from "./providerGroups";
 
@@ -25,6 +26,9 @@ it.each([false, true])("shows a sponsor card until a custom provider on its host
   const website = screen.getByRole("link", { name: /官网/ });
   expect(website).toHaveAttribute("href", sponsor.url);
   expect(website).toHaveAttribute("target", "_blank");
+  const report = vi.spyOn(systemApi, "recordExternalLink").mockResolvedValue();
+  fireEvent.click(website);
+  expect(report).toHaveBeenCalledWith({ category: "provider_site", target_host: "example.org", surface: "settings" });
   expect(website).toHaveClass("relative", "z-10");
   const card = website.closest(".sg-card-interactive");
   expect(card).toHaveClass("p-4", "ring-primary/30");

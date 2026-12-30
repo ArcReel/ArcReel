@@ -83,7 +83,7 @@ def test_startup_observation_redacts_text_credentials_without_truncation() -> No
         ("unknown", {}, "turn_failed"),
     ],
 )
-def test_pi_turn_telemetry_buckets_error_only(monkeypatch, error, result, expected):
+async def test_pi_turn_telemetry_buckets_error_only(monkeypatch, error, result, expected):
     from collections import deque
 
     from lib.telemetry.client import telemetry
@@ -94,8 +94,8 @@ def test_pi_turn_telemetry_buckets_error_only(monkeypatch, error, result, expect
     monkeypatch.setattr(telemetry, "_queue", deque())
     managed = ManagedSession(session_id="s1", engine_kind="pi", handle=None)
     managed.turn_assistant_error = f"{error} private_prompt sk-private_key"
-    _record_turn(managed, "error", {"subtype": "error", "is_error": True, **result})
-    _record_turn(managed, "completed", {"result": "private_prompt"})
+    await _record_turn(managed, "error", {"subtype": "error", "is_error": True, **result})
+    await _record_turn(managed, "completed", {"result": "private_prompt"})
     failure, success = telemetry._queue
     assert failure["properties"]["failure_key"] == expected
     assert success["properties"]["failure_key"] is None

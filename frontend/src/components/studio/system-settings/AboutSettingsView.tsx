@@ -1,3 +1,4 @@
+import { externalLinkClick } from "@/actions/external-link";
 import { DesktopVersions } from "@/desktop/DesktopSettings";
 import { RevealFile } from "@/desktop/RevealFile";
 import { getDesktopHost } from "@/desktop/host";
@@ -146,7 +147,7 @@ export function AboutSettingsView() {
                 )}
                 {latest?.html_url && (
                   <a
-                    href={latest.html_url}
+                    href={latest.html_url} onClick={externalLinkClick("community")}
                     target="_blank"
                     rel="noreferrer"
                     className="inline-flex w-fit items-center gap-1.5 text-sm text-primary underline-offset-4 hover:underline"
@@ -169,7 +170,7 @@ export function AboutSettingsView() {
       <section className="flex flex-col items-start gap-2 surface-raised ring-1 ring-border/60 p-4">
         <h3 className="text-sm font-medium">{t("common:documentation")}</h3>
         <a
-          href={getDocsUrl(i18n.language)}
+          href={getDocsUrl(i18n.language)} onClick={externalLinkClick("docs")}
           target="_blank"
           rel="noopener noreferrer"
           className="inline-flex w-fit items-center gap-1.5 text-sm text-primary underline-offset-4 hover:underline"
@@ -193,13 +194,13 @@ export function AboutSettingsView() {
       <section className="flex flex-col gap-2 surface-raised ring-1 ring-border/60 p-4">
         <h3 className="text-sm font-medium">{t("about_legal_title")}</h3>
         <div className="flex flex-col gap-1 text-sm text-muted-foreground">
-          <a href="https://github.com/ArcReel/ArcReel/blob/main/LICENSE" target="_blank" rel="noreferrer"
+          <a href="https://github.com/ArcReel/ArcReel/blob/main/LICENSE" onClick={externalLinkClick("docs")} target="_blank" rel="noreferrer"
             className="w-fit text-primary underline-offset-4 hover:underline">GNU AGPL v3</a>
           <p>Copyright © 2026 Pollo3470 and ArcReel contributors</p>
           <p>
             Powered by ArcReel —{" "}
             <a
-              href="https://github.com/ArcReel/ArcReel"
+              href="https://github.com/ArcReel/ArcReel" onClick={externalLinkClick("community")}
               target="_blank"
               rel="noreferrer"
               className="break-all text-primary underline-offset-4 hover:underline"

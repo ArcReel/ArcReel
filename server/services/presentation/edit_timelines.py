@@ -243,12 +243,17 @@ async def create_timeline(
     service = EditTimelineService(services.projects)
     if value.timeline is not None:
         readout = await service.copy(
-            scope.project_name, value.timeline, name=value.name, revision=value.revision, author=_author(caller)
+            scope.project_name,
+            value.timeline,
+            name=value.name,
+            revision=value.revision,
+            author=_author(caller),
+            source=caller.source,
         )
     else:
         assert value.episode is not None
         readout = await service.create_from_script(
-            scope.project_name, episode=value.episode, name=value.name, author=_author(caller)
+            scope.project_name, episode=value.episode, name=value.name, author=_author(caller), source=caller.source
         )
     return ToolOutcome(value=readout)
 

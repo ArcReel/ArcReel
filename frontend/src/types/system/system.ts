@@ -142,6 +142,12 @@ export interface OnboardingProgress {
   first_creation: boolean;
 }
 
+export interface ExternalLinkEvent {
+  category: "provider_key" | "provider_site" | "docs" | "community";
+  target_host: string;
+  surface: "settings" | "onboarding";
+}
+
 export type OnboardingEvent =
   | { event: "exposed" }
   | { event: "step_started" | "step_completed"; step: OnboardingStep };

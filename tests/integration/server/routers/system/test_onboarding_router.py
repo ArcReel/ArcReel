@@ -113,6 +113,7 @@ async def test_new_onboarding_routes_reject_unauthenticated(unauth_client) -> No
     assert (await unauth_client.get("/api/v1/onboarding/progress")).status_code == 401
     assert (await unauth_client.post("/api/v1/onboarding/event", json={"event": "exposed"})).status_code == 401
     assert (await unauth_client.post("/api/v1/onboarding/sample-project")).status_code == 401
+    assert (await unauth_client.post("/api/v1/external-link/event")).status_code == 401
 
 
 @pytest.mark.asyncio
@@ -278,3 +279,73 @@ def _task(task_id: str, project_name: str, *, task_type: str = "storyboard") -> 
         queued_at=now,
         updated_at=now,
     )
+
+
+@pytest.mark.parametrize(
+    ("host", "expected"),
+    [
+        ("docs.arc-reel.com", "docs.arc-reel.com"),
+        ("api.arc-reel.com", "api.arc-reel.com"),
+        ("tenant.gateway.Example.co.uk", "example.co.uk"),
+        ("api.openai.com", "official:openai"),
+        ("tenant.workers.dev", "paas:workers.dev"),
+    ],
+)
+async def test_external_links_report_only_normalized_destinations(onboarding_client, monkeypatch, host, expected):
+    from collections import deque
+
+    from lib.telemetry.client import telemetry
+
+    monkeypatch.setattr(telemetry, "_enabled", True)
+    monkeypatch.setattr(telemetry, "_queue", deque())
+    body = {"category": "docs", "target_host": host, "surface": "onboarding"}
+    assert (await onboarding_client.post("/api/v1/external-link/event", json=body)).status_code == 204
+    [event] = telemetry._queue
+    assert event["event"] == "external_link_opened"
+    assert event["properties"] == {**body, "target_host": expected}
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"category": "other"},
+        {"surface": "other"},
+        {"url": "private"},
+        {"target_host": "localhost"},
+        {"target_host": "https://user:password@example.org/path?key=private"},
+        {"target_host": "example.org?key=private"},
+        {"target_host": "example.org/path"},
+        {"target_host": "user:password@example.org"},
+        {"target_host": "127.0.0.1"},
+        {"target_host": "[::1]"},
+        {"target_host": "8.8.8.8"},
+        {"target_host": "service.internal"},
+        {"target_host": "sk-0123456789abcdef.org"},
+    ],
+)
+async def test_external_link_payload_rejects_private_data(onboarding_client, invalid, monkeypatch):
+    from collections import deque
+
+    from lib.telemetry.client import telemetry
+
+    monkeypatch.setattr(telemetry, "_enabled", True)
+    monkeypatch.setattr(telemetry, "_queue", deque())
+    body = {"category": "provider_site", "target_host": "example.org", "surface": "settings", **invalid}
+    assert (await onboarding_client.post("/api/v1/external-link/event", json=body)).status_code == 422
+    assert not telemetry._queue
+
+
+@pytest.mark.parametrize("override", [{"DO_NOT_TRACK": "1"}, {"ARCREEL_OFFICIAL_SERVICE_URL": ""}])
+async def test_disabled_telemetry_drops_funnel_events(onboarding_client, monkeypatch, override):
+    from collections import deque
+
+    from lib.telemetry.client import telemetry
+    from lib.telemetry.config import is_telemetry_enabled
+    from lib.telemetry.project_events import record_project_event
+
+    monkeypatch.setattr(telemetry, "_enabled", is_telemetry_enabled({"ARCREEL_TELEMETRY_FORCE": "1", **override}))
+    monkeypatch.setattr(telemetry, "_queue", deque())
+    body = {"category": "community", "target_host": "github.com", "surface": "settings"}
+    assert (await onboarding_client.post("/api/v1/external-link/event", json=body)).status_code == 204
+    await record_project_event("timeline_created", "demo", source="mcp", creation_method="copy")
+    assert not telemetry._queue

@@ -53,6 +53,7 @@ from lib.generation.render_lane import is_render_task_type
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_manager import ProjectManager
+from lib.telemetry.project_events import ProjectSource, record_project_event
 
 if TYPE_CHECKING:
     from lib.generation.generation_queue import GenerationQueue
@@ -304,6 +305,8 @@ class EditTimelineService:
         episode: int,
         name: str,
         author: RevisionAuthor,
+        source: ProjectSource = "unknown",
+        record_telemetry: bool = True,
     ) -> EditTimelineReadout:
         """按当前脚本机械新建一条剪辑时间线，返回它的第一个修订的读取结果。"""
         normalized = _normalized_name(name)
@@ -314,6 +317,10 @@ class EditTimelineService:
             await prepare_media(self._projects, project_name, pending)
             result = await run_sync_transaction(create, project_name, episode, normalized, author, None)
             assert result is not None
+        if record_telemetry:
+            await record_project_event(
+                "timeline_created", project_name, manager=self._projects, source=source, creation_method="from_script"
+            )
         return result
 
     def _copy_sync(
@@ -349,6 +356,8 @@ class EditTimelineService:
         name: str,
         revision: int | None = None,
         author: RevisionAuthor,
+        source: ProjectSource = "unknown",
+        record_telemetry: bool = True,
     ) -> EditTimelineReadout:
         """把一条剪辑时间线的指定修订（缺省为最新修订）复制成同一集的新时间线，返回新时间线的第一个修订。
 
@@ -356,7 +365,12 @@ class EditTimelineService:
         """
         normalized = _normalized_name(name)
         document = await run_sync_transaction(self._copy_sync, project_name, timeline_id, revision, normalized, author)
-        return await self._readout(project_name, document, document.latest)
+        result = await self._readout(project_name, document, document.latest)
+        if record_telemetry:
+            await record_project_event(
+                "timeline_created", project_name, manager=self._projects, source=source, creation_method="copy"
+            )
+        return result
 
     def _rename_sync(self, project_name: str, timeline_id: str, name: str) -> EditTimelineDocument:
         store = self._store(project_name)

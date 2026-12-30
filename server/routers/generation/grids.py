@@ -35,6 +35,7 @@ from lib.material.formal_objects import formal_commit
 from lib.material.work_files import local_work_files, material_file_digest, material_file_present
 from lib.project.project_change_hints import build_change_label, emit_project_change_batch, project_change_source
 from lib.project.project_manager import get_project_manager
+from lib.project.sample import is_sample_metadata
 from lib.script.grid.grid_access import ensure_grid_writable
 from lib.script.grid.grid_manager import GridManager
 from lib.script.grid.grid_resolution import resolve_large_grid_allowed
@@ -491,7 +492,7 @@ async def discard_grid(
     expected_sha256: str | None = Query(default=None, pattern=r"^[0-9a-f]{64}$"),
 ):
     """将尚未切分的联合图及其版本移入项目回收站。"""
-    _, project_path = await asyncio.to_thread(_grid_write_target, project_name)
+    project, project_path = await asyncio.to_thread(_grid_write_target, project_name)
     async with grid_submission_section(project_name):
         grid = await asyncio.to_thread(_load_grid_or_404, project_path, grid_id)
         await _ensure_grid_idle(project_name, grid, user.id)
@@ -528,7 +529,14 @@ async def discard_grid(
         with project_change_source("webui"):
             async with formal_commit(project_name):
                 await run_noninterruptible_sync(discard)
-    telemetry.rework("grid_discard", project_name, grid_id, resource_type="grids")
+    telemetry.rework(
+        "grid_discard",
+        project_name,
+        grid_id,
+        resource_type="grids",
+        source="webui",
+        is_sample=is_sample_metadata(project),
+    )
     return {"success": True}
 
 
@@ -540,7 +548,7 @@ class GridSplitRequest(BaseModel):
 @router.post("/grids/{grid_id}/split")
 async def split_grid(project_name: str, grid_id: str, user: CurrentUser, body: GridSplitRequest | None = None):
     """将整张联合图切分到仍在脚本中的镜头，已删镜头通过 missing_scene_ids 返回。审阅摘要不匹配时返回 409。"""
-    _, project_path = await asyncio.to_thread(_grid_write_target, project_name)
+    project, project_path = await asyncio.to_thread(_grid_write_target, project_name)
     async with grid_submission_section(project_name):
         grid = await asyncio.to_thread(_load_grid_or_404, project_path, grid_id)
         await _ensure_grid_idle(project_name, grid, user.id)
@@ -565,7 +573,7 @@ async def split_grid(project_name: str, grid_id: str, user: CurrentUser, body: G
         except GridReviewConflictError as exc:
             raise ConflictError("grid_review_conflict") from exc
 
-    telemetry.rework("grid_split", project_name, grid_id)
+    telemetry.rework("grid_split", project_name, grid_id, source="webui", is_sample=is_sample_metadata(project))
     return {
         "success": True,
         "split_at": grid.split_at,

@@ -10,8 +10,7 @@ from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactKey, Artifact
 from lib.artifacts.artifact_version_provenance import parse_image_version_basis
 from lib.artifacts.manifest_storage import ProjectArtifactManifestAdapter
 from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE, VersionManager
-from lib.project.project_change_hints import get_project_change_source
-from lib.telemetry.client import telemetry
+from lib.telemetry.client import ProjectSource, telemetry
 
 StaleReason = Literal["description_changed", "prompt_changed", "style_changed", "reference_changed", "other"]
 
@@ -109,6 +108,8 @@ def keep_selected_image(
     name: str,
     path: str,
     *,
+    source: ProjectSource,
+    is_sample: bool,
     keep_token: str | None = None,
 ) -> bool:
     entry = resolver.resolve_usable_entry(key, artifact_path=path)
@@ -130,16 +131,8 @@ def keep_selected_image(
         ),
     )
     if committed:
-        source = "webui" if get_project_change_source() == "webui" else "agent"
-        telemetry.record(
-            "rework_performed",
-            {
-                "action": "basis_keep",
-                "project_hash": telemetry.anon_ref(directory.name),
-                "target_hash": telemetry.anon_ref(name),
-                "resource_type": resource_type,
-                "source": source,
-            },
+        telemetry.rework(
+            "basis_keep", directory.name, name, resource_type=resource_type, source=source, is_sample=is_sample
         )
     elif keep_token is None:
         raise ArtifactManifestError(f"Image changed during edit: {key.encode()}")

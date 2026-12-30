@@ -4,6 +4,7 @@ import asyncio
 import logging
 import re
 import time
+from contextlib import suppress
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -12,6 +13,7 @@ from lib.backends.providers import PROVIDER_ANTHROPIC, CallStatus
 from lib.db.base import DEFAULT_USER_ID
 from lib.i18n.display_names import agent_provider_id
 from lib.infra.logging_utils import redact_diagnostic_text
+from lib.project.sample import is_onboarding_sample_project
 from lib.telemetry.client import telemetry
 from server.agent_runtime.context_usage import (
     snapshot_from_sdk_context_usage,
@@ -103,37 +105,48 @@ def _observe_skill_usage(managed: ManagedSession, raw_name: str, tool_input: obj
         managed.skills_used.add(candidate if candidate in _BUILTIN_SKILLS else "custom")
 
 
-def _record_turn(
+async def _record_turn(
     managed: ManagedSession, status: SessionStatus, result: dict[str, Any] | None, *, exc: BaseException | None = None
 ) -> None:
     if not telemetry.enabled:
         return
-    result = result or {}
-    telemetry.record(
-        "agent_turn_finished",
-        {
-            "project_hash": telemetry.anon_ref(managed.project_name),
-            "engine_kind": managed.engine_kind,
-            "wire_protocol": managed.wire_protocol,
-            "source_kind": managed.source_kind,
-            "permission_mode": managed.permission_mode,
-            "is_subagent": managed.permissions.parent is not None,
-            "status": status,
-            "failure_key": telemetry_turn_failure_key(managed.turn_assistant_error, result, exc)
-            if status == "error"
-            else None,
-            "error_stage": ("before_first_tool" if not managed.tool_names else "mid_turn")
-            if status == "error"
-            else None,
-            "duration_ms": round((time.monotonic() - managed.turn_started_at) * 1000),
-            "steered": managed.steered,
-            "approvals_denied": managed.permissions.approvals_denied,
-            "tool_calls": len(managed.tool_names),
-            "used_tools": sorted(set(managed.tool_names.values())),
-            "failed_tools": managed.failed_tools,
-            "skills_used": sorted(managed.skills_used),
-        },
-    )
+    with suppress(Exception):
+        result = result or {}
+        model = managed.model or managed.turn_model or managed.agent_pricing.model
+        telemetry.record(
+            "agent_turn_finished",
+            {
+                "project_hash": telemetry.anon_ref(managed.project_name),
+                "is_sample": await asyncio.to_thread(is_onboarding_sample_project, None, managed.project_name),
+                "provider_host": telemetry.provider_host(managed.provider_id)
+                if managed.source_kind == "provider"
+                else f"agent:{managed.engine_kind}",
+                **(
+                    telemetry.model_properties(model, entry_binding=managed.agent_pricing.entry_binding)
+                    if model
+                    else {}
+                ),
+                "engine_kind": managed.engine_kind,
+                "wire_protocol": managed.wire_protocol,
+                "source_kind": managed.source_kind,
+                "permission_mode": managed.permission_mode,
+                "is_subagent": managed.permissions.parent is not None,
+                "status": status,
+                "failure_key": telemetry_turn_failure_key(managed.turn_assistant_error, result, exc)
+                if status == "error"
+                else None,
+                "error_stage": ("before_first_tool" if not managed.tool_names else "mid_turn")
+                if status == "error"
+                else None,
+                "duration_ms": round((time.monotonic() - managed.turn_started_at) * 1000),
+                "steered": managed.steered,
+                "approvals_denied": managed.permissions.approvals_denied,
+                "tool_calls": len(managed.tool_names),
+                "used_tools": sorted(set(managed.tool_names.values())),
+                "failed_tools": managed.failed_tools,
+                "skills_used": sorted(managed.skills_used),
+            },
+        )
 
 
 def _observe_tools(managed: ManagedSession, frame: dict[str, Any]) -> None:
@@ -192,7 +205,7 @@ class SessionEventLoop:
                     await self._host.persist_status(managed.session_id, "error")
                 finally:
                     if managed.status == "running":
-                        _record_turn(managed, "error", managed.turn_result, exc=exc)
+                        await _record_turn(managed, "error", managed.turn_result, exc=exc)
                     managed.settle("error")
                     self._host._lifecycle.detach_resident(managed)
                     managed.channel.broadcast(
@@ -221,7 +234,7 @@ class SessionEventLoop:
             if managed.turn_result is not None
             else ("interrupted" if managed.interrupt_requested else "idle")
         )
-        _record_turn(managed, "error" if final_status == "idle" else final_status, managed.turn_result)
+        await _record_turn(managed, "error" if final_status == "idle" else final_status, managed.turn_result)
         managed.settle(final_status)
         try:
             await self._host.persist_status(managed.session_id, final_status)
@@ -399,7 +412,7 @@ class SessionEventLoop:
                 else ("interrupted" if managed.interrupt_requested else "completed")
             )
             managed.interrupt_requested = False
-            _record_turn(managed, final_status, result_frame)
+            await _record_turn(managed, final_status, result_frame)
             managed.settle(final_status)
             await self._host.persist_status(managed.session_id, final_status)
             epoch = managed._running_epoch
@@ -443,6 +456,8 @@ class SessionEventLoop:
         turn_usages = managed.usage_meter.close_turn(model_usage)
         if not turn_usages:
             return
+        if len(turn_usages) == 1:
+            managed.turn_model = turn_usages[0].model
         call_status = (
             CallStatus.CANCELLED
             if status == "interrupted"

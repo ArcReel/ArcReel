@@ -90,7 +90,11 @@ export class BootStateMachine {
         });
       }
       const fail = (message: string, exitedBeforeBoot = false) => {
-        const failure = classifyFailure(message, exitedBeforeBoot);
+        const failure = classifyFailure(
+          message,
+          exitedBeforeBoot,
+          this.snapshot.stage,
+        );
         const retry = action !== "retry" && failure.retry;
         void this.replace(retry ? "retry" : { message, failure });
       };

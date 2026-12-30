@@ -1,3 +1,4 @@
+import { externalLinkClick } from "@/actions/external-link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { CloudDownload, Eye, EyeOff, Loader2, MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -92,7 +93,7 @@ function SponsorBanner({ sponsor }: { sponsor: SponsorPreset }) {
         {sponsor.benefit && <p className="text-sm text-subtle-foreground wrap-anywhere">{sponsor.benefit}</p>}
       </div>
       <a
-        href={sponsor.url}
+        href={sponsor.url} onClick={externalLinkClick("provider_key")}
         target="_blank"
         rel="noopener noreferrer"
         className={buttonVariants({ variant: "outline", size: "sm" })}
@@ -262,6 +263,7 @@ export function CustomProviderForm({
         return savedForm;
       }
       const created = await API.createCustomProvider({
+        setup_method: sponsor ? "preset" : initialEndpoint || models.some((row) => row.importedWorkflow) ? "import" : "manual",
         display_name: value.displayName,
         discovery_format: discoveryFormat,
         base_url: value.baseUrl,
@@ -281,7 +283,7 @@ export function CustomProviderForm({
       }
       onSaved(openCreated.current ? created : undefined);
     },
-    [formatOf, deriveModels, t, existing, catalogInitialized, catalogEndpoints, initialEndpoint, savedMultiplier, onSaved],
+    [formatOf, deriveModels, t, existing, catalogInitialized, catalogEndpoints, initialEndpoint, sponsor, savedMultiplier, onSaved],
   );
 
   const unit = useEditUnit({ source, save, allowNavigation });
@@ -326,7 +328,7 @@ export function CustomProviderForm({
     if (isComfyui) endpoint = comfyuiEndpoints[0]?.key;
     else if (discoveryFormat === "anthropic") endpoint = "anthropic-messages";
     const row = newModelRow(workflow
-      ? { endpoint: workflow.key, model_id: workflow.display_name }
+      ? { endpoint: workflow.key, model_id: workflow.display_name, importedWorkflow: true }
       : endpoint ? { endpoint } : undefined);
     updateModels((rows) => [...rows, row]);
     setExpanded((prev) => new Set(prev).add(row.key));

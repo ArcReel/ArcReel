@@ -886,7 +886,9 @@ def test_split_requires_the_reviewed_composite_when_a_digest_is_supplied(monkeyp
             assert image.getpixel((0, 0)) == (40, 50, 60)
 
 
-def test_reviewed_split_only_consumes_the_current_unsplit_grid_once(monkeypatch, tmp_path, bound_db_factory):
+def test_reviewed_split_only_consumes_the_current_unsplit_grid_once(
+    monkeypatch, tmp_path, bound_db_factory, telemetry_events
+):
     _, project, _, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
     grid = _create_grid(project)
     url = f"/api/v1/projects/demo/grids/{grid.id}"
@@ -901,6 +903,8 @@ def test_reviewed_split_only_consumes_the_current_unsplit_grid_once(monkeypatch,
         before = versions.get_versions("storyboards", "E1S01")
         assert client.post(f"{url}/split", json=reviewed).status_code == 409
         assert versions.get_versions("storyboards", "E1S01") == before
+        [event] = telemetry_events("rework_performed")
+        assert (event["action"], event["source"], event["is_sample"]) == ("grid_split", "webui", False)
 
         # 同号、同字节重新上传也属于新的待切分版本。无条件切分仍允许主动重切。
         assert client.post(f"{url}/upload", files=image).is_success
@@ -1030,6 +1034,8 @@ def test_discard_refuses_a_replaced_composite_until_reviewed_again(monkeypatch, 
         assert [e["properties"] for e in telemetry._queue if e["event"] == "rework_performed"] == [
             {
                 "action": "grid_discard",
+                "source": "webui",
+                "is_sample": False,
                 "resource_type": "grids",
                 "project_hash": telemetry.anon_ref("demo"),
                 "target_hash": telemetry.anon_ref(grid.id),

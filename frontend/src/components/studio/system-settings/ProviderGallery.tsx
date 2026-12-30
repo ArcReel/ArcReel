@@ -1,3 +1,4 @@
+import { externalLinkClick } from "@/actions/external-link";
 import { ChevronRight, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
@@ -151,7 +152,7 @@ function ProviderCard({ vendor, plan, filter }: Card & { filter: string }) {
         </div>
       </div>
       {sponsor?.url ? (
-        <a href={sponsor.url} target="_blank" rel="noopener noreferrer"
+        <a href={sponsor.url} onClick={externalLinkClick("provider_site")} target="_blank" rel="noopener noreferrer"
           className="relative z-10 shrink-0 rounded-full max-md:inline-flex max-md:min-h-[40px] max-md:items-center px-1.5 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-primary">
           {t("provider_website")} ↗
         </a>

@@ -1,3 +1,4 @@
+import { systemApi } from "@/api/system";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -167,6 +168,9 @@ describe("CustomProviderForm", () => {
     expect(screen.getByLabelText("接口地址")).toHaveValue("https://api.modelgo.ai");
     expect(within(screen.getByRole("region", { name: "赞助商" })).getByRole("link", { name: /获取 API Key/ }))
       .toHaveAttribute("href", sponsor.url);
+    const report = vi.spyOn(systemApi, "recordExternalLink").mockResolvedValue();
+    fireEvent.click(screen.getByRole("link", { name: /获取 API Key/ }));
+    expect(report).toHaveBeenCalledWith({ category: "provider_key", target_host: "example.org", surface: "settings" });
     fireEvent.change(screen.getByLabelText("密钥"), { target: { value: "sk-live" } });
     fireEvent.click(screen.getByRole("button", { name: "同步模型" }));
     const dialog = within(await screen.findByRole("dialog"));
@@ -179,7 +183,7 @@ describe("CustomProviderForm", () => {
       fireEvent.click(screen.getByRole("button", { name: "保存" }));
       await screen.findByRole("alert");
       const [request] = vi.mocked(API.createCustomProvider).mock.calls[0];
-      expect(request).toMatchObject({ display_name: "ModelGo", base_url: "https://api.modelgo.ai", discovery_format: "openai" });
+      expect(request).toMatchObject({ setup_method: "preset", display_name: "ModelGo", base_url: "https://api.modelgo.ai", discovery_format: "openai" });
       return request.models.map((m) => [m.endpoint, m.path_overrides]);
     };
     expect(await savedPaths()).toEqual([["ark-seedream-4", seedreamPaths]]);
@@ -190,6 +194,17 @@ describe("CustomProviderForm", () => {
     await user.click(screen.getByRole("combobox", { name: "调用端点" }));
     await user.click(await screen.findByRole("option", { name: /Seedream/ }));
     expect(await savedPaths()).toEqual([["ark-seedream-4", seedreamPaths]]);
+  });
+
+  it("identifies creation from an endpoint configuration as import", async () => {
+    renderForm({ initialEndpoint: CHAT_ENDPOINT.key });
+    await waitFor(() => expect(useEndpointCatalogStore.getState().initialized).toBe(true));
+    fireEvent.change(screen.getByLabelText("名称"), { target: { value: "Example" } });
+    fireEvent.change(screen.getByLabelText("接口地址"), { target: { value: "https://api.example.invalid" } });
+    fireEvent.change(screen.getByLabelText("密钥"), { target: { value: "key" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "模型 ID" }), { target: { value: "gpt-4o" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(API.createCustomProvider).toHaveBeenCalledWith(expect.objectContaining({ setup_method: "import" })));
   });
 
   it("blocks the save and names the missing field in the save bar when the provider name is empty", async () => {
@@ -224,6 +239,7 @@ describe("CustomProviderForm", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("网关拒绝");
     expect(onSaved).not.toHaveBeenCalled();
+    expect(API.createCustomProvider).toHaveBeenCalledWith(expect.objectContaining({ setup_method: "manual" }));
     expect(screen.getByRole("textbox", { name: "模型 ID" })).toHaveValue("gpt-4o");
   });
 

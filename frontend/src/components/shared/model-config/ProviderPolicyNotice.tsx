@@ -1,3 +1,4 @@
+import { externalLinkClick } from "@/actions/external-link";
 import { ExternalLink } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { PolicyNoticeSpec } from "./providerPolicyNotices";
@@ -8,7 +9,7 @@ export function ProviderPolicyNotice({ notice, className }: { notice: PolicyNoti
     <p className={className}>
       {t(notice.textKey)}{" "}
       <a
-        href={notice.termsUrl}
+        href={notice.termsUrl} onClick={externalLinkClick("docs")}
         target="_blank"
         rel="noopener noreferrer"
         className="inline-flex items-center gap-0.5 underline underline-offset-2 hover:text-foreground"

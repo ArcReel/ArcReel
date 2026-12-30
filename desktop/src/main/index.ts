@@ -785,6 +785,7 @@ function registerIPC() {
         recordDesktop("delivery_completed", {
           kind: "jianying_draft",
           step: "jianying_installed",
+          source: "desktop",
           ok,
         });
     }

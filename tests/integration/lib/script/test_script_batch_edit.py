@@ -723,8 +723,16 @@ def test_undo_keeps_interleaved_edits_and_rejects_conflicts(writes, contested, r
 
 
 @pytest.mark.parametrize("op", ["undo", "restore"])
-def test_revision_brings_back_deleted_shot_media(tmp_path: Path, op: str) -> None:
+def test_revision_brings_back_deleted_shot_media(tmp_path: Path, op: str, monkeypatch) -> None:
+    from collections import deque
+
+    from lib.project.project_change_hints import project_change_source
+    from lib.telemetry.client import telemetry
+
     pm, service, path = _make_editor(tmp_path, media=True)
+    pm.update_project("demo", lambda p: p.update(is_onboarding_sample=True))
+    monkeypatch.setattr(telemetry, "_enabled", True)
+    monkeypatch.setattr(telemetry, "_queue", deque())
     versions = VersionManager(path)
     original = versions.get_versions("storyboards", "E1S02")
     key = ArtifactKey.episode_storyboard(1, "E1S02")
@@ -740,8 +748,14 @@ def test_revision_brings_back_deleted_shot_media(tmp_path: Path, op: str) -> Non
     assert not image.exists()
     assert get_unversioned_media_locator(path, end_frame) is None
     target = removed.before_revision if op == "restore" else removed.revision
-    result = service.execute("demo", _command(pm, [{"op": op, "revision": target}]))
+    with project_change_source("webui"):
+        result = service.execute("demo", _command(pm, [{"op": op, "revision": target}]))
     assert result.success, result.problems
+    if op == "restore":
+        [event] = telemetry._queue
+        assert event["event"] == "rework_performed"
+        props = event["properties"]
+        assert (props["action"], props["source"], props["is_sample"]) == ("script_restore", "webui", True)
     shot = pm.load_script("demo", "episode_1.json")["segments"][1]
     assert shot["segment_id"] == "E1S02"
     assert (path / shot["generated_assets"]["storyboard_image"]).read_bytes() == b"original"

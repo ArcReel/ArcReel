@@ -8,6 +8,7 @@ import type {
   NarrationDefaultsResponse,
   TtsModelCapabilitiesResponse,
   ModelCandidatesResponse,
+  ExternalLinkEvent,
   OnboardingEvent,
   OnboardingProgress,
   OnboardingStatus,
@@ -127,6 +128,15 @@ export const systemApi = {
       }),
     );
     if (!response.ok) throw new ApiRequestError(`HTTP ${response.status}`, undefined, response.status);
+  },
+
+  async recordExternalLink(event: ExternalLinkEvent): Promise<void> {
+    await fetch(`${API_BASE}/external-link/event`, withAuth({
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      referrerPolicy: "no-referrer",
+      body: JSON.stringify(event),
+    }));
   },
 
   async openSampleProject(locale: string): Promise<{ name: string; created: boolean }> {
