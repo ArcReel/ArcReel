@@ -34,6 +34,15 @@ def decode_definition(definition: Mapping[str, Any]) -> Endpoint:
         slots.add("reference_images")
     if declared.get("reference_audio_mode") == "direct":
         slots.add("reference_audio")
+    exclusions = declared.pop("exclusive_inputs", [])
+    if any(
+        not isinstance(group, list)
+        or len(group) < 2
+        or any(not isinstance(slot, str) or slot not in slots or slot == "text_to_video" for slot in group)
+        or len(set(group)) != len(group)
+        for group in exclusions
+    ):
+        raise ValueError("invalid exclusive_inputs in endpoint definition")
     primary = _AUDIO[declared.pop("audio_track", "controllable")]
     reference = declared.pop("reference_route_audio_track", None)
     declared["max_reference_images"] = count
@@ -44,6 +53,7 @@ def decode_definition(definition: Mapping[str, Any]) -> Endpoint:
         "video",
         frozenset(slots),
         defaults=declared,
+        exclusive_inputs=exclusions,
         audio=primary,
         reference_audio=_AUDIO[reference] if reference else None,
     )

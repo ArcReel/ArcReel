@@ -257,6 +257,8 @@ class VideoCapabilities:
     （如 v2 中转、Grok、Sora 首帧与参考共享单槽）。调用方不应假设某种统一行为，需按具体
     后端核实。
 
+    ``exclusive_inputs`` 列出端点禁止同时出现的输入组合。每组槽位全部在场才冲突，模型覆盖不改变该约束。
+
     ``audio_track`` / ``reference_route_audio_track`` 描述**成片音轨**（有无音轨、开关是否可
     控）的兼容视图：是否下发开关来自调用端点，是否有声来自模型覆盖或确定的端点无声信号，
     无声信号缺席时默认有声。完整的两项事实由 ``VideoAudioFacts`` 表达，枚举只供兼容读取。
@@ -321,6 +323,7 @@ class VideoCapabilities:
     reference_route_audio_track: VideoAudioMode | None = None
     resolutions: tuple[str, ...] | None = None
     draft: VideoDraftCapabilities | None = None
+    exclusive_inputs: tuple[frozenset[str], ...] = ()
 
     def audio_track_for_route(self, route: VideoRoute) -> VideoAudioMode:
         """该执行路径上成片音轨的实际形态。

@@ -213,6 +213,44 @@ def test_reference_audio_binding_to_a_missing_node_is_rejected_on_save(definitio
     assert not validate_definition(definition).valid
 
 
+def test_start_image_and_reference_audio_can_be_inferred_bound_and_sent_together():
+    definition = comfyui_endpoint_definition(
+        workflow={
+            "10": {"class_type": "LoadImage", "inputs": {"image": "frame.png"}},
+            "11": {"class_type": "LoadAudio", "inputs": {"audio": "voice.wav"}},
+            "12": {
+                "class_type": "TalkingVideo",
+                "inputs": {"start_image": ["10", 0], "reference_audio": ["11", 0], "prompt": "p"},
+            },
+            "13": {"class_type": "CreateVideo", "inputs": {"images": ["12", 0], "audio": ["12", 1], "fps": 24}},
+            "14": {"class_type": "SaveVideo", "inputs": {"video": ["13", 0]}},
+        },
+        bindings={
+            "prompt": [{"node": "12", "class_type": "TalkingVideo", "input": "prompt"}],
+            "output": [{"node": "14", "class_type": "SaveVideo"}],
+        },
+    )
+    inferred = infer_bindings(definition)
+    for key in ("start_image", "reference_audio"):
+        definition["bindings"][key] = list(inferred.keys[key].selected_targets)
+    assert validate_definition(definition).valid
+
+    caps = backend(definition).video_capabilities
+    assert caps.first_frame
+    assert caps.audio_track is VideoAudioMode.ALWAYS_ON
+    assert caps.reference_audio_mode is ReferenceAudioMode.DIRECT
+    assert caps.max_reference_audio_count == 1
+    assert frozenset({"first_frame", "reference_audio"}) not in caps.exclusive_inputs
+    built = build_workflow(
+        definition,
+        prompt="p",
+        aspect_ratio="9:16",
+        media=MediaInputs(start_image="uploaded.png", reference_audio_files=["uploaded.wav"]),
+    )
+    assert built.workflow["10"]["inputs"]["image"] == "uploaded.png"
+    assert built.workflow["11"]["inputs"]["audio"] == "uploaded.wav"
+
+
 @pytest.mark.parametrize("indirect", [False, True])
 def test_background_soundtrack_is_not_inferred_as_reference_audio(indirect):
     definition = comfyui_endpoint_definition()

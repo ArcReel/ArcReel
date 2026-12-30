@@ -276,6 +276,9 @@ class TestSaveValidatesOpenOverrides:
             ],
         )
         assert resp.status_code == 201
+        model = provider_client.get(f"/api/v1/custom-providers/{resp.json()['id']}").json()["models"][0]
+        exclusions = model["system_capabilities"]["exclusive_inputs"]
+        assert {"first_frame", "reference_audio"} in [set(group) for group in exclusions]
 
     def test_reference_audio_direct_rejected_on_vidu_endpoint_without_sounds(self, provider_client: TestClient):
         """同族的 Vidu Q3 Turbo 不收参考音频：开放只给真正下发 sounds 的端点，不按供应商族整体开放。"""

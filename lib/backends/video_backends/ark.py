@@ -57,7 +57,7 @@ from lib.backends.provider_assets import (
 from lib.backends.providers import PROVIDER_ARK
 from lib.backends.transport_layer import TransportLayer
 from lib.backends.video_backends.metering import video_upgrade_usage, video_usage
-from lib.backends.video_capabilities import VideoEndpointCapabilities
+from lib.backends.video_capabilities import FRAME_AUDIO_EXCLUSIONS, VideoEndpointCapabilities
 from lib.billing.metering import Usage
 from lib.capabilities.kernel import AudioProtocol, DraftProtocol, Endpoint
 from lib.infra.logging_utils import format_kwargs_for_log
@@ -312,6 +312,8 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
             "video",
             frozenset({"text_to_video", "first_frame", "last_frame", "reference_images", "reference_audio"}),
             audio=AudioProtocol.SWITCH,
+            # 仅确认参考生视频可用参考音频，首尾帧与音频混用尚未验证。
+            exclusive_inputs=FRAME_AUDIO_EXCLUSIONS,
             defaults={"first_frame_ratio_adaptive_only": cls.endpoint.first_frame_ratio_adaptive_only},
             draft=cls.endpoint.draft_protocol,
         )

@@ -27,6 +27,11 @@ if TYPE_CHECKING:
 
 UNRECORDED_VIDEO_FACTS = VideoFacts()
 
+FRAME_AUDIO_EXCLUSIONS = (
+    frozenset({"first_frame", "reference_audio"}),
+    frozenset({"last_frame", "reference_audio"}),
+)
+
 
 def entry_video_facts(entry: CatalogEntry | None) -> VideoFacts:
     """条目上的视频模型事实；对应不上条目或条目不是视频时全部未收录。"""
@@ -95,6 +100,7 @@ def video_endpoint(channel: VideoCapabilities) -> Endpoint:
         "video",
         frozenset(slots),
         defaults=defaults,
+        exclusive_inputs=channel.exclusive_inputs,
         audio=audio_protocol(channel.audio_track),
         reference_audio=audio_protocol(channel.reference_route_audio_track)
         if channel.reference_route_audio_track
@@ -171,6 +177,7 @@ def projected_video_capabilities(snapshot: CapabilitySnapshot, *, base: bool = F
         else None
     )
     return VideoCapabilities(
+        exclusive_inputs=snapshot.endpoint.exclusive_inputs,
         text_to_video=values["text_to_video"],
         first_frame=values["first_frame"],
         last_frame=values["last_frame"],

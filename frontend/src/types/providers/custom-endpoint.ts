@@ -94,6 +94,7 @@ export interface EndpointCapabilities {
   first_frame?: boolean;
   last_frame?: boolean;
   max_reference_images?: number;
+  exclusive_inputs?: ("first_frame" | "last_frame" | "reference_images" | "reference_audio")[][];
   reference_audio_mode?: "none" | "direct";
   max_reference_audio_count?: number;
   max_reference_audio_total_seconds?: number | null;

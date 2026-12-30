@@ -1,4 +1,5 @@
 import type { ReasoningEffort } from "../system/system";
+import type { EndpointCapabilities } from "./custom-endpoint";
 import type { BillingMode, ImageInputMode, VoiceConsistencyTier } from "./shared";
 
 export type EndpointKey = string;
@@ -84,7 +85,7 @@ export interface CustomProviderModelInfo {
   multiplier: number;
   entry_binding: string | null;
   matched_entry: MatchedCatalogEntry | null;
-  system_capabilities: VideoCapabilityFlags | null;
+  system_capabilities: (VideoCapabilityFlags & Pick<EndpointCapabilities, "exclusive_inputs">) | null;
   audio_track?: VideoAudioMode | null;
   reference_route_audio_track?: VideoAudioMode | null;
   voice_consistency?: VoiceConsistencyTier | null;

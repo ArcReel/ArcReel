@@ -118,7 +118,10 @@
     { "class_type": "ComfyUIDeployExternalImage", "input": "default_value" }
   ],
   "consumer_ports": {
-    "reference_audio": [{ "input_prefix": "ref_audios.ref_audio_", "class_types": ["MiniMaxH3ReferenceToVideo"] }],
+    "reference_audio": [
+      { "input": "reference_audio" },
+      { "input_prefix": "ref_audios.ref_audio_", "class_types": ["MiniMaxH3ReferenceToVideo"] }
+    ],
     "start_image": [
       { "input": "start_image" },
       { "input": "init_image" },

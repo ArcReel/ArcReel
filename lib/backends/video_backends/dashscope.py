@@ -88,6 +88,7 @@ from lib.backends.video_backends.dashscope_kling import DashScopeKlingVideoContr
 from lib.backends.video_backends.metering import video_upgrade_usage, video_usage
 from lib.backends.video_backends.name_family import EntryBoundCapabilities, match_by_names
 from lib.backends.video_capabilities import (
+    FRAME_AUDIO_EXCLUSIONS,
     VideoEndpointCapabilities,
     audio_protocol,
     reference_image_limit,
@@ -250,6 +251,7 @@ class DashScopeVideoBackend(
             "video",
             cls.endpoint.protocol_slots,
             audio=audio_protocol(cls.endpoint.audio_track),
+            exclusive_inputs=tuple(group for group in FRAME_AUDIO_EXCLUSIONS if group <= cls.endpoint.protocol_slots),
             defaults={
                 "reference_audio_per_image": cls.endpoint.reference_audio_per_image,
                 "max_prompt_chars": max_prompt_chars,
@@ -755,10 +757,10 @@ class DashScopeHappyWanVideoBackend(DashScopeVideoBackend):
                 "max_prompt_chars": 25000,
             },
             defaults={**endpoint.defaults, "first_frame_ratio_adaptive_only": True},
-            exclusive_inputs=tuple(
-                frozenset({frame, reference})
-                for frame in ("first_frame", "last_frame")
-                for reference in ("reference_images", "reference_audio")
+            exclusive_inputs=(
+                *endpoint.exclusive_inputs,
+                frozenset({"first_frame", "reference_images"}),
+                frozenset({"last_frame", "reference_images"}),
             ),
         )
 

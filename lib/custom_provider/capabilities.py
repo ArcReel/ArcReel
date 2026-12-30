@@ -140,6 +140,8 @@ def video_capabilities_from_definition(definition: Mapping[str, object]) -> Vide
             value = int(value)
         if key in LEGACY_AUDIO_KEYS:
             valid = is_legacy_audio_mode(value) or (value is None and key == "reference_route_audio_track")
+        elif key == "exclusive_inputs":
+            valid = isinstance(value, list)
         elif key in VIDEO_CHANNEL_FLAG_KEYS:
             valid = type(value) is bool
         else:

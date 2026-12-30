@@ -55,7 +55,7 @@ from .template_engine import IMAGE_INPUT_SOURCES, enum_map_key
 
 SCHEMA_PATH = Path(__file__).parent / "schema.json"
 
-CURRENT_SCHEMA_VERSION = "1.2.0"
+CURRENT_SCHEMA_VERSION = "1.3.0"
 
 BASE_VARIABLES = frozenset(
     {
@@ -80,6 +80,14 @@ DEFAULT_VALUE_TYPES: dict[str, type] = {
     "resolution": str,
     "generate_audio": bool,
     "seed": int,
+}
+
+# 请求槽位 → (启用该槽位的能力字段，模板素材来源)
+VIDEO_INPUT_SLOTS: Mapping[str, tuple[str, str]] = {
+    "first_frame": ("first_frame", "start_image"),
+    "last_frame": ("last_frame", "end_image"),
+    "reference_images": ("max_reference_images", "reference_images"),
+    "reference_audio": ("reference_audio_mode", "reference_audio_files"),
 }
 
 VIDEO_CAPABILITY_FIELDS = frozenset(field.name for field in fields(VideoCapabilities))
@@ -109,7 +117,7 @@ MEDIA_TYPE_RULES: Mapping[str, MediaTypeRules] = {
         variables=BASE_VARIABLES,
         enum_map_variables=ENUM_MAP_VARIABLES,
         default_value_types=DEFAULT_VALUE_TYPES,
-        input_sources=frozenset({"start_image", "end_image", "reference_images", "reference_audio_files"}),
+        input_sources=frozenset(source for _, source in VIDEO_INPUT_SLOTS.values()),
         capabilities=VIDEO_CAPABILITY_FIELDS,
         artifact_keys=("video_url",),
         usage_extract=True,
@@ -158,13 +166,6 @@ CANONICAL_STATUSES = frozenset(
         ProviderJobStatus.SUCCEEDED.value,
         ProviderJobStatus.FAILED.value,
     }
-)
-
-CAPABILITY_SOURCE_PAIRS: tuple[tuple[str, str], ...] = (
-    ("first_frame", "start_image"),
-    ("last_frame", "end_image"),
-    ("max_reference_images", "reference_images"),
-    ("reference_audio_mode", "reference_audio_files"),
 )
 
 REMOVED_FIELD_REASONS: Mapping[str, str] = {
@@ -648,7 +649,7 @@ class _SemanticChecker:
 
     def _check_video_capabilities(self, capabilities: Mapping[str, Any]) -> None:
         used_sources = self._used_sources()
-        for capability, source in CAPABILITY_SOURCE_PAIRS:
+        for capability, source in VIDEO_INPUT_SLOTS.values():
             declared = _capability_is_on(capability, capabilities.get(capability))
             path = join_path("capabilities", capability)
             if declared and source not in used_sources:
@@ -665,6 +666,17 @@ class _SemanticChecker:
                     capability=capability,
                     source=source,
                 )
+
+        for i, group in enumerate(capabilities.get("exclusive_inputs", [])):
+            for j, slot in enumerate(group):
+                capability, _ = VIDEO_INPUT_SLOTS[slot]
+                if not _capability_is_on(capability, capabilities.get(capability)):
+                    self._error(
+                        f"capabilities.exclusive_inputs[{i}][{j}]",
+                        DefinitionErrorCode.CAPABILITY_INCOHERENT,
+                        capability="exclusive_inputs",
+                        requirement=capability,
+                    )
 
         mode = capabilities.get("reference_audio_mode", ReferenceAudioMode.NONE.value)
         count = capabilities.get("max_reference_audio_count", 0)

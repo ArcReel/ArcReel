@@ -41,7 +41,7 @@ from lib.backends.providers import PROVIDER_VIDU
 from lib.backends.transport_layer import TransportLayer
 from lib.backends.video_backends.metering import video_usage
 from lib.backends.video_backends.name_family import EntryBoundCapabilities
-from lib.backends.video_capabilities import VideoEndpointCapabilities, audio_protocol
+from lib.backends.video_capabilities import FRAME_AUDIO_EXCLUSIONS, VideoEndpointCapabilities, audio_protocol
 from lib.backends.vidu_shared import (
     assert_vidu_body_size,
     create_vidu_client,
@@ -234,6 +234,7 @@ class ViduVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, EntryBound
             exclusive_inputs=(
                 frozenset({"first_frame", "reference_images"}),
                 frozenset({"last_frame", "reference_images"}),
+                *(FRAME_AUDIO_EXCLUSIONS if profile.max_reference_audio else ()),
             ),
             limits={
                 "max_prompt_chars": profile.declared_prompt_limit,
