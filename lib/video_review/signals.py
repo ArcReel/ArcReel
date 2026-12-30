@@ -10,7 +10,9 @@
 
 import asyncio
 import bisect
+import hashlib
 import logging
+import os
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -18,6 +20,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from lib.infra.async_thread import run_sync_transaction
+from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.ffmpeg import ffmpeg_executable, local_file_input
 from lib.infra.json_io import atomic_write_json, load_json_or_none
 from lib.infra.subprocess_deadline import SubprocessDeadlineExceeded, run_with_deadline
@@ -228,11 +231,20 @@ def _fingerprint(video_path: Path) -> list[int]:
     return [stat.st_size, stat.st_mtime_ns]
 
 
-async def signals_for(video_path: Path, frame_times: Sequence[float], *, cache_file: Path) -> tuple[VideoSignals, bool]:
+def signal_cache_path(source: Path) -> Path:
+    key = hashlib.sha256(os.fsencode(source.resolve())).hexdigest()
+    return DataRootLayout.current().runtime_dir / "video-signals" / f"{key}.json"
+
+
+async def signals_for(
+    video_path: Path, frame_times: Sequence[float], *, cache_file: Path | None = None
+) -> tuple[VideoSignals, bool]:
     """取视频版本的信号：命中 ``cache_file`` 则直接返回，否则检测并写入缓存。返回 (信号, 是否命中缓存)。
 
     缓存写入失败只影响下次重算，不影响本次结果。
     """
+    if cache_file is None:
+        cache_file = await asyncio.to_thread(signal_cache_path, video_path)
     fingerprint, cached = await asyncio.to_thread(lambda: (_fingerprint(video_path), load_json_or_none(cache_file)))
     if isinstance(cached, dict) and cached.get("schema") == SIGNALS_SCHEMA and cached.get("video") == fingerprint:
         signals = VideoSignals.from_json(cached.get("signals"))
@@ -275,5 +287,6 @@ __all__ = [
     "detect_signals",
     "frame_index_at",
     "last_frame_index_before",
+    "signal_cache_path",
     "signals_for",
 ]

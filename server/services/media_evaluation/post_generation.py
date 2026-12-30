@@ -29,7 +29,7 @@ from lib.project.project_change_hints import emit_project_change_batch, project_
 from lib.project.project_manager import get_project_manager
 from lib.telemetry.client import telemetry
 from lib.video_review.contact_sheet import build_contact_sheets
-from lib.video_review.signals import detect_signals
+from lib.video_review.signals import signal_cache_path, signals_for
 from lib.video_runtime.decision import EffectiveDecisionTarget
 from server.services.currency.non_typed_media_restore import restore_non_typed_media_resource
 from server.services.currency.typed_media_restore import restore_typed_media_resource
@@ -48,6 +48,7 @@ class EvaluationGrounding:
     speech_mode: str = "unknown"
     dialogue: list[str] | None = None
     audio_disabled: bool = False
+    signal_cache_file: Path | None = None
 
 
 def _reference_limit(caps: DecisionFacts, *, native_video: bool) -> int:
@@ -115,6 +116,9 @@ class SavedMedia:
             limit = _reference_limit(caps, native_video=self.kind in _VIDEO and caps.video_input)
             grounding = self._video(vm, record, limit) if self.kind in _VIDEO else self._image(vm, record, limit)
         with hold_work_file(source):
+            if self.task.media_type == "video":
+                shutil.copy2(source, path)
+                return replace(grounding, signal_cache_file=signal_cache_path(source))
             shutil.copyfile(source, path)
         return grounding
 
@@ -238,7 +242,7 @@ async def evaluate_media(
     mode: InputMode
     if video:
         times = await probe_video_frame_times(path)
-        signals = await detect_signals(path, times)
+        signals, _ = await signals_for(path, times, cache_file=grounding.signal_cache_file)
         if (
             caps.video_input
             and signals.duration_seconds <= 60

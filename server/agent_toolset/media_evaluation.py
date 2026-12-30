@@ -25,7 +25,7 @@ from lib.material import global_materials, materials
 from lib.material.global_library import ensure_global_material_file
 from lib.material.work_files import ensure_work_file, hold_work_file
 from lib.video_review.contact_sheet import build_contact_sheets
-from lib.video_review.signals import detect_signals
+from lib.video_review.signals import signals_for
 from server.agent_toolset.declaration import BLOCKED, ToolDeclaration, ToolRisk
 from server.agent_toolset.materials import Input, Material, Target, _safe, _target_file
 from server.services import decision_service
@@ -104,7 +104,7 @@ async def _media_slots(path: Path, caps: DecisionFacts, row: dict[str, Any]) -> 
     if kind != "video" or not (caps.video_input or caps.image_input):
         raise ValueError(f"当前决策模型不支持 {kind}")
     times = await probe_video_frame_times(path)
-    signals = await detect_signals(path, times)
+    signals, _ = await signals_for(path, times)
     row["signals"] = signals.to_json()
     if caps.video_input:
         data = path if caps.audio_input else await _silent_clip(path)

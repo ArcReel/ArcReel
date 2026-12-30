@@ -21,7 +21,7 @@ from lib.material.sources import list_project_sources, save_target_version_as_ma
 from lib.material.work_files import ensure_work_file, hold_work_file
 from lib.project.resource_paths import resource_of_path, resource_relative_path
 from lib.video_review.contact_sheet import build_contact_sheets
-from lib.video_review.signals import detect_signals
+from lib.video_review.signals import signals_for
 from server.agent_toolset.declaration import BLOCKED, ToolDeclaration, ToolImage, ToolRisk
 from server.services.media.material_upload import claim_upload
 from server.services.project.end_frame import EndFrameError
@@ -184,7 +184,7 @@ async def _video(path: Path, args: InspectMediaRequest, row: dict, result: Inspe
     signals = None
     if args.detect_signals:
         try:
-            signals = await detect_signals(path, times)
+            signals, _ = await signals_for(path, times)
             row["signals"] = signals.to_json()
         except Exception as exc:
             signals = None
