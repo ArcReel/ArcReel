@@ -1,3 +1,4 @@
+import { isSubagentBlock } from "@/utils/agent/subagent";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { ContentBlock } from "@/types";
@@ -23,6 +24,7 @@ export interface LeafContentBlockRendererProps {
   streaming?: boolean;
   announce?: boolean;
   renderSubagent?: (block: ContentBlock, index: number) => ReactNode;
+  renderDelegatedReport?: (block: ContentBlock, index: number) => ReactNode;
 }
 
 type BlockRenderer = (props: LeafContentBlockRendererProps, key: string) => ReactNode;
@@ -31,7 +33,7 @@ function renderToolUseBlock(
   { block, index, renderSubagent }: LeafContentBlockRendererProps,
   key: string,
 ): ReactNode {
-  if ((block.name === "Agent" || block.name === "Task" || block.sub_turns) && renderSubagent) {
+  if (isSubagentBlock(block) && renderSubagent) {
     return renderSubagent(block, index);
   }
   if (isPlanBlock(block)) {
@@ -98,6 +100,9 @@ const BLOCK_RENDERERS: Record<string, BlockRenderer> = {
   compact_summary: ({ block }, key) => <CompactionMarker key={key} summary={block.text} />,
   wakeup_terminal_result: ({ block, index }) => (
     <WakeupTerminalResultCard key={block.id ?? block.delivery_id ?? `block-${index}`} block={block} />
+  ),
+  delegated_task_report: ({ block, index, renderDelegatedReport }) => (
+    renderDelegatedReport ? renderDelegatedReport(block, index) : null
   ),
   image: renderInlineImageBlock,
 };

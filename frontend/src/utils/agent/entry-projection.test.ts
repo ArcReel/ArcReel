@@ -577,6 +577,60 @@ describe("wakeup_terminal_result and subagent timeout projection", () => {
     });
   });
 
+  it.each(["structured", "text"])("merges a %s delegation receipt with an earlier outcome", (format) => {
+    const projector = createTimelineProjector();
+    const call = entry({ type: "assistant", content: [{
+      type: "tool_use", id: "call", name: "mcp__arcreel__delegate_task",
+      input: { title: "Review", target: '{"engine_kind":"codex","model":"requested"}' },
+    }] });
+    const task = { task_id: "sub-1", engine_kind: "codex", model: "resolved", status: "queued", work_state: "working" };
+    const payload = { delegated_task: task };
+    const receipt = entry({
+      type: "tool_result", tool_use_id: "call",
+      ...(format === "structured" ? { structuredContent: payload } : { content: `Accepted\n${JSON.stringify(payload)}` }),
+    });
+    expect(projector.project([call])[0].content[0].task_info).toMatchObject({
+      title: "Review", target_engine_kind: "codex", target_model: "requested",
+    });
+    expect(projector.project([call, receipt])[0].content[0].task_info).toMatchObject({
+      task_id: "sub-1", target_model: "resolved", task_status: "queued", title: "Review",
+    });
+    const outcome = entry({
+      type: "system", subtype: "subagent_outcome", tool_use_id: "call", delegated_session_id: "sub-1",
+      task_status: "interrupted", target_engine_kind: "claude_code", title: "Video review", summary: "Partial",
+    });
+    for (const entries of [[call, receipt, outcome], [call, outcome, receipt]]) {
+      expect(projector.project(entries)[0].content[0].task_info).toMatchObject({
+        task_id: "sub-1", target_engine_kind: "claude_code", target_model: "resolved",
+        title: "Video review", task_status: "interrupted", summary: "Partial",
+      });
+    }
+  });
+
+  it("matches the child stream and outcome by task ID when MCP assigned its own call ID", () => {
+    const call = entry({ type: "assistant", content: [{ type: "tool_use", id: "engine", name: "delegate_task" }] });
+    const child = entry({ type: "assistant", parent_tool_use_id: "mcp", delegated_session_id: "sub-1", content: "Draft" });
+    const receipt = entry({ type: "tool_result", tool_use_id: "engine", content: '{"delegated_task":{"task_id":"sub-1","status":"queued"}}' });
+    const outcome = entry({
+      type: "system", subtype: "subagent_outcome", tool_use_id: "mcp", delegated_session_id: "sub-1",
+      task_status: "completed", summary: "Done",
+    });
+    for (const entries of [[call, child, outcome, receipt], [call, receipt, child, outcome]]) {
+      const turns = projectEntriesToTurns(entries);
+      expect(turns).toHaveLength(1);
+      expect(turns[0].content[0].sub_turns?.[0].content[0].text).toBe("Draft");
+      expect(turns[0].content[0].task_info).toMatchObject({ task_status: "completed", summary: "Done" });
+    }
+  });
+
+  it("identifies a waiting delegation from its child stream before the tool returns", () => {
+    const turns = projectEntriesToTurns([
+      entry({ type: "assistant", content: [{ type: "tool_use", id: "call", name: "delegate_task" }] }),
+      entry({ type: "assistant", parent_tool_use_id: "call", delegated_session_id: "sub-wait", content: "Working" }),
+    ]);
+    expect(turns[0].content[0].task_info).toMatchObject({ task_id: "sub-wait", task_status: "running" });
+  });
+
   it("preserves structured timeout status and timeout_seconds on subagent_outcome", () => {
     const entries: TimelineEntry[] = [
       {
@@ -602,6 +656,141 @@ describe("wakeup_terminal_result and subagent timeout projection", () => {
       type: "task_progress",
       task_status: "timeout",
       timeout_seconds: 120,
+    });
+  });
+
+  it("syncs terminal outcome to idempotent retry tool calls sharing the same task_id", () => {
+    const projector = createTimelineProjector();
+    const call1 = entry({ type: "assistant", content: [{ type: "tool_use", id: "call-1", name: "delegate_task", input: { title: "Check" } }] });
+    const receipt1 = entry({ type: "tool_result", tool_use_id: "call-1", content: '{"delegated_task":{"task_id":"sub-retry","status":"queued"}}' });
+    const sep = entry({ type: "user", content: "retry?" });
+    const call2 = entry({ type: "assistant", content: [{ type: "tool_use", id: "call-2", name: "delegate_task", input: { title: "Check" } }] });
+    const receipt2 = entry({ type: "tool_result", tool_use_id: "call-2", content: '{"delegated_task":{"task_id":"sub-retry","status":"queued"}}' });
+    // Warm the incremental turn cache across separate turns before outcome arrives.
+    const before = projector.project([call1, receipt1, sep, call2, receipt2]);
+    expect(before[0].content[0].task_info?.task_status).toBe("queued");
+    expect(before[2].content[0].task_info?.task_status).toBe("queued");
+
+    const outcome = entry({
+      type: "system", subtype: "subagent_outcome", tool_use_id: "call-1", delegated_session_id: "sub-retry",
+      task_status: "completed", summary: "All good",
+    });
+    const after = projector.project([call1, receipt1, sep, call2, receipt2, outcome]);
+    expect(after[0].content[0].task_info).toMatchObject({ task_id: "sub-retry", task_status: "completed", summary: "All good" });
+    expect(after[2].content[0].task_info).toMatchObject({ task_id: "sub-retry", task_status: "completed", summary: "All good" });
+  });
+
+  it("merges restart recovery wakeup_terminal_result into the delegated task card", () => {
+    const projector = createTimelineProjector();
+    const call = entry({ type: "assistant", content: [{ type: "tool_use", id: "call-1", name: "delegate_task", input: { title: "Audit" } }] });
+    const receipt = entry({ type: "tool_result", tool_use_id: "call-1", content: '{"delegated_task":{"task_id":"sub-lost","status":"queued"}}' });
+    expect(projector.project([call, receipt])[0].content[0].task_info?.task_status).toBe("queued");
+
+    const wakeup = entry({
+      type: "system",
+      subtype: "wakeup_terminal_result",
+      source_kind: "delegated_task",
+      operation: "delegate_task:general",
+      delegated_session_id: "sub-lost",
+      reason: "delegated_task_interrupted_on_restart",
+      delivery_id: "del-lost",
+      terminal_payload: { status: "interrupted", summary: "Interrupted on server restart" },
+    });
+    const after = projector.project([call, receipt, wakeup]);
+    expect(after[0].content[0].task_info).toMatchObject({
+      task_id: "sub-lost",
+      task_status: "interrupted",
+      summary: "Interrupted on server restart",
+    });
+  });
+
+  it("pairs ACP out-of-order tool_result before tool_use and syncs child turns and outcome", () => {
+    const projector = createTimelineProjector();
+    const user = entry({ type: "user", content: "check audio" });
+    const receipt = entry({
+      type: "tool_result",
+      tool_use_id: "tc-acp-1",
+      content:
+        '已受理子会话 sub-acp-1，状态 queued。\n{"delegated_task":{"task_id":"sub-acp-1","status":"queued","engine_kind":"acp","model":"reviewer-fast","title":"音轨核查"}}',
+    });
+    const call = entry({
+      type: "assistant",
+      content: [
+        { type: "tool_use", id: "tc-acp-1", name: "mcp__arcreel__delegate_task", input: { title: "音轨核查" } },
+        { type: "text", text: "已派发子任务。" },
+      ],
+    });
+    const running = projector.project([user, receipt, call]);
+    // No orphaned tool_result system turn left above the assistant message.
+    expect(running.map((t) => t.type)).toEqual(["user", "assistant"]);
+    expect(running[1].content[0].task_info).toMatchObject({
+      task_id: "sub-acp-1",
+      task_status: "queued",
+      target_engine_kind: "acp",
+      target_model: "reviewer-fast",
+      title: "音轨核查",
+    });
+
+    const childTurn = entry({
+      type: "assistant",
+      parent_tool_use_id: "call-server-1",
+      delegated_session_id: "sub-acp-1",
+      content: [{ type: "text", text: "音轨正常" }],
+    });
+    const outcome = entry({
+      type: "system",
+      subtype: "subagent_outcome",
+      tool_use_id: "call-server-1",
+      delegated_session_id: "sub-acp-1",
+      task_status: "completed",
+      summary: "音轨正常",
+    });
+    const done = projector.project([user, receipt, call, childTurn, outcome]);
+    expect(done.map((t) => t.type)).toEqual(["user", "assistant"]);
+    expect(done[1].content[0].sub_turns).toHaveLength(1);
+    expect(done[1].content[0].task_info).toMatchObject({
+      task_id: "sub-acp-1",
+      task_status: "completed",
+      summary: "音轨正常",
+    });
+  });
+
+  it("projects async delegated task completion wakeups as structured report rows linked to the subagent card", () => {
+    const projector = createTimelineProjector();
+    const call = entry({
+      type: "assistant",
+      content: [{ type: "tool_use", id: "call-del", name: "delegate_task", input: { title: "素材初审" } }],
+    });
+    const receipt = entry({
+      type: "tool_result",
+      tool_use_id: "call-del",
+      content: '{"delegated_task":{"task_id":"sub-done","status":"queued","engine_kind":"acp","model":"reviewer-fast"}}',
+    });
+    const wakeupUser = entry({
+      type: "user",
+      content: [
+        {
+          type: "text",
+          text: '[Async Delegated Task Completed] operation=delegate_task:general delegated_session_id=sub-done\n{"kind":"delegated_task","ok":true,"task_id":"sub-done","status":"completed","title":"素材初审","summary":"音画正常","target_engine_kind":"acp","target_model":"reviewer-fast"}',
+        },
+      ],
+    });
+    const turns = projector.project([call, receipt, wakeupUser]);
+    expect(turns.map((t) => t.type)).toEqual(["assistant", "system"]);
+    expect(turns[1].content[0]).toMatchObject({
+      type: "delegated_task_report",
+      task_id: "sub-done",
+      tool_use_id: "call-del",
+      title: "素材初审",
+      task_status: "completed",
+      summary: "音画正常",
+      target_engine_kind: "acp",
+      target_model: "reviewer-fast",
+    });
+    expect(turns[0].content[0].task_info).toMatchObject({
+      task_id: "sub-done",
+      task_status: "completed",
+      summary: "音画正常",
     });
   });
 });

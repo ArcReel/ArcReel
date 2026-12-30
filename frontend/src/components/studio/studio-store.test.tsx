@@ -1,3 +1,4 @@
+import { createDeferred } from "@/test/deferred";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Router } from "wouter";
@@ -295,6 +296,50 @@ describe("工作台抽屉", () => {
     expect(screen.queryByRole("complementary", { name: "检查器" })).not.toBeInTheDocument();
     expect(screen.getByTestId("studio-agent")).toBeInTheDocument();
     expect(router.history.at(-1)).toMatch(/session=s1&approval=a1$/);
+  });
+
+  it.each([
+    ["delegate_task", { title: "检查光线", task: "检查视频" }, "检查光线"],
+    ["mcp__arcreel__delegate_task", { task: "检查视频" }, "检查视频"],
+  ] as const)("在 %s 收到子消息前进入详情并取消任务", async (name, input, label) => {
+    renderWorkbench("episodes/1/shots?session=s1");
+    const store = useAssistantStore.getState();
+    act(() => {
+      store.setCurrentSessionId("s1");
+      store.setEntries([{ seq: 1, type: "assistant", content: [{
+        type: "tool_use", id: "call", name, input: { ...input, target: { engine_kind: "codex", model: "gpt-test" } },
+      }] }]);
+    });
+    const row = screen.getByRole("button", { name: new RegExp(label) });
+    expect(row).toHaveTextContent("codex · gpt-test");
+    expect(screen.queryByRole("button", { name: /取消任务/ })).not.toBeInTheDocument();
+    fireEvent.click(row);
+    const header = within(screen.getByRole("heading", { name: label }).closest("header")!);
+    expect(header.getByText("codex · gpt-test")).toBeVisible();
+    expect(screen.getByText("子 Agent 还没有输出。")).toBeVisible();
+    act(() => store.appendEntry({
+      seq: 2, type: "tool_result", tool_use_id: "call",
+      content: [{ type: "text", text: "Accepted" }, { type: "text", text: JSON.stringify({
+        delegated_task: { task_id: "sub-42", status: "running", engine_kind: "claude_code", model: "resolved" },
+      }) }],
+    }));
+    expect(header.getByText("claude_code · resolved")).toBeVisible();
+    expect(screen.queryByText(/Accepted/)).not.toBeInTheDocument();
+    const request = createDeferred<Response>();
+    const fetch = vi.spyOn(globalThis, "fetch").mockReturnValueOnce(request.promise);
+    if (name === "delegate_task") fireEvent.click(screen.getByRole("button", { name: "返回主会话" }));
+    fireEvent.click(screen.getByRole("button", { name: /取消任务/ }));
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/v1/projects/night/assistant/sessions/s1/delegated-tasks/sub-42/cancel",
+      expect.objectContaining({ method: "POST" }),
+    );
+    if (name === "delegate_task") fireEvent.click(screen.getByRole("button", { name: new RegExp(label) }));
+    expect(header.getByRole("button", { name: /取消中/ })).toBeDisabled();
+    await act(async () => request.resolve(Response.json({ task_id: "sub-42", status: "cancelled" })));
+    expect(header.queryByRole("button", { name: /取消/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "返回主会话" }));
+    expect(screen.queryByRole("button", { name: /取消/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: new RegExp(label) })).toHaveTextContent("已停止");
   });
 
   it("Escape 从子 Agent 返回父会话，保留抽屉和草稿", () => {

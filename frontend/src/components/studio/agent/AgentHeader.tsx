@@ -10,7 +10,7 @@ import { useAssistantStore } from "@/stores/assistant-store";
 import type { ContentBlock } from "@/types";
 import { EditableTitle } from "../shared/EditableTitle";
 import { useStudio, useStudioAgent } from "../studio-context";
-import { deriveDescription } from "./AgentSubagentView";
+import { deriveDescription, SubagentCancel, SubagentTarget } from "./AgentSubagentView";
 import { NEW_SESSION } from "./useStudioSessionRoute";
 import { sessionTitle } from "./model/session-title";
 
@@ -91,8 +91,10 @@ export function AgentHeader({ child, onBack, onClose }: {
         {!child && session && location.session !== NEW_SESSION
           ? <EditableTitle key={session.id} value={session.title} heading={title} maxLength={80}
               label={t("studio_edit_session_title")} onSave={async next => !next || renameSession(session.id, next)} />
-          : title}
+          : <span className="block truncate">{title}</span>}
+        {child && <SubagentTarget block={child} />}
       </h2>
+      {child && <SubagentCancel block={child} />}
       {child && status === "attention" && (
         <button type="button" onClick={onBack} title={t("studio_agent_subagent_back")}
           className={cn(badgeClass, "cursor-pointer hover:underline focus-visible:outline-2 focus-visible:outline-ring")}>

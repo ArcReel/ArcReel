@@ -249,6 +249,7 @@ export interface ContentBlock extends Partial<Omit<MediaAttachment, "kind">> {
     | "wakeup_terminal_result"
     | "audio"
     | "video"
+    | "delegated_task_report"
     | "image";
   text?: string;
   thinking?: string;
@@ -263,6 +264,10 @@ export interface ContentBlock extends Partial<Omit<MediaAttachment, "kind">> {
   skill_args?: string;
   sub_turns?: Turn[];
   task_info?: ContentBlock;
+  title?: string;
+  target_engine_kind?: string;
+  target_model?: string;
+  timestamp?: string;
   source?: { type: "base64"; media_type: string; data: string };
   task_id?: string;
   status?: string;
@@ -320,6 +325,11 @@ export interface TimelineEntry {
   seq: number;
   type: "user" | "assistant" | "tool_result" | "system";
   content?: ContentBlock[] | string;
+  structuredContent?: unknown;
+  structured_content?: unknown;
+  title?: string | null;
+  target_engine_kind?: string | null;
+  target_model?: string | null;
   uuid?: string;
   timestamp?: string;
   message_id?: string | null;

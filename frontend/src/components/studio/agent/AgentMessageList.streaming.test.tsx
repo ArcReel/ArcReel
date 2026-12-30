@@ -1,5 +1,6 @@
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
 import type { TimelineEntry, Turn } from "@/types";
@@ -216,11 +217,7 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     }
   });
 
-  it("does not re-render StudioAgentPanel or committed MessageRows during streaming deltas", async () => {
-    await import("streamdown");
-    useAssistantStore.getState().setCurrentSessionId("s-1");
-    useAssistantStore.getState().setEntries(makeConversationEntries(10));
-
+  function renderAgentPanel() {
     const studioCtx: StudioContextValue = {
       location: {
         project: "demo",
@@ -267,13 +264,76 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
       updateSessionConfig: vi.fn(),
     };
 
-    const view = render(
+    return render(
       <StudioContext.Provider value={studioCtx}>
         <StudioAgentContext.Provider value={agentApi}>
           <StudioAgentPanel />
         </StudioAgentContext.Provider>
       </StudioContext.Provider>,
     );
+  }
+
+  it("keeps the draft delegation open through commit and shows the outcome instead of its receipt", () => {
+    const store = useAssistantStore.getState();
+    store.setCurrentSessionId("s-1");
+    const view = renderAgentPanel();
+    const block = { type: "tool_use", id: "call", name: "delegate_task", input: {
+      task: "Review footage", target: { engine_kind: "codex", model: "gpt-test" },
+    } } as const;
+    act(() => store.applyDelta({ message_id: "draft", delta_type: "block_start", block_index: 0, rev: 1, block }));
+    fireEvent.click(view.getByRole("button", { name: /Review footage/ }));
+    expect(view.getByRole("heading", { name: "Review footage" })).toHaveTextContent("codex · gpt-test");
+    act(() => {
+      store.appendEntry({ seq: 1, type: "assistant", message_id: "draft", content: [block] });
+      store.appendEntry({ seq: 2, type: "tool_result", tool_use_id: "call", content: '{"task_id":"sub-1","status":"queued"}' });
+    });
+    expect(view.getByRole("button", { name: /取消任务/ })).toBeEnabled();
+    act(() => store.appendEntry({
+      seq: 3, type: "system", subtype: "subagent_outcome", tool_use_id: "call", delegated_session_id: "sub-1",
+      task_status: "completed", summary: "Review complete",
+    }));
+    expect(view.getByTestId("studio-agent-subagent")).toHaveTextContent("Review complete");
+    expect(view.queryByRole("button", { name: /取消任务/ })).not.toBeInTheDocument();
+  });
+
+  it("allows retry after a failed cancellation while the child is still running", async () => {
+    const store = useAssistantStore.getState();
+    store.setCurrentSessionId("s-1");
+    store.setEntries([
+      { seq: 1, type: "assistant", content: [{ type: "tool_use", id: "call", name: "delegate_task", input: { title: "Read" } }] },
+      { seq: 2, type: "tool_result", tool_use_id: "call", content: '{"task_id":"sub-1","status":"starting"}' },
+    ]);
+    const view = renderAgentPanel();
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({}, { status: 503 }));
+    try {
+      await act(async () => { fireEvent.click(view.getByRole("button", { name: /取消任务/ })); });
+      expect(useAppStore.getState().toast?.text).toBe("取消失败，请重试");
+      expect(view.getByRole("button", { name: /取消任务/ })).toBeEnabled();
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  it("does not offer ArcReel cancellation for native Agent or Task calls", () => {
+    const store = useAssistantStore.getState();
+    store.setCurrentSessionId("s-1");
+    store.setEntries([{ seq: 1, type: "assistant", content: [
+      { type: "tool_use", id: "agent", name: "Agent", input: { description: "Explore" } },
+      { type: "tool_use", id: "task", name: "Task", input: { prompt: "Inspect" } },
+    ] }, { seq: 2, type: "system", subtype: "task_started", tool_use_id: "task", task_id: "native", task_status: "running" }]);
+    const view = renderAgentPanel();
+    expect(view.getByRole("button", { name: /Explore/ })).toBeVisible();
+    expect(view.queryByRole("button", { name: /取消任务/ })).not.toBeInTheDocument();
+    fireEvent.click(view.getByRole("button", { name: /Inspect/ }));
+    expect(view.queryByRole("button", { name: /取消任务/ })).not.toBeInTheDocument();
+  });
+
+  it("does not re-render StudioAgentPanel or committed MessageRows during streaming deltas", async () => {
+    await import("streamdown");
+    useAssistantStore.getState().setCurrentSessionId("s-1");
+    useAssistantStore.getState().setEntries(makeConversationEntries(10));
+
+    const view = renderAgentPanel();
     await act(async () => {
       await Promise.resolve();
     });

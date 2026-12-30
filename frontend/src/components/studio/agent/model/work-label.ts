@@ -1,3 +1,4 @@
+import { isSubagentBlock } from "@/utils/agent/subagent";
 import type { TFunction } from "i18next";
 import {
   Bot,
@@ -35,7 +36,7 @@ export type { SummaryFormat, ToolInput };
 export type WorkStatus = "running" | "ok" | "error" | "stopped";
 
 export function isWorkBlock(block: ContentBlock): boolean {
-  if (isPlanBlock(block) || block.sub_turns || block.name === "Agent" || block.name === "Task") return false;
+  if (isPlanBlock(block) || isSubagentBlock(block)) return false;
   return (
     block.type === "tool_use" ||
     block.type === "tool_result" ||
