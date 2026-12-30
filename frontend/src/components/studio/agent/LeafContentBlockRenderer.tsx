@@ -17,7 +17,6 @@ import { TaskProgressBlock } from "./TaskProgressBlock";
 import { AgentFailureCard } from "./AgentFailureCard";
 import { CompactionMarker } from "./CompactionMarker";
 import { WakeupTerminalResultCard } from "./WakeupTerminalResultCard";
-import { DelegatedTaskReportRow } from "./AgentSubagentView";
 
 export interface LeafContentBlockRendererProps {
   block: ContentBlock;
@@ -25,6 +24,7 @@ export interface LeafContentBlockRendererProps {
   streaming?: boolean;
   announce?: boolean;
   renderSubagent?: (block: ContentBlock, index: number) => ReactNode;
+  renderDelegatedReport?: (block: ContentBlock, index: number) => ReactNode;
 }
 
 type BlockRenderer = (props: LeafContentBlockRendererProps, key: string) => ReactNode;
@@ -101,8 +101,8 @@ const BLOCK_RENDERERS: Record<string, BlockRenderer> = {
   wakeup_terminal_result: ({ block, index }) => (
     <WakeupTerminalResultCard key={block.id ?? block.delivery_id ?? `block-${index}`} block={block} />
   ),
-  delegated_task_report: ({ block, index }) => (
-    <DelegatedTaskReportRow key={block.task_id ?? block.id ?? `report-${index}`} block={block} />
+  delegated_task_report: ({ block, index, renderDelegatedReport }) => (
+    renderDelegatedReport ? renderDelegatedReport(block, index) : null
   ),
   image: renderInlineImageBlock,
 };

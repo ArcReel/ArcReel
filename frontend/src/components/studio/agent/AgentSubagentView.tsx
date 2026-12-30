@@ -126,7 +126,11 @@ export function renderSubagent(block: ContentBlock, index: number) {
   return <SubagentLink key={block.id ?? `block-${index}`} block={block} />;
 }
 
-export function DelegatedTaskReportRow({ block }: { block: ContentBlock }) {
+export function renderDelegatedReport(block: ContentBlock, index: number) {
+  return <DelegatedTaskReportRow key={block.task_id ?? block.id ?? `report-${index}`} block={block} />;
+}
+
+function DelegatedTaskReportRow({ block }: { block: ContentBlock }) {
   const { t } = useTranslation("dashboard");
   const openSubagent = useContext(SubagentNavContext);
   const title = block.title || t("subagent_card_label");

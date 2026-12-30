@@ -1,6 +1,6 @@
 import type { ContentBlock } from "@/types";
 import { LeafContentBlockRenderer } from "./LeafContentBlockRenderer";
-import { renderSubagent } from "./AgentSubagentView";
+import { renderDelegatedReport, renderSubagent } from "./AgentSubagentView";
 
 interface ContentBlockRendererProps {
   block: ContentBlock;
@@ -17,6 +17,7 @@ export function ContentBlockRenderer({ block, index, streaming, announce }: Cont
       streaming={streaming}
       announce={announce}
       renderSubagent={renderSubagent}
+      renderDelegatedReport={renderDelegatedReport}
     />
   );
 }
