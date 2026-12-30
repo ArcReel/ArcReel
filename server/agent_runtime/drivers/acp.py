@@ -1138,7 +1138,12 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             if self._host and method.startswith(("fs/", "terminal/")):
                 if not self._engine_thread_id or params.get("sessionId") != self._engine_thread_id:
                     raise PermissionError("Unknown ACP session")
-                result = await self._host.request(method, params, self._effective_permission_mode)
+                result = await self._host.request(
+                    method,
+                    params,
+                    self._effective_permission_mode,
+                    native_auto=self._capabilities.native_auto,
+                )
                 await self._send_rpc_result(req_id, result)
                 return
             if method == "session/request_permission":

@@ -508,7 +508,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
             str(sessions_dir),
         ]
         if self._spec.role == "probe":
-            cli_args.append("--no-builtin-tools")
+            cli_args.extend(["--no-builtin-tools", "--no-extensions"])
 
         if api_binding is not None:
             cli_args.extend(["--provider", _PI_CUSTOM_PROVIDER_ID])

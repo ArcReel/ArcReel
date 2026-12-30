@@ -553,7 +553,7 @@ export default async function arcreelPiExtension(pi) {
       tool_call_id: event.toolCallId || null,
       tool_input: event.input && typeof event.input === "object" ? event.input : {},
     };
-    const sessionGrant = fileWrite || name === "bash" || (hints && !hints.destructiveHint);
+    const sessionGrant = fileWrite || name === "bash" || hints?.destructiveHint === false;
     const decision = await ctx.ui.select(
       `${APPROVAL_PREFIX}${JSON.stringify(payload)}`,
       sessionGrant ? ["allow_once", "allow_session", "deny"] : ["allow_once", "deny"],

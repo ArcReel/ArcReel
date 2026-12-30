@@ -1406,3 +1406,53 @@ async def test_acp_negotiates_prompt_channel_and_omits_duplicate_workspace_instr
         assert channel["systemPrompt"] == {"append": spec.append_system_prompt}
     assert first == [{"type": "text", "text": "first"}]
     assert second == [{"type": "text", "text": "next"}]
+
+
+async def test_acp_host_static_auto_and_detached_stdout_grandchild(tmp_path):
+    from server.agent_runtime.drivers.acp_host import AcpHost
+
+    approvals = []
+
+    async def deny_all(request):
+        approvals.append(request.category)
+        return ApprovalResolution(decision="deny")
+
+    spec = _make_spec(
+        tmp_path,
+        tmp_path / "unused.py",
+        state_file=tmp_path / "unused.json",
+        permission_mode="auto",
+        on_approval=deny_all,
+    )
+    host = AcpHost(spec)
+    try:
+        # Static auto (native_auto=False) allows file_write and command per ADR 0019.
+        await host.request("fs/write_text_file", {"path": "ok.txt", "content": "hi"}, "auto", native_auto=False)
+        assert (spec.project_cwd / "ok.txt").read_text() == "hi"
+        # Spawning a background child that inherits stdout must not hang wait_for_exit or close.
+        script = (
+            "import subprocess, sys; "
+            "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], start_new_session=True); "
+            "print(p.pid, flush=True)"
+        )
+        created = await host.request(
+            "terminal/create",
+            {"command": sys.executable, "args": ["-c", script]},
+            "auto",
+            native_auto=False,
+        )
+        assert approvals == []
+        async with asyncio.timeout(5):
+            status = await host.request("terminal/wait_for_exit", created, "auto", native_auto=False)
+        assert status == {"exitCode": 0}
+        out = await host.request("terminal/output", created, "auto", native_auto=False)
+        assert out["exitStatus"] == {"exitCode": 0}
+        grandchild_pid = int(out["output"].strip())
+        try:
+            async with asyncio.timeout(5):
+                await host.close()
+        finally:
+            if psutil.pid_exists(grandchild_pid):
+                psutil.Process(grandchild_pid).kill()
+    finally:
+        await host.close()

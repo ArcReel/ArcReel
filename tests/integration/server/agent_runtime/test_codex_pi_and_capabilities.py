@@ -1651,8 +1651,61 @@ for (const mode of ["auto", "auto-accept-edits", "approval-required", "full-acce
       || (mode === "auto-accept-edits" && toolName === "bash");
     assert.deepEqual(prompts, ask ? [["allow_once", "allow_session", "deny"]] : []);
   }}
+  prompts.length = 0;
+  const thirdPartyResult = await handlers.tool_call({{toolName: "mcp__ext__delete_item"}}, ctx);
+  if (mode === "approval-required" || mode === "auto-accept-edits") {{
+    assert.deepEqual(prompts, [["allow_once", "deny"]]);
+    assert.equal(thirdPartyResult?.block, true);
+  }} else {{
+    assert.deepEqual(prompts, []);
+    assert.equal(thirdPartyResult, undefined);
+  }}
 }}
 """)
     proc = await asyncio.create_subprocess_exec("node", str(harness), cwd=tmp_path, stderr=asyncio.subprocess.PIPE)
     _, stderr = await proc.communicate()
     assert proc.returncode == 0, stderr.decode()
+
+
+async def test_pi_probe_keeps_no_extensions_and_local_uuid_not_native_anchor(tmp_path):
+    from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env
+
+    capture = tmp_path / "pi.json"
+    driver = PiDriver(default_cli_path=str(_make_pi_stub(tmp_path, capture)))
+    probe_spec = EngineSessionSpec(
+        session_id="sess-pi-probe",
+        project_name="demo",
+        project_cwd=tmp_path,
+        data_root=tmp_path,
+        user_id="default",
+        role="probe",
+    )
+    probe_handle = await driver.open_session(probe_spec)
+    cli_args, _ = probe_handle._prepare_runtime_files_and_env()
+    assert "--no-extensions" in cli_args
+    assert "--no-builtin-tools" in cli_args
+
+    engine, _, service, _, _ = await _make_env(tmp_path, driver)
+    try:
+        sid = "pi-compact-anchor"
+        await service.session_manager.meta_store.create(
+            "demo", sid, engine_kind="pi", engine_thread_id="/tmp/pi-sess.jsonl"
+        )
+        await service.event_log.store.append(
+            sid,
+            [
+                {"type": "user", "uuid": "u-1", "content": "hi"},
+                {"type": "user", "uuid": "u-compact", "content": "/compact"},
+            ],
+        )
+        await service.event_log.store.record_user_message_link(sid, "u-compact", "u-compact")
+        from server.agent_runtime.session_branch import SessionBranchService
+
+        branch_service = SessionBranchService(
+            meta_store=service.session_manager.meta_store, event_log=service.event_log
+        )
+        _, anchor = await branch_service.validate_rewrite_anchor(sid, "u-compact")
+        assert anchor is None
+    finally:
+        await service.shutdown()
+        await engine.dispose()
