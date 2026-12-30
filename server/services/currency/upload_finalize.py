@@ -24,7 +24,7 @@ from lib.infra.path_safety import PathTraversalError, safe_join
 from lib.infra.thumbnail import extract_video_thumbnail
 from lib.material.formal_objects import formal_commit
 from lib.material.storage import ContentVersion
-from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE, DerivativeSheetTarget, resolve_derivative_target
+from lib.project.asset_derivatives import DerivativeSheetTarget, resolve_derivative_target
 from lib.project.asset_types import ASSET_SPECS
 from lib.project.project_manager import ProjectManager, get_project_manager
 from server.services.tasks.derivative_sheet_tasks import derivative_sheet_commit_callback
@@ -343,7 +343,7 @@ class ManualDerivativeUpload:
 
 
 def resolve_derivative_upload_target(
-    project_manager: ProjectManager, project_name: str, owner_name: str, derivative_name: str
+    project_manager: ProjectManager, project_name: str, asset_type: str, owner_name: str, derivative_name: str
 ) -> DerivativeUploadTarget:
     """解析衍生的落盘坐标。阻塞 I/O，由调用方线程化。
 
@@ -356,9 +356,11 @@ def resolve_derivative_upload_target(
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=project_name) from exc
     try:
-        target = resolve_derivative_target(project_manager.load_project(project_name), owner_name, derivative_name)
+        target = resolve_derivative_target(
+            project_manager.load_project(project_name), asset_type, owner_name, derivative_name
+        )
     except KeyError as exc:
-        raise NotFoundError("character_not_found", name=owner_name) from exc
+        raise NotFoundError("asset_not_found", name=owner_name) from exc
     try:
         current_image = safe_join(project_path, target.sheet_path)
     except PathTraversalError as exc:
@@ -411,7 +413,7 @@ async def install_manual_derivative_upload(
     try:
         fingerprints = await run_sync_transaction(
             emit_generation_success_batch,
-            task_type=DERIVATIVE_TASK_TYPE,
+            task_type=target.task_type,
             project_name=project_name,
             resource_id=target.artifact_id,
             payload={},

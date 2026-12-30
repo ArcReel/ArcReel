@@ -44,7 +44,7 @@ PATCH_PROJECT = ToolDeclaration(
 UPSERT_PROJECT_ASSETS = ToolDeclaration(
     name="upsert_project_assets",
     risk=ToolRisk.EDIT,
-    description="按名称登记或更新角色（含 derivatives/voice_style）、场景、道具或商品（含 selling_points）。entries 传 {名称: 字段对象} 映射；改名用 rename_asset。",
+    description="按名称登记或更新角色（含 derivatives/voice_style）、场景（含 derivatives）、道具或商品（含 selling_points）。entries 传 {名称: 字段对象} 映射；改名用 rename_asset。",
     request_model=UpsertProjectAssetsRequest,
     migration=_REPAIR_WRITE,
     domain_key="project_assets",
@@ -69,7 +69,7 @@ RENAME_ASSET = ToolDeclaration(
     risk=ToolRisk.EDIT,
     description=(
         "级联重命名资产：同步更新资产表、全部剧本/规划引用（含 speaker 与 @[名称]）及关联文件与版本历史。"
-        "传 table 改基础资产名，升级失败时仍可用。传 character_name 改该角色的造型名，升级失败时阻断。名称或文件冲突时整体拒绝。"
+        "传 table 改基础资产名，升级失败时仍可用。传 table 和 owner_name 改角色造型名或场景视角名（角色也可单传 character_name），升级失败时阻断。名称或文件冲突时整体拒绝。"
     ),
     request_model=RenameAssetRequest,
     migration=_REPAIR_WRITE,
@@ -82,7 +82,7 @@ MERGE_ASSET = ToolDeclaration(
     risk=ToolRisk.DESTRUCTIVE,
     request_risk=lambda req: ToolRisk.READ_ONLY if req.dry_run else ToolRisk.DESTRUCTIVE,
     description=(
-        "将同表资产 source 合并到 target（或 characters 下 as_derivative=true 转为衍生），级联改写全部引用并将 source 媒体移入回收站。"
+        "将同表资产 source 合并到 target（或 characters、scenes 下 as_derivative=true 转为衍生），级联改写全部引用并将 source 媒体移入回收站。"
         "dry_run=true 可预览影响；升级失败时仍可用。"
     ),
     request_model=MergeAssetRequest,

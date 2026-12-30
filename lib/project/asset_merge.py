@@ -7,7 +7,7 @@
 两种并法：
 
 - **并为本体**：被并方的名字与别名追加进保留方的别名；``被并方/衍生`` 改指 ``保留方/衍生``。
-- **并为衍生**（仅角色）：被并方成为保留方的一个衍生，衍生名就是被并方的名字，不记为别名。
+- **并为衍生**（角色或场景）：被并方成为保留方的一个衍生，衍生名就是被并方的名字，不记为别名。
   画面引用改指 ``保留方/被并方``，说话人只承载本体名（见 ADR 0006），改指保留方。
 
 两种并法里，衍生与保留方已有衍生同名（按 :func:`find_derivative_name`，只差大小写也算）时并入
@@ -52,7 +52,7 @@ class AssetMergeNotFoundError(KeyError):
 
 
 class AssetMergeRejectedError(ValueError):
-    """这次合并不成立（类型不可合并、并入自己、非角色并为衍生），整体拒绝、不落盘。"""
+    """这次合并不成立（类型不可合并、并入自己、不支持衍生的类型并为衍生），整体拒绝、不落盘。"""
 
     def __init__(self, reason: MergeRejection, detail: str):
         super().__init__(detail)
@@ -115,7 +115,7 @@ class AssetMergeReport:
 
 @dataclass(frozen=True, slots=True)
 class DerivativeMergePlan:
-    """被并角色的衍生怎么处理：新建、迁移或并入保留方已有的同名衍生，以及引用随之改写成的衍生名。"""
+    """被并资产的衍生怎么处理：新建、迁移或并入保留方已有的同名衍生，以及引用随之改写成的衍生名。"""
 
     created: str | None = None
     moved: tuple[str, ...] = ()
@@ -398,7 +398,7 @@ def grid_merge_references(
 
     removed = [
         *asset_files_named(project_dir, ASSET_SPECS[asset_type], source),
-        *(project_dir / derivative_sheet_relative_path(source, name) for name in folded_derivatives),
+        *(project_dir / derivative_sheet_relative_path(asset_type, source, name) for name in folded_derivatives),
     ]
     removed_paths = {
         unicodedata.normalize("NFC", path.relative_to(project_dir).as_posix())
@@ -538,7 +538,7 @@ def plan_derivative_merge(
     *,
     as_derivative: bool,
 ) -> DerivativeMergePlan:
-    """规划被并角色的衍生去留：迁到保留方名下，与保留方已有衍生同名的并入那个。
+    """规划被并资产的衍生去留：迁到保留方名下，与保留方已有衍生同名的并入那个。
 
     同名按 :func:`find_derivative_name` 判定，只差大小写也算（衍生图按名落盘，两者会落到同一个
     文件）；并入的衍生在引用里改用已有衍生的名字。并为衍生时先新建以被并方命名的衍生；保留方

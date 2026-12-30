@@ -48,12 +48,14 @@ async def apply_material_to_target(
         png = await asyncio.to_thread(lambda: normalize_storyboard_upload(path.read_bytes()))
     if target_kind == "asset_sheet" and asset_type in ASSET_SPECS and asset_name:
         owner = validate_asset_name(asset_name)
-        async with idle_asset_write(name, AssetTarget(asset_type, owner, "image", derivative_name)):
+        async with idle_asset_write(
+            name, AssetTarget(asset_type, owner, "derivative_image" if derivative_name else "image", derivative_name)
+        ):
             if derivative_name:
-                if asset_type != "character":
+                if not ASSET_SPECS[asset_type].supports_derivatives:
                     raise ValueError("invalid derivative type")
                 upload = await asyncio.to_thread(
-                    resolve_derivative_upload_target, manager, name, owner, derivative_name
+                    resolve_derivative_upload_target, manager, name, asset_type, owner, derivative_name
                 )
                 await install_manual_derivative_upload(
                     project_name=name, upload=upload, png_bytes=png, original_filename=item.name

@@ -22,7 +22,7 @@ def _payloads():
     for index, (style, description) in enumerate(
         [("", ""), (" 写实 ", ""), ("", " 暖光 "), ("水墨", "薄雾\n\n\n冷光")]
     ):
-        for kind in ("character", "character_derivative", "scene", "prop", "product"):
+        for kind in ("character", "character_derivative", "scene", "scene_derivative", "prop", "product"):
             for instructions in ("", "红色\n\n\n保留花纹"):
                 yield (
                     f"asset/{kind}/{index}/{bool(instructions)}",

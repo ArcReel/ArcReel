@@ -41,15 +41,14 @@ from lib.artifacts.visual_artifact_provenance import (
     project_basis_records_asset_names,
 )
 from lib.project.asset_derivatives import (
-    DERIVATIVE_ASSET_TYPE,
     DERIVATIVE_SOURCE_KIND,
     DERIVATIVE_SOURCE_ROLE,
     build_derivative_sheet_basis,
 )
 from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD, AssetSpec, asset_name_comparison_key
 from lib.prompts.prompt_builders import (
-    build_character_derivative_prompt,
     build_character_prompt,
+    build_derivative_prompt,
     build_product_prompt,
     build_prop_prompt,
     build_scene_prompt,
@@ -189,8 +188,9 @@ class AssetSheetSemantics:
 
 @dataclass(frozen=True, slots=True)
 class DerivativeSheetSemantics:
-    """衍生资产图的语义输入：只有相对本体的外观变化描述，画风由本体资产图承载。"""
+    """衍生资产图的语义输入：只有相对本体的变化描述，画风由本体资产图承载。"""
 
+    asset_type: str
     owner: str
     derivative: str
     description: str
@@ -475,6 +475,7 @@ def asset_sheet_input(
 def derivative_sheet_input(
     project: Mapping[str, Any],
     *,
+    asset_type: str,
     owner: str,
     derivative: str,
     observation: InputObservation,
@@ -483,13 +484,13 @@ def derivative_sheet_input(
 
     基础造型的设定图是唯一参考图，可用性与分镜图引用的设定图同一判定。
 
-    缺口：衍生缺外观变化描述；本体资产图未声明或不可用。
+    缺口：衍生缺变化描述；本体资产图未声明或不可用。
 
     本体或衍生不存在、字段结构损坏抛 ``ValueError``。
     """
 
-    spec = ASSET_SPECS[DERIVATIVE_ASSET_TYPE]
-    owner_name, owner_asset = _asset_entry(project.get(spec.bucket_key), owner, label=DERIVATIVE_ASSET_TYPE)
+    spec = ASSET_SPECS[asset_type]
+    owner_name, owner_asset = _asset_entry(project.get(spec.bucket_key), owner, label=asset_type)
     derivative_name, derivative_asset = _asset_entry(
         owner_asset.get(DERIVATIVES_FIELD), derivative, label=f"derivative of {owner_name}"
     )
@@ -497,11 +498,13 @@ def derivative_sheet_input(
     assembly = _Assembly(observation)
     description = _stored_description(derivative_asset)
     if not description:
-        assembly.gap(InputGap(DERIVATIVE_DESCRIPTION_REQUIRED_CODE, DERIVATIVE_ASSET_TYPE, derivative_name))
+        assembly.gap(InputGap(DERIVATIVE_DESCRIPTION_REQUIRED_CODE, asset_type, derivative_name))
     assembly.add_owner_sheet(spec, owner_name, owner_asset)
 
     return DerivativeSheetInput(
-        semantics=DerivativeSheetSemantics(owner=owner_name, derivative=derivative_name, description=description),
+        semantics=DerivativeSheetSemantics(
+            asset_type=asset_type, owner=owner_name, derivative=derivative_name, description=description
+        ),
         canvas_ratio=ASSET_SHEET_CANVAS_RATIO,
         references=tuple(assembly.references),
         gaps=tuple(assembly.gaps),
@@ -769,6 +772,7 @@ def _visual_basis(
             if len(sources) > 1:
                 raise ValueError("a derivative sheet has at most one source image")
             return build_derivative_sheet_basis(
+                asset_type=semantics.asset_type,
                 owner_name=semantics.owner,
                 derivative_name=semantics.derivative,
                 description=semantics.description,
@@ -799,7 +803,7 @@ def _render_prompt(semantics: GenerationSemantics, sent: Sequence[VisualReferenc
             builder = _ASSET_SHEET_PROMPT_BUILDERS[semantics.asset_type]
             return builder(semantics.name, semantics.description, semantics.style, semantics.style_description)
         case DerivativeSheetSemantics():
-            return build_character_derivative_prompt(semantics.description)
+            return build_derivative_prompt(semantics.asset_type, semantics.description)
 
 
 def _freeze(

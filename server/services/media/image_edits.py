@@ -62,9 +62,12 @@ _LABEL_ZH: dict[str, str] = {
     "product": "商品",
     "storyboard": "分镜图",
     "character_derivative": "角色衍生图",
+    "scene_derivative": "场景视角图",
 }
 
-EditableResourceType = Literal["character", "scene", "prop", "product", "storyboard", "character_derivative"]
+EditableResourceType = Literal[
+    "character", "scene", "prop", "product", "storyboard", "character_derivative", "scene_derivative"
+]
 if get_args(EditableResourceType) != EDITABLE_RESOURCE_TYPES:
     raise RuntimeError("EditableResourceType 须与 EDITABLE_RESOURCE_TYPES 逐项一致")
 
@@ -205,7 +208,7 @@ class ImageEdit(BaseModel):
 
     id: str = Field(
         description="编辑目标 ID：资产名称；storyboard 为分镜的 segment_id / scene_id；"
-        "character_derivative 为「本体名/衍生名」"
+        "character_derivative / scene_derivative 为「本体名/衍生名」"
     )
     instruction: str = Field(description="编辑指令：用自然语言描述要修改的部分")
 

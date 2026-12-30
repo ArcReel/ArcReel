@@ -436,7 +436,7 @@ class TestDerivativesThroughTheLibrary:
         project_dir = pm.get_project_path(project)
         table: dict[str, dict] = {}
         for derivative_name, (description, sheet_bytes) in derivatives.items():
-            relative = derivative_sheet_relative_path(owner, derivative_name)
+            relative = derivative_sheet_relative_path("character", owner, derivative_name)
             sheet_file = project_dir / relative
             sheet_file.parent.mkdir(parents=True, exist_ok=True)
             sheet_file.write_bytes(sheet_bytes)
@@ -535,7 +535,7 @@ class TestDerivativesThroughTheLibrary:
         pm.create_project_metadata("target", "Target")
         target_dir = pm.get_project_path("target")
         owner_key = ArtifactKey.asset_sheet("character", "王")
-        derivative_key = derivative_artifact_key("王", "战斗装")
+        derivative_key = derivative_artifact_key("character", "王", "战斗装")
 
         def _fail_claim_commit(_project_dir, entries):
             assert set(entries) == {owner_key, derivative_key}
@@ -551,7 +551,7 @@ class TestDerivativesThroughTheLibrary:
 
         assert "王" not in pm.load_project("target")["characters"]
         assert not (target_dir / "characters/王.png").exists()
-        assert not (target_dir / derivative_sheet_relative_path("王", "战斗装")).exists()
+        assert not (target_dir / derivative_sheet_relative_path("character", "王", "战斗装")).exists()
         adapter = ProjectArtifactManifestAdapter(target_dir)
         assert adapter.get_entry(owner_key) is None
         assert adapter.get_entry(derivative_key) is None
@@ -606,7 +606,7 @@ class TestDerivativesThroughTheLibrary:
 
         # 源项目本身无图入库（image_path=None）再应用到目标项目：名与描述照常落地
         source_dir = pm.get_project_path("source")
-        (source_dir / derivative_sheet_relative_path("王", "战斗装")).unlink()
+        (source_dir / derivative_sheet_relative_path("character", "王", "战斗装")).unlink()
         re_saved = client.post(
             "/api/v1/assets/from-project",
             json={"project_name": "source", "resource_type": "character", "resource_id": "王", "overwrite": True},

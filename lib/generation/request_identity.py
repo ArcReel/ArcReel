@@ -22,10 +22,16 @@ from lib.artifacts.visual_artifact_provenance import (
     project_basis_style_description,
 )
 from lib.material.work_files import material_file_digest
-from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE, split_derivative_artifact_id
+from lib.project.asset_derivatives import (
+    DERIVATIVE_ASSET_TYPES,
+    derivative_asset_type_for_task,
+    derivative_resource_type,
+    derivative_task_type,
+    split_derivative_artifact_id,
+)
 from lib.project.asset_types import ASSET_SPECS, normalize_asset_bucket
 from lib.project.project_manager import ProjectManager, get_project_manager
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, resource_relative_path
+from lib.project.resource_paths import resource_relative_path
 from lib.script.script_editor import resolve_items
 from lib.speech.character_voice import character_voice_binding
 from lib.speech.narration_delivery import build_narration_audio_basis
@@ -33,7 +39,7 @@ from lib.speech.speech_composition import admit_script_unit
 
 _RESOURCES = {
     **{name: spec.bucket_key for name, spec in ASSET_SPECS.items()},
-    DERIVATIVE_TASK_TYPE: CHARACTER_DERIVATIVE_RESOURCE_TYPE,
+    **{derivative_task_type(t): derivative_resource_type(t) for t in DERIVATIVE_ASSET_TYPES},
     "storyboard": "storyboards",
     "grid": "grids",
     "tts": "audio",
@@ -80,10 +86,11 @@ def request_input(
             name=resource_id,
             observation=project_input_observation(path),
         )
-    elif task_type == DERIVATIVE_TASK_TYPE:
+    elif asset_type := derivative_asset_type_for_task(task_type):
         owner, derivative = split_derivative_artifact_id(resource_id)
         image_input = derivative_sheet_input(
             projects.load_project(project_name),
+            asset_type=asset_type,
             owner=owner,
             derivative=derivative,
             observation=project_input_observation(path),

@@ -29,7 +29,7 @@ def store_character_with_derivatives(client: TestClient, pm: ProjectManager, *, 
     source_dir = pm.get_project_path("source")
     table = {}
     for derivative_name, description, color in _DERIVATIVES:
-        relative = derivative_sheet_relative_path(_OWNER, derivative_name)
+        relative = derivative_sheet_relative_path("character", _OWNER, derivative_name)
         (source_dir / relative).parent.mkdir(parents=True, exist_ok=True)
         (source_dir / relative).write_bytes(solid_png_bytes(color))
         table[derivative_name] = {"description": description, "character_sheet": relative}
@@ -55,6 +55,6 @@ def character_sheet_statuses(pm: ProjectManager, project_name: str, owner: str) 
     }
     for derivative_name, derivative in entry[DERIVATIVES_FIELD].items():
         statuses[derivative_name] = resolver.compare(
-            derivative_artifact_key(owner, derivative_name), artifact_path=derivative["character_sheet"]
+            derivative_artifact_key("character", owner, derivative_name), artifact_path=derivative["character_sheet"]
         ).status
     return statuses

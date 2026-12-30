@@ -103,7 +103,7 @@ def asset_regeneration_impact(
         derivative = derivatives_of_entry.get(derivative_key) if derivative_key is not None else None
         if derivative_key is None or not isinstance(derivative, Mapping):
             raise KeyError(derivative_name)
-        sheet_key = derivative_artifact_key(target, asset_name_comparison_key(derivative_key))
+        sheet_key = derivative_artifact_key(spec.asset_type, target, asset_name_comparison_key(derivative_key))
         sheet_path = derivative.get(spec.sheet_field)
         target = derivative_artifact_id(target, asset_name_comparison_key(derivative_key))
     stale, _blocker = observe_artifact_status(resolver=resolver, key=sheet_key, artifact_path=sheet_path)
@@ -113,7 +113,7 @@ def asset_regeneration_impact(
         for derivative_name, derivative in derivative_table(entry).items():
             if isinstance(derivative, Mapping) and _follows_owner_sheet(
                 resolver,
-                derivative_artifact_key(target, asset_name_comparison_key(derivative_name)),
+                derivative_artifact_key(spec.asset_type, target, asset_name_comparison_key(derivative_name)),
                 derivative.get(spec.sheet_field),
             ):
                 derivatives += 1

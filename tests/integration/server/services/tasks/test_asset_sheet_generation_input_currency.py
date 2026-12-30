@@ -73,7 +73,7 @@ async def test_derivative_without_a_usable_owner_sheet_is_refused_with_every_gap
     _patch(monkeypatch, pm, generator, lanes)
 
     with pytest.raises(BadRequestError) as refused:
-        await derivative_sheet_tasks.execute_character_derivative_task("demo", "Alice/劲装", {})
+        await derivative_sheet_tasks.execute_derivative_sheet_task("character", "demo", "Alice/劲装", {})
 
     assert refused.value.key == "derivative_description_required"
     assert refused.value.params["gaps"] == [
@@ -83,7 +83,7 @@ async def test_derivative_without_a_usable_owner_sheet_is_refused_with_every_gap
     stored = encode_task_failure_message(refused.value)
     assert parse_failure(stored)[0] == "derivative_description_required"
     detail = render_failure(stored, _zh, make_display_names())
-    assert "衍生「劲装」还没有填写外观变化" in detail
-    assert "角色「Alice」还没有资产图" in detail
+    assert "衍生「劲装」还没有填写变化描述" in detail
+    assert "本体「Alice」还没有资产图" in detail
     assert lanes == []
     assert generator.image_calls == []

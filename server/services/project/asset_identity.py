@@ -107,7 +107,9 @@ def derivative_status_view(
         artifact_status = ArtifactStatus.MISSING
         if sheet_path:
             comparison = resolver.compare(
-                derivative_artifact_key(asset_name_comparison_key(owner_key), asset_name_comparison_key(name)),
+                derivative_artifact_key(
+                    spec.asset_type, asset_name_comparison_key(owner_key), asset_name_comparison_key(name)
+                ),
                 artifact_path=sheet_path,
             )
             stale = comparison.status is ArtifactStatus.STALE
@@ -121,10 +123,11 @@ def derivative_status_view(
     return derivatives
 
 
-async def rename_character_derivative_service(
+async def rename_asset_derivative_service(
     manager: ProjectManager,
     project_name: str,
-    character_name: str,
+    asset_type: str,
+    owner_name: str,
     old_name: str,
     new_name: str,
     *,
@@ -133,45 +136,47 @@ async def rename_character_derivative_service(
 ) -> tuple[str, str, str]:
     validated_new = validate_asset_name(new_name)
     project = await asyncio.to_thread(manager.load_project, project_name)
-    characters = project.get("characters") or {}
-    match = find_project_asset_name({"characters": characters}, character_name)
+    bucket_key = ASSET_SPECS[asset_type].bucket_key
+    bucket = project.get(bucket_key) or {}
+    match = find_project_asset_name({bucket_key: bucket}, owner_name)
     if match is None:
-        raise KeyError(character_name)
-    old_key = find_derivative_name(derivative_table(characters[match.name]), asset_name_comparison_key(old_name))
+        raise KeyError(owner_name)
+    old_key = find_derivative_name(derivative_table(bucket[match.name]), asset_name_comparison_key(old_name))
     if old_key is None:
         raise AssetRenameNotFoundError(old_name)
     owner = match.name
-    target = AssetTarget("character", owner, "derivative_image", old_key)
+    target = AssetTarget(asset_type, owner, "derivative_image", old_key)
 
     def _sync() -> None:
         with project_change_source(change_source):
-            manager.rename_asset_derivative("character", project_name, owner, old_key, validated_new)
+            manager.rename_asset_derivative(asset_type, project_name, owner, old_key, validated_new)
 
     async with idle_asset_write(project_name, target, session_factory=session_factory):
         await run_sync_transaction(_sync)
     return owner, old_key, validated_new
 
 
-async def delete_character_derivative_service(
+async def delete_asset_derivative_service(
     manager: ProjectManager,
     project_name: str,
-    character_name: str,
+    asset_type: str,
+    owner_name: str,
     derivative_name: str,
     *,
     change_source: ProjectChangeSource = "worker",
     session_factory: AsyncSessionFactory | None = None,
 ) -> tuple[str, str]:
-    """Delete a character derivative and move its media/version history into project trash."""
+    """Delete an asset derivative and move its media/version history into project trash."""
     deleted: list[str] = []
     before: dict[str, bytes] = {}
     resolved_owner: list[str] = []
 
     def _sync() -> tuple[str, str]:
         project_dir = manager.get_project_path(project_name)
-        spec = ASSET_SPECS["character"]
+        spec = ASSET_SPECS[asset_type]
         with project_change_source(change_source):
             bucket = manager.load_project(project_name).get(spec.bucket_key)
-            owner_key = resolve_asset_key(bucket, character_name)
+            owner_key = resolve_asset_key(bucket, owner_name)
             if owner_key is not None:
                 resolved_owner.append(owner_key)
 
@@ -186,18 +191,18 @@ async def delete_character_derivative_service(
 
             def _on_commit(_project_file: Path) -> None:
                 if resolved_owner and deleted:
-                    asset_trash.trash_asset_derivative(project_dir, resolved_owner[0], deleted[0], before)
+                    asset_trash.trash_asset_derivative(project_dir, asset_type, resolved_owner[0], deleted[0], before)
 
             manager.update_asset_entry(
-                "character",
+                asset_type,
                 project_name,
-                character_name,
+                owner_name,
                 _mutate,
                 on_commit=_on_commit,
                 formal_paths=asset_trash.state_paths(project_dir),
             )
         return resolved_owner[0], deleted[0]
 
-    target = AssetTarget("character", character_name, "derivative_image", derivative_name)
+    target = AssetTarget(asset_type, owner_name, "derivative_image", derivative_name)
     async with idle_asset_write(project_name, target, session_factory=session_factory):
         return await run_sync_transaction(_sync)

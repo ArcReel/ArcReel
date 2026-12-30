@@ -1,7 +1,7 @@
 """Non-typed media version restore shared by the Web route and Agent tools.
 
 Covers image-family versioned resources: characters, scenes, props, products,
-character derivatives, storyboards, and composite grids. Preserves the canonical
+asset derivatives, storyboards, and composite grids. Preserves the canonical
 lock order (metadata/script/grid lock -> versions lock -> artifact manifest claim)
 and guards asset writes with ``idle_asset_write`` plus ``local_work_files``.
 """
@@ -29,10 +29,14 @@ from lib.generation.generation_queue import GenerationQueue, get_generation_queu
 from lib.infra.api_errors import BadRequestError, ConflictError
 from lib.infra.async_thread import run_sync_transaction
 from lib.material.work_files import local_work_files
-from lib.project.asset_derivatives import DerivativeSheetTarget, split_derivative_artifact_id
+from lib.project.asset_derivatives import (
+    DERIVATIVE_RESOURCE_TYPES,
+    DerivativeSheetTarget,
+    derivative_asset_type_for_resource,
+    split_derivative_artifact_id,
+)
 from lib.project.project_change_hints import ProjectChangeSource, project_change_source
 from lib.project.project_manager import ProjectManager
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 from lib.script.grid.grid_access import ensure_grid_writable
 from lib.script.grid.grid_manager import GridManager
 from lib.script.grid.models import GridGeneration
@@ -57,13 +61,11 @@ NON_TYPED_RESTORABLE_RESOURCE_TYPES = frozenset(
         "props",
         "products",
         "grids",
-        CHARACTER_DERIVATIVE_RESOURCE_TYPE,
+        *DERIVATIVE_RESOURCE_TYPES,
     }
 )
 
-_UPLOAD_CLAIMED_RESOURCE_TYPES = frozenset(
-    {*_RESOURCE_TO_ASSET_TYPE, CHARACTER_DERIVATIVE_RESOURCE_TYPE, "storyboards"}
-)
+_UPLOAD_CLAIMED_RESOURCE_TYPES = frozenset({*_RESOURCE_TO_ASSET_TYPE, *DERIVATIVE_RESOURCE_TYPES, "storyboards"})
 
 
 def _sync_grid_record(
@@ -194,13 +196,15 @@ def restore_non_typed_version(
                 on_commit=lambda: _restore(owner_present=True),
                 on_miss=lambda: _restore(owner_present=False),
             )
-    elif resource_type == CHARACTER_DERIVATIVE_RESOURCE_TYPE:
+    elif derivative_type := derivative_asset_type_for_resource(resource_type):
         owner_key, derivative_key = split_derivative_artifact_id(resource_id)
         try:
             with project_change_source(change_source):
                 point_derivative_at_sheet(
                     project_name=project_name,
-                    target=DerivativeSheetTarget(owner_key=owner_key, derivative_key=derivative_key),
+                    target=DerivativeSheetTarget(
+                        asset_type=derivative_type, owner_key=owner_key, derivative_key=derivative_key
+                    ),
                     on_commit=lambda _project_file: _restore(owner_present=True),
                     project_manager=project_manager,
                 )
@@ -307,9 +311,9 @@ async def restore_non_typed_media_resource(
         }
 
     targets: list[AssetTarget] = []
-    if resource_type == CHARACTER_DERIVATIVE_RESOURCE_TYPE:
+    if derivative_type := derivative_asset_type_for_resource(resource_type):
         owner, derivative = split_derivative_artifact_id(resource_id)
-        targets.append(AssetTarget("character", owner, "derivative_image", derivative))
+        targets.append(AssetTarget(derivative_type, owner, "derivative_image", derivative))
     elif (asset_type := _RESOURCE_TO_ASSET_TYPE.get(resource_type)) is not None:
         targets.append(AssetTarget(asset_type, resource_id, "image"))
 

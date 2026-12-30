@@ -1,9 +1,9 @@
-"""统一多态资源版本查看与恢复工具（覆盖视频与全部 8 类非视频版本化媒体资源）。
+"""统一多态资源版本查看与恢复工具（覆盖视频与全部 9 类非视频版本化媒体资源）。
 
 支持资源类型：
 - ``video``：自动按项目生成模式映射到 ``videos`` / ``reference_videos``；
 - ``character`` / ``scene`` / ``prop`` / ``product``：四类项目资产图；
-- ``character_derivative``：角色衍生资产图（ID 为 ``角色名/衍生名``）；
+- ``character_derivative`` / ``scene_derivative``：衍生资产图（ID 为 ``本体名/衍生名``）；
 - ``storyboard``：分镜图（ID 为分镜 ID，如 ``E1S01``）；
 - ``grid``：多宫格联合图（ID 为 ``grid_id``）；
 - ``narration_audio``：旁白配音（ID 为分镜/单元 ID，自动走 typed restore 与在途 TTS 冲突检查）。
@@ -14,6 +14,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
@@ -28,13 +29,14 @@ from lib.i18n import DEFAULT_LOCALE
 from lib.i18n import _ as translate
 from lib.infra.api_errors import ApiError, NotFoundError
 from lib.project.asset_derivatives import (
-    derivative_artifact_id,
+    DERIVATIVE_ASSET_TYPES,
+    derivative_resource_type,
+    derivative_task_type,
     resolve_derivative_target,
     split_derivative_artifact_id,
 )
 from lib.project.asset_types import ASSET_SPECS, resolve_asset_key
 from lib.project.project_manager import ProjectManager, is_reference_video_project
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
 from lib.script.grid.grid_manager import GridManager
 from lib.script.script_editor import ScriptEditError, resolve_items
 from server.services.currency.artifact_version_restore import is_typed_media_version_restorable
@@ -60,11 +62,12 @@ VersionedResourceType = Literal[
     "prop",
     "product",
     "character_derivative",
+    "scene_derivative",
     "storyboard",
     "grid",
     "narration_audio",
 ]
-"""统一资源版本管理支持的全部 9 类版本化媒体资源。"""
+"""统一资源版本管理支持的全部版本化媒体资源。"""
 
 _ASSET_TYPES = ("character", "scene", "prop", "product")
 
@@ -75,14 +78,14 @@ class ListResourceVersionsRequest(BaseModel):
     resource_type: VersionedResourceType = Field(
         description=(
             "资源类型：video / character / scene / prop / product / "
-            "character_derivative / storyboard / grid / narration_audio"
+            "character_derivative / scene_derivative / storyboard / grid / narration_audio"
         )
     )
     resource_id: str = Field(
         min_length=1,
         description=(
             "资源 ID：video/storyboard/narration_audio 为分镜或单元 ID（如 E1S01、E1U1）；"
-            "character/scene/prop/product 为资产名；character_derivative 为「角色名/衍生名」；grid 为 grid_id"
+            "character/scene/prop/product 为资产名；character_derivative / scene_derivative 为「本体名/衍生名」；grid 为 grid_id"
         ),
     )
 
@@ -93,14 +96,14 @@ class RestoreResourceVersionRequest(BaseModel):
     resource_type: VersionedResourceType = Field(
         description=(
             "资源类型：video / character / scene / prop / product / "
-            "character_derivative / storyboard / grid / narration_audio"
+            "character_derivative / scene_derivative / storyboard / grid / narration_audio"
         )
     )
     resource_id: str = Field(
         min_length=1,
         description=(
             "资源 ID：video/storyboard/narration_audio 为分镜或单元 ID（如 E1S01、E1U1）；"
-            "character/scene/prop/product 为资产名；character_derivative 为「角色名/衍生名」；grid 为 grid_id"
+            "character/scene/prop/product 为资产名；character_derivative / scene_derivative 为「本体名/衍生名」；grid 为 grid_id"
         ),
     )
     version: StrictInt = Field(
@@ -461,7 +464,8 @@ def _make_asset_adapter(asset_type: str) -> ResourceVersionAdapter:
     return ResourceVersionAdapter(list_versions=_list, restore_version=_restore)
 
 
-async def _list_character_derivative_versions(
+async def _list_derivative_versions(
+    asset_type: str,
     resource_id: str,
     scope: ProjectScope,
     services: Services,
@@ -470,34 +474,35 @@ async def _list_character_derivative_versions(
         owner_name, derivative_name = split_derivative_artifact_id(resource_id)
     except ValueError as exc:
         return tool_problem(
-            f"character_derivative 的 resource_id 须为「角色名/衍生名」: {exc}",
+            f"{derivative_task_type(asset_type)} 的 resource_id 须为「本体名/衍生名」: {exc}",
             code="invalid_request",
-            params={"resource_type": "character_derivative", "resource_id": resource_id},
+            params={"resource_type": derivative_task_type(asset_type), "resource_id": resource_id},
         )
 
     def _load() -> str | None:
         project = services.projects.load_project(scope.project_name)
         try:
-            target = resolve_derivative_target(project, owner_name, derivative_name)
+            target = resolve_derivative_target(project, asset_type, owner_name, derivative_name)
         except KeyError, NotFoundError:
             return None
-        return derivative_artifact_id(target.owner_key, target.derivative_key)
+        return target.artifact_id
 
     canonical_id = await asyncio.to_thread(_load)
     if canonical_id is None:
         return _resource_not_found_problem(
-            "character_derivative",
+            derivative_task_type(asset_type),
             resource_id,
-            label="角色衍生",
-            hint="请先调用 get_asset_sheet_status 核对角色与衍生名",
+            label="资产衍生",
+            hint="请先调用 get_asset_sheet_status 核对本体与衍生名",
             action="get_asset_sheet_status",
         )
     return await _list_versions(
-        scope, services, "character_derivative", CHARACTER_DERIVATIVE_RESOURCE_TYPE, canonical_id
+        scope, services, derivative_task_type(asset_type), derivative_resource_type(asset_type), canonical_id
     )
 
 
-async def _restore_character_derivative_version(
+async def _restore_derivative_version(
+    asset_type: str,
     resource_id: str,
     version: int,
     scope: ProjectScope,
@@ -508,35 +513,35 @@ async def _restore_character_derivative_version(
         owner_name, derivative_name = split_derivative_artifact_id(resource_id)
     except ValueError as exc:
         return tool_problem(
-            f"character_derivative 的 resource_id 须为「角色名/衍生名」: {exc}",
+            f"{derivative_task_type(asset_type)} 的 resource_id 须为「本体名/衍生名」: {exc}",
             code="invalid_request",
-            params={"resource_type": "character_derivative", "resource_id": resource_id},
+            params={"resource_type": derivative_task_type(asset_type), "resource_id": resource_id},
         )
 
     def _locate() -> tuple[str | None, VersionManager]:
         project = services.projects.load_project(scope.project_name)
         try:
-            target = resolve_derivative_target(project, owner_name, derivative_name)
+            target = resolve_derivative_target(project, asset_type, owner_name, derivative_name)
         except KeyError, NotFoundError:
             return None, VersionManager(services.projects.get_project_path(scope.project_name))
-        canonical_id = derivative_artifact_id(target.owner_key, target.derivative_key)
+        canonical_id = target.artifact_id
         return canonical_id, VersionManager(services.projects.get_project_path(scope.project_name))
 
     canonical_id, versions = await asyncio.to_thread(_locate)
     if canonical_id is None:
         return _resource_not_found_problem(
-            "character_derivative",
+            derivative_task_type(asset_type),
             resource_id,
-            label="角色衍生",
-            hint="请先调用 get_asset_sheet_status 核对角色与衍生名",
+            label="资产衍生",
+            hint="请先调用 get_asset_sheet_status 核对本体与衍生名",
             action="get_asset_sheet_status",
         )
     return await _restore_version(
         scope,
         services,
         versions,
-        resource_type="character_derivative",
-        storage_type=CHARACTER_DERIVATIVE_RESOURCE_TYPE,
+        resource_type=derivative_task_type(asset_type),
+        storage_type=derivative_resource_type(asset_type),
         resource_id=canonical_id,
         version=version,
     )
@@ -720,10 +725,13 @@ RESOURCE_VERSION_ADAPTERS: dict[str, ResourceVersionAdapter] = {
         restore_version=_restore_video_version,
     ),
     **{asset_type: _make_asset_adapter(asset_type) for asset_type in _ASSET_TYPES},
-    "character_derivative": ResourceVersionAdapter(
-        list_versions=_list_character_derivative_versions,
-        restore_version=_restore_character_derivative_version,
-    ),
+    **{
+        derivative_task_type(t): ResourceVersionAdapter(
+            list_versions=partial(_list_derivative_versions, t),
+            restore_version=partial(_restore_derivative_version, t),
+        )
+        for t in DERIVATIVE_ASSET_TYPES
+    },
     "storyboard": ResourceVersionAdapter(
         list_versions=_list_storyboard_versions,
         restore_version=_restore_storyboard_version,

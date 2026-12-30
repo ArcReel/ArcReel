@@ -253,7 +253,9 @@ def _sheet_registration_basis(project_dir: Path, key: ArtifactKey, reference_cou
     observation = project_input_observation(project_dir)
     if "/" in name:
         owner, derivative = name.split("/")
-        generation_input = derivative_sheet_input(project, owner=owner, derivative=derivative, observation=observation)
+        generation_input = derivative_sheet_input(
+            project, asset_type="character", owner=owner, derivative=derivative, observation=observation
+        )
         assert not generation_input.gaps, generation_input
     else:
         generation_input = asset_sheet_input(project, asset_type=asset_type, name=name, observation=observation)

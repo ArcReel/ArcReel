@@ -32,9 +32,9 @@ from server.services.runtime import (
 )
 from server.services.tasks.image_edit_tasks import edit_version_resource_type
 
-LinkableImageType = Literal["character", "scene", "prop", "product", "character_derivative"]
+LinkableImageType = Literal["character", "scene", "prop", "product", "character_derivative", "scene_derivative"]
 
-_RESOURCE_ID = "资源 ID：资产为资产名称；character_derivative 为「本体名/衍生名」"
+_RESOURCE_ID = "资源 ID：资产为资产名称；character_derivative / scene_derivative 为「本体名/衍生名」"
 _ACCOUNT_ID = "素材库账号 ID，取自 query_provider_assets(view=links) 返回的 accounts[].id"
 
 

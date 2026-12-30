@@ -180,7 +180,7 @@ def check_asset_image_limit(
 ) -> int:
     maximum, model = limit
     if owner is not None:
-        visuals = [VisualReference(project_path, "asset_sheet", "character", owner)]
+        visuals = [VisualReference(project_path, "asset_sheet", asset_type, owner)]
     else:
         assembled = asset_sheet_input(
             project, asset_type=asset_type, name=name, observation=project_input_observation(project_path)

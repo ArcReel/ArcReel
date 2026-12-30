@@ -439,7 +439,7 @@ class ProjectAssetOperations(ProjectScriptStore):
 
         删除本身不改写这些引用（见 :meth:`delete_asset`），悬空引用要到生成时才被拦下；预览是提前
         告诉用户的唯一机会。扫描借用重命名的同一套改写，引用数与重命名预览一致，衍生引用
-        （``角色/衍生``）随本体一并计入。
+        （``本体/衍生``）随本体一并计入。
 
         Raises:
             FileNotFoundError: 项目不存在。
@@ -473,7 +473,7 @@ class ProjectAssetOperations(ProjectScriptStore):
     def preview_asset_derivative_deletion(
         self, project_name: str, asset_type: str, entry_name: str, derivative_name: str
     ) -> AssetDeletionPreview:
-        """删除角色衍生前的引用预览（只读）：统计剧本中指向 ``本体名/衍生名`` 的引用数与受影响集。"""
+        """删除衍生前的引用预览（只读）：统计剧本中指向 ``本体名/衍生名`` 的引用数与受影响集。"""
         from lib.project.asset_derivatives import resolve_derivative_target
 
         spec = ASSET_SPECS[asset_type]
@@ -481,7 +481,7 @@ class ProjectAssetOperations(ProjectScriptStore):
             raise FileNotFoundError(f"项目不存在: {project_name}")
         with self._script_cascade_locks(project_name) as script_files:
             project = self._read_project_raw_unlocked(project_name)
-            target = resolve_derivative_target(project, entry_name, derivative_name)
+            target = resolve_derivative_target(project, asset_type, entry_name, derivative_name)
             ref = derivative_reference(target.owner_key, target.derivative_key)
             scan = self._scan_asset_references(project_name, script_files, asset_type, ref, _DELETION_SCAN_TARGET)
         by_episode: Counter[int] = Counter()
@@ -662,6 +662,7 @@ class ProjectAssetOperations(ProjectScriptStore):
             )
             derivatives = plan_derivative_sheet_relocation(
                 project_dir,
+                asset_type=asset_type,
                 manifest_adapter=manifest_adapter,
                 old_owner=old_key,
                 new_owner=new_clean,
@@ -678,7 +679,7 @@ class ProjectAssetOperations(ProjectScriptStore):
                 if ALIASES_FIELD in spec.extra_list_fields:
                     record_asset_aliases(entry, (old_key,), asset_name=new_clean)
                 rewrite_derivative_sheet_paths(
-                    entry, old_owner=old_key, new_owner=new_clean, renames=derivative_renames
+                    entry, asset_type=asset_type, old_owner=old_key, new_owner=new_clean, renames=derivative_renames
                 )
             if self._requires_unique_asset_namespace(mutated):
                 ensure_project_asset_namespace(mutated)
@@ -845,6 +846,7 @@ class ProjectAssetOperations(ProjectScriptStore):
                     changed_scripts.append((filename, script, before))
             relocation = plan_derivative_sheet_relocation(
                 project_dir,
+                asset_type=asset_type,
                 manifest_adapter=self._artifact_manifest_adapter(project_dir),
                 old_owner=base_key,
                 new_owner=base_key,
@@ -853,7 +855,7 @@ class ProjectAssetOperations(ProjectScriptStore):
 
             rekey_equivalent_entries(table, old_key, new_clean)
             rewrite_derivative_sheet_paths(
-                entry, old_owner=base_key, new_owner=base_key, renames=((old_key, new_clean),)
+                entry, asset_type=asset_type, old_owner=base_key, new_owner=base_key, renames=((old_key, new_clean),)
             )
 
             for filename, script, before in changed_scripts:
@@ -901,7 +903,7 @@ class ProjectAssetOperations(ProjectScriptStore):
 
         Raises:
             ValueError: table 未知 / 结构校验失败。
-            AssetMergeRejectedError: 类型不可合并、并入自己，或非角色并为衍生。
+            AssetMergeRejectedError: 类型不可合并、并入自己，或不支持衍生的类型并为衍生。
             AssetMergeNotFoundError: 被并方或保留方不存在。
             AssetRenameFileCollisionError: 迁移衍生资产图的目标已被孤儿文件占用。
             AssetRenameHistoryCollisionError: 迁移衍生的目标 id 下已有别的版本历史。
@@ -1015,6 +1017,7 @@ class ProjectAssetOperations(ProjectScriptStore):
             moved_pairs = tuple((name, name) for name in derivative_plan.moved)
             relocation = plan_derivative_sheet_relocation(
                 project_dir,
+                asset_type=asset_type,
                 manifest_adapter=self._artifact_manifest_adapter(project_dir),
                 old_owner=source,
                 new_owner=target,
@@ -1047,7 +1050,9 @@ class ProjectAssetOperations(ProjectScriptStore):
                 source_derivatives = derivative_table(discarded)
                 for name in derivative_plan.moved:
                     derivatives[name] = copy.deepcopy(source_derivatives[name])
-                rewrite_derivative_sheet_paths(kept, old_owner=source, new_owner=target, renames=moved_pairs)
+                rewrite_derivative_sheet_paths(
+                    kept, asset_type=asset_type, old_owner=source, new_owner=target, renames=moved_pairs
+                )
             if self._requires_unique_asset_namespace(mutated):
                 ensure_project_asset_namespace(mutated)
             after_errors = _rename_agnostic_errors(validator.validate_project_payload(mutated), target, target)

@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from lib.script.script_models import PromptText, ShotModel, SourceAnchor
 
 Duration = Annotated[int, Field(strict=True, gt=0)]
-MENTIONS = "用 @[资产名] 或 @[角色名/造型名] 提及已登记资产。"
+MENTIONS = "用 @[资产名]、@[角色名/造型名] 或 @[场景名/视角名] 提及已登记资产。"
 
 
 class ShotInput(BaseModel):
@@ -21,7 +21,7 @@ class ShotInput(BaseModel):
 
 
 class StoryboardInput(ShotInput):
-    scenes: list[str] = Field(default_factory=list, description="出场场景登记名")
+    scenes: list[str] = Field(default_factory=list, description="出场场景登记名或场景名/视角名")
     props: list[str] = Field(default_factory=list, description="出场道具登记名")
     image_prompt: PromptText | None = Field(
         default=None, description="首帧画面。" + MENTIONS + "同时在对应的出场列表中列出名称。"

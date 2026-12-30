@@ -10,6 +10,7 @@ from lib.infra.path_safety import safe_join
 from lib.material.materials import MaterialRecord, create_project_material_from_file
 from lib.material.project_media import list_project_media
 from lib.material.work_files import ensure_work_file, hold_work_file
+from lib.project.asset_derivatives import DERIVATIVE_RESOURCE_TYPES
 from lib.project.resource_paths import resource_of_path, resource_relative_path
 
 _CATEGORIES = {
@@ -17,7 +18,7 @@ _CATEGORIES = {
     "scenes": "asset_sheet",
     "props": "asset_sheet",
     "products": "asset_sheet",
-    "character_derivatives": "asset_sheet",
+    **dict.fromkeys(sorted(DERIVATIVE_RESOURCE_TYPES), "asset_sheet"),
     "storyboards": "storyboard",
     "end_frames": "end_frame",
     "videos": "shot_video",
@@ -97,7 +98,7 @@ def list_project_sources(
         elif resource := resource_of_path(entry.path):
             add(*resource, None, entry.path, True)
     for kind in _CATEGORIES:
-        pattern = resource_relative_path(kind, "*/*" if kind == "character_derivatives" else "*")
+        pattern = resource_relative_path(kind, "*/*" if kind in DERIVATIVE_RESOURCE_TYPES else "*")
         for file in sorted(project_dir.glob(pattern)):
             rel = file.relative_to(project_dir).as_posix()
             if rel not in seen and file.is_file() and not file.is_symlink() and (resource := resource_of_path(rel)):

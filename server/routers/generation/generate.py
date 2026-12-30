@@ -43,11 +43,11 @@ from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError, 
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.json_io import domain_error_on_value_error
 from lib.infra.path_safety import safe_exists, safe_join
-from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE, DerivativeSheetSource, resolve_derivative_sheet_source
+from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPES, DerivativeSheetSource, resolve_derivative_sheet_source
 from lib.project.asset_types import ASSET_SPECS, resolve_asset_key, validate_asset_name
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import get_project_manager, is_reference_video_project
-from lib.prompts.prompt_builders import build_character_derivative_prompt
+from lib.prompts.prompt_builders import build_derivative_prompt
 from lib.script.script_editor import resolve_items
 from lib.script.script_models import get_generated_assets, is_pending_authoring
 from lib.script.script_skeleton import resolve_script_kind
@@ -731,33 +731,57 @@ async def generate_character_derivative(
     _t: Translator,
     req: AssetCount | None = None,
 ):
-    """提交角色衍生资产图生成任务到队列，立即返回 task_id。
+    return await _generate_derivative("character", project_name, char_name, derivative_name, user, _t, req)
 
-    衍生图是对本体资产图的一次编辑，指令由衍生自己的外观变化描述加固定守卫构成，请求体
+
+@router.post("/projects/{project_name}/generate/scene/{scene_name}/derivatives/{derivative_name}")
+async def generate_scene_derivative(
+    project_name: str,
+    scene_name: str,
+    derivative_name: str,
+    user: CurrentUser,
+    _t: Translator,
+    req: AssetCount | None = None,
+):
+    return await _generate_derivative("scene", project_name, scene_name, derivative_name, user, _t, req)
+
+
+async def _generate_derivative(
+    asset_type: str,
+    project_name: str,
+    owner_name: str,
+    derivative_name: str,
+    user: CurrentUser,
+    _t: Translator,
+    req: AssetCount | None,
+):
+    """提交衍生资产图生成任务到队列，立即返回 task_id。
+
+    衍生图是对本体资产图的一次编辑，指令由衍生自己的变化描述加固定守卫构成，请求体
     因此没有 prompt——入队与执行都按当次的项目状态取，避免两侧各持一份指令。本体没有
     资产图、或衍生还没写变化描述时在此拒绝，不建任务。
     """
 
     def _sync() -> tuple[dict, DerivativeSheetSource]:
         project = get_project_manager().load_project(project_name)
-        return project, resolve_derivative_sheet_source(project, char_name, derivative_name)
+        return project, resolve_derivative_sheet_source(project, asset_type, owner_name, derivative_name)
 
     try:
         project, source = await asyncio.to_thread(_sync)
     except KeyError as exc:
-        raise NotFoundError("character_not_found", name=char_name) from exc
+        raise NotFoundError(_ASSET_GENERATE_I18N[asset_type]["not_found"], name=owner_name) from exc
 
     from lib.generation.spec import asset_settings
 
-    project = asset_settings(project, DERIVATIVE_TASK_TYPE, source.target.artifact_id)
-    await _check_asset_limit(project_name, project, "character", source.derivative_key, source.owner_key)
+    project = asset_settings(project, source.target.task_type, source.target.artifact_id)
+    await _check_asset_limit(project_name, project, asset_type, source.derivative_key, source.owner_key)
     provider_id = await _require_i2i_image_provider_configured(project)
 
     spec = TaskSpec.from_request(
-        task_type=DERIVATIVE_TASK_TYPE,
+        task_type=source.target.task_type,
         media_type="image",
         resource_id=source.target.artifact_id,
-        prompt=build_character_derivative_prompt(source.description),
+        prompt=build_derivative_prompt(asset_type, source.description),
     )
     result = await submit_web_task(
         get_generation_queue(), project_name, user.id, spec, provider_id=provider_id, count=req.count if req else 1
@@ -934,7 +958,7 @@ async def edit_image(
         except KeyError as exc:
             if is_storyboard:
                 raise NotFoundError("segment_not_found", id=req.resource_id) from exc
-            if req.resource_type == DERIVATIVE_TASK_TYPE:
+            if req.resource_type in DERIVATIVE_TASK_TYPES:
                 raise NotFoundError("asset_derivative_not_found", name=req.resource_id) from exc
             raise NotFoundError(_ASSET_GENERATE_I18N[req.resource_type]["not_found"], name=req.resource_id) from exc
         if source is None:

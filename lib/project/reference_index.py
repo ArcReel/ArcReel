@@ -39,9 +39,14 @@ from lib.episode.episode_sources import (
     is_whole_source_file_path,
     whole_source_files,
 )
+from lib.project.asset_derivatives import (
+    DERIVATIVE_RESOURCE_TYPES,
+    derivative_asset_type_for_resource,
+    derivative_resource_type,
+)
 from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD, normalize_asset_name
 from lib.project.project_migrations.backups import is_versioned_backup_name
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, END_FRAME_RESOURCE_TYPE
+from lib.project.resource_paths import END_FRAME_RESOURCE_TYPE
 from lib.script.script_models import get_generated_assets
 
 __all__ = [
@@ -122,7 +127,7 @@ _RENDER_RECORD_SUFFIX = ".render.json"
 _ITEM_ARRAYS = (("segments", "segment_id"), ("scenes", "scene_id"), ("shots", "shot_id"), ("video_units", "unit_id"))
 _ASSET_TYPE_BY_BUCKET = {spec.bucket_key: asset_type for asset_type, spec in ASSET_SPECS.items()}
 _SEGMENT_RESOURCE_TYPES = frozenset({"storyboards", "videos", "audio", END_FRAME_RESOURCE_TYPE})
-_ASSET_RESOURCE_TYPES = frozenset({*_ASSET_TYPE_BY_BUCKET, CHARACTER_DERIVATIVE_RESOURCE_TYPE})
+_ASSET_RESOURCE_TYPES = frozenset({*_ASSET_TYPE_BY_BUCKET, *DERIVATIVE_RESOURCE_TYPES})
 _STORAGE_PREFIXES = tuple(
     (prefix, PurePosixPath(prefix).parts)
     for prefix in (
@@ -355,7 +360,7 @@ class ReferenceIndex:
                     (derivatives or {}).items() if isinstance(derivatives, Mapping) else ()
                 ):
                     self._resources.add(
-                        (CHARACTER_DERIVATIVE_RESOURCE_TYPE, normalize_asset_name(f"{name}/{derivative_name}"))
+                        (derivative_resource_type(spec.asset_type), normalize_asset_name(f"{name}/{derivative_name}"))
                     )
                     if isinstance(derivative, Mapping):
                         self._mark(derivative.get(spec.sheet_field), FileRole.REFERENCED, owner)
@@ -472,8 +477,8 @@ class ReferenceIndex:
     def _version_owner(self, resource_type: str, resource_id: str) -> FileOwner | None:
         if resource_type in _ASSET_TYPE_BY_BUCKET:
             return FileOwner("asset", id=resource_id, asset_type=_ASSET_TYPE_BY_BUCKET[resource_type])
-        if resource_type == CHARACTER_DERIVATIVE_RESOURCE_TYPE:
-            return FileOwner("asset", id=resource_id.partition("/")[0], asset_type="character")
+        if asset_type := derivative_asset_type_for_resource(resource_type):
+            return FileOwner("asset", id=resource_id.partition("/")[0], asset_type=asset_type)
         episode = self._item_episodes.get(resource_id, item_id_episode(resource_id))
         if resource_type in _SEGMENT_RESOURCE_TYPES:
             return FileOwner("segment", id=resource_id, episode=episode)

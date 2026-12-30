@@ -202,8 +202,8 @@ def test_current_package_carries_only_the_selected_upload_and_keeps_the_source_c
     assert ArtifactCurrencyResolver(imported_dir).compare(key, artifact_path=sheet_path).status.value == "current"
 
 
-def _upload_derivative_sheet(project_dir: Path, content: bytes) -> None:
-    target = DerivativeSheetTarget(owner_key="阿岚", derivative_key="战斗装")
+def _upload_derivative_sheet(project_dir: Path, content: bytes, asset_type: str) -> None:
+    target = DerivativeSheetTarget(asset_type, owner_key="阿岚", derivative_key="战斗装")
     current_image = project_dir / target.sheet_path
     upload = commit_manual_derivative_upload(
         project_name="demo",
@@ -220,16 +220,17 @@ def _upload_derivative_sheet(project_dir: Path, content: bytes) -> None:
     ("scope", "envelope"),
     [("full", True), ("current", True), ("full", False), ("current", False)],
 )
+@pytest.mark.parametrize("asset_type", ["character", "scene"])
 def test_uploaded_derivative_sheet_survives_archive_round_trip_as_finished_content(
-    tmp_path, monkeypatch, scope, envelope
+    tmp_path, monkeypatch, scope, envelope, asset_type
 ):
-    pm, project_dir = seed_derivative_project(tmp_path)
-    run_derivative_generation(pm, project_dir, monkeypatch)
+    pm, project_dir = seed_derivative_project(tmp_path, asset_type=asset_type)
+    run_derivative_generation(pm, project_dir, monkeypatch, asset_type=asset_type)
     use_project_manager(monkeypatch, pm)
     uploaded = solid_png_bytes((200, 120, 10))
-    _upload_derivative_sheet(project_dir, uploaded)
-    key = derivative_artifact_key("阿岚", "战斗装")
-    sheet_path = derivative_sheet_relative_path("阿岚", "战斗装")
+    _upload_derivative_sheet(project_dir, uploaded, asset_type)
+    key = derivative_artifact_key(asset_type, "阿岚", "战斗装")
+    sheet_path = derivative_sheet_relative_path(asset_type, "阿岚", "战斗装")
     service = ProjectArchiveService(pm)
 
     archive_path, _ = service.export_project("demo", scope=scope)
@@ -243,8 +244,8 @@ def test_uploaded_derivative_sheet_survives_archive_round_trip_as_finished_conte
     imported_dir = pm.get_project_path("demo")
     assert (imported_dir / sheet_path).read_bytes() == uploaded
     assert ArtifactCurrencyResolver(imported_dir).compare(key, artifact_path=sheet_path).status.value == "current"
-    write_two_tone_png(imported_dir / "characters/阿岚.png", left=(10, 10, 10), right=(240, 240, 240))
+    write_two_tone_png(imported_dir / f"{asset_type}s/阿岚.png", left=(10, 10, 10), right=(240, 240, 240))
     pm.update_asset_entry(
-        "character", "demo", "阿岚", lambda entry: entry["derivatives"]["战斗装"].update(description="银色轻甲")
+        asset_type, "demo", "阿岚", lambda entry: entry["derivatives"]["战斗装"].update(description="银色轻甲")
     )
     assert ArtifactCurrencyResolver(imported_dir).compare(key, artifact_path=sheet_path).status.value == "current"

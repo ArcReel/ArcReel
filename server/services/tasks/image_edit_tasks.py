@@ -4,7 +4,7 @@
 参考图、用户编辑指令为唯一 prompt 调用 i2i，产出新图覆盖 current 并自动进版本历史；
 原 image_prompt 不回写——编辑是对**图**的分叉而非对 prompt 的分叉。
 
-支持的资源：character / scene / prop / product 四类资产图 + 角色衍生资产图 + storyboard 分镜图。
+支持的资源：character / scene / prop / product 四类资产图 + 角色与场景衍生资产图 + storyboard 分镜图。
 「当前图路径解析」与「按资源类型写回」复用生成链路的既有口径（资产 sheet 字段 /
 剧本 generated_assets），由 :func:`resolve_current_image_pointer` 统一提供给路由
 （入队前校验）与 executor（执行时读取），两侧口径不分叉。
@@ -35,16 +35,17 @@ from lib.infra.api_errors import NotFoundError
 from lib.infra.async_thread import run_sync_transaction
 from lib.material.frozen_images import freeze_protection_scope
 from lib.project.asset_derivatives import (
-    DERIVATIVE_ASSET_TYPE,
-    DERIVATIVE_TASK_TYPE,
+    DERIVATIVE_TASK_TYPES,
     DerivativeSheetTarget,
+    derivative_asset_type_for_task,
+    derivative_resource_type,
     derivative_table,
     resolve_derivative_target,
     split_derivative_artifact_id,
 )
 from lib.project.asset_types import ASSET_SPECS, resolve_asset_key
 from lib.project.project_manager import get_project_manager
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, resource_relative_path
+from lib.project.resource_paths import resource_relative_path
 from lib.script.script_models import get_generated_assets
 from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items
 from server.services.tasks.derivative_sheet_tasks import derivative_sheet_commit_callback
@@ -61,13 +62,13 @@ from server.services.tasks.formal_image_commit import (
 IMAGE_EDIT_VERSION_SOURCE = "image_edit"
 
 
-def _derivative_target(artifact_id: str) -> DerivativeSheetTarget:
+def _derivative_target(asset_type: str, artifact_id: str) -> DerivativeSheetTarget:
     """把已解析成落盘真名的 ``本体/衍生`` id 还原为写回坐标。"""
     owner_key, derivative_key = split_derivative_artifact_id(artifact_id)
-    return DerivativeSheetTarget(owner_key=owner_key, derivative_key=derivative_key)
+    return DerivativeSheetTarget(asset_type=asset_type, owner_key=owner_key, derivative_key=derivative_key)
 
 
-EDITABLE_RESOURCE_TYPES: tuple[str, ...] = (*ASSET_SPECS.keys(), "storyboard", DERIVATIVE_TASK_TYPE)
+EDITABLE_RESOURCE_TYPES: tuple[str, ...] = (*ASSET_SPECS.keys(), "storyboard", *sorted(DERIVATIVE_TASK_TYPES))
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,7 +99,7 @@ def _build_image_edit_basis(
             references=(source,),
         )
     return build_asset_sheet_visual_basis(
-        asset_type=DERIVATIVE_ASSET_TYPE if resource_type == DERIVATIVE_TASK_TYPE else resource_type,
+        asset_type=derivative_asset_type_for_task(resource_type) or resource_type,
         asset_id=resource_id,
         description=instruction,
         style="",
@@ -112,8 +113,8 @@ def edit_version_resource_type(resource_type: str) -> str:
     """API 契约的单数 resource_type → VersionManager / 事件层的复数资源类型。"""
     if resource_type == "storyboard":
         return "storyboards"
-    if resource_type == DERIVATIVE_TASK_TYPE:
-        return CHARACTER_DERIVATIVE_RESOURCE_TYPE
+    if asset_type := derivative_asset_type_for_task(resource_type):
+        return derivative_resource_type(asset_type)
     return ASSET_SPECS[resource_type].bucket_key
 
 
@@ -142,19 +143,17 @@ def resolve_current_image_pointer(
             return resolved_id, pointer
         return resolved_id, None
 
-    if resource_type == DERIVATIVE_TASK_TYPE:
+    if asset_type := derivative_asset_type_for_task(resource_type):
         try:
             owner_name, derivative_name = split_derivative_artifact_id(resource_id)
         except ValueError as exc:
             raise KeyError(f"derivative not found: {resource_id}") from exc
         try:
-            target = resolve_derivative_target(project, owner_name, derivative_name)
+            target = resolve_derivative_target(project, asset_type, owner_name, derivative_name)
         except NotFoundError as exc:
             raise KeyError(f"derivative not found: {resource_id}") from exc
-        derivative = derivative_table(project[ASSET_SPECS[DERIVATIVE_ASSET_TYPE].bucket_key][target.owner_key])[
-            target.derivative_key
-        ]
-        sheet = derivative.get(ASSET_SPECS[DERIVATIVE_ASSET_TYPE].sheet_field)
+        derivative = derivative_table(project[target.spec.bucket_key][target.owner_key])[target.derivative_key]
+        sheet = derivative.get(target.spec.sheet_field)
         return target.artifact_id, sheet if isinstance(sheet, str) and sheet else None
 
     spec = ASSET_SPECS[resource_type]
@@ -192,10 +191,8 @@ def resolve_usable_image_edit_source(
         if type(artifact_episode) is not int or artifact_episode < 1:
             raise ValueError("artifact_episode is required for an active storyboard edit source")
         key = ArtifactKey.episode_storyboard(artifact_episode, resolved_id)
-    elif resource_type == DERIVATIVE_TASK_TYPE:
-        key = ArtifactKey.asset_sheet(DERIVATIVE_ASSET_TYPE, resolved_id)
     else:
-        key = ArtifactKey.asset_sheet(resource_type, resolved_id)
+        key = ArtifactKey.asset_sheet(derivative_asset_type_for_task(resource_type) or resource_type, resolved_id)
     claims: list[ArtifactInputClaim] = []
     if not artifact_input_is_usable(
         resolver=resolver,
@@ -400,10 +397,10 @@ async def execute_image_edit_task(
         source_digest = frozen_references.visual_references[0].content_digest
 
         def _build_commit(generator: Any, outcome_box: list[FormalImageCommitOutcome]) -> StagedImageCommit:
-            if resource_type == DERIVATIVE_TASK_TYPE:
+            if asset_type := derivative_asset_type_for_task(resource_type):
                 return derivative_sheet_commit_callback(
                     project_name=project_name,
-                    target=_derivative_target(resource_key),
+                    target=_derivative_target(asset_type, resource_key),
                     prompt=instruction,
                     versions=generator.versions,
                     task_id=task_id,

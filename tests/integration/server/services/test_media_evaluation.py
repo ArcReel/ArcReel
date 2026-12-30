@@ -957,3 +957,29 @@ async def test_candidate_group_reports_ranking_once(
             "official:openai",
             "custom_redacted",
         )
+
+
+@pytest.mark.parametrize(("asset_type", "allow_turnaround"), [("character", True), ("scene", False)])
+def test_derivative_evaluation_uses_parent_sheet_and_only_allows_character_turnarounds(
+    tmp_path, monkeypatch, bound_db_factory, asset_type, allow_turnaround
+):
+    from lib.backends.decision_backends import DecisionMediaSlot
+    from tests.integration.server.derivative_sheet_support import run_derivative_generation, seed_derivative_project
+
+    pm, root = seed_derivative_project(tmp_path, asset_type=asset_type, owner="Base", derivative="View")
+    run_derivative_generation(pm, root, monkeypatch, asset_type=asset_type, owner="Base", derivative="View")
+    media = SavedMedia(root, Task(), f"{asset_type}_derivatives", "Base/View", 1, None)
+    path = tmp_path / "target.png"
+    grounding = media.snapshot(path, DecisionFacts(image_input=True, max_images_per_question=4))
+    assert grounding.purpose == f"{asset_type}_derivative"
+    assert [key for key, _, _ in grounding.references] == ["base"]
+    request = evaluation_request(
+        DecisionMediaSlot("image", "image", path, "image/png"),
+        grounding,
+        mode="image",
+        audio_disabled=False,
+        resolution=None,
+    )
+    integrity = request.questions["integrity"]
+    assert isinstance(integrity, ScoreQuestion)
+    assert ("turnaround" in integrity.instructions) == allow_turnaround

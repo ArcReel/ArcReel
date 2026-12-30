@@ -16,7 +16,7 @@ class ResourcePattern:
     """单一资源类型的路径形状。
 
     ``id_segments`` 是 resource id 占用的路径段数：默认 1（id 就是文件名主体）；
-    角色衍生资产图为 2（id 写作 ``本体名/衍生名``，本体名是一级目录）。
+    衍生资产图为 2（id 写作 ``本体名/衍生名``，本体名是一级目录）。
     """
 
     subdir: str
@@ -28,6 +28,7 @@ class ResourcePattern:
 END_FRAME_RESOURCE_TYPE = "end_frames"
 
 CHARACTER_DERIVATIVE_RESOURCE_TYPE = "character_derivatives"
+SCENE_DERIVATIVE_RESOURCE_TYPE = "scene_derivatives"
 
 _PATTERNS: dict[str, ResourcePattern] = {
     "storyboards": ResourcePattern("storyboards", ".png", prefix="scene_"),
@@ -40,6 +41,7 @@ _PATTERNS: dict[str, ResourcePattern] = {
     "grids": ResourcePattern("grids", ".png"),
     "reference_videos": ResourcePattern("reference_videos", ".mp4"),
     "audio": ResourcePattern("audio", ".wav", prefix="segment_"),
+    SCENE_DERIVATIVE_RESOURCE_TYPE: ResourcePattern("scenes/derivatives", ".png", id_segments=2),
     CHARACTER_DERIVATIVE_RESOURCE_TYPE: ResourcePattern("characters/derivatives", ".png", id_segments=2),
 }
 

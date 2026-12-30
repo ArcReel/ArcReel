@@ -13,7 +13,13 @@ from lib.db.models.task import BatchTask, Task
 from lib.db.repositories.task_repo import ACTIVE_TASK_STATUSES
 from lib.generation.generation_admission import admission_file_lock
 from lib.infra.api_errors import ConflictError, NotFoundError
-from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE, derivative_table, split_derivative_artifact_id
+from lib.project.asset_derivatives import (
+    DERIVATIVE_ASSET_TYPES,
+    derivative_asset_type_for_task,
+    derivative_table,
+    derivative_task_type,
+    split_derivative_artifact_id,
+)
 from lib.project.asset_types import BUCKET_KEY, normalize_asset_name, resolve_asset_key
 from lib.project.project_manager import ProjectManager, get_project_manager
 
@@ -63,9 +69,9 @@ class AssetTarget:
 
 def asset_task_target(task_type: str, resource_type: str | None, resource_id: str) -> AssetTarget | None:
     kind = resource_type if task_type == "image_edit" else task_type
-    if kind == DERIVATIVE_TASK_TYPE:
+    if kind and (asset_type := derivative_asset_type_for_task(kind)):
         owner, derivative = split_derivative_artifact_id(resource_id)
-        return AssetTarget("character", owner, "derivative_image", derivative)
+        return AssetTarget(asset_type, owner, "derivative_image", derivative)
     if task_type == "voice_sample":
         return AssetTarget("character", resource_id, "voice")
     if kind in BUCKET_KEY:
@@ -137,8 +143,10 @@ async def require_asset_idle(
     batch_id: str | None = None,
 ) -> None:
     kinds = [target.asset_type, "image_edit"]
+    if target.asset_type in DERIVATIVE_ASSET_TYPES:
+        kinds.append(derivative_task_type(target.asset_type))
     if target.asset_type == "character":
-        kinds.extend([DERIVATIVE_TASK_TYPE, "voice_sample"])
+        kinds.append("voice_sample")
     async for task_id, kind, active, group in _active_asset_tasks(
         session, project_name, kinds, new_task_id=new_task_id
     ):
@@ -148,7 +156,7 @@ async def require_asset_idle(
             # Only siblings of the selected paid result can still be running.
             # CandidateSelection respects the manual selection timestamp.
             continue
-        if kind == "character" and task_id == parent_task_id and batch_id is not None:
+        if kind == target.asset_type and task_id == parent_task_id and batch_id is not None:
             member = await session.scalar(
                 select(BatchTask.task_id).where(BatchTask.batch_id == batch_id, BatchTask.task_id == parent_task_id)
             )

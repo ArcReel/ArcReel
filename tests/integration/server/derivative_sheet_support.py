@@ -1,4 +1,4 @@
-"""角色衍生资产图任务用例共享的项目 fixture 与出站请求解码器。
+"""衍生资产图任务用例共享的项目 fixture 与出站请求解码器。
 
 生成侧的判据落在「发往图像供应商的那次请求」上，因此这里搭的是一条真实通路：真
 ``ProjectManager`` + 真 ``MediaGenerator`` + 真图像后端，只把记账账本换成不碰数据库的
@@ -65,12 +65,13 @@ def close_to(pixel: tuple[int, ...], expected: tuple[int, int, int], *, toleranc
 def seed_derivative_project(
     tmp_path: Path,
     *,
+    asset_type: str = "character",
     owner: str = "阿岚",
     derivative: str = "战斗装",
     description: str = "换上黑色重甲",
     with_owner_sheet: bool = True,
 ) -> tuple[ProjectManager, Path]:
-    """建一个只含「一个角色 + 一个衍生登记」的真实项目，返回管理器与项目目录。
+    """建一个只含「一个本体 + 一个衍生登记」的真实项目，返回管理器与项目目录。
 
     ``with_owner_sheet`` 为假时本体没有资产图，也没有对应的清单登记——那正是生成侧应当
     拒绝的形态。
@@ -78,19 +79,19 @@ def seed_derivative_project(
     pm = ProjectManager(tmp_path / "projects")
     pm.create_project("demo")
     pm.create_project_metadata("demo", "Demo", "Anime", "narration")
-    pm.add_character("demo", owner, "少女")
+    pm.upsert_assets("demo", f"{asset_type}s", {owner: {"description": "本体"}})
 
     def _register(entry: dict[str, Any]) -> None:
-        entry.setdefault(DERIVATIVES_FIELD, {})[derivative] = {"description": description, "character_sheet": ""}
+        entry.setdefault(DERIVATIVES_FIELD, {})[derivative] = {"description": description, f"{asset_type}_sheet": ""}
 
-    pm.update_asset_entry("character", "demo", owner, _register)
+    pm.update_asset_entry(asset_type, "demo", owner, _register)
 
     project_path = pm.get_project_path("demo")
     if with_owner_sheet:
-        sheet_path = f"characters/{owner}.png"
+        sheet_path = f"{asset_type}s/{owner}.png"
         write_two_tone_png(project_path / sheet_path, left=OWNER_LEFT_RGB, right=OWNER_RIGHT_RGB)
-        pm.update_project_character_sheet("demo", owner, sheet_path)
-        register_stale_visual_claim(project_path, ArtifactKey.asset_sheet("character", owner), sheet_path)
+        pm.update_asset_entry(asset_type, "demo", owner, lambda row: row.update({f"{asset_type}_sheet": sheet_path}))
+        register_stale_visual_claim(project_path, ArtifactKey.asset_sheet(asset_type, owner), sheet_path)
     return pm, project_path
 
 
@@ -125,6 +126,7 @@ def run_derivative_generation(
     project_path: Path,
     monkeypatch: Any,
     *,
+    asset_type: str = "character",
     result_rgb: tuple[int, int, int] = RESULT_IMAGE_RGB,
     owner: str = "阿岚",
     derivative: str = "战斗装",
@@ -147,8 +149,8 @@ def run_derivative_generation(
         )
         router.get(RESULT_URL).mock(return_value=httpx2.Response(200, content=result_bytes))
         asyncio.run(
-            derivative_sheet_tasks.execute_character_derivative_task(
-                "demo", f"{owner}/{derivative}", {}, task_id="task-1"
+            derivative_sheet_tasks.execute_derivative_sheet_task(
+                asset_type, "demo", f"{owner}/{derivative}", {}, task_id="task-1"
             )
         )
     return result_bytes

@@ -40,6 +40,7 @@ from lib.material.storage import (
     normalize_project_media_path,
 )
 from lib.project import deleted_projects
+from lib.project.asset_derivatives import DERIVATIVE_RESOURCE_TYPES
 from lib.project.asset_types import ASSET_SPECS, asset_name_comparison_key, build_asset_entry
 from lib.project.data_validator import DataValidator
 from lib.project.project_manager import ProjectManager
@@ -54,13 +55,13 @@ from lib.project.project_schema import (
     project_schema_uses_sqlite_history,
 )
 from lib.project.resource_paths import (
-    CHARACTER_DERIVATIVE_RESOURCE_TYPE,
     END_FRAME_RESOURCE_TYPE,
     resource_extension,
     resource_id_segments,
     resource_of_path,
     resource_relative_path,
 )
+from lib.references.reference_catalog import build_reference_catalog
 from lib.script.reference_video.duration_migration import migrate_unit_durations
 from lib.script.reference_video.script_text import dialogue_speakers
 from lib.script.reference_video.text_parser import extract_mentions
@@ -81,6 +82,11 @@ from server.services.project.archive.models import (
 from server.services.project.project_retirement import RetireProject
 
 logger = logging.getLogger("server.services.project.project_archive")
+
+
+def _registered_reference_names_by_bucket(project: dict[str, Any]) -> dict[str, set[str]]:
+    catalog = build_reference_catalog(project)
+    return {spec.bucket_key: set(catalog.reference_names(spec.asset_type)) for spec in ASSET_SPECS.values()}
 
 
 class ProjectArchiveImportRepairer:
@@ -231,7 +237,7 @@ class ProjectArchiveImportRepairer:
         ):
             project_changed = True
 
-        pools: dict[str, set[str]] = {"characters": set(), "scenes": set(), "props": set()}
+        pools = _registered_reference_names_by_bucket(project)
         for spec in ASSET_SPECS.values():
             bucket = project.get(spec.bucket_key)
             if not isinstance(bucket, dict):
@@ -239,8 +245,6 @@ class ProjectArchiveImportRepairer:
             for name, entry in bucket.items():
                 if not isinstance(entry, dict):
                     continue
-                if spec.bucket_key in pools:
-                    pools[spec.bucket_key].add(name)
                 if self._repair_path_to_canonical(
                     project_dir,
                     entry,
@@ -767,12 +771,7 @@ class ProjectArchiveImportRepairer:
         project = self._load_json_file(project_path)
         if project is None:
             return
-        pools = {
-            key: {name for name, payload in (project.get(key) or {}).items() if isinstance(payload, dict)}
-            if isinstance(project.get(key), dict)
-            else set[str]()
-            for key in ("characters", "scenes", "props", "products")
-        }
+        pools = _registered_reference_names_by_bucket(project)
         episodes = project.get("episodes")
         if not isinstance(episodes, list):
             return
@@ -1246,7 +1245,7 @@ class ProjectArchiveImportRepairer:
                 sheet = entry.get(spec.sheet_field) if isinstance(entry, dict) else None
                 if isinstance(sheet, str) and sheet:
                     candidates[(spec.bucket_key, str(name))] = sheet
-        for resource_type in ("storyboards", "grids", CHARACTER_DERIVATIVE_RESOURCE_TYPE):
+        for resource_type in ("storyboards", "grids", *sorted(DERIVATIVE_RESOURCE_TYPES)):
             segments = resource_id_segments(resource_type)
             sample = Path(resource_relative_path(resource_type, "/".join(["x"] * segments)))
             subdir = project_dir / sample.parents[segments - 1]

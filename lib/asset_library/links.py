@@ -53,14 +53,14 @@ from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError, 
 from lib.material.external_image_supply import get_external_image_supply_status
 from lib.material.formal_objects import ObjectStorageRelocatingError
 from lib.material.storage import ContentVersion, LocalMaterialStorage
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
+from lib.project.asset_derivatives import DERIVATIVE_RESOURCE_TYPES
 
 LinkState = Literal["pending", "submitting", "processing", "active", "failed", "uncertain"]
 
 IN_FLIGHT_STATES: frozenset[str] = frozenset({"pending", "submitting", "processing", "uncertain"})
 
 UPLOADABLE_RESOURCE_TYPES: frozenset[str] = frozenset(
-    {"characters", "scenes", "props", "products", CHARACTER_DERIVATIVE_RESOURCE_TYPE}
+    {"characters", "scenes", "props", "products", *DERIVATIVE_RESOURCE_TYPES}
 )
 
 _NAME_LIMIT = 64

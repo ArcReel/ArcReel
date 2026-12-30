@@ -209,6 +209,25 @@ class TestDerivativeReferences:
 
         return DataValidator(projects_dir=str(tmp_path / "projects")).validate_episode("demo", "episode_1.json")
 
+    def test_scene_view_requires_string_sheet_and_must_be_registered(self, tmp_path):
+        project = _project_payload()
+        view = {"description": "从屋内朝门口拍", "scene_sheet": ""}
+        project["scenes"]["古宅"]["derivatives"] = {"反打": view}
+        directory = tmp_path / "demo"
+        validator = DataValidator(projects_dir=str(tmp_path))
+        _write_json(directory / "project.json", project)
+        episode = self._episode("姜月茴")
+        segment = episode["segments"][0]
+        segment["scenes"] = ["古宅/反打"]
+        _write_json(directory / "scripts/episode_1.json", episode)
+        assert validator.validate_episode("demo", "episode_1.json").valid
+        segment["scenes"] = ["古宅/未登记"]
+        _write_json(directory / "scripts/episode_1.json", episode)
+        assert not validator.validate_episode("demo", "episode_1.json").valid
+        view["scene_sheet"] = []
+        result = validator.validate_project_payload(project)
+        assert any("古宅/反打" in error and "scene_sheet" in error for error in result.errors)
+
     def test_registered_derivative_accepted(self, tmp_path):
         assert self._validate(tmp_path, "姜月茴/劲装").valid
 

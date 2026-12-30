@@ -27,15 +27,13 @@ from lib.infra.validation_messages import ValidationResult, default_translate
 from lib.material.formal_objects import (
     ObjectContentStorage,
 )
+from lib.project.asset_derivatives import DERIVATIVE_RESOURCE_TYPES
 from lib.project.asset_types import ASSET_SPECS, normalize_asset_name
 from lib.project.project_migration_failure import ProjectMigrationError
 from lib.project.project_migration_report import (
     MigrationAdjustment,
 )
-from lib.project.resource_paths import (
-    CHARACTER_DERIVATIVE_RESOURCE_TYPE,
-    END_FRAME_RESOURCE_TYPE,
-)
+from lib.project.resource_paths import END_FRAME_RESOURCE_TYPE
 
 FormalCommit = Callable[[str], AbstractContextManager[ObjectContentStorage | None]]
 
@@ -114,7 +112,7 @@ CURRENT_EXPORT_VERSION_RETENTION: Mapping[str, CurrentExportVersionRetention] = 
         "storyboards": CurrentExportVersionRetention.MANUAL_UPLOAD,
         END_FRAME_RESOURCE_TYPE: CurrentExportVersionRetention.NONE,
         "grids": CurrentExportVersionRetention.NONE,
-        CHARACTER_DERIVATIVE_RESOURCE_TYPE: CurrentExportVersionRetention.MANUAL_UPLOAD,
+        **dict.fromkeys(DERIVATIVE_RESOURCE_TYPES, CurrentExportVersionRetention.MANUAL_UPLOAD),
         "videos": CurrentExportVersionRetention.SELECTED,
         "reference_videos": CurrentExportVersionRetention.SELECTED,
         "audio": CurrentExportVersionRetention.SELECTED,

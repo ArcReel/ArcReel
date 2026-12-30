@@ -1420,3 +1420,21 @@ async def test_provider_image_import_preserves_the_busy_target(
     assert response.json()["code"] == "asset_resource_busy"
     assert (sheet.read_bytes(), history(api), project.load_project("demo")) == before
     assert await _all_links(sessions) == []
+
+
+async def test_provider_image_import_links_the_scene_view_version(api, sessions, project, public_dns):
+    project.upsert_assets("demo", "scenes", {"客厅": {"derivatives": {"反打": {"description": "从窗边朝门口看"}}}})
+    account_id = await _configure(sessions, object_storage=False)
+    content = solid_png_bytes((60, 70, 80), size=(400, 400))
+    target = {"resource_type": "scene_derivatives", "resource_id": "客厅/反打"}
+    with capture_http() as router:
+        router.post(VOLC_HOST).mock(side_effect=ControlPlane(asset_status=[_active_image()]))
+        router.get(ASSET_URL).mock(return_value=httpx2.Response(200, content=content))
+        response = api.post(IMPORT, json={**target, "account_id": account_id, "asset_id": "asset-20261103-b"})
+    assert response.status_code == 201, response.text
+    view = project.load_project("demo")["scenes"]["客厅"]["derivatives"]["反打"]
+    assert view["scene_sheet"] == "scenes/derivatives/客厅/反打.png"
+    assert (project.get_project_path("demo") / view["scene_sheet"]).read_bytes() == content
+    panel = api.get(LINKS, params=target).json()
+    [link] = await _all_links(sessions)
+    assert link.content_version_id == panel["content_version"]["id"]

@@ -190,6 +190,34 @@ class TestMergeAsDerivative:
         )
 
 
+def test_scene_merge_moves_views_and_folds_existing_views_without_changing_their_description(pm):
+    pm.upsert_assets(
+        PROJECT,
+        "scenes",
+        {
+            "杂货店": {"derivatives": {"门口": {"description": "面朝街道"}}},
+            "柜台": {
+                "description": "柜台特写",
+                "derivatives": {"门口": {"description": "旧门口"}, "反打": {"description": "面朝店内"}},
+            },
+        },
+    )
+    script = _narration_script()
+    segment = script["segments"][0]
+    segment.update(scenes=["柜台", "柜台/门口", "柜台/反打"], image_prompt="@[柜台] @[柜台/门口] @[柜台/反打]")
+    pm.save_script(PROJECT, script, "episode_1.json")
+    report = pm.merge_asset(PROJECT, "scenes", "柜台", "杂货店", as_derivative=True)
+    assert report.derivatives_folded == ("门口",)
+    assert report.derivatives_moved == ("反打",)
+    views = pm.load_project(PROJECT)["scenes"]["杂货店"]["derivatives"]
+    assert views["门口"]["description"] == "面朝街道"
+    assert views["柜台"] == {"description": "柜台特写", "scene_sheet": ""}
+    assert views["反打"]["description"] == "面朝店内"
+    rewritten = _script(pm, 1)["segments"][0]
+    assert rewritten["scenes"] == ["杂货店/柜台", "杂货店/门口", "杂货店/反打"]
+    assert rewritten["image_prompt"] == "@[杂货店/柜台] @[杂货店/门口] @[杂货店/反打]"
+
+
 _ALICE_COAT = {"description": "旧大衣", "character_sheet": "characters/derivatives/Alice/coat.png"}
 
 
@@ -351,7 +379,7 @@ class TestMergeWithProducedArtifacts:
             register_current_artifact(project_dir, ArtifactKey.asset_sheet("character", name))
         for owner, derivative in (("老王", "战损"), ("老王", "便装"), ("王建国", "便装")):
             _write_artifact(project_dir, f"characters/derivatives/{owner}/{derivative}.png")
-            register_current_artifact(project_dir, derivative_artifact_key(owner, derivative))
+            register_current_artifact(project_dir, derivative_artifact_key("character", owner, derivative))
 
         _write_episode(
             projects,

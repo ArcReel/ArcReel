@@ -38,7 +38,8 @@ from lib.generation.spec import GenerationSpec, generation_options, request_sett
 from lib.generation.task_terminal_events import emit_task_terminal_events
 from lib.generation.usage_events import record_batch, record_terminal_tasks
 from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
-from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPE
+from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPES
+from lib.project.asset_types import ASSET_SPECS
 from lib.project.focus import WindowSource
 from lib.project.project_change_hints import current_origin
 from lib.project.project_manager import ProjectManager
@@ -98,6 +99,7 @@ class TaskType(StrEnum):
     PROP = "prop"
     PRODUCT = "product"
     CHARACTER_DERIVATIVE = "character_derivative"
+    SCENE_DERIVATIVE = "scene_derivative"
     IMAGE_EDIT = "image_edit"
     VOICE_SAMPLE = "voice_sample"
     RENDER_STORYBOARD_EXPORT = "render_storyboard_export"
@@ -119,6 +121,7 @@ DEDUPE_FACT_EXTRACTORS: Mapping[TaskType, DedupeFactExtractor] = {
     TaskType.SCENE: _media_request_facts,
     TaskType.PROP: _media_request_facts,
     TaskType.PRODUCT: _media_request_facts,
+    TaskType.SCENE_DERIVATIVE: _media_request_facts,
     TaskType.CHARACTER_DERIVATIVE: _media_request_facts,
     TaskType.IMAGE_EDIT: _media_request_facts,
     TaskType.VOICE_SAMPLE: _media_request_facts,
@@ -409,7 +412,7 @@ def load_queued_task_project(
     pm = projects or get_project_manager()
     project = pm.load_project(project_name)
     options = (payload or {}).get("generation_options", {})
-    if resource_id and task_type in ("character", "scene", "product", "prop", "character_derivative"):
+    if resource_id and (task_type in ASSET_SPECS or task_type in DERIVATIVE_TASK_TYPES):
         from lib.generation.spec import asset_settings
 
         return request_settings(asset_settings(project, task_type, resource_id), options)
@@ -501,7 +504,7 @@ async def _derive_execution_model_for_enqueue(
     return resolved, settings
 
 
-I2I_ONLY_TASK_TYPES: frozenset[str] = frozenset({"image_edit", DERIVATIVE_TASK_TYPE})
+I2I_ONLY_TASK_TYPES: frozenset[str] = frozenset({"image_edit", *DERIVATIVE_TASK_TYPES})
 
 ACTIVE_TASK_STATUSES = ("queued", "running")
 TASK_WORKER_LEASE_TTL_SEC = 10.0
@@ -841,7 +844,7 @@ class GenerationQueue:
                 asset,
                 new_task_id=new_task_id,
                 batch_id=batch_id,
-                parent_task_id=dependency_task_id if task_type == DERIVATIVE_TASK_TYPE else None,
+                parent_task_id=dependency_task_id if task_type in DERIVATIVE_TASK_TYPES else None,
             )
 
         pinned_task: str | None = None

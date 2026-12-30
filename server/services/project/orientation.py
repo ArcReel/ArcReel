@@ -18,7 +18,8 @@ from lib.i18n import _ as i18n_message
 from lib.infra.api_errors import NotFoundError
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.asset_derivatives import (
-    derivative_artifact_id,
+    DERIVATIVE_TASK_TYPES,
+    derivative_asset_type_for_task,
     derivative_table,
     resolve_derivative_target,
     split_derivative_artifact_id,
@@ -73,8 +74,9 @@ PromptPreviewTargetType = Literal[
     "prop",
     "product",
     "character_derivative",
+    "scene_derivative",
 ]
-"""统一提示词预览目标类型：分镜/参考视频单元、四类资产图与角色衍生图。"""
+"""统一提示词预览目标类型：分镜/参考视频单元、四类资产图与衍生图。"""
 
 
 class PromptPreviewRequest(BaseModel):
@@ -84,14 +86,14 @@ class PromptPreviewRequest(BaseModel):
         default="script_item",
         description=(
             "预览目标类型：script_item（分镜条目或参考生视频单元）、"
-            "character / scene / prop / product（资产图）或 character_derivative（角色衍生图）"
+            "character / scene / prop / product（资产图）或 character_derivative / scene_derivative（角色造型或场景视角图）"
         ),
     )
     target_id: str = Field(
         min_length=1,
         description=(
             "目标 ID：script_item 为分镜/单元 ID（如 E1S01、E1U1）；"
-            "资产图为资产名；character_derivative 为「角色名/衍生名」"
+            "资产图为资产名；character_derivative / scene_derivative 为「本体名/衍生名」"
         ),
     )
     script: str | SkipJsonSchema[None] = Field(
@@ -185,18 +187,18 @@ async def _preview_asset_prompt(
     def _load() -> tuple[dict[str, Any], Path, str, str, str | None, str, str]:
         project = services.projects.load_project(scope.project_name)
         project_path = services.projects.get_project_path(scope.project_name)
-        if value.target_type == "character_derivative":
+        if asset_type := derivative_asset_type_for_task(value.target_type):
             owner_name, derivative_name = split_derivative_artifact_id(value.target_id)
-            target = resolve_derivative_target(project, owner_name, derivative_name)
-            entry = project[ASSET_SPECS["character"].bucket_key][target.owner_key]
+            target = resolve_derivative_target(project, asset_type, owner_name, derivative_name)
+            entry = project[target.spec.bucket_key][target.owner_key]
             derivative = derivative_table(entry)[target.derivative_key]
             saved_description = derivative.get("description") if isinstance(derivative, dict) else ""
             description = value.description if value.description is not None else str(saved_description or "")
-            canonical_id = derivative_artifact_id(target.owner_key, target.derivative_key)
+            canonical_id = target.artifact_id
             return (
                 project,
                 project_path,
-                "character",
+                asset_type,
                 target.owner_key,
                 target.derivative_key,
                 description,
@@ -232,7 +234,7 @@ async def _preview_asset_prompt(
             )
         )
     except KeyError, NotFoundError:
-        hint = "get_asset_sheet_status" if value.target_type == "character_derivative" else "get_project_context"
+        hint = "get_asset_sheet_status" if value.target_type in DERIVATIVE_TASK_TYPES else "get_project_context"
         return ToolOutcome(
             problem=ToolProblem(
                 "asset_not_found",
@@ -271,6 +273,7 @@ PROMPT_PREVIEW_HANDLERS: dict[str, PromptPreviewHandler] = {
     "prop": _preview_asset_prompt,
     "product": _preview_asset_prompt,
     "character_derivative": _preview_asset_prompt,
+    "scene_derivative": _preview_asset_prompt,
 }
 
 

@@ -26,11 +26,11 @@ from lib.artifacts.artifact_manifest import (
 )
 from lib.artifacts.artifact_planner import TargetStatePlanner, normalize_script_binding
 from lib.artifacts.manifest_types import TIMELINE_ARTIFACT_KINDS
-from lib.project.asset_derivatives import DERIVATIVE_ASSET_TYPE
+from lib.project.asset_derivatives import derivative_asset_type_for_resource
 from lib.project.asset_types import ASSET_SPECS
 from lib.project.project_migration_failure import ProjectMigrationError
 from lib.project.project_schema import project_schema_is_current
-from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE, resource_relative_path
+from lib.project.resource_paths import resource_relative_path
 
 
 def register_current_artifact(
@@ -84,8 +84,8 @@ def artifact_key_for_resource(
 ) -> ArtifactKey:
     """Map a formal write target to its typed manifest identity."""
 
-    if resource_type == CHARACTER_DERIVATIVE_RESOURCE_TYPE:
-        return ArtifactKey.asset_sheet(DERIVATIVE_ASSET_TYPE, resource_id)
+    if asset_type := derivative_asset_type_for_resource(resource_type):
+        return ArtifactKey.asset_sheet(asset_type, resource_id)
     for asset_type, spec in ASSET_SPECS.items():
         if resource_type == spec.bucket_key:
             return ArtifactKey.asset_sheet(asset_type, resource_id)
