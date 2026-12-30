@@ -196,7 +196,7 @@
         },
         {
           "name": "speech_ownership",
-          "text": "分镜图生视频的剧情稿按顺序逐字写 utterances，有角色归属的发声用带 speaker 的 dialogue，叙述者旁白用 speaker=null 的 voiceover",
+          "text": "分镜图生视频的剧情稿按原文顺序逐字保留发声，在 video_prompt 中用 <say who=\"角色\">台词</say> 标明说话人，叙述者旁白单独写入 voiceover",
           "type": "constraint"
         },
         {
@@ -226,7 +226,7 @@
         },
         {
           "name": "binds_voices",
-          "text": "支持多切与多参考音画绑定时在 text 用连续切镜与 @[角色]{台词}，在动作中另写出镜引用",
+          "text": "支持多切与多参考音画绑定时在 text 中组织连续切镜，用 @[角色] 引用出镜角色，用 <say who=\"角色\">台词</say> 绑定发声",
           "type": "behavior"
         },
         {
