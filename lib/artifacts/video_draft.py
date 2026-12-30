@@ -11,7 +11,11 @@ from urllib.parse import urlparse
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from arcreel_market_core.video_backend_contract import DraftExpirySource, ProviderDraftOutput
+from arcreel_market_core.video_backend_contract import DraftExpiredError as DraftExpiredError
+from arcreel_market_core.video_backend_contract import (
+    DraftExpirySource,
+    ProviderDraftOutput,
+)
 
 if TYPE_CHECKING:
     from lib.artifacts.version_manager import VersionManager
@@ -36,14 +40,6 @@ DraftIneligibilityReason = Literal[
     "draft_credential_mismatch",
     "draft_resolution_unsupported",
 ]
-
-
-class DraftExpiredError(RuntimeError):
-    """上游供应商确认该样片引用已过期或不存在，触发回标失效避免重复扣费。"""
-
-    def __init__(self, message: str = "provider draft expired or not found", *, code: str = "draft_expired_upstream"):
-        self.code = code
-        super().__init__(message)
 
 
 def normalize_base_url(url: str | None) -> str:

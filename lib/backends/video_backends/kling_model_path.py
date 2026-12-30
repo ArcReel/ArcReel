@@ -25,8 +25,10 @@ import httpx2
 
 from arcreel_catalog_core import CatalogEntry
 from arcreel_market_core.video_backend_contract import (
+    DraftExpiredError,
     VideoCapabilities,
     VideoCapabilityError,
+    VideoDraftUpgradeRequest,
     VideoGenerationRequest,
     VideoGenerationResult,
 )
@@ -47,7 +49,9 @@ from lib.backends.http_status_errors import raise_for_status_redacted
 from lib.backends.input_limits import excess_image_names
 from lib.backends.kling_backend_base import KlingBackendBase
 from lib.backends.kling_shared import (
+    extract_kling_model_path_draft_output,
     extract_kling_model_path_video_url,
+    is_kling_draft_expired_message,
     is_kling_model_path_terminal,
     kling_model_path_base_url,
     kling_model_path_failure_reason,
@@ -57,7 +61,7 @@ from lib.backends.kling_shared import (
 )
 from lib.backends.providers import PROVIDER_KLING
 from lib.backends.transport_layer import TransportLayer
-from lib.backends.video_backends.metering import video_usage
+from lib.backends.video_backends.metering import video_upgrade_usage, video_usage
 from lib.backends.video_backends.name_family import EntryBoundCapabilities, capability_names
 from lib.backends.video_capabilities import (
     VideoEndpointCapabilities,
@@ -67,7 +71,7 @@ from lib.backends.video_capabilities import (
     resolve_video_model,
 )
 from lib.billing.metering import Usage
-from lib.capabilities.kernel import AudioProtocol, Endpoint
+from lib.capabilities.kernel import AudioProtocol, DraftProtocol, Endpoint
 from lib.catalog import query as catalog
 
 logger = logging.getLogger(__name__)
@@ -77,13 +81,27 @@ DEFAULT_MODEL = "kling-4.0"
 
 TEXT_TO_VIDEO = "text-to-video"
 IMAGE_TO_VIDEO = "image-to-video"
+DRAFT_TO_VIDEO = "draft-to-video"
 TASKS_PATH = "tasks"
 
 _JOB_ID_PREFIX = "tasks:"
 
 _DEFAULT_RESOLUTION = "720p"
 _MODEL_DEFAULT_RESOLUTIONS = {"kling-4.5-preview": "1080p"}
+_DRAFT_CAPABLE_MODELS = frozenset({"kling-4.5-preview"})
+_KLING_45_DRAFT_PROTOCOL = DraftProtocol(
+    trigger="resolution",
+    can_upgrade=True,
+    draft_resolutions=("480p",),
+    upgrade_resolutions=("1080p",),
+    default_ttl_hours=336,
+)
 _MAX_REFERENCE_IMAGES = 9
+
+
+def _supports_kling_draft(model: str, entry: CatalogEntry | None = None) -> bool:
+    names = capability_names(model, entry) if entry is not None else (model,)
+    return any(name.replace(":", "/").rsplit("/", 1)[-1].strip().lower() in _DRAFT_CAPABLE_MODELS for name in names)
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,6 +198,7 @@ class KlingModelPathVideoBackend(
                 frozenset({"first_frame", "reference_images"}),
                 frozenset({"last_frame", "reference_images"}),
             ),
+            draft=_KLING_45_DRAFT_PROTOCOL if _supports_kling_draft(model, entry) else None,
         )
 
     @classmethod
@@ -208,11 +227,33 @@ class KlingModelPathVideoBackend(
         分辨率取实际下发的 ``settings.resolution``，成片固定有声；结算的输出秒数取
         ``usage.output_duration``，缺失时取下发的时长。
         """
+        resolved = (
+            "480p"
+            if request.draft and not (request.resolution or "").strip()
+            else _resolve_resolution(model, request.resolution, entry=entry)
+        )
         return video_usage(
             request,
             result,
             seconds=request.duration_seconds,
-            resolution=_resolve_resolution(model, request.resolution, entry=entry),
+            resolution=resolved,
+            audio=True,
+        )
+
+    @classmethod
+    def metered_upgrade_usage(
+        cls,
+        model: str,
+        request: VideoDraftUpgradeRequest,
+        result: VideoGenerationResult | None = None,
+        *,
+        entry: CatalogEntry | EllipsisType | None = ...,
+    ) -> Usage:
+        del model, entry
+        return video_upgrade_usage(
+            request,
+            result,
+            resolution=request.target_resolution.strip().lower(),
             audio=True,
         )
 
@@ -243,8 +284,13 @@ class KlingModelPathVideoBackend(
         ):
             raise VideoCapabilityError("video_audio_switch_not_supported", provider=self.name, model=self._model)
 
+        resolved_res = (
+            "480p"
+            if request.draft and not (request.resolution or "").strip()
+            else _resolve_resolution(self._model, request.resolution, entry=self._request_entry(self._model))
+        )
         settings: dict = {
-            "resolution": _resolve_resolution(self._model, request.resolution, entry=self._request_entry(self._model)),
+            "resolution": resolved_res,
             "duration": int(request.duration_seconds),
         }
         if request.reference_images:
@@ -343,6 +389,60 @@ class KlingModelPathVideoBackend(
                 )
                 return await self._poll_and_build(client, task_id, request)
 
+    async def upgrade_draft(self, request: VideoDraftUpgradeRequest) -> VideoGenerationResult:
+        """调用 Kling 4.5 ``POST /draft-to-video/{model}`` 将 480p 样片转为 1080p 正片。"""
+        entry = self._request_entry(self._model)
+        if not _supports_kling_draft(self._model, entry):
+            raise NotImplementedError(f"Kling model {self._model!r} does not support draft-to-video upgrade")
+        target_res = request.target_resolution.strip().lower()
+        if target_res not in _KLING_45_DRAFT_PROTOCOL.upgrade_resolutions:
+            raise VideoCapabilityError(
+                "video_resolution_not_supported",
+                model=self._model,
+                resolution=request.target_resolution,
+                supported=", ".join(_KLING_45_DRAFT_PROTOCOL.upgrade_resolutions),
+            )
+        path = f"{DRAFT_TO_VIDEO}/{self._model}"
+        payload = {
+            "draft_id": request.provider_draft_id,
+            "settings": {"resolution": target_res},
+        }
+        logger.info("调用 Kling 样片转正片 API path=%s resolution=%s", path, target_res)
+        poll_request = VideoGenerationRequest(
+            prompt="",
+            output_path=request.output_path,
+            aspect_ratio=request.aspect_ratio,
+            duration_seconds=request.duration_seconds,
+            resolution=target_res,
+            generate_audio=request.generate_audio,
+            poll_timeout_seconds=request.poll_timeout_seconds,
+            project_name=request.project_name,
+            task_id=request.task_id,
+            on_provider_resubmit_unsafe=request.on_provider_resubmit_unsafe,
+            on_provider_response=request.on_provider_response,
+            execution_endpoint=request.execution_endpoint,
+            submitted_base_url=request.submitted_base_url,
+            service_tier=request.service_tier,
+            billed_audio=True,
+        )
+        async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
+            try:
+                task_id = await self._submit_task(client, path, payload, poll_request)
+            except Exception as exc:
+                if is_kling_draft_expired_message(exc):
+                    raise DraftExpiredError(str(exc)) from exc
+                raise
+            logger.info("Kling 样片转正片任务已创建: task_id=%s model=%s", task_id, self._model)
+            await self._persist_provider_job_id(
+                poll_request, encode_job_id(task_id), provider=PROVIDER_KLING, endpoint=self._base_url
+            )
+            try:
+                return await self._poll_and_build(client, task_id, poll_request, capture_draft=False)
+            except Exception as exc:
+                if is_kling_draft_expired_message(exc):
+                    raise DraftExpiredError(str(exc)) from exc
+                raise
+
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
         """接续已提交的任务：只轮询、取件，不重新提交（ADR 0011）。"""
         task_id = decode_job_id(job_id)
@@ -361,6 +461,7 @@ class KlingModelPathVideoBackend(
         request: VideoGenerationRequest,
         *,
         resume_job_id: str | None = None,
+        capture_draft: bool = True,
     ) -> VideoGenerationResult:
         base_url = (request.submitted_base_url or self._base_url).rstrip("/")
         gated_poll = resume_expiry_gate(
@@ -375,6 +476,19 @@ class KlingModelPathVideoBackend(
         logger.info("Kling 视频下载完成: %s", request.output_path)
 
         billed_seconds = kling_model_path_output_duration(final)
+        entry = self._request_entry(self._model)
+        resolved_res = (
+            "480p"
+            if request.draft and not (request.resolution or "").strip()
+            else _resolve_resolution(self._model, request.resolution, entry=entry)
+        )
+        draft_output = (
+            extract_kling_model_path_draft_output(final, resolution=resolved_res)
+            if capture_draft
+            and _supports_kling_draft(self._model, entry)
+            and (request.draft or resolved_res in _KLING_45_DRAFT_PROTOCOL.draft_resolutions)
+            else None
+        )
         return VideoGenerationResult(
             video_path=request.output_path,
             provider=PROVIDER_KLING,
@@ -385,4 +499,5 @@ class KlingModelPathVideoBackend(
             generate_audio=(request.video_capabilities or self.video_capabilities)
             .audio_track_for_route("r2v" if request.reference_images else "i2v")
             .output_audio(request.generate_audio),
+            draft_output=draft_output,
         )

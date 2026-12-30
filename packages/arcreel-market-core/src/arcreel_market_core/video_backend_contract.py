@@ -416,6 +416,14 @@ class VideoGenerationResult:
     draft_output: ProviderDraftOutput | None = None
 
 
+class DraftExpiredError(RuntimeError):
+    """上游供应商确认样片引用已过期或不存在，触发回标失效避免重复扣费（ADR 0030）。"""
+
+    def __init__(self, message: str = "provider draft expired or not found", *, code: str = "draft_expired_upstream"):
+        self.code = code
+        super().__init__(message)
+
+
 class VideoBackend(Protocol):
     """视频生成后端协议。"""
 

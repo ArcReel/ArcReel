@@ -11,8 +11,12 @@ import httpx2
 
 from arcreel_catalog_core import CatalogEntry
 from arcreel_market_core.video_backend_contract import (
+    DraftExpiredError,
+    ProviderDraftOutput,
     ResumeExpiredError,
     VideoCapabilities,
+    VideoCapabilityError,
+    VideoDraftUpgradeRequest,
     VideoGenerationRequest,
     VideoGenerationResult,
 )
@@ -52,10 +56,10 @@ from lib.backends.provider_assets import (
 )
 from lib.backends.providers import PROVIDER_ARK
 from lib.backends.transport_layer import TransportLayer
-from lib.backends.video_backends.metering import video_usage
+from lib.backends.video_backends.metering import video_upgrade_usage, video_usage
 from lib.backends.video_capabilities import VideoEndpointCapabilities
 from lib.billing.metering import Usage
-from lib.capabilities.kernel import AudioProtocol, Endpoint
+from lib.capabilities.kernel import AudioProtocol, DraftProtocol, Endpoint
 from lib.infra.logging_utils import format_kwargs_for_log
 
 logger = logging.getLogger(__name__)
@@ -99,6 +103,14 @@ _SEEDANCE_2_5_PIXELS: dict[tuple[str, str], tuple[int, int]] = {
 _CATALOG_SERVICE_TIERS = {"default": "standard"}
 
 
+_SEEDANCE_2_5_DRAFT_PROTOCOL = DraftProtocol(
+    trigger="flag",
+    draft_resolutions=("480p",),
+    upgrade_resolutions=("1080p", "4k"),
+    default_ttl_hours=336,
+)
+
+
 @dataclass(frozen=True)
 class SeedanceEndpoint:
     """一个 Seedance 内置调用端点的请求结构与计量（通道事实，与型号名无关）。
@@ -112,6 +124,7 @@ class SeedanceEndpoint:
     token_pixels: Mapping[tuple[str, str], tuple[int, int]] | None
     reference_image_asset: bool
     first_frame_ratio_adaptive_only: bool
+    draft_protocol: DraftProtocol | None = None
 
 
 SEEDANCE_1 = SeedanceEndpoint(
@@ -134,6 +147,7 @@ SEEDANCE_2_5 = SeedanceEndpoint(
     token_pixels=_SEEDANCE_2_5_PIXELS,
     reference_image_asset=True,
     first_frame_ratio_adaptive_only=True,
+    draft_protocol=_SEEDANCE_2_5_DRAFT_PROTOCOL,
 )
 
 
@@ -264,7 +278,14 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
         ``model`` 与 ``entry`` 是计量契约的统一入参，本通道不读。
         """
         del model, entry
-        resolution = request.resolution.lower() if request.resolution is not None else None
+        if request.draft and cls.endpoint.draft_protocol is not None:
+            resolution: str | None = (
+                request.resolution.strip().lower()
+                if request.resolution is not None and request.resolution.strip()
+                else cls.endpoint.draft_protocol.draft_resolutions[0]
+            )
+        else:
+            resolution = request.resolution.lower() if request.resolution is not None else None
         tokens = (
             result.usage_tokens
             if result is not None
@@ -292,6 +313,7 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
             frozenset({"text_to_video", "first_frame", "last_frame", "reference_images", "reference_audio"}),
             audio=AudioProtocol.SWITCH,
             defaults={"first_frame_ratio_adaptive_only": cls.endpoint.first_frame_ratio_adaptive_only},
+            draft=cls.endpoint.draft_protocol,
         )
 
     @property
@@ -390,7 +412,7 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
                 for data_uri in audio_data_uris
             )
 
-        create_params = {
+        create_params: dict[str, Any] = {
             "model": self._model,
             "content": content,
             "ratio": request.aspect_ratio,
@@ -398,7 +420,24 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
             "generate_audio": request.generate_audio,
             "watermark": False,
         }
-        if request.resolution is not None:
+        if request.draft:
+            if self.endpoint.draft_protocol is None:
+                raise VideoCapabilityError("video_draft_unsupported", provider=self.name, model=self._model)
+            draft_res = (
+                request.resolution.strip().lower()
+                if request.resolution is not None and request.resolution.strip()
+                else self.endpoint.draft_protocol.draft_resolutions[0]
+            )
+            if draft_res not in self.endpoint.draft_protocol.draft_resolutions:
+                raise VideoCapabilityError(
+                    "video_draft_resolution_unsupported",
+                    model=self._model,
+                    resolution=request.resolution,
+                    supported=", ".join(self.endpoint.draft_protocol.draft_resolutions),
+                )
+            create_params["draft"] = True
+            create_params["resolution"] = draft_res
+        elif request.resolution is not None:
             create_params["resolution"] = request.resolution.lower()
         if self.endpoint.sends_service_tier:
             create_params["service_tier"] = request.service_tier
@@ -526,7 +565,13 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
             )
         return content
 
-    async def _poll_until_done(self, task_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
+    async def _poll_until_done(
+        self,
+        task_id: str,
+        request: VideoGenerationRequest,
+        *,
+        capture_draft: bool = True,
+    ) -> VideoGenerationResult:
         """轮询任务状态直到完成，瞬态错误仅重试当次轮询请求。"""
         base_url = ark_base_url(request.submitted_base_url or self._base_url)
         async with ark_http_client(base_url, self._api_key, self._transport_layer) as client:
@@ -554,6 +599,16 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
         with classify_video_download_errors():
             await self._download_video_with_retry(video_url, request.output_path)
 
+        draft_output = (
+            ProviderDraftOutput(
+                provider_draft_id=task_id,
+                draft_resolution=(request.resolution or "480p").strip().lower(),
+                expires_at=None,
+                expires_at_source="unknown",
+            )
+            if capture_draft and request.draft and self.endpoint.draft_protocol is not None
+            else None
+        )
         return VideoGenerationResult(
             video_path=request.output_path,
             provider=PROVIDER_ARK,
@@ -564,6 +619,7 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
             usage_tokens=(result.get("usage") or {}).get("completion_tokens"),
             task_id=task_id,
             generate_audio=request.generate_audio,
+            draft_output=draft_output,
         )
 
 
@@ -580,9 +636,93 @@ class Seedance2VideoBackend(ArkVideoBackend):
 
 
 class Seedance25VideoBackend(ArkVideoBackend):
-    """``ark-seedance-2-5``：Seedance 2.5 的请求结构与计量。"""
+    """``ark-seedance-2-5``：Seedance 2.5 的请求结构、计量与样片转正片协议。"""
 
     endpoint = SEEDANCE_2_5
+
+    @classmethod
+    def metered_upgrade_usage(
+        cls,
+        model: str,
+        request: VideoDraftUpgradeRequest,
+        result: VideoGenerationResult | None = None,
+        *,
+        entry: CatalogEntry | None = None,
+    ) -> Usage:
+        del model, entry
+        target_res = request.target_resolution.strip().lower()
+        tokens = (
+            result.usage_tokens
+            if result is not None
+            else cls.estimate_video_tokens(
+                resolution=target_res, ratio=request.aspect_ratio, seconds=request.duration_seconds
+            )
+        )
+        return video_upgrade_usage(
+            request,
+            result,
+            resolution=target_res,
+            audio=request.generate_audio,
+            video_tokens=tokens,
+        )
+
+    async def upgrade_draft(self, request: VideoDraftUpgradeRequest) -> VideoGenerationResult:
+        """方舟 Seedance 2.5 样片转正片：提交 draft_task 引用与目标 resolution，不重传提示词或素材。"""
+        target_res = request.target_resolution.strip().lower()
+        if target_res not in _SEEDANCE_2_5_DRAFT_PROTOCOL.upgrade_resolutions:
+            raise VideoCapabilityError(
+                "video_resolution_not_supported",
+                model=self._model,
+                resolution=request.target_resolution,
+                supported=", ".join(_SEEDANCE_2_5_DRAFT_PROTOCOL.upgrade_resolutions),
+            )
+        create_params: dict[str, Any] = {
+            "model": self._model,
+            "content": [{"type": "draft_task", "draft_task": {"id": request.provider_draft_id}}],
+            "resolution": target_res,
+            "watermark": False,
+        }
+        logger.info(
+            "调用 %s 样片转正片参数=%s", self.name, format_kwargs_for_log(_safe_create_params_for_log(create_params))
+        )
+        poll_request = VideoGenerationRequest(
+            prompt="",
+            output_path=request.output_path,
+            aspect_ratio=request.aspect_ratio,
+            duration_seconds=request.duration_seconds,
+            resolution=target_res,
+            generate_audio=request.generate_audio,
+            poll_timeout_seconds=request.poll_timeout_seconds,
+            project_name=request.project_name,
+            task_id=request.task_id,
+            on_provider_resubmit_unsafe=request.on_provider_resubmit_unsafe,
+            on_provider_response=request.on_provider_response,
+            execution_endpoint=request.execution_endpoint,
+            submitted_base_url=request.submitted_base_url,
+            service_tier=request.service_tier,
+        )
+        body = await asyncio.to_thread(encode_ark_json_body, create_params)
+        async with ark_http_client(self._base_url, self._api_key, self._transport_layer) as client:
+            try:
+                response = await submit_post(
+                    lambda: client.post(ARK_TASKS_PATH, content=body, headers=ARK_JSON_HEADERS),
+                    provider=self.name,
+                    on_resubmit_unsafe=request.on_provider_resubmit_unsafe,
+                    log_response_body=False,
+                )
+            except Exception as exc:
+                if _is_ark_draft_expired(exc):
+                    raise DraftExpiredError(str(exc)) from exc
+                raise
+        if request.on_provider_resubmit_unsafe is not None:
+            request.on_provider_resubmit_unsafe()
+        payload = response.json()
+        task_id = payload.get("id") if isinstance(payload, dict) else None
+        if not isinstance(task_id, str) or not task_id:
+            raise ValueError("Ark 样片转正片响应缺少任务 ID")
+        logger.info("Ark 样片转正片任务已创建: %s", task_id)
+        await self._persist_provider_job_id(poll_request, task_id, provider=PROVIDER_ARK, endpoint=self._base_url)
+        return await self._poll_until_done(task_id, poll_request, capture_draft=False)
 
 
 SEEDANCE_BACKENDS: Mapping[str, type[ArkVideoBackend]] = {
@@ -604,6 +744,34 @@ def _ark_error_details(response: httpx2.Response) -> dict:
 
 def _should_retry_ark_poll(exc: Exception) -> bool:
     return should_retry_poll(exc, retry_not_found=False)
+
+
+def _is_ark_draft_expired(exc: BaseException) -> bool:
+    parts = [str(exc).lower()]
+    resp = getattr(exc, "response", None)
+    if resp is not None:
+        text = getattr(resp, "text", None)
+        if isinstance(text, str):
+            parts.append(text.lower())
+    haystack = " ".join(parts)
+    if "draft" not in haystack and "样片" not in haystack:
+        return False
+    return any(
+        token in haystack
+        for token in (
+            "task_not_found",
+            "tasknotfound",
+            "expired",
+            "not found",
+            "not_found",
+            "not exist",
+            "does not exist",
+            "deleted",
+            "过期",
+            "不存在",
+            "失效",
+        )
+    )
 
 
 def _is_ark_not_found(exc: BaseException) -> bool:
