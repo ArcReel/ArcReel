@@ -49,7 +49,7 @@ afterEach(() => {
   useProjectsStore.setState({ currentProjectName: null, currentProjectData: null });
 });
 
-it("分镜引用栏按场景视角加载缩略图，点击定位视角，添加时保留完整名称", async () => {
+it("分镜引用栏按场景变体加载缩略图，点击定位变体，添加时保留完整名称", async () => {
   const openFocus = vi.fn();
   const patch = vi.fn();
   useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: {

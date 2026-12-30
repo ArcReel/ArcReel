@@ -76,7 +76,7 @@ afterEach(() => {
 
 describe("ShotReferencePromptEditor", () => {
 
-  it("inserts a scene view verbatim and previews its sheet without offering dialogue", async () => {
+  it("inserts a scene variant verbatim and previews its sheet without offering dialogue", async () => {
     useProjectsStore.setState({ currentProjectData: {
       ...PROJECT, scenes: { 客厅: { description: "", scene_sheet: "day.png", derivatives: {
         夜景: { description: "月光", scene_sheet: "night.png" },
@@ -85,8 +85,8 @@ describe("ShotReferencePromptEditor", () => {
     const onChange = vi.fn();
     render(<ControlledCard unit={mkUnit({ text: "" })} onChange={onChange} />);
     await userEvent.type(screen.getByRole("combobox"), "@夜景");
-    const option = await screen.findByRole("option", { name: /客厅 \/ 夜景/ });
-    expect(within(option).getByText("视角")).toBeVisible();
+    const option = await screen.findByRole("option", { name: "夜景 · 客厅" });
+    expect(within(option).queryByText("变体")).not.toBeInTheDocument();
     expect(screen.queryByTestId("picker-say-客厅/夜景")).not.toBeInTheDocument();
     fireEvent.click(option);
     expect(onChange.mock.calls.at(-1)![0]).toBe("@[客厅/夜景] ");
@@ -113,7 +113,7 @@ describe("ShotReferencePromptEditor", () => {
     const ta = screen.getByRole("combobox");
     await user.clear(ta);
     await user.type(ta, "@劲装");
-    fireEvent.click(await screen.findByRole("option", { name: /主角 \/ 劲装/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "劲装 · 主角" }));
     expect(onChange.mock.calls.at(-1)![0]).toMatch(/@\[主角\/劲装\]\s$/);
 
     await user.type(ta, "@劲装", { skipClick: true });
@@ -311,6 +311,50 @@ const CANDIDATES = {
 
 describe("MentionPicker", () => {
 
+  const tree = {
+    character: ["林微", "林微/雨衣"].map(name => ({ name, imagePath: null })),
+    scene: ["客厅", "客厅/反打视角", "客厅/夜景", "客厅/窗边", "客厅/雨天", "厨房"].map(name => ({ name, imagePath: null })),
+  };
+
+  it("counts owners, folds long families and navigates only visible options", async () => {
+    const onSelect = vi.fn();
+    const onSelectSpeech = vi.fn();
+    render(<MentionPicker open query="" candidates={tree} onSelect={onSelect} onSelectSpeech={onSelectSpeech} onClose={vi.fn()} />);
+    expect(screen.getByRole("tab", { name: "全部 3" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /商品/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "林微 1 个造型" })).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("picker-say-林微"));
+    await userEvent.click(screen.getByTestId("picker-say-林微/雨衣"));
+    expect(onSelectSpeech.mock.calls).toEqual([["林微"], ["林微/雨衣"]]);
+    expect(onSelect).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("tab", { name: "场景 2" }));
+    expect(screen.getByRole("option", { name: "客厅 4 个变体" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "反打视角" })).toHaveTextContent(/^反打视角$/);
+    expect(screen.queryByText("窗边")).not.toBeInTheDocument();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    expect(onSelect).toHaveBeenLastCalledWith({ type: "scene", name: "客厅/反打视角" });
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{Tab}");
+    expect(onSelect).toHaveBeenLastCalledWith({ type: "scene", name: "厨房" });
+    await userEvent.click(screen.getByRole("button", { name: "展开其余 2 项" }));
+    expect(screen.getByRole("option", { name: "窗边" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "收起" }));
+    expect(screen.queryByText("窗边")).not.toBeInTheDocument();
+  });
+
+  it("automatically expands a matching owner and identifies child-only hits across tabs", async () => {
+    const view = (query: string) => <MentionPicker open query={query} candidates={tree} onSelect={vi.fn()} onClose={vi.fn()} />;
+    const { rerender } = render(view(""));
+    await userEvent.click(screen.getByRole("tab", { name: "角色 1" }));
+    rerender(view("客厅"));
+    expect(screen.getByRole("tab", { name: "全部 1", selected: true })).toBeInTheDocument();
+    expect(screen.getAllByRole("option")).toHaveLength(5);
+    expect(screen.getByRole("option", { name: "雨天" })).toBeInTheDocument();
+    rerender(view("雨"));
+    expect(screen.getByRole("option", { name: "雨天 · 客厅" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "雨衣 · 林微" })).toBeInTheDocument();
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+  });
+
   it("matches a candidate whose stored name and typed query differ in NFC/NFD form", () => {
     const nameNfd = "Hiếu".normalize("NFD");
     const queryNfc = "Hiếu".normalize("NFC");
@@ -370,6 +414,24 @@ describe("MentionPicker", () => {
     window.dispatchEvent(tabEvent);
     expect(onSelect).toHaveBeenCalled();
     expect(tabEvent.defaultPrevented).toBe(true);
+  });
+
+  it("intercepts Enter in capture phase before a focused editor handles it as a newline", () => {
+    const onSelect = vi.fn();
+    const editorKeyDown = vi.fn();
+    render(
+      <div>
+        <div role="textbox" tabIndex={0} onKeyDown={editorKeyDown} />
+        <MentionPicker open query="酒馆" candidates={CANDIDATES} onSelect={onSelect} onClose={vi.fn()} />
+      </div>,
+    );
+    const editor = screen.getByRole("textbox");
+    editor.focus();
+    const enterEvent = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    editor.dispatchEvent(enterEvent);
+    expect(onSelect).toHaveBeenCalledWith({ type: "scene", name: "酒馆" });
+    expect(enterEvent.defaultPrevented).toBe(true);
+    expect(editorKeyDown).not.toHaveBeenCalled();
   });
 });
 

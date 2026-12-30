@@ -17,7 +17,7 @@ import { useTrackWrite } from "./model/useAssetWrites";
 export interface SheetSelection {
   byId: ReadonlyMap<string, AssetSheetStatusRow>;
   derivative?: string;
-  allowNavigation: (to: string) => boolean;
+  allowNavigation: (to: string, sameOwner?: boolean) => boolean;
   selectDerivative: (name: string | null, ifSelected?: string) => void;
 }
 
@@ -61,7 +61,7 @@ export function useSheetGeneration(project: string, id: string, force: boolean, 
   return sheetGeneration(project, id, force, quote, count, reset);
 }
 
-export function sheetGeneration(project: string, id: string, force: boolean, quote: EstimateState | null, count = 1, reset?: () => void) {
+function sheetGeneration(project: string, id: string, force: boolean, quote: EstimateState | null, count = 1, reset?: () => void) {
   const estimate = quote?.status === "ready" ? quote.estimate : null;
   const skipped = estimate?.skipped.find(row => row.unit_id === id);
   const target = estimate?.targets.find(row => row.unit_id === id);

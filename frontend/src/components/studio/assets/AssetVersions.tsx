@@ -182,7 +182,7 @@ export function AssetVersions({ assetType, projectName, resourceType, resourceId
             {preview.prompt || t(preview.source === "manual_upload" ? "version_manual_upload" : "version_no_notes")}
           </p>
           {list.length > 1 && <Button size="sm" variant="ghost" onClick={() => compare("")}>{t("shots_compare_in_viewer")}</Button>}
-          {(!preview.is_current || isDerivative) && <VersionActions project={projectName} resource={resourceType} id={resourceId} info={preview} />}
+          {!preview.is_current && <VersionActions project={projectName} resource={resourceType} id={resourceId} info={preview} />}
           {!preview.is_current && preview.restorable !== false && <Button size="sm" variant="outline" disabled={busy || writing}
             onClick={() => void track(write(preview, "switch"))}>{t("switch_to_version")}</Button>}
         </div>

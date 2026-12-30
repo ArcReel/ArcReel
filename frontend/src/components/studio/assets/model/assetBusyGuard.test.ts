@@ -15,7 +15,7 @@ describe("isAssetBusy", () => {
     expect(isAssetBusy("derivative_image", "character", "demo", "苏白/战斗装")).toBe(false);
   });
 
-  it.each(["scene_derivative", "image_edit"])("isolates %s by owner, view and asset type", (task_type) => {
+  it.each(["scene_derivative", "image_edit"])("isolates %s by owner, variant and asset type", (task_type) => {
     seedTaskState({ tasks: [makeTask({
       project_name: "demo", task_type, resource_type: "scene_derivative", resource_id: "客厅/夜景", status: "running",
     })] });

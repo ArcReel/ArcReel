@@ -10,7 +10,7 @@ afterEach(() => {
   useAppStore.setState(useAppStore.getInitialState(), true);
 });
 
-it("opens a scene view and rejects a missing view even when a namesake character has that look", () => {
+it("opens a scene variant and rejects a missing variant even when a namesake character has that look", () => {
   useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: {
     title: "Demo", content_mode: "drama", style: "", episodes: [],
     scenes: { 城堡: { description: "", derivatives: { 夜景: { description: "" } } } },

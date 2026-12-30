@@ -376,24 +376,24 @@ describe("API", () => {
       }));
     });
 
-    it("keeps the scene and view as independently encoded REST segments", async () => {
+    it("keeps the scene and variant as independently encoded REST segments", async () => {
       const fetchMock = vi.fn().mockResolvedValue(mockResponse({ jsonData: { success: true } }));
       vi.stubGlobal("fetch", fetchMock);
       const path = "/api/v1/projects/demo/scenes/Living%20Room/derivatives";
-      const view = path + "/Night%20%231";
+      const variant = path + "/Night%20%231";
       const versions = "/api/v1/projects/demo/versions/scene-derivative/Living%20Room/Night%20%231";
       const args = ["demo", "scene", "Living Room", "Night #1"] as const;
       await API.addAssetDerivative(...args, "Moonlight");
       await API.updateAssetDerivative(...args, { image_model: null });
       await API.renameAssetDerivative(...args, "Night #2");
-      await API.uploadAssetDerivativeSheet(...args, new File(["image"], "view.png"));
+      await API.uploadAssetDerivativeSheet(...args, new File(["image"], "variant.png"));
       await API.previewAssetPrompt("demo", "scene", "Living Room", "Moonlight", { derivativeName: "Night #1" });
       await API.getVersions("demo", "scene_derivatives", "Living Room/Night #1");
       await API.restoreVersion("demo", "scene_derivatives", "Living Room/Night #1", 3);
       await API.deleteAssetDerivative(...args);
       expect(fetchMock.mock.calls.map(([url, init]) => [url, init.method ?? "GET"])).toEqual([
-        [path, "POST"], [view, "PATCH"], [view + "/rename", "POST"], [view + "/upload", "POST"],
-        [view + "/prompt-preview", "POST"], [versions, "GET"], [versions + "/restore/3", "POST"], [view, "DELETE"],
+        [path, "POST"], [variant, "PATCH"], [variant + "/rename", "POST"], [variant + "/upload", "POST"],
+        [variant + "/prompt-preview", "POST"], [versions, "GET"], [versions + "/restore/3", "POST"], [variant, "DELETE"],
       ]);
       expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ image_model: null });
     });

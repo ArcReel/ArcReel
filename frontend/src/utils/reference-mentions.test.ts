@@ -30,7 +30,7 @@ function mkProject(): Pick<ProjectData, "characters" | "scenes" | "props" | "pro
   };
 }
 
-it("resolves views as scenes with their own sheet and keeps the base scene selectable", () => {
+it("resolves variants as scenes with their own sheet and keeps the base scene selectable", () => {
   const project = mkProject();
   project.scenes = {
     客厅: {

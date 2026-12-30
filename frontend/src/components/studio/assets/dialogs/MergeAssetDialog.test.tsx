@@ -10,7 +10,7 @@ afterEach(() => {
   useProjectsStore.setState(useProjectsStore.getInitialState(), true);
 });
 
-it("previews and merges a scene as a view without character dialogue or voice settings", async () => {
+it("previews and merges a scene as a variant without character dialogue or voice settings", async () => {
   useProjectsStore.setState({ currentProjectData: {
     title: "Demo", content_mode: "drama", style: "", episodes: [], characters: {},
     scenes: { 夜景: { description: "月光" }, 客厅: { description: "" } },
@@ -23,10 +23,10 @@ it("previews and merges a scene as a view without character dialogue or voice se
   render(<MergeAssetDialog open onOpenChange={vi.fn()} projectName="demo" assetType="scene" name="夜景" description="月光" />);
   expect(screen.getByRole("alertdialog")).not.toHaveTextContent(/造型|台词|声音/);
   expect(screen.getByText("并为基础场景")).toBeVisible();
-  await userEvent.click(screen.getByText("并为视角"));
+  await userEvent.click(screen.getByText("并为变体"));
   await userEvent.click(screen.getByRole("combobox", { name: "保留方" }));
   await userEvent.click(await screen.findByRole("option", { name: "客厅" }));
-  expect(await screen.findByText("新建视角「夜景」，设定图待生成。")).toBeVisible();
+  expect(await screen.findByText("新建变体「夜景」，设定图待生成。")).toBeVisible();
   expect(merge).toHaveBeenCalledWith("demo", "scene", "夜景", "客厅", expect.objectContaining({ asDerivative: true, dryRun: true }));
   await userEvent.click(screen.getByRole("button", { name: "并入" }));
   expect(merge).toHaveBeenLastCalledWith("demo", "scene", "夜景", "客厅", { asDerivative: true });

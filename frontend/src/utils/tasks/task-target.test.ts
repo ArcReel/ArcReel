@@ -48,7 +48,7 @@ const describeFailure = (tf: TFunction, task: TaskItem, data: ProjectData | null
   describeTaskFailure(tf, task, data, SCRIPTS);
 
 describe("buildTaskTarget", () => {
-  it.each(["scene_derivative", "image_edit"])("opens the scene view for %s", task_type => {
+  it.each(["scene_derivative", "image_edit"])("opens the scene variant for %s", task_type => {
     const task = makeTask({ task_type, resource_type: "scene_derivative", resource_id: "客厅/夜景" });
     expect(buildTaskTarget(task, null)).toEqual({ kind: "asset", asset_type: "scene", asset_id: "客厅/夜景" });
   });

@@ -20,10 +20,10 @@ function row(overrides: Partial<AssetSheetStatusRow>): AssetSheetStatusRow {
 }
 
 describe("useAssetSheetStatus", () => {
-  it("refreshes scene view status when its task finishes", async () => {
-    const view = row({ unit_id: "scene/庭院/夜景", derivative: "夜景" });
-    vi.spyOn(API, "getAssetSheetStatus").mockResolvedValueOnce({ assets: [view] })
-      .mockResolvedValueOnce({ assets: [{ ...view, status: "current" }] });
+  it("refreshes scene variant status when its task finishes", async () => {
+    const variant = row({ unit_id: "scene/庭院/夜景", derivative: "夜景" });
+    vi.spyOn(API, "getAssetSheetStatus").mockResolvedValueOnce({ assets: [variant] })
+      .mockResolvedValueOnce({ assets: [{ ...variant, status: "current" }] });
     seedTasks([makeTask({ project_name: "demo", task_type: "scene_derivative", resource_id: "庭院/夜景", status: "running" })]);
     const { result } = renderHook(() => useAssetSheetStatus("demo"));
     await waitFor(() => expect(result.current.rows[0]?.status).toBe("missing"));
