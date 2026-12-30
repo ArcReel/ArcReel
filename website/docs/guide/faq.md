@@ -111,7 +111,7 @@ docker compose up -d --force-recreate
 
 ### 在哪里查看费用？如何控制成本？ {#view-and-control-cost}
 
-打开「全局设置 → 用量与费用」按项目、模型和时间查看统计。按量付费调用按单价估算（缺少单价或用量时标为「未定价」），订阅套餐调用标为「订阅内」且不折算金额，最终扣费以供应商账单为准。先跑少量样片验证再批量提交，详见[计费与费用估算](./providers.md#billing)与[成本控制思路](./workflows.md#cost-control-practices)。
+打开「全局设置 → 用量与费用」按项目、模型和时间查看统计，切换到「Agent 会话」可按当前筛选条件汇总各会话消耗，展开行可查看该会话全部用量记录的 Token 与参考费用。按量付费调用按单价估算（缺少单价或用量时标为「未定价」），订阅套餐调用标为「订阅内」且不折算金额，最终扣费以供应商账单为准。先跑少量样片验证再批量提交，控制 Agent 长会话、推理强度与审片开销见[控制会话上下文与消耗](./agent-engines.md#session-cost-and-context)，计费与媒体成本控制见[计费与费用估算](./providers.md#billing)与[成本控制思路](./workflows.md#cost-control-practices)。
 
 ### Windows 渲染成片提示路径过长，或剪映草稿看不到怎么办？ {#export-troubleshooting}
 

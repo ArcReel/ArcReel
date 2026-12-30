@@ -113,4 +113,5 @@ Reviewing early prevents expensive rework downstream.
 - **Match model tier to shot importance.** Use higher-tier models for reference sheets and hero shots, and balanced models for routine cuts.
 - **Approve stills before video.** Video costs far more than images. Confirm storyboard frames before starting video generation.
 - **Redo only what changed or failed.** Default batch runs fill missing items only and preserve approved outputs.
+- **Keep Agent sessions lean.** Start a new session across stages or isolated shot edits, lower reasoning effort for routine tasks, and use a decision model for media screening. See [Manage session context and token spend](./agent-engines.md#session-cost-and-context).
 - **Check estimates before and usage after.** Inspect pre-submission estimates and review actual records in **Usage & cost**. See [Billing and cost estimation](./providers.md#billing).

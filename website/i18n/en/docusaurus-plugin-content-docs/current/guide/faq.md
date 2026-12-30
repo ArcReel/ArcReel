@@ -111,7 +111,7 @@ For character dialogue, the video model uses a voice description by default. **R
 
 ### Where can I check spend, and how do I control costs? {#view-and-control-cost}
 
-Open **Global settings**, **Usage & cost** to filter by project, model, and date. Metered calls show estimated spend by currency (or **Unpriced** when pricing or usage is missing), while subscription calls show as **Included in subscription** and are excluded from dollar totals. Your provider invoice is the source of truth. Validate on a few shots before batching. See [Billing and cost estimation](./providers.md#billing) and [Cost control principles](./workflows.md#cost-control-practices).
+Open **Global settings**, **Usage & cost** to filter by project, model, and date, and switch to **Agent sessions** to view filtered session totals or expand a session row for all of its usage records. Metered calls show estimated spend by currency (or **Unpriced** when pricing or usage is missing), while subscription calls show as **Included in subscription** and are excluded from dollar totals. Your provider invoice is the source of truth. Validate on a few shots before batching, and see [Manage session context and token spend](./agent-engines.md#session-cost-and-context) to control Agent long-session, reasoning-effort, and review usage alongside [Billing and cost estimation](./providers.md#billing) and [Cost control principles](./workflows.md#cost-control-practices).
 
 ### How do I fix Windows long-path render errors or missing Jianying drafts? {#export-troubleshooting}
 
