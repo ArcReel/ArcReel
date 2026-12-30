@@ -26,7 +26,7 @@ GET_PROMPT_PREVIEW = ToolDeclaration(
     risk=ToolRisk.READ_ONLY,
     description=(
         "统一提示词预览：渲染目标最终送进图像/视频模型的逐字提示词（与真实生成同一渲染出口），不可用侧返回稳定 unavailable 原因码。"
-        "支持 target_type=script_item（分镜/参考视频单元）、character / scene / prop / product（资产图）与 character_derivative / scene_derivative（角色造型或场景视角图，可选传 description 草稿覆盖）。"
+        "支持 target_type=script_item（分镜/参考视频单元）、character / scene / prop / product（资产图）与 character_derivative / scene_derivative（角色造型或场景变体图，可选传 description 草稿覆盖）。"
         "只读，不产生费用；升级失败时返回 project_migration_failed。"
     ),
     request_model=PromptPreviewRequest,

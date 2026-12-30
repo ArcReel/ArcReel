@@ -34,7 +34,7 @@ Saved Access Keys display only the first and last few characters. Keep these rul
 
 ### Upload images to the asset library {#upload-to-asset-library}
 
-Open the actions menu on an asset, character look, or scene view and select **Upload to provider asset library** to submit the currently selected image version for each account.
+Open the actions menu on an asset, character look, or scene variant and select **Upload to provider asset library** to submit the currently selected image version for each account.
 
 - On the first upload, ArcReel creates an asset group named `ArcReel` inside the chosen project. If your provider requires signing an authorization before creating groups, complete that step in the provider console first.
 - Provider review runs asynchronously through **Queued**, **Submitting**, and **Processing**, ending in **Available** or **Failed**. Closing the dialog does not interrupt the job.
@@ -43,9 +43,9 @@ Open the actions menu on an asset, character look, or scene view and select **Up
 
 ### Select existing images from the asset library {#select-from-asset-library}
 
-Open the actions menu on an asset, character look, or scene view and select **Select from provider asset library** to browse and import **Available** images from an account.
+Open the actions menu on an asset, character look, or scene variant and select **Select from provider asset library** to browse and import **Available** images from an account.
 
-- ArcReel fetches the original image, saves it as a new version on the asset, character look, or scene view, and links that new version as **Available**. Earlier versions do not inherit the link.
+- ArcReel fetches the original image, saves it as a new version on the asset, character look, or scene variant, and links that new version as **Available**. Earlier versions do not inherit the link.
 - Source images must be PNG, JPEG, or WebP and no larger than 30 MB. ArcReel does not compress or resize imported images.
 
 ## Cross-project reuse and backups {#reuse-and-backups}

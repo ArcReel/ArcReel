@@ -68,7 +68,7 @@ flowchart LR
 ```
 
 1. **Script.** Import source text, split episodes, and write shot text, dialogue, durations, and asset mentions. You can complete scripts without configuring a video model.
-2. **Assets.** Set the appearance of characters, looks, scenes, views, props, and products across episodes in **Project assets**. Compare versions using the reference images and scores out of 100.
+2. **Assets.** Set the appearance of characters, looks, scenes, variants, props, and products across episodes in **Project assets**. Compare versions using the reference images and scores out of 100.
 3. **Storyboard.** Generate storyboard images, videos, and narration for individual shots or in batches. Check **Auto-picked** versions against the script and first frame. After a batch finishes, ArcReel waits up to 8 seconds before waking the Agent with the available [evaluation summary](./assets-and-storyboard.md#media-evaluation). The Agent can check pending evaluations or selections later for free. It can ask shot-specific plot or product questions with `evaluate_media`, which may incur charges.
 4. **Edit.** Assemble the timeline, arrange clips, and [check the source video and cut points](./editing-and-export.md#trim-ending). Adjust transitions, [preview narration](./editing-and-export.md#voiceover-and-speech), proofread subtitles, and add music. You can fill missing narration on this timeline before exporting a final video or Jianying draft.
 
@@ -98,7 +98,7 @@ Reviewing early prevents expensive rework downstream.
 ### Scenes {#consistency-scenes}
 
 - Build scene sheets for recurring locations to anchor layout and signature landmarks.
-- When one location needs a reverse angle, a corner of the room, or different light such as night, register it as a [scene view](./assets-and-storyboard.md#scene-views) of that scene rather than adding another scene or rewriting it ad hoc inside one shot prompt.
+- When one location needs a reverse angle, a corner of the room, or different light such as night, register it as a [scene variant](./assets-and-storyboard.md#scene-variants) of that scene rather than adding another scene or rewriting it ad hoc inside one shot prompt.
 - Keep lighting and time of day steady within a scene unless the story transitions.
 - State character facing and spatial position in shot descriptions to prevent jump cuts in shot-reverse-shot dialogue.
 

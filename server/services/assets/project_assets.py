@@ -55,7 +55,7 @@ class RenameAssetRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     table: Literal["characters", "scenes", "props", "products"] | None = Field(
-        default=None, description="改基础资产名时指定资产表。搭配 owner_name 可改角色造型或场景视角名。"
+        default=None, description="改基础资产名时指定资产表。搭配 owner_name 可改角色造型或场景变体名。"
     )
     owner_name: str | None = Field(
         default=None, min_length=1, description="改衍生名时指定所属本体，须搭配 table=characters 或 scenes。"

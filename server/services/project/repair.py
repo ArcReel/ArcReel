@@ -92,7 +92,7 @@ class AssetEntry(BaseModel):
     voice_style: str = Field(default="", description="仅角色。描述音色、语速与说话习惯，不填音频文件路径。")
     derivatives: dict[str, DerivativeEntry] = Field(
         default_factory=dict,
-        description="角色用造型名、场景用视角名为键，新增或更新变化描述。保留未提及的衍生和已有图片。",
+        description="角色用造型名、场景用变体名为键，新增或更新变化描述。保留未提及的衍生和已有图片。",
     )
     selling_points: list[str] = Field(
         default_factory=list, description="仅商品。按展示顺序列出商品卖点，传空列表清空。"
@@ -106,7 +106,7 @@ class UpsertProjectAssetsRequest(BaseModel):
         default=False, strict=True, description="同步沿用本次填写描述的资产和衍生的现有设定图。"
     )
     table: Literal["characters", "scenes", "props", "products"] = Field(
-        description="本批要登记或更新的资产表，分别对应角色、场景、道具、商品。角色造型与场景视角写在本体的 derivatives 中。"
+        description="本批要登记或更新的资产表，分别对应角色、场景、道具、商品。角色造型与场景变体写在本体的 derivatives 中。"
     )
     entries: dict[str, AssetEntry] = Field(
         min_length=1,

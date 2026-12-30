@@ -324,7 +324,7 @@ class ApplyTarget(Input):
     asset_type: str | None = None
     asset_name: str | None = None
     derivative_name: str | None = Field(
-        None, description="角色造型名或场景视角名，须搭配所属本体的 asset_type 和 asset_name。"
+        None, description="角色造型名或场景变体名，须搭配所属本体的 asset_type 和 asset_name。"
     )
     script_file: ScriptFilename | None = None
     unit_id: str | None = None

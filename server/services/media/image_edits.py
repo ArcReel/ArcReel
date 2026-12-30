@@ -62,7 +62,7 @@ _LABEL_ZH: dict[str, str] = {
     "product": "商品",
     "storyboard": "分镜图",
     "character_derivative": "角色衍生图",
-    "scene_derivative": "场景视角图",
+    "scene_derivative": "场景变体图",
 }
 
 EditableResourceType = Literal[

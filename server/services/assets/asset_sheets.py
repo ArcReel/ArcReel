@@ -64,7 +64,7 @@ class AssetSheetStatusRequest(BaseModel):
     )
     character_name: str | None = Field(default=None, min_length=1, description="只查指定角色本体及其造型。")
     derivatives_only: bool = Field(
-        default=False, description="只列角色造型和场景视角的描述、图片路径和状态，可搭配 asset_name。"
+        default=False, description="只列角色造型和场景变体的描述、图片路径和状态，可搭配 asset_name。"
     )
     only_pending: bool = Field(
         default=False,

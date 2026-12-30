@@ -181,7 +181,7 @@ async def get_scene_derivative_versions(
     owner_name: str,
     derivative_name: str,
 ):
-    """获取一个场景视角资产图的版本列表。"""
+    """获取一个场景变体资产图的版本列表。"""
     return await read_resource_versions(
         project_name,
         SCENE_DERIVATIVE_RESOURCE_TYPE,
@@ -196,7 +196,7 @@ async def restore_scene_derivative_version(
     derivative_name: str,
     version: int,
 ):
-    """把一个场景视角资产图切回指定历史版本。"""
+    """把一个场景变体资产图切回指定历史版本。"""
     return await restore_resource_version(
         project_name,
         SCENE_DERIVATIVE_RESOURCE_TYPE,

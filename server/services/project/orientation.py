@@ -86,7 +86,7 @@ class PromptPreviewRequest(BaseModel):
         default="script_item",
         description=(
             "预览目标类型：script_item（分镜条目或参考生视频单元）、"
-            "character / scene / prop / product（资产图）或 character_derivative / scene_derivative（角色造型或场景视角图）"
+            "character / scene / prop / product（资产图）或 character_derivative / scene_derivative（角色造型或场景变体图）"
         ),
     )
     target_id: str = Field(

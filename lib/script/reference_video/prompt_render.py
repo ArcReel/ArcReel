@@ -252,7 +252,7 @@ def _render_segment_one(
     if bindings:
         lines.append(bindings + "。")
     lines.extend(_render_form_declarations(character_forms, "同一角色的不同形态"))
-    lines.extend(_render_form_declarations(scene_views, "同一场景的不同视角"))
+    lines.extend(_render_form_declarations(scene_views, "同一场景的不同变体"))
     lines.extend(_render_voice_declarations(speakers, audio_no, characters, settings, character_forms))
     return "\n".join(lines)
 

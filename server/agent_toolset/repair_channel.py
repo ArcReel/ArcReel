@@ -69,7 +69,7 @@ RENAME_ASSET = ToolDeclaration(
     risk=ToolRisk.EDIT,
     description=(
         "级联重命名资产：同步更新资产表、全部剧本/规划引用（含 speaker 与 @[名称]）及关联文件与版本历史。"
-        "传 table 改基础资产名，升级失败时仍可用。传 table 和 owner_name 改角色造型名或场景视角名（角色也可单传 character_name），升级失败时阻断。名称或文件冲突时整体拒绝。"
+        "传 table 改基础资产名，升级失败时仍可用。传 table 和 owner_name 改角色造型名或场景变体名（角色也可单传 character_name），升级失败时阻断。名称或文件冲突时整体拒绝。"
     ),
     request_model=RenameAssetRequest,
     migration=_REPAIR_WRITE,
