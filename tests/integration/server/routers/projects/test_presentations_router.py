@@ -118,3 +118,34 @@ def test_bundle_returns_zip_and_forwards_same_selection(tmp_path: Path) -> None:
             "audio_version": 4,
         }
     ]
+
+
+def test_bundle_preflight_records_only_the_code_and_preserves_errors(monkeypatch):
+    from collections import deque
+
+    from lib.telemetry.client import telemetry
+
+    class Unavailable:
+        async def export_unit(self, **kwargs):
+            raise PresentationUnavailableError("private_path")
+
+    client = _client(bundle=Unavailable())
+    path = "/api/v1/projects/demo/presentations/videos/E1S01/bundle"
+    monkeypatch.setattr(telemetry, "_enabled", True)
+    monkeypatch.setattr(telemetry, "_queue", deque())
+    assert client.get(path).status_code == 422
+    [event] = telemetry._queue
+    assert event["event"] == "delivery_blocked"
+    assert event["properties"] == {
+        "kind": "presentation_bundle",
+        "failure_code": "presentation_unavailable",
+        "source": "webui",
+        "project_hash": telemetry.anon_ref("demo"),
+        "is_sample": False,
+    }
+
+    def fail(*args):
+        raise RuntimeError
+
+    monkeypatch.setattr(telemetry, "record", fail)
+    assert client.get(path).status_code == 422

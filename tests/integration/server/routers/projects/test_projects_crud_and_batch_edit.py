@@ -458,6 +458,7 @@ def test_create_project_reports_source_type(tmp_path, monkeypatch, extra, expect
             assert client.post("/api/v1/projects", json=body).status_code == 200
         created = [e["properties"] for e in telemetry._queue if e["event"] == "project_created"]
         assert [p["source_type"] for p in created] == [expected]
+        assert created[0]["is_sample"] is False
     finally:
         telemetry._queue.clear()
         telemetry._enabled = False

@@ -1,9 +1,10 @@
 """Usage events from committed queue transitions."""
 
-from collections.abc import Mapping
+import asyncio
+from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from contextvars import ContextVar
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,7 +14,11 @@ from lib.db.models.task import BatchTask, GenerationBatch
 from lib.generation.failure_facts import observe_failure
 from lib.generation.generation_result import GenerationProblemCode, decode_generation_problem
 from lib.i18n import MESSAGES
+from lib.project.sample import is_onboarding_sample_project
 from lib.telemetry.client import FailureFacts, telemetry
+
+if TYPE_CHECKING:
+    from lib.project.project_manager import ProjectManager
 
 resuming_task = ContextVar[str | None]("resuming_task", default=None)
 failed_task_hint = ContextVar[tuple[str, FailureFacts] | None]("failed_task_hint", default=None)
@@ -56,7 +61,17 @@ async def record_batch(session: AsyncSession, batch_id: str) -> None:
         )
 
 
-def record_task(task: Mapping[str, Any]) -> None:
+async def record_terminal_tasks(tasks: Sequence[Mapping[str, Any]], manager: ProjectManager | None) -> None:
+    samples: dict[str, bool] = {}
+    for task in tasks:
+        with suppress(Exception):
+            name = task.get("project_name")
+            if name and name not in samples:
+                samples[name] = await asyncio.to_thread(is_onboarding_sample_project, manager, name)
+            record_task(task, is_sample=samples[name] if name else False)
+
+
+def record_task(task: Mapping[str, Any], *, is_sample: bool = False) -> None:
     with suppress(Exception):
         payload = task["payload_json"] if isinstance(task.get("payload_json"), dict) else {}
         identity = payload.get("_request_identity")
@@ -100,6 +115,7 @@ def record_task(task: Mapping[str, Any]) -> None:
         telemetry.record(
             "task_finished",
             {
+                "is_sample": is_sample,
                 "project_hash": project_hash,
                 "target_hash": telemetry.anon_ref(task.get("resource_id")),
                 "candidate_group_hash": telemetry.anon_ref(task.get("candidate_group_id")),
@@ -140,6 +156,7 @@ def record_task(task: Mapping[str, Any]) -> None:
             telemetry.record(
                 "delivery_completed",
                 {
+                    "is_sample": is_sample,
                     "project_hash": project_hash,
                     "kind": kind,
                     "step": "rendered",

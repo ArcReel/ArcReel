@@ -45,6 +45,7 @@ from lib.jianying_draft.results import JianyingDraftStatus
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import get_project_manager
 from lib.telemetry.client import telemetry
+from lib.telemetry.project_events import record_project_event
 from server.http.auth import DOWNLOAD_TOKEN_EXPIRY_SECONDS, CurrentUser, verify_download_token
 from server.http.dependencies import require_project_migration_ok
 from server.http.i18n import Locale, Translator
@@ -266,6 +267,7 @@ async def create_edit_timeline(
                 episode=episode,
                 name=body.name,
                 author=RevisionAuthor(kind="creator", user_id=user.id),
+                source="webui",
             )
             if telemetry.enabled:
                 await asyncio.to_thread(_record_retained_picks, project_name, result)
@@ -347,6 +349,7 @@ async def copy_edit_timeline(
                 name=body.name,
                 revision=body.revision,
                 author=RevisionAuthor(kind="creator", user_id=user.id),
+                source="webui",
             )
     except EditTimelineError as exc:
         raise edit_timeline_api_error(exc) from exc
@@ -474,8 +477,14 @@ async def render_final_cut(
             subtitles=request_body.subtitles,
         )
     except EditTimelineError as exc:
+        await record_project_event(
+            "delivery_blocked", project_name, kind="final_cut", source="webui", failure_code=exc.code
+        )
         raise edit_timeline_api_error(exc) from exc
     except FinalCutError as exc:
+        await record_project_event(
+            "delivery_blocked", project_name, kind="final_cut", source="webui", failure_code=exc.code
+        )
         raise final_cut_api_error(exc) from exc
     request = final_cut_task_request(
         episode=check.episode, timeline_id=check.timeline_id, revision=check.revision, variant=check.variant
@@ -550,10 +559,7 @@ async def download_final_cut(
     if result is None:
         raise HTTPException(status_code=404)
     path, filename = result
-    telemetry.record(
-        "delivery_completed",
-        {"project_hash": telemetry.anon_ref(project_name), "kind": "final_cut", "step": "downloaded", "ok": True},
-    )
+    await record_project_event("delivery_completed", project_name, kind="final_cut", step="downloaded", ok=True)
     return FileResponse(path, media_type="video/mp4", filename=filename, headers={"Cache-Control": "no-store"})
 
 
@@ -601,8 +607,14 @@ async def export_jianying_draft(
             project_name, timeline_id, narration=request_body.narration, revision=request_body.revision
         )
     except EditTimelineError as exc:
+        await record_project_event(
+            "delivery_blocked", project_name, kind="jianying_draft", source="webui", failure_code=exc.code
+        )
         raise edit_timeline_api_error(exc) from exc
     except JianyingDraftError as exc:
+        await record_project_event(
+            "delivery_blocked", project_name, kind="jianying_draft", source="webui", failure_code=exc.code
+        )
         raise jianying_draft_api_error(exc) from exc
     request = jianying_draft_task_request(
         episode=check.episode,
@@ -679,10 +691,7 @@ async def download_jianying_draft(
         raise edit_timeline_api_error(exc) from exc
     except JianyingDraftError as exc:
         raise jianying_draft_api_error(exc) from exc
-    telemetry.record(
-        "delivery_completed",
-        {"project_hash": telemetry.anon_ref(project_name), "kind": "jianying_draft", "step": "downloaded", "ok": True},
-    )
+    await record_project_event("delivery_completed", project_name, kind="jianying_draft", step="downloaded", ok=True)
     return FileResponse(
         package, media_type="application/zip", filename=f"{name}.zip", headers={"Cache-Control": "no-store"}
     )
@@ -731,10 +740,14 @@ async def export_storyboards(
     user: CurrentUser,
     revision: int = Query(ge=1),
 ) -> RenderSubmission:
-    export = await _storyboards(project_name, timeline_id, kind, revision)
     try:
+        export = await prepare_export(get_project_manager(), project_name, timeline_id, revision, kind)
         export.check()
+    except EditTimelineError as exc:
+        await record_project_event("delivery_blocked", project_name, kind=kind, source="webui", failure_code=exc.code)
+        raise edit_timeline_api_error(exc) from exc
     except FinalCutError as exc:
+        await record_project_event("delivery_blocked", project_name, kind=kind, source="webui", failure_code=exc.code)
         raise final_cut_api_error(exc) from exc
     request = RenderTaskRequest(
         task_type=RENDER_STORYBOARD_TASK_TYPE,
@@ -768,8 +781,5 @@ async def download_storyboards(
     path = await run_sync_transaction(export.snapshot, directory, version=version, revision=revision)
     if path is None:
         raise HTTPException(status_code=404)
-    telemetry.record(
-        "delivery_completed",
-        {"project_hash": telemetry.anon_ref(project_name), "kind": kind, "step": "downloaded", "ok": True},
-    )
+    await record_project_event("delivery_completed", project_name, kind=kind, step="downloaded", ok=True)
     return await asyncio.to_thread(FileResponse, path, filename=path.name, headers={"Cache-Control": "no-store"})

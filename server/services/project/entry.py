@@ -34,7 +34,7 @@ from lib.script.source_loader import (
     UnsupportedFormatError,
 )
 from lib.speech.narration_config import POST_PRODUCTION, NarrationConfigError, NarrationDelivery
-from lib.telemetry.client import telemetry
+from lib.telemetry.project_events import record_project_event
 from server.services.project.narration_settings import NarrationSettingsInput, new_project_narration_fields
 from server.services.project.source_import import (
     SourceUploadRole,
@@ -244,16 +244,15 @@ async def create_project(
     except Exception as exc:
         return ToolOutcome(problem=ToolProblem("internal_error", f"create_project 失败: {exc}"))
 
-    telemetry.record(
+    await record_project_event(
         "project_created",
-        {
-            "project_hash": telemetry.anon_ref(created["name"]),
-            "source": caller.source,
-            "content_type": value.content_mode,
-            "generation_method": value.generation_mode,
-            "narration_delivery": value.narration_delivery,
-            "source_type": "brief" if value.brief else "manual",
-        },
+        created["name"],
+        metadata=created["project"],
+        source=caller.source,
+        content_type=value.content_mode,
+        generation_method=value.generation_mode,
+        narration_delivery=value.narration_delivery,
+        source_type="brief" if value.brief else "manual",
     )
     return ToolOutcome(value=created)
 

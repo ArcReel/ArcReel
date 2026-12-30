@@ -24,11 +24,11 @@ from lib.db.models import Agent, CustomProvider, ProviderCredential
 from lib.db.models.session import AgentSession
 from lib.db.models.task import Task
 from lib.project.project_manager import get_project_manager
+from lib.project.sample import is_onboarding_sample_project
 from lib.telemetry.client import EventName, telemetry
 from server.http.dependencies import get_config_service
 from server.services.system.onboarding_sample import (
     ensure_onboarding_sample_project,
-    is_onboarding_sample_project,
 )
 
 router = APIRouter()

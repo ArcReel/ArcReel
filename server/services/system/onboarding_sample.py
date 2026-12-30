@@ -15,6 +15,7 @@ from lib.episode.episode_source_commands import SourceEdit, read_episode_source,
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import ProjectManager
+from lib.project.sample import is_onboarding_sample_project
 from lib.prompts.style_templates import resolve_template_prompt
 from lib.script.script_document import finish_script_document
 from server.services.currency.upload_finalize import (
@@ -289,12 +290,6 @@ def _load_bundled_art(filename: str, fallback_rgb: tuple[int, int, int]) -> byte
     return buf.getvalue()
 
 
-def is_onboarding_sample_project(manager: ProjectManager, name: str) -> bool:
-    with suppress(FileNotFoundError, ValueError, OSError):
-        return manager.load_project(name).get("is_onboarding_sample") is True
-    return False
-
-
 def find_live_sample_projects(manager: ProjectManager) -> list[str]:
     if not manager.projects_dir.exists():
         return []
@@ -421,6 +416,7 @@ async def ensure_onboarding_sample_project(
                 project_name,
                 episode=1,
                 name=copy.timeline_name,
+                record_telemetry=False,
                 author=RevisionAuthor(kind="creator"),
             )
     except BaseException:

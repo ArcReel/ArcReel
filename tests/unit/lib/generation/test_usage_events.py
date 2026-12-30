@@ -1,3 +1,4 @@
+import asyncio
 from collections import deque
 from datetime import UTC, datetime
 
@@ -111,3 +112,31 @@ def test_terminal_events_without_exception(events, message, code, stage):
     assert (failed["failure_code"], failed["failure_stage"], failed["http_status"]) == (code, stage, None)
     assert all(success.get(key) is None for key in ("failure_code", "failure_stage", "http_status"))
     assert "private_" not in str(events)
+
+
+async def test_render_terminal_events_share_sample_flag(bound_db_factory, timeline_project, events):
+    await asyncio.to_thread(
+        timeline_project.update_project, "demo", lambda project: project.update(is_onboarding_sample=True)
+    )
+    now = datetime.now(UTC)
+    async with bound_db_factory() as session:
+        session.add(
+            Task(
+                task_id="render",
+                project_name="demo",
+                resource_id="private_target",
+                task_type="render_final_cut",
+                media_type="render",
+                provider_id="render",
+                status="running",
+                queued_at=now,
+                updated_at=now,
+            )
+        )
+        await session.commit()
+    await GenerationQueue(project_manager=timeline_project).mark_task_succeeded("render", {})
+    assert [(e["event"], e["properties"]["is_sample"]) for e in events] == [
+        ("task_finished", True),
+        ("delivery_completed", True),
+    ]
+    assert "private_target" not in str(events)

@@ -13,6 +13,7 @@ from lib.generation.generation_batch import GenerationBatchReadModel
 from lib.jianying_draft.basis import WITH_NARRATION, DraftNarration
 from lib.jianying_draft.errors import JianyingDraftError
 from lib.jianying_draft.results import JianyingDraftRender
+from lib.telemetry.project_events import record_project_event
 from server.services.media.render_submission import submit_render_task
 from server.services.runtime import (
     CallerContext,
@@ -104,6 +105,19 @@ async def export_timeline(
                 episode=draft.episode, timeline_id=draft.timeline_id, revision=draft.revision, narration=draft.narration
             )
             operation = "export_jianying_draft"
+    except (FinalCutError, JianyingDraftError, EditTimelineError) as exc:
+        await record_project_event(
+            "delivery_blocked",
+            scope.project_name,
+            manager=services.projects,
+            kind=value.format,
+            source=caller.source,
+            failure_code=exc.code,
+        )
+        return tool_problem(str(exc), code=exc.code, params=exc.params or None)
+    except Exception as exc:
+        return tool_error("export_timeline", exc)
+    try:
         submission = await submit_render_task(task, operation=operation, scope=scope, caller=caller, services=services)
     except (FinalCutError, JianyingDraftError, EditTimelineError) as exc:
         return tool_problem(str(exc), code=exc.code, params=exc.params or None)

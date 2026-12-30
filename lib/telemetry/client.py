@@ -33,6 +33,8 @@ type EventName = Literal[
     "onboarding_step_started",
     "onboarding_step_completed",
     "onboarding_sample_opened",
+    "provider_configured",
+    "external_link_opened",
     "provider_tested",
     "project_created",
     "batch_submitted",
@@ -41,6 +43,8 @@ type EventName = Literal[
     "agent_turn_finished",
     "mcp_tool_rollup",
     "rework_performed",
+    "timeline_created",
+    "delivery_blocked",
     "delivery_completed",
     "media_evaluation",
 ]
