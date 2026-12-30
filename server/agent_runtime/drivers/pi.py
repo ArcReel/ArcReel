@@ -147,10 +147,6 @@ def _pi_state_root(api_binding: UpstreamApiBinding | None, data_root: Path) -> P
     return expected
 
 
-# Pi 1.12 validates models.json against pi-ai's MODEL_INPUT_MODALITIES.
-_PI_INPUTS = ("text", "image")
-
-
 def build_pi_models_config(
     *,
     protocol: str | None,
@@ -159,7 +155,6 @@ def build_pi_models_config(
     explicit_key_ref: bool,
     provider_id: str | None = None,
     entry_binding: str | None = None,
-    supported_inputs: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     """Build Pi ``models.json`` referencing ``ARCREEL_PI_API_KEY`` by env var name (zero plaintext key)."""
     api_type = pi_api_type_for_protocol(protocol)
@@ -174,16 +169,12 @@ def build_pi_models_config(
         inputs = ["text"]
         if facts is None or facts.image_input:
             inputs.append("image")
-        if facts and facts.audio_input:
-            inputs.append("audio")
-        if facts and facts.video_input:
-            inputs.append("video")
         models.append(
             {
                 "id": model_id,
                 "name": model_id,
                 "reasoning": facts is None or facts.reasoning_efforts != (),
-                "input": [kind for kind in inputs if supported_inputs is None or kind in supported_inputs],
+                "input": inputs,
                 "contextWindow": entry.context_length if entry and entry.context_length else 128000,
                 "maxTokens": facts.max_output_tokens if facts and facts.max_output_tokens else 16384,
                 "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
@@ -442,7 +433,6 @@ class PiSessionHandle(SubprocessSessionHandleBase):
                 extra_env[_PI_API_KEY_ENV_VAR] = api_key
             model_ids = [m for m in (self._current_model,) if m and m.strip()]
             models_cfg = build_pi_models_config(
-                supported_inputs=_PI_INPUTS,
                 protocol=api_binding.wire_protocol,
                 provider_id=api_binding.provider_id,
                 explicit_key_ref=self._explicit_key_ref,
@@ -1140,7 +1130,6 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         api_binding = self._spec.api_binding
         if api_binding is not None and self._agent_dir:
             models_cfg = build_pi_models_config(
-                supported_inputs=_PI_INPUTS,
                 protocol=api_binding.wire_protocol,
                 provider_id=api_binding.provider_id,
                 explicit_key_ref=self._explicit_key_ref,

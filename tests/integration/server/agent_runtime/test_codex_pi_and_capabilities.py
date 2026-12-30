@@ -1285,14 +1285,13 @@ def test_pi_catalog_media_inputs(monkeypatch):
         lambda *a, **kw: SimpleNamespace(facts=facts, context_length=None),
     )
 
-    def inputs(**kwargs):
+    def inputs():
         config = build_pi_models_config(
-            protocol="gemini", base_url="https://example.org", model_ids=["custom"], explicit_key_ref=False, **kwargs
+            protocol="gemini", base_url="https://example.org", model_ids=["custom"], explicit_key_ref=False
         )
         return config["providers"]["arcreel"]["models"][0]["input"]
 
-    assert inputs() == ["text", "image", "audio", "video"]
-    assert inputs(supported_inputs=("text", "image")) == ["text", "image"]
+    assert inputs() == ["text", "image"]
     facts = TextFacts()
     assert inputs() == ["text"]
 

@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from server.agent_runtime.driver import EngineSessionSpec
-from server.agent_runtime.drivers.acp import _content_to_acp_blocks, negotiate_acp_capabilities
+from server.agent_runtime.drivers.acp import _content_to_acp_blocks
 from server.agent_runtime.drivers.claude_code import ClaudeCodeSessionHandle
 from server.agent_runtime.drivers.pi import _split_content_for_pi
 from server.agent_runtime.turn_schema import normalize_block
@@ -45,14 +45,3 @@ async def test_media_wire_formats(tmp_path, kind, mime):
     assert link["type"] == "resource_link"
     assert link["uri"] == path.as_uri()
     assert notice["text"] == text
-    _, features = negotiate_acp_capabilities({"agentCapabilities": {"promptCapabilities": {"audio": True}}})
-
-    async def acp():
-        return await asyncio.to_thread(
-            _content_to_acp_blocks, [block], project_cwd=tmp_path, supports_audio=features.supports_audio
-        )
-
-    if kind == "audio":
-        assert await acp() == [{"type": "audio", "data": "Y2xpcA==", "mimeType": "audio/wav"}]
-        path.write_bytes(b"x" * (1024 * 1024 + 1))
-    assert (await acp())[0]["type"] == "resource_link"

@@ -1,7 +1,6 @@
 """Shared Agent Client Protocol (ACP) engine driver covering Antigravity and custom local ACP agents."""
 
 import asyncio
-import base64
 import contextlib
 import hashlib
 import json
@@ -117,7 +116,6 @@ ACP_BASE_CAPABILITIES = EngineCapabilities(
 class AcpNegotiatedFeatures:
     """Protocol features negotiated from ACP ``initialize`` and ``session/new`` responses."""
 
-    supports_audio: bool = False
     supports_http_mcp: bool = False
     supports_load_session: bool = False
     supports_resume_session: bool = False
@@ -434,7 +432,6 @@ def negotiate_acp_capabilities(
         supports_account_limits=False,
     )
     features = AcpNegotiatedFeatures(
-        supports_audio=_extract_dict(agent_caps, "promptCapabilities", "prompt_capabilities").get("audio") is True,
         supports_http_mcp=supports_http_mcp,
         supports_load_session=supports_load_session,
         supports_resume_session=supports_resume_session,
@@ -608,7 +605,6 @@ def _content_to_acp_blocks(
     *,
     prefix: str = "",
     project_cwd: Path | None = None,
-    supports_audio: bool = False,
 ) -> list[dict[str, Any]]:
     blocks: list[dict[str, Any]] = []
     if prefix.strip():
@@ -629,15 +625,6 @@ def _content_to_acp_blocks(
                 path = root / item["relative_path"]
                 if path.resolve() != path or not path.is_relative_to(root / ".arcreel/attachments"):
                     raise ValueError("Invalid attachment path")
-                if item_type == "audio" and supports_audio and path.stat().st_size <= 1024 * 1024:
-                    blocks.append(
-                        {
-                            "type": "audio",
-                            "data": base64.b64encode(path.read_bytes()).decode("ascii"),
-                            "mimeType": item["media_type"],
-                        }
-                    )
-                    continue
                 blocks.append(
                     {
                         "type": "resource_link",
@@ -1498,7 +1485,6 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                     wire_content,
                     prefix=prefix,
                     project_cwd=self._spec.project_cwd,
-                    supports_audio=self._features.supports_audio,
                 )
                 if turn.cancelled_before_send:
                     self._event_queue.put_nowait(
