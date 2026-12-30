@@ -19,7 +19,6 @@ import argparse
 import asyncio
 import dataclasses
 import importlib
-import inspect
 import json
 import os
 import re
@@ -252,42 +251,52 @@ def _check_trigger_eval_lint_and_coverage() -> CheckResult:
 
 
 def _check_delegated_observability() -> CheckResult:
-    from server.agent_runtime import delegated_runner, delegation
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-    runner_src = inspect.getsource(delegated_runner.DriverDelegatedSessionRunner.run_delegated_session)
-    captures_failures = "capture_failures=False" not in runner_src
+    from lib.db.base import Base
+    from server.agent_runtime.delegated_runner import DriverDelegatedSessionRunner
+    from server.agent_runtime.delegation import DelegatedTaskOrchestrator, DelegateTaskRequest
+    from server.agent_runtime.driver import DriverRegistry
+    from server.agent_runtime.event_log import ENTRY_SUBTYPE_AGENT_TURN_FAILURE, EventLogStore
+    from server.agent_runtime.fake_driver import FakeEngineDriver, FakeTurnContext
+    from server.agent_runtime.session_store import SessionMetaStore
 
-    async def _probe_timeout_partial() -> bool:
-        reg = SessionMCPTokenRegistry()
+    async def partial_turn(ctx: FakeTurnContext) -> None:
+        ctx.emit({"type": "assistant", "content": [{"type": "text", "text": "已完成第1段脚本草稿"}]})
+        ctx.emit({"type": "assistant", "error": "rate_limit", "content": [{"type": "text", "text": "429"}]})
 
-        class _SlowRunner:
-            async def run_delegated_session(
-                self, spec: delegation.DelegatedSessionSpec
-            ) -> delegation.DelegatedExecutionOutcome:
-                await spec.emit_event(
-                    {
-                        "type": "assistant",
-                        "message": {"content": [{"type": "text", "text": "已完成第1段脚本草稿"}]},
-                    }
-                )
-                await asyncio.sleep(5.0)
-                return delegation.DelegatedExecutionOutcome(status="completed", summary="done")
+    async def probe() -> tuple[bool, bool]:
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            factory = async_sessionmaker(engine, expire_on_commit=False)
+            meta = SessionMetaStore(session_factory=factory)
+            events = EventLogStore(session_factory=factory)
+            await meta.create("demo", "parent-1")
+            drivers = DriverRegistry({"claude_code": FakeEngineDriver(turn_handler=partial_turn)})
+            orch = DelegatedTaskOrchestrator(
+                token_registry=SessionMCPTokenRegistry(),
+                mcp_url_provider=lambda: "http://127.0.0.1:9999/mcp",
+                runner=DriverDelegatedSessionRunner(drivers=drivers, meta_store=meta),
+                event_log_store=events,
+                session_factory=factory,
+            )
+            outcome = await orch.delegate(
+                DelegateTaskRequest(task="write draft", mode="wait", timeout_seconds=0.2),
+                scope=ProjectScope(project_name="demo", data_root=Path(tempfile.gettempdir())),
+                caller=CallerContext(user_id="default", source="session_mcp", session_id="parent-1"),
+            )
+            entries = await events.list_after("parent-1")
+            partial = (outcome.problem.params or {}).get("partial_summary", "") if outcome.problem else ""
+            return (
+                any(e.get("subtype") == ENTRY_SUBTYPE_AGENT_TURN_FAILURE for e in entries),
+                "已完成第1段脚本草稿" in partial,
+            )
+        finally:
+            await engine.dispose()
 
-        orch = delegation.DelegatedTaskOrchestrator(
-            token_registry=reg,
-            mcp_url_provider=lambda: "http://127.0.0.1:9999/mcp",
-            runner=_SlowRunner(),
-        )
-        outcome = await orch.delegate(
-            delegation.DelegateTaskRequest(task="write draft", mode="wait", timeout_seconds=0.05),
-            scope=ProjectScope(project_name="demo", data_root=Path(tempfile.gettempdir())),
-            caller=CallerContext(user_id="default", source="session_mcp", session_id="parent-1"),
-        )
-        if outcome.problem is None or not outcome.problem.params:
-            return False
-        return "已完成第1段脚本草稿" in str(outcome.problem.params.get("partial_summary", ""))
-
-    preserves_timeout_partial = asyncio.run(_probe_timeout_partial())
+    captures_failures, preserves_timeout_partial = asyncio.run(probe())
     passed = captures_failures and preserves_timeout_partial
     return CheckResult(
         name="contract_delegated_observability",

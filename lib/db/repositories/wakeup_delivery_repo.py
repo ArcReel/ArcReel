@@ -129,16 +129,18 @@ class WakeupDeliveryRepository(BaseRepository):
             if found is not None:
                 return _row_to_record(found)
         if delegated_session_id is not None:
-            result = await self.session.execute(
-                select(AgentWakeupDelivery).where(
-                    AgentWakeupDelivery.origin_session_id == origin_session_id,
-                    AgentWakeupDelivery.delegated_session_id == delegated_session_id,
-                )
-            )
-            found = result.scalar_one_or_none()
-            if found is not None:
-                return _row_to_record(found)
+            return await self.get_delegated(origin_session_id, delegated_session_id)
         return None
+
+    async def get_delegated(self, origin_session_id: str, delegated_session_id: str) -> WakeupDeliveryRecord | None:
+        result = await self.session.execute(
+            select(AgentWakeupDelivery).where(
+                AgentWakeupDelivery.origin_session_id == origin_session_id,
+                AgentWakeupDelivery.delegated_session_id == delegated_session_id,
+            )
+        )
+        row = result.scalar_one_or_none()
+        return _row_to_record(row) if row is not None else None
 
     async def get(self, delivery_id: str) -> WakeupDeliveryRecord | None:
         result = await self.session.execute(

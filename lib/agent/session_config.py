@@ -731,6 +731,7 @@ async def resolve_session_runtime_source(
     session: AsyncSession,
     *,
     source_kind: str,
+    user_id: str = DEFAULT_USER_ID,
     agent_id: int | None = None,
     provider_id: str | None = None,
     credential_type: str | None = None,
@@ -807,7 +808,7 @@ async def resolve_session_runtime_source(
 
     conn: Agent | None = None
     if agent_id is not None:
-        conn = await AgentRepository(session).get(agent_id)
+        conn = await AgentRepository(session).get(agent_id, user_id)
         if conn is None:
             raise MissingAgentError(agent_id)
     resolved_engine = conn.engine_kind if conn is not None else (engine_kind or "claude_code")

@@ -48,7 +48,7 @@ from server.agent_runtime.delegation import (
     DelegatedSessionSpec,
     DelegatedTaskOrchestrator,
 )
-from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution
+from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution, DriverRegistry, EngineCapabilities
 from server.agent_runtime.event_log import (
     ENTRY_SUBTYPE_AGENT_TURN_FAILURE,
     ENTRY_SUBTYPE_SUBAGENT_OUTCOME,
@@ -382,7 +382,7 @@ async def test_session_mcp_binds_project_enforces_unscoped_policy_and_submits_as
 
 
 @pytest.mark.parametrize("transient_outage", [False, True])
-async def test_delegate_task_blocks_nesting_and_rejects_source_overrides(
+async def test_delegate_task_blocks_nested_orchestration_and_rejects_top_level_overrides(
     tmp_path: Path, db_factory, monkeypatch: pytest.MonkeyPatch, transient_outage
 ) -> None:
     bind_session_factory(monkeypatch, db_factory)
@@ -410,8 +410,9 @@ async def test_delegate_task_blocks_nesting_and_rejects_source_overrides(
     registry = SessionMCPTokenRegistry()
     host_box: list[SessionMCPHost] = []
     observed_child_checks: dict[str, Any] = {}
+    orchestration = {"delegate_task", "orchestrator_capabilities", "task_status", "task_cancel"}
 
-    class _ProbingRunner:
+    class _ProbingRunner(DriverDelegatedSessionRunner):
         """Executes child session by calling the real SessionMCPHost with the issued child bearer token."""
 
         async def run_delegated_session(self, spec: DelegatedSessionSpec) -> DelegatedExecutionOutcome:
@@ -429,15 +430,16 @@ async def test_delegate_task_blocks_nesting_and_rejects_source_overrides(
                 child_listed = {t.name for t in (await child_mcp.list_tools()).tools}
                 observed_child_checks[f"{spec.role}:listed"] = child_listed
 
-                nested = await child_mcp.call_tool(DELEGATE_TASK_TOOL_NAME, {"role": "general", "task": "try nesting"})
-                observed_child_checks[f"{spec.role}:nested_code"] = nested.structured_content["problem"]["code"]
+                for name in orchestration:
+                    nested = await child_mcp.call_tool(name, {})
+                    observed_child_checks[name] = nested.structured_content["problem"]["code"]
 
             return DelegatedExecutionOutcome(status="completed", summary=f"{spec.role} 完成检查")
 
     orchestrator = DelegatedTaskOrchestrator(
         token_registry=registry,
         mcp_url_provider=lambda: f"http://127.0.0.1{SESSION_MCP_PATH}",
-        runner=_ProbingRunner(),
+        runner=_ProbingRunner(drivers=DriverRegistry({"claude_code": FakeEngineDriver()}), meta_store=meta_store),
         wakeup_coordinator=coordinator,
         event_log_store=event_log_store,
         session_factory=db_factory,
@@ -458,7 +460,10 @@ async def test_delegate_task_blocks_nesting_and_rejects_source_overrides(
         main_listed = {t.name: t for t in (await session.list_tools()).tools}
         delegate = main_listed[DELEGATE_TASK_TOOL_NAME]
         agy_declaration_bytes = delegate.model_dump_json(by_alias=True, exclude_none=True).encode()
-        assert len(agy_declaration_bytes) <= 1100
+        assert len(agy_declaration_bytes) <= 1800
+        assert orchestration <= main_listed.keys()
+        for name in orchestration:
+            assert main_listed[name].annotations.read_only_hint == (name != "task_cancel")
 
         for invalid in ({"role": "review"}, {"agent_id": 72}, {"model": "other"}):
             rejected = await session.call_tool(DELEGATE_TASK_TOOL_NAME, {"task": "test", **invalid})
@@ -491,18 +496,20 @@ async def test_delegate_task_blocks_nesting_and_rejects_source_overrides(
         assert general_res.is_error is False
         general_payload = general_res.structured_content["delegated_task"]
         assert general_payload["mode"] == "async"
-        assert general_payload["status"] == "running"
+        assert general_payload["status"] == "queued"
         assert general_payload["delivery_id"]
 
         await orchestrator.drain()
 
-    assert DELEGATE_TASK_TOOL_NAME not in observed_child_checks["general:listed"]
-    assert observed_child_checks["general:nested_code"] == "nested_delegation_forbidden"
+    assert orchestration.isdisjoint(observed_child_checks["general:listed"])
+    assert {observed_child_checks[name] for name in orchestration} == {"nested_delegation_forbidden"}
     assert registry.resolve(observed_child_checks["general:token"]) is None
 
     assert len(wakeups) == 1
     assert wakeups[0].source_kind == "delegated_task"
     assert wakeups[0].terminal_payload["status"] == "completed"
+    assert wakeups[0].terminal_payload["target_engine_kind"] == "claude_code"
+    assert wakeups[0].terminal_payload["title"] == "源文梳理"
     async with db_factory() as db:
         rec = await WakeupDeliveryRepository(db).get(general_payload["delivery_id"])
     assert rec is not None
@@ -704,7 +711,7 @@ async def test_wait_timeout_preserves_recent_assistant_text_in_problem_and_timel
     from server.agent_runtime.delegation import DelegateTaskRequest
     from server.services.runtime import CallerContext, ProjectScope
 
-    class TimedOutRunner:
+    class TimedOutRunner(DriverDelegatedSessionRunner):
         async def run_delegated_session(self, spec: DelegatedSessionSpec) -> DelegatedExecutionOutcome:
             await spec.emit_event({"type": "assistant", "content": [{"type": "text", "text": "早" * 2100}]})
             await spec.emit_event({"type": "assistant", "message": {"content": "已写完第一段"}})
@@ -717,7 +724,11 @@ async def test_wait_timeout_preserves_recent_assistant_text_in_problem_and_timel
     orchestrator = DelegatedTaskOrchestrator(
         token_registry=SessionMCPTokenRegistry(),
         mcp_url_provider=lambda: "http://127.0.0.1:1/mcp",
-        runner=TimedOutRunner(),
+        runner=TimedOutRunner(
+            drivers=DriverRegistry({"claude_code": FakeEngineDriver()}),
+            meta_store=SessionMetaStore(session_factory=db_factory),
+        ),
+        session_factory=db_factory,
         event_log_store=store,
     )
     outcome = await orchestrator.delegate(
@@ -736,22 +747,26 @@ async def test_wait_timeout_preserves_recent_assistant_text_in_problem_and_timel
 
 
 async def test_delegated_runner_failure_is_redacted_before_reaching_tool_output(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, db_factory
 ) -> None:
     """执行器异常进入日志、工具响应与事件日志前脱敏：不带原始凭据。"""
-    from server.agent_runtime.delegation import DelegateTaskCompleted, DelegateTaskRequest
+    from server.agent_runtime.delegation import DelegateTaskRequest
     from server.services.runtime import CallerContext, ProjectScope
 
     fake_key = "sk-ant-" + "x" * 24
 
-    class _FailingRunner:
+    meta_store = SessionMetaStore(session_factory=db_factory)
+    await meta_store.create("demo", "sess-main")
+
+    class _FailingRunner(DriverDelegatedSessionRunner):
         async def run_delegated_session(self, spec: DelegatedSessionSpec) -> DelegatedExecutionOutcome:
             raise RuntimeError(f"upstream rejected Authorization: Bearer {fake_key}")
 
     orchestrator = DelegatedTaskOrchestrator(
         token_registry=SessionMCPTokenRegistry(),
         mcp_url_provider=lambda: "http://127.0.0.1:1/mcp",
-        runner=_FailingRunner(),
+        runner=_FailingRunner(drivers=DriverRegistry({"claude_code": FakeEngineDriver()}), meta_store=meta_store),
+        session_factory=db_factory,
     )
     caplog.set_level(logging.ERROR, logger="server.agent_runtime.delegation")
     outcome = await orchestrator.delegate(
@@ -760,7 +775,8 @@ async def test_delegated_runner_failure_is_redacted_before_reaching_tool_output(
         caller=CallerContext(user_id="u1", source="session_mcp", session_id="sess-main", tool_call_id="call-1"),
     )
 
-    assert isinstance(outcome.value, DelegateTaskCompleted)
+    assert outcome.value is not None
+    assert outcome.value.summary is not None
     assert outcome.value.status == "failed"
     assert fake_key not in outcome.value.summary
     assert fake_key not in (outcome.value.error or "")
@@ -1061,9 +1077,7 @@ async def test_session_grants_follow_request_risk_and_expire_on_tightening(autho
         ({"target": "asset_sheets", "asset_type": "character"}, {"asset_type": "character", "force": False}),
     ],
 )
-async def test_delegated_generation_needs_parent_approval_even_after_delegate_allowed_once(
-    authorized_host, arguments, scope
-):
+async def test_only_child_generation_needs_parent_approval(authorized_host, arguments, scope):
     service, driver, host, effects = authorized_host
     manager = service.session_manager
     sid = await manager.send_new_session("work", "first", permission_mode="auto-accept-edits", locale="en")
@@ -1086,15 +1100,13 @@ async def test_delegated_generation_needs_parent_approval_even_after_delegate_al
                 "delegate_task", {"role": "general", "task": "generate", "mode": "wait"}, meta={"callId": "task-1"}
             )
         )
-        for decision in ("allow_once", "deny"):
-            prompt = (await wait_message(stream, "approval"))["approval"]
-            assert prompt["category"] == "generate"
-            assert prompt["session_id"] == sid
-            if decision == "deny":
-                assert prompt["tool_name"].endswith("submit_generation")
-                assert prompt["estimate_request"]["action"] == "asset"
-                assert all(prompt["estimate_request"][k] == v for k, v in scope.items())
-            await service.respond_approval(sid, prompt["approval_id"], ApprovalResolution(decision=decision))
+        prompt = (await wait_message(stream, "approval"))["approval"]
+        assert prompt["category"] == "generate"
+        assert prompt["session_id"] == sid
+        assert prompt["tool_name"].endswith("submit_generation")
+        assert prompt["estimate_request"]["action"] == "asset"
+        assert all(prompt["estimate_request"][k] == v for k, v in scope.items())
+        await service.respond_approval(sid, prompt["approval_id"], ApprovalResolution(decision="deny"))
         result = (await call).structured_content["delegated_task"]
         child = driver.opened_specs[-1]
         assert child.permission_mode == "auto-accept-edits"
@@ -1149,3 +1161,199 @@ async def test_delegated_driver_flushes_pending_assistant_error_when_stream_ends
     assert len(failures) == 1
     assert failures[0]["delegated_session_id"] == problem["params"]["delegated_session_id"]
     assert "429" in str(failures[0])
+
+
+async def test_discover_and_delegate_to_another_engine_under_parent_ceiling(authorized_host):
+    from lib.db.repositories.agent_repo import AgentRepository
+
+    service, driver, host, _ = authorized_host
+    manager = service.session_manager
+    sid = await manager.send_new_session("work", "first", permission_mode="auto-accept-edits")
+    await _wait_idle(service, sid)
+    other = FakeEngineDriver(
+        engine_kind="codex",
+        capabilities=EngineCapabilities(
+            engine_kind="codex", supported_permission_modes=["approval-required", "full-access"]
+        ),
+    )
+    manager.drivers.register(other)
+    async with service.meta_store._session_factory() as db:
+        agents = AgentRepository(db)
+        ready = await agents.create(display_name="Reviewer", engine_kind="codex", models=["review-model"])
+        await agents.create(display_name="Offline", engine_kind="acp")
+        await agents.create(display_name="Other user", user_id="someone-else")
+        provider = await CustomProviderRepository(db).create_provider(
+            display_name="Relay",
+            discovery_format="openai",
+            base_url="https://relay.example/v1",
+            api_key="sk-relay-secret",
+            models=[
+                {
+                    "model_id": "text-relay",
+                    "display_name": "Text",
+                    "endpoint": "openai-responses",
+                    "is_enabled": True,
+                    "is_default": True,
+                }
+            ],
+        )
+        await db.commit()
+
+    async with host.run(), _tools(host, driver.opened_specs[-1]) as session:
+        listing = await session.call_tool("orchestrator_capabilities", {})
+        options = listing.structured_content["orchestrator_capabilities"]
+        assert options["inherited"]["engine_kind"] == "claude_code"
+        assert options["inherited"]["permission_mode"] == "auto-accept-edits"
+        assert [a["name"] for a in options["agents"]] == ["Reviewer"]
+        assert options["agents"][0]["supported_permission_modes"] == ["approval-required", "full-access"]
+        assert "sk-relay-secret" not in str(listing)
+        found = await session.call_tool("orchestrator_capabilities", {"search": "TEXT-relay"})
+        filtered = found.structured_content["orchestrator_capabilities"]
+        assert not filtered["agents"]
+        assert filtered["providers"] == [
+            {
+                "engine_kind": "codex",
+                "wire_protocol": "openai_responses",
+                "provider_id": f"custom-{provider.id}",
+                "credential_type": "custom",
+                "credential_id": provider.id,
+                "models": ["text-relay"],
+                "supported_permission_modes": ["approval-required", "full-access"],
+            }
+        ]
+
+        args = {
+            "task": "Check continuity",
+            "mode": "wait",
+            "title": "Continuity",
+            "target": json.dumps({"agent_id": ready.id, "model": "review-model", "reasoning_effort": "high"}),
+        }
+        escalation = await session.call_tool("delegate_task", {**args, "permission_mode": "full-access"})
+        assert escalation.structured_content["problem"]["code"] == "permission_mode_escalation_denied"
+        unsupported = await session.call_tool("delegate_task", {**args, "permission_mode": "auto-accept-edits"})
+        assert unsupported.structured_content["problem"]["code"] == "invalid_request"
+        assert "approval-required" in unsupported.structured_content["problem"]["detail"]
+        for invalid in (
+            "bad json",
+            {"agent_id": ready.id, "engine_kind": "pi"},
+            {"provider_id": f"custom-{provider.id}", "credential_id": provider.id + 1},
+        ):
+            rejected = await session.call_tool("delegate_task", {**args, "target": invalid})
+            assert rejected.structured_content["problem"]["code"] == "invalid_request"
+        assert not other.opened_specs
+
+        async def negotiate(handle):
+            other.capabilities = other.capabilities.without_permission_mode("auto-accept-edits")
+
+        other.capabilities = EngineCapabilities(engine_kind="codex")
+        other.before_start = negotiate
+        unsupported = await session.call_tool("delegate_task", {**args, "permission_mode": "auto-accept-edits"})
+        assert unsupported.structured_content["problem"]["code"] == "invalid_request"
+        assert not other.handles[-1].sent_messages
+        response = await session.call_tool("delegate_task", args)
+        child = response.structured_content["delegated_task"]
+        assert (child["engine_kind"], child["model"], child["title"]) == ("codex", "review-model", "Continuity")
+        assert child["status"] == "completed"
+        assert child["work_state"] == "result_available"
+        spec = other.opened_specs[-1]
+        assert spec.connection.id == ready.id
+        assert spec.permission_mode == "approval-required"
+        assert spec.reasoning_effort == "high"
+        assert spec.model == "review-model"
+        entries = await service.event_log_store.list_after(sid)
+        outcome = next(
+            e
+            for e in entries
+            if e.get("subtype") == ENTRY_SUBTYPE_SUBAGENT_OUTCOME and e["delegated_session_id"] == child["task_id"]
+        )
+        assert (outcome["target_engine_kind"], outcome["target_model"], outcome["title"]) == (
+            "codex",
+            "review-model",
+            "Continuity",
+        )
+
+
+async def test_delegated_destructive_tool_requires_parent_approval(authorized_host):
+    service, driver, host, effects = authorized_host
+    manager = service.session_manager
+    sid = await manager.send_new_session("work", "first", permission_mode="auto-accept-edits")
+    await _wait_idle(service, sid)
+
+    async def edit(ctx):
+        async with _tools(host, ctx.spec) as child:
+            result = await child.call_tool("edit_timeline", _MIXED)
+            ctx.emit({"type": "result", "result": result.structured_content["problem"]["code"]})
+
+    driver.turn_handler = edit
+    async with (
+        asyncio.timeout(5),
+        host.run(),
+        _tools(host, driver.opened_specs[-1]) as session,
+        manager.stream_messages(sid) as stream,
+    ):
+        call = asyncio.create_task(session.call_tool("delegate_task", {"task": "edit", "mode": "wait"}))
+        prompt = (await wait_message(stream, "approval"))["approval"]
+        assert prompt["category"] == "destructive"
+        assert prompt["session_id"] == sid
+        await service.respond_approval(sid, prompt["approval_id"], ApprovalResolution(decision="deny"))
+        assert (await call).structured_content["delegated_task"]["summary"] == "permission_denied"
+        assert not effects
+
+
+async def test_delegated_task_retry_status_and_cancellation(authorized_host):
+    service, driver, host, _ = authorized_host
+    manager = service.session_manager
+    sid = await manager.send_new_session("work", "first", permission_mode="auto-accept-edits")
+    await _wait_idle(service, sid)
+    running = asyncio.Event()
+
+    async def hold(ctx):
+        running.set()
+        await asyncio.Event().wait()
+
+    driver.turn_handler = hold
+    args = {"task": "Review", "client_request_id": "retry", "title": "Continuity"}
+    async with asyncio.timeout(5), host.run(), _tools(host, driver.opened_specs[-1]) as session:
+        first, retry = await asyncio.gather(*(session.call_tool("delegate_task", args) for _ in range(2)))
+        accepted = first.structured_content["delegated_task"]
+        assert retry.structured_content["delegated_task"]["task_id"] == accepted["task_id"]
+        await running.wait()
+        assert len(driver.opened_specs) == 2
+        token = driver.opened_specs[-1].mcp_bearer_token
+        assert host.registry.resolve(token)
+        task = {"task_id": accepted["task_id"]}
+        status = (await session.call_tool("task_status", task)).structured_content["delegated_task"]
+        assert status["status"] == "running"
+        assert status["work_state"] == "working"
+        assert "Do not poll" in status["next"]
+        assert status["started_at"]
+        cancelled = (await session.call_tool("task_cancel", task)).structured_content["delegated_task"]
+        assert cancelled["status"] == "cancelled"
+        assert cancelled["work_state"] == "result_available"
+        assert cancelled["completed_at"]
+        assert not cancelled["next"]
+        assert driver.handles[-1].interrupted
+        assert host.registry.resolve(token) is None
+        for name in ("task_cancel", "task_status"):
+            assert (await session.call_tool(name, task)).structured_content["delegated_task"] == cancelled
+        assert (await session.call_tool("delegate_task", args)).structured_content["delegated_task"] == cancelled
+        assert len(driver.opened_specs) == 2
+
+    factory = service.meta_store._session_factory
+    async with factory() as db:
+        delivery = await WakeupDeliveryRepository(db).get(accepted["delivery_id"])
+        assert delivery
+        assert delivery.status == "suppressed"
+        assert delivery.terminal_payload
+        assert delivery.terminal_payload["status"] == "cancelled"
+    await service.wakeup_coordinator.reconcile_on_startup()
+    assert len(driver.handles[0].sent_messages) == 1
+    restarted = DelegatedTaskOrchestrator(
+        token_registry=host.registry, mcp_url_provider=lambda: "", session_factory=factory
+    )
+    restored = await restarted.task_status(sid, task["task_id"])
+    assert restored.value
+    assert restored.value.model_dump() == cancelled
+    missing = await restarted.task_cancel("different-session", task["task_id"])
+    assert missing.problem
+    assert missing.problem.code == "task_not_found"

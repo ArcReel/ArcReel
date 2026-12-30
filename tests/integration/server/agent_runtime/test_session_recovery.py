@@ -610,3 +610,30 @@ async def test_nonresident_identity_initialize_receives_instance_cli(runtime):
     driver.logged_in = False
     await service.update_session_config("demo", sid, reasoning_effort_provided=True, reasoning_effort="high")
     assert driver.opened_specs[-1].explicit_cli_path == instance_path
+
+
+async def test_restarted_orchestrator_reports_interrupted_child_without_replaying(runtime):
+    from server.agent_runtime.delegation import DelegatedTaskOrchestrator
+
+    driver, factory, service, _ = runtime
+    await service.meta_store.create("demo", "parent")
+    async with factory() as db:
+        await WakeupDeliveryRepository(db).create(
+            origin_session_id="parent",
+            project_name="demo",
+            operation="delegate_task:general",
+            source_kind="delegated_task",
+            delegated_session_id="lost",
+        )
+    await service.wakeup_coordinator.reconcile_on_startup()
+    restarted = DelegatedTaskOrchestrator(
+        token_registry=SessionMCPTokenRegistry(),
+        mcp_url_provider=lambda: "",
+        session_factory=factory,
+    )
+    result = await restarted.task_status("parent", "lost")
+    assert result.value
+    assert result.value.status == "interrupted"
+    assert result.value.summary
+    assert result.value.work_state == "result_available"
+    assert not driver.opened_specs

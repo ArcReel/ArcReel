@@ -515,3 +515,41 @@ async def test_command_grant_covers_later_shell_requests(conversation):
         async with asyncio.timeout(2):
             later = await first.request_approval(request.model_copy(update={"approval_id": "second"}))
         assert later.decision == "allow_once"
+
+
+async def test_retried_delegation_after_restart_returns_original_result_per_parent(conversation):
+    from server.agent_runtime.delegated_runner import DriverDelegatedSessionRunner
+    from server.agent_runtime.delegation import DelegatedTaskOrchestrator, DelegateTaskRequest
+    from server.mcp.session_mcp import SessionMCPTokenRegistry
+    from server.services.runtime import CallerContext, ProjectScope
+
+    sid, first, service, driver, factory = conversation
+    await service.meta_store.create("demo", "second")
+
+    async def complete(ctx):
+        ctx.emit({"type": "result", "result": "Ready"})
+
+    driver.turn_handler = complete
+    request = DelegateTaskRequest(task="Check continuity", client_request_id="continuity", mode="wait")
+
+    async def submit(parent):
+        orchestrator = DelegatedTaskOrchestrator(
+            token_registry=SessionMCPTokenRegistry(),
+            mcp_url_provider=lambda: "http://127.0.0.1/mcp",
+            runner=DriverDelegatedSessionRunner(drivers=service.session_manager.drivers, meta_store=service.meta_store),
+            session_factory=factory,
+        )
+        result = await orchestrator.delegate(
+            request,
+            scope=ProjectScope(project_name="demo", data_root=first.spec.data_root),
+            caller=CallerContext(user_id=DEFAULT_USER_ID, source="session_mcp", session_id=parent),
+        )
+        assert result.value
+        assert result.value.status == "completed"
+        assert result.value.summary == "Ready"
+        return result.value
+
+    original = await submit(sid)
+    assert await submit(sid) == original
+    assert (await submit("second")).task_id != original.task_id
+    assert len([s for s in driver.opened_specs if s.role == "general"]) == 2

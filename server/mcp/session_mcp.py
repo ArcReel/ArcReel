@@ -32,6 +32,7 @@ from mcp.server import Server, ServerRequestContext
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.subscriptions import ListenHandler
 from mcp.server.transport_security import TransportSecuritySettings
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.applications import Starlette
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse, PlainTextResponse
@@ -48,9 +49,8 @@ from lib.script.script_skeleton import SKELETONS, resolve_declared_kind
 from lib.script.source_loader import SourceLoader
 from lib.telemetry.client import telemetry
 from lib.telemetry.normalize import normalize_mcp_client_name
-from server.agent_runtime.authorization import SessionPermissions
+from server.agent_runtime.authorization import ORCHESTRATION_RISKS, SessionPermissions
 from server.agent_runtime.delegation import (
-    DELEGATE_TASK_RISK,
     DELEGATE_TASK_TOOL_NAME,
     DelegatedTaskOrchestrator,
     DelegateTaskRequest,
@@ -88,7 +88,30 @@ logger = logging.getLogger(__name__)
 SESSION_MCP_PATH = "/mcp"
 SESSION_TOKEN_PREFIX = "arcreel-sess-"
 _MAX_REQUEST_BODY_BYTES = SourceLoader.DEFAULT_MAX_BYTES * 6 + 1024 * 1024
-_DELEGATE_TASK_DESCRIPTION = "单层委派，继承父会话模型、连接和权限上限。async 唤醒，wait 返回摘要。"
+
+
+class _CapabilitiesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    search: str | None = None
+
+
+class _TaskRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    task_id: str = Field(min_length=1)
+
+
+_ORCHESTRATION_TOOLS = {
+    DELEGATE_TASK_TOOL_NAME: (
+        DelegateTaskRequest,
+        "单层委派，默认继承父会话。用 orchestrator_capabilities 选目标。async 完成后唤醒，wait 等待摘要。",
+    ),
+    "orchestrator_capabilities": (
+        _CapabilitiesRequest,
+        "列出可委派的 Agent、供应商、模型与权限档位。用 search 缩小范围。",
+    ),
+    "task_status": (_TaskRequest, "查看本会话的委派任务。异步完成后自动唤醒，无需轮询。"),
+    "task_cancel": (_TaskRequest, "停止本会话的委派任务。重复取消返回终态。"),
+}
 
 
 SessionRole = Literal["main", "general"]
@@ -360,14 +383,16 @@ def _declaration_to_mcp_tool(declaration: AgentToolDeclaration) -> types.Tool:
     )
 
 
-def _delegate_mcp_tool() -> types.Tool:
-    return types.Tool(
-        name=DELEGATE_TASK_TOOL_NAME,
-        description=risk_description(DELEGATE_TASK_RISK, _DELEGATE_TASK_DESCRIPTION),
-        annotations=tool_annotations(DELEGATE_TASK_RISK),
-        input_schema=request_json_schema(DelegateTaskRequest),
-        output_schema=None,
-    )
+def _orchestration_tools() -> list[types.Tool]:
+    return [
+        types.Tool(
+            name=name,
+            description=risk_description(ORCHESTRATION_RISKS[name], description),
+            annotations=tool_annotations(ORCHESTRATION_RISKS[name]),
+            input_schema=_compact_input_schema(request_json_schema(model)),
+        )
+        for name, (model, description) in _ORCHESTRATION_TOOLS.items()
+    ]
 
 
 def _problem_call_result(problem: ToolProblem) -> types.CallToolResult:
@@ -400,6 +425,12 @@ def _delegate_outcome_result(outcome: ToolOutcome[Any]) -> types.CallToolResult:
     if outcome.problem is not None:
         return _problem_call_result(outcome.problem)
     assert outcome.value is not None
+    if isinstance(outcome.value, dict):
+        structured = {"orchestrator_capabilities": outcome.value}
+        return types.CallToolResult(
+            content=[types.TextContent(type="text", text=json.dumps(structured, ensure_ascii=False))],
+            structured_content=structured,
+        )
     structured = {"delegated_task": json_value(outcome.value)}
     summary = delegate_task_summary(outcome.value)
     return types.CallToolResult(
@@ -436,7 +467,7 @@ def build_session_mcp_server(
     main_tools = [_declaration_to_mcp_tool(d) for d in session_allowed.values()]
     general_tools = list(main_tools)
     if orchestrator is not None:
-        main_tools.append(_delegate_mcp_tool())
+        main_tools.extend(_orchestration_tools())
 
     migration_tools = {name for name, d in session_allowed.items() if d.session_policy == "migration_failure"}
 
@@ -479,7 +510,7 @@ def build_session_mcp_server(
         tool_name = params.name
         arguments = params.arguments or {}
         grant = _CURRENT_SESSION_GRANT.get()
-        recorded_name = tool_name if (tool_name in declared or tool_name == DELEGATE_TASK_TOOL_NAME) else "__unknown__"
+        recorded_name = tool_name if (tool_name in declared or tool_name in _ORCHESTRATION_TOOLS) else "__unknown__"
         client_name = normalize_mcp_client_name(grant.engine_kind) if grant is not None else "unknown"
 
         def finish(result: types.CallToolResult, *, error_code: str | None) -> types.CallToolResult:
@@ -521,13 +552,13 @@ def build_session_mcp_server(
             )
             scope = ProjectScope(project_name=grant.project_name, data_root=grant.data_root)
 
-            if tool_name == DELEGATE_TASK_TOOL_NAME:
+            if tool_name in _ORCHESTRATION_TOOLS:
                 if not grant.allow_delegate:
                     return finish(
                         _problem_call_result(
                             ToolProblem(
                                 "nested_delegation_forbidden",
-                                "子会话禁止再次调用 delegate_task（仅支持单层托管编排）",
+                                "仅主会话可调用委派工具",
                                 action="complete_current_task",
                             )
                         ),
@@ -541,31 +572,31 @@ def build_session_mcp_server(
                         error_code="delegated_runner_unavailable",
                     )
                 try:
-                    parsed = DelegateTaskRequest.model_validate(dict(arguments))
-                except Exception as exc:
-                    from pydantic import ValidationError
-
-                    if isinstance(exc, ValidationError):
-                        problem = invalid_request_problem(exc)
-                        return finish(_problem_call_result(problem), error_code=problem.code)
-                    return finish(
-                        _problem_call_result(ToolProblem("invalid_request", str(exc))), error_code="invalid_request"
-                    )
+                    parsed = _ORCHESTRATION_TOOLS[tool_name][0].model_validate(arguments)
+                except ValidationError as exc:
+                    problem = invalid_request_problem(exc)
+                    return finish(_problem_call_result(problem), error_code=problem.code)
                 if denial := await grant.permissions.authorize(
-                    grant.session_id, tool_call_id, tool_name, arguments, DELEGATE_TASK_RISK
+                    grant.session_id, tool_call_id, tool_name, arguments, ORCHESTRATION_RISKS[tool_name]
                 ):
                     return finish(
                         _problem_call_result(ToolProblem("permission_denied", denial)),
                         error_code="permission_denied",
                     )
-                outcome = await orchestrator.delegate(
-                    parsed,
-                    scope=scope,
-                    caller=caller,
-                    parent_permissions=grant.permissions,
-                    locale=grant.locale,
-                    engine_kind=grant.engine_kind,
-                )
+                if isinstance(parsed, DelegateTaskRequest):
+                    outcome = await orchestrator.delegate(
+                        parsed,
+                        scope=scope,
+                        caller=caller,
+                        parent_permissions=grant.permissions,
+                        locale=grant.locale,
+                    )
+                elif isinstance(parsed, _CapabilitiesRequest):
+                    outcome = await orchestrator.capabilities(grant.session_id, grant.permissions.mode, parsed.search)
+                elif tool_name == "task_cancel":
+                    outcome = await orchestrator.task_cancel(grant.session_id, parsed.task_id)
+                else:
+                    outcome = await orchestrator.task_status(grant.session_id, parsed.task_id)
                 result = _delegate_outcome_result(outcome)
                 error_code = (
                     outcome.problem.code if outcome.problem is not None else ("tool_error" if result.is_error else None)
