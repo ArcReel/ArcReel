@@ -40,8 +40,8 @@ def test_providers_api_exposes_vendor_grouping_site_presets_and_risk_hints(custo
         assert resp.status_code == 200
         by_id = {p["id"]: p for p in resp.json()["providers"]}
 
-        assert len({p["vendor_id"] for p in by_id.values()}) == 14
-        assert len(by_id) == 21
+        assert len({p["vendor_id"] for p in by_id.values()}) == 15
+        assert len(by_id) == 22
         assert resp.json()["sponsors"] == [
             {
                 "id": "modelgo",
