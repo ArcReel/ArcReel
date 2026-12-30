@@ -1169,6 +1169,8 @@ async def add_custom_model(
                 if entry is None and media_type is not None
                 else by_name
             )
+        if endpoint is None:
+            raise HTTPException(status_code=422, detail=_t("endpoint_required"))
         if preset is not None:
             endpoint = preset.discovered_endpoint(model_id, endpoint)
     if path_overrides is None and preset is not None:

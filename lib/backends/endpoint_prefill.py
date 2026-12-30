@@ -15,9 +15,9 @@ _GEMINI_INTERACTIONS_ENDPOINTS = {
 }
 
 
-def _prefill_media_type(endpoint: str) -> str:
-    """名称推断的端点媒体类型，含仅供自定义供应商使用的 OpenAI TTS。"""
-    if endpoint == "openai-tts":
+def _prefill_media_type(endpoint: str | None) -> str:
+    """名称推断的媒体类型。qwen-audio TTS Next 没有可预填的端点，仍归为音频。"""
+    if endpoint is None or endpoint == "openai-tts":
         return "audio"
     return BUILTIN_ENDPOINTS[endpoint].media_type
 
@@ -207,7 +207,7 @@ def gemini_video_endpoint_for_name(provider_id: str, name: str) -> str | None:
     return _GEMINI_INTERACTIONS_ENDPOINTS[provider_id]
 
 
-def infer_builtin_endpoint(provider_id: str, media_type: str, model_id: str) -> str:
+def infer_builtin_endpoint(provider_id: str, media_type: str, model_id: str) -> str | None:
     """内置供应商下添加模型时预填的端点：按名字推断（与自定义供应商同一套规则），不在可选端点里时取默认端点。"""
     if media_type == "image" and provider_id in _PROVIDER_IMAGE_PREFILL:
         return image_endpoint_for_name(provider_id, model_id)
@@ -233,6 +233,8 @@ def infer_builtin_endpoint(provider_id: str, media_type: str, model_id: str) -> 
     inferred = (
         agnes_video_endpoint_for_name(model_id) if provider_id == "agnes" and media_type == "video" else None
     ) or infer_endpoint(model_id, discovery_format, media_type)
+    if inferred is None:
+        return None
     return inferred if inferred in declared.endpoints else declared.default
 
 
@@ -244,6 +246,7 @@ _VIDEO_PATTERN = re.compile(
 )
 _AUDIO_PATTERN = re.compile(r"tts|speech|cosyvoice", re.IGNORECASE)
 _QWEN_TTS_PATTERN = re.compile(r"qwen3?-tts", re.IGNORECASE)
+_QWEN_AUDIO_TTS_NEXT_PATTERN = re.compile(r"qwen-audio-[^/]+-tts-next", re.IGNORECASE)
 _QWEN_AUDIO_TTS_PATTERN = re.compile(r"qwen-audio-[\d.]+-tts", re.IGNORECASE)
 _MINIMAX_TTS_PATTERN = re.compile(r"speech-[\d.]+-(?:hd|turbo)")
 _ASR_PATTERN = re.compile(r"transcribe|speech.?to.?text|recognition", re.IGNORECASE)
@@ -290,11 +293,12 @@ def _seedance_endpoint(model_id: str) -> str:
     return seedance_endpoint_for_name(model_id) or "ark-seedance-1"
 
 
-def infer_endpoint(model_id: str, discovery_format: str, media_type: str | None = None) -> str:
+def infer_endpoint(model_id: str, discovery_format: str, media_type: str | None = None) -> str | None:
     """推默认调用端点；``media_type`` 是模型已知的媒体类型（对应上的条目给出），不给时按名字一并推断。
 
     给了媒体类型时，名字规则推出的端点属于这个媒体类型就用它；否则在这个媒体类型内按名字族选
     （见 :data:`_FAMILY_ENDPOINTS`），选不到时取该媒体类型在当前模型发现协议下的默认端点。
+    已知不适用默认端点的模型返回 ``None``，由用户指定端点。
     """
     by_name = _infer_endpoint_by_name(model_id, discovery_format)
     if media_type is None or _prefill_media_type(by_name) == media_type:
@@ -322,7 +326,7 @@ def infer_media_type(model_id: str, discovery_format: str) -> str:
     return _prefill_media_type(_infer_endpoint_by_name(model_id, discovery_format))
 
 
-def _infer_endpoint_by_name(model_id: str, discovery_format: str) -> str:
+def _infer_endpoint_by_name(model_id: str, discovery_format: str) -> str | None:
     """根据模型 id 与 discovery_format 推默认 endpoint（content-first）。
 
     model id 内容优先于 discovery_format：中转站普遍 discovery_format="openai"，但模型
@@ -355,12 +359,15 @@ def _infer_endpoint_by_name(model_id: str, discovery_format: str) -> str:
        "ark-seedance-1"；viduq3 / viduq4→"vidu-video"、Veo 且 discovery_format=google→"gemini-video"、否则 "openai-video"
     5) 图像家族 → seedream→"ark-seedream-3" / "ark-seedream-4"（不分 discovery_format），其余 discovery_format=google 走
        "gemini-image" 否则 "openai-images"（imagen 随图像家族推断，不再单独拦截）
-    6) TTS 家族（tts/speech/cosyvoice）→ qwen-audio-<版本>-tts 走 "dashscope-speech-synthesizer"，
+    6) TTS 家族（tts/speech/cosyvoice）→ qwen-audio-<版本>-tts 除 Next 外走 "dashscope-speech-synthesizer"，
        qwen-tts / qwen3-tts 走 "dashscope-tts"，MiniMax 的
        speech-<版本>-hd|turbo 走 "minimax-tts"，其余 "openai-tts"
        （不分 discovery_format；precedence 在 text 默认之前）
     7) 默认（文本）→ discovery_format=google 走 "gemini-generate" 否则 "openai-chat"
     """
+    # Next 不适用固定音色的 SpeechSynthesizer，也不能回退到通用 OpenAI TTS。
+    if _QWEN_AUDIO_TTS_NEXT_PATTERN.search(model_id):
+        return None
     lowered = model_id.lower()
     is_image = bool(_IMAGE_PATTERN.search(model_id))
     classification = classify_wan_model(model_id)

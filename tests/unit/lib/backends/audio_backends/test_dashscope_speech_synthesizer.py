@@ -17,6 +17,7 @@ from lib.backends.audio_backends.dashscope_speech_synthesizer import (
     DashScopeSpeechSynthesizerBackend,
     voices_for_model,
 )
+from lib.backends.endpoint_prefill import infer_endpoint, infer_media_type
 from tests.http_capture import HttpMockRoute, capture_http, only_request, request_json
 
 _HOST = "https://dashscope.aliyuncs.com"
@@ -87,6 +88,7 @@ class TestRequest:
         assert str(only_request(routes.download).url) == _AUDIO_URL
         assert (tmp_path / "o.wav").read_bytes() == b"audio-bytes"
         assert result.text == "我家的后面有一个很大的花园。"
+        assert result.billed_characters == 15
         assert result.input_tokens is None
         assert result.audio_output_tokens is None
 
@@ -118,20 +120,30 @@ class TestRequest:
         with pytest.raises(UnprocessableError, match="narration_tts_speed_out_of_range"):
             await DashScopeSpeechSynthesizerBackend(api_key="sk").synthesize(_request(tmp_path, speed=speed))
 
-    async def test_reports_token_usage_of_31_models(self, tmp_path: Path):
+    async def test_reports_characters_alongside_token_usage_of_31_models(self, tmp_path: Path):
         usage = {"characters": 15, "input_tokens": 12, "output_tokens": 340, "total_tokens": 352}
         with _routes(synth=httpx2.Response(200, json=_official_response(usage))):
             result = await DashScopeSpeechSynthesizerBackend(api_key="sk").synthesize(_request(tmp_path))
+        assert result.billed_characters == 15
         assert result.input_tokens == 12
         assert result.audio_output_tokens == 340
 
     @pytest.mark.parametrize("bad", [None, "12", True, -1, 1.5])
     async def test_malformed_token_fields_are_treated_as_unreported(self, tmp_path: Path, bad: object):
-        usage = {"characters": 15, "input_tokens": bad, "output_tokens": bad}
+        usage = {"characters": 0, "input_tokens": bad, "output_tokens": bad}
         with _routes(synth=httpx2.Response(200, json=_official_response(usage))):
             result = await DashScopeSpeechSynthesizerBackend(api_key="sk").synthesize(_request(tmp_path))
+        assert result.billed_characters == 0
         assert result.input_tokens is None
         assert result.audio_output_tokens is None
+
+    @pytest.mark.parametrize("bad", [None, "12", True, -1, 1.5])
+    async def test_invalid_characters_leave_text_fallback_available(self, tmp_path: Path, bad: object):
+        usage = {"characters": bad, "input_tokens": 12}
+        with _routes(synth=httpx2.Response(200, json=_official_response(usage))):
+            result = await DashScopeSpeechSynthesizerBackend(api_key="sk").synthesize(_request(tmp_path))
+        assert result.billed_characters is None
+        assert result.input_tokens == 12
 
     async def test_missing_audio_url_fails_without_download(self, tmp_path: Path):
         error = {"code": "InvalidParameter", "message": "[cosyvoice:]Engine error [411]", "request_id": "r"}
@@ -154,6 +166,21 @@ class TestRequest:
 
 class TestCustomProviderEndpoint:
     """自定义供应商挂 ``dashscope-speech-synthesizer``：构造本后端，路径覆盖作用在 SpeechSynthesizer 请求上。"""
+
+    @pytest.mark.parametrize(
+        ("model", "expected"),
+        [
+            ("qwen-audio-3.1-tts-next", None),
+            ("relay/QWEN-AUDIO-3.2-TTS-NEXT-preview", None),
+            ("qwen-audio-3.1-tts-flash", "dashscope-speech-synthesizer"),
+            ("qwen-audio-3.0-tts-plus", "dashscope-speech-synthesizer"),
+            ("qwen3-tts-flash", "dashscope-tts"),
+        ],
+    )
+    def test_audio_endpoint_prefill(self, model: str, expected: str | None):
+        assert infer_endpoint(model, "audio") == expected
+        assert infer_endpoint(model, "openai", "audio") == expected
+        assert infer_media_type(model, "openai") == "audio"
 
     def _build(self, overrides: dict[str, str] | None = None):
         from types import SimpleNamespace

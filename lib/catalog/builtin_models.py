@@ -239,7 +239,10 @@ def endpoint_options(provider_id: str, media_type: str) -> tuple[str, ...]:
 def _checked_endpoint(provider_id: str, media_type: str, endpoint: str | None, *, model_id: str) -> str:
     """用户添加的模型要记下的端点：给了就核对它在可选端点里，没给时按名字预填。"""
     if endpoint is None:
-        return infer_builtin_endpoint(provider_id, media_type, model_id)
+        endpoint = infer_builtin_endpoint(provider_id, media_type, model_id)
+        if endpoint is None:
+            raise BuiltinModelError("endpoint_required")
+        return endpoint
     if endpoint not in endpoint_options(provider_id, media_type):
         raise BuiltinModelError("builtin_model_endpoint_unavailable", endpoint=endpoint, media_type=media_type)
     return endpoint

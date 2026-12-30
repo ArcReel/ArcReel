@@ -114,7 +114,7 @@ ArcReel supports Alibaba DashScope (Qwen TTS and qwen-audio TTS), MiniMax, Gemin
 
 - **Voice lists.** The dropdown lists voices only when official documentation confirms compatibility with that exact model ID. DashScope, MiniMax, Ark Agent Plan, and custom providers also accept manually entered voice IDs such as cloned voices. Switching the default TTS model clears narration speed and resets the voice to the new model's first suggested voice.
 - **Narration speed ranges.** DashScope qwen-audio and Ark Agent Plan Doubao 2.0 accept `0.5` to `2.0`. Grok TTS accepts `0.7` to `1.5`. Out-of-range values fail before submission at zero cost.
-- **DashScope endpoints.** Qwen TTS (`qwen3-tts`) and qwen-audio TTS (`qwen-audio-3.0-tts`, `qwen-audio-3.1-tts`) use separate endpoints with non-interchangeable voices, and each qwen-audio model uses its own voice list.
+- **DashScope endpoints.** Qwen TTS (`qwen3-tts`) and qwen-audio TTS (`qwen-audio-3.0-tts`, `qwen-audio-3.1-tts`) use separate endpoints with non-interchangeable voices, and each qwen-audio model uses its own voice list. ArcReel prefills the speech synthesis endpoint for Flash and Plus models. It leaves the endpoint blank for Next models such as `qwen-audio-3.1-tts-next` and skips them during automatic sync.
 - **Ark Agent Plan TTS.** Reuses the configured Agent Plan API key without extra AK/SK credentials and supports Doubao 2.0 voices only (not 1.0 voices).
 
 ## Custom providers and custom endpoints {#custom-providers}
@@ -175,6 +175,7 @@ Every built-in credential and custom provider declares an explicit billing mode 
 ### Cost estimates and reconciliation {#cost-estimates}
 
 - **Pricing factors.** ArcReel matches catalog unit prices against captured usage and request parameters such as tokens, cache hits, characters, image count, resolution, quality, video duration, and audio state. Gemini AI Studio videos always estimate at the with-audio tier; other providers follow the expected output audio track.
+- **Character-based voiceover pricing.** ArcReel uses the billed character count reported by DashScope qwen-audio to estimate costs. If that count is missing or invalid, ArcReel counts characters in the original text using the model catalog rules.
 - **Failed and cancelled calls.** Estimates include only captured, priced usage. For example, a generated video that fails to download or a cancelled trial run may record `0`. Always reconcile actual charges on your provider's bill.
 - **Currencies and history.** Each currency is totaled separately, and multiplier edits apply only to future calls without recalculating history. Self-hosted ComfyUI defaults to a `0` multiplier.
 - **Agent usage.** Recorded as normalized tokens per turn and model, including managed child sessions. Subscription accounts also display quota windows where supported. If a model shows **Unpriced**, link a catalog entry or add pricing in its **Model settings**.

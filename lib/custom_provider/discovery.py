@@ -182,7 +182,7 @@ async def _discover_anthropic(base_url: str | None, api_key: str) -> list[dict]:
 
 def match_discovered_model(
     model_id: str, discovery_format: str, media_type: str | None = None
-) -> tuple[CatalogEntry | None, str]:
+) -> tuple[CatalogEntry | None, str | None]:
     """获取到的模型 ID 对应的条目与默认调用端点（ADR 0013）。
 
     还没有调用端点，先不限媒体类型对应条目；两栖模型这样对应不上，再按 ``media_type`` 取，没给时按名字推断的
@@ -207,8 +207,9 @@ def _build_result_list(
     output_limits: Mapping[str, int] | None = None,
     display_names: Mapping[str, str] | None = None,
 ) -> list[dict]:
-    """每个模型带上对应的条目摘要与默认调用端点；每个媒体类型的首项为 default。
+    """每个模型带上对应的条目摘要与默认调用端点；每个媒体类型首个有端点的模型为 default。
 
+    无法预填的端点用空字符串表示，供表单手动选择。
     ``output_limits`` 是协议给出的模型最大输出长度，只对文本模型给出；没有给出时为 None。
     ``endpoint_by_media_type`` 是改为对应其他媒体类型的条目时各媒体类型下的默认端点，供获取模型对话框在
     用户选了「对应模型」后换端点。
@@ -217,21 +218,24 @@ def _build_result_list(
     result: list[dict] = []
     for model_id in model_ids:
         entry, endpoint = match_discovered_model(model_id, discovery_format)
-        media = endpoint_to_media_type(endpoint)
-        is_default = media not in seen_media
-        seen_media.add(media)
+        media = (
+            endpoint_to_media_type(endpoint) if endpoint is not None else infer_media_type(model_id, discovery_format)
+        )
+        is_default = endpoint is not None and media not in seen_media
+        if is_default:
+            seen_media.add(media)
         result.append(
             {
                 "model_id": model_id,
                 "display_name": (display_names or {}).get(model_id) or model_id,
-                "endpoint": endpoint,
+                "endpoint": endpoint or "",
                 "media_type": media,
                 "is_default": is_default,
                 "is_enabled": True,
                 "max_output_tokens": (output_limits or {}).get(model_id) if media == "text" else None,
                 "matched_entry": matched_entry_summary(model_id, media) if entry is not None else None,
                 "recognized": entry is not None,
-                "endpoint_by_media_type": {m: infer_endpoint(model_id, discovery_format, m) for m in MEDIA_TYPES},
+                "endpoint_by_media_type": {m: infer_endpoint(model_id, discovery_format, m) or "" for m in MEDIA_TYPES},
             }
         )
     return result
