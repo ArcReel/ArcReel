@@ -70,7 +70,11 @@ class DelegateTaskRequest(BaseModel):
 
 
 def resolve_child_permission_mode(
-    parent: PermissionMode, requested: PermissionMode | Literal["inherit"], caps: EngineCapabilities
+    parent: PermissionMode,
+    requested: PermissionMode | Literal["inherit"],
+    caps: EngineCapabilities,
+    *,
+    parent_native_auto: bool = False,
 ) -> PermissionMode | ToolProblem:
     if requested != "inherit":
         if PERMISSION_MODES.index(requested) > PERMISSION_MODES.index(parent):
@@ -84,9 +88,12 @@ def resolve_child_permission_mode(
                 f"Supported modes: {', '.join(caps.supported_permission_modes)}",
             )
     try:
-        return caps.resolve_permission_mode(parent if requested == "inherit" else requested)
+        resolved = caps.resolve_permission_mode(parent if requested == "inherit" else requested)
     except PermissionModeUnsupportedError as exc:
         return ToolProblem("invalid_request", str(exc))
+    if resolved == "auto" and parent == "auto" and parent_native_auto and not caps.native_auto:
+        return caps.resolve_permission_mode("auto-accept-edits")
+    return resolved
 
 
 class DelegateTaskResult(BaseModel):

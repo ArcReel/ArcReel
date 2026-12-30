@@ -19,6 +19,22 @@ def test_inherit_selects_highest_safe_mode_even_when_driver_order_is_different()
     assert denied.code == "invalid_request"
 
 
+def test_cross_engine_auto_steps_down_only_from_native_to_static():
+    static_auto = EngineCapabilities(
+        engine_kind="pi",
+        supported_permission_modes=["approval-required", "auto-accept-edits", "auto", "full-access"],
+        native_auto=False,
+    )
+    native_auto = EngineCapabilities(
+        engine_kind="claude_code",
+        supported_permission_modes=["approval-required", "auto-accept-edits", "auto", "full-access"],
+        native_auto=True,
+    )
+    assert resolve_child_permission_mode("auto", "inherit", static_auto, parent_native_auto=True) == "auto-accept-edits"
+    assert resolve_child_permission_mode("auto", "inherit", native_auto, parent_native_auto=False) == "auto"
+    assert resolve_child_permission_mode("auto", "inherit", native_auto, parent_native_auto=True) == "auto"
+
+
 @pytest.mark.parametrize("risk", [ToolRisk.GENERATE, ToolRisk.DESTRUCTIVE])
 async def test_parent_tightening_applies_to_running_child(risk):
     prompts = []

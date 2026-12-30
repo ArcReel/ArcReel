@@ -141,20 +141,16 @@ class DriverDelegatedSessionRunner:
             if permissions.unavailable:
                 raise InvalidAgentSelectionError("Parent session is closed")
             ceiling = permissions.parent.mode if permissions.parent else requested
-            negotiated = resolve_child_permission_mode(ceiling, spec.permission_mode, handle.capabilities)
+            negotiated = resolve_child_permission_mode(
+                ceiling,
+                spec.permission_mode,
+                handle.capabilities,
+                parent_native_auto=bool(permissions.parent and permissions.parent.native_auto),
+            )
             if isinstance(negotiated, ToolProblem):
                 raise InvalidAgentSelectionError(negotiated.detail)
             if negotiated != requested:
                 requested = negotiated
-                await handle.set_permission_mode(requested)
-            if (
-                requested == "auto"
-                and permissions.parent
-                and permissions.parent.mode == "auto"
-                and permissions.parent.native_auto != handle.capabilities.native_auto
-            ):
-                # Neither native intent review nor the static rule is a subset of the other.
-                requested = handle.capabilities.resolve_permission_mode("auto-accept-edits")
                 await handle.set_permission_mode(requested)
             permissions.activate(requested, handle.capabilities)
             receipt = await handle.send_message(spec.task, message_uuid=str(uuid4()))
