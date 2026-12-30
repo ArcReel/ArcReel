@@ -1,13 +1,13 @@
 ---
 id: assets-and-storyboard
 title: Assets and storyboard production
-description: Manage character looks, merge or delete assets, generate single or grid storyboards and reference videos, and track artifact currency.
+description: Manage character looks and scene views, merge or delete assets, generate single or grid storyboards and reference videos, and track artifact currency.
 sidebar_position: 3
 ---
 
 # Assets and storyboard production {#assets-and-storyboard}
 
-This guide covers hands-on production in **Project assets** and **Storyboard**, including reference sheets, character looks, asset merging and deletion, grid storyboards, reference-to-video, batch queues, and artifact currency rules. If you are still choosing a workflow, read [Workflows and modes](./workflows.md) first.
+This guide covers hands-on production in **Project assets** and **Storyboard**, including reference sheets, character looks, scene views, asset merging and deletion, grid storyboards, reference-to-video, batch queues, and artifact currency rules. If you are still choosing a workflow, read [Workflows and modes](./workflows.md) first.
 
 ## Manage project assets and sheets {#manage-project-assets}
 
@@ -16,18 +16,27 @@ Open **Project assets** in the left sidebar to create and manage characters, sce
 - **Filter and fill missing sheets.** Filter cards by type, name, or status. When you select an episode, referenced assets appear first and unused cards show **Not in this episode**. Click **Fill missing sheets for this episode** or switch to **All episodes** and click **Fill missing project sheets** to review counts and estimates before batch submitting. Items that already have a sheet, are generating, or are locked by image editing are skipped automatically.
 - **Upload and switch versions.** Click **Upload Asset Sheet** in the inspector to replace a sheet with finished artwork. Click version thumbnails to preview and restore past versions. Click any shot ID under **Appearances** to jump to that shot, then click **Back to where I was** to return.
 - **Remove a reference image.** Click × in the top right of a character or product reference thumbnail. Other product photos, generated sheets, and files in **Materials** stay intact.
-- **Review description edits.** When **Description changed** appears below a sheet or look, click **Review changes** to compare the original description with the saved one. The comparison excludes unsaved edits. If the image still fits, save your edits and click **Keep existing image** at no cost. You can also keep the image after style or reference changes.
+- **Review description edits.** When **Description changed** appears below a sheet, look, or view, click **Review changes** to compare the original description with the saved one. The comparison excludes unsaved edits. If the image still fits, save your edits and click **Keep existing image** at no cost. You can also keep the image after style or reference changes.
 - **Custom visual style.** Under **Project settings**, **Style**, choose **Preset templates** or write a **Custom style** description with an optional reference image. With a vision-capable **Auxiliary text model** configured, click **Extract style from image** to draft the description from the reference image.
-- **Cross-project reuse and sandbox generation.** Choose **Add to Library** to copy an asset's sheet, description, and looks into the **Global asset library**, then use **Import from library** in another project. To experiment with prompts outside a shot, open **Materials** to generate candidate images or clips, then click **Use as reference** or **Apply to** a shot.
+- **Cross-project reuse and sandbox generation.** Choose **Add to Library** to copy an asset's sheet, description, and looks or views into the **Global asset library**, then use **Import from library** in another project. To experiment with prompts outside a shot, open **Materials** to generate candidate images or clips, then click **Use as reference** or **Apply to** a shot.
 
 ### Character looks {#character-looks}
 
-Manage alternate outfits or forms under **Derivatives** inside a character's details. Reference a look in scripts and reference-to-video text as `@[character/look]`.
+Manage alternate outfits or forms under **Character looks** inside a character's details. Reference a look in scripts and reference-to-video text as `@[character/look]`.
 
 - **Generate a look sheet.** Generated from the base look's sheet using the **Appearance change** text. The base look must have a sheet first, and regenerating the base sheet marks generated look sheets stale.
-- **Upload a look sheet.** Choose **Upload derivative sheet** from the look menu. Uploaded sheets do not require a base sheet and do not go stale when you edit descriptions or regenerate the base sheet. The appearance change text still combines with the base description in shot prompts.
+- **Upload a look sheet.** Choose **Upload look sheet** from the look menu. Uploaded sheets do not require a base sheet and do not go stale when you edit descriptions or regenerate the base sheet. The appearance change text still combines with the base description in shot prompts.
 
 Tasks for a character's base sheet and look sheets serialize on that character. Wait for an active generation or image edit to finish before starting another conflicting sheet task.
+
+### Scene views {#scene-views}
+
+When one scene needs another camera angle, a corner of the room, or different light for time of day or weather, open the scene's details, click **Add view** under **Scene views**, and fill in **View name** and **Scene changes**. In **Scene changes**, describe only what differs from the base scene, such as "Look toward the door from behind the sofa. Keep the furniture in place." Reference a view in scripts and reference-to-video text as `@[scene/view]`, such as `@[Living Room/Reverse Angle]` or `@[Living Room/Night]`. To rename a view, choose **Rename view** from the view menu.
+
+- **Generate a view sheet.** Click **Generate view sheet** to edit the base scene sheet using the **Scene changes** text. The project style is not added to this prompt because the base sheet already carries it, and the sheet shows no people. The base scene must have a sheet first, and regenerating the base sheet marks generated view sheets stale.
+- **Upload a view sheet.** Choose **Upload view sheet** from the view menu. Uploaded sheets do not require a base scene sheet and do not go stale when you edit descriptions or regenerate the base scene sheet.
+
+Tasks for a scene's base sheet and view sheets also serialize on that scene. In batch fills, a view waits until its scene's sheet is ready before it is submitted.
 
 ### Merge duplicate assets {#merge-assets}
 
@@ -35,8 +44,13 @@ When the same person, location, or prop is registered twice, open the duplicate'
 
 Characters support two **Merge as** modes:
 
-- **Base asset.** The merged asset's name and aliases become aliases of the kept asset. Script and prompt references rewrite to the kept asset, and looks move under the kept character (same-named looks fold together case-insensitively). The kept asset's description and sheet stay unchanged.
-- **Derivative.** The merged character becomes a look of the kept character using its description, with its sheet awaiting generation (or folds into an existing same-named look). Visual references point to the look, dialogue speakers move to the kept character, and the merged name is not added as an alias.
+- **Merge into base look.** The merged asset's name and aliases become aliases of the kept asset. Script and prompt references rewrite to the kept asset, and looks move under the kept character (same-named looks fold together case-insensitively). The kept asset's description and sheet stay unchanged.
+- **Merge as look.** The merged character becomes a look of the kept character using its description, with its sheet awaiting generation (or folds into an existing same-named look). Visual references point to the look, dialogue speakers move to the kept character, and the merged name is not added as an alias.
+
+Scenes also support two **Merge as** modes:
+
+- **Merge into base scene.** The merged scene's name and aliases become aliases of the kept scene. Script and prompt references rewrite to the kept scene, and views move under the kept scene (same-named views fold together case-insensitively). The kept scene's description and sheet stay unchanged.
+- **Merge as view.** The merged scene becomes a view of the kept scene using its description, with its sheet awaiting generation (or folds into an existing same-named view). References point to the view, and the merged name is not added as an alias.
 
 Before confirming, the dialog lists rewritten references per episode and counts of storyboard images and videos that will become stale. Discarded descriptions, sheets, version history, voice settings, and reference audio move to project trash for 30 days. See [Files view and project trash](./files-and-trash.md).
 
@@ -45,7 +59,7 @@ Before confirming, the dialog lists rewritten references per episode and counts 
 Choose **Delete** in the asset menu. ArcReel checks script and prompt references before confirming:
 
 - If references exist, the dialog lists affected episodes and counts. Deleting does not rewrite references and blocks generation on those shots. Click **Merge instead…** to keep references intact (unavailable for products).
-- Deleted assets move to **Project trash** with their sheets, version history, and looks for 30 days.
+- Deleted assets move to **Project trash** with their sheets, version history, and all looks or views for 30 days.
 
 ## Storyboard and video generation {#storyboard-and-video}
 
@@ -77,7 +91,7 @@ Auto-grouping starts a new composite whenever the referenced scene changes, the 
 
 Reference-to-video projects skip storyboard images and edit shot text directly in the **Storyboard** inspector:
 
-1. Type `@` to insert characters, looks (such as `@[Lin/Raincoat]`), scenes, props, or products as visual reference pills; highlight spoken lines or use the dialogue button to mark inline character speech with a speaker badge, and enter post-production narrator voice-over in the separate **Voice-over** field. Ad products without sheets automatically use their uploaded original photos. Click **Save and view final prompt** to verify the exact text and images sent to the model.
+1. Type `@` to insert characters, looks (such as `@[Lin/Raincoat]`), scenes, views (such as `@[Living Room/Night]`), props, or products as visual reference pills; highlight spoken lines or use the dialogue button to mark inline character speech with a speaker badge, and enter post-production narrator voice-over in the separate **Voice-over** field. Ad products without sheets automatically use their uploaded original photos. Click **Save and view final prompt** to verify the exact text and images sent to the model.
 2. Set the shot duration and save. If the model does not offer your planned duration (for example, a 5 s script on an 8 s tier), confirm generating and billing at the model tier while keeping the script duration, or adjust the script duration.
 3. If referenced images exceed the model cap, the inspector displays the limit and overflowing asset names. Reduce `@` mentions, split the shot, or switch to a model with a higher limit before clicking **Generate video**.
 4. If the shot text changes while video generation is running, the new clip saves to version history instead of replacing the selected clip. Click **View versions** to preview or switch.
@@ -92,7 +106,7 @@ Reference-to-video projects skip storyboard images and edit shot text directly i
 
 With a [decision model](./providers.md#decision-model) enabled, ArcReel releases the generation slot when it saves the output and evaluates supported images and videos in the background. Each version gets a score out of 100, such as **92/100**. Use it as a guide to visual quality and how well the result matches the saved generation requirements, reference images, and expected dialogue. You can still use the saved version if evaluation fails.
 
-In **Project assets**, check scores for asset images and character looks. On the Storyboard stage, switch between **Storyboard** and **Video** to see their scores or choose **Side by side** to see both. To compare versions, open **Version history** and click **Compare in viewer**. The material library preview also shows available scores for individual items and side-by-side comparisons.
+In **Project assets**, check scores for asset images, character looks, and scene views. On the Storyboard stage, switch between **Storyboard** and **Video** to see their scores or choose **Side by side** to see both. To compare versions, open **Version history** and click **Compare in viewer**. The material library preview also shows available scores for individual items and side-by-side comparisons.
 
 When a group has several candidates with comparable scores, ArcReel marks a suitable choice **Auto-picked**. It prioritizes confidence, then score. If all eligible candidates have low confidence and similar scores, the original selection stays active. Switching versions or clicking **Keep existing image** during generation or evaluation takes priority.
 

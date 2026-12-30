@@ -46,8 +46,8 @@ Restoring follows four rules.
 | --- | --- |
 | Files and history versions | Restores to the original path if free. If a current file occupies that path, restores as a history version; otherwise restores as `name (n)`. |
 | Episodes | Bundles the episode source, script, timelines, renders, grids, and shot media into one record. Restores with the original episode ID at the end of episode order without changing the whole-source split position. |
-| Assets and character looks | Deleting an asset bundles its sheet, source images, reference audio, version history, and looks. Name checks are case-insensitive. Restoring with the original name reconnects script references. Restoring a look requires the parent character to exist. |
-| Merged assets | Moves the merged asset's description, sheet, voice, and source images to trash. Restoring adds the asset back without rewriting script references or moving migrated looks back from the kept character. |
+| Assets, character looks, and scene views | Deleting an asset bundles its sheet, source images, reference audio, version history, and all looks or views. Name checks are case-insensitive. Restoring with the original name reconnects script references. Restoring a look or view on its own requires the parent character or scene to exist. |
+| Merged assets | Moves the merged asset's description, sheet, voice, and source images to trash. Restoring adds the asset back without rewriting script references or moving migrated looks or views back from the kept asset. |
 | Shots | Bundles storyboard image, end frame, video, narration, and version history. Restores near the original position with a new shot number, detached from its old grid. Derived files such as subtitles regenerate as needed. |
 | Grids, end frames, and reference audio | Reattaches if the parent exists and the slot is free. Degrades to file-only restore if the parent is gone. |
 | Source files | Restores together with the original upload, renaming both on conflict. Existing episode source text is not overwritten. |
@@ -57,7 +57,7 @@ Restoring follows four rules.
 
 ### When structural restore is unavailable {#degraded}
 
-Restore degrades to file-only recovery when a record comes from an older upgrade format or its parent object (such as a look's character or a grid's episode) was permanently deleted. Media files return to disk, while structural files such as scripts or timelines remain downloadable from the record.
+Restore degrades to file-only recovery when a record comes from an older upgrade format or its parent object (such as a look's character, a view's scene, or a grid's episode) was permanently deleted. Media files return to disk, while structural files such as scripts or timelines remain downloadable from the record.
 
 If the parent object is still in project trash, ArcReel does not degrade. It prompts you to restore the parent first. Disk space or permission errors abort the restore and leave the record intact for retry.
 

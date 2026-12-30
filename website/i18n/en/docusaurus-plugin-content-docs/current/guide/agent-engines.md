@@ -108,7 +108,7 @@ ArcReel ships with 6 built-in creative skills covering the workflow from scripti
 | Skill name | Purpose |
 | --- | --- |
 | `generate-script` | Start from an idea, split source text into episodes, or write and revise formal scripts |
-| `generate-assets` | Define characters, looks, scenes, props, and products and review asset sheets |
+| `generate-assets` | Define characters, character looks, scenes, scene views, props, and products and review asset sheets |
 | `generate-storyboard` | Plan grids, generate storyboard images or video, and resume interrupted jobs |
 | `edit-video` | Review footage, arrange edit timelines, and export final cuts or Jianying drafts |
 | `skill-creator` | Package a repeatable workflow into a reusable skill or refine an existing skill |

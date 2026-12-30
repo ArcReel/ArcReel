@@ -19,7 +19,7 @@
 | 领域 | 决策 |
 | --- | --- |
 | 项目写入与协作 | [0001 写入边界](../adr/0001-project-write-boundary.md)、[0002 本集原文](../adr/0002-episode-source-ownership.md)、[0003 增量写稿](../adr/0003-incremental-script-authoring.md)、[0004 镜号与写入冲突](../adr/0004-shot-identity-and-conflicts.md) |
-| 镜头与资产 | [0005 镜头内容与生成方式](../adr/0005-shot-content-and-inputs.md)、[0006 资产引用与角色造型](../adr/0006-asset-identity-and-looks.md) |
+| 镜头与资产 | [0005 镜头内容与生成方式](../adr/0005-shot-content-and-inputs.md)、[0006 资产引用、角色造型与场景视角](../adr/0006-asset-identity-and-looks.md) |
 | 剪辑与交付 | [0007 首次装配与严格修订](../adr/0007-independent-timeline-revisions.md)、[0008 配音、字幕与时间安排](../adr/0008-shared-playback-schedule.md) |
 | 生成与队列 | [0009 待处理清单与准入](../adr/0009-action-admission.md)、[0010 批次回执与在途去重](../adr/0010-generation-batch-receipts.md)、[0011 取消、重试与续跑](../adr/0011-generation-recovery.md)、[0012 版本选择与产物时效](../adr/0012-artifact-selection-and-currency.md) |
 | 供应商、模型与费用 | [0013 目录与供应商模型](../adr/0013-catalog-and-provider-models.md)、[0014 可分享的调用端点](../adr/0014-portable-endpoint-definitions.md)、[0015 模型选择与生效能力](../adr/0015-request-capabilities.md)、[0016 用量与费用估算](../adr/0016-usage-and-api-estimates.md)、[0029 决策模型与媒体评估](../adr/0029-dedicated-decision-media-evaluation.md) |
