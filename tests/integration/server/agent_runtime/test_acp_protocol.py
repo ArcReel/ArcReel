@@ -27,6 +27,7 @@ from server.agent_runtime.driver import (
     EngineInputNotSentError,
     EngineSessionSpec,
 )
+from server.agent_runtime.drivers import acp
 from server.agent_runtime.drivers.acp import AcpEngineDriver
 
 
@@ -1238,6 +1239,38 @@ async def test_interrupt_during_deferred_digest_cancels_unsent_prompt(tmp_path: 
     [prompt] = [m["params"]["prompt"] for m in methods if m["method"] == "session/prompt"]
     assert "retry" in json.dumps(prompt)
     assert "startup context" in json.dumps(prompt)
+
+
+async def test_interrupt_during_media_conversion_cancels_only_unsent_turn(tmp_path, monkeypatch):
+    stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
+    state_file = tmp_path / "state.json"
+    spec = _make_spec(tmp_path, stub, state_file=state_file)
+    started, release = threading.Event(), threading.Event()
+    convert = acp._content_to_acp_blocks
+
+    def delayed_conversion(*args, **kwargs):
+        started.set()
+        assert release.wait(timeout=10)
+        return convert(*args, **kwargs)
+
+    handle = await AcpEngineDriver().open_session(spec)
+    try:
+        await handle.start()
+        await handle.send_message("first", message_uuid="first")
+        await _collect_until_idle(handle)
+        monkeypatch.setattr(acp, "_content_to_acp_blocks", delayed_conversion)
+        await handle.send_message([{"type": "text", "text": "unsent"}], message_uuid="second")
+        assert await asyncio.to_thread(started.wait, 5)
+        await handle.interrupt()
+        release.set()
+        frames = await _collect_until_idle(handle)
+        assert [f["subtype"] for f in frames if f["type"] == "result"] == ["interrupted"]
+        assert [f["state"] for f in frames if f["type"] == "command_lifecycle"] == ["cancelled"]
+    finally:
+        release.set()
+        await handle.close()
+    methods = json.loads(state_file.read_text())["methods"]
+    assert [m["method"] for m in methods if m["method"] in {"session/prompt", "session/cancel"}] == ["session/prompt"]
 
 
 async def test_acp_native_compact_only_runs_as_a_prompt(tmp_path: Path) -> None:

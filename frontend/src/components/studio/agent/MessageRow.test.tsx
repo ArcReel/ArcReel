@@ -4,6 +4,7 @@ import { base64OfSize } from "@/test/image-data";
 import { stubImageCanvas } from "@/test/imageCanvas";
 import type { Turn } from "@/types";
 import { MAX_ENCODED_IMAGE_BYTES } from "@/utils/media/image-transcode";
+import { agentApi } from "@/api/agent";
 import { MessageRow } from "./MessageRow";
 
 const userTurn: Turn = {
@@ -55,12 +56,32 @@ describe("MessageRow", () => {
     ]);
   });
 
+  it("leaves text drags to the textarea and handles file drags", () => {
+    render(<MessageRow turn={userTurn} editable editing />);
+    const input = screen.getByLabelText("改写消息内容");
+    for (const dispatch of [fireEvent.dragOver, fireEvent.drop]) {
+      expect(dispatch(input, { dataTransfer: { types: ["text/plain"], files: [] } })).toBe(true);
+      expect(dispatch(input, { dataTransfer: { types: ["Files"], files: [] } })).toBe(false);
+    }
+  });
+
+  it("skips unsupported images before counting attachment slots", async () => {
+    const canvas = stubImageCanvas();
+    render(<MessageRow turn={userTurn} editable editing />);
+    const gifs = Array.from({ length: 5 }, () => new File(["gif"], "skip.gif", { type: "image/gif" }));
+    const png = new File(["png"], "keep.png", { type: "image/png" });
+    fireEvent.change(screen.getByLabelText("上传图片、音频或视频"), { target: { files: [...gifs, png] } });
+    expect(screen.getByRole("alert")).toHaveTextContent("暂不支持 GIF");
+    await act(() => canvas.decodes[0].finish({ width: 8, height: 8 }));
+    expect(screen.getByRole("img", { name: "编辑中的附件 1/1" })).toBeInTheDocument();
+  });
+
   it("keeps resend disabled until a newly selected image finishes loading", async () => {
     const canvas = stubImageCanvas();
     const onSubmitEdit = vi.fn();
     render(<MessageRow turn={imageTurn} editable editing onSubmitEdit={onSubmitEdit} />);
 
-    fireEvent.change(screen.getByLabelText("上传附件图片"), {
+    fireEvent.change(screen.getByLabelText("上传图片、音频或视频"), {
       target: { files: [new File(["new-image"], "new.png", { type: "image/png" })] },
     });
     expect(screen.getByRole("button", { name: "重新发送" })).toBeDisabled();
@@ -171,4 +192,25 @@ describe("MessageRow", () => {
       { data: "BBBB", media_type: "image/jpeg" },
     ]);
   });
+});
+
+it.each(["audio", "video"] as const)("按需预览 %s，改写消息保留附件引用", async type => {
+  const media: Turn = { ...userTurn, content: [{
+    type, name: "clip", attachment_id: "ref", media_type: type + "/mp4", size_bytes: 123, relative_path: "media.mp4", url: "/preview",
+  }] };
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:clip");
+  const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  const preview = vi.spyOn(agentApi, "previewAssistantMedia").mockResolvedValue(new Blob(["clip"]));
+  const submit = vi.fn();
+  const view = render(<MessageRow turn={media} editable />);
+  expect(preview).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "预览 clip" }));
+  expect((await screen.findByLabelText("clip")).tagName).toBe(type.toUpperCase());
+  view.rerender(<MessageRow turn={media} editing editable onSubmitEdit={submit} />);
+  fireEvent.click(screen.getByRole("button", { name: "重新发送" }));
+  expect(revoke).toHaveBeenCalledWith("blob:clip");
+  expect(submit).toHaveBeenCalledWith("u-1", "", [{ attachment_id: "ref" }]);
+  expect(screen.getByRole("button", { name: "移除 clip" })).toBeEnabled();
+  view.rerender(<MessageRow turn={media} editing editable submitting onSubmitEdit={submit} />);
+  expect(screen.queryByRole("button", { name: "移除 clip" })).not.toBeInTheDocument();
 });

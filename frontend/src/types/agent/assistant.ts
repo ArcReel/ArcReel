@@ -219,7 +219,22 @@ export interface ImagePayload {
   media_type: string;
 }
 
-export interface ContentBlock {
+export interface MediaAttachmentRef {
+  attachment_id: string;
+}
+
+export interface MediaAttachment extends MediaAttachmentRef {
+  kind: "audio" | "video";
+  name: string;
+  media_type: string;
+  size_bytes: number;
+  url: string;
+  relative_path: string;
+}
+
+export type MessageAttachment = ImagePayload | MediaAttachmentRef;
+
+export interface ContentBlock extends Partial<Omit<MediaAttachment, "kind">> {
   type:
     | "text"
     | "thinking"
@@ -232,6 +247,8 @@ export interface ContentBlock {
     | "agent_failure"
     | "compact_summary"
     | "wakeup_terminal_result"
+    | "audio"
+    | "video"
     | "image";
   text?: string;
   thinking?: string;
@@ -339,7 +356,7 @@ export interface QueuedMessage {
   revision: number;
 }
 
-export type QueuedMessageAction = "send" | "delete" | { position: number } | { text: string; images: ImagePayload[] };
+export type QueuedMessageAction = "send" | "delete" | { position: number } | { text: string; images: ImagePayload[]; attachments?: MediaAttachmentRef[] };
 
 export interface AcceptedMessageResponse {
   status: string;

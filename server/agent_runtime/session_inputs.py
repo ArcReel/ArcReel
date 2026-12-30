@@ -55,6 +55,23 @@ class SessionInputs:
         async with self._factory() as db:
             return await db.scalar(select(SessionInput).filter_by(session_id=sid, client_key=key))
 
+    async def persisted_session(self, sid: str | None, entry: dict[str, Any]) -> str | None:
+        """Recover an interrupted send, including a queue edit that reused its message ID."""
+        log = AgentSessionEventLogEntry
+        history = select(log.session_id, log.payload).where(
+            log.entry_type == "user",
+            log.payload["uuid"].as_string() == entry["uuid"],
+            log.session_id == sid if sid is not None else log.seq == 0,
+        )
+        queued = select(SessionInput.session_id, SessionInput.entry).where(
+            SessionInput.session_id == sid, SessionInput.id == entry["uuid"]
+        )
+        async with self._factory() as db:
+            for owner, stored in await db.execute(history.union_all(queued)):
+                if stored["content"] == entry["content"]:
+                    return owner
+        return None
+
     async def enqueue(self, sid: str, entry: dict[str, Any], key: str | None) -> SessionInput:
         async with self._factory() as db, db.begin():
             last = await db.scalar(

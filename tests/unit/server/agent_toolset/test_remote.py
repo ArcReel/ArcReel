@@ -4,10 +4,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from mcp.types import AudioContent
 from pydantic import BaseModel
 
 from lib.project.project_manager import ProjectManager
-from server.agent_toolset.declaration import READ_CHECK, ToolDeclaration, ToolRisk
+from server.agent_toolset.declaration import READ_CHECK, ToolAudio, ToolDeclaration, ToolRisk
 from server.agent_toolset.remote import remote_tool, resolve_project_scope
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem, ToolRequest
 
@@ -54,6 +55,7 @@ async def test_remote_tool_relativizes_problem_paths_and_leaves_success_intact(t
         domain_key="probe",
         handler=_handler,
         projection=lambda value: value,
+        audio=lambda _: [ToolAudio(b"wave", "audio/wav")],
     )
     tool = remote_tool(
         decl,
@@ -64,6 +66,7 @@ async def test_remote_tool_relativizes_problem_paths_and_leaves_success_intact(t
 
     failed = await tool.run({"project": "demo"})
     assert failed.is_error is True
+    assert len(failed.content) == 1
     assert failed.structured_content["problem"]["detail"] == "见 drafts/x.json"
     assert failed.structured_content["problem"]["action"] == "打开 drafts"
     assert failed.structured_content["problem"]["params"] == {
@@ -74,6 +77,7 @@ async def test_remote_tool_relativizes_problem_paths_and_leaves_success_intact(t
 
     succeeded = await tool.run({"project": "demo"})
     assert succeeded.is_error is False
+    assert succeeded.content[-1] == AudioContent(type="audio", data="d2F2ZQ==", mime_type="audio/wav")
     assert succeeded.structured_content["message"] == f"{project_dir}/drafts/x.json"
 
 

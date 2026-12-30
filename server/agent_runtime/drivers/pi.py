@@ -30,6 +30,7 @@ from lib.agent.protocols import validate_state_namespace
 from lib.catalog import query as catalog
 from lib.infra.async_thread import run_sync_transaction
 from lib.mcp_registry.models import RESERVED_MCP_SERVER_NAMES
+from server.agent_runtime.attachments import media_reference
 from server.agent_runtime.driver import (
     AccountLimitWindow,
     ApprovalRequest,
@@ -165,12 +166,15 @@ def build_pi_models_config(
         if entry is None:
             entry = catalog.find_entry(model_id, media_type="text", binding=catalog.binding_key(entry_binding, "text"))
         facts = entry.facts if entry and isinstance(entry.facts, TextFacts) else None
+        inputs = ["text"]
+        if facts is None or facts.image_input:
+            inputs.append("image")
         models.append(
             {
                 "id": model_id,
                 "name": model_id,
                 "reasoning": facts is None or facts.reasoning_efforts != (),
-                "input": ["text", "image"],
+                "input": inputs,
                 "contextWindow": entry.context_length if entry and entry.context_length else 128000,
                 "maxTokens": facts.max_output_tokens if facts and facts.max_output_tokens else 16384,
                 "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
@@ -263,6 +267,8 @@ def _split_content_for_pi(content: str | list[dict[str, Any]]) -> tuple[str, lis
             t = str(block.get("text") or "")
             if t:
                 texts.append(t)
+        elif btype in ("audio", "video"):
+            texts.append(media_reference(block))
         elif btype == "image":
             source = block.get("source")
             if isinstance(source, dict) and source.get("type") == "base64":

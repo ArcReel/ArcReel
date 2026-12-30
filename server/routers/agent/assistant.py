@@ -1,11 +1,13 @@
 """Assistant session APIs."""
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Generator
 from contextlib import contextmanager
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import FileResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic_core import PydanticCustomError
@@ -32,6 +34,7 @@ from lib.infra.api_errors import (
 )
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.project.focus import AssetTarget, EpisodeTarget, ShotTarget
+from server.agent_runtime.attachments import MediaAttachmentRef, UnsupportedMedia, UploadTooLarge
 from server.agent_runtime.driver import ApprovalResolution, CapabilityUnsupportedError, EngineAccountMismatchError
 from server.agent_runtime.failure_observation import build_startup_failure_observation
 from server.agent_runtime.models import ActiveSession, SessionMeta
@@ -144,7 +147,16 @@ class ImageAttachment(BaseModel):
 
 
 class ImageRequest(BaseModel):
+    attachments: list[MediaAttachmentRef] = Field(default_factory=list, max_length=MAX_IMAGES_PER_REQUEST)
     images: list[ImageAttachment] = Field(default_factory=list, max_length=MAX_IMAGES_PER_REQUEST)
+
+    @model_validator(mode="after")
+    def validate_attachment_count(self):
+        if len(self.images) + len(self.attachments) > MAX_IMAGES_PER_REQUEST:
+            raise ValueError("Too many attachments")
+        if len({ref.attachment_id for ref in self.attachments}) != len(self.attachments):
+            raise ValueError("Duplicate attachments")
+        return self
 
     @model_validator(mode="before")
     @classmethod
@@ -264,6 +276,42 @@ def _session_errors(
         ) from exc
 
 
+@router.post("/attachments")
+async def upload_attachment(
+    project_name: str, request: Request, name: str, _t: Translator, session_id: str | None = None
+):
+    service = get_assistant_service()
+    if session_id:
+        await _validate_session_ownership(service, session_id, project_name, _t)
+    media_type = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    try:
+        store = await service.attachment_store(project_name)
+        return await store.upload(name, media_type, session_id, request.stream())
+    except FileNotFoundError as exc:
+        raise NotFoundError("session_or_project_not_found") from exc
+    except UploadTooLarge as exc:
+        raise HTTPException(status_code=413) from exc
+    except UnsupportedMedia as exc:
+        raise HTTPException(status_code=415) from exc
+    except ValueError as exc:
+        raise BadRequestError("request_invalid") from exc
+
+
+@router.get("/attachments/{attachment_id}")
+async def preview_attachment(project_name: str, attachment_id: str):
+    try:
+        ref = MediaAttachmentRef(attachment_id=attachment_id)
+        store = await get_assistant_service().attachment_store(project_name)
+        info = await asyncio.to_thread(store.describe, ref)
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=404) from exc
+    return FileResponse(
+        store.project / info["relative_path"],
+        media_type=info["media_type"],
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
 @router.post("/sessions/send")
 async def send_message(
     project_name: str,
@@ -280,6 +328,8 @@ async def send_message(
                 "locale": get_locale(request),
                 "client_key": req.client_key,
             }
+            if req.attachments:
+                kwargs["attachments"] = req.attachments
             if req.title is not None:
                 kwargs["title"] = req.title
             if req.references:
@@ -386,6 +436,7 @@ async def rewrite_message(
                 anchor_entry_uuid=req.anchor_entry_uuid,
                 content=req.content,
                 images=req.images,
+                attachments=req.attachments,
                 locale=get_locale(request),
                 client_key=req.client_key,
             )
@@ -424,6 +475,7 @@ async def branch_from_summary(
                 content=req.content,
                 anchor_entry_uuid=req.anchor_entry_uuid,
                 images=req.images,
+                attachments=req.attachments,
                 locale=get_locale(request),
                 client_key=req.client_key,
             )
@@ -557,7 +609,7 @@ class QueuedMessageChange(ImageRequest):
 async def change_queued_message(
     project_name: str, session_id: str, message_id: str, body: QueuedMessageChange, _t: Translator
 ):
-    if body.text is None and body.position is None:
+    if body.text is None and (body.position is None or body.attachments):
         raise BadRequestError("request_invalid")
     return await _act_on_queued_message(
         project_name,
@@ -568,6 +620,7 @@ async def change_queued_message(
             message_id,
             text=body.text,
             images=body.images,
+            attachments=body.attachments,
             position=body.position,
             revision=body.revision,
         ),

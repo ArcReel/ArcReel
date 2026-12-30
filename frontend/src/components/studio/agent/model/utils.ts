@@ -1,4 +1,4 @@
-import type { ImagePayload, Turn } from "@/types";
+import type { ImagePayload, MediaAttachment, Turn } from "@/types";
 
 
 export const TERMINAL_SESSION_STATUSES = new Set(["completed", "error", "interrupted"]);
@@ -33,6 +33,17 @@ export function turnImageAttachments(turn: Turn): ImagePayload[] {
 }
 
 
+export function turnMediaAttachments(turn: Turn): MediaAttachment[] {
+  return (turn.content ?? []).flatMap(block => {
+    if ((block.type !== "audio" && block.type !== "video") || !block.attachment_id || !block.url ||
+      !block.media_type || !block.name || !block.relative_path || !block.size_bytes) return [];
+    return [{
+      kind: block.type, attachment_id: block.attachment_id, media_type: block.media_type,
+      name: block.name, size_bytes: block.size_bytes, relative_path: block.relative_path, url: block.url,
+    }];
+  });
+}
+
 export function canEditUserTurn(
   turn: Turn,
   context: {
@@ -44,7 +55,7 @@ export function canEditUserTurn(
   if (turn.type !== "user") return false;
   if (!turn.uuid) return false;
   if ((turn.content ?? []).some((block) => block.type === "question_answer")) return false;
-  if (!turnPlainText(turn).trim() && turnImageAttachments(turn).length === 0) return false;
+  if (!turnPlainText(turn).trim() && turnImageAttachments(turn).length === 0 && turnMediaAttachments(turn).length === 0) return false;
   if (context.hasPendingQuestion) return false;
   if (context.isSending) return false;
   if (context.hasQueuedMessages) return false;

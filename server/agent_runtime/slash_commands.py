@@ -12,7 +12,7 @@ def parse_compact_command(
     if allow_instructions is None:
         allow_instructions = engine_kind != "codex"
     if isinstance(content, list):
-        if any(block.get("type") == "image" for block in content):
+        if any(block.get("type") in ("image", "audio", "video") for block in content):
             return False, None
         content = "\n".join(str(block.get("text") or "") for block in content if block.get("type") == "text")
     parts = content.split(maxsplit=1)

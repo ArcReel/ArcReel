@@ -96,7 +96,9 @@ _ENTRY_FIELDS = frozenset(
     }
 )
 _FACT_FIELDS: Mapping[MediaType, frozenset[str]] = {
-    "text": frozenset({"image_input", "structured_output", "max_output_tokens", "reasoning_efforts"}),
+    "text": frozenset(
+        {"image_input", "audio_input", "video_input", "structured_output", "max_output_tokens", "reasoning_efforts"}
+    ),
     "image": frozenset(
         {
             "text_to_image",
@@ -377,6 +379,8 @@ class CatalogReader:
             case "text":
                 return TextFacts(
                     image_input=self.flag_value(data, "image_input", path),
+                    audio_input=self.flag_value(data, "audio_input", path),
+                    video_input=self.flag_value(data, "video_input", path),
                     structured_output=self.flag_value(data, "structured_output", path),
                     max_output_tokens=self.positive_int(data, "max_output_tokens", path),
                     reasoning_efforts=self.optional_reasoning_efforts(data, "reasoning_efforts", path),

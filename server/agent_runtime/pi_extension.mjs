@@ -337,7 +337,7 @@ function normalizeMcpResult(result) {
       content.push({ type: "text", text: item.text });
     } else if (item.type === "image" && typeof item.data === "string") {
       content.push({
-        type: "image",
+        type: item.type,
         data: item.data,
         mimeType: item.mimeType || "image/png",
       });

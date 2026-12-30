@@ -27,6 +27,7 @@ from lib.agent.session_config import claude_reasoning_cli_args
 from lib.db.models.agent import Agent
 from lib.infra.async_thread import run_sync_transaction
 from lib.mcp_registry.models import RESERVED_MCP_SERVER_NAMES
+from server.agent_runtime.attachments import media_reference
 from server.agent_runtime.driver import (
     AccountLimitWindow,
     ApprovalRequest,
@@ -782,11 +783,17 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
     ) -> InputReceipt:
         if priority == "now" and is_non_steerable_command(content):
             raise EngineInputNotSentError("Claude Code /compact cannot steer into an active turn")
+        wire_content = translate_skill_command(content, engine_kind="claude_code")
+        if isinstance(wire_content, list):
+            wire_content = [
+                {"type": "text", "text": media_reference(block)} if block.get("type") in ("audio", "video") else block
+                for block in wire_content
+            ]
         frame: dict[str, Any] = {
             "type": "user",
             "message": {
                 "role": "user",
-                "content": translate_skill_command(content, engine_kind="claude_code"),
+                "content": wire_content,
             },
             "parent_tool_use_id": None,
             "uuid": message_uuid,

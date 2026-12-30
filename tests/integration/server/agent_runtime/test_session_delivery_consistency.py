@@ -1,4 +1,6 @@
 import asyncio
+import json
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,7 +13,8 @@ from sqlalchemy import text
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.repositories.task_repo import TaskRepository
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
-from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution
+from server.agent_runtime.attachments import MediaAttachmentRef
+from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution, EngineInputNotSentError
 from server.agent_runtime.fake_driver import FakeEngineDriver, FakeTurnContext
 from server.agent_runtime.models import LiveMessage
 from server.agent_runtime.session_manager import QueuedMessageNotFoundError, UnrecordedMessageError
@@ -73,6 +76,74 @@ async def reject_user_writes(factory):
         "CREATE TRIGGER fail_user BEFORE INSERT ON agent_session_event_log WHEN NEW.entry_type = 'user' "
         "BEGIN SELECT RAISE(ABORT, 'rejected user entry'); END",
     )
+
+
+@pytest.mark.parametrize("failure", [RuntimeError, asyncio.CancelledError, EngineInputNotSentError])
+async def test_media_follows_persisted_message_after_send_failure(conversation, monkeypatch, failure):
+    sid, first, service, _, _ = conversation
+    async with service.session_manager.stream_messages(sid) as stream:
+        finish_turn(first)
+        await wait_message(stream, "runtime_status", status="completed")
+
+    async def chunks():
+        yield b"clip"
+
+    async def fail_send(*args, **kwargs):
+        raise failure()
+
+    store = await service.attachment_store("demo")
+    upload = await store.upload("clip.wav", "audio/wav", None, chunks())
+    ref = MediaAttachmentRef(attachment_id=upload["attachment_id"])
+    folder = store.root / ref.attachment_id
+    os.utime(folder / "pending", (1, 1))
+    monkeypatch.setattr(first.handle, "send_message", fail_send)
+    with pytest.raises(failure):
+        await service.send_or_create("demo", "listen", session_id=sid, attachments=[ref], client_key="clip")
+
+    if failure is EngineInputNotSentError:
+        assert await service.event_log_store.find_by_client_key(sid, "clip") is None
+        assert (folder / "pending").exists()
+        return
+    assert (folder / "attached").exists()
+    assert json.loads((folder / "metadata.json").read_text())["session_id"] == sid
+    # Replay repairs pending or interrupted uploads using only the stored message.
+    marker = "pending" if failure is RuntimeError else "reserved"
+    (folder / "attached").rename(folder / marker)
+    replay = await service.send_or_create("demo", "listen", session_id=sid, client_key="clip")
+    assert replay["entry"]["content"][0]["attachment_id"] == ref.attachment_id
+    await store.upload("next.wav", "audio/wav", sid, chunks())
+    assert (folder / "attached").exists()
+    assert (store.project / upload["relative_path"]).read_bytes() == b"clip"
+
+
+@pytest.mark.parametrize("queued", [False, True])
+async def test_cancelled_media_send_recovers_persisted_owner_without_client_key(conversation, monkeypatch, queued):
+    sid, _, service, driver, _ = conversation
+    store = await service.attachment_store("demo")
+
+    async def chunks():
+        yield b"clip"
+
+    upload = await store.upload("clip.wav", "audio/wav", None, chunks())
+    ref = MediaAttachmentRef(attachment_id=upload["attachment_id"])
+    if queued:
+        inputs = service.session_manager.inputs
+        enqueue = inputs.enqueue
+
+        async def cancel_after_commit(*args):
+            await enqueue(*args)
+            raise asyncio.CancelledError
+
+        monkeypatch.setattr(inputs, "enqueue", cancel_after_commit)
+    else:
+        driver.fail_next_send = asyncio.CancelledError()
+
+    with pytest.raises(asyncio.CancelledError):
+        await service.send_or_create("demo", "listen", session_id=sid if queued else None, attachments=[ref])
+    owner = sid if queued else driver.opened_specs[-1].session_id
+    folder = store.root / ref.attachment_id
+    assert (folder / "attached").exists()
+    assert json.loads((folder / "metadata.json").read_text())["session_id"] == owner
 
 
 async def test_interrupted_turn_withdraws_outstanding_engine_approval(conversation):

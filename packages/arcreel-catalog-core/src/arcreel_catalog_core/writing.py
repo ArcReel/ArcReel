@@ -28,6 +28,10 @@ def _facts(facts: ModelFacts) -> dict[str, object]:
     match facts:
         case TextFacts():
             raw: dict[str, object] = {"image_input": facts.image_input, "structured_output": facts.structured_output}
+            if facts.audio_input:
+                raw["audio_input"] = True
+            if facts.video_input:
+                raw["video_input"] = True
             if facts.max_output_tokens is not None:
                 raw["max_output_tokens"] = facts.max_output_tokens
             if facts.reasoning_efforts is not None:

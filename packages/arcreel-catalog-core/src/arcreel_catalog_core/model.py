@@ -18,6 +18,8 @@ class TextFacts:
     structured_output: bool = False
     max_output_tokens: int | None = None
     reasoning_efforts: tuple[str, ...] | None = None
+    audio_input: bool = False
+    video_input: bool = False
 
 
 @dataclass(frozen=True)

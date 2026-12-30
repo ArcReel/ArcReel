@@ -30,6 +30,7 @@ from lib.db.models.agent import Agent
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.mcp_registry.models import RESERVED_MCP_SERVER_NAMES
+from server.agent_runtime.attachments import media_reference
 from server.agent_runtime.driver import (
     AccountLimitWindow,
     ApprovalRequest,
@@ -384,6 +385,8 @@ def _content_to_codex_inputs(content: str | list[dict[str, Any]]) -> list[dict[s
             text = str(block.get("text") or "")
             if text:
                 items.append({"type": "text", "text": text})
+        elif btype in ("audio", "video"):
+            items.append({"type": "text", "text": media_reference(block)})
         elif btype == "image":
             source = block.get("source")
             if isinstance(source, dict) and source.get("type") == "base64":

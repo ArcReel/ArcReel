@@ -3,8 +3,7 @@
 结构化结果只有一份：成功为 ``{domain_key: 值}``（声明带 ``projection`` 时由它给出），失败为
 ``{"problem": {code, detail, action?, params?}}``。
 文本块为「摘要（如有）+ 这份结构化结果的 JSON」；内嵌宿主把文本块写进 content，远程宿主和声明了输出模型的内嵌工具另把
-结构化结果写进 ``structuredContent``。声明带 ``images`` 时，图片作为 MCP 图片内容块排在文本块之后，
-两宿主相同。
+结构化结果写进 ``structuredContent``。两宿主都把图片和音频排在文本块之后。
 """
 
 import json
@@ -13,7 +12,7 @@ from typing import Any
 
 from lib.infra.logging_utils import redact_url_credentials
 from lib.project.project_migration_failure import MIGRATION_FAILURE_CODE
-from server.agent_toolset.declaration import AgentToolDeclaration, ToolDeclaration, ToolImage
+from server.agent_toolset.declaration import AgentToolDeclaration, ToolAudio, ToolDeclaration, ToolImage
 from server.services.runtime import ToolOutcome, ToolProblem, json_value
 
 
@@ -42,6 +41,7 @@ class ToolEnvelope:
     texts: tuple[str, ...]
     is_error: bool
     images: tuple[ToolImage, ...] = ()
+    audio: tuple[ToolAudio, ...] = ()
 
 
 def problem_summary(problem: ToolProblem) -> str | None:
@@ -50,6 +50,7 @@ def problem_summary(problem: ToolProblem) -> str | None:
 
 def encode_outcome(declaration: AgentToolDeclaration, outcome: ToolOutcome[Any]) -> ToolEnvelope:
     images: tuple[ToolImage, ...] = ()
+    audio: tuple[ToolAudio, ...] = ()
     if outcome.problem is not None:
         structured = {"problem": outcome.problem.model_dump(mode="json")}
         summary = problem_summary(outcome.problem)
@@ -66,6 +67,8 @@ def encode_outcome(declaration: AgentToolDeclaration, outcome: ToolOutcome[Any])
         is_error = scoped.is_error(value) if scoped is not None and scoped.is_error is not None else False
         if scoped is not None and scoped.images is not None:
             images = tuple(scoped.images(value))
+        if scoped is not None and scoped.audio is not None:
+            audio = tuple(scoped.audio(value))
     structured = _redact_urls_deep(structured)
     if summary is not None:
         summary = redact_url_credentials(summary)
@@ -75,6 +78,7 @@ def encode_outcome(declaration: AgentToolDeclaration, outcome: ToolOutcome[Any])
         texts=(summary, encoded) if summary else (encoded,),
         is_error=is_error,
         images=images,
+        audio=audio,
     )
 
 

@@ -11,7 +11,7 @@ import type { AgentComposerHandle } from "./agent/AgentComposer";
 import { AgentDock } from "./agent/AgentDock";
 import { voidCall } from "@/utils/async";
 import { composerDraftKey, useAssistantStore, type DraftRef } from "@/stores/assistant-store";
-import type { ContentBlock, ImagePayload, Turn } from "@/types";
+import type { ContentBlock, MessageAttachment, Turn } from "@/types";
 import { useStudio, useStudioAgent } from "./studio-context";
 import { NEW_SESSION } from "./agent/useStudioSessionRoute";
 import type { StudioLocation } from "./studio-location";
@@ -96,7 +96,7 @@ function AgentPanelBody({ drawer }: { drawer: boolean }) {
 
   const { rewriteMessage } = agent;
   const handleSubmitEdit = useCallback(
-    (id: string, text: string, images: ImagePayload[]) => voidCall(rewriteMessage(id, text, images)),
+    (id: string, text: string, files: MessageAttachment[]) => voidCall(rewriteMessage(id, text, files)),
     [rewriteMessage],
   );
   const handleRetryStartup = useCallback(() => composer.current?.send(), []);

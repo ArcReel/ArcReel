@@ -6,11 +6,13 @@ import { Button } from "@/components/ui/button";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type { QueuedMessage, QueuedMessageAction } from "@/types";
 import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
+import { messageFiles } from "@/api/agent";
 import { MessageEditor } from "./MessageEditor";
 import { voidCall } from "@/utils/async";
 import { isCompactCommand } from "@/utils/agent/slash-commands";
 import { dismissOnEscape, dismissOnFocusLeave, keepFocusInside } from "@/utils/inline-confirm";
-import { turnImageAttachments, turnPlainText } from "./model/utils";
+import { ChatMedia } from "./ChatMedia";
+import { turnImageAttachments, turnMediaAttachments, turnPlainText } from "./model/utils";
 
 
 interface AgentQueuedTrayProps {
@@ -91,9 +93,10 @@ function QueuedMessageItem({
   };
   const pending = message.state === "queued";
   const text = turnPlainText({ type: "user", content: message.content }).trim();
+  const media = turnMediaAttachments({ type: "user", content: message.content });
   const imageCount = message.content.filter((block) => block.type === "image").length;
   const engineKind = useAssistantStore((s) => s.sessionConfig?.engine_kind);
-  const mustWait = running && imageCount === 0 && isCompactCommand(text, engineKind);
+  const mustWait = running && imageCount === 0 && !media.length && isCompactCommand(text, engineKind);
   const confirmingDelete = pending && deleteTarget?.revision === message.revision;
   const deleteRef = useRef<HTMLButtonElement>(null);
   const cancelDeleteRef = useRef<HTMLButtonElement>(null);
@@ -119,9 +122,10 @@ function QueuedMessageItem({
           queued
           initialText={turnPlainText(turn)}
           initialImages={turnImageAttachments(turn)}
+          initialMedia={turnMediaAttachments(turn)}
           submitting={busy}
           canSubmit={editing.revision === message.revision}
-          onSubmit={(text, images) => act({ text, images })}
+          onSubmit={(text, files) => act({ text, ...messageFiles(files) })}
           onCancel={() => setEditing(null)}
         />
         {editing.revision !== message.revision && <p role="alert" className="text-xs text-warn">{t("queued_message_changed")}</p>}
@@ -134,6 +138,7 @@ function QueuedMessageItem({
       <Clock aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
       <div className="min-w-20 flex-1">
         {text && <p className="line-clamp-2 whitespace-pre-wrap break-words">{text}</p>}
+        <ChatMedia media={media} />
         {imageCount > 0 && <p className="text-muted-foreground">{t("queued_message_images", { count: imageCount })}</p>}
       </div>
       {confirmingDelete ? (

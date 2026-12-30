@@ -3,8 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import userEvent from "@testing-library/user-event";
 import { useProjectsStore } from "@/stores/projects-store";
+import { createDeferred } from "@/test/deferred";
 import { stubImageCanvas } from "@/test/imageCanvas";
 import { makeNarrationSegment } from "@/test/factories";
+import { agentApi } from "@/api/agent";
 import { API } from "@/api";
 import { useAssistantStore, type DraftRef } from "@/stores/assistant-store";
 import { AgentComposer } from "./AgentComposer";
@@ -34,6 +36,53 @@ describe("AgentComposer 草稿", () => {
   beforeEach(() => {
     useAssistantStore.setState(useAssistantStore.getInitialState(), true);
     vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [], provider_groups: [], favorites: [] });
+  });
+
+  it.each(["picker", "drop", "paste"])("通过 %s 上传音视频，完成后只发送附件 ID", async (source) => {
+    useProjectsStore.setState({ currentProjectName: "demo" });
+    useAssistantStore.setState({ currentSessionId: "s" });
+    const send = vi.fn().mockResolvedValue(true);
+    const file = source === "drop" ? new File(["video"], "shot.mp4", { type: "video/mp4" })
+      : new File(["audio"], "take.wav", { type: "audio/wav" });
+    const pending = createDeferred<Awaited<ReturnType<typeof agentApi.uploadAssistantMedia>>>();
+    const upload = vi.spyOn(agentApi, "uploadAssistantMedia").mockImplementation((_p, _s, _f, _signal, progress) => {
+      progress(40);
+      return pending.promise;
+    });
+    render(composer("demo:s", null, send));
+    const input = screen.getByRole("combobox", { name: "Agent 输入" });
+    if (source === "paste") fireEvent.paste(input, { clipboardData: { items: [{ type: file.type, getAsFile: () => file }] } });
+    if (source === "drop") fireEvent.drop(input, { dataTransfer: { files: [file] } });
+    if (source === "picker") fireEvent.change(screen.getByLabelText("上传图片、音频或视频"), { target: { files: [file] } });
+    expect(upload).toHaveBeenCalledWith("demo", "s", file, expect.any(AbortSignal), expect.any(Function));
+    expect(screen.getByRole("progressbar")).toHaveValue(40);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(send).not.toHaveBeenCalled();
+    await act(async () => pending.resolve({
+      attachment_id: "ref", kind: source === "drop" ? "video" : "audio", name: file.name,
+      media_type: file.type, size_bytes: file.size, relative_path: "media", url: "/preview",
+    }));
+    expect(screen.getByRole("button", { name: "预览 " + file.name })).toBeEnabled();
+    await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); });
+    expect(send).toHaveBeenCalledWith("", [{ attachment_id: "ref" }]);
+    expect(screen.queryByText(file.name)).not.toBeInTheDocument();
+  });
+
+  it("上传失败显示文件名，切换会话取消未完成的上传", async () => {
+    useProjectsStore.setState({ currentProjectName: "demo" });
+    const upload = vi.spyOn(agentApi, "uploadAssistantMedia")
+      .mockRejectedValueOnce(new Error("network"))
+      .mockReturnValueOnce(createDeferred<never>().promise);
+    const view = renderComposer();
+    const add = () => fireEvent.change(screen.getByLabelText("上传图片、音频或视频"), {
+      target: { files: [new File(["clip"], "draft.mp4", { type: "video/mp4" })] },
+    });
+    add();
+    expect(await screen.findByRole("alert")).toHaveTextContent("draft.mp4");
+    add();
+    view.rerender(composer("demo:other"));
+    expect(upload.mock.calls[1][3].aborted).toBe(true);
+    expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
   });
 
   it.each([undefined, "[instructions]"])("选择 /compact 后按回车只发送一次，参数提示为 %s", async (hint) => {
@@ -124,7 +173,7 @@ describe("AgentComposer 草稿", () => {
     expect(await screen.findAllByRole("option")).toHaveLength(1);
     await user.keyboard("{Enter}");
     expect(screen.getAllByTestId("studio-agent-draft-ref")).toHaveLength(2);
-    await user.click(screen.getByRole("button", { name: "添加图片或引用" }));
+    await user.click(screen.getByRole("button", { name: "添加附件或引用" }));
     await user.click(await screen.findByRole("menuitem", { name: "引用项目内容" }));
     expect(await screen.findAllByRole("option")).toHaveLength(4);
     await user.click(screen.getByRole("option", { name: /Tea/ }));
@@ -144,7 +193,7 @@ describe("AgentComposer 草稿", () => {
     await user.clear(input);
     await user.type(input, "修改雨夜");
     (input as HTMLTextAreaElement).setSelectionRange(2, 2);
-    await user.click(screen.getByRole("button", { name: "添加图片或引用" }));
+    await user.click(screen.getByRole("button", { name: "添加附件或引用" }));
     await user.click(await screen.findByRole("menuitem", { name: "引用项目内容" }));
     await user.click(await screen.findByRole("option", { name: /Park/ }));
     expect(input).toHaveValue("修改 雨夜");

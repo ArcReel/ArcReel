@@ -1,5 +1,5 @@
 import { ApiRequestError } from "@/api";
-import type { AttachedImage } from "@/hooks/useImageAttachments";
+import { attachmentToImagePayload, type ComposerAttachment } from "@/hooks/useImageAttachments";
 import type {
   AgentSessionConfig,
   AgentSessionDefaultsResponse,
@@ -203,11 +203,8 @@ export function buildDraftSessionConfigArg(draftConfig: AgentSessionConfig | nul
   };
 }
 
-export function toImagePayloads(images?: AttachedImage[]) {
-  return images?.map((img) => ({
-    data: img.dataUrl.split(",")[1] ?? "",
-    media_type: img.mimeType,
-  }));
+export function toMessageAttachments(files?: ComposerAttachment[]) {
+  return files?.map(file => "attachment_id" in file ? file : attachmentToImagePayload(file));
 }
 
 export function buildOptimisticNewSession(

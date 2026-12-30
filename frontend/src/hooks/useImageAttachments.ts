@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { ImagePayload } from "@/types";
+import type { ImagePayload, MediaAttachmentRef } from "@/types";
 import { uid } from "@/utils/id";
 import {
   dataUrlByteLength,
@@ -30,6 +30,8 @@ export interface AttachedImage {
   dataUrl: string;
   mimeType: string;
 }
+
+export type ComposerAttachment = AttachedImage | MediaAttachmentRef;
 
 interface PendingAppendTranscode {
   kind: "append";
@@ -92,6 +94,13 @@ export function attachmentToImagePayload(image: AttachedImage): ImagePayload {
     data: separatorIndex >= 0 ? image.dataUrl.slice(separatorIndex + 1) : "",
     media_type: image.mimeType,
   };
+}
+
+export function imageFileError(file: File) {
+  if (file.type === "image/gif") return "image_gif_unsupported_hint";
+  if (file.size > MAX_IMAGE_FILE_BYTES) return "image_too_large_hint";
+  if (!file.size) return "image_unreadable_hint";
+  return null;
 }
 
 export function useImageAttachments(initialImages: AttachedImage[] | (() => AttachedImage[]) = []) {
@@ -184,12 +193,9 @@ export function useImageAttachments(initialImages: AttachedImage[] | (() => Atta
     const generation = generationRef.current;
     const imageFiles = files.filter((file) => {
       if (!file.type.startsWith("image/")) return false;
-      if (file.type === "image/gif") {
-        setError(t("image_gif_unsupported_hint", { name: file.name }));
-        return false;
-      }
-      if (file.size <= MAX_IMAGE_FILE_BYTES) return true;
-      setError(t("image_too_large_hint", { name: file.name }));
+      const hint = imageFileError(file);
+      if (!hint) return true;
+      setError(t(hint, { name: file.name }));
       return false;
     });
     const remainingCapacity = Math.max(

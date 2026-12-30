@@ -67,3 +67,17 @@ it("Codex 带参数的 /compact 可插话", () => {
   expect(screen.getByRole("button", { name: "插话" })).toBeEnabled();
   act(() => state.setSessionConfig(state.sessionConfig));
 });
+
+it("排队消息可预览音视频，编辑时只移除选中的附件", async () => {
+  const { message, action } = tray();
+  const content: QueuedMessage["content"] = (["audio", "video"] as const).map(type => ({
+    type, name: type, attachment_id: type, media_type: type + "/mp4", size_bytes: 123, relative_path: "media.mp4", url: "/preview",
+  }));
+  const queued = { ...message, content };
+  act(() => useAssistantStore.getState().upsertQueuedMessage(queued));
+  for (const name of ["audio", "video"]) expect(screen.getByRole("button", { name: "预览 " + name })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+  fireEvent.click(screen.getByRole("button", { name: "移除 audio" }));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "保存" })); });
+  expect(action).toHaveBeenCalledWith(queued, { text: "", images: [], attachments: [{ attachment_id: "video" }] });
+});
