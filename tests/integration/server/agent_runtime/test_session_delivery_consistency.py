@@ -106,9 +106,10 @@ async def test_media_follows_persisted_message_after_send_failure(conversation, 
         return
     assert (folder / "attached").exists()
     assert json.loads((folder / "metadata.json").read_text())["session_id"] == sid
-    # A replay must also recover an upload left pending by an older server.
-    (folder / "attached").rename(folder / "pending")
-    replay = await service.send_or_create("demo", "listen", session_id=sid, attachments=[ref], client_key="clip")
+    # Replay repairs pending or interrupted uploads using only the stored message.
+    marker = "pending" if failure is RuntimeError else "reserved"
+    (folder / "attached").rename(folder / marker)
+    replay = await service.send_or_create("demo", "listen", session_id=sid, client_key="clip")
     assert replay["entry"]["content"][0]["attachment_id"] == ref.attachment_id
     await store.upload("next.wav", "audio/wav", sid, chunks())
     assert (folder / "attached").exists()

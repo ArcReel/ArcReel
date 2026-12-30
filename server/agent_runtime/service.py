@@ -30,11 +30,11 @@ from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from lib.generation.generation_queue import get_generation_queue
 from lib.i18n import DEFAULT_LOCALE, _
-from lib.infra.async_thread import run_sync_transaction
+from lib.infra.async_thread import run_sync_transaction, settle_transaction
 from lib.infra.data_root_layout import DataRootLayout
 from lib.project.focus import AssetTarget, EpisodeTarget, ShotTarget
 from lib.project.project_manager import ProjectManager, find_episode
-from server.agent_runtime.attachments import AttachmentBatch, AttachmentStore, MediaAttachmentRef
+from server.agent_runtime.attachments import AttachmentBatch, AttachmentStore, MediaAttachmentRef, media_reference
 from server.agent_runtime.cli_manager import get_explicit_cli_paths_from_settings
 from server.agent_runtime.driver import (
     ApprovalResolution,
@@ -563,9 +563,27 @@ class AssistantService:
         try:
             await run_sync_transaction(store.reserve, attachments, batch, inherited)
             yield batch
-            accepted = True
+            accepted = batch.entry is not None
         finally:
-            await run_sync_transaction(batch.finish, accepted)
+            if batch.reserved:
+                await settle_transaction(self._finish_media(batch, accepted))
+
+    async def _finish_media(self, batch: AttachmentBatch, accepted: bool) -> None:
+        if not accepted and batch.entry is not None:
+            batch.session_id = await self.session_manager.inputs.persisted_session(batch.session_id, batch.entry)
+            accepted = batch.session_id is not None
+        await asyncio.to_thread(batch.finish, accepted)
+
+    async def _restore_accepted_media(self, project_name: str, session_id: str, accepted: dict[str, Any]) -> None:
+        message = accepted.get("entry") or accepted.get("queued_message") or {}
+        ids = {
+            block["attachment_id"]
+            for block in message.get("content", [])
+            if isinstance(block, dict) and isinstance(block.get("attachment_id"), str)
+        }
+        if ids:
+            store = await self.attachment_store(project_name)
+            await run_sync_transaction(store.restore_accepted, session_id, ids)
 
     def _prepare_content(
         self,
@@ -600,8 +618,13 @@ class AssistantService:
         return blocks
 
     @staticmethod
-    def _build_user_log_entry(content: str | list[dict[str, Any]]) -> dict[str, Any]:
-        return build_user_entry([{"type": "text", "text": content}] if isinstance(content, str) else content)
+    def _build_user_log_entry(
+        content: str | list[dict[str, Any]], batch: AttachmentBatch | None = None
+    ) -> dict[str, Any]:
+        entry = build_user_entry([{"type": "text", "text": content}] if isinstance(content, str) else content)
+        if batch is not None:
+            batch.entry = entry
+        return entry
 
     async def send_or_create(
         self,
@@ -641,6 +664,7 @@ class AssistantService:
                 if client_key is not None:
                     existing_accepted = await self.session_manager.find_accepted_message(session_id, client_key)
                     if existing_accepted is not None:
+                        await self._restore_accepted_media(project_name, session_id, existing_accepted)
                         return self._accepted_response(session_id, existing_accepted)
                 meta = await self._ensure_session_config_initialized(meta)
                 async with self._media(project_name, session_id, attachments) as batch:
@@ -654,7 +678,7 @@ class AssistantService:
                         title=explicit_title or extract_title_from_content(content),
                         meta=meta,
                         locale=locale,
-                        user_entry=self._build_user_log_entry(prompt),
+                        user_entry=self._build_user_log_entry(prompt, batch),
                         episode_id=episode_id,
                         client_key=client_key,
                     )
@@ -712,6 +736,7 @@ class AssistantService:
                     self._new_session_client_keys.pop(client_key, None)
             elif await self._new_session_matches_project(mapped_session_id, project_name):
                 self._record_new_session_client_key(client_key, mapped_session_id)
+                await self._restore_accepted_media(project_name, mapped_session_id, {"entry": entry})
                 return {"status": "accepted", "session_id": mapped_session_id, "entry": entry, "queued_message": None}
         recovered = await self.event_log_store.find_new_session_by_client_key(client_key)
         if recovered is None:
@@ -721,6 +746,7 @@ class AssistantService:
             return None
         if self._new_session_client_keys.get(client_key) in (None, session_id):
             self._record_new_session_client_key(client_key, session_id)
+        await self._restore_accepted_media(project_name, session_id, {"entry": entry})
         return {"status": "accepted", "session_id": session_id, "entry": entry, "queued_message": None}
 
     async def _new_session_matches_project(self, session_id: str, project_name: str) -> bool:
@@ -839,7 +865,7 @@ class AssistantService:
                 prompt,
                 locale=locale,
                 title=explicit_title or extract_title_from_content(content),
-                user_entry=self._build_user_log_entry(prompt),
+                user_entry=self._build_user_log_entry(prompt, batch),
                 episode_id=episode_id,
                 client_key=client_key,
                 source_kind=config.source_kind,
@@ -969,6 +995,7 @@ class AssistantService:
                 branched = await self._branch_or_reject(session_id, anchor_entry_uuid)
 
             new_session_id = branched.session_id
+            batch.session_id = new_session_id
             try:
                 new_meta = await self.meta_store.get(new_session_id)
                 assert new_meta is not None
@@ -984,13 +1011,12 @@ class AssistantService:
                     engine_prompt,
                     meta=new_meta,
                     locale=locale,
-                    user_entry=self._build_user_log_entry(prompt),
+                    user_entry=self._build_user_log_entry(prompt, batch),
                     client_key=client_key,
                     resumable=branched.resumable,
                     fork_from_thread_id=branched.fork_from_thread_id,
                     fork_anchor_uuid=branched.fork_anchor_uuid,
                 )
-                batch.session_id = new_session_id
             except BaseException:
                 # Once dispatched, losing the response must not permit a second branch.
                 if client_key and await self.event_log_store.find_by_client_key(new_session_id, client_key):
@@ -1061,16 +1087,24 @@ class AssistantService:
                 continue
             raw_content = entry.get("content")
             text_parts: list[str] = []
+            media: list[str] = []
             if isinstance(raw_content, str):
                 text_parts.append(raw_content)
             elif isinstance(raw_content, list):
                 for block in raw_content:
-                    if isinstance(block, dict) and block.get("type") == "text":
+                    if not isinstance(block, dict):
+                        continue
+                    if (
+                        block.get("type") in ("audio", "video")
+                        and {"relative_path", "media_type", "size_bytes"} <= block.keys()
+                    ):
+                        media.append(media_reference(block))
+                    elif block.get("type") == "text":
                         txt = str(block.get("text") or "").strip()
                         if txt:
                             text_parts.append(txt)
             snippet = " ".join(" ".join(text_parts).split()).strip()
-            if not snippet:
+            if not snippet and not media:
                 continue
             if len(snippet) > 400:
                 snippet = snippet[:399] + "…"
@@ -1078,7 +1112,8 @@ class AssistantService:
                 "summary_branch_speaker_user" if etype == "user" else "summary_branch_speaker_assistant",
                 locale=locale,
             )
-            summary_lines.append(f"- {speaker}: {snippet}")
+            summary = "\n".join(filter(None, [snippet, *media]))
+            summary_lines.append(f"- {speaker}: {summary}")
         summary_lines = summary_lines[-self._SUMMARY_BRANCH_MAX_LINES :]
 
         summary_body = "\n".join(summary_lines) if summary_lines else _("summary_branch_empty", locale=locale)
@@ -1119,6 +1154,7 @@ class AssistantService:
 
         combined_text = self._handoff_text(selected, session_id, content, locale)
         async with self._media(project_name, session_id, attachments) as batch:
+            batch.session_id = None
             prompt = self._prepare_content(combined_text, images, media=batch.blocks)
             display_title = (meta.title or _("summary_branch_default_title", locale=locale))[:72]
 
@@ -1126,7 +1162,7 @@ class AssistantService:
                 project_name,
                 prompt,
                 locale=locale,
-                user_entry=self._build_user_log_entry(prompt),
+                user_entry=self._build_user_log_entry(prompt, batch),
                 client_key=client_key,
                 source_kind=meta.source_kind,
                 agent_id=meta.agent_id,
@@ -1162,6 +1198,8 @@ class AssistantService:
         if accepted is None:
             return None
         meta = await self.meta_store.get(new_session_id)
+        if meta is not None:
+            await self._restore_accepted_media(meta.project_name, new_session_id, accepted)
         return self._accepted_response(
             new_session_id,
             accepted,
@@ -1284,9 +1322,9 @@ class AssistantService:
             async with self._media(project_name, session_id, attachments) as batch:
                 blocks = None
                 if text is not None:
-                    blocks = self._build_user_log_entry(self._prepare_content(text, images, media=batch.blocks))[
-                        "content"
-                    ]
+                    entry = self._build_user_log_entry(self._prepare_content(text, images, media=batch.blocks), batch)
+                    entry["uuid"] = message_id
+                    blocks = entry["content"]
                 await self.session_manager.inputs.change(
                     session_id, message_id, blocks=blocks, position=position, remove=delete, revision=revision
                 )

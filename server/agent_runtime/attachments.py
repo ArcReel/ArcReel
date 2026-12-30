@@ -103,6 +103,7 @@ class AttachmentBatch:
     session_id: str | None
     blocks: list[dict[str, Any]] = field(default_factory=list)
     reserved: list[Path] = field(default_factory=list)
+    entry: dict[str, Any] | None = None
 
     def finish(self, accepted: bool) -> None:
         for folder in self.reserved:
@@ -111,7 +112,11 @@ class AttachmentBatch:
             else:
                 metadata = _safe(folder / "metadata.json")
                 atomic_write_json(metadata, {**load_json(metadata), "session_id": self.session_id})
-                (folder / "reserved").rename(folder / "attached")
+                try:
+                    (folder / "reserved").rename(folder / "attached")
+                except FileNotFoundError:
+                    if not (folder / "attached").exists():
+                        raise
 
 
 class AttachmentStore:
@@ -163,6 +168,19 @@ class AttachmentStore:
             "relative_path": path.relative_to(self.project).as_posix(),
             "url": f"/api/v1/projects/{quote(self.project.name, safe='')}/assistant/attachments/{ref.attachment_id}",
         }
+
+    def restore_accepted(self, session_id: str, attachment_ids: set[str]) -> None:
+        """Repair pending uploads referenced by the persisted message, never by the retry body."""
+        for attachment_id in attachment_ids:
+            if not re.fullmatch(r"[a-f0-9]{32}", attachment_id):
+                continue
+            folder = _safe(self.root / attachment_id)
+            try:
+                (folder / "pending").rename(folder / "reserved")
+            except FileNotFoundError:
+                if not (folder / "reserved").exists():
+                    continue
+            AttachmentBatch(session_id, reserved=[folder]).finish(True)
 
     def reserve(self, refs: list[MediaAttachmentRef], batch: AttachmentBatch, inherited: set[str]) -> None:
         session_id = batch.session_id
