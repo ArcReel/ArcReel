@@ -332,6 +332,17 @@ export const agentApi = {
     return apiTransport.request(path, { method: "PATCH", body: JSON.stringify({ ...action, revision }) });
   },
 
+  async cancelDelegatedTask(
+    projectName: string,
+    sessionId: string,
+    taskId: string,
+  ): Promise<{ status: "completed" | "failed" | "cancelled" | "interrupted" }> {
+    return apiTransport.request(
+      `${assistantBase(projectName)}/sessions/${encodeURIComponent(sessionId)}/delegated-tasks/${encodeURIComponent(taskId)}/cancel`,
+      { method: "POST" },
+    );
+  },
+
   async interruptAssistantSession(
     projectName: string,
     sessionId: string

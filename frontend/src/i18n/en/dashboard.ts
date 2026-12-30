@@ -998,6 +998,7 @@ export default {
   'thinking_streaming': 'Thinking',
   'skill_chip_unknown': 'skill',
   'subagent_card_label': 'Subagent',
+  'subagent_cancel': 'Cancel task “{{title}}”',
   'subagent_tokens': '{{count}} tokens',
   'task_in_progress_default': 'In progress',
   'welcome_title': 'Start making “{{title}}”',

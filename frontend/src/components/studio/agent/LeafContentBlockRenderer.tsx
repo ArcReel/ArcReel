@@ -1,3 +1,4 @@
+import { isSubagentBlock } from "@/utils/agent/subagent";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { ContentBlock } from "@/types";
@@ -31,7 +32,7 @@ function renderToolUseBlock(
   { block, index, renderSubagent }: LeafContentBlockRendererProps,
   key: string,
 ): ReactNode {
-  if ((block.name === "Agent" || block.name === "Task" || block.sub_turns) && renderSubagent) {
+  if (isSubagentBlock(block) && renderSubagent) {
     return renderSubagent(block, index);
   }
   if (isPlanBlock(block)) {

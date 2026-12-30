@@ -39,13 +39,14 @@ interface WorkRowProps {
   icon: LucideIcon;
   name: string;
   summary?: string;
+  detail?: ReactNode;
   status: WorkStatus;
   children?: ReactNode;
   /** 提供时整行是进入详情的按钮（新工作台的只读子会话），不再原地展开。 */
   onOpen?: () => void;
 }
 
-export function WorkRow({ icon: Icon, name, summary, status, children, onOpen }: WorkRowProps) {
+export function WorkRow({ icon: Icon, name, summary, detail, status, children, onOpen }: WorkRowProps) {
   const failed = status === "error";
   const iconSize = children ? undefined : "size-3 shrink-0";
   const head = (
@@ -61,9 +62,12 @@ export function WorkRow({ icon: Icon, name, summary, status, children, onOpen }:
 
   if (onOpen) {
     return (
-      <Button variant="ghost" size="xs" className="max-w-full justify-start self-start text-muted-foreground" onClick={onOpen}>
-        {head}
-        <ChevronRight data-icon="inline-end" aria-hidden />
+      <Button variant="ghost" size="xs" className="h-auto max-w-full flex-col items-start gap-0 self-start py-0.5 text-muted-foreground" onClick={onOpen}>
+        <span className="flex max-w-full items-center gap-1">
+          {head}
+          <ChevronRight data-icon="inline-end" aria-hidden />
+        </span>
+        {detail}
       </Button>
     );
   }

@@ -1015,6 +1015,7 @@ export default {
   'thinking_streaming': 'Думает',
   'skill_chip_unknown': 'навык',
   'subagent_card_label': 'Субагент',
+  'subagent_cancel': 'Отменить задачу «{{title}}»',
   'subagent_tokens': 'токенов: {{count}}',
   'task_in_progress_default': 'Выполняется',
   'welcome_title': 'Начните создание «{{title}}»',

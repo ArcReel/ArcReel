@@ -2,6 +2,10 @@ import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { API } from "@/api";
+import { useAppStore } from "@/stores/app-store";
+import { voidCall } from "@/utils/async";
+import { isDelegation } from "@/utils/agent/subagent";
 import type { ContentBlock } from "@/types";
 import { useArrivedFailures } from "./arrived-failures";
 import { LeafContentBlockRenderer } from "./LeafContentBlockRenderer";
@@ -11,23 +15,80 @@ import { WorkRow, useSessionDone } from "./WorkRow";
 import { SUBAGENT_ICON, segmentWorkBlocks, type WorkStatus } from "./model/work-label";
 
 
-/** 子 Agent 在消息里只留一行入口，点开进入只读子会话。 */
 export const SubagentNavContext = createContext<((blockId: string) => void) | null>(null);
 
-function deriveStatus(block: ContentBlock, sessionDone: boolean): WorkStatus {
+type CancelState = "cancelling" | Awaited<ReturnType<typeof API.cancelDelegatedTask>>["status"];
+
+export function useDelegationControls(project: string, sessionId: string | null) {
+  const { t } = useTranslation("dashboard");
+  const [requests, setRequests] = useState<Record<string, CancelState | undefined>>({});
+  if (!sessionId) return null;
+  return {
+    requests,
+    async cancel(id: string) {
+      setRequests(previous => ({ ...previous, [id]: "cancelling" }));
+      try {
+        const result = await API.cancelDelegatedTask(project, sessionId, id);
+        setRequests(previous => ({ ...previous, [id]: result.status }));
+      } catch {
+        setRequests(previous => ({ ...previous, [id]: undefined }));
+        useAppStore.getState().pushToast(t("cancel_failed"), "error");
+      }
+    },
+  };
+}
+
+export const DelegationContext = createContext<ReturnType<typeof useDelegationControls>>(null);
+
+function isActive(status?: string) {
+  return status === "queued" || status === "starting" || status === "running";
+}
+
+function useSubagentState(block: ContentBlock) {
+  const controls = useContext(DelegationContext);
   const task = block.task_info;
-  if (task?.task_status === "failed" || block.is_error) return "error";
-  if (task?.task_status === "completed" || block.result !== undefined) return "ok";
-  if (task?.task_status === "stopped") return "stopped";
+  const id = isDelegation(block) && !block.is_error && isActive(task?.task_status) ? task?.task_id : undefined;
+  const request = id && controls?.requests[id];
+  const pending = request === "cancelling";
+  const status = request && !pending ? request : task?.task_status;
+  const cancel = controls && id && (!request || pending) ? () => voidCall(controls.cancel(id)) : null;
+  return { status, cancel, pending };
+}
+
+export function SubagentCancel({ block }: { block: ContentBlock }) {
+  const { t } = useTranslation("dashboard");
+  const { cancel, pending } = useSubagentState(block);
+  if (!cancel) return null;
+  const title = deriveDescription(block);
+  const label = title ? t("subagent_cancel", { title }) : t("cancel_task");
+  return (
+    <Button variant="ghost" size="xs" className="text-muted-foreground hover:text-destructive"
+      disabled={pending} onClick={cancel} aria-label={pending ? t("cancelling") : label}>
+      {pending ? t("cancelling") : t("cancel")}
+    </Button>
+  );
+}
+
+export function SubagentTarget({ block }: { block: ContentBlock }) {
+  const task = block.task_info;
+  const label = [task?.target_engine_kind, task?.target_model].filter(Boolean).join(" · ");
+  if (!label) return null;
+  return <span title={label} className="block w-fit max-w-full truncate rounded bg-muted px-1 text-xs font-normal text-muted-foreground">{label}</span>;
+}
+
+function deriveStatus(block: ContentBlock, status: string | undefined, sessionDone: boolean): WorkStatus {
+  if (status === "failed" || status === "timeout" || block.is_error) return "error";
+  if (status === "cancelled" || status === "interrupted" || status === "stopped") return "stopped";
+  if (isActive(status)) return "running";
+  if (status === "completed" || block.result !== undefined) return "ok";
   return sessionDone ? "stopped" : "running";
 }
 
 export function deriveDescription(block: ContentBlock): string {
   const input = block.input ?? {};
-  const fromInput = typeof input.description === "string" ? input.description : "";
-  const fromTask = block.task_info?.description ?? "";
-  const fromPrompt = typeof input.prompt === "string" ? input.prompt : "";
-  return fromInput || fromTask || fromPrompt;
+  const task = block.task_info;
+  return [task?.title, input.title, input.description, input.task, task?.description, input.prompt]
+    .find((value): value is string => typeof value === "string" && !!value.trim()) ?? "";
 }
 
 export function renderSubagent(block: ContentBlock, index: number) {
@@ -37,7 +98,8 @@ export function renderSubagent(block: ContentBlock, index: number) {
 function SubagentLink({ block }: { block: ContentBlock }) {
   const { t } = useTranslation("dashboard");
   const sessionDone = useSessionDone();
-  const status = deriveStatus(block, sessionDone);
+  const state = useSubagentState(block);
+  const status = deriveStatus(block, state.status, sessionDone);
   const openSubagent = useContext(SubagentNavContext);
 
   const arrived = useArrivedFailures();
@@ -57,13 +119,19 @@ function SubagentLink({ block }: { block: ContentBlock }) {
   if (openSubagent && block.id) {
     const id = block.id;
     return (
-      <WorkRow
-        icon={SUBAGENT_ICON}
-        name={t("subagent_card_label")}
-        summary={summary}
-        status={status}
-        onOpen={() => openSubagent(id)}
-      />
+      <div className="flex min-w-0 items-center gap-1">
+        <div className="min-w-0">
+          <WorkRow
+            icon={SUBAGENT_ICON}
+            name={t("subagent_card_label")}
+            summary={summary}
+            detail={<SubagentTarget block={block} />}
+            status={status}
+            onOpen={() => openSubagent(id)}
+          />
+        </div>
+        <SubagentCancel block={block} />
+      </div>
     );
   }
 
@@ -107,6 +175,7 @@ function SubagentBody({
 }
 
 function subagentConclusion(block: ContentBlock): string {
+  if (isDelegation(block) && !block.is_error) return block.task_info?.summary?.trim() ?? "";
   return (typeof block.result === "string" ? block.result : (block.task_info?.summary ?? "")).trim();
 }
 

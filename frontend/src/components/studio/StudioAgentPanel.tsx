@@ -1,3 +1,4 @@
+import { isSubagentBlock } from "@/utils/agent/subagent";
 import { useWindowChrome } from "@/desktop/host";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
@@ -5,7 +6,7 @@ import { cn } from "cn";
 import { reducedAgentMotion } from "./agent/panel-morph";
 import { MobileSheet } from "./mobile/MobileSheet";
 import { AgentHeader } from "./agent/AgentHeader";
-import { AgentSubagentView, SubagentNavContext } from "./agent/AgentSubagentView";
+import { AgentSubagentView, DelegationContext, SubagentNavContext, useDelegationControls } from "./agent/AgentSubagentView";
 import { AgentMessageList, type AgentMessageListHandle } from "./agent/AgentMessageList";
 import type { AgentComposerHandle } from "./agent/AgentComposer";
 import { AgentDock } from "./agent/AgentDock";
@@ -22,10 +23,6 @@ function refFromLocation(location: StudioLocation): DraftRef | null {
   if (location.episode === null) return null;
   if (selection?.kind === "shot") return { kind: "shot", episode_id: location.episode, shot_id: selection.shot_id };
   return { kind: "episode", episode_id: location.episode };
-}
-
-function isSubagentBlock(block: ContentBlock): boolean {
-  return block.type === "tool_use" && (block.name === "Agent" || block.name === "Task" || Boolean(block.sub_turns));
 }
 
 function findSubagentBlock(turns: Turn[], draft: Turn | null, id: string): ContentBlock | null {
@@ -66,6 +63,7 @@ function AgentPanelBody({ drawer }: { drawer: boolean }) {
   const archived = useAssistantStore(s => s.sessionConfig?.archived_readonly);
   const retry = useAssistantStore((s) => s.startupFailureOrigin === "send");
   const currentSessionId = useAssistantStore((s) => s.currentSessionId);
+  const delegation = useDelegationControls(location.project, archived ? null : currentSessionId);
   const [subagentId, setSubagentId] = useState<string | null>(null);
   const [subagentSession, setSubagentSession] = useState(currentSessionId);
   if (subagentSession !== currentSessionId) {
@@ -139,18 +137,20 @@ function AgentPanelBody({ drawer }: { drawer: boolean }) {
 
   const content = (
     <div className="flex min-h-0 flex-1 flex-col">
-      <AgentHeader child={openSubagent} onBack={back} onClose={closeAgent} />
-      {openSubagent && <AgentSubagentView block={openSubagent} onBack={back} />}
-      <SubagentNavContext.Provider value={enter}>
-        <div ref={messages} hidden={!!openSubagent} className="flex min-h-0 flex-1 flex-col">
-          <AgentMessageList
-            key={currentSessionId ?? NEW_SESSION}
-            ref={list}
-            onSubmitEdit={archived ? undefined : handleSubmitEdit}
-            onRetryStartup={retry ? handleRetryStartup : undefined}
-          />
-        </div>
-      </SubagentNavContext.Provider>
+      <DelegationContext.Provider value={delegation}>
+        <AgentHeader child={openSubagent} onBack={back} onClose={closeAgent} />
+        {openSubagent && <AgentSubagentView block={openSubagent} onBack={back} />}
+        <SubagentNavContext.Provider value={enter}>
+          <div ref={messages} hidden={!!openSubagent} className="flex min-h-0 flex-1 flex-col">
+            <AgentMessageList
+              key={currentSessionId ?? NEW_SESSION}
+              ref={list}
+              onSubmitEdit={archived ? undefined : handleSubmitEdit}
+              onRetryStartup={retry ? handleRetryStartup : undefined}
+            />
+          </div>
+        </SubagentNavContext.Provider>
+      </DelegationContext.Provider>
       <AgentDock agent={agent} approvalId={location.approvalId} onLocate={target => openFocus(target)}
         follow={follow} composer={composer} draftKey={draftKey} currentRef={currentRef}
         readonly={!!openSubagent} onNewSession={() => openSession(NEW_SESSION)} />

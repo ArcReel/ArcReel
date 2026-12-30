@@ -1,4 +1,5 @@
 
+import { delegationInfo, delegationReceipt, isDelegation } from "./subagent";
 import { tryParseJson } from "@/utils/json";
 import type {
   ContentBlock,
@@ -65,6 +66,7 @@ interface Fold {
 }
 
 interface SubagentGroup {
+  delegatedSessionId?: string;
   id: string;
   fold: Fold;
   anchor: ToolUseSite | null;
@@ -187,8 +189,7 @@ export function createTimelineProjector(): TimelineProjector {
     attachSystemBlock(fold, entry, taskBlock);
   }
 
-  function registerToolUse(fold: Fold, turn: InternalTurn, block: ContentBlock): void {
-    const id = block.id;
+  function registerToolUse(fold: Fold, turn: InternalTurn, block: ContentBlock, id = block.id): void {
     if (!id) return;
     if (!toolUseSites.has(id)) toolUseSites.set(id, { fold, turn, block });
     const group = groups.get(id);
@@ -221,8 +222,14 @@ export function createTimelineProjector(): TimelineProjector {
     return group.fold;
   }
 
+  function subagentKey(toolId: string, entry: TimelineEntry): string {
+    return toolUseSites.has(toolId) ? toolId : entry.delegated_session_id ?? toolId;
+  }
+
   function appendOne(entry: TimelineEntry): void {
-    const fold = entry.parent_tool_use_id ? groupFoldFor(entry.parent_tool_use_id) : main;
+    const fold = entry.parent_tool_use_id ? groupFoldFor(subagentKey(entry.parent_tool_use_id, entry)) : main;
+
+    if (fold.group && entry.delegated_session_id) fold.group.delegatedSessionId = entry.delegated_session_id;
 
     if (entry.type === "assistant") {
       const blocks = entryBlocks(entry).map(cloneBlock);
@@ -249,6 +256,11 @@ export function createTimelineProjector(): TimelineProjector {
       }
       if (site) {
         site.block.result = resultText;
+        if (isDelegation(site.block)) {
+          const receipt = delegationReceipt(entry, resultText);
+          site.block.task_info = receipt;
+          if (receipt.task_id) registerToolUse(site.fold, site.turn, site.block, receipt.task_id);
+        }
         site.block.is_error = Boolean(entry.is_error);
         touch(site.fold, site.turn);
       } else {
@@ -312,16 +324,21 @@ export function createTimelineProjector(): TimelineProjector {
       }
       if (entry.subtype === "subagent_outcome") {
         if (entry.tool_use_id) {
-          subagentOutcomes.set(entry.tool_use_id, {
+          const key = subagentKey(entry.tool_use_id, entry);
+          subagentOutcomes.set(key, {
             type: "task_progress",
             status: "task_notification",
+            task_id: entry.task_id ?? entry.delegated_session_id ?? undefined,
+            target_engine_kind: entry.target_engine_kind ?? undefined,
+            target_model: entry.target_model ?? undefined,
+            title: entry.title ?? undefined,
             description: entry.description ?? "",
             summary: entry.summary ?? undefined,
             task_status: entry.task_status ?? undefined,
             timeout_seconds: entry.timeout_seconds ?? undefined,
             tool_use_id: entry.tool_use_id,
           });
-          const site = toolUseSites.get(entry.tool_use_id);
+          const site = toolUseSites.get(key);
           if (site) touch(site.fold, site.turn);
           composedDirty = true;
         }
@@ -409,10 +426,12 @@ export function createTimelineProjector(): TimelineProjector {
       if (block.type === "tool_use") {
         const view = { ...block };
         if (block.id) {
-          const group = groups.get(block.id);
+          const taskId = block.task_info?.task_id;
+          const group = groups.get(block.id) ?? (taskId ? groups.get(taskId) : undefined);
           if (group && group.anchor?.block === block) view.sub_turns = foldDisplay(group.fold);
-          const outcome = subagentOutcomes.get(block.id);
-          if (outcome && !view.task_info) view.task_info = { ...outcome };
+          const outcome = subagentOutcomes.get(block.id) ?? (taskId ? subagentOutcomes.get(taskId) : undefined);
+          if (isDelegation(block)) view.task_info = delegationInfo(block, outcome, group?.delegatedSessionId);
+          else if (outcome && !view.task_info) view.task_info = { ...outcome };
           (toolUseById ??= new Map()).set(block.id, view);
           if (view.name === "Agent" && view.result !== undefined) (completedAgentIds ??= new Set()).add(block.id);
         }
@@ -507,7 +526,9 @@ export function buildDraftTurn(draft: DraftState | null, replaced: boolean): Tur
   if (!draft || !draft.message_id) return null;
   if (draft.parent_tool_use_id) return null;
   if (replaced) return null;
-  const content = (draft.content ?? []).filter(Boolean);
+  const content = (draft.content ?? []).filter(Boolean).map((block) =>
+    isDelegation(block) ? { ...block, task_info: delegationInfo(block) } : block,
+  );
   if (content.length === 0) return null;
   return {
     type: "assistant",

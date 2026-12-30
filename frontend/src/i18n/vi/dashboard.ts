@@ -999,6 +999,7 @@ export default {
   'thinking_streaming': 'Đang suy nghĩ',
   'skill_chip_unknown': 'skill',
   'subagent_card_label': 'Subagent',
+  'subagent_cancel': 'Hủy tác vụ “{{title}}”',
   'subagent_tokens': '{{count}} tokens',
   'task_in_progress_default': 'Đang xử lý',
   'welcome_title': 'Bắt đầu thực hiện «{{title}}»',

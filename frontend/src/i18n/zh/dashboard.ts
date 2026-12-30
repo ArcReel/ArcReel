@@ -999,6 +999,7 @@ export default {
   'thinking_streaming': '正在思考',
   'skill_chip_unknown': 'skill',
   'subagent_card_label': '子 Agent',
+  'subagent_cancel': '取消任务「{{title}}」',
   'subagent_tokens': '{{count}} tokens',
   'task_in_progress_default': '任务进行中',
   'welcome_title': '开始制作《{{title}}》',

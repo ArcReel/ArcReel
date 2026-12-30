@@ -577,6 +577,60 @@ describe("wakeup_terminal_result and subagent timeout projection", () => {
     });
   });
 
+  it.each(["structured", "text"])("merges a %s delegation receipt with an earlier outcome", (format) => {
+    const projector = createTimelineProjector();
+    const call = entry({ type: "assistant", content: [{
+      type: "tool_use", id: "call", name: "mcp__arcreel__delegate_task",
+      input: { title: "Review", target: '{"engine_kind":"codex","model":"requested"}' },
+    }] });
+    const task = { task_id: "sub-1", engine_kind: "codex", model: "resolved", status: "queued", work_state: "working" };
+    const payload = { delegated_task: task };
+    const receipt = entry({
+      type: "tool_result", tool_use_id: "call",
+      ...(format === "structured" ? { structuredContent: payload } : { content: `Accepted\n${JSON.stringify(payload)}` }),
+    });
+    expect(projector.project([call])[0].content[0].task_info).toMatchObject({
+      title: "Review", target_engine_kind: "codex", target_model: "requested",
+    });
+    expect(projector.project([call, receipt])[0].content[0].task_info).toMatchObject({
+      task_id: "sub-1", target_model: "resolved", task_status: "queued", title: "Review",
+    });
+    const outcome = entry({
+      type: "system", subtype: "subagent_outcome", tool_use_id: "call", delegated_session_id: "sub-1",
+      task_status: "interrupted", target_engine_kind: "claude_code", title: "Video review", summary: "Partial",
+    });
+    for (const entries of [[call, receipt, outcome], [call, outcome, receipt]]) {
+      expect(projector.project(entries)[0].content[0].task_info).toMatchObject({
+        task_id: "sub-1", target_engine_kind: "claude_code", target_model: "resolved",
+        title: "Video review", task_status: "interrupted", summary: "Partial",
+      });
+    }
+  });
+
+  it("matches the child stream and outcome by task ID when MCP assigned its own call ID", () => {
+    const call = entry({ type: "assistant", content: [{ type: "tool_use", id: "engine", name: "delegate_task" }] });
+    const child = entry({ type: "assistant", parent_tool_use_id: "mcp", delegated_session_id: "sub-1", content: "Draft" });
+    const receipt = entry({ type: "tool_result", tool_use_id: "engine", content: '{"delegated_task":{"task_id":"sub-1","status":"queued"}}' });
+    const outcome = entry({
+      type: "system", subtype: "subagent_outcome", tool_use_id: "mcp", delegated_session_id: "sub-1",
+      task_status: "completed", summary: "Done",
+    });
+    for (const entries of [[call, child, outcome, receipt], [call, receipt, child, outcome]]) {
+      const turns = projectEntriesToTurns(entries);
+      expect(turns).toHaveLength(1);
+      expect(turns[0].content[0].sub_turns?.[0].content[0].text).toBe("Draft");
+      expect(turns[0].content[0].task_info).toMatchObject({ task_status: "completed", summary: "Done" });
+    }
+  });
+
+  it("identifies a waiting delegation from its child stream before the tool returns", () => {
+    const turns = projectEntriesToTurns([
+      entry({ type: "assistant", content: [{ type: "tool_use", id: "call", name: "delegate_task" }] }),
+      entry({ type: "assistant", parent_tool_use_id: "call", delegated_session_id: "sub-wait", content: "Working" }),
+    ]);
+    expect(turns[0].content[0].task_info).toMatchObject({ task_id: "sub-wait", task_status: "running" });
+  });
+
   it("preserves structured timeout status and timeout_seconds on subagent_outcome", () => {
     const entries: TimelineEntry[] = [
       {
