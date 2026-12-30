@@ -73,6 +73,10 @@ def normalize_block(block: Any) -> dict[str, Any]:
             return {"type": "text", "text": block}
         return {"type": "text", "text": str(block)}
 
+    if block.get("type") in ("audio", "video"):
+        fields = ("type", "attachment_id", "media_type", "name", "size_bytes", "relative_path", "url")
+        return {field: block[field] for field in fields if field in block}
+
     normalized: dict[str, Any] = copy.deepcopy(block)
 
     block_type = infer_block_type(normalized)

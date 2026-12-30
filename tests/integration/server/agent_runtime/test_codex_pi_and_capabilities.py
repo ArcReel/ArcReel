@@ -1064,6 +1064,13 @@ const server = http.createServer((req, res) => {{
       return;
     }}
     if (msg.method === "tools/call") {{
+      if (msg.params.arguments.audio) {{
+        res.writeHead(200, {{ "content-type": "application/json" }});
+        res.end(JSON.stringify({{ jsonrpc: "2.0", id: msg.id, result: {{
+          content: [{{ type: "audio", mimeType: "audio/wav", data: "Y2xpcA==" }}],
+        }} }}));
+        return;
+      }}
       calls.push(msg.params);
       holdRes = res;
       resolveCallArrived();
@@ -1103,6 +1110,7 @@ const thirdTool = tools.get("mcp__ext_http__slow_tool");
 if (!thirdTool) throw new Error("third-party HTTP tool not registered");
 
 const controller = new AbortController();
+const audio = await thirdTool.execute("tc-audio", {{ audio: true }}, controller.signal);
 const execPromise = thirdTool.execute("tc-1", {{ a: 1 }}, controller.signal);
 await callArrived;
 controller.abort();
@@ -1117,7 +1125,7 @@ if (holdRes) holdRes.destroy();
 server.close();
 
 const meta = calls[0]?._meta ?? null;
-console.log(JSON.stringify({{ aborted, meta }}));
+console.log(JSON.stringify({{ aborted, meta, audio }}));
 """,
         "utf-8",
     )
@@ -1130,6 +1138,7 @@ console.log(JSON.stringify({{ aborted, meta }}));
     stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=15.0)
     assert proc.returncode == 0, stderr.decode("utf-8", errors="replace")
     result = json.loads(stdout.decode("utf-8").strip().splitlines()[-1])
+    assert result["audio"]["content"] == [{"type": "audio", "mimeType": "audio/wav", "data": "Y2xpcA=="}]
     assert result["aborted"] is True
     assert result["meta"] is None
 
@@ -1553,6 +1562,83 @@ async def codex_service(tmp_path):
     finally:
         await service.shutdown()
         await engine.dispose()
+
+
+async def test_staged_media_survives_queue_and_history_without_binary_payload(
+    codex_service, monkeypatch, bound_db_factory
+):
+    import os
+
+    from fastapi import Depends
+
+    from server.agent_runtime import attachments
+
+    service, capture, cwd = codex_service
+    monkeypatch.setattr(assistant, "assistant_service", service)
+    app = FastAPI()
+    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="admin", role="admin")
+    app.include_router(
+        assistant.router, prefix="/api/v1/projects/{project_name}/assistant", dependencies=[Depends(get_current_user)]
+    )
+    register_error_handlers(app)
+    base = "/api/v1/projects/demo/assistant"
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as client:
+
+        async def upload(name, mime, data=b"clip", **params):
+            return await client.post(
+                f"{base}/attachments", params={"name": name, **params}, headers={"Content-Type": mime}, content=data
+            )
+
+        assert (await upload("../clip.wav", "audio/wav")).status_code == 400
+        assert (await upload("clip.mp4", "text/html")).status_code == 415
+        assert (await upload("clip.exe", "video/mp4")).status_code == 415
+        monkeypatch.setattr(attachments, "MEDIA_LIMIT", 8)
+        assert (await upload("clip.mp4", "video/mp4", b"x" * 9)).status_code == 413
+        root = cwd / ".arcreel/attachments"
+        assert not list(root.iterdir())
+        partial = root / ("b" * 32 + ".part")
+        partial.mkdir()
+        os.utime(partial, (1, 1))
+        stale = (await upload("draft.mp4", "video/mp4")).json()
+        os.utime(root / stale["attachment_id"] / "pending", (1, 1))
+        video = (await upload("shot.mp4", "video/mp4")).json()
+        assert not (root / stale["attachment_id"]).exists()
+        assert not list(root.glob("*.part"))
+        assert (cwd / video["relative_path"]).read_bytes() == b"clip"
+        preview = await client.get(video["url"], headers={"Range": "bytes=1-2"})
+        assert (preview.status_code, preview.content) == (206, b"li")
+        assert (await client.get(video["url"].replace("/demo/", "/other/"))).status_code == 404
+        ref = {"attachment_id": video["attachment_id"]}
+        send = f"{base}/sessions/send"
+        assert (await client.post(send, json={"attachments": [{"attachment_id": "../media.mp4"}]})).status_code == 422
+        assert (await client.post(send, json={"attachments": [ref, {"attachment_id": "0" * 32}]})).status_code == 404
+        result = await client.post(send, json={"attachments": [ref]})
+        assert result.status_code == 200, result.text
+        sid = result.json()["session_id"]
+        entries = await service.event_log_store.list_after(sid)
+        [blocks] = [e["content"] for e in entries if e["type"] == "user"]
+        assert blocks == [{"type": "video", **{k: v for k, v in video.items() if k != "kind"}}]
+        calls = json.loads(capture.read_text())["rpc"]
+        [inputs] = [c["params"]["input"] for c in calls if c.get("method") == "turn/start"]
+        assert video["relative_path"] in inputs[0]["text"]
+        assert (await client.post(send, json={"attachments": [ref]})).status_code == 400
+        audio = (await upload("take.wav", "audio/wav", session_id=sid)).json()
+        audio_ref = {"attachment_id": audio["attachment_id"]}
+        assert (await client.post(send, json={"attachments": [audio_ref]})).status_code == 400
+        queued = (await client.post(send, json={"session_id": sid, "attachments": [audio_ref]})).json()[
+            "queued_message"
+        ]
+        assert queued["content"][0]["type"] == "audio"
+        changed = await client.patch(
+            f"{base}/sessions/{sid}/queued-messages/{queued['id']}",
+            json={"text": "edit", "revision": queued["revision"], "attachments": [ref, audio_ref]},
+        )
+        assert changed.status_code == 200, changed.text
+        await service.send_queued_message_now("demo", sid, queued["id"])
+        calls = json.loads(capture.read_text())["rpc"]
+        [steer] = [c["params"]["input"] for c in calls if c.get("method") == "turn/steer"]
+        assert audio["relative_path"] in steer[1]["text"]
+        assert steer[2]["text"] == "edit"
 
 
 async def test_codex_compact_instructions_send_references_and_steer(codex_service):

@@ -30,6 +30,7 @@ from lib.agent.protocols import validate_state_namespace
 from lib.catalog import query as catalog
 from lib.infra.async_thread import run_sync_transaction
 from lib.mcp_registry.models import RESERVED_MCP_SERVER_NAMES
+from server.agent_runtime.attachments import media_reference
 from server.agent_runtime.driver import (
     AccountLimitWindow,
     ApprovalRequest,
@@ -275,6 +276,8 @@ def _split_content_for_pi(content: str | list[dict[str, Any]]) -> tuple[str, lis
             t = str(block.get("text") or "")
             if t:
                 texts.append(t)
+        elif btype in ("audio", "video"):
+            texts.append(media_reference(block))
         elif btype == "image":
             source = block.get("source")
             if isinstance(source, dict) and source.get("type") == "base64":

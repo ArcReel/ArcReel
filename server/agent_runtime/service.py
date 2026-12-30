@@ -5,7 +5,8 @@ import copy
 import logging
 import os
 from collections import OrderedDict
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -29,9 +30,11 @@ from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from lib.generation.generation_queue import get_generation_queue
 from lib.i18n import DEFAULT_LOCALE, _
+from lib.infra.async_thread import run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
 from lib.project.focus import AssetTarget, EpisodeTarget, ShotTarget
 from lib.project.project_manager import ProjectManager, find_episode
+from server.agent_runtime.attachments import AttachmentBatch, AttachmentStore, MediaAttachmentRef
 from server.agent_runtime.cli_manager import get_explicit_cli_paths_from_settings
 from server.agent_runtime.driver import (
     ApprovalResolution,
@@ -532,6 +535,38 @@ class AssistantService:
         except Exception:
             logger.warning("抑制会话唤醒投递失败 session_id=%s reason=%s", session_id, reason, exc_info=True)
 
+    async def attachment_store(self, project_name: str) -> AttachmentStore:
+        def open_store() -> AttachmentStore:
+            return AttachmentStore(self.pm.get_project_path(project_name))
+
+        return await asyncio.to_thread(open_store)
+
+    @asynccontextmanager
+    async def _media(
+        self, project_name: str, session_id: str | None, attachments: list[MediaAttachmentRef] | None
+    ) -> AsyncGenerator[AttachmentBatch]:
+        if not attachments:
+            yield AttachmentBatch(session_id)
+            return
+        store = await self.attachment_store(project_name)
+        inherited = set()
+        if session_id and (meta := await self.meta_store.get(session_id)) and meta.fork_parent_session_id:
+            inherited = {
+                block["attachment_id"]
+                for entry in await self.event_log.list_entries(session_id)
+                if entry["type"] == "user"
+                for block in entry["content"]
+                if "attachment_id" in block
+            }
+        batch = AttachmentBatch(session_id)
+        accepted = False
+        try:
+            await run_sync_transaction(store.reserve, attachments, batch, inherited)
+            yield batch
+            accepted = True
+        finally:
+            await run_sync_transaction(batch.finish, accepted)
+
     def _prepare_content(
         self,
         content: str,
@@ -539,11 +574,12 @@ class AssistantService:
         references: list[EpisodeTarget | ShotTarget | AssetTarget] | None = None,
         *,
         engine_kind: str | None = None,
+        media: list[dict[str, Any]] | None = None,
     ) -> str | list[dict[str, Any]]:
         text = content.strip()
-        if not text and not images:
+        if not text and not images and not media:
             raise ValueError("消息内容不能为空")
-        if not images and parse_compact_command(text, engine_kind=engine_kind)[0]:
+        if not images and not media and parse_compact_command(text, engine_kind=engine_kind)[0]:
             return text
         if references:
             mentions = []
@@ -555,9 +591,10 @@ class AssistantService:
                 else:
                     mentions.append(f"@episode/{ref.episode_id}")
             text = "\n".join([text, *mentions]).strip()
-        if not images:
+        if not images and not media:
             return text
-        blocks: list[dict[str, Any]] = [self._image_block(img) for img in images]
+        blocks: list[dict[str, Any]] = [self._image_block(img) for img in images or []]
+        blocks.extend(media or [])
         if text:
             blocks.append({"type": "text", "text": text})
         return blocks
@@ -574,6 +611,7 @@ class AssistantService:
         title: str | None = None,
         session_id: str | None = None,
         images: list[ImageAttachment] | None = None,
+        attachments: list[MediaAttachmentRef] | None = None,
         locale: str = DEFAULT_LOCALE,
         client_key: str | None = None,
         episode_id: int | None = None,
@@ -605,23 +643,26 @@ class AssistantService:
                     if existing_accepted is not None:
                         return self._accepted_response(session_id, existing_accepted)
                 meta = await self._ensure_session_config_initialized(meta)
-                prompt = self._prepare_content(content, images, references, engine_kind=meta.engine_kind)
-                explicit_title = _normalize_explicit_title(title)
-                accepted = await self.session_manager.send_message(
-                    session_id,
-                    prompt,
-                    title=explicit_title or extract_title_from_content(content),
-                    meta=meta,
-                    locale=locale,
-                    user_entry=self._build_user_log_entry(prompt),
-                    episode_id=episode_id,
-                    client_key=client_key,
-                )
+                async with self._media(project_name, session_id, attachments) as batch:
+                    prompt = self._prepare_content(
+                        content, images, references, engine_kind=meta.engine_kind, media=batch.blocks
+                    )
+                    explicit_title = _normalize_explicit_title(title)
+                    accepted = await self.session_manager.send_message(
+                        session_id,
+                        prompt,
+                        title=explicit_title or extract_title_from_content(content),
+                        meta=meta,
+                        locale=locale,
+                        user_entry=self._build_user_log_entry(prompt),
+                        episode_id=episode_id,
+                        client_key=client_key,
+                    )
             if not meta.title and explicit_title is None and content.strip():
                 schedule_auxiliary(self._auto_title(project_name, session_id, content))
             return self._accepted_response(session_id, accepted)
-
         new_session_kwargs: dict[str, Any] = {
+            "attachments": attachments,
             "title": title,
             "episode_id": episode_id,
             "references": references,
@@ -634,7 +675,6 @@ class AssistantService:
             "permission_mode_provided": permission_mode_provided,
             "permission_mode": permission_mode,
         }
-
         if not client_key:
             return await self._create_new_session(
                 project_name,
@@ -644,11 +684,9 @@ class AssistantService:
                 client_key,
                 **new_session_kwargs,
             )
-
         existing = await self._find_accepted_new_session(client_key, project_name)
         if existing is not None:
             return existing
-
         lock = self._new_session_locks.lock_for(client_key)
         async with lock:
             existing = await self._find_accepted_new_session(client_key, project_name)
@@ -768,6 +806,7 @@ class AssistantService:
         locale: str,
         client_key: str | None,
         *,
+        attachments: list[MediaAttachmentRef] | None = None,
         title: str | None = None,
         episode_id: int | None = None,
         references: list[EpisodeTarget | ShotTarget | AssetTarget] | None = None,
@@ -790,28 +829,32 @@ class AssistantService:
             permission_mode_provided=permission_mode_provided,
             permission_mode=permission_mode,
         )
-        prompt = self._prepare_content(content, images, references, engine_kind=config.engine_kind)
-        explicit_title = _normalize_explicit_title(title)
-        new_session_id = await self.session_manager.send_new_session(
-            project_name,
-            prompt,
-            locale=locale,
-            title=explicit_title or extract_title_from_content(content),
-            user_entry=self._build_user_log_entry(prompt),
-            episode_id=episode_id,
-            client_key=client_key,
-            source_kind=config.source_kind,
-            agent_id=config.agent_id,
-            provider_id=config.provider_id,
-            credential_type=config.credential_type,
-            credential_id=config.credential_id,
-            wire_protocol=config.wire_protocol,
-            engine_kind=config.engine_kind,
-            state_namespace=config.state_namespace,
-            model=config.model,
-            reasoning_effort=config.reasoning_effort,
-            permission_mode=config.permission_mode,
-        )
+        async with self._media(project_name, None, attachments) as batch:
+            prompt = self._prepare_content(
+                content, images, references, engine_kind=config.engine_kind, media=batch.blocks
+            )
+            explicit_title = _normalize_explicit_title(title)
+            new_session_id = await self.session_manager.send_new_session(
+                project_name,
+                prompt,
+                locale=locale,
+                title=explicit_title or extract_title_from_content(content),
+                user_entry=self._build_user_log_entry(prompt),
+                episode_id=episode_id,
+                client_key=client_key,
+                source_kind=config.source_kind,
+                agent_id=config.agent_id,
+                provider_id=config.provider_id,
+                credential_type=config.credential_type,
+                credential_id=config.credential_id,
+                wire_protocol=config.wire_protocol,
+                engine_kind=config.engine_kind,
+                state_namespace=config.state_namespace,
+                model=config.model,
+                reasoning_effort=config.reasoning_effort,
+                permission_mode=config.permission_mode,
+            )
+            batch.session_id = new_session_id
         if explicit_title is None and content.strip():
             schedule_auxiliary(self._auto_title(project_name, new_session_id, content))
         managed = self.session_manager.sessions.get(new_session_id)
@@ -841,6 +884,7 @@ class AssistantService:
         anchor_entry_uuid: str,
         content: str,
         images: list[ImageAttachment] | None = None,
+        attachments: list[MediaAttachmentRef] | None = None,
         locale: str = DEFAULT_LOCALE,
         client_key: str | None = None,
     ) -> dict[str, Any]:
@@ -852,6 +896,7 @@ class AssistantService:
                 anchor_entry_uuid=anchor_entry_uuid,
                 content=content,
                 images=images,
+                attachments=attachments,
                 locale=locale,
                 client_key=None,
             )
@@ -862,6 +907,7 @@ class AssistantService:
                 anchor_entry_uuid=anchor_entry_uuid,
                 content=content,
                 images=images,
+                attachments=attachments,
                 locale=locale,
                 client_key=client_key,
             )
@@ -874,6 +920,7 @@ class AssistantService:
         anchor_entry_uuid: str,
         content: str,
         images: list[ImageAttachment] | None,
+        attachments: list[MediaAttachmentRef] | None,
         locale: str,
         client_key: str | None,
     ) -> dict[str, Any]:
@@ -889,67 +936,68 @@ class AssistantService:
                 return replay
             raise SessionSupersededError(f"session {session_id} has already been superseded by {meta.superseded_by}")
 
-        prompt = self._prepare_content(content, images)
+        async with self._media(project_name, session_id, attachments) as batch:
+            prompt = self._prepare_content(content, images, media=batch.blocks)
+            if await self.session_manager.get_pending_questions_snapshot(session_id):
+                raise PendingQuestionError(f"session {session_id} has pending questions")
 
-        if await self.session_manager.get_pending_questions_snapshot(session_id):
-            raise PendingQuestionError(f"session {session_id} has pending questions")
-
-        async with self._admission_locks.lock_for(session_id):
-            meta = await self.meta_store.get(session_id)
-            if meta is None or meta.project_name != project_name:
-                raise FileNotFoundError(f"session not found: {session_id}")
-            if meta.archived_readonly:
-                raise SessionArchivedError(session_id)
-            if meta.superseded_by is not None:
-                replay = await self._replay_rewrite(meta.superseded_by, client_key)
-                if replay is not None:
-                    return replay
-                raise SessionSupersededError(
-                    f"session {session_id} has already been superseded by {meta.superseded_by}"
-                )
-            meta = await self._ensure_session_config_initialized(meta)
-            await self._require_session_connection_exists(meta)
-            if await self.session_manager.active_inputs(session_id):
-                raise QueuedMessagesPendingError(f"session {session_id} has queued messages")
-
-            try:
-                await self.session_branch.validate_rewrite_anchor(session_id, anchor_entry_uuid)
-            except BranchAnchorError as exc:
-                raise RewriteAnchorError(
-                    f"anchor {anchor_entry_uuid} is not a forkable user message of session {session_id}"
-                ) from exc
-            await self._settle_running_session(session_id)
-            branched = await self._branch_or_reject(session_id, anchor_entry_uuid)
-
-        new_session_id = branched.session_id
-        try:
-            new_meta = await self.meta_store.get(new_session_id)
-            assert new_meta is not None
-            engine_prompt = prompt
-            if not branched.resumable:
-                prefix = await self.event_log.list_entries(new_session_id)
-                if prefix:
-                    engine_prompt = self._prepare_content(
-                        self._handoff_text(prefix, session_id, content, locale), images
+            async with self._admission_locks.lock_for(session_id):
+                meta = await self.meta_store.get(session_id)
+                if meta is None or meta.project_name != project_name:
+                    raise FileNotFoundError(f"session not found: {session_id}")
+                if meta.archived_readonly:
+                    raise SessionArchivedError(session_id)
+                if meta.superseded_by is not None:
+                    replay = await self._replay_rewrite(meta.superseded_by, client_key)
+                    if replay is not None:
+                        return replay
+                    raise SessionSupersededError(
+                        f"session {session_id} has already been superseded by {meta.superseded_by}"
                     )
-            accepted = await self.session_manager.send_message(
-                new_session_id,
-                engine_prompt,
-                meta=new_meta,
-                locale=locale,
-                user_entry=self._build_user_log_entry(prompt),
-                client_key=client_key,
-                resumable=branched.resumable,
-                fork_from_thread_id=branched.fork_from_thread_id,
-                fork_anchor_uuid=branched.fork_anchor_uuid,
-            )
-        except BaseException:
-            # Once dispatched, losing the response must not permit a second branch.
-            if client_key and await self.event_log_store.find_by_client_key(new_session_id, client_key):
-                await self._retire_parent(meta)
+                meta = await self._ensure_session_config_initialized(meta)
+                await self._require_session_connection_exists(meta)
+                if await self.session_manager.active_inputs(session_id):
+                    raise QueuedMessagesPendingError(f"session {session_id} has queued messages")
+
+                try:
+                    await self.session_branch.validate_rewrite_anchor(session_id, anchor_entry_uuid)
+                except BranchAnchorError as exc:
+                    raise RewriteAnchorError(
+                        f"anchor {anchor_entry_uuid} is not a forkable user message of session {session_id}"
+                    ) from exc
+                await self._settle_running_session(session_id)
+                branched = await self._branch_or_reject(session_id, anchor_entry_uuid)
+
+            new_session_id = branched.session_id
+            try:
+                new_meta = await self.meta_store.get(new_session_id)
+                assert new_meta is not None
+                engine_prompt = prompt
+                if not branched.resumable:
+                    prefix = await self.event_log.list_entries(new_session_id)
+                    if prefix:
+                        engine_prompt = self._prepare_content(
+                            self._handoff_text(prefix, session_id, content, locale), images, media=batch.blocks
+                        )
+                accepted = await self.session_manager.send_message(
+                    new_session_id,
+                    engine_prompt,
+                    meta=new_meta,
+                    locale=locale,
+                    user_entry=self._build_user_log_entry(prompt),
+                    client_key=client_key,
+                    resumable=branched.resumable,
+                    fork_from_thread_id=branched.fork_from_thread_id,
+                    fork_anchor_uuid=branched.fork_anchor_uuid,
+                )
+                batch.session_id = new_session_id
+            except BaseException:
+                # Once dispatched, losing the response must not permit a second branch.
+                if client_key and await self.event_log_store.find_by_client_key(new_session_id, client_key):
+                    await self._retire_parent(meta)
+                    raise
+                await self._discard_branch(session_id, new_session_id)
                 raise
-            await self._discard_branch(session_id, new_session_id)
-            raise
 
         await self._retire_parent(meta)
         return self._accepted_response(new_session_id, accepted, origin_session_id=session_id)
@@ -966,6 +1014,7 @@ class AssistantService:
         content: str = "",
         anchor_entry_uuid: str | None = None,
         images: list[ImageAttachment] | None = None,
+        attachments: list[MediaAttachmentRef] | None = None,
         locale: str = DEFAULT_LOCALE,
         client_key: str | None = None,
     ) -> dict[str, Any]:
@@ -982,6 +1031,7 @@ class AssistantService:
                 content=content,
                 anchor_entry_uuid=anchor_entry_uuid,
                 images=images,
+                attachments=attachments,
                 locale=locale,
                 client_key=None,
             )
@@ -996,6 +1046,7 @@ class AssistantService:
                 content=content,
                 anchor_entry_uuid=anchor_entry_uuid,
                 images=images,
+                attachments=attachments,
                 locale=locale,
                 client_key=client_key,
             )
@@ -1043,6 +1094,7 @@ class AssistantService:
         content: str,
         anchor_entry_uuid: str | None,
         images: list[ImageAttachment] | None,
+        attachments: list[MediaAttachmentRef] | None,
         locale: str,
         client_key: str | None,
     ) -> dict[str, Any]:
@@ -1066,30 +1118,32 @@ class AssistantService:
             raise RewriteAnchorError(f"anchor {anchor_entry_uuid} is not an entry of session {session_id}")
 
         combined_text = self._handoff_text(selected, session_id, content, locale)
-        prompt = self._prepare_content(combined_text, images)
-        display_title = (meta.title or _("summary_branch_default_title", locale=locale))[:72]
+        async with self._media(project_name, session_id, attachments) as batch:
+            prompt = self._prepare_content(combined_text, images, media=batch.blocks)
+            display_title = (meta.title or _("summary_branch_default_title", locale=locale))[:72]
 
-        new_session_id = await self.session_manager.send_new_session(
-            project_name,
-            prompt,
-            locale=locale,
-            user_entry=self._build_user_log_entry(prompt),
-            client_key=client_key,
-            source_kind=meta.source_kind,
-            agent_id=meta.agent_id,
-            provider_id=meta.provider_id,
-            credential_type=meta.credential_type,
-            credential_id=meta.credential_id,
-            wire_protocol=meta.wire_protocol,
-            engine_kind=meta.engine_kind,
-            state_namespace=meta.state_namespace,
-            model=meta.model,
-            reasoning_effort=meta.reasoning_effort,
-            permission_mode=meta.permission_mode,
-            fork_parent_session_id=session_id,
-            fork_anchor_uuid=anchor_entry_uuid,
-            title=display_title,
-        )
+            new_session_id = await self.session_manager.send_new_session(
+                project_name,
+                prompt,
+                locale=locale,
+                user_entry=self._build_user_log_entry(prompt),
+                client_key=client_key,
+                source_kind=meta.source_kind,
+                agent_id=meta.agent_id,
+                provider_id=meta.provider_id,
+                credential_type=meta.credential_type,
+                credential_id=meta.credential_id,
+                wire_protocol=meta.wire_protocol,
+                engine_kind=meta.engine_kind,
+                state_namespace=meta.state_namespace,
+                model=meta.model,
+                reasoning_effort=meta.reasoning_effort,
+                permission_mode=meta.permission_mode,
+                fork_parent_session_id=session_id,
+                fork_anchor_uuid=anchor_entry_uuid,
+                title=display_title,
+            )
+            batch.session_id = new_session_id
         managed = self.session_manager.sessions.get(new_session_id)
         entry = managed.initial_user_log_entry if managed is not None else None
         return {
@@ -1220,18 +1274,22 @@ class AssistantService:
         *,
         text: str | None = None,
         images: list[ImageAttachment] | None = None,
+        attachments: list[MediaAttachmentRef] | None = None,
         position: int | None = None,
         delete: bool = False,
         revision: int | None = None,
     ) -> dict[str, Any]:
         async with self._admission_locks.lock_for(session_id):
             await self._queue_owner(project_name, session_id)
-            blocks = None
-            if text is not None:
-                blocks = self._build_user_log_entry(self._prepare_content(text, images))["content"]
-            await self.session_manager.inputs.change(
-                session_id, message_id, blocks=blocks, position=position, remove=delete, revision=revision
-            )
+            async with self._media(project_name, session_id, attachments) as batch:
+                blocks = None
+                if text is not None:
+                    blocks = self._build_user_log_entry(self._prepare_content(text, images, media=batch.blocks))[
+                        "content"
+                    ]
+                await self.session_manager.inputs.change(
+                    session_id, message_id, blocks=blocks, position=position, remove=delete, revision=revision
+                )
             if delete and (managed := self.session_manager.sessions.get(session_id)):
                 managed.queued_episodes.pop(message_id, None)
             await self.session_manager.publish_queue(session_id)

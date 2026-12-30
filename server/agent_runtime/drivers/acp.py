@@ -1,6 +1,7 @@
 """Shared Agent Client Protocol (ACP) engine driver covering Antigravity and custom local ACP agents."""
 
 import asyncio
+import base64
 import contextlib
 import hashlib
 import json
@@ -39,6 +40,7 @@ from lib.infra.async_thread import run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.mcp_registry.models import RESERVED_MCP_SERVER_NAMES
+from server.agent_runtime.attachments import media_reference
 from server.agent_runtime.cli_manager import CliLifecycleManager
 from server.agent_runtime.driver import (
     AccountLimitWindow,
@@ -115,6 +117,7 @@ ACP_BASE_CAPABILITIES = EngineCapabilities(
 class AcpNegotiatedFeatures:
     """Protocol features negotiated from ACP ``initialize`` and ``session/new`` responses."""
 
+    supports_audio: bool = False
     supports_http_mcp: bool = False
     supports_load_session: bool = False
     supports_resume_session: bool = False
@@ -431,6 +434,7 @@ def negotiate_acp_capabilities(
         supports_account_limits=False,
     )
     features = AcpNegotiatedFeatures(
+        supports_audio=_extract_dict(agent_caps, "promptCapabilities", "prompt_capabilities").get("audio") is True,
         supports_http_mcp=supports_http_mcp,
         supports_load_session=supports_load_session,
         supports_resume_session=supports_resume_session,
@@ -599,7 +603,13 @@ def _resolve_acp_launch_argv(
     return executable, literal_args, is_antigravity
 
 
-def _content_to_acp_blocks(content: str | list[dict[str, Any]], *, prefix: str = "") -> list[dict[str, Any]]:
+def _content_to_acp_blocks(
+    content: str | list[dict[str, Any]],
+    *,
+    prefix: str = "",
+    project_cwd: Path | None = None,
+    supports_audio: bool = False,
+) -> list[dict[str, Any]]:
     blocks: list[dict[str, Any]] = []
     if prefix.strip():
         blocks.append({"type": "text", "text": prefix.strip()})
@@ -612,6 +622,32 @@ def _content_to_acp_blocks(content: str | list[dict[str, Any]], *, prefix: str =
         item_type = item.get("type")
         if item_type == "text":
             blocks.append({"type": "text", "text": str(item.get("text") or "")})
+        elif item_type in ("audio", "video"):
+            reference = {"type": "text", "text": media_reference(item)}
+            if project_cwd is not None:
+                root = project_cwd.resolve()
+                path = root / item["relative_path"]
+                if path.resolve() != path or not path.is_relative_to(root / ".arcreel/attachments"):
+                    raise ValueError("Invalid attachment path")
+                if item_type == "audio" and supports_audio and path.stat().st_size <= 1024 * 1024:
+                    blocks.append(
+                        {
+                            "type": "audio",
+                            "data": base64.b64encode(path.read_bytes()).decode("ascii"),
+                            "mimeType": item["media_type"],
+                        }
+                    )
+                    continue
+                blocks.append(
+                    {
+                        "type": "resource_link",
+                        "uri": path.as_uri(),
+                        "name": item["name"],
+                        "mimeType": item["media_type"],
+                        "size": item["size_bytes"],
+                    }
+                )
+            blocks.append(reference)
         elif item_type == "image":
             source = item.get("source")
             if isinstance(source, dict) and source.get("type") == "base64":
@@ -1456,6 +1492,13 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             try:
                 prefix = await asyncio.to_thread(self._resolve_system_prompt) if self._system_prompt_pending else ""
                 wire_content = translate_skill_command(content, engine_kind="acp")
+                prompt = await asyncio.to_thread(
+                    _content_to_acp_blocks,
+                    wire_content,
+                    prefix=prefix,
+                    project_cwd=self._spec.project_cwd,
+                    supports_audio=self._features.supports_audio,
+                )
                 if turn.cancelled_before_send:
                     self._event_queue.put_nowait(
                         {"type": "command_lifecycle", "command_uuid": message_uuid, "state": "cancelled"}
@@ -1467,7 +1510,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                         "session/prompt",
                         {
                             "sessionId": self._engine_thread_id,
-                            "prompt": _content_to_acp_blocks(wire_content, prefix=prefix),
+                            "prompt": prompt,
                         },
                         timeout_s=None,
                     )
