@@ -17,7 +17,7 @@ _PERMISSION_RANK: dict[PermissionMode, int] = {mode: idx for idx, mode in enumer
 ApprovalCategory = Literal[
     "command", "file_read", "file_write", "mcp_elicitation", "generic", "read_only", "edit", "generate", "destructive"
 ]
-SESSION_ALLOWABLE_CATEGORIES: frozenset[ApprovalCategory] = frozenset({"edit", "file_write"})
+SESSION_ALLOWABLE_CATEGORIES: frozenset[ApprovalCategory] = frozenset({"edit", "file_write", "command"})
 
 ApprovalDecision = Literal[
     "allow_once",
