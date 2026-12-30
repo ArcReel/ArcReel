@@ -559,7 +559,9 @@ async def download_final_cut(
     if result is None:
         raise HTTPException(status_code=404)
     path, filename = result
-    await record_project_event("delivery_completed", project_name, kind="final_cut", step="downloaded", ok=True)
+    await record_project_event(
+        "delivery_completed", project_name, kind="final_cut", step="downloaded", source="webui", ok=True
+    )
     return FileResponse(path, media_type="video/mp4", filename=filename, headers={"Cache-Control": "no-store"})
 
 
@@ -691,7 +693,9 @@ async def download_jianying_draft(
         raise edit_timeline_api_error(exc) from exc
     except JianyingDraftError as exc:
         raise jianying_draft_api_error(exc) from exc
-    await record_project_event("delivery_completed", project_name, kind="jianying_draft", step="downloaded", ok=True)
+    await record_project_event(
+        "delivery_completed", project_name, kind="jianying_draft", step="downloaded", source="webui", ok=True
+    )
     return FileResponse(
         package, media_type="application/zip", filename=f"{name}.zip", headers={"Cache-Control": "no-store"}
     )
@@ -781,5 +785,7 @@ async def download_storyboards(
     path = await run_sync_transaction(export.snapshot, directory, version=version, revision=revision)
     if path is None:
         raise HTTPException(status_code=404)
-    await record_project_event("delivery_completed", project_name, kind=kind, step="downloaded", ok=True)
+    await record_project_event(
+        "delivery_completed", project_name, kind=kind, step="downloaded", source="webui", ok=True
+    )
     return await asyncio.to_thread(FileResponse, path, filename=path.name, headers={"Cache-Control": "no-store"})

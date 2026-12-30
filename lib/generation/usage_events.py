@@ -24,7 +24,9 @@ resuming_task = ContextVar[str | None]("resuming_task", default=None)
 failed_task_hint = ContextVar[tuple[str, FailureFacts] | None]("failed_task_hint", default=None)
 
 
-async def record_batch(session: AsyncSession, batch_id: str) -> None:
+async def record_batch(session: AsyncSession, batch_id: str, manager: ProjectManager | None = None) -> None:
+    if not telemetry.enabled:
+        return
     with suppress(Exception):
         batch = await session.get(GenerationBatch, batch_id)
         if batch is None:
@@ -49,6 +51,9 @@ async def record_batch(session: AsyncSession, batch_id: str) -> None:
             "batch_submitted",
             {
                 "project_hash": telemetry.anon_ref(batch.project_name),
+                "is_sample": await asyncio.to_thread(is_onboarding_sample_project, manager, batch.project_name)
+                if batch.project_name
+                else False,
                 "operation": batch.operation,
                 "source": batch.source,
                 "storyboard_method": storyboard_method,
@@ -160,6 +165,7 @@ def record_task(task: Mapping[str, Any], *, is_sample: bool = False) -> None:
                     "project_hash": project_hash,
                     "kind": kind,
                     "step": "rendered",
+                    "source": task.get("source") or "unknown",
                     "ok": status == "succeeded",
                     "failure_code": code,
                     "timeline_sec": timeline_sec,

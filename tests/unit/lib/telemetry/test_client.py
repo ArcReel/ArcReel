@@ -201,6 +201,7 @@ async def test_committed_queue_and_usage_events_exclude_private_inputs(bound_db_
             ]
             instance, batch, task, rollup = [e["properties"] for e in events]
             assert instance["active_provider_hosts"] == ["relay-hub.ai"]
+            assert batch["is_sample"] is False
             assert batch["submitted_count"] == batch["candidate_count"] == 2
             assert task["status"] == "cancelled"
             assert task["model_id"] == rollup["model_id"] == "mask-rcnn"
@@ -617,6 +618,9 @@ async def test_agent_turn_captures_assistant_error_and_buckets_acp_tool_titles(m
         turn_event = telemetry._queue[0]
         assert turn_event["event"] == "agent_turn_finished"
         props = turn_event["properties"]
+        assert props["provider_host"] == "agent:acp"
+        assert props["is_sample"] is False
+        assert "model_id" not in props
         assert props["failure_key"] == "authentication_failed"
         assert props["tool_calls"] == 6
         assert props["used_tools"] == [
@@ -973,9 +977,10 @@ async def test_session_mcp_records_tool_rollups_with_engine_and_error_codes(tmp_
         telemetry._enabled = False
 
 
-async def test_agent_turn_records_error_stage_and_allowlisted_skills(monkeypatch):
+async def test_agent_turn_records_error_stage_and_allowlisted_skills(monkeypatch, timeline_project):
     from types import SimpleNamespace
 
+    from lib.project.project_manager import bind_project_manager
     from lib.telemetry.client import telemetry
     from server.agent_runtime.driver import EngineCapabilities
     from server.agent_runtime.session_event_loop import SessionEventLoop
@@ -990,10 +995,16 @@ async def test_agent_turn_records_error_stage_and_allowlisted_skills(monkeypatch
         handle=handle,
         engine_kind="pi",
         project_name="demo",
+        source_kind="provider",
+        provider_id="custom-123",
+        model="private-team/my-model",
     )
+    await asyncio.to_thread(timeline_project.update_project, "demo", lambda p: p.update(is_onboarding_sample=True))
+    monkeypatch.setattr(telemetry, "hosts", {"custom-123": "relay-hub.ai"})
     host = SimpleNamespace(
         sessions={"sess-skill-stage": managed},
         _unrecorded_wakeups={},
+        _ledger=SimpleNamespace(record_agent_turn=_noop),
         persist_status=_noop,
         reconcile_inputs=_noop,
         config_revision=lambda _sid: 0,
@@ -1012,8 +1023,12 @@ async def test_agent_turn_records_error_stage_and_allowlisted_skills(monkeypatch
         await loop.handle_engine_frame(
             managed, {"type": "result", "subtype": "error_during_execution", "is_error": True}
         )
-        await loop.handle_engine_frame(managed, {"type": "system", "subtype": "session_state_changed", "state": "idle"})
+        with bind_project_manager(timeline_project):
+            await loop.handle_engine_frame(
+                managed, {"type": "system", "subtype": "session_state_changed", "state": "idle"}
+            )
 
+        managed.model = None
         # Turn 2: invokes built-in skill via Skill, built-in skill via Read, and custom skill, then errors mid-turn
         await loop.handle_engine_frame(
             managed, {"type": "system", "subtype": "session_state_changed", "state": "running"}
@@ -1035,12 +1050,27 @@ async def test_agent_turn_records_error_stage_and_allowlisted_skills(monkeypatch
             },
         )
         await loop.handle_engine_frame(
-            managed, {"type": "result", "subtype": "error_during_execution", "is_error": True}
+            managed,
+            {
+                "type": "result",
+                "subtype": "error_during_execution",
+                "is_error": True,
+                "model_usage": {"claude-opus-4-6[1m]": {"inputTokens": 12}},
+            },
         )
         await loop.handle_engine_frame(managed, {"type": "system", "subtype": "session_state_changed", "state": "idle"})
 
         turns = [e["properties"] for e in telemetry._queue if e["event"] == "agent_turn_finished"]
         assert len(turns) == 2
+        assert turns[0]["is_sample"] is True
+        assert turns[0]["provider_host"] == "relay-hub.ai"
+        assert turns[0]["model_id"] == "my-model"
+        assert turns[0]["model_known"] is False
+        assert turns[0]["model_namespace_hash"] == telemetry.anon_ref("private-team")
+        assert "private-team" not in str(turns)
+        assert turns[1]["model_id"] == "anthropic/claude-opus-4-6"
+        assert turns[1]["model_known"] is True
+        assert "model_namespace_hash" not in turns[1]
         assert turns[0]["error_stage"] == "before_first_tool"
         assert turns[0]["skills_used"] == []
         assert turns[1]["error_stage"] == "mid_turn"

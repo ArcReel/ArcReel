@@ -75,7 +75,7 @@ async def _authorized(client: AsyncClient, timeline: str, kind: str, **options: 
 
 
 async def test_submit_queues_a_render_task_and_status_reads_missing_until_rendered(
-    tmp_path: Path, timeline_project: ProjectManager, final_cut_client: AsyncClient
+    tmp_path: Path, timeline_project: ProjectManager, final_cut_client: AsyncClient, telemetry_events
 ) -> None:
     _install(timeline_project, tmp_path, "E1U1")
     _install(timeline_project, tmp_path, "E1U2")
@@ -134,6 +134,7 @@ async def test_submit_queues_a_render_task_and_status_reads_missing_until_render
     older = await fetch(2)
     assert older.status_code == 200
     assert older.content != original
+    assert [e["source"] for e in telemetry_events("delivery_completed")] == ["webui", "webui"]
 
 
 async def test_omitted_options_follow_the_project_and_burn_subtitles_while_narration_needs_tts(
@@ -273,7 +274,7 @@ async def _commit_boards(projects: ProjectManager, timeline: str, revision: int,
 
 
 async def test_storyboard_status_and_download_pin_the_actual_revision(
-    timeline_project: ProjectManager, final_cut_client: AsyncClient
+    timeline_project: ProjectManager, final_cut_client: AsyncClient, telemetry_events
 ) -> None:
     timeline = await _timeline(timeline_project)
     url = f"/api/v1/projects/demo/edit-timelines/{timeline}/storyboards/images"
@@ -298,6 +299,8 @@ async def test_storyboard_status_and_download_pin_the_actual_revision(
     success, replay = sorted((first, second), key=lambda response: response.status_code)
     assert success.status_code == 200
     assert success.content == b"second"
+    [delivery] = telemetry_events("delivery_completed")
+    assert (delivery["source"], delivery["kind"]) == ("webui", "images")
     assert replay.status_code == 401
     assert "content-disposition" not in replay.headers
 

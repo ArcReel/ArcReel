@@ -2,12 +2,14 @@
 
 import json
 import zipfile
+from collections import deque
 from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from lib.telemetry.client import telemetry
 from server.http.error_handlers import register_error_handlers
 from server.routers.projects import presentations
 from server.services.presentation.presentation_read_model import PresentationUnavailableError
@@ -92,7 +94,7 @@ def test_preview_maps_unavailable_selection_to_localized_422() -> None:
     assert "secret/internal/path" not in response.text
 
 
-def test_bundle_returns_zip_and_forwards_same_selection(tmp_path: Path) -> None:
+def test_bundle_returns_zip_and_forwards_same_selection(tmp_path: Path, telemetry_events) -> None:
     bundle_dir = tmp_path / "bundle"
     bundle_dir.mkdir()
     path = bundle_dir / "presentation.zip"
@@ -108,6 +110,8 @@ def test_bundle_returns_zip_and_forwards_same_selection(tmp_path: Path) -> None:
 
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/zip"
+    [delivery] = telemetry_events("delivery_completed")
+    assert (delivery["source"], delivery["step"]) == ("webui", "downloaded")
     assert bundle.calls == [
         {
             "project_name": "demo",
@@ -121,10 +125,6 @@ def test_bundle_returns_zip_and_forwards_same_selection(tmp_path: Path) -> None:
 
 
 def test_bundle_preflight_records_only_the_code_and_preserves_errors(monkeypatch):
-    from collections import deque
-
-    from lib.telemetry.client import telemetry
-
     class Unavailable:
         async def export_unit(self, **kwargs):
             raise PresentationUnavailableError("private_path")

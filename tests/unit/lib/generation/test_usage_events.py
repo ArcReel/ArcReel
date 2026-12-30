@@ -123,6 +123,7 @@ async def test_render_terminal_events_share_sample_flag(bound_db_factory, timeli
         session.add(
             Task(
                 task_id="render",
+                source="session_mcp",
                 project_name="demo",
                 resource_id="private_target",
                 task_type="render_final_cut",
@@ -139,4 +140,30 @@ async def test_render_terminal_events_share_sample_flag(bound_db_factory, timeli
         ("task_finished", True),
         ("delivery_completed", True),
     ]
+    assert events[-1]["properties"]["source"] == "session_mcp"
     assert "private_target" not in str(events)
+
+
+def test_render_without_source_is_unknown(events):
+    record_task({"task_type": "render_jianying_draft", "status": "failed"})
+    assert events[-1]["properties"]["source"] == "unknown"
+
+
+async def test_batch_reads_sample_flag_from_queue_project(bound_db_factory, timeline_project, events):
+    from lib.generation.generation_batch import GenerationBatchRequestSnapshot
+    from lib.generation.generation_result import GenerationSelectionMode
+
+    await asyncio.to_thread(timeline_project.update_project, "demo", lambda p: p.update(is_onboarding_sample=True))
+    queue = GenerationQueue(project_manager=timeline_project)
+    batch = await queue.create_generation_batch(
+        project_name="demo",
+        operation="generate_storyboards",
+        requested=GenerationBatchRequestSnapshot(selection=GenerationSelectionMode.EXPLICIT, requested=[]),
+        blocked=[],
+        source="mcp",
+    )
+    await queue.mark_generation_batch_submitted(project_name="demo", batch_id=batch)
+    [event] = events
+    assert event["event"] == "batch_submitted"
+    assert event["properties"]["is_sample"] is True
+    assert "demo" not in str(event)

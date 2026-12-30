@@ -58,7 +58,7 @@ def _download_params(token: str, narration: str = "without_narration") -> dict[s
 
 
 async def test_submit_queues_an_export_and_the_registered_draft_downloads_for_the_local_directory(
-    timeline_project: ProjectManager, draft_client: AsyncClient
+    timeline_project: ProjectManager, draft_client: AsyncClient, telemetry_events
 ) -> None:
     _install(timeline_project, "E1U1")
     _install(timeline_project, "E1U2")
@@ -100,6 +100,8 @@ async def test_submit_queues_an_export_and_the_registered_draft_downloads_for_th
 
     assert (after.json()["status"], after.json()["version"]) == ("current", 1)
     assert downloaded.status_code == 200
+    [delivery] = telemetry_events("delivery_completed")
+    assert (delivery["source"], delivery["kind"]) == ("webui", "jianying_draft")
     assert "attachment" in downloaded.headers["content-disposition"]
     with zipfile.ZipFile(BytesIO(downloaded.content)) as archive:
         assert "01_第一集_完整版/draft_info.json" in archive.namelist()

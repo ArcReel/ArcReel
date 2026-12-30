@@ -651,7 +651,7 @@ class GenerationQueue:
             repo = TaskRepository(session)
             yield repo
             if telemetry.enabled and repo.submitted_batch_id:
-                await record_batch(session, repo.submitted_batch_id)
+                await record_batch(session, repo.submitted_batch_id, self._project_manager)
         if telemetry.enabled and repo.terminal_tasks:
             await record_terminal_tasks(repo.terminal_tasks, self._project_manager)
         # 所有终态（含取消、级联失败、重启中断）在任务事务提交后才释放引用。

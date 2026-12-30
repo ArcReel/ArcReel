@@ -424,6 +424,7 @@ class ManagedSession:
     interrupt_requested: bool = False
     last_activity: float = field(default_factory=time.monotonic)
     turn_result: dict[str, Any] | None = None
+    turn_model: str | None = None
     turn_assistant_error: str | None = None
     _event_task: asyncio.Task[None] | None = None
     _running_epoch: int = 0
@@ -476,6 +477,7 @@ class ManagedSession:
         self.skills_used.clear()
         self.status = "running"
         self.turn_result = None
+        self.turn_model = None
         self.turn_assistant_error = None
         return True
 

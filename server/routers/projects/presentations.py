@@ -70,7 +70,7 @@ async def download_presentation_bundle(
         )
         raise ApiError("presentation_unavailable", status_code=422) from exc
     await record_project_event(
-        "delivery_completed", project_name, kind="presentation_bundle", step="downloaded", ok=True
+        "delivery_completed", project_name, kind="presentation_bundle", step="downloaded", source="webui", ok=True
     )
     return FileResponse(
         path,
