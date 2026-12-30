@@ -155,6 +155,8 @@ function SubagentBody({
   conclusion: string;
 }) {
   const { t } = useTranslation("dashboard");
+  const lastText = [...subBlocks].reverse().find((block) => block.type === "text");
+  const shownConclusion = lastText?.type === "text" && lastText.text?.trim() === conclusion ? "" : conclusion;
   return (
     <>
       {subBlocks.length > 0 && (
@@ -162,11 +164,11 @@ function SubagentBody({
           <SubTimeline blocks={subBlocks} announced={announced} />
         </SubagentNavContext.Provider>
       )}
-      {conclusion && (
+      {shownConclusion && (
         <div className="flex min-w-0 flex-col gap-0.5">
           <p className="text-xs text-muted-foreground">{t("work_subagent_conclusion")}</p>
           <div className="text-xs text-subtle-foreground">
-            <TextBlock text={conclusion} size="compact" />
+            <TextBlock text={shownConclusion} size="compact" />
           </div>
         </div>
       )}

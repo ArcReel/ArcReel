@@ -72,6 +72,14 @@ interface SubagentGroup {
   anchor: ToolUseSite | null;
 }
 
+interface PendingToolResult {
+  fold: Fold;
+  entry: TimelineEntry;
+  resultText: string;
+  turn: InternalTurn;
+  block: ContentBlock;
+}
+
 export interface TimelineProjector {
   project(entries: TimelineEntry[]): Turn[];
   readonly size: number;
@@ -88,6 +96,7 @@ export function createTimelineProjector(): TimelineProjector {
   let subagentOutcomes = new Map<string, ContentBlock>();
   let toolUseSites = new Map<string, ToolUseSite>();
   let taskSites = new Map<string, Set<ToolUseSite>>();
+  let pendingToolResults = new Map<string, PendingToolResult>();
   let turnViewCache = new WeakMap<InternalTurn, { version: number; turn: Turn }>();
   let composed: Turn[] = [];
   let composedDirty = true;
@@ -104,6 +113,7 @@ export function createTimelineProjector(): TimelineProjector {
     subagentOutcomes = new Map();
     toolUseSites = new Map();
     taskSites = new Map();
+    pendingToolResults = new Map();
     turnViewCache = new WeakMap();
     composed = [];
     composedDirty = true;
@@ -145,13 +155,13 @@ export function createTimelineProjector(): TimelineProjector {
     return turn;
   }
 
-  function attachSystemBlock(fold: Fold, entry: TimelineEntry, block: ContentBlock): void {
+  function attachSystemBlock(fold: Fold, entry: TimelineEntry, block: ContentBlock): InternalTurn {
     if (fold.cursor && fold.cursor.type === "assistant") {
       fold.cursor.content.push(block);
       touch(fold, fold.cursor);
-      return;
+      return fold.cursor;
     }
-    startTurn(fold, "system", [block], entry);
+    return startTurn(fold, "system", [block], entry);
   }
 
   function findTaskBlock(content: ContentBlock[], taskId: string): ContentBlock | null {
@@ -191,17 +201,57 @@ export function createTimelineProjector(): TimelineProjector {
     attachSystemBlock(fold, entry, taskBlock);
   }
 
+  function removePendingResultBlock(pending: PendingToolResult): void {
+    const idx = pending.turn.content.indexOf(pending.block);
+    if (idx !== -1) pending.turn.content.splice(idx, 1);
+    if (pending.turn.content.length === 0) {
+      if (pending.fold.cursor === pending.turn) {
+        pending.fold.cursor = pending.fold.committed.pop() ?? null;
+      } else {
+        const turnIdx = pending.fold.committed.indexOf(pending.turn);
+        if (turnIdx !== -1) pending.fold.committed.splice(turnIdx, 1);
+      }
+      pending.fold.version = ++versionCounter;
+      composedDirty = true;
+      return;
+    }
+    touch(pending.fold, pending.turn);
+  }
+
+  function applyToolResultToSite(site: ToolUseSite, entry: TimelineEntry, resultText: string): void {
+    site.block.result = resultText;
+    if (isDelegation(site.block)) {
+      const receipt = delegationReceipt(entry, resultText);
+      site.block.task_info = receipt;
+      if (receipt.task_id) {
+        registerToolUse(site.fold, site.turn, site.block, receipt.task_id);
+        let linked = taskSites.get(receipt.task_id);
+        if (!linked) {
+          linked = new Set();
+          taskSites.set(receipt.task_id, linked);
+        }
+        linked.add(site);
+      }
+    }
+    site.block.is_error = Boolean(entry.is_error);
+    touch(site.fold, site.turn);
+  }
+
   function registerToolUse(fold: Fold, turn: InternalTurn, block: ContentBlock, id = block.id): void {
     if (!id) return;
     if (!toolUseSites.has(id)) toolUseSites.set(id, { fold, turn, block });
+    const site = toolUseSites.get(id);
     const group = groups.get(id);
-    if (group && !group.anchor) {
-      const site = toolUseSites.get(id);
-      if (site && !anchorCreatesCycle(site.fold, group.fold)) {
-        group.anchor = site;
-        pendingGroups.delete(group);
-        touch(site.fold, site.turn);
-      }
+    if (group && !group.anchor && site && !anchorCreatesCycle(site.fold, group.fold)) {
+      group.anchor = site;
+      pendingGroups.delete(group);
+      touch(site.fold, site.turn);
+    }
+    const pending = pendingToolResults.get(id);
+    if (pending && pending.fold === fold && site && site.block === block) {
+      pendingToolResults.delete(id);
+      removePendingResultBlock(pending);
+      applyToolResultToSite(site, pending.entry, pending.resultText);
     }
   }
 
@@ -273,29 +323,24 @@ export function createTimelineProjector(): TimelineProjector {
         if (hit && hit.fold === fold) site = hit;
       }
       if (site) {
-        site.block.result = resultText;
-        if (isDelegation(site.block)) {
-          const receipt = delegationReceipt(entry, resultText);
-          site.block.task_info = receipt;
-          if (receipt.task_id) {
-            registerToolUse(site.fold, site.turn, site.block, receipt.task_id);
-            let linked = taskSites.get(receipt.task_id);
-            if (!linked) {
-              linked = new Set();
-              taskSites.set(receipt.task_id, linked);
-            }
-            linked.add(site);
-          }
-        }
-        site.block.is_error = Boolean(entry.is_error);
-        touch(site.fold, site.turn);
+        applyToolResultToSite(site, entry, resultText);
       } else {
-        attachSystemBlock(fold, entry, {
+        const orphanBlock: ContentBlock = {
           type: "tool_result",
           tool_use_id: entry.tool_use_id ?? undefined,
           content: resultText,
           is_error: Boolean(entry.is_error),
-        });
+        };
+        const orphanTurn = attachSystemBlock(fold, entry, orphanBlock);
+        if (entry.tool_use_id) {
+          pendingToolResults.set(entry.tool_use_id, {
+            fold,
+            entry,
+            resultText,
+            turn: orphanTurn,
+            block: orphanBlock,
+          });
+        }
       }
       return;
     }

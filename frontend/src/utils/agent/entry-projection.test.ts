@@ -703,4 +703,55 @@ describe("wakeup_terminal_result and subagent timeout projection", () => {
       summary: "Interrupted on server restart",
     });
   });
+
+  it("pairs ACP out-of-order tool_result before tool_use and syncs child turns and outcome", () => {
+    const projector = createTimelineProjector();
+    const user = entry({ type: "user", content: "check audio" });
+    const receipt = entry({
+      type: "tool_result",
+      tool_use_id: "tc-acp-1",
+      content:
+        '已受理子会话 sub-acp-1，状态 queued。\n{"delegated_task":{"task_id":"sub-acp-1","status":"queued","engine_kind":"acp","model":"reviewer-fast","title":"音轨核查"}}',
+    });
+    const call = entry({
+      type: "assistant",
+      content: [
+        { type: "tool_use", id: "tc-acp-1", name: "mcp__arcreel__delegate_task", input: { title: "音轨核查" } },
+        { type: "text", text: "已派发子任务。" },
+      ],
+    });
+    const running = projector.project([user, receipt, call]);
+    // No orphaned tool_result system turn left above the assistant message.
+    expect(running.map((t) => t.type)).toEqual(["user", "assistant"]);
+    expect(running[1].content[0].task_info).toMatchObject({
+      task_id: "sub-acp-1",
+      task_status: "queued",
+      target_engine_kind: "acp",
+      target_model: "reviewer-fast",
+      title: "音轨核查",
+    });
+
+    const childTurn = entry({
+      type: "assistant",
+      parent_tool_use_id: "call-server-1",
+      delegated_session_id: "sub-acp-1",
+      content: [{ type: "text", text: "音轨正常" }],
+    });
+    const outcome = entry({
+      type: "system",
+      subtype: "subagent_outcome",
+      tool_use_id: "call-server-1",
+      delegated_session_id: "sub-acp-1",
+      task_status: "completed",
+      summary: "音轨正常",
+    });
+    const done = projector.project([user, receipt, call, childTurn, outcome]);
+    expect(done.map((t) => t.type)).toEqual(["user", "assistant"]);
+    expect(done[1].content[0].sub_turns).toHaveLength(1);
+    expect(done[1].content[0].task_info).toMatchObject({
+      task_id: "sub-acp-1",
+      task_status: "completed",
+      summary: "音轨正常",
+    });
+  });
 });
