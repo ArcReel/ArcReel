@@ -1,3 +1,4 @@
+import { DERIVATIVE_CONFIG, supportsDerivatives } from "../assets/model/gallery-model";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FolderInput, ImagePlus, Loader2, Trash2, X } from "lucide-react";
@@ -56,6 +57,7 @@ export function LibraryInspector({
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const Icon = ASSET_TYPE_ICON[asset.type];
+  const config = supportsDerivatives(asset.type) ? DERIVATIVE_CONFIG[asset.type] : null;
   const isCharacter = asset.type === "character";
 
   const source = useMemo<AssetFields>(
@@ -141,16 +143,16 @@ export function LibraryInspector({
               }}
             />
           </div>
-          {asset.derivatives.length > 0 && (
+          {config && asset.derivatives.length > 0 && (
             <section className="space-y-2">
-              <h3 className="text-sm font-medium">{t("derivatives_with_count", { n: asset.derivatives.length })}</h3>
+              <h3 className="text-sm font-medium">{t(`${config.prefix}derivatives_with_count`, { n: asset.derivatives.length })}</h3>
               <ul className="grid grid-cols-2 gap-3">
                 {asset.derivatives.map((derivative) => (
                   <li key={derivative.name} className="flex min-w-0 flex-col gap-1">
-                    <AssetThumb type="character"
+                    <AssetThumb type={asset.type}
                       imageUrl={API.getGlobalAssetUrl(derivative.image_path, asset.updated_at)}
-                      alt={t("library_derivative_thumb", { name: derivative.name })}
-                      fallback={<span className="px-2 text-center text-xs">{t("derivative_no_sheet")}</span>}
+                      alt={t(`${config.prefix}library_derivative_thumb`, { name: derivative.name })}
+                      fallback={<span className="px-2 text-center text-xs">{t(`${config.prefix}derivative_no_sheet`)}</span>}
                       className="rounded-md border border-border"
                     />
                     <TruncatedText text={derivative.name} className="text-sm font-medium" />

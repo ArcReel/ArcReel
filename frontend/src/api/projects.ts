@@ -70,7 +70,7 @@ import type {
   VersionInfo,
 } from "./types";
 import {
-  CHARACTER_DERIVATIVE_RESOURCE_TYPE,
+  CHARACTER_DERIVATIVE_RESOURCE_TYPE, SCENE_DERIVATIVE_RESOURCE_TYPE,
 } from "./assets";
 
 export type FileUrlWidth = 160 | 320 | 640 | 1280;
@@ -93,9 +93,10 @@ function parseSessionActivity(
 
 function versionsResourcePath(projectName: string, resourceType: string, resourceId: string): string {
   const base = `/projects/${encodeURIComponent(projectName)}/versions`;
-  if (resourceType === CHARACTER_DERIVATIVE_RESOURCE_TYPE) {
+  if (resourceType === CHARACTER_DERIVATIVE_RESOURCE_TYPE || resourceType === SCENE_DERIVATIVE_RESOURCE_TYPE) {
+    const type = resourceType === SCENE_DERIVATIVE_RESOURCE_TYPE ? "scene" : "character";
     const [owner = "", derivative = ""] = resourceId.split("/");
-    return `${base}/character-derivative/${encodeURIComponent(owner)}/${encodeURIComponent(derivative)}`;
+    return `${base}/${type}-derivative/${encodeURIComponent(owner)}/${encodeURIComponent(derivative)}`;
   }
   return `${base}/${encodeURIComponent(resourceType)}/${encodeURIComponent(resourceId)}`;
 }

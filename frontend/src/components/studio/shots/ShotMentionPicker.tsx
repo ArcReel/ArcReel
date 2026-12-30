@@ -13,6 +13,7 @@ import { TruncatedText } from "@/components/shared/TruncatedText";
 import { useProjectsStore } from "@/stores/projects-store";
 import {
   characterReferenceForms,
+  sceneReferenceForms,
   formatReferenceName,
   normalizeAssetName,
   splitDerivativeReference,
@@ -36,9 +37,9 @@ export function buildMentionCandidates(
     imagePath: item.product_sheet || item.reference_images?.[0] || null,
     originals: item.product_sheet ? undefined : item.reference_images,
   }));
-  const scene = Object.entries(project?.scenes ?? {}).map(([name, item]) => ({
-    name,
-    imagePath: item.scene_sheet || null,
+  const scene = sceneReferenceForms(project?.scenes).map((form) => ({
+    name: form.name,
+    imagePath: form.asset.scene_sheet ?? null,
   }));
   const prop = Object.entries(project?.props ?? {}).map(([name, item]) => ({
     name,
@@ -180,7 +181,7 @@ function MentionOptionRow({
         <TruncatedText text={displayName} focusable={false} className="min-w-0" />
         {splitDerivativeReference(item.name)[1] && (
           <span className="shrink-0 rounded-sm bg-primary/15 px-1 py-0.5 text-xs font-medium text-primary">
-            {t("reference_picker_derivative_tag")}
+            {t(kind === "scene" ? "reference_picker_scene_derivative_tag" : "reference_picker_derivative_tag")}
           </span>
         )}
       </span>

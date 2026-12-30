@@ -76,6 +76,26 @@ afterEach(() => {
 
 describe("ShotReferencePromptEditor", () => {
 
+  it("inserts a scene view verbatim and previews its sheet without offering dialogue", async () => {
+    useProjectsStore.setState({ currentProjectData: {
+      ...PROJECT, scenes: { 客厅: { description: "", scene_sheet: "day.png", derivatives: {
+        夜景: { description: "月光", scene_sheet: "night.png" },
+      } } },
+    } });
+    const onChange = vi.fn();
+    render(<ControlledCard unit={mkUnit({ text: "" })} onChange={onChange} />);
+    await userEvent.type(screen.getByRole("combobox"), "@夜景");
+    const option = await screen.findByRole("option", { name: /客厅 \/ 夜景/ });
+    expect(within(option).getByText("视角")).toBeVisible();
+    expect(screen.queryByTestId("picker-say-客厅/夜景")).not.toBeInTheDocument();
+    fireEvent.click(option);
+    expect(onChange.mock.calls.at(-1)![0]).toBe("@[客厅/夜景] ");
+    const strip = within(screen.getByRole("region", { name: "当前参考图" }));
+    expect(strip.getByRole("listitem")).toHaveTextContent("夜景");
+    await userEvent.click(strip.getByRole("button"));
+    expect(within(await screen.findByRole("dialog")).getByRole("img")).toHaveAttribute("src", "/api/v1/files/proj/night.png");
+  });
+
   it("offers each character form and inserts the derivative reference verbatim", async () => {
     useProjectsStore.setState({
       currentProjectName: "proj",

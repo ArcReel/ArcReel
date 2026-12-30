@@ -10,37 +10,40 @@ import { Textarea } from "@/components/ui/textarea";
 import { RetainedEditUnit } from "@/components/shared/edit-unit/RetainedEditUnit";
 import { errMsg } from "@/utils/async";
 import { useGenerationEstimate } from "@/hooks/useGenerationEstimate";
-import type { CharacterDerivative, GenerationEstimateRequest } from "@/types";
+import type { AssetDerivativeEntry, DerivativeOwnerType, GenerationEstimateRequest } from "@/types";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { AssetImageDialog } from "./dialogs/AssetImageDialog";
 import type { SheetSelection } from "./sheet-generation";
-import { CharacterDerivativeRow } from "./CharacterDerivativeRow";
+import { AssetDerivativeRow } from "./AssetDerivativeRow";
+import { DERIVATIVE_CONFIG } from "./model/gallery-model";
 import { useTrackWrite } from "./model/useAssetWrites";
 
-interface CharacterDerivativesFieldProps {
+interface AssetDerivativesFieldProps {
   studio: SheetSelection;
   projectName: string;
-  characterName: string;
-  derivatives: Record<string, CharacterDerivative>;
-  ownerSheet?: string;
+  assetType: DerivativeOwnerType;
+  ownerName: string;
+  derivatives: Record<string, AssetDerivativeEntry>;
+  ownerHasSheet: boolean;
   busy: boolean;
 }
 
-export function CharacterDerivativesField({
+export function AssetDerivativesField({
   studio,
   projectName,
-  characterName,
+  assetType,
+  ownerName,
   derivatives,
-  ownerSheet,
+  ownerHasSheet,
   busy,
-}: CharacterDerivativesFieldProps) {
+}: AssetDerivativesFieldProps) {
   const { t } = useTranslation(["assets", "common"]);
+  const { prefix } = DERIVATIVE_CONFIG[assetType];
   const entries = Object.entries(derivatives);
-  // 造型单独提交，但共用一次报价，避免打开角色时逐行发请求。
   const request = useMemo<GenerationEstimateRequest | null>(() => {
-    const ids = Object.keys(derivatives).map(name => `character/${characterName}/${name}`);
+    const ids = Object.keys(derivatives).map(name => `${assetType}/${ownerName}/${name}`);
     return ids.length ? { action: "asset", scope: "batch", unit_ids: ids, force: true } : null;
-  }, [characterName, derivatives]);
+  }, [assetType, ownerName, derivatives]);
   const quote = useGenerationEstimate(request);
   const [rowKeys, setRowKeys] = useState<{ byName: Record<string, string>; next: number }>({ byName: {}, next: 0 });
   if (entries.some(([name]) => !(name in rowKeys.byName))) {
@@ -75,7 +78,7 @@ export function CharacterDerivativesField({
   return (
     <div className="flex flex-col gap-2">
       {rowOrder.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t("assets:derivative_hint")}</p>
+        <p className="text-sm text-muted-foreground">{t(`assets:${prefix}derivative_hint`)}</p>
       ) : (
         <ul className="flex flex-col divide-y divide-border rounded-lg border border-border">
           {rowOrder.map((key) => {
@@ -85,17 +88,18 @@ export function CharacterDerivativesField({
                 key={key}
                 identity={row ? key : `${key}:removed`}
                 value={row ?? null}
-                message={t("assets:editor_derivative_removed")}
+                message={t(`assets:${prefix}editor_derivative_removed`)}
               >
                 {(shown) => shown ? (
-                  <CharacterDerivativeRow
+                  <AssetDerivativeRow
                     studio={studio}
                     quote={quote}
                     projectName={projectName}
-                    characterName={characterName}
+                    assetType={assetType}
+                    ownerName={ownerName}
                     name={shown.name}
                     derivative={shown.derivative}
-                    ownerHasSheet={Boolean(ownerSheet)}
+                    ownerHasSheet={ownerHasSheet}
                     busy={busy}
                     onView={(image) => setViewing({ ...image, open: true })}
                     onRenamed={handleRenamed}
@@ -106,7 +110,7 @@ export function CharacterDerivativesField({
           })}
         </ul>
       )}
-      <AddDerivative projectName={projectName} characterName={characterName} busy={busy} />
+      <AddDerivative projectName={projectName} assetType={assetType} ownerName={ownerName} busy={busy} />
       <AssetImageDialog
         src={viewing?.open ? viewing.src : null}
         title={viewing?.title ?? ""}
@@ -124,14 +128,17 @@ function RemovedRow({ rowKey, onRemoved }: { rowKey: string; onRemoved: (key: st
 
 function AddDerivative({
   projectName,
-  characterName,
+  assetType,
+  ownerName,
   busy,
 }: {
   projectName: string;
-  characterName: string;
+  assetType: DerivativeOwnerType;
+  ownerName: string;
   busy: boolean;
 }) {
   const { t } = useTranslation(["assets", "common"]);
+  const { prefix } = DERIVATIVE_CONFIG[assetType];
   const nameId = useId();
   const descriptionId = useId();
   const nameRef = useRef<HTMLInputElement>(null);
@@ -152,14 +159,14 @@ function AddDerivative({
     const trimmed = name.trim();
     if (!trimmed || submitting) return;
     if (busy) {
-      setError(t("assets:derivative_busy_hint"));
+      setError(t(`assets:${prefix}derivative_busy_hint`));
       return;
     }
     setSubmitting(true);
     setError(null);
     try {
       await track(
-        API.addCharacterDerivative(projectName, characterName, trimmed, description.trim()).then(() =>
+        API.addAssetDerivative(projectName, assetType, ownerName, trimmed, description.trim()).then(() =>
           refreshAfterWrite(projectName, t),
         ),
       );
@@ -184,7 +191,7 @@ function AddDerivative({
     >
       <PopoverTrigger render={<Button variant="outline" size="sm" className="self-start" disabled={busy} />}>
         <Plus aria-hidden data-icon="inline-start" />
-        {t("assets:derivative_add")}
+        {t(`assets:${prefix}derivative_add`)}
       </PopoverTrigger>
       <PopoverContent align="start" initialFocus={nameRef} className="w-80">
         <form
@@ -195,24 +202,24 @@ function AddDerivative({
           }}
         >
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor={nameId}>{t("assets:derivative_name")}</Label>
+            <Label htmlFor={nameId}>{t(`assets:${prefix}derivative_name`)}</Label>
             <Input
               ref={nameRef}
               id={nameId}
               value={name}
               disabled={submitting}
               onChange={(e) => setName(e.target.value)}
-              placeholder={t("assets:derivative_name_placeholder")}
+              placeholder={t(`assets:${prefix}derivative_name_placeholder`)}
             />
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor={descriptionId}>{t("assets:derivative_description")}</Label>
+            <Label htmlFor={descriptionId}>{t(`assets:${prefix}derivative_description`)}</Label>
             <Textarea
               id={descriptionId}
               value={description}
               disabled={submitting}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder={t("assets:derivative_description_placeholder")}
+              placeholder={t(`assets:${prefix}derivative_description_placeholder`)}
               rows={2}
             />
           </div>

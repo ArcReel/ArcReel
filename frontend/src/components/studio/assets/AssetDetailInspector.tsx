@@ -41,10 +41,10 @@ import {
   updateAssetFields,
   type AssetFields,
 } from "./model/asset-editor-model";
-import { CharacterDerivativesField } from "./CharacterDerivativesField";
+import { AssetDerivativesField } from "./AssetDerivativesField";
 import { CharacterVoiceField } from "./CharacterVoiceField";
 import { EditableAssetName } from "./EditableAssetName";
-import { GALLERY_THUMB_WIDTH, VERSION_RESOURCE, markerOf, toGalleryAsset, type GalleryAssetSource } from "./model/gallery-model";
+import { DERIVATIVE_CONFIG, supportsDerivatives, GALLERY_THUMB_WIDTH, VERSION_RESOURCE, markerOf, toGalleryAsset, type GalleryAssetSource } from "./model/gallery-model";
 import { GalleryStatusMarker } from "./GalleryStatusMarker";
 import { GenerateButton } from "./GenerateButton";
 import { AssetWriteProvider, useAssetWrites } from "./model/useAssetWrites";
@@ -191,6 +191,7 @@ export function AssetDetailInspector({
       ? t("dashboard:regenerate_design")
       : t("dashboard:generate_design");
   const describable = hasUsableDescription(value.description);
+  const derivatives = "derivatives" in asset ? asset.derivatives : undefined;
   const character = assetType === "character" ? (asset as Character) : null;
   const product = assetType === "product" ? (asset as Product) : null;
   const aliases = "aliases" in asset ? (asset.aliases ?? []) : [];
@@ -235,9 +236,9 @@ export function AssetDetailInspector({
         </div>
         {studio.derivative && (
           <button type="button" className="focus-ring w-fit max-w-full truncate text-left text-xs text-muted-foreground hover:underline"
-            onClick={() => studio.selectLook(null)}>
+            onClick={() => studio.selectDerivative(null)}>
             {name}/{studio.derivative}
-            {!Object.hasOwn(character?.derivatives ?? {}, studio.derivative) && ` · ${t("assets:sheet_removed")}`}
+            {!Object.hasOwn(derivatives ?? {}, studio.derivative) && ` · ${t("assets:sheet_removed")}`}
           </button>
         )}
       </header>
@@ -307,14 +308,15 @@ export function AssetDetailInspector({
             </div>
           </section>
 
-          {character && (
-            <EditorSection title={t("assets:derivatives")}>
-              <CharacterDerivativesField
+          {supportsDerivatives(assetType) && (
+            <EditorSection title={t(`assets:${DERIVATIVE_CONFIG[assetType].prefix}derivatives`)}>
+              <AssetDerivativesField
                 studio={studio}
                 projectName={projectName}
-                characterName={name}
-                derivatives={character.derivatives ?? {}}
-                ownerSheet={character.character_sheet}
+                assetType={assetType}
+                ownerName={name}
+                derivatives={derivatives ?? {}}
+                ownerHasSheet={Boolean(sheetUrl)}
                 busy={writingBusy}
               />
             </EditorSection>
@@ -342,7 +344,7 @@ export function AssetDetailInspector({
             />
           </EditorSection>
 
-          <AssetAppearances row={studio.derivative ? studio.byId.get(`character/${name}/${studio.derivative}`) : sheetStatus} />
+          <AssetAppearances row={studio.derivative ? studio.byId.get(`${assetType}/${name}/${studio.derivative}`) : sheetStatus} />
           {(character || product) && (
             <EditorSection title={product ? t("dashboard:product_reference_images") : t("assets:original_section")}>
               <AssetOriginalsField

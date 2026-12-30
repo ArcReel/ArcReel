@@ -25,6 +25,7 @@ import { useProjectsStore } from "@/stores/projects-store";
 import type { ProjectData } from "@/types";
 import { errMsg } from "@/utils/async";
 import { episodeDisplayName, type EpisodeLedger } from "@/utils/episode-display";
+import { DERIVATIVE_CONFIG, supportsDerivatives } from "../model/gallery-model";
 import { rejectIfAssetBusy, useAssetBusy } from "../model/assetBusyGuard";
 
 interface MergeAssetDialogProps extends AssetDialogControl {
@@ -62,6 +63,7 @@ export function MergeAssetDialog({
   const { t } = useTranslation(["assets", "common"]);
   const project = useProjectsStore((s) => s.currentProjectData);
   const [target, setTarget] = useState("");
+  const prefix = supportsDerivatives(assetType) ? DERIVATIVE_CONFIG[assetType].prefix : "";
   const [asDerivative, setAsDerivative] = useState(false);
   const [preview, setPreview] = useState<PreviewState>({ phase: "idle" });
   const [merging, setMerging] = useState(false);
@@ -148,7 +150,7 @@ export function MergeAssetDialog({
 
   const episodeLine = (impact: AssetMergeEpisodeImpact) => {
     const separator = t("assets:merge_list_separator");
-    const references = REFERENCE_COUNTS.filter((field) => impact[field] > 0)
+    const references = REFERENCE_COUNTS.filter((field) => (field !== "speaker" || assetType === "character") && impact[field] > 0)
       .map((field) => t(`assets:merge_count_${field}`, { count: impact[field] }))
       .join(separator);
     const outdated = [
@@ -193,16 +195,16 @@ export function MergeAssetDialog({
           <p>{t("assets:merge_aliases_added", { names: result.aliases_added.join(t("assets:merge_list_separator")) })}</p>
         )}
         {result.derivative_created !== null && (
-          <p>{t("assets:merge_derivative_created", { name: result.derivative_created })}</p>
+          <p>{t(`assets:${prefix}merge_derivative_created`, { name: result.derivative_created })}</p>
         )}
         {result.as_derivative && result.derivative_created === null && (
-          <p>{t("assets:merge_derivative_existing", { name: result.source })}</p>
+          <p>{t(`assets:${prefix}merge_derivative_existing`, { name: result.source })}</p>
         )}
         {result.derivatives_moved.length > 0 && (
-          <p>{t("assets:merge_derivatives_moved", { names: result.derivatives_moved.join(t("assets:merge_list_separator")) })}</p>
+          <p>{t(`assets:${prefix}merge_derivatives_moved`, { names: result.derivatives_moved.join(t("assets:merge_list_separator")) })}</p>
         )}
         {result.derivatives_folded.length > 0 && (
-          <p>{t("assets:merge_derivatives_folded", { names: result.derivatives_folded.join(t("assets:merge_list_separator")) })}</p>
+          <p>{t(`assets:${prefix}merge_derivatives_folded`, { names: result.derivatives_folded.join(t("assets:merge_list_separator")) })}</p>
         )}
       </div>
     );
@@ -221,7 +223,7 @@ export function MergeAssetDialog({
       <AlertDialogContent size="lg">
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription>{t("assets:merge_discarded", { name })}</AlertDialogDescription>
+          <AlertDialogDescription>{t(`assets:${prefix}merge_discarded`, { name })}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogBody tabIndex={0} role="region" aria-label={title}>
           <div className="flex flex-col gap-4 text-sm">
@@ -253,7 +255,7 @@ export function MergeAssetDialog({
               )}
             </div>
 
-            {assetType === "character" && (
+            {supportsDerivatives(assetType) && (
               <div className="flex flex-col gap-1.5">
                 <Label id={modeLabelId}>{t("assets:merge_mode_label")}</Label>
                 <RadioGroup
@@ -271,8 +273,8 @@ export function MergeAssetDialog({
                     <label key={mode} className="flex cursor-pointer items-start gap-2.5">
                       <RadioGroupItem value={mode} className="mt-0.5" />
                       <span className="flex min-w-0 flex-col gap-0.5">
-                        <span>{t(`assets:merge_mode_${mode}`)}</span>
-                        <span className="text-xs text-muted-foreground">{t(`assets:merge_mode_${mode}_hint`, { name })}</span>
+                        <span>{t(`assets:${prefix}merge_mode_${mode}`)}</span>
+                        <span className="text-xs text-muted-foreground">{t(`assets:${prefix}merge_mode_${mode}_hint`, { name })}</span>
                       </span>
                     </label>
                   ))}

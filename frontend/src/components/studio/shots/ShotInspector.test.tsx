@@ -17,6 +17,7 @@ import { StudioContext, type StudioContextValue } from "../studio-context";
 import { useStudioStore } from "../studio-store";
 import { shotFacts, ShotReadContext, shotsViewKey, type EpisodeScriptRead } from "./episode-shots";
 import { shotDraftKey, useShotDrafts } from "./shot-draft";
+import { ShotAssetRefsStrip } from "./ShotAssetRefsStrip";
 import { ShotInspector, ShotInspectorTitle } from "./ShotInspector";
 
 const target = { project: "demo", episode: 1, id: "E1S01" };
@@ -46,6 +47,27 @@ afterEach(() => {
   vi.restoreAllMocks();
   useTasksStore.setState(useTasksStore.getInitialState(), true);
   useProjectsStore.setState({ currentProjectName: null, currentProjectData: null });
+});
+
+it("分镜引用栏按场景视角加载缩略图，点击定位视角，添加时保留完整名称", async () => {
+  const openFocus = vi.fn();
+  const patch = vi.fn();
+  useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: {
+    title: "Demo", content_mode: "drama", style: "", episodes: [], characters: {},
+    scenes: { 客厅: { description: "", scene_sheet: "day.png", derivatives: {
+      夜景: { description: "月光", scene_sheet: "night.png" }, 反打: { description: "门口" },
+    } } },
+  } });
+  render(<StudioContext.Provider value={{ ...context, openFocus }}>
+    <ShotAssetRefsStrip kind="segments" value={{ scenes: ["客厅/夜景"] }} patch={patch} disabled={false} />
+  </StudioContext.Provider>);
+  const linked = screen.getByRole("button", { name: "客厅/夜景" });
+  expect(within(linked).getByRole("presentation")).toHaveAttribute("src", expect.stringContaining("night.png"));
+  await userEvent.click(linked);
+  expect(openFocus).toHaveBeenCalledWith({ kind: "asset", asset_type: "scene", asset_id: "客厅/夜景" });
+  await userEvent.click(screen.getByRole("button", { name: "添加引用资产" }));
+  await userEvent.click(await screen.findByRole("button", { name: "客厅/反打" }));
+  expect(patch).toHaveBeenCalledWith({ scenes: ["客厅/夜景", "客厅/反打"] });
 });
 
 it("只在舞台未展示联合图时提供检查器审阅入口", async () => {

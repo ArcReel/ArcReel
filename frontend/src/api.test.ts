@@ -327,6 +327,7 @@ describe("API", () => {
       await API.getWorkspace("a b", { includeEpisodes: false });
       await API.previewProjectAssetDeletion("demo", "character", "Hero");
       await API.renameProjectAsset("demo", "product", "Phone", "Tablet", { dryRun: true });
+      await API.editImage("a b", { resourceType: "scene_derivative", resourceId: "Room/Night", instruction: "rain" });
       await API.editImage("a b", { resourceType: "character", resourceId: "Hero", instruction: "red hair" });
       await API.editImage("a b", { resourceType: "storyboard", resourceId: "E1S01", instruction: "clean", scriptFile: "episode_1.json" });
       await API.refreshMarketSources({ staleOnly: true, signal });
@@ -339,6 +340,7 @@ describe("API", () => {
         ["/projects/a%20b/workspace?include_episodes=false", { signal: undefined }],
         ["/projects/demo/characters/Hero?dry_run=true", { method: "DELETE", signal: undefined }],
         ["/projects/demo/products/Phone/rename", { method: "POST", body: JSON.stringify({ new_name: "Tablet", dry_run: true }), signal: undefined }],
+        ["/projects/a%20b/edit/image", { method: "POST", body: JSON.stringify({ resource_type: "scene_derivative", resource_id: "Room/Night", instruction: "rain", script_file: null }) }],
         ["/projects/a%20b/edit/image", { method: "POST", body: JSON.stringify({ resource_type: "character", resource_id: "Hero", instruction: "red hair", script_file: null }) }],
         ["/projects/a%20b/edit/image", { method: "POST", body: JSON.stringify({ resource_type: "storyboard", resource_id: "E1S01", instruction: "clean", script_file: "episode_1.json" }) }],
         ["/market/refresh?stale_only=true", { method: "POST", signal }],
@@ -372,6 +374,28 @@ describe("API", () => {
       expect(fetchMock).toHaveBeenCalledWith(expectedUrl, expect.objectContaining({
         method: "POST", body: JSON.stringify({ description: "草稿" }), signal,
       }));
+    });
+
+    it("keeps the scene and view as independently encoded REST segments", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(mockResponse({ jsonData: { success: true } }));
+      vi.stubGlobal("fetch", fetchMock);
+      const path = "/api/v1/projects/demo/scenes/Living%20Room/derivatives";
+      const view = path + "/Night%20%231";
+      const versions = "/api/v1/projects/demo/versions/scene-derivative/Living%20Room/Night%20%231";
+      const args = ["demo", "scene", "Living Room", "Night #1"] as const;
+      await API.addAssetDerivative(...args, "Moonlight");
+      await API.updateAssetDerivative(...args, { image_model: null });
+      await API.renameAssetDerivative(...args, "Night #2");
+      await API.uploadAssetDerivativeSheet(...args, new File(["image"], "view.png"));
+      await API.previewAssetPrompt("demo", "scene", "Living Room", "Moonlight", { derivativeName: "Night #1" });
+      await API.getVersions("demo", "scene_derivatives", "Living Room/Night #1");
+      await API.restoreVersion("demo", "scene_derivatives", "Living Room/Night #1", 3);
+      await API.deleteAssetDerivative(...args);
+      expect(fetchMock.mock.calls.map(([url, init]) => [url, init.method ?? "GET"])).toEqual([
+        [path, "POST"], [view, "PATCH"], [view + "/rename", "POST"], [view + "/upload", "POST"],
+        [view + "/prompt-preview", "POST"], [versions, "GET"], [versions + "/restore/3", "POST"], [view, "DELETE"],
+      ]);
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ image_model: null });
     });
 
     it("routes character_derivatives to two-segment versions endpoints while keeping flat types generic", async () => {

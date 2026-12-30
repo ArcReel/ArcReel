@@ -11,7 +11,7 @@ import { AssetDetailInspector } from "./AssetDetailInspector";
 import { AssetCreateForm } from "./dialogs/AssetCreateForm";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { hasActiveAssetName } from "./model/assetBusyGuard";
-import { toGalleryAsset, type GalleryAsset, type GalleryAssetSource } from "./model/gallery-model";
+import { supportsDerivatives, toGalleryAsset, type GalleryAsset, type GalleryAssetSource } from "./model/gallery-model";
 import { useCanvasAgentMarkers, type AgentMarker } from "../agent/useCanvasAgentMarkers";
 import { AssetCard } from "./AssetCard";
 import { useAssetSheetStatus } from "./model/useAssetSheetStatus";
@@ -216,12 +216,12 @@ export function AssetStage({ children }: { children: (catalog: ReactNode, inspec
   const assets = assetsOf(project, type);
   const asset = Object.hasOwn(assets, owner) ? assets[owner] : undefined;
   const select = (name: string) => go({ ...location, selection: { kind: "asset", asset_type: type, asset_id: name } }, { replace: true });
-  const selectLook = (look: string | null, ifSelected?: string) => {
+  const selectDerivative = (next: string | null, ifSelected?: string) => {
     const current = live.current;
     const asset = current?.location.selection ?? selected;
-    if (!current || current.location.project !== location.project || asset?.kind !== "asset" || asset.asset_type !== "character") return;
+    if (!current || current.location.project !== location.project || asset?.kind !== "asset" || asset.asset_type !== type || !supportsDerivatives(type)) return;
     if (ifSelected && asset.asset_id !== `${owner}/${ifSelected}`) return;
-    current.go({ ...current.location, selection: { ...asset, asset_id: look ? `${owner}/${look}` : owner } }, { replace: true });
+    current.go({ ...current.location, selection: { ...asset, asset_id: next ? `${owner}/${next}` : owner } }, { replace: true });
   };
   const allowNavigation = (to: string) => {
     const url = new URL(to, window.location.href);
@@ -275,7 +275,7 @@ export function AssetStage({ children }: { children: (catalog: ReactNode, inspec
             batchAvailable={quote?.status === "ready" && quote.estimate.targets.length > 0}
             sheetStatus={byId.get(`${type}/${owner}`)}
             generating={hasActiveAssetName(generating, owner)}
-            studio={{ byId, derivative, allowNavigation, selectLook }} />
+            studio={{ byId, derivative, allowNavigation, selectDerivative }} />
         ) : <p className="p-5 text-sm text-muted-foreground">{t("sheet_removed")}</p>}
       </RetainedEditUnit>
     </EditUnitRetentionContext.Provider>

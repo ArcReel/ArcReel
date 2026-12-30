@@ -105,7 +105,7 @@ function adjustmentText(t: TFunction, item: WorkflowMigrationAdjustment, episode
         params.folded
           ? "dashboard:migration_adjustment_duplicate_asset_derivative_folded"
           : "dashboard:migration_adjustment_duplicate_asset_derivative_moved",
-        { name: params.name, kept: params.kept, derivative: params.derivative, into: params.into },
+        { assetType: assetTypeLabel(t, params.asset_type ?? "character"), name: params.name, kept: params.kept, derivative: params.derivative, into: params.into },
       );
     case "duplicate_asset_references_rewritten":
       return t("dashboard:migration_adjustment_duplicate_asset_references_rewritten", {

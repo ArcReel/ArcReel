@@ -5,6 +5,8 @@ import type {
   AssetLibraryBindingStatus,
   AssetLibraryCredentialType,
   CreateAssetLibraryAccountPayload,
+  DerivativeOwnerType,
+  ImageOverrides,
   ProviderAssetImportResult,
   ProviderAssetLink,
   ProviderAssetLinkPanel,
@@ -48,13 +50,18 @@ const ASSET_TYPE_PATH: Record<ProjectAssetType, string> = {
 };
 
 export const CHARACTER_DERIVATIVE_RESOURCE_TYPE = "character_derivatives";
+export const SCENE_DERIVATIVE_RESOURCE_TYPE = "scene_derivatives";
+export const DERIVATIVE_RESOURCE_TYPE = {
+  character: CHARACTER_DERIVATIVE_RESOURCE_TYPE,
+  scene: SCENE_DERIVATIVE_RESOURCE_TYPE,
+} as const satisfies Record<DerivativeOwnerType, string>;
 
-export function derivativeResourceId(characterName: string, derivativeName: string): string {
-  return `${characterName}/${derivativeName}`;
+export function derivativeResourceId(ownerName: string, derivativeName: string): string {
+  return `${ownerName}/${derivativeName}`;
 }
 
-function derivativesPath(projectName: string, charName: string): string {
-  return `/projects/${encodeURIComponent(projectName)}/characters/${encodeURIComponent(charName)}/derivatives`;
+function derivativesPath(projectName: string, assetType: DerivativeOwnerType, ownerName: string): string {
+  return `/projects/${encodeURIComponent(projectName)}/${ASSET_TYPE_PATH[assetType]}/${encodeURIComponent(ownerName)}/derivatives`;
 }
 
 export const assetsApi = {
@@ -91,14 +98,15 @@ export const assetsApi = {
     );
   },
 
-  async addCharacterDerivative(
+  async addAssetDerivative(
     projectName: string,
-    charName: string,
+    assetType: DerivativeOwnerType,
+    ownerName: string,
     name: string,
     description: string
   ): Promise<SuccessResponse> {
     return apiTransport.request(
-      derivativesPath(projectName, charName),
+      derivativesPath(projectName, assetType, ownerName),
       {
         method: "POST",
         body: JSON.stringify({ name, description }),
@@ -106,29 +114,31 @@ export const assetsApi = {
     );
   },
 
-  async updateCharacterDerivative(
+  async updateAssetDerivative(
     projectName: string,
-    charName: string,
+    assetType: DerivativeOwnerType,
+    ownerName: string,
     derivativeName: string,
-    description: string | { description?: string; keep_existing_images?: boolean; image_model?: string | null; image_resolution?: string | null }
+    fields: ImageOverrides & { description?: string; keep_existing_images?: boolean }
   ): Promise<SuccessResponse> {
     return apiTransport.request(
-      `${derivativesPath(projectName, charName)}/${encodeURIComponent(derivativeName)}`,
+      `${derivativesPath(projectName, assetType, ownerName)}/${encodeURIComponent(derivativeName)}`,
       {
         method: "PATCH",
-        body: JSON.stringify(typeof description === "string" ? { description } : description),
+        body: JSON.stringify(fields),
       }
     );
   },
 
-  async renameCharacterDerivative(
+  async renameAssetDerivative(
     projectName: string,
-    charName: string,
+    assetType: DerivativeOwnerType,
+    ownerName: string,
     derivativeName: string,
     newName: string
   ): Promise<SuccessResponse> {
     return apiTransport.request(
-      `${derivativesPath(projectName, charName)}/${encodeURIComponent(derivativeName)}/rename`,
+      `${derivativesPath(projectName, assetType, ownerName)}/${encodeURIComponent(derivativeName)}/rename`,
       {
         method: "POST",
         body: JSON.stringify({ new_name: newName }),
@@ -136,27 +146,29 @@ export const assetsApi = {
     );
   },
 
-  async deleteCharacterDerivative(
+  async deleteAssetDerivative(
     projectName: string,
-    charName: string,
+    assetType: DerivativeOwnerType,
+    ownerName: string,
     derivativeName: string
   ): Promise<SuccessResponse> {
     return apiTransport.request(
-      `${derivativesPath(projectName, charName)}/${encodeURIComponent(derivativeName)}`,
+      `${derivativesPath(projectName, assetType, ownerName)}/${encodeURIComponent(derivativeName)}`,
       {
         method: "DELETE",
       }
     );
   },
 
-  async uploadCharacterDerivativeSheet(
+  async uploadAssetDerivativeSheet(
     projectName: string,
-    charName: string,
+    assetType: DerivativeOwnerType,
+    ownerName: string,
     derivativeName: string,
     file: File
   ): Promise<ShotUploadResult> {
     return postFileUpload<ShotUploadResult>(
-      `${derivativesPath(projectName, charName)}/${encodeURIComponent(derivativeName)}/upload`,
+      `${derivativesPath(projectName, assetType, ownerName)}/${encodeURIComponent(derivativeName)}/upload`,
       file
     );
   },

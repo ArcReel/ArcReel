@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { useAppStore } from "@/stores/app-store";
-import type { AssetSheetType, CharacterDerivative } from "@/types";
+import type { AssetSheetType, ImageOverrides, DerivativeOwnerType } from "@/types";
 import { errMsg } from "@/utils/async";
 import { CandidateCount, CandidateEstimate } from "../shared/CandidateControls";
 import { TargetOverrideControls } from "../shared/TargetOverrideControls";
@@ -12,16 +12,16 @@ import { updateAssetFields } from "./model/asset-editor-model";
 import { useTrackWrite } from "./model/useAssetWrites";
 
 export function SheetControls({ project, type, name, derivative, value, disabled, count, change, references, price }: {
-  project: string; type: AssetSheetType; name: string; derivative?: string; value: CharacterDerivative;
+  project: string; name: string; value: ImageOverrides;
   price: string; disabled: boolean; count: number; change: (n: number) => void; references: boolean;
-}) {
+} & ({ type: AssetSheetType; derivative?: undefined } | { type: DerivativeOwnerType; derivative: string })) {
   const { t } = useTranslation("assets");
   const data = useStudioProject();
   const config = useMediaModelConfig(name);
   const track = useTrackWrite();
-  const save = async (fields: Pick<CharacterDerivative, "image_model" | "image_resolution">) => {
+  const save = async (fields: ImageOverrides) => {
     try {
-      if (derivative) await API.updateCharacterDerivative(project, name, derivative, fields);
+      if (derivative !== undefined) await API.updateAssetDerivative(project, type, name, derivative, fields);
       else await updateAssetFields(project, type, name, fields);
       await refreshAfterWrite(project, t);
     } catch (error) {

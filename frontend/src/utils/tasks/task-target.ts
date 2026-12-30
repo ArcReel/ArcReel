@@ -81,6 +81,8 @@ export function buildTaskTarget(
 ): FocusTarget | null {
   const resource = task.task_type === "image_edit" ? task.resource_type : task.task_type;
   switch (resource) {
+    case "scene_derivative":
+      return { kind: "asset", asset_type: "scene", asset_id: task.resource_id };
     case "character_derivative":
       return { kind: "asset", asset_type: "character", asset_id: task.resource_id };
     case "character":

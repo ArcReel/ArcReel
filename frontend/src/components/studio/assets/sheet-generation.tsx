@@ -18,7 +18,7 @@ export interface SheetSelection {
   byId: ReadonlyMap<string, AssetSheetStatusRow>;
   derivative?: string;
   allowNavigation: (to: string) => boolean;
-  selectLook: (name: string | null, ifSelected?: string) => void;
+  selectDerivative: (name: string | null, ifSelected?: string) => void;
 }
 
 export function sheetPrice(rows: GenerationTarget[], count = 1) {

@@ -54,6 +54,15 @@ describe("AddToLibraryDialog", () => {
     vi.unstubAllGlobals();
   });
 
+  it("counts scene views without showing character voice fields", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ asset: null })));
+    render(<AddToLibraryDialog resourceType="scene" resourceId="客厅" projectName="demo"
+      preview={{ ...PREVIEW, description: "客厅" }} open onOpenChange={vi.fn()} />);
+    expect(await screen.findByText("场景视角")).toBeVisible();
+    expect(screen.getByText("2 个视角")).toBeVisible();
+    expect(screen.queryByText("清亮少年音")).not.toBeInTheDocument();
+  });
+
   it("asks for explicit overwrite when a same-name asset appears after the lookup", async () => {
     const user = userEvent.setup();
     const writes: unknown[] = [];

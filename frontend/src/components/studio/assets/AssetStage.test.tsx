@@ -57,6 +57,59 @@ afterEach(() => {
   useStudioStore.setState(useStudioStore.getInitialState(), true);
 });
 
+it("场景视角单独加载设定图、评分、历史和出场镜头，点击面包屑返回基础场景", async () => {
+  vi.spyOn(apiTransport, "request").mockImplementation(async path => {
+    if (path.endsWith("/asset-evaluations")) return {
+      "客厅/夜景": [{ resource_type: "scene_derivatives", version: 1, score: 81 }],
+    };
+    throw new Error("offline");
+  });
+  await openStage({
+    episodes: [{ episode: 8, title: "开场", script_file: "episode_8.json" }],
+    scenes: { 客厅: { description: "客厅", scene_sheet: "base.png", derivatives: {
+      夜景: { description: "月光", scene_sheet: "night.png", referenced: false },
+    } } },
+  }, [{
+    asset_type: "scene", name: "客厅", unit_id: "scene/客厅/夜景", derivative: "夜景",
+    description_missing: false, image_to_image: true, status: "current", referenced: true,
+    appearances: [{ episode_id: 8, shot_id: "S1", storyboard: null }],
+  }], "?asset=scene:客厅");
+  expect(screen.getByText("场景视角")).toBeVisible();
+  expect(screen.getByText("@[客厅/夜景]")).toBeVisible();
+  expect(screen.getByText("脚本中已引用")).toBeVisible();
+  expect(await screen.findByText("81分")).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "「夜景」的场景变化" })).toHaveValue("月光");
+  expect(screen.getByRole("img", { name: "视角「客厅/夜景」的设定图" })).toHaveAttribute("src", expect.stringContaining("night.png"));
+  expect(screen.queryByRole("button", { name: "第 1 集 · S1" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "夜景" }));
+  expect(screen.getByRole("button", { name: "第 1 集 · S1" })).toBeVisible();
+  expect(API.getVersions).toHaveBeenCalledWith("demo", "scene_derivatives", "客厅/夜景", expect.anything());
+  await userEvent.click(screen.getByRole("button", { name: "客厅/夜景" }));
+  expect(screen.getByRole("button", { name: "夜景", pressed: false })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "第 1 集 · S1" })).not.toBeInTheDocument();
+});
+
+it("从基础场景新增视角，按场景名和视角名保存", async () => {
+  const add = vi.spyOn(API, "addAssetDerivative").mockResolvedValue({ success: true });
+  vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
+  await openStage({ scenes: { 客厅: { description: "客厅" } } }, [], "?asset=scene:客厅");
+  expect(screen.getByText(/@\[客厅\/反打视角\]/)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "新增视角" }));
+  await userEvent.type(await screen.findByRole("textbox", { name: "视角名" }), "夜景");
+  await userEvent.type(screen.getByRole("textbox", { name: "场景变化" }), "月光");
+  await userEvent.click(screen.getByRole("button", { name: "添加" }));
+  expect(add).toHaveBeenCalledWith("demo", "scene", "客厅", "夜景", "月光");
+});
+
+it("生成视角设定图时只提交所选场景视角", async () => {
+  const submit = vi.spyOn(API, "submitGeneration").mockRejectedValue(new Error("offline"));
+  await openStage({ scenes: { 客厅: { description: "客厅", scene_sheet: "base.png", derivatives: {
+    夜景: { description: "月光" },
+  } } } }, [], "?asset=scene:客厅/夜景");
+  await userEvent.click(await screen.findByRole("button", { name: "生成视角设定图 · 价格未知" }));
+  expect(submit).toHaveBeenCalledWith("demo", { action: "asset", scope: "single", unit_ids: ["scene/客厅/夜景"], force: false });
+});
+
 const staleSheets = [
   { derivative: null, description: "少女", field: "描述", generate: /重新生成设定图 ·/ },
   { derivative: "便装", description: "白衣", field: "「便装」的外观变化", generate: /重新生成 ·/ },
@@ -129,7 +182,7 @@ it.each(["林夕/便装", "林夕/战甲", "苏白/便装"])("造型改名在刷
   const project = await openStage();
   const rename = createDeferred<{ success: boolean }>();
   const refresh = createDeferred<ReturnType<typeof makeWorkspaceResponse>>();
-  vi.spyOn(API, "renameCharacterDerivative").mockReturnValue(rename.promise);
+  vi.spyOn(API, "renameAssetDerivative").mockReturnValue(rename.promise);
   vi.spyOn(API, "getWorkspace").mockReturnValue(refresh.promise);
   await userEvent.click(screen.getByRole("button", { name: "「便装」的更多操作" }));
   await userEvent.click(await screen.findByRole("menuitem", { name: "重命名造型" }));
@@ -151,7 +204,7 @@ it.each(["林夕/便装", "林夕/战甲", "苏白/便装"])("造型改名在刷
 
 it("删除造型后刷新失败仍停留在原选择", async () => {
   await openStage();
-  vi.spyOn(API, "deleteCharacterDerivative").mockResolvedValue({ success: true });
+  vi.spyOn(API, "deleteAssetDerivative").mockResolvedValue({ success: true });
   vi.spyOn(API, "getWorkspace").mockRejectedValue(new Error("offline"));
   await userEvent.click(screen.getByRole("button", { name: "「便装」的更多操作" }));
   await userEvent.click(await screen.findByRole("menuitem", { name: "删除" }));
@@ -367,13 +420,13 @@ it("造型单独清除覆盖，不修改角色本体或项目设置", async () =
     options: { image_backends: ["p/base", "p/other"], video_backends: [], text_backends: [] },
   });
   vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
-  const patch = vi.spyOn(API, "updateCharacterDerivative").mockResolvedValue({ success: true });
+  const patch = vi.spyOn(API, "updateAssetDerivative").mockResolvedValue({ success: true });
   const owner = vi.spyOn(API, "updateCharacter");
   await openStage({ characters: { 林夕: { description: "主角", derivatives: {
     便装: { description: "白衣", image_model: "p/other", image_resolution: "2K" },
   } } } });
   await userEvent.click(await screen.findByRole("button", { name: "恢复跟随项目" }));
-  expect(patch).toHaveBeenCalledWith("demo", "林夕", "便装", { image_model: null, image_resolution: null });
+  expect(patch).toHaveBeenCalledWith("demo", "character", "林夕", "便装", { image_model: null, image_resolution: null });
   expect(owner).not.toHaveBeenCalled();
 });
 

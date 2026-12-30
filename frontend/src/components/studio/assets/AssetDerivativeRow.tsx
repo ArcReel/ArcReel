@@ -14,11 +14,10 @@ import {
   MoreHorizontal,
   PenLine,
   Pencil,
-  Shirt,
   Trash2,
   X,
 } from "lucide-react";
-import { API, CHARACTER_DERIVATIVE_RESOURCE_TYPE, derivativeResourceId } from "@/api";
+import { API, derivativeResourceId } from "@/api";
 import { ProviderDialog } from "./AssetDialogs";
 import { ImageEditDialog } from "./dialogs/ImageEditDialog";
 import { AssetVersions } from "./AssetVersions";
@@ -56,49 +55,48 @@ import { useActiveResourceIds } from "@/stores/tasks-store";
 import { errMsg } from "@/utils/async";
 import { normalizeAssetName } from "@/utils/reference-mentions";
 import type { EstimateState } from "@/hooks/useGenerationEstimate";
-import type { CharacterDerivative } from "@/types";
+import type { AssetDerivativeEntry, DerivativeOwnerType } from "@/types";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { hasActiveDerivativeId, isAssetBusy, rejectIfAssetBusy, useAssetBusy } from "./model/assetBusyGuard";
 import { hasUsableDescription } from "./model/description";
-import type { GalleryMarker } from "./model/gallery-model";
+import { DERIVATIVE_CONFIG, sheetPathOf, type GalleryMarker } from "./model/gallery-model";
 import { GalleryStatusMarker } from "./GalleryStatusMarker";
 import { type SheetSelection, SheetStaleBanner, sheetReason, sheetGeneration } from "./sheet-generation";
 import { GenerateButton } from "./GenerateButton";
 import { useTrackWrite } from "./model/useAssetWrites";
 import { useStaleRegenerateConfirm } from "./useStaleRegenerateConfirm";
 
-function derivativeToken(characterName: string, derivativeName: string): string {
-  return `@[${characterName}/${derivativeName}]`;
-}
-
 type RowDialog = "image-edit" | "delete" | "provider-assets" | "provider-upload";
 
-interface CharacterDerivativeRowProps {
+interface AssetDerivativeRowProps {
   studio: SheetSelection;
   quote: EstimateState | null;
   projectName: string;
-  characterName: string;
+  assetType: DerivativeOwnerType;
+  ownerName: string;
   name: string;
-  derivative: CharacterDerivative;
+  derivative: AssetDerivativeEntry;
   ownerHasSheet: boolean;
   busy: boolean;
   onView: (image: { src: string; alt: string; title: string }) => void;
   onRenamed: (from: string, to: string) => void;
 }
 
-export function CharacterDerivativeRow({
+export function AssetDerivativeRow({
   studio,
   quote,
   projectName,
-  characterName,
+  assetType,
+  ownerName,
   name,
   derivative,
   ownerHasSheet,
   busy,
   onView,
   onRenamed,
-}: CharacterDerivativeRowProps) {
+}: AssetDerivativeRowProps) {
   const { t } = useTranslation(["assets", "common", "dashboard"]);
+  const { prefix, icon: Icon, task, resource } = DERIVATIVE_CONFIG[assetType];
   const descriptionId = useId();
   const renameInputRef = useRef<HTMLInputElement>(null);
   const uploadRef = useRef<HTMLInputElement>(null);
@@ -111,19 +109,19 @@ export function CharacterDerivativeRow({
   const importSettled = useRef<(() => void) | null>(null);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
 
-  const resourceId = derivativeResourceId(characterName, name);
-  const generating = hasActiveDerivativeId(useActiveResourceIds("character_derivative", projectName), resourceId);
-  const token = derivativeToken(characterName, name);
+  const resourceId = derivativeResourceId(ownerName, name);
+  const generating = hasActiveDerivativeId(useActiveResourceIds(task, projectName), resourceId);
+  const token = `@[${resourceId}]`;
 
   const save = useCallback(
     async (value: string) => {
       await track(
-        API.updateCharacterDerivative(projectName, characterName, name, value).then(() =>
+        API.updateAssetDerivative(projectName, assetType, ownerName, name, { description: value }).then(() =>
           refreshAfterWrite(projectName, t),
         ),
       );
     },
-    [track, projectName, characterName, name, t],
+    [track, projectName, assetType, ownerName, name, t],
   );
   const unit = useEditUnit<string>({
     source: derivative.description,
@@ -132,7 +130,7 @@ export function CharacterDerivativeRow({
     leaveTitle: t("assets:edit_leave_title", { name: resourceId }),
   });
   const saving = unit.status === "saving";
-  const occupied = useAssetBusy("derivative_image", "character", projectName, resourceId);
+  const occupied = useAssetBusy("derivative_image", assetType, projectName, resourceId);
   const rowBusy = busy || occupied || saving || importing || pending;
 
   const handleImportingChange = (value: boolean) => {
@@ -150,15 +148,15 @@ export function CharacterDerivativeRow({
   };
   useEffect(() => () => importSettled.current?.(), []);
 
-  const unitId = `character/${resourceId}`;
+  const unitId = `${assetType}/${resourceId}`;
   const studioRow = studio.byId.get(unitId);
   const effectiveReferenced = studioRow?.referenced !== undefined ? studioRow.referenced : derivative.referenced;
-  const sheetPath = studioRow?.status === "missing" ? "" : (derivative.character_sheet ?? "");
+  const sheetPath = studioRow?.status === "missing" ? "" : (sheetPathOf(assetType, derivative) ?? "");
   const sheetFp = useProjectsStore((s) => (sheetPath ? s.getAssetFingerprint(sheetPath) : null));
   const sheetUrl = sheetPath ? API.getFileUrl(projectName, sheetPath, sheetFp) : null;
   const thumbUrl = sheetPath ? API.getFileUrl(projectName, sheetPath, sheetFp, { width: 640 }) : null;
   const imageUrl = sheetUrl && thumbUrl !== failedUrl ? sheetUrl : null;
-  const imageAlt = t("assets:library_derivative_thumb", { name: resourceId });
+  const imageAlt = t(`assets:${prefix}library_derivative_thumb`, { name: resourceId });
   const describable = hasUsableDescription(unit.value);
   const marker: GalleryMarker = generating ? "generating"
     : studioRow?.reasons?.includes("description_changed") && studioRow.keep_token ? "description"
@@ -167,30 +165,30 @@ export function CharacterDerivativeRow({
 
   const rejectIfBusy = () => {
     if (rowBusy) {
-      useAppStore.getState().pushToast(t("assets:derivative_busy_hint"), "info");
+      useAppStore.getState().pushToast(t(`assets:${prefix}derivative_busy_hint`), "info");
       return true;
     }
-    return rejectIfAssetBusy("derivative_image", "character", projectName, resourceId, t, "assets:derivative_busy_hint");
+    return rejectIfAssetBusy("derivative_image", assetType, projectName, resourceId, t, `assets:${prefix}derivative_busy_hint`);
   };
 
   const [count, setCount] = useState(1);
   const sheet = sheetGeneration(projectName, unitId, !!sheetPath, generating ? null : quote, count, () => setCount(1));
   const handleGenerate = async () => {
-    if (rejectIfAssetBusy("derivative_image", "character", projectName, resourceId, t, "assets:derivative_busy_hint")) return;
+    if (rejectIfAssetBusy("derivative_image", assetType, projectName, resourceId, t, `assets:${prefix}derivative_busy_hint`)) return;
     await track(sheet.generate());
   };
 
-  const history = useVersions(projectName, CHARACTER_DERIVATIVE_RESOURCE_TYPE, resourceId, studio.derivative === name);
+  const history = useVersions(projectName, resource, resourceId, studio.derivative === name);
   const current = history.list?.find(version => version.is_current);
   const flag = useAssetEvaluations(projectName)?.[resourceId]?.find(item =>
-    item.resource_type === CHARACTER_DERIVATIVE_RESOURCE_TYPE && (!current || item.version === current.version));
+    item.resource_type === resource && (!current || item.version === current.version));
   const evaluation = current?.evaluation ?? flag;
   const basis = current?.artifact_image_basis;
   const staleConfirm = useStaleRegenerateConfirm({
     original: basis?.inputs?.asset?.description,
     projectName,
-    assetType: "character",
-    name: characterName,
+    assetType,
+    name: ownerName,
     derivativeName: name,
     status: studioRow,
     hasSheet: Boolean(sheetPath),
@@ -236,18 +234,18 @@ export function CharacterDerivativeRow({
       return;
     }
     const ok = await run(async () => {
-      await API.renameCharacterDerivative(projectName, characterName, name, next);
+      await API.renameAssetDerivative(projectName, assetType, ownerName, name, next);
       onRenamed(name, next);
-      if (await refreshAfterWrite(projectName, t) === "success") studio.selectLook(next, name);
+      if (await refreshAfterWrite(projectName, t) === "success") studio.selectDerivative(next, name);
     });
     if (ok) setRenaming(false);
   };
 
   const handleDelete = async () => {
     const ok = await run(async () => {
-      await API.deleteCharacterDerivative(projectName, characterName, name);
+      await API.deleteAssetDerivative(projectName, assetType, ownerName, name);
       unit.discard();
-      if (await refreshAfterWrite(projectName, t) === "success") studio.selectLook(null, name);
+      if (await refreshAfterWrite(projectName, t) === "success") studio.selectDerivative(null, name);
     });
     if (ok) control.onOpenChange(false);
   };
@@ -257,7 +255,7 @@ export function CharacterDerivativeRow({
     event.target.value = "";
     if (!file) return;
     await run(() =>
-      API.uploadCharacterDerivativeSheet(projectName, characterName, name, file).then((result) => {
+      API.uploadAssetDerivativeSheet(projectName, assetType, ownerName, name, file).then((result) => {
         useProjectsStore.getState().updateAssetFingerprints(result.asset_fingerprints);
         return refreshAfterWrite(projectName, t);
       }),
@@ -288,7 +286,7 @@ export function CharacterDerivativeRow({
         </button>
       ) : (
         <div className="flex size-full items-center justify-center text-muted-foreground">
-          <Shirt aria-hidden className="size-5" />
+          <Icon aria-hidden className="size-5" />
         </div>
       )}
       {studioRow && <GalleryStatusMarker marker={marker} className="absolute top-1 left-1" />}
@@ -347,7 +345,7 @@ export function CharacterDerivativeRow({
               <h4 className="min-w-0 flex-1 text-sm font-medium">
                 <button type="button" className="focus-ring block w-full text-left hover:underline"
                   aria-pressed={studio.derivative === name}
-                  onClick={() => studio.selectLook(studio.derivative === name ? null : name)}>
+                  onClick={() => studio.selectDerivative(studio.derivative === name ? null : name)}>
                   <TruncatedText text={name} focusable={false} />
                 </button>
               </h4>
@@ -363,7 +361,7 @@ export function CharacterDerivativeRow({
                   <DropdownMenuGroup>
                     <DropdownMenuItem disabled={rowBusy} onClick={startRename}>
                       <Pencil aria-hidden />
-                      {t("assets:derivative_rename")}
+                      {t(`assets:${prefix}derivative_rename`)}
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       disabled={rowBusy}
@@ -372,7 +370,7 @@ export function CharacterDerivativeRow({
                       }}
                     >
                       <ImageUp aria-hidden />
-                      {t("assets:derivative_upload")}
+                      {t(`assets:${prefix}derivative_upload`)}
                     </DropdownMenuItem>
                     <DropdownMenuItem disabled={!sheetPath} onClick={() => showDialog("provider-upload")}>
                       <CloudUpload aria-hidden />
@@ -420,20 +418,20 @@ export function CharacterDerivativeRow({
 
       <SheetStaleBanner project={projectName} row={studioRow} dirty={unit.dirty}
         disabled={rowBusy || generating || !imageUrl || unit.value.trim() !== studioRow?.current_text} />
-      {studio.derivative === name && <AssetVersions assetType="character" history={history} key={resourceId} projectName={projectName}
-        resourceType={CHARACTER_DERIVATIVE_RESOURCE_TYPE} resourceId={resourceId} busy={busy || saving || importing || pending || unit.dirty}
-        checkBusy={() => isAssetBusy("derivative_image", "character", projectName, resourceId)} />}
+      {studio.derivative === name && <AssetVersions assetType={assetType} history={history} key={resourceId} projectName={projectName}
+        resourceType={resource} resourceId={resourceId} busy={busy || saving || importing || pending || unit.dirty}
+        checkBusy={() => isAssetBusy("derivative_image", assetType, projectName, resourceId)} />}
       <Textarea
         id={descriptionId}
-        aria-label={t("assets:derivative_description_of", { name })}
-        placeholder={t("assets:derivative_description_placeholder")}
+        aria-label={t(`assets:${prefix}derivative_description_of`, { name })}
+        placeholder={t(`assets:${prefix}derivative_description_placeholder`)}
         value={unit.value}
         onChange={(e) => unit.setValue(e.target.value)}
         rows={2}
       />
 
       <UnsavedChangesBar unit={unit} saveVariant="outline" />
-      <SheetControls price={sheet.skipped ? "" : sheet.price} project={projectName} type="character" name={characterName} derivative={name} value={derivative}
+      <SheetControls price={sheet.skipped ? "" : sheet.price} project={projectName} type={assetType} name={ownerName} derivative={name} value={derivative}
         disabled={rowBusy} references count={count} change={setCount} />
       <GenerateButton
         onClick={generate}
@@ -445,7 +443,7 @@ export function CharacterDerivativeRow({
             ? t("common:save_and_generate")
             : sheetPath
               ? t("assets:derivative_regenerate")
-              : t("assets:derivative_generate")
+              : t(`assets:${prefix}derivative_generate`)
         ) + (sheet.price && !sheet.skipped ? ` · ${sheet.price}` : "")}
         size="sm"
         variant="outline"
@@ -457,7 +455,7 @@ export function CharacterDerivativeRow({
           saveFirst={unit.dirty}
           disabled={saving}
           load={(signal) =>
-            API.previewAssetPrompt(projectName, "character", characterName, unit.value, {
+            API.previewAssetPrompt(projectName, assetType, ownerName, unit.value, {
               signal,
               derivativeName: name,
             })
@@ -472,14 +470,14 @@ export function CharacterDerivativeRow({
           <p className="text-xs text-muted-foreground">{t("assets:sheet_description_required")}</p>
         )
       ) : (
-        <p className="text-xs text-muted-foreground">{t("assets:derivative_owner_sheet_required")}</p>
+        <p className="text-xs text-muted-foreground">{t(`assets:${prefix}derivative_owner_sheet_required`)}</p>
       )}
 
       <input
         ref={uploadRef}
         type="file"
         accept=".png,.jpg,.jpeg,.webp"
-        aria-label={t("assets:derivative_upload_of", { name: resourceId })}
+        aria-label={t(`assets:${prefix}derivative_upload_of`, { name: resourceId })}
         className="hidden"
         onChange={(event) => void handleUpload(event)}
       />
@@ -488,7 +486,7 @@ export function CharacterDerivativeRow({
         dialog={dialog}
         {...control}
         projectName={projectName}
-        resourceType={CHARACTER_DERIVATIVE_RESOURCE_TYPE}
+        resourceType={resource}
         resourceId={resourceId}
         checkBusy={rejectIfBusy}
         onImportingChange={handleImportingChange}
@@ -496,7 +494,7 @@ export function CharacterDerivativeRow({
       />
       {dialog === "image-edit" && <ImageEditDialog {...control}
         projectName={projectName}
-        resourceType="character_derivative"
+        resourceType={task}
         resourceId={resourceId}
         hasImage={Boolean(imageUrl)}
         busy={rowBusy}
@@ -510,16 +508,16 @@ export function CharacterDerivativeRow({
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t("assets:derivative_delete_title", { name })}</AlertDialogTitle>
+            <AlertDialogTitle>{t(`assets:${prefix}derivative_delete_title`, { name })}</AlertDialogTitle>
           </AlertDialogHeader>
-          <AlertDialogBody tabIndex={0} role="region" aria-label={t("assets:derivative_delete_title", { name })}>
+          <AlertDialogBody tabIndex={0} role="region" aria-label={t(`assets:${prefix}derivative_delete_title`, { name })}>
             <AlertDialogDescription>
               {t(
                 effectiveReferenced === true
-                  ? "assets:derivative_delete_description_referenced"
+                  ? `assets:${prefix}derivative_delete_description_referenced`
                   : effectiveReferenced === null
-                    ? "assets:derivative_delete_description_unknown"
-                    : "assets:derivative_delete_description",
+                    ? `assets:${prefix}derivative_delete_description_unknown`
+                    : `assets:${prefix}derivative_delete_description`,
                 { token },
               )}
             </AlertDialogDescription>

@@ -21,6 +21,10 @@ it("区分资产写入、造型重命名与不同交付格式", async () => {
     name: "编辑项目资产",
     summary: "小林",
   });
+  expect(label("get_asset_sheet_status", { asset_name: "客厅", type: "scene" }).summary).toBe("客厅");
+  expect(label("get_asset_sheet_status", { character_name: "小林" }).summary).toBe("小林");
+  expect(label("rename_asset", { table: "scenes", owner_name: "客厅", old_name: "夜景", new_name: "雨夜" }).summary)
+    .toBe("客厅 · 夜景 → 雨夜");
   expect(label("rename_asset", { character_name: "小林", old_name: "雨夜", new_name: "冬夜" }).summary)
     .toBe("小林 · 雨夜 → 冬夜");
   expect(label("export_timeline", { format: "final_cut" }).summary).toBe("渲染成片");
