@@ -8,7 +8,10 @@
 import contextlib
 import importlib.resources
 import logging
+import os
+import shutil
 import subprocess
+import tempfile
 import threading
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
@@ -140,6 +143,31 @@ def ffmpeg_executable() -> str:
     if status.executable is None or status.unavailable_reason is not None:
         raise FfmpegUnavailableError(status.unavailable_reason or "随包 ffmpeg 不可用")
     return str(status.executable)
+
+
+def ensure_agent_ffmpeg(bin_dir: Path) -> None:
+    """Publish the bundled executable under the command name expected by Agent scripts."""
+    source = Path(ffmpeg_executable()).resolve()
+    target = bin_dir / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+    if target.exists() and target.samefile(source):
+        return
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=bin_dir) as staging:
+        pending = Path(staging) / target.name
+        if os.name == "nt":
+            try:
+                pending.hardlink_to(source)
+            except OSError:
+                if (
+                    target.is_file()
+                    and target.stat().st_size == source.stat().st_size
+                    and target.stat().st_mtime_ns == source.stat().st_mtime_ns
+                ):
+                    return
+                shutil.copy2(source, pending)
+        else:
+            pending.symlink_to(source)
+        pending.replace(target)
 
 
 def local_file_input(path: Path) -> list[str]:
