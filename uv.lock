@@ -367,7 +367,7 @@ dev = [
 [[package]]
 name = "arcreel-catalog-data"
 version = "0.1.0"
-source = { git = "https://github.com/ArcReel/arcreel-catalog?branch=main#b032396e88e7333d1bf0637790e16eac64bb2345" }
+source = { git = "https://github.com/ArcReel/arcreel-catalog?branch=main#9cd62e462cab4b03192fb7930ff0fe5ab6f70c82" }
 
 [[package]]
 name = "arcreel-market-core"
