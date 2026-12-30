@@ -261,6 +261,7 @@ class EngineSessionSpec:
     append_system_prompt: str = ""
     # Some engines only accept the system prompt at the first turn, long after open.
     deferred_system_prompt: Callable[[], str] | None = None
+    deferred_runtime_context: Callable[[], str] | None = None
     max_turns: int | None = None
     env_overrides: dict[str, str] = field(default_factory=dict)
     pricing: AgentPricing = field(default_factory=AgentPricing)
