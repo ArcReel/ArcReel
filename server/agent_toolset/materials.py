@@ -20,7 +20,7 @@ from lib.material.global_library import ensure_global_material_file
 from lib.material.sources import list_project_sources, save_target_version_as_material
 from lib.material.work_files import ensure_work_file, hold_work_file
 from lib.project.resource_paths import resource_of_path, resource_relative_path
-from lib.video_review.contact_sheet import build_contact_sheets
+from lib.video_review.contact_sheet import MAX_FRAMES_PER_SHEET, MAX_SHEET_EDGE, build_contact_sheets
 from lib.video_review.signals import signals_for
 from server.agent_toolset.declaration import BLOCKED, ToolDeclaration, ToolImage, ToolRisk
 from server.services.media.material_upload import claim_upload
@@ -106,11 +106,11 @@ class InspectMediaRequest(Input):
     targets: list[Annotated[Material | Target | ProjectPath, Field(discriminator="kind")]] = Field(
         min_length=1, max_length=16
     )
-    mode: Literal["full", "contact_sheet"] = "full"
+    mode: Literal["auto", "full", "contact_sheet", "signals_only"] = "auto"
     timestamps_seconds: list[Annotated[float, Field(ge=0, allow_inf_nan=False)]] | None = Field(
-        None, min_length=1, max_length=12
+        None, min_length=1, max_length=MAX_FRAMES_PER_SHEET
     )
-    frames: int = Field(6, ge=1, le=12)
+    frames: int = Field(6, ge=1, le=MAX_FRAMES_PER_SHEET)
     detect_signals: bool = False
 
 
@@ -147,10 +147,11 @@ def _target_file(root: Path, target: Target) -> tuple[str, int | None]:
     return rel, None
 
 
-def _image(path: Path, thumb: bool) -> tuple[Image.Image, dict]:
+def _image(path: Path, edge: int | None) -> tuple[Image.Image | None, dict]:
     with Image.open(path) as image:
         size = {"width": image.width, "height": image.height}
-        edge = 420 if thumb else 1800
+        if edge is None:
+            return None, size
         image.thumbnail((edge, edge))
         return ImageOps.exif_transpose(image).convert("RGB"), size
 
@@ -163,13 +164,15 @@ def _jpeg(image: Image.Image) -> ToolImage:
 
 def _sheet(tiles: list[tuple[int, Image.Image]]) -> ToolImage:
     cols = math.ceil(math.sqrt(len(tiles)))
-    sheet = Image.new("RGB", (cols * 440, math.ceil(len(tiles) / cols) * 460), "#171717")
+    cell = min(460, MAX_SHEET_EDGE // cols)
+    sheet = Image.new("RGB", (cols * cell, math.ceil(len(tiles) / cols) * cell), "#171717")
     draw = ImageDraw.Draw(sheet)
     font = ImageFont.load_default(size=21)
     for i, (index, image) in enumerate(tiles):
-        x, y = i % cols * 440, i // cols * 460
-        sheet.paste(image, (x + (440 - image.width) // 2, y + (424 - image.height) // 2))
-        draw.text((x + 12, y + 426), f"#{index}", font=font, fill="white")
+        x, y = i % cols * cell, i // cols * cell
+        image.thumbnail((cell - 40, cell - 40))
+        sheet.paste(image, (x + (cell - image.width) // 2, y + (cell - 36 - image.height) // 2))
+        draw.text((x + 12, y + cell - 34), f"#{index}", font=font, fill="white")
     return _jpeg(sheet)
 
 
@@ -182,18 +185,21 @@ class Inspection:
 async def _video(path: Path, args: InspectMediaRequest, row: dict, result: Inspection) -> None:
     times = await probe_video_frame_times(path)
     signals = None
-    if args.detect_signals:
+    if args.detect_signals or args.mode == "signals_only":
         try:
             signals, _ = await signals_for(path, times)
             row["signals"] = signals.to_json()
         except Exception as exc:
             signals = None
             row["signal_warning"] = f"Signal detection unavailable ({type(exc).__name__})"
+    if args.mode == "signals_only":
+        return
     sheets = await build_contact_sheets(
         path,
         unit_id=f"#{row['index']}",
         version=row.get("version") or 0,
         frames=args.frames,
+        max_sheets=None if args.timestamps_seconds else 1,
         frame_times=times,
         signals=signals,
         timestamps_seconds=args.timestamps_seconds,
@@ -208,9 +214,11 @@ async def inspect_media(
     project = await asyncio.to_thread(services.projects.get_project_path, scope.project_name)
     args = request.value
     result = Inspection()
-    tiles = []
+    tiles: list[tuple[int, Image.Image]] = []
+    first_image_position = 0
+    hidden = None if caller.is_arcreel_agent else {"relative_path"}
     for i, target in enumerate(args.targets, 1):
-        row: dict[str, Any] = {"index": i, "target": target.model_dump(exclude_none=True)}
+        row: dict[str, Any] = {"index": i, "target": target.model_dump(exclude_none=True, exclude=hidden)}
         result.items.append(row)
         try:
             root = project
@@ -236,12 +244,15 @@ async def inspect_media(
                 else:
                     await ensure_work_file(root, rel)
                 if kind == "image":
-                    image, size = await asyncio.to_thread(_image, path, args.mode == "contact_sheet")
+                    edge = 420 if args.mode == "contact_sheet" or tiles else 1280
+                    image, size = await asyncio.to_thread(_image, path, None if args.mode == "signals_only" else edge)
                     row.update(size)
-                    if args.mode == "contact_sheet":
-                        tiles.append((i, image))
-                    else:
+                    if image is not None and args.mode == "full":
                         result.images.append(await asyncio.to_thread(_jpeg, image))
+                    elif image is not None:
+                        if not tiles:
+                            first_image_position = len(result.images)
+                        tiles.append((i, image))
                 else:
                     probe = await probe_media(path)
                     stream = probe.first_stream(kind)
@@ -255,10 +266,14 @@ async def inspect_media(
                     )
                     if kind == "video":
                         await _video(path, args, row, result)
+            if caller.is_arcreel_agent and not global_file and not isinstance(target, ProjectPath):
+                row["relative_path"] = path.relative_to(project).as_posix()
             row["status"] = "ok"
         except OSError, ValueError, RuntimeError, ApiError, Image.DecompressionBombError:
             row["status"] = "unreadable"
-    if tiles:
+    if args.mode == "auto" and len(tiles) == 1:
+        result.images.insert(first_image_position, await asyncio.to_thread(_jpeg, tiles[0][1]))
+    elif tiles:
         result.images.append(await asyncio.to_thread(_sheet, tiles))
     return ToolOutcome(value=result)
 
@@ -395,7 +410,12 @@ MATERIAL_TOOLS = (
     ),
     ToolDeclaration(
         name="inspect_media",
-        description="按需查看素材、正式目标版本或项目相对路径。可返回编号缩略图、视频时间戳联系表与可选黑帧、冻结、切镜信号。",
+        description=(
+            "查看素材、目标版本或项目相对路径。仅查元数据和视频黑帧、冻结、切镜等信号时用 mode=signals_only，不返回图片。"
+            "默认单图返回预览，多图合成编号联系表。用 mode=full 逐张查看，mode=contact_sheet 强制合并图片。"
+            "视频默认返回一张时间戳联系表，detect_signals=true 可附带信号。"
+            "内嵌会话可在宿主允许时用原生 Read 读取项目素材或目标的 relative_path。外部 /mcp 不返回文件路径。"
+        ),
         risk=ToolRisk.READ_ONLY,
         migration=BLOCKED,
         request_model=InspectMediaRequest,

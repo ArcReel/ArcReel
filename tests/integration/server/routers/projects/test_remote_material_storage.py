@@ -1317,7 +1317,9 @@ async def test_owned_material_zero_fetch_trash_and_global_gc(api, project, sessi
             ]
         },
     )
-    assert len(inspected.value.images) == 2
+    assert len(inspected.value.images) == 1
+    assert inspected.value.items[0]["relative_path"] == adopted.relative_path
+    assert "relative_path" not in inspected.value.items[1]
     assert (root / adopted.relative_path).read_bytes() == data
     assert api.get("/api/v1/files/demo/" + adopted.relative_path).content == data
     url = "/api/v1/global-materials/images/" + Path(promoted.relative_path).name

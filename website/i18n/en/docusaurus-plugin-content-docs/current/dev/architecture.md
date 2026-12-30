@@ -112,7 +112,9 @@ Video input depends on model capabilities and media limits. The modes are `nativ
 
 ArcReel waits up to 8 seconds after the last task finishes before waking the Agent. Background work continues after the deadline. The `evaluation` summary in `generation_result.items[]` includes the version, `score`, `auto_selected`, and any available `input_mode` and `coverage`. It includes `low_confidence=true` only when confidence is low. If `evaluation_state` or `selection_state` is `pending`, check again for free with `list_resource_versions` for versioned resources or `list_materials` for freeform generations.
 
-The Agent can ask shot-specific questions with `evaluate_media` without changing the stored score. Use `inspect_media` to review images or video contact sheets. Set `detect_signals=true` to locate black frames, freezes, and cuts. Listen to the original audio to verify dialogue. The workbench uses `MediaScoreBadge` to show version details such as **92/100** and **Auto-picked**. Trimming a clip leaves the source video's score unchanged.
+The Agent can ask shot-specific questions with `evaluate_media` without changing the stored score. Use `inspect_media` to preview one image or review several images on a numbered contact sheet. Each video defaults to six sampled frames on a single timestamped sheet. Set `detect_signals=true` to locate black frames, freezes, and cuts alongside the sheet. Set `mode="signals_only"` to receive only metadata and detection results. Listen to the original audio to verify dialogue. The workbench uses `MediaScoreBadge` to show version details such as **92/100** and **Auto-picked**. Trimming a clip leaves the source video's score unchanged.
+
+When the host permits native `Read`, the embedded Agent can open the project-relative paths that `inspect_media` returns for project materials and target versions. Global materials have no project path. External `/mcp` callers receive no server file paths.
 
 ## Project data and materials {#project-and-asset-model}
 

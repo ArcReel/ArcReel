@@ -112,7 +112,9 @@ flowchart TB
 
 批次从最后一项任务结束起最多等 8 秒再唤醒 Agent。到期后后台工作继续。`generation_result.items[]` 中的 `evaluation` 摘要包含版本号、`score`、`auto_selected`、可用的 `input_mode` 和 `coverage`，置信度低时附 `low_confidence=true`。若 `evaluation_state` 或 `selection_state` 为 `pending`，稍后用 `list_resource_versions` 查询版本化资源，或用 `list_materials` 查询自由生成的素材。两者都免费。
 
-Agent 可用 `evaluate_media` 追加针对镜头的问题，回答不会改写后台评分。用 `inspect_media` 查看原图或视频联系表，传 `detect_signals=true` 可定位黑帧、冻结和切镜。台词须另听原声。工作台用 `MediaScoreBadge` 显示「92分」和「自动优选」等版本信息。剪辑入出点只影响片段，不改变源视频评分。
+Agent 可用 `evaluate_media` 追加针对镜头的问题，回答不会改写后台评分。用 `inspect_media` 查看单图预览、多图编号联系表或视频时间戳联系表。每段视频默认抽取 6 帧，最多返回一张联系表。传 `detect_signals=true` 可同时定位黑帧、冻结和切镜。只需元数据和检测信号时，传 `mode="signals_only"`，工具不会返回图片。台词须另听原声。工作台用 `MediaScoreBadge` 显示「92分」和「自动优选」等版本信息。剪辑入出点只影响片段，不改变源视频评分。
+
+内嵌 Agent 可在宿主允许时用原生 `Read` 打开 `inspect_media` 返回的项目素材或目标版本的相对路径。全局素材不提供项目路径，外部 `/mcp` 调用也不会收到服务器文件路径。
 
 ## 项目数据与素材 {#project-and-asset-model}
 
