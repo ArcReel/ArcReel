@@ -27,11 +27,14 @@ from PIL import Image
 
 from arcreel_catalog_core import CatalogEntry
 from arcreel_market_core.video_backend_contract import (
+    DraftExpiredError,
+    ProviderDraftOutput,
     ReferenceAudioMode,
     ResumeExpiredError,
     VideoAudioMode,
     VideoCapabilities,
     VideoCapabilityError,
+    VideoDraftUpgradeRequest,
     VideoGenerationRequest,
     VideoGenerationResult,
 )
@@ -82,7 +85,7 @@ from lib.backends.input_limits import excess_image_names, reference_image_name
 from lib.backends.providers import PROVIDER_DASHSCOPE
 from lib.backends.transport_layer import TransportLayer
 from lib.backends.video_backends.dashscope_kling import DashScopeKlingVideoContract, validate_kling_images
-from lib.backends.video_backends.metering import video_usage
+from lib.backends.video_backends.metering import video_upgrade_usage, video_usage
 from lib.backends.video_backends.name_family import EntryBoundCapabilities, match_by_names
 from lib.backends.video_capabilities import (
     VideoEndpointCapabilities,
@@ -91,7 +94,7 @@ from lib.backends.video_capabilities import (
 )
 from lib.backends.video_frame_slots import gate_video_request
 from lib.billing.metering import Usage
-from lib.capabilities.kernel import Endpoint
+from lib.capabilities.kernel import DraftProtocol, Endpoint
 from lib.infra.ffmpeg import FfmpegUnavailableError
 from lib.infra.logging_utils import format_kwargs_for_log
 from lib.infra.media_probe import MediaProbeError, probe_media
@@ -625,6 +628,10 @@ class DashScopeVideoBackend(
         raise_for_status_redacted(resp)
         return resp.json()
 
+    def _extract_draft_output(self, final: dict, request: VideoGenerationRequest) -> ProviderDraftOutput | None:
+        del final, request
+        return None
+
     async def _poll_and_build(
         self,
         client: httpx2.AsyncClient,
@@ -633,6 +640,7 @@ class DashScopeVideoBackend(
         *,
         is_resume: bool,
         url_session: ExternalImageUrlSession | None = None,
+        capture_draft: bool = True,
     ) -> VideoGenerationResult:
         base_url = request.submitted_base_url or self._request_base_url
 
@@ -692,6 +700,7 @@ class DashScopeVideoBackend(
             generate_audio=(request.video_capabilities or self.video_capabilities)
             .audio_track_for_route("r2v" if request.reference_images else "i2v")
             .output_audio(request.generate_audio),
+            draft_output=self._extract_draft_output(final, request) if capture_draft else None,
         )
 
 
@@ -957,6 +966,40 @@ class DashScopeKlingVideoBackend(DashScopeVideoBackend):
         return {"model": self.model, "input": inputs, "parameters": parameters}
 
 
+_DASHSCOPE_KLING_V45_DRAFT_PROTOCOL = DraftProtocol(
+    trigger="resolution",
+    draft_resolutions=("480p",),
+    upgrade_resolutions=("1080p",),
+    default_ttl_hours=336,
+)
+
+
+def _is_dashscope_draft_expired(exc: BaseException) -> bool:
+    parts = [str(exc).lower()]
+    resp = getattr(exc, "response", None)
+    if resp is not None:
+        text = getattr(resp, "text", None)
+        if isinstance(text, str):
+            parts.append(text.lower())
+    haystack = " ".join(parts)
+    if "draft" not in haystack and "样片" not in haystack:
+        return False
+    return any(
+        token in haystack
+        for token in (
+            "expired",
+            "not found",
+            "not_found",
+            "not exist",
+            "does not exist",
+            "deleted",
+            "过期",
+            "不存在",
+            "失效",
+        )
+    )
+
+
 class DashScopeKlingV45VideoBackend(DashScopeKlingVideoBackend):
     URL_IMAGE_SLOTS = REQUIRED_URL_IMAGE_SLOTS = frozenset({"start_image", "end_image"})
     contract = DashScopeKlingVideoContract(
@@ -967,7 +1010,91 @@ class DashScopeKlingV45VideoBackend(DashScopeKlingVideoBackend):
         max_duration=45,
         max_english=52000,
         max_non_english=22000,
+        draft_protocol=_DASHSCOPE_KLING_V45_DRAFT_PROTOCOL,
     )
+
+    @classmethod
+    def metered_upgrade_usage(
+        cls,
+        model: str,
+        request: VideoDraftUpgradeRequest,
+        result: VideoGenerationResult | None = None,
+        *,
+        entry: CatalogEntry | None = None,
+    ) -> Usage:
+        caps = cls.video_capabilities_for_model(model, entry)
+        has_audio = caps.audio_track_for_route("i2v").has_audio_track
+        return video_upgrade_usage(
+            request,
+            result,
+            resolution=request.target_resolution.strip().upper(),
+            audio=has_audio,
+        )
+
+    def _extract_draft_output(self, final: dict, request: VideoGenerationRequest) -> ProviderDraftOutput | None:
+        resolved_res = self.contract.resolution(request)
+        if not (request.draft or resolved_res in _DASHSCOPE_KLING_V45_DRAFT_PROTOCOL.draft_resolutions):
+            return None
+        output = final.get("output")
+        if not isinstance(output, dict):
+            return None
+        raw_id = output.get("id")
+        if not isinstance(raw_id, str) or not raw_id.strip():
+            return None
+        raw_expires = output.get("expires_at")
+        expires_at = raw_expires.strip() if isinstance(raw_expires, str) and raw_expires.strip() else None
+        return ProviderDraftOutput(
+            provider_draft_id=raw_id.strip(),
+            draft_resolution=resolved_res,
+            expires_at=expires_at,
+            expires_at_source="provider" if expires_at is not None else "unknown",
+        )
+
+    async def upgrade_draft(self, request: VideoDraftUpgradeRequest) -> VideoGenerationResult:
+        """百炼可灵 V4.5 样片转 1080p 正片：仅传 model 与 input.draft_id，省略提示词、素材与参数。"""
+        target_res = request.target_resolution.strip().lower()
+        if target_res not in _DASHSCOPE_KLING_V45_DRAFT_PROTOCOL.upgrade_resolutions:
+            raise VideoCapabilityError(
+                "video_resolution_not_supported",
+                model=self._model,
+                resolution=request.target_resolution,
+                supported=", ".join(_DASHSCOPE_KLING_V45_DRAFT_PROTOCOL.upgrade_resolutions),
+            )
+        payload = {"model": self._model, "input": {"draft_id": request.provider_draft_id}}
+        logger.info("调用 DashScope 可灵样片转正片 model=%s resolution=%s", self._model, target_res)
+        poll_request = VideoGenerationRequest(
+            prompt="",
+            output_path=request.output_path,
+            aspect_ratio=request.aspect_ratio,
+            duration_seconds=request.duration_seconds,
+            resolution=target_res,
+            generate_audio=request.generate_audio,
+            poll_timeout_seconds=request.poll_timeout_seconds,
+            project_name=request.project_name,
+            task_id=request.task_id,
+            on_provider_resubmit_unsafe=request.on_provider_resubmit_unsafe,
+            on_provider_response=request.on_provider_response,
+            execution_endpoint=request.execution_endpoint,
+            submitted_base_url=request.submitted_base_url,
+            service_tier=request.service_tier,
+        )
+        async with artifact_http_client(timeout=60.0, transport_layer=self._transport_layer) as client:
+            try:
+                task_id = await self._create_task(client, payload, poll_request)
+            except Exception as exc:
+                if _is_dashscope_draft_expired(exc):
+                    raise DraftExpiredError(str(exc)) from exc
+                raise
+            logger.info("DashScope 可灵样片转正片任务已创建: task_id=%s", task_id)
+            await self._persist_provider_job_id(
+                poll_request, task_id, provider=PROVIDER_DASHSCOPE, endpoint=self._request_base_url
+            )
+            try:
+                return await self._poll_and_build(client, task_id, poll_request, is_resume=False, capture_draft=False)
+            except Exception as exc:
+                if _is_dashscope_draft_expired(exc):
+                    raise DraftExpiredError(str(exc)) from exc
+                raise
 
 
 class DashScopeKlingFlashVideoBackend(DashScopeKlingVideoBackend):

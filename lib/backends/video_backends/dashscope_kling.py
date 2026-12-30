@@ -9,7 +9,7 @@ from arcreel_market_core.video_backend_contract import VideoCapabilityError, Vid
 from lib.backends.dashscope_shared import inspect_local_image_metadata
 from lib.backends.external_image_inputs import external_image_extension_and_size
 from lib.backends.input_limits import reference_image_name
-from lib.capabilities.kernel import Endpoint
+from lib.capabilities.kernel import DraftProtocol, Endpoint
 
 
 @dataclass(frozen=True)
@@ -24,6 +24,7 @@ class DashScopeKlingVideoContract:
     standalone_last_frame: bool = False
     prompt_required_with_frames: bool = False
     ratio_with_first_frame: bool = False
+    draft_protocol: DraftProtocol | None = None
 
     def describe(self) -> Endpoint:
         limits = {"max_prompt_chars": self.max_english}
@@ -31,10 +32,18 @@ class DashScopeKlingVideoContract:
         if "reference_images" in self.slots:
             limits["max_reference_images"] = 10
             exclusive_inputs = tuple(frozenset({frame, "reference_images"}) for frame in ("first_frame", "last_frame"))
-        return Endpoint("video", self.slots, limits=limits, exclusive_inputs=exclusive_inputs)
+        return Endpoint(
+            "video",
+            self.slots,
+            limits=limits,
+            exclusive_inputs=exclusive_inputs,
+            draft=self.draft_protocol,
+        )
 
     def resolution(self, request: VideoGenerationRequest) -> str:
         raw = (request.resolution or "").strip()
+        if not raw and request.draft and self.draft_protocol is not None and self.draft_protocol.draft_resolutions:
+            return self.draft_protocol.draft_resolutions[0]
         return self.resolutions[0] if not raw else raw.lower()
 
     def parameters(self, request: VideoGenerationRequest, model: str) -> dict:

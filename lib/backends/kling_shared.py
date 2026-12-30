@@ -21,6 +21,7 @@ from typing import Literal
 
 import jwt
 
+from arcreel_market_core.video_backend_contract import ProviderDraftOutput
 from lib.config.url_utils import strip_base_url_version
 from lib.db.repositories.usage_repo import MAX_BILLED_DURATION_SECONDS
 
@@ -344,3 +345,52 @@ def kling_model_path_output_duration(payload: dict) -> int | None:
     except InvalidOperation, TypeError, ValueError:
         return None
     return seconds if seconds > 0 else None
+
+
+def _normalize_kling_expires_at(raw: object) -> str | None:
+    from datetime import UTC, datetime
+
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > 0:
+        ts = float(raw)
+        if ts > 1e12:
+            ts /= 1000.0
+        return datetime.fromtimestamp(ts, tz=UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    if isinstance(raw, str) and raw.strip():
+        text = raw.strip()
+        if text.isdigit():
+            return _normalize_kling_expires_at(int(text))
+        return text
+    return None
+
+
+def extract_kling_model_path_draft_output(payload: dict, *, resolution: str) -> ProviderDraftOutput | None:
+    """从 Kling 4.5 样片轮询响应提取 ``outputs[type=video].id`` 与可选的 ``expires_at``（不取 task_id）。"""
+    outputs = kling_model_path_task(payload).get("outputs")
+    if not isinstance(outputs, list):
+        return None
+    for item in outputs:
+        output = _as_dict(item)
+        if output.get("type") != "video":
+            continue
+        draft_id = output.get("id")
+        if not isinstance(draft_id, (str, int)) or isinstance(draft_id, bool) or not str(draft_id).strip():
+            continue
+        expires_at = _normalize_kling_expires_at(output.get("expires_at"))
+        return ProviderDraftOutput(
+            provider_draft_id=str(draft_id).strip(),
+            draft_resolution=resolution.strip().lower(),
+            expires_at=expires_at,
+            expires_at_source="provider" if expires_at is not None else "unknown",
+        )
+    return None
+
+
+def is_kling_draft_expired_message(message: object) -> bool:
+    """识别可灵样片已过期或不存在的上游错误说明。"""
+    text = str(message or "").lower()
+    if not text:
+        return False
+    return "draft" in text and any(
+        token in text
+        for token in ("expire", "not found", "not_found", "not exist", "deleted", "过期", "不存在", "失效")
+    )
