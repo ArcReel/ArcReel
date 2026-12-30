@@ -9,6 +9,7 @@ import { errMsg } from "@/utils/async";
 import { taskPercent, useShotAgent } from "./ShotFilmstripDock";
 import type { ShotFacts } from "./episode-shots";
 import { ShotPresence } from "./ShotPresence";
+import { UpgradeRetryButton } from "./DraftUpgradeControls";
 import { GenerateButton } from "./ShotInspector";
 
 export function ShotStateOverlay({ shot, video, disabled, comparingMedia }: {
@@ -28,6 +29,16 @@ export function ShotStateOverlay({ shot, video, disabled, comparingMedia }: {
   const pct = taskPercent(shot);
   const error = task?.error_message || task?.error_detail || task?.error_code;
   const busy = task?.status === "queued" || task?.status === "running";
+  const failedPayload = task?.status === "failed" ? task.payload : undefined;
+  const failedGenOpts = failedPayload?.generation_options && typeof failedPayload.generation_options === "object"
+    ? failedPayload.generation_options as Record<string, unknown> : undefined;
+  const failedUpgrade = failedPayload?.video_operation === "draft_upgrade";
+  const failedDraft = Boolean(failedPayload?.draft || failedGenOpts?.draft);
+  const failedResolution = typeof failedGenOpts?.resolution === "string"
+    ? failedGenOpts.resolution
+    : typeof failedPayload?.target_resolution === "string" ? failedPayload.target_resolution : undefined;
+  const failedSourceVersion = typeof failedPayload?.source_version === "number" ? failedPayload.source_version : undefined;
+  const videoResource = shot.reference ? "reference_video" : "video";
   return <>
     {!video && status?.kept_from_older_prompt && <span className="absolute top-3 left-3"><span className="glass-surface inline-block rounded-full px-3 py-1 text-xs text-foreground">{t("shots_kept")}</span></span>}
     <div className={`pointer-events-none absolute inset-x-0 mx-auto max-w-[37.5rem] space-y-2 overflow-y-auto p-3 text-sm [&>*]:pointer-events-auto ${comparingMedia ? "bottom-14 max-h-[calc(100%-3.5rem)]" : "bottom-0 max-h-[90%]"}`}>
@@ -48,8 +59,13 @@ export function ShotStateOverlay({ shot, video, disabled, comparingMedia }: {
         <AlertTriangle className="size-4 text-warn" /><div className="min-w-32 flex-1">
           <b>{t("shots_failed")}</b><p className="max-h-24 overflow-y-auto text-xs text-muted-foreground wrap-anywhere">{error}</p>
         </div>
-        <GenerateButton shot={shot} resource={task.task_type === "storyboard" ? "storyboard" : shot.reference ? "reference_video" : "video"}
-          disabled={disabled} dirty={false} retry />
+        {failedUpgrade
+          ? <UpgradeRetryButton resource={videoResource} id={id} sourceVersion={failedSourceVersion}
+            resolution={failedResolution} disabled={disabled} />
+          : <GenerateButton shot={shot} resource={task.task_type === "storyboard" ? "storyboard" : videoResource}
+            videoMode={task.task_type === "storyboard" ? undefined : failedDraft ? "draft" : undefined}
+            resolution={task.task_type === "storyboard" ? undefined : failedResolution}
+            disabled={disabled} dirty={false} retry />}
         <Button variant="outline" size="sm" disabled={disabled} onClick={() => agent(id, t("shots_fix", { id, error }))}>{t("shots_handoff")}</Button>
       </div>}</ShotPresence>
     </div>

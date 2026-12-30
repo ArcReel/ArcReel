@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Plus } from "lucide-react";
 import { API } from "@/api";
@@ -11,7 +11,8 @@ import { useStudio, useStudioProject } from "../studio-context";
 import { shotAssetFields, type Kind, type Shot } from "../script/content";
 import { NamesInput } from "../script/ShotForm";
 
-export function ShotAssetRefsStrip({ kind, value, patch, disabled }: {
+export function ShotAssetRefsStrip({ kind, value, patch, disabled, children }: {
+  children?: ReactNode;
   kind: Kind; value: Shot; patch: (next: Shot) => void; disabled: boolean;
 }) {
   const { t } = useTranslation("dashboard");
@@ -60,7 +61,7 @@ export function ShotAssetRefsStrip({ kind, value, patch, disabled }: {
         <Button size="xs" variant="ghost" className="h-6 rounded-full px-2 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-primary/10 aria-pressed:text-primary" aria-pressed={raw} onClick={() => setRaw(!raw)}>{t("shots_raw")}</Button>
       </div>
     </div>
-    {totalLinked > 0 && (
+    {(totalLinked > 0 || children) && (
       <div className="flex flex-wrap gap-1.5">
         {groups.map(({ key, names, type, options }) => names.map((name) => {
           const asset = options.find((option) => normalizeAssetName(name) === normalizeAssetName(option.name));
@@ -76,6 +77,7 @@ export function ShotAssetRefsStrip({ kind, value, patch, disabled }: {
             {!asset?.path && <span className="shrink-0 text-[11px] text-warn">{t("shots_missing_sheet")}</span>}
           </button>;
         }))}
+        {children}
       </div>
     )}
     {raw && groups.map(({ key, label, names }) => <label key={key} className="grid gap-1 text-xs">

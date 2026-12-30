@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { cn } from "cn";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-type Option = { value: string; label: string; disabled?: boolean };
+type Option = { value: string; label: string; triggerLabel?: string; disabled?: boolean };
 
 export function StudioSelect({
   label,
@@ -21,7 +21,8 @@ export function StudioSelect({
   className?: string;
   disabled?: boolean;
 }) {
-  const title = options.find((option) => option.value === value)?.label ?? value;
+  const selected = options.find((option) => option.value === value);
+  const title = selected?.label ?? value;
   return (
     <Select
       items={options}
@@ -40,7 +41,7 @@ export function StudioSelect({
         )}
       >
         {icon}
-        <SelectValue>{title || label}</SelectValue>
+        <SelectValue>{selected?.triggerLabel ?? (title || label)}</SelectValue>
       </SelectTrigger>
       <SelectContent
         alignItemWithTrigger={false}

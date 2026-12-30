@@ -8,6 +8,9 @@ export interface StaleBasisDiff {
   snapshot: string | null;
 }
 
+export type VideoStageRole = "draft" | "final";
+export type VideoDraftStatus = "upgradable" | "expiring_soon" | "expired" | "invalidated" | "incompatible" | "unsupported";
+
 export interface ShotArtifactStatus {
   storyboard_status: Currency;
   video_status: Currency;
@@ -15,6 +18,13 @@ export interface ShotArtifactStatus {
   video_version_count: number;
   kept_from_older_prompt: boolean;
   storyboard_stale_diff: StaleBasisDiff | null;
+  current_video_role?: VideoStageRole | null;
+  current_video_draft_status?: VideoDraftStatus | null;
+  current_video_draft_expires_at?: string | null;
+  current_video_draft_resolution?: string | null;
+  current_video_draft_upgrade_resolutions?: string[];
+  current_video_draft_unavailable_reason?: string | null;
+  current_video_upgraded_from_version?: number | null;
 }
 
 export interface EpisodeShotStatusResponse {

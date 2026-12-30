@@ -1,4 +1,4 @@
-import { Check, ImagePlus, UploadCloud } from "lucide-react";
+import { Check, ImagePlus, Plus, UploadCloud } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { materialsApi } from "@/api/materials";
@@ -195,22 +195,23 @@ export function MaterialPickerDialog({ projectName, purpose, mediaTypes, multipl
 export function PickerButton({
   label,
   compact,
+  dashed,
   disabled,
   ...props
-}: Omit<PickerProps, "onClose"> & { label?: string; compact?: boolean; disabled?: boolean }) {
+}: Omit<PickerProps, "onClose"> & { label?: string; compact?: boolean; dashed?: boolean; disabled?: boolean }) {
   const { t } = useTranslation("dashboard");
   const [open, toggle] = useState(false);
   return (
     <>
       <Button
         type="button"
-        variant={compact ? "secondary" : "outline"}
-        className={compact ? "h-8 rounded-full border-foreground/15 bg-background text-xs dark:border-border/70 dark:bg-transparent" : undefined}
+        variant={dashed ? "ghost" : compact ? "secondary" : "outline"}
+        className={dashed ? "h-7 rounded-full border border-dashed border-border bg-transparent px-2 text-xs text-muted-foreground hover:border-primary" : compact ? "h-8 rounded-full border-foreground/15 bg-background text-xs dark:border-border/70 dark:bg-transparent" : undefined}
         size="sm"
         disabled={disabled}
         onClick={() => toggle(true)}
       >
-        {compact && <ImagePlus />}
+        {dashed ? <Plus aria-hidden /> : compact && <ImagePlus />}
         {label ?? t("mat_" + props.purpose)}
       </Button>
       {open && <MaterialPickerDialog {...props} onClose={() => toggle(false)} />}

@@ -1,5 +1,6 @@
 import { aspectValue, previewAspect } from "@/utils/preview-aspect";
 import { MediaScoreBadge } from "../shared/MediaScoreBadge";
+import { DraftBadge } from "../shared/DraftBadge";
 import { GroupHeading, VersionActions, VersionButtons } from "../shared/CandidateVersions";
 import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -122,6 +123,18 @@ export function ShotViewer({ open = true, read, previewRef, onClose, onClosed }:
           <DialogTitle className="flex min-w-0 items-center gap-2">
             <span className="font-mono text-sm max-md:max-w-1/2 max-md:shrink-0 max-md:truncate">{id}</span><span className="truncate text-sm">{shot?.row.note || shot?.excerpt}</span>
             {current && <span className="glass-media rounded-lg px-2 py-1 font-mono text-xs">v{current.version}</span>}
+            {video && current?.video_stage && (
+              <DraftBadge
+                stageRole={current.video_stage.role}
+                draftStatus={current.video_stage.draft_status}
+                draftResolution={current.video_stage.draft_resolution}
+                expiresAt={current.video_stage.draft_expires_at}
+                remainingSeconds={current.video_stage.draft_remaining_seconds}
+                upgradedFromVersion={current.video_stage.upgraded_from_version}
+                upgradedResolution={current.video_stage.upgraded_target_resolution}
+                showExpiry
+              />
+            )}
           </DialogTitle>
           <SegmentedControl className="shot-seg max-md:col-span-2 max-md:justify-self-center" label={t("shots_preview_media")} options={modes} value={compare ? "compare" : video ? "video" : "image"}
             onChange={(mode) => {
@@ -222,6 +235,18 @@ function PaneLabel({ slot, info }: { slot: string; info: VersionInfo }) {
   const { t } = useTranslation("dashboard");
   return <span className="inline-flex flex-wrap items-center gap-1">
     {slot} · v{info.version}{info.is_current && ` · ${t("shots_viewer_current")}`}
+    {info.video_stage && (
+      <DraftBadge
+        stageRole={info.video_stage.role}
+        draftStatus={info.video_stage.draft_status}
+        draftResolution={info.video_stage.draft_resolution}
+        expiresAt={info.video_stage.draft_expires_at}
+        remainingSeconds={info.video_stage.draft_remaining_seconds}
+        upgradedFromVersion={info.video_stage.upgraded_from_version}
+        upgradedResolution={info.video_stage.upgraded_target_resolution}
+        showExpiry
+      />
+    )}
     <MediaScoreBadge evaluation={info.evaluation} pending={info.evaluation_state === "pending"} />
   </span>;
 }
