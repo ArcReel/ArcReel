@@ -541,7 +541,10 @@ def _providers_json(
 
 def _provider_media_types(provider_id: str, model_media_types: Iterable[str]) -> list[str]:
     media = set(model_media_types)
-    if endpoint_options(provider_id, "decision"):
+    endpoint_media = {mt for mt in catalog.MEDIA_TYPES if endpoint_options(provider_id, mt)}
+    if not media:
+        media |= endpoint_media
+    elif "decision" in endpoint_media:
         media.add("decision")
     return sorted(media)
 
@@ -609,7 +612,8 @@ async def get_provider_config(
         for key in meta.required_keys
         if key not in _CREDENTIAL_KEYS
     )
-    supported_workers = {f"{lane}_max_workers" for lane in catalog.provider_media_types(provider_id)}
+    provider_media = _provider_media_types(provider_id, catalog.provider_media_types(provider_id))
+    supported_workers = {f"{lane}_max_workers" for lane in provider_media}
     fields.extend(
         _build_field(key, required=False, db_entry=db_values.get(key))
         for key in meta.optional_keys
@@ -629,7 +633,7 @@ async def get_provider_config(
         display_name=translate_or(f"provider_name_{provider_id}", meta.display_name, locale),
         description=_t(f"provider_desc_{provider_id}"),
         status=status,
-        media_types=_provider_media_types(provider_id, catalog.provider_media_types(provider_id)),
+        media_types=provider_media,
         fields=fields,
         supports_base_url="base_url" in meta.optional_keys,
         secret_fields=secret_fields,
