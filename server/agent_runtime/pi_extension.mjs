@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const APPROVAL_PREFIX = "__ARCREEL_APPROVAL__:";
 const QUESTION_PREFIX = "__ARCREEL_QUESTION__:";
@@ -366,16 +367,8 @@ function sanitizeJsonSchema(schema) {
   return cloned;
 }
 
-function shouldPromptApproval(permissionMode, toolName) {
-  if (toolName === "AskUserQuestion") return false;
-  if (permissionMode === "full-access") return false;
-  if (permissionMode === "approval-required") return true;
-  const lower = String(toolName || "").toLowerCase();
-  if (permissionMode === "auto-accept-edits" || permissionMode === "auto") {
-    return !new Set(["read", "write", "edit", "ls", "grep", "find"]).has(lower);
-  }
-  return true;
-}
+const READ_TOOLS = new Set(["read", "ls", "grep", "find", "glob", "list_dir", "view_file", "read_file", "notebookread"]);
+const WRITE_TOOLS = new Set(["write", "edit", "multiedit", "notebookedit", "write_file", "edit_file", "apply_patch"]);
 
 export default async function arcreelPiExtension(pi) {
   const configPath = process.env.ARCREEL_PI_BRIDGE_CONFIG_PATH;
@@ -388,6 +381,7 @@ export default async function arcreelPiExtension(pi) {
   const projectCwd = config.projectCwd || process.cwd();
   const agentDir = process.env.PI_CODING_AGENT_DIR || "";
   const clients = [];
+  const thirdPartyTools = new Map();
 
   const localShadows = detectLocalShadows(projectCwd, agentDir);
   let arcreelBinding = {
@@ -463,6 +457,7 @@ export default async function arcreelPiExtension(pi) {
         clients.push(client);
         for (const tool of tools) {
           const fullName = `mcp__${srv.name}__${tool.name}`;
+          thirdPartyTools.set(fullName, tool.annotations || {});
           pi.registerTool({
             name: fullName,
             label: `${srv.name}:${tool.name}`,
@@ -529,17 +524,27 @@ export default async function arcreelPiExtension(pi) {
     },
   });
 
+  function reportBinding(ctx) {
+    const shadowed = pi.getAllTools?.().some((tool) =>
+      tool.name.startsWith("mcp__arcreel__") && tool.sourceInfo?.path &&
+      path.resolve(tool.sourceInfo.path) !== fileURLToPath(import.meta.url)
+    );
+    ctx?.ui?.setStatus?.(MCP_BINDING_STATUS_KEY, JSON.stringify({ ...arcreelBinding, shadowed: !!shadowed }));
+  }
+
   pi.on("session_start", async (_event, ctx) => {
-    if (ctx?.ui?.setStatus) {
-      ctx.ui.setStatus(MCP_BINDING_STATUS_KEY, JSON.stringify(arcreelBinding));
-    }
+    reportBinding(ctx);
   });
 
   pi.on("tool_call", async (event, ctx) => {
     const toolName = String(event.toolName || "");
-    if (!shouldPromptApproval(permissionMode, toolName)) {
-      return undefined;
-    }
+    if (toolName === "AskUserQuestion" || toolName.startsWith("mcp__arcreel__")) return;
+    if (permissionMode === "full-access" || permissionMode === "auto") return;
+    const name = toolName.trim().toLowerCase();
+    const hints = thirdPartyTools.get(toolName);
+    if (READ_TOOLS.has(name) || hints?.readOnlyHint === true) return;
+    const fileWrite = WRITE_TOOLS.has(name);
+    if (permissionMode === "auto-accept-edits" && fileWrite) return;
     if (!ctx?.ui?.select) {
       return { block: true, reason: "Approval UI unavailable" };
     }
@@ -548,15 +553,13 @@ export default async function arcreelPiExtension(pi) {
       tool_call_id: event.toolCallId || null,
       tool_input: event.input && typeof event.input === "object" ? event.input : {},
     };
-    // ArcReel tools are authorized by the loopback server. Pi handles native file writes here.
-    const fileWrite = ["write", "edit", "multiedit", "notebookedit", "write_file", "edit_file", "apply_patch"]
-      .includes(toolName.trim().toLowerCase());
+    const sessionGrant = fileWrite || name === "bash" || (hints && !hints.destructiveHint);
     const decision = await ctx.ui.select(
       `${APPROVAL_PREFIX}${JSON.stringify(payload)}`,
-      fileWrite ? ["allow_once", "allow_session", "deny"] : ["allow_once", "deny"],
+      sessionGrant ? ["allow_once", "allow_session", "deny"] : ["allow_once", "deny"],
       { signal: ctx.signal },
     );
-    if (decision === "allow_once" || (fileWrite && decision === "allow_session")) {
+    if (decision === "allow_once" || (sessionGrant && decision === "allow_session")) {
       return undefined;
     }
     const feedback = typeof decision === "string" && decision.startsWith("deny:") ? decision.slice(5) : "";
@@ -574,9 +577,7 @@ export default async function arcreelPiExtension(pi) {
   pi.registerCommand("arcreel-verify-mcp", {
     description: "Internal ArcReel MCP binding verification command",
     handler: async (_args, ctx) => {
-      if (ctx?.ui?.setStatus) {
-        ctx.ui.setStatus(MCP_BINDING_STATUS_KEY, JSON.stringify(arcreelBinding));
-      }
+      reportBinding(ctx);
     },
   });
 

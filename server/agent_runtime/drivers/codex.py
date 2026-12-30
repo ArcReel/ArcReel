@@ -153,18 +153,7 @@ def map_codex_policies(
             sandbox_policy={"type": "readOnly", "networkAccess": False},
             approval_policy="untrusted",
         )
-    if effective == "auto-accept-edits":
-        return CodexPolicyMapping(
-            effective_mode=effective,
-            sandbox_mode="workspace-write",
-            sandbox_policy={
-                "type": "workspaceWrite",
-                "writableRoots": [cwd_str],
-                "networkAccess": False,
-            },
-            approval_policy="on-request",
-        )
-    if effective == "auto":
+    if effective in {"auto-accept-edits", "auto"}:
         return CodexPolicyMapping(
             effective_mode=effective,
             sandbox_mode="workspace-write",
