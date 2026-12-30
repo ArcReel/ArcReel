@@ -98,6 +98,7 @@ _MCP_CLIENT_SLUG = re.compile(r"[a-z0-9][a-z0-9._-]{0,47}")
 _MCP_CLIENT_VERSION_SUFFIX = re.compile(r"(?:\s+v?\d+(?:\.\d+)*)$", re.IGNORECASE)
 _MCP_CLIENT_ALIASES = {
     "antigravity": "antigravity",
+    "antigravity-client": "antigravity",
     "cherry-studio": "cherry-studio",
     "cherrystudio": "cherry-studio",
     "claude": "claude",
@@ -108,18 +109,22 @@ _MCP_CLIENT_ALIASES = {
     "cline": "cline",
     "codeium-windsurf": "windsurf",
     "codex": "codex",
+    "codex-arcreel": "codex",
     "codex-cli": "codex",
     "codex-mcp-client": "codex",
     "coze": "coze",
     "cursor": "cursor",
     "cursor-vscode": "cursor",
     "dify": "dify",
+    "dsh-mcp-client": "dsh",
     "fastgpt": "fastgpt",
     "gemini-cli": "gemini-cli",
     "github-copilot": "copilot",
     "kiro": "kiro",
     "lobechat": "lobechat",
     "mcp-inspector": "mcp-inspector",
+    "muse": "muse",
+    "muse-custom-connector": "muse",
     "n8n": "n8n",
     "openai-codex": "codex",
     "openclaw": "openclaw",
@@ -131,6 +136,8 @@ _MCP_CLIENT_ALIASES = {
     "visual-studio-code": "vscode",
     "vscode": "vscode",
     "windsurf": "windsurf",
+    "workbuddy": "workbuddy",
+    "workbuddy-agent": "workbuddy",
     "zed": "zed",
 }
 _GENERIC_USER_AGENTS = frozenset(
@@ -304,7 +311,7 @@ def _clean_mcp_client(raw: str) -> str | None:
         text = left.strip()
     text = _MCP_CLIENT_VERSION_SUFFIX.sub("", text).strip()
     slug = re.sub(r"[\s_]+", "-", text.lower()).strip("-")
-    if not slug:
+    if not slug or slug in _GENERIC_USER_AGENTS:
         return None
     if canonical := _MCP_CLIENT_ALIASES.get(slug):
         return canonical
@@ -319,14 +326,13 @@ def normalize_mcp_client_name(
     vendor_client: str | None = None,
     user_agent: str | None = None,
 ) -> str:
-    if isinstance(client_name, str) and client_name.strip():
-        return _clean_mcp_client(client_name) or "unknown"
-    if isinstance(vendor_client, str) and vendor_client.strip():
-        return _clean_mcp_client(vendor_client) or "unknown"
+    for name in (client_name, vendor_client):
+        if isinstance(name, str) and (cleaned := _clean_mcp_client(name)):
+            return cleaned
     if isinstance(user_agent, str) and user_agent.strip():
         product = user_agent.strip().split()[0]
         cleaned = _clean_mcp_client(product)
-        if cleaned and cleaned != "custom_client" and cleaned not in _GENERIC_USER_AGENTS:
+        if cleaned and cleaned != "custom_client":
             return cleaned
     return "unknown"
 
