@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
 
+import psutil
 import pytest
 
 from lib.agent import session_config
@@ -101,6 +102,11 @@ def _write_acp_stub(path: Path) -> Path:
                     "sessionCapabilities": {"load": {}, "resume": {}, "fork": {}} if mode != "no_resume" else {},
                     "_meta": {"antigravity": {"tier": True, "systemPrompt": {"append": mode != "deferred"}}},
                 }
+                if mode == "metadata":
+                    caps["_meta"] = {"systemPrompt": {"append": True}}
+                if mode == "session":
+                    caps["_meta"] = {}
+                    caps["sessionCapabilities"]["new"] = {"systemPrompt": {"append": True}}
                 if mode == "no_approval":
                     caps["permissionCapabilities"] = {"enforcesApprovalRequired": False}
                 send(
@@ -181,6 +187,14 @@ def _write_acp_stub(path: Path) -> Path:
                 prompt_text = " ".join(
                     b.get("text", "") for b in (params.get("prompt") or []) if isinstance(b, dict)
                 )
+                if mode == "host":
+                    request = json.loads(prompt_text)
+                    request["params"].setdefault("sessionId", sid)
+                    send({"jsonrpc": "2.0", "id": "host-" + str(req_id), **request})
+                    record["reply"] = json.loads(sys.stdin.readline())
+                    save()
+                    send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
+                    continue
                 if mode == "pending_mcp":
                     call = {"sessionUpdate": "tool_call", "toolCallId": "tc-1", "title": "call_mcp_tool", "rawInput": {}}
                     send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": sid, "update": call}})
@@ -1279,3 +1293,166 @@ async def test_acp_skill_wire_and_history(tmp_path, monkeypatch):
     finally:
         await service.shutdown()
         await engine.dispose()
+
+
+@pytest.mark.parametrize("role", ["main", "probe"])
+async def test_acp_host_permissions_files_and_terminals(tmp_path, role, monkeypatch):
+    state = tmp_path / "state.json"
+    approvals = []
+    decision = "deny"
+
+    async def approve(request):
+        approvals.append(request.category)
+        return ApprovalResolution(decision=decision)
+
+    permissions = SessionPermissions(mode="approval-required", prompt=approve)
+    spec = _make_spec(
+        tmp_path,
+        _write_acp_stub(tmp_path / "stub.py"),
+        state_file=state,
+        stub_mode="host",
+        permission_mode=permissions.mode,
+        role=role,
+        on_approval=permissions.engine_approval,
+    )
+    root = spec.project_cwd
+    monkeypatch.setenv("ARCREEL_SESSION_MCP_TOKEN", "hidden")
+    handle = await AcpEngineDriver().open_session(spec)
+
+    async def call(method, **params):
+        await handle.send_message(json.dumps({"method": method, "params": params}), message_uuid=method)
+        await _collect_until_idle(handle)
+        return json.loads(state.read_text())["reply"]
+
+    try:
+        await handle.start()
+        enabled = role != "probe"
+        caps = json.loads(state.read_text())["methods"][0]["params"]["clientCapabilities"]
+        assert caps == {"fs": {"readTextFile": enabled, "writeTextFile": enabled}, "terminal": enabled}
+        write = {"path": "notes/todo.txt", "content": "one\ntwo\nthree"}
+        assert "error" in await call("fs/write_text_file", **write)
+        assert not (root / write["path"]).exists()
+        assert "error" in await call("terminal/create", command=sys.executable, args=["-V"])
+        if role == "probe":
+            assert approvals == []
+            return
+        assert approvals == ["file_write", "command"]
+        decision = "allow_session"
+        assert (await call("fs/write_text_file", **write))["result"] == {}
+        assert (await call("fs/read_text_file", path=str(root / write["path"]), line=2, limit=1))["result"] == {
+            "content": "two\n"
+        }
+        assert "error" in await call("fs/read_text_file", path=write["path"], sessionId="other")
+        (root / "escape").symlink_to(tmp_path, target_is_directory=True)
+        for path in ["../state.json", "escape/state.json", str(state)]:
+            assert "error" in await call("fs/read_text_file", path=path)
+        for path in ["../outside", "escape/outside", "project.json", "scripts/episode_1.json"]:
+            assert "error" in await call("fs/write_text_file", path=path, content="no")
+        assert not (tmp_path / "outside").exists()
+        assert "error" in await call("terminal/create", command=sys.executable, cwd="..")
+        script = f"import os,shutil; assert os.getcwd() == {str(root.resolve())!r}; assert not os.getenv('ARCREEL_SESSION_MCP_TOKEN'); assert shutil.which('ffmpeg'); print('x'*1200000 + 'fin', end='')"
+        terminal = (await call("terminal/create", command=sys.executable, args=["-c", script], outputByteLimit=3))[
+            "result"
+        ]
+        assert (await call("terminal/wait_for_exit", **terminal))["result"] == {"exitCode": 0}
+        assert (await call("terminal/output", **terminal))["result"] == {
+            "exitStatus": {"exitCode": 0},
+            "output": "fin",
+            "truncated": True,
+        }
+        assert (await call("terminal/release", **terminal))["result"] == {}
+        assert "error" in await call("terminal/output", **terminal)
+        for action in ("kill", "close"):
+            script = "import os,time; print(os.getpid(), flush=True); time.sleep(60)"
+            active = (await call("terminal/create", command=sys.executable, args=["-c", script]))["result"]
+            async with asyncio.timeout(5):
+                output = ""
+                while not output:
+                    output = (await call("terminal/output", **active))["result"]["output"]
+            pid = int(output)
+            assert psutil.pid_exists(pid)
+            if action == "kill":
+                assert (await call("terminal/kill", **active))["result"] == {}
+                assert "exitStatus" in (await call("terminal/output", **active))["result"]
+            else:
+                await handle.close()
+            assert not psutil.pid_exists(pid)
+    finally:
+        await handle.close()
+
+
+@pytest.mark.parametrize("mode", ["full", "metadata", "session", "deferred"])
+async def test_acp_negotiates_prompt_channel_and_omits_duplicate_workspace_instructions(tmp_path, mode):
+    state = tmp_path / "state.json"
+    spec = _make_spec(tmp_path, _write_acp_stub(tmp_path / "stub.py"), state_file=state, stub_mode=mode)
+    (spec.project_cwd / "AGENTS.md").write_text("Static instructions")
+    spec.append_system_prompt = "Static instructions\nRuntime context"
+    handle = await AcpEngineDriver().open_session(spec)
+    try:
+        await handle.start()
+        for text in ("first", "next"):
+            await handle.send_message(text, message_uuid=text)
+            await _collect_until_idle(handle)
+    finally:
+        await handle.close()
+    methods = json.loads(state.read_text())["methods"]
+    new = next(m["params"] for m in methods if m["method"] == "session/new")
+    first, second = [m["params"]["prompt"] for m in methods if m["method"] == "session/prompt"]
+    if mode == "deferred":
+        assert "_meta" not in new
+        assert first.pop(0) == {"type": "text", "text": "Runtime context"}
+    else:
+        channel = new if mode == "session" else new["_meta"] if mode == "metadata" else new["_meta"]["antigravity"]
+        assert channel["systemPrompt"] == {"append": spec.append_system_prompt}
+    assert first == [{"type": "text", "text": "first"}]
+    assert second == [{"type": "text", "text": "next"}]
+
+
+async def test_acp_host_static_auto_and_detached_stdout_grandchild(tmp_path):
+    from server.agent_runtime.drivers.acp_host import AcpHost
+
+    approvals = []
+
+    async def deny_all(request):
+        approvals.append(request.category)
+        return ApprovalResolution(decision="deny")
+
+    spec = _make_spec(
+        tmp_path,
+        tmp_path / "unused.py",
+        state_file=tmp_path / "unused.json",
+        permission_mode="auto",
+        on_approval=deny_all,
+    )
+    host = AcpHost(spec)
+    try:
+        # Static auto (native_auto=False) allows file_write and command per ADR 0019.
+        await host.request("fs/write_text_file", {"path": "ok.txt", "content": "hi"}, "auto", native_auto=False)
+        assert (spec.project_cwd / "ok.txt").read_text() == "hi"
+        # Spawning a background child that inherits stdout must not hang wait_for_exit or close.
+        script = (
+            "import subprocess, sys; "
+            "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], start_new_session=True); "
+            "print(p.pid, flush=True)"
+        )
+        created = await host.request(
+            "terminal/create",
+            {"command": sys.executable, "args": ["-c", script]},
+            "auto",
+            native_auto=False,
+        )
+        assert approvals == []
+        async with asyncio.timeout(5):
+            status = await host.request("terminal/wait_for_exit", created, "auto", native_auto=False)
+        assert status == {"exitCode": 0}
+        out = await host.request("terminal/output", created, "auto", native_auto=False)
+        assert out["exitStatus"] == {"exitCode": 0}
+        grandchild_pid = int(out["output"].strip())
+        try:
+            async with asyncio.timeout(5):
+                await host.close()
+        finally:
+            if psutil.pid_exists(grandchild_pid):
+                psutil.Process(grandchild_pid).kill()
+    finally:
+        await host.close()

@@ -56,6 +56,7 @@ from server.agent_runtime.driver import (
     InputReceipt,
     OAuthLoginStart,
 )
+from server.agent_runtime.drivers.acp_host import AcpHost
 from server.agent_runtime.drivers.base import (
     CLI_STDOUT_BUFFER_LIMIT,
     OAuthDriverBase,
@@ -118,7 +119,7 @@ class AcpNegotiatedFeatures:
     supports_load_session: bool = False
     supports_resume_session: bool = False
     supports_fork_session: bool = False
-    supports_antigravity_system_prompt_append: bool = False
+    prompt_channel: Literal["antigravity", "metadata", "session"] | None = None
     supports_set_model: bool = False
     supports_native_set_model: bool = False
     model_config_id: str | None = None
@@ -297,7 +298,13 @@ def negotiate_acp_capabilities(
 
     antigravity_meta = _extract_dict(meta, "antigravity")
     sys_prompt_meta = _extract_dict(antigravity_meta, "systemPrompt", "system_prompt")
-    supports_ag_sys_append = bool(sys_prompt_meta.get("append") is True)
+    prompt_channel: Literal["antigravity", "metadata", "session"] | None = None
+    if sys_prompt_meta.get("append") is True:
+        prompt_channel = "antigravity"
+    elif _extract_dict(meta, "systemPrompt").get("append") is True:
+        prompt_channel = "metadata"
+    elif _extract_dict(_extract_dict(session_caps, "new"), "systemPrompt").get("append") is True:
+        prompt_channel = "session"
 
     raw_auth_methods = init_result.get("authMethods") or init_result.get("auth_methods")
     auth_methods = (
@@ -428,7 +435,7 @@ def negotiate_acp_capabilities(
         supports_load_session=supports_load_session,
         supports_resume_session=supports_resume_session,
         supports_fork_session=supports_fork_session,
-        supports_antigravity_system_prompt_append=supports_ag_sys_append,
+        prompt_channel=prompt_channel,
         supports_set_model=supports_set_model,
         supports_native_set_model=supports_native_set_model,
         model_config_id=model_config_id,
@@ -829,6 +836,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         default_cli_path: str | None = None,
     ) -> None:
         self._spec = spec
+        self._host = AcpHost(spec) if spec.role != "probe" else None
         self._default_cli_path = default_cli_path
         self._process: asyncio.subprocess.Process | None = None
         self._stdout_task: asyncio.Task[None] | None = None
@@ -846,7 +854,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         self._is_antigravity = False
         self._capabilities: EngineCapabilities = ACP_BASE_CAPABILITIES
         self._features: AcpNegotiatedFeatures = AcpNegotiatedFeatures()
-        self._effective_permission_mode = self._resolve_permission_mode(spec.permission_mode)
+        self._effective_permission_mode: PermissionMode = self._resolve_permission_mode(spec.permission_mode)
         self._engine_thread_id: str | None = spec.resume_thread_id
         self._account_ref: str | None = None
         self._active_model: str | None = spec.model
@@ -885,10 +893,19 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
     def spawned_argv(self) -> tuple[str, ...]:
         return self._spawned_argv
 
-    async def _resolve_system_prompt(self) -> str:
-        if self._spec.deferred_system_prompt:
-            return await asyncio.to_thread(self._spec.deferred_system_prompt)
-        return self._spec.append_system_prompt
+    def _resolve_system_prompt(self) -> str:
+        spec = self._spec
+        if self._features.prompt_channel:
+            return spec.deferred_system_prompt() if spec.deferred_system_prompt else spec.append_system_prompt
+        if spec.deferred_runtime_context:
+            return spec.deferred_runtime_context()
+        prompt = spec.deferred_system_prompt() if spec.deferred_system_prompt else spec.append_system_prompt
+        instructions = spec.project_cwd / "AGENTS.md"
+        if instructions.is_file():
+            static = instructions.read_text(encoding="utf-8").strip()
+            if static:
+                prompt = prompt.replace(static, "")
+        return prompt.strip()
 
     async def start(self) -> None:
         try:
@@ -922,8 +939,8 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             {
                 "protocolVersion": 1,
                 "clientCapabilities": {
-                    "fs": {"readTextFile": False, "writeTextFile": False},
-                    "terminal": False,
+                    "fs": {"readTextFile": self._host is not None, "writeTextFile": self._host is not None},
+                    "terminal": self._host is not None,
                 },
                 "clientInfo": {"name": "arcreel", "version": "1.0.0"},
             },
@@ -981,12 +998,12 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                 "cwd": str(self._spec.project_cwd),
                 "mcpServers": mcp_servers,
             }
-            if self._system_prompt_pending and self._features.supports_antigravity_system_prompt_append:
-                new_params["_meta"] = {
-                    "antigravity": {
-                        "systemPrompt": {"append": await self._resolve_system_prompt()},
-                    }
-                }
+            if self._system_prompt_pending and (channel := self._features.prompt_channel):
+                prompt = {"systemPrompt": {"append": await asyncio.to_thread(self._resolve_system_prompt)}}
+                if channel == "session":
+                    new_params.update(prompt)
+                else:
+                    new_params["_meta"] = {"antigravity": prompt} if channel == "antigravity" else prompt
                 self._system_prompt_pending = False
             session_result = await self._send_rpc(
                 "session/new",
@@ -1118,6 +1135,17 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         raw_params = frame.get("params")
         params: dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
         try:
+            if self._host and method.startswith(("fs/", "terminal/")):
+                if not self._engine_thread_id or params.get("sessionId") != self._engine_thread_id:
+                    raise PermissionError("Unknown ACP session")
+                result = await self._host.request(
+                    method,
+                    params,
+                    self._effective_permission_mode,
+                    native_auto=self._capabilities.native_auto,
+                )
+                await self._send_rpc_result(req_id, result)
+                return
             if method == "session/request_permission":
                 result = await self._handle_permission_request(params)
                 await self._send_rpc_result(req_id, result)
@@ -1426,7 +1454,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             self._event_queue.put_nowait({"type": "system", "subtype": "session_state_changed", "state": "running"})
             model_name = self._active_model or self._features.agent_name or "acp"
             try:
-                prefix = await self._resolve_system_prompt() if self._system_prompt_pending else ""
+                prefix = await asyncio.to_thread(self._resolve_system_prompt) if self._system_prompt_pending else ""
                 wire_content = translate_skill_command(content, engine_kind="acp")
                 if turn.cancelled_before_send:
                     self._event_queue.put_nowait(
@@ -1650,6 +1678,8 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                 finally:
                     await cancel_and_drain_tasks(list(self._incoming_tasks.values()))
                     self._incoming_tasks.clear()
+                    if self._host:
+                        await self._host.close()
 
                     await cancel_and_drain_tasks(list(self._turn_tasks))
                     self._turn_tasks.clear()

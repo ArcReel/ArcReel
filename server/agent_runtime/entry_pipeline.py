@@ -351,7 +351,7 @@ class SessionEntryPipeline:
         不影响时间线本身。落库失败同理只记日志。
         """
         entry_uuid = msg_dict.get(REPLAYED_USER_ECHO_ENTRY_UUID_KEY)
-        sdk_entry_uuid = msg_dict.get("uuid")
+        sdk_entry_uuid = msg_dict.get("native_message_uuid") or msg_dict.get("uuid")
         if not entry_uuid or not sdk_entry_uuid:
             return
         try:

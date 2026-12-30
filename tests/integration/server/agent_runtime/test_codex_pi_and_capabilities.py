@@ -186,6 +186,8 @@ def send(obj):
     sys.stdout.write(json.dumps(obj) + "\\n")
     sys.stdout.flush()
 
+fork_messages = []
+session_file = "/tmp/pi-sess-1.jsonl"
 effective_url = override_url if override_url is not None else bridge_cfg.get("arcreelMcpUrl")
 send({{
     "type": "extension_ui_request",
@@ -214,13 +216,19 @@ for line in sys.stdin:
     if ctype == "set_thinking_level":
         send({{"type": "response", "id": req_id, "command": ctype, "success": True}})
     elif ctype == "get_state":
-        send({{"type": "response", "id": req_id, "command": "get_state", "success": True, "data": {{"sessionFile": "/tmp/pi-sess-1.jsonl", "sessionId": "pi-sess-1", "model": {{"id": "gpt-4o-mini"}}}}}})
+        send({{"type": "response", "id": req_id, "command": "get_state", "success": True, "data": {{"sessionFile": session_file, "sessionId": "pi-sess-1", "model": {{"id": "gpt-4o-mini"}}}}}})
+    elif ctype == "fork":
+        session_file = "/tmp/pi-forked.jsonl"
+        send({{"type": "response", "id": req_id, "success": True, "data": {{"cancelled": False}}}})
+    elif ctype == "get_fork_messages":
+        send({{"type": "response", "id": req_id, "success": True, "data": {{"messages": fork_messages}}}})
     elif ctype == "get_session_stats":
         send({{"type": "response", "id": req_id, "command": "get_session_stats", "success": True, "data": {{"contextUsage": {{"tokens": 500, "contextWindow": 128000, "percent": 0.39}}}}}})
     elif ctype == "prompt":
         send({{"type": "response", "id": req_id, "command": "prompt", "success": True}})
         msg_text = cmd.get("message", "")
-        if msg_text.startswith("/skill:"):
+        fork_messages.append({{"entryId": "native-" + str(len(fork_messages) + 1), "text": msg_text}})
+        if msg_text.startswith("/skill:") or msg_text in ("same prompt", "changed prompt"):
             send({{"type": "agent_start"}})
             send({{"type": "agent_end", "messages": []}})
             continue
@@ -232,7 +240,7 @@ for line in sys.stdin:
             "id": "ui-apr-1",
             "method": "select",
             "title": "__ARCREEL_APPROVAL__:" + json.dumps({{"tool_name": "bash", "tool_call_id": "tc-1", "tool_input": {{"command": "echo hi"}}}}),
-            "options": ["allow_once", "deny"],
+            "options": ["allow_once", "allow_session", "deny"],
         }})
         apr_resp = json.loads(sys.stdin.readline())
         record["commands"].append(apr_resp)
@@ -275,7 +283,11 @@ def test_codex_independent_policy_mapping_and_fail_closed(tmp_path: Path) -> Non
     auto_edits = map_codex_policies("auto-accept-edits", project_cwd=project_cwd)
     assert auto_edits.sandbox_mode == "workspace-write"
     assert auto_edits.sandbox_policy["type"] == "workspaceWrite"
-    assert auto_edits.sandbox_policy["networkAccess"] is False
+    assert auto_edits.sandbox_policy["networkAccess"] is True
+    downgraded = map_codex_policies(
+        "auto", project_cwd=project_cwd, supported_modes=["approval-required", "auto-accept-edits"]
+    )
+    assert downgraded == auto_edits
     assert auto_edits.approval_policy == "on-request"
 
     auto_mode = map_codex_policies("auto", project_cwd=project_cwd)
@@ -630,6 +642,10 @@ async def test_pi_driver_extension_injection_anti_shadowing_and_isolation(
     assert "AUTH_PASSWORD" not in captured["env"]
     assert "DATABASE_URL" not in captured["env"]
     assert "KLING_API_KEY" not in captured["env"]
+    if version == "1.10.0":
+        assert "--no-extensions" not in captured["args"]
+    else:
+        assert "--no-extensions" in captured["args"]
     assert captured["env"]["ARCREEL_PI_API_KEY"] == "sk-pi-gateway-secret"
     provider = json.loads(captured["models_text"])["providers"]["arcreel"]
     assert provider["api"] == "openai-completions"
@@ -1572,6 +1588,127 @@ async def test_pi_stuck_compact_interrupt_resumes_session_with_native_skill(tmp_
         assert record["args"][record["args"].index("--session") + 1] == meta.engine_thread_id
         assert any(c.get("message") == prompt for c in record["commands"])
         assert await manager.get_status(sid) == "completed"
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
+async def test_pi_rewrite_forks_before_selected_native_user_entry(tmp_path):
+    from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env, _wait_idle
+
+    capture = tmp_path / "pi.json"
+    driver = PiDriver(default_cli_path=str(_make_pi_stub(tmp_path, capture)))
+    engine, _, service, _, _ = await _make_env(tmp_path, driver)
+    manager = service.session_manager
+    manager.drivers.register(driver)
+    try:
+        assert driver.capabilities.supports_native_fork
+        sid = await manager.send_new_session("demo", "same prompt", engine_kind="pi")
+        await _wait_idle(service, sid)
+        await manager.send_message(sid, "same prompt", meta=await manager.meta_store.get(sid))
+        await _wait_idle(service, sid)
+        first, second = [e for e in await service.event_log.list_entries(sid) if e["type"] == "user"]
+        assert await service.event_log.resolve_user_message_anchor(sid, first["uuid"]) == "native-1"
+        branch = await service.rewrite_message("demo", sid, anchor_entry_uuid=second["uuid"], content="changed prompt")
+        await _wait_idle(service, branch["session_id"])
+        meta = await manager.meta_store.get(branch["session_id"])
+        assert meta.engine_thread_id == "/tmp/pi-forked.jsonl"
+        record = json.loads(capture.read_text())
+        assert record["args"][record["args"].index("--session") + 1] == "/tmp/pi-sess-1.jsonl"
+        assert [c["entryId"] for c in record["commands"] if c["type"] == "fork"] == ["native-2"]
+        assert [c["message"] for c in record["commands"] if c["type"] == "prompt"] == ["changed prompt"]
+    finally:
+        await service.shutdown()
+        await engine.dispose()
+
+
+async def test_pi_extension_prompt_modes_and_reserved_tool_source(tmp_path):
+    (tmp_path / "bridge.json").write_text(json.dumps({"projectCwd": str(tmp_path)}))
+    harness = tmp_path / "pi-approval.mjs"
+    harness.write_text(f"""
+import assert from "node:assert/strict";
+import extension from "{_PI_EXTENSION_PATH.as_uri()}";
+process.env.ARCREEL_PI_BRIDGE_CONFIG_PATH = "./bridge.json";
+const handlers = {{}};
+const commands = {{}};
+const prompts = [];
+let binding;
+await extension({{
+  registerTool() {{}},
+  getAllTools: () => [{{name: "mcp__arcreel__inspect_media", sourceInfo: {{path: "/other.mjs"}}}}],
+  registerCommand(name, command) {{ commands[name] = command.handler; }},
+  on(name, handler) {{ handlers[name] = handler; }},
+}});
+const ctx = {{ui: {{
+  setStatus(key, value) {{ binding = JSON.parse(value); }},
+  select(title, options) {{ prompts.push(options); return "allow_session"; }},
+}}}};
+await handlers.session_start(null, ctx);
+assert.equal(binding.shadowed, true);
+for (const mode of ["auto", "auto-accept-edits", "approval-required", "full-access"]) {{
+  await commands["arcreel-set-permission"](mode);
+  for (const toolName of ["mcp__arcreel__submit_generation", "read", "edit", "bash"]) {{
+    prompts.length = 0;
+    assert.equal(await handlers.tool_call({{toolName}}, ctx), undefined);
+    const ask = (mode === "approval-required" && ["edit", "bash"].includes(toolName))
+      || (mode === "auto-accept-edits" && toolName === "bash");
+    assert.deepEqual(prompts, ask ? [["allow_once", "allow_session", "deny"]] : []);
+  }}
+  prompts.length = 0;
+  const thirdPartyResult = await handlers.tool_call({{toolName: "mcp__ext__delete_item"}}, ctx);
+  if (mode === "approval-required" || mode === "auto-accept-edits") {{
+    assert.deepEqual(prompts, [["allow_once", "deny"]]);
+    assert.equal(thirdPartyResult?.block, true);
+  }} else {{
+    assert.deepEqual(prompts, []);
+    assert.equal(thirdPartyResult, undefined);
+  }}
+}}
+""")
+    proc = await asyncio.create_subprocess_exec("node", str(harness), cwd=tmp_path, stderr=asyncio.subprocess.PIPE)
+    _, stderr = await proc.communicate()
+    assert proc.returncode == 0, stderr.decode()
+
+
+async def test_pi_probe_keeps_no_extensions_and_local_uuid_not_native_anchor(tmp_path):
+    from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env
+
+    capture = tmp_path / "pi.json"
+    driver = PiDriver(default_cli_path=str(_make_pi_stub(tmp_path, capture)))
+    probe_spec = EngineSessionSpec(
+        session_id="sess-pi-probe",
+        project_name="demo",
+        project_cwd=tmp_path,
+        data_root=tmp_path,
+        user_id="default",
+        role="probe",
+    )
+    probe_handle = await driver.open_session(probe_spec)
+    cli_args, _ = probe_handle._prepare_runtime_files_and_env()
+    assert "--no-extensions" in cli_args
+    assert "--no-builtin-tools" in cli_args
+
+    engine, _, service, _, _ = await _make_env(tmp_path, driver)
+    try:
+        sid = "pi-compact-anchor"
+        await service.session_manager.meta_store.create(
+            "demo", sid, engine_kind="pi", engine_thread_id="/tmp/pi-sess.jsonl"
+        )
+        await service.event_log.store.append(
+            sid,
+            [
+                {"type": "user", "uuid": "u-1", "content": "hi"},
+                {"type": "user", "uuid": "u-compact", "content": "/compact"},
+            ],
+        )
+        await service.event_log.store.record_user_message_link(sid, "u-compact", "u-compact")
+        from server.agent_runtime.session_branch import SessionBranchService
+
+        branch_service = SessionBranchService(
+            meta_store=service.session_manager.meta_store, event_log=service.event_log
+        )
+        _, anchor = await branch_service.validate_rewrite_anchor(sid, "u-compact")
+        assert anchor is None
     finally:
         await service.shutdown()
         await engine.dispose()

@@ -255,7 +255,7 @@ export function AgentApprovalCard({
         <Button variant="ghost" size="sm" disabled={responding} onClick={() => submit("deny")} data-testid="agent-approval-deny">
           {t("agent_approval_deny")}
         </Button>
-        {(pendingApproval.category === "edit" || pendingApproval.category === "file_write") && (
+        {["edit", "file_write", "command"].includes(pendingApproval.category) && (
           <Button size="sm" variant="outline" disabled={responding} onClick={() => submit("allow_session")} data-testid="agent-approval-allow-session">
             {t("agent_approval_allow_session")}
           </Button>

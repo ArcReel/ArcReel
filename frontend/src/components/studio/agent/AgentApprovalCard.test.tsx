@@ -24,7 +24,7 @@ function makeApproval(overrides: Partial<PendingApproval> = {}): PendingApproval
 
 describe("AgentApprovalCard", () => {
 
-  it.each(["generate", "destructive", "command", "mcp_elicitation", "generic"] as const)(
+  it.each(["generate", "destructive", "mcp_elicitation", "generic"] as const)(
     "only offers a one-time grant for %s",
     (category) => {
       render(<AgentApprovalCard pendingApproval={makeApproval({ category })} responding={false} onRespond={vi.fn()} />);
@@ -33,7 +33,7 @@ describe("AgentApprovalCard", () => {
     },
   );
 
-  it.each(["edit", "file_write"] as const)("offers a session grant for %s alongside allow and deny", (category) => {
+  it.each(["edit", "file_write", "command"] as const)("offers a session grant for %s alongside allow and deny", (category) => {
     const onRespond = vi.fn();
     render(<AgentApprovalCard pendingApproval={makeApproval({ category })} responding={false} onRespond={onRespond} />);
 

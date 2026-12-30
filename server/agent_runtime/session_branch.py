@@ -55,7 +55,13 @@ class SessionBranchService:
                 break
             if index == 0:
                 return meta, None
-            anchor = await self._event_log.resolve_prefix_anchor(session_id, entries[:index])
+            # Pi forks before the selected user entry. Claude resumes at the last entry to keep.
+            if meta.engine_kind == "pi":
+                anchor = await self._event_log.resolve_user_message_anchor(session_id, anchor_entry_uuid)
+                if anchor == anchor_entry_uuid:
+                    anchor = None
+            else:
+                anchor = await self._event_log.resolve_prefix_anchor(session_id, entries[:index])
             return meta, anchor if meta.engine_thread_id else None
         raise BranchAnchorError(f"anchor {anchor_entry_uuid} is not a user message of session {session_id}")
 

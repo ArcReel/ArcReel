@@ -1,10 +1,14 @@
 """Denylist subprocess environment builders for agent CLIs and third-party MCP servers."""
 
+import logging
 import os
+import shutil
 from collections.abc import Mapping
 
 from lib.agent.cli_lifecycle import cli_search_path
 from lib.config.env_keys import is_secret_env_name
+from lib.infra.data_root_layout import DataRootLayout
+from lib.infra.ffmpeg import FfmpegUnavailableError, ensure_agent_ffmpeg
 from lib.mcp_registry.models import is_blocked_third_party_env_var
 
 
@@ -21,7 +25,19 @@ def build_sanitized_host_env(host_env: Mapping[str, str] | None = None) -> dict[
 def build_agent_cli_env() -> dict[str, str]:
     """Build the sanitized subprocess environment shared by every agent engine CLI."""
     env = build_sanitized_host_env()
-    if path := cli_search_path():
+    path = cli_search_path()
+    if not shutil.which("ffmpeg", path=path):
+        bin_dir = DataRootLayout.current().runtime_dir / "bundled-bin"
+        shim = bin_dir / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+        try:
+            ensure_agent_ffmpeg(bin_dir)
+        except (OSError, FfmpegUnavailableError) as exc:
+            logging.getLogger(__name__).warning("Agent ffmpeg unavailable: %s", exc)
+            if shim.is_file():
+                path = os.pathsep.join(filter(None, (path, str(bin_dir))))
+        else:
+            path = os.pathsep.join(filter(None, (path, str(bin_dir))))
+    if path:
         env["PATH"] = path
     return env
 

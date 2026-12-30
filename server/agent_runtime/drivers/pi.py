@@ -8,7 +8,7 @@ import os
 import re
 import tempfile
 import uuid
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from functools import partial
 from pathlib import Path
 from typing import Any, Literal
@@ -78,7 +78,7 @@ PI_CAPABILITIES = EngineCapabilities(
     supports_steer=True,
     supports_interrupt=True,
     supports_cold_resume=True,
-    supports_native_fork=False,
+    supports_native_fork=True,
     supports_questions=True,
     supports_approvals=True,
     supports_hot_model_switch=True,
@@ -350,6 +350,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         self._spec = spec
         self._cli_path = cli_path
         self._explicit_key_ref = False
+        self._allow_project_extensions = False
         self._process: asyncio.subprocess.Process | None = None
         self._temp_dir: Path | None = None
         self._agent_dir: Path | None = None
@@ -358,6 +359,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         self._stdout_task: asyncio.Task[None] | None = None
         self._stderr_task: asyncio.Task[None] | None = None
         self._ui_tasks: dict[str, asyncio.Task[None]] = {}
+        self._turn_inputs: list[tuple[str, str]] = []
         self._pending_queued_inputs: list[tuple[str, str]] = []
         self._write_lock = asyncio.Lock()
         self._pending_rpc: dict[str, asyncio.Future[dict[str, Any]]] = {}
@@ -501,14 +503,15 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         cli_args: list[str] = [
             "--mode",
             "rpc",
-            "--no-extensions",
             "-e",
             str(_PI_EXTENSION_PATH),
             "--session-dir",
             str(sessions_dir),
         ]
         if self._spec.role == "probe":
-            cli_args.append("--no-builtin-tools")
+            cli_args.extend(["--no-builtin-tools", "--no-extensions"])
+        elif not self._allow_project_extensions:
+            cli_args.append("--no-extensions")
 
         if api_binding is not None:
             cli_args.extend(["--provider", _PI_CUSTOM_PROVIDER_ID])
@@ -542,27 +545,32 @@ class PiSessionHandle(SubprocessSessionHandleBase):
             data_root=self._spec.data_root,
         )
 
-        if self._spec.api_binding is not None and self._spec.api_binding.api_key.strip():
+        if self._spec.role != "probe":
             version = await probe_cli_version(
                 cli_path, await asyncio.to_thread(build_agent_cli_env), timeout_seconds=5.0
             )
             match = re.search(r"\bv?([0-9]+)[.]([0-9]+)[.][0-9]+\b", version or "")
             if match:
-                # Pi 0.77 introduced explicit environment variable references.
-                self._explicit_key_ref = (int(match[1]), int(match[2])) >= (0, 77)
+                parsed_version = (int(match[1]), int(match[2]))
+                self._explicit_key_ref = parsed_version >= (0, 77)
+                self._allow_project_extensions = parsed_version >= (0, 79)
             else:
-                logger.warning(
-                    "Unable to parse Pi CLI version from %r; assuming modern explicit env-ref syntax",
-                    cli_path,
-                )
+                if self._spec.api_binding is not None and self._spec.api_binding.api_key.strip():
+                    logger.warning(
+                        "Unable to parse Pi CLI version from %r; assuming modern explicit env-ref syntax",
+                        cli_path,
+                    )
                 self._explicit_key_ref = True
+                self._allow_project_extensions = False
         cli_args, env = await run_sync_transaction(self._prepare_runtime_files_and_env)
         cmd = [cli_path, *cli_args]
 
         await self._spawn_and_attach("pi", cmd, env)
 
         if self._spec.fork_from_thread_id and self._spec.fork_anchor_uuid:
-            await self._rpc_command({"type": "fork", "entryId": self._spec.fork_anchor_uuid})
+            fork = await self._rpc_command({"type": "fork", "entryId": self._spec.fork_anchor_uuid})
+            if (fork.get("data") or {}).get("cancelled"):
+                raise EngineConnectionError("Pi cancelled the requested fork")
 
         if self._spec.reasoning_effort:
             try:
@@ -739,10 +747,13 @@ class PiSessionHandle(SubprocessSessionHandleBase):
                 if self._spec.on_approval is None:
                     await self._write_json_line({"type": "extension_ui_response", "id": req_id, "value": "deny"})
                     return
+                category = classify_tool_approval_category(tool_name)
+                if category == "mcp_elicitation" and "allow_session" in frame.get("options", []):
+                    category = "command"
                 approval = ApprovalRequest(
                     approval_id=f"apr-{uuid.uuid4().hex[:12]}",
                     session_id=self._spec.session_id,
-                    category=classify_tool_approval_category(tool_name),
+                    category=category,
                     tool_name=tool_name,
                     title=tool_name,
                     description="",
@@ -938,8 +949,30 @@ class PiSessionHandle(SubprocessSessionHandleBase):
             }
             if self._last_error_message:
                 result_frame["result"] = self._last_error_message
+            if self._turn_inputs and self._spec.role != "probe":
+                result_frame["_fork_inputs"] = self._turn_inputs
+            self._turn_inputs = []
             self._event_queue.put_nowait(result_frame)
             self._event_queue.put_nowait({"type": "system", "subtype": "session_state_changed", "state": "idle"})
+
+    async def events(self) -> AsyncIterator[dict[str, Any]]:
+        async for frame in super().events():
+            if inputs := frame.pop("_fork_inputs", None):
+                try:
+                    response = await self._rpc_command({"type": "get_fork_messages"}, deadline_seconds=3.0)
+                except EngineError, OSError, TimeoutError:
+                    logger.debug("Pi fork messages unavailable", exc_info=True)
+                else:
+                    data = response.get("data")
+                    messages = data.get("messages") if isinstance(data, dict) else None
+                    if isinstance(messages, list) and len(messages) >= len(inputs):
+                        for (command, text), entry in zip(inputs, messages[-len(inputs) :], strict=True):
+                            if not isinstance(entry, dict) or entry.get("text") != text:
+                                continue
+                            native_id = entry.get("entryId")
+                            if isinstance(native_id, str) and native_id:
+                                yield {"type": "user", "uuid": command, "native_message_uuid": native_id}
+            yield frame
 
     async def send_message(
         self,
@@ -974,9 +1007,13 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         if queued:
             cmd["streamingBehavior"] = "steer" if priority == "now" else "followUp"
             self._pending_queued_inputs.append(pending)
+        else:
+            self._turn_inputs.append(pending)
         try:
             await self._rpc_command(cmd)
         except BaseException:
+            if pending in self._turn_inputs:
+                self._turn_inputs.remove(pending)
             if pending in self._pending_queued_inputs:
                 self._pending_queued_inputs.remove(pending)
             raise
@@ -1050,7 +1087,8 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         index = next((i for i, (_uuid, sent) in enumerate(self._pending_queued_inputs) if sent == text), None)
         if index is None:
             return
-        message_uuid, _text = self._pending_queued_inputs.pop(index)
+        message_uuid, sent = self._pending_queued_inputs.pop(index)
+        self._turn_inputs.append((message_uuid, sent))
         self._event_queue.put_nowait({"type": "command_lifecycle", "command_uuid": message_uuid, "state": "started"})
 
     async def _abort_compact(self) -> None:

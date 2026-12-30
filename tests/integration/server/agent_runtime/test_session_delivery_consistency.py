@@ -431,3 +431,16 @@ async def _replay_receipts(state, receipts):
     entries = await service.event_log_store.list_after(sid)
     assert sum(entry.get("uuid") == pending["id"] for entry in entries) == int(confirmed)
     assert [m["content"] for handle in driver.handles for m in handle.sent_messages] == ["first", "again"]
+
+
+async def test_command_grant_covers_later_shell_requests(conversation):
+    sid, first, service, _, _ = conversation
+    request = ApprovalRequest(approval_id="first", session_id=sid, category="command", tool_name="bash")
+    async with service.session_manager.stream_messages(sid) as stream, asyncio.TaskGroup() as requests:
+        initial = requests.create_task(first.request_approval(request))
+        await wait_message(stream, "approval")
+        await service.respond_approval(sid, "first", ApprovalResolution(decision="allow_session"))
+        assert (await initial).decision == "allow_session"
+        async with asyncio.timeout(2):
+            later = await first.request_approval(request.model_copy(update={"approval_id": "second"}))
+        assert later.decision == "allow_once"

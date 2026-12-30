@@ -365,6 +365,7 @@ class SessionLifecycle:
                 fork_anchor_uuid=fork_anchor_uuid,
                 append_system_prompt="" if deferred else await asyncio.to_thread(prompt),
                 deferred_system_prompt=prompt if deferred else None,
+                deferred_runtime_context=partial(prompt, compact=True) if deferred else None,
                 env_overrides=env_overrides,
                 pricing=pricing,
                 on_stderr=_on_stderr,
