@@ -67,7 +67,7 @@ from server.agent_toolset.declaration import (
     invoke_unscoped_declaration,
     request_json_schema,
 )
-from server.agent_toolset.envelope import encode_outcome, json_value
+from server.agent_toolset.envelope import json_value
 from server.agent_toolset.toolset import (
     AGENT_TOOLSET,
     READ_ONLY_TOOL_IDS,
@@ -79,6 +79,7 @@ from server.agent_toolset.toolset import (
 from server.mcp.remote_mcp import adapt_evaluation_tool, tool_changes
 from server.mcp.session_mcp_stdio_bridge import is_loopback_client_host
 from server.mcp.tool_metadata import risk_description, tool_annotations, tool_description
+from server.mcp.tool_result import mcp_result
 from server.services.episodes.script_editing import SHOT_INPUT_BY_KIND, PatchEpisodeScriptRequest
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem
 
@@ -378,21 +379,6 @@ def _problem_call_result(problem: ToolProblem) -> types.CallToolResult:
     )
 
 
-def _outcome_call_result(declaration: AgentToolDeclaration, outcome: ToolOutcome[Any]) -> types.CallToolResult:
-    envelope = encode_outcome(declaration, outcome)
-    return types.CallToolResult(
-        content=[
-            *(types.TextContent(type="text", text=text) for text in envelope.texts),
-            *(
-                types.ImageContent(type="image", data=image.base64_data, mime_type=image.mime_type)
-                for image in envelope.images
-            ),
-        ],
-        structured_content=envelope.structured,
-        is_error=envelope.is_error,
-    )
-
-
 ENGINE_TOOL_USE_ID_META_KEYS: tuple[str, ...] = (
     "claudecode/toolUseId",
     "arcreel/toolUseId",
@@ -615,7 +601,7 @@ def build_session_mcp_server(
                 outcome = await invoke_unscoped_declaration(declaration, arguments, caller, services)
             else:
                 outcome = await invoke_declaration(declaration, arguments, scope, caller, services)
-            result = _outcome_call_result(declaration, outcome)
+            result = mcp_result(declaration, outcome)
             error_code = (
                 outcome.problem.code if outcome.problem is not None else ("tool_error" if result.is_error else None)
             )

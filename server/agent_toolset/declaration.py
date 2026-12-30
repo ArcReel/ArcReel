@@ -107,15 +107,23 @@ def request_json_schema(model: type[BaseModel]) -> dict[str, Any]:
 
 
 @dataclass(frozen=True, slots=True)
-class ToolImage:
-    """结果里的一张图片：两宿主都以 MCP 图片内容块交给 Agent，不交文件路径。"""
-
+class _ToolMedia:
     data: bytes
     mime_type: str
 
     @property
     def base64_data(self) -> str:
         return base64.b64encode(self.data).decode("ascii")
+
+
+@dataclass(frozen=True, slots=True)
+class ToolImage(_ToolMedia):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class ToolAudio(_ToolMedia):
+    pass
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -128,7 +136,7 @@ class ToolDeclaration[RequestT: BaseModel, ResultT]:
     - ``summary``：人类可读的摘要文本，返回空值时不出摘要块；
     - ``projection``：结构化结果，缺省为 ``{domain_key: 值的 JSON 投影}``；
     - ``is_error``：值本身表示失败时（如批次全部被阻断）返回 True，缺省恒为 False；
-    - ``images``：随结果交给 Agent 看的图片，排在文本块之后，缺省没有图片。
+    - ``images`` 与 ``audio``：随结果交给 Agent 的媒体，排在文本块之后。
     """
 
     name: str
@@ -146,6 +154,7 @@ class ToolDeclaration[RequestT: BaseModel, ResultT]:
     projection: Callable[[ResultT], dict[str, Any]] | None = None
     is_error: Callable[[ResultT], bool] | None = None
     images: Callable[[ResultT], Sequence[ToolImage]] | None = None
+    audio: Callable[[ResultT], Sequence[ToolAudio]] | None = None
     request_error: Callable[[ValidationError], ToolProblem] | None = None
 
     @property
@@ -251,6 +260,7 @@ __all__ = [
     "MigrationPolicy",
     "ReadCheck",
     "ScopedHandler",
+    "ToolAudio",
     "ToolDeclaration",
     "ToolImage",
     "ToolRisk",

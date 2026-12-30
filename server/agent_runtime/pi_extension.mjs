@@ -335,11 +335,11 @@ function normalizeMcpResult(result) {
     if (!item || typeof item !== "object") continue;
     if (item.type === "text" && typeof item.text === "string") {
       content.push({ type: "text", text: item.text });
-    } else if (item.type === "image" && typeof item.data === "string") {
+    } else if ((item.type === "image" || item.type === "audio") && typeof item.data === "string") {
       content.push({
-        type: "image",
+        type: item.type,
         data: item.data,
-        mimeType: item.mimeType || "image/png",
+        mimeType: item.mimeType || (item.type === "audio" ? "audio/wav" : "image/png"),
       });
     } else {
       content.push({ type: "text", text: JSON.stringify(item) });

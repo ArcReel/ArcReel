@@ -18,7 +18,7 @@ from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.mcpserver.exceptions import UnexpectedToolError
 from mcp.server.mcpserver.tools import Tool as MCPServerTool
 from mcp.shared.exceptions import MCPError
-from mcp.types import CallToolResult, ImageContent, TextContent
+from mcp.types import CallToolResult
 from pydantic import Field
 
 from lib.db.base import DEFAULT_USER_ID
@@ -32,8 +32,8 @@ from server.agent_toolset.declaration import (
     invoke_declaration,
     invoke_unscoped_declaration,
 )
-from server.agent_toolset.envelope import encode_outcome
 from server.mcp.tool_metadata import tool_annotations, tool_description
+from server.mcp.tool_result import mcp_result as remote_result
 from server.services.media.material_upload import fingerprint
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem
 
@@ -93,21 +93,6 @@ def remote_input_schema(declaration: AgentToolDeclaration) -> dict[str, Any]:
     schema["properties"] = {"project": PROJECT_PROPERTY, **schema["properties"]}
     schema["required"] = ["project", *schema.get("required", [])]
     return schema
-
-
-def remote_result(declaration: AgentToolDeclaration, outcome: ToolOutcome[Any]) -> CallToolResult:
-    envelope = encode_outcome(declaration, outcome)
-    return CallToolResult(
-        content=[
-            *(TextContent(type="text", text=text) for text in envelope.texts),
-            *(
-                ImageContent(type="image", data=image.base64_data, mime_type=image.mime_type)
-                for image in envelope.images
-            ),
-        ],
-        structured_content=envelope.structured,
-        is_error=envelope.is_error,
-    )
 
 
 class _DeclaredRemoteTool(MCPServerTool):
