@@ -56,6 +56,26 @@ describe("MessageRow", () => {
     ]);
   });
 
+  it("leaves text drags to the textarea and handles file drags", () => {
+    render(<MessageRow turn={userTurn} editable editing />);
+    const input = screen.getByLabelText("改写消息内容");
+    for (const dispatch of [fireEvent.dragOver, fireEvent.drop]) {
+      expect(dispatch(input, { dataTransfer: { types: ["text/plain"], files: [] } })).toBe(true);
+      expect(dispatch(input, { dataTransfer: { types: ["Files"], files: [] } })).toBe(false);
+    }
+  });
+
+  it("skips unsupported images before counting attachment slots", async () => {
+    const canvas = stubImageCanvas();
+    render(<MessageRow turn={userTurn} editable editing />);
+    const gifs = Array.from({ length: 5 }, () => new File(["gif"], "skip.gif", { type: "image/gif" }));
+    const png = new File(["png"], "keep.png", { type: "image/png" });
+    fireEvent.change(screen.getByLabelText("上传图片、音频或视频"), { target: { files: [...gifs, png] } });
+    expect(screen.getByRole("alert")).toHaveTextContent("暂不支持 GIF");
+    await act(() => canvas.decodes[0].finish({ width: 8, height: 8 }));
+    expect(screen.getByRole("img", { name: "编辑中的附件 1/1" })).toBeInTheDocument();
+  });
+
   it("keeps resend disabled until a newly selected image finishes loading", async () => {
     const canvas = stubImageCanvas();
     const onSubmitEdit = vi.fn();
@@ -190,4 +210,7 @@ it.each(["audio", "video"] as const)("按需预览 %s，改写消息保留附件
   fireEvent.click(screen.getByRole("button", { name: "重新发送" }));
   expect(revoke).toHaveBeenCalledWith("blob:clip");
   expect(submit).toHaveBeenCalledWith("u-1", "", [{ attachment_id: "ref" }]);
+  expect(screen.getByRole("button", { name: "移除 clip" })).toBeEnabled();
+  view.rerender(<MessageRow turn={media} editing editable submitting onSubmitEdit={submit} />);
+  expect(screen.queryByRole("button", { name: "移除 clip" })).not.toBeInTheDocument();
 });

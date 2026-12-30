@@ -1138,7 +1138,9 @@ console.log(JSON.stringify({{ aborted, meta, audio }}));
     stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=15.0)
     assert proc.returncode == 0, stderr.decode("utf-8", errors="replace")
     result = json.loads(stdout.decode("utf-8").strip().splitlines()[-1])
-    assert result["audio"]["content"] == [{"type": "audio", "mimeType": "audio/wav", "data": "Y2xpcA=="}]
+    [audio] = result["audio"]["content"]
+    assert audio["type"] == "text"
+    assert json.loads(audio["text"]) == {"type": "audio", "mimeType": "audio/wav", "data": "Y2xpcA=="}
     assert result["aborted"] is True
     assert result["meta"] is None
 

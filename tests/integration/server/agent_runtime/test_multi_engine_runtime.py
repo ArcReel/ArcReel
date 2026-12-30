@@ -318,6 +318,16 @@ async def test_summary_branch_keeps_last_text_entries_localizes_and_rejects_unkn
         crafted += [
             {"uuid": f"t{i}", "type": "assistant", "content": [{"type": "tool_use", "id": f"x{i}"}]} for i in range(30)
         ]
+        audio_path = ".arcreel/attachments/" + "a" * 32 + "/media.wav"
+        video_path = ".arcreel/attachments/" + "b" * 32 + "/media.mp4"
+        crafted[24] = {
+            "type": "user",
+            "content": [
+                {"type": "text", "text": "msg-24 " + "x" * 390},
+                {"type": "audio", "relative_path": audio_path, "media_type": "audio/wav", "size_bytes": 5},
+                {"type": "video", "relative_path": video_path, "media_type": "video/mp4", "size_bytes": 8},
+            ],
+        }
         crafted.append({"uuid": "anchor", "type": "user", "content": [{"type": "text", "text": "after-anchor"}]})
 
         async def fake_entries(_session_id: str) -> list[dict[str, object]]:
@@ -337,6 +347,14 @@ async def test_summary_branch_keeps_last_text_entries_localizes_and_rejects_unkn
         assert "msg-4\n" not in sent
         assert "- User: msg-5" in sent
         assert "- User: msg-24" in sent
+        assert (
+            f'Attached audio file: {{"relative_path": "{audio_path}", "media_type": "audio/wav", "size_bytes": 5}}'
+            in sent
+        )
+        assert (
+            f'Attached video file: {{"relative_path": "{video_path}", "media_type": "video/mp4", "size_bytes": 8}}'
+            in sent
+        )
         assert "after-anchor" not in sent
         assert "Continue from this summary." in sent
     finally:
