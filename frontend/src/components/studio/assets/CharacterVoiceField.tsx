@@ -1,8 +1,7 @@
 import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, Loader2, Trash2, Upload } from "lucide-react";
-import { useStudio, useStudioProject } from "../studio-context";
-import { normalizeRoute } from "@/utils/generation-mode";
+import { useStudio } from "../studio-context";
 import { API } from "@/api";
 import {
   AlertDialog,
@@ -53,7 +52,6 @@ export function CharacterVoiceField({
 }: CharacterVoiceFieldProps) {
   const { t } = useTranslation(["dashboard", "assets", "common"]);
   const { location, go } = useStudio();
-  const supportsReference = normalizeRoute(useStudioProject()?.generation_mode) === "reference_video";
   const voiceStyleId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
@@ -187,17 +185,17 @@ export function CharacterVoiceField({
         <Collapsible>
           <div className="flex flex-wrap items-center justify-between gap-1">
             <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="-ml-2 text-muted-foreground" />}>
-              {t(supportsReference ? "dashboard:character_voice_binding_optional_hint" : "dashboard:character_voice_binding_optional_summary")}
+              {t("dashboard:character_voice_binding_optional_summary")}
               <ChevronRight aria-hidden data-icon="inline-end" className="transition-transform group-aria-expanded/button:rotate-90" />
             </CollapsibleTrigger>
-            {supportsReference && <Button size="xs" variant="link"
+            <Button size="xs" variant="link"
               onClick={() => go({ ...location, view: "settings", settingsTab: "voice" })}>
               {t("dashboard:reference_audio_settings")}
-            </Button>}
+            </Button>
           </div>
+          <p className="text-xs text-muted-foreground">{t("dashboard:character_voice_binding_optional_hint")}</p>
           <CollapsibleContent>
             <div className="flex flex-col gap-1.5 pt-1.5">
-              {!supportsReference && <p className="text-xs text-muted-foreground">{t("dashboard:character_voice_binding_optional_hint")}</p>}
               {audio}
             </div>
           </CollapsibleContent>
@@ -205,6 +203,7 @@ export function CharacterVoiceField({
       ) : (
         <div className="flex flex-col gap-1.5">
           <span className="text-sm font-medium">{t("assets:reference_audio")}</span>
+          {!audioUrl && <p className="text-xs text-muted-foreground">{t("dashboard:character_voice_missing")}</p>}
           {audio}
         </div>
       )}

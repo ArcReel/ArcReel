@@ -25,6 +25,7 @@ export interface ModelCapabilities {
   lastFrame: boolean | null;
   voiceConsistency: VoiceConsistencyTier | null;
   draft: VideoDraftCapabilities | null;
+  supportsReferenceAudio: boolean | null;
   videoModelUnresolved: boolean;
   videoModelError: string | null;
   loading: boolean;
@@ -85,6 +86,9 @@ export function projectModelCapabilities(
     lastFrame: caps ? caps.last_frame : null,
     voiceConsistency: caps ? caps.voice_consistency : null,
     draft: caps?.draft ?? null,
+    supportsReferenceAudio: fresh && caps
+      ? (usesEndFrame ? caps.supports_reference_audio_with_end_frame : caps.supports_reference_audio)
+      : null,
     videoModelUnresolved: fresh && (result.unresolved || Boolean(endFrameDurations?.problem)),
     videoModelError: fresh ? result.error : null,
     loading: key !== null && !fresh,

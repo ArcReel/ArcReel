@@ -113,7 +113,7 @@ Approve reference sheets before batching storyboards and videos, verify asset me
 
 Drama, Narration, and Ad projects can all use TTS narration. Video generation leaves out the narrator’s voice. Choose a TTS model and voice in project settings, save the shot text, then click **Generate narration** in **Storyboard**. In **Edit**, select the clip that carries the narration and click **Generate** under **Narration**. In **All shots**, check the shots you want to narrate. At export, you can fill just the gaps on the current timeline. See [Voiceover and character speech](./editing-and-export.md#voiceover-and-speech).
 
-For character dialogue, the video model uses a voice description by default. **Reference audio** requires a Reference to Video project, a compatible video model, and reference audio for each speaking character.
+Character dialogue uses voice descriptions by default. Both storyboard and reference videos can use **Reference audio** when the video model accepts voice samples alongside the shot’s visual inputs. Check support in the voice tab of project settings.
 
 ### Where can I check spend, and how do I control costs? {#view-and-control-cost}
 

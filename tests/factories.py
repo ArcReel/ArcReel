@@ -373,6 +373,31 @@ def comfyui_endpoint_definition(**overrides: Any) -> dict[str, Any]:
     return definition
 
 
+def comfyui_storyboard_voice_definition() -> dict[str, Any]:
+    from lib.custom_provider.comfyui.inference import infer_bindings
+
+    definition = comfyui_endpoint_definition(
+        workflow={
+            "10": {"class_type": "LoadImage", "inputs": {"image": "frame.png"}},
+            "11": {"class_type": "LoadAudio", "inputs": {"audio": "voice.wav"}},
+            "12": {
+                "class_type": "TalkingVideo",
+                "inputs": {"start_image": ["10", 0], "reference_audio": ["11", 0], "prompt": "p"},
+            },
+            "13": {"class_type": "CreateVideo", "inputs": {"images": ["12", 0], "audio": ["12", 1], "fps": 24}},
+            "14": {"class_type": "SaveVideo", "inputs": {"video": ["13", 0]}},
+        },
+        bindings={
+            "prompt": [{"node": "12", "class_type": "TalkingVideo", "input": "prompt"}],
+            "output": [{"node": "14", "class_type": "SaveVideo"}],
+        },
+    )
+    inferred = infer_bindings(definition)
+    for key in ("start_image", "reference_audio"):
+        definition["bindings"][key] = list(inferred.keys[key].selected_targets)
+    return definition
+
+
 def make_video_request_facts(**overrides: Any):
     """分镜路线、Veo 3.1、未设分辨率的视频请求事实；消费方测试按需覆盖字段，不手搭能力 dict。"""
     from lib.generation.video_request_facts import VideoRequestFacts

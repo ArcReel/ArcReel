@@ -19,6 +19,7 @@ from lib.capabilities.kernel import (
     DraftProtocol,
     Endpoint,
     RequestConditions,
+    inputs_conflict,
     resolve,
 )
 
@@ -50,6 +51,18 @@ def reference_audio_count_limit(caps: VideoCapabilities) -> InputLimit[int]:
     if caps.reference_audio_mode == ReferenceAudioMode.NONE:
         return InputLimit.unsupported()
     return InputLimit.from_json(caps.max_reference_audio_count)
+
+
+def supports_reference_audio(caps: VideoCapabilities, inputs: frozenset[str]) -> bool:
+    """当前画面输入能否与角色音频同传。逐图绑定不能把首帧当作角色参考图。"""
+    return (
+        reference_audio_count_limit(caps).accepts_input
+        and ("first_frame" not in inputs or caps.first_frame)
+        and ("last_frame" not in inputs or caps.last_frame)
+        and ("reference_images" not in inputs or reference_image_limit(caps).accepts_input)
+        and (not caps.reference_audio_per_image or "reference_images" in inputs)
+        and not inputs_conflict(inputs | {"reference_audio"}, caps.exclusive_inputs)
+    )
 
 
 def billed_audio_for_request(

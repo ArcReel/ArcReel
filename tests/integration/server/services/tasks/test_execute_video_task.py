@@ -169,6 +169,110 @@ class TestGenerationTasks:
         await generation_tasks.execute_generation_task(task, claimed_provider_id="ark")
         assert request_json(only_request(submit))["duration"] == 4
 
+    @pytest.mark.parametrize("override", [False, True], ids=["comfyui", "exclusive-ark-override"])
+    async def test_storyboard_character_voice_at_provider_boundary(
+        self, tmp_path, monkeypatch, bound_db_factory, http_mock, override
+    ):
+        import hashlib
+
+        import httpx2
+
+        from lib.config.service import ConfigService
+        from lib.script.reference_video.execution_checkpoint import StoryboardSubmissionCheckpoint
+        from tests.factories import comfyui_storyboard_voice_definition, image_bytes, wav_bytes
+        from tests.fakes import MP4_BYTES, ark_video_routes
+        from tests.http_capture import only_request, request_json
+        from tests.integration.server.services.tasks.video_recovery_support import seed_custom_video_rows
+
+        rows = await seed_custom_video_rows(bound_db_factory, definition=comfyui_storyboard_voice_definition())
+        provider = rows["provider_id"]
+        scene = {
+            "scene_id": "E1S01",
+            "characters_in_scene": [],
+            "image_prompt": "Harbor",
+            "video_prompt": 'Lin turns. <say who="Lin">Wait here.</say>',
+            "duration_seconds": 8,
+        }
+        if override:
+            scene["video_model"] = "ark/doubao-seedance-2-0-260128"
+            async with bound_db_factory.begin() as session:
+                await ConfigService(session).set_provider_config("ark", "api_key", "test")
+        sample = "characters/refs_audio/Lin.wav"
+        pm, project_path = seed_real_task_project(
+            tmp_path,
+            project_overrides={
+                "content_mode": "drama",
+                "video_provider_i2v": f"{provider}/video-x",
+                "video_generate_audio": True,
+                "character_voice_binding": "reference_audio",
+                "characters": {"Lin": {"description": "Lead", "voice_style": "低沉", "reference_audio": sample}},
+            },
+            script={"episode": 1, "title": "Harbor", "content_mode": "drama", "scenes": [scene]},
+        )
+        voice = wav_bytes(2, tone_hz=440)
+        (project_path / sample).parent.mkdir(exist_ok=True, parents=True)
+        (project_path / sample).write_bytes(voice)
+        (project_path / "storyboards/scene_E1S01.png").write_bytes(image_bytes())
+        seed_current_storyboard(project_path)
+        use_project_manager(monkeypatch, pm)
+        queue = GenerationQueue(session_factory=bound_db_factory, project_manager=pm)
+        use_generation_queue(monkeypatch, queue)
+        await queue.enqueue_task(
+            project_name="demo",
+            task_type="video",
+            media_type="video",
+            resource_id="E1S01",
+            script_file="episode_1.json",
+            payload={"script_file": "episode_1.json", "duration_seconds": 8},
+        )
+        task = await queue.claim_next_task("video")
+        assert task is not None
+        base = "https://relay.test"
+        upload = None
+        if override:
+            url = "https://ark-cdn.test/video.mp4"
+            submit = ark_video_routes(http_mock, "job", url, tokens=40)
+            http_mock.get(url).respond(200, content=MP4_BYTES)
+        else:
+            upload = http_mock.post(f"{base}/upload/image").mock(
+                side_effect=[httpx2.Response(200, json={"name": name}) for name in ("frame.png", "voice.wav")]
+            )
+            submit = http_mock.post(f"{base}/prompt").respond(200, json={"prompt_id": "job"})
+            http_mock.get(f"{base}/history/job").respond(
+                200,
+                json={
+                    "job": {
+                        "status": {"completed": True, "status_str": "success"},
+                        "outputs": {"14": {"images": [{"filename": "final.mp4", "subfolder": "", "type": "output"}]}},
+                    }
+                },
+            )
+            http_mock.get(f"{base}/view").respond(200, content=MP4_BYTES)
+        await generation_tasks.execute_generation_task(task, claimed_provider_id="ark" if override else provider)
+        raw, _ = await _load_video_checkpoint(bound_db_factory, task["task_id"])
+        assert raw is not None
+        checkpoint = StoryboardSubmissionCheckpoint.from_json(raw)
+        assert checkpoint.artifact_currency is not None
+        speech = checkpoint.artifact_currency.speech_basis.to_evidence_dict()["inputs"]
+        assert isinstance(speech, dict)
+        (profile,) = speech["voices"]
+        sent = request_json(only_request(submit))
+        if override:
+            assert [item.role for item in checkpoint.media] == ["start_image"]
+            assert profile["reference_audio_digest"] is None
+            assert "Lin的声音特征：低沉" in str(sent)
+            assert "@音频" not in str(sent)
+            assert {part["type"] for part in sent["content"]} == {"text", "image_url"}
+        else:
+            assert [item.role for item in checkpoint.media] == ["start_image", "reference_audio"]
+            assert profile["reference_audio_digest"] == "sha256-v1:" + hashlib.sha256(voice).hexdigest()
+            assert upload is not None
+            assert voice in upload.calls[1].request.content
+            graph = sent["prompt"]
+            assert graph["10"]["inputs"]["image"] == "frame.png"
+            assert graph["11"]["inputs"]["audio"] == "voice.wav"
+            assert "Lin的台词音色参考 @音频1" in graph["12"]["inputs"]["prompt"]
+
     @pytest.mark.parametrize("switch_model", [True, False], ids=["model-and-input", "input-only"])
     async def test_storyboard_worker_materializes_current_request_and_checkpoints_staged_frames(
         self,

@@ -144,8 +144,9 @@ def video_request_components(
     """按读取的原稿比较计划时长、音色和完整引用，供应商的档位和裁剪只影响实发请求。"""
     speakers = tuple(normalize_asset_bucket(project.get("characters")))
     audio = character_voice_binding(project) == "reference_audio"
+    # 分镜即使开启参考音频，镜头模型不兼容或缺样音时也会使用声音描述。
     shape = VideoExecutionShape(
-        voice_style_speakers=() if audio else speakers,
+        voice_style_speakers=() if audio and kind == "video_units" else speakers,
         reference_audio_speakers=speakers if audio else (),
         reference_image_limit=None,
         duration_tiers=(),

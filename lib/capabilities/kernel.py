@@ -24,6 +24,10 @@ type Media = Literal["text", "image", "video"]
 type Route = Literal["i2v", "r2v"]
 
 
+def inputs_conflict(inputs: frozenset[str], exclusions: tuple[frozenset[str], ...]) -> bool:
+    return any(group <= inputs for group in exclusions)
+
+
 class AudioProtocol(StrEnum):
     SWITCH = "switch"
     NO_SWITCH = "no_switch"
@@ -614,7 +618,7 @@ def resolve(
     slots = endpoint.slots if request else endpoint.slots - endpoint.context_free_disabled_slots
     primary, reference = endpoint.audio, endpoint.protocol("r2v")
     if request:
-        if any(group <= request.inputs for group in endpoint.exclusive_inputs):
+        if inputs_conflict(request.inputs, endpoint.exclusive_inputs):
             raise IncompatibleInputsError("incompatible input combination")
         for path in endpoint.paths:
             if path.matches(request):

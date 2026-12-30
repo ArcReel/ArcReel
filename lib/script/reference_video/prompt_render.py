@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from lib.project.asset_types import BUCKET_KEY, asset_name_comparison_key, normalize_asset_bucket
-from lib.prompts.prompt_style import PRODUCT_FIDELITY, VIDEO_AVOID, media_style_lines
+from lib.prompts.prompt_style import PRODUCT_FIDELITY, VIDEO_AVOID, audio_reference_instruction, media_style_lines
 from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog, split_derivative_reference
 from lib.script.reference_video.script_preview import (
     WARN_UNREGISTERED_MENTION,
@@ -210,7 +210,7 @@ def _render_voice_declarations(
     for name in speakers:
         parts: list[str] = []
         if name in audio_no:
-            parts.append(f"台词音色参考 @音频{audio_no[name]}，只取音色、语速与情绪，台词以正文为准")
+            parts.append(audio_reference_instruction(audio_no[name]))
         char_data = characters.get(name)
         voice_style = str((char_data.get("voice_style") if isinstance(char_data, dict) else None) or "").strip()
         if voice_style:

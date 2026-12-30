@@ -58,6 +58,7 @@ def build_storyboard_video_visual_basis(
     requested_generate_audio: bool,
     content_mode: str,
     voice_characters: object,
+    reference_audio: Mapping[str, Path] | None = None,
     storyboard_image_digest: str | None = None,
     end_frame_image_digest: str | None = None,
 ) -> ArtifactBasis:
@@ -67,10 +68,13 @@ def build_storyboard_video_visual_basis(
         prompt,
         content_mode=content_mode,
         voice_characters=voice_characters if isinstance(voice_characters, dict) else None,
+        audio_speakers=tuple(reference_audio or ()),
     )
     files: list[tuple[str, Path, str | None]] = [("storyboard", storyboard_image, storyboard_image_digest)]
     if end_frame_image is not None:
         files.append(("end_frame", end_frame_image, end_frame_image_digest))
+    for index, path in enumerate((reference_audio or {}).values()):
+        files.append((f"reference_audio_{index}", path, None))
     return _build_video_visual_basis(
         "storyboard",
         semantics={

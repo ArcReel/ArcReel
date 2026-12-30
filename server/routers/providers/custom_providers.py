@@ -24,7 +24,7 @@ from lib.agent.session_config import seed_starter_agent
 from lib.backends.connectivity import run_custom_connectivity_check
 from lib.backends.image_backends.base import ImageCapability
 from lib.backends.image_capabilities import custom_image_quality_options
-from lib.backends.video_capabilities import projected_video_capabilities
+from lib.backends.video_capabilities import projected_video_capabilities, supports_reference_audio
 from lib.capabilities.override_schema import LEGACY_AUDIO_KEYS, OVERRIDE_KEYS, same_override_value
 from lib.catalog.model_id import has_dot_segment
 from lib.catalog.query import binding_key, find_bound_entry
@@ -460,8 +460,7 @@ def _model_to_response(
         audio_track=audio_caps.audio_track_for_route("i2v") if audio_caps else None,
         reference_route_audio_track=audio_caps.audio_track_for_route("r2v") if audio_caps else None,
         voice_consistency=derive_voice_consistency(
-            reference_audio_mode=audio_caps.reference_audio_mode,
-            generation_mode=None,
+            supports_reference_audio=supports_reference_audio(audio_caps, frozenset({"first_frame"})),
             has_audio=audio_caps.audio_track_for_route("i2v").has_audio_track,
             character_voice_binding=None,
         )

@@ -54,6 +54,7 @@ from lib.script.reference_video.execution_checkpoint import (
     StagedProviderMedia,
     checkpoint_version_metadata,
     cleanup_staged_provider_media_async,
+    speaker_audio_inputs,
     stage_provider_media,
     stage_provider_media_for_task,
     staged_frozen_images,
@@ -61,7 +62,6 @@ from lib.script.reference_video.execution_checkpoint import (
     staged_source_paths,
 )
 from lib.script.reference_video.prompt_render import (
-    RenderedUnitPrompt,
     render_video_unit_prompt,
     resolve_reference_audio_paths,
 )
@@ -103,31 +103,6 @@ async def _stage_provider_media_for_task(
     return await stage_provider_media_for_task(project_path, task_id, inputs, stage=stage_provider_media)
 
 
-def _build_reference_audio_wiring(
-    rendered: RenderedUnitPrompt,
-    audio_paths: dict[str, Path],
-    *,
-    reference_audio_per_image: bool,
-) -> tuple[list[Path], list[int] | None]:
-    """把渲染产物的 ``audio_speakers``（+ 图号对齐下标）组装成请求字段，narration/drama 与 ad
-    共用同一份组装口径。
-
-    ``reference_audio_per_image`` 为 True 时（backend 要求音频逐段挂在具体参考素材项上），
-    渲染层已按 ``VoiceRenderSettings.requires_reference_image`` 门控排除无参考图的 speaker，
-    ``audio_speaker_reference_index`` 此时不应再有 None——仍按下标同时过滤两个列表而非直接
-    zip 全量，是为了在渲染层与本处口径将来漂移时，两个列表始终等长同序，不会因为其中一个
-    多出未过滤的 None 项而导致音频与参考图下标错位、静默绑错角色。
-    """
-    if reference_audio_per_image:
-        paired = [
-            (audio_paths[name], idx)
-            for name, idx in zip(rendered.audio_speakers, rendered.audio_speaker_reference_index, strict=True)
-            if idx is not None
-        ]
-        return [path for path, _ in paired], [idx for _, idx in paired]
-    return [audio_paths[name] for name in rendered.audio_speakers], None
-
-
 def reference_video_visual_basis_digest(
     *,
     project: dict[str, Any],
@@ -145,29 +120,21 @@ def reference_video_visual_basis_digest(
         VoiceRenderSettings.from_request_facts(request_facts, audio_ready=audio_paths),
         request_references=[asset.reference for asset in request_assets],
     )
-    if request_facts.reference_audio_per_image:
-        audio_wiring = [
-            (speaker, target)
-            for speaker, target in zip(
-                rendered.audio_speakers,
-                rendered.audio_speaker_reference_index,
-                strict=True,
-            )
-            if target is not None
-        ]
-        audio_speakers = [speaker for speaker, _target in audio_wiring]
-        audio_targets: list[int] | None = [target for _speaker, target in audio_wiring]
-    else:
-        audio_speakers = list(rendered.audio_speakers)
-        audio_targets = None
+    audio_inputs = speaker_audio_inputs(
+        rendered.audio_speakers,
+        audio_paths,
+        rendered.audio_speaker_reference_index if request_facts.reference_audio_per_image else None,
+    )
     return materialized_reference_video_visual_basis_digest(
         rendered_prompt=rendered.prompt,
         aspect_ratio=resolve_video_aspect_ratio(project),
         reference_images=[asset.path for asset in request_assets],
         request_assets=request_assets,
-        reference_audio_files=[audio_paths[speaker] for speaker in audio_speakers],
-        reference_audio_speakers=audio_speakers,
-        reference_audio_targets=audio_targets,
+        reference_audio_files=[item.path for item in audio_inputs],
+        reference_audio_speakers=[item.logical_name for item in audio_inputs],
+        reference_audio_targets=[item.target_index for item in audio_inputs if item.target_index is not None]
+        if request_facts.reference_audio_per_image
+        else None,
         request_facts=request_facts,
     )
 
@@ -428,13 +395,20 @@ async def execute_reference_video_task(
         request_references=[entry.reference for entry in constrained_entries],
     )
     rendered_prompt = rendered.prompt
-    reference_audio_files, reference_audio_targets = _build_reference_audio_wiring(
-        rendered, audio_paths, reference_audio_per_image=voice_settings.requires_reference_image
+    audio_inputs = speaker_audio_inputs(
+        rendered.audio_speakers,
+        audio_paths,
+        rendered.audio_speaker_reference_index if voice_settings.requires_reference_image else None,
+    )
+    reference_audio_targets = (
+        [item.target_index for item in audio_inputs if item.target_index is not None]
+        if voice_settings.requires_reference_image
+        else None
     )
     warnings = [*warnings, *rendered.warnings]
 
     provider_refs = constrained_refs
-    provider_audio = reference_audio_files or None
+    provider_audio = [item.path for item in audio_inputs] or None
     staged_media: tuple[StagedProviderMedia, ...] = ()
     checkpoint_hook: Callable[[], Awaitable[Mapping[str, object] | None]] | None = None
     asset_choices: tuple[ReferenceAssetChoice | None, ...] = ()
@@ -461,31 +435,7 @@ async def execute_reference_video_task(
             )
             for entry in constrained_entries
         )
-        if reference_audio_targets is None:
-            audio_names = rendered.audio_speakers
-            audio_target_values: list[int | None] = [None] * len(reference_audio_files)
-        else:
-            audio_names = [
-                name
-                for name, target in zip(
-                    rendered.audio_speakers,
-                    rendered.audio_speaker_reference_index,
-                    strict=True,
-                )
-                if target is not None
-            ]
-            audio_target_values = list(reference_audio_targets)
-        audio_inputs = tuple(
-            ProviderMediaInput(
-                path=path,
-                role="reference_audio",
-                logical_type="speaker",
-                logical_name=name,
-                kind="voice_reference",
-                target_index=target,
-            )
-            for name, path, target in zip(audio_names, reference_audio_files, audio_target_values, strict=True)
-        )
+        audio_names = [item.logical_name for item in audio_inputs]
         audio_targets_tuple = tuple(reference_audio_targets) if reference_audio_targets is not None else None
         stage = stage_media_for_task or _stage_provider_media_for_task
         staged_media = await stage(project_path, task_id, image_inputs + audio_inputs)

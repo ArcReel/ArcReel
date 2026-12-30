@@ -43,6 +43,18 @@ class TestRenderStoryboardVideoPrompt:
     def _render(self, prompt: object, *, content_mode: str = "drama") -> str:
         return render_storyboard_video_prompt(prompt, content_mode=content_mode, voice_characters=self.CHARACTERS)
 
+    @pytest.mark.parametrize("content_mode", ["drama", "ad"])
+    def test_reference_audio_follows_bound_speaker_order_and_preserves_unbound_voice_style(self, content_mode):
+        rendered = render_storyboard_video_prompt(
+            '<say who="王">走吧。</say><say who="李">好的。</say><say who="李">再见。</say>',
+            content_mode=content_mode,
+            voice_characters={**self.CHARACTERS, "李": {}},
+            audio_speakers=["李"],
+        )
+        assert rendered.count("@音频") == 1
+        assert "李的台词音色参考 @音频1" in rendered
+        assert "王的声音特征：低沉沙哑。" in rendered
+
     def test_inline_say_renders_dialogue_and_drama_voice_style_idempotently(self):
         prompt = '镜头缓推，王转身，<say who="王">你来了 &amp; 请坐。</say> 他拉木椅。'
         rendered = self._render(prompt)

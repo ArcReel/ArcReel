@@ -364,6 +364,7 @@ export function useProjectSettingsEditor({
             value={value}
             onChange={setValue}
             generationRoute={facts.generationRoute}
+            capabilities={capabilities}
             narrationDefaults={context.narrationDefaults}
             audioBackends={context.options.audioBackends}
             providerNames={providerNames}
@@ -375,6 +376,7 @@ export function useProjectSettingsEditor({
         if (!modelsReady) return <LoadingState variant="pane" />;
         return (
           <ProjectModelsCard
+            voiceBinding={value.voiceBinding}
             capabilities={capabilities}
             i2vError={i2vCapabilities.videoModelError}
             value={modelValue}

@@ -12,6 +12,12 @@ function form(fields: Partial<ProjectData> = {}) {
   }, "demo", defaults, null);
 }
 
+it("round-trips storyboard character voice binding without unrelated changes", () => {
+  const bound = form({ character_voice_binding: "reference_audio" });
+  expect(buildProjectPatch(bound, form(), facts, defaults)).toEqual({ character_voice_binding: "reference_audio" });
+  expect(buildProjectPatch(form(), bound, facts, defaults)).toEqual({ character_voice_binding: "prompt" });
+});
+
 it("tracks text-only edits, clearing the preset and legacy style when switching to custom style", () => {
   const preset = form({ style_template_id: "live_premium_drama" });
   const text = form({ style_description: "淡彩" });

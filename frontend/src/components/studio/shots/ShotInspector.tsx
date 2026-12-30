@@ -27,6 +27,7 @@ import { RichPromptEditor } from "./RichPromptEditor";
 import { ShotReferencePromptEditor } from "./ShotReferencePromptEditor";
 import {
   buildMentionLookup,
+  extractMentions,
   hasSpokenText,
   promptHasCharacterSpeech,
 } from "@/utils/reference-mentions";
@@ -220,7 +221,8 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
   const checkVideo = !!specifiedVideo || options === null;
   const caps = useModelCapabilities({
     projectName: location.project, videoBackend: value.video_model ?? null, videoResolution: value.video_resolution, enabled: !!shot && checkVideo,
-    usesReferenceImages: reference, usesEndFrame: !!value.end_frame_image,
+    usesReferenceImages: reference && extractMentions(value.text ?? "").length > 0,
+    usesEndFrame: !!value.end_frame_image,
   });
   const lookup = useMemo(() => buildMentionLookup(project), [project]);
   const characterOptions = useMemo(
@@ -298,6 +300,10 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
     defaultImage,
     defaultVideo,
     videoSetup: modelSetup(specifiedVideo, options?.video_backends),
+    voiceFallback: !!value.video_model && project?.character_voice_binding === "reference_audio"
+      && caps.supportsReferenceAudio === false
+      ? t(caps.voiceConsistency === "none" ? "voice_consistency_none_desc" : "shots_voice_fallback")
+      : null,
   };
 
   return (
@@ -442,6 +448,7 @@ type ModelProps = {
   defaultImage: string;
   defaultVideo: string;
   videoSetup: ModelSetup;
+  voiceFallback: string | null;
 };
 
 function StoryboardFields({
@@ -831,7 +838,7 @@ function VideoCard({ children, inline, file, kind, speech, ...dock }: DockProps 
 }
 
 function MediaActionDock({
-  extraIds, library, media, options, settings, project, value, patch, defaultImage, defaultVideo, videoSetup,
+  extraIds, library, media, options, settings, project, value, patch, defaultImage, defaultVideo, videoSetup, voiceFallback,
   shot, disabled, dirty, videoReady, caps, reference, snap, secondary, videoOutput, focusGenerateRef,
 }: DockProps & {
   media: "image" | "video";
@@ -868,6 +875,7 @@ function MediaActionDock({
           {setup === "providers" ? t(video ? "shots_setup_video" : "shots_setup_image")
             : t(video ? "shots_select_video_model" : "shots_select_image_model")}
         </Button>, preview)}
+      {video && voiceFallback && <p role="status" className="text-xs text-warn">{voiceFallback}</p>}
       <GenerateButton resource={video ? reference ? "reference_video" : "video" : "storyboard"}
         spec={setup === "providers" ? undefined : { media, options, project, defaultModel, disabled, value, patch,
           videoOutput, audio, resolvedResolution: video ? caps.resolvedResolution : undefined }}

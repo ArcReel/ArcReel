@@ -34,6 +34,8 @@ function caps(overrides: Partial<VideoCapabilities> = {}): VideoCapabilities {
     last_frame: true,
     source: "registry",
     voice_consistency: "soft",
+    supports_reference_audio: true,
+    supports_reference_audio_with_end_frame: false,
     duration_constraints: constraints(),
     ...overrides,
   };
@@ -77,6 +79,7 @@ describe("projectModelCapabilities & durationOutOfRangeReason (zero-mock pure pr
       lastFrame: false,
       voiceConsistency: "native",
       draft: null,
+      supportsReferenceAudio: true,
       videoModelUnresolved: false,
       videoModelError: null,
       loading: false,
@@ -98,6 +101,8 @@ describe("projectModelCapabilities & durationOutOfRangeReason (zero-mock pure pr
     expect(withoutEndFrame.supportedDurations).toEqual([4, 6, 8]);
 
     const withEndFrame = projectModelCapabilities(result, "k1", "c1", true);
+    expect(withoutEndFrame.supportsReferenceAudio).toBe(true);
+    expect(withEndFrame.supportsReferenceAudio).toBe(false);
     expect(withEndFrame.supportedDurations).toEqual([4, 6]);
     expect(withEndFrame.planningDurations).toEqual([4, 6, 8]);
     expect(durationOutOfRangeReason(8, withEndFrame)).toBe("end_frame");

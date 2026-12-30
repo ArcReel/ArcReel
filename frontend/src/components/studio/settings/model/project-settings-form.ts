@@ -347,7 +347,7 @@ function fullProjectPatch(
     audio_backend: narration.audioBackend || null,
     narration_voice: narration.narrationVoice.trim() || null,
     narration_speed: narration.narrationSpeed,
-    ...(facts.generationRoute === "reference_video" ? { character_voice_binding: value.voiceBinding } : {}),
+    character_voice_binding: value.voiceBinding,
     speech_rate_units_per_second: value.speechRate,
     aspect_ratio: value.aspectRatio || undefined,
     ...(facts.contentMode === "ad"
