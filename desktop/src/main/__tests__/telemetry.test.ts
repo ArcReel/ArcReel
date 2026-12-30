@@ -7,7 +7,7 @@ import { ConfigStore } from "../config-store";
 import { classifyFailure } from "../classify-failure";
 import { buildSidecarEnv, readDesktopEnvFile } from "../env-builder";
 import { parseBootLine } from "../sidecar-manager";
-import { BootStateMachine } from "../boot-state-machine";
+import { BootStateMachine, type BootEvent } from "../boot-state-machine";
 import { BootTelemetry, sendTelemetry } from "../telemetry";
 
 it("limits desktop.env to telemetry settings and shares the database identity across boots", ({
@@ -56,7 +56,9 @@ it("limits desktop.env to telemetry settings and shares the database identity ac
   expect(classifyFailure("database is locked").cause).toBe("db_locked");
 });
 
-it("disables unpackaged sidecar telemetry unless forced", ({ onTestFinished }) => {
+it("disables unpackaged sidecar telemetry unless forced", ({
+  onTestFinished,
+}) => {
   const dir = mkdtempSync(join(tmpdir(), "desktop-"));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   const sidecar = (env: NodeJS.ProcessEnv) =>
@@ -184,3 +186,57 @@ it("keeps OS error codes but excludes paths and raw messages from failed boot sa
     },
   ]);
 });
+
+it.each([
+  ["OperationalError: database or disk is full", "disk_full"],
+  ["OSError: [Errno 28] No space left on device", "disk_full"],
+  ["OSError: [WinError 112]", "disk_full"],
+  ["PermissionError: [Errno 13] Permission denied", "permission_denied"],
+  ["OSError: [WinError 5]", "permission_denied"],
+  ["OperationalError: unable to open database file", "db_open_failed"],
+  ["DatabaseError: SQLITE_NOTADB", "db_corrupt"],
+  ["OperationalError: database is locked", "db_locked"],
+  [
+    "UnsupportedDatabaseUpgradeError: Unsupported database Alembic revision",
+    "unsupported_db_upgrade",
+  ],
+  ["FileExistsError: 数据根布局迁移：目标已存在", "data_layout_conflict"],
+  ["IntegrityError: UNIQUE constraint failed", "migration_failed"],
+  ["RuntimeError: unexpected startup failure", "migration_failed"],
+  ["Stage stall timeout: migrating", "stall_timeout"],
+] as const)(
+  "reports a bounded migration cause for %s",
+  async (message, cause) => {
+    const boot = new BootTelemetry();
+    const samples: unknown[] = [];
+    const reports: Array<(event: BootEvent) => void> = [];
+    const machine = new BootStateMachine({
+      preflight: () => ({ warnings: [], hardFailure: null }),
+      spawn(report) {
+        reports.push(report);
+        return { tail: [], async stop() {} };
+      },
+      publish(snapshot) {
+        const sample = boot.observe(snapshot);
+        if (sample) samples.push(sample);
+      },
+    });
+    await machine.start();
+    for (let i = 0; i < 2 && i < reports.length; i++) {
+      const report = reports[i];
+      report({ stage: "migrating" });
+      const diagnostic =
+        message + " /private/project [SQL: SELECT private_column]";
+      if (message.startsWith("OSError")) {
+        report({ stage: "exit", message: "Sidecar exited (1)\n" + diagnostic });
+      } else {
+        report({ stage: "error", message: diagnostic });
+      }
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    expect(samples).toMatchObject([
+      { outcome: "failed", stage: "migrating", failure_cause: cause },
+    ]);
+    expect(JSON.stringify(samples)).not.toMatch(/private|SQL|Error:/);
+  },
+);

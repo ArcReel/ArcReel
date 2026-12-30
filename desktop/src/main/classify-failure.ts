@@ -1,3 +1,5 @@
+import type { BootStage } from "../shared/desktop-bridge";
+
 type Kind = "persistent" | "transient" | "unknown";
 type Cause =
   | "data_dir"
@@ -82,7 +84,28 @@ const causes: [RegExp, Cause, Kind, string, string][] = [
     "The system could not start local services. Check permissions and quarantine history, then click Restart. Reinstall ArcReel if files are missing.",
   ],
 ];
-export function classifyFailure(message: string, exitedBeforeBoot = false) {
+
+const migrationCauses = [
+  [
+    /\b(?:ENOSPC|SQLITE_FULL)\b|\[(?:Errno 28|WinError 112)\]|no space left on device|database or disk is full/i,
+    "disk_full",
+  ],
+  [
+    /\b(?:PermissionError|EACCES|EPERM)\b|\[(?:Errno 13|WinError 5)\]|permission denied|access is denied/i,
+    "permission_denied",
+  ],
+  [/unable to open database file|\bSQLITE_CANTOPEN\b/i, "db_open_failed"],
+  [/\b(?:SQLITE_CORRUPT|SQLITE_NOTADB)\b/i, "db_corrupt"],
+  [/\bSQLITE_LOCKED\b|database schema is locked/i, "db_locked"],
+  [/\bUnsupportedDatabaseUpgradeError\b/, "unsupported_db_upgrade"],
+  [/FileExistsError: 数据根布局迁移/, "data_layout_conflict"],
+] as const;
+
+export function classifyFailure(
+  message: string,
+  exitedBeforeBoot = false,
+  stage?: BootStage,
+) {
   if (exitedBeforeBoot) {
     const exception = message.match(/^(ModuleNotFoundError|ImportError):/m);
     if (!exception)
@@ -119,8 +142,13 @@ export function classifyFailure(message: string, exitedBeforeBoot = false) {
       : /\bspawn\b/i.test(message)
         ? "spawn"
         : syscall;
+  const migrationCause =
+    stage === "migrating"
+      ? (migrationCauses.find(([pattern]) => pattern.test(message))?.[1] ??
+        (cause === "unknown" ? "migration_failed" : cause))
+      : cause;
   return {
-    cause,
+    cause: migrationCause,
     kind,
     errno,
     op,
