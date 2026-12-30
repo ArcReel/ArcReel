@@ -14,7 +14,7 @@ from contextlib import suppress
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Body, Depends, Response
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,6 +26,7 @@ from lib.db.models.task import Task
 from lib.project.project_manager import get_project_manager
 from lib.project.sample import is_onboarding_sample_project
 from lib.telemetry.client import EventName, telemetry
+from lib.telemetry.normalize import normalize_provider_host
 from server.http.dependencies import get_config_service
 from server.services.system.onboarding_sample import (
     ensure_onboarding_sample_project,
@@ -75,6 +76,27 @@ class OnboardingEventRequest(BaseModel):
         if (self.event == "exposed") != (self.step is None):
             raise ValueError("step is required for step events and forbidden for exposed")
         return self
+
+
+class ExternalLinkEventRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category: Literal["provider_key", "provider_site", "docs", "community"]
+    surface: Literal["settings", "onboarding"]
+    target_host: str = Field(
+        max_length=253, pattern=r"^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$"
+    )
+
+    @field_validator("target_host")
+    @classmethod
+    def public_host(cls, value: str) -> str:
+        host = value.lower()
+        if host == "docs.arc-reel.com":
+            return host
+        normalized = normalize_provider_host(f"https://{host}")
+        if normalized in {"invalid", "local_or_intranet", "loopback", "private_ip", "public_ip"}:
+            raise ValueError("Expected a public hostname")
+        return normalized
 
 
 class SampleProjectRequest(BaseModel):
@@ -174,6 +196,14 @@ async def get_onboarding_progress(
         has_project=bool(projects),
         first_creation=first_creation,
     )
+
+
+@router.post("/external-link/event", status_code=204)
+async def record_external_link(req: ExternalLinkEventRequest) -> Response:
+    if telemetry.enabled:
+        with suppress(Exception):
+            telemetry.record("external_link_opened", req.model_dump())
+    return Response(status_code=204)
 
 
 @router.post("/onboarding/event", status_code=204)

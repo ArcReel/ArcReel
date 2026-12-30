@@ -1,3 +1,4 @@
+import { externalLinkClick } from "@/actions/external-link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { CloudDownload, Eye, EyeOff, Loader2, MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -92,7 +93,7 @@ function SponsorBanner({ sponsor }: { sponsor: SponsorPreset }) {
         {sponsor.benefit && <p className="text-sm text-subtle-foreground wrap-anywhere">{sponsor.benefit}</p>}
       </div>
       <a
-        href={sponsor.url}
+        href={sponsor.url} onClick={externalLinkClick("provider_key")}
         target="_blank"
         rel="noopener noreferrer"
         className={buttonVariants({ variant: "outline", size: "sm" })}
