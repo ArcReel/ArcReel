@@ -26,7 +26,7 @@ from lib.video_review.signals import TAG_BLACK, TAG_CUT, TAG_FREEZE, VideoSignal
 
 MAX_FRAMES_PER_SHEET = 12
 MAX_SHOT_FRAMES = 24
-MAX_SHEET_EDGE = 2000
+MAX_SHEET_EDGE = 1600
 
 _EXTRACT_DEADLINE_SECONDS = 120.0
 _FRAME_EDGE = 1280
@@ -217,8 +217,8 @@ async def build_contact_sheets(
     if max_sheets is not None:
         if max_sheets < 1:
             raise ValueError("max_sheets must be positive")
-        count = min(max_sheets * MAX_FRAMES_PER_SHEET, max(2, frames), len(times))
-        indices = sorted({0, *indices, len(times) - 1})
+        count = min(max_sheets * MAX_FRAMES_PER_SHEET, frames, len(times))
+        indices = [indices[len(indices) // 2]] if count == 1 else sorted({0, *indices, len(times) - 1})
         if len(indices) > count:
             indices = [indices[round(i * (len(indices) - 1) / (count - 1))] for i in range(count)]
     images = await _extract_frames(video_path, indices)

@@ -1,11 +1,22 @@
+import asyncio
 import io
+import os
 import subprocess
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 
 import pytest
 from PIL import Image
 
+from arcreel_catalog_core import DecisionFacts
+from lib.backends.decision_backends import BinaryAnswer, DecisionResponse, DecisionUsage, ScoreAnswer
+from lib.db.models.task import Task
 from lib.infra.ffmpeg import ffmpeg_executable
+from lib.video_review import signals
+from lib.video_runtime.decision import EffectiveDecisionTarget
+from server.services import decision_service
+from server.services.media_evaluation.post_generation import SavedMedia, evaluate_media
+from server.services.runtime import CallerContext
 from tests.fakes import use_project_manager
 from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
 from tests.integration.server.services.tasks.generation_tasks_support import seed_real_task_project
@@ -84,7 +95,16 @@ async def test_material_import_inspection_and_scope(library):
         "total"
     ] == 0
     target = {"kind": "target", "resource_type": "storyboard", "resource_id": "E1S01"}
-    assert (await call("inspect_media", targets=[target])).value.images
+    targets = [material, target, {"kind": "path", "relative_path": "source.png"}]
+    embedded = (await call("inspect_media", targets=targets)).value
+    assert [row["relative_path"] for row in embedded.items[:2]] == [
+        item.value.relative_path,
+        "storyboards/scene_E1S01.png",
+    ]
+    external = ToolHarness("demo", library.data_root, library.pm, caller=CallerContext("default", "mcp"))
+    remote = (await run_declared_tool("inspect_media", external, {"targets": targets})).value
+    assert [row["status"] for row in remote.items] == ["ok"] * 3
+    assert all("relative_path" not in row and "relative_path" not in row["target"] for row in remote.items)
     saved = await call("manage_material", action="save_from_target", resource_type="storyboard", resource_id="E1S01")
     assert saved.value.source_kind == "saved_from_target"
     renamed = await call("manage_material", action="rename", material_id=saved.value.id, name="Updated")
@@ -109,7 +129,7 @@ def clip(library):
             "-f",
             "lavfi",
             "-i",
-            "color=black:s=160x90:r=10:d=1",
+            "color=black:s=160x90:r=24:d=1",
             "-f",
             "lavfi",
             "-i",
@@ -122,11 +142,90 @@ def clip(library):
     return {"targets": [{"kind": "path", "relative_path": "clip.mp4"}]}
 
 
-async def test_video_timestamps_and_optional_signals(library, clip, monkeypatch):
+async def test_auto_packs_only_multiple_images_and_respects_edge_limits(library, clip):
+    await asyncio.to_thread(Image.new("RGB", (2000, 1000), "red").save, library.project_path / "large.png")
+    image = {"kind": "path", "relative_path": "large.png"}
+    mixed = (await run_declared_tool("inspect_media", library, {"targets": [image, *clip["targets"]]})).value
+    assert len(mixed.images) == 2
+    assert Image.open(io.BytesIO(mixed.images[0].data)).size == (1280, 640)
+    assert mixed.items[0]["width"] == 2000
+
+    many = (await run_declared_tool("inspect_media", library, {"targets": [image] * 16})).value
+    assert len(many.images) == 1
+    assert max(Image.open(io.BytesIO(many.images[0].data)).size) <= 1600
+    full = (await run_declared_tool("inspect_media", library, {"targets": [image] * 2, "mode": "full"})).value
+    assert len(full.images) == 2
+    assert Image.open(io.BytesIO(full.images[0].data)).size == (1800, 900)
+
+
+async def test_signals_only_returns_metadata_without_images(library, clip):
+    args = {"targets": [*clip["targets"], {"kind": "path", "relative_path": "source.png"}], "mode": "signals_only"}
+    result = (await run_declared_tool("inspect_media", library, args)).value
+    assert len(result.images) == 0
+    video, image = result.items
+    assert video["signals"]["black"]
+    assert video["signals"]["audio_state"] == "sound"
+    assert video["duration_seconds"] == pytest.approx(1)
+    assert (video["width"], video["height"]) == (160, 90)
+    assert "timestamps_seconds" not in video
+    assert (image["width"], image["height"]) == (80, 50)
+
+
+async def test_many_cuts_stay_within_one_video_sheet(library, clip, monkeypatch):
+    cuts = tuple(i / 24 for i in range(1, 24))
+    monkeypatch.setattr(signals, "detect_signals", AsyncMock(return_value=signals.VideoSignals(1, (), (), cuts)))
+    result = (await run_declared_tool("inspect_media", library, {**clip, "detect_signals": True})).value
+    assert len(result.items[0]["signals"]["cuts"]) == 23
+    assert len(result.items[0]["timestamps_seconds"]) == 6
+    assert len(result.images) == 1
+    assert max(Image.open(io.BytesIO(result.images[0].data)).size) <= 1600
+
+
+async def test_video_signal_cache_shared_by_snapshots_and_tools(library, clip, tmp_path, monkeypatch):
+    detection_runs = AsyncMock(wraps=signals.run_with_deadline)
+    monkeypatch.setattr(signals, "run_with_deadline", detection_runs)
+    item = (await run_declared_tool("import_material", library, {"local_path": "clip.mp4"})).value
+    task = Task(media_type="video")
+    media = SavedMedia(library.project_path, task, "", item.id, 1, item)
+    target = EffectiveDecisionTarget("p", "m", "e", DecisionFacts(video_input=True, audio_input=True))
+    service = AsyncMock()
+    service.current_target.return_value = target
+    monkeypatch.setattr(decision_service, "active", service)
+    service.decide.return_value = DecisionResponse({"integrity": ScoreAnswer(4)}, DecisionUsage())
+    for name in ("first.mp4", "retry.mp4"):
+        path = tmp_path / name
+        grounding = await asyncio.to_thread(media.snapshot, path, target.capabilities)
+        record = await evaluate_media(
+            service, target, path, video=True, grounding=grounding, task=task, mark_sending=AsyncMock(return_value=True)
+        )
+        assert record
+        assert record.coverage
+        assert record.coverage["audio_state"] == "sound"
+    detection_runs.assert_awaited_once()
+
+    service.decide.return_value = DecisionResponse({"t1_plot": BinaryAnswer(0.9)}, DecisionUsage())
+    targets = [{"kind": "material", "material_id": item.id}]
+    questions = {"plot": {"kind": "binary", "instructions": "Is the screen black?"}}
+    for _ in range(2):
+        evaluated = await run_declared_tool("evaluate_media", library, {"targets": targets, "questions": questions})
+        inspected = await run_declared_tool("inspect_media", library, {"targets": targets, "detect_signals": True})
+        assert evaluated.value["items"][0]["signals"] == inspected.value.items[0]["signals"]
+    detection_runs.assert_awaited_once()
+
+    source = library.project_path / item.relative_path
+    stat = await asyncio.to_thread(source.stat)
+    await asyncio.to_thread(os.utime, source, ns=(stat.st_atime_ns, stat.st_mtime_ns + 2_000_000_000))
+    await run_declared_tool("inspect_media", library, {"targets": targets, "detect_signals": True})
+    assert detection_runs.await_count == 2
+
+
+async def test_video_timestamps_and_optional_signals(library, clip):
     auto = (await run_declared_tool("inspect_media", library, clip)).value
     assert auto.images
     assert len(auto.items[0]["timestamps_seconds"]) == 6
     assert "signals" not in auto.items[0]
+    single = (await run_declared_tool("inspect_media", library, {**clip, "frames": 1})).value
+    assert len(single.items[0]["timestamps_seconds"]) == 1
     args = {**clip, "timestamps_seconds": [0, 0.5], "detect_signals": True}
     detected = (await run_declared_tool("inspect_media", library, args)).value
     row = detected.items[0]
@@ -136,10 +235,13 @@ async def test_video_timestamps_and_optional_signals(library, clip, monkeypatch)
     assert row["signals"]["black"]
     assert {"freeze", "cuts"} <= row["signals"].keys()
 
+
+async def test_signal_failure_still_returns_video_sheet(library, clip, monkeypatch):
     async def fail(*args):
         raise RuntimeError("filter error")
 
-    monkeypatch.setattr("server.agent_toolset.materials.detect_signals", fail)
+    monkeypatch.setattr(signals, "detect_signals", fail)
+    args = {**clip, "detect_signals": True}
     result = (await run_declared_tool("inspect_media", library, args)).value
     assert result.images
     assert result.items[0]["status"] == "ok"
@@ -150,7 +252,6 @@ async def test_video_timestamps_and_optional_signals(library, clip, monkeypatch)
 async def test_formal_generation_options_and_replay(target, tmp_path, bound_db_factory, monkeypatch):
     from lib.config.service import ConfigService
     from lib.generation.generation_queue import GenerationQueue
-    from server.services.runtime import CallerContext
     from tests.integration.server.services.tasks.generation_tasks_support import seed_current_storyboard
 
     script = {

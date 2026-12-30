@@ -107,7 +107,8 @@ async def test_missing_expected_dialogue_caps_score_unless_disabled(
     clip.write_bytes(b"video")
     monkeypatch.setattr(post_generation, "probe_video_frame_times", AsyncMock(return_value=[0, 1]))
     monkeypatch.setattr(
-        post_generation, "detect_signals", AsyncMock(return_value=VideoSignals(2, (), (), (), audio_state=audio_state))
+        "lib.video_review.signals.detect_signals",
+        AsyncMock(return_value=VideoSignals(2, (), (), (), audio_state=audio_state)),
     )
     target = EffectiveDecisionTarget("p", "m", "e", DecisionFacts(video_input=True, audio_input=True))
     service = AsyncMock()
