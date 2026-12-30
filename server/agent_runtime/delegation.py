@@ -510,16 +510,38 @@ class DelegatedTaskOrchestrator:
             **target,
         }
         if result.status in ("cancelled", "interrupted") or result.mode == "wait":
-            async with self._session_factory() as db:
-                await WakeupDeliveryRepository(db).mark_suppressed(
-                    result.delivery_id,
-                    reason=f"delegated_task_{result.status}"
-                    if result.status in ("cancelled", "interrupted")
-                    else "synchronous_result",
-                    terminal_payload=payload,
-                )
+            reason = (
+                f"delegated_task_{result.status}"
+                if result.status in ("cancelled", "interrupted")
+                else "synchronous_result"
+            )
+            await self._suppress_delivery(result.delivery_id, reason=reason, terminal_payload=payload)
             return
         await self._deliver(result.delivery_id, payload)
+
+    async def _suppress_delivery(
+        self,
+        delivery_id: str,
+        *,
+        reason: str,
+        terminal_payload: dict[str, Any],
+    ) -> None:
+        delay = 0.05
+        for attempt in range(3):
+            try:
+                async with self._session_factory() as db:
+                    await WakeupDeliveryRepository(db).mark_suppressed(
+                        delivery_id,
+                        reason=reason,
+                        terminal_payload=terminal_payload,
+                    )
+                return
+            except Exception:
+                if attempt == 2:
+                    logger.exception("委派子任务终态抑制落库失败，保留已得结果 delivery_id=%s", delivery_id)
+                    return
+                await asyncio.sleep(delay)
+                delay *= 2
 
     async def _deliver(self, delivery_id: str, terminal_payload: dict[str, Any]) -> None:
         delay = 0.05

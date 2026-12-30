@@ -33,3 +33,36 @@ async def test_parent_tightening_applies_to_running_child(risk):
     parent.mode = "auto-accept-edits"
     assert await child.authorize("child", "second", "tool", {}, risk)
     assert [p.category for p in prompts] == [risk.value]
+
+
+async def test_suppress_delivery_retries_and_preserves_result_on_db_error(monkeypatch):
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock
+
+    from server.agent_runtime import delegation as mod
+
+    @asynccontextmanager
+    async def dummy_session():
+        yield object()
+
+    attempts = 0
+
+    class FailingRepo:
+        def __init__(self, _db):
+            pass
+
+        async def mark_suppressed(self, *_args, **_kwargs):
+            nonlocal attempts
+            attempts += 1
+            raise RuntimeError("sqlite busy")
+
+    monkeypatch.setattr(mod, "WakeupDeliveryRepository", FailingRepo)
+    monkeypatch.setattr(mod.asyncio, "sleep", AsyncMock())
+    orchestrator = mod.DelegatedTaskOrchestrator(
+        runner=AsyncMock(),
+        token_registry=AsyncMock(),
+        mcp_url_provider=lambda: "http://127.0.0.1:0/mcp",
+        session_factory=dummy_session,
+    )
+    await orchestrator._suppress_delivery("del-1", reason="synchronous_result", terminal_payload={"ok": True})
+    assert attempts == 3
