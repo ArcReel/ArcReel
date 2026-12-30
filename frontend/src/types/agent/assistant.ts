@@ -249,6 +249,7 @@ export interface ContentBlock extends Partial<Omit<MediaAttachment, "kind">> {
     | "wakeup_terminal_result"
     | "audio"
     | "video"
+    | "delegated_task_report"
     | "image";
   text?: string;
   thinking?: string;
@@ -266,6 +267,7 @@ export interface ContentBlock extends Partial<Omit<MediaAttachment, "kind">> {
   title?: string;
   target_engine_kind?: string;
   target_model?: string;
+  timestamp?: string;
   source?: { type: "base64"; media_type: string; data: string };
   task_id?: string;
   status?: string;

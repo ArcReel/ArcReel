@@ -754,4 +754,43 @@ describe("wakeup_terminal_result and subagent timeout projection", () => {
       summary: "音轨正常",
     });
   });
+
+  it("projects async delegated task completion wakeups as structured report rows linked to the subagent card", () => {
+    const projector = createTimelineProjector();
+    const call = entry({
+      type: "assistant",
+      content: [{ type: "tool_use", id: "call-del", name: "delegate_task", input: { title: "素材初审" } }],
+    });
+    const receipt = entry({
+      type: "tool_result",
+      tool_use_id: "call-del",
+      content: '{"delegated_task":{"task_id":"sub-done","status":"queued","engine_kind":"acp","model":"reviewer-fast"}}',
+    });
+    const wakeupUser = entry({
+      type: "user",
+      content: [
+        {
+          type: "text",
+          text: '[Async Delegated Task Completed] operation=delegate_task:general delegated_session_id=sub-done\n{"kind":"delegated_task","ok":true,"task_id":"sub-done","status":"completed","title":"素材初审","summary":"音画正常","target_engine_kind":"acp","target_model":"reviewer-fast"}',
+        },
+      ],
+    });
+    const turns = projector.project([call, receipt, wakeupUser]);
+    expect(turns.map((t) => t.type)).toEqual(["assistant", "system"]);
+    expect(turns[1].content[0]).toMatchObject({
+      type: "delegated_task_report",
+      task_id: "sub-done",
+      tool_use_id: "call-del",
+      title: "素材初审",
+      task_status: "completed",
+      summary: "音画正常",
+      target_engine_kind: "acp",
+      target_model: "reviewer-fast",
+    });
+    expect(turns[0].content[0].task_info).toMatchObject({
+      task_id: "sub-done",
+      task_status: "completed",
+      summary: "音画正常",
+    });
+  });
 });

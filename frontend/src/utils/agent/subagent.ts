@@ -51,3 +51,26 @@ export function delegationInfo(block: ContentBlock, outcome?: ContentBlock, chil
     summary: outcome?.summary ?? receipt?.summary,
   };
 }
+
+const DELEGATED_WAKEUP_PREFIX = "[Async Delegated Task Completed]";
+
+export function parseDelegatedTaskWakeup(entry: TimelineEntry, rawText: string): ContentBlock | null {
+  const trimmed = rawText.trim();
+  if (!trimmed.startsWith(DELEGATED_WAKEUP_PREFIX)) return null;
+  const newline = trimmed.indexOf("\n");
+  if (newline === -1) return null;
+  const payload = object(trimmed.slice(newline + 1).trim());
+  if (payload.kind !== "delegated_task") return null;
+  const taskId = text(payload.task_id) ?? text(payload.delegated_session_id);
+  const status = text(payload.status) ?? (payload.ok === false ? "failed" : "completed");
+  return {
+    type: "delegated_task_report",
+    task_id: taskId,
+    title: text(payload.title),
+    task_status: status,
+    summary: text(payload.summary) ?? text(payload.error),
+    target_engine_kind: text(payload.target_engine_kind),
+    target_model: text(payload.target_model),
+    timestamp: entry.timestamp,
+  };
+}

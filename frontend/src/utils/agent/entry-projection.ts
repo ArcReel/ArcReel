@@ -1,5 +1,5 @@
 
-import { delegationInfo, delegationReceipt, isDelegation } from "./subagent";
+import { delegationInfo, delegationReceipt, isDelegation, parseDelegatedTaskWakeup } from "./subagent";
 import { tryParseJson } from "@/utils/json";
 import type {
   ContentBlock,
@@ -489,7 +489,26 @@ export function createTimelineProjector(): TimelineProjector {
       return;
     }
 
-    startTurn(fold, "user", entryBlocks(entry).map(cloneBlock), entry);
+    const userBlocks = entryBlocks(entry);
+    const wakeupReport = parseDelegatedTaskWakeup(entry, blocksText(userBlocks));
+    if (wakeupReport) {
+      if (wakeupReport.task_id) {
+        recordTaskOutcome([wakeupReport.task_id], {
+          type: "task_progress",
+          status: "task_notification",
+          task_id: wakeupReport.task_id,
+          title: wakeupReport.title,
+          task_status: wakeupReport.task_status,
+          summary: wakeupReport.summary,
+          target_engine_kind: wakeupReport.target_engine_kind,
+          target_model: wakeupReport.target_model,
+        });
+      }
+      startTurn(fold, "system", [wakeupReport], entry);
+      return;
+    }
+
+    startTurn(fold, "user", userBlocks.map(cloneBlock), entry);
   }
 
 
@@ -527,6 +546,9 @@ export function createTimelineProjector(): TimelineProjector {
           if (view.name === "Agent" && view.result !== undefined) (completedAgentIds ??= new Set()).add(block.id);
         }
         content.push(view);
+      } else if (block.type === "delegated_task_report") {
+        const anchorId = block.task_id ? toolUseSites.get(block.task_id)?.block.id : undefined;
+        content.push({ ...block, tool_use_id: anchorId ?? block.tool_use_id });
       } else if (block.type === "task_progress") {
         content.push({ ...block });
       } else {

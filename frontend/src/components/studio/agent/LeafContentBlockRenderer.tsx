@@ -17,6 +17,7 @@ import { TaskProgressBlock } from "./TaskProgressBlock";
 import { AgentFailureCard } from "./AgentFailureCard";
 import { CompactionMarker } from "./CompactionMarker";
 import { WakeupTerminalResultCard } from "./WakeupTerminalResultCard";
+import { DelegatedTaskReportRow } from "./AgentSubagentView";
 
 export interface LeafContentBlockRendererProps {
   block: ContentBlock;
@@ -99,6 +100,9 @@ const BLOCK_RENDERERS: Record<string, BlockRenderer> = {
   compact_summary: ({ block }, key) => <CompactionMarker key={key} summary={block.text} />,
   wakeup_terminal_result: ({ block, index }) => (
     <WakeupTerminalResultCard key={block.id ?? block.delivery_id ?? `block-${index}`} block={block} />
+  ),
+  delegated_task_report: ({ block, index }) => (
+    <DelegatedTaskReportRow key={block.task_id ?? block.id ?? `report-${index}`} block={block} />
   ),
   image: renderInlineImageBlock,
 };
