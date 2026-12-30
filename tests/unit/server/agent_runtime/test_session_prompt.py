@@ -14,7 +14,7 @@ from server.agent_runtime.session_models import build_append_system_prompt
     [
         ("drama", "storyboard", ("scenes[]", "scene_id", "<say", "voiceover")),
         ("narration", "storyboard_image_to_video", ("segments[]", "segment_id", "novel_text")),
-        ("ad", "storyboard", ("shots[]", "shot_id", "episode 1", "target_duration")),
+        ("ad", "storyboard", ("shots[]", "shot_id", "episode 1", "target_duration", "voiceover_text")),
         ("drama", "reference_video", ("video_units[]", "unit_id", "verbatim", "<say", "voiceover")),
         ("narration", "reference_video", ("video_units[]", "unit_id", "narrator", "voiceover")),
         ("ad", "reference_video", ("video_units[]", "unit_id", "episode 1", "target_duration")),

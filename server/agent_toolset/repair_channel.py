@@ -33,7 +33,6 @@ PATCH_PROJECT = ToolDeclaration(
     description=(
         "修改项目设置 settings 或故事设定 overview，二选一。settings 可继承字段传 null 恢复全局，"
         f"target_duration 与 narration_delivery 不可为 null。overview 可写 {list(PROJECT_OVERVIEW_FIELDS)}。"
-        "升级失败时仍可用。"
     ),
     request_model=PatchProjectRequest,
     migration=_REPAIR_WRITE,
@@ -56,7 +55,7 @@ PATCH_EPISODE_META = ToolDeclaration(
     risk=ToolRisk.EDIT,
     description=(
         f"修改单集剧本顶层元数据（白名单 {list(EPISODE_META_FIELDS)}），修改 title 自动同步至 project.json。"
-        "改分镜字段请用 patch_episode_script；升级失败时仍可用。"
+        "改分镜字段请用 patch_episode_script。"
     ),
     request_model=PatchEpisodeMetaRequest,
     migration=_REPAIR_WRITE,
@@ -69,7 +68,7 @@ RENAME_ASSET = ToolDeclaration(
     risk=ToolRisk.EDIT,
     description=(
         "级联重命名资产：同步更新资产表、全部剧本/规划引用（含 speaker 与 @[名称]）及关联文件与版本历史。"
-        "传 table 改基础资产名，升级失败时仍可用。传 table 和 owner_name 改角色造型名或场景变体名（角色也可单传 character_name），升级失败时阻断。名称或文件冲突时整体拒绝。"
+        "传 table 改基础资产名。传 table 和 owner_name 改角色造型名或场景变体名（角色也可单传 character_name）。名称或文件冲突时整体拒绝。"
     ),
     request_model=RenameAssetRequest,
     migration=_REPAIR_WRITE,
@@ -83,7 +82,7 @@ MERGE_ASSET = ToolDeclaration(
     request_risk=lambda req: ToolRisk.READ_ONLY if req.dry_run else ToolRisk.DESTRUCTIVE,
     description=(
         "将同表资产 source 合并到 target（或 characters、scenes 下 as_derivative=true 转为衍生），级联改写全部引用并将 source 媒体移入回收站。"
-        "dry_run=true 可预览影响；升级失败时仍可用。"
+        "dry_run=true 可预览影响。"
     ),
     request_model=MergeAssetRequest,
     migration=_REPAIR_WRITE,
@@ -95,10 +94,7 @@ RETRY_PROJECT_MIGRATION = ToolDeclaration(
     name="retry_project_migration",
     session_policy="migration_failure",
     risk=ToolRisk.EDIT,
-    description=(
-        "重跑项目数据升级链（幂等）。修复失败明细中可经修复通道修改的问题后调用；"
-        "成功返回升级完成回执，失败返回带结构化 details 的 project_migration_failed。"
-    ),
+    description="按失败明细修复项目后，重新执行项目数据升级（幂等）。",
     request_model=NoArguments,
     migration=Exempt("修复入口本身：重跑升级链正是解除迁移阻断的途径。"),
     domain_key="migration_retry",

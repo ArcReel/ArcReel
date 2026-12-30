@@ -20,7 +20,7 @@ GET_PROJECT_CONTEXT = ToolDeclaration(
     description=(
         "读取当前项目概览、按播出顺序排列的分集、资产摘要和待处理清单。"
         "清单按脚本、资产、分镜、剪辑排序，reason 说明原因，action 给出建议，target 定位对象。"
-        "用 section 选取部分内容，detail=full 可读完整 project.json。升级失败返回 project_migration_failed。"
+        "用 section 选取部分内容，detail=full 可读完整 project.json。"
     ),
     request_model=ProjectContextRequest,
     migration=READ_CHECK,

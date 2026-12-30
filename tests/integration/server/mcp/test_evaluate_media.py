@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from arcreel_catalog_core import DecisionFacts
 from lib.backends.decision_backends import BinaryAnswer, ChoiceAnswer, DecisionResponse, DecisionUsage, ScoreAnswer
+from lib.infra.env_init import PROJECT_ROOT
 from lib.infra.media_probe import probe_media
 from lib.video_runtime.decision import EffectiveDecisionTarget
 from server.agent_runtime.session_models import build_append_system_prompt
@@ -184,10 +185,23 @@ def test_prompt_only_adds_rework_policy_for_visual_decisions(tmp_path):
             project_name="demo", project_cwd=tmp_path, data_root=tmp_path, locale="zh", decision_target=target
         )
 
+    guidance = ("evaluate_media", "0-100", "auto_selected", "low_confidence", "evaluation_state", "selection_state")
     for target in [None, model(audio_input=True)]:
-        assert "evaluate_media" not in prompt(target)
-    text = prompt(model(image_input=True))
-    assert "evaluate_media" in text
-    assert "0-100" in text
-    assert "inspect_media" in text
-    assert "one autonomous rework per target per user delegation" in text
+        text = prompt(target)
+        assert not any(term in text for term in guidance)
+    for target in [model(image_input=True), model(video_input=True)]:
+        text = prompt(target)
+        assert all(term in text for term in guidance)
+        assert "coverage" in text
+        assert "pending" in text
+        assert "inspect_media" in text
+        assert "one autonomous rework per target per user delegation" in text
+
+
+def test_builtin_profile_does_not_assume_visual_decisions():
+    profile = PROJECT_ROOT / "agent_runtime_profile"
+    agents_md = (profile / "AGENTS.md").read_text(encoding="utf-8")
+    assert "每个目标最多自主返工 1 次" in agents_md
+    for path in [profile / "AGENTS.md", *profile.glob(".agents/skills/*/SKILL*.md")]:
+        text = path.read_text(encoding="utf-8")
+        assert not any(term in text for term in ("evaluate_media", "auto_selected", "low_confidence")), path

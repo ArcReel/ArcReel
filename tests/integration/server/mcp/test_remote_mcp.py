@@ -192,6 +192,7 @@ async def test_mcp_hosts_publish_the_same_risks(remote_projects, remote_server) 
         assert tool.annotations is not None, name
         assert tool.annotations.read_only_hint is not None, name
         assert tool.description
+        assert MIGRATION_FAILURE_CODE not in tool.description, name
     for name, tool in embedded.items():
         assert tool.annotations == external[name].annotations, name
         if name in {"submit_generation", "export_timeline"}:
@@ -220,6 +221,7 @@ async def test_session_rechecks_migration_on_discovery_and_invocation(remote_pro
         for args in ({}, {"section": "pending_items"}, {"section": "assets"}):
             failed = await session.call_tool("get_project_context", args)
             assert failed.structured_content["problem"]["code"] == MIGRATION_FAILURE_CODE
+            assert any(isinstance(block, TextContent) and retry in block.text for block in failed.content)
         repaired = await session.call_tool(retry, {})
         assert not repaired.is_error
         assert retry not in {tool.name for tool in (await session.list_tools()).tools}

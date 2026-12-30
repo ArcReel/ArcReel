@@ -197,38 +197,30 @@ def _project_mode_prompt(project_cwd: Path) -> str:
             'with explicit @[AssetName] mentions, write inline character speech as <say who="Character">line</say>, '
             "and put narrator voice-over in the separate voiceover field. Keep each unit to one speech owner or silent."
         )
-    elif kind == "segments":
-        parts.append(
-            "Generate a storyboard image with image_prompt, then animate it with video_prompt. "
-            f"Bind asset sheets via {skeleton.chars_field}, scenes and props; "
-            "@[Name] in image_prompt only refers to bound sheets and video_prompt describes plain visual motion."
-        )
     else:
         parts.append(
             "Generate a storyboard image with image_prompt, then animate it with video_prompt. "
             f"Bind asset sheets via {skeleton.chars_field}, scenes and props; "
-            '@[Name] in image_prompt only refers to bound sheets and video_prompt places character speech inline as <say who="Character">line</say>.'
+            "@[Name] in image_prompt only refers to bound sheets."
         )
+        if kind != "segments":
+            parts.append('Write character speech inline in video_prompt as <say who="Character">line</say>.')
 
     if content == "ad":
         parts.append(
             "Make a single-episode commercial. The source for episode 1 is the creative brief. Never expand it into "
             "a multi-episode novel. Pace shots to target_duration and match the uploaded product reference images."
         )
+        if kind == "shots":
+            parts.append("Put ad narration in voiceover_text. Leave it empty for dialogue or silent shots.")
     elif kind == "scenes":
-        parts.append(
-            'Place character dialogue inline in video_prompt with <say who="Character">line</say> and put narrator '
-            "voice-over in voiceover. Keep each shot to one speech owner or silent."
-        )
+        parts.append("Put narrator voice-over in voiceover. Keep each shot to one speech owner or silent.")
     elif kind == "segments":
-        parts.append("The narrator reads all of novel_text as voiceover.")
+        parts.append("The narrator reads all of novel_text as voiceover. Describe only visual motion in video_prompt.")
     elif content == "drama":
-        parts.append(
-            'Preserve character dialogue verbatim in source order with <say who="Character">line</say> in unit text, '
-            "and place narrator voice-over in voiceover."
-        )
+        parts.append("Preserve character dialogue verbatim in source order.")
     else:
-        parts.append("Let the narrator lead the story via voiceover. Use one speech owner per unit or keep it silent.")
+        parts.append("Let the narrator lead the story.")
     return "\n".join(parts)
 
 
@@ -249,17 +241,13 @@ def build_append_system_prompt(
     ]
     if decision_target and (decision_target.capabilities.image_input or decision_target.capabilities.video_input):
         parts.append(
-            "Use the 0-100 evaluation score in batch wakeups to prioritize review. Check auto_selected, "
-            "low_confidence and coverage. If evaluation_state or selection_state is pending, check later for free "
-            "with list_resource_versions for project resources or list_materials for freeform materials. "
-            "Use inspect_media for low scores, key plot or product shots and primary assets. Compare identity, "
-            "turnaround orientation and scale with references. Listen to scripted dialogue in the original audio. "
-            "Report unverified audio if only contact sheets are available. Use evaluate_media (may incur charges) only for "
-            "additional questions specific to the shot, such as comparing candidates against product requirements. "
-            "Prefer an existing candidate. Before set_trim, run inspect_media with detect_signals=true, "
-            "review nearby frames and listen to the original audio. "
-            "If paid regeneration is essential, revise the "
-            "prompt or duration and respect session permissions. At most one autonomous rework per target "
+            "Prioritize review by the 0-100 evaluation score in batch wakeups. Check auto_selected, low_confidence "
+            "and coverage. If evaluation_state or selection_state is pending, recheck for free with "
+            "list_resource_versions for project resources or list_materials for freeform materials. "
+            "Use inspect_media for low or missing scores, key plot or product shots and primary assets. "
+            "Reserve evaluate_media (may incur charges) for specific follow-up questions or candidate comparisons. "
+            "Prefer an existing candidate. Before paid regeneration, revise the prompt or duration and respect "
+            "session permissions. At most one autonomous rework per target "
             "per user delegation, including across wakeups and child sessions."
         )
     if mode_prompt := _project_mode_prompt(project_cwd):
