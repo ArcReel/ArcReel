@@ -2,7 +2,7 @@ import { memo } from "react";
 import { AgentWorkGroup } from "./AgentWorkGroup";
 import { Pencil } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { ContentBlock, ImagePayload, Turn } from "@/types";
+import type { ContentBlock, MessageAttachment, Turn } from "@/types";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
 import { Message, MessageContent } from "@/components/ui/message";
@@ -13,7 +13,8 @@ import { ChatImage } from "./ChatImage";
 import { ContentBlockRenderer } from "./ContentBlockRenderer";
 import { MessageEditor } from "./MessageEditor";
 import { TextBlock } from "./TextBlock";
-import { turnImageAttachments, turnPlainText } from "./model/utils";
+import { ChatMedia } from "./ChatMedia";
+import { turnImageAttachments, turnMediaAttachments, turnPlainText } from "./model/utils";
 import { segmentWorkBlocks } from "./model/work-label";
 
 
@@ -26,7 +27,7 @@ interface MessageRowProps {
   submitting?: boolean;
   onStartEdit?: (turnUuid: string, text: string) => void;
   onCancelEdit?: () => void;
-  onSubmitEdit?: (turnUuid: string, text: string, images: ImagePayload[]) => void;
+  onSubmitEdit?: (turnUuid: string, text: string, files: MessageAttachment[]) => void;
 }
 
 export const MessageRow = memo(function MessageRow({
@@ -47,10 +48,11 @@ export const MessageRow = memo(function MessageRow({
       <MessageEditor
         initialText={turnPlainText(turn)}
         initialImages={turnImageAttachments(turn)}
+        initialMedia={turnMediaAttachments(turn)}
         submitting={submitting}
         canSubmit={editable}
         onCancel={() => onCancelEdit?.()}
-        onSubmit={(text, images) => onSubmitEdit?.(turnUuid, text, images)}
+        onSubmit={(text, files) => onSubmitEdit?.(turnUuid, text, files)}
       />
     );
   }
@@ -77,13 +79,14 @@ function UserMessage({ turn, onStartEdit }: { turn: Turn; onStartEdit?: (text: s
   const blocks = turn.content ?? [];
   const text = turnPlainText(turn);
   const time = formatClockTime(turn.timestamp);
+  const media = turnMediaAttachments(turn);
   const images = blocks.flatMap((block) =>
     block.type === "image" && block.source?.data
       ? [`data:${block.source.media_type};base64,${block.source.data}`]
       : [],
   );
   const isAnswer = blocks.some((block) => block.type === "question_answer");
-  const showActions = !isAnswer && (Boolean(text.trim()) || images.length > 0);
+  const showActions = !isAnswer && (Boolean(text.trim()) || images.length > 0 || media.length > 0);
 
   return (
     <Message align="end">
@@ -91,6 +94,7 @@ function UserMessage({ turn, onStartEdit }: { turn: Turn; onStartEdit?: (text: s
         <Bubble variant="tinted" align="end" className="surface-well max-w-[88%] rounded-2xl rounded-br-md text-foreground">
           <BubbleContent>
             <div className="flex flex-col gap-2">
+              <ChatMedia media={media} />
               {images.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
                   {images.map((src, index) => (
@@ -137,6 +141,8 @@ function UserBlock({ block, index }: { block: ContentBlock; index: number }) {
     case "text":
       return block.text?.trim() ? <p className="whitespace-pre-wrap">{block.text}</p> : null;
     case "image":
+    case "audio":
+    case "video":
       return null;
     default:
       return <ContentBlockRenderer block={block} index={index} />;

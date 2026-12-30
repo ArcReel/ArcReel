@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { AttachedImage } from "@/hooks/useImageAttachments";
+import type { ComposerAttachment } from "@/hooks/useImageAttachments";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type {
   AgentSessionConfigPatch,
   ApprovalDecision,
-  ImagePayload,
+  MessageAttachment,
   QueuedMessage,
   QueuedMessageAction,
 } from "@/types";
@@ -55,8 +55,8 @@ export function useAssistantSession(projectName: string | null) {
   }, [projectName, pendingResumeSignals, runtime]);
 
   const sendMessage = useCallback(
-    (content: string, images?: AttachedImage[], draftKey?: string, episodeId?: number, title?: string) =>
-      runtime.actions.sendMessage(projectName, content, t, images, draftKey, episodeId, title),
+    (content: string, files?: ComposerAttachment[], draftKey?: string, episodeId?: number, title?: string) =>
+      runtime.actions.sendMessage(projectName, content, t, files, draftKey, episodeId, title),
     [projectName, runtime, t],
   );
 
@@ -66,8 +66,8 @@ export function useAssistantSession(projectName: string | null) {
   );
 
   const rewriteMessage = useCallback(
-    (anchorEntryUuid: string, content: string, images?: ImagePayload[]) =>
-      runtime.actions.rewriteMessage(projectName, anchorEntryUuid, content, t, images),
+    (anchorEntryUuid: string, content: string, files?: MessageAttachment[]) =>
+      runtime.actions.rewriteMessage(projectName, anchorEntryUuid, content, t, files),
     [projectName, runtime, t],
   );
 

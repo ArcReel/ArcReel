@@ -18,9 +18,10 @@ import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "@/
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from "@/components/ui/input-group";
 import {
   MAX_ATTACHED_IMAGES,
-  useImageAttachments,
-  type AttachedImage,
+  type ComposerAttachment,
 } from "@/hooks/useImageAttachments";
+import { CHAT_FILE_TYPES, isChatFile, useChatAttachments } from "@/hooks/useChatAttachments";
+import { ChatMedia } from "./ChatMedia";
 import { draftRefKey, type DraftRef, hasActiveQueuedMessages, useAssistantStore } from "@/stores/assistant-store";
 import type { AgentSessionConfigPatch, SkillInfo } from "@/types";
 import { voidCall } from "@/utils/async";
@@ -52,7 +53,7 @@ interface AgentComposerProps {
   questionPending?: boolean;
   feedbackId?: string;
   onFeedback?: (id: string, text: string) => void;
-  onSend: (text: string, images?: AttachedImage[]) => Promise<boolean>;
+  onSend: (text: string, files?: ComposerAttachment[]) => Promise<boolean>;
   onInterrupt: () => void;
   onQueueAction: AssistantSessionApi["updateQueuedMessage"];
   onSwitchConfig: (patch: AgentSessionConfigPatch) => Promise<boolean>;
@@ -128,14 +129,14 @@ export function AgentComposer({
   }, []);
 
   const {
-    images,
+    images, media, uploads, count, removeMedia,
     error: attachError,
     isReading,
     addFiles,
     removeImage,
-    removeImages,
+    removeImages, clearMedia,
     invalidatePendingTranscodes,
-  } = useImageAttachments();
+  } = useChatAttachments();
   // 换会话时就地换成该会话的草稿，不重挂输入框（附件区、斜杠菜单等状态跟着组件走）。
   // 附件属于原会话：已完成的移除，转码中的作废，免得解码完成后落进新会话。
   const input = useAssistantStore((s) => s.input);
@@ -146,6 +147,7 @@ export function AgentComposer({
   }
   if (draftKey !== shownDraftKey) {
     setShownDraftKey(draftKey);
+    clearMedia();
     if (images.length > 0) removeImages(images.map((image) => image.id));
     invalidatePendingTranscodes();
   }
@@ -153,7 +155,7 @@ export function AgentComposer({
   const currentSessionId = useAssistantStore((s) => s.currentSessionId);
   const slashSkills = useSlashCommands(slash?.filter ?? null, {
     atStart: text.slice(0, slash?.pos).trim() === "",
-    hasAttachments: images.length > 0 || !!mention.references?.length,
+    hasAttachments: count > 0 || !!mention.references?.length,
     hasSession: Boolean(currentSessionId),
   });
   const slashOpen = slashSkills.length > 0;
@@ -164,8 +166,8 @@ export function AgentComposer({
   const accountChanged = Boolean(sessionConfig?.account_changed);
   const switchBlocked = disabled || running || hasQueuedMessages;
   const switchDisabled = switchBlocked || switchingConfig;
-  const attachDisabled = !!feedbackId || disabled || isReading || images.length >= MAX_ATTACHED_IMAGES;
-  const hasContent = text.trim().length > 0 || (!feedbackId && images.length > 0);
+  const attachDisabled = !!feedbackId || disabled || isReading || count >= MAX_ATTACHED_IMAGES;
+  const hasContent = text.trim().length > 0 || (!feedbackId && count > 0);
   const tooManyImages = images.length > MAX_ATTACHED_IMAGES;
   const canSend = !disabled && hasContent && (feedbackId
     ? !!onFeedback
@@ -206,11 +208,13 @@ export function AgentComposer({
     invalidatePendingTranscodes();
     closeSlash();
     voidCall(
-      onSend(text.trim(), images.length > 0 ? images : undefined).then((accepted) => {
-        if (accepted) removeImages(images.map((image) => image.id));
+      onSend(text.trim(), count ? [...images, ...media.map(({ attachment_id }) => ({ attachment_id }))] : undefined).then((accepted) => {
+        if (!accepted) return;
+        removeImages(images.map((image) => image.id));
+        media.forEach(item => removeMedia(item.attachment_id));
       }),
     );
-  }, [canSend, closeSlash, feedbackId, onFeedback, images, invalidatePendingTranscodes, onSend, removeImages, text]);
+  }, [canSend, closeSlash, count, media, removeMedia, feedbackId, onFeedback, images, invalidatePendingTranscodes, onSend, removeImages, text]);
 
   useImperativeHandle(ref, () => ({ send }), [send]);
 
@@ -307,7 +311,7 @@ export function AgentComposer({
   const handlePaste = (event: React.ClipboardEvent) => {
     if (attachDisabled) return;
     const files = Array.from(event.clipboardData.items)
-      .filter((item) => item.type.startsWith("image/"))
+      .filter((item) => isChatFile(item))
       .map((item) => item.getAsFile())
       .filter((file): file is File => file !== null);
     if (files.length === 0) return;
@@ -325,7 +329,7 @@ export function AgentComposer({
     event.preventDefault();
     setIsDragOver(false);
     if (attachDisabled) return;
-    const files = Array.from(event.dataTransfer.files).filter((file) => file.type.startsWith("image/"));
+    const files = Array.from(event.dataTransfer.files).filter(isChatFile);
     if (files.length > 0) addFiles(files);
   };
 
@@ -387,6 +391,11 @@ export function AgentComposer({
                   </span>
                 ))}
               </InputGroupAddon>
+            )}
+            {!feedbackId && (media.length > 0 || uploads.length > 0) && (
+              <div className="w-full px-2 pt-2">
+                <ChatMedia media={media} uploads={uploads} onRemove={removeMedia} />
+              </div>
             )}
             {hasAttachments && (
               <InputGroupAddon align="block-start">
@@ -453,7 +462,7 @@ export function AgentComposer({
                 </DropdownMenuTrigger>
                 <DropdownMenuContent side="top" align="start">
                   <DropdownMenuItem disabled={attachDisabled} onClick={() => fileInputRef.current?.click()}>
-                    <Paperclip aria-hidden />{images.length >= MAX_ATTACHED_IMAGES ? t("max_images_hint", { count: MAX_ATTACHED_IMAGES }) : t("attach_image")}
+                    <Paperclip aria-hidden />{count >= MAX_ATTACHED_IMAGES ? t("max_attachments_hint", { count: MAX_ATTACHED_IMAGES }) : t("attach_image")}
                   </DropdownMenuItem>
                   <DropdownMenuItem onClick={openReferences}>
                     <AtSign aria-hidden />{t("studio_agent_ref_add")}
@@ -491,7 +500,7 @@ export function AgentComposer({
           ref={fileInputRef}
           type="file"
           multiple
-          accept="image/*"
+          accept={CHAT_FILE_TYPES}
           aria-label={t("upload_attachment_aria")}
           className="hidden"
           onChange={(event) => {

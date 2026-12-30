@@ -1,12 +1,12 @@
 import type { TFunction } from "i18next";
 import { AgentFailureError, API } from "@/api";
-import type { AttachedImage } from "@/hooks/useImageAttachments";
+import type { ComposerAttachment } from "@/hooks/useImageAttachments";
 import { useAppStore } from "@/stores/app-store";
 import { composerDraftKey, hasActiveQueuedMessages } from "@/stores/assistant-store";
 import type {
   AgentSessionConfigPatch,
   ApprovalDecision,
-  ImagePayload,
+  MessageAttachment,
   QueuedMessage,
   QueuedMessageAction,
 } from "@/types";
@@ -22,7 +22,7 @@ import {
   lastEntrySeq,
   parseContextUsage,
   sessionMetaToConfig,
-  toImagePayloads,
+  toMessageAttachments,
 } from "./protocol";
 import type { AssistantSessionLifecycle } from "./session-lifecycle";
 import type { AssistantStoreApi, AssistantStreamController } from "./stream-controller";
@@ -32,7 +32,7 @@ export interface AssistantSessionActions {
     projectName: string | null,
     content: string,
     t: TFunction<"dashboard">,
-    images?: AttachedImage[],
+    files?: ComposerAttachment[],
     draftKey?: string,
     episodeId?: number,
     title?: string,
@@ -48,7 +48,7 @@ export interface AssistantSessionActions {
     anchorEntryUuid: string,
     content: string,
     t: TFunction<"dashboard">,
-    images?: ImagePayload[],
+    files?: MessageAttachment[],
   ) => Promise<boolean>;
   branchFromSummary: (projectName: string | null, t: TFunction<"dashboard">, content?: string) => Promise<boolean>;
   answerQuestion: (
@@ -106,12 +106,12 @@ export function createAssistantSessionActions(deps: {
     projectName: string | null,
     content: string,
     t: TFunction<"dashboard">,
-    images?: AttachedImage[],
+    files?: ComposerAttachment[],
     draftKey?: string,
     episodeId?: number,
     title?: string,
   ): Promise<boolean> => {
-    if ((!content.trim() && (!images || images.length === 0)) || store.getState().sending) {
+    if ((!content.trim() && (!files || files.length === 0)) || store.getState().sending) {
       return false;
     }
 
@@ -121,7 +121,7 @@ export function createAssistantSessionActions(deps: {
     if (draftKey && draftKey !== composerDraftKey(projectName, sessionId)) return false;
     const draft = draftKey ? store.getState().composerDrafts[draftKey] : undefined;
     const engineKind = store.getState().sessionConfig?.engine_kind;
-    const compact = !images?.length && isCompactCommand(content, engineKind);
+    const compact = !files?.length && isCompactCommand(content, engineKind);
     const references = compact ? [] : episodeId === undefined
       ? draft?.references ?? []
       : [{ kind: "episode" as const, episode_id: episodeId }];
@@ -129,8 +129,8 @@ export function createAssistantSessionActions(deps: {
     store.getState().setError(null);
     store.getState().setStartupFailure(null);
 
-    const imagePayload = toImagePayloads(images);
-    const signature = JSON.stringify([projectName, sessionId, content.trim(), imagePayload ?? [], references, title]);
+    const filePayload = toMessageAttachments(files);
+    const signature = JSON.stringify([projectName, sessionId, content.trim(), filePayload ?? [], references, title]);
     const clientKey = failedSend?.signature === signature ? failedSend.clientKey : uid();
 
     const draftConfig = !sessionId ? store.getState().sessionConfig : null;
@@ -138,7 +138,7 @@ export function createAssistantSessionActions(deps: {
 
     try {
       const result = await API.sendAssistantMessage(
-        projectName, content, sessionId, imagePayload, clientKey, sessionConfigArg, references, title,
+        projectName, content, sessionId, filePayload, clientKey, sessionConfigArg, references, title,
       );
 
       const current = operation.isCurrent(sessionId);
@@ -164,7 +164,7 @@ export function createAssistantSessionActions(deps: {
           returnedSessionId,
           content,
           draftConfig,
-          t("image_message_session_title"),
+          files?.some(file => "attachment_id" in file) ? t("chat_media_title") : t("image_message_session_title"),
           undefined,
           title,
         );
@@ -249,11 +249,11 @@ export function createAssistantSessionActions(deps: {
     anchorEntryUuid: string,
     content: string,
     t: TFunction<"dashboard">,
-    images?: ImagePayload[],
+    files?: MessageAttachment[],
   ): Promise<boolean> => {
     const originSessionId = store.getState().currentSessionId;
     if (!projectName || !originSessionId) return false;
-    if (!content.trim() && (!images || images.length === 0)) return false;
+    if (!content.trim() && (!files || files.length === 0)) return false;
     if (store.getState().sending) return false;
 
     const operation = lifecycle.sessionOperation(projectName);
@@ -263,7 +263,7 @@ export function createAssistantSessionActions(deps: {
     store.getState().setError(null);
     store.getState().setStartupFailure(null);
 
-    const signature = JSON.stringify([projectName, originSessionId, anchorEntryUuid, content.trim(), images ?? []]);
+    const signature = JSON.stringify([projectName, originSessionId, anchorEntryUuid, content.trim(), files ?? []]);
     const clientKey = rewriteAttempt?.signature === signature ? rewriteAttempt.clientKey : uid();
     rewriteAttempt = { clientKey, signature };
 
@@ -273,7 +273,7 @@ export function createAssistantSessionActions(deps: {
         originSessionId,
         anchorEntryUuid,
         content,
-        images,
+        files,
         clientKey,
       );
 

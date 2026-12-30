@@ -1,7 +1,7 @@
 import { memo, useCallback, useState, useImperativeHandle, useMemo, type Ref } from "react";
 import { AgentEmptyState } from "./AgentEmptyState";
 import { useTranslation } from "react-i18next";
-import type { ImagePayload, TimelineEntry } from "@/types";
+import type { MessageAttachment, TimelineEntry } from "@/types";
 import { AgentTranscriptSkeleton } from "../shared/StudioSkeleton";
 import {
   MessageScroller,
@@ -33,7 +33,7 @@ export interface AgentMessageListHandle {
 
 interface AgentMessageListProps {
   ref?: Ref<AgentMessageListHandle>;
-  onSubmitEdit?: (turnUuid: string, text: string, images: ImagePayload[]) => void;
+  onSubmitEdit?: (turnUuid: string, text: string, files: MessageAttachment[]) => void;
   onRetryStartup?: () => void;
 }
 
@@ -54,7 +54,7 @@ interface MessageListRowsProps {
   hasQueuedMessages: boolean;
   onStartEdit: (turnUuid: string) => void;
   onCancelEdit: () => void;
-  onSubmitEdit?: (turnUuid: string, text: string, images: ImagePayload[]) => void;
+  onSubmitEdit?: (turnUuid: string, text: string, files: MessageAttachment[]) => void;
 }
 
 function renderRow(

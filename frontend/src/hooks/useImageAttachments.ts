@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { ImagePayload } from "@/types";
+import type { ImagePayload, MediaAttachmentRef } from "@/types";
 import { uid } from "@/utils/id";
 import {
   dataUrlByteLength,
@@ -30,6 +30,8 @@ export interface AttachedImage {
   dataUrl: string;
   mimeType: string;
 }
+
+export type ComposerAttachment = AttachedImage | MediaAttachmentRef;
 
 interface PendingAppendTranscode {
   kind: "append";

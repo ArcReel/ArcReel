@@ -298,3 +298,33 @@ test("Agent composer keeps explicit episode references out of titles and preserv
   })).toBe(0);
   if (original) await permissions.getByRole("button", { name: original, exact: true }).click();
 });
+
+test("Agent stages a WAV, sends only its ID and plays it from history", async ({ page, request }) => {
+  await post(request, `${API}/onboarding/seen`, {});
+  const project = "live-agent-attachments";
+  await post(request, `${API}/projects`, { name: project, title: project, generation_mode: "storyboard" });
+  await post(request, `${API}/agent/agents`, {
+    display_name: "Media test", source_kind: "oauth", engine_kind: "claude_code", is_default: true,
+  });
+  await page.goto(`/app/studio/${project}`);
+  await page.getByTestId("studio-session-new").click();
+  const input = page.getByRole("combobox", { name: "Agent 输入" });
+  await expect(input).toBeVisible();
+  const header = Buffer.from("524946464403000057415645666d74201000000001000100401f0000401f0000010008006461746120030000", "hex");
+  const wav = Buffer.concat([header, Buffer.alloc(800, 128)]);
+  const upload = page.waitForResponse(res => res.url().includes("/assistant/attachments?"));
+  await page.getByLabel("上传图片、音频或视频").setInputFiles({ name: "silence.wav", mimeType: "audio/wav", buffer: wav });
+  const { attachment_id } = await (await upload).json() as { attachment_id: string };
+  await expect(page.getByRole("button", { name: "预览 silence.wav" })).toBeVisible();
+  const sent = page.waitForResponse(res => res.url().endsWith("/assistant/sessions/send"));
+  await input.press("Enter");
+  const response = await sent;
+  expect(response.ok()).toBe(true);
+  expect(response.request().postDataJSON()).toMatchObject({ content: "", images: [], attachments: [{ attachment_id }] });
+  const { session_id } = await response.json() as { session_id: string };
+  await expect(page).toHaveURL(new RegExp(session_id));
+  await page.reload();
+  await page.getByRole("button", { name: "预览 silence.wav" }).click();
+  const audio = page.getByLabel("silence.wav", { exact: true });
+  await expect.poll(() => audio.evaluate(node => (node as HTMLAudioElement).duration)).toBeCloseTo(0.1);
+});

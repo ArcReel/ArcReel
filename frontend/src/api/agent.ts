@@ -7,7 +7,8 @@ import type {
   AgentSessionConfigPatch,
   AgentSessionConfigSwitchResponse,
   AgentSessionDefaultsResponse,
-  ImagePayload,
+  MediaAttachment,
+  MessageAttachment,
   EntriesResponse,
   AcceptedMessageResponse,
   QueuedMessage,
@@ -87,7 +88,45 @@ function isActiveAgentSession(value: unknown): value is ActiveAgentSession {
       || (typeof value.episode_id === "number" && Number.isSafeInteger(value.episode_id) && value.episode_id > 0));
 }
 
+export function messageFiles(files: MessageAttachment[] = []) {
+  const images = files.filter(file => "data" in file);
+  const attachments = files.flatMap(file => "attachment_id" in file ? [{ attachment_id: file.attachment_id }] : []);
+  return attachments.length ? { images, attachments } : { images };
+}
+
 export const agentApi = {
+  uploadAssistantMedia(project: string, sessionId: string | null, file: File, signal: AbortSignal, progress: (percent: number) => void) {
+    const query = new URLSearchParams({ name: file.name });
+    if (sessionId) query.set("session_id", sessionId);
+    return new Promise<MediaAttachment>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", `${API_BASE}${assistantBase(project)}/attachments?${query}`);
+      const options = withAuth({ method: "POST", headers: { "Content-Type": file.type } });
+      new Headers(options.headers).forEach((value, key) => xhr.setRequestHeader(key, value));
+      xhr.responseType = "json";
+      xhr.upload.onprogress = event => {
+        if (event.lengthComputable) progress(Math.round(event.loaded / event.total * 100));
+      };
+      const abort = () => xhr.abort();
+      signal.addEventListener("abort", abort, { once: true });
+      xhr.onloadend = () => signal.removeEventListener("abort", abort);
+      xhr.onload = () => {
+        const item = xhr.response as MediaAttachment | null;
+        if (xhr.status === 200 && item?.attachment_id) resolve(item);
+        else reject(new Error(xhr.statusText));
+      };
+      xhr.onerror = xhr.onabort = () => reject(new Error(xhr.statusText));
+      xhr.send(file);
+    });
+  },
+
+  async previewAssistantMedia(url: string, signal: AbortSignal) {
+    if (!/^\/api\/v1\/projects\/[^/]+\/assistant\/attachments\/[a-f0-9]{32}$/.test(url)) throw new Error("Invalid attachment URL");
+    const response = await fetch(url, withAuth({ signal }));
+    await throwIfNotOk(response, i18n.t("errors:upload_failed"));
+    return response.blob();
+  },
+
   async getMemoryFacts(scope: AgentMemoryScope, options: { signal?: AbortSignal; q?: string } = {}): Promise<MemoryOverview> {
     const query = options.q ? `?q=${encodeURIComponent(options.q)}` : "";
     return apiTransport.request(`${agentMemoryBase(scope)}/facts${query}`, { signal: options.signal });
@@ -186,7 +225,7 @@ export const agentApi = {
     projectName: string,
     content: string,
     sessionId?: string | null,
-    images?: ImagePayload[],
+    files?: MessageAttachment[],
     clientKey?: string,
     sessionConfig?: AgentSessionConfigPatch,
     references?: DraftRef[],
@@ -197,7 +236,7 @@ export const agentApi = {
       title,
       references: references?.length ? references : undefined,
       session_id: sessionId || undefined,
-      images: images || [],
+      ...messageFiles(files),
       client_key: clientKey || undefined,
     };
     if (!sessionId && sessionConfig) {
@@ -242,7 +281,7 @@ export const agentApi = {
     sessionId: string,
     anchorEntryUuid: string,
     content: string,
-    images?: ImagePayload[],
+    files?: MessageAttachment[],
     clientKey?: string
   ): Promise<AcceptedMessageResponse & { origin_session_id: string | null }> {
     return apiTransport.request(
@@ -252,7 +291,7 @@ export const agentApi = {
         body: JSON.stringify({
           anchor_entry_uuid: anchorEntryUuid,
           content,
-          images: images || [],
+          ...messageFiles(files),
           client_key: clientKey || undefined,
         }),
       }
@@ -264,7 +303,7 @@ export const agentApi = {
     sessionId: string,
     content = "",
     anchorEntryUuid?: string,
-    images?: ImagePayload[],
+    files?: MessageAttachment[],
     clientKey?: string
   ): Promise<AcceptedMessageResponse & { origin_session_id: string | null; branch_mode: "summary" }> {
     return apiTransport.request(
@@ -274,7 +313,7 @@ export const agentApi = {
         body: JSON.stringify({
           anchor_entry_uuid: anchorEntryUuid || undefined,
           content,
-          images: images || [],
+          ...messageFiles(files),
           client_key: clientKey || undefined,
         }),
       }

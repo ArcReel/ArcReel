@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Paperclip, TriangleAlert, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { ImagePayload } from "@/types";
+import type { ImagePayload, MediaAttachment, MessageAttachment } from "@/types";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
 import { Message, MessageContent } from "@/components/ui/message";
@@ -10,24 +10,26 @@ import {
   attachmentToImagePayload,
   imagePayloadToAttachment,
   MAX_ATTACHED_IMAGES,
-  useImageAttachments,
 } from "@/hooks/useImageAttachments";
+import { CHAT_FILE_TYPES, isChatFile, useChatAttachments } from "@/hooks/useChatAttachments";
+import { ChatMedia } from "./ChatMedia";
 
 
 interface MessageEditorProps {
   queued?: boolean;
   initialText: string;
   initialImages: ImagePayload[];
+  initialMedia: MediaAttachment[];
   submitting: boolean;
   canSubmit: boolean;
   onCancel: () => void;
-  onSubmit: (text: string, images: ImagePayload[]) => void;
+  onSubmit: (text: string, files: MessageAttachment[]) => void;
 }
 
 export function MessageEditor({
   queued = false,
   initialText,
-  initialImages,
+  initialImages, initialMedia,
   submitting,
   canSubmit,
   onCancel,
@@ -36,13 +38,13 @@ export function MessageEditor({
   const { t } = useTranslation("dashboard");
   const [text, setText] = useState(initialText);
   const {
-    images,
+    images, media, uploads, count, removeMedia,
     error: attachError,
-    isReading: isReadingImages,
+    isReading,
     addFiles,
     removeImage,
     invalidatePendingTranscodes,
-  } = useImageAttachments(() => initialImages.map(imagePayloadToAttachment));
+  } = useChatAttachments(() => initialImages.map(imagePayloadToAttachment), initialMedia);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const isComposingRef = useRef(false);
@@ -54,24 +56,24 @@ export function MessageEditor({
     el.setSelectionRange(el.value.length, el.value.length);
   }, []);
 
-  const hasContent = Boolean(text.trim()) || images.length > 0;
-  const attachDisabled = submitting || isReadingImages || images.length >= MAX_ATTACHED_IMAGES;
+  const hasContent = Boolean(text.trim()) || count > 0;
+  const attachDisabled = submitting || isReading || count >= MAX_ATTACHED_IMAGES;
 
   const submit = useCallback(() => {
-    if (submitting || !canSubmit || !hasContent || isReadingImages) return;
+    if (submitting || !canSubmit || !hasContent || isReading) return;
     invalidatePendingTranscodes();
-    onSubmit(text, images.map(attachmentToImagePayload));
-  }, [text, images, hasContent, isReadingImages, submitting, canSubmit, onSubmit, invalidatePendingTranscodes]);
+    onSubmit(text, [...images.map(attachmentToImagePayload), ...media.map(({ attachment_id }) => ({ attachment_id }))]);
+  }, [text, images, media, hasContent, isReading, submitting, canSubmit, onSubmit, invalidatePendingTranscodes]);
 
   const handlePaste = useCallback((event: React.ClipboardEvent<HTMLTextAreaElement>) => {
     if (attachDisabled) return;
-    const imageFiles = Array.from(event.clipboardData.items)
-      .filter((item) => item.type.startsWith("image/"))
+    const files = Array.from(event.clipboardData.items)
+      .filter((item) => isChatFile(item))
       .map((item) => item.getAsFile())
       .filter((file): file is File => file !== null);
-    if (imageFiles.length === 0) return;
+    if (files.length === 0) return;
     event.preventDefault();
-    addFiles(imageFiles);
+    addFiles(files);
   }, [addFiles, attachDisabled]);
 
   return (
@@ -79,7 +81,13 @@ export function MessageEditor({
       <MessageContent>
         <Bubble variant="tinted" align="end" className="w-full max-w-[85%]">
           <BubbleContent className="w-full">
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-2"
+              onDragOver={event => event.preventDefault()}
+              onDrop={event => {
+                event.preventDefault();
+                if (!attachDisabled) addFiles(Array.from(event.dataTransfer.files));
+              }}>
+              <ChatMedia media={media} uploads={uploads} onRemove={removeMedia} />
               {images.length > 0 && (
                 <div className="flex flex-wrap gap-2 pt-1.5 pr-1.5">
                   {images.map(({ id, dataUrl }, index) => (
@@ -111,8 +119,8 @@ export function MessageEditor({
                   onClick={() => fileInputRef.current?.click()}
                 >
                   <Paperclip data-icon="inline-start" aria-hidden />
-                  {images.length >= MAX_ATTACHED_IMAGES
-                    ? t("max_images_hint", { count: MAX_ATTACHED_IMAGES })
+                  {count >= MAX_ATTACHED_IMAGES
+                    ? t("max_attachments_hint", { count: MAX_ATTACHED_IMAGES })
                     : t("attach_image")}
                 </Button>
                 {attachError && <span role="alert" className="text-xs text-destructive">{attachError}</span>}
@@ -120,7 +128,7 @@ export function MessageEditor({
                   ref={fileInputRef}
                   type="file"
                   multiple
-                  accept="image/*"
+                  accept={CHAT_FILE_TYPES}
                   aria-label={t("upload_attachment_aria")}
                   className="hidden"
                   disabled={submitting}
@@ -166,7 +174,7 @@ export function MessageEditor({
                 <Button variant="outline" size="xs" disabled={submitting} onClick={onCancel}>
                   {t("message_edit_cancel")}
                 </Button>
-                <Button size="xs" disabled={submitting || !canSubmit || !hasContent || isReadingImages} onClick={submit}>
+                <Button size="xs" disabled={submitting || !canSubmit || !hasContent || isReading} onClick={submit}>
                   {queued ? t("queued_message_save") : submitting ? t("message_edit_resending") : t("message_edit_resend")}
                 </Button>
               </div>
