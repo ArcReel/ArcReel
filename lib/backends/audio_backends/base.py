@@ -5,7 +5,15 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Protocol
 
+from lib.backends.audio_profiles import AudioCapabilities
 from lib.backends.audio_profiles import VoiceOption as VoiceOption
+from lib.backends.voice_sources import AudioReferenceClip as AudioReferenceClip
+from lib.backends.voice_sources import DesignedVoice as DesignedVoice
+from lib.backends.voice_sources import PresetVoice as PresetVoice
+from lib.backends.voice_sources import PromptDrivenAudio as PromptDrivenAudio
+from lib.backends.voice_sources import ReferenceVoice as ReferenceVoice
+from lib.backends.voice_sources import VoiceSource as VoiceSource
+from lib.backends.voice_sources import VoiceSourceKind as VoiceSourceKind
 
 
 def audio_format_for(output_path: Path, supported: frozenset[str]) -> str:
@@ -21,15 +29,20 @@ class AudioCapability(StrEnum):
     SPEECH_SPEED = "speech_speed"
 
 
-@dataclass
+@dataclass(frozen=True)
 class AudioSynthesisRequest:
-    """通用语音合成请求。各 Backend 忽略不支持的字段。"""
+    """通用语音合成请求。音色来源和演绎指导按后端能力校验。"""
 
     text: str
     output_path: Path
-    voice: str
+    voice_source: VoiceSource
     language_type: str = "Chinese"
     speed: float | None = None
+    direction: str | None = None
+
+    @property
+    def voice(self) -> str | None:
+        return self.voice_source.voice_id if isinstance(self.voice_source, PresetVoice) else None
 
 
 @dataclass
@@ -63,6 +76,8 @@ class AudioBackend(Protocol):
     @property
     def capabilities(self) -> set[AudioCapability]: ...
 
-    def list_voices(self) -> list[VoiceOption]: ...
+    def audio_capabilities(self) -> AudioCapabilities: ...
+
+    async def list_voices(self) -> list[VoiceOption]: ...
 
     async def synthesize(self, request: AudioSynthesisRequest) -> AudioSynthesisResult: ...

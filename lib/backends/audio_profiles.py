@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from lib.backends.voice_sources import PresetVoice, PromptDrivenAudio, ReferenceVoice, VoiceSource, VoiceSourceKind
 from lib.infra.api_errors import UnprocessableError
 from lib.speech.narration_config import parse_tts_speed
 
@@ -234,30 +235,62 @@ _OPENAI_BY_MODEL: dict[str, tuple[VoiceOption, ...]] = {
 
 
 @dataclass(frozen=True)
-class AudioProfile:
+class AudioCapabilities:
+    supported_voice_sources: frozenset[VoiceSourceKind] = frozenset({VoiceSourceKind.PRESET})
     voices: tuple[VoiceOption, ...] = ()
+    closed_voices: bool = False
+    supports_dynamic_voices: bool = False
     supports_speed: bool = False
-    bounds: tuple[float, float] | None = None
-    closed: bool = False
+    speed_bounds: tuple[float, float] | None = None
+    supports_direction: bool = False
+    supports_paralinguistic_tags: bool = False
+    max_reference_audio_count: int = 0
+    reference_transcript_required: bool = False
+    supports_narration_tts: bool = True
 
     @property
     def first_voice(self) -> str:
         return self.voices[0].id if self.voices else ""
 
     def accepts_voice(self, voice: str) -> bool:
-        return bool(voice.strip()) and (not self.closed or any(item.id == voice for item in self.voices))
-
-    def validate(self, voice: str, speed: float | None) -> None:
         if not voice.strip():
+            return VoiceSourceKind.PROMPT_ONLY in self.supported_voice_sources
+        return VoiceSourceKind.PRESET in self.supported_voice_sources and (
+            not self.closed_voices or any(item.id == voice.strip() for item in self.voices)
+        )
+
+    def validate(
+        self, voice: str | None, speed: float | None, direction: str | None = None
+    ) -> PresetVoice | PromptDrivenAudio:
+        """将旁白配置解析为可合成的来源。角色设计与参考音频走独立的样例入口。"""
+        if not self.supports_narration_tts:
+            raise UnprocessableError("narration_tts_model_invalid")
+        if not (voice or "").strip() and VoiceSourceKind.PROMPT_ONLY not in self.supported_voice_sources:
             raise UnprocessableError("narration_tts_voice_required")
-        if not self.accepts_voice(voice):
+        source = PresetVoice(voice) if voice and voice.strip() else PromptDrivenAudio()
+        self.validate_source(source, speed, direction)
+        return source
+
+    def validate_source(self, source: VoiceSource, speed: float | None = None, direction: str | None = None) -> None:
+        if source.kind not in self.supported_voice_sources:
             raise UnprocessableError("narration_tts_voice_invalid")
+        if isinstance(source, PresetVoice) and not self.accepts_voice(source.voice_id):
+            raise UnprocessableError("narration_tts_voice_invalid")
+        if isinstance(source, ReferenceVoice) and (
+            len(source.clips) > self.max_reference_audio_count
+            or (
+                self.reference_transcript_required and any(not (clip.transcript or "").strip() for clip in source.clips)
+            )
+        ):
+            raise UnprocessableError("narration_tts_voice_invalid")
+        if direction and direction.strip() and not self.supports_direction:
+            raise UnprocessableError("narration_tts_direction_unsupported")
         if speed is not None:
             parsed = parse_tts_speed(speed)
             if parsed is None:
                 raise UnprocessableError("narration_tts_speed_invalid")
-            if self.bounds:
-                minimum, maximum = self.bounds
+            if self.speed_bounds:
+                minimum, maximum = self.speed_bounds
                 if not minimum <= parsed <= maximum:
                     raise UnprocessableError(
                         "narration_tts_speed_out_of_range", speed=parsed, minimum=minimum, maximum=maximum
@@ -266,24 +299,30 @@ class AudioProfile:
 
 def endpoint_profile(
     endpoint: str, model: str, *, official_host: bool = False, custom_provider: bool = False
-) -> AudioProfile:
+) -> AudioCapabilities:
     match endpoint:
         case "dashscope-tts":
-            return AudioProfile(DASHSCOPE_VOICES if model == _QWEN3_TTS_FLASH else ())
+            return AudioCapabilities(voices=DASHSCOPE_VOICES if model == _QWEN3_TTS_FLASH else ())
         case "dashscope-speech-synthesizer":
-            return AudioProfile(voices_for_model(model), True, (0.5, 2.0))
+            return AudioCapabilities(voices=voices_for_model(model), supports_speed=True, speed_bounds=(0.5, 2.0))
         case "grok-tts":
-            return AudioProfile(GROK_VOICES, True, (0.7, 1.5), closed=not custom_provider)
+            return AudioCapabilities(
+                voices=GROK_VOICES, supports_speed=True, speed_bounds=(0.7, 1.5), closed_voices=not custom_provider
+            )
         case "gemini-tts":
             voices = GEMINI_VOICES if model in _VOICE_MODELS else ()
-            return AudioProfile(voices, closed=bool(voices) and not custom_provider)
+            return AudioCapabilities(voices=voices, closed_voices=bool(voices) and not custom_provider)
         case "ark-agent-plan-tts":
-            return AudioProfile(ARK_AGENT_PLAN_VOICES, True, (0.5, 2.0))
+            return AudioCapabilities(voices=ARK_AGENT_PLAN_VOICES, supports_speed=True, speed_bounds=(0.5, 2.0))
         case "minimax-tts":
-            return AudioProfile(MINIMAX_VOICES if model in _T2A_MODELS else (), True, (0.5, 2.0))
+            return AudioCapabilities(
+                voices=MINIMAX_VOICES if model in _T2A_MODELS else (), supports_speed=True, speed_bounds=(0.5, 2.0)
+            )
         case "openai-tts":
-            return AudioProfile(
-                _OPENAI_BY_MODEL.get(model, ()) if official_host else (), True, (0.25, 4.0) if official_host else None
+            return AudioCapabilities(
+                voices=_OPENAI_BY_MODEL.get(model, ()) if official_host else (),
+                supports_speed=True,
+                speed_bounds=(0.25, 4.0) if official_host else None,
             )
         case _:
-            return AudioProfile()
+            return AudioCapabilities()

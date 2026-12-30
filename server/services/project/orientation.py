@@ -31,6 +31,7 @@ from lib.script.storyboard_sequence import get_storyboard_items, group_shots_by_
 from lib.speech.narration_config import (
     NARRATION_DELIVERY_FIELD,
     TTS_BACKEND_FIELD,
+    TTS_DIRECTION_FIELD,
     TTS_SPEED_FIELD,
     TTS_VOICE_FIELD,
 )
@@ -449,11 +450,13 @@ async def _resolve_audio_capabilities(
         NARRATION_DELIVERY_FIELD: project.get(NARRATION_DELIVERY_FIELD),
         TTS_VOICE_FIELD: project.get(TTS_VOICE_FIELD),
         TTS_SPEED_FIELD: project.get(TTS_SPEED_FIELD),
+        TTS_DIRECTION_FIELD: project.get(TTS_DIRECTION_FIELD),
         TTS_BACKEND_FIELD: project.get(TTS_BACKEND_FIELD),
     }
     try:
         target = await AudioRuntime(services.capabilities).resolve(project)
         backend = await assemble_audio(target.spec)
+        voices = await asyncio.wait_for(backend.list_voices(), timeout=10)
     except ModelNotInCatalogError as exc:
         return {
             "configured": False,
@@ -488,7 +491,7 @@ async def _resolve_audio_capabilities(
         "provider_id": target.provider_id,
         "model": backend.model,
         "capabilities": sorted(cap.value for cap in backend.capabilities),
-        "voices": [{"id": v.id, "label": i18n_message(v.label)} for v in backend.list_voices()],
+        "voices": [{"id": v.id, "label": i18n_message(v.label)} for v in voices],
         **base,
     }
 

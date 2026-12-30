@@ -5,6 +5,7 @@ delivery choice, generate subtitle timing, mix audio, submit provider work, or
 own a second stale store beside :mod:`lib.artifacts.artifact_manifest`.
 """
 
+import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -425,6 +426,27 @@ def build_legacy_transition_presentation_basis(presentation: ArtifactBasis, tran
     )
 
 
+_EVENT = (
+    r"(?:笑|大笑|轻笑|笑声|叹气|叹息|停顿|咳嗽|清嗓|喘气|吸气|抽泣|"
+    r"laugh|laughter|sigh|chuckle|gasp|cough|giggle|sob|pause|sniff|yawn|breath|inhale|exhale|clears throat)"
+)
+_EVENT_TAG = re.compile(rf"\[ *{_EVENT} *\]|\( *{_EVENT} *\)|（ *{_EVENT} *）|【 *{_EVENT} *】", re.IGNORECASE)
+
+
+def strip_paralinguistic_tags(text: str) -> str:
+    """只移除成对括号里的已知副语言事件，保留普通注释、段落和未标注的文本。"""
+
+    def separator(match: re.Match[str]) -> str:
+        before, after = text[match.start() - 1 : match.start()], text[match.end() : match.end() + 1]
+        return " " if before.isascii() and before.isalnum() and after.isascii() and after.isalnum() else ""
+
+    cleaned, count = _EVENT_TAG.subn(separator, text)
+    if not count:
+        return text
+    cleaned = re.sub(r"[ \t]+(?=[,.;:!?，。！？、；：]|\n)", "", cleaned)
+    return re.sub(r"[ \t]{2,}", " ", cleaned).strip()
+
+
 def project_subtitle_utterances(
     preparation: SpeechPreparation, *, subtitle_sentences_prepared: bool = False
 ) -> tuple[SubtitleUtteranceEvidence, ...]:
@@ -433,7 +455,7 @@ def project_subtitle_utterances(
     _require_prepared_speech(preparation)
     values: list[SubtitleUtteranceEvidence] = []
     for utterance in preparation.utterances:
-        text = _canonical_text(utterance.text)
+        text = strip_paralinguistic_tags(_canonical_text(utterance.text))
         if not text:
             continue
         values.extend(
@@ -487,5 +509,6 @@ __all__ = [
     "project_character_voice_evidence",
     "project_subtitle_utterances",
     "speech_preparation_gaps",
+    "strip_paralinguistic_tags",
     "with_staged_reference_audio",
 ]

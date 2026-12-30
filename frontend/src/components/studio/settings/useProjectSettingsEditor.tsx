@@ -254,10 +254,11 @@ export function useProjectSettingsEditor({
         throw new Error(t("project_settings_invalid_fields", { tab: t("project_settings_tab_basics") }));
       }
       const patch = buildProjectPatch(value, base, facts, globals);
-      const changesTts = "audio_backend" in patch || "narration_voice" in patch || "narration_speed" in patch;
+      const changesTts = "audio_backend" in patch || "narration_voice" in patch || "narration_speed" in patch || "narration_direction" in patch;
       const narrationProblem = changesTts ? narrationDeliveryProblem(value.narration) : null;
-      if (narrationProblem) {
-        throw new Error(t(narrationProblem === "model" ? "project_tts_model_required" : "project_narration_voice_required"));
+      // 音色是否必填由服务端按模型能力校验。
+      if (narrationProblem === "model") {
+        throw new Error(t("project_tts_model_required"));
       }
 
       // 故事设定先按原值提交，成功后才交付画幅和文件。

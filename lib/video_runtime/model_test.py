@@ -23,8 +23,15 @@ from typing import cast
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_catalog_core import MEDIA_TYPES, MediaType
-from lib.backends.audio_backends.base import AudioSynthesisRequest
-from lib.backends.audio_profiles import endpoint_profile
+from lib.backends.audio_backends.base import (
+    AudioBackend,
+    AudioSynthesisRequest,
+    DesignedVoice,
+    PresetVoice,
+    PromptDrivenAudio,
+    VoiceSource,
+    VoiceSourceKind,
+)
 from lib.backends.connectivity import (
     ConnectivityErrorCode,
     classify_probe_exception,
@@ -48,7 +55,7 @@ from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.infra.api_errors import ApiError, BadGatewayError, NotFoundError
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
-from lib.video_runtime.audio import BuiltinAudioSpec, CustomAudioSpec, assemble_audio, resolve_audio_spec_for_model
+from lib.video_runtime.audio import BuiltinAudioSpec, assemble_audio, resolve_audio_spec_for_model
 from lib.video_runtime.decision import decision_backends
 from lib.video_runtime.text import BuiltinTextSpec, CustomTextSpec, assemble_text, resolve_text_spec_for_model
 
@@ -149,22 +156,19 @@ def _cleanup_staging(staged_dirs: list[Path]) -> None:
         shutil.rmtree(staging, ignore_errors=True)
 
 
-def _select_audio_probe_voice(
-    endpoint: str,
-    model_id: str,
-    voices: list[object],
-    *,
-    custom_provider: bool,
-) -> str | None:
-    if voices:
-        first_id = getattr(voices[0], "id", None)
-        if isinstance(first_id, str) and first_id.strip():
-            return first_id.strip()
-    fallback = _DEFAULT_PROBE_VOICE_BY_ENDPOINT.get(endpoint)
-    if not fallback:
-        return None
-    profile = endpoint_profile(endpoint, model_id, custom_provider=custom_provider)
-    return fallback if profile.accepts_voice(fallback) else None
+async def _audio_probe_source(backend: AudioBackend, endpoint: str) -> VoiceSource | None:
+    profile = backend.audio_capabilities()
+    kinds = profile.supported_voice_sources
+    if VoiceSourceKind.PROMPT_ONLY in kinds:
+        return PromptDrivenAudio()
+    if VoiceSourceKind.PRESET in kinds:
+        voices = await backend.list_voices()
+        voice = voices[0].id if voices else _DEFAULT_PROBE_VOICE_BY_ENDPOINT.get(endpoint)
+        if voice and profile.accepts_voice(voice):
+            return PresetVoice(voice)
+    if VoiceSourceKind.DESIGN in kinds:
+        return DesignedVoice("A calm, clear adult narrator.")
+    return None
 
 
 async def _probe_text_model(
@@ -369,13 +373,8 @@ async def _probe_audio_model(
     staged_dirs: list[Path] = []
     try:
         backend = await assemble_audio(spec)
-        voice = _select_audio_probe_voice(
-            spec.endpoint,
-            model_id,
-            list(backend.list_voices()),
-            custom_provider=isinstance(spec, CustomAudioSpec),
-        )
-        if not voice:
+        source = await asyncio.wait_for(_audio_probe_source(backend, spec.endpoint), timeout=timeout_seconds)
+        if source is None:
             return ModelTestResult(
                 success=False,
                 media_type="audio",
@@ -392,12 +391,12 @@ async def _probe_audio_model(
             provider=spec.provider_id,
             prompt=AUDIO_MODEL_TEST_TEXT,
             purpose=CallPurpose.ENDPOINT_TRIAL,
-            inputs={"voice": voice},
+            inputs={"voice": source.voice_id} if isinstance(source, PresetVoice) else {"voice_source": source.kind},
         ) as call:
             request = AudioSynthesisRequest(
                 text=AUDIO_MODEL_TEST_TEXT,
                 output_path=output_path,
-                voice=voice,
+                voice_source=source,
             )
             result = await asyncio.wait_for(backend.synthesize(request), timeout=timeout_seconds)
             file_ready = await run_noninterruptible_sync(

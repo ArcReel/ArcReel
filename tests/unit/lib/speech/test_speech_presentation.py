@@ -300,3 +300,45 @@ def test_timing_policy_identity_changes_only_derived_bases() -> None:
     assert changed.video.media.evidence == baseline.video.media.evidence
     assert changed.subtitle_basis != baseline.subtitle_basis
     assert changed.presentation_basis != baseline.presentation_basis
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("[笑][叹气]回家[轻笑]吧[停顿]。", "回家吧。"),
+        ("[cough] Hello (sigh)  world (gasp)!", "Hello world!"),
+        ("[sigh] [laugh] (laugh) (chuckle)", ""),
+        ("【叹气】one\n（轻笑）two", "one\ntwo"),
+        ("Wait(sigh)here", "Wait here"),
+        ("I (LAUGH) agree (2024).", "I agree (2024)."),
+        ("《笑》（注：此处省略）[第 1 章] (as noted) (2024)", "《笑》（注：此处省略）[第 1 章] (as noted) (2024)"),
+        ("(laugh] [sigh) (laughter in the hall) [笑容]", "(laugh] [sigh) (laughter in the hall) [笑容]"),
+    ],
+)
+def test_strip_paralinguistic_tags(text: str, expected: str):
+    from lib.speech.speech_artifact_provenance import strip_paralinguistic_tags
+
+    assert strip_paralinguistic_tags(text) == expected
+
+
+def test_only_subtitle_projection_removes_events():
+    from lib.speech.narration_delivery import canonical_narration_text
+
+    original = "[叹气]你好。(laugh)再见！"
+    tagged = _speech(SpeechMode.NARRATOR_VOICEOVER, (None, original), (None, "[笑]"))
+    clean = _speech(SpeechMode.NARRATOR_VOICEOVER, (None, "你好。再见！"))
+    video = _media("v.mp4", kind="v", duration=4)
+
+    def render(speech: SpeechPreparation):
+        return materialize_speech_presentation(
+            speech, variant=POST_PRODUCTION, video=video, provider_audio_enabled=True
+        )
+
+    rendered = render(tagged)
+    assert rendered.subtitle_artifact_dict() == render(clean).subtitle_artifact_dict()
+    assert (
+        rendered.subtitles_srt()
+        == "1\n00:00:00,000 --> 00:00:02,000\n你好。\n\n2\n00:00:02,000 --> 00:00:04,000\n再见！\n"
+    )
+    assert rendered.subtitles_webvtt() == render(clean).subtitles_webvtt()
+    assert canonical_narration_text(tagged) == original + "\n[笑]"

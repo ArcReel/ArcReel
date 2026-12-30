@@ -4,6 +4,7 @@ import { AlertTriangle, AudioLines, Settings2 } from "lucide-react";
 import { enqueueNarration } from "@/actions/generation";
 import { API } from "@/api";
 import { Button } from "@/components/ui/button";
+import { useTtsModelCapabilities } from "@/hooks/useTtsModelCapabilities";
 import { useGenerationEstimate } from "@/hooks/useGenerationEstimate";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -31,11 +32,14 @@ export function useNarrationSetup(enabled = true) {
   const project = useStudioProject();
   const inherit = project?.narration_delivery === "use_tts" && !project.audio_backend;
   const config = useMediaModelConfig(enabled && inherit ? "narration" : null);
+  const backend = inherit ? config?.settings.default_audio_backend : project?.audio_backend;
+  const voice = inherit ? config?.settings.narration_voice : project?.narration_voice;
+  const capabilities = useTtsModelCapabilities(
+    enabled && project?.narration_delivery === "use_tts" && !voice?.trim() ? backend ?? "" : "",
+  );
   if (!project || !enabled || (inherit && config === undefined)) return "loading";
   if (project.narration_delivery !== "use_tts") return "post";
-  const configured = inherit
-    ? config?.settings.default_audio_backend && config.settings.narration_voice?.trim()
-    : project.audio_backend && project.narration_voice?.trim();
+  const configured = backend && (voice?.trim() || capabilities?.supportedVoiceSources.includes("prompt_only"));
   return configured ? "ready" : "setup";
 }
 

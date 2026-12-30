@@ -56,3 +56,11 @@ it("keeps edits made during upload without submitting the same file again", () =
   expect(pendingStyleUpload(merged.value, saved)).toBeNull();
   expect(buildProjectPatch(merged.value, saved, facts, defaults)).toEqual({ style_description: "续写", style: "" });
 });
+
+it("preserves and clears direction with the project narration override", () => {
+  const base = { audio_backend: "custom-1/reader", narration_voice: "Ada" };
+  const directed = form({ ...base, narration_direction: "warmly" });
+  expect(buildProjectPatch(directed, form(base), facts, defaults)).toEqual({ narration_direction: "warmly" });
+  expect(buildProjectPatch(form(base), directed, facts, defaults)).toEqual({ narration_direction: null });
+  expect(buildProjectPatch(form(), directed, facts, defaults)).toEqual({ audio_backend: null });
+});

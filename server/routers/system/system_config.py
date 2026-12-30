@@ -12,23 +12,28 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
+from pathlib import Path
 from typing import Annotated, Any, Literal, TypedDict
 from urllib.parse import urlsplit
 
+import anyio
 import httpx2
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from packaging.version import InvalidVersion, Version
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.app_version import PYPROJECT_PATH, load_app_version
+from lib.backends.audio_backends.base import AudioBackend, AudioSynthesisRequest, VoiceSourceKind
 from lib.backends.generation_type_buckets import (
     BUCKETS_BY_MEDIA_TYPE,
     BucketDimension,
     GenerationTypeBucket,
 )
 from lib.backends.http_status_errors import raise_for_status_redacted
+from lib.backends.providers import CALL_TYPE_AUDIO, CallPurpose
 from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
+from lib.billing.ledger import Ledger
 from lib.catalog import query as catalog
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.catalog.lifecycle import Lifecycle, entry_lifecycle
@@ -44,12 +49,12 @@ from lib.config.service import DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS, ConfigService
 from lib.config.tts import model_profile, patch_global_tts
 from lib.db import async_session_factory, get_async_session
 from lib.i18n import DEFAULT_LOCALE
-from lib.infra.api_errors import ConflictError, UnprocessableError
+from lib.infra.api_errors import ApiError, BadGatewayError, ConflictError, UnprocessableError
 from lib.infra.httpx_shared import get_http_client
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.market.sources import PROXY_PREFIX_SETTING
 from lib.speech.narration_config import parse_tts_backend
-from lib.video_runtime.audio import default_narration_tts
+from lib.video_runtime.audio import assemble_audio, default_narration_tts, resolve_audio_spec_for_model
 from lib.video_runtime.text import inspect_text_model_capabilities, run_text_model_test
 from server.http.auth import reject_embedded_agent
 from server.http.dependencies import get_config_service
@@ -371,6 +376,7 @@ class SystemConfigPatchRequest(BaseModel):
     default_audio_backend: str | None = None
     default_decision_backend: str | None = None
     narration_voice: str | None = None
+    narration_direction: str | None = None
     narration_speed: float | None = None
     market_github_proxy_prefix: str | None = None
     video_generate_audio: bool | None = None
@@ -415,6 +421,9 @@ async def get_system_config(
         "default_audio_backend": all_s.get("default_audio_backend", ""),
         "default_decision_backend": all_s.get("default_decision_backend", ""),
         "narration_voice": all_s.get("narration_voice", "") if all_s.get("default_audio_backend") else "",
+        "narration_direction": (all_s.get("narration_direction") or None)
+        if all_s.get("default_audio_backend")
+        else None,
         "narration_speed": narration_speed if all_s.get("default_audio_backend") else None,
         "video_generate_audio": video_generate_audio,
         "video_poll_timeout_seconds": ConfigService.parse_video_poll_timeout_seconds(
@@ -559,18 +568,21 @@ class NarrationDefaultsResponse(BaseModel):
 
     audio_backend: str | None
     narration_voice: str
+    narration_direction: str | None = None
     narration_speed: float | None
 
 
 @router.get("/system/global-narration-settings", response_model=NarrationDefaultsResponse)
 async def get_narration_defaults() -> NarrationDefaultsResponse:
-    """读取全局配音模型、音色与语速，供项目展示继承值。"""
+    """读取全局配音设置，供项目展示继承值。"""
     try:
-        backend, voice, speed = await default_narration_tts(ConfigResolver(async_session_factory))
+        backend, voice, speed, direction = await default_narration_tts(ConfigResolver(async_session_factory))
         audio_backend: str | None = f"{backend.provider_id}/{backend.model_id}"
     except ValueError:
-        audio_backend, voice, speed = None, "", None
-    return NarrationDefaultsResponse(audio_backend=audio_backend, narration_voice=voice, narration_speed=speed)
+        audio_backend, voice, speed, direction = None, "", None, None
+    return NarrationDefaultsResponse(
+        audio_backend=audio_backend, narration_voice=voice, narration_speed=speed, narration_direction=direction
+    )
 
 
 class TtsVoiceOption(BaseModel):
@@ -579,7 +591,17 @@ class TtsVoiceOption(BaseModel):
 
 
 class TtsModelCapabilitiesResponse(BaseModel):
+    supported_voice_sources: list[VoiceSourceKind]
+    closed_voices: bool
+    supports_dynamic_voices: bool
+    voices_unavailable: bool
     supports_speed: bool
+    speed_bounds: tuple[float, float] | None
+    supports_direction: bool
+    supports_paralinguistic_tags: bool
+    max_reference_audio_count: int
+    reference_transcript_required: bool
+    supports_narration_tts: bool
     voices: list[TtsVoiceOption]
 
 
@@ -587,7 +609,7 @@ class TtsModelCapabilitiesResponse(BaseModel):
 async def get_tts_model_capabilities(
     backend: str, _t: Translator, session: AsyncSession = Depends(get_async_session)
 ) -> TtsModelCapabilitiesResponse:
-    """所选 TTS 模型（``provider/model``）是否把配音语速传给供应商，以及它可选的音色。
+    """读取所选 TTS 模型的能力，只有动态音色目录需要访问供应商。
 
     语速不支持时设置页置灰语速输入。音色的 label 对部分供应商是 lib/i18n 翻译 key，按请求 locale 渲染；
     label 本就是展示名的供应商 _t() 找不到 key 时原样返回。
@@ -601,10 +623,101 @@ async def get_tts_model_capabilities(
         raise
     except ValueError as exc:
         raise UnprocessableError("narration_tts_model_invalid") from exc
+    voices = profile.voices
+    voices_unavailable = False
+    if profile.supports_dynamic_voices:
+        try:
+            audio = await _resolve_settings_audio(*pair)
+            voices = await asyncio.wait_for(audio.list_voices(), timeout=10)
+        except Exception:
+            # 保留静态能力，让用户能重试或手填已有音色。
+            voices_unavailable = True
     return TtsModelCapabilitiesResponse(
+        supported_voice_sources=sorted(profile.supported_voice_sources),
+        closed_voices=profile.closed_voices,
+        supports_dynamic_voices=profile.supports_dynamic_voices,
+        voices_unavailable=voices_unavailable,
         supports_speed=profile.supports_speed,
-        voices=[TtsVoiceOption(id=v.id, label=_t(v.label)) for v in profile.voices],
+        speed_bounds=profile.speed_bounds,
+        supports_direction=profile.supports_direction,
+        supports_paralinguistic_tags=profile.supports_paralinguistic_tags,
+        max_reference_audio_count=profile.max_reference_audio_count,
+        reference_transcript_required=profile.reference_transcript_required,
+        supports_narration_tts=profile.supports_narration_tts,
+        voices=[
+            TtsVoiceOption(id=v.id, label=v.label if profile.supports_dynamic_voices else _t(v.label)) for v in voices
+        ],
     )
+
+
+async def _resolve_settings_audio(provider: str, model: str) -> AudioBackend:
+    try:
+        spec = await resolve_audio_spec_for_model(ConfigResolver(async_session_factory), ProviderModel(provider, model))
+        return await assemble_audio(spec)
+    except ModelNotInCatalogError:
+        raise
+    except ValueError as exc:
+        raise UnprocessableError("narration_tts_model_invalid") from exc
+
+
+class TtsAuditionRequest(BaseModel):
+    provider: str = Field(min_length=1)
+    model: str = Field(min_length=1)
+    voice: str | None = None
+    speed: float | None = Field(default=None, gt=0, allow_inf_nan=False, strict=True)
+    direction: str | None = Field(default=None, max_length=1000)
+    text: str | None = Field(default=None, max_length=200)
+    language_type: str = Field(default="Chinese", min_length=1, max_length=50)
+
+
+@router.post("/system/tts-audition", dependencies=[Depends(reject_embedded_agent)], response_class=Response)
+async def audition_tts(body: TtsAuditionRequest) -> Response:
+    """直接试听草稿，按端点试跑记账。短音频在返回前读完并移除临时目录。"""
+    provider, model = body.provider.strip(), body.model.strip()
+    if not provider or not model or "/" in provider:
+        raise UnprocessableError("narration_tts_model_invalid")
+    backend = await _resolve_settings_audio(provider, model)
+    profile = backend.audio_capabilities()
+    direction = (body.direction or "").strip() or None
+    source = profile.validate(body.voice, body.speed, direction)
+    english = body.language_type.lower().startswith("en")
+    text = (body.text or "").strip() or (
+        "A gentle breeze swept through the trees." if english else "微风吹过树梢，远处传来了清脆的鸟鸣。"
+    )
+    async with anyio.TemporaryDirectory(prefix="arcreel-audition-") as directory:
+        request = AudioSynthesisRequest(
+            text=text,
+            output_path=Path(directory) / "preview.wav",
+            voice_source=source,
+            language_type=body.language_type,
+            speed=body.speed if profile.supports_speed else None,
+            direction=direction,
+        )
+        async with Ledger(session_factory=async_session_factory).record(
+            project_name=None,
+            scope_kind="endpoint_trial",
+            call_type=CALL_TYPE_AUDIO,
+            model=model,
+            provider=provider,
+            prompt=text,
+            purpose=CallPurpose.ENDPOINT_TRIAL,
+            inputs={"voice": request.voice, "parameters": {"speed": request.speed, "direction": direction}},
+        ) as call:
+            try:
+                result = await asyncio.wait_for(backend.synthesize(request), timeout=30)
+                data = await asyncio.to_thread(request.output_path.read_bytes)
+                if data.startswith(b"RIFF") and data[8:12] == b"WAVE":
+                    media_type = "audio/wav"
+                elif data.startswith(b"ID3") or (len(data) >= 2 and data[0] == 0xFF and data[1] & 0xE0 == 0xE0):
+                    media_type = "audio/mpeg"
+                else:
+                    raise BadGatewayError("tts_audition_failed")
+            except ApiError:
+                raise
+            except Exception as exc:
+                raise BadGatewayError("tts_audition_failed") from exc
+            call.success(result)
+    return Response(data, media_type=media_type, headers={"Cache-Control": "no-store"})
 
 
 class TextModelCapabilitiesResponse(BaseModel):

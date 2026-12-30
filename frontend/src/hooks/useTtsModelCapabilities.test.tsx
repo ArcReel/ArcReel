@@ -52,7 +52,7 @@ describe("useTtsModelCapabilities", () => {
     await act(async () => {
       resolveNext?.({ supports_speed: true, voices: [] });
     });
-    expect(result.current).toEqual({ supportsSpeed: true, voices: [] });
+    expect(result.current).toMatchObject({ supportsSpeed: true, voices: [], supportedVoiceSources: ["preset"] });
 
     rerender({ backend: "custom-1/broken" });
     await act(async () => {});

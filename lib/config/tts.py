@@ -4,7 +4,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from lib.backends.audio_profiles import AudioProfile, endpoint_profile
+from lib.backends.audio_profiles import AudioCapabilities, endpoint_profile
 from lib.backends.builtin_endpoints import select_provider_endpoint
 from lib.backends.providers import is_custom_provider, parse_provider_id
 from lib.catalog import query as catalog
@@ -16,15 +16,15 @@ from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.infra.api_errors import UnprocessableError
 from lib.speech.narration_config import parse_tts_backend
 
-TTS_KEYS = ("default_audio_backend", "narration_voice", "narration_speed")
+TTS_KEYS = ("default_audio_backend", "narration_voice", "narration_speed", "narration_direction")
 
 
-def builtin_audio_profile(provider: str, model: str) -> AudioProfile:
+def builtin_audio_profile(provider: str, model: str) -> AudioCapabilities:
     _, endpoint = catalog.callable_model_view(provider, model, "audio", submitted=False)
     return endpoint_profile(select_provider_endpoint(provider, "audio", endpoint), model)
 
 
-async def model_profile(session: AsyncSession, provider: str, model: str) -> AudioProfile:
+async def model_profile(session: AsyncSession, provider: str, model: str) -> AudioCapabilities:
     if not is_custom_provider(provider):
         return builtin_audio_profile(provider, model)
     repo = CustomProviderRepository(session)
@@ -54,9 +54,13 @@ async def patch_global_tts(svc: ConfigService, session: AsyncSession, patch: dic
     if not backend:
         if "default_audio_backend" not in patch:
             raise UnprocessableError("narration_tts_model_required")
-        if (patch.get("narration_voice") or "").strip() or patch.get("narration_speed") is not None:
+        if (
+            (patch.get("narration_voice") or "").strip()
+            or patch.get("narration_speed") is not None
+            or (patch.get("narration_direction") or "").strip()
+        ):
             raise UnprocessableError("narration_tts_clear_conflict")
-        voice, speed = "", None
+        voice, speed, direction = "", None, ""
     else:
         pair = parse_tts_backend(backend)
         if pair is None:
@@ -73,6 +77,7 @@ async def patch_global_tts(svc: ConfigService, session: AsyncSession, patch: dic
         speed = patch.get(
             "narration_speed", ConfigService.parse_narration_speed(saved.get("narration_speed", "")) if same else None
         )
-        profile.validate(voice, speed)
-    for key, value in zip(TTS_KEYS, (backend, voice, "" if speed is None else str(speed)), strict=True):
+        direction = (patch.get("narration_direction", saved.get("narration_direction") if same else None) or "").strip()
+        profile.validate(voice, speed, direction)
+    for key, value in zip(TTS_KEYS, (backend, voice, "" if speed is None else str(speed), direction), strict=True):
         await svc.set_setting(key, value)

@@ -44,8 +44,10 @@ async def test_project_narration_transitions(entry, tmp_path, monkeypatch, db_fa
         await session.commit()
     steps = [
         ({"narration_voice": "solo"}, False, {}),
+        ({"narration_direction": "quietly"}, False, {}),
         ({"narration_speed": 1.2}, False, {}),
         (group, True, group),
+        ({"narration_direction": "quietly"}, False, group),
         ({"narration_speed": 1.1}, True, {**group, "narration_speed": 1.1}),
         ({"narration_speed": None}, True, group),
         ({"narration_speed": 3}, False, group),
@@ -207,3 +209,37 @@ async def test_generation_submission_rejects_invalid_tts_profile_before_enqueue(
     assert agent_result.problem is not None
     assert agent_result.problem.code == expected_code
     assert (await queue.list_tasks(project_name="demo"))["total"] == 0
+
+
+async def test_project_direction_persists_resets_and_can_follow_global(tmp_path, monkeypatch, db_factory):
+    from lib.backends.audio_profiles import AudioCapabilities
+    from lib.backends.voice_sources import VoiceSourceKind
+
+    async def profile(self, provider, model):
+        if model == "reader":
+            return AudioCapabilities(supports_direction=True, supports_dynamic_voices=True)
+        return AudioCapabilities(supported_voice_sources=frozenset({VoiceSourceKind.PROMPT_ONLY}))
+
+    monkeypatch.setattr(ConfigResolver, "audio_model_profile", profile)
+    pm = ProjectManager(tmp_path)
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", narration={"narration_delivery": "use_tts"})
+    url = "/api/v1/projects/demo"
+    with build_projects_client(monkeypatch, pm, session_factory=db_factory) as client:
+        for patch, expected in [
+            (
+                {"audio_backend": "custom-1/reader", "narration_voice": "Ada", "narration_direction": " calmly "},
+                "calmly",
+            ),
+            ({"narration_speed": 1.1}, "calmly"),
+            ({"narration_direction": None}, None),
+            ({"narration_direction": "slowly"}, "slowly"),
+            ({"audio_backend": "custom-1/prompt"}, None),
+        ]:
+            res = client.patch(url, json=patch)
+            assert res.status_code == 200, res.text
+            assert pm.load_project("demo").get("narration_direction") == expected
+        settings = await ConfigResolver(db_factory).resolve_tts_synthesis_settings(pm.load_project("demo"))
+        assert settings.voice_source.kind == VoiceSourceKind.PROMPT_ONLY
+        assert client.patch(url, json={"audio_backend": None}).status_code == 200
+        assert "narration_direction" not in pm.load_project("demo")

@@ -57,7 +57,7 @@ class PatchProjectRequest(BaseModel):
         description=(
             f"创作与模型设置的顶层字段映射，可写字段 {list(PROJECT_SETTINGS)}。"
             "narration_delivery 可独立切换。audio_backend 创建或切换项目配音覆盖，"
-            "可同时传 narration_voice 与 narration_speed。单独传 audio_backend: null 恢复跟随全局。"
+            "可同时传 narration_voice、narration_speed 与 narration_direction。单独传 audio_backend: null 恢复跟随全局。"
         ),
     )
     overview: dict[str, Any] | None = Field(

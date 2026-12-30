@@ -31,9 +31,7 @@ from lib.project.project_summary import ProjectSummaryService
 from lib.prompts.style_templates import is_known_template, resolve_template_prompt
 from lib.script.script_references import annotate_derivative_references
 from lib.speech.narration_config import (
-    TTS_BACKEND_FIELD,
-    TTS_SPEED_FIELD,
-    TTS_VOICE_FIELD,
+    TTS_GROUP_FIELDS,
     NarrationConfigError,
 )
 from lib.speech.speech_rate import SPEECH_RATE_FIELD
@@ -192,7 +190,8 @@ async def create_project(
                     audio_backend=req.audio_backend,
                     narration_voice=req.narration_voice,
                     narration_speed=req.narration_speed,
-                    provided=frozenset(req.model_fields_set & {TTS_BACKEND_FIELD, TTS_VOICE_FIELD, TTS_SPEED_FIELD}),
+                    narration_direction=req.narration_direction,
+                    provided=frozenset(req.model_fields_set & set(TTS_GROUP_FIELDS)),
                 ),
                 resolver=ConfigResolver(async_session_factory),
             )

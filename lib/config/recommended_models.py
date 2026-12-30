@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from lib.backends.audio_profiles import AudioProfile
+from lib.backends.audio_profiles import AudioCapabilities
 from lib.catalog import builtin_models
 from lib.config import pre_upgrade_recommendations
 from lib.config.registry import PROVIDER_REGISTRY
@@ -112,25 +112,26 @@ def auto_fallback_allowed(frozen_marker: str, media_type: str) -> bool:
     return isinstance(unknown, list) and media_type not in unknown
 
 
-def _audio_profile(provider: str, model: str) -> AudioProfile:
+def _audio_profile(provider: str, model: str) -> AudioCapabilities:
     try:
         return builtin_audio_profile(provider, model)
     except ValueError:
-        return AudioProfile()
+        return AudioCapabilities()
 
 
 async def _write_recommendation(
     repo: SystemSettingRepository, media_type: str, provider: str, model: str, *, only_if_empty: bool = False
 ) -> bool:
-    first_voice = _audio_profile(provider, model).first_voice if media_type == "audio" else ""
-    if media_type == "audio":
-        if not first_voice:
+    profile = _audio_profile(provider, model) if media_type == "audio" else None
+    if profile:
+        if not profile.supports_narration_tts or not profile.accepts_voice(profile.first_voice):
             return False
         await repo.lock_audio_group()
     if only_if_empty and _is_set(await repo.get(GLOBAL_DEFAULT_KEYS[media_type])):
         return True
-    if first_voice:
-        await repo.upsert("narration_voice", first_voice)
+    if profile:
+        await repo.upsert("narration_voice", profile.first_voice)
+        await repo.upsert("narration_direction", "")
         await repo.upsert("narration_speed", "")
     await repo.upsert(GLOBAL_DEFAULT_KEYS[media_type], ProviderModel(provider, model).pair_key)
     return True
@@ -149,6 +150,7 @@ async def _complete_frozen_audio_group(repo: SystemSettingRepository) -> None:
     else:
         await repo.delete("narration_voice")
         await repo.delete("narration_speed")
+        await repo.delete("narration_direction")
     await repo.upsert(marker, "1")
 
 

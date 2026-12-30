@@ -18,6 +18,7 @@ import pytest
 
 from lib.backends.audio_backends import AudioSynthesisRequest
 from lib.backends.audio_backends.ark_agent_plan import ArkAgentPlanAudioBackend
+from lib.backends.voice_sources import PresetVoice
 from lib.billing.call_failure import classify_call_failure
 from lib.generation.task_failure import render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
@@ -51,7 +52,7 @@ def _lines(*items: dict) -> list[bytes]:
 
 def _request(tmp_path: Path, *, name: str = "o.wav", **kwargs) -> AudioSynthesisRequest:
     return AudioSynthesisRequest(
-        text="你好世界", output_path=tmp_path / name, voice="zh_female_vv_uranus_bigtts", **kwargs
+        text="你好世界", output_path=tmp_path / name, voice_source=PresetVoice("zh_female_vv_uranus_bigtts"), **kwargs
     )
 
 
@@ -489,7 +490,7 @@ async def test_upstream_text_and_credentials_never_enter_diagnostics(
 
 
 async def test_write_failure_does_not_synthesize_again(tmp_path: Path):
-    request = AudioSynthesisRequest(text="x", output_path=tmp_path / "missing" / "o.wav", voice="v")
+    request = AudioSynthesisRequest(text="x", output_path=tmp_path / "missing" / "o.wav", voice_source=PresetVoice("v"))
     server, _, error = await _synthesize([ScriptedReply(chunks=_lines(_audio(_PCM), _END))] * 2, request)
 
     assert isinstance(error, FileNotFoundError)

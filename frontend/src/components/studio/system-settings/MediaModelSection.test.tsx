@@ -62,6 +62,42 @@ describe("MediaModelSection", () => {
     vi.spyOn(providerModels, "getCustomProviderModels").mockResolvedValue([]);
   });
 
+  it("auditions unsaved settings, refreshes personal voices and stops playback without saving", async () => {
+    const user = userEvent.setup();
+    const model = "custom-2/reader/2";
+    vi.mocked(API.getSystemConfig).mockResolvedValue({
+      options: { ...CONFIG.options, audio_backends: [model] },
+      settings: { ...CONFIG.settings, default_audio_backend: model, narration_voice: "Ada", narration_speed: 1.25 },
+    });
+    const getVoices = vi.spyOn(API, "getTtsModelCapabilities").mockResolvedValue({
+      supports_speed: true, supports_direction: true, supports_dynamic_voices: true, voices: [],
+    });
+    const pending = createDeferred<Blob>();
+    const audition = vi.spyOn(API, "auditionTts").mockReturnValue(pending.promise);
+    const save = vi.spyOn(API, "updateSystemConfig").mockResolvedValue(CONFIG);
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:audition");
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    render(<MediaModelSection />);
+    await user.type(await screen.findByLabelText("演绎指导（可选）"), "calmly");
+    await user.click(screen.getByRole("button", { name: "刷新音色列表" }));
+    await waitFor(() => expect(getVoices).toHaveBeenCalledTimes(2));
+    await user.click(screen.getByRole("button", { name: "试听" }));
+    expect(audition).toHaveBeenCalledWith({
+      provider: "custom-2", model: "reader/2", voice: "Ada", speed: 1.25, direction: "calmly", language_type: "Chinese",
+    }, expect.any(AbortSignal));
+    expect(screen.getByRole("button", { name: "正在合成" })).toBeDisabled();
+    await act(async () => pending.resolve(new Blob(["sample"])));
+    expect(play).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole("button", { name: "停止试听" }));
+    expect(pause).toHaveBeenCalledOnce();
+    expect(revoke).toHaveBeenCalledWith("blob:audition");
+    expect(save).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(save).toHaveBeenCalledWith({ narration_direction: "calmly" });
+  });
+
   it("previews the resolved decision model and saves off independently", async () => {
     const user = userEvent.setup();
     const target = {

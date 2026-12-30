@@ -27,6 +27,7 @@ from lib.backends.audio_backends.dashscope_speech_synthesizer import (
 from lib.backends.audio_backends.openai import OpenAIAudioBackend
 from lib.backends.backend_runtime import VIDEO_POLL_MAX_CONSECUTIVE_FAILURES
 from lib.backends.providers import PROVIDER_DASHSCOPE
+from lib.backends.voice_sources import PresetVoice
 from tests.http_capture import HttpMockRoute, capture_http, only_request, request_json
 from tests.unit.lib.backends.write_cancel_gate import GatedWritePath, WriteGate, cancel_during_write
 
@@ -67,7 +68,9 @@ class TestDashScopeAudioBackend:
             b = DashScopeAudioBackend(api_key="sk", model="qwen3-tts-flash", base_url="https://dashscope.aliyuncs.com")
             out = tmp_path / "o.wav"
             result = await b.synthesize(
-                AudioSynthesisRequest(text="你好世界", output_path=out, voice="Cherry", language_type="Chinese")
+                AudioSynthesisRequest(
+                    text="你好世界", output_path=out, voice_source=PresetVoice("Cherry"), language_type="Chinese"
+                )
             )
 
         submitted = only_request(routes.synthesize)
@@ -111,7 +114,7 @@ class TestDashScopeAudioBackend:
             synth_url=synth_url, download=httpx2.Response(200, content=bytes(streamed))
         ) as routes:
             await backend_cls(api_key="sk").synthesize(
-                AudioSynthesisRequest(text="hi", output_path=out, voice="Cherry")
+                AudioSynthesisRequest(text="hi", output_path=out, voice_source=PresetVoice("Cherry"))
             )
 
         with wave.open(str(out), "rb") as wav:
@@ -139,7 +142,7 @@ class TestDashScopeAudioBackend:
             pytest.raises(ValueError, match="Invalid WAV"),
         ):
             await backend_cls(api_key="sk").synthesize(
-                AudioSynthesisRequest(text="hi", output_path=out, voice="Cherry")
+                AudioSynthesisRequest(text="hi", output_path=out, voice_source=PresetVoice("Cherry"))
             )
 
         assert not out.exists()
@@ -153,7 +156,9 @@ class TestDashScopeAudioBackend:
         ) as routes:
             b = DashScopeAudioBackend(api_key="sk", base_url=host)
             with pytest.raises(httpx2.HTTPStatusError) as ei:
-                await b.synthesize(AudioSynthesisRequest(text="x", output_path=tmp_path / "e.wav", voice="Cherry"))
+                await b.synthesize(
+                    AudioSynthesisRequest(text="x", output_path=tmp_path / "e.wav", voice_source=PresetVoice("Cherry"))
+                )
 
         assert "503" in str(ei.value)
         assert ei.value.response.status_code == 400
@@ -166,7 +171,7 @@ class TestDashScopeAudioBackend:
         ) as routes:
             b = DashScopeAudioBackend(api_key="sk")
             out = tmp_path / "d.wav"
-            await b.synthesize(AudioSynthesisRequest(text="hi", output_path=out, voice="Cherry"))
+            await b.synthesize(AudioSynthesisRequest(text="hi", output_path=out, voice_source=PresetVoice("Cherry")))
 
         assert routes.synthesize.call_count == 1
         assert routes.download.call_count == 2
@@ -177,7 +182,9 @@ class TestDashScopeAudioBackend:
             b = DashScopeAudioBackend(api_key="sk")
             out = tmp_path / "empty.wav"
             with pytest.raises(RuntimeError, match="空内容"):
-                await b.synthesize(AudioSynthesisRequest(text="hi", output_path=out, voice="Cherry"))
+                await b.synthesize(
+                    AudioSynthesisRequest(text="hi", output_path=out, voice_source=PresetVoice("Cherry"))
+                )
 
         assert routes.synthesize.call_count == 1
         assert routes.download.call_count == VIDEO_POLL_MAX_CONSECUTIVE_FAILURES
@@ -191,7 +198,10 @@ class TestDashScopeAudioBackend:
         with _dashscope_audio_routes(download=httpx2.Response(200, content=b"audio-bytes")):
             b = DashScopeAudioBackend(api_key="sk")
             steps = await cancel_during_write(
-                lambda: b.synthesize(AudioSynthesisRequest(text="你好", output_path=out, voice="Cherry")), gate
+                lambda: b.synthesize(
+                    AudioSynthesisRequest(text="你好", output_path=out, voice_source=PresetVoice("Cherry"))
+                ),
+                gate,
             )
 
         assert steps == ["follow-up"]
@@ -203,7 +213,9 @@ class TestDashScopeAudioBackend:
             b = DashScopeAudioBackend(api_key="sk")
             out = tmp_path / "big.wav"
             with pytest.raises(ArtifactTooLargeError):
-                await b.synthesize(AudioSynthesisRequest(text="你好", output_path=out, voice="Cherry"))
+                await b.synthesize(
+                    AudioSynthesisRequest(text="你好", output_path=out, voice_source=PresetVoice("Cherry"))
+                )
 
         assert routes.download.call_count == 1
         assert not out.exists()
@@ -213,7 +225,9 @@ class TestDashScopeAudioBackend:
             b = DashScopeAudioBackend(api_key="sk")
             out = tmp_path / "o.wav"
             with pytest.raises(ArtifactDestinationRejectedError):
-                await b.synthesize(AudioSynthesisRequest(text="你好", output_path=out, voice="Cherry"))
+                await b.synthesize(
+                    AudioSynthesisRequest(text="你好", output_path=out, voice_source=PresetVoice("Cherry"))
+                )
 
         assert routes.download.call_count == 0
         assert not out.exists()
@@ -228,7 +242,10 @@ class TestOpenAIAudioBackend:
             router.post(_OPENAI_SPEECH_URL).mock(return_value=httpx2.Response(200, content=b"RIFFwavbytes"))
             b = OpenAIAudioBackend(api_key="sk", model="tts-1")
             steps = await cancel_during_write(
-                lambda: b.synthesize(AudioSynthesisRequest(text="你好", output_path=out, voice="alloy")), gate
+                lambda: b.synthesize(
+                    AudioSynthesisRequest(text="你好", output_path=out, voice_source=PresetVoice("alloy"))
+                ),
+                gate,
             )
 
         assert steps == ["follow-up"]
@@ -239,10 +256,17 @@ class TestOpenAIAudioBackend:
             route = router.post(_OPENAI_SPEECH_URL).mock(return_value=httpx2.Response(200, content=b"RIFFwavbytes"))
             b = OpenAIAudioBackend(api_key="sk", model="tts-1")
             await b.synthesize(
-                AudioSynthesisRequest(text="hi", output_path=tmp_path / "x.bin", voice="alloy", language_type="Chinese")
+                AudioSynthesisRequest(
+                    text="hi",
+                    output_path=tmp_path / "x.bin",
+                    voice_source=PresetVoice("alloy"),
+                    language_type="Chinese",
+                )
             )
             await b.synthesize(
-                AudioSynthesisRequest(text="hi", output_path=tmp_path / "b.wav", voice="alloy", speed=1.5)
+                AudioSynthesisRequest(
+                    text="hi", output_path=tmp_path / "b.wav", voice_source=PresetVoice("alloy"), speed=1.5
+                )
             )
 
         first, second = [request_json(c.request) for c in route.calls]
@@ -258,7 +282,7 @@ class TestOpenAIAudioBackend:
             b = OpenAIAudioBackend(api_key="sk", model="tts-1")
             out = tmp_path / "empty.wav"
             with pytest.raises(RuntimeError, match="空响应体"):
-                await b.synthesize(AudioSynthesisRequest(text="hi", output_path=out, voice="alloy"))
+                await b.synthesize(AudioSynthesisRequest(text="hi", output_path=out, voice_source=PresetVoice("alloy")))
 
         assert route.call_count == 1
         assert not out.exists()
@@ -269,7 +293,9 @@ class TestOpenAIAudioBackend:
         with capture_http() as router:
             route = router.post(_OPENAI_SPEECH_URL).mock(return_value=httpx2.Response(200, content=b"RIFFwavbytes"))
             b = OpenAIAudioBackend(api_key="sk", model="tts-1")
-            req = AudioSynthesisRequest(text="hi", output_path=tmp_path / "missing-dir" / "o.wav", voice="alloy")
+            req = AudioSynthesisRequest(
+                text="hi", output_path=tmp_path / "missing-dir" / "o.wav", voice_source=PresetVoice("alloy")
+            )
 
             def _boom(_self, _data):
                 raise OSError("Connection timed out")
@@ -292,7 +318,7 @@ class TestOpenAIAudioBackend:
             b = OpenAIAudioBackend(api_key="sk", model="tts-1")
             out = tmp_path / "big.wav"
             with pytest.raises(ArtifactTooLargeError):
-                await b.synthesize(AudioSynthesisRequest(text="hi", output_path=out, voice="alloy"))
+                await b.synthesize(AudioSynthesisRequest(text="hi", output_path=out, voice_source=PresetVoice("alloy")))
 
         assert route.call_count == 1
         assert not out.exists()

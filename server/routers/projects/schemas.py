@@ -96,6 +96,7 @@ class CreateProjectRequest(BaseModel):
     narration_delivery: NarrationDelivery = POST_PRODUCTION
     audio_backend: str | None = None
     narration_voice: str | None = None
+    narration_direction: str | None = None
     narration_speed: float | None = None
 
 
@@ -141,6 +142,7 @@ class UpdateProjectRequest(BaseModel):
     narration_delivery: NarrationDelivery | None = None
     audio_backend: str | None = None
     narration_voice: str | None = None
+    narration_direction: str | None = None
     narration_speed: SpeechRateOverride = None
     speech_rate_units_per_second: SpeechRateOverride = None
     style_template_id: str | None = None

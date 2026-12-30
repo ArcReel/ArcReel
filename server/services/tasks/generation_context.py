@@ -199,7 +199,9 @@ class SubmittedVideoLaneRequest:
 
 @dataclass(frozen=True)
 class AudioLaneRequest:
-    """声明当前任务需要 audio lane（旁白配音）。"""
+    """仅音色列表请求需要拉取动态目录，合成不依赖远端目录。"""
+
+    include_voices: bool = False
 
 
 @dataclass(frozen=True)
@@ -480,7 +482,9 @@ async def resolve_generation_context(
                 provider_model=ProviderModel(audio_target.provider_id, audio_target.model_id),
                 backend_name=audio_backend.name,
                 backend_model=audio_backend.model,
-                voices=tuple(audio_backend.list_voices()),
+                voices=tuple(await asyncio.wait_for(audio_backend.list_voices(), timeout=10))
+                if audio.include_voices
+                else audio_backend.audio_capabilities().voices,
             )
 
     if image_target is not None and image_provider_model is not None:

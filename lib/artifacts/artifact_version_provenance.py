@@ -298,14 +298,16 @@ def _audio_settings(record: Mapping[str, Any]) -> TtsSynthesisSettings:
     model_id = record.get("tts_model_id")
     voice = record.get("tts_voice")
     speed = record.get("tts_speed")
+    direction = record.get("tts_direction")
     if (
         "tts_speed" not in record
         or not isinstance(provider_id, str)
         or not provider_id.strip()
         or not isinstance(model_id, str)
         or not model_id.strip()
-        or not isinstance(voice, str)
-        or not voice.strip()
+        or "tts_voice" not in record
+        or (voice is not None and (not isinstance(voice, str) or not voice.strip()))
+        or (direction is not None and not isinstance(direction, str))
         or (
             speed is not None
             and (isinstance(speed, bool) or not isinstance(speed, (int, float)) or parse_tts_speed(speed) is None)
@@ -317,6 +319,7 @@ def _audio_settings(record: Mapping[str, Any]) -> TtsSynthesisSettings:
         model_id=model_id,
         voice=voice,
         speed=speed,
+        direction=direction,
     )
 
 

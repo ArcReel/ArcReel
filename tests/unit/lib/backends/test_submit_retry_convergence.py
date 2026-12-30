@@ -27,6 +27,7 @@ from lib.backends.image_backends.dashscope import DashScopeImageBackend
 from lib.backends.image_backends.gemini import GeminiImageBackend
 from lib.backends.image_backends.openai import OpenAIImageBackend
 from lib.backends.video_backends.dashscope import DashScopeVideoBackend
+from lib.backends.voice_sources import PresetVoice
 from lib.infra.retry import bind_clock
 from tests.factories import image_bytes
 from tests.fakes import bounded_poll_clock
@@ -221,7 +222,9 @@ class TestSdkSubmitCountsWithoutStacking:
             )
             with pytest.raises(OpenAIAPIStatusError):
                 await backend.synthesize(
-                    AudioSynthesisRequest(text="hello", output_path=tmp_path / "out.mp3", voice="alloy")
+                    AudioSynthesisRequest(
+                        text="hello", output_path=tmp_path / "out.mp3", voice_source=PresetVoice("alloy")
+                    )
                 )
         assert route.call_count == 3
 
@@ -234,7 +237,9 @@ class TestSdkSubmitCountsWithoutStacking:
             )
             with pytest.raises(OpenAIAPIStatusError):
                 await backend.synthesize(
-                    AudioSynthesisRequest(text="hello", output_path=tmp_path / "out.mp3", voice="alloy")
+                    AudioSynthesisRequest(
+                        text="hello", output_path=tmp_path / "out.mp3", voice_source=PresetVoice("alloy")
+                    )
                 )
         assert route.call_count == 1
 
@@ -356,7 +361,7 @@ async def test_audio_body_disconnect_after_success_never_resubmits(tmp_path):
         route = router.post().mock(return_value=httpx2.Response(200, stream=stream))
         with pytest.raises(httpx2.RemoteProtocolError):
             await backend.synthesize(
-                AudioSynthesisRequest(text="hello", output_path=tmp_path / "out.mp3", voice="alloy")
+                AudioSynthesisRequest(text="hello", output_path=tmp_path / "out.mp3", voice_source=PresetVoice("alloy"))
             )
     assert route.call_count == 1
     assert stream.closed
@@ -371,7 +376,9 @@ async def test_sdk_retry_warning_redacts_authorization(tmp_path, caplog):
                 httpx2.Response(200, content=b"audio"),
             ]
         )
-        await backend.synthesize(AudioSynthesisRequest(text="hello", output_path=tmp_path / "out.mp3", voice="alloy"))
+        await backend.synthesize(
+            AudioSynthesisRequest(text="hello", output_path=tmp_path / "out.mp3", voice_source=PresetVoice("alloy"))
+        )
     assert route.call_count == 2
     assert "API 调用异常" in caplog.text
     assert "sk-secret-test-token" not in caplog.text

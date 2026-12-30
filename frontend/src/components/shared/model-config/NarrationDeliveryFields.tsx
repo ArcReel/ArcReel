@@ -5,6 +5,7 @@ import { cn } from "cn";
 import type { NarrationDefaultsResponse } from "@/types";
 import { Input } from "@/components/ui/input";
 import { ModelLifecycleNotice, type ModelLifecycleNotices } from "@/components/shared/model-config/ModelLifecycleNotice";
+import { TtsAudition, NarrationDirection } from "@/components/shared/model-config/TtsAudition";
 import { NarrationVoiceInput } from "@/components/shared/model-config/NarrationVoiceInput";
 import { ProviderModelSelect } from "@/components/shared/model-config/ProviderModelSelect";
 import { useTtsModelCapabilities } from "@/hooks/useTtsModelCapabilities";
@@ -71,6 +72,7 @@ function DeliverySelector({ delivery, onChange }: {
 function NarrationSettingsSource({ value, defaults, onChange }: Pick<Props, "value" | "defaults" | "onChange">) {
   const { t } = useTranslation("dashboard");
   const idBase = useId();
+  const direction = value.override ? value.narrationDirection : defaults?.narration_direction;
   const summary = value.override
     ? [value.audioBackend, value.narrationVoice, value.narrationSpeed]
     : [defaults?.audio_backend, defaults?.narration_voice, defaults?.narration_speed];
@@ -92,6 +94,7 @@ function NarrationSettingsSource({ value, defaults, onChange }: Pick<Props, "val
                     override,
                     audioBackend: override ? defaults?.audio_backend ?? "" : "",
                     narrationVoice: override ? defaults?.narration_voice ?? "" : "",
+                    narrationDirection: override ? defaults?.narration_direction ?? "" : "",
                     narrationSpeed: override ? defaults?.narration_speed ?? null : null,
                   });
                 }}
@@ -112,6 +115,7 @@ function NarrationSettingsSource({ value, defaults, onChange }: Pick<Props, "val
               <dd className="break-words">{summary[i] || "—"}</dd>
             </div>
           ))}
+          {direction && <><dt>{t("tts_direction")}</dt><dd className="break-words">{direction}</dd></>}
         </dl>
       )}
     </>
@@ -124,8 +128,9 @@ export function NarrationDeliveryFields({ defaults, value, onChange, audioBacken
   const voiceId = `${idBase}-voice`;
   const speedId = `${idBase}-speed`;
   const pendingModel = useRef<string | null>(null);
-  const capabilities = useTtsModelCapabilities(value.delivery === "use_tts" ? value.audioBackend : "", (backend, profile) => {
-    if (pendingModel.current !== backend || value.audioBackend !== backend) return;
+  const backend = value.override ? value.audioBackend : defaults?.audio_backend ?? "";
+  const capabilities = useTtsModelCapabilities(value.delivery === "use_tts" ? backend : "", (backend, profile) => {
+    if (!value.override || pendingModel.current !== backend || value.audioBackend !== backend) return;
     pendingModel.current = null;
     const first = profile.voices[0]?.id;
     if (first && !value.narrationVoice) onChange({ ...value, narrationVoice: first });
@@ -135,9 +140,9 @@ export function NarrationDeliveryFields({ defaults, value, onChange, audioBacken
   const changeModel = (audioBackend: string) => {
     if (audioBackend === value.audioBackend) return;
     pendingModel.current = audioBackend;
-    onChange({ ...value, audioBackend, narrationVoice: "", narrationSpeed: null });
+    onChange({ ...value, audioBackend, narrationVoice: "", narrationSpeed: null, narrationDirection: "" });
   };
-  const problem = narrationDeliveryProblem(value);
+  const problem = narrationDeliveryProblem(value, capabilities?.supportedVoiceSources.includes("prompt_only"));
 
   return (
     <div className="flex flex-col gap-4">
@@ -151,6 +156,12 @@ export function NarrationDeliveryFields({ defaults, value, onChange, audioBacken
           onChange(next);
         }}
       />
+      {!value.override && value.delivery === "use_tts" && defaults?.audio_backend && (
+        <div className="flex flex-wrap gap-1.5">
+          <TtsAudition backend={defaults.audio_backend} voice={defaults.narration_voice}
+            speed={defaults.narration_speed} direction={defaults.narration_direction} capabilities={capabilities} readOnly />
+        </div>
+      )}
       {value.override && (value.delivery === "use_tts" || problem) && (
         <>
           <div className="flex flex-col gap-1.5">
@@ -179,18 +190,27 @@ export function NarrationDeliveryFields({ defaults, value, onChange, audioBacken
             <label htmlFor={voiceId} className={FIELD_LABEL_CLS}>
               {t("narration_voice_label")}
             </label>
-            <NarrationVoiceInput
-              id={voiceId}
-              value={value.narrationVoice}
-              onChange={(narrationVoice) => {
-                pendingModel.current = null;
-                onChange({ ...value, narrationVoice });
-              }}
-              voices={voices}
-              aria-invalid={problem === "voice"}
-            />
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="min-w-28 flex-1">
+                <NarrationVoiceInput
+                  id={voiceId}
+                  disabled={capabilities?.supportedVoiceSources.includes("preset") === false}
+                  value={value.narrationVoice}
+                  onChange={(narrationVoice) => {
+                    pendingModel.current = null;
+                    onChange({ ...value, narrationVoice });
+                  }}
+                  voices={voices}
+                  aria-invalid={problem === "voice"}
+                />
+              </div>
+              <TtsAudition backend={value.audioBackend} voice={value.narrationVoice} speed={value.narrationSpeed}
+                direction={value.narrationDirection} capabilities={capabilities} />
+            </div>
             <p className={cn("text-xs", problem === "voice" ? "text-warn" : "text-muted-foreground")}>
-              {problem === "voice"
+              {capabilities?.supportedVoiceSources.includes("preset") === false
+                ? t("tts_no_preset")
+                : problem === "voice"
                 ? t("project_narration_voice_required")
                 : voices.length > 0
                   ? t("project_narration_voice_hint_with_voices")
@@ -204,10 +224,11 @@ export function NarrationDeliveryFields({ defaults, value, onChange, audioBacken
             <Input
               id={speedId}
               type="number"
-              min={0.1}
-              step={0.1}
+              min={capabilities?.speedBounds?.[0] ?? 0.1}
+              max={capabilities?.speedBounds?.[1]}
+              step="any"
               value={value.narrationSpeed ?? ""}
-              disabled={speedDisabled || !value.narrationVoice.trim()}
+              disabled={speedDisabled || problem !== null}
               aria-describedby={`${speedId}-hint`}
               onChange={(e) => {
                 const raw = e.target.value;
@@ -223,6 +244,11 @@ export function NarrationDeliveryFields({ defaults, value, onChange, audioBacken
               {speedDisabled ? t("project_narration_speed_unsupported") : t("narration_speed_hint")}
             </p>
           </div>
+          {capabilities?.supportsDirection && (
+            <NarrationDirection value={value.narrationDirection} onChange={(narrationDirection) =>
+              onChange({ ...value, narrationDirection })
+            } />
+          )}
         </>
       )}
     </div>

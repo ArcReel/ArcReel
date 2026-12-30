@@ -3,7 +3,7 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
-from lib.backends.audio_profiles import AudioProfile
+from lib.backends.audio_profiles import AudioCapabilities
 from lib.catalog import query as catalog
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.config.resolver import ConfigResolver
@@ -12,6 +12,7 @@ from lib.speech.narration_config import (
     NARRATION_DELIVERY_FIELD,
     POST_PRODUCTION,
     TTS_BACKEND_FIELD,
+    TTS_DIRECTION_FIELD,
     TTS_GROUP_FIELDS,
     TTS_SPEED_FIELD,
     TTS_VOICE_FIELD,
@@ -29,6 +30,7 @@ class NarrationSettingsInput:
     delivery: NarrationDelivery = POST_PRODUCTION
     audio_backend: str | None = None
     narration_voice: str | None = None
+    narration_direction: str | None = None
     narration_speed: float | None = None
     provided: frozenset[str] = frozenset()
 
@@ -54,7 +56,7 @@ async def new_project_narration_fields(value: NarrationSettingsInput, *, resolve
     fields: dict[str, object] = {NARRATION_DELIVERY_FIELD: value.delivery}
     patch = {key: getattr(value, key) for key in value.provided}
     backend = patch.get(TTS_BACKEND_FIELD)
-    profile = AudioProfile()
+    profile = AudioCapabilities()
     if backend:
         provider, model = validate_tts_backend(backend).split("/", 1)
         profile = await resolver.audio_model_profile(provider, model)
@@ -63,7 +65,7 @@ async def new_project_narration_fields(value: NarrationSettingsInput, *, resolve
 
 
 def apply_project_tts_patch(
-    project: dict, patch: Mapping[str, object], profile_for: Callable[[str, str], AudioProfile]
+    project: dict, patch: Mapping[str, object], profile_for: Callable[[str, str], AudioCapabilities]
 ) -> None:
     if not any(k in patch for k in TTS_GROUP_FIELDS):
         return
@@ -77,7 +79,7 @@ def apply_project_tts_patch(
             raise NarrationConfigError("narration_tts_model_required")
         raw_voice = patch.get(TTS_VOICE_FIELD)
         has_voice = bool(raw_voice.strip()) if isinstance(raw_voice, str) else raw_voice is not None
-        if has_voice or patch.get(TTS_SPEED_FIELD) is not None:
+        if has_voice or patch.get(TTS_SPEED_FIELD) is not None or patch.get(TTS_DIRECTION_FIELD):
             raise NarrationConfigError("narration_tts_clear_conflict")
         for key in TTS_GROUP_FIELDS:
             project.pop(key, None)
@@ -92,7 +94,13 @@ def apply_project_tts_patch(
     speed = parse_tts_speed(raw_speed)
     if raw_speed is not None and speed is None:
         raise NarrationConfigError("narration_tts_speed_invalid")
-    profile.validate(voice, speed)
+    raw_direction = patch.get(TTS_DIRECTION_FIELD, project.get(TTS_DIRECTION_FIELD) if same else None)
+    direction = raw_direction.strip() if isinstance(raw_direction, str) else ""
+    profile.validate(voice, speed, direction)
+    if direction:
+        project[TTS_DIRECTION_FIELD] = direction
+    else:
+        project.pop(TTS_DIRECTION_FIELD, None)
     project.update({TTS_BACKEND_FIELD: normalized, TTS_VOICE_FIELD: voice})
     if speed is None:
         project.pop(TTS_SPEED_FIELD, None)

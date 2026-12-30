@@ -476,6 +476,33 @@ class TestExecuteTtsTask:
         assert latest["tts_voice"] == "Cherry"
         assert adapter.get_entry(ArtifactKey.episode_audio(1, "E1S01")) == prior_entry
 
+    async def test_frozen_direction_and_tags_reach_synthesis_and_history(self, tts_env):
+        from lib.backends.voice_sources import PresetVoice
+
+        pm, _project_path, gen = tts_env
+        script = pm.load_script("demo", "episode_1.json")
+        text = "[叹气]天色不早了。(laugh)"
+        script["segments"][0]["novel_text"] = text
+        pm.save_script("demo", script, "episode_1.json")
+        await generation_tasks.execute_tts_task(
+            "demo",
+            "E1S01",
+            {
+                "script_file": "episode_1.json",
+                "tts_settings": {
+                    "audio_backend": "dashscope/qwen3-tts-flash",
+                    "narration_voice": "Ada",
+                    "narration_direction": "warmly",
+                },
+            },
+        )
+        call = gen.audio_calls[0]
+        assert call["voice_source"] == PresetVoice("Ada")
+        assert call["text"] == text
+        assert call["direction"] == "warmly"
+        latest = gen.versions.get_versions("audio", "E1S01")["versions"][-1]
+        assert latest["tts_direction"] == "warmly"
+
     async def test_reference_video_unit_uses_its_own_narrator_text_and_manifest_key(self, tts_env):
         pm, project_path, gen = tts_env
         _update_project(project_path, content_mode="ad", generation_mode="reference_video", target_duration=30)

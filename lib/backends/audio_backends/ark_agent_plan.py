@@ -30,7 +30,7 @@ from lib.backends.audio_backends.base import (
     AudioSynthesisResult,
     VoiceOption,
 )
-from lib.backends.audio_profiles import endpoint_profile
+from lib.backends.audio_profiles import AudioCapabilities, endpoint_profile
 from lib.backends.backend_runtime import submit_post
 from lib.backends.providers import PROVIDER_ARK_AGENT_PLAN
 from lib.backends.transport_layer import TransportLayer
@@ -212,11 +212,14 @@ class ArkAgentPlanAudioBackend:
     def capabilities(self) -> set[AudioCapability]:
         return {AudioCapability.TEXT_TO_SPEECH, AudioCapability.SPEECH_SPEED}
 
-    def list_voices(self) -> list[VoiceOption]:
-        return list(endpoint_profile("ark-agent-plan-tts", self._model).voices)
+    def audio_capabilities(self) -> AudioCapabilities:
+        return endpoint_profile("ark-agent-plan-tts", self._model)
+
+    async def list_voices(self) -> list[VoiceOption]:
+        return list(self.audio_capabilities().voices)
 
     async def synthesize(self, request: AudioSynthesisRequest) -> AudioSynthesisResult:
-        endpoint_profile("ark-agent-plan-tts", self._model).validate(request.voice, request.speed)
+        self.audio_capabilities().validate_source(request.voice_source, request.speed, request.direction)
         upstream_format, wrap_wav = _format_for(request.output_path)
         try:
             artifact, billed_characters = await self._request_speech(request, upstream_format, wrap_wav)

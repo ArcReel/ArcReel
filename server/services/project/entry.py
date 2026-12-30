@@ -33,7 +33,7 @@ from lib.script.source_loader import (
     SourceDecodeError,
     UnsupportedFormatError,
 )
-from lib.speech.narration_config import POST_PRODUCTION, NarrationConfigError, NarrationDelivery
+from lib.speech.narration_config import POST_PRODUCTION, TTS_GROUP_FIELDS, NarrationConfigError, NarrationDelivery
 from lib.telemetry.project_events import record_project_event
 from server.services.project.narration_settings import NarrationSettingsInput, new_project_narration_fields
 from server.services.project.source_import import (
@@ -91,11 +91,12 @@ class CreateProjectToolRequest(BaseModel):
     )
     audio_backend: str | SkipJsonSchema[None] = Field(
         default=None,
-        description="TTS 模型，形如 provider/model；省略配音三项时整组跟随全局",
+        description="TTS 模型，形如 provider/model；省略配音设置时整组跟随全局",
     )
     narration_voice: str | SkipJsonSchema[None] = Field(
         default=None, description="旁白音色 id；选择模型后可指定音色，省略取该模型首个建议音色"
     )
+    narration_direction: str | None = Field(default=None, description="可选的旁白演绎指导，仅支持该能力的模型可用")
     narration_speed: float | None = Field(
         default=None,
         description="配音语速倍率（正数）；项目覆盖中省略或传 null 表示使用供应商默认语速",
@@ -204,7 +205,8 @@ async def create_project(
                 audio_backend=value.audio_backend,
                 narration_voice=value.narration_voice,
                 narration_speed=value.narration_speed,
-                provided=frozenset(value.model_fields_set & {"audio_backend", "narration_voice", "narration_speed"}),
+                narration_direction=value.narration_direction,
+                provided=frozenset(value.model_fields_set & set(TTS_GROUP_FIELDS)),
             ),
             resolver=services.capabilities,
         )

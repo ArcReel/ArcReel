@@ -127,7 +127,7 @@ async def test_same_endpoint_unknown_model_lists_no_voices(
         ]
     assert known.status_code == unknown.status_code == 200
     assert known_voice in [v["id"] for v in known.json()["voices"]]
-    assert unknown.json() == {"supports_speed": known.json()["supports_speed"], "voices": []}
+    assert unknown.json() == {**known.json(), "voices": []}
 
 
 async def test_discovered_model_requires_voice_before_pinning_the_group(db_factory, tts_config_client, monkeypatch):
@@ -214,3 +214,176 @@ async def test_atomic_audio_group_transitions(tts_config_client):
     assert (await patch(narration_voice="my-cloned-voice")).status_code == 200
     cleared = (await patch(default_audio_backend=None)).json()["settings"]
     assert (cleared["default_audio_backend"], cleared["narration_voice"], cleared["narration_speed"]) == ("", "", None)
+
+
+async def test_audition_sends_unsaved_model_and_tags_without_pinning_settings(db_factory, tts_config_client):
+    import io
+    import wave
+
+    from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+    from tests.http_capture import only_request, request_json
+
+    async with db_factory() as session:
+        provider = await CustomProviderRepository(session).create_provider(
+            display_name="Audition",
+            discovery_format="openai",
+            base_url="https://tts.example.com/v1",
+            api_key="test",
+            models=[{"model_id": "reader/2", "display_name": "Reader", "endpoint": "openai-tts", "is_enabled": True}],
+        )
+        await session.commit()
+        provider_id = provider.provider_id
+    sample = io.BytesIO()
+    with wave.open(sample, "wb") as w:
+        w.setparams((1, 2, 16000, 0, "NONE", "NONE"))
+        w.writeframes(bytes(3200))
+    settings = "/api/v1/system/config"
+    url = "/api/v1/system/tts-audition"
+    before = (await tts_config_client.get(settings)).json()["settings"]
+    draft = {
+        "provider": provider_id,
+        "model": "reader/2",
+        "voice": " Ada ",
+        "speed": 1.25,
+        "text": "[叹气]你好 (laugh)",
+    }
+    with capture_http() as router:
+        post = router.post("https://tts.example.com/v1/audio/speech").mock(
+            return_value=httpx2.Response(200, content=sample.getvalue(), headers={"Content-Type": "audio/wav"})
+        )
+        for invalid in (
+            {"voice": " "},
+            {"speed": -1},
+            {"direction": "calm"},
+            {"text": "x" * 201},
+            {"model": "missing"},
+        ):
+            rejected = await tts_config_client.post(url, json={**draft, **invalid})
+            assert rejected.status_code == 422, rejected.text
+        response = await tts_config_client.post(url, json=draft)
+        assert response.status_code == 200, response.text
+        assert request_json(only_request(post)) == {
+            "model": "reader/2",
+            "input": draft["text"],
+            "voice": "Ada",
+            "speed": 1.25,
+            "response_format": "wav",
+        }
+    assert response.headers["content-type"] == "audio/wav"
+    assert response.content == sample.getvalue()
+    assert (await tts_config_client.get(settings)).json()["settings"] == before
+
+
+async def test_dynamic_voices_refresh_and_audition_cleanup(db_factory, tts_config_client, monkeypatch):
+    import asyncio
+
+    from lib.backends.audio_backends import AudioCapabilities, AudioSynthesisResult, VoiceOption
+    from lib.config import tts
+    from lib.config.resolver import ConfigResolver
+    from tests.fakes import write_backend_output
+
+    caps = AudioCapabilities(supports_dynamic_voices=True, supports_direction=True, supports_paralinguistic_tags=True)
+    requests = []
+
+    class DynamicBackend:
+        calls = 0
+
+        def audio_capabilities(self):
+            return caps
+
+        async def list_voices(self):
+            self.calls += 1
+            if self.calls == 2:
+                raise TimeoutError()
+            return [VoiceOption(str(self.calls), "Personal")]
+
+        async def synthesize(self, request):
+            requests.append(request)
+            await write_backend_output(request.output_path, b"ID3audio" if len(requests) == 1 else b"")
+            return AudioSynthesisResult("custom-9", "reader", request.text, request.output_path)
+
+    backend = DynamicBackend()
+
+    async def resolve(provider, model):
+        assert (provider, model) == ("custom-9", "reader")
+        return backend
+
+    async def model_profile(session, provider, model):
+        return caps
+
+    monkeypatch.setattr(system_config, "_resolve_settings_audio", resolve)
+    monkeypatch.setattr(system_config, "model_profile", model_profile)
+    monkeypatch.setattr(tts, "model_profile", model_profile)
+    for count in (1, 2, 3):
+        res = await tts_config_client.get(
+            "/api/v1/system/tts-model-capabilities", params={"backend": "custom-9/reader"}
+        )
+        assert res.status_code == 200
+        assert res.json()["supports_direction"]
+        assert res.json()["supports_paralinguistic_tags"]
+        assert res.json()["voices_unavailable"] is (count == 2)
+        assert res.json()["voices"] == ([] if count == 2 else [{"id": str(count), "label": "Personal"}])
+    for status in (200, 502):
+        res = await tts_config_client.post(
+            "/api/v1/system/tts-audition",
+            json={
+                "provider": "custom-9",
+                "model": "reader",
+                "voice": "3",
+                "language_type": "English",
+                "direction": " warmly ",
+            },
+        )
+        assert res.status_code == status, res.text
+        if status == 200:
+            assert res.headers["content-type"] == "audio/mpeg"
+        assert requests[-1].direction == "warmly"
+        assert requests[-1].text.isascii()
+        assert not await asyncio.to_thread(requests[-1].output_path.parent.exists)
+    patch = {"default_audio_backend": "custom-9/reader", "narration_voice": "3", "narration_direction": " softly "}
+    saved = await tts_config_client.patch("/api/v1/system/config", json=patch)
+    assert saved.json()["settings"]["narration_direction"] == "softly"
+    inherited = await ConfigResolver(db_factory).resolve_tts_synthesis_settings({"narration_delivery": "use_tts"})
+    assert inherited.direction == "softly"
+    cleared = await tts_config_client.patch("/api/v1/system/config", json={"default_audio_backend": None})
+    assert cleared.json()["settings"]["narration_direction"] is None
+
+
+@pytest.mark.parametrize("kind", ["prompt_only", "design"])
+async def test_model_probe_without_a_preset(kind, db_factory, monkeypatch):
+    from lib.backends.audio_backends import AudioCapabilities, AudioSynthesisResult, VoiceSourceKind
+    from lib.config.resolver import ConfigResolver
+    from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+    from lib.video_runtime import model_test
+    from tests.fakes import write_backend_output
+
+    class Probe:
+        model = "probe"
+
+        def audio_capabilities(self):
+            return AudioCapabilities(
+                supported_voice_sources=frozenset({VoiceSourceKind(kind)}), supports_narration_tts=False
+            )
+
+        async def synthesize(self, request):
+            assert request.voice_source.kind.value == kind
+            await write_backend_output(request.output_path, b"audio")
+            return AudioSynthesisResult("custom-1", self.model, request.text, request.output_path)
+
+    async def assemble(spec):
+        return Probe()
+
+    monkeypatch.setattr(model_test, "assemble_audio", assemble)
+    async with db_factory() as session:
+        provider = await CustomProviderRepository(session).create_provider(
+            display_name="Test",
+            discovery_format="openai",
+            base_url="https://tts.example.com/v1",
+            api_key="test",
+            models=[{"model_id": "probe", "display_name": "Probe", "endpoint": "openai-tts", "is_enabled": True}],
+        )
+        await session.commit()
+        result = await model_test.run_saved_model_test(
+            provider.provider_id, "probe", session, ConfigResolver(db_factory), lambda key, **kwargs: key
+        )
+        assert result.success, result

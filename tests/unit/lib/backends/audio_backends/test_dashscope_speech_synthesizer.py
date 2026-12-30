@@ -18,6 +18,7 @@ from lib.backends.audio_backends.dashscope_speech_synthesizer import (
     voices_for_model,
 )
 from lib.backends.endpoint_prefill import infer_endpoint, infer_media_type
+from lib.backends.voice_sources import PresetVoice
 from tests.http_capture import HttpMockRoute, capture_http, only_request, request_json
 
 _HOST = "https://dashscope.aliyuncs.com"
@@ -61,7 +62,10 @@ def _routes(
 
 def _request(tmp_path: Path, *, name: str = "o.wav", speed: float | None = None) -> AudioSynthesisRequest:
     return AudioSynthesisRequest(
-        text="我家的后面有一个很大的花园。", output_path=tmp_path / name, voice="longanhuan_v3.1", speed=speed
+        text="我家的后面有一个很大的花园。",
+        output_path=tmp_path / name,
+        voice_source=PresetVoice("longanhuan_v3.1"),
+        speed=speed,
     )
 
 
@@ -194,10 +198,12 @@ class TestCustomProviderEndpoint:
         assert [r.name for r in spec.requests] == ["generate"]
         return spec.build_backend(cast("Any", provider), "qwen-audio-3.1-tts-plus", overrides or {})
 
-    def test_wraps_this_backend_with_model_voices(self):
+    async def test_wraps_this_backend_with_model_voices(self):
         backend = self._build()
         assert backend.capabilities == {AudioCapability.TEXT_TO_SPEECH, AudioCapability.SPEECH_SPEED}
-        assert [v.id for v in backend.list_voices()] == [v.id for v in voices_for_model("qwen-audio-3.1-tts-plus")]
+        assert [v.id for v in await backend.list_voices()] == [
+            v.id for v in voices_for_model("qwen-audio-3.1-tts-plus")
+        ]
 
     async def test_path_override_applies_to_speech_synthesizer_request(self, tmp_path: Path):
         backend = self._build({"generate": "/proxy/tts"})

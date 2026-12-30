@@ -16,7 +16,7 @@ from lib.backends.audio_backends.base import (
     VoiceOption,
     audio_format_for,
 )
-from lib.backends.audio_profiles import endpoint_profile
+from lib.backends.audio_profiles import AudioCapabilities, endpoint_profile
 from lib.backends.backend_runtime import SYNC_SUBMIT_TIMEOUT_SECONDS, submit_post
 from lib.backends.minimax_shared import minimax_headers, minimax_text_base_url, resolve_minimax_api_key
 from lib.backends.providers import PROVIDER_MINIMAX
@@ -81,11 +81,14 @@ class MiniMaxAudioBackend:
     def capabilities(self) -> set[AudioCapability]:
         return {AudioCapability.TEXT_TO_SPEECH, AudioCapability.SPEECH_SPEED}
 
-    def list_voices(self) -> list[VoiceOption]:
-        return list(endpoint_profile("minimax-tts", self._model).voices)
+    def audio_capabilities(self) -> AudioCapabilities:
+        return endpoint_profile("minimax-tts", self._model)
+
+    async def list_voices(self) -> list[VoiceOption]:
+        return list(self.audio_capabilities().voices)
 
     async def synthesize(self, request: AudioSynthesisRequest) -> AudioSynthesisResult:
-        endpoint_profile("minimax-tts", self._model).validate(request.voice, request.speed)
+        self.audio_capabilities().validate_source(request.voice_source, request.speed, request.direction)
         audio = await self._request_speech(request)
         await run_noninterruptible_sync(request.output_path.write_bytes, audio)
         logger.info("MiniMax 语音合成完成: %s", request.output_path)

@@ -428,6 +428,7 @@ async def test_editable_bundle_contains_exact_selected_media_model_and_subtitles
             "presentation.json",
             "subtitles.json",
             "subtitles.vtt",
+            "subtitles.srt",
         }
         model = json.loads(archive.read("presentation.json"))
         assert model["selection"] == "current"
@@ -436,6 +437,7 @@ async def test_editable_bundle_contains_exact_selected_media_model_and_subtitles
         assert model["narration_audio"]["duration_microseconds"] == 4_500_000
         assert archive.read("media/video.mp4") == video_before
         assert archive.read("media/narration.wav") == audio_before
+        assert "00:00:00,000 --> 00:00:04,500" in archive.read("subtitles.srt").decode("utf-8")
         assert "00:00:00.000 --> 00:00:04.500" in archive.read("subtitles.vtt").decode("utf-8")
     assert (project_path / "videos" / "scene_E1S01.mp4").read_bytes() == video_before
     assert (project_path / "audio" / "segment_E1S01.wav").read_bytes() == audio_before

@@ -173,9 +173,9 @@ async def assemble_audio(spec: AudioAssemblySpec) -> AudioBackend:
     return await asyncio.to_thread(_build_audio, spec)
 
 
-async def default_narration_tts(resolver: ConfigResolver) -> tuple[ProviderModel, str, float | None]:
+async def default_narration_tts(resolver: ConfigResolver) -> tuple[ProviderModel, str, float | None, str | None]:
     """读取当前全局旁白配音组。"""
     async with resolver.session(snapshot_settings=True) as r:
         identity = await AudioRuntime(r).read_identity(None)
-        voice, speed = await r.narration_defaults()
-        return identity, voice, speed
+        voice, speed, direction = await r.narration_defaults()
+        return identity, voice, speed, direction

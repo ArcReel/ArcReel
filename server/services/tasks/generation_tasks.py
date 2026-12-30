@@ -49,6 +49,7 @@ from lib.artifacts.visual_artifact_provenance import (
     project_basis_records_asset_names,
     project_basis_style_description,
 )
+from lib.backends.voice_sources import PresetVoice
 from lib.config.resolver import video_bucket_for_generation_mode
 from lib.config.service import DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS
 from lib.db.base import DEFAULT_USER_ID
@@ -601,8 +602,6 @@ async def execute_tts_task(
         if isinstance(frozen, dict)
         else await ConfigResolver(async_session_factory).resolve_tts_synthesis_settings(project, validate_profile=False)
     )
-    voice = settings.voice
-    speed = settings.speed
     ctx = await resolve_generation_context(
         project_name,
         None,
@@ -651,6 +650,7 @@ async def execute_tts_task(
                 tts_provider_id=settings.provider_id,
                 tts_model_id=settings.model_id,
                 tts_voice=settings.voice,
+                tts_direction=settings.direction,
                 tts_speed=settings.speed,
                 tts_basis_digest=None,
                 tts_actual_duration_seconds=duration_seconds,
@@ -669,6 +669,7 @@ async def execute_tts_task(
             "tts_provider_id": settings.provider_id,
             "tts_model_id": settings.model_id,
             "tts_voice": settings.voice,
+            "tts_direction": settings.direction,
             "tts_speed": settings.speed,
             "tts_basis_digest": committed_basis.digest,
             "artifact_episode": committed_episode,
@@ -792,8 +793,9 @@ async def execute_tts_task(
     _output_path, version = await generator.generate_audio_async(
         text=text,
         resource_id=resource_id,
-        voice=voice,
-        speed=speed,
+        voice_source=settings.voice_source,
+        speed=settings.speed,
+        direction=settings.direction,
         task_id=task_id,
         before_submit=_before_submit,
         before_commit=_measure_staged,
@@ -801,6 +803,7 @@ async def execute_tts_task(
         tts_provider_id=settings.provider_id,
         tts_model_id=settings.model_id,
         tts_voice=settings.voice,
+        tts_direction=settings.direction,
         tts_speed=settings.speed,
         tts_basis_digest=basis.digest if basis is not None else None,
     )
@@ -908,7 +911,7 @@ async def execute_character_voice_sample_task(
     _, version = await generator.generate_audio_async(
         text=text.strip(),
         resource_id=sample_id,
-        voice=voice.strip(),
+        voice_source=PresetVoice(voice),
         speed=None,
         task_id=task_id,
         target_resource=("characters", character_name),

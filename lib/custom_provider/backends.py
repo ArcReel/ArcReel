@@ -17,6 +17,7 @@ from arcreel_market_core.video_backend_contract import (
 )
 from lib.backends.audio_backends.base import (
     AudioBackend,
+    AudioCapabilities,
     AudioCapability,
     AudioSynthesisRequest,
     AudioSynthesisResult,
@@ -195,8 +196,11 @@ class CustomAudioBackend:
     def capabilities(self) -> set[AudioCapability]:
         return self._delegate.capabilities
 
-    def list_voices(self) -> list[VoiceOption]:
-        return self._delegate.list_voices()
+    def audio_capabilities(self) -> AudioCapabilities:
+        return self._delegate.audio_capabilities()
+
+    async def list_voices(self) -> list[VoiceOption]:
+        return await self._delegate.list_voices()
 
     async def synthesize(self, request: AudioSynthesisRequest) -> AudioSynthesisResult:
         return await self._delegate.synthesize(request)

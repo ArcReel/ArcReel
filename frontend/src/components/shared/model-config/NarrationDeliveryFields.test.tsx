@@ -86,6 +86,63 @@ describe("NarrationDeliveryFields", () => {
     expect(props.onChange).not.toHaveBeenCalled();
   });
 
+  it("auditions the project draft and releases pending playback when switching models", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(API, "getTtsModelCapabilities").mockResolvedValue({
+      supports_speed: true, supports_direction: true, speed_bounds: [0.5, 2], voices: [],
+    });
+    const audition = vi.spyOn(API, "auditionTts").mockImplementation(() => new Promise(() => {}));
+    const props = { audioBackends: [], providerNames: {}, modelNames: {}, onChange: vi.fn() };
+    const { rerender } = render(
+      <NarrationDeliveryFields {...props} value={{ ...ttsProject, narrationDirection: "warmly" }} />,
+    );
+    expect(await screen.findByLabelText("演绎指导（可选）")).toHaveValue("warmly");
+    expect(screen.getByLabelText("配音语速（可选）")).toHaveAttribute("max", "2");
+    await user.click(screen.getByRole("button", { name: "试听" }));
+    expect(audition).toHaveBeenCalledWith(expect.objectContaining({
+      provider: "dashscope", model: "qwen3-tts-flash", voice: "Cherry", speed: 1.2, direction: "warmly",
+    }), expect.any(AbortSignal));
+    vi.mocked(API.getTtsModelCapabilities).mockResolvedValue({ supports_speed: false, voices: [] });
+    rerender(<NarrationDeliveryFields {...props} value={{ ...ttsProject, audioBackend: "other/model" }} />);
+    expect(audition.mock.calls[0][1].aborted).toBe(true);
+    expect(screen.queryByLabelText("演绎指导（可选）")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "刷新音色列表" })).not.toBeInTheDocument();
+    expect(props.onChange).not.toHaveBeenCalled();
+  });
+
+  it("can audition inherited narration without enabling a project override", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    vi.spyOn(API, "getTtsModelCapabilities").mockResolvedValue({
+      supports_speed: true, supports_direction: true, supports_dynamic_voices: true, voices: [],
+    });
+    const audition = vi.spyOn(API, "auditionTts").mockImplementation(() => new Promise(() => {}));
+    render(<NarrationDeliveryFields
+      value={{ ...ttsProject, override: false, audioBackend: "", narrationVoice: "" }}
+      defaults={{ audio_backend: "custom-1/reader", narration_voice: "Ada", narration_speed: 1.3, narration_direction: "warmly" }}
+      onChange={onChange} audioBackends={[]} providerNames={{}} modelNames={{}}
+    />);
+    await user.click(screen.getByRole("button", { name: "试听" }));
+    expect(audition).toHaveBeenCalledWith(expect.objectContaining({
+      provider: "custom-1", model: "reader", voice: "Ada", speed: 1.3, direction: "warmly",
+    }), expect.any(AbortSignal));
+    expect(screen.queryByRole("button", { name: "刷新音色列表" })).not.toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("allows a prompt-only audition and reports playback failure", async () => {
+    vi.spyOn(API, "getTtsModelCapabilities").mockResolvedValue({
+      supports_speed: false, supported_voice_sources: ["prompt_only"], voices: [],
+    });
+    vi.spyOn(API, "auditionTts").mockRejectedValue(new Error("failed"));
+    renderFields({ ...ttsProject, narrationVoice: "" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "试听" })).toBeEnabled());
+    const audition = screen.getByRole("button", { name: "试听" });
+    await userEvent.click(audition);
+    expect(await screen.findByRole("alert")).toHaveTextContent("试听失败");
+    expect(audition).toBeEnabled();
+  });
+
   it("flags a TTS project without a voice", () => {
     vi.spyOn(API, "getTtsModelCapabilities").mockResolvedValue({ supports_speed: true, voices: [] });
     renderFields({ ...ttsProject, narrationVoice: "  " });
