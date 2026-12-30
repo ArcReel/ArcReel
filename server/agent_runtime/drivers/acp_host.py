@@ -100,11 +100,9 @@ class _Terminal:
 
     async def wait_for_exit(self) -> dict[str, Any]:
         status = await asyncio.shield(self.exited)
-        try:
+        with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(_READER_DRAIN_TIMEOUT_S):
                 await asyncio.shield(self._reader)
-        except TimeoutError:
-            pass
         return status
 
     async def stop(self) -> None:
@@ -117,10 +115,8 @@ class _Terminal:
                         await asyncio.shield(self._reader)
                 except TimeoutError:
                     self._reader.cancel()
-                    try:
+                    with contextlib.suppress(asyncio.CancelledError):
                         await self._reader
-                    except asyncio.CancelledError:
-                        pass
 
 
 class AcpHost:
