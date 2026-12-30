@@ -51,6 +51,7 @@ class TestVideoUsage:
             "duration": 6,
             "input_video": False,
             "reference_to_video": True,
+            "video_stage": "direct",
             "resolution": "1080p",
             "audio": True,
         }

@@ -4,10 +4,23 @@ from types import EllipsisType
 from typing import TYPE_CHECKING
 
 from arcreel_catalog_core import VideoFacts
-from arcreel_market_core.video_backend_contract import ReferenceAudioMode, VideoAudioMode, VideoCapabilities, VideoRoute
+from arcreel_market_core.video_backend_contract import (
+    ReferenceAudioMode,
+    VideoAudioMode,
+    VideoCapabilities,
+    VideoDraftCapabilities,
+    VideoRoute,
+)
 from lib.backends.input_limits import InputLimit
 from lib.backends.providers import PROVIDER_KLING, video_audio_always_billed
-from lib.capabilities.kernel import AudioProtocol, CapabilitySnapshot, Endpoint, RequestConditions, resolve
+from lib.capabilities.kernel import (
+    AudioProtocol,
+    CapabilitySnapshot,
+    DraftProtocol,
+    Endpoint,
+    RequestConditions,
+    resolve,
+)
 
 if TYPE_CHECKING:
     from arcreel_catalog_core import CatalogEntry
@@ -67,6 +80,17 @@ def video_endpoint(channel: VideoCapabilities) -> Endpoint:
             "first_frame_ratio_adaptive_only",
         )
     }
+    draft = (
+        DraftProtocol(
+            trigger=channel.draft.trigger,
+            can_upgrade=channel.draft.can_upgrade,
+            draft_resolutions=channel.draft.draft_resolutions,
+            upgrade_resolutions=channel.draft.upgrade_resolutions,
+            default_ttl_hours=channel.draft.ttl_hours,
+        )
+        if channel.draft is not None and channel.draft.supported and channel.draft.trigger is not None
+        else None
+    )
     return Endpoint(
         "video",
         frozenset(slots),
@@ -75,6 +99,7 @@ def video_endpoint(channel: VideoCapabilities) -> Endpoint:
         reference_audio=audio_protocol(channel.reference_route_audio_track)
         if channel.reference_route_audio_track
         else None,
+        draft=draft,
     )
 
 
@@ -97,6 +122,14 @@ def resolve_video_model(
         "with_reference_images": constraints.with_reference_images,
         "with_end_frame": constraints.with_end_frame,
     }
+    if facts.draft is not None:
+        values["draft"] = {
+            "resolutions": facts.draft.resolutions,
+            "upgrade_resolutions": facts.draft.upgrade_resolutions,
+            "ttl_hours": facts.draft.ttl_hours,
+        }
+    else:
+        values.pop("draft", None)
     legacy_primary_always_on = (
         provider_id == PROVIDER_KLING
         and isinstance(overrides, Mapping)
@@ -125,6 +158,18 @@ def projected_video_capabilities(snapshot: CapabilitySnapshot, *, base: bool = F
         not base and "reference_route_has_audio_track" in snapshot.overrides
     )
     total_seconds = values["max_reference_audio_total_seconds"]
+    draft_caps = (
+        VideoDraftCapabilities(
+            supported=snapshot.draft_capabilities.can_generate_draft,
+            can_upgrade=snapshot.draft_capabilities.can_upgrade_draft,
+            trigger=snapshot.draft_capabilities.trigger,
+            draft_resolutions=snapshot.draft_capabilities.draft_resolutions,
+            upgrade_resolutions=snapshot.draft_capabilities.upgrade_resolutions,
+            ttl_hours=snapshot.draft_capabilities.ttl_hours,
+        )
+        if snapshot.draft_capabilities is not None
+        else None
+    )
     return VideoCapabilities(
         text_to_video=values["text_to_video"],
         first_frame=values["first_frame"],
@@ -139,6 +184,7 @@ def projected_video_capabilities(snapshot: CapabilitySnapshot, *, base: bool = F
         resolutions=tuple(values["resolutions"]) if values.get("resolutions") else None,
         audio_track=primary,
         reference_route_audio_track=reference if explicit_reference or reference != primary else None,
+        draft=draft_caps,
     )
 
 
@@ -160,9 +206,14 @@ class VideoEndpointCapabilities:
 
 
 def channel_projection(endpoint: Endpoint, request: RequestConditions | None = None) -> VideoCapabilities:
-    return projected_video_capabilities(
-        resolve(endpoint, facts={"last_frame": True, "reference_audio": True}, request=request)
-    )
+    facts: dict[str, object] = {"last_frame": True, "reference_audio": True}
+    if endpoint.draft is not None and endpoint.draft.draft_resolutions:
+        facts["draft"] = {
+            "resolutions": endpoint.draft.draft_resolutions,
+            "upgrade_resolutions": endpoint.draft.upgrade_resolutions,
+            "ttl_hours": endpoint.draft.default_ttl_hours,
+        }
+    return projected_video_capabilities(resolve(endpoint, facts=facts, request=request))
 
 
 def effective_video_capabilities(

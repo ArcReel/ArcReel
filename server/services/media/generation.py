@@ -95,6 +95,7 @@ class GenerationRequest(BaseModel):
             "narration_audio",
             "videos",
             "reference_videos",
+            "video_upgrades",
             "timeline_missing_videos",
             "free_image",
             "free_video",
@@ -102,14 +103,32 @@ class GenerationRequest(BaseModel):
         | None
     ) = Field(
         None,
-        description="生成目标。正式镜头传 episode_id，时间线补片传 timeline_id，自由生成传 prompt，局部编辑传 resource_type 和 edits。",
+        description="生成目标。正式镜头传 episode_id，样片转高清传 video_upgrades 与 episode_id，时间线补片传 timeline_id，自由生成传 prompt，局部编辑传 resource_type 和 edits。",
     )
     scope: Literal["single", "batch", "export"] = Field(
         default="batch", description="通常省略。single 限定一个 unit_id，时间线补片由 target 自动选择 export。"
     )
     action: (
-        Literal["storyboard", "asset", "video", "image_edits", "narration_audio", "free_image", "free_video"] | None
+        Literal[
+            "storyboard",
+            "asset",
+            "video",
+            "video_upgrade",
+            "image_edits",
+            "narration_audio",
+            "free_image",
+            "free_video",
+        ]
+        | None
     ) = Field(default=None, description="已提供 target 时省略，由服务端推导生成动作。")
+    draft: bool = Field(
+        default=False,
+        description="是否为支持两阶段生成的视频模型生成低成本样片（Draft）；仅用于 videos / reference_videos。",
+    )
+    source_versions: dict[str, PositiveInt] | None = Field(
+        default=None,
+        description="样片转正片时按镜头 ID 指定源样片版本号；省略时使用该镜头当前选中的样片版本。",
+    )
     model: str | None = Field(None, pattern=r"^[^/]+/.+$", description="仅本次指定 provider/model，不修改项目设置")
     resolution: str | None = Field(None, min_length=1)
     aspect_ratio: str | None = Field(None, pattern=r"^[1-9]\d*:[1-9]\d*$")
@@ -137,6 +156,7 @@ class GenerationRequest(BaseModel):
             "storyboards": "storyboard",
             "videos": "video",
             "reference_videos": "video",
+            "video_upgrades": "video_upgrade",
             "timeline_missing_videos": "video",
         }.get(target, target)
         if data.get("action", action) != action:
@@ -183,6 +203,41 @@ class GenerationRequest(BaseModel):
     def validate_scope(self) -> Self:
         if self.episode_id and self.script_file:
             raise ValueError("choose episode_id or script_file")
+        if self.draft and self.action != "video":
+            raise ValueError("draft applies only to video generation")
+        if self.source_versions is not None and self.action != "video_upgrade":
+            raise ValueError("source_versions applies only to video_upgrades")
+        if self.action == "video_upgrade":
+            if (
+                not self.episode_id
+                or self.scope == "export"
+                or self.timeline_id
+                or self.revision is not None
+                or self.prompt
+                or self.edits
+                or self.resource_type
+                or self.script_file
+                or self.storyboard_method
+                or self.asset_type
+                or self.references
+                or self.aspect_ratio
+                or self.duration_seconds
+                or self.generate_audio is not None
+                or self.model
+                or self.confirmed_request_duration_seconds is not None
+                or self.confirmed_request_durations is not None
+            ):
+                raise ValueError(
+                    "video_upgrades accepts episode_id, optional unit_ids/source_versions/resolution/force"
+                )
+            if self.count != 1:
+                raise ValueError("video_upgrades supports count=1 only")
+            ids = self.unit_ids or []
+            if any(not key.strip() for key in ids):
+                raise ValueError("empty unit ID")
+            if self.scope == "single" and len(ids) != 1:
+                raise ValueError("single requires exactly one unit ID")
+            return self
         if self.action not in ("video", "free_video") and (self.duration_seconds or self.generate_audio is not None):
             raise ValueError("duration and generate_audio require video")
         if self.action == "narration_audio" and (self.references or self.aspect_ratio or self.resolution):
@@ -875,8 +930,12 @@ async def _run(
             )
             if existing:
                 return ToolOutcome(value=existing)
+        from server.services.media.video_upgrades import handle_video_upgrades
+
         handle = (
-            _videos
+            handle_video_upgrades
+            if args.action == "video_upgrade"
+            else _videos
             if args.action == "video"
             else _grids
             if args.storyboard_method == "grid"
@@ -889,6 +948,8 @@ async def _run(
             include={"model", "resolution", "aspect_ratio", "duration_seconds", "generate_audio", "client_request_id"},
             exclude_none=True,
         )
+        if args.draft:
+            options["draft"] = True
         if options:
             options["media_type"] = {"video": "video", "narration_audio": "audio"}.get(args.action or "", "image")
         from contextlib import AsyncExitStack

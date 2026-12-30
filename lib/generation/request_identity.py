@@ -59,6 +59,10 @@ def request_input(
     path = projects.get_project_path(project_name)
     if not (path / "project.json").is_file():
         return None, False
+    if task_type in ("video", "reference_video") and payload.get("video_operation") == "draft_upgrade":
+        source_anchor = payload.get("source_content_version_id") or payload.get("source_version")
+        target_res = str(payload.get("target_resolution") or "").strip().lower()
+        return f"draft_upgrade:{source_anchor}:{target_res}", False
     if editing:
         image = path / resource_relative_path(resource, resource_id)
         try:

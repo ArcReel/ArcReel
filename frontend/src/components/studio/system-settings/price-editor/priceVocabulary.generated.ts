@@ -3,6 +3,7 @@
 
 export const PRICE_CURRENCIES = ["USD", "CNY"] as const;
 export const PRICE_SERVICE_TIERS = ["standard", "flex", "fast"] as const;
+export const PRICE_VIDEO_STAGES = ["direct", "draft", "draft_upgrade"] as const;
 export const CJK_DOUBLE_METER = "characters";
 
 /** 计量项：`kind` 为 token 的是同一份 token 总量拆出的各部分；`per` 是单价对应的计数量。 */
@@ -36,4 +37,5 @@ export const DIMENSIONS = {
   duration: { kind: "seconds", mediaTypes: ["video"] },
   input_video: { kind: "flag", mediaTypes: ["video"] },
   reference_to_video: { kind: "flag", mediaTypes: ["video"] },
+  video_stage: { kind: "video_stage", mediaTypes: ["video"] },
 } as const;

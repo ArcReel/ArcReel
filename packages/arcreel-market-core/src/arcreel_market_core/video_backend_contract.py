@@ -213,6 +213,30 @@ def audio_capability_pair_is_coherent(*, mode: object, count: int | None) -> boo
 
 
 VideoRoute = Literal["i2v", "r2v"]
+DraftTrigger = Literal["flag", "resolution"]
+DraftExpirySource = Literal["provider", "contract_ttl", "unknown"]
+
+
+@dataclass(frozen=True)
+class VideoDraftCapabilities:
+    """生效的两阶段样片与转正片能力视图。"""
+
+    supported: bool = False
+    can_upgrade: bool = False
+    trigger: DraftTrigger | None = None
+    draft_resolutions: tuple[str, ...] = ()
+    upgrade_resolutions: tuple[str, ...] = ()
+    ttl_hours: int | None = None
+
+
+@dataclass(frozen=True)
+class ProviderDraftOutput:
+    """样片生成成功时从供应商响应提取的样片引用与时效事实。"""
+
+    provider_draft_id: str
+    draft_resolution: str
+    expires_at: str | None = None
+    expires_at_source: DraftExpirySource = "unknown"
 
 
 @dataclass
@@ -296,6 +320,7 @@ class VideoCapabilities:
     audio_track: VideoAudioMode = VideoAudioMode.CONTROLLABLE
     reference_route_audio_track: VideoAudioMode | None = None
     resolutions: tuple[str, ...] | None = None
+    draft: VideoDraftCapabilities | None = None
 
     def audio_track_for_route(self, route: VideoRoute) -> VideoAudioMode:
         """该执行路径上成片音轨的实际形态。
@@ -343,6 +368,28 @@ class VideoGenerationRequest:
     service_tier: str = "default"
     seed: int | None = None
     billed_audio: bool | None = None
+    draft: bool = False
+
+
+@dataclass(kw_only=True)
+class VideoDraftUpgradeRequest:
+    """样片转高清正片请求。类型上不包含 prompt 与各类媒体槽位，避免向转正片端点误发冲突参数。"""
+
+    provider_draft_id: str
+    output_path: Path
+    target_resolution: str
+    duration_seconds: int
+    aspect_ratio: str = "9:16"
+    generate_audio: bool = True
+    poll_timeout_seconds: int = DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS
+    project_name: str | None = None
+    task_id: str | None = None
+    on_provider_resubmit_unsafe: Callable[[], None] | None = None
+    on_provider_response: Callable[[ProviderResponseStage, object], Awaitable[None]] | None = None
+    execution_endpoint: str | None = None
+    submitted_base_url: str | None = None
+    service_tier: str = "default"
+    billed_audio: bool | None = None
 
 
 @dataclass
@@ -366,6 +413,7 @@ class VideoGenerationResult:
 
     # 精确的输出秒数用于结算；duration_seconds 保留现有整数持久化契约。
     usage_output_seconds: float | None = None
+    draft_output: ProviderDraftOutput | None = None
 
 
 class VideoBackend(Protocol):
@@ -390,3 +438,9 @@ class VideoBackend(Protocol):
         走 ``[resume_expired]``。
         """
         raise NotImplementedError
+
+
+class DraftUpgradeableVideoBackend(VideoBackend, Protocol):
+    """支持两阶段样片转高清正片的视频后端扩展协议（ADR 0030）。"""
+
+    async def upgrade_draft(self, request: VideoDraftUpgradeRequest) -> VideoGenerationResult: ...

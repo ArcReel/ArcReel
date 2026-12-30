@@ -121,6 +121,7 @@ class ResourceVersionEntry(BaseModel):
     evaluation: dict[str, Any] | None = None
     evaluation_state: str | None = None
     selection_state: str | None = None
+    video_stage: dict[str, Any] | None = None
 
 
 class ResourceVersionListResult(BaseModel):
@@ -217,6 +218,7 @@ async def _list_versions(
     current_version = info.get("current_version")
     current = current_version if isinstance(current_version, int) else None
     entries: list[ResourceVersionEntry] = []
+    draft_bindings: dict[tuple[str, str], Any] = {}
     for record in info.get("versions", []):
         if not isinstance(record, dict) or not isinstance(record.get("version"), int):
             continue
@@ -229,6 +231,19 @@ async def _list_versions(
                 fields = evaluation_fields(evaluation, *states.get(ver, (None, None)))
             except Exception:
                 logger.warning("无法读取 %s/%s v%s 的评估", storage_type, storage_id, ver, exc_info=True)
+        video_stage_summary: dict[str, Any] | None = None
+        if storage_type in ("videos", "reference_videos"):
+            from lib.artifacts.video_draft import parse_video_stage, project_video_stage_summary
+            from server.services.tasks.draft_upgrade_tasks import resolve_draft_binding_for_ref
+
+            stage = parse_video_stage(record)
+            binding = None
+            if stage.role == "draft" and stage.draft_ref is not None:
+                key = (stage.draft_ref.provider_id, stage.draft_ref.provider_model_id)
+                if key not in draft_bindings:
+                    draft_bindings[key] = await resolve_draft_binding_for_ref(stage.draft_ref)
+                binding = draft_bindings[key]
+            video_stage_summary = project_video_stage_summary(record, binding=binding)
         entries.append(
             ResourceVersionEntry(
                 version=ver,
@@ -240,6 +255,7 @@ async def _list_versions(
                 created_at=record.get("created_at") if isinstance(record.get("created_at"), str) else None,
                 restorable=is_typed_media_version_restorable(storage_type, record),
                 is_current=(current == ver),
+                video_stage=video_stage_summary,
                 **fields,
             )
         )

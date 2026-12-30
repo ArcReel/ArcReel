@@ -49,6 +49,15 @@ class DurationConstraints:
 
 
 @dataclass(frozen=True)
+class VideoDraftFacts:
+    """视频模型对两阶段样片与转正片能力的支持事实。"""
+
+    resolutions: tuple[str, ...] = ()
+    upgrade_resolutions: tuple[str, ...] = ()
+    ttl_hours: int | None = None
+
+
+@dataclass(frozen=True)
 class VideoFacts:
     durations: tuple[int, ...] = ()
     resolutions: tuple[str, ...] = ()
@@ -60,6 +69,7 @@ class VideoFacts:
     reference_audio: bool | None = None
     max_reference_audio_count: int | None = None
     max_reference_audio_total_seconds: float | None = None
+    draft: VideoDraftFacts | None = None
 
 
 @dataclass(frozen=True)

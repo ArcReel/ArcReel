@@ -205,6 +205,27 @@ async def read_resource_versions(project_name: str, resource_type: str, resource
             for row in records:
                 if isinstance(row, dict) and (group := row.get("candidate_group_id")):
                     row["candidate_failed_count"] = failures.get(group, 0)
+        if resource_type in ("videos", "reference_videos"):
+            from lib.artifacts.video_draft import (
+                VIDEO_STAGE_METADATA_KEY,
+                DraftUpgradeBinding,
+                parse_video_stage,
+                project_video_stage_summary,
+            )
+            from server.services.tasks.draft_upgrade_tasks import resolve_draft_binding_for_ref
+
+            bindings: dict[tuple[str, str], DraftUpgradeBinding | None] = {}
+            for row in records:
+                if not isinstance(row, dict):
+                    continue
+                stage = parse_video_stage(row)
+                binding: DraftUpgradeBinding | None = None
+                if stage.role == "draft" and stage.draft_ref is not None:
+                    key = (stage.draft_ref.provider_id, stage.draft_ref.provider_model_id)
+                    if key not in bindings:
+                        bindings[key] = await resolve_draft_binding_for_ref(stage.draft_ref)
+                    binding = bindings[key]
+                row[VIDEO_STAGE_METADATA_KEY] = project_video_stage_summary(row, binding=binding)
         return result
 
     except ValueError as e:
