@@ -139,18 +139,17 @@ def _unbound(claims: Sequence[ArtifactInputClaim], _digests: Mapping[str, str]) 
 
 
 def _executor_input(project_dir: Path) -> StoryboardImageInput:
-    generation_input = storyboard_image_input(
+    return storyboard_image_input(
         _read_json(project_dir / "project.json"),
         _read_json(project_dir / "scripts" / "episode_1.json"),
         resource_id="E1S02",
         observation=project_input_observation(project_dir),
     )
-    assert not generation_input.gaps, generation_input
-    return generation_input
 
 
 def _registration_basis(project_dir: Path) -> ArtifactBasis:
     generation_input = _executor_input(project_dir)
+    assert not generation_input.gaps, generation_input
     assert [(ref.visual.role, ref.visual.logical_id) for ref in generation_input.references] == [
         ("asset_sheet", "保温杯"),
         ("source", "保温杯"),
@@ -204,12 +203,7 @@ def test_activation_registers_a_storyboard_with_a_pending_prompt_and_an_unregist
 
 
 def _executor_input_refusal(project_dir: Path) -> tuple[str, ...]:
-    refusal = storyboard_image_input(
-        _read_json(project_dir / "project.json"),
-        _read_json(project_dir / "scripts" / "episode_1.json"),
-        resource_id="E1S02",
-        observation=project_input_observation(project_dir),
-    ).refusal
+    refusal = _executor_input(project_dir).refusal
     assert refusal is not None
     return refusal.codes
 
@@ -256,10 +250,9 @@ def _sheet_registration_basis(project_dir: Path, key: ArtifactKey, reference_cou
         generation_input = derivative_sheet_input(
             project, asset_type="character", owner=owner, derivative=derivative, observation=observation
         )
-        assert not generation_input.gaps, generation_input
     else:
         generation_input = asset_sheet_input(project, asset_type=asset_type, name=name, observation=observation)
-        assert not generation_input.gaps, generation_input
+    assert not generation_input.gaps, generation_input
     assert len(generation_input.references) == reference_count
     with generation_input.freeze(max_reference_images=2, model="m", bind_claims=_unbound) as frozen:
         return frozen.basis
@@ -286,8 +279,6 @@ def test_moving_a_shot_keeps_storyboards_current(tmp_path: Path) -> None:
     _write_image(project_dir / "storyboards" / "scene_E1S03.png", 10)
     script["title"] = "第一集"
     script["shots"].append(_shot("E1S03", generated_assets={"storyboard_image": "storyboards/scene_E1S03.png"}))
-    for shot in script["shots"]:
-        shot["video_prompt"] = "端详"
     _write_json(script_path, script)
     activate_artifact_target_state(project_dir, bump_schema=False)
 
@@ -304,6 +295,7 @@ def test_moving_a_shot_keeps_storyboards_current(tmp_path: Path) -> None:
     )
 
     assert result.success, result.problems
+    assert [shot["shot_id"] for shot in _read_json(script_path)["shots"]] == ["E1S03", "E1S01", "E1S02"]
     resolver = ArtifactCurrencyResolver(project_dir)
     statuses = {
         shot_id: resolver.compare(

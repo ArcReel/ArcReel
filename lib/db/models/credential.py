@@ -1,5 +1,3 @@
-"""Provider credential ORM model."""
-
 from sqlalchemy import Boolean, Index, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 

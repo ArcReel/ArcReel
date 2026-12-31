@@ -361,11 +361,7 @@ def storyboard_image_input(
 
     for name in _reference_names(item, "products_in_shot"):
         assembly.add_product(catalog, name)
-    for asset_type, field in (("character", char_field), ("scene", scene_field), ("prop", prop_field)):
-        for name in _reference_names(item, field):
-            assembly.add_sheet(catalog, asset_type, name)
-
-    assembly.add_composition(item)
+    assembly.add_storyboard_references(catalog, item, char_field, scene_field, prop_field)
     return StoryboardImageInput(
         semantics=StoryboardImageSemantics(
             resource_id=resource_id,
@@ -419,11 +415,7 @@ def grid_references(
         if resolved is None:
             raise ValueError(f"scene/segment not found: {member_id}")
         item, _index = resolved
-        for asset_type, field in (("character", char_field), ("scene", scene_field), ("prop", prop_field)):
-            for name in _reference_names(item, field):
-                assembly.add_sheet(catalog, asset_type, name)
-
-        assembly.add_composition(item)
+        assembly.add_storyboard_references(catalog, item, char_field, scene_field, prop_field)
     return GridReferences(references=tuple(assembly.references), gaps=tuple(assembly.gaps))
 
 
@@ -592,6 +584,19 @@ class _Assembly:
         if observed is None or observed.artifact_path != entry.artifact_path:
             return None
         return observed, ArtifactInputClaim(key=key, artifact_path=observed.artifact_path)
+
+    def add_storyboard_references(
+        self,
+        catalog: ReferenceCatalog,
+        item: Mapping[str, Any],
+        char_field: str | None,
+        scene_field: str,
+        prop_field: str,
+    ) -> None:
+        for asset_type, field in (("character", char_field), ("scene", scene_field), ("prop", prop_field)):
+            for name in _reference_names(item, field):
+                self.add_sheet(catalog, asset_type, name)
+        self.add_composition(item)
 
     def add_sheet(self, catalog: ReferenceCatalog, asset_type: str, name: str) -> None:
         entry = catalog.lookup(asset_type, name)
@@ -768,8 +773,7 @@ def _visual_basis(
                 absent=absent,
             )
         case DerivativeSheetSemantics():
-            [*sources] = references
-            if len(sources) > 1:
+            if len(references) > 1:
                 raise ValueError("a derivative sheet has at most one source image")
             return build_derivative_sheet_basis(
                 asset_type=semantics.asset_type,
@@ -777,7 +781,7 @@ def _visual_basis(
                 derivative_name=semantics.derivative,
                 description=semantics.description,
                 aspect_ratio=canvas_ratio,
-                source=sources[0] if sources else None,
+                source=references[0] if references else None,
                 absent=absent,
             )
 

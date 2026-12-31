@@ -92,7 +92,6 @@ from lib.script.script_skeleton import SKELETON_ENTITY_TYPES, SKELETON_ITEM_LABE
 from lib.script.script_structure_validator import validate_script_structure
 from lib.script.storyboard_mentions import storyboard_mention_warnings
 from lib.speech.speech_composition import (
-    SpeechAdmission,
     SpeechProblemCode,
     admit_script_unit,
     refresh_video_unit_replan_state,
@@ -137,13 +136,7 @@ class ScriptBatchEditCommand(BaseModel):
         if value is None:
             return None
         normalized = value.removeprefix("scripts/")
-        if (
-            not normalized
-            or normalized in {".", ".."}
-            or "/" in normalized
-            or "\\" in normalized
-            or not normalized.endswith(".json")
-        ):
+        if "/" in normalized or "\\" in normalized or not normalized.endswith(".json"):
             raise ValueError("script must be a JSON filename, optionally prefixed by scripts/")
         return value
 
@@ -411,7 +404,7 @@ class ScriptBatchEditor:
                 original = copy.deepcopy(candidate)
                 project = resolved_project["value"]
                 try:
-                    resolve_items(original)
+                    original_items, original_id_field, original_kind = resolve_items(original)
                 except ScriptEditError as exc:
                     kind = exc.params.get("kind")
                     locations = (ScriptBatchEditLocation(path=(kind,)),) if isinstance(kind, str) else ()
@@ -610,44 +603,38 @@ class ScriptBatchEditor:
                     )
                 warnings: list[dict[str, Any]] = []
                 is_history_op = bool(command.operations) and isinstance(command.operations[0], HistoryOperation)
-                original_items, original_id_field, _ = resolve_items(original)
                 original_rows = {
                     str(row.get(original_id_field)): row
                     for row in original_items
                     if isinstance(row, dict) and isinstance(row.get(original_id_field), str)
                 }
-                admission_items, admission_id_field, admission_kind = resolve_items(candidate)
+                final_items, final_id_field, final_kind = resolve_items(candidate)
                 indexed_items = {
-                    str(row.get(admission_id_field)): (row_index, row)
-                    for row_index, row in enumerate(admission_items)
-                    if isinstance(row, dict) and isinstance(row.get(admission_id_field), str)
+                    str(row.get(final_id_field)): (row_index, row)
+                    for row_index, row in enumerate(final_items)
+                    if isinstance(row, dict) and isinstance(row.get(final_id_field), str)
                 }
-                for item_id, admission in _admissions(candidate).items():
+                for item_id, (row_index, row) in indexed_items.items():
                     if item_id not in affected_ids:
                         continue
-                    row_entry = indexed_items.get(item_id)
+                    admission = admit_script_unit(final_kind, row, ignore_marker=True)
                     before_row = original_rows.get(item_id)
-                    speech_text_authored = (
-                        not is_history_op
-                        and row_entry is not None
-                        and (
-                            before_row is None
-                            or any(
-                                before_row.get(f) != row_entry[1].get(f)
-                                for f in ("text", "video_prompt", "voiceover", "novel_text", "voiceover_text")
-                            )
+                    speech_text_authored = not is_history_op and (
+                        before_row is None
+                        or any(
+                            before_row.get(f) != row.get(f)
+                            for f in ("text", "video_prompt", "voiceover", "novel_text", "voiceover_text")
                         )
                     )
                     for p in admission.problems:
                         if p.code in {SpeechProblemCode.PARSE_FAILED, SpeechProblemCode.EMPTY_SPEAKER} or (
                             p.code is SpeechProblemCode.MIXED_SPEECH and speech_text_authored
                         ):
-                            row_index = row_entry[0] if row_entry is not None else 0
                             full_locations = tuple(
-                                ScriptBatchEditLocation(path=(admission_kind, row_index, *loc.path), line=loc.line)
+                                ScriptBatchEditLocation(path=(final_kind, row_index, *loc.path), line=loc.line)
                                 for loc in p.locations
                             )
-                            first_path = full_locations[0].path if full_locations else (admission_kind, row_index)
+                            first_path = full_locations[0].path if full_locations else (final_kind, row_index)
                             raise _AbortEdit(
                                 self._failure(
                                     script=resolved_script,
@@ -663,25 +650,16 @@ class ScriptBatchEditor:
                             )
                         warnings.append({"code": p.code.value, "unit_id": item_id})
                 try:
-                    final_items, final_id_field, _kind = resolve_items(candidate)
-                    final_ids = {
-                        item[final_id_field] for item in final_items if isinstance(item.get(final_id_field), str)
-                    }
+                    final_ids = frozenset(indexed_items)
                     commit_manifest = self._prepare_manifest_commit(
                         project_dir=project_dir,
                         script=candidate,
                         script_file=resolved_script,
-                        resource_ids=frozenset(final_ids),
+                        resource_ids=final_ids,
                         removed_resource_ids=frozenset(affected_ids) - final_ids,
                         restored_entries=media.claims,
                     )
-                    original_items, original_id_field, original_kind = resolve_items(original)
-                    original_ids = [
-                        item[original_id_field]
-                        for item in original_items
-                        if isinstance(item, Mapping) and isinstance(item.get(original_id_field), str)
-                    ]
-                    removed_ids.update(item_id for item_id in original_ids if item_id not in final_ids)
+                    removed_ids.update(original_rows.keys() - final_ids)
                     departed.update(dict.fromkeys(removed_ids, original_kind))
                     if removed_ids:
                         for rel in (f"scripts/{resolved_script}", ProjectManager.PROJECT_FILE):
@@ -853,9 +831,14 @@ def blank_item(kind: str) -> dict[str, Any]:
     }
 
 
-def _with_issued_ids(operation: ScriptBatchOperation, issued_ids: Mapping[str, str]) -> ScriptBatchOperation:
+type _ItemOperation = (
+    UpdateOperation | InsertAfterOperation | MoveAfterOperation | RemoveOperation | PatchSplitOperation
+)
+
+
+def _with_issued_ids(operation: _ItemOperation, issued_ids: Mapping[str, str]) -> _ItemOperation:
     """把操作里指向本批新增条目的编号（调用方带来的编号）改指服务端发出的编号。"""
-    if not issued_ids or isinstance(operation, (HistoryOperation, PatchAppendOperation, PatchReplaceOperation)):
+    if not issued_ids:
         return operation
     update: dict[str, Any] = {}
     if not isinstance(operation, InsertAfterOperation) and operation.id in issued_ids:
@@ -866,7 +849,7 @@ def _with_issued_ids(operation: ScriptBatchOperation, issued_ids: Mapping[str, s
     return operation.model_copy(update=update) if update else operation
 
 
-def _operation_id(operation: ScriptBatchOperation) -> str | None:
+def _operation_id(operation: _ItemOperation) -> str | None:
     if isinstance(operation, InsertAfterOperation):
         _items = operation.item
         for field in ("segment_id", "scene_id", "shot_id", "unit_id"):
@@ -874,9 +857,7 @@ def _operation_id(operation: ScriptBatchOperation) -> str | None:
             if isinstance(value, str):
                 return value
         return None
-    return (
-        None if isinstance(operation, (HistoryOperation, PatchAppendOperation, PatchReplaceOperation)) else operation.id
-    )
+    return operation.id
 
 
 def _filename_episode(script_file: str) -> int | None:
@@ -891,9 +872,16 @@ def _find_index(items: list[Any], id_field: str, item_id: str) -> int:
     raise ScriptEditError(f"item not found: {item_id}")
 
 
-def _apply_operation(script: dict[str, Any], operation: ScriptBatchOperation, floor: int) -> list[str]:
-    if isinstance(operation, (HistoryOperation, PatchAppendOperation, PatchReplaceOperation)):
-        raise ScriptEditError("unexpected batch action")
+def _insertion_index(items: list[Any], id_field: str, after_id: str | None) -> int:
+    if after_id is None:
+        return 0
+    try:
+        return _find_index(items, id_field, after_id) + 1
+    except ScriptEditError as exc:
+        raise _OperationApplyError(str(exc), location=("after_id",)) from exc
+
+
+def _apply_operation(script: dict[str, Any], operation: _ItemOperation, floor: int) -> list[str]:
     if isinstance(operation, PatchSplitOperation):
         split_segment(script, operation.id, operation.parts, floor=floor)
         items, key, kind = resolve_items(script)
@@ -950,21 +938,8 @@ def _apply_operation(script: dict[str, Any], operation: ScriptBatchOperation, fl
     if isinstance(operation, InsertAfterOperation):
         items, id_field, kind = resolve_items(script)
         item = copy.deepcopy(operation.item)
-        item_id = item.get(id_field)
-        if not isinstance(item_id, str) or not item_id:
-            raise _OperationApplyError(
-                f"inserted item must contain non-empty {id_field}",
-                location=("item", id_field),
-            )
-        if any(isinstance(existing, dict) and str(existing.get(id_field)) == item_id for existing in items):
-            raise _OperationApplyError(f"duplicate item id: {item_id}", location=("item", id_field))
-        if operation.after_id is None:
-            insert_at = 0
-        else:
-            try:
-                insert_at = _find_index(items, id_field, operation.after_id) + 1
-            except ScriptEditError as exc:
-                raise _OperationApplyError(str(exc), location=("after_id",)) from exc
+        item_id = item[id_field]
+        insert_at = _insertion_index(items, id_field, operation.after_id)
         item["generated_assets"] = {}
         item.pop("end_frame_image", None)
         _prepare_insert(kind, item)
@@ -980,13 +955,7 @@ def _apply_operation(script: dict[str, Any], operation: ScriptBatchOperation, fl
         except ScriptEditError as exc:
             raise _OperationApplyError(str(exc), location=("id",)) from exc
         item = items.pop(source_index)
-        if operation.after_id is None:
-            insert_at = 0
-        else:
-            try:
-                insert_at = _find_index(items, id_field, operation.after_id) + 1
-            except ScriptEditError as exc:
-                raise _OperationApplyError(str(exc), location=("after_id",)) from exc
+        insert_at = _insertion_index(items, id_field, operation.after_id)
         items.insert(insert_at, item)
         return [operation.id]
 
@@ -1052,15 +1021,6 @@ def _speech_problem_action_hint(code: SpeechProblemCode) -> str:
     return '请检查 <say who="角色名">台词</say> 是否成对闭合、属性完整且台词非空；后期旁白请写入独立的 voiceover 字段'
 
 
-def _admissions(script: dict[str, Any]) -> dict[str, SpeechAdmission]:
-    items, id_field, kind = resolve_items(script)
-    return {
-        str(item.get(id_field)): admit_script_unit(kind, item, ignore_marker=True)
-        for item in items
-        if isinstance(item, dict) and isinstance(item.get(id_field), str)
-    }
-
-
 def _operation_error_location(
     index: int,
     operation: ScriptBatchOperation,
@@ -1103,7 +1063,7 @@ def _parse_path(value: str) -> tuple[str | int, ...]:
     parts: list[str | int] = []
     for name, index in re.findall(r"([^.\[\]]+)|\[(\d+)\]", value):
         if name:
-            parts.extend(int(part) if part.isdecimal() else part for part in name.split(".") if part)
+            parts.append(int(name) if name.isdecimal() else name)
         elif index:
             parts.append(int(index))
     return tuple(parts)

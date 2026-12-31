@@ -115,7 +115,7 @@ def test_directory_is_created_on_first_call(
 
     assert not target.exists()
     result = app_data_dir_fn()
-    assert result.exists()
+    assert result == target.resolve()
     assert result.is_dir()
 
 
@@ -123,7 +123,6 @@ def test_result_is_cached_within_single_call_sequence(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """Confirm the @functools.cache wrapper; changing env after first call has no effect."""
     target_a = tmp_path / "a"
     target_b = tmp_path / "b"
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(target_a))

@@ -1,7 +1,6 @@
 """Project artifact manifest core types, keys, basis descriptors, and JSON payload codec."""
 
 import base64
-import binascii
 import hashlib
 import json
 import math
@@ -421,7 +420,7 @@ def decode_artifact_key_parts(value: str) -> ArtifactKeyParts | None:
     try:
         raw = base64.b64decode(token + "=" * (-len(token) % 4), altchars=b"-_", validate=True)
         payload = json.loads(raw.decode("utf-8"))
-    except binascii.Error, UnicodeDecodeError, ValueError, RecursionError:
+    except ValueError, RecursionError:
         return None
     if not isinstance(payload, list) or not payload or not isinstance(payload[0], str):
         return None
@@ -469,6 +468,7 @@ class ArtifactKey:
                 and episode > 0
                 and isinstance(resource_id, str)
                 and bool(resource_id)
+                and isinstance(variant, str)
                 and variant in {"post_production", "use_tts"}
             )
         elif self.kind is ArtifactKind.EPISODE_FINAL_CUT and len(self.components) == 4:
@@ -478,7 +478,9 @@ class ArtifactKey:
                 and episode > 0
                 and isinstance(timeline_id, str)
                 and _EDIT_TIMELINE_ID_RE.fullmatch(timeline_id) is not None
+                and isinstance(narration, str)
                 and narration in NARRATION_VERSIONS
+                and isinstance(subtitles, str)
                 and subtitles in FINAL_CUT_SUBTITLE_MODES
             )
         elif (
@@ -491,6 +493,7 @@ class ArtifactKey:
                 and episode > 0
                 and isinstance(timeline_id, str)
                 and _EDIT_TIMELINE_ID_RE.fullmatch(timeline_id) is not None
+                and isinstance(variant, str)
                 and variant
                 in (StoryboardFormat if self.kind is ArtifactKind.EPISODE_STORYBOARD_EXPORT else NARRATION_VERSIONS)
             )
@@ -619,19 +622,19 @@ class ArtifactKey:
         parts = decode_artifact_key_parts(value)
         if parts is None:
             raise ValueError("artifact key is malformed")
-        key = cls._from_parts(parts.kind, list(parts.components))
+        key = cls._from_parts(parts.kind, parts.components)
         if key.encode() != value:
             raise ValueError("artifact key is not canonical")
         return key
 
     @classmethod
-    def _from_parts(cls, kind_value: str, parts: list[object]) -> Self:
+    def _from_parts(cls, kind_value: str, parts: tuple[object, ...]) -> Self:
         try:
             kind = ArtifactKind(kind_value)
         except ValueError as exc:
             raise ValueError(f"unsupported artifact kind: {kind_value!r}") from exc
         try:
-            return cls(kind, cast(tuple[str | int, ...], tuple(parts)))
+            return cls(kind, cast(tuple[str | int, ...], parts))
         except ValueError as exc:
             raise ValueError("artifact key payload does not match its kind") from exc
 
@@ -701,17 +704,13 @@ def _normalize_artifact_path(value: str) -> str:
     if (
         path.is_absolute()
         or windows_path.drive
-        or windows_path.is_absolute()
         or any(part in {"", ".", ".."} for part in raw_parts)
         or any(part.rstrip(" .") != part for part in raw_parts)
         or any(":" in part for part in raw_parts)
     ):
         raise ValueError(f"artifact path must be a canonical project-relative POSIX path: {value!r}")
     normalized = path.as_posix()
-    windows_alias = normalized.rstrip(" .").casefold()
-    if normalized in _RESERVED_ARTIFACT_PATHS or (
-        len(path.parts) == 1 and windows_alias in _WINDOWS_RESERVED_ARTIFACT_PATHS
-    ):
+    if normalized.casefold() in _WINDOWS_RESERVED_ARTIFACT_PATHS:
         raise ValueError(f"runtime-owned path cannot be registered as an artifact: {value!r}")
     return normalized
 
@@ -756,7 +755,7 @@ def entries_match(
 def serialize_manifest(entries: Mapping[str, ArtifactManifestEntry]) -> bytes:
     assert_unique_artifact_paths(entries)
     payload = {
-        "entries": {key: _entry_record(entry) for key, entry in sorted(entries.items())},
+        "entries": {key: _entry_record(entry) for key, entry in entries.items()},
         "hash_algorithm": HASH_ALGORITHM,
         "schema_version": MANIFEST_SCHEMA_VERSION,
     }
@@ -890,7 +889,7 @@ def decode_artifact_manifest_payload(payload: object) -> ArtifactManifestArchive
 def parse_manifest(raw: bytes, *, validate_path_ownership: bool = True) -> dict[str, ArtifactManifestEntry]:
     try:
         payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_reject_duplicate_json_keys)
-    except (UnicodeDecodeError, ValueError) as exc:
+    except ValueError as exc:
         raise ArtifactManifestError(f"artifact manifest is not valid UTF-8 JSON: {exc}") from exc
     except RecursionError as exc:
         raise ArtifactManifestError("artifact manifest exceeds the JSON nesting limit") from exc
@@ -905,8 +904,6 @@ def parse_manifest(raw: bytes, *, validate_path_ownership: bool = True) -> dict[
         raise ArtifactManifestError("artifact manifest entries must be an object")
     entries: dict[str, ArtifactManifestEntry] = {}
     for encoded_key, raw_entry in raw_entries.items():
-        if not isinstance(encoded_key, str):
-            raise ArtifactManifestError("artifact manifest entry keys must be strings")
         try:
             ArtifactKey.decode(encoded_key)
         except ValueError as exc:

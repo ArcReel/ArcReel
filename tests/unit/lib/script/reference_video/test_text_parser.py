@@ -287,9 +287,7 @@ class TestDerivativeReferenceParsing:
 
 class TestDerivativeSpeakerSlot:
     def test_speaker_normalizes_any_look_suffix_to_base_character(self):
-        marks = line_speech_marks('<say who="张三/劲装">我来了</say>')
-
-        assert [(mark.speaker, mark.text) for mark in marks] == [("张三", "我来了")]
+        assert _marks('<say who="张三/劲装">我来了</say>') == [("张三", "我来了")]
         assert format_say_tag("张三/劲装", "我来了") == '<say who="张三">我来了</say>'
         assert (
             canonicalize_speech_tags('@[张三/劲装] 推门 <say who="张三/劲装">我来了</say>')
@@ -297,9 +295,7 @@ class TestDerivativeSpeakerSlot:
         )
 
     def test_base_speaker_stays_unchanged(self):
-        marks = line_speech_marks('<say who="张三">我来了</say>')
-
-        assert [(mark.speaker, mark.text) for mark in marks] == [("张三", "我来了")]
+        assert _marks('<say who="张三">我来了</say>') == [("张三", "我来了")]
 
     def test_speaker_slot_without_a_base_name_is_not_a_mark(self):
         assert _marks('<say who="/劲装">我来了</say>') == []
@@ -350,9 +346,7 @@ def test_render_mentions_hands_each_name_to_the_renderer_in_comparison_form():
 
 
 def test_render_mentions_matches_across_unicode_forms():
-    nfc = unicodedata.normalize("NFC", "Hiếu")
-    nfd = unicodedata.normalize("NFD", "Hiếu")
-    assert render_mentions(f"@[{nfd}] 抬头", lambda name: "图1" if name == nfc else name) == "图1 抬头"
+    assert render_mentions(f"@[{_NAME_NFD}] 抬头", lambda name: "图1" if name == _NAME_NFC else name) == "图1 抬头"
 
 
 def test_render_mentions_without_mentions_returns_the_exact_text():
@@ -438,8 +432,7 @@ def test_render_mentions_matches_char_by_char_reference_across_edge_and_random_i
 class TestInlineSayTagContract:
     def test_say_tag_parses_inline_and_excludes_offscreen_speaker_from_visual_mentions(self):
         line = '中景，@[酒馆] 木门推开，<say who="张三">钥匙呢？</say> 吧台后 <say who="李四">丢了。</say>'
-        marks = line_speech_marks(line)
-        assert [(m.speaker, m.text) for m in marks] == [
+        assert _marks(line) == [
             ("张三", "钥匙呢？"),
             ("李四", "丢了。"),
         ]
@@ -450,8 +443,7 @@ class TestInlineSayTagContract:
     def test_say_tag_roundtrips_xml_special_characters_and_literal_plain_tags(self):
         tag = format_say_tag('张三 "A&B"', "看 <3米> & </say> 标签")
         assert tag == '<say who="张三 &quot;A&amp;B&quot;">看 &lt;3米&gt; &amp; &lt;/say&gt; 标签</say>'
-        marks = line_speech_marks(tag)
-        assert [(m.speaker, m.text) for m in marks] == [('张三 "A&B"', "看 <3米> & </say> 标签")]
+        assert _marks(tag) == [('张三 "A&B"', "看 <3米> & </say> 标签")]
 
         literal_prose = escape_plain_prompt_text('距离 < 3米，字面写 <say who="x">y</say> 与 &lt;tag&gt;')
         assert line_speech_marks(literal_prose) == []
@@ -481,7 +473,7 @@ class TestInlineSayTagContract:
         assert pan_admission.problems == ()
         assert [(u.speaker, u.text) for u in derive_utterances(pan_say_mention)[0]] == [("甲", "回头")]
         cjk_say_body = '开场<say who="甲">请读<say中文></say>'
-        assert [(m.speaker, m.text) for m in line_speech_marks(cjk_say_body)] == [("甲", "请读<say中文>")]
+        assert _marks(cjk_say_body) == [("甲", "请读<say中文>")]
         assert render_mentions_as_subjects("@[A&amp;B] 与 &lt;光&gt;", ["A&amp;B"]) == "<A&amp;B> 与 <光>"
 
     @pytest.mark.parametrize(
@@ -525,12 +517,10 @@ class TestInlineSayTagContract:
 
         multiline_tag = format_say_tag("张三", "第一句\r\n第二句\u2028第三句\u2029第四句")
         assert len(multiline_tag.splitlines()) == 1
-        assert [(m.speaker, m.text) for m in line_speech_marks(multiline_tag)] == [
-            ("张三", "第一句 第二句 第三句 第四句")
-        ]
+        assert _marks(multiline_tag) == [("张三", "第一句 第二句 第三句 第四句")]
 
         single_quoted = "<say who='Old'>你好</say>"
         renamed_single, single_count = rewrite_mentions(single_quoted, "Old", "O'Neil")
         assert single_count == 1
         assert renamed_single == '<say who="O\'Neil">你好</say>'
-        assert [(m.speaker, m.text) for m in line_speech_marks(renamed_single)] == [("O'Neil", "你好")]
+        assert _marks(renamed_single) == [("O'Neil", "你好")]

@@ -172,8 +172,6 @@ def with_retry_async(
     允许调用方精确控制哪些异常应当重试（如仅重试特定 HTTP 状态码）。
     """
 
-    predicate = retry_if if retry_if is not None else lambda e: should_retry(e, retryable_errors)
-
     def decorator(func):
         @functools.wraps(func)
         async def wrapper(*args, **kwargs):
@@ -183,7 +181,8 @@ def with_retry_async(
                 lambda: func(*args, **kwargs),
                 max_attempts=max_attempts,
                 backoff_seconds=backoff_seconds,
-                retry_if=predicate,
+                retryable_errors=retryable_errors,
+                retry_if=retry_if,
                 clock=clock,
                 jitter=jitter,
             )

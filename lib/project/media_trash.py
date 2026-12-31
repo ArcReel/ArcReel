@@ -59,10 +59,11 @@ def trash_grid(project_dir: Path, grid_id: str, episode: int | None) -> project_
     """
     versions = VersionManager(project_dir)
     resource = [(_GRID_TYPE, grid_id)]
+    histories = versions.resource_records(resource)
     candidates = [
         f"grids/{grid_id}.json",
         resource_relative_path(_GRID_TYPE, grid_id),
-        *versions.snapshot_files(versions.resource_records(resource)),
+        *versions.snapshot_files(histories),
     ]
     files = [rel for rel in dict.fromkeys(candidates) if _is_plain_file(project_dir / rel)]
     record = project_trash.record_deletion(
@@ -70,7 +71,7 @@ def trash_grid(project_dir: Path, grid_id: str, episode: int | None) -> project_
         {"kind": GRID_KIND, "id": grid_id, "episode": episode},
         files,
         snapshot=True,
-        histories=versions.resource_records(resource),
+        histories=histories,
     )
     try:
         with formal_write_transaction(versions.versions_file):

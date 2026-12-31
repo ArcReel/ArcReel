@@ -126,8 +126,8 @@ def validate_anthropic_base_url(raw: str) -> str:
         raise InvalidAnthropicBaseUrlError("base_url is empty")
     if "?" in normalized or "#" in normalized:
         raise InvalidAnthropicBaseUrlError("base_url must not carry query or fragment")
-    parsed = urlparse(normalized)
     try:
+        parsed = urlparse(normalized)
         has_userinfo = bool(parsed.username or parsed.password)
         host = parsed.hostname
         _ = parsed.port

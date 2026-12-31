@@ -31,6 +31,10 @@ from lib.mcp_registry.models import (
 )
 
 
+def _optional_oauth_url(value: str | None) -> str | None:
+    return validate_http_url(value) if isinstance(value, str) and value.strip() else None
+
+
 class _Unset:
     pass
 
@@ -238,16 +242,8 @@ class McpServerRepository:
             if isinstance(oauth_client_id, str) and oauth_client_id.strip()
             else None,
             oauth_client_secret_enc=enc_oauth_secret,
-            oauth_authorization_url=(
-                validate_http_url(oauth_authorization_url)
-                if isinstance(oauth_authorization_url, str) and oauth_authorization_url.strip()
-                else None
-            ),
-            oauth_token_url=(
-                validate_http_url(oauth_token_url)
-                if isinstance(oauth_token_url, str) and oauth_token_url.strip()
-                else None
-            ),
+            oauth_authorization_url=_optional_oauth_url(oauth_authorization_url),
+            oauth_token_url=_optional_oauth_url(oauth_token_url),
             oauth_scopes_json=[str(s).strip() for s in oauth_scopes if str(s).strip()] if oauth_scopes else [],
             source=source.strip() or "manual",
             needs_secrets=bool(cleaned_missing),
@@ -381,17 +377,9 @@ class McpServerRepository:
         elif not isinstance(oauth_client_secret, _Unset) and oauth_client_secret and oauth_client_secret.strip():
             row.oauth_client_secret_enc = await run_sync_transaction(self._secret_store.encrypt, oauth_client_secret)
         if not isinstance(oauth_authorization_url, _Unset):
-            row.oauth_authorization_url = (
-                validate_http_url(oauth_authorization_url)
-                if isinstance(oauth_authorization_url, str) and oauth_authorization_url.strip()
-                else None
-            )
+            row.oauth_authorization_url = _optional_oauth_url(oauth_authorization_url)
         if not isinstance(oauth_token_url, _Unset):
-            row.oauth_token_url = (
-                validate_http_url(oauth_token_url)
-                if isinstance(oauth_token_url, str) and oauth_token_url.strip()
-                else None
-            )
+            row.oauth_token_url = _optional_oauth_url(oauth_token_url)
         if not isinstance(oauth_scopes, _Unset):
             row.oauth_scopes_json = [str(s).strip() for s in oauth_scopes if str(s).strip()]
 

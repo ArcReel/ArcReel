@@ -32,7 +32,7 @@ def make_project(
     return pm, pm.get_project_path("demo")
 
 
-def write_source(pm: ProjectManager, project_path: Path, text: str = "原文") -> None:
+def write_source(pm: ProjectManager, text: str = "原文") -> None:
     register_project_sources(pm, "demo", whole_source={"novel.txt": text})
 
 

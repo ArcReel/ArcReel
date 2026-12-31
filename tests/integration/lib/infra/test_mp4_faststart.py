@@ -1,14 +1,11 @@
 """随包 ffmpeg 真实把 moov 在后的视频重封装为 faststart。"""
 
+import asyncio
 from pathlib import Path
 
 from lib.infra.media_probe import MediaProbe, probe_media
 from lib.infra.mp4_faststart import Mp4Layout, ensure_faststart, read_mp4_layout
 from tests.factories import make_test_video_with_audio_tail, run_bundled_ffmpeg
-
-
-def _entries(directory: Path) -> list[Path]:
-    return sorted(directory.iterdir())
 
 
 def _stream_summary(probe: MediaProbe) -> list[tuple[str, str | None, int]]:
@@ -29,7 +26,7 @@ async def test_moov_last_download_part_is_remuxed_in_place(tmp_path: Path):
     assert layout is not None
     assert layout.moov_first
     assert _stream_summary(await probe_media(partial)) == _stream_summary(before)
-    assert _entries(tmp_path) == [partial]
+    assert await asyncio.to_thread(lambda: list(tmp_path.iterdir())) == [partial]
 
 
 async def test_quicktime_stays_quicktime(tmp_path: Path):
@@ -62,3 +59,19 @@ async def test_already_faststart_video_is_untouched(tmp_path: Path):
     assert await ensure_faststart(video) is False
 
     assert video.read_bytes() == original
+
+
+def test_quicktime_extended_ftyp_header(tmp_path: Path):
+    video = tmp_path / "extended.mov"
+    video.write_bytes(
+        (1).to_bytes(4)
+        + b"ftyp"
+        + (24).to_bytes(8)
+        + b"qt  "
+        + bytes(4)
+        + (8).to_bytes(4)
+        + b"mdat"
+        + (8).to_bytes(4)
+        + b"moov"
+    )
+    assert read_mp4_layout(video) == Mp4Layout(major_brand=b"qt  ", moov_first=False)

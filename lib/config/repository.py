@@ -107,8 +107,12 @@ class SystemSettingRepository:
 
     async def lock_audio_group(self) -> None:
         """串行化全局旁白配置的读改写，首次写入时模型行可能尚不存在。"""
+        await self.lock_setting("default_audio_backend")
+
+    async def lock_setting(self, key: str) -> None:
+        """占住设置行直到事务结束。不存在时创建空行，让并发的首次配置也按顺序读改写。"""
         insert = pg_insert if self.session.get_bind().dialect.name == "postgresql" else sqlite_insert
-        stmt = insert(SystemSetting).values(key="default_audio_backend", value="", updated_at=datetime.now(UTC))
+        stmt = insert(SystemSetting).values(key=key, value="", updated_at=datetime.now(UTC))
         await self.session.execute(
             stmt.on_conflict_do_update(index_elements=[SystemSetting.key], set_={"value": SystemSetting.value})
         )

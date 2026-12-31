@@ -169,11 +169,9 @@ def project_video_basis_components(
     else:
         raise ValueError(f"resource type does not carry video artifact metadata: {resource_type}")
 
-    duration = _current_duration_tier_basis(project=project, item=item, duration_tiers=shape.duration_tiers)
-    if duration is None:
-        if not record_gaps:
-            raise ValueError("planned duration cannot be placed on the paid duration tiers")
-        duration = _unplaceable_duration_basis(project=project, item=item)
+    duration = _current_duration_tier_basis(
+        project=project, item=item, duration_tiers=shape.duration_tiers, record_gaps=record_gaps
+    )
     return VideoBasisComponents(visual=visual, speech=speech, duration=duration)
 
 
@@ -343,27 +341,21 @@ def _current_duration_tier_basis(
     project: Mapping[str, Any],
     item: Mapping[str, Any],
     duration_tiers: tuple[int, ...],
-) -> ArtifactBasis | None:
+    record_gaps: bool,
+) -> ArtifactBasis:
     """Place the planned duration on the execution-frozen tiers; narration never moves the tier."""
 
     planned = item.get("duration_seconds")
     if type(planned) is not int or planned <= 0:
         planned = project.get("default_duration")
-    if type(planned) is not int or planned <= 0:
-        return None
-    slot = resolve_duration_slot(planned, duration_tiers)
-    if slot.adjustment == "down" and planned > slot.seconds:
-        return None
-    return build_video_duration_basis(slot.seconds)
-
-
-def _unplaceable_duration_basis(*, project: Mapping[str, Any], item: Mapping[str, Any]) -> ArtifactBasis:
-    """编排时长落不进冻结档位时的时长依据：记下编排时长，档位记为缺席。"""
-
-    planned = item.get("duration_seconds")
-    if type(planned) is not int or planned <= 0:
-        planned = project.get("default_duration")
     planned_seconds = planned if type(planned) is int and planned > 0 else None
+    if planned_seconds is not None:
+        slot = resolve_duration_slot(planned_seconds, duration_tiers)
+        if slot.adjustment != "down":
+            return build_video_duration_basis(slot.seconds)
+    if not record_gaps:
+        raise ValueError("planned duration cannot be placed on the paid duration tiers")
+
     inputs: dict[str, object] = {"request_duration_seconds": None, "planned_duration_seconds": planned_seconds}
     code = DURATION_UNSUPPORTED_CODE if planned_seconds is not None else DURATION_INVALID_CODE
     add_absent_inputs(inputs, [InputGap(code)])

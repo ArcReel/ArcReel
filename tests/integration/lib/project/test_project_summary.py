@@ -39,7 +39,7 @@ from tests.integration.lib.episode_media_support import write_source as _write_s
 from tests.integration.lib.manifest_parse_support import count_manifest_parses
 
 
-def _plan_one_episode(pm: ProjectManager, project_path: Path, source_text: str) -> None:
+def _plan_one_episode(pm: ProjectManager) -> None:
     def _plan(project: dict) -> None:
         project["episodes"] = [
             {"episode": 1, "script_file": "scripts/episode_1.json", "ledger_status": "planned"},
@@ -48,7 +48,7 @@ def _plan_one_episode(pm: ProjectManager, project_path: Path, source_text: str) 
     pm.update_project("demo", _plan)
 
 
-def _add_character_with_sheet(pm: ProjectManager, project_path: Path, name: str = "小明") -> str:
+def _add_character_with_sheet(pm: ProjectManager, project_path: Path, name: str = "小明") -> None:
     sheet = f"characters/{name}.png"
     _write_artifact(project_path, sheet)
 
@@ -56,17 +56,15 @@ def _add_character_with_sheet(pm: ProjectManager, project_path: Path, name: str 
         project.setdefault("characters", {})[name] = {"description": "主角", "character_sheet": sheet}
 
     pm.update_project("demo", _write)
-    return sheet
 
 
 def _episode_with_media(
     pm: ProjectManager,
     project_path: Path,
-    source_text: str = "完整原文",
 ) -> None:
     """把项目推到「一集脚本已生成、分镜与视频齐备」的状态，并按脚本新建一条剪辑时间线。"""
 
-    _plan_one_episode(pm, project_path, source_text)
+    _plan_one_episode(pm)
     generated_assets = _complete_episode_media(project_path)
     segment = _valid_narration_segment(generated_assets=generated_assets)
     _write_registered_script(
@@ -88,10 +86,11 @@ def _count_artifact_opens(monkeypatch: pytest.MonkeyPatch, project_path: Path) -
 
     counts = {"artifact_bytes": 0, "artifact_max_read": 0, "manifest_opens": 0}
     root = project_path.resolve()
-    artifact_dirs = {root / "characters", root / "scenes", root / "props", root / "storyboards", root / "videos"}
+    artifact_dirs = {root / name for name in ("characters", "scenes", "props", "storyboards", "videos")}
+    artifact_dirs.update(path for path in (root / "versions").iterdir() if path.is_dir())
     artifact_identities = {
         (stat.st_dev, stat.st_ino)
-        for directory in (*artifact_dirs, root / "versions")
+        for directory in artifact_dirs
         if directory.is_dir()
         for file in directory.rglob("*")
         if file.is_file() and file.suffix != ".json"
@@ -152,9 +151,8 @@ def _count_artifact_opens(monkeypatch: pytest.MonkeyPatch, project_path: Path) -
 
 def test_summary_counts_stale_storyboards_as_available(tmp_path: Path) -> None:
     pm, project_path = _make_project(tmp_path, "narration")
-    source_text = "完整原文"
-    _write_source(pm, project_path, source_text)
-    _episode_with_media(pm, project_path, source_text)
+    _write_source(pm, "完整原文")
+    _episode_with_media(pm, project_path)
     service = ProjectSummaryService(pm)
 
     script_path = project_path / "scripts" / "episode_1.json"
@@ -171,9 +169,8 @@ def test_registered_currency_still_requires_registration_and_presence(tmp_path: 
     """列表口径仍以清单为准：落盘未登记不算可用，登记后删掉文件也不算。"""
 
     pm, project_path = _make_project(tmp_path, "narration")
-    source_text = "完整原文"
-    _write_source(pm, project_path, source_text)
-    _episode_with_media(pm, project_path, source_text)
+    _write_source(pm, "完整原文")
+    _episode_with_media(pm, project_path)
     service = ProjectSummaryService(pm)
     assert service.get_project_summary("demo", currency="registered").episodes_summary.completed == 1
 
@@ -198,10 +195,9 @@ def test_registered_currency_never_reads_artifact_content(tmp_path: Path, monkey
     """
 
     pm, project_path = _make_project(tmp_path, "narration")
-    source_text = "完整原文"
-    _write_source(pm, project_path, source_text)
+    _write_source(pm, "完整原文")
     _add_character_with_sheet(pm, project_path)
-    _episode_with_media(pm, project_path, source_text)
+    _episode_with_media(pm, project_path)
     service = ProjectSummaryService(pm)
 
     get_manifest_read_cache().clear()
@@ -224,9 +220,8 @@ def test_registered_currency_never_reads_artifact_content(tmp_path: Path, monkey
 def _episode_with_storyboards(pm: ProjectManager, project_path: Path, count: int) -> None:
     """一集 ``count`` 个分镜，分镜图与视频齐备并补录进清单。"""
 
-    source_text = "完整原文"
-    _write_source(pm, project_path, source_text)
-    _plan_one_episode(pm, project_path, source_text)
+    _write_source(pm, "完整原文")
+    _plan_one_episode(pm)
     segments = [
         _valid_narration_segment(
             segment_id=resource_id, generated_assets=_complete_episode_media(project_path, resource_id)
@@ -330,9 +325,8 @@ def _registered_video_files(pm: ProjectManager, project_path: Path) -> tuple[Pat
     时间戳的 racy 窗口里。
     """
 
-    source_text = "完整原文"
-    _write_source(pm, project_path, source_text)
-    _episode_with_media(pm, project_path, source_text)
+    _write_source(pm, "完整原文")
+    _episode_with_media(pm, project_path)
     pm.update_project("demo", lambda project: project["episodes"][0].update(title="第一集"))
     video = project_path / resource_relative_path("videos", "E1S01")
     versions = VersionManager(project_path).get_versions("videos", "E1S01")

@@ -9,6 +9,7 @@
 派生产物，不加回。所属的集也在项目回收站里时只能随集恢复。
 """
 
+import copy
 import json
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -36,11 +37,20 @@ from lib.project.script_entry_cleanup import (
     entry_media_paths,
 )
 from lib.project.trash_restore import Landing, Restoration
-from lib.script.script_editor import ScriptEditError, new_item_id, resolve_items
+from lib.script.script_editor import new_item_id, resolve_items
+from lib.script.script_models import get_generated_assets
 
 __all__ = ["SCRIPT_ENTRY_KIND", "take_script_entry"]
 
 _MEDIA_ARTIFACT_COUNT = 3
+_GENERATED_MEDIA_FIELDS = (
+    "storyboard_image",
+    "storyboard_last_image",
+    "video_clip",
+    "video_thumbnail",
+    "video_uri",
+    "narration_audio",
+)
 
 
 def take_script_entry(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Restoration:
@@ -49,7 +59,7 @@ def take_script_entry(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -
     try:
         staged_script = json.loads((staged / "scripts" / script_file).read_text(encoding="utf-8"))
         items, id_field, kind = resolve_items(staged_script)
-    except (OSError, ValueError, ScriptEditError) as exc:
+    except (OSError, ValueError) as exc:
         raise _failed(entry_id) from exc
     index = next((i for i, item in enumerate(items) if isinstance(item, dict) and item.get(id_field) == entry_id), None)
     if index is None or not isinstance(episode, int):
@@ -197,10 +207,13 @@ def _rename(
 
 
 def _relinked(entry: Mapping[str, Any], relink: Mapping[str, str]) -> dict[str, Any]:
-    restored = json.loads(json.dumps(entry))
-    assets = restored.get("generated_assets")
-    for holder in (restored, assets if isinstance(assets, dict) else {}):
-        for key, value in holder.items():
+    restored = copy.deepcopy(dict(entry))
+    for holder, fields in (
+        (restored, ("end_frame_image",)),
+        (get_generated_assets(restored), _GENERATED_MEDIA_FIELDS),
+    ):
+        for key in fields:
+            value = holder.get(key)
             if isinstance(value, str) and value in relink:
                 holder[key] = relink[value]
     return restored

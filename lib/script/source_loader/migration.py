@@ -6,12 +6,12 @@
 """
 
 import logging
-import shutil
-from collections.abc import Callable
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from lib.episode.source_text import SOURCE_TEXT_SUFFIXES
+from lib.infra.json_io import atomic_write_bytes
 
 from .errors import SourceDecodeError
 from .txt import decode_txt
@@ -26,7 +26,8 @@ class MigrationSummary:
     failed: list[str] = field(default_factory=list)
 
 
-def migrate_project_source_encoding(project_dir: Path) -> MigrationSummary:
+def migrate_project_source_encoding(project_dir: Path, *, continue_on_io_error: bool = False) -> MigrationSummary:
+    """导入或恢复快照时必须上抛读写错误；启动迁移允许记录失败后继续处理其它文件。"""
     summary = MigrationSummary()
     source_dir = project_dir / "source"
     if not source_dir.exists():
@@ -38,31 +39,29 @@ def migrate_project_source_encoding(project_dir: Path) -> MigrationSummary:
         if file_path.suffix.lower() not in SOURCE_TEXT_SUFFIXES:
             continue
 
-        raw_bytes = file_path.read_bytes()
         try:
-            raw_bytes.decode("utf-8")
-            summary.skipped.append(file_path.name)
-            continue
-        except UnicodeDecodeError:
-            pass
+            raw_bytes = file_path.read_bytes()
+            try:
+                raw_bytes.decode("utf-8")
+            except UnicodeDecodeError:
+                text, used_enc = decode_txt(raw_bytes)
+            else:
+                summary.skipped.append(file_path.name)
+                continue
 
-        try:
-            text, used_enc = decode_txt(raw_bytes)
-        except SourceDecodeError as exc:
-            logger.warning(
-                "迁移失败：无法解码 %s（尝试 %s）",
-                file_path,
-                ", ".join(exc.tried_encodings),
-            )
+            backup_dir = source_dir / "raw"
+            backup_dir.mkdir(exist_ok=True)
+            backup_path = backup_dir / file_path.name
+            if not backup_path.exists():
+                atomic_write_bytes(backup_path, raw_bytes)
+            atomic_write_bytes(file_path, text.replace("\n", os.linesep).encode("utf-8"))
+        except (SourceDecodeError, OSError) as exc:
+            if isinstance(exc, OSError) and not continue_on_io_error:
+                raise
+            logger.warning("迁移失败：%s（%s）", file_path, exc)
             summary.failed.append(file_path.name)
             continue
 
-        backup_dir = source_dir / "raw"
-        backup_dir.mkdir(exist_ok=True)
-        backup_path = backup_dir / file_path.name
-        if not backup_path.exists():
-            shutil.copyfile(file_path, backup_path)
-        file_path.write_text(text, encoding="utf-8")
         logger.info(
             "迁移成功：%s（%s → utf-8），原文件备份到 %s",
             file_path,
@@ -74,9 +73,7 @@ def migrate_project_source_encoding(project_dir: Path) -> MigrationSummary:
     return summary
 
 
-def migrate_project_source_encoding_once(
-    project_dir: Path, *, migrate: Callable[[Path], MigrationSummary] = migrate_project_source_encoding
-) -> dict:
+def migrate_project_source_encoding_once(project_dir: Path) -> dict:
     """对一个项目执行一次编码迁移，以 ``.arcreel/source_encoding_migrated`` 标记只做一次。
 
     启动时逐项目调用，恢复已删除项目时也调用。失败被捕获并写日志与 ``.arcreel/migration_errors.log``，不抛出。
@@ -86,7 +83,7 @@ def migrate_project_source_encoding_once(
     if marker.exists():
         return {"skipped": True}
     try:
-        result = migrate(project_dir)
+        result = migrate_project_source_encoding(project_dir, continue_on_io_error=True)
         marker_dir.mkdir(exist_ok=True)
         marker.touch()
         if result.failed:

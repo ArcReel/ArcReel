@@ -152,6 +152,12 @@ def _parse_v22_unit_line(line: str) -> list[_V22UnitFragment]:
     return out
 
 
+def _append_voiceover(item: dict[str, Any], lines: list[str]) -> None:
+    existing = item.get("voiceover")
+    prefix = existing.strip() if isinstance(existing, str) else ""
+    item["voiceover"] = "\n".join([prefix, *lines] if prefix else lines)
+
+
 def _convert_video_unit(item: dict[str, Any]) -> bool:
     raw_text = item.get("text")
     if not isinstance(raw_text, str) or "{" not in raw_text:
@@ -191,10 +197,7 @@ def _convert_video_unit(item: dict[str, Any]) -> bool:
         keep = True
 
     if vo_lines:
-        existing_vo = item.get("voiceover")
-        vo_parts = [existing_vo.strip()] if isinstance(existing_vo, str) and existing_vo.strip() else []
-        vo_parts.extend(vo_lines)
-        item["voiceover"] = "\n".join(vo_parts)
+        _append_voiceover(item, vo_lines)
         if has_dialogue:
             item["needs_replan"] = True
             keep = True
@@ -318,10 +321,7 @@ def convert_item(item: dict[str, Any], kind: str) -> bool:
 
     if vo_lines:
         if kind == "scenes":
-            existing_vo = item.get("voiceover")
-            vo_parts = [existing_vo.strip()] if isinstance(existing_vo, str) and existing_vo.strip() else []
-            vo_parts.extend(vo_lines)
-            item["voiceover"] = "\n".join(vo_parts)
+            _append_voiceover(item, vo_lines)
             if say_tags:
                 item["needs_replan"] = True
                 keep = True

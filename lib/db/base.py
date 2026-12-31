@@ -26,8 +26,6 @@ def dt_to_iso(val: datetime | None) -> str | None:
 
 
 class TimestampMixin:
-    """Unified created/updated timestamps."""
-
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now

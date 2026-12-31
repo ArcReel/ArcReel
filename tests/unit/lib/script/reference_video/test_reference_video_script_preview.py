@@ -1,10 +1,11 @@
 """视频单元正文的发声记号派生与降级可见性 warning。"""
 
 import unicodedata
+from unittest.mock import Mock
 
 import pytest
 
-from lib.i18n import MESSAGES, _
+from lib.i18n import MESSAGES, SUPPORTED_LOCALES, _
 from lib.script.reference_video.script_preview import (
     WARN_MALFORMED_SPEECH,
     WARN_REFERENCE_AUDIO_OVERFLOW,
@@ -13,6 +14,7 @@ from lib.script.reference_video.script_preview import (
     WARN_SPEAKER_AUDIO_NEEDS_IMAGE,
     WARN_SPEAKER_AUDIO_UNAVAILABLE,
     WARN_SPEAKER_WITHOUT_AUDIO,
+    WARN_UNIT_WITHOUT_SCENE,
     WARN_UNREGISTERED_MENTION,
     WARN_UNREGISTERED_SPEAKER,
     build_script_preview,
@@ -255,22 +257,13 @@ def test_silent_episode_keeps_utterances_for_lip_sync():
     assert [u.text for u in preview.utterances] == ["我来了"]
 
 
-WARNING_KEYS = [
-    WARN_UNREGISTERED_MENTION,
-    WARN_MALFORMED_SPEECH,
-    WARN_UNREGISTERED_SPEAKER,
-    WARN_SPEAKER_WITHOUT_AUDIO,
-    WARN_REFERENCE_AUDIO_OVERFLOW,
-    WARN_SILENT_MODEL,
-    WARN_SILENT_EPISODE,
-    WARN_SPEAKER_AUDIO_NEEDS_IMAGE,
-]
-
 WARNING_PARAMS = {
     WARN_UNREGISTERED_MENTION: {"name": "王五"},
     WARN_MALFORMED_SPEECH: {"line": 1, "excerpt": '<say who="张三">未闭合'},
     WARN_UNREGISTERED_SPEAKER: {"name": "王五"},
     WARN_SPEAKER_WITHOUT_AUDIO: {"name": "李四"},
+    WARN_SPEAKER_AUDIO_UNAVAILABLE: {"name": "张三"},
+    WARN_UNIT_WITHOUT_SCENE: {},
     WARN_REFERENCE_AUDIO_OVERFLOW: {"limit": 3, "name": "李四"},
     WARN_SILENT_MODEL: {"provider": "", "model": "minimax-01"},
     WARN_SILENT_EPISODE: {},
@@ -278,14 +271,18 @@ WARNING_PARAMS = {
 }
 
 
-@pytest.mark.parametrize("locale", ["zh", "en", "vi"])
-@pytest.mark.parametrize("key", WARNING_KEYS)
-def test_warning_messages_render_in_all_locales(locale: str, key: str):
+@pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
+@pytest.mark.parametrize(("key", "params"), WARNING_PARAMS.items())
+def test_warning_messages_render_in_all_locales(locale: str, key: str, params: dict):
     assert key in MESSAGES[locale]
-    text = _(key, locale=locale, **WARNING_PARAMS[key])
+    text = _(key, locale=locale, **params)
+    assert text
     assert text != key
-    for param in WARNING_PARAMS[key]:
-        assert f"{{{param}}}" not in text
+    assert "{" not in text
+    assert "}" not in text
+    for value in params.values():
+        if value:
+            assert str(value) in text
 
 
 def test_prebuilt_catalog_matches_default_and_skips_rebuilds(monkeypatch):
@@ -307,25 +304,19 @@ def test_prebuilt_catalog_matches_default_and_skips_rebuilds(monkeypatch):
     settings = VoiceRenderSettings(voice_consistency="native", max_reference_audio=3)
     catalog = build_reference_catalog(project)
 
-    calls = 0
-
-    def _counting_build(proj):
-        nonlocal calls
-        calls += 1
-        return build_reference_catalog(proj)
-
-    monkeypatch.setattr(script_preview, "build_reference_catalog", _counting_build)
-    monkeypatch.setattr(text_parser, "build_reference_catalog", _counting_build)
+    build = Mock(wraps=build_reference_catalog)
+    monkeypatch.setattr(script_preview, "build_reference_catalog", build)
+    monkeypatch.setattr(text_parser, "build_reference_catalog", build)
 
     default_with_scene = build_script_preview(text_with_scene, project, settings)
-    assert calls == 1
-    calls = 0
+    build.assert_called_once()
+    build.reset_mock()
     default_without_scene = build_script_preview(text_without_scene, project, settings)
-    assert calls == 1
+    build.assert_called_once()
 
-    calls = 0
+    build.reset_mock()
     assert build_script_preview(text_with_scene, project, settings, catalog=catalog) == default_with_scene
     assert build_script_preview(text_without_scene, project, settings, catalog=catalog) == default_without_scene
     assert unit_lacks_scene_reference(text_with_scene, project, catalog=catalog) is False
     assert unit_lacks_scene_reference(text_without_scene, project, catalog=catalog) is True
-    assert calls == 0
+    build.assert_not_called()

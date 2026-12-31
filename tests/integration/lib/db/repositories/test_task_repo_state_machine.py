@@ -8,18 +8,22 @@ import pytest
 from lib.db.repositories.task_repo import TaskNotCancellableError, TaskRepository
 
 
+async def _enqueue_storyboard(repo: TaskRepository):
+    return await repo.enqueue(
+        project_name="demo",
+        task_type="storyboard",
+        media_type="image",
+        resource_id="r1",
+        payload={},
+        script_file="ep1.json",
+    )
+
+
 @pytest.mark.asyncio
 class TestRepoStateMachineGuards:
     async def test_mark_succeeded_only_from_running(self, db_session):
         repo = TaskRepository(db_session)
-        t = await repo.enqueue(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="r1",
-            payload={},
-            script_file="ep1.json",
-        )
+        t = await _enqueue_storyboard(repo)
         rows = await repo.mark_succeeded(t["task_id"], {"file": "x"})
         assert rows == 0
         assert (await repo.get(t["task_id"]))["status"] == "queued"
@@ -34,14 +38,7 @@ class TestRepoStateMachineGuards:
 
     async def test_mark_failed_only_from_running(self, db_session):
         repo = TaskRepository(db_session)
-        t = await repo.enqueue(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="r1",
-            payload={},
-            script_file="ep1.json",
-        )
+        t = await _enqueue_storyboard(repo)
         rows = await repo.mark_failed(t["task_id"], "err")
         assert rows == 0
 
@@ -52,14 +49,7 @@ class TestRepoStateMachineGuards:
 
     async def test_finalize_interrupted_accepts_queued(self, db_session):
         repo = TaskRepository(db_session)
-        t = await repo.enqueue(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="r1",
-            payload={},
-            script_file="ep1.json",
-        )
+        t = await _enqueue_storyboard(repo)
         assert await repo.finalize_interrupted(t["task_id"]) == 1
         assert (await repo.get(t["task_id"]))["status"] == "cancelled"
         assert await repo.finalize_interrupted(t["task_id"]) == 0
@@ -67,14 +57,7 @@ class TestRepoStateMachineGuards:
     async def test_finalize_interrupted_rejects_terminal(self, db_session):
         """从 succeeded/failed 等终态不可转入 cancelled。"""
         repo = TaskRepository(db_session)
-        t = await repo.enqueue(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="r1",
-            payload={},
-            script_file="ep1.json",
-        )
+        t = await _enqueue_storyboard(repo)
         await repo.claim_next("image")
         await repo.mark_succeeded(t["task_id"], {"x": 1})
         assert await repo.finalize_interrupted(t["task_id"]) == 0
@@ -82,14 +65,7 @@ class TestRepoStateMachineGuards:
 
     async def test_cancel_task_rejects_running_and_leaves_it_running(self, db_session):
         repo = TaskRepository(db_session)
-        t = await repo.enqueue(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="r1",
-            payload={},
-            script_file="ep1.json",
-        )
+        t = await _enqueue_storyboard(repo)
         await repo.claim_next("image")
         with pytest.raises(TaskNotCancellableError) as exc_info:
             await repo.cancel_task(t["task_id"])
@@ -101,19 +77,16 @@ class TestRepoStateMachineGuards:
 
     async def test_cancel_task_terminal_is_skipped(self, db_session):
         repo = TaskRepository(db_session)
-        t = await repo.enqueue(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="r1",
-            payload={},
-            script_file="ep1.json",
-        )
+        t = await _enqueue_storyboard(repo)
         await repo.claim_next("image")
         await repo.mark_succeeded(t["task_id"], {"x": 1})
+        succeeded = await repo.get(t["task_id"])
+        assert succeeded is not None
+        assert succeeded["status"] == "succeeded"
+        assert succeeded["task_id"] == t["task_id"]
         result = await repo.cancel_task(t["task_id"])
-        assert result == {"cancelled": [], "skipped_terminal": [result["skipped_terminal"][0]]}
-        assert result["skipped_terminal"][0]["task_id"] == t["task_id"]
+        assert result == {"cancelled": [], "skipped_terminal": [succeeded]}
+        assert await repo.get(t["task_id"]) == succeeded
 
     async def test_persist_provider_job_id_writes_column(self, db_session):
         repo = TaskRepository(db_session)
@@ -256,14 +229,7 @@ class TestRepoStateMachineGuards:
 
     async def test_list_orphan_returns_running_only(self, db_session):
         repo = TaskRepository(db_session)
-        t1 = await repo.enqueue(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="r1",
-            payload={},
-            script_file="ep1.json",
-        )
+        t1 = await _enqueue_storyboard(repo)
         t2 = await repo.enqueue(
             project_name="demo",
             task_type="video",
@@ -355,14 +321,7 @@ class TestRepoStateMachineGuards:
     async def test_finalize_interrupted_from_running(self, db_session):
         """进程级打断把 running 直接落 cancelled，任务不会停在 running 被重启自愈反复拉起。"""
         repo = TaskRepository(db_session)
-        t = await repo.enqueue(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="r1",
-            payload={},
-            script_file="ep1.json",
-        )
+        t = await _enqueue_storyboard(repo)
         claimed = await repo.claim_next("image")
         assert claimed is not None
         assert claimed["task_id"] == t["task_id"]

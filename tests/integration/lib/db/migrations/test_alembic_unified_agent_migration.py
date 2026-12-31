@@ -54,6 +54,7 @@ async def _database_at(revision: str, alembic_at: Callable[[str], tuple[Config, 
         await engine.dispose()
 
 
+@pytest.mark.uses_db
 async def test_direct_model_choices_migration_preserves_default(alembic_at, migration_revisions):
     revision, parent = migration_revisions("*_agent_connection_models.py")
     async with _database_at(parent, alembic_at) as (cfg, engine):
@@ -118,6 +119,7 @@ def _seed_v040_fixture(conn: sa.Connection) -> None:
     )
 
 
+@pytest.mark.uses_db
 async def test_upgrade_from_v040_f9c4e2a1b803_to_head(
     alembic_at: Callable[[str], tuple[Config, Path]], caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -224,9 +226,6 @@ async def test_upgrade_from_v040_f9c4e2a1b803_to_head(
             await ac.run_sync(verify)
 
 
-# Every application timestamp column at e5f3b9a8c412, read back from a fresh PostgreSQL database.
-# Ambiguous in America/New_York, so an implicit cast through the session time zone loses the instant.
-# Not marked invariant: the Nightly suite has no PostgreSQL and rejects skipped registrations.
 def test_credential_migration_failure_hides_bound_parameters(alembic_at):
     cfg, path = alembic_at("e5f3b9a8c412")
     engine = sa.create_engine(f"sqlite:///{path}")
@@ -366,6 +365,7 @@ def test_default_connection_claims_inactive_matching_credential_before_active_co
     engine.dispose()
 
 
+@pytest.mark.uses_db
 async def test_agent_identity_and_pinned_sessions_round_trip(alembic_at, migration_revisions):
     import json
 
@@ -455,6 +455,7 @@ async def test_agent_identity_and_pinned_sessions_round_trip(alembic_at, migrati
             )
 
 
+@pytest.mark.uses_db
 async def test_disabled_favorite_keeps_agent_without_becoming_default(alembic_at, migration_revisions):
     import json
 
@@ -487,6 +488,7 @@ async def test_disabled_favorite_keeps_agent_without_becoming_default(alembic_at
             assert json.loads(saved)["favorites"] == [f"agent:{aid}:paused"]
 
 
+@pytest.mark.uses_db
 async def test_formal_holders_upgrade_and_downgrade(alembic_at, migration_revisions):
     revision, parent = migration_revisions("*_materials.py")
     expected = {
@@ -520,6 +522,7 @@ async def test_formal_holders_upgrade_and_downgrade(alembic_at, migration_revisi
             assert not await conn.run_sync(lambda sync: sa.inspect(sync).has_table("global_materials"))
 
 
+@pytest.mark.uses_db
 async def test_agent_session_defaults_round_trip(alembic_at, migration_revisions):
     revision, parent = migration_revisions("*_decouple_agent_session_defaults.py")
     preferences = sa.text(

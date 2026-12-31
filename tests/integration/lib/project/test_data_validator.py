@@ -318,12 +318,13 @@ def _ad_project_payload(**overrides) -> dict:
     return payload
 
 
+def _validate_project(tmp_path, payload: dict):
+    _write_json(tmp_path / "projects" / "demo" / "project.json", payload)
+    return DataValidator(projects_dir=str(tmp_path / "projects")).validate_project("demo")
+
+
 class TestAdProjectValidation:
     """广告/短片项目的 project.json 校验：target_duration 字段与恒单集约束。"""
-
-    def _validate(self, tmp_path, payload: dict):
-        _write_json(tmp_path / "projects" / "demo" / "project.json", payload)
-        return DataValidator(projects_dir=str(tmp_path / "projects")).validate_project("demo")
 
     def test_ad_episodes_must_be_single_episode_one(self, tmp_path):
         multi = _ad_project_payload(
@@ -332,22 +333,22 @@ class TestAdProjectValidation:
                 {"episode": 2, "title": "", "script_file": "scripts/episode_2.json"},
             ]
         )
-        result = self._validate(tmp_path, multi)
+        result = _validate_project(tmp_path, multi)
         assert not result.valid
         assert any("episodes" in e for e in result.errors)
 
         wrong_num = _ad_project_payload(episodes=[{"episode": 2, "title": "", "script_file": "scripts/episode_2.json"}])
-        result = self._validate(tmp_path, wrong_num)
+        result = _validate_project(tmp_path, wrong_num)
         assert not result.valid
 
         empty = _ad_project_payload(episodes=[])
-        result = self._validate(tmp_path, empty)
+        result = _validate_project(tmp_path, empty)
         assert not result.valid
 
     def test_target_duration_rejected_outside_ad(self, tmp_path):
         payload = _project_payload("narration")
         payload["target_duration"] = 60
-        result = self._validate(tmp_path, payload)
+        result = _validate_project(tmp_path, payload)
         assert not result.valid
         assert any("target_duration" in e for e in result.errors)
 
@@ -355,16 +356,12 @@ class TestAdProjectValidation:
 class TestGenerationModeValidation:
     """生成模式（generation_mode）必填二值与宫格开关（grid_storyboard）类型校验。"""
 
-    def _validate(self, tmp_path, payload: dict):
-        _write_json(tmp_path / "projects" / "demo" / "project.json", payload)
-        return DataValidator(projects_dir=str(tmp_path / "projects")).validate_project("demo")
-
     @pytest.mark.parametrize("mode", [{"value": "storyboard"}, ["storyboard"], 5])
     def test_non_scalar_route_reported_as_error(self, tmp_path, mode):
         """非标量脏值报校验错误而非抛异常——归档导入据此返回 400 而不是 500。"""
         payload = _project_payload()
         payload["generation_mode"] = mode
-        result = self._validate(tmp_path, payload)
+        result = _validate_project(tmp_path, payload)
         assert not result.valid
         assert any("generation_mode 值无效" in e for e in result.errors)
 
@@ -494,20 +491,21 @@ class TestAdReferenceVideoUnitsValidation:
 
 def _episode_for_kind(kind: str, items: object) -> tuple[dict, dict]:
     """按骨架种类构造 (project, episode)：episode 的骨架数组键置为传入的 items（可为非法值）。"""
-    array_key, content_mode, gen_mode = {
-        "segments": ("segments", "narration", None),
-        "scenes": ("scenes", "drama", None),
-        "shots": ("shots", "ad", None),
-        "video_units": ("video_units", "narration", "reference_video"),
+    content_mode, gen_mode = {
+        "segments": ("narration", None),
+        "scenes": ("drama", None),
+        "shots": ("ad", None),
+        "video_units": ("narration", "reference_video"),
     }[kind]
     project = _ad_project_payload() if content_mode == "ad" else _project_payload(content_mode)
-    episode: dict = {"episode": 1, "title": "第一集", "content_mode": content_mode, array_key: items}
+    episode: dict = {"episode": 1, "title": "第一集", "content_mode": content_mode, kind: items}
     if gen_mode:
         project["generation_mode"] = gen_mode
         episode["generation_mode"] = gen_mode
     return project, episode
 
 
+@pytest.mark.parametrize("kind", ["segments", "scenes", "shots", "video_units"])
 class TestSkeletonEntryTypeGuards:
     """四种骨架的校验循环遇非 dict 条目 / 骨架字段非 list：记错误、valid=False、不抛异常。"""
 
@@ -517,35 +515,17 @@ class TestSkeletonEntryTypeGuards:
         _write_json(project_dir / "scripts" / "episode_1.json", episode)
         return DataValidator(projects_dir=str(tmp_path / "projects")).validate_episode("demo", "episode_1.json")
 
-    @pytest.mark.parametrize(
-        ("kind", "array_key"),
-        [
-            ("segments", "segments"),
-            ("scenes", "scenes"),
-            ("shots", "shots"),
-            ("video_units", "video_units"),
-        ],
-    )
-    def test_non_dict_entry_reported_not_crash(self, tmp_path, kind, array_key):
+    def test_non_dict_entry_reported_not_crash(self, tmp_path, kind):
         project, episode = _episode_for_kind(kind, ["不是对象", {}])
         result = self._validate(tmp_path, project, episode)
         assert not result.valid
-        assert any(f"{array_key}[0]" in error for error in result.errors), result.errors
+        assert any(f"{kind}[0]" in error for error in result.errors), result.errors
 
-    @pytest.mark.parametrize(
-        ("kind", "array_key"),
-        [
-            ("segments", "segments"),
-            ("scenes", "scenes"),
-            ("shots", "shots"),
-            ("video_units", "video_units"),
-        ],
-    )
-    def test_non_list_skeleton_field_reported_not_crash(self, tmp_path, kind, array_key):
+    def test_non_list_skeleton_field_reported_not_crash(self, tmp_path, kind):
         project, episode = _episode_for_kind(kind, {"E1S01": {}})
         result = self._validate(tmp_path, project, episode)
         assert not result.valid
-        assert any(array_key in error and "数组" in error for error in result.errors), result.errors
+        assert any(kind in error and "数组" in error for error in result.errors), result.errors
 
 
 class TestInvalidContentModeEpisodeValidation:
@@ -663,3 +643,45 @@ def test_asset_catalog_must_be_an_object(field, invalid):
         message.key == "val_field_must_be_object" and message.params["field"] == field
         for message in result.error_messages
     )
+
+
+@pytest.mark.parametrize(
+    ("file", "key"),
+    [("project.json", "val_cannot_load_project_json"), ("scripts/episode_1.json", "val_cannot_load_script")],
+)
+def test_non_object_project_or_script_reports_load_error(tmp_path, file, key):
+    project = _project_payload()
+    project["episodes"] = [{"episode": 1, "title": "T", "script_file": "scripts/episode_1.json"}]
+    _write_json(tmp_path / "project.json", project)
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / file).write_text("[]", encoding="utf-8")
+
+    validator = DataValidator(projects_dir=str(tmp_path))
+    for result in (
+        validator.validate_project_tree(tmp_path),
+        validator.validate_episode_file(tmp_path, "episode_1.json"),
+    ):
+        assert key in [message.key for message in result.error_messages]
+
+
+@pytest.mark.parametrize(("kind", "field"), [("segments", "segment_id"), ("scenes", "scene_id")])
+def test_non_string_id_reports_format_error(tmp_path, kind, field):
+    project, episode = _episode_for_kind(kind, [{field: 1}])
+    result = DataValidator(projects_dir=str(tmp_path)).validate_episode_payload(tmp_path, project, episode)
+    assert "val_id_format" in [message.key for message in result.error_messages]
+
+
+def test_boolean_episode_number_is_not_episode_one(tmp_path):
+    project, episode = _episode_for_kind("segments", [])
+    episode["episode"] = True
+    result = DataValidator(projects_dir=str(tmp_path)).validate_episode_payload(tmp_path, project, episode)
+    assert "val_episode_missing_num" in [message.key for message in result.error_messages]
+
+
+@pytest.mark.parametrize(("voiceover", "valid"), [("   ", True), ("有旁白", False)])
+def test_zero_duration_requires_empty_replan_shell(tmp_path, voiceover, valid):
+    unit = {"unit_id": "E1U1", "needs_replan": True, "duration_seconds": 0, "text": "", "voiceover": voiceover}
+    project, episode = _episode_for_kind("video_units", [unit])
+    result = DataValidator(projects_dir=str(tmp_path)).validate_episode_payload(tmp_path, project, episode)
+    assert result.valid is valid
+    assert ("val_duration_invalid" in [message.key for message in result.error_messages]) is not valid

@@ -9,8 +9,10 @@
 """
 
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import portalocker
 import pytest
 
 from lib.project.project_manager import EpisodeScriptReboundError, ProjectManager
@@ -63,44 +65,37 @@ def test_locked_episode_script_no_relock_but_refreshes_project(tmp_path: Path, m
     with pm.locked_episode_script(name, lambda _proj: "episode_1.json", validate=False) as script:
         script["video_units"] = [{"unit_id": "E1U1", "generated_assets": {"status": "pending"}}]
 
-    # 不调用会二次取项目锁的 sync_episode_from_script（否则自死锁）
     assert calls == [], "locked_episode_script 不应调用 sync_episode_from_script"
     refreshed = pm.load_project(name)
     assert refreshed["metadata"]["updated_at"] != "2020-01-01T00:00:00+00:00", "project.json updated_at 未刷新"
 
 
-def test_locked_episode_script_holds_project_lock_until_write_done(tmp_path: Path) -> None:
+def test_locked_episode_script_holds_project_lock_until_write_done(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """临界区内持有项目锁：并发 update_project 被阻塞直到 with 块退出。"""
     pm = ProjectManager(tmp_path)
     name = "p-lock"
     _seed(pm, name)
 
-    inside = threading.Event()
-    attempting = threading.Event()
-    other_done = threading.Event()
-    order: list[str] = []
+    contended = threading.Event()
 
-    def _other() -> None:
-        inside.wait(timeout=5)
-        attempting.set()
-        pm.update_project(name, lambda p: p.setdefault("episodes", []))
-        order.append("other")
-        other_done.set()
+    def observe_lock(handle, flags):
+        try:
+            portalocker.lock(handle, flags | portalocker.LOCK_NB)
+        except portalocker.AlreadyLocked:
+            contended.set()
+            portalocker.lock(handle, flags)
 
-    t = threading.Thread(target=_other)
-    t.start()
-    try:
+    with ThreadPoolExecutor(max_workers=1) as pool:
         with pm.locked_episode_script(name, lambda _proj: "episode_1.json", validate=False) as script:
-            inside.set()
-            assert attempting.wait(timeout=5), "另一线程应已开始申请项目锁"
-            assert not other_done.is_set(), "持项目锁期间 update_project 不应完成"
-            order.append("critical-section")
-            script["video_units"] = []
-        t.join(timeout=5)
-        assert other_done.is_set(), "退出临界区后 update_project 应能完成"
-        assert order == ["critical-section", "other"]
-    finally:
-        t.join(timeout=5)
+            monkeypatch.setattr(portalocker.portalocker, "lock", observe_lock)
+            update = pool.submit(pm.update_project, name, lambda p: None)
+            assert contended.wait(timeout=5), "另一线程应已遇到项目锁争用"
+            assert not update.done()
+            script["title"] = "新标题"
+
+        assert update.result(timeout=5)["episodes"][0]["title"] == "新标题"
 
 
 def test_locked_episode_script_detects_rebind(tmp_path: Path) -> None:

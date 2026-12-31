@@ -490,18 +490,10 @@ def test_project_adapter_refuses_runtime_file_symlinks(
     assert outside.read_text(encoding="utf-8") == "do not touch"
 
 
-@pytest.mark.parametrize("schema_version", [999, True, 1.0])
-def test_project_adapter_reports_invalid_manifest_schema_version_as_blocked_without_reset(
-    tmp_path: Path,
-    schema_version: object,
-) -> None:
+def _assert_manifest_blocked(tmp_path: Path, malformed: bytes) -> None:
     project = tmp_path / "project"
     project.mkdir()
     (project / "episode.json").write_text("{}", encoding="utf-8")
-    malformed = json.dumps(
-        {"entries": {}, "hash_algorithm": HASH_ALGORITHM, "schema_version": schema_version},
-        separators=(",", ":"),
-    ).encode()
     manifest_path = project / MANIFEST_FILENAME
     manifest_path.write_bytes(malformed)
     manifest = ArtifactManifest(ProjectArtifactManifestAdapter(project))
@@ -518,14 +510,23 @@ def test_project_adapter_reports_invalid_manifest_schema_version_as_blocked_with
     assert manifest_path.read_bytes() == malformed
 
 
+@pytest.mark.parametrize("schema_version", [999, True, 1.0])
+def test_project_adapter_reports_invalid_manifest_schema_version_as_blocked_without_reset(
+    tmp_path: Path,
+    schema_version: object,
+) -> None:
+    malformed = json.dumps(
+        {"entries": {}, "hash_algorithm": HASH_ALGORITHM, "schema_version": schema_version},
+        separators=(",", ":"),
+    ).encode()
+    _assert_manifest_blocked(tmp_path, malformed)
+
+
 @pytest.mark.parametrize("duplicate_location", ["top-level", "entry"])
 def test_project_adapter_reports_duplicate_manifest_fields_as_blocked_without_reset(
     tmp_path: Path,
     duplicate_location: str,
 ) -> None:
-    project = tmp_path / "project"
-    project.mkdir()
-    (project / "episode.json").write_text("{}", encoding="utf-8")
     key = ArtifactKey.episode_script(1)
     basis = ArtifactBasis.build("test/script", kind_version=1, inputs={"script_plan": "source"})
     encoded_key = key.encode()
@@ -542,19 +543,7 @@ def test_project_adapter_reports_duplicate_manifest_fields_as_blocked_without_re
             f'{{"entries":{{"{encoded_key}":{entry},"{encoded_key}":{entry}}},'
             f'"hash_algorithm":"{HASH_ALGORITHM}","schema_version":1}}'
         )
-    malformed = malformed_text.encode("utf-8")
-    manifest_path = project / MANIFEST_FILENAME
-    manifest_path.write_bytes(malformed)
-    manifest = ArtifactManifest(ProjectArtifactManifestAdapter(project))
-
-    comparison = manifest.compare(key, artifact_path="episode.json", basis=basis)
-
-    assert comparison.status is ArtifactStatus.BLOCKED
-    assert comparison.blocker is not None
-    assert comparison.blocker.code == "manifest_unreadable"
-    with pytest.raises(ArtifactManifestError):
-        manifest.register(key, artifact_path="episode.json", basis=basis)
-    assert manifest_path.read_bytes() == malformed
+    _assert_manifest_blocked(tmp_path, malformed_text.encode("utf-8"))
 
 
 def test_project_adapter_hashes_content_through_a_binary_descriptor(
@@ -610,13 +599,9 @@ def test_batch_inspect_matches_direct_inspect_across_artifact_states() -> None:
     from hypothesis import given
     from hypothesis import strategies as st
 
-    states_strategy = st.tuples(
-        st.sampled_from(("present", "missing_file", "missing_dir", "symlink_file", "symlink_dir")),
-        st.sampled_from(("present", "missing_file", "missing_dir", "symlink_file", "symlink_dir")),
-        st.sampled_from(("present", "missing_file", "missing_dir", "symlink_file", "symlink_dir")),
-    )
+    state = st.sampled_from(("present", "missing_file", "missing_dir", "symlink_file", "symlink_dir"))
 
-    @given(states=states_strategy)
+    @given(states=st.tuples(state, state, state))
     def _check(states: tuple[str, str, str]) -> None:
         with tempfile.TemporaryDirectory() as raw_dir:
             root = Path(raw_dir)

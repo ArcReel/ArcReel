@@ -42,12 +42,12 @@ def snap_thumbnail_width(raw: str | None) -> int | None:
     """把 ``?w=`` 的原始值吸附到档位；缺省、非数字或非正数返回 None（按未传处理）。"""
     if not raw or not raw.isascii() or not raw.isdigit():
         return None
-    try:
-        requested = int(raw)
-    except ValueError:
-        return THUMBNAIL_WIDTHS[-1]
-    if requested <= 0:
+    digits = raw.lstrip("0")
+    if not digits:
         return None
+    if len(digits) > len(str(THUMBNAIL_WIDTHS[-1])):
+        return THUMBNAIL_WIDTHS[-1]
+    requested = int(digits)
     return next((width for width in THUMBNAIL_WIDTHS if width >= requested), THUMBNAIL_WIDTHS[-1])
 
 

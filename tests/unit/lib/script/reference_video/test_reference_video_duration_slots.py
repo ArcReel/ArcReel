@@ -118,8 +118,9 @@ def test_projection_reports_replanning_instead_of_truncating():
     assert (result.slot.seconds, result.slot.adjustment, result.problem) == (12, "down", "needs_replan")
 
 
-def test_projection_treats_an_unflagged_empty_tier_set_as_a_declaration_gap():
-    result = project_request_duration(planned_duration_seconds=8, supported_durations=())
+@pytest.mark.parametrize("tiers", [(), (0, -8, True)])
+def test_projection_without_valid_tiers_reports_a_declaration_gap(tiers):
+    result = project_request_duration(planned_duration_seconds=8, supported_durations=tiers)
 
     assert (result.slot, result.endpoint_fixed, result.problem) == (None, False, "supported_durations_missing")
 
@@ -149,7 +150,7 @@ def test_projection_waives_confirmation_for_option_less_legacy_requests():
 
 
 def test_projection_ignores_non_positive_and_boolean_tier_values():
-    result = project_request_duration(planned_duration_seconds=4, supported_durations=(0, -8, True, 12))
+    result = project_request_duration(planned_duration_seconds=1, supported_durations=(0, -8, True, 12))
 
     assert result.slot is not None
     assert result.slot.seconds == 12

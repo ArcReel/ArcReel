@@ -92,9 +92,7 @@ def test_cleanup_stale_backups_covers_all_migration_sources_and_preserves_fresh_
         # Timeline backup with live source AND timeline backup whose source was deleted
         _touch_age(pdir / "edit_timelines" / "episode_1" / "tl-live.json.bak.v22-1007", 10),
         _touch_age(pdir / "edit_timelines" / "episode_1" / "tl-orphan.json.bak.v22-1008", 10),
-        # Source snapshot v22 backup
         _touch_age(pdir / "source" / "snapshots" / "note.txt.bak.v22-1009", 10),
-        # Subtitles & presentations .use_tts.json v20 backups
         _touch_age(pdir / "subtitles" / "episode_1" / "sub.use_tts.json.bak.v20-1010", 10),
         _touch_age(pdir / "presentations" / "episode_1" / "pres.use_tts.json.bak.v20-1011", 10),
     ]
@@ -126,7 +124,10 @@ def test_cleanup_stale_backups_covers_all_migration_sources_and_preserves_fresh_
     external_target = tmp_path / "outside-secret.txt"
     external_target.write_text("keep-me", encoding="utf-8")
     symlink_bak = pdir / "project.json.bak.v22-3000"
+    _touch_age(external_target, 10)
     symlink_bak.symlink_to(external_target)
+    if os.utime in os.supports_follow_symlinks:
+        os.utime(symlink_bak, (0, 0), follow_symlinks=False)
 
     # Legacy-storyboard v23 project MUST keep v23 backups while still cleaning < v23
     legacy_sb = _seed_project(

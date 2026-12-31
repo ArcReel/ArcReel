@@ -2,6 +2,7 @@
 
 import unicodedata
 from dataclasses import replace
+from unittest.mock import Mock
 
 import pytest
 
@@ -21,6 +22,7 @@ from lib.script.reference_video.script_preview import (
 )
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
 from lib.script.script_models import ReferenceResource
+from tests.factories import make_video_request_facts
 
 
 def _project(**overrides):
@@ -117,28 +119,22 @@ def test_silent_paths_keep_the_whole_body_identical_to_the_audible_path(silencin
         ),
         pytest.param(
             {"voice_consistency": "none"},
-            {"key": WARN_SILENT_MODEL, "params": {"provider": "", "model": "doubao-seedance-2-0"}},
+            {"key": WARN_SILENT_MODEL, "params": {"provider": "ark", "model": "doubao-seedance-2-0"}},
             id="silent_model",
         ),
     ],
 )
 def test_silent_preview_and_execution_reach_the_same_conclusion(silencing: dict, expected: dict):
-    """同一份正文在预览与执行两条路径上给出同一组无声结论。
-
-    两侧的 ``VoiceRenderSettings`` 由不同的构造点拼出（预览侧 ``from_caps``、执行侧逐字段），
-    结论分叉时用户会在预览里看到声音已绑定、生成完才发现是无声成片。
-    """
-    settings = replace(
-        VoiceRenderSettings(
-            voice_consistency="native",
-            max_reference_audio=3,
-            model_id="doubao-seedance-2-0",
-        ),
-        **silencing,
+    voice = {"voice_consistency": "native", "max_reference_audio_count": 3, "provider_id": "ark", **silencing}
+    caps = {**voice, "model": "doubao-seedance-2-0"}
+    facts = make_video_request_facts(
+        route="reference_video", generation_type="r2v", model_id="doubao-seedance-2-0", **voice
     )
     refs = _refs(("scene", "酒馆"), ("character", "张三"), ("prop", "长剑"))
-    preview = build_script_preview(_TEXT, _project(), settings)
-    rendered = render_unit_prompt(_TEXT, _project(), refs, settings)
+    preview = build_script_preview(_TEXT, _project(), VoiceRenderSettings.from_caps(caps))
+    rendered = render_unit_prompt(
+        _TEXT, _project(), refs, VoiceRenderSettings.from_request_facts(facts, audio_ready={"张三", "李四"})
+    )
 
     assert preview.warnings == [expected]
     assert rendered.warnings == [expected]
@@ -362,16 +358,17 @@ def test_two_characters_still_trigger_the_twin_exclusion_when_one_is_a_derivativ
 
 
 def test_single_onscreen_derivative_aligns_speaker_subject_and_reference_audio_index():
+    settings = VoiceRenderSettings(
+        voice_consistency="native",
+        max_reference_audio=3,
+        requires_reference_image=True,
+        audio_ready={"张三"},
+    )
     rendered = render_unit_prompt(
         '@[酒馆] @[张三/劲装] 推门。<say who="张三">今晚的酒，我请。</say>',
         _project_with_derivatives(),
         _refs(("scene", "酒馆"), ("character", "张三/劲装")),
-        VoiceRenderSettings(
-            voice_consistency="native",
-            max_reference_audio=3,
-            requires_reference_image=True,
-            audio_ready={"张三"},
-        ),
+        settings,
     )
 
     assert rendered.audio_speakers == ["张三"]
@@ -388,12 +385,7 @@ def test_single_onscreen_derivative_aligns_speaker_subject_and_reference_audio_i
         '@[酒馆] @[张三/劲装] 与 @[张三] 对峙。<say who="张三">今晚的酒，我请。</say>',
         _project_with_derivatives(),
         _refs(("scene", "酒馆"), ("character", "张三/劲装"), ("character", "张三")),
-        VoiceRenderSettings(
-            voice_consistency="native",
-            max_reference_audio=3,
-            requires_reference_image=True,
-            audio_ready={"张三"},
-        ),
+        settings,
     )
     assert co_present.audio_speakers == ["张三"]
     assert co_present.audio_speaker_reference_index == [2]
@@ -415,27 +407,21 @@ def test_prebuilt_catalog_matches_default_and_skips_rebuilds(monkeypatch):
     refs = _refs(("scene", "酒馆"), ("character", "张三"), ("character", "张三/劲装"))
     catalog = build_reference_catalog(project)
 
-    calls = 0
-
-    def _counting_build(proj):
-        nonlocal calls
-        calls += 1
-        return build_reference_catalog(proj)
-
-    monkeypatch.setattr(prompt_render, "build_reference_catalog", _counting_build)
-    monkeypatch.setattr(text_parser, "build_reference_catalog", _counting_build)
+    build = Mock(wraps=build_reference_catalog)
+    monkeypatch.setattr(prompt_render, "build_reference_catalog", build)
+    monkeypatch.setattr(text_parser, "build_reference_catalog", build)
 
     default_unit = render_unit_prompt(unit["text"], project, refs, settings)
-    assert calls == 1
-    calls = 0
+    build.assert_called_once()
+    build.reset_mock()
     default_video = render_video_unit_prompt(unit, project, settings)
-    assert calls == 1
+    build.assert_called_once()
 
-    calls = 0
+    build.reset_mock()
     reused_unit = render_unit_prompt(unit["text"], project, refs, settings, catalog=catalog)
     reused_video = render_video_unit_prompt(unit, project, settings, catalog=catalog)
     reused_video_explicit = render_video_unit_prompt(unit, project, settings, request_references=refs, catalog=catalog)
-    assert calls == 0
+    build.assert_not_called()
     assert reused_unit == default_unit
     assert reused_video == default_video
     assert reused_video_explicit == default_unit

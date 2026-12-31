@@ -20,13 +20,6 @@ _LEGACY_FILES = (
 )
 
 
-@pytest.fixture
-def projects(tmp_path: Path) -> ProjectManager:
-    manager = ProjectManager(tmp_path / "data")
-    manager.create_project("demo", content_mode="narration")
-    return manager
-
-
 def _write_legacy_files(projects: ProjectManager) -> None:
     for relative in _LEGACY_FILES:
         path = projects.data_root / relative
@@ -73,12 +66,13 @@ async def _updated_at(session_factory: async_sessionmaker[AsyncSession], asset_i
         return stamps
 
 
-def _assert_readable_from_global_library(projects: ProjectManager, stored_paths: list[str]) -> None:
-    library = projects.get_global_assets_root()
-    for stored in stored_paths:
-        path = projects.data_root / stored
-        assert path.is_file(), stored
-        assert path.is_relative_to(library), stored
+def _assert_readable_from_global_library(
+    projects: ProjectManager, stored_paths: list[str], expected: tuple[str, ...] = _LEGACY_FILES
+) -> None:
+    library = projects.get_global_assets_root().relative_to(projects.data_root)
+    for legacy, stored in zip(expected, stored_paths, strict=True):
+        assert stored == (library / Path(legacy).relative_to("_global_assets")).as_posix()
+        assert (projects.data_root / stored).read_bytes() == legacy.encode()
 
 
 async def test_legacy_global_assets_are_readable_from_library_after_migration(
@@ -90,7 +84,6 @@ async def test_legacy_global_assets_are_readable_from_library_after_migration(
     await migrate_data_root_layout(projects.data_root, session_factory=session_factory)
 
     stored_paths = await _stored_paths(session_factory, asset_ids)
-    assert len(stored_paths) == len(_LEGACY_FILES)
     _assert_readable_from_global_library(projects, stored_paths)
     assert projects.list_projects() == ["demo"]
 
@@ -157,5 +150,6 @@ async def test_conflicting_legacy_file_keeps_its_legacy_record(
     assert "_global_assets/scene/palace.png" in stored_paths
     assert (projects.data_root / "_global_assets/scene/palace.png").read_bytes() == b"_global_assets/scene/palace.png"
     assert occupant.read_bytes() == b"occupant"
-    migrated = [path for path in stored_paths if path != "_global_assets/scene/palace.png"]
-    _assert_readable_from_global_library(projects, migrated)
+    stored_paths.remove("_global_assets/scene/palace.png")
+    migrated = tuple(path for path in _LEGACY_FILES if path != "_global_assets/scene/palace.png")
+    _assert_readable_from_global_library(projects, stored_paths, migrated)

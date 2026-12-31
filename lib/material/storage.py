@@ -22,7 +22,7 @@ from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any, ClassVar, Literal, Protocol
 
 from lib.infra.api_errors import ConflictError
@@ -53,13 +53,9 @@ def normalize_project_media_path(relative_path: str) -> str:
     """校验并返回项目内规范相对 POSIX 路径。"""
     if not relative_path or "\\" in relative_path or "\x00" in relative_path:
         raise ValueError(f"invalid project media path: {relative_path!r}")
-    posix = PurePosixPath(relative_path)
-    if posix.is_absolute() or any(part in {"", ".", ".."} for part in relative_path.split("/")):
+    if any(part in {"", ".", ".."} for part in relative_path.split("/")):
         raise ValueError(f"invalid project media path: {relative_path!r}")
-    normalized = posix.as_posix()
-    if normalized != relative_path:
-        raise ValueError(f"non-canonical project media path: {relative_path!r}")
-    return normalized
+    return relative_path
 
 
 class VersionSnapshotCorruptedError(ConflictError):

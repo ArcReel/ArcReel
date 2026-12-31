@@ -173,13 +173,10 @@ def test_checkpoint_upgrade_write_guard_and_downgrade_invariants(
         finally:
             conn.close()
 
-        # Real Alembic upgrade to head (a9b4e7c2d615)
         command.upgrade(_alembic_cfg(url), "head")
 
-        # Real TaskRepository + classify_video_resume_state checks
         asyncio.run(_verify_post_upgrade_via_repo(db_path, samples))
 
-        # Real Alembic downgrade back to f6a4c2d9e523
         command.downgrade(_alembic_cfg(url), _PRE_UNIFICATION_REV)
 
         conn2 = sqlite3.connect(db_path)

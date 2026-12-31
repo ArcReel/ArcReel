@@ -65,6 +65,14 @@ ACTIVATION_SCHEMA_VERSIONS = frozenset(
 GRID_RECORD_RE = re.compile(r"grid_[0-9a-f]{12}\.json\Z")
 
 
+def _selected_equivalents(store: SQLiteHistory, keys: Iterable[tuple[str, str]]) -> dict[str, dict[str, Any]]:
+    merged: dict[str, dict[str, Any]] = {}
+    for bucket_map in store.selected_equivalents(keys).values():
+        for kind, bucket in bucket_map.items():
+            merged.setdefault(kind, {}).update(bucket)
+    return merged
+
+
 def control_file_names(directory: Path) -> frozenset[str]:
     if directory.is_symlink():
         raise ValueError(f"{directory.name} control directory is not a safe directory")
@@ -199,11 +207,7 @@ class RuntimePlanningContext:
                     if key_list[0] in self.selected_sheets:
                         return self.selected_sheets[key_list[0]]
                 if proof_version is None:
-                    merged: dict[str, dict[str, Any]] = {}
-                    for bucket_map in store.selected_equivalents(key_list).values():
-                        for kind, bucket in bucket_map.items():
-                            merged.setdefault(kind, {}).update(bucket)
-                    return merged
+                    return _selected_equivalents(store, key_list)
                 key_list = [pair for kind, name in key_list for pair in store.equivalent_keys(kind, name)]
             elif proof_version is None and key_list and all(key in self.episode_selected for key in key_list):
                 cached_result: dict[str, dict[str, Any]] = {}
@@ -254,7 +258,7 @@ class EpisodeScriptInputs:
     def parse(cls, directory: Path, binding: EpisodeBinding, raw_script: bytes) -> EpisodeScriptInputs:
         try:
             parsed = json.loads(raw_script.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError) as exc:
+        except ValueError as exc:
             raise ValueError(f"episode script {binding.script_file} is not valid UTF-8 JSON") from exc
         if not isinstance(parsed, dict):
             raise ValueError(f"episode script {binding.script_file} must contain an object")
@@ -576,11 +580,7 @@ class PlannerBase:
                 raise ArtifactManifestError("version history changed during planning")
             if equivalent:
                 if selected_only and proof_version is None:
-                    merged: dict[str, dict[str, Any]] = {}
-                    for bucket_map in store.selected_equivalents(keys).values():
-                        for kind, bucket in bucket_map.items():
-                            merged.setdefault(kind, {}).update(bucket)
-                    return merged
+                    return _selected_equivalents(store, keys)
                 return store.resources_by_equivalent(keys)
             if selected_only:
                 return store.selected_resources(keys, proof_version=proof_version)
@@ -676,7 +676,6 @@ class PlannerBase:
         except OSError as exc:
             raise ValueError(f"cannot read artifact activation dependency: {path}") from exc
         self._remember_dependency_digest(path, digest)
-        self._digest_cache[path] = digest
         return digest
 
     def _remember_dependency_digest(self, path: Path, digest: str) -> None:
@@ -760,7 +759,7 @@ class PlannerBase:
     def _parse_json(raw: bytes, label: str) -> object:
         try:
             return json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError) as exc:
+        except ValueError as exc:
             raise ValueError(f"{label} is not valid UTF-8 JSON") from exc
 
     def _episode_resources(self, kinds: tuple[str, ...]):
@@ -823,8 +822,7 @@ def selected_storyboard_grid_membership(
 
 def normalize_script_binding(value: str) -> str:
     normalized = value.replace("\\", "/")
-    if normalized.startswith("scripts/"):
-        normalized = normalized.removeprefix("scripts/")
+    normalized = normalized.removeprefix("scripts/")
     if not normalized or "/" in normalized or normalized in {".", ".."}:
         raise ValueError(f"invalid episode script binding: {value!r}")
     return f"scripts/{normalized}"

@@ -17,7 +17,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from lib.db import (
-    UnsupportedDatabaseUpgradeError,
     bind_runtime_database,
     init_db,
     upgrade_source,
@@ -74,6 +73,36 @@ def test_scan_alembic_revisions_matches_script_directory_and_rejects_invalid_gra
     assert scan_alembic_revisions(branch_dir) is None
 
 
+async def _assert_no_alembic_import(url: str, *, rejected_revision: str = "") -> None:
+    probe_script = """
+import asyncio, sys
+from lib.db import UnsupportedDatabaseUpgradeError, init_db, close_db
+
+async def main():
+    expected = sys.argv[1]
+    assert "alembic" not in sys.modules
+    try:
+        await init_db()
+    except UnsupportedDatabaseUpgradeError as exc:
+        assert expected and expected in str(exc), str(exc)
+    else:
+        assert not expected, "unknown revision accepted"
+    assert "alembic" not in sys.modules, "SQLite preflight must not import Alembic"
+    await close_db()
+
+asyncio.run(main())
+"""
+    res = await asyncio.to_thread(
+        subprocess.run,
+        [sys.executable, "-c", probe_script, rejected_revision],
+        cwd=_REPO_ROOT,
+        env={**os.environ, "DATABASE_URL": url, "PYTHON_DOTENV_DISABLED": "1"},
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+
+
 async def test_init_db_warm_restart_skips_alembic_import_while_behind_head_and_unknown_behave_identically(
     tmp_path: Path,
 ) -> None:
@@ -90,29 +119,7 @@ async def test_init_db_warm_restart_skips_alembic_import_while_behind_head_and_u
         await engine.dispose()
 
     # 2. Warm restart in a clean subprocess MUST skip importing alembic
-    probe_script = f"""
-import asyncio, os, sys
-os.environ["DATABASE_URL"] = {url!r}
-os.environ["PYTHON_DOTENV_DISABLED"] = "1"
-from lib.db import init_db, close_db
-
-async def main():
-    assert "alembic" not in sys.modules
-    await init_db()
-    assert "alembic" not in sys.modules, "warm at-head init_db() must not import alembic"
-    await close_db()
-
-asyncio.run(main())
-"""
-    res = await asyncio.to_thread(
-        subprocess.run,
-        [sys.executable, "-c", probe_script],
-        cwd=_REPO_ROOT,
-        env=os.environ.copy(),
-        capture_output=True,
-        text=True,
-    )
-    assert res.returncode == 0, res.stdout + res.stderr
+    await _assert_no_alembic_import(url)
 
     # 3. At-head DB missing pre_upgrade_db_revision falls back to Alembic once to record it
     conn = sqlite3.connect(db_path)
@@ -164,15 +171,7 @@ asyncio.run(main())
         raw_conn.close()
     sha_before = hashlib.sha256(unknown_db.read_bytes()).hexdigest()
 
-    unknown_engine = create_async_engine(f"sqlite+aiosqlite:///{unknown_db}", poolclass=NullPool)
-    try:
-        with (
-            bind_runtime_database(engine=unknown_engine),
-            pytest.raises(UnsupportedDatabaseUpgradeError, match="deadbeef1234"),
-        ):
-            await init_db()
-    finally:
-        await unknown_engine.dispose()
+    await _assert_no_alembic_import(f"sqlite+aiosqlite:///{unknown_db}", rejected_revision="deadbeef1234")
 
     assert hashlib.sha256(unknown_db.read_bytes()).hexdigest() == sha_before
     assert not (tmp_path / "unknown.db-wal").exists()

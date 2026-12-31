@@ -280,12 +280,7 @@ def ad_shot_duration_seconds(shot: object) -> int:
 
     分镜图生视频的总时长偏差观察经 ``ad_script_total_duration`` 共用此口径。
     """
-    if not isinstance(shot, dict):
-        return 0
-    value = shot.get("duration_seconds")
-    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-        return value
-    return 0
+    return item_duration("shots", shot)
 
 
 def ad_script_total_duration(shots: object) -> int:
@@ -295,9 +290,7 @@ def ad_script_total_duration(shots: object) -> int:
     ``DataValidator`` 共用）：脏数据按 0 计、不抛（见 ``ad_shot_duration_seconds``）——
     求和服务于"仅 warn"的轻量观察与 metadata 统计，对降级保存的原始 dict 也要稳健。
     """
-    if not isinstance(shots, list):
-        return 0
-    return sum(ad_shot_duration_seconds(shot) for shot in shots)
+    return script_duration_total("shots", shots)
 
 
 _ITEM_FALLBACK_DURATIONS: dict[str, int] = {"segments": 4, "scenes": 8, "shots": 0, "video_units": 0}

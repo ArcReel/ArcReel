@@ -89,30 +89,33 @@ def project_metadata_lock(project_dir: Path, *, journal: bool = True) -> Generat
     ensure_task_project_claim(Path(project_dir).name)
     key = Path(os.path.realpath(project_dir))
     held = _held_project_locks()
-    if held.get(key, 0) > 0 or active_journal(project_dir) is not None:
-        with project_operation(project_dir) if (journal and active_journal(project_dir) is None) else nullcontext():
-            held[key] = held.get(key, 0) + 1
-            try:
-                yield
-            finally:
-                remaining = held.get(key, 1) - 1
-                if remaining > 0:
-                    held[key] = remaining
-                else:
-                    held.pop(key, None)
-        return
-    lock_path = Path(project_dir) / ".project.json.lock"
-    with portalocker.Lock(lock_path, flags=portalocker.LOCK_EX):
-        held[key] = held.get(key, 0) + 1
+
+    @contextmanager
+    def mark_held() -> Generator[None]:
+        depth = held.get(key, 0)
+        held[key] = depth + 1
         try:
-            with project_operation(project_dir) if journal else nullcontext():
-                yield
+            yield
         finally:
-            remaining = held.get(key, 1) - 1
-            if remaining > 0:
-                held[key] = remaining
+            if depth:
+                held[key] = depth
             else:
                 held.pop(key, None)
+
+    if held.get(key, 0) > 0 or active_journal(project_dir) is not None:
+        with (
+            project_operation(project_dir) if journal and active_journal(project_dir) is None else nullcontext(),
+            mark_held(),
+        ):
+            yield
+        return
+    lock_path = Path(project_dir) / ".project.json.lock"
+    with (
+        portalocker.Lock(lock_path, flags=portalocker.LOCK_EX),
+        mark_held(),
+        project_operation(project_dir) if journal else nullcontext(),
+    ):
+        yield
 
 
 @contextmanager
@@ -127,8 +130,7 @@ def formal_write_transaction(*paths: Path) -> Generator[None]:
 
     snapshots: list[_FileSnapshot] = []
     seen: set[Path] = set()
-    sqlite_projects: list[Path] = []
-    seen_sqlite: set[Path] = set()
+    sqlite_projects: dict[Path, Path] = {}
     for raw_path in paths:
         path = Path(raw_path)
         if is_history_database_path(path):
@@ -136,10 +138,7 @@ def formal_write_transaction(*paths: Path) -> Generator[None]:
         if path.parent.name == "versions" and path.name == "versions.json":
             project_dir = path.parent.parent
             if has_sqlite_history(project_dir):
-                resolved_project = project_dir.resolve(strict=False)
-                if resolved_project not in seen_sqlite:
-                    seen_sqlite.add(resolved_project)
-                    sqlite_projects.append(project_dir)
+                sqlite_projects.setdefault(project_dir.resolve(strict=False), project_dir)
                 continue
         identity = path.parent.resolve(strict=False) / path.name
         if identity in seen:
@@ -149,17 +148,14 @@ def formal_write_transaction(*paths: Path) -> Generator[None]:
         snapshots.append(_snapshot_file(path))
         for ancestor in identity.parents:
             if active_journal(ancestor) is not None and has_sqlite_history(ancestor):
-                resolved_project = ancestor.resolve(strict=False)
-                if resolved_project not in seen_sqlite:
-                    seen_sqlite.add(resolved_project)
-                    sqlite_projects.append(ancestor)
+                sqlite_projects.setdefault(ancestor.resolve(strict=False), ancestor)
                 break
 
     with ExitStack() as stack:
         if sqlite_projects:
             from lib.artifacts.sqlite_history import SQLiteHistory
 
-            for project_dir in sqlite_projects:
+            for project_dir in sqlite_projects.values():
                 stack.enter_context(SQLiteHistory(project_dir).rollback_scope())
         try:
             yield

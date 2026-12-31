@@ -72,7 +72,7 @@ def _find_index(items: list[Any], id_field: str, item_id: str) -> int:
 
 def _set_nested(obj: dict[str, Any], field_path: str, value: Any) -> None:
     parts = field_path.split(".")
-    if not parts or any(not p for p in parts):
+    if any(not p for p in parts):
         raise ScriptEditError(f"非法字段路径: {field_path!r}")
     if parts[0] == "generated_assets":
         raise ScriptEditError("patch_episode_script 不可改 generated_assets；资产的生成/重生是独立的显式动作")
@@ -90,21 +90,17 @@ def _set_nested(obj: dict[str, Any], field_path: str, value: Any) -> None:
         )
     cur: Any = obj
     for p in parts[:-1]:
-        if not isinstance(cur, dict):
-            raise ScriptEditError(f"父节点非对象 (类型 {type(cur).__name__}): {field_path!r}")
         if p not in cur:
             raise ScriptEditError(f"字段路径不存在: {field_path!r}")
         if not isinstance(cur[p], dict):
             raise ScriptEditError(f"父节点非对象 (键 {p!r} 类型为 {type(cur[p]).__name__}): {field_path!r}")
         cur = cur[p]
-    if not isinstance(cur, dict):
-        raise ScriptEditError(f"父节点非对象: {field_path!r}")
     cur[parts[-1]] = value
 
 
 def _get_nested(obj: dict[str, Any], field_path: str) -> Any:
     parts = field_path.split(".")
-    if not parts or any(not p for p in parts):
+    if any(not p for p in parts):
         raise ScriptEditError(f"非法字段路径: {field_path!r}")
     cur: Any = obj
     for p in parts:
@@ -164,12 +160,7 @@ def new_item_ids(script: dict[str, Any], count: int, *, floor: int = 0) -> list[
     ids = [str(item.get(id_field)) for item in items if isinstance(item, dict)]
     episode = _script_episode(script, ids)
     issuer = ItemIdIssuer(episode, kind, max(floor, max_item_number(ids, episode)))
-    taken = set(ids)
-    issued: list[str] = []
-    while len(issued) < count:
-        if (item_id := issuer.issue()) not in taken:
-            issued.append(item_id)
-    return issued
+    return [issuer.issue() for _ in range(count)]
 
 
 def new_item_id(script: dict[str, Any], *, floor: int = 0) -> str:

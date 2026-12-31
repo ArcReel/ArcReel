@@ -8,7 +8,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 
 from lib.artifacts.artifact_activation import ArtifactComparer
-from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestError, ArtifactStatus
+from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus
 from lib.edit_timeline.errors import EditTimelineError
 from lib.edit_timeline.store import EditTimelineStore
 from lib.episode.episode_paths import episode_source_relpath
@@ -58,7 +58,7 @@ class ProjectFactsReader:
     ) -> str:
         try:
             comparison = resolver.compare(key, artifact_path=artifact_path)
-        except (ArtifactManifestError, OSError, RuntimeError, sqlite3.DatabaseError, TypeError, ValueError) as exc:
+        except (OSError, RuntimeError, sqlite3.DatabaseError, TypeError, ValueError) as exc:
             issues.append(
                 WorkflowBlocker(
                     code="artifact_currency_unavailable",

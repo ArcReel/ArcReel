@@ -2,10 +2,6 @@
 
 import asyncio
 import json
-import os
-import subprocess
-import sys
-import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,13 +9,14 @@ from typing import Literal
 
 import pytest
 from sqlalchemy import Engine, create_engine, make_url, select, text
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from sqlalchemy.pool import NullPool
 
 from alembic import command
 from lib.db.models import ApiCall
 from lib.db.repositories.task_repo import TaskRepository
 from lib.script.reference_video.execution_checkpoint import VideoResumeState, classify_video_resume_state
+from tests.integration.lib.db.migrations.migration_support import check_alembic_cli, isolated_database
 from tests.integration.lib.db.migrations.schema_parity import assert_strict_orm_parity
 from tests.integration.lib.db.migrations.snapshot_cache import MigrationSnapshotCache, make_alembic_config
 from tests.integration.server.services.tasks.video_recovery_support import storyboard_checkpoint_json
@@ -37,7 +34,6 @@ pytestmark = [
     ),
 ]
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[5]
 _PRE_UNIFICATION_REV = "f6a4c2d9e523"
 
 
@@ -59,7 +55,7 @@ class _IsolatedDb:
     async def migrate(self, direction: Literal["upgrade", "downgrade"], revision: str) -> None:
         await self.engine.dispose()
         if self.postgres:
-            await asyncio.to_thread(_run_alembic, self.url, direction, revision)
+            await asyncio.to_thread(check_alembic_cli, self.url, direction, revision)
             return
         cfg = make_alembic_config()
         cfg.attributes["database_url"] = self.url
@@ -70,41 +66,13 @@ class _IsolatedDb:
 @pytest.fixture
 async def isolated_db(tmp_path: Path, migration_snapshot_cache: MigrationSnapshotCache):
     """Per-test empty SQLite file DB, or fresh temporary PostgreSQL database when DATABASE_URL is PG."""
-    configured = os.environ.get("DATABASE_URL", "").strip()
-    admin: AsyncEngine | None = None
-    db_name = f"schema_unify_{uuid.uuid4().hex[:12]}"
-    if configured.startswith("postgresql+asyncpg://"):
-        admin = create_async_engine(configured, isolation_level="AUTOCOMMIT", poolclass=NullPool)
-        async with admin.connect() as conn:
-            await conn.execute(text(f'CREATE DATABASE "{db_name}"'))
-        url = make_url(configured).set(database=db_name).render_as_string(hide_password=False)
-    else:
-        url = f"sqlite+aiosqlite:///{tmp_path / 'schema_unify.db'}"
-
-    engine = create_async_engine(url, poolclass=NullPool)
-    try:
-        yield _IsolatedDb(url=url, engine=engine, postgres=admin is not None, snapshots=migration_snapshot_cache)
-    finally:
-        await engine.dispose()
-        if admin is not None:
-            async with admin.connect() as conn:
-                await conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)'))
-            await admin.dispose()
-
-
-def _run_alembic(database_url: str, *args: str) -> None:
-    env = os.environ.copy()
-    env["DATABASE_URL"] = database_url
-    result = subprocess.run(
-        [sys.executable, "-m", "alembic", "-c", "alembic.ini", *args],
-        cwd=_PROJECT_ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, (
-        f"alembic {' '.join(args)} failed:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
-    )
+    async with isolated_database(tmp_path / "schema_unify.db", prefix="schema_unify_", drop_if_exists=True) as (
+        url,
+        engine,
+    ):
+        yield _IsolatedDb(
+            url=url, engine=engine, postgres=engine.dialect.name == "postgresql", snapshots=migration_snapshot_cache
+        )
 
 
 async def test_postgres_drifted_naive_timestamps_normalized_to_timestamptz(isolated_db: _IsolatedDb) -> None:
@@ -112,8 +80,7 @@ async def test_postgres_drifted_naive_timestamps_normalized_to_timestamptz(isola
     if not isolated_db.postgres:
         pytest.skip("PostgreSQL-only timestamp without time zone drift test")
 
-    await isolated_db.engine.dispose()
-    await asyncio.to_thread(_run_alembic, isolated_db.url, "upgrade", _PRE_UNIFICATION_REV)
+    await isolated_db.migrate("upgrade", _PRE_UNIFICATION_REV)
 
     naive_wall_time = datetime(2026, 12, 1, 8, 30, 0)
     expected_utc = datetime(2026, 12, 1, 8, 30, 0, tzinfo=UTC)
@@ -152,8 +119,7 @@ async def test_postgres_drifted_naive_timestamps_normalized_to_timestamptz(isola
     async with isolated_db.engine.begin() as conn:
         await conn.execute(text(f"ALTER DATABASE \"{db_name}\" SET timezone = 'Asia/Shanghai'"))
 
-    await isolated_db.engine.dispose()
-    await asyncio.to_thread(_run_alembic, isolated_db.url, "upgrade", "head")
+    await isolated_db.migrate("upgrade", "head")
 
     async with isolated_db.engine.connect() as conn:
         remaining_naive = (
@@ -204,7 +170,7 @@ async def test_postgres_drifted_naive_timestamps_normalized_to_timestamptz(isola
             text(
                 "CREATE UNIQUE INDEX idx_tasks_dedupe_active ON tasks "
                 "(project_name, user_id, task_type, resource_id, COALESCE(script_file, ''), COALESCE(resource_type, ''), COALESCE(candidate_index, 0)) "
-                "WHERE status IN ('queued')"
+                "WHERE status IN ('queued') AND scope_kind = 'project' AND task_type NOT IN ('free_image', 'free_video')"
             )
         )
     async with isolated_db.engine.connect() as conn:
@@ -484,73 +450,40 @@ async def test_checkpoint_malformed_whitespace_double_encoded_guard_and_lossless
     await isolated_db.migrate("downgrade", _PRE_UNIFICATION_REV)
 
     async with isolated_db.engine.connect() as conn:
-        for label, raw_text in malformed_samples.items():
-            restored = (
+
+        async def checkpoint(task_id: str) -> str:
+            return (
                 await conn.execute(
                     text("SELECT execution_checkpoint_json FROM tasks WHERE task_id = :tid"),
-                    {"tid": f"cp-job-{label}"},
+                    {"tid": task_id},
                 )
             ).scalar_one()
+
+        for label, raw_text in malformed_samples.items():
+            restored = await checkpoint(f"cp-job-{label}")
             assert restored == raw_text, f"Downgrade altered malformed sample {label!r}: {restored!r} != {raw_text!r}"
 
-        restored_valid = (
-            await conn.execute(text("SELECT execution_checkpoint_json FROM tasks WHERE task_id = 'cp-valid'"))
-        ).scalar_one()
-        assert json.loads(restored_valid) == valid_cp_dict
+        assert json.loads(await checkpoint("cp-valid")) == valid_cp_dict
 
-        restored_double = (
-            await conn.execute(text("SELECT execution_checkpoint_json FROM tasks WHERE task_id = 'cp-double'"))
-        ).scalar_one()
-        assert restored_double == double_encoded_text
+        assert await checkpoint("cp-double") == double_encoded_text
 
-        restored_extra = (
-            await conn.execute(text("SELECT execution_checkpoint_json FROM tasks WHERE task_id = 'cp-extra-keys'"))
-        ).scalar_one()
-        assert json.loads(restored_extra) == {"__legacy_malformed_text__": "keep", "extra": 1}
+        assert json.loads(await checkpoint("cp-extra-keys")) == {"__legacy_malformed_text__": "keep", "extra": 1}
 
-        restored_extra_huge = (
-            await conn.execute(text("SELECT execution_checkpoint_json FROM tasks WHERE task_id = 'cp-extra-huge-num'"))
-        ).scalar_one()
-        assert restored_extra_huge == '{"__legacy_malformed_text__": "keep", "more": 1e200000}'
+        assert await checkpoint("cp-extra-huge-num") == '{"__legacy_malformed_text__": "keep", "more": 1e200000}'
 
-        restored_nul_escape = (
-            await conn.execute(text("SELECT execution_checkpoint_json FROM tasks WHERE task_id = 'cp-nul-escape'"))
-        ).scalar_one()
-        assert restored_nul_escape == '{"note": "\\u0000"}'
+        assert await checkpoint("cp-nul-escape") == '{"note": "\\u0000"}'
 
-        restored_marker_nul_escape = (
-            await conn.execute(
-                text("SELECT execution_checkpoint_json FROM tasks WHERE task_id = 'cp-marker-nul-escape'")
-            )
-        ).scalar_one()
-        assert restored_marker_nul_escape == '{"__legacy_malformed_text__": "\\u0000"}'
+        assert await checkpoint("cp-marker-nul-escape") == '{"__legacy_malformed_text__": "\\u0000"}'
 
-        restored_marker_collision = (
-            await conn.execute(
-                text("SELECT execution_checkpoint_json FROM tasks WHERE task_id = 'cp-marker-collision'")
-            )
-        ).scalar_one()
-        assert restored_marker_collision == '{"__legacy_malformed_text__": "foo"}'
+        assert await checkpoint("cp-marker-collision") == '{"__legacy_malformed_text__": "foo"}'
 
-        restored_big_int = (
-            await conn.execute(text("SELECT execution_checkpoint_json FROM tasks WHERE task_id = 'cp-big-int'"))
-        ).scalar_one()
-        assert restored_big_int == "9223372036854775809"
+        assert await checkpoint("cp-big-int") == "9223372036854775809"
 
-        restored_huge_exp = (
-            await conn.execute(text("SELECT execution_checkpoint_json FROM tasks WHERE task_id = 'cp-huge-exp'"))
-        ).scalar_one()
-        assert restored_huge_exp == "1e999"
+        assert await checkpoint("cp-huge-exp") == "1e999"
 
-        restored_json_null = (
-            await conn.execute(text("SELECT execution_checkpoint_json FROM tasks WHERE task_id = 'cp-json-null-nojob'"))
-        ).scalar_one()
-        assert restored_json_null == "null"
+        assert await checkpoint("cp-json-null-nojob") == "null"
 
-        restored_nonstr = (
-            await conn.execute(text("SELECT execution_checkpoint_json FROM tasks WHERE task_id = 'cp-non-str-val'"))
-        ).scalar_one()
-        assert json.loads(restored_nonstr) == {"__legacy_malformed_text__": 123}
+        assert json.loads(await checkpoint("cp-non-str-val")) == {"__legacy_malformed_text__": 123}
 
 
 async def test_sqlite_json_migration_batches_over_500_rows(isolated_db: _IsolatedDb) -> None:
@@ -696,7 +629,7 @@ def test_sqlite_parity_guard_catches_injected_schema_regressions(
                 text(
                     "CREATE UNIQUE INDEX idx_tasks_dedupe_active ON tasks "
                     "(project_name, user_id, task_type, resource_id, COALESCE(script_file, ''), COALESCE(resource_type, ''), COALESCE(candidate_index, 0)) "
-                    "WHERE status IN ('queued')"
+                    "WHERE status IN ('queued') AND scope_kind = 'project' AND task_type NOT IN ('free_image', 'free_video')"
                 )
             )
         with eng_idx.connect() as conn, pytest.raises(AssertionError, match="WHERE predicate drift"):
@@ -722,7 +655,7 @@ def test_sqlite_parity_guard_catches_injected_schema_regressions(
                 text(
                     "CREATE UNIQUE INDEX idx_tasks_dedupe_active ON tasks "
                     "(project_name, user_id, task_type, resource_id, COALESCE(script_file, ''), COALESCE(resource_type, ''), COALESCE(candidate_index, 0)) "
-                    "WHERE status IN ('\"queued\"', 'running')"
+                    "WHERE status IN ('\"queued\"', 'running') AND scope_kind = 'project' AND task_type NOT IN ('free_image', 'free_video')"
                 )
             )
         with eng_idx.connect() as conn, pytest.raises(AssertionError, match="WHERE predicate drift"):

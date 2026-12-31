@@ -79,8 +79,11 @@ def _parse_int(raw: object, default: int) -> int:
         return default
     if isinstance(raw, int):
         return raw if raw > 0 else default
-    if isinstance(raw, str) and raw.strip().isdigit():
-        value = int(raw.strip())
+    if isinstance(raw, str) and (digits := raw.strip()).isdecimal():
+        try:
+            value = int(digits)
+        except ValueError:  # 超出解释器的十进制位数限制
+            return default
         return value if value > 0 else default
     return default
 
@@ -110,14 +113,6 @@ def _bare_provider(raw: object) -> str | None:
     if not isinstance(raw, str) or split_provider_model_pair(raw) is not None:
         return None
     return raw.strip().rstrip("/").strip() or None
-
-
-def _parse_project_provider(raw: object) -> tuple[str, str] | None:
-    """解析 project.json 的 provider 字段：只认 ``"provider/model"``，其余（含裸供应商）为 None。
-
-    运行时不按目录推荐补全裸供应商（ADR 0013）：存量裸供应商由 v19→v20 项目迁移固化为
-    ``provider/model``。供没有配置库会话的同步路径使用。"""
-    return split_provider_model_pair(raw)
 
 
 def _reject_bare_builtin_provider(provider: str, media_type: str) -> None:
@@ -280,6 +275,7 @@ def project_video_backend_ids(
     纯读 project.json、不查 DB，供没有配置库会话的同步路径（归档导入按自报身份查 registry 档位）
     使用：桶键与默认键都在同一个明文文件里，不该把桶口径降成项目默认层——否则配了
     ``video_provider_r2v`` 的参考生视频项目会拿 ``video_backend`` 的档位取档。只认 ``provider/model``：
+    存量裸供应商由 v19→v20 迁移固化，运行时不按推荐补全（ADR 0013）。
     裸供应商跳过、继续读下一个键，不报错；``_resolve_layered_backend`` 的项目层遇到裸内置供应商则报错。
     """
     bucket = generation_type or video_bucket_for_generation_mode(project.get("generation_mode"))
@@ -287,7 +283,7 @@ def project_video_backend_ids(
     for key in (keys.project_bucket_key, keys.project_default_key):
         if key is None:
             continue
-        parsed = _parse_project_provider(project.get(key))
+        parsed = split_provider_model_pair(project.get(key))
         if parsed is not None:
             return parsed
     return None
@@ -679,9 +675,7 @@ class ConfigResolver:
                 if model is not None:
                     return ProviderModel(provider_id, model)
         async with self._open_session() as (_, svc):
-            pair = await self._configured_backend_pair(
-                svc, project, _IMAGE_LAYERED_KEYS[bucket], require_fallback_allowed=True
-            )
+            pair = await self._configured_backend_pair(svc, project, _IMAGE_LAYERED_KEYS[bucket])
             return ProviderModel(*pair) if pair else None
 
     async def configured_video_identity(
@@ -689,7 +683,7 @@ class ConfigResolver:
     ) -> ProviderModel | None:
         keys = _VIDEO_LAYERED_KEYS[bucket] if bucket else _VIDEO_DEFAULT_LAYERED_KEYS
         async with self._open_session() as (_, svc):
-            pair = await self._configured_backend_pair(svc, project, keys, require_fallback_allowed=True)
+            pair = await self._configured_backend_pair(svc, project, keys)
             return ProviderModel(*pair) if pair else None
 
     async def configured_audio_identity(self, project: dict | None, payload: dict | None) -> ProviderModel | None:
@@ -704,7 +698,7 @@ class ConfigResolver:
                 if model is not None:
                     return ProviderModel(provider_id, model)
         async with self._open_session() as (_, svc):
-            pair = await self._configured_backend_pair(svc, project, _AUDIO_LAYERED_KEYS, require_fallback_allowed=True)
+            pair = await self._configured_backend_pair(svc, project, _AUDIO_LAYERED_KEYS)
             return ProviderModel(*pair) if pair else None
 
     async def require_auto_fallback(self, media_type: str) -> None:
@@ -733,8 +727,6 @@ class ConfigResolver:
         svc: ConfigService,
         project: dict | None,
         keys: _LayeredBackendKeys,
-        *,
-        require_fallback_allowed: bool = False,
     ) -> tuple[str, str] | None:
         if project:
             for project_key in (keys.project_bucket_key, keys.project_default_key):
@@ -754,10 +746,9 @@ class ConfigResolver:
                 pair = split_provider_model_pair(settings.get(key))
                 if pair is not None:
                     return pair
-        if require_fallback_allowed:
-            from lib.config.recommended_models import FROZEN_SETTING_KEY
+        from lib.config.recommended_models import FROZEN_SETTING_KEY
 
-            self._require_auto_fallback(settings.get(FROZEN_SETTING_KEY, ""), keys.media_type)
+        self._require_auto_fallback(settings.get(FROZEN_SETTING_KEY, ""), keys.media_type)
         return None
 
     async def _resolve_provider_config(

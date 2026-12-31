@@ -23,7 +23,6 @@ class PdfOxideExtractor:
         pages_text: list[str] = []
         total_chars_via_chars_api = 0
         chars_api_ok_pages = 0
-        page_count = 0
         with doc_ctx as doc:
             try:
                 page_count = doc.page_count()
@@ -45,7 +44,7 @@ class PdfOxideExtractor:
                         logger.debug("PDF extract_chars unavailable file=%s page=%d: %s", path.name, idx, exc)
 
         full = "\n\n".join(pages_text).strip()
-        page_count = max(page_count, 1)
+        page_count = max(len(pages_text), 1)
 
         chars_indicates_scanned = chars_api_ok_pages > 0 and total_chars_via_chars_api == 0
         if chars_indicates_scanned or len(full) / page_count < _SCANNED_CHARS_PER_PAGE:

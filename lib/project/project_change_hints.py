@@ -106,21 +106,25 @@ def emit_project_change_hint(
             logger.exception("项目变更 hint listener 执行失败")
 
 
-def register_project_change_listener(
-    listener: ProjectChangeListener,
-) -> Callable[[], None]:
-    """Register a listener. Returns an unregister callback."""
+def _register_listener[T](listeners: list[T], listener: T) -> Callable[[], None]:
     with _listeners_lock:
-        _listeners.append(listener)
+        listeners.append(listener)
 
     def unregister() -> None:
         with _listeners_lock:
             try:
-                _listeners.remove(listener)
+                listeners.remove(listener)
             except ValueError:
                 return
 
     return unregister
+
+
+def register_project_change_listener(
+    listener: ProjectChangeListener,
+) -> Callable[[], None]:
+    """Register a listener. Returns an unregister callback."""
+    return _register_listener(_listeners, listener)
 
 
 def emit_project_change_batch(
@@ -148,14 +152,4 @@ def register_project_change_batch_listener(
     listener: ProjectChangeBatchListener,
 ) -> Callable[[], None]:
     """Register a batch listener. Returns an unregister callback."""
-    with _listeners_lock:
-        _batch_listeners.append(listener)
-
-    def unregister() -> None:
-        with _listeners_lock:
-            try:
-                _batch_listeners.remove(listener)
-            except ValueError:
-                return
-
-    return unregister
+    return _register_listener(_batch_listeners, listener)

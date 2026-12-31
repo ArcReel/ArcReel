@@ -48,25 +48,20 @@ class _CapturedTransport:
             content_type = ctype.decode("utf-8") if isinstance(ctype, bytes) else ctype
             self.objects[key] = (raw, content_type)
             return _aws_response(request.url, 200, {"ETag": '"etag-put"'}, b"")
-        if request.method == "HEAD":
-            segments = [part for part in parsed.path.split("/") if part]
-            if not segments or (len(segments) == 1 and key not in self.objects):
-                return _aws_response(request.url, 200, {}, b"")
-            if key not in self.objects:
-                return _aws_response(request.url, 404, {}, b"")
-            data, content_type = self.objects[key]
-            headers = {"Content-Length": str(len(data)), "ETag": '"etag-put"'}
-            if content_type:
-                headers["Content-Type"] = content_type
-            return _aws_response(request.url, 200, headers, b"")
-        if request.method == "GET":
-            if key not in self.objects:
+        if request.method in ("HEAD", "GET"):
+            if request.method == "HEAD":
+                segments = [part for part in parsed.path.split("/") if part]
+                if not segments or (len(segments) == 1 and key not in self.objects):
+                    return _aws_response(request.url, 200, {}, b"")
+                if key not in self.objects:
+                    return _aws_response(request.url, 404, {}, b"")
+            elif key not in self.objects:
                 return _xml_error(request.url, 404, "NoSuchKey", "not found")
             data, content_type = self.objects[key]
             headers = {"Content-Length": str(len(data)), "ETag": '"etag-put"'}
             if content_type:
                 headers["Content-Type"] = content_type
-            return _aws_response(request.url, 200, headers, data)
+            return _aws_response(request.url, 200, headers, data if request.method == "GET" else b"")
         if request.method == "DELETE":
             self.objects.pop(key, None)
             return _aws_response(request.url, 204, {}, b"")
@@ -165,6 +160,10 @@ async def test_botocore_transport_contract_headers_addressing_and_checksums(
     downloaded = await client.get_bytes(key)
     presigned = await client.presign_get(key, expires_seconds=900)
     await client.delete(key)
+
+    [deleted] = [urlsplit(req.url) for req in transport.requests if req.method == "DELETE"]
+    assert (deleted.netloc, deleted.path) == (expected_host, expected_path)
+    assert (expected_host, expected_path) not in transport.objects
 
     assert etag == '"etag-put"'
     assert (info.size, info.etag, info.content_type) == (len(payload), '"etag-put"', "image/png")

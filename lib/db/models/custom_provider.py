@@ -1,5 +1,3 @@
-"""Custom provider ORM models."""
-
 from sqlalchemy import (
     JSON,
     Boolean,

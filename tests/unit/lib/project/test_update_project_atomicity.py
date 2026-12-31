@@ -30,10 +30,7 @@ def _make_project(tmp_path: Path, characters: dict) -> str:
 
 
 class TestUpdateProjectAtomicity:
-    """Verify update_project serialises concurrent writes correctly."""
-
     def test_sequential_updates_preserve_all(self, tmp_path: Path):
-        """Two sequential updates should both be visible."""
         pm = ProjectManager(tmp_path)
         name = _make_project(
             tmp_path,
@@ -77,7 +74,6 @@ class TestUpdateProjectAtomicity:
             )
 
     def test_update_project_metadata_updated(self, tmp_path: Path):
-        """update_project should bump the updated_at timestamp."""
         pm = ProjectManager(tmp_path)
         name = _make_project(tmp_path, {"a": {"character_sheet": ""}})
 
@@ -88,20 +84,7 @@ class TestUpdateProjectAtomicity:
 
     def test_update_project_returns_the_persisted_dict(self, tmp_path: Path):
         """update_project 在单次调用内返回写回后的 dict，无需二次 load_project。"""
-        project_name = "returned-proj"
-        project_dir = tmp_path / "projects" / project_name
-        project_dir.mkdir(parents=True)
-        (project_dir / "project.json").write_text(
-            json.dumps(
-                {
-                    "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
-                    "characters": {"a": {"character_sheet": ""}},
-                    "metadata": {"created_at": "2025-01-01", "updated_at": "2025-01-01"},
-                },
-                ensure_ascii=False,
-            ),
-            encoding="utf-8",
-        )
+        project_name = _make_project(tmp_path, {"a": {"character_sheet": ""}})
         pm = ProjectManager(tmp_path)
 
         returned = pm.update_project(

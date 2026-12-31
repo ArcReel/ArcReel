@@ -479,11 +479,10 @@ def _sanitize_sqlite_json_column(bind: sa.Connection, table: str, col: _ColumnAl
 
             raw_str = str(raw)
             if col.wrap_invalid_json:
-                keep_native = False
                 try:
                     parsed = json.loads(raw_str, parse_constant=_reject_non_finite)
                 except ValueError:
-                    parsed = None
+                    keep_native = False
                 else:
                     is_marker_shape = (
                         isinstance(parsed, dict)

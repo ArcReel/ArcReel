@@ -11,6 +11,8 @@
 """
 
 from collections.abc import Callable, Iterable, Iterator
+from functools import partial
+from operator import setitem
 from typing import Any, Literal
 
 from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD, asset_name_comparison_key
@@ -24,20 +26,6 @@ _ALL_REFERENCE_LIST_FIELDS: frozenset[str] = frozenset(
 )
 
 SiteKind = Literal["name", "speaker", "text", "scene"]
-
-
-def _dict_writer(node: dict[str, Any], key: str) -> Callable[[str], None]:
-    def write(value: str) -> None:
-        node[key] = value
-
-    return write
-
-
-def _list_writer(items: list[Any], index: int) -> Callable[[str], None]:
-    def write(value: str) -> None:
-        items[index] = value
-
-    return write
 
 
 def iter_reference_sites(
@@ -59,67 +47,31 @@ def iter_reference_sites(
             if key in list_fields and isinstance(value, list):
                 for index, item in enumerate(value):
                     if isinstance(item, str):
-                        yield "name", item, _list_writer(value, index)
+                        yield "name", item, partial(setitem, value, index)
                     else:
                         yield from iter_reference_sites(item, list_fields, with_speaker=with_speaker)
                 continue
             if key == "speaker" and with_speaker and isinstance(value, str):
-                yield "speaker", value, _dict_writer(payload, key)
+                yield "speaker", value, partial(setitem, payload, key)
                 continue
             if key == "image_prompt":
                 if isinstance(value, str):
-                    yield "scene", value, _dict_writer(payload, key)
+                    yield "scene", value, partial(setitem, payload, key)
                 continue
             if key == "video_prompt":
                 if isinstance(value, str):
-                    yield "text", value, _dict_writer(payload, key)
+                    yield "text", value, partial(setitem, payload, key)
                 continue
             if key in _TEXT_ITEM_FIELDS and isinstance(value, list):
                 for item in value:
                     if isinstance(item, dict) and isinstance(item.get("text"), str):
-                        yield "text", item["text"], _dict_writer(item, "text")
+                        yield "text", item["text"], partial(setitem, item, "text")
                     yield from iter_reference_sites(item, list_fields, with_speaker=with_speaker)
                 continue
             yield from iter_reference_sites(value, list_fields, with_speaker=with_speaker)
     elif isinstance(payload, list):
         for item in payload:
             yield from iter_reference_sites(item, list_fields, with_speaker=with_speaker)
-
-
-def _collect_reference_names(payload: object, names: set[str]) -> None:
-    """只读收集载荷里全部引用名，与 :func:`iter_reference_sites` 同落点集合但不构造写回闭包。"""
-    if isinstance(payload, dict):
-        for key, value in payload.items():
-            if key in _ALL_REFERENCE_LIST_FIELDS and isinstance(value, list):
-                for item in value:
-                    if isinstance(item, str):
-                        names.add(asset_name_comparison_key(item))
-                    else:
-                        _collect_reference_names(item, names)
-                continue
-            if key == "speaker" and isinstance(value, str):
-                names.add(asset_name_comparison_key(value))
-                continue
-            if key == "image_prompt":
-                continue
-            if key == "video_prompt":
-                if isinstance(value, str):
-                    names.update(referenced_asset_names(value))
-                continue
-            if key in _TEXT_ITEM_FIELDS and isinstance(value, list):
-                for item in value:
-                    if isinstance(item, dict):
-                        text = item.get("text")
-                        if isinstance(text, str):
-                            names.update(referenced_asset_names(text))
-                    _collect_reference_names(item, names)
-                continue
-            if isinstance(value, (dict, list)):
-                _collect_reference_names(value, names)
-    elif isinstance(payload, list):
-        for item in payload:
-            if isinstance(item, (dict, list)):
-                _collect_reference_names(item, names)
 
 
 def payload_reference_names(payload: object) -> set[str]:
@@ -129,7 +81,11 @@ def payload_reference_names(payload: object) -> set[str]:
     :class:`lib.references.reference_catalog.ReferenceCatalog` 回答。
     """
     names: set[str] = set()
-    _collect_reference_names(payload, names)
+    for kind, value, _ in iter_reference_sites(payload, _ALL_REFERENCE_LIST_FIELDS, with_speaker=True):
+        if kind == "text":
+            names.update(referenced_asset_names(value))
+        elif kind != "scene":
+            names.add(asset_name_comparison_key(value))
     return names
 
 

@@ -46,6 +46,25 @@ def _load_script(pm_with_assets: ProjectManager) -> dict[str, Any]:
     return pm_with_assets.load_script("demo", "episode_1.json")
 
 
+def _register_character_sheet(
+    pm: ProjectManager, project_dir: Path
+) -> tuple[ProjectArtifactManifestAdapter, ArtifactKey, ArtifactManifestEntry]:
+    sheet = project_dir / "characters" / "角色A.png"
+    sheet.write_bytes(b"current-sheet")
+    pm.update_project(
+        "demo",
+        lambda project: project["characters"]["角色A"].update({"character_sheet": "characters/角色A.png"}),
+    )
+    adapter = ProjectArtifactManifestAdapter(project_dir)
+    old_key = ArtifactKey.asset_sheet("character", "角色A")
+    old_entry = ArtifactManifestEntry(
+        artifact_path="characters/角色A.png",
+        basis_digest="sha256-v1:" + "a" * 64,
+    )
+    adapter.put_entry(old_key, old_entry)
+    return adapter, old_key, old_entry
+
+
 class TestRenameAssetCascade:
     def test_character_rename_cascades_across_modes(self, pm_with_assets: ProjectManager) -> None:
         pm_with_assets.save_script("demo", narration_script(), "episode_1.json")
@@ -139,19 +158,7 @@ class TestRenameAssetCascade:
 
     def test_active_manifest_claim_migrates_with_sheet_identity(self, pm_with_assets: ProjectManager) -> None:
         project_dir = _project_dir(pm_with_assets)
-        sheet = project_dir / "characters" / "角色A.png"
-        sheet.write_bytes(b"current-sheet")
-        pm_with_assets.update_project(
-            "demo",
-            lambda project: project["characters"]["角色A"].update({"character_sheet": "characters/角色A.png"}),
-        )
-        adapter = ProjectArtifactManifestAdapter(project_dir)
-        old_key = ArtifactKey.asset_sheet("character", "角色A")
-        old_entry = ArtifactManifestEntry(
-            artifact_path="characters/角色A.png",
-            basis_digest="sha256-v1:" + "a" * 64,
-        )
-        adapter.put_entry(old_key, old_entry)
+        adapter, old_key, old_entry = _register_character_sheet(pm_with_assets, project_dir)
 
         pm_with_assets.rename_asset("demo", "characters", "角色A", "主角甲")
 
@@ -165,16 +172,8 @@ class TestRenameAssetCascade:
         project_dir = _project_dir(pm_with_assets)
         old_sheet = project_dir / "characters" / "角色A.png"
         new_sheet = project_dir / "characters" / "主角甲.png"
-        old_sheet.write_bytes(b"current-sheet")
-        pm_with_assets.update_project(
-            "demo",
-            lambda project: project["characters"]["角色A"].update({"character_sheet": "characters/角色A.png"}),
-        )
-        adapter = ProjectArtifactManifestAdapter(project_dir)
-        old_key = ArtifactKey.asset_sheet("character", "角色A")
+        adapter, old_key, old_entry = _register_character_sheet(pm_with_assets, project_dir)
         new_key = ArtifactKey.asset_sheet("character", "主角甲")
-        old_entry = ArtifactManifestEntry("characters/角色A.png", "sha256-v1:" + "a" * 64)
-        adapter.put_entry(old_key, old_entry)
         old_sheet.replace(new_sheet)
 
         def _commit_project_binding(project: dict[str, object]) -> None:
@@ -202,19 +201,7 @@ class TestRenameAssetCascade:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         project_dir = _project_dir(pm_with_assets)
-        sheet = project_dir / "characters" / "角色A.png"
-        sheet.write_bytes(b"current-sheet")
-        pm_with_assets.update_project(
-            "demo",
-            lambda project: project["characters"]["角色A"].update({"character_sheet": "characters/角色A.png"}),
-        )
-        adapter = ProjectArtifactManifestAdapter(project_dir)
-        old_key = ArtifactKey.asset_sheet("character", "角色A")
-        old_entry = ArtifactManifestEntry(
-            artifact_path="characters/角色A.png",
-            basis_digest="sha256-v1:" + "a" * 64,
-        )
-        adapter.put_entry(old_key, old_entry)
+        adapter, old_key, old_entry = _register_character_sheet(pm_with_assets, project_dir)
         project_before = (project_dir / "project.json").read_bytes()
         fail_project_json_write(monkeypatch, project_dir / "project.json", after_write=True)
 

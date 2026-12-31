@@ -432,26 +432,21 @@ class TestMergeWithProducedArtifacts:
         assert storyboards == {"E1S01": False, "E1S02": True, "E1S03": True}
         assert videos == {"E2U1": False, "E2U2": True, "E2U3": False}
 
-    @pytest.mark.parametrize("uploaded", [False, True])
-    def test_a_selected_uploaded_video_is_not_counted_as_outdated(
-        self, produced: ProjectManager, uploaded: bool
-    ) -> None:
+    def test_a_selected_uploaded_video_is_not_counted_as_outdated(self, produced: ProjectManager) -> None:
         """选中手动上传的视频只由上传字节决定时效：合并换了它的画面引用和说话人，预览也不计入。"""
         project_dir = produced.get_project_path(PROJECT)
-        if uploaded:
-            for unit_id in ("E2U1", "E2U3"):
-                staged = project_dir / f".{unit_id}.upload.mp4"
-                staged.write_bytes(f"uploaded-{unit_id}".encode())
-                VersionManager(project_dir).commit_staged_version(
-                    "reference_videos",
-                    unit_id,
-                    "",
-                    staged_file=staged,
-                    current_file=project_dir / f"reference_videos/{unit_id}.mp4",
-                    source=MANUAL_UPLOAD_VERSION_SOURCE,
-                )
-                register_current_artifact(project_dir, ArtifactKey.episode_video(2, unit_id))
-
+        for unit_id in ("E2U1", "E2U3"):
+            staged = project_dir / f".{unit_id}.upload.mp4"
+            staged.write_bytes(f"uploaded-{unit_id}".encode())
+            VersionManager(project_dir).commit_staged_version(
+                "reference_videos",
+                unit_id,
+                "",
+                staged_file=staged,
+                current_file=project_dir / f"reference_videos/{unit_id}.mp4",
+                source=MANUAL_UPLOAD_VERSION_SOURCE,
+            )
+            register_current_artifact(project_dir, ArtifactKey.episode_video(2, unit_id))
         preview = produced.merge_asset(PROJECT, "characters", "老王", "王建国", dry_run=True)
         produced.merge_asset(PROJECT, "characters", "老王", "王建国")
 
@@ -459,9 +454,9 @@ class TestMergeWithProducedArtifacts:
             self._current(produced, ArtifactKey.episode_video(2, unit_id), f"reference_videos/{unit_id}.mp4")
             for unit_id in ("E2U1", "E2U2", "E2U3")
         ]
-        assert actual == [uploaded, True, uploaded]
+        assert actual == [True, True, True]
         assert preview.episodes[-1].episode == 2
-        assert preview.episodes[-1].videos == actual.count(False)
+        assert preview.episodes[-1].videos == 0
 
     _GRID_ID = "grid_123456789abc"
 

@@ -79,7 +79,7 @@ def decode_script_content_snapshot(content: bytes, artifact_path: str) -> dict[s
 
     try:
         script = json.loads(content.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as exc:
+    except ValueError as exc:
         raise ValueError(f"episode script is not valid UTF-8 JSON: {artifact_path}") from exc
     if not isinstance(script, dict):
         raise ValueError(f"episode script must contain an object: {artifact_path}")

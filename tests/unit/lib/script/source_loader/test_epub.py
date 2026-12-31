@@ -272,12 +272,15 @@ def test_epub_non_toc_nav_does_not_supply_titles(epub_factory, tmp_path, nav_ope
     assert f"# {link_text}" not in result.text
 
 
-def test_epub_with_corrupt_lzma_member_raises_corrupt(tmp_path):
+def test_epub_with_corrupt_lzma_member_raises_corrupt(epub_factory, tmp_path):
     """LZMA 压缩参数损坏的条目在解压时抛 lzma.LZMAError，同样按损坏文件处理。"""
+    book = epub_factory([("第一章", "正文。")])
     src = tmp_path / "bad_lzma.epub"
-    with zipfile.ZipFile(src, "w") as zf:
-        zf.writestr("mimetype", "application/epub+zip", compress_type=zipfile.ZIP_STORED)
-        zf.writestr("META-INF/container.xml", "<container/>" * 50, compress_type=zipfile.ZIP_LZMA)
+    with zipfile.ZipFile(book) as zin, zipfile.ZipFile(src, "w") as zout:
+        for info in zin.infolist():
+            compression = zipfile.ZIP_LZMA if info.filename == "META-INF/container.xml" else info.compress_type
+            zout.writestr(info.filename, zin.read(info), compress_type=compression)
+    assert "正文。" in EpubExtractor().extract(src).text
     data = bytearray(src.read_bytes())
     with zipfile.ZipFile(src) as zf:
         info = zf.getinfo("META-INF/container.xml")
@@ -289,14 +292,14 @@ def test_epub_with_corrupt_lzma_member_raises_corrupt(tmp_path):
         EpubExtractor().extract(src)
 
 
-def test_epub_with_undecodable_utf8_filename_raises_corrupt(tmp_path):
+def test_epub_with_undecodable_utf8_filename_raises_corrupt(epub_factory):
     """中央目录文件名标记为 UTF-8 却含非法字节时，按损坏文件处理。"""
-    src = tmp_path / "bad_name.epub"
-    with zipfile.ZipFile(src, "w") as zf:
-        zf.writestr("mimetype", "application/epub+zip")
+    src = epub_factory([("第一章", "正文。")])
+    with zipfile.ZipFile(src, "a") as zf:
         zf.writestr("META-INF/章.xhtml", "<html/>")
-    name = "章".encode()
-    src.write_bytes(src.read_bytes().replace(name, b"\xff" * len(name)))
+    assert "正文。" in EpubExtractor().extract(src).text
+    name = "META-INF/章.xhtml".encode()
+    src.write_bytes(src.read_bytes().replace(name, b"META-INF/\xff\xff\xff.xhtml"))
     with pytest.raises(CorruptFileError):
         EpubExtractor().extract(src)
 

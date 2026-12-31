@@ -133,11 +133,21 @@ class FailureFacts:
         return asdict(self)
 
 
-class UsageAggregator:
+class _WindowedAggregator[K]:
     def __init__(self) -> None:
-        self._groups: dict[tuple, dict[str, Any]] = {}
+        self._groups: dict[K, dict[str, Any]] = {}
         self.deadline = time.monotonic() + 300
 
+    def drain(self, *, force: bool = False) -> list[dict[str, Any]]:
+        now = time.monotonic()
+        if not force and now < self.deadline:
+            return []
+        self.deadline = now + 300
+        groups, self._groups = self._groups, {}
+        return list(groups.values())
+
+
+class UsageAggregator(_WindowedAggregator[tuple]):
     def add(self, **usage: Any) -> None:
         dimensions = {k: v for k, v in usage.items() if k not in _TOTALS}
         key = tuple(sorted(dimensions.items()))
@@ -151,20 +161,8 @@ class UsageAggregator:
             else:
                 group.setdefault(field, None)
 
-    def drain(self, *, force: bool = False) -> list[dict[str, Any]]:
-        now = time.monotonic()
-        if not force and now < self.deadline:
-            return []
-        self.deadline = now + 300
-        groups, self._groups = self._groups, {}
-        return list(groups.values())
 
-
-class McpToolAggregator:
-    def __init__(self) -> None:
-        self._groups: dict[tuple[str, str, str, bool, str | None], dict[str, Any]] = {}
-        self.deadline = time.monotonic() + 300
-
+class McpToolAggregator(_WindowedAggregator[tuple[str, str, str, bool, str | None]]):
     def add(
         self,
         *,
@@ -192,14 +190,6 @@ class McpToolAggregator:
         )
         group["call_count"] += 1
         group["duration_ms_sum"] += max(0, duration_ms)
-
-    def drain(self, *, force: bool = False) -> list[dict[str, Any]]:
-        now = time.monotonic()
-        if not force and now < self.deadline:
-            return []
-        self.deadline = now + 300
-        groups, self._groups = self._groups, {}
-        return list(groups.values())
 
 
 class TelemetryClient:
@@ -469,7 +459,6 @@ class TelemetryClient:
                 events = [self._queue.popleft() for _ in range(min(50, len(self._queue)))]
                 for event in events:
                     event["properties"].update(self._base)
-                retryable = False
                 try:
                     response = await get_http_client().post(
                         f"{official_service_url()}/api/v1/telemetry/batch",

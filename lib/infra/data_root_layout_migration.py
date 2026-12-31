@@ -325,7 +325,7 @@ def _place_recorded_vertex_credentials(
     """把凭证记录指向的文件放到按 id 推导的位置，返回文件已就位的 ``(id, 记录路径)``。
 
     来源取记录路径处的文件；那里没有时取旧凭证目录下的同名文件（记录的是容器内路径等当前进程
-    看不到的位置）。推导位置已有文件时不再复制。来源在旧凭证目录内的，全部记录处理完才删除，
+    看不到的位置）。目标已存在时须与来源一致，否则保留两边并中止迁移。来源在旧凭证目录内的，全部记录处理完才删除，
     几条记录共用一个文件时每条都能拿到副本；旧凭证目录之外的来源是用户自己放的文件，只复制不删。
     两处都找不到文件的记录不返回，保持原值：写完成标记前的重跑会再找一次，之后读取凭证时回退到记录路径。
     """
@@ -336,14 +336,16 @@ def _place_recorded_vertex_credentials(
         dest = layout.vertex_credential_path(cred_id)
         recorded_path = Path(recorded)
         source = next(
-            (
-                candidate
-                for candidate in (recorded_path, legacy_dir / recorded_path.name)
-                if candidate.is_file() and not _is_same_file(candidate, dest)
-            ),
+            (candidate for candidate in (recorded_path, legacy_dir / recorded_path.name) if candidate.is_file()),
             None,
         )
-        if not dest.is_file():
+        if dest.is_file():
+            if source is not None and _is_same_file(source, dest):
+                placed.append((cred_id, recorded))
+                continue
+            if source is not None and source.read_bytes() != dest.read_bytes():
+                raise FileExistsError(f"Vertex 凭证 {cred_id} 的来源 {source} 与目标 {dest} 内容不同，请人工处理后重启")
+        else:
             if source is None:
                 logger.warning("Vertex 凭证 %s 的文件找不到，保持记录路径：%s", cred_id, recorded)
                 continue

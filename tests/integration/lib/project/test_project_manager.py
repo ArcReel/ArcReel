@@ -5,9 +5,10 @@ from pathlib import Path
 import pytest
 
 from lib.artifacts.artifact_activation import register_current_artifact
-from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestEntry, ProjectArtifactManifestAdapter
+from lib.artifacts.artifact_manifest import ArtifactKey, ProjectArtifactManifestAdapter
 from lib.project.project_manager import ProjectManager
 from lib.script.script_structure_validator import ScriptStructureValidationError
+from tests.integration.lib.artifact_claim_support import item_claims
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -34,20 +35,6 @@ def _narration_script(resource_id: str) -> dict:
             }
         ],
     }
-
-
-def _seed_episode_resource_claims(project_dir: Path, resource_id: str):
-    adapter = ProjectArtifactManifestAdapter(project_dir)
-    keys = ArtifactKey.episode_resource_artifacts(1, resource_id)
-    for index, key in enumerate(keys):
-        adapter.put_entry(
-            key,
-            ArtifactManifestEntry(
-                artifact_path=f"formal/{resource_id}-{index}.bin",
-                basis_digest=f"sha256-v1:{index:064x}",
-            ),
-        )
-    return adapter, keys
 
 
 class TestProjectManager:
@@ -121,31 +108,29 @@ class TestProjectManager:
         assert raced == [project_dir]
         assert not project_dir.exists()
 
-    def test_filesystem_script_binding_forgets_unbound_resource_claims(self, tmp_path):
+    @pytest.mark.parametrize("operation", ["sync", "save"])
+    def test_script_binding_forgets_unbound_resource_claims(self, tmp_path, operation):
         pm = ProjectManager(tmp_path / "projects")
         project_dir = pm.create_project("demo")
         pm.create_project_metadata("demo", "Demo", "Anime", "narration")
-        (project_dir / "scripts" / "episode_1.json").write_text(
-            json.dumps(_narration_script("E1S02")),
-            encoding="utf-8",
-        )
-        adapter, old_keys = _seed_episode_resource_claims(project_dir, "E1S01")
+        script = _narration_script("E1S02")
+        if operation == "sync":
+            (project_dir / "scripts" / "episode_1.json").write_text(json.dumps(script), encoding="utf-8")
 
-        pm.sync_episode_from_script("demo", "episode_1.json")
+        adapter = ProjectArtifactManifestAdapter(project_dir)
+        old_claims = item_claims("E1S01")
+        for key, entry in old_claims.items():
+            adapter.put_entry(key, entry)
+            assert adapter.get_entry(key) == entry
 
-        assert pm.load_project("demo")["episodes"][0]["script_file"] == "scripts/episode_1.json"
-        assert all(adapter.get_entry(key) is None for key in old_keys)
-
-    def test_save_script_binding_forgets_unbound_resource_claims(self, tmp_path):
-        pm = ProjectManager(tmp_path / "projects")
-        project_dir = pm.create_project("demo")
-        pm.create_project_metadata("demo", "Demo", "Anime", "narration")
-        adapter, old_keys = _seed_episode_resource_claims(project_dir, "E1S01")
-
-        pm.save_script("demo", _narration_script("E1S02"), "episode_1.json", validate=False)
+        if operation == "sync":
+            pm.sync_episode_from_script("demo", "episode_1.json")
+        else:
+            pm.save_script("demo", script, "episode_1.json", validate=False)
 
         assert pm.load_project("demo")["episodes"][0]["script_file"] == "scripts/episode_1.json"
-        assert all(adapter.get_entry(key) is None for key in old_keys)
+        for key in old_claims:
+            assert adapter.get_entry(key) is None
 
     def test_save_script_rejects_mismatch_before_write(self, tmp_path):
         """save_script 在 filename/内部 episode 不一致时必须写盘前 fail-fast。
@@ -245,3 +230,42 @@ class TestProjectManager:
         ep1_entry = next(ep for ep in proj["episodes"] if ep["episode"] == 1)
         assert ep1_entry["title"] == "第一集原标题"
         assert ep1_entry["script_file"] == "scripts/episode_1.json"
+
+
+@pytest.mark.parametrize("operation", ["add", "sync"])
+def test_episode_one_skips_boolean_ledger_entry(tmp_path, operation):
+    pm = ProjectManager(tmp_path)
+    root = pm.create_project("demo")
+    project = pm.create_project_metadata("demo", "Demo", "Anime", "narration")
+    invalid = {"episode": True, "title": "invalid"}
+    project["episodes"] = [invalid, {"episode": 1, "title": "before"}]
+    (root / "project.json").write_text(json.dumps(project), encoding="utf-8")
+
+    if operation == "sync":
+        (root / "scripts" / "episode_1.json").write_text(json.dumps(_narration_script("E1S01")), encoding="utf-8")
+        pm.sync_episode_from_script("demo", "episode_1.json")
+    else:
+        pm.add_episode("demo", 1, "Episode 1", "scripts/episode_1.json")
+
+    first, second = pm.load_project("demo")["episodes"]
+    assert first == invalid
+    assert second["title"] == "Episode 1"
+    assert second["script_file"] == "scripts/episode_1.json"
+
+
+def test_partial_file_copy_is_removed_on_failure(tmp_path, monkeypatch):
+    pm = ProjectManager(tmp_path)
+    root = pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo", "Anime", "narration")
+    destination = root / "characters" / "avatar.png"
+    destination.write_bytes(b"original")
+
+    def partial_copy(source, target):
+        target.write_bytes(b"partial")
+        raise OSError("full")
+
+    monkeypatch.setattr(shutil, "copyfile", partial_copy)
+    with pytest.raises(OSError, match="full"):
+        pm.update_project_with_file_copies("demo", lambda project: None, [(tmp_path / "source", destination)])
+    assert destination.read_bytes() == b"original"
+    assert not list(destination.parent.glob("*.tmp"))

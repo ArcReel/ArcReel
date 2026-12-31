@@ -32,6 +32,14 @@ class ScriptChange:
     restored_source_digests: dict[str, str | None] = field(default_factory=dict)
     writing_base: int | None = None
 
+    def collect_anchors(self, previous: Mapping[str, Any], current: Mapping[str, Any]) -> None:
+        """按新顺序记录新增或移动条目的前驱，首位以 None 为锚点。"""
+        predecessor = None
+        for key in current:
+            if key not in previous or key in self.moved_ids:
+                self.anchors.add(predecessor)
+            predecessor = key
+
     def conflicts(self, later: list[RevisionInfo]) -> bool:
         touched = set(self.changed_ids) | self.anchors
         return any(touched.intersection(row.changed_ids) or self.anchors.intersection(row.anchors) for row in later)
@@ -63,11 +71,7 @@ def record_script_change(project_dir: Path, before: dict | None, script: dict, c
         if [key for key in previous if key in common] != [key for key in current if key in common]:
             change.moved_ids.update(common)
             change.changed_ids.extend(common.difference(change.changed_ids))
-        predecessor = None
-        for key in current:
-            if key not in previous or key in change.moved_ids:
-                change.anchors.add(predecessor)
-            predecessor = key
+        change.collect_anchors(previous, current)
     origin = current_origin(get_project_change_source())
     author = RevisionAuthor(
         kind="external_agent"
@@ -136,11 +140,7 @@ def apply_history(
             if len([e for e in entries if e.number > number]) != base - number:
                 change.moved_ids.update(before.keys() & after.keys())
             change.changed_ids.extend(change.moved_ids.difference(change.changed_ids))
-            predecessor = None
-            for identity in after:
-                if identity not in before or identity in change.moved_ids:
-                    change.anchors.add(predecessor)
-                predecessor = identity
+            change.collect_anchors(before, after)
         return
 
     # 从无稿开始的首批只有新增镜头，没有第 0 版快照。

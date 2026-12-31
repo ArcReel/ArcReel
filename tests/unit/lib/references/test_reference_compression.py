@@ -94,7 +94,6 @@ def test_array_step0_passthrough_small_jpeg():
 def test_array_step0_png_is_reencoded():
     raw = _solid_png_bytes(800, 600)
     out = compress_single_at_step(raw, RefRole.ARRAY, 0, single_max_bytes=DEFAULT_SINGLE_MAX_BYTES)
-    assert out != raw
     assert _fmt(out) == "JPEG"
 
 
@@ -119,7 +118,9 @@ def test_frame_small_heavy_format_passthrough():
 
 def test_frame_over_single_budget_reencoded_no_resize():
     raw = _solid_jpeg_bytes(2048, 2048)
-    out = compress_single_at_step(raw, RefRole.FRAME, 0, single_max_bytes=1)
+    out = compress_single_at_step(raw, RefRole.FRAME, 0, single_max_bytes=len(raw) - 1)
+    assert out != raw
+    assert _fmt(out) == "JPEG"
     assert _dims(out) == (2048, 2048)
 
 
@@ -136,7 +137,11 @@ def test_ladder_downgrades_when_over_total():
     limits = PayloadLimits(total_max_bytes=size0 - 1, single_max_bytes=DEFAULT_SINGLE_MAX_BYTES)
     landed, out = select_ladder_step([raw], [RefRole.ARRAY], limits, start_step=0)
     assert landed >= 1
-    assert sum(len(b) for b in out) <= limits.total_max_bytes
+    [compressed] = out
+    assert len(compressed) <= limits.total_max_bytes
+    with Image.open(BytesIO(compressed)) as image:
+        image.load()
+        assert image.format == "JPEG"
 
 
 def test_ladder_floor_still_over_raises():
@@ -179,7 +184,6 @@ def test_ladder_frame_over_total_still_floors():
 def test_ladder_start_step_respected():
     raws = [_solid_jpeg_bytes(512, 512)]
     landed, _ = select_ladder_step(raws, [RefRole.ARRAY], PayloadLimits(), start_step=2)
-    assert landed >= 2
     assert landed == 2
 
 
@@ -220,7 +224,6 @@ def test_payload_preserves_order_and_count(tmp_path: Path):
     paths = [_write(tmp_path, f"r{i}.png", _solid_png_bytes(400, 400)) for i in range(5)]
     specs = [ReferenceSpec(source=p, role=RefRole.ARRAY) for p in paths]
     with compressed_reference_payload(specs, limits=PayloadLimits()) as (_landed, refs):
-        assert len(refs) == 5
         assert [r.path.stem for r in refs] == [f"r{i}" for i in range(5)]
 
 
@@ -282,7 +285,6 @@ def test_payload_reencoded_tempfile_preserves_source_stem(tmp_path: Path):
     src = _write(tmp_path, "张三.png", _solid_png_bytes(800, 600))
     specs = [ReferenceSpec(source=src, role=RefRole.ARRAY)]
     with compressed_reference_payload(specs, limits=PayloadLimits()) as (_landed, refs):
-        assert refs[0].path != src
         assert refs[0].path.stem == "张三"
         assert refs[0].path.suffix == ".jpg"
 

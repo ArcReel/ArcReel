@@ -93,7 +93,7 @@ def _project_prompt_authoring_assets(value: object, *, generation_mode: str) -> 
         if generation_mode == "reference_video":
             rendered_description: object = description if "description" in data else ""
         else:
-            rendered_description = description.strip() if isinstance(description, str) and description.strip() else ""
+            rendered_description = description.strip() if isinstance(description, str) else ""
         result.append({"name": raw_name, "description": rendered_description})
     return result
 

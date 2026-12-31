@@ -44,6 +44,7 @@ from lib.project.asset_derivatives import (
     derivative_asset_type_for_resource,
     derivative_resource_type,
 )
+from lib.project.asset_rename import named_file_fields
 from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD, normalize_asset_name
 from lib.project.project_migrations.backups import is_versioned_backup_name
 from lib.project.resource_paths import END_FRAME_RESOURCE_TYPE
@@ -347,12 +348,13 @@ class ReferenceIndex:
             bucket = project.get(spec.bucket_key)
             if not isinstance(bucket, Mapping):
                 continue
+            file_fields = named_file_fields(spec)
             for name, asset in bucket.items():
                 if not isinstance(asset, Mapping):
                     continue
                 owner = FileOwner("asset", id=str(name), asset_type=asset_type)
                 self._resources.add((spec.bucket_key, normalize_asset_name(str(name))))
-                for field in (spec.sheet_field, *spec.extra_string_fields, *spec.original_image_fields):
+                for field in file_fields:
                     for value in _as_list(asset.get(field)):
                         self._mark(value, FileRole.REFERENCED, owner)
                 derivatives = asset.get(DERIVATIVES_FIELD) if spec.supports_derivatives else None
@@ -373,12 +375,15 @@ class ReferenceIndex:
                 self._mark(track.get("file"), FileRole.REFERENCED, _PROJECT)
 
     def _index_scripts(self, project_dir: Path, project: Mapping[str, Any]) -> None:
+        from lib.project.project_store import ProjectStore
+
         for entry in _ledger(project):
             episode = entry["episode"]
             owner = FileOwner("episode", episode=episode)
             script_file = _normalize(entry.get("script_file"))
             if script_file is None:
                 continue
+            script_file = "scripts/" + ProjectStore.normalize_script_filename(script_file)
             self._mark(script_file, FileRole.STRUCTURE, owner)
             script = _read_json(project_dir / script_file)
             if isinstance(script, Mapping):
@@ -519,25 +524,31 @@ def _manifest_owner(kind: ArtifactKind, components: tuple[str | int, ...]) -> tu
     return FileOwner("episode", episode=episode), FileRole.REFERENCED
 
 
-def scan_material_references(project_dir: Path, item: Any) -> dict[str, Any]:
-    """Scan active project metadata, scripts, and timelines for references to one material."""
+def _material_identities(item: Any) -> set[str]:
     identities = {item.id, item.relative_path}
     if item.source_kind == "legacy_bgm":
         identities.add((item.source_detail or {})["bgm_id"])
+    return identities
 
-    def uses(value: Any, path: str = "") -> list[str]:
-        if isinstance(value, str):
-            return [path] if value in identities else []
-        if isinstance(value, dict):
-            return [
-                hit
-                for k, v in value.items()
-                if k not in ("source_detail", "generation_params")
-                for hit in uses(v, f"{path}/{k}")
-            ]
-        if isinstance(value, list):
-            return [hit for i, v in enumerate(value) for hit in uses(v, f"{path}/{i}")]
-        return []
+
+def _material_uses(identities: set[str], value: Any, path: str = "") -> list[str]:
+    if isinstance(value, str):
+        return [path] if value in identities else []
+    if isinstance(value, dict):
+        return [
+            hit
+            for key, child in value.items()
+            if key not in ("source_detail", "generation_params")
+            for hit in _material_uses(identities, child, f"{path}/{key}")
+        ]
+    if isinstance(value, list):
+        return [hit for i, child in enumerate(value) for hit in _material_uses(identities, child, f"{path}/{i}")]
+    return []
+
+
+def scan_material_references(project_dir: Path, item: Any) -> dict[str, Any]:
+    """Scan active project metadata, scripts, and timelines for references to one material."""
+    identities = _material_identities(item)
 
     def timeline_uses(content: Any, prefix: str = "") -> list[str]:
         # Ignore matching names, summaries, subtitle text and reasons. V2 stored BGM IDs directly.
@@ -566,7 +577,9 @@ def scan_material_references(project_dir: Path, item: Any) -> dict[str, Any]:
         payload = _read_json(file)
         if file.name == "project.json" and payload:
             payload.pop("bgm", None)
-        active.extend({"file": file.relative_to(project_dir).as_posix(), "path": p} for p in uses(payload))
+        active.extend(
+            {"file": file.relative_to(project_dir).as_posix(), "path": p} for p in _material_uses(identities, payload)
+        )
     for file in sorted((project_dir / "edit_timelines").glob("episode_*/*.json")):
         doc = _read_json(file)
         if not doc or doc.get("id") != file.stem:
@@ -598,23 +611,7 @@ async def find_active_tasks_referencing_material(
     from lib.db import async_session_factory
     from lib.db.models.task import Task
 
-    identities = {item.id, item.relative_path}
-    if item.source_kind == "legacy_bgm":
-        identities.add((item.source_detail or {})["bgm_id"])
-
-    def uses(value: Any, path: str = "") -> list[str]:
-        if isinstance(value, str):
-            return [path] if value in identities else []
-        if isinstance(value, dict):
-            return [
-                hit
-                for k, v in value.items()
-                if k not in ("source_detail", "generation_params")
-                for hit in uses(v, f"{path}/{k}")
-            ]
-        if isinstance(value, list):
-            return [hit for i, v in enumerate(value) for hit in uses(v, f"{path}/{i}")]
-        return []
+    identities = _material_identities(item)
 
     factory = session_factory or async_session_factory
     async with factory() as session:
@@ -626,7 +623,7 @@ async def find_active_tasks_referencing_material(
         return [
             {"task_id": key, "status": status}
             for key, status, payload, checkpoint, resource_id in rows
-            if uses([payload, checkpoint, resource_id])
+            if _material_uses(identities, [payload, checkpoint, resource_id])
         ]
 
 

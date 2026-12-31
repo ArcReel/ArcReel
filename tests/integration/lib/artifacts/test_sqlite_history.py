@@ -300,9 +300,19 @@ def test_keep_for_download_rollback_restores_snapshot_and_removed_files(tmp_path
             snapshot=True,
         )
 
+    record_dir = project_trash.trash_dir(root) / record.id
+    snapshot = record_dir / project_trash.SNAPSHOT_DIRNAME
+    archived_media = record_dir / project_trash.FILES_DIRNAME / "characters/Alice.png"
+
     def keep_and_abort() -> None:
         with project_metadata_lock(root):
             project_trash.keep_for_download(root, record.id, ["scripts/episode_1.json"])
+            kept = project_trash.require_record(root, record.id)
+            assert kept.files == ("scripts/episode_1.json",)
+            assert kept.download_only is True
+            assert kept.has_snapshot is False
+            assert not snapshot.exists()
+            assert not archived_media.exists()
             raise RuntimeError("abort")
 
     with pytest.raises(RuntimeError, match="abort"):
@@ -312,9 +322,8 @@ def test_keep_for_download_rollback_restores_snapshot_and_removed_files(tmp_path
     assert restored.has_snapshot is True
     assert restored.download_only is False
     assert set(restored.files) == {"scripts/episode_1.json", "characters/Alice.png"}
-    record_dir = project_trash.trash_dir(root) / record.id
-    assert (record_dir / project_trash.SNAPSHOT_DIRNAME / "project.json").is_file()
-    assert (record_dir / project_trash.FILES_DIRNAME / "characters/Alice.png").read_bytes() == b"sheet"
+    assert (snapshot / "project.json").is_file()
+    assert archived_media.read_bytes() == b"sheet"
 
 
 def test_manual_choice_invalidates_all_unfinished_candidates(tmp_path):
@@ -381,7 +390,6 @@ def test_failed_journal_lock_does_not_clean_up_another_writer(tmp_path):
 
 
 def test_restore_next_to_remote_only_file_recreates_directory(tmp_path):
-    from lib.artifacts.formal_write import project_metadata_lock
     from lib.material.storage import ObjectLocator
     from lib.project.project_trash import land_files
 
@@ -400,7 +408,6 @@ def test_restore_next_to_remote_only_file_recreates_directory(tmp_path):
 
 @pytest.mark.parametrize(("remote_conflict", "keep_sibling"), [(False, False), (True, False), (True, True)])
 def test_failed_restore_removes_only_new_empty_directories(tmp_path, remote_conflict, keep_sibling):
-    from lib.artifacts.formal_write import project_metadata_lock
     from lib.material.storage import ObjectLocator
     from lib.project.project_trash import land_files
 

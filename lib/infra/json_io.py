@@ -6,7 +6,7 @@ import tempfile
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from lib.infra.project_write_journal import track_write
 
@@ -52,52 +52,21 @@ def serialize_json_bytes(data: Any) -> bytes:
     return json.dumps(data, ensure_ascii=False, indent=2).replace("\n", os.linesep).encode("utf-8")
 
 
-def atomic_write_json(path: Path, data: Any) -> None:
-    """同目录 tempfile + os.replace 原子写入 JSON。
-
-    替换前 fsync 临时文件：否则断电时目标可能被换成尚未落盘的空文件或半截文件，
-    项目文件、剧本与版本记录读不出会拒绝整个项目。
-    """
+@contextmanager
+def _atomic_writer(path: Path, *, binary: bool, journal: bool = True) -> Generator[IO[Any]]:
+    """先同步并关闭临时文件，再登记回滚日志并原子替换，失败时回收临时文件。"""
     tmp_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
+            mode="wb" if binary else "w",
+            encoding=None if binary else "utf-8",
             dir=str(path.parent),
-            prefix=".project.",
+            prefix=".rollback." if binary else ".project.",
             suffix=".tmp",
             delete=False,
         ) as tmp:
             tmp_path = Path(tmp.name)
-            json.dump(data, tmp, ensure_ascii=False, indent=2)
-            tmp.flush()
-            os.fsync(tmp.fileno())
-        track_write(path)
-        os.replace(tmp_path, path)
-        tmp_path = None
-    finally:
-        if tmp_path is not None:
-            with suppress(OSError):
-                tmp_path.unlink()
-
-
-def atomic_write_bytes(path: Path, data: bytes, *, journal: bool = True) -> None:
-    """同目录 tempfile + ``os.replace`` 原子恢复文件字节。
-
-    多文件补偿事务在后续写入失败时需要逐字恢复已经替换的旧文件；重新序列化 JSON 会改变
-    空白与键序，无法证明恢复的是提交前的 durable state，因此回滚走字节快照。
-    """
-    tmp_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="wb",
-            dir=str(path.parent),
-            prefix=".rollback.",
-            suffix=".tmp",
-            delete=False,
-        ) as tmp:
-            tmp_path = Path(tmp.name)
-            tmp.write(data)
+            yield tmp.file
             tmp.flush()
             os.fsync(tmp.fileno())
         if journal:
@@ -108,3 +77,23 @@ def atomic_write_bytes(path: Path, data: bytes, *, journal: bool = True) -> None
         if tmp_path is not None:
             with suppress(OSError):
                 tmp_path.unlink()
+
+
+def atomic_write_json(path: Path, data: Any) -> None:
+    """同目录 tempfile + os.replace 原子写入 JSON。
+
+    替换前 fsync 临时文件：否则断电时目标可能被换成尚未落盘的空文件或半截文件，
+    项目文件、剧本与版本记录读不出会拒绝整个项目。
+    """
+    with _atomic_writer(path, binary=False) as tmp:
+        json.dump(data, tmp, ensure_ascii=False, indent=2)
+
+
+def atomic_write_bytes(path: Path, data: bytes, *, journal: bool = True) -> None:
+    """同目录 tempfile + ``os.replace`` 原子恢复文件字节。
+
+    多文件补偿事务在后续写入失败时需要逐字恢复已经替换的旧文件；重新序列化 JSON 会改变
+    空白与键序，无法证明恢复的是提交前的 durable state，因此回滚走字节快照。
+    """
+    with _atomic_writer(path, binary=True, journal=journal) as tmp:
+        tmp.write(data)

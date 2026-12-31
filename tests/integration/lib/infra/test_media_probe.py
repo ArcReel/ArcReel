@@ -177,10 +177,17 @@ async def test_probe_media_lru_cache_hit_invalidation_and_racy_window(tmp_path: 
             assert p7 == p6
             assert sync_calls == 3
 
-            # 4. Bounded LRU capacity (2) evicts oldest entry.
+            # 4. Refresh A before inserting C so only B should be evicted.
             os.utime(clip_b, (past, past))
-            probe_media_sync(clip_b)
+            result_b = probe_media_sync(clip_b)
             assert len(cache) == 2
+            assert probe_media_sync(clip_a) == p6
+            assert sync_calls == 4
             os.utime(clip_c, (past, past))
-            probe_media_sync(clip_c)
+            result_c = probe_media_sync(clip_c)
             assert len(cache) == 2
+            assert probe_media_sync(clip_a) == p6
+            assert probe_media_sync(clip_c) == result_c
+            assert sync_calls == 5
+            assert probe_media_sync(clip_b) == result_b
+            assert sync_calls == 6

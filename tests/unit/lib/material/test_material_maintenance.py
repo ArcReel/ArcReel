@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -14,23 +15,34 @@ def _noop_session_factory():
     raise AssertionError("dummy session factory should not be opened by monkeypatched maintenance hooks")
 
 
+@pytest.fixture
+def maintenance_calls(monkeypatch: pytest.MonkeyPatch) -> tuple[list[str], asyncio.Event]:
+    calls: list[str] = []
+    second_sweep_done = asyncio.Event()
+
+    async def record(name: str, *_args, **_kwargs) -> None:
+        calls.append(name)
+        if name == "sweep_external_image_leases" and calls.count(name) == 2:
+            second_sweep_done.set()
+
+    for hook in (
+        "recover_formal_commits",
+        "sweep_formal_objects",
+        "sweep_external_image_leases",
+        "retain_formal_objects",
+        "cleanup_work_cache",
+        "cleanup_global_work_files",
+    ):
+        monkeypatch.setattr(maintenance_mod, hook, partial(record, hook))
+    return calls, second_sweep_done
+
+
 @pytest.mark.asyncio
 async def test_material_maintenance_defers_first_sweep_and_cancels_cleanly_during_grace_window(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    maintenance_calls,
 ) -> None:
-    calls: list[str] = []
-
-    async def _record(name: str, *_args, **_kwargs) -> None:
-        calls.append(name)
-
-    monkeypatch.setattr(maintenance_mod, "recover_formal_commits", lambda *a, **kw: _record("recover"))
-    monkeypatch.setattr(maintenance_mod, "sweep_formal_objects", lambda *a, **kw: _record("sweep_formal"))
-    monkeypatch.setattr(maintenance_mod, "sweep_external_image_leases", lambda *a, **kw: _record("sweep_leases"))
-    monkeypatch.setattr(maintenance_mod, "retain_formal_objects", lambda *a, **kw: _record("retain"))
-    monkeypatch.setattr(maintenance_mod, "cleanup_work_cache", lambda *a, **kw: _record("cleanup_cache"))
-    monkeypatch.setattr(maintenance_mod, "cleanup_global_work_files", lambda *a, **kw: _record("cleanup_global"))
-
+    calls, _ = maintenance_calls
     runner = MaterialMaintenance(
         _noop_session_factory,
         tmp_path / "projects",
@@ -54,23 +66,9 @@ async def test_material_maintenance_defers_first_sweep_and_cancels_cleanly_durin
 @pytest.mark.asyncio
 async def test_material_maintenance_runs_recovery_and_cleanup_after_initial_delay_then_throttles(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    maintenance_calls,
 ) -> None:
-    calls: list[str] = []
-    second_sweep_done = asyncio.Event()
-
-    async def _record(name: str, *_args, **_kwargs) -> None:
-        calls.append(name)
-        if name == "sweep_leases" and calls.count("sweep_leases") >= 2:
-            second_sweep_done.set()
-
-    monkeypatch.setattr(maintenance_mod, "recover_formal_commits", lambda *a, **kw: _record("recover"))
-    monkeypatch.setattr(maintenance_mod, "sweep_formal_objects", lambda *a, **kw: _record("sweep_formal"))
-    monkeypatch.setattr(maintenance_mod, "sweep_external_image_leases", lambda *a, **kw: _record("sweep_leases"))
-    monkeypatch.setattr(maintenance_mod, "retain_formal_objects", lambda *a, **kw: _record("retain"))
-    monkeypatch.setattr(maintenance_mod, "cleanup_work_cache", lambda *a, **kw: _record("cleanup_cache"))
-    monkeypatch.setattr(maintenance_mod, "cleanup_global_work_files", lambda *a, **kw: _record("cleanup_global"))
-
+    calls, second_sweep_done = maintenance_calls
     runner = MaterialMaintenance(
         _noop_session_factory,
         tmp_path / "projects",
@@ -81,19 +79,16 @@ async def test_material_maintenance_runs_recovery_and_cleanup_after_initial_dela
     )
     runner.start()
     try:
-        # Immediately at t=0 nothing has run yet
+        await asyncio.sleep(0)
         assert calls == []
         async with asyncio.timeout(5):
             await second_sweep_done.wait()
     finally:
         await runner.stop()
 
-    # Recovery and hourly retention/cache cleanup ran exactly once after initial_delay,
-    # while periodic sweeps ran twice.
-    assert calls.count("recover") == 1
-    assert calls.count("retain") == 1
-    assert calls.count("cleanup_cache") == 1
-    assert calls.count("cleanup_global") == 1
-    assert calls.count("sweep_formal") >= 2
-    assert calls.count("sweep_leases") >= 2
-    assert calls[0] == "recover"
+    assert calls.count("recover_formal_commits") == 1
+    assert calls.count("retain_formal_objects") == 1
+    assert calls.count("cleanup_work_cache") == 1
+    assert calls.count("cleanup_global_work_files") == 1
+    assert calls.count("sweep_formal_objects") >= 2
+    assert calls[0] == "recover_formal_commits"

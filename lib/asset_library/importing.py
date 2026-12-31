@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from io import BytesIO
 
 import httpx2
-from PIL import Image, UnidentifiedImageError
 
 from lib.asset_library.control_plane import (
     AssetLibraryRequestError,
@@ -33,11 +32,9 @@ from lib.backends.artifact_download_guard import (
 from lib.db.models.asset_library import AssetLibraryAccount
 from lib.infra.api_errors import BadGatewayError, UnprocessableError
 from lib.infra.httpx_shared import default_ssl_context
-from lib.infra.image_utils import IMAGE_FORMAT_SUFFIXES, MAX_UPLOAD_PIXELS, ImagePixelLimitError
+from lib.infra.image_utils import IMAGE_FORMAT_SUFFIXES, inspect_image
 
 IMPORT_IMAGE_MAX_BYTES = 30 * 1024 * 1024
-
-_FORMAT_SUFFIXES = {name: suffixes[0] for name, suffixes in IMAGE_FORMAT_SUFFIXES.items()}
 
 _DOWNLOAD_TIMEOUT = httpx2.Timeout(60.0, connect=10.0)
 _MAX_REDIRECTS = 5
@@ -147,16 +144,10 @@ def image_suffix(content: bytes) -> str:
         UnprocessableError: 内容不是可用的 PNG、JPEG 或 WebP 图片。
     """
     try:
-        with Image.open(BytesIO(content)) as img:
-            suffix = _FORMAT_SUFFIXES.get(img.format or "")
-            if img.size[0] * img.size[1] > MAX_UPLOAD_PIXELS:
-                raise ImagePixelLimitError("too many pixels")
-            img.verify()
-    except UnidentifiedImageError, OSError, ValueError, SyntaxError, Image.DecompressionBombError:
+        image_format, _ = inspect_image(BytesIO(content), formats=IMAGE_FORMAT_SUFFIXES)
+    except ValueError:
         raise UnprocessableError("provider_asset_import_invalid_image") from None
-    if suffix is None:
-        raise UnprocessableError("provider_asset_import_invalid_image")
-    return suffix
+    return IMAGE_FORMAT_SUFFIXES[image_format][0]
 
 
 async def fetch_provider_image(

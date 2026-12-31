@@ -280,7 +280,7 @@ def load_migration_failure(project_dir: Path) -> MigrationFailureRecord | None:
 
     path = migration_failure_path(project_dir)
     try:
-        raw = path.read_text(encoding="utf-8")
+        raw = path.read_bytes()
     except FileNotFoundError:
         return None
     except OSError as exc:

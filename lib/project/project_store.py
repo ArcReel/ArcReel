@@ -42,7 +42,7 @@ from lib.infra.app_data_dir import get_app_data_dir_store
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.data_root_layout import PROJECT_FILENAME, PROJECT_NAME_PATTERN, DataRootLayout, list_project_dirs
 from lib.infra.json_io import atomic_write_bytes, atomic_write_json
-from lib.infra.path_safety import PathTraversalError, safe_join
+from lib.infra.path_safety import PathTraversalError, safe_join, try_safe_join
 from lib.infra.project_write_journal import history_recovery_required
 from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
 from lib.infra.schema_guards import is_int, is_str
@@ -321,6 +321,14 @@ class ProjectStore(AgentProfileSync):
         """
         normalized = posixpath.normpath(script_filename).removeprefix("scripts/")
         return "" if normalized == "." else normalized
+
+    @staticmethod
+    def bound_script_path(project_dir: Path, script_file: str) -> Path | None:
+        """解析账本绑定的剧本路径，允许文件已移走，拒绝越出项目或剧本目录。"""
+        scripts = try_safe_join(project_dir, "scripts")
+        if scripts is None:
+            return None
+        return try_safe_join(scripts, ProjectStore.normalize_script_filename(script_file))
 
     @contextmanager
     def locked_project_snapshot(self, project_name: str):
@@ -674,13 +682,13 @@ class ProjectStore(AgentProfileSync):
                 for index, (source, destination) in enumerate(copies):
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     temporary = destination.with_name(f".{destination.name}.{token}-{index}.tmp")
-                    shutil.copyfile(source, temporary)
                     staged.append((temporary, destination))
+                    shutil.copyfile(source, temporary)
                 for offset, (content, destination) in enumerate(writes, start=len(staged)):
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     temporary = destination.with_name(f".{destination.name}.{token}-{offset}.tmp")
-                    atomic_write_bytes(temporary, content)
                     staged.append((temporary, destination))
+                    atomic_write_bytes(temporary, content)
 
                 for index, (temporary, destination) in enumerate(staged):
                     backup: Path | None = None
@@ -826,10 +834,8 @@ class ProjectStore(AgentProfileSync):
             if brief is not None:
                 raise ValueError("brief 仅广告/短片项目（content_mode=ad）可用")
 
-        from lib.project.project_migrations import CURRENT_SCHEMA_VERSION
-
         project = {
-            "schema_version": CURRENT_SCHEMA_VERSION,
+            "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
             "storyboard_basis_version": STORYBOARD_BASIS_VERSION,
             "title": project_title,
             "content_mode": resolved_mode,
@@ -843,7 +849,6 @@ class ProjectStore(AgentProfileSync):
             NARRATION_DELIVERY_FIELD: POST_PRODUCTION,
             "metadata": {
                 "created_at": datetime.now(UTC).isoformat(),
-                "updated_at": datetime.now(UTC).isoformat(),
             },
         }
         if narration is not None:

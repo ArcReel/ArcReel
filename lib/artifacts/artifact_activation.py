@@ -178,7 +178,7 @@ def ensure_imported_artifact_target_state(
     raw = (project_dir / "project.json").read_bytes()
     try:
         project = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as exc:
+    except ValueError as exc:
         raise ValueError("project.json is not valid UTF-8 JSON") from exc
     if not isinstance(project, Mapping) or not project_schema_is_current(project):
         raise ValueError("archive activation requires a current-schema project")
@@ -258,7 +258,7 @@ def stage_preserved_artifact_claims(project_dir: Path, preserved: ArtifactManife
         project = json.loads((project_dir / "project.json").read_bytes().decode("utf-8"))
         if not isinstance(project, Mapping) or parse_project_schema_version(project) < ARTIFACT_MANIFEST_SCHEMA_VERSION:
             return False
-    except OSError, UnicodeError, ValueError:
+    except OSError, ValueError:
         return False
     ProjectArtifactManifestAdapter(project_dir).replace_entries_atomically(preserved.entries)
     return True
@@ -270,7 +270,7 @@ def verified_legacy_json_claims(
     """在归档修复与版本迁移改写 JSON 前，用信封指纹核对原始文件。"""
     try:
         project = json.loads((project_dir / "project.json").read_bytes().decode("utf-8"))
-    except OSError, UnicodeError, ValueError:
+    except OSError, ValueError:
         return frozenset()
     if not isinstance(project, Mapping):
         return frozenset()
@@ -602,8 +602,6 @@ def _assert_artifact_target_state_plans_unchanged(
     expected_project_bytes: bytes | None = None,
 ) -> None:
     """Verify multiple plans in one deduplicated pass so shared dependencies are hashed once."""
-    if not plans:
-        return
     _assert_project_unchanged(
         project_dir,
         plans[0].project_bytes if expected_project_bytes is None else expected_project_bytes,

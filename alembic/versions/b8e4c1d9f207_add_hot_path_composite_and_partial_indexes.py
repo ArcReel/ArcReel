@@ -18,15 +18,12 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    # tasks
     op.create_index("idx_tasks_project_status_updated", "tasks", ["project_name", "status", "updated_at"])
     op.create_index("idx_tasks_updated_queued", "tasks", ["updated_at", "queued_at"])
     op.create_index("idx_tasks_status_media_queued", "tasks", ["status", "media_type", "queued_at"])
 
-    # batch_tasks
     op.create_index("idx_batch_tasks_task_id", "batch_tasks", ["task_id", "batch_id"])
 
-    # api_calls
     task_not_null = sa.text("task_id IS NOT NULL")
     op.create_index(
         "idx_api_calls_task_started_id",
@@ -54,11 +51,9 @@ def upgrade() -> None:
         postgresql_where=display_name_not_null,
     )
 
-    # global_materials
     op.create_index("idx_global_materials_created_id", "global_materials", ["created_at", "id"])
     op.create_index("idx_global_materials_updated_id", "global_materials", ["updated_at", "id"])
 
-    # assets
     op.create_index("idx_assets_updated_id", "assets", ["updated_at", "id"])
 
 

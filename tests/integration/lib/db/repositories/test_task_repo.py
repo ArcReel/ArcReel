@@ -1,33 +1,65 @@
-"""Tests for TaskRepository."""
-
 import asyncio
 
 import pytest
 from sqlalchemy import event, select, update
 
+from lib.db.base import utc_now
 from lib.db.models.api_call import ApiCall
 from lib.db.models.task import Task
 from lib.db.repositories.task_repo import TaskNotCancellableError, TaskRepository
 from lib.db.repositories.usage_repo import SettlementInput, UsageRepository
 from lib.generation.task_failure import encode_failure, render_failure
-from lib.i18n import _ as translate_message
-from tests.factories import make_display_names
+from tests.factories import make_display_names, make_translator
 
 
 async def stored_calls(session) -> list[ApiCall]:
-    """按 started_at 倒序读回 api_calls 行。"""
     stmt = select(ApiCall).order_by(ApiCall.started_at.desc(), ApiCall.id.desc())
     return list((await session.execute(stmt)).scalars().all())
 
 
-def _translator(locale: str):
-    def translate(key: str, **kwargs):
-        return translate_message(key, locale=locale, **kwargs)
-
-    return translate
+async def _enqueue_dependent_storyboards(repo: TaskRepository):
+    first = await repo.enqueue(
+        project_name="demo",
+        task_type="storyboard",
+        media_type="image",
+        resource_id="E1S01",
+        payload={},
+        script_file="ep1.json",
+    )
+    second = await repo.enqueue(
+        project_name="demo",
+        task_type="storyboard",
+        media_type="image",
+        resource_id="E1S02",
+        payload={},
+        script_file="ep1.json",
+        dependency_task_id=first["task_id"],
+    )
+    return first, second
 
 
 class TestTaskRepository:
+    async def test_list_tasks_breaks_timestamp_ties_across_pages(self, db_session):
+        now = utc_now()
+        for task_id in ("a", "c", "b"):
+            db_session.add(
+                Task(
+                    task_id=task_id,
+                    task_type="video",
+                    media_type="video",
+                    project_name="demo",
+                    resource_id=task_id,
+                    status="queued",
+                    queued_at=now,
+                    updated_at=now,
+                )
+            )
+        await db_session.commit()
+
+        repo = TaskRepository(db_session)
+        pages = [await repo.list_tasks(page=page, page_size=1) for page in (1, 2, 3)]
+        assert [page["items"][0]["task_id"] for page in pages] == ["c", "b", "a"]
+
     async def test_retry_artifact_download_reopens_same_api_call(self, db_session):
         usage = UsageRepository(db_session)
         repo = TaskRepository(db_session)
@@ -280,24 +312,7 @@ class TestTaskRepository:
     async def test_dependency_cascade_failure(self, db_session):
         repo = TaskRepository(db_session)
 
-        first = await repo.enqueue(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="E1S01",
-            payload={},
-            script_file="ep1.json",
-        )
-        second = await repo.enqueue(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="E1S02",
-            payload={},
-            script_file="ep1.json",
-            dependency_task_id=first["task_id"],
-        )
-
+        first, second = await _enqueue_dependent_storyboards(repo)
         await repo.claim_next("image")
         await repo.mark_failed(first["task_id"], "boom")
 
@@ -311,24 +326,7 @@ class TestTaskRepository:
         """根任务的失败原因本身是带长 detail 的结构化编码时，级联包裹后仍须是合法可解析的 JSON。"""
         repo = TaskRepository(db_session)
 
-        first = await repo.enqueue(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="E1S01",
-            payload={},
-            script_file="ep1.json",
-        )
-        second = await repo.enqueue(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="E1S02",
-            payload={},
-            script_file="ep1.json",
-            dependency_task_id=first["task_id"],
-        )
-
+        first, second = await _enqueue_dependent_storyboards(repo)
         await repo.claim_next("image")
         long_reason = encode_failure("resume_expired_detail", detail="x" * 1900)
         await repo.mark_failed(first["task_id"], long_reason)
@@ -340,7 +338,7 @@ class TestTaskRepository:
         assert len(error_message) <= 2000
 
         for locale in ("zh", "en", "vi"):
-            rendered = render_failure(error_message, _translator(locale), make_display_names(locale))
+            rendered = render_failure(error_message, make_translator(locale), make_display_names(locale))
             assert rendered is not None
             assert "[" not in rendered
             assert "resume_expired_detail" not in rendered
@@ -375,7 +373,7 @@ class TestTaskRepository:
         assert len(error_message) <= 2000
 
         for locale in ("zh", "en", "vi"):
-            rendered = render_failure(error_message, _translator(locale), make_display_names(locale))
+            rendered = render_failure(error_message, make_translator(locale), make_display_names(locale))
             assert rendered is not None
             assert "[" not in rendered
             assert "cascade_blocked_dependency" not in rendered
@@ -415,7 +413,7 @@ class TestTaskRepository:
             repo = TaskRepository(db_session)
             lease = await repo.get_worker_lease(name="default")
             assert lease is not None
-            assert lease["owner_id"] in {"worker-a", "worker-b"}
+            assert lease["owner_id"] == ("worker-a" if a_ok else "worker-b")
 
 
 class TestCancelCascade:

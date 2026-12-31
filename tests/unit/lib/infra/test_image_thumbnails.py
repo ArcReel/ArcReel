@@ -10,6 +10,7 @@ from PIL import Image
 
 from lib.infra.image_thumbnails import (
     ensure_image_thumbnail,
+    snap_thumbnail_width,
 )
 
 
@@ -86,3 +87,10 @@ def test_concurrent_generation_of_the_same_key_yields_one_complete_file(tmp_path
     with Image.open(path) as thumbnail:
         thumbnail.load()
         assert thumbnail.size == (320, 160)
+
+
+def test_width_ignores_leading_zeroes_beyond_integer_digit_limit():
+    zeros = "0" * 5000
+    assert snap_thumbnail_width(zeros) is None
+    assert snap_thumbnail_width(zeros + "1") == 160
+    assert snap_thumbnail_width("9" * 5000) == 1280

@@ -22,7 +22,6 @@ from lib.episode.episode_paths import episode_drafts_dir
 from lib.episode.source_text import parse_positive_episode_num
 from lib.infra.data_root_layout import DataRootLayout, list_project_dirs
 from lib.infra.json_io import atomic_write_json, load_json
-from lib.infra.path_safety import try_safe_join
 from lib.infra.project_write_journal import history_recovery_required
 from lib.project.history_activation import (
     activate_current_history,
@@ -53,12 +52,12 @@ from lib.project.project_migrations.backups import (
 from lib.project.project_migrations.staged_swap import cleanup_completed_swap_dirs
 from lib.project.project_schema import (
     CURRENT_PROJECT_SCHEMA_VERSION,
-    SQLITE_HISTORY_SCHEMA_VERSION,
     STORYBOARD_BASIS_VERSION,
     inspect_project_schema,
     needs_storyboard_upgrade,
     parse_project_schema_version,
 )
+from lib.project.project_store import ProjectStore
 
 logger = logging.getLogger(__name__)
 
@@ -426,7 +425,7 @@ def cleanup_stale_backups(
         project_file = project_dir / "project.json"
         try:
             project_data: object = json.loads(project_file.read_text(encoding="utf-8"))
-        except OSError, UnicodeDecodeError, ValueError:
+        except OSError, ValueError:
             continue
         status = inspect_project_schema(
             project_dir,
@@ -435,17 +434,9 @@ def cleanup_stale_backups(
         )
         if status.state != "supported" or status.version != CURRENT_SCHEMA_VERSION:
             continue
-        schema_version = status.version
-        project_backup_versions = frozenset(
-            str(version) for version in range(CURRENT_SCHEMA_VERSION) if version < schema_version
-        )
+        project_backup_versions = frozenset(str(version) for version in range(CURRENT_SCHEMA_VERSION))
         storyboard_versions = (
             project_backup_versions if status.legacy_storyboards else (project_backup_versions | {"23"})
-        )
-        versions_json_versions = (
-            (project_backup_versions | {str(SQLITE_HISTORY_SCHEMA_VERSION)})
-            if schema_version >= SQLITE_HISTORY_SCHEMA_VERSION
-            else project_backup_versions
         )
 
         # Group expected (directory -> {base_name -> allowed_version_strs}) so every candidate
@@ -455,7 +446,7 @@ def cleanup_stale_backups(
         _register_backup_target(dir_targets, project_dir, "project.json", storyboard_versions)
         _register_backup_target(dir_targets, project_dir, ".arcreel_artifacts.json", storyboard_versions)
         _register_backup_target(dir_targets, project_dir, "clues", frozenset({"0"}))
-        _register_backup_target(dir_targets, project_dir / "versions", "versions.json", versions_json_versions)
+        _register_backup_target(dir_targets, project_dir / "versions", "versions.json", project_backup_versions)
 
         episodes = project_data.get("episodes") if isinstance(project_data, Mapping) else None
         if isinstance(episodes, list):
@@ -472,13 +463,13 @@ def cleanup_stale_backups(
                     continue
                 script_file = episode.get("script_file")
                 if isinstance(script_file, str) and script_file:
-                    source = try_safe_join(project_dir, script_file)
+                    source = ProjectStore.bound_script_path(project_dir, script_file)
                     if source is not None:
                         _register_backup_target(dir_targets, source.parent, source.name, storyboard_versions)
                 episode_num = parse_positive_episode_num(episode.get("episode"))
                 if episode_num is not None:
                     drafts_dir = episode_drafts_dir(project_dir, episode_num)
-                    if drafts_dir.parent == drafts_root and drafts_dir.name not in existing_draft_dirs:
+                    if drafts_dir.name not in existing_draft_dirs:
                         continue
                     existing_map = dir_targets.get(drafts_dir)
                     if existing_map is None:
@@ -503,7 +494,5 @@ def cleanup_stale_backups(
                 _unlink_expired_backup_entry(entry, cutoff)
 
         _cleanup_timeline_backups(project_dir, project_backup_versions, cutoff)
-        if schema_version > 22:
-            _cleanup_snapshot_backups(project_dir, cutoff)
-        if schema_version > 20:
-            _cleanup_use_tts_backups(project_dir, cutoff)
+        _cleanup_snapshot_backups(project_dir, cutoff)
+        _cleanup_use_tts_backups(project_dir, cutoff)

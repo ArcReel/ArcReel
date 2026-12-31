@@ -50,11 +50,13 @@ from lib.project.asset_rename import (
 )
 from lib.project.asset_types import (
     ALIASES_FIELD,
+    ASSET_NAME_MAX_LENGTH,
     ASSET_SPECS,
     AssetSpec,
     ProjectAssetNameConflictError,
     asset_name_namespace_key,
     find_project_asset_name,
+    normalize_asset_name,
     resolve_asset_key,
 )
 from lib.project.project_manager import ProjectManager
@@ -354,8 +356,10 @@ def _land_name(
 ) -> str:
     """原名空闲就沿用，否则依次试「 (n)」后缀；换名在临时项目里走改名级联，返回落地的名字。"""
     current = original
+    stem = normalize_asset_name(original)
     for n in range(_MAX_SUFFIX):
-        candidate = original if n == 0 else f"{original} ({n})"
+        suffix = f" ({n})"
+        candidate = original if n == 0 else stem[: ASSET_NAME_MAX_LENGTH - len(suffix)] + suffix
         if not free(candidate):
             continue
         if candidate != current:

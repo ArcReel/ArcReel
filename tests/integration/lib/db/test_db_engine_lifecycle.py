@@ -50,7 +50,6 @@ def test_cold_import_and_uninitialized_cleanup_have_no_db_side_effects(tmp_path:
     missing_dir = tmp_path / "never-created-data-root"
     script_missing = """
 import asyncio
-from pathlib import Path
 import lib.db.engine as engine_mod
 import lib.db as db_mod
 

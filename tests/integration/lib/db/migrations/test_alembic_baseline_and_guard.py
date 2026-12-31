@@ -2,22 +2,17 @@
 
 import asyncio
 import hashlib
-import os
 import shutil
 import sqlite3
-import subprocess
-import sys
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
-from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import event, make_url, text
+from sqlalchemy import event, text
 from sqlalchemy import inspect as sa_inspect
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from lib.db import (
@@ -30,7 +25,9 @@ from lib.db import (
 )
 from lib.db.models import register_models
 from lib.infra.app_data_dir import AppDataDirStore, set_app_data_dir_store
+from tests.integration.lib.db.migrations.migration_support import isolated_database, run_alembic_cli
 from tests.integration.lib.db.migrations.schema_parity import assert_strict_orm_parity
+from tests.integration.lib.db.migrations.snapshot_cache import make_alembic_config
 
 pytestmark = pytest.mark.uses_db
 
@@ -40,9 +37,7 @@ _V040_BASELINE_REV = "e9a1c3f4d812"
 
 
 def _live_alembic_head() -> str:
-    cfg = Config()
-    cfg.set_main_option("script_location", str(_PROJECT_ROOT / "alembic"))
-    heads = ScriptDirectory.from_config(cfg).get_heads()
+    heads = ScriptDirectory.from_config(make_alembic_config()).get_heads()
     assert len(heads) == 1, f"Expected single Alembic head, got {heads}"
     return heads[0]
 
@@ -63,53 +58,29 @@ def _sqlite_journal_mode_readonly(path: Path) -> str:
 class _IsolatedDb:
     url: str
     engine: AsyncEngine
-    postgres: bool
 
 
 @pytest.fixture
 async def isolated_db(tmp_path: Path):
     """Per-test empty SQLite file DB, or fresh temporary PostgreSQL database when DATABASE_URL is PG."""
-    configured = os.environ.get("DATABASE_URL", "").strip()
-    admin: AsyncEngine | None = None
-    db_name = f"guard_test_{uuid.uuid4().hex[:12]}"
-    if configured.startswith("postgresql+asyncpg://"):
-        admin = create_async_engine(configured, isolation_level="AUTOCOMMIT", poolclass=NullPool)
-        async with admin.connect() as conn:
-            await conn.execute(text(f'CREATE DATABASE "{db_name}"'))
-        url = make_url(configured).set(database=db_name).render_as_string(hide_password=False)
-    else:
-        url = f"sqlite+aiosqlite:///{tmp_path / 'guard.db'}"
-
-    engine = create_async_engine(url, poolclass=NullPool)
-    try:
-        yield _IsolatedDb(url=url, engine=engine, postgres=admin is not None)
-    finally:
-        await engine.dispose()
-        if admin is not None:
-            async with admin.connect() as conn:
-                await conn.execute(text(f'DROP DATABASE "{db_name}" WITH (FORCE)'))
-            await admin.dispose()
+    async with isolated_database(tmp_path / "guard.db", prefix="guard_test_") as (url, engine):
+        yield _IsolatedDb(url=url, engine=engine)
 
 
-def _run_alembic_cli(
-    database_url: str | None,
-    *args: str,
-    extra_env: dict[str, str] | None = None,
-) -> subprocess.CompletedProcess[str]:
-    env = os.environ.copy()
-    if database_url is None:
-        env.pop("DATABASE_URL", None)
-    else:
-        env["DATABASE_URL"] = database_url
-    if extra_env:
-        env.update(extra_env)
-    return subprocess.run(
-        [sys.executable, "-m", "alembic", "-c", "alembic.ini", *args],
-        cwd=_PROJECT_ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-    )
+async def _assert_fresh_baseline(conn: AsyncConnection) -> None:
+    versions = list((await conn.execute(text("SELECT version_num FROM alembic_version"))).scalars().all())
+    assert versions == [_live_alembic_head()]
+
+    source_raw = (
+        await conn.execute(
+            text("SELECT value FROM system_setting WHERE key = :key"),
+            {"key": upgrade_source.SOURCE_SETTING_KEY},
+        )
+    ).scalar_one()
+    assert upgrade_source.parse(source_raw) == upgrade_source.Source(known=True, revision=None)
+
+    admin_user = (await conn.execute(text("SELECT id, username, role FROM users WHERE id = 'default'"))).one()
+    assert tuple(admin_user) == ("default", "admin", "admin")
 
 
 async def test_fresh_empty_db_initializes_and_matches_orm_metadata(isolated_db: _IsolatedDb) -> None:
@@ -120,21 +91,35 @@ async def test_fresh_empty_db_initializes_and_matches_orm_metadata(isolated_db: 
         await init_db()
 
     async with isolated_db.engine.connect() as conn:
-        versions = list((await conn.execute(text("SELECT version_num FROM alembic_version"))).scalars().all())
-        assert versions == [_live_alembic_head()]
-
-        source_raw = (
-            await conn.execute(
-                text("SELECT value FROM system_setting WHERE key = :key"),
-                {"key": upgrade_source.SOURCE_SETTING_KEY},
-            )
-        ).scalar_one()
-        assert upgrade_source.parse(source_raw) == upgrade_source.Source(known=True, revision=None)
-
-        admin_user = (await conn.execute(text("SELECT id, username, role FROM users WHERE id = 'default'"))).one()
-        assert tuple(admin_user) == ("default", "admin", "admin")
-
+        await _assert_fresh_baseline(conn)
         await conn.run_sync(assert_strict_orm_parity)
+
+
+async def _assert_upgrade_refused(db: _IsolatedDb, entry_point: str, *, old_revision: str | None = None) -> None:
+    if entry_point == "init_db":
+        sessions = async_sessionmaker(db.engine, expire_on_commit=False)
+        match = rf"{old_revision}.*v0\.40\.0" if old_revision else r"v0\.40\.0"
+        with (
+            bind_runtime_database(engine=db.engine, session_factory=sessions),
+            pytest.raises(UnsupportedDatabaseUpgradeError, match=match),
+        ):
+            await init_db()
+    else:
+        await db.engine.dispose()
+        result = await asyncio.to_thread(run_alembic_cli, db.url, "upgrade", "head")
+        assert result.returncode != 0
+        combined = result.stdout + result.stderr
+        assert "v0.40.0" in combined
+        assert (old_revision or _V040_BASELINE_REV) in combined
+
+
+async def _seed_guard_sentinels(conn: AsyncConnection) -> None:
+    await conn.execute(
+        text('CREATE TABLE system_setting (id INTEGER PRIMARY KEY, "key" VARCHAR(64) NOT NULL, value TEXT NOT NULL)')
+    )
+    await conn.execute(text("INSERT INTO system_setting (id, \"key\", value) VALUES (1, 'sentinel', 'keep')"))
+    await conn.execute(text("CREATE TABLE users (id VARCHAR PRIMARY KEY, username VARCHAR NOT NULL)"))
+    await conn.execute(text("INSERT INTO users (id, username) VALUES ('default', 'admin')"))
 
 
 @pytest.mark.parametrize("entry_point", ["init_db", "alembic_cli"])
@@ -160,20 +145,7 @@ async def test_refuses_pre_alembic_db_without_writing_or_stamping(
 
     expected_tables = {"users", "api_calls", "system_setting"} | ({"alembic_version"} if empty_version_table else set())
 
-    if entry_point == "init_db":
-        sessions = async_sessionmaker(isolated_db.engine, expire_on_commit=False)
-        with (
-            bind_runtime_database(engine=isolated_db.engine, session_factory=sessions),
-            pytest.raises(UnsupportedDatabaseUpgradeError, match=r"v0\.40\.0"),
-        ):
-            await init_db()
-    else:
-        await isolated_db.engine.dispose()
-        result = await asyncio.to_thread(_run_alembic_cli, isolated_db.url, "upgrade", "head")
-        assert result.returncode != 0
-        combined = result.stdout + result.stderr
-        assert "v0.40.0" in combined
-        assert _V040_BASELINE_REV in combined
+    await _assert_upgrade_refused(isolated_db, entry_point)
 
     async with isolated_db.engine.connect() as conn:
         tables = set(await conn.run_sync(lambda c: sa_inspect(c).get_table_names()))
@@ -196,29 +168,9 @@ async def test_refuses_unknown_pre_v040_revision_without_writing_or_stamping(
     async with isolated_db.engine.begin() as conn:
         await conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL PRIMARY KEY)"))
         await conn.execute(text("INSERT INTO alembic_version (version_num) VALUES (:rev)"), {"rev": old_revision})
-        await conn.execute(
-            text(
-                'CREATE TABLE system_setting (id INTEGER PRIMARY KEY, "key" VARCHAR(64) NOT NULL, value TEXT NOT NULL)'
-            )
-        )
-        await conn.execute(text("INSERT INTO system_setting (id, \"key\", value) VALUES (1, 'sentinel', 'keep')"))
-        await conn.execute(text("CREATE TABLE users (id VARCHAR PRIMARY KEY, username VARCHAR NOT NULL)"))
-        await conn.execute(text("INSERT INTO users (id, username) VALUES ('default', 'admin')"))
+        await _seed_guard_sentinels(conn)
 
-    if entry_point == "init_db":
-        sessions = async_sessionmaker(isolated_db.engine, expire_on_commit=False)
-        with (
-            bind_runtime_database(engine=isolated_db.engine, session_factory=sessions),
-            pytest.raises(UnsupportedDatabaseUpgradeError, match=rf"{old_revision}.*v0\.40\.0"),
-        ):
-            await init_db()
-    else:
-        await isolated_db.engine.dispose()
-        result = await asyncio.to_thread(_run_alembic_cli, isolated_db.url, "upgrade", "head")
-        assert result.returncode != 0
-        combined = result.stdout + result.stderr
-        assert old_revision in combined
-        assert "v0.40.0" in combined
+    await _assert_upgrade_refused(isolated_db, entry_point, old_revision=old_revision)
 
     async with isolated_db.engine.connect() as conn:
         tables = set(await conn.run_sync(lambda c: sa_inspect(c).get_table_names()))
@@ -229,13 +181,7 @@ async def test_refuses_unknown_pre_v040_revision_without_writing_or_stamping(
         assert settings == [("sentinel", "keep")]
 
 
-@pytest.mark.sqlite_only
-async def test_production_init_db_and_cli_refuse_delete_mode_sqlite_with_zero_writes(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Production init_db() (without bound test engine) and alembic CLI keep SHA-256 and journal_mode=delete intact."""
-    db_path = tmp_path / "unversioned_delete.db"
+def _create_legacy_db(db_path: Path) -> None:
     raw = sqlite3.connect(db_path)
     try:
         raw.execute("PRAGMA journal_mode=DELETE")
@@ -244,6 +190,16 @@ async def test_production_init_db_and_cli_refuse_delete_mode_sqlite_with_zero_wr
         raw.commit()
     finally:
         raw.close()
+
+
+@pytest.mark.sqlite_only
+async def test_production_init_db_and_cli_refuse_delete_mode_sqlite_with_zero_writes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Production init_db() (without bound test engine) and alembic CLI keep SHA-256 and journal_mode=delete intact."""
+    db_path = tmp_path / "unversioned_delete.db"
+    _create_legacy_db(db_path)
 
     assert _sqlite_journal_mode_readonly(db_path) == "delete"
     sha_before = _file_sha256(db_path)
@@ -261,7 +217,7 @@ async def test_production_init_db_and_cli_refuse_delete_mode_sqlite_with_zero_wr
         assert not (tmp_path / "unversioned_delete.db-wal").exists()
         assert not (tmp_path / "unversioned_delete.db-shm").exists()
 
-        result = await asyncio.to_thread(_run_alembic_cli, db_url, "upgrade", "head")
+        result = await asyncio.to_thread(run_alembic_cli, db_url, "upgrade", "head")
         assert result.returncode != 0
         combined = result.stdout + result.stderr
         assert "v0.40.0" in combined
@@ -287,14 +243,7 @@ async def test_production_init_db_and_cli_refuse_legacy_dotfile_without_renaming
     legacy_path = data_root / ".arcreel.db"
     adopted_path = data_root / "arcreel.db"
 
-    raw = sqlite3.connect(legacy_path)
-    try:
-        raw.execute("PRAGMA journal_mode=DELETE")
-        raw.execute("CREATE TABLE users (id VARCHAR PRIMARY KEY, username VARCHAR NOT NULL)")
-        raw.execute("INSERT INTO users (id, username) VALUES ('default', 'legacy-admin')")
-        raw.commit()
-    finally:
-        raw.close()
+    _create_legacy_db(legacy_path)
 
     sha_before = _file_sha256(legacy_path)
     monkeypatch.delenv("DATABASE_URL", raising=False)
@@ -313,7 +262,7 @@ async def test_production_init_db_and_cli_refuse_legacy_dotfile_without_renaming
         assert _file_sha256(legacy_path) == sha_before
 
         result = await asyncio.to_thread(
-            _run_alembic_cli,
+            run_alembic_cli,
             None,
             "upgrade",
             "head",
@@ -376,17 +325,7 @@ async def test_fresh_sqlite_baseline_mid_install_failure_rolls_back_atomically_a
             await init_db()
 
         async with engine.connect() as conn:
-            versions = list((await conn.execute(text("SELECT version_num FROM alembic_version"))).scalars().all())
-            assert versions == [_live_alembic_head()]
-            admin_user = (await conn.execute(text("SELECT id, username, role FROM users WHERE id = 'default'"))).one()
-            assert tuple(admin_user) == ("default", "admin", "admin")
-            source_raw = (
-                await conn.execute(
-                    text("SELECT value FROM system_setting WHERE key = :key"),
-                    {"key": upgrade_source.SOURCE_SETTING_KEY},
-                )
-            ).scalar_one()
-            assert upgrade_source.parse(source_raw) == upgrade_source.Source(known=True, revision=None)
+            await _assert_fresh_baseline(conn)
     finally:
         await engine.dispose()
 
@@ -412,29 +351,9 @@ async def test_refuses_malformed_alembic_version_rows_before_source_recorder_wri
         await conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL PRIMARY KEY)"))
         for rev in version_rows:
             await conn.execute(text("INSERT INTO alembic_version (version_num) VALUES (:rev)"), {"rev": rev})
-        await conn.execute(
-            text(
-                'CREATE TABLE system_setting (id INTEGER PRIMARY KEY, "key" VARCHAR(64) NOT NULL, value TEXT NOT NULL)'
-            )
-        )
-        await conn.execute(text("INSERT INTO system_setting (id, \"key\", value) VALUES (1, 'sentinel', 'keep')"))
-        await conn.execute(text("CREATE TABLE users (id VARCHAR PRIMARY KEY, username VARCHAR NOT NULL)"))
-        await conn.execute(text("INSERT INTO users (id, username) VALUES ('default', 'admin')"))
+        await _seed_guard_sentinels(conn)
 
-    if entry_point == "init_db":
-        sessions = async_sessionmaker(isolated_db.engine, expire_on_commit=False)
-        with (
-            bind_runtime_database(engine=isolated_db.engine, session_factory=sessions),
-            pytest.raises(UnsupportedDatabaseUpgradeError, match=r"v0\.40\.0"),
-        ):
-            await init_db()
-    else:
-        await isolated_db.engine.dispose()
-        result = await asyncio.to_thread(_run_alembic_cli, isolated_db.url, "upgrade", "head")
-        assert result.returncode != 0
-        combined = result.stdout + result.stderr
-        assert "v0.40.0" in combined
-        assert _V040_BASELINE_REV in combined
+    await _assert_upgrade_refused(isolated_db, entry_point)
 
     async with isolated_db.engine.connect() as conn:
         versions = list((await conn.execute(text("SELECT version_num FROM alembic_version"))).scalars().all())
@@ -555,17 +474,21 @@ async def test_preflight_wal_mode_and_interrupted_legacy_adoption_create_no_side
 
 
 @pytest.mark.sqlite_only
+@pytest.mark.parametrize(
+    ("filename", "url"),
+    [
+        ("data.db", "sqlite+aiosqlite:///data.db?mode=memory"),
+        ("file:release.db", "sqlite+aiosqlite:///file:release.db"),
+    ],
+)
 async def test_init_db_sqlite_url_uri_semantics_match_driver(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filename: str, url: str
 ) -> None:
-    """URL target classification matches SQLAlchemy's dialect URI rules (no false skip or silent memory)."""
+    """Without uri=true, mode=memory is ignored and file: is part of the literal disk filename."""
     previous_guard = set_default_database_access_guard(None)
     try:
-        # 1. Without uri=true, ?mode=memory is ignored by pysqlite and opens on-disk data.db;
-        #    preflight must still inspect it read-only before WAL hook runs.
         monkeypatch.chdir(tmp_path)
-        legacy_db = tmp_path / "data.db"
+        legacy_db = tmp_path / filename
         conn = sqlite3.connect(legacy_db)
         try:
             conn.execute("PRAGMA journal_mode=DELETE")
@@ -576,33 +499,22 @@ async def test_init_db_sqlite_url_uri_semantics_match_driver(
             conn.close()
         before_bytes = legacy_db.read_bytes()
 
-        monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///data.db?mode=memory")
+        monkeypatch.setenv("DATABASE_URL", url)
         await close_db()
         with pytest.raises(UnsupportedDatabaseUpgradeError, match=r"v0\.40\.0"):
             await init_db()
         assert legacy_db.read_bytes() == before_bytes
-        assert not (tmp_path / "data.db-wal").exists()
-
-        # 2. Without uri=true, file:release.db is a literal filename, not a file: URI.
-        literal_db = tmp_path / "file:release.db"
-        conn2 = sqlite3.connect(literal_db)
-        try:
-            conn2.execute("PRAGMA journal_mode=DELETE")
-            conn2.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
-            conn2.execute("INSERT INTO alembic_version (version_num) VALUES ('b942e8c5d545')")
-            conn2.commit()
-        finally:
-            conn2.close()
-        literal_before = literal_db.read_bytes()
-
-        monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///file:release.db")
+        assert not (tmp_path / f"{filename}-wal").exists()
+    finally:
         await close_db()
-        with pytest.raises(UnsupportedDatabaseUpgradeError, match=r"v0\.40\.0"):
-            await init_db()
-        assert literal_db.read_bytes() == literal_before
-        assert not (tmp_path / "file:release.db-wal").exists()
+        set_app_data_dir_store(AppDataDirStore())
+        set_default_database_access_guard(previous_guard)
 
-        # 3. Effective in-memory SQLite URI (uri=true + file::memory:) is rejected up front.
+
+@pytest.mark.sqlite_only
+async def test_init_db_rejects_sqlite_memory_uri(monkeypatch: pytest.MonkeyPatch) -> None:
+    previous_guard = set_default_database_access_guard(None)
+    try:
         monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///file::memory:?cache=shared&uri=true")
         await close_db()
         with pytest.raises(ValueError, match="not in-memory SQLite"):
