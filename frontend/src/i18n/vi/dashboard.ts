@@ -4037,6 +4037,7 @@ export default {
   'edit_view_bgm_upload': 'Tải lên BGM',
   'edit_view_bgm_upload_failed': 'Tải lên BGM thất bại: {{message}}',
   'edit_view_buffering': 'Đang tải đệm…',
+  'edit_view_playback_speed': 'Tốc độ phát',
   'edit_view_playback_blocked': 'Trình duyệt đã chặn tự động phát. Nhấp Phát để tiếp tục.',
   'edit_view_field_transition': 'Chuyển cảnh',
   'edit_view_field_hold': 'Dừng hình',

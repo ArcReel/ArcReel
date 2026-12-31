@@ -4035,6 +4035,7 @@ export default {
   'edit_view_bgm_upload': '上传 BGM',
   'edit_view_bgm_upload_failed': 'BGM 上传失败：{{message}}',
   'edit_view_buffering': '缓冲中…',
+  'edit_view_playback_speed': '播放速度',
   'edit_view_playback_blocked': '浏览器阻止了自动播放，点击「播放」继续。',
   'edit_view_field_transition': '转场',
   'edit_view_field_hold': '定格',
