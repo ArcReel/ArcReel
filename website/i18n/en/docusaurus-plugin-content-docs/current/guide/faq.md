@@ -75,6 +75,12 @@ Check your enabled text model credentials or OAuth sign-in, Harness detection un
 
 The built-in Volcano Engine Ark provider targets mainland China endpoints. For overseas BytePlus ModelArk accounts, add a custom provider with your regional ModelArk API URL and key, select the matching Seedream or Seedance endpoint, and verify with a trial generation. To use asset library references with Seedance, add a BytePlus account under **Asset Library Accounts** and bind it to the provider. See [Provider and model configuration](./providers.md) and [Object storage and asset library](./asset-storage.md).
 
+### How do I choose and configure a decision model? {#choose-decision-model}
+
+Decision models call dedicated decision endpoints (**Gemini Decisions**, **Vertex AI Decisions**, **OpenAI Decisions**, or **SystemOne**) rather than regular text or chat models. Background media scoring and automatic candidate selection require **Rating** question support plus **Image input** or **Video input** (**Image input** is required for image evaluation, contact-sheet fallback on long or large videos, and **Automatic** selection). If you also want video motion checks and spoken dialogue verification, pick a model that supports **Image input**, **Video input**, and **Audio input** together (image-only models evaluate videos with timestamped contact sheets and skip audio checks).
+
+If **Settings → Providers & Models → Default models → Default decision model** shows no available model, open a supported built-in provider (Google: AI Studio, Google: Vertex AI, OpenAI, Alibaba Model Studio, or Agnes) or a compatible custom provider by name, click **Add model**, and verify its input capabilities (click **Save** if you make changes). See [Default decision model](./providers.md#decision-model) for capability comparisons and setup steps.
+
 ## Workflow, tasks, and recovery {#workflow-tasks-recovery}
 
 ### Can I change content mode or generation mode after creating a project? {#change-mode-or-route}

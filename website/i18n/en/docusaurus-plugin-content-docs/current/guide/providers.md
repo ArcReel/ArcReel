@@ -22,17 +22,17 @@ Each connection profile under a vendor stores its own credentials, billing mode,
 
 | Vendor and profile | Media types | Default billing | Agent wire protocols | Model sync |
 | --- | --- | --- | --- | --- |
-| Google: AI Studio | Text, image, video, audio | Metered | Gemini | Yes |
-| Google: Vertex AI | Text, image, video, audio | Metered | Media only | Yes (merges `global` and `us-central1`) |
+| Google: AI Studio | Text, image, video, audio, decision | Metered | Gemini | Yes |
+| Google: Vertex AI | Text, image, video, audio, decision | Metered | Media only | Yes (merges `global` and `us-central1`) |
 | Volcengine Ark (Pay-as-you-go) | Text, image, video | Metered | OpenAI Chat | No |
 | Volcengine Ark Agent Plan | Text, image, video, audio | Subscription | Anthropic, OpenAI Chat | No |
 | Volcengine Ark Coding Plan | Text | Subscription | Anthropic, OpenAI Chat | No |
 | Grok | Text, image, video, audio | Metered | OpenAI Chat | Yes |
-| OpenAI | Text, image | Metered | OpenAI Responses, OpenAI Chat | Yes |
+| OpenAI | Text, image, decision | Metered | OpenAI Responses, OpenAI Chat | Yes |
 | Anthropic | Text | Metered | Anthropic | Yes |
 | DeepSeek | Text | Metered | Anthropic, OpenAI Chat | Yes |
 | Vidu | Image, video | Metered | None | No |
-| Alibaba DashScope | Text, image, video, audio | Metered | OpenAI Chat | Yes |
+| Alibaba Model Studio | Text, image, video, audio, decision | Metered | OpenAI Chat | Yes |
 | MiniMax (Pay-as-you-go) | Text, image, video, audio | Metered | Anthropic, OpenAI Chat | Yes |
 | MiniMax Coding Plan | Text | Subscription | Anthropic, OpenAI Chat | Yes |
 | Zhipu GLM (Pay-as-you-go / Coding Plan) | Text | Metered / Subscription | Anthropic, OpenAI Chat | Yes |
@@ -40,7 +40,7 @@ Each connection profile under a vendor stores its own credentials, billing mode,
 | Moonshot: Kimi Code | Text | Subscription | Anthropic, OpenAI Responses, OpenAI Chat | Yes |
 | Xiaomi MiMo (Pay-as-you-go / Token Plan) | Text | Metered / Subscription | Anthropic, OpenAI Chat | No |
 | Kling | Image, video | Metered | None | No |
-| Agnes | Text, image, video | Metered | OpenAI Chat | Yes |
+| Agnes | Text, image, video, decision | Metered | OpenAI Chat | Yes |
 
 - **Sponsor preset.** The **Sponsors** group includes ModelGo. Clicking its card creates a custom provider prefilled with ModelGo's base URL and OpenAI discovery format. Enter your ModelGo API key and sync models to use text, image, video, and TTS with preconfigured endpoints and path mappings.
 - **Volcengine Ark plan terms.** Eligibility, usage limits, and over-quota postpaid billing for Volcengine Ark plans are governed by Volcengine's [subscription service terms](https://docs.volcengine.com/docs/ark/subscription-package-service-terms-conditions?lang=zh) and [over-quota postpaid guide](https://docs.volcengine.com/docs/ark/agent-plan-personal-over-quota-postpaid-management?lang=zh).
@@ -52,15 +52,37 @@ ArcReel selects the execution model in priority order, checking project settings
 
 ### Default decision model {#decision-model}
 
-For media evaluation, open **Default models → Default decision model**. **Automatic** only selects models with **Image input** enabled and favors models that accept both video and audio. You can select a specific model or choose **Off** to stop automatic evaluation and hide `evaluate_media`. If a selected model becomes unavailable, check its credentials and enabled status. ArcReel will not switch models automatically.
+Decision models use dedicated decision endpoints and are configured separately from text or chat models. Regular text models not registered with the **Decision** media type do not appear in the **Default decision model** selector. Built-in support covers **Google: AI Studio**, **Google: Vertex AI**, **OpenAI**, **Alibaba Model Studio**, and **Agnes**, along with compatible custom providers.
 
-When adding a catalog entry manually, set the media type to **Decision**. In the provider’s model row, choose the endpoint that matches the provider’s protocol (**Gemini Decisions**, **OpenAI Decisions**, or **SystemOne**). Enable each input type the model supports (**Image input**, **Video input**, or **Audio input**).
+Choose a decision model based on the input types it supports. Background scoring and automatic candidate selection require **Rating** question support plus at least **Image input** or **Video input**. **Automatic** selection considers only models with **Image input** enabled.
 
-A connection test sends a real yes-or-no question. Evaluation sends media and context to the provider and can incur charges. Check decision calls in usage records. Reading a saved version evaluation makes no further model call.
+| Supported inputs | Image evaluation | Background video evaluation | Soundtrack and dialogue check | Best fit |
+| --- | --- | --- | --- | --- |
+| **Image input** + **Video input** + **Audio input** | Evaluates a resized copy of the image | Sends the original video when duration is at most `60` seconds and file size is at most `16 MiB`. Falls back to a contact sheet above either limit | Checks original audio and expected dialogue only in native video-and-audio mode when audio generation is enabled and dialogue expectations are known. Skips audio after falling back to a contact sheet | Reviewing videos for motion continuity and spoken dialogue |
+| **Image input** + **Video input** (no **Audio input**) | Evaluates a resized copy of the image | Sends a muted copy when duration is at most `60` seconds and file size is at most `16 MiB`. Falls back to a contact sheet above either limit | Skips audio. When dialogue is expected with audio enabled, a missing or silent track is flagged as missing and other clips are marked low confidence | Checking visual motion when you verify audio yourself |
+| **Image input** only | Evaluates a resized copy of the image | Samples a timestamped contact sheet instead of sending the video file | Skips audio. When dialogue is expected with audio enabled, a missing or silent track is flagged as missing and other clips are marked low confidence | Character sheets, storyboards, and framing or subject screening |
+| **Image input** disabled | Unsupported | Evaluates native videos up to `60` seconds and `16 MiB` only when pinned manually with **Video input** and **Rating** support (skips clips above either limit because contact sheets require image input). Unsupported when **Video input** is also off | With both **Video input** and **Audio input** enabled, checks original audio and expected dialogue only in native video-and-audio mode when audio generation is enabled and dialogue expectations are known. **Audio input** alone works only for audio questions via `evaluate_media`. Unsupported when all three are off | Skipped by **Automatic**. Text-only decision models cannot evaluate media, and video-only models require manual pinning and skip images |
 
-Background evaluation requires a model that supports score questions. It checks visual quality and how well the result matches the saved generation requirements. Scores out of 100 guide version comparisons and automatic selection within a group. Image-only models see timestamped contact sheets. Only models that support video and audio can check the original soundtrack. If you requested character dialogue with audio enabled, a video with a missing or silent track cannot be picked automatically.
+The default input capabilities below apply when a model does not match a catalog entry (matched catalog facts and provider overrides take precedence):
 
-When the model accepts images, video, or audio, the Agent can use the read-only `evaluate_media` tool to ask about plot, audio, or product details. These questions may incur separate charges and leave the background score unchanged.
+- **Gemini Decisions** (built-in Google: AI Studio and compatible custom providers) and **Vertex AI Decisions** (built-in Google: Vertex AI only). Enable **Image input**, **Video input**, and **Audio input** by default.
+- **OpenAI Decisions** (built-in OpenAI and compatible custom providers). Accepts image inputs only. Do not override it to enable video or audio input. Videos are evaluated through contact sheets.
+- **SystemOne** (built-in Alibaba Model Studio, Agnes, and compatible custom providers). Enables **Image input** by default. Actual multimodal inputs depend on the model (for example, `agnes-sys1-*` models default to text-only without image input).
+
+Follow these steps to add and enable a default decision model:
+
+1. Under **Settings → Providers & Models → Providers**, open a built-in provider with decision support (Google: AI Studio, Google: Vertex AI, OpenAI, Alibaba Model Studio, or Agnes) or a custom provider by name, then click **Add model**. Before you add a decision model, the **Decision** filter on the providers list may hide built-in providers, so open the provider directly by name.
+2. Filter by **Decision** to add a model by ID, or click **Advanced · Model catalog** to choose an existing entry. If the model is not in the catalog, click **Enter manually**, set the media type to **Decision**, and enable the input types the model actually supports (**Image input**, **Video input**, or **Audio input**). All three start off when entering manually.
+3. Open the model row to check its endpoint and input capabilities. Click **Save** in the bottom bar if you made changes:
+   - Official built-in models hide the endpoint selector and lock provider parameters as read-only. Editing the shared **Model info** section below stops official updates and affects other providers sharing that entry.
+   - User-added models on built-in providers keep that provider's single built-in decision endpoint. To adjust input capabilities, expand **Advanced · Catalog, bindings and endpoints** → **Parameters this provider supports**, edit, and save.
+   - Custom provider models let you switch the endpoint (**Gemini Decisions**, **OpenAI Decisions**, or **SystemOne**) under **Advanced · Catalog, bindings and endpoints**. Save the endpoint change first, then edit **Parameters this provider supports** and save again.
+4. Click **Test** on the model row to verify connectivity. Connection tests require **Yes or no** question support (models supporting only **Rating** questions are rejected before sending), send one real yes-or-no question, and may incur charges. Passing the test confirms connectivity only and does not verify background media scoring support.
+5. Open **Settings → Providers & Models → Default models → Default decision model**. Keep **Automatic** to pick an enabled model with **Image input** (favoring models that also accept video and audio), pin a specific model, or select **Off** to stop automatic evaluation and hide `evaluate_media`. If you change the current selection, click **Save**. If a pinned model is disabled, retired, or loses valid credentials, check its status and provider credentials. ArcReel does not switch to another model automatically.
+
+Background scoring checks visual quality and how well each output matches the saved generation requirements, producing a score out of 100 for version comparisons and automatic selection within a candidate group. If you requested character dialogue with audio enabled, a video with a missing or silent track is flagged as missing (capped at `35/100`) and excluded from automatic selection. When the active model accepts images, video, or audio, the Agent can also call the read-only `evaluate_media` tool to ask about plot, audio, or product details (these questions may incur separate charges and leave the background score unchanged).
+
+Evaluation sends media and context to the provider and may incur charges. Filter usage records by media type **Decision** under **Settings → Usage & cost → Generation calls**. Reading a saved version evaluation makes no further model call.
 
 ### Enable, sync, and retire models {#enable-and-sync}
 
