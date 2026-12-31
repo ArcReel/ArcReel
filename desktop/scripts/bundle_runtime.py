@@ -12,6 +12,7 @@ import urllib.request
 import zipfile
 from dataclasses import asdict
 from pathlib import Path
+from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
 if not __package__:
@@ -242,9 +243,21 @@ def main() -> None:
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         stage = Path(tmp) / "runtime"
         build(stage, target, args)
-        if out.exists():
-            out.rename(Path(tmp) / "previous")
-        stage.rename(out)
+        if not out.exists():
+            stage.rename(out)
+            return
+
+        # Keep the backup outside the auto-cleaned stage in case rollback also fails.
+        previous = out.rename(out.with_name(f".{out.name}.previous-{uuid4().hex}"))
+        try:
+            stage.rename(out)
+        except OSError:
+            try:
+                previous.rename(out)
+            except OSError as exc:
+                raise RuntimeError(f"Could not restore runtime. Previous runtime retained at {previous}") from exc
+            raise
+        shutil.rmtree(previous)
 
 
 if __name__ == "__main__":

@@ -106,6 +106,9 @@ def test_extract_pi_handles_flat_zip_and_nested_tarball(tmp_path):
 )
 def test_portable_path_detection(content):
     assert has_editable_path(content, Path("/checkout"))
+
+
+def test_portable_path_detection_ignores_comments():
     assert not has_editable_path("# /checkout/packages/ignored\nlocal_module", Path("/checkout"))
 
 
@@ -190,3 +193,58 @@ assert sdk.create == 42
 assert files(sdk).joinpath("LICENSE").read_bytes() == b"license"
 """
     subprocess.run([sys.executable, "-I", "-S", "-c", code, moved, name], check=True)
+
+
+@pytest.mark.parametrize("restore_blocked", [False, True])
+def test_install_failure_preserves_previous_runtime(tmp_path, monkeypatch, restore_blocked):
+    out = tmp_path / "runtime"
+    out.mkdir()
+    (out / "runtime-manifest.json").write_text("original")
+    monkeypatch.setattr(sys, "argv", ["bundle_runtime.py", "--out-dir", str(out)])
+    monkeypatch.setattr(bundle, "host_target", lambda: TARGETS["win32-x64"])
+
+    def build(stage, target, args):
+        stage.mkdir()
+        (stage / "runtime-manifest.json").write_text("replacement")
+
+    rename = Path.rename
+
+    def rename_with_lock(source, destination):
+        if destination == out and (restore_blocked or (source / "runtime-manifest.json").read_text() == "replacement"):
+            raise PermissionError("locked")
+        return rename(source, destination)
+
+    monkeypatch.setattr(bundle, "build", build)
+    monkeypatch.setattr(Path, "rename", rename_with_lock)
+    with pytest.raises((PermissionError, RuntimeError)) as failure:
+        bundle.main()
+    (manifest,) = tmp_path.rglob("runtime-manifest.json")
+    assert manifest.read_text() == "original"
+    if restore_blocked:
+        assert str(manifest.parent) in str(failure.value)
+    else:
+        assert manifest.parent == out
+
+
+@pytest.mark.parametrize("mutation", ["overwrite", "rename"])
+def test_smoke_rejects_runtime_changes_even_at_constant_file_count(tmp_path, monkeypatch, mutation):
+    from desktop.scripts import verify_runtime as smoke
+
+    target = TARGETS["darwin-arm64"]
+    site = tmp_path / target.stdlib / "site-packages"
+    site.mkdir(parents=True)
+    module = site / "example.py"
+    module.write_bytes(b"x = 1")
+
+    def change_runtime(*args):
+        if mutation == "overwrite":
+            module.write_bytes(b"x = 2")
+        else:
+            module.rename(site / "renamed.py")
+
+    monkeypatch.setattr(smoke, "host_target", lambda: target)
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs: None)
+    monkeypatch.setattr(subprocess, "check_output", lambda *args, **kwargs: smoke.PI_VERSION)
+    monkeypatch.setattr(smoke, "verify_sidecar", change_runtime)
+    with pytest.raises(RuntimeError, match="Runtime mutated"):
+        smoke.verify(tmp_path)

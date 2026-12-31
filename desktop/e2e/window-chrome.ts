@@ -35,6 +35,7 @@ export async function expectSingleHeader(page: Page, studio = false) {
       paddingLeft: parseFloat(css.paddingLeft),
       rightGap: window.innerWidth - right,
       paddingRight: parseFloat(css.paddingRight),
+      controlCount: controls.length,
       lastControl: Math.max(
         ...controls.map((el) => el.getBoundingClientRect().right),
       ),
@@ -53,6 +54,7 @@ export async function expectSingleHeader(page: Page, studio = false) {
   const remote = await page.evaluate(
     () => window.arcreelDesktop.mode === "remote",
   );
+  expect(layout.controlCount).toBeGreaterThan(0);
   expect(layout).toMatchObject({
     placeholder: "none",
     placeholderHeight: 0,

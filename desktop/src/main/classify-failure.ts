@@ -14,7 +14,7 @@ type Cause =
   | "blocked_spawn";
 const causes: [RegExp, Cause, Kind, string, string][] = [
   [
-    /Data directory:|readonly database|attempt to write a readonly database/i,
+    /Data directory:|readonly database/i,
     "data_dir",
     "persistent",
     "无法写入本地数据目录，请确认该文件夹具备写入权限与足够空间。",
@@ -49,14 +49,14 @@ const causes: [RegExp, Cause, Kind, string, string][] = [
     "The local port is currently in use. Click Restart to switch to an available port.",
   ],
   [
-    /database (?:table )?is locked|sqlite_busy/i,
+    /database (?:(?:table|schema) )?is locked|sqlite_busy|\bSQLITE_LOCKED\b/i,
     "db_locked",
     "transient",
     "工作空间正被另一个 ArcReel 进程占用，请先关闭其他窗口后再重试。",
     "Your workspace is in use by another ArcReel process. Close other windows and try again.",
   ],
   [
-    /database disk image is malformed|file is not a database|sqlite3\.DatabaseError/i,
+    /database disk image is malformed|file is not a database|sqlite3\.DatabaseError|\b(?:SQLITE_CORRUPT|SQLITE_NOTADB)\b/i,
     "db_corrupt",
     "persistent",
     "本地数据库文件已损坏或与当前版本不兼容。请先备份数据目录，再复制诊断信息联系支持。",
@@ -95,8 +95,6 @@ const migrationCauses = [
     "permission_denied",
   ],
   [/unable to open database file|\bSQLITE_CANTOPEN\b/i, "db_open_failed"],
-  [/\b(?:SQLITE_CORRUPT|SQLITE_NOTADB)\b/i, "db_corrupt"],
-  [/\bSQLITE_LOCKED\b|database schema is locked/i, "db_locked"],
   [/\bUnsupportedDatabaseUpgradeError\b/, "unsupported_db_upgrade"],
   [/FileExistsError: 数据根布局迁移/, "data_layout_conflict"],
 ] as const;
