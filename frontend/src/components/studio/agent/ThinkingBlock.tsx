@@ -1,41 +1,25 @@
-import { Brain, ChevronRight } from "lucide-react";
+import { Brain } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { WorkRow } from "./WorkRow";
 
-
-interface ThinkingBlockProps {
-  thinking?: string;
-  streaming?: boolean;
+export function thoughtPreview(text = "") {
+  return text.replace(/!?\[([^\]]*)\]\([^)]+\)/g, "$1")
+    .replace(/^\s*(?:#{1,6}|>|[-+*]|\d+\.)\s+/gm, "")
+    .replace(/[`*~]|__/g, "").replace(/\s+/g, " ").trim();
 }
 
-export function ThinkingBlock({ thinking, streaming }: ThinkingBlockProps) {
+export function ThinkingBlock({ thinking, streaming }: { thinking?: string; streaming?: boolean }) {
   const { t } = useTranslation("dashboard");
-
-  if (streaming) {
-    return (
-      <p className="flex h-6 items-center gap-1.5 text-xs text-muted-foreground">
-        <Brain aria-hidden className="size-3" />
-        {t("thinking_streaming")}
-        <span aria-hidden className="size-1.5 animate-breath rounded-full bg-primary" />
-      </p>
-    );
-  }
-
-  if (!thinking?.trim()) return null;
-
+  if (!thinking?.trim() && !streaming) return null;
   return (
-    <Collapsible render={<div className="text-muted-foreground" />}>
-      <CollapsibleTrigger render={<Button variant="ghost" size="xs" className="-ml-2" />}>
-        <Brain data-icon="inline-start" aria-hidden />
-        {t("thinking_process_label")}
-        <ChevronRight data-icon="inline-end" aria-hidden className="transition-transform group-aria-expanded/button:rotate-90" />
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <p className="mt-1 ml-1.5 max-w-[40em] border-l border-border pl-3 text-xs/relaxed whitespace-pre-wrap">
-          {thinking}
-        </p>
-      </CollapsibleContent>
-    </Collapsible>
+    <WorkRow
+      icon={Brain}
+      name={t(streaming ? "thinking_streaming" : "thinking_process_label")}
+      summary={thoughtPreview(thinking)}
+      status={streaming ? "running" : "ok"}
+      shimmer={streaming}
+    >
+      {thinking && <p className="text-xs/relaxed whitespace-pre-wrap text-subtle-foreground wrap-anywhere">{thinking}</p>}
+    </WorkRow>
   );
 }

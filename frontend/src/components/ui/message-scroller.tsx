@@ -59,7 +59,7 @@ function MessageScrollerContent({
   return (
     <MessageScrollerPrimitive.Content
       data-slot="message-scroller-content"
-      className={cn("flex h-max min-h-full flex-col gap-3 px-3 py-4", className)}
+      className={cn("flex h-max min-h-full flex-col px-3 pt-4", className)}
       {...props}
     />
   )

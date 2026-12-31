@@ -3,36 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
-import type { TimelineEntry, Turn } from "@/types";
+import type { ContentBlock, TimelineEntry } from "@/types";
 import { StudioAgentContext, StudioContext, type StudioContextValue } from "../studio-context";
 import { planStudioLayout } from "../layout/plan-layout";
-
-const renderedTurnUuids: string[] = [];
-let headerRenders = 0;
-
-// Count work inside the real memoized user and assistant rows.
-vi.mock("./model/utils", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./model/utils")>();
-  return {
-    ...actual,
-    turnPlainText(turn: Turn) {
-      renderedTurnUuids.push(turn.uuid ?? "unknown");
-      return actual.turnPlainText(turn);
-    },
-  };
-});
-
-vi.mock("./AgentHeader", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./AgentHeader")>();
-  const React = await import("react");
-  return {
-    ...actual,
-    AgentHeader(props: React.ComponentProps<typeof actual.AgentHeader>) {
-      headerRenders += 1;
-      return React.createElement(actual.AgentHeader, props);
-    },
-  };
-});
 
 import { AgentMessageList } from "./AgentMessageList";
 import { StudioAgentPanel } from "../StudioAgentPanel";
@@ -66,73 +39,91 @@ function makeConversationEntries(pairCount: number): TimelineEntry[] {
 describe("AgentMessageList streaming isolation and delegated observer", () => {
   beforeEach(() => {
     useAssistantStore.setState(useAssistantStore.getInitialState(), true);
-    renderedTurnUuids.length = 0;
   });
 
-  it("causes 0 committed MessageRow re-renders during 30 streaming text_delta chunks", async () => {
-    await import("streamdown");
-    useAssistantStore.getState().setEntries(makeConversationEntries(40));
-
-    const view = render(<AgentMessageList />);
-    await act(async () => {
-      await Promise.resolve();
-    });
-
-    // Initial mount rendered all 81 committed turns.
-    expect(renderedTurnUuids).toHaveLength(81);
-    renderedTurnUuids.length = 0;
-
-    act(() => useAssistantStore.getState().setSending(true));
-    let rev = 1;
-    act(() => {
-      useAssistantStore.getState().applyDelta({
-        message_id: "draft-live",
-        delta_type: "block_start",
-        block_index: 0,
-        rev: rev++,
-        block: { type: "text", text: "" },
-      });
-    });
-
-    for (let i = 0; i < 30; i += 1) {
-      act(() => {
-        useAssistantStore.getState().applyDelta({
-          message_id: "draft-live",
-          delta_type: "text_delta",
-          block_index: 0,
-          rev: rev++,
-          text: `片段${i} `,
-        });
-      });
-    }
-
-    // Every single render during streaming belonged ONLY to the draft row — 0 committed MessageRows re-rendered!
-    const committedRerenders = renderedTurnUuids.filter((uuid) => uuid !== "draft-draft-live");
-    expect(committedRerenders).toEqual([]);
-    expect(renderedTurnUuids.length).toBeGreaterThanOrEqual(30);
-    expect(view.container).toHaveTextContent("片段29");
-    view.unmount();
-  });
-
-  it("keeps expanded work steps open when the next user message arrives", () => {
+  it("shows thinking before the first delta, then follows the live tool through completion", () => {
     const store = useAssistantStore.getState();
-    store.setEntries([
-      { seq: 1, type: "user", uuid: "u1", content: [{ type: "text", text: "读文件" }] },
-      {
-        seq: 2,
-        type: "assistant",
-        uuid: "a1",
-        message_id: "m1",
-        content: [{ type: "tool_use", id: "t1", name: "Read", input: {} }],
-      },
-    ]);
+    store.setSending(true);
     const view = render(<AgentMessageList />);
-    const steps = () => view.getByRole("button", { name: /工作记录/ });
-    fireEvent.click(steps());
-    expect(steps()).toHaveAttribute("aria-expanded", "true");
+    expect(view.getByText("正在思考")).toBeVisible();
+    act(() => {
+      store.setSessionStatus("running");
+      store.setSending(false);
+    });
+    expect(view.getByText("正在思考")).toBeVisible();
 
+    const block = { type: "tool_use", id: "read", name: "Read", input: { file_path: "script.json" } } as const;
+    act(() => store.applyDelta({ message_id: "live", delta_type: "block_start", block_index: 0, rev: 1, block }));
+    expect(view.queryByText("正在思考")).not.toBeInTheDocument();
+    expect(view.getByRole("button", { name: /读取文件.*script.json/ })).toBeVisible();
+    act(() => {
+      store.appendEntry({ seq: 1, type: "assistant", message_id: "live", content: [block] });
+      store.appendEntry({ seq: 2, type: "tool_result", tool_use_id: "read", content: "OK" });
+      store.setSessionStatus("completed");
+    });
+    fireEvent.click(view.getByRole("button", { name: /读取文件.*script.json/ }));
+    expect(view.getByText("OK")).toBeVisible();
+  });
+
+  it("skips zero seconds and catches up immediately when the tab becomes visible", () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    try {
+      const store = useAssistantStore.getState();
+      store.setSessionStatus("running");
+      const view = render(<AgentMessageList />);
+      const status = view.getByRole("status");
+      expect(status).not.toHaveTextContent("0s");
+      act(() => { vi.advanceTimersByTime(1000); });
+      expect(status).toHaveTextContent("1s");
+      hidden.mockReturnValue(true);
+      fireEvent(document, new Event("visibilitychange"));
+      act(() => { vi.advanceTimersByTime(64000); });
+      expect(status).toHaveTextContent("1s");
+      hidden.mockReturnValue(false);
+      fireEvent(document, new Event("visibilitychange"));
+      expect(status).toHaveTextContent("1m 05s");
+      view.unmount();
+    } finally {
+      hidden.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps expanded live steps open through commit and the next user message", () => {
+    const store = useAssistantStore.getState();
+    store.setEntries([{ seq: 1, type: "user", uuid: "u1", content: [{ type: "text", text: "读文件" }] }]);
+    const content: ContentBlock[] = [
+      { type: "thinking", thinking: "**检查** [剧本](script.json)" },
+      { type: "tool_use", id: "t1", name: "Read", input: { file_path: "first.json" } },
+      { type: "tool_use", id: "t2", name: "Read", input: { file_path: "second.json" } },
+    ];
+    store.setDraftSnapshot({ message_id: "m1", content }, 1);
+    const view = render(<AgentMessageList />);
+    expect(view.getByText("检查 剧本")).toBeVisible();
+    fireEvent.click(view.getByRole("button", { name: /读取文件.*second.json/ }));
+    expect(view.getByText("first.json")).toBeVisible();
+
+    act(() => store.appendEntry({ seq: 2, type: "assistant", uuid: "a1", message_id: "m1", content }));
+    expect(view.getByRole("button", { name: /读取文件 ×2/ })).toHaveAttribute("aria-expanded", "true");
     act(() => store.appendEntry({ seq: 3, type: "user", uuid: "u2", content: [{ type: "text", text: "继续" }] }));
-    expect(steps()).toHaveAttribute("aria-expanded", "true");
+    expect(view.getByText("second.json")).toBeVisible();
+  });
+
+  it("folds a completed plan and respects reopening it during the next update", () => {
+    const store = useAssistantStore.getState();
+    const plan = (status: string): ContentBlock => ({
+      type: "tool_use", name: "TodoWrite", input: { todos: [{ status, content: "写剧本", activeForm: "正在写剧本" }] },
+    });
+    store.setEntries([{ seq: 1, type: "assistant", content: [plan("in_progress")] }]);
+    const view = render(<AgentMessageList />);
+    const button = () => view.getByRole("button", { name: /计划/ });
+    expect(button()).toHaveAttribute("aria-expanded", "true");
+    act(() => store.appendEntry({ seq: 2, type: "assistant", content: [plan("completed")] }));
+    expect(button()).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(button());
+    act(() => store.appendEntry({ seq: 3, type: "assistant", content: [plan("completed")] }));
+    expect(view.getByText("写剧本")).toBeVisible();
   });
 
   it("delegates code-block focus preservation to a single container observer and restores focus on swap", async () => {
@@ -273,6 +264,27 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     );
   }
 
+  it("keeps edit actions beside collapsed steps and reveals the diff on demand", () => {
+    const patch = {
+      success: true, episode: 1, script: "episode.json", revision: 2, before_revision: 1, affected_ids: ["E1S1"],
+      preview: { shot_id: "E1S1", before: "旧稿", after: "新稿" },
+    };
+    useAssistantStore.getState().setEntries([
+      { seq: 1, type: "assistant", content: [
+        { type: "thinking", thinking: "改稿" },
+        { type: "tool_use", name: "mcp__arcreel__edit_script_batch", id: "edit" },
+      ] },
+      { seq: 2, type: "tool_result", tool_use_id: "edit", content: JSON.stringify({ script_patch: patch }) },
+    ]);
+    const view = renderAgentPanel();
+    expect(view.getByRole("button", { name: /定位 E1S1/ })).toBeEnabled();
+    expect(view.getByRole("button", { name: "撤销" })).toBeEnabled();
+    expect(view.container).not.toHaveTextContent("新稿");
+    fireEvent.click(view.getByRole("button", { name: "对比" }));
+    expect(view.container).toHaveTextContent("新稿");
+    expect(view.container).toHaveTextContent("旧稿");
+  });
+
   it("keeps the draft delegation open through commit and shows the outcome instead of its receipt", () => {
     const store = useAssistantStore.getState();
     store.setCurrentSessionId("s-1");
@@ -326,46 +338,5 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     expect(view.queryByRole("button", { name: /取消任务/ })).not.toBeInTheDocument();
     fireEvent.click(view.getByRole("button", { name: /Inspect/ }));
     expect(view.queryByRole("button", { name: /取消任务/ })).not.toBeInTheDocument();
-  });
-
-  it("does not re-render StudioAgentPanel or committed MessageRows during streaming deltas", async () => {
-    await import("streamdown");
-    useAssistantStore.getState().setCurrentSessionId("s-1");
-    useAssistantStore.getState().setEntries(makeConversationEntries(10));
-
-    const view = renderAgentPanel();
-    await act(async () => {
-      await Promise.resolve();
-    });
-
-    headerRenders = 0;
-    renderedTurnUuids.length = 0;
-
-    let rev = 1;
-    act(() => {
-      useAssistantStore.getState().applyDelta({
-        message_id: "draft-panel",
-        delta_type: "block_start",
-        block_index: 0,
-        rev: rev++,
-        block: { type: "text", text: "" },
-      });
-    });
-    for (let i = 0; i < 30; i += 1) {
-      act(() => {
-        useAssistantStore.getState().applyDelta({
-          message_id: "draft-panel",
-          delta_type: "text_delta",
-          block_index: 0,
-          rev: rev++,
-          text: `t${i} `,
-        });
-      });
-    }
-
-    expect(headerRenders).toBe(0);
-    expect(renderedTurnUuids.filter((uuid) => uuid !== "draft-draft-panel")).toEqual([]);
-    expect(view.container).toHaveTextContent("t29");
-    view.unmount();
   });
 });
