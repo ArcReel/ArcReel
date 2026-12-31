@@ -77,9 +77,9 @@ The built-in Volcano Engine Ark provider targets mainland China endpoints. For o
 
 ### How do I choose and configure a decision model? {#choose-decision-model}
 
-Decision models call dedicated decision endpoints (**Gemini Decisions**, **Vertex AI Decisions**, **OpenAI Decisions**, or **SystemOne**) rather than regular text or chat models. Visual scoring and automatic candidate selection require score-question support plus **Image input**. If you also want video motion checks and spoken dialogue verification, pick a model that supports **Image input**, **Video input**, and **Audio input** together (image-only models evaluate videos with timestamped contact sheets and skip audio checks).
+Decision models call dedicated decision endpoints (**Gemini Decisions**, **Vertex AI Decisions**, **OpenAI Decisions**, or **SystemOne**) rather than regular text or chat models. Background media scoring and automatic candidate selection require **Rating** question support plus **Image input** or **Video input** (**Image input** is required for image evaluation, contact-sheet fallback on long or large videos, and **Automatic** selection). If you also want video motion checks and spoken dialogue verification, pick a model that supports **Image input**, **Video input**, and **Audio input** together (image-only models evaluate videos with timestamped contact sheets and skip audio checks).
 
-If **Settings → Providers & Models → Default Models → Default decision model** shows no available model, open a supported built-in provider (Google: AI Studio, Google: Vertex AI, OpenAI, Alibaba DashScope, or Agnes) or a compatible custom provider, click **Add model**, and configure its decision endpoint. See [Default decision model](./providers.md#decision-model) for capability comparisons and setup steps.
+If **Settings → Providers & Models → Default models → Default decision model** shows no available model, open a supported built-in provider (Google: AI Studio, Google: Vertex AI, OpenAI, Alibaba Model Studio, or Agnes) or a compatible custom provider by name, click **Add model**, verify its input capabilities, and save. See [Default decision model](./providers.md#decision-model) for capability comparisons and setup steps.
 
 ## Workflow, tasks, and recovery {#workflow-tasks-recovery}
 
