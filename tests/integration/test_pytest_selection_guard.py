@@ -35,37 +35,29 @@ def _run_pytest(*args: str, env: dict[str, str] | None = None) -> subprocess.Com
     )
 
 
-@pytest.mark.parametrize("dist_args", [(), ("-n", "2", "--dist", "loadfile")], ids=["plain", "xdist"])
-def test_missing_selection_path_fails_before_collection(dist_args: tuple[str, ...]):
-    completed = _run_pytest(*dist_args, _EXISTING, _MISSING)
-
-    assert completed.returncode == _USAGE_ERROR_EXIT, completed.stdout + completed.stderr
-    assert _MISSING in completed.stderr
-    assert "passed" not in completed.stdout
-
-
 def test_pyargs_existing_module_is_collected():
     completed = _run_pytest("--pyargs", _EXISTING_MODULE, "--collect-only")
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
-@pytest.mark.parametrize("dist_args", [(), ("-n", "2", "--dist", "loadfile")], ids=["plain", "xdist"])
-def test_node_only_selector_fails_before_collection(dist_args: tuple[str, ...]):
-    completed = _run_pytest(*dist_args, _EXISTING, _NODE_ONLY)
-
+def _assert_rejected(completed: subprocess.CompletedProcess[str], selector: str) -> None:
     assert completed.returncode == _USAGE_ERROR_EXIT, completed.stdout + completed.stderr
-    assert _NODE_ONLY in completed.stderr
+    assert selector in completed.stderr
     assert "passed" not in completed.stdout
 
 
 @pytest.mark.parametrize("dist_args", [(), ("-n", "2", "--dist", "loadfile")], ids=["plain", "xdist"])
-def test_pyargs_missing_module_fails_before_collection(dist_args: tuple[str, ...]):
-    completed = _run_pytest(*dist_args, "--pyargs", _EXISTING_MODULE, _MISSING_MODULE)
-
-    assert completed.returncode == _USAGE_ERROR_EXIT, completed.stdout + completed.stderr
-    assert _MISSING_MODULE in completed.stderr
-    assert "passed" not in completed.stdout
+@pytest.mark.parametrize(
+    ("args", "selector"),
+    [
+        ((_EXISTING,), _MISSING),
+        ((_EXISTING,), _NODE_ONLY),
+        (("--pyargs", _EXISTING_MODULE), _MISSING_MODULE),
+    ],
+)
+def test_invalid_selection_fails_before_collection(dist_args: tuple[str, ...], args: tuple[str, ...], selector: str):
+    _assert_rejected(_run_pytest(*dist_args, *args, selector), selector)
 
 
 @pytest.mark.parametrize("dist_args", [(), ("-n", "2", "--dist", "loadfile")], ids=["plain", "xdist"])
@@ -81,6 +73,4 @@ def test_pyargs_unusable_namespace_package_fails_before_collection(dist_args: tu
         env={"PYTHONPATH": str(tmp_path)},
     )
 
-    assert completed.returncode == _USAGE_ERROR_EXIT, completed.stdout + completed.stderr
-    assert _NAMESPACE_PKG in completed.stderr
-    assert "passed" not in completed.stdout
+    _assert_rejected(completed, _NAMESPACE_PKG)

@@ -20,7 +20,10 @@ from sqlalchemy import event
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-_WRITE_STATEMENT = re.compile(r"^\s*(INSERT|UPDATE|DELETE|REPLACE)\b", re.IGNORECASE)
+_WRITE_STATEMENT = re.compile(
+    r"^\s*(?:(?>--[^\n]*\n|/\*.*?\*/)\s*)*(?:INSERT|UPDATE|DELETE|REPLACE)\b",
+    re.IGNORECASE | re.DOTALL,
+)
 
 
 _GUARDS: weakref.WeakKeyDictionary[Engine, SharedConnectionWriteGuard] = weakref.WeakKeyDictionary()
@@ -45,11 +48,10 @@ class SharedConnectionWriteGuard:
     violations: list[str] = field(default_factory=list)
     _dirty: dict[Connection, asyncio.Task[Any] | None] = field(default_factory=dict)
 
-    def _message(self, writer: asyncio.Task[Any] | None, holder: asyncio.Task[Any] | None) -> str:
+    def _message(self, writer: asyncio.Task[Any] | None, holder: asyncio.Task[Any]) -> str:
         writer_name = writer.get_name() if writer is not None else "<无事件循环>"
-        holder_name = holder.get_name() if holder is not None else "<无事件循环>"
         return (
-            f"内存 SQLite 夹具的所有 session 共用同一个连接，任务 {writer_name} 写入时，任务 {holder_name} "
+            f"内存 SQLite 夹具的所有 session 共用同一个连接，任务 {writer_name} 写入时，任务 {holder.get_name()} "
             f"的写事务尚未结束：一方提交或回滚会连带另一方，交错时会互相卡住。"
             f"多个任务同时写库的用例改用 `{self.file_fixture}` 夹具（文件库，每个连接独立）。"
         )

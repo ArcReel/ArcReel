@@ -35,16 +35,25 @@ def _make_session_dir(root: Path, exemptions: dict[str, str]) -> Path:
     return root
 
 
-def test_full_run_fails_on_untriggered_exemptions_but_partial_run_does_not(tmp_path: Path):
+@pytest.mark.parametrize("selection", [("-k", "offloaded"), ("tests",)], ids=["keyword", "glob-subset"])
+def test_full_run_fails_on_untriggered_exemptions_but_partial_run_does_not(tmp_path: Path, selection: tuple[str, ...]):
     stale = "lib/blocking_samples.py::never_called"
-    root = _make_session_dir(tmp_path / "session", {stale: "样本：从未触发的豁免"})
+    root = _make_session_dir(
+        tmp_path / "session",
+        {stale: "样本：从未触发的豁免", "lib/blocking_samples.py::exempted_read": "样本：始终触发"},
+    )
+    if selection == ("tests",):
+        with (root / "pyproject.toml").open("a", encoding="utf-8") as config:
+            config.write('testpaths = ["tests", "extra/test_*_invariants.py"]\n')
+        (root / "extra").mkdir()
+        (root / "extra/test_entry_invariants.py").write_text("def test_extra(): pass\n", encoding="utf-8")
 
     full = run_probe(root)
-    partial = run_probe(root, "-k", "offloaded")
+    partial = run_probe(root, *selection)
 
     assert full.returncode == pytest.ExitCode.TESTS_FAILED, full.stdout
     assert f"永久豁免未触发，请从 {EXEMPTIONS} 删除：{stale}" in full.stdout
-    assert partial.returncode == 0, partial.stdout
+    assert partial.returncode == pytest.ExitCode.OK, partial.stdout
     assert stale not in partial.stdout
 
 

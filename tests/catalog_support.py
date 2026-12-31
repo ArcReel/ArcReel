@@ -34,12 +34,21 @@ def set_catalog_today(monkeypatch: pytest.MonkeyPatch, day: date) -> None:
     monkeypatch.setattr(lifecycle, "utc_today", lambda: day)
 
 
-def with_entry_changes(data: CatalogData, provider_id: str, api_model_name: str, **changes: Any) -> CatalogData:
-    """把供应商模型引用的条目按 ``dataclasses.replace`` 改写；改的是条目，引用它的其他供应商模型一并受影响。"""
+def _target_entry(data: CatalogData, provider_id: str, api_model_name: str) -> CatalogEntry:
     listing = data.builtin_providers[provider_id]
     model = next(m for m in listing.models if m.api_model_name == api_model_name)
     target = data.entry_of(model)
     assert target is not None
+    return target
+
+
+def with_entry_changes(data: CatalogData, provider_id: str, api_model_name: str, **changes: Any) -> CatalogData:
+    """把供应商模型引用的条目按 ``dataclasses.replace`` 改写；改的是条目，引用它的其他供应商模型一并受影响。"""
+    target = _target_entry(data, provider_id, api_model_name)
+    return _replace_entry(data, target, **changes)
+
+
+def _replace_entry(data: CatalogData, target: CatalogEntry, **changes: Any) -> CatalogData:
     entries = tuple(replace(entry, **changes) if entry.key == target.key else entry for entry in data.entries)
     return replace(data, entries=entries)
 
@@ -69,11 +78,8 @@ def with_recommendation(
 
 def with_entry_facts(data: CatalogData, provider_id: str, api_model_name: str, **changes: Any) -> CatalogData:
     """改写供应商模型所引用条目的模型事实（``facts`` 上的字段）。"""
-    listing = data.builtin_providers[provider_id]
-    model = next(m for m in listing.models if m.api_model_name == api_model_name)
-    target = data.entry_of(model)
-    assert target is not None
-    return with_entry_changes(data, provider_id, api_model_name, facts=replace(target.facts, **changes))
+    target = _target_entry(data, provider_id, api_model_name)
+    return _replace_entry(data, target, facts=replace(target.facts, **changes))
 
 
 def catalog_of(
