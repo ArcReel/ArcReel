@@ -746,6 +746,19 @@ def _check_model_capability_overrides(
     for m in models:
         row = (stored or {}).get(m.model_id)
         carried = row.capability_overrides if row and row.endpoint != m.endpoint else None
+        if not explicit and row is not None and row.endpoint != m.endpoint and m.capability_overrides:
+            source_spec = specs.get(row.endpoint) or (
+                get_endpoint_spec(row.endpoint) if row.endpoint in ENDPOINT_REGISTRY else None
+            )
+            if source_spec is not None and source_spec.media_type == "decision":
+                m.capability_overrides = _effective_overrides_for_response(
+                    row.endpoint,
+                    row.model_id,
+                    m.capability_overrides,
+                    source_spec,
+                    row.entry_binding,
+                )
+                carried = m.capability_overrides
         m.capability_overrides = _check_capability_overrides(
             m.capability_overrides,
             m.endpoint,

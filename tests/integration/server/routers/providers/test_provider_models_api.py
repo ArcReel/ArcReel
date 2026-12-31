@@ -1207,6 +1207,46 @@ def test_openai_builtin_decision_clamps_and_rejects_unsupported_inputs(models_cl
     assert caps["effective"]["max_questions_per_request"] == 12
 
 
+async def test_custom_decision_endpoint_switch_from_openai_does_not_resurrect_hidden_overrides(
+    models_client: TestClient, db_factory
+) -> None:
+    async with db_factory() as session:
+        provider = await CustomProviderRepository(session).create_provider(
+            display_name="Relay",
+            discovery_format="openai",
+            base_url="https://relay.test/v1",
+            api_key="sk-relay",
+            models=[
+                {
+                    "model_id": "judge-legacy",
+                    "display_name": "Judge Legacy",
+                    "endpoint": "openai-decisions",
+                    "is_enabled": True,
+                    "is_default": True,
+                    "capability_overrides": {
+                        "video_input": False,
+                        "audio_input": False,
+                        "max_questions_per_request": 5,
+                    },
+                }
+            ],
+        )
+        pid = provider.provider_id
+        await session.commit()
+
+    url = f"/api/v1/providers/{pid}/models/judge-legacy"
+    before = models_client.get(url)
+    assert before.status_code == 200, before.text
+    assert before.json()["capabilities"]["overrides"] == {"max_questions_per_request": 5}
+
+    switched = models_client.patch(url, json={"endpoint": "gemini-decisions"})
+    assert switched.status_code == 200, switched.text
+    caps = switched.json()["capabilities"]
+    assert caps["overrides"] == {"max_questions_per_request": 5}
+    assert caps["effective"]["video_input"] is True
+    assert caps["effective"]["audio_input"] is True
+
+
 def test_add_and_list_priced_decision_model(models_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     from arcreel_catalog_core import CatalogEntry, DecisionFacts, Meter, PriceRow, PriceTable
     from tests.catalog_support import catalog_of
