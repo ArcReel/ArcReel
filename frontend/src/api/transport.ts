@@ -31,6 +31,15 @@ function nonJsonError(response: Response, fallback: string) {
   return { detail: response.statusText || (response.status > 0 ? `${fallback} (${response.status})` : fallback) };
 }
 
+function errorCodeOf(error: ErrorResponse): string | undefined {
+  if (error.code) return error.code;
+  const detail = error.detail;
+  if (detail && typeof detail === "object" && "code" in detail && typeof detail.code === "string") {
+    return detail.code;
+  }
+  return undefined;
+}
+
 export async function throwIfNotOk(response: Response, fallbackMsg: string): Promise<void> {
   if (!response.ok) {
     handleUnauthorized(response);
@@ -44,7 +53,13 @@ export async function throwIfNotOk(response: Response, fallbackMsg: string): Pro
     if (isSpeechAdmission(detail)) {
       throw new SpeechAdmissionError(detail);
     }
-    throw new ApiRequestError(requestErrorMessage(error, fallbackMsg), error.diagnostic, response.status);
+    throw new ApiRequestError(
+      requestErrorMessage(error, fallbackMsg),
+      error.diagnostic,
+      response.status,
+      detail,
+      errorCodeOf(error),
+    );
   }
 }
 
@@ -149,6 +164,7 @@ export async function requestJson<T = unknown>(
       error.diagnostic,
       response.status,
       error.detail,
+      errorCodeOf(error),
     );
   }
 

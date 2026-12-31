@@ -406,7 +406,7 @@ MESSAGES = {
     "unknown_endpoint": "未知 endpoint: {endpoint}",
     "endpoint_definition_not_found": "调用端点 {endpoint} 没有可取的声明式定义",
     "unknown_discovery_format": "不支持的 discovery_format: {discovery_format}",
-    "endpoint_required": "已启用的模型必须填写 endpoint",
+    "endpoint_required": "未能自动识别该模型的调用端点，请手动选择",
     "endpoint_media_type_mismatch": "模型 endpoint 与媒体类型不一致：{detail}",
     "backend_creation_failed": "Backend 创建失败：{err_msg}",
     "connectivity_check_unsupported_format": "发现格式 {discovery_format} 暂不支持连通性检查",

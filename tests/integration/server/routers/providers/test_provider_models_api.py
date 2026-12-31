@@ -695,6 +695,32 @@ async def test_model_id_with_dot_segment_is_rejected_on_every_entry(
     assert "house-chat" in _models(models_client, custom)
 
 
+async def test_qwen_audio_next_stays_unassigned_and_sync_skips_only_it(models_client, db_factory):
+    next_id = "qwen-audio-3.1-tts-next"
+    flash = "qwen-audio-3.1-tts-flash"
+    provider_id = await _create_relay(db_factory)
+    path = f"/api/v1/providers/{provider_id}/models"
+    with capture_http() as http:
+        http.get("https://relay.example.com/v1/models").respond(json=_model_list(next_id, flash))
+        discovered = models_client.post(f"{path}/discover")
+        assert discovered.status_code == 200
+        models = {m["model_id"]: m for m in discovered.json()["models"]}
+        assert models[next_id]["media_type"] == "audio"
+        assert not models[next_id]["is_default"]
+        assert not models[next_id]["endpoint"]
+        assert not models[next_id]["endpoint_by_media_type"]["audio"]
+        synced = models_client.post(f"{path}/sync").json()
+    assert synced["skipped"] == [next_id]
+    assert synced["added"] == 1
+    assert _models(models_client, provider_id)[flash]["endpoint"] == "dashscope-speech-synthesizer"
+    for provider in (provider_id, "dashscope"):
+        added = models_client.post(f"/api/v1/providers/{provider}/models", json={"model_id": next_id})
+        assert added.status_code == 422
+    explicit = models_client.post(path, json={"model_id": next_id, "endpoint": "openai-tts"})
+    assert explicit.status_code == 201
+    assert _models(models_client, provider_id)[next_id]["endpoint"] == "openai-tts"
+
+
 async def test_discovery_drops_model_ids_with_dot_segment(
     models_client: TestClient, db_factory: async_sessionmaker[AsyncSession]
 ) -> None:

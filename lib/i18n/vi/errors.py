@@ -414,7 +414,7 @@ MESSAGES = {
     "unknown_endpoint": "Endpoint không xác định: {endpoint}",
     "endpoint_definition_not_found": "Endpoint {endpoint} không có định nghĩa khai báo",
     "unknown_discovery_format": "discovery_format không hỗ trợ: {discovery_format}",
-    "endpoint_required": "Mô hình đã bật phải chỉ định endpoint",
+    "endpoint_required": "Không thể tự nhận diện điểm cuối cho mô hình này. Vui lòng chọn thủ công.",
     "endpoint_media_type_mismatch": "media_type của endpoint không khớp: {detail}",
     "backend_creation_failed": "Tạo backend thất bại: {err_msg}",
     "connectivity_check_unsupported_format": "Không hỗ trợ kiểm tra kết nối với {discovery_format}",

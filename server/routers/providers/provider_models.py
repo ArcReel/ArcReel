@@ -161,11 +161,22 @@ class ProviderModelItem(BaseModel):
     min_app_version_satisfied: bool = True
 
 
+class EndpointOption(BaseModel):
+    """内置供应商下用户添加的模型可选的一个调用端点。``display_name_key`` 是界面文案的 i18n key（dashboard ns），
+    声明式端点为空串，名字取 ``display_name``。"""
+
+    key: str
+    display_name_key: str
+    display_name: str | None = None
+    image_url_input_supported: bool = False
+
+
 class ProviderModelsResponse(BaseModel):
     """``discoverable``：供应商可以「获取模型」（自定义供应商的 ComfyUI 协议与没有模型列表接口的内置供应商不行）。"""
 
     models: list[ProviderModelItem]
     discoverable: bool = False
+    endpoint_options: dict[str, list[EndpointOption]] = Field(default_factory=dict)
 
 
 class ProviderModelEnabledUpdate(BaseModel):
@@ -289,16 +300,6 @@ class EntryInfoResponse(BaseModel):
     source: EntrySource
     official: OfficialEntryValues | None
     shared_with: list[SharedProviderResponse]
-
-
-class EndpointOption(BaseModel):
-    """内置供应商下用户添加的模型可选的一个调用端点。``display_name_key`` 是界面文案的 i18n key（dashboard ns），
-    声明式端点为空串，名字取 ``display_name``。"""
-
-    key: str
-    display_name_key: str
-    display_name: str | None = None
-    image_url_input_supported: bool = False
 
 
 class ProviderModelDetail(BaseModel):
@@ -563,7 +564,14 @@ def _require_builtin(provider_id: str, _t: Translator) -> None:
 
 
 def _raise_for(exc: builtin_models.BuiltinModelError, _t: Translator) -> HTTPException:
-    return HTTPException(status_code=404 if exc.not_found else 422, detail=_t(exc.code, **exc.params))
+    message = _t(exc.code, **exc.params)
+    if not exc.not_found and exc.code in {"endpoint_required", "builtin_model_media_type_required"}:
+        detail: dict[str, str] = {"code": exc.code, "message": message}
+        media_type = exc.params.get("media_type")
+        if isinstance(media_type, str) and media_type:
+            detail["media_type"] = media_type
+        return HTTPException(status_code=422, detail=detail)
+    return HTTPException(status_code=404 if exc.not_found else 422, detail=message)
 
 
 async def _builtin_items(
@@ -607,6 +615,11 @@ async def list_provider_models(
     return ProviderModelsResponse(
         models=await _builtin_items(session, provider_id, include_version_gated=True),
         discoverable=builtin_discovery.is_discoverable(provider_id),
+        endpoint_options={
+            mt: [_endpoint_option(provider_id, mt, e) for e in opts]
+            for mt in MEDIA_TYPES
+            if (opts := builtin_models.endpoint_options(provider_id, mt))
+        },
     )
 
 

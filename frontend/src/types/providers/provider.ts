@@ -207,6 +207,7 @@ export interface ProviderModelItem {
 export interface ProviderModelsResponse {
   models: ProviderModelItem[];
   discoverable: boolean;
+  endpoint_options?: Partial<Record<MediaType, BuiltinEndpointOption[]>>;
 }
 
 export interface AddProviderModelRequest {

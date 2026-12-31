@@ -27,6 +27,7 @@ interface EndpointSelectProps {
   value: EndpointKey;
   onChange: (next: EndpointKey) => void;
   protocol: DiscoveryFormat;
+  mediaType?: MediaType;
   disabled?: boolean;
   compact?: boolean;
 }
@@ -37,6 +38,7 @@ export function EndpointSelect({
   value,
   onChange,
   protocol,
+  mediaType,
   disabled,
   compact = false,
 }: EndpointSelectProps) {
@@ -55,10 +57,13 @@ export function EndpointSelect({
   const groups = useMemo(() => {
     const wantsComfyui = isComfyuiProtocol(protocol);
     const usable = endpoints.filter((e) => isComfyuiEndpoint(e) === wantsComfyui);
-    return MEDIA_ORDER.map((media) => ({ media, options: usable.filter((e) => e.media_type === media) })).filter(
+    const allGroups = MEDIA_ORDER.map((media) => ({ media, options: usable.filter((e) => e.media_type === media) })).filter(
       (group) => group.options.length > 0,
     );
-  }, [endpoints, protocol]);
+    if (!mediaType) return allGroups;
+    const filtered = allGroups.filter((group) => group.media === mediaType);
+    return filtered.length > 0 ? filtered : allGroups;
+  }, [endpoints, protocol, mediaType]);
 
   const label = (endpoint: EndpointDescriptor) => endpoint.display_name ?? t(endpoint.display_name_key);
   const selected = endpoints.find((e) => e.key === value);

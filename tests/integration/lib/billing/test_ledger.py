@@ -11,6 +11,7 @@ import re
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx2
@@ -22,6 +23,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from arcreel_catalog_core import parse_entry
 from arcreel_market_core.video_backend_contract import ResumeExpiredError
 from lib.agent.pricing import AgentPricing
+from lib.backends.audio_backends.base import AudioSynthesisRequest
+from lib.backends.audio_backends.dashscope_speech_synthesizer import DashScopeSpeechSynthesizerBackend
 from lib.backends.http_status_errors import ArtifactDownloadError
 from lib.backends.providers import CallPurpose, CallStatus
 from lib.backends.text_backends.base import TextGenerationResult, merge_billed_usage
@@ -30,6 +33,7 @@ from lib.billing.metering import Usage, token_usage
 from lib.db.base import utc_now
 from lib.db.models.api_call import ApiCall
 from lib.db.repositories.usage_repo import AgentModelCall, UsageRepository
+from tests.http_capture import capture_http
 
 _HTTP_REQUEST = httpx2.Request("POST", "https://provider.example/v1/videos")
 
@@ -108,17 +112,14 @@ class TestSettlementDispatch:
         assert row.cost_amount > 0
 
     async def test_audio_prefers_the_billed_character_count_the_provider_reports(
-        self, db_factory: async_sessionmaker, monkeypatch: pytest.MonkeyPatch
+        self, db_factory: async_sessionmaker, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        from dataclasses import replace
-
-        from lib.catalog import query as catalog
         from tests.catalog_support import catalog_of, install_catalog
 
         entry = parse_entry(
             {
-                "maker": "bytedance",
-                "name": "seed-tts-2.0",
+                "maker": "alibaba",
+                "name": "qwen-audio-3.1-tts-plus",
                 "media_type": "audio",
                 "display_name": "TTS",
                 "facts": {},
@@ -128,29 +129,26 @@ class TestSettlementDispatch:
                 },
             }
         )
-        data = catalog.catalog_data()
-        added = catalog_of((entry,), {"dashscope": (entry.key.ref,)})
-        listing = data.builtin_providers["dashscope"]
-        install_catalog(
-            monkeypatch,
-            replace(
-                data,
-                entries=(*data.entries, entry),
-                builtin_providers={
-                    **data.builtin_providers,
-                    "dashscope": replace(
-                        listing, models=(*listing.models, *added.builtin_providers["dashscope"].models)
-                    ),
-                },
-            ),
-        )
+        install_catalog(monkeypatch, catalog_of((entry,), {"dashscope": (entry.key.ref,)}))
         ledger = Ledger(session_factory=db_factory)
-        async with ledger.record(
-            project_name="demo", call_type="audio", model="seed-tts-2.0", provider="dashscope"
-        ) as call:
-            call.success(_AudioResult(text="你好，世界", billed_characters=7))
+        backend = DashScopeSpeechSynthesizerBackend(api_key="sk", model=entry.name)
+        request = AudioSynthesisRequest(text="你好，世界", voice="longanhuan_v3.1", output_path=tmp_path / "out.wav")
+        with capture_http() as http:
+            url = "https://audio.example.com/out.wav"
+            http.post("https://dashscope.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer").respond(
+                json={
+                    "output": {"audio": {"url": url}},
+                    "usage": {"characters": 7, "input_tokens": 12, "output_tokens": 340},
+                }
+            )
+            http.get(url).respond(content=b"audio")
+            async with ledger.record(
+                project_name="demo", call_type="audio", model=backend.model, provider=backend.name
+            ) as call:
+                call.success(await backend.synthesize(request))
         row = await _only_row(db_factory)
         assert row.usage_tokens == 7
+        assert (row.input_tokens, row.output_tokens) == (12, 340)
         assert row.currency == "CNY"
         assert row.cost_amount == pytest.approx(0.0021)
 

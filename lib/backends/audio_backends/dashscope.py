@@ -109,13 +109,13 @@ class DashScopeAudioBackend:
             "language_type": request.language_type,
         }
 
-    def _usage_tokens(self, response: dict[str, Any]) -> tuple[int | None, int | None]:
-        """从合成响应取 (输入 token, 输出音频 token)。qwen3-tts 按字符计价，不报 token。"""
-        return None, None
+    def _usage(self, response: dict[str, Any]) -> tuple[int | None, int | None, int | None]:
+        """从合成响应取 (输入 token, 输出音频 token, 计费字符数)。qwen3-tts 沿用原文计量。"""
+        return None, None, None
 
     async def synthesize(self, request: AudioSynthesisRequest) -> AudioSynthesisResult:
         response = await self._request_synthesis(request)
-        input_tokens, audio_output_tokens = self._usage_tokens(response)
+        input_tokens, audio_output_tokens, billed_characters = self._usage(response)
         await self._download_audio(extract_audio_url(response), request.output_path)
 
         logger.info("DashScope 语音合成完成: %s", request.output_path)
@@ -127,6 +127,7 @@ class DashScopeAudioBackend:
             output_path=request.output_path,
             input_tokens=input_tokens,
             audio_output_tokens=audio_output_tokens,
+            billed_characters=billed_characters,
         )
 
     async def _request_synthesis(self, request: AudioSynthesisRequest) -> dict[str, Any]:

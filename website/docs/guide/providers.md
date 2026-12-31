@@ -114,7 +114,7 @@ ArcReel 支持阿里百炼（Qwen TTS 与 qwen-audio TTS）、MiniMax、Gemini�
 
 - **音色列表**。下拉框只列出官方确认适用于该精确型号的常用音色。未列出音色时，百炼、MiniMax、方舟 Agent Plan 和自定义供应商仍可手填自定义音色 ID（如复刻音色），切换默认 TTS 模型时会清空配音语速并重置为新模型的首个建议音色。
 - **语速范围**。阿里百炼 qwen-audio 端点与火山方舟 Agent Plan 豆包 2.0 端点支持 `0.5` 到 `2.0` 倍速，Grok TTS 支持 `0.7` 到 `1.5` 倍速。超出范围的任务会在提交前拒绝，不产生费用。
-- **百炼端点区分**。Qwen TTS（`qwen3-tts`）与 qwen-audio TTS（`qwen-audio-3.0-tts`、`qwen-audio-3.1-tts`）分别使用独立端点，两者音色不通用，且 qwen-audio 各型号音色各自独立。
+- **百炼端点区分**。Qwen TTS（`qwen3-tts`）与 qwen-audio TTS（`qwen-audio-3.0-tts`、`qwen-audio-3.1-tts`）分别使用独立端点，两者音色不通用，且 qwen-audio 各型号音色各自独立。ArcReel 为 qwen-audio 的 Flash 和 Plus 型号预填语音合成端点，遇到 `qwen-audio-3.1-tts-next` 等 Next 型号时留空，自动同步会跳过这些型号。
 - **方舟 Agent Plan 语音**。直接复用已配置的 Agent Plan API Key，无需额外配置 AK/SK，仅支持豆包语音合成模型 2.0 音色（不支持 1.0 音色）。
 
 ## 自定义供应商与自定义端点 {#custom-providers}
@@ -175,6 +175,7 @@ npx skills add ArcReel/skills
 ### 费用估算与核对说明 {#cost-estimates}
 
 - **计量口径**。ArcReel 按实际取得的用量与请求条件（Token、缓存、字符数、图片张数、分辨率、画质、视频时长及有声与否）从模型目录匹配单价。Gemini AI Studio 视频始终按有声档估算，其他供应商按预期成片音轨估算。
+- **按字符计费的配音**。百炼 qwen-audio 返回计费字符数时，ArcReel 用该数值估算费用。缺少有效计数时，按模型目录的规则统计原文字符数。
 - **失败与取消调用**。仅计入 ArcReel 已取得用量且完成计价的部分，例如供应商已生成但下载失败时可能记为 `0`，取消试生成也记为 `0`，实际扣费请以供应商账单为准。
 - **多币种与历史记录**。不同币种分开统计，趋势图按标注币种绘制。调整倍率只影响之后的新调用，不重算历史记录。自托管 ComfyUI 默认倍率为 `0`。
 - **Agent 用量**。按每轮对话中每个模型的归一化 Token 统计，包含托管子会话。订阅账号在支持时另按账号展示额度窗口。若某模型显示「未定价」，可在对应供应商的「模型设置」中关联目录条目或补充单价。

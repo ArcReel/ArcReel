@@ -36,7 +36,7 @@ _SUPPORTED_FORMATS = frozenset({"mp3", "pcm", "wav", "opus"})
 _SAMPLE_RATE = 24000
 
 
-def _token_count(value: object) -> int | None:
+def _usage_count(value: object) -> int | None:
     """用量字段取非负整数；缺失、布尔或其他类型一律视为没有回报。"""
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         return None
@@ -84,8 +84,12 @@ class DashScopeSpeechSynthesizerBackend(DashScopeAudioBackend):
             body["rate"] = request.speed
         return body
 
-    def _usage_tokens(self, response: dict[str, Any]) -> tuple[int | None, int | None]:
+    def _usage(self, response: dict[str, Any]) -> tuple[int | None, int | None, int | None]:
         usage = response.get("usage")
         if not isinstance(usage, dict):
-            return None, None
-        return _token_count(usage.get("input_tokens")), _token_count(usage.get("output_tokens"))
+            return None, None, None
+        return (
+            _usage_count(usage.get("input_tokens")),
+            _usage_count(usage.get("output_tokens")),
+            _usage_count(usage.get("characters")),
+        )
