@@ -7,7 +7,7 @@
 ``removed_fields`` 由调用方传入：字段是否「已移除」是某一种 kind 的历史，不是翻译层的知识。
 """
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 
 from jsonschema.exceptions import ValidationError
 
@@ -61,6 +61,21 @@ def most_specific(error: ValidationError) -> ValidationError:
     while error.context and not _is_mutually_exclusive_shape(error):
         error = max(error.context, key=_specificity)
     return error
+
+
+def translate_schema_errors(
+    errors: Iterable[ValidationError], *, removed_fields: Mapping[str, str]
+) -> Iterator[DefinitionIssue]:
+    # jsonschema 为每个缺失字段报一次 required；翻译器一次就列出该规则下的所有缺项。
+    seen_required = set()
+    for raw in errors:
+        error = most_specific(raw)
+        if error.validator == "required":
+            rule = (tuple(error.absolute_path), tuple(error.absolute_schema_path))
+            if rule in seen_required:
+                continue
+            seen_required.add(rule)
+        yield from translate_schema_error(error, removed_fields=removed_fields)
 
 
 def translate_schema_error(error: ValidationError, *, removed_fields: Mapping[str, str]) -> Iterator[DefinitionIssue]:

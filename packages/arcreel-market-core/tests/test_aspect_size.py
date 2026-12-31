@@ -66,10 +66,12 @@ def test_aspect_size_max_long_edge_floor_keeps_min_legal():
     assert (w, h) == (144, 256)
 
 
-def test_aspect_size_takes_stricter_of_two_clamps():
-    w, h = aspect_size("9:16", 2160, round_to=16, max_long_edge=2000, max_total_pixels=4096 * 4096)
-    assert h <= 2000
-    assert w * 16 == h * 9
+@pytest.mark.parametrize(
+    ("max_pixels", "expected"),
+    [(4096**2, (1008, 1792)), (1024**2, (720, 1280))],
+)
+def test_aspect_size_takes_stricter_of_two_clamps(max_pixels, expected):
+    assert aspect_size("9:16", 2160, round_to=16, max_long_edge=2000, max_total_pixels=max_pixels) == expected
 
 
 def test_aspect_size_extreme_ratio_warns(caplog):
@@ -97,9 +99,10 @@ def test_resolution_video_tier_word(tier, expected):
     assert resolution_to_short_edge(tier, tier_map=VIDEO_TIER_SHORT_EDGE) == expected
 
 
-def test_resolution_unparseable_falls_back_with_warning(caplog):
+@pytest.mark.parametrize("value", ["garbage", "²"])
+def test_resolution_unparseable_falls_back_with_warning(value, caplog):
     with caplog.at_level(logging.WARNING):
-        assert resolution_to_short_edge("garbage", tier_map=IMAGE_TIER_SHORT_EDGE) == 720
+        assert resolution_to_short_edge(value, tier_map=IMAGE_TIER_SHORT_EDGE) == 720
     assert any("无法解析 resolution" in r.message for r in caplog.records)
 
 

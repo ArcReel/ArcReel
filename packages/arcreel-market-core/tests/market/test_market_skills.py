@@ -49,9 +49,10 @@ def test_semantic_icon_is_independent_of_image_and_optional_in_legacy_index(mark
     skill.pop("icon_name")
     write_index(market, index)
     assert not check_source(market)
-    skill["icon_name"] = "../icon.svg"
-    with pytest.raises(InvalidIndexError):
-        parse_index(index)
+    for invalid_icon in ("../icon.svg", "cat\n"):
+        skill["icon_name"] = invalid_icon
+        with pytest.raises(InvalidIndexError):
+            parse_index(index)
 
 
 def test_null_metadata_icon_overrides_top_level_icon(market):
@@ -107,7 +108,7 @@ def test_mixed_index_and_legacy_endpoint(market):
 )
 def test_unsafe_or_duplicate_manifest(market, rel):
     index = build_index(market)
-    index["entries"][1]["files"][1]["path"] = rel
+    index["entries"][1]["files"].append({"path": rel, "sha256": "a" * 64})
     with pytest.raises(InvalidIndexError):
         parse_index(index)
 
@@ -117,33 +118,48 @@ def test_unsafe_or_duplicate_manifest(market, rel):
     [
         ("SKILL.md", b"---\nname: wrong\n---", "skill_frontmatter"),
         ("SKILL.md", b"x" * 524289, "skill_size"),
-        ("scripts/check.py", b'API_KEY = "sk-proj-sensitivevalue123456"', "skill_secret"),
-        ("scripts/check.py", b'TOKEN = "ghp_1234567890abcdef123456"', "skill_secret"),
-        ("scripts/check.py", b'PAT = "github_pat_1234567890abcdef123456"', "skill_secret"),
-        ("scripts/check.py", b'AWS = "AKIAIOSFODNN7EXAMPLE"', "skill_secret"),
-        ("scripts/check.py", b'GOOGLE = "AIzaSyD-1234567890abcdef1234567890abcd"', "skill_secret"),
-        ("notes.md", b"-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----", "skill_secret"),
-        ("notes.md", b"Authorization: Basic dXNlcjpwYXNzd29yZA==", "skill_secret"),
-        ("notes.md", b"Authorization: Bearer eyJhbGciOi...", "skill_secret"),
-        ("notes.md", b"curl -H 'Authorization: Bearer eyJhbGciOi...' https://example.org", "skill_secret"),
-        ("notes.md", b'curl -H "Authorization: Basic dXNlcjpwYXNzd29yZA==" https://example.org', "skill_secret"),
-        ("notes.md", b'{"Authorization": "Bearer eyJhbGciOi..."}', "skill_secret"),
-        ("notes.md", b'"Basic dXNlcjpwYXNzd29yZA=="', "skill_secret"),
-        ("notes.md", b"'Bearer eyJhbGciOi...'", "skill_secret"),
-        ("vault.txt", b"https://user:sensitive-value@example.org", "skill_secret"),
-        ("notes.md", b"Bearer 1234567890abcdef", "skill_secret"),
         ("icon.png", b"bad image", "icon_format_invalid"),
         ("icon.jpg", b"wrong format", "icon_format_invalid"),
     ],
 )
-def test_unsafe_content_is_blocked_without_echo(market, name, data, code):
+def test_unsafe_content_is_blocked(market, name, data, code):
     write_index(market, build_index(market))
     (market / "skills/dialogue" / name).write_bytes(data)
     assert check_source(market)[0].code.value == code
     with pytest.raises(GenerateError) as error:
         build_index(market)
     assert error.value.issues[0].code.value == code
-    assert "sensitive" not in str(error.value.issues)
+
+
+@pytest.mark.parametrize(
+    ("name", "template", "secret"),
+    [
+        ("scripts/check.py", 'API_KEY = "%s"', "sk-proj-sensitivevalue123456"),
+        ("scripts/check.py", 'TOKEN = "%s"', "ghp_1234567890abcdef123456"),
+        ("scripts/check.py", 'PAT = "%s"', "github_pat_1234567890abcdef123456"),
+        ("scripts/check.py", 'AWS = "%s"', "AKIAIOSFODNN7EXAMPLE"),
+        ("scripts/check.py", 'GOOGLE = "%s"', "AIzaSyD-1234567890abcdef1234567890abcd"),
+        ("notes.md", "-----BEGIN PRIVATE KEY-----\n%s\n-----END PRIVATE KEY-----", "private-key-data"),
+        ("notes.md", "Authorization: Basic %s", "dXNlcjpwYXNzd29yZA=="),
+        ("notes.md", "Authorization: Bearer %s", "eyJhbGciOi..."),
+        ("notes.md", "curl -H 'Authorization: Bearer %s' https://example.org", "eyJhbGciOi..."),
+        ("notes.md", 'curl -H "Authorization: Basic %s" https://example.org', "dXNlcjpwYXNzd29yZA=="),
+        ("notes.md", '{"Authorization": "Bearer %s"}', "eyJhbGciOi..."),
+        ("notes.md", '"Basic %s"', "dXNlcjpwYXNzd29yZA=="),
+        ("notes.md", "'Bearer %s'", "eyJhbGciOi..."),
+        ("vault.txt", "https://user:%s@example.org", "sensitive-value"),
+        ("notes.md", "Bearer %s", "1234567890abcdef"),
+    ],
+)
+def test_unsafe_content_is_blocked_without_echo(market, name, template, secret):
+    write_index(market, build_index(market))
+    (market / "skills/dialogue" / name).write_text(template % secret)
+    checked = check_source(market)
+    with pytest.raises(GenerateError) as error:
+        build_index(market)
+    for issues in (checked, error.value.issues):
+        assert issues[0].code == MarketIssueCode.SKILL_SECRET
+        assert secret not in str(issues)
 
 
 def test_unlisted_and_missing_files_or_symlinks(market):

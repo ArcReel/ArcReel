@@ -31,7 +31,7 @@ def _validated_url(value: str, source: str) -> str:
     try:
         loopback = host == "localhost" or ipaddress.ip_address(host).is_loopback
     except ValueError:
-        loopback = host == "localhost"
+        loopback = False
     if port == 0:
         raise SystemExit(f"ArcReel URL in {source} must use a valid port")
     if parsed.scheme != "https" and not loopback:
@@ -41,8 +41,7 @@ def _validated_url(value: str, source: str) -> str:
 
 def _mcp_api_base(value: str, source: str) -> str:
     value = _validated_url(value, source)
-    parsed = urlsplit(value)
-    if not parsed.path.endswith("/mcp") or parsed.query or parsed.fragment:
+    if not urlsplit(value).path.endswith("/mcp") or "?" in value or "#" in value:
         raise SystemExit(f"ArcReel settings mcp_url must end with /mcp and omit query and fragment: {source}")
     return f"{value.removesuffix('/mcp')}/api/v1"
 

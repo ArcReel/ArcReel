@@ -48,7 +48,7 @@ def parse_manifest(content: bytes) -> CatalogManifest:
 def _decode(reader: CatalogReader, content: bytes, filename: str) -> object:
     try:
         return json.loads(content)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except ValueError as exc:
         reader.reject(filename, "invalid_json", f"不是合法的 JSON：{exc}")
         return None
 

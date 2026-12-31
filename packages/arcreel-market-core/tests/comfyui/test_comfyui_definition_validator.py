@@ -3,7 +3,7 @@
 from typing import Any
 
 import pytest
-from definition_factories import comfyui_endpoint_definition
+from definition_factories import comfyui_endpoint_definition, error_codes
 
 from arcreel_market_core.comfyui.validator import REMOVED_FIELD_REASONS
 from arcreel_market_core.endpoint_definition import DefinitionDiagnostics, validate_definition
@@ -11,9 +11,6 @@ from arcreel_market_core.validation_messages import code_translator
 
 
 class TestAcceptedDefinitions:
-    def test_a_fully_bound_definition_passes(self):
-        assert validate_definition(comfyui_endpoint_definition()).valid
-
     def test_an_empty_list_is_an_explicit_no_support(self):
         """空列表是「这份 workflow 不支持该维度」，与「从未推断」同样合法，只有必绑两项例外。"""
         definition = comfyui_endpoint_definition()
@@ -56,7 +53,7 @@ class TestRequiredBindings:
         else:
             del definition["bindings"][key]
 
-        assert (f"bindings.{key}", "comfyui_binding_required") in _codes(validate_definition(definition))
+        assert (f"bindings.{key}", "comfyui_binding_required") in error_codes(validate_definition(definition))
 
 
 class TestMediaTypeWhitelist:
@@ -73,7 +70,7 @@ class TestMediaTypeWhitelist:
     def test_an_image_endpoint_refuses_the_time_axis_and_frame_keys(self, key: str, target: dict[str, object]):
         definition = _image_endpoint(**{key: [target]})
 
-        assert (f"bindings.{key}", "comfyui_binding_key_not_allowed") in _codes(validate_definition(definition))
+        assert (f"bindings.{key}", "comfyui_binding_key_not_allowed") in error_codes(validate_definition(definition))
 
     def test_an_out_of_scope_key_does_not_also_report_its_targets(self):
         """越界键只报一条：再报一串定位到节点的次生错误只会淹没「图像端点没有这一项」。"""
@@ -81,7 +78,7 @@ class TestMediaTypeWhitelist:
             frames=[{"node": "缺席的节点", "input": "batch_size", "class_type": "EmptyLatentImage"}]
         )
 
-        assert _codes(validate_definition(definition)) == [("bindings.frames", "comfyui_binding_key_not_allowed")]
+        assert error_codes(validate_definition(definition)) == [("bindings.frames", "comfyui_binding_key_not_allowed")]
 
 
 class TestTargetsAgainstTheWorkflow:
@@ -89,20 +86,20 @@ class TestTargetsAgainstTheWorkflow:
         definition = comfyui_endpoint_definition()
         definition["bindings"]["prompt"][0]["node"] = "404"
 
-        assert ("bindings.prompt[0].node", "comfyui_node_not_found") in _codes(validate_definition(definition))
+        assert ("bindings.prompt[0].node", "comfyui_node_not_found") in error_codes(validate_definition(definition))
 
     def test_a_target_input_must_exist_on_that_node(self):
         definition = comfyui_endpoint_definition()
         definition["bindings"]["prompt"][0]["input"] = "prompt"
 
-        assert ("bindings.prompt[0].input", "comfyui_input_not_found") in _codes(validate_definition(definition))
+        assert ("bindings.prompt[0].input", "comfyui_input_not_found") in error_codes(validate_definition(definition))
 
     def test_a_target_class_type_that_drifted_is_refused(self):
         """重匹配按类型认身份：记错一个类型，绑定会悄悄搬到用户没指过的节点上。"""
         definition = comfyui_endpoint_definition()
         definition["bindings"]["prompt"][0]["class_type"] = "T5TextEncode"
 
-        codes = _codes(validate_definition(definition))
+        codes = error_codes(validate_definition(definition))
 
         assert ("bindings.prompt[0].class_type", "comfyui_class_type_mismatch") in codes
 
@@ -111,13 +108,13 @@ class TestTargetsAgainstTheWorkflow:
         definition = comfyui_endpoint_definition()
         definition["bindings"]["prompt"][0]["input"] = "clip"
 
-        assert ("bindings.prompt[0].input", "comfyui_input_is_link") in _codes(validate_definition(definition))
+        assert ("bindings.prompt[0].input", "comfyui_input_is_link") in error_codes(validate_definition(definition))
 
     def test_an_output_target_only_needs_its_node_to_exist(self):
         definition = comfyui_endpoint_definition()
         definition["bindings"]["output"][0]["node"] = "404"
 
-        assert _codes(validate_definition(definition)) == [("bindings.output[0].node", "comfyui_node_not_found")]
+        assert error_codes(validate_definition(definition)) == [("bindings.output[0].node", "comfyui_node_not_found")]
 
     def test_a_value_wrapped_two_element_array_is_not_taken_for_a_link(self):
         definition = comfyui_endpoint_definition()
@@ -147,7 +144,9 @@ class TestDurationBinding:
         bindings["duration"] = [{"node": "5", "input": "duration", "class_type": "EmptyLatentImage"}]
         bindings["frames"] = [{"node": "5", "input": "length", "class_type": "EmptyLatentImage"}]
 
-        assert _codes(validate_definition(definition)) == [("bindings.duration", "comfyui_duration_frames_conflict")]
+        assert error_codes(validate_definition(definition)) == [
+            ("bindings.duration", "comfyui_duration_frames_conflict")
+        ]
         bindings["duration"] = []
         assert validate_definition(definition).valid
 
@@ -158,7 +157,7 @@ class TestOneFieldOneBinding:
         definition = comfyui_endpoint_definition()
         definition["bindings"]["negative_prompt"][0]["node"] = "6"
 
-        codes = _codes(validate_definition(definition))
+        codes = error_codes(validate_definition(definition))
 
         assert ("bindings.negative_prompt[0].input", "comfyui_target_collision") in codes
 
@@ -167,7 +166,7 @@ class TestOneFieldOneBinding:
         definition = comfyui_endpoint_definition()
         definition["bindings"]["prompt"].append(dict(definition["bindings"]["prompt"][0]))
 
-        assert ("bindings.prompt[1].input", "comfyui_target_collision") in _codes(validate_definition(definition))
+        assert ("bindings.prompt[1].input", "comfyui_target_collision") in error_codes(validate_definition(definition))
 
     def test_a_read_only_target_does_not_claim_the_field_it_reads(self):
         """只读目标只取值、不写回，它与写入落点落在一处不冲突。"""
@@ -195,7 +194,7 @@ class TestReferenceImageConsumer:
         definition = _reference_endpoint()
         definition["bindings"]["reference_images"][0]["consumer"]["node"] = "404"
 
-        codes = _codes(validate_definition(definition))
+        codes = error_codes(validate_definition(definition))
 
         assert ("bindings.reference_images[0].consumer.node", "comfyui_node_not_found") in codes
 
@@ -203,7 +202,7 @@ class TestReferenceImageConsumer:
         definition = _reference_endpoint()
         definition["bindings"]["reference_images"][0]["consumer"]["input"] = "image9"
 
-        codes = _codes(validate_definition(definition))
+        codes = error_codes(validate_definition(definition))
 
         assert ("bindings.reference_images[0].consumer.input", "comfyui_input_not_found") in codes
 
@@ -212,7 +211,7 @@ class TestReferenceImageConsumer:
         definition = _reference_endpoint()
         definition["bindings"]["reference_images"][0]["consumer"]["class_type"] = "ImageStitch"
 
-        codes = _codes(validate_definition(definition))
+        codes = error_codes(validate_definition(definition))
 
         assert ("bindings.reference_images[0].consumer.class_type", "comfyui_class_type_mismatch") in codes
 
@@ -226,7 +225,7 @@ class TestReferenceImageConsumer:
         }
         definition["bindings"]["reference_images"][0]["consumer"] |= {"node": "22", "title": "别处的批次"}
 
-        codes = _codes(validate_definition(definition))
+        codes = error_codes(validate_definition(definition))
 
         assert ("bindings.reference_images[0].consumer.input", "comfyui_consumer_not_fed") in codes
 
@@ -243,7 +242,7 @@ class TestReferenceImageConsumer:
         definition = _reference_endpoint()
         definition["workflow"]["21"]["inputs"]["image1"] = "写死的图.png"
 
-        codes = _codes(validate_definition(definition))
+        codes = error_codes(validate_definition(definition))
 
         assert ("bindings.reference_images[0].consumer.input", "comfyui_consumer_not_fed") in codes
 
@@ -256,6 +255,22 @@ class TestReferenceImageConsumer:
 
 
 class TestSingleFrameRateSourceOfTruth:
+    @pytest.mark.parametrize("fps", [10**400, float("inf"), float("nan")])
+    def test_manual_fps_must_fit_a_finite_float(self, fps):
+        definition = comfyui_endpoint_definition()
+        definition["workflow"]["5"]["inputs"]["length"] = 81
+        definition["bindings"]["frames"] = [
+            {"node": "5", "input": "length", "class_type": "EmptyLatentImage", "fps": fps}
+        ]
+
+        assert error_codes(validate_definition(definition)) == [("bindings.frames[0].fps", "invalid_value")]
+
+    def test_bound_fps_must_fit_a_finite_float(self):
+        definition = comfyui_endpoint_definition()
+        definition["workflow"]["9"]["inputs"]["fps"] = 10**400
+
+        assert error_codes(validate_definition(definition)) == [("bindings.fps[0].input", "invalid_value")]
+
     def test_two_read_only_fps_bindings_with_different_literals_are_refused(self):
         """一个帧率要套到全部帧数目标上；两个字面值时这份定义说不清 workflow 跑在哪个帧率上。"""
         definition = comfyui_endpoint_definition()
@@ -264,7 +279,7 @@ class TestSingleFrameRateSourceOfTruth:
             {"node": "21", "input": "fps", "class_type": "CreateVideo", "direction": "read"}
         )
 
-        assert ("bindings.fps", "comfyui_fps_conflict") in _codes(validate_definition(definition))
+        assert ("bindings.fps", "comfyui_fps_conflict") in error_codes(validate_definition(definition))
 
     def test_a_manually_typed_fps_that_contradicts_the_binding_is_refused_too(self):
         definition = comfyui_endpoint_definition()
@@ -273,7 +288,7 @@ class TestSingleFrameRateSourceOfTruth:
             {"node": "5", "input": "length", "class_type": "EmptyLatentImage", "fps": 30}
         ]
 
-        assert ("bindings.fps", "comfyui_fps_conflict") in _codes(validate_definition(definition))
+        assert ("bindings.fps", "comfyui_fps_conflict") in error_codes(validate_definition(definition))
 
     def test_several_sources_agreeing_on_one_value_pass(self):
         definition = comfyui_endpoint_definition()
@@ -295,17 +310,17 @@ class TestAuthScope:
         definition = comfyui_endpoint_definition()
         definition["workflow"]["6"]["inputs"]["text"] = "{{ api_key }}"
 
-        assert ("workflow.6.inputs.text", "api_key_outside_auth") in _codes(validate_definition(definition))
+        assert ("workflow.6.inputs.text", "api_key_outside_auth") in error_codes(validate_definition(definition))
 
     def test_a_non_empty_auth_section_must_reference_the_api_key(self):
         definition = comfyui_endpoint_definition(auth={"headers": {"X-Proxy-Token": "写死的密钥"}})
 
-        assert ("auth", "auth_without_api_key") in _codes(validate_definition(definition))
+        assert ("auth", "auth_without_api_key") in error_codes(validate_definition(definition))
 
     def test_auth_knows_no_variable_other_than_the_api_key(self):
         definition = comfyui_endpoint_definition(auth={"query": {"token": "{{ api_key }}", "url": "{{ base_url }}"}})
 
-        assert ("auth.query.url", "undeclared_variable") in _codes(validate_definition(definition))
+        assert ("auth.query.url", "undeclared_variable") in error_codes(validate_definition(definition))
 
     def test_a_malformed_placeholder_next_to_a_good_one_is_reported(self):
         """混写过得了「引用了 api_key」那一关：坏模板会被原样发给反向代理，认不出是哪一处写错。"""
@@ -315,7 +330,7 @@ class TestAuthScope:
 
         diagnostics = validate_definition(definition)
 
-        assert ("auth.headers.Authorization", "malformed_placeholder") in _codes(diagnostics)
+        assert ("auth.headers.Authorization", "malformed_placeholder") in error_codes(diagnostics)
 
     @pytest.mark.parametrize("name", ["filename", "subfolder", "type"])
     def test_a_credential_cannot_take_a_name_the_artifact_download_already_needs(self, name: str):
@@ -326,7 +341,7 @@ class TestAuthScope:
         """
         definition = comfyui_endpoint_definition(auth={"query": {name: "{{ api_key }}"}})
 
-        assert (f"auth.query.{name}", "auth_query_reserved") in _codes(validate_definition(definition))
+        assert (f"auth.query.{name}", "auth_query_reserved") in error_codes(validate_definition(definition))
 
     def test_a_credential_query_under_any_other_name_is_fine(self):
         assert validate_definition(comfyui_endpoint_definition(auth={"query": {"token": "{{ api_key }}"}})).valid
@@ -348,10 +363,21 @@ class TestAuthScope:
             auth={"headers": {"Authorization": "Bearer {{ api_key }}", "authorization": "{{ api_key }}"}}
         )
 
-        assert ("auth.headers.authorization", "header_name_duplicate") in _codes(validate_definition(definition))
+        assert ("auth.headers.authorization", "header_name_duplicate") in error_codes(validate_definition(definition))
 
 
 class TestDiagnosticPayload:
+    def test_missing_fields_are_reported_once_each(self):
+        issues = validate_definition({"kind": "comfyui"}).errors
+
+        assert sorted(issue.params["field"] for issue in issues) == [
+            "bindings",
+            "media_type",
+            "meta",
+            "schema_version",
+            "workflow",
+        ]
+
     def test_a_capabilities_section_is_reported_as_removed_with_its_reason(self):
         definition = comfyui_endpoint_definition(capabilities={"first_frame": True})
 
@@ -366,7 +392,7 @@ class TestDiagnosticPayload:
         definition["workflow"] = []
         definition["bindings"]["prompt"] = []
 
-        assert _codes(validate_definition(definition)) == [("workflow", "invalid_type")]
+        assert error_codes(validate_definition(definition)) == [("workflow", "invalid_type")]
 
 
 def _reference_endpoint() -> dict[str, Any]:
@@ -390,16 +416,9 @@ def _reference_endpoint() -> dict[str, Any]:
 
 
 def _image_endpoint(**bindings: object) -> dict[str, object]:
-    """一份图像端点定义：视频专属的语义键先摘干净，再按用例补上要试的那个键。"""
     definition = comfyui_endpoint_definition(media_type="image")
-    for key in ("start_image", "end_image", "frames", "fps"):
-        definition["bindings"].pop(key, None)
     definition["bindings"].update(bindings)
     return definition
-
-
-def _codes(diagnostics: DefinitionDiagnostics) -> list[tuple[str, str]]:
-    return [(issue.path, issue.code.value) for issue in diagnostics.errors]
 
 
 def _warning_codes(diagnostics: DefinitionDiagnostics) -> list[tuple[str, str]]:

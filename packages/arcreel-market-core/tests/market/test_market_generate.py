@@ -3,10 +3,9 @@
 import json
 from io import BytesIO
 from pathlib import Path
-from typing import Any
 
 import pytest
-from definition_factories import custom_endpoint_definition
+from definition_factories import market_definition
 from PIL import Image
 
 from arcreel_market_core import MAX_INDEX_BYTES
@@ -20,16 +19,10 @@ from arcreel_market_core.market import (
 )
 
 
-def _definition(**meta: Any) -> dict[str, Any]:
-    definition = custom_endpoint_definition()
-    definition["meta"] = {"name": "演示视频", "author": "ArcReel", "version": "1.0.0", **meta}
-    return definition
-
-
 def _add(root: Path, slug: str, definition: object | None = None, **files: bytes) -> Path:
     directory = root / "endpoints" / slug
     directory.mkdir(parents=True)
-    payload = _definition() if definition is None else definition
+    payload = market_definition() if definition is None else definition
     (directory / "definition.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     for name, data in files.items():
         (directory / name.replace("_", ".")).write_bytes(data)
@@ -65,8 +58,13 @@ def test_index_limit_counts_serialized_utf8_including_final_newline(tmp_path: Pa
 
 class TestRoundTrip:
     def test_generated_index_passes_check(self, tmp_path: Path):
-        _add(tmp_path, "zeta", _definition(name="Zeta", description="说明", min_app_version="0.30.0"), icon_png=_png())
-        _add(tmp_path, "alpha", _definition(name="Alpha", homepage="https://example.com"))
+        _add(
+            tmp_path,
+            "zeta",
+            market_definition(name="Zeta", description="说明", min_app_version="0.30.0"),
+            icon_png=_png(),
+        )
+        _add(tmp_path, "alpha", market_definition(name="Alpha", homepage="https://example.com"))
         _add(tmp_path, "svg-one", icon_svg=b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"/>')
 
         write_index(tmp_path, build_index(tmp_path))
@@ -74,8 +72,13 @@ class TestRoundTrip:
         assert check_source(tmp_path) == []
 
     def test_entries_project_meta_and_discover_icons(self, tmp_path: Path):
-        _add(tmp_path, "zeta", _definition(name="Zeta", description="说明", min_app_version="0.30.0"), icon_png=_png())
-        _add(tmp_path, "alpha", _definition(name="Alpha"))
+        _add(
+            tmp_path,
+            "zeta",
+            market_definition(name="Zeta", description="说明", min_app_version="0.30.0"),
+            icon_png=_png(),
+        )
+        _add(tmp_path, "alpha", market_definition(name="Alpha"))
 
         index = build_index(tmp_path)
 

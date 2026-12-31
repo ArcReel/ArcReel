@@ -93,7 +93,13 @@ def whole_positive_seconds_of(workflow: Mapping[str, Any], target: Mapping[str, 
 
 def positive_number(raw: object) -> float | None:
     """正数值，否则 ``None``。帧率与尺寸都只在正数时有意义。"""
-    return float(raw) if isinstance(raw, int | float) and not isinstance(raw, bool) and raw > 0 else None
+    if not isinstance(raw, int | float) or isinstance(raw, bool):
+        return None
+    try:
+        value = float(raw)
+    except OverflowError:
+        return None
+    return value if value > 0 and math.isfinite(value) else None
 
 
 def bound_fps(workflow: Mapping[str, Any], bindings: Mapping[str, Any]) -> float | None:
@@ -108,13 +114,6 @@ def bound_fps(workflow: Mapping[str, Any], bindings: Mapping[str, Any]) -> float
         if fps is not None:
             return fps
     return None
-
-
-def fps_literals(workflow: Mapping[str, Any], bindings: Mapping[str, Any]) -> list[float]:
-    """全部 ``fps`` 只读绑定各自读出的正字面值，按绑定顺序。"""
-    return [
-        value for target in targets_of(bindings.get("fps")) if (value := positive_number(literal_of(workflow, target)))
-    ]
 
 
 def step_of(target: Mapping[str, Any]) -> int:

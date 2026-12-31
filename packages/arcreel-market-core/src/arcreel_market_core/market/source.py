@@ -9,7 +9,7 @@ from .entry import check_entry_definition
 from .fetch import MarketPayloadNotJsonError, decode_json_payload
 from .icon import inspect_icon
 from .index import ENTRY_TYPES, InvalidIndexError, SkillIndexEntry, UnsupportedIndexSchemaError, parse_index
-from .issues import INDEX_FILENAME, ROOT_PATH, MarketIssue, MarketIssueCode, join_path
+from .issues import INDEX_FILENAME, ROOT_PATH, MarketIssue, MarketIssueCode, index_issue, join_path
 from .skill import SKILLS_DIR, read_skill_directory, verify_skill_entry
 
 
@@ -32,9 +32,7 @@ def read_index_document(root: Path) -> Any:
 def index_size_issue(size: int) -> MarketIssue | None:
     if size <= MAX_INDEX_BYTES:
         return None
-    return MarketIssue(
-        INDEX_FILENAME, ROOT_PATH, MarketIssueCode.INDEX_TOO_LARGE, {"size": size, "limit": MAX_INDEX_BYTES}
-    )
+    return index_issue(ROOT_PATH, MarketIssueCode.INDEX_TOO_LARGE, size=size, limit=MAX_INDEX_BYTES)
 
 
 def check_source(root: Path) -> list[MarketIssue]:
@@ -44,7 +42,7 @@ def check_source(root: Path) -> list[MarketIssue]:
             return [issue]
         document = read_index_document(root)
     except (OSError, ValueError) as exc:
-        return [MarketIssue(INDEX_FILENAME, ROOT_PATH, MarketIssueCode.INDEX_UNREADABLE, {"detail": str(exc)})]
+        return [index_issue(ROOT_PATH, MarketIssueCode.INDEX_UNREADABLE, detail=str(exc))]
     return check_source_document(root, document)
 
 
@@ -54,11 +52,11 @@ def check_source_document(root: Path, document: object) -> list[MarketIssue]:
         index = parse_index(document)
     except UnsupportedIndexSchemaError as exc:
         return [
-            MarketIssue(
-                INDEX_FILENAME,
+            index_issue(
                 "schema_version",
                 MarketIssueCode.UNSUPPORTED_SCHEMA_VERSION,
-                {"version": exc.version, "supported": exc.supported},
+                version=exc.version,
+                supported=exc.supported,
             )
         ]
     except InvalidIndexError as exc:
@@ -73,11 +71,11 @@ def check_source_document(root: Path, document: object) -> list[MarketIssue]:
         entry_path = f"entries[{position}]"
         slug_path = join_path(entry_path, "slug")
         if entry.slug in seen_slugs:
-            issues.append(_index_issue(slug_path, MarketIssueCode.SLUG_DUPLICATE, slug=entry.slug))
+            issues.append(index_issue(slug_path, MarketIssueCode.SLUG_DUPLICATE, slug=entry.slug))
         seen_slugs.add(entry.slug)
         if isinstance(entry, SkillIndexEntry):
             if link := _find_symlink(root, entry.path):
-                issues.append(_index_issue(entry_path, MarketIssueCode.SYMLINK_NOT_ALLOWED, value=link))
+                issues.append(index_issue(entry_path, MarketIssueCode.SYMLINK_NOT_ALLOWED, value=link))
                 continue
             try:
                 verify_skill_entry(entry, read_skill_directory(root / entry.path))
@@ -87,7 +85,7 @@ def check_source_document(root: Path, document: object) -> list[MarketIssue]:
         directory = PurePosixPath(entry.path).parent.name
         if directory != entry.slug:
             issues.append(
-                _index_issue(slug_path, MarketIssueCode.SLUG_DIRECTORY_MISMATCH, slug=entry.slug, directory=directory)
+                index_issue(slug_path, MarketIssueCode.SLUG_DIRECTORY_MISMATCH, slug=entry.slug, directory=directory)
             )
 
         if entry.icon is not None:
@@ -108,11 +106,11 @@ def check_source_document(root: Path, document: object) -> list[MarketIssue]:
         issues.extend(check_entry_definition(entry, definition, definition_file=entry.path, entry_path=entry_path))
     skills = root / SKILLS_DIR
     if skills.is_symlink() or skills.is_junction():
-        issues.append(_index_issue(SKILLS_DIR, MarketIssueCode.SYMLINK_NOT_ALLOWED, value=SKILLS_DIR))
+        issues.append(index_issue(SKILLS_DIR, MarketIssueCode.SYMLINK_NOT_ALLOWED, value=SKILLS_DIR))
     elif skills.is_dir():
         listed = {entry.slug for entry in index.entries if isinstance(entry, SkillIndexEntry)}
         issues.extend(
-            _index_issue(f"skills/{folder.name}", MarketIssueCode.SKILL_MANIFEST)
+            index_issue(f"skills/{folder.name}", MarketIssueCode.SKILL_MANIFEST)
             for folder in skills.iterdir()
             if (folder.is_symlink() or folder.is_dir()) and folder.name not in listed
         )
@@ -138,21 +136,17 @@ def _referenced_file(
 ) -> Path | None:
     """解析索引引用的仓内文件；沿途有符号链接、越出市场源、不存在或解析不了时记诊断并返回 None。"""
     if (link := _find_symlink(root, relative)) is not None:
-        issues.append(_index_issue(location, MarketIssueCode.SYMLINK_NOT_ALLOWED, value=link))
+        issues.append(index_issue(location, MarketIssueCode.SYMLINK_NOT_ALLOWED, value=link))
         return None
     try:
         resolved = (root / relative).resolve()
     except OSError, RuntimeError:
-        issues.append(_index_issue(location, MarketIssueCode.FILE_MISSING, value=relative))
+        issues.append(index_issue(location, MarketIssueCode.FILE_MISSING, value=relative))
         return None
     if not resolved.is_relative_to(root_resolved):
-        issues.append(_index_issue(location, MarketIssueCode.PATH_NOT_RELATIVE, value=relative))
+        issues.append(index_issue(location, MarketIssueCode.PATH_NOT_RELATIVE, value=relative))
         return None
     if not resolved.is_file():
-        issues.append(_index_issue(location, MarketIssueCode.FILE_MISSING, value=relative))
+        issues.append(index_issue(location, MarketIssueCode.FILE_MISSING, value=relative))
         return None
     return resolved
-
-
-def _index_issue(path: str, code: MarketIssueCode, **params: str) -> MarketIssue:
-    return MarketIssue(INDEX_FILENAME, path, code, params)

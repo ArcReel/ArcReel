@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from definition_factories import custom_endpoint_definition
+from definition_factories import market_definition
 
 from arcreel_market_core.market import INDEX_FILENAME
 from arcreel_market_core.market.cli import main
@@ -13,8 +13,7 @@ from arcreel_market_core.market.cli import main
 def _source_with_entry(root: Path, *, slug: str = "demo", **meta: str) -> Path:
     directory = root / "endpoints" / slug
     directory.mkdir(parents=True)
-    definition = custom_endpoint_definition()
-    definition["meta"] = {"name": "演示视频", "author": "ArcReel", "version": "1.0.0", **meta}
+    definition = market_definition(**meta)
     (directory / "definition.json").write_text(json.dumps(definition, ensure_ascii=False), encoding="utf-8")
     return root
 

@@ -40,9 +40,8 @@ from arcreel_market_core.definition_diagnostics import (
     DefinitionIssue,
     join_path,
 )
-from arcreel_market_core.definition_schema_errors import most_specific, translate_schema_error
+from arcreel_market_core.definition_schema_errors import translate_schema_errors
 from arcreel_market_core.video_backend_contract import (
-    ProviderJobStatus,
     ReferenceAudioMode,
     VideoCapabilities,
     audio_capability_pair_is_coherent,
@@ -51,6 +50,7 @@ from arcreel_market_core.video_backend_contract import (
 from .jsonpath_subset import JsonPathSubsetError, parse_json_path
 from .kinds import COMFYUI_KIND, DECLARATIVE_KIND
 from .media_type import definition_media_type
+from .response_extractor import DECLARATIVE_STATUSES, normalize_extract_spec
 from .template_engine import IMAGE_INPUT_SOURCES, enum_map_key
 
 SCHEMA_PATH = Path(__file__).parent / "schema.json"
@@ -159,14 +159,7 @@ def requires_image_input(inputs: Mapping[str, Any] | None) -> bool:
     )
 
 
-CANONICAL_STATUSES = frozenset(
-    {
-        ProviderJobStatus.QUEUED.value,
-        ProviderJobStatus.RUNNING.value,
-        ProviderJobStatus.SUCCEEDED.value,
-        ProviderJobStatus.FAILED.value,
-    }
-)
+CANONICAL_STATUSES = frozenset(status.value for status in DECLARATIVE_STATUSES)
 
 REMOVED_FIELD_REASONS: Mapping[str, str] = {
     "query": "val_ce_removed_reason_request_query",
@@ -253,13 +246,11 @@ def _container_validator() -> Draft202012Validator:
 
 
 def _container_issues(document: Any) -> Iterator[DefinitionIssue]:
-    for error in _container_validator().iter_errors(document):
-        yield from translate_schema_error(error, removed_fields={})
+    return translate_schema_errors(_container_validator().iter_errors(document), removed_fields={})
 
 
 def _structural_issues(document: Any) -> Iterator[DefinitionIssue]:
-    for error in _schema_validator().iter_errors(document):
-        yield from translate_schema_error(most_specific(error), removed_fields=REMOVED_FIELD_REASONS)
+    return translate_schema_errors(_schema_validator().iter_errors(document), removed_fields=REMOVED_FIELD_REASONS)
 
 
 class _Scope:
@@ -333,7 +324,7 @@ class _SemanticChecker:
     def _check_request(self, section: str) -> None:
         request: Mapping[str, Any] = self._document[section]
         scope = _Scope(section=section)
-        url = request.get("url")
+        url = request["url"]
         self._scan_template(url, join_path(section, "url"), scope)
         for name, template in (request.get("headers") or {}).items():
             self._scan_template(template, join_path(join_path(section, "headers"), name), scope)
@@ -348,7 +339,7 @@ class _SemanticChecker:
     def _check_header_names(self, path: str, headers: Mapping[str, Any]) -> None:
         self.errors.extend(duplicate_header_issues(path, headers))
 
-    def _check_auth_collisions(self, section: str, request: Mapping[str, Any], url: object) -> None:
+    def _check_auth_collisions(self, section: str, request: Mapping[str, Any], url: str) -> None:
         auth_headers = {name.lower() for name in (self._auth.get("headers") or {})}
         for name in request.get("headers") or {}:
             if name.lower() in auth_headers:
@@ -375,15 +366,14 @@ class _SemanticChecker:
             self._check_extract_spec(spec, join_path(base, key))
 
     def _check_extract_spec(self, spec: object, path: str) -> None:
-        items = spec.get("paths", []) if isinstance(spec, dict) else spec
-        if not isinstance(items, list):
-            return
+        items, _ = normalize_extract_spec(spec)
+        paths_path = join_path(path, "paths") if isinstance(spec, Mapping) else path
         for index, item in enumerate(items):
-            item_path = join_path(path, index)
+            item_path = join_path(paths_path, index)
             if not isinstance(item, dict):
                 self._check_json_path(item, item_path)
                 continue
-            self._check_json_path(item.get("path"), item_path)
+            self._check_json_path(item["path"], join_path(item_path, "path"))
             for then_index, then_path in enumerate(item.get("then") or []):
                 self._check_json_path(then_path, join_path(join_path(item_path, "then"), then_index))
 
@@ -416,28 +406,31 @@ class _SemanticChecker:
             if key == "$each":
                 self._scan_each(value, join_path(path, key), scope, in_array=in_array)
                 continue
+            if in_array and "$each" in node:
+                # 数组展开只渲染 item；兄弟字段不会随元素提交，不能计为素材引用。
+                self._error(path, DefinitionErrorCode.UNKNOWN_FIELD, field=key)
+                continue
             self._scan_node(value, join_path(path, key), scope)
 
     def _scan_each(self, directive: Mapping[str, Any], path: str, scope: _Scope, *, in_array: bool) -> None:
         if in_array != ("item" in directive):
             self._error(path, DefinitionErrorCode.EACH_POSITION_MISMATCH)
-        if directive.get("as") == "index":
-            self._error(join_path(path, "as"), DefinitionErrorCode.EACH_ALIAS_RESERVED, name="index")
-        name = str(directive.get("in", "")).removeprefix("inputs.")
+        alias = directive["as"]
+        if alias in {"index", "inputs"}:
+            self._error(join_path(path, "as"), DefinitionErrorCode.EACH_ALIAS_RESERVED, name=alias)
+        name = directive["in"].removeprefix("inputs.")
         if name not in self._list_inputs:
             self._error(join_path(path, "in"), DefinitionErrorCode.EACH_IN_NOT_LIST_INPUT, name=name)
         elif scope.section != "submit":
             self._error(join_path(path, "in"), DefinitionErrorCode.INPUT_OUT_OF_SCOPE, name=name)
         else:
             self._referenced_inputs.add(name)
-        inner = scope.with_locals({str(directive.get("as")), "index"})
+        inner = scope.with_locals({alias, "index"})
         for key in ("item", "key", "value"):
             if key in directive:
                 self._scan_node(directive[key], join_path(path, key), inner)
 
-    def _scan_template(self, template: object, path: str, scope: _Scope) -> None:
-        if not isinstance(template, str):
-            return
+    def _scan_template(self, template: str, path: str, scope: _Scope) -> None:
         for fragment in malformed_placeholders(template):
             self._error(path, DefinitionErrorCode.MALFORMED_PLACEHOLDER, fragment=fragment)
         for name in placeholder_names(template):
@@ -455,7 +448,7 @@ class _SemanticChecker:
         按严重度归列。
         """
         if name == "api_key":
-            return None if scope.section == "auth" else DefinitionIssue(path, DefinitionErrorCode.API_KEY_OUTSIDE_AUTH)
+            return DefinitionIssue(path, DefinitionErrorCode.API_KEY_OUTSIDE_AUTH)
         if name == "task_id":
             if scope.section in {"poll", "result"}:
                 return None
@@ -603,25 +596,26 @@ class _SemanticChecker:
     def _used_sources(self) -> set[object]:
         return {decl.get("source") for name, decl in self._inputs.items() if name in self._referenced_inputs}
 
+    def _check_capability_input(self, capability: str, source: str, *, declared: bool, used: bool) -> None:
+        if declared == used:
+            return
+        code = (
+            DefinitionErrorCode.CAPABILITY_DECLARED_WITHOUT_INPUT
+            if declared
+            else DefinitionErrorCode.CAPABILITY_INPUT_WITHOUT_DECLARATION
+        )
+        self._error(join_path("capabilities", capability), code, capability=capability, source=source)
+
     def _check_image_capabilities(self, capabilities: Mapping[str, Any]) -> None:
         """图片能力显式声明，不从输入推导；声明与请求形状、参考图上限三者须互相一致。"""
         image_to_image = capabilities.get("image_to_image") is True
         path = "capabilities.image_to_image"
-        uses_reference_images = "reference_images" in self._used_sources()
-        if image_to_image and not uses_reference_images:
-            self._error(
-                path,
-                DefinitionErrorCode.CAPABILITY_DECLARED_WITHOUT_INPUT,
-                capability="image_to_image",
-                source="reference_images",
-            )
-        elif not image_to_image and uses_reference_images:
-            self._error(
-                path,
-                DefinitionErrorCode.CAPABILITY_INPUT_WITHOUT_DECLARATION,
-                capability="image_to_image",
-                source="reference_images",
-            )
+        self._check_capability_input(
+            "image_to_image",
+            "reference_images",
+            declared=image_to_image,
+            used="reference_images" in self._used_sources(),
+        )
 
         has_limit = _capability_is_on("max_reference_images", capabilities.get("max_reference_images"))
         if image_to_image and not has_limit:
@@ -651,21 +645,7 @@ class _SemanticChecker:
         used_sources = self._used_sources()
         for capability, source in VIDEO_INPUT_SLOTS.values():
             declared = _capability_is_on(capability, capabilities.get(capability))
-            path = join_path("capabilities", capability)
-            if declared and source not in used_sources:
-                self._error(
-                    path,
-                    DefinitionErrorCode.CAPABILITY_DECLARED_WITHOUT_INPUT,
-                    capability=capability,
-                    source=source,
-                )
-            elif not declared and source in used_sources:
-                self._error(
-                    path,
-                    DefinitionErrorCode.CAPABILITY_INPUT_WITHOUT_DECLARATION,
-                    capability=capability,
-                    source=source,
-                )
+            self._check_capability_input(capability, source, declared=declared, used=source in used_sources)
 
         for i, group in enumerate(capabilities.get("exclusive_inputs", [])):
             for j, slot in enumerate(group):
@@ -722,8 +702,8 @@ def _capability_is_on(capability: str, value: object) -> bool:
     return value is True
 
 
-def _url_query_names(url: object) -> set[str]:
-    if not isinstance(url, str) or "?" not in url:
+def _url_query_names(url: str) -> set[str]:
+    if "?" not in url:
         return set()
     query = url.split("?", 1)[1].split("#", 1)[0]
     return {name for name, _ in parse_qsl(query, keep_blank_values=True)}

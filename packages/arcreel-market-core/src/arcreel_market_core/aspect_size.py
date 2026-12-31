@@ -36,7 +36,10 @@ def parse_pixel_size(value: str) -> tuple[int, int] | None:
     match = _WH_RE.match(value)
     if not match:
         return None
-    width, height = map(int, match.groups())
+    try:
+        width, height = map(int, match.groups())
+    except ValueError:
+        return None
     return (width, height) if width > 0 and height > 0 else None
 
 
@@ -49,7 +52,7 @@ def parse_aspect_ratio(aspect_ratio: str, *, strict: bool = False) -> tuple[int,
         aw, ah = int(parts[0]), int(parts[1])
         if aw <= 0 or ah <= 0:
             raise ValueError(aspect_ratio)
-    except AttributeError, ValueError, IndexError:
+    except AttributeError, ValueError:
         if strict:
             raise ValueError(aspect_ratio) from None
         logger.warning("无法解析 aspect_ratio=%r，回退默认 %d:%d", aspect_ratio, *_DEFAULT_ASPECT)
@@ -143,8 +146,11 @@ def resolution_to_short_edge(
     if size is not None:
         return min(size)
 
-    if s.isdigit():
-        return int(s)
+    if s.isdecimal():
+        try:
+            return int(s)
+        except ValueError:  # 超出 Python 十进制整数长度限制
+            pass
 
     logger.warning("无法解析 resolution=%r，回退默认短边 %d", resolution, default_short)
     return default_short
