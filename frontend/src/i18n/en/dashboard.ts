@@ -488,6 +488,7 @@ export default {
   script_from_source: "Create from selection",
   script_agent: "Ask Agent for help",
   cut_session_title: "Split remaining source",
+  authoring_episode_conflict: "This request is for episode {{episode}}. Remove references to other episodes before sending.",
   cut_request: "Continue at the current split point. Divide the remaining source into episodes by story arc, keeping existing episodes intact.",
   redo_session_title: "Rewrite episode {{episode}} script",
   redo_request: "Rewrite the script for episode {{episode}} from its source. Check the draft and explain the impact. Wait for my confirmation before replacing it.",

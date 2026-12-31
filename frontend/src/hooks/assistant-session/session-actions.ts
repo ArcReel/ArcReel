@@ -122,9 +122,16 @@ export function createAssistantSessionActions(deps: {
     const draft = draftKey ? store.getState().composerDrafts[draftKey] : undefined;
     const engineKind = store.getState().sessionConfig?.engine_kind;
     const compact = !files?.length && isCompactCommand(content, engineKind);
-    const references = compact ? [] : episodeId === undefined
-      ? draft?.references ?? []
-      : [{ kind: "episode" as const, episode_id: episodeId }];
+    const references = compact ? [] : [...(draft?.references ?? [])];
+    if (!compact && episodeId !== undefined) {
+      if (references.some(ref => ref.kind !== "asset" && ref.episode_id !== episodeId)) {
+        useAppStore.getState().pushToast(t("authoring_episode_conflict", { episode: episodeId }), "warning");
+        return false;
+      }
+      if (!references.some(ref => ref.kind === "episode")) {
+        references.unshift({ kind: "episode", episode_id: episodeId });
+      }
+    }
     store.getState().setSending(true);
     store.getState().setError(null);
     store.getState().setStartupFailure(null);

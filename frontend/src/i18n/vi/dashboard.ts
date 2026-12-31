@@ -489,6 +489,7 @@ export default {
   script_from_source: "Tạo từ đoạn đã chọn",
   script_agent: "Nhờ Agent hỗ trợ",
   cut_session_title: "Chia phần văn bản còn lại",
+  authoring_episode_conflict: "Yêu cầu này dành cho tập {{episode}}. Hãy xóa các tham chiếu đến tập khác trước khi gửi.",
   cut_request: "Chia phần văn bản còn lại thành từng tập theo mạch truyện từ vị trí hiện tại. Giữ nguyên các tập đã có.",
   redo_session_title: "Viết lại kịch bản tập {{episode}}",
   redo_request: "Viết lại kịch bản tập {{episode}} theo văn bản nguồn. Kiểm tra bản hiện tại, giải thích tác động và chờ tôi xác nhận trước khi thay thế.",

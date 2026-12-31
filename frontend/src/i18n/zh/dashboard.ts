@@ -489,6 +489,7 @@ export default {
   script_from_source: "用选段建镜",
   script_agent: "让 Agent 协助",
   cut_session_title: "切分剩余原文",
+  authoring_episode_conflict: "这条请求针对第 {{episode}} 集。请移除其他集的引用后再发送。",
   cut_request: "请从当前切分位置继续，按剧情将剩余整本原文切成独立分集，保留已有各集。",
   redo_session_title: "重做第 {{episode}} 集脚本",
   redo_request: "请根据第 {{episode}} 集原文重做整集脚本。先核对现稿并说明影响，等我确认后再替换。",

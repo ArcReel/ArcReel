@@ -1,6 +1,7 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { AgentFailureError, API } from "@/api";
+import { useAppStore } from "@/stores/app-store";
 import { apiTransport } from "@/api/transport";
 import { AgentComposer } from "@/components/studio/agent/AgentComposer";
 import { useAssistantStore } from "@/stores/assistant-store";
@@ -93,6 +94,33 @@ describe("useAssistantSession", () => {
       expect(send.mock.calls[0][6]).toEqual([{ kind: "episode", episode_id: 2 }]);
       act(() => FakeSseStream.instances.at(-1)!.emit("session_title", { session_id: "session-1", title: "雨夜" }));
       expect(useAssistantStore.getState().sessions[0].title).toBe("雨夜");
+    });
+
+    it("rejects a conflicting shot and keeps compatible references and files on retry", async () => {
+      mockIdleSession();
+      const { result } = await openSession();
+      const send = vi.spyOn(API, "sendAssistantMessage").mockResolvedValue({
+        status: "accepted", session_id: "session-1", entry: null, queued_message: null,
+      });
+      const key = "demo:session-1";
+      const store = useAssistantStore.getState();
+      const episode = { kind: "episode", episode_id: 2 } as const;
+      const shot = { kind: "shot", episode_id: 2, shot_id: "S01" } as const;
+      const asset = { kind: "asset", asset_type: "scene", asset_id: "车站" } as const;
+      const conflict = { ...shot, episode_id: 1 };
+      const files = [{ attachment_id: "clip" }];
+      store.setComposerDraft(key, "保留对白");
+      for (const ref of [episode, shot, asset, conflict]) store.setComposerReference(key, ref);
+      const submit = () => result.current.sendMessage("保留对白", files, key, 2);
+      await act(async () => { expect(await submit()).toBe(false); });
+      expect(useAppStore.getState().toast?.text).toContain("第 2 集");
+      expect(send).not.toHaveBeenCalled();
+      expect(useAssistantStore.getState().composerDrafts[key].references).toContainEqual(conflict);
+      store.removeComposerReference(key, conflict);
+      await act(async () => { expect(await submit()).toBe(true); });
+      expect(send).toHaveBeenCalledExactlyOnceWith("demo", "保留对白", "session-1", files,
+        expect.any(String), undefined, [episode, shot, asset], undefined);
+      expect(useAssistantStore.getState().composerDrafts[key]).toBeUndefined();
     });
 
     it("uses the preset title immediately when sending an authoring request", async () => {
