@@ -1,5 +1,6 @@
 import type { TFunction } from "i18next";
 import { API } from "@/api";
+import { composerDraftKey } from "@/stores/assistant-store";
 import type { SessionMeta, SkillInfo } from "@/types";
 import { reportNonAbortError, voidCall } from "@/utils/async";
 import {
@@ -69,6 +70,8 @@ export function createAssistantSessionLifecycle(deps: {
   };
 
   const invalidateSession = () => {
+    const state = store.getState();
+    state.cancelAuthoring(composerDraftKey(projectAbortOwner, state.currentSessionId));
     stream.resetSessionTracking();
     sessionGeneration += 1;
     sessionAbort?.abort();
@@ -316,14 +319,14 @@ export function createAssistantSessionLifecycle(deps: {
     return () => {
       unsubscribe();
       currentProjectAbort.abort();
+      abortSessionLoad();
+      invalidateSession();
       if (projectAbort === currentProjectAbort) {
         store.setState({ refreshSkills: () => {} });
         projectAbort = null;
         projectAbortOwner = null;
         loadedSessionId = null;
       }
-      abortSessionLoad();
-      invalidateSession();
       stream.close();
     };
   };

@@ -41,7 +41,14 @@ export function draftRefKey(ref: DraftRef) {
   return `episode:${ref.episode_id}`;
 }
 
+interface AuthoringRequest {
+  prompt: string;
+  episodeId?: number;
+  title?: string;
+}
+
 interface ComposerDraft {
+  authoring?: AuthoringRequest;
   text: string;
   references: DraftRef[];
 }
@@ -110,6 +117,8 @@ interface AssistantState {
   removeQueuedMessage: (id: string) => void;
   setInput: (input: string) => void;
   setComposerDraft: (key: string, text: string) => void;
+  prefillAuthoring: (key: string, request: AuthoringRequest) => boolean;
+  cancelAuthoring: (key: string) => void;
   acceptComposerDraft: (key: string, submitted: ComposerDraft, target: string) => void;
   setComposerReference: (key: string, reference: DraftRef) => void;
   removeComposerReference: (key: string, reference: DraftRef) => void;
@@ -341,8 +350,21 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
       const next = { ...drafts };
       const references = drafts[key]?.references ?? [];
       if (!text && !references.length) delete next[key];
-      else next[key] = { text, references };
+      else next[key] = { text, references, authoring: text.trim() ? drafts[key]?.authoring : undefined };
       set({ composerDrafts: next });
+    },
+    prefillAuthoring: (key, request) => {
+      const drafts = get().composerDrafts;
+      const { text, references = [], authoring } = drafts[key] ?? { text: "" };
+      if (authoring && (authoring.prompt !== request.prompt || authoring.episodeId !== request.episodeId)) return false;
+      const next = authoring || text.includes(request.prompt) ? text : [text.trimEnd(), request.prompt].filter(Boolean).join("\n");
+      set({ composerDrafts: { ...drafts, [key]: { text: next, references, authoring: request } } });
+      return true;
+    },
+    cancelAuthoring: (key) => {
+      const drafts = get().composerDrafts;
+      const draft = drafts[key];
+      if (draft?.authoring) set({ composerDrafts: { ...drafts, [key]: { ...draft, authoring: undefined } } });
     },
     acceptComposerDraft: (key, submitted, target) => {
       const drafts = get().composerDrafts;
@@ -350,7 +372,12 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
       if (!draft) return;
       const sent = submitted.text.trimEnd();
       // 预填会去掉末尾空白再换行追加。被替换的草稿不属于本次发送。
-      if (sent && draft.text !== submitted.text && !draft.text.startsWith(`${sent}\n`)) return;
+      if (draft.authoring && draft.authoring !== submitted.authoring) return;
+      const prefix = submitted.authoring ? sent : sent + "\n";
+      if (sent && draft.text !== submitted.text && !draft.text.startsWith(prefix)) {
+        get().cancelAuthoring(key);
+        return;
+      }
       const text = draft.text.slice(sent.length).trimStart();
       const next = { ...drafts };
       delete next[key];

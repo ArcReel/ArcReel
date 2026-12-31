@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
-import { useAssistantStore } from "@/stores/assistant-store";
+import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
 import type { StudioLocation } from "../studio-location";
 
 /** 地址里的新会话草稿哨兵。 */
@@ -24,7 +24,9 @@ export function useStudioSessionRoute(
     const routeChanged = previous === null || previous.route !== location.session;
     const store = useAssistantStore.getState();
     if (routeChanged) {
-      if (location.session === NEW_SESSION) {
+      if (location.session === null && previous?.route) {
+        store.cancelAuthoring(composerDraftKey(location.project, previous.route === NEW_SESSION ? null : previous.route));
+      } else if (location.session === NEW_SESSION) {
         if (store.currentSessionId !== null || !store.isDraftSession) agent.createNewSession();
       } else if (location.session !== null) {
         void agent.switchSession(location.session);
