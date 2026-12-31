@@ -28,7 +28,7 @@ export function useStudioSessionRoute(
         store.cancelAuthoring(composerDraftKey(location.project, previous.route === NEW_SESSION ? null : previous.route));
       } else if (location.session === NEW_SESSION) {
         if (store.currentSessionId !== null || !store.isDraftSession) agent.createNewSession();
-      } else if (location.session !== null) {
+      } else if (location.session !== null && !(store.messagesLoading && store.currentSessionId === location.session)) {
         void agent.switchSession(location.session);
       }
       return;

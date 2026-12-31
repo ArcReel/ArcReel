@@ -780,12 +780,12 @@ describe("useAssistantSession", () => {
       await waitFor(() => expect(useAssistantStore.getState().currentSessionId).toBe("session-1"));
 
       await act(async () => {
-        await result.current.switchSession("session-2");
+        expect(await result.current.switchSession("session-2")).toBe(false);
       });
       expect(useAssistantStore.getState().error).toBe("会话内容加载失败，请重新选择该会话重试");
 
       await act(async () => {
-        await result.current.switchSession("session-2");
+        expect(await result.current.switchSession("session-2")).toBe(true);
       });
       expect(useAssistantStore.getState().turns).toHaveLength(1);
       expect(useAssistantStore.getState().error).toBeNull();

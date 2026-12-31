@@ -51,6 +51,7 @@ function renderStory(imported = true) {
       <ProjectSourceWorkspace>{(stage, inspector) => <>{stage}{inspector}</>}</ProjectSourceWorkspace>
     </LeaveGuardProvider>
   </StudioAgentContext.Provider></StudioContext.Provider>);
+  return context;
 }
 
 it("只在有可导入的原文时阻止离开", async () => {
@@ -75,12 +76,17 @@ it("生成故事设定时不打开会话，仍可手动填写", () => {
   expect(screen.getByRole("button", { name: "保存" })).toBeVisible();
 });
 
-it("辅助切分把剩余原文交给 Agent，手动切分仍由用户选点", async () => {
-  renderStory();
+it("辅助切分只预填新会话，手动切分仍由用户选点", async () => {
+  const context = renderStory();
   useAssistantStore.setState({ currentSessionId: "other", sending: true, sessionStatus: "running" });
   fireEvent.click(await screen.findByRole("button", { name: "辅助切分" }));
   expect(agent.createNewSession).toHaveBeenCalledOnce();
-  expect(agent.sendMessage).toHaveBeenCalledWith(expect.stringContaining("剩余整本原文"), undefined, undefined, undefined, "切分剩余原文");
+  expect(context.openSession).toHaveBeenCalledWith("new");
+  expect(useAssistantStore.getState().composerDrafts["demo:draft"]).toMatchObject({
+    text: "请从当前切分位置继续，按剧情将剩余整本原文切成独立分集，保留已有各集。",
+    authoring: { title: "切分剩余原文", episodeId: undefined },
+  });
+  expect(agent.sendMessage).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "手动在此切出一集" })).toBeDisabled();
 });
 
