@@ -206,7 +206,7 @@ async def add_builtin_model(
     if resolved_media is None:
         raise BuiltinModelError("builtin_model_media_type_required", model=model_id)
     if resolved_media not in _media_types_of(views) and not (
-        resolved_media == "decision" and endpoint_options(provider_id, resolved_media)
+        (not views or resolved_media == "decision") and endpoint_options(provider_id, resolved_media)
     ):
         raise BuiltinModelError("builtin_model_media_type_unsupported", media_type=resolved_media)
     if binding and catalog.binding_key(binding, resolved_media) is None:

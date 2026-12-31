@@ -46,7 +46,9 @@ class _FakeAudioGenerator:
         self.audio_calls: list[dict] = []
         self.versions = self
 
-    async def generate_audio_async(self, *, text, resource_id, voice_source, speed, task_id=None, target_resource=None):
+    async def generate_audio_async(
+        self, *, text, resource_id, voice_source, speed, direction=None, task_id=None, target_resource=None
+    ):
         self.target_resource = target_resource
         self.audio_calls.append(
             {

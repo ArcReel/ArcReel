@@ -1,4 +1,5 @@
 import type {
+  VoiceSourceKind,
   SingleTaskSubmission,
   TaskItem,
   TaskStats,
@@ -24,6 +25,12 @@ function videoCapabilitiesQuery(options: VideoCapabilitiesQuery): string {
   }
   return params.size > 0 ? `?${params.toString()}` : "";
 }
+
+export type VoiceSampleSelection =
+  | string
+  | { voice_source_kind: "preset"; voice: string; direction: string }
+  | { voice_source_kind: "design"; voice_description: string }
+  | { voice_source_kind: "reference"; reference_audio: File };
 
 export const generationApi = {
   async getVideoCapabilities(
@@ -60,6 +67,9 @@ export const generationApi = {
     configured: boolean;
     provider_id: string | null;
     model: string | null;
+    supported_voice_sources?: VoiceSourceKind[];
+    supports_direction?: boolean;
+    closed_voices?: boolean;
     voices: { id: string; label: string }[];
   }> {
     return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/audio-backend/voices`, {
@@ -72,22 +82,26 @@ export const generationApi = {
    * @param projectName - 项目名称
    * @param charName - 角色名称
    * @param text - 待合成文本
-   * @param voice - 音色 id
+   * @param voice - 预设音色 ID、设计描述或克隆录音
    * @enqueue
    */
   async generateCharacterVoiceSample(
     projectName: string,
     charName: string,
     text: string,
-    voice: string
+    voice: VoiceSampleSelection,
   ): Promise<SingleTaskSubmission> {
-    return apiTransport.request(
-      `/projects/${encodeURIComponent(projectName)}/characters/${encodeURIComponent(charName)}/voice-sample`,
-      {
-        method: "POST",
-        body: JSON.stringify({ text, voice }),
-      }
-    );
+    const url = `/projects/${encodeURIComponent(projectName)}/characters/${encodeURIComponent(charName)}/voice-sample`;
+    if (typeof voice !== "string" && voice.voice_source_kind === "reference") {
+      const body = new FormData();
+      body.append("voice_source_kind", "reference");
+      body.append("reference_audio", voice.reference_audio);
+      return apiTransport.request(url, { method: "POST", headers: {}, body });
+    }
+    return apiTransport.request(url, {
+      method: "POST",
+      body: JSON.stringify(typeof voice === "string" ? { text, voice } : { text, ...voice }),
+    });
   },
 
   async confirmCharacterVoiceSample(

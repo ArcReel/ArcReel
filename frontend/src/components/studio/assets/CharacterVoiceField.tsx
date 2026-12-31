@@ -154,6 +154,7 @@ export function CharacterVoiceField({
         <VoiceSampleButton
           key={JSON.stringify([projectName, name])}
           projectName={projectName}
+          voiceStyle={voiceStyle}
           characterName={name}
           busy={localBusy}
           onSaved={refresh}

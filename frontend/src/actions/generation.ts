@@ -1,4 +1,5 @@
 import { API } from "@/api";
+import type { VoiceSampleSelection } from "@/api/generation";
 import i18n from "@/i18n";
 import { useAppStore } from "@/stores/app-store";
 import type { GenerationEstimateRequest, SingleTaskSubmission } from "@/types";
@@ -103,7 +104,7 @@ export async function enqueueCharacterVoiceSample(
   projectName: string,
   name: string,
   text: string,
-  voice: string,
+  voice: VoiceSampleSelection,
 ): Promise<EnqueueResult> {
   const res = await submitSingle(
     [markResource(projectName, "voice_sample", name, "voice_sample")],

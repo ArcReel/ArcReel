@@ -10,7 +10,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from lib.backends.audio_backends.base import AudioBackend
+from lib.backends.audio_backends.base import AudioBackend, AudioCapabilities, VoiceOption
 from lib.backends.backend_assembly.assembler import load_builtin_config
 from lib.backends.backend_assembly.loaded_config import LoadedConfig
 from lib.backends.backend_assembly.specs import get_provider_spec
@@ -171,6 +171,16 @@ def _build_audio(spec: AudioAssemblySpec) -> AudioBackend:
 
 async def assemble_audio(spec: AudioAssemblySpec) -> AudioBackend:
     return await asyncio.to_thread(_build_audio, spec)
+
+
+async def voice_options(backend: AudioBackend, profile: AudioCapabilities) -> tuple[tuple[VoiceOption, ...], bool]:
+    """动态目录暂不可用时保留静态能力，仍可手填音色、设计或克隆。"""
+    if profile.supports_dynamic_voices:
+        try:
+            return tuple(await asyncio.wait_for(backend.list_voices(), timeout=10)), False
+        except Exception:
+            return profile.voices, True
+    return profile.voices, False
 
 
 async def default_narration_tts(resolver: ConfigResolver) -> tuple[ProviderModel, str, float | None, str | None]:

@@ -361,7 +361,7 @@ def _infer_endpoint_by_name(model_id: str, discovery_format: str) -> str | None:
        "gemini-image" 否则 "openai-images"（imagen 随图像家族推断，不再单独拦截）
     6) TTS 家族（tts/speech/cosyvoice）→ qwen-audio-<版本>-tts 除 Next 外走 "dashscope-speech-synthesizer"，
        qwen-tts / qwen3-tts 走 "dashscope-tts"，MiniMax 的
-       speech-<版本>-hd|turbo 走 "minimax-tts"，其余 "openai-tts"
+       speech-<版本>-hd|turbo 走 "minimax-tts"，breeze-tts 系列走 "breezeblue-tts"，其余 "openai-tts"
        （不分 discovery_format；precedence 在 text 默认之前）
     7) 默认（文本）→ discovery_format=google 走 "gemini-generate" 否则 "openai-chat"
     """
@@ -398,6 +398,8 @@ def _infer_endpoint_by_name(model_id: str, discovery_format: str) -> str | None:
         return "dashscope-kling-image"
 
     canonical = re.split(r"[/:]", lowered)[-1]
+    if canonical.startswith("breeze-tts"):
+        return "breezeblue-tts"
     if canonical.startswith("gemini-decision-"):
         return "gemini-decisions"
     if canonical.startswith(("decision-model", "agnes-sys1-", "clef-omni")):

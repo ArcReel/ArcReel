@@ -11,9 +11,11 @@
 
 import asyncio
 import logging
+from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.datastructures import UploadFile
 
 from lib.artifacts.artifact_activation import (
     active_artifact_currency_resolver,
@@ -40,7 +42,7 @@ from lib.generation.video_request_facts import (
     storyboard_duration_failure,
 )
 from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError, UnprocessableError
-from lib.infra.async_thread import run_sync_transaction
+from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.json_io import domain_error_on_value_error
 from lib.infra.path_safety import safe_exists, safe_join
 from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPES, DerivativeSheetSource, resolve_derivative_sheet_source
@@ -60,6 +62,7 @@ from lib.script.storyboard_sequence import (
 from lib.speech.narration_config import NarrationConfigError, TtsSynthesisSettings, tts_group_fields
 from lib.speech.narration_delivery import canonical_narration_text
 from lib.speech.speech_composition import SpeechMode, admit_script_unit
+from lib.speech.voice_preview import REFERENCE_MAX_BYTES, discard_voice_upload
 from lib.video_runtime.resolution import read_video_request_facts
 from server.http.auth import CurrentUser
 from server.http.i18n import Translator
@@ -71,7 +74,12 @@ from server.services.admission.image_references import (
     require_i2i_external_image_supply_if_needed,
 )
 from server.services.admission.reference_admission import require_admitted_storyboard_references
-from server.services.assets.voice_samples import install_voice_sample
+from server.services.assets.voice_samples import VOICE_SAMPLE_TEXT_MAX_LENGTH as VOICE_SAMPLE_TEXT_MAX_LENGTH
+from server.services.assets.voice_samples import (
+    VoiceSampleInput,
+    install_voice_sample,
+    voice_sample_payload,
+)
 from server.services.media.batch_submission import submit_web_task, submit_web_tasks
 from server.services.tasks.generation_context import AudioLaneRequest, resolve_generation_context
 from server.services.tasks.image_edit_tasks import (
@@ -117,11 +125,6 @@ class GenerateVideoRequest(BaseModel):
 
 class GenerateTtsRequest(BaseModel):
     script_file: str
-
-
-class GenerateVoiceSampleRequest(BaseModel):
-    text: str
-    voice: str
 
 
 class ConfirmVoiceSampleRequest(BaseModel):
@@ -482,7 +485,19 @@ async def generate_tts_batch(
     }
 
 
-VOICE_SAMPLE_TEXT_MAX_LENGTH = 200
+async def _voice_sample_input(request: Request) -> tuple[VoiceSampleInput, tuple[str, bytes] | None]:
+    try:
+        if not request.headers.get("content-type", "").startswith("multipart/form-data"):
+            return VoiceSampleInput.model_validate(await request.json()), None
+        async with request.form(max_files=1) as form:
+            fields = dict(form)
+            file = fields.pop("reference_audio", None)
+            value = VoiceSampleInput.model_validate(fields)
+            if not isinstance(file, UploadFile) or value.voice_source_kind != "reference":
+                raise BadRequestError("voice_sample_reference_invalid")
+            return value, (Path(file.filename or "").suffix.lower(), await file.read(REFERENCE_MAX_BYTES + 1))
+    except ValueError as exc:
+        raise BadRequestError("voice_sample_invalid") from exc
 
 
 @router.get("/projects/{project_name}/audio-backend/voices")
@@ -509,7 +524,19 @@ async def get_audio_backend_voices(project_name: str, _t: Translator):
         "configured": True,
         "provider_id": audio.provider_model.provider_id,
         "model": audio.backend_model,
-        "voices": [{"id": v.id, "label": _t(v.label)} for v in audio.voices],
+        "supported_voice_sources": sorted(audio.capabilities.supported_voice_sources),
+        "supports_direction": audio.capabilities.supports_direction,
+        "closed_voices": audio.capabilities.closed_voices,
+        "voices_unavailable": audio.voices_unavailable,
+        "voices": [
+            {
+                "id": v.id,
+                "label": _t(v.label)
+                if (not audio.capabilities.supports_dynamic_voices or audio.voices_unavailable)
+                else v.label,
+            }
+            for v in audio.voices
+        ],
     }
 
 
@@ -517,7 +544,7 @@ async def get_audio_backend_voices(project_name: str, _t: Translator):
 async def generate_character_voice_sample(
     project_name: str,
     name: str,
-    req: GenerateVoiceSampleRequest,
+    request: Request,
     user: CurrentUser,
     _t: Translator,
 ):
@@ -526,39 +553,40 @@ async def generate_character_voice_sample(
     生成产物是预览件，仅在 confirm 端点被显式提升为角色 reference_audio；本端点
     只负责入队，走既有 audio 生成通道（并发/限速/记账与旁白配音完全同一套）。
     """
-    text = req.text.strip()
-    voice = req.voice.strip()
-    if not text:
-        raise BadRequestError("prompt_text_empty")
-    if len(text) > VOICE_SAMPLE_TEXT_MAX_LENGTH:
-        raise BadRequestError("voice_sample_text_too_long", max_length=VOICE_SAMPLE_TEXT_MAX_LENGTH)
-    if not voice:
-        raise BadRequestError("voice_sample_voice_required")
+    req, upload = await _voice_sample_input(request)
 
-    def _sync() -> tuple[dict, str]:
+    def _sync() -> tuple[dict, str, Path]:
         pm_local = get_project_manager()
         project = pm_local.load_project(project_name)
         try:
             char_name = validate_asset_name(name)
         except ValueError as exc:
             raise BadRequestError("asset_invalid_name", name=name) from exc
-        if resolve_asset_key(project.get("characters"), char_name) is None:
+        canonical = resolve_asset_key(project.get("characters"), char_name)
+        if canonical is None:
             raise NotFoundError("character_not_found", name=char_name)
-        return project, char_name
+        return project, canonical, pm_local.get_project_path(project_name)
 
-    project, char_name = await asyncio.to_thread(_sync)
+    project, char_name, project_dir = await asyncio.to_thread(_sync)
     provider_id = await _require_audio_provider_configured(project)
 
-    spec = TaskSpec.from_request(
-        task_type="voice_sample",
-        media_type="audio",
-        resource_id=char_name,
-        prompt=text,
-        extra_payload={"voice": voice},
-        source="webui",
-    )
-    queue = get_generation_queue()
-    result = await submit_web_task(queue, project_name, user.id, spec, provider_id=provider_id)
+    payload = await voice_sample_payload(req, project["characters"][char_name], project_dir, upload)
+    result = None
+    try:
+        spec = TaskSpec.from_request(
+            task_type="voice_sample",
+            media_type="audio",
+            resource_id=char_name,
+            prompt=req.text.strip() or char_name,
+            extra_payload=payload,
+            source="webui",
+        )
+        result = await submit_web_task(get_generation_queue(), project_name, user.id, spec, provider_id=provider_id)
+    finally:
+        if (not result or not result.get("task_id") or result.get("deduped")) and (
+            staged := payload.get("reference_audio_path")
+        ):
+            await run_noninterruptible_sync(discard_voice_upload, project_dir, staged)
     return {
         **result,
         "message": _submission_message(

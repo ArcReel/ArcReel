@@ -2,16 +2,15 @@
 
 import asyncio
 import contextlib
-import logging
 from collections.abc import Awaitable, Callable, Generator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
 from sqlalchemy.exc import SQLAlchemyError
 
 from lib.artifacts.video_draft import DraftUpgradeBinding, credential_fingerprint, normalize_base_url
-from lib.backends.audio_backends.base import VoiceOption
+from lib.backends.audio_backends.base import AudioCapabilities, VoiceOption
 from lib.backends.gemini_shared import get_shared_rate_limiter
 from lib.backends.image_capabilities import (
     effective_image_quality,
@@ -41,11 +40,9 @@ from lib.project.project_manager import get_project_manager
 from lib.prompts.reference_image_numbering import ReferenceImageSlot, require_reference_image_limit
 from lib.telemetry.client import telemetry
 from lib.video_runtime.assembly import assemble_video
-from lib.video_runtime.audio import AudioRuntime, AudioTarget, assemble_audio
+from lib.video_runtime.audio import AudioRuntime, AudioTarget, assemble_audio, voice_options
 from lib.video_runtime.image_assembly import assemble_image
 from lib.video_runtime.image_resolution import ImageRuntime, ImageTarget
-
-logger = logging.getLogger(__name__)
 from lib.video_runtime.resolution import VideoRuntime, VideoTarget
 
 rate_limiter = get_shared_rate_limiter()
@@ -268,6 +265,8 @@ class AudioLaneResult:
     backend_name: str
     backend_model: str
     voices: tuple[VoiceOption, ...]
+    capabilities: AudioCapabilities = field(default_factory=AudioCapabilities)
+    voices_unavailable: bool = False
 
 
 def _lane_not_declared(lane: str, request_hint: str) -> RuntimeError:
@@ -481,25 +480,18 @@ async def resolve_generation_context(
         if audio is not None:
             audio_target = await AudioRuntime(r, capture_generation=lambda: generation).resolve(project, payload)
             audio_backend = await _audio_backend_for_target(audio_target)
-            fallback_voices = audio_backend.audio_capabilities().voices
+            profile = audio_backend.audio_capabilities()
+            voices = profile.voices
+            voices_unavailable = False
             if audio.include_voices:
-                try:
-                    resolved_voices = tuple(await asyncio.wait_for(audio_backend.list_voices(), timeout=10))
-                except Exception:
-                    logger.warning(
-                        "Failed to list dynamic voices for %s/%s; falling back to static voices",
-                        audio_target.provider_id,
-                        audio_target.model_id,
-                        exc_info=True,
-                    )
-                    resolved_voices = fallback_voices
-            else:
-                resolved_voices = fallback_voices
+                voices, voices_unavailable = await voice_options(audio_backend, profile)
             audio_result = AudioLaneResult(
                 provider_model=ProviderModel(audio_target.provider_id, audio_target.model_id),
                 backend_name=audio_backend.name,
                 backend_model=audio_backend.model,
-                voices=resolved_voices,
+                voices=voices,
+                capabilities=profile,
+                voices_unavailable=voices_unavailable,
             )
 
     if image_target is not None and image_provider_model is not None:

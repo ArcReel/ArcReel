@@ -305,3 +305,146 @@ class TestConfirmCharacterVoiceSample:
         assert pm.load_project("demo") == before
         refs_dir = project_path / "characters" / "refs_audio"
         assert not refs_dir.exists() or not any(refs_dir.iterdir())
+
+
+def _wav(seconds: int) -> bytes:
+    import io
+    import wave
+
+    data = io.BytesIO()
+    with wave.open(data, "wb") as writer:
+        writer.setparams((1, 2, 16000, 0, "NONE", "NONE"))
+        writer.writeframes(bytes(32000 * seconds))
+    return data.getvalue()
+
+
+@pytest.mark.parametrize("mode", ["design", "reference", "preset"])
+async def test_breezeblue_character_sample_through_confirmation(mode, tmp_path, monkeypatch, db_factory):
+    import base64
+
+    from arcreel_catalog_core import parse_entry
+    from lib.config.service import ConfigService
+    from server.services.tasks import generation_context, generation_tasks
+    from tests.catalog_support import catalog_of, install_catalog
+    from tests.http_capture import capture_http, only_request, request_json
+    from tests.integration.server.services.tasks.generation_tasks_support import mutate_project_json
+
+    entry = parse_entry(
+        {
+            "maker": "breezeblue",
+            "name": "breeze-tts-2",
+            "display_name": "Breeze-TTS-2",
+            "media_type": "audio",
+            "facts": {},
+        }
+    )
+    install_catalog(monkeypatch, catalog_of((entry,), {"breezeblue": (entry.key.ref,)}), app_version="1.3.0")
+    pm, path = _seed_project(tmp_path)
+    pm.add_character("demo", "小蓝", "desc", voice_style="温柔低沉")
+    mutate_project_json(path, lambda p: p.update(audio_backend="breezeblue/breeze-tts-2"))
+    app, queue = build_generation_app(monkeypatch, pm, db_factory)
+    async with db_factory() as session:
+        config = ConfigService(session)
+        await config.set_provider_config("breezeblue", "api_key", "test")
+        await config.set_provider_config("breezeblue", "base_url", "https://relay.example.com")
+        await session.commit()
+    sample = _wav(4)
+    endpoint = "/api/v1/projects/demo/characters/小蓝/voice-sample"
+    upstream = "https://relay.example.com/v1"
+    with capture_http() as http, generation_context.bind_backend_cache():
+        http.get(f"{upstream}/voices").respond(
+            200, json={"voices": [{"voice_id": "blue", "name": "Blue", "voice_type": "personal"}]}
+        )
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            caps = (await client.get("/api/v1/projects/demo/audio-backend/voices?refresh=true")).json()
+            assert caps["supported_voice_sources"] == ["design", "preset", "reference"]
+            assert caps["voices"] == [{"id": "blue", "label": "Blue · personal"}]
+            if mode == "reference":
+                route = http.post(f"{upstream}/voice-previews/clone").respond(200, json={"generated_voice_id": "trial"})
+                http.get(f"{upstream}/voice-previews/trial/stream").respond(200, content=sample)
+                response = await client.post(
+                    endpoint,
+                    data={"voice_source_kind": mode},
+                    files={"reference_audio": ("ref.wav", _wav(3), "audio/wav")},
+                )
+            elif mode == "design":
+                route = http.post(f"{upstream}/voice-previews/design").respond(
+                    200,
+                    json={
+                        "previews": [{"audio_base_64": base64.b64encode(sample).decode(), "media_type": "audio/wav"}]
+                    },
+                )
+                response = await client.post(endpoint, json={"voice_source_kind": mode, "text": "试听"})
+            else:
+                route = http.post(f"{upstream}/text-to-speech/blue").respond(200, content=sample)
+                response = await client.post(endpoint, json={"voice": "blue", "text": "试听", "direction": "温柔"})
+            assert response.status_code == 200, response.text
+            task = await queue.claim_next_task(media_type="audio")
+            assert task is not None
+            assert task["task_id"] == response.json()["task_id"]
+            result = await generation_tasks.execute_generation_task(task, claimed_provider_id="breezeblue")
+            await queue.mark_task_succeeded(task["task_id"], result=result)
+            sent = only_request(route)
+            if mode == "design":
+                assert request_json(sent)["voice_description"] == "温柔低沉"
+            elif mode == "reference":
+                assert _wav(3) in sent.content
+                assert not (path / task["payload"]["reference_audio_path"]).exists()
+            else:
+                assert request_json(sent)["instructions"] == "温柔"
+            installed = path / "characters/refs_audio/小蓝.wav"
+            assert not installed.exists()
+            confirmed = await client.post(endpoint + "/confirm", json={"task_id": task["task_id"]})
+            assert confirmed.status_code == 200
+            assert installed.read_bytes() == sample
+
+
+async def test_clone_rejects_short_upload_and_escaped_project_path(tmp_path, monkeypatch, db_factory):
+    pm, path = _seed_project(tmp_path)
+    app, queue = _build_app(monkeypatch, pm, db_factory)
+    endpoint = "/api/v1/projects/demo/characters/艾莉/voice-sample"
+    (path.parent / "secret.wav").write_bytes(_wav(4))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        short = await client.post(
+            endpoint,
+            data={"voice_source_kind": "reference"},
+            files={"reference_audio": ("ref.wav", _wav(2), "audio/wav")},
+        )
+        escaped = await client.post(
+            endpoint, json={"voice_source_kind": "reference", "reference_audio_path": "../secret.wav"}
+        )
+    assert short.status_code == escaped.status_code == 400
+    assert (await queue.list_tasks(project_name="demo"))["items"] == []
+
+
+async def test_mcp_clone_snapshots_project_file_and_releases_it_on_cancel(tmp_path, monkeypatch, db_factory):
+    from lib.config.resolver import ConfigResolver
+    from server.services.assets.voice_samples import (
+        GenerateCharacterVoiceSampleRequest,
+        generate_character_voice_sample,
+    )
+    from server.services.runtime import CallerContext, ProjectScope, Services, ToolRequest
+
+    pm, directory = _seed_project(tmp_path)
+    _, queue = _build_app(monkeypatch, pm, db_factory)
+    original = directory / "voice.wav"
+    original.write_bytes(_wav(3))
+    outcome = await generate_character_voice_sample(
+        ToolRequest(
+            GenerateCharacterVoiceSampleRequest(
+                character_name="艾莉", voice_source_kind="reference", reference_audio_path="voice.wav"
+            )
+        ),
+        ProjectScope("demo", tmp_path),
+        CallerContext("default", "mcp"),
+        Services(pm, ConfigResolver(db_factory), queue, db_factory),
+    )
+    assert outcome.value is not None
+    task = await queue.get_task(outcome.value.task_id)
+    assert task is not None
+    copy = directory / task["payload"]["reference_audio_path"]
+    assert copy != original
+    assert copy.read_bytes() == original.read_bytes()
+    await queue.cancel_task(outcome.value.task_id)
+    assert original.exists()
+    assert not copy.exists()

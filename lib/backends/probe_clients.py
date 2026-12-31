@@ -16,6 +16,7 @@ import httpx2
 
 from lib.backends.agnes_shared import agnes_base_url
 from lib.backends.artifact_download_guard import DNS_RESOLVE_TIMEOUT_SECONDS, check_destination_sync
+from lib.backends.breezeblue_shared import breezeblue_base_url, breezeblue_headers
 from lib.backends.dashscope_shared import dashscope_text_base_url
 from lib.backends.gemini_shared import (
     OFFICIAL_GOOGLE_AISTUDIO_BASE_URL,
@@ -23,6 +24,7 @@ from lib.backends.gemini_shared import (
     create_gemini_client,
     load_vertex_credentials,
 )
+from lib.backends.http_status_errors import raise_for_status_redacted
 from lib.backends.minimax_shared import minimax_text_base_url
 from lib.config.url_utils import (
     OFFICIAL_ANTHROPIC_BASE_URL,
@@ -79,6 +81,18 @@ def validate_probe_base_url(raw: str | None) -> str:
     if parsed.scheme not in ("http", "https") or not host:
         raise ProbeConfigError("connectivity_error_invalid_endpoint", error_code="invalid_endpoint")
     return cleaned
+
+
+def probe_breezeblue_connection(config: Mapping[str, str], timeout: float) -> None:
+    key = (config.get("api_key") or "").strip()
+    if not key:
+        raise ProbeConfigError("missing_credentials")
+    base = validate_probe_base_url(breezeblue_base_url(config.get("base_url")))
+    with httpx2.Client(timeout=timeout) as client:
+        response = client.get(f"{base}/models", headers=breezeblue_headers(key))
+        raise_for_status_redacted(response)
+        if not isinstance(response.json(), list):
+            raise ProbeConfigError("connectivity_error_invalid_response", error_code="invalid_endpoint")
 
 
 def resolve_builtin_openai_base_url(provider_id: str, configured: str | None) -> str:
