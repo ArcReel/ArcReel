@@ -79,7 +79,7 @@ docker compose up -d --force-recreate
 
 决策模型使用专用决策接口（Gemini Decisions、Vertex AI Decisions、OpenAI Decisions 或 SystemOne），不能直接用普通文本或对话模型代替。后台媒体评分与自动优选需要模型支持「评分题」并启用「图片输入」或「视频输入」（其中图片评估、超限视频回落联系表以及「自动」模式选型都需要启用「图片输入」）。若希望审片时直接核对视频动作与角色原声台词，优先选用同时支持「图片输入」「视频输入」和「音频输入」的模型（仅支持图片输入的模型会对视频抽取带时间戳的联系表核对画面，不核听原声）。
 
-如果「设置 → 供应商与模型 → 默认模型 → 默认决策模型」显示暂无可用模型，请按名称打开支持决策通道的内置供应商（Google · AI Studio、Google · Vertex AI、OpenAI、阿里百炼、Agnes）或兼容自定义供应商，点击「添加模型」完成添加并核对输入能力后保存。完整选型对比与配置步骤见[默认决策模型](./providers.md#decision-model)。
+如果「设置 → 供应商与模型 → 默认模型 → 默认决策模型」显示暂无可用模型，请按名称打开支持决策通道的内置供应商（Google · AI Studio、Google · Vertex AI、OpenAI、阿里百炼、Agnes）或兼容自定义供应商，点击「添加模型」完成添加并核对输入能力（如有调整再点击「保存」）。完整选型对比与配置步骤见[默认决策模型](./providers.md#decision-model)。
 
 ## 创作流程、任务与恢复 {#workflow-tasks-recovery}
 
