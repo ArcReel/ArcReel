@@ -274,7 +274,6 @@ describe("preview player", () => {
       unit_id: "U1", video_path: "U1.mp4", video_version: 1, content_version_id: null,
       is_image: false, media_duration_us: 10e6, missing_us: 0, source_duration_us: 4e6, volume: 1, hold_us: 0,
     };
-    // 512 ms 对应 32 次模拟帧回调，能精确采样两个端点、切点及四分点。
     const preview = renderPreview([], [
       { ...source, clip_id: "c1", start_us: 0, source_in_us: 2e6, fade_in_us: 0, fade_out_us: 256000,
         transition_to_next: { type, duration_us: 512000 } },
@@ -336,18 +335,23 @@ describe("preview player", () => {
 
   it("plays through both halves of a dissolve without dropping the preloaded frame during a seek", () => {
     vi.useFakeTimers();
-    const { seek, result, incoming, ready, expectMix, unmount } = dissolvePreview();
+    const { seek, result, outgoing, incoming, ready, expectMix, unmount } = dissolvePreview();
+    act(() => result.current.setPlaybackRate(2));
+    expect(incoming.playbackRate).toBe(2);
     seek(3.744);
     act(() => result.current.play());
     act(() => vi.advanceTimersByTime(16));
     expectMix(0);
+    expect(outgoing.playbackRate).toBe(2);
+    expect(incoming.playbackRate).toBe(2);
     ready(incoming, 1);
-    act(() => vi.advanceTimersByTime(128));
+    act(() => vi.advanceTimersByTime(64));
     expectMix(0.25);
     ready(incoming, 4);
     for (const weight of [0.5, 0.75, 1]) {
-      act(() => vi.advanceTimersByTime(128));
+      act(() => vi.advanceTimersByTime(64));
       expectMix(weight);
+      expect(incoming.playbackRate).toBe(2);
     }
     unmount();
   });
@@ -411,7 +415,9 @@ describe("preview player", () => {
     seek(0);
     stage.querySelector("img")!.dispatchEvent(new Event("load"));
     act(() => result.current.play());
+    act(() => result.current.setPlaybackRate(1.25));
     seek(0.1);
+    expect(elements.map(el => el.playbackRate)).toEqual([1.25, 1.25, 1.25, 1.25]);
     expect(elements.filter(el => !el.paused)).toHaveLength(4);
     expect(elements.map(el => el.currentTime)).toEqual([0.1, 1.1, 2.1, 3.1]);
     seek(0.2);
@@ -438,9 +444,61 @@ describe("preview player", () => {
     return { ...preview, video, audio: preview.elements[0] };
   }
 
+  it("restores the selected speed on the first frame of a new preview", () => {
+    const first = playingPreview();
+    act(() => first.result.current.setPlaybackRate(1.5));
+    first.unmount();
+
+    const { result, audio, video, unmount } = playingPreview();
+    expect(result.current.playbackRate).toBe(1.5);
+    expect(result.current.t).toBeCloseTo(1.024, 4);
+    expect(video.playbackRate).toBe(1.5);
+    expect(audio.playbackRate).toBe(1.5);
+    unmount();
+  });
+
+  it.each(["4", "1.5x", "invalid"])("ignores unsupported stored speed %s", (value) => {
+    localStorage.setItem("arcreel.edit.playbackRate", value);
+    const { result, video, unmount } = playingPreview();
+    expect(result.current.playbackRate).toBe(1);
+    expect(video.playbackRate).toBe(1);
+    unmount();
+  });
+
+  it("can still change speed when storage reads and writes fail", () => {
+    const fail = () => { throw new DOMException("Denied", "SecurityError"); };
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(fail);
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(fail);
+    const { result, video, audio, unmount } = playingPreview();
+    expect(result.current.playbackRate).toBe(1);
+    act(() => result.current.setPlaybackRate(0.75));
+    act(() => vi.advanceTimersByTime(16));
+    expect(result.current.t).toBeCloseTo(1.028, 4);
+    expect(video.playbackRate).toBe(0.75);
+    expect(audio.playbackRate).toBe(0.75);
+    unmount();
+  });
+
+  it("nudges narration relative to 2x and returns to the selected rate without seeking", () => {
+    const { result, video, audio, unmount } = playingPreview();
+    act(() => result.current.setPlaybackRate(2));
+    expect(video.playbackRate).toBe(2);
+    expect(audio.playbackRate).toBe(2);
+    const ahead = result.current.t + 0.1;
+    audio.currentTime = ahead;
+    act(() => vi.advanceTimersByTime(16));
+    expect(audio.playbackRate).toBeCloseTo(1.9);
+    expect(audio.currentTime).toBe(ahead);
+    audio.currentTime = result.current.t;
+    act(() => vi.advanceTimersByTime(16));
+    expect(audio.playbackRate).toBe(2);
+    unmount();
+  });
+
   it("silences narration while video is buffering and resumes at the frozen playhead", () => {
     const { result, video, audio, unmount } = playingPreview();
     expect(audio.paused).toBe(false);
+    act(() => result.current.setPlaybackRate(2));
     const frozen = result.current.t;
     Object.defineProperty(video, "readyState", { value: 2 });
     act(() => vi.advanceTimersByTime(500));
@@ -452,7 +510,8 @@ describe("preview player", () => {
     Object.defineProperty(video, "readyState", { value: 4 });
     act(() => vi.advanceTimersByTime(16));
     expect(result.current.buffering).toBe(false);
-    expect(result.current.t).toBeGreaterThan(frozen);
+    expect(result.current.t).toBeCloseTo(frozen + 0.032, 4);
+    expect(audio.playbackRate).toBe(2);
     expect(audio.paused).toBe(false);
     expect(audio.muted).toBe(false);
     expect(Math.abs(audio.currentTime - frozen)).toBeLessThan(1 / 30);
@@ -460,7 +519,8 @@ describe("preview player", () => {
   });
 
   it("applies small seeks to video and narration even during playback or a previous seek", () => {
-    const { video, audio, seek, unmount } = playingPreview();
+    const { result, video, audio, seek, unmount } = playingPreview();
+    act(() => result.current.setPlaybackRate(0.5));
     seek(1.2);
     expect.soft(video.currentTime).toBeCloseTo(3.2);
     expect.soft(audio.currentTime).toBeCloseTo(1.2);
@@ -469,6 +529,8 @@ describe("preview player", () => {
     seek(1.19);
     expect(video.currentTime).toBeCloseTo(3.19);
     expect(audio.currentTime).toBeCloseTo(1.19);
+    expect(audio.playbackRate).toBe(0.5);
+    expect(video.playbackRate).toBe(0.5);
     unmount();
   });
 

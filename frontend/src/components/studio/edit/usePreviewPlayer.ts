@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EditTimelinePreviewMedia } from "@/types/edit-timeline";
 import { audioPreload, DRIFT_RESEEK, mediaWaiting, syncAudio, type AudioPlacement } from "./audio-sync";
-import type { PlaybackRate } from "./playback-rate";
+import { readPlaybackRate, savePlaybackRate, type PlaybackRate } from "./playback-rate";
 import { findClipIndex } from "./timeline-search";
 
 /**
@@ -190,6 +190,8 @@ export interface PreviewPlayer {
   subscribeTime: (listener: (t: number) => void) => () => void;
   duration: number;
   playing: boolean;
+  playbackRate: PlaybackRate;
+  setPlaybackRate: (rate: PlaybackRate) => void;
   buffering: boolean;
   /** 当前闪白/黑场转场遮罩；直读 ref，高频 UI 请订阅 subscribeTime + getFlash。 */
   readonly flash: PreviewFlash | null;
@@ -208,6 +210,11 @@ export interface PreviewPlayer {
   toggle: () => void;
   /** 仅暂停选片时单独展示片头。时间尺和带时间码的审片链接始终预览转场。 */
   seek: (t: number, intent?: "clip") => void;
+}
+
+function setMediaRate(element: HTMLMediaElement, rate: PlaybackRate) {
+  element.defaultPlaybackRate = rate;
+  element.playbackRate = rate;
 }
 
 function silence(slot: MediaSlot) {
@@ -246,10 +253,11 @@ function takeAudioSlot(pool: AudioSlot[], key: string, placementId?: string) {
   return index < 0 ? null : pool.splice(index, 1)[0];
 }
 
-function createAudioSlot(key: string, placementId: string): AudioSlot {
+function createAudioSlot(key: string, placementId: string, playbackRate: PlaybackRate): AudioSlot {
   const element = new Audio();
   element.preload = "auto";
   element.src = key;
+  setMediaRate(element, playbackRate);
   return { key, element, generation: 0, placementId };
 }
 
@@ -262,7 +270,7 @@ function alignAudio(
   at: number,
   running: boolean,
   explicitSeek: boolean,
-  playbackRate: PlaybackRate = 1,
+  playbackRate: PlaybackRate,
 ) {
   // 旁白的 audio_path 是版本快照，素材按内容版本锁定。项目文件 URL 已包含素材版本。
   const wanted: { placement: AudioPlacement; key: string; slot: AudioSlot | null }[] = [];
@@ -283,7 +291,7 @@ function alignAudio(
   for (const slot of pool.splice(0, excess)) release(slot);
 
   for (const { placement, key, slot: cached } of wanted) {
-    const slot = cached ?? createAudioSlot(key, placement.id);
+    const slot = cached ?? createAudioSlot(key, placement.id, playbackRate);
     slot.placementId = placement.id;
     pool.push(slot);
     const { element } = slot;
@@ -325,7 +333,8 @@ export function usePreviewPlayer(
   });
   const audioPool = useRef<AudioSlot[]>([]);
   const context = useRef<AudioContext | null>(null);
-  const clock = useRef({ t: 0, playing: false, inspecting: false, last: 0, frame: 0 });
+  const [playbackRate, setRate] = useState(readPlaybackRate);
+  const clock = useRef({ playbackRate, t: 0, playing: false, inspecting: false, last: 0, frame: 0 });
   const flashRef = useRef<PreviewFlash | null>(null);
   const initialActiveIndex = findClipIndex(clips, 0);
   const activeIndexRef = useRef(initialActiveIndex);
@@ -342,6 +351,16 @@ export function usePreviewPlayer(
   const clipsRef = useRef(clips);
   const audioRef = useRef(audio);
   const durationRef = useRef(duration);
+
+  const setPlaybackRate = useCallback((rate: PlaybackRate) => {
+    clock.current.playbackRate = rate;
+    for (const slot of pool.current.values()) {
+      if ("generation" in slot) setMediaRate(slot.element, rate);
+    }
+    for (const slot of audioPool.current) setMediaRate(slot.element, rate);
+    setRate(rate);
+    savePlaybackRate(rate);
+  }, []);
 
   const updateBuffering = useCallback((next: boolean) => {
     if (bufferingRef.current === next) return;
@@ -427,6 +446,7 @@ export function usePreviewPlayer(
     const element = document.createElement("video");
     element.className = className;
     element.src = clip.url;
+    setMediaRate(element, clock.current.playbackRate);
     stage.prepend(element);
     element.playsInline = true;
     element.preload = "auto";
@@ -513,7 +533,7 @@ export function usePreviewPlayer(
           upcoming.element.currentTime = start;
         }
       }
-      alignAudio(audioPool.current, context.current, audioRef.current, audioUrl, at, running && !waiting, explicitSeek);
+      alignAudio(audioPool.current, context.current, audioRef.current, audioUrl, at, running && !waiting, explicitSeek, clock.current.playbackRate);
       return waiting;
     },
     [audioUrl, notifyTime, preloadLookaheadImages, slotFor, updateBlocked],
@@ -540,7 +560,7 @@ export function usePreviewPlayer(
       const waiting = align(state.t, true);
       updateBuffering(waiting);
       if (!waiting) {
-        state.t = Math.min(state.t + elapsed, durationRef.current);
+        state.t = Math.min(state.t + elapsed * state.playbackRate, durationRef.current);
         const list = clipsRef.current;
         const nextIdx = findClipIndex(list, state.t, activeIndexRef.current);
         activeIndexRef.current = nextIdx;
@@ -665,6 +685,8 @@ export function usePreviewPlayer(
       },
       getFlash,
       duration,
+      playbackRate,
+      setPlaybackRate,
       playing,
       buffering,
       blocked,
@@ -692,6 +714,8 @@ export function usePreviewPlayer(
       getTime,
       pause,
       play,
+      playbackRate,
+      setPlaybackRate,
       playing,
       seek,
       subscribeTime,

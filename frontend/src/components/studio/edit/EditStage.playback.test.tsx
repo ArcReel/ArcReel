@@ -499,6 +499,35 @@ describe("EditStage 60fps playback isolation", () => {
     expect(playerRef!.getTime()).toBeCloseTo(4.2, 1);
   });
 
+  it.each([
+    [2, 4],
+    [0.5, 1],
+  ] as const)("advances at %sx through video, missing tails, holds and gaps, stopping at the original end", (rate, elapsed) => {
+    setupMediaPlaybackStubs();
+    const raf = createManualRaf();
+    const { media } = buildTimelineFixture({ clipCount: 1, clipDuration: 12 });
+    Object.assign(media.schedule.clips[0], { source_duration_us: 6e6, missing_us: 2e6, hold_us: 2e6 });
+    const { result } = renderHook(() => usePreviewPlayer(media, (c) => c.video_path, [], () => null));
+    const stage = document.createElement("div");
+    result.current.attachStage(stage);
+    act(() => {
+      result.current.setPlaybackRate(rate);
+      result.current.seek(0);
+      result.current.play();
+    });
+    raf.tick(2000);
+    expect(result.current.t).toBeCloseTo(elapsed);
+    expect(stage.querySelector("video")!.playbackRate).toBe(rate);
+    for (const at of [4, 6, 8]) {
+      act(() => result.current.seek(at));
+      raf.tick(500);
+      expect(result.current.t).toBeCloseTo(at + elapsed / 4);
+    }
+    raf.tick(10000);
+    expect(result.current.t).toBe(12);
+    expect(result.current.playing).toBe(false);
+  });
+
   it.each(["load", "error"])("holds a 200ms image after a seek until %s", (event) => {
     const raf = createManualRaf();
     const { media } = buildTimelineFixture({ clipCount: 10, clipDuration: 0.2, allImages: true });
@@ -506,6 +535,7 @@ describe("EditStage 60fps playback isolation", () => {
     const stage = document.createElement("div");
     result.current.attachStage(stage);
     act(() => {
+      result.current.setPlaybackRate(2);
       result.current.seek(1);
       result.current.play();
     });
@@ -517,7 +547,7 @@ describe("EditStage 60fps playback isolation", () => {
     image.dispatchEvent(new Event(event));
     raf.tick(50);
     expect(result.current.buffering).toBe(false);
-    expect(result.current.t).toBeCloseTo(1.05);
+    expect(result.current.t).toBeCloseTo(1.1);
   });
 
   it("bounds async image preloads and cancels stale requests on seek", async () => {
