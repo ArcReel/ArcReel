@@ -247,6 +247,7 @@ export interface CreateProjectPayload {
   narration_delivery?: NarrationDelivery;
   audio_backend?: string;
   narration_voice?: string;
+  narration_direction?: string | null;
   narration_speed?: number | null;
 }
 

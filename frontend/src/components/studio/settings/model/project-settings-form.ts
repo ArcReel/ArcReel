@@ -283,6 +283,7 @@ export function deriveForm(
       delivery: (project.narration_delivery === "use_tts" ? "use_tts" : "post_production") satisfies NarrationDelivery,
       audioBackend: str(project.audio_backend),
       narrationVoice: str(project.narration_voice),
+      narrationDirection: str(project.narration_direction),
       narrationSpeed: typeof rawSpeed === "number" && Number.isFinite(rawSpeed) ? rawSpeed : null,
     },
     voiceBinding: project.character_voice_binding === "reference_audio" ? "reference_audio" : DEFAULT_CHARACTER_VOICE_BINDING,
@@ -346,6 +347,7 @@ function fullProjectPatch(
     narration_delivery: narration.delivery,
     audio_backend: narration.audioBackend || null,
     narration_voice: narration.narrationVoice.trim() || null,
+    narration_direction: narration.narrationDirection?.trim() || null,
     narration_speed: narration.narrationSpeed,
     character_voice_binding: value.voiceBinding,
     speech_rate_units_per_second: value.speechRate,
@@ -392,10 +394,12 @@ export function buildProjectPatch(
     patch.audio_backend = value.narration.audioBackend;
     patch.narration_voice = value.narration.narrationVoice.trim();
     patch.narration_speed = value.narration.narrationSpeed;
+    if (value.narration.narrationDirection?.trim()) patch.narration_direction = value.narration.narrationDirection.trim();
   } else if (!value.narration.override && saved.narration.override) {
     patch.audio_backend = null;
     delete patch.narration_voice;
     delete patch.narration_speed;
+    delete patch.narration_direction;
   }
   return patch;
 }

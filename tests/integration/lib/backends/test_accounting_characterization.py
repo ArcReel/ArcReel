@@ -53,6 +53,7 @@ from lib.backends.text_backends.base import (
 )
 from lib.backends.text_generator import TextGenerator
 from lib.backends.video_backends.gemini import GeminiVideoBackend
+from lib.backends.voice_sources import PresetVoice
 from lib.billing.ledger import Ledger
 from lib.billing.metering import Usage
 from lib.billing.multipliers import set_provider_multiplier
@@ -680,7 +681,9 @@ class TestAudioChannel:
         text = "念" * 6000 + "a" * 3000
         write_generation_targets(gen.project_path, segments=("E1S01",))
 
-        await gen.generate_audio_async(text=text, resource_id="E1S01", voice="Cherry", task_id="T-1")
+        await gen.generate_audio_async(
+            text=text, resource_id="E1S01", voice_source=PresetVoice("Cherry"), task_id="T-1"
+        )
 
         _assert_full_row(
             await acct.fetch_only_row(),
@@ -710,7 +713,7 @@ class TestAudioChannel:
         )
 
         with pytest.raises(RuntimeError):
-            await gen.generate_audio_async(text="t", resource_id="E1S01", voice="Cherry")
+            await gen.generate_audio_async(text="t", resource_id="E1S01", voice_source=PresetVoice("Cherry"))
 
         _assert_full_row(
             await acct.fetch_only_row(),

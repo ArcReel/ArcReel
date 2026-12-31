@@ -62,6 +62,42 @@ describe("MediaModelSection", () => {
     vi.spyOn(providerModels, "getCustomProviderModels").mockResolvedValue([]);
   });
 
+  it("auditions unsaved settings, refreshes personal voices and stops playback without saving", async () => {
+    const user = userEvent.setup();
+    const model = "custom-2/reader/2";
+    vi.mocked(API.getSystemConfig).mockResolvedValue({
+      options: { ...CONFIG.options, audio_backends: [model] },
+      settings: { ...CONFIG.settings, default_audio_backend: model, narration_voice: "Ada", narration_speed: 1.25 },
+    });
+    const getVoices = vi.spyOn(API, "getTtsModelCapabilities").mockResolvedValue({
+      supports_speed: true, supports_direction: true, supports_dynamic_voices: true, voices: [],
+    });
+    const pending = createDeferred<Blob>();
+    const audition = vi.spyOn(API, "auditionTts").mockReturnValue(pending.promise);
+    const save = vi.spyOn(API, "updateSystemConfig").mockResolvedValue(CONFIG);
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:audition");
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    render(<MediaModelSection />);
+    await user.type(await screen.findByLabelText("演绎指导（可选）"), "calmly");
+    await user.click(screen.getByRole("button", { name: "刷新音色列表" }));
+    await waitFor(() => expect(getVoices).toHaveBeenCalledTimes(2));
+    await user.click(screen.getByRole("button", { name: "试听" }));
+    expect(audition).toHaveBeenCalledWith({
+      provider: "custom-2", model: "reader/2", voice: "Ada", speed: 1.25, direction: "calmly", language_type: "Chinese",
+    }, expect.any(AbortSignal));
+    expect(screen.getByRole("button", { name: "正在合成" })).toBeDisabled();
+    await act(async () => pending.resolve(new Blob(["sample"])));
+    expect(play).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole("button", { name: "停止试听" }));
+    expect(pause).toHaveBeenCalledOnce();
+    expect(revoke).toHaveBeenCalledWith("blob:audition");
+    expect(save).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(save).toHaveBeenCalledWith({ narration_direction: "calmly" });
+  });
+
   it("previews the resolved decision model and saves off independently", async () => {
     const user = userEvent.setup();
     const target = {
@@ -175,7 +211,7 @@ describe("MediaModelSection", () => {
     await user.click(await screen.findByRole("button", { name: "切换到 second" }));
     await waitFor(() => expect(API.getSystemConfig).toHaveBeenCalledTimes(2));
     expect(screen.queryByText("默认文本模型")).not.toBeInTheDocument();
-    const voice = screen.getByLabelText("旁白音色 ID");
+    const voice = screen.getByLabelText("旁白音色");
     await user.clear(voice);
     await user.type(voice, "my-voice");
     await act(async () => refresh.resolve({
@@ -217,20 +253,19 @@ describe("MediaModelSection", () => {
     } as never);
     vi.spyOn(API, "getTtsModelCapabilities").mockImplementation(async (backend) => ({
       supports_speed: backend.startsWith("grok/"),
-      voices: [{ id: backend.startsWith("grok/") ? "eve" : "Cherry", label: "Voice" }],
+      voices: [{ id: backend.startsWith("grok/") ? "eve" : "Cherry", label: backend.startsWith("grok/") ? "Eve" : "芊悦" }],
     }));
     render(<MediaModelSection />);
     const audioSelect = await screen.findByRole("combobox", { name: "默认旁白配音模型" });
     await user.click(audioSelect);
     await user.click(await screen.findByRole("option", { name: /qwen3-tts-flash/ }));
-    await waitFor(() => expect(screen.getByLabelText("旁白音色 ID")).toHaveValue("Cherry"));
-    expect(screen.getByLabelText("配音语速（可选）")).toBeDisabled();
-    expect(screen.getByLabelText("配音语速（可选）")).toHaveValue(null);
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "旁白音色" })).toHaveTextContent("芊悦"));
+    expect(screen.queryByRole("spinbutton", { name: "配音语速（可选）" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
     await user.click(audioSelect);
     await user.click(await screen.findByRole("option", { name: /grok-tts/ }));
-    await waitFor(() => expect(screen.getByLabelText("旁白音色 ID")).toHaveValue("eve"));
-    expect(screen.getByLabelText("配音语速（可选）")).toHaveValue(1.4);
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "旁白音色" })).toHaveTextContent("Eve"));
+    expect(screen.getByRole("spinbutton", { name: "配音语速（可选）" })).toHaveValue(1.4);
     expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument();
   });
 
@@ -247,9 +282,9 @@ describe("MediaModelSection", () => {
     render(<MediaModelSection />);
     expect(await screen.findByRole("combobox", { name: "默认旁白配音模型" })).toHaveTextContent("relay");
     expect(screen.getByText(/已发现自定义供应商的默认音频模型/)).toBeInTheDocument();
-    const speed = screen.getByLabelText("配音语速（可选）");
+    const speed = screen.getByRole("spinbutton", { name: "配音语速（可选）" });
     expect(speed).toBeDisabled();
-    await user.type(screen.getByLabelText("旁白音色 ID"), "speaker");
+    await user.type(screen.getByLabelText("旁白音色"), "speaker");
     await user.keyboard("{Escape}");
     expect(speed).toBeEnabled();
     if (requestedSpeed !== null) await user.type(speed, String(requestedSpeed));

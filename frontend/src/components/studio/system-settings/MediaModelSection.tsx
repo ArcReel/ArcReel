@@ -34,6 +34,13 @@ import { InlineWarning } from "@/components/shared/InlineWarning";
 import { ModelLifecycleNotice } from "@/components/shared/model-config/ModelLifecycleNotice";
 import { ConfigIssueNotice } from "./ConfigIssueNotice";
 import { RecommendationNotice } from "./RecommendationNotice";
+import { NarrationSpeedField } from "@/components/shared/model-config/NarrationSpeedField";
+import {
+  NarrationDirection,
+  TtsAudition,
+  TtsVoicesStatus,
+  VoiceRefreshButton,
+} from "@/components/shared/model-config/TtsAudition";
 import { NarrationVoiceInput } from "@/components/shared/model-config/NarrationVoiceInput";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { SettingsFooter } from "@/components/studio/system-settings/SettingsBody";
@@ -65,6 +72,7 @@ const MEDIA_MODEL_KEYS = [
   "default_decision_backend",
   "narration_voice",
   "narration_speed",
+  "narration_direction",
   "video_generate_audio",
   "video_poll_timeout_seconds",
 ] as const satisfies readonly (keyof SystemConfigPatch & keyof SystemConfigSettings)[];
@@ -253,6 +261,7 @@ export function MediaModelSection() {
       if (model && model !== saved.default_audio_backend) {
         patch.narration_voice = fields.narration_voice;
         patch.narration_speed = fields.narration_speed;
+        if (fields.narration_direction) patch.narration_direction = fields.narration_direction;
       }
       const res = await API.updateSystemConfig(patch);
       useAppStore.getState().invalidateCapabilities();
@@ -278,6 +287,7 @@ export function MediaModelSection() {
           if (
             prev.default_audio_backend !== fields.default_audio_backend ||
             prev.narration_voice !== fields.narration_voice ||
+            prev.narration_direction !== fields.narration_direction ||
             prev.narration_speed !== fields.narration_speed
           ) return prev;
           return {
@@ -285,6 +295,7 @@ export function MediaModelSection() {
             default_audio_backend: latest.default_audio_backend,
             narration_voice: latest.narration_voice,
             narration_speed: latest.narration_speed,
+            narration_direction: latest.narration_direction,
           };
         });
       }
@@ -294,7 +305,16 @@ export function MediaModelSection() {
     [fetchConfig, fields, reloadCandidates, setFields],
   );
   const currentAudioBackend = fields.default_audio_backend || auto?.audio || "";
-  const capabilities = useTtsModelCapabilities(currentAudioBackend);
+  const capabilities = useTtsModelCapabilities(currentAudioBackend, (model, caps) => {
+    const first = caps.voices[0]?.id;
+    if (!first) return;
+    setFields((prev) =>
+      prev.default_audio_backend === model && prev.narration_voice === undefined
+        ? { ...prev, narration_voice: first }
+        : prev,
+    );
+  });
+  const loadingAudioVoices = Boolean(currentAudioBackend) && (capabilities === null || capabilities.refreshing);
   const audioVoices = capabilities?.voices ?? [];
   const changeAudioBackend = (backend: string) => {
     setFields((prev) => {
@@ -305,6 +325,7 @@ export function MediaModelSection() {
           default_audio_backend: backend,
           narration_voice: unit.savedValue.narration_voice,
           narration_speed: unit.savedValue.narration_speed,
+          narration_direction: unit.savedValue.narration_direction,
         };
       }
       return {
@@ -312,6 +333,7 @@ export function MediaModelSection() {
         default_audio_backend: backend,
         narration_voice: backend ? undefined : "",
         narration_speed: null,
+        narration_direction: null,
       };
     });
   };
@@ -598,46 +620,72 @@ export function MediaModelSection() {
         )}
 
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="narration-voice-input">{t("narration_voice_label")}</Label>
-          <NarrationVoiceInput
-            id="narration-voice-input"
-            aria-describedby="narration-voice-hint"
-            disabled={!currentAudioBackend}
-            value={currentNarrationVoice}
-            onChange={(narration_voice) =>
-              setFields((prev) => ({ ...prev, default_audio_backend: currentAudioBackend, narration_voice }))
-            }
-            voices={audioVoices}
-          />
+          <Label htmlFor="narration-voice-input" className="text-xs font-medium text-muted-foreground">
+            {t("narration_voice_label")}
+          </Label>
+          <div className="flex items-center gap-1.5">
+            <div className="min-w-28 flex-1">
+              <NarrationVoiceInput
+                id="narration-voice-input"
+                aria-describedby="narration-voice-hint"
+                disabled={!currentAudioBackend || capabilities?.supportedVoiceSources.includes("preset") === false}
+                value={currentNarrationVoice}
+                onChange={(narration_voice) =>
+                  setFields((prev) => ({ ...prev, default_audio_backend: currentAudioBackend, narration_voice }))
+                }
+                voices={audioVoices}
+                closedVoices={capabilities?.closedVoices}
+                loading={loadingAudioVoices}
+              />
+            </div>
+            <VoiceRefreshButton capabilities={capabilities} disabled={!currentAudioBackend} />
+          </div>
           <FieldHint id="narration-voice-hint">
-            {t(!settings.default_audio_backend && currentAudioBackend === auto?.audio && !currentNarrationVoice
-              ? "discovered_audio_model_hint"
-              : audioVoices.length > 0 ? "project_narration_voice_hint_with_voices" : "project_narration_voice_hint")}
+            {t(
+              capabilities?.supportedVoiceSources.includes("preset") === false
+                ? "tts_no_preset"
+                : !settings.default_audio_backend && currentAudioBackend === auto?.audio && !currentNarrationVoice
+                  ? "discovered_audio_model_hint"
+                  : audioVoices.length > 0
+                    ? capabilities?.closedVoices
+                      ? "narration_voice_hint_closed"
+                      : "project_narration_voice_hint_with_voices"
+                    : "project_narration_voice_hint",
+            )}
           </FieldHint>
+          <TtsVoicesStatus capabilities={capabilities} />
         </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="narration-speed-input">{t("narration_speed_label")}</Label>
-          <Input
-            id="narration-speed-input"
-            type="number"
-            disabled={!fields.default_audio_backend || !currentNarrationVoice.trim() || capabilities?.supportsSpeed === false}
-            min={0.1}
-            step={0.1}
-            aria-describedby="narration-speed-hint"
-            value={currentNarrationSpeed ?? ""}
-            onChange={(e) => {
-              const raw = e.target.value;
-              setFields((prev) => {
-                if (raw === "") return { ...prev, narration_speed: null };
-                const next = Number(raw);
-                if (!Number.isFinite(next)) return prev;
-                return { ...prev, narration_speed: next };
-              });
-            }}
-            className="w-40"
+        <NarrationSpeedField
+          id="narration-speed-input"
+          value={currentNarrationSpeed ?? null}
+          onChange={(narration_speed) => setFields((prev) => ({ ...prev, narration_speed }))}
+          capabilities={capabilities}
+          disabled={
+            !fields.default_audio_backend ||
+            (!currentNarrationVoice.trim() && !capabilities?.supportedVoiceSources.includes("prompt_only"))
+          }
+        />
+        {capabilities?.supportsDirection && (
+          <NarrationDirection
+            value={fields.narration_direction}
+            onChange={(narration_direction) =>
+              setFields((prev) => ({
+                ...prev,
+                default_audio_backend: currentAudioBackend,
+                narration_direction: narration_direction || null,
+              }))
+            }
           />
-          <FieldHint id="narration-speed-hint">{t(capabilities?.supportsSpeed === false ? "project_narration_speed_unsupported" : "narration_speed_hint")}</FieldHint>
-        </div>
+        )}
+        {currentAudioBackend && (
+          <TtsAudition
+            backend={currentAudioBackend}
+            voice={currentNarrationVoice}
+            speed={currentNarrationSpeed}
+            direction={fields.narration_direction}
+            capabilities={capabilities}
+          />
+        )}
       </ChannelCard>
 
       {options.decision && (

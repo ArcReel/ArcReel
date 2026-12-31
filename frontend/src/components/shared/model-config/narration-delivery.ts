@@ -5,14 +5,15 @@ export interface NarrationDeliveryValue {
   delivery: NarrationDelivery;
   audioBackend: string;
   narrationVoice: string;
+  narrationDirection?: string;
   narrationSpeed: number | null;
 }
 
 export type NarrationDeliveryProblem = "model" | "voice";
 
-export function narrationDeliveryProblem(value: NarrationDeliveryValue): NarrationDeliveryProblem | null {
+export function narrationDeliveryProblem(value: NarrationDeliveryValue, voiceOptional = false): NarrationDeliveryProblem | null {
   if (!value.override) return null;
   if (!value.audioBackend) return "model";
-  if (!value.narrationVoice.trim()) return "voice";
+  if (!voiceOptional && !value.narrationVoice.trim()) return "voice";
   return null;
 }

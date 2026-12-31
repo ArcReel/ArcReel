@@ -14,6 +14,7 @@ from lib.backends.audio_backends.base import AudioSynthesisRequest
 from lib.backends.gemini_shared import create_gemini_client
 from lib.backends.image_backends.base import ImageGenerationRequest, ReferenceImage
 from lib.backends.text_backends.base import TextGenerationRequest
+from lib.backends.voice_sources import PresetVoice
 from lib.config import sponsors
 from lib.custom_provider.discovery import discover_models
 from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
@@ -146,7 +147,9 @@ async def test_saved_modelgo_models_send_modelgo_requests(
         if media == "text":
             call = backend.generate(TextGenerationRequest(prompt="test"))
         elif media == "audio":
-            call = backend.synthesize(AudioSynthesisRequest(text="test", voice="male-qn-qingse", output_path=output))
+            call = backend.synthesize(
+                AudioSynthesisRequest(text="test", voice_source=PresetVoice("male-qn-qingse"), output_path=output)
+            )
         elif media == "image":
             call = backend.generate(ImageGenerationRequest(prompt="test", output_path=output, reference_images=refs))
         else:

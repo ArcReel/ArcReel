@@ -17,7 +17,7 @@ from lib.backends.audio_backends.base import (
     VoiceOption,
     audio_format_for,
 )
-from lib.backends.audio_profiles import AudioProfile, endpoint_profile
+from lib.backends.audio_profiles import AudioCapabilities, endpoint_profile
 from lib.backends.backend_runtime import submit_sdk
 from lib.backends.providers import PROVIDER_OPENAI
 from lib.backends.transport_layer import TransportLayer
@@ -60,14 +60,14 @@ class OpenAIAudioBackend:
     def capabilities(self) -> set[AudioCapability]:
         return {AudioCapability.TEXT_TO_SPEECH, AudioCapability.SPEECH_SPEED}
 
-    def _profile(self) -> AudioProfile:
+    def audio_capabilities(self) -> AudioCapabilities:
         return endpoint_profile("openai-tts", self._model, official_host=self._official_host)
 
-    def list_voices(self) -> list[VoiceOption]:
-        return list(self._profile().voices)
+    async def list_voices(self) -> list[VoiceOption]:
+        return list(self.audio_capabilities().voices)
 
     async def synthesize(self, request: AudioSynthesisRequest) -> AudioSynthesisResult:
-        self._profile().validate(request.voice, request.speed)
+        self.audio_capabilities().validate_source(request.voice_source, request.speed, request.direction)
         audio_bytes = await self._request_speech(request)
         await run_noninterruptible_sync(request.output_path.write_bytes, audio_bytes)
 

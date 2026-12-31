@@ -28,6 +28,7 @@ from lib.backends.audio_backends.dashscope_speech_synthesizer import DashScopeSp
 from lib.backends.http_status_errors import ArtifactDownloadError
 from lib.backends.providers import CallPurpose, CallStatus
 from lib.backends.text_backends.base import TextGenerationResult, merge_billed_usage
+from lib.backends.voice_sources import PresetVoice
 from lib.billing.ledger import Ledger
 from lib.billing.metering import Usage, token_usage
 from lib.db.base import utc_now
@@ -132,7 +133,9 @@ class TestSettlementDispatch:
         install_catalog(monkeypatch, catalog_of((entry,), {"dashscope": (entry.key.ref,)}))
         ledger = Ledger(session_factory=db_factory)
         backend = DashScopeSpeechSynthesizerBackend(api_key="sk", model=entry.name)
-        request = AudioSynthesisRequest(text="你好，世界", voice="longanhuan_v3.1", output_path=tmp_path / "out.wav")
+        request = AudioSynthesisRequest(
+            text="你好，世界", voice_source=PresetVoice("longanhuan_v3.1"), output_path=tmp_path / "out.wav"
+        )
         with capture_http() as http:
             url = "https://audio.example.com/out.wav"
             http.post("https://dashscope.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer").respond(

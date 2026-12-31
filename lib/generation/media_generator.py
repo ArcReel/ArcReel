@@ -28,6 +28,8 @@ from typing import TYPE_CHECKING, Any, cast
 
 from PIL import Image
 
+from lib.backends.voice_sources import PresetVoice, VoiceSource
+
 if TYPE_CHECKING:
     from arcreel_market_core.video_backend_contract import (
         VideoAudioMode,
@@ -1010,7 +1012,8 @@ class MediaGenerator:
         self,
         text: str,
         resource_id: str,
-        voice: str,
+        voice_source: VoiceSource,
+        direction: str | None = None,
         language_type: str = "Chinese",
         speed: float | None = None,
         task_id: str | None = None,
@@ -1028,7 +1031,8 @@ class MediaGenerator:
         Args:
             text: 待合成文本（旁白原文）
             resource_id: 资源 ID（segment，如 E1S01）
-            voice: 音色（如 Cherry）
+            voice_source: 本次合成的音色来源
+            direction: 可选的演绎指导
             language_type: 语种，默认 Chinese
             speed: 语速预留（同步模型忽略）
             task_id: 本次合成所属的生成任务；记账据此回指任务，直接调用（无队列任务）留空
@@ -1060,14 +1064,15 @@ class MediaGenerator:
                 task_id=task_id,
                 purpose=CallPurpose.GENERATION_TASK,
                 inputs=_ledger_inputs(
-                    voice=voice,
-                    parameters=_ledger_inputs(language_type=language_type, speed=speed),
+                    voice=voice_source.voice_id if isinstance(voice_source, PresetVoice) else None,
+                    parameters=_ledger_inputs(language_type=language_type, speed=speed, direction=direction),
                 ),
             ) as call:
                 request = AudioSynthesisRequest(
                     text=text,
                     output_path=staged_path,
-                    voice=voice,
+                    voice_source=voice_source,
+                    direction=direction,
                     language_type=language_type,
                     speed=speed,
                 )

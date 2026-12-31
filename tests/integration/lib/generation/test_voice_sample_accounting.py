@@ -6,7 +6,13 @@ from typing import ClassVar
 
 import pytest
 
-from lib.backends.audio_backends.base import AudioCapability, AudioSynthesisRequest, AudioSynthesisResult
+from lib.backends.audio_backends.base import (
+    AudioCapabilities,
+    AudioCapability,
+    AudioSynthesisRequest,
+    AudioSynthesisResult,
+)
+from lib.backends.voice_sources import PresetVoice
 from lib.billing.ledger import Ledger
 from lib.db.repositories.usage_repo import UsageRepository
 from lib.generation.media_generator import MediaGenerator
@@ -19,7 +25,10 @@ class SampleAudioBackend:
     model = "qwen3-tts-flash"
     capabilities: ClassVar[set[AudioCapability]] = {AudioCapability.TEXT_TO_SPEECH}
 
-    def list_voices(self):
+    def audio_capabilities(self):
+        return AudioCapabilities()
+
+    async def list_voices(self):
         return []
 
     async def synthesize(self, request: AudioSynthesisRequest) -> AudioSynthesisResult:
@@ -42,7 +51,7 @@ async def test_voice_sample_generation_records_long_resource_id(session_factory,
     output, version = await generator.generate_audio_async(
         text="试听文本",
         resource_id=sample_id,
-        voice="Cherry",
+        voice_source=PresetVoice("Cherry"),
         task_id=task_id,
         target_resource=("characters", character_name),
     )

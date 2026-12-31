@@ -9,6 +9,7 @@ import pytest
 from lib.backends.audio_backends import AudioCapability, AudioSynthesisRequest
 from lib.backends.audio_backends.gemini import GeminiAudioBackend
 from lib.backends.gemini_shared import aclose_gemini_client
+from lib.backends.voice_sources import PresetVoice
 from tests.http_capture import PathPrefixRewrite, capture_http, only_request, request_json
 
 _URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent"
@@ -28,7 +29,9 @@ def _field(obj: dict, snake: str):
 
 
 def _request(tmp_path, **kwargs) -> AudioSynthesisRequest:
-    return AudioSynthesisRequest(text="你好，世界", output_path=tmp_path / "out.wav", voice="Kore", **kwargs)
+    return AudioSynthesisRequest(
+        text="你好，世界", output_path=tmp_path / "out.wav", voice_source=PresetVoice("Kore"), **kwargs
+    )
 
 
 @pytest.fixture
@@ -105,7 +108,7 @@ async def test_no_audio_fails_without_writing(backend, tmp_path):
 
 async def test_declares_voices_without_speed(backend):
     assert backend.capabilities == {AudioCapability.TEXT_TO_SPEECH}
-    voices = backend.list_voices()
+    voices = await backend.list_voices()
     assert len(voices) == 30
     assert "Kore" in {v.id for v in voices}
 
@@ -120,7 +123,9 @@ async def test_declares_voices_without_speed(backend):
         ("my-relay-tts", False),
     ],
 )
-def test_voices_are_listed_only_for_confirmed_models(model: str, listed: bool):
-    ids = [v.id for v in GeminiAudioBackend(api_key="sk-test", model=model, provider_name="custom-7").list_voices()]
+async def test_voices_are_listed_only_for_confirmed_models(model: str, listed: bool):
+    ids = [
+        v.id for v in await GeminiAudioBackend(api_key="sk-test", model=model, provider_name="custom-7").list_voices()
+    ]
     assert ("Kore" in ids) is listed
     assert len(ids) == (30 if listed else 0)

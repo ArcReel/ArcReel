@@ -41,6 +41,7 @@ from lib.backends.video_backends.dashscope import (
 )
 from lib.backends.video_backends.kling_model_path import KlingModelPathVideoBackend
 from lib.backends.video_backends.vidu import ViduVideoBackend
+from lib.backends.voice_sources import PresetVoice
 from tests.fakes import bounded_poll_clock
 from tests.http_capture import capture_http
 
@@ -59,11 +60,15 @@ def _video(tmp_path: Path) -> VideoGenerationRequest:
 
 _CALLS: dict[str, Call] = {
     "dashscope-audio": lambda tmp_path: DashScopeAudioBackend(api_key="k", base_url=METADATA_BASE_URL).synthesize(
-        AudioSynthesisRequest(text="你好", output_path=tmp_path / "out.wav", voice="Cherry")
+        AudioSynthesisRequest(text="你好", output_path=tmp_path / "out.wav", voice_source=PresetVoice("Cherry"))
     ),
     "dashscope-speech-synthesizer": lambda tmp_path: DashScopeSpeechSynthesizerBackend(
         api_key="k", base_url=METADATA_BASE_URL
-    ).synthesize(AudioSynthesisRequest(text="你好", output_path=tmp_path / "out.wav", voice="longanhuan_v3.1")),
+    ).synthesize(
+        AudioSynthesisRequest(
+            text="你好", output_path=tmp_path / "out.wav", voice_source=PresetVoice("longanhuan_v3.1")
+        )
+    ),
     "agnes-image": lambda tmp_path: AgnesImageBackend(api_key="k", base_url=METADATA_BASE_URL).generate(
         _image(tmp_path)
     ),

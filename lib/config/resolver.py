@@ -18,7 +18,7 @@ from collections.abc import AsyncGenerator, Mapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_catalog_core import REASONING_EFFORTS, DurationConstraints
-from lib.backends.audio_profiles import AudioProfile
+from lib.backends.audio_profiles import AudioCapabilities
 from lib.backends.input_limits import InputLimit
 from lib.backends.providers import is_custom_provider
 from lib.capabilities.kernel import video_bucket_unmet
@@ -590,7 +590,7 @@ class ConfigResolver:
         async with self._open_session() as (_session, svc):
             return await self._resolve_video_generate_audio_from_project(svc, project)
 
-    async def audio_model_profile(self, provider: str, model: str) -> AudioProfile:
+    async def audio_model_profile(self, provider: str, model: str) -> AudioCapabilities:
         from lib.config.tts import builtin_audio_profile, model_profile
 
         if not is_custom_provider(provider):
@@ -620,22 +620,25 @@ class ConfigResolver:
                         "narration_delivery": USE_TTS,
                         "audio_backend": backend,
                         "narration_voice": saved.get("narration_voice"),
+                        "narration_direction": saved.get("narration_direction"),
                         "narration_speed": saved.get("narration_speed") or None,
                     }
                 )
         if validate_profile:
             profile = await self.audio_model_profile(settings.provider_id, settings.model_id)
-            profile.validate(settings.voice, settings.speed)
+            profile.validate(settings.voice, settings.speed, settings.direction)
         return settings
 
-    async def narration_defaults(self) -> tuple[str, float | None]:
-        """返回全局默认旁白音色与配音语速。"""
+    async def narration_defaults(self) -> tuple[str, float | None, str | None]:
+        """返回全局默认旁白音色、语速和演绎指导。"""
         async with self._open_session() as (_session, svc):
             settings = await svc.get_all_settings()
             if not settings.get("default_audio_backend"):
-                return "", None
-            return settings.get("narration_voice", "").strip(), svc.parse_narration_speed(
-                settings.get("narration_speed", "")
+                return "", None, None
+            return (
+                settings.get("narration_voice", "").strip(),
+                svc.parse_narration_speed(settings.get("narration_speed", "")),
+                settings.get("narration_direction") or None,
             )
 
     async def provider_config(self, provider_id: str) -> dict[str, str]:

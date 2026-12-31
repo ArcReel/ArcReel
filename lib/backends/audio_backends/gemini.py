@@ -18,7 +18,7 @@ from lib.backends.audio_backends.base import (
     AudioSynthesisResult,
     VoiceOption,
 )
-from lib.backends.audio_profiles import AudioProfile, endpoint_profile
+from lib.backends.audio_profiles import AudioCapabilities, endpoint_profile
 from lib.backends.backend_runtime import submit_sdk
 from lib.backends.gemini_shared import GEMINI_TRANSPORT_ERRORS, create_gemini_client
 from lib.backends.providers import is_custom_provider
@@ -102,14 +102,14 @@ class GeminiAudioBackend:
     def capabilities(self) -> set[AudioCapability]:
         return {AudioCapability.TEXT_TO_SPEECH}
 
-    def _profile(self) -> AudioProfile:
+    def audio_capabilities(self) -> AudioCapabilities:
         return endpoint_profile("gemini-tts", self._model, custom_provider=is_custom_provider(self.name))
 
-    def list_voices(self) -> list[VoiceOption]:
-        return list(self._profile().voices)
+    async def list_voices(self) -> list[VoiceOption]:
+        return list(self.audio_capabilities().voices)
 
     async def synthesize(self, request: AudioSynthesisRequest) -> AudioSynthesisResult:
-        self._profile().validate(request.voice, None)
+        self.audio_capabilities().validate_source(request.voice_source, request.speed, request.direction)
         if request.speed is not None:
             logger.debug("Gemini TTS 不支持语速参数 speed=%s，已忽略", request.speed)
         data, mime_type, usage = await self._request_speech(request)

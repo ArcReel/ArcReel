@@ -4,7 +4,10 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { ModelLifecycleNotices } from "@/components/shared/model-config/ModelLifecycleNotice";
-import { NarrationDeliveryFields } from "@/components/shared/model-config/NarrationDeliveryFields";
+import {
+  NarrationDeliveryFields,
+  switchNarrationOverride,
+} from "@/components/shared/model-config/NarrationDeliveryFields";
 import type { NarrationDeliveryValue } from "@/components/shared/model-config/narration-delivery";
 import type { CharacterVoiceBinding, NarrationDefaultsResponse } from "@/types";
 import type { ModelCapabilities } from "@/hooks/useModelCapabilities";
@@ -84,7 +87,26 @@ export function ProjectVoiceCard({
     <div className="flex flex-col gap-3">
       <TabHeader title={t("project_settings_tab_voice")} />
 
-      <SettingsBlock title={t("project_narration_delivery_title")}>
+      <SettingsBlock
+        title={t("project_narration_delivery_title")}
+        aside={
+          value.narration.delivery === "use_tts" ? (
+            <SegmentedControl<"inherit" | "override">
+              label={t("project_tts_source_label")}
+              value={value.narration.override ? "override" : "inherit"}
+              options={[
+                { value: "inherit", label: t("project_tts_inherit") },
+                { value: "override", label: t("project_tts_override") },
+              ]}
+              onChange={(next) =>
+                handleNarrationChange(
+                  switchNarrationOverride(value.narration, narrationDefaults, next === "override"),
+                )
+              }
+            />
+          ) : undefined
+        }
+      >
         <NarrationDeliveryFields
           defaults={narrationDefaults}
           value={value.narration}
@@ -93,6 +115,7 @@ export function ProjectVoiceCard({
           providerNames={providerNames}
           modelNames={modelNames}
           lifecycle={lifecycle}
+          hideSourceToggle
         />
       </SettingsBlock>
 

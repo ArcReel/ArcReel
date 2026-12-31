@@ -502,7 +502,7 @@ async def get_audio_backend_voices(project_name: str, _t: Translator):
         project_name,
         None,
         project=project,
-        audio=AudioLaneRequest(),
+        audio=AudioLaneRequest(include_voices=True),
     )
     audio = ctx.audio
     return {

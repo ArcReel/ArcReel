@@ -28,7 +28,7 @@ from lib.backends.audio_backends.base import (
     AudioSynthesisResult,
     VoiceOption,
 )
-from lib.backends.audio_profiles import endpoint_profile
+from lib.backends.audio_profiles import AudioCapabilities, endpoint_profile
 from lib.backends.backend_runtime import (
     SYNC_SUBMIT_TIMEOUT_SECONDS,
     should_retry_signed_download,
@@ -95,12 +95,14 @@ class DashScopeAudioBackend:
     def capabilities(self) -> set[AudioCapability]:
         return {AudioCapability.TEXT_TO_SPEECH}
 
-    def list_voices(self) -> list[VoiceOption]:
-        return list(endpoint_profile("dashscope-tts", self._model).voices)
+    def audio_capabilities(self) -> AudioCapabilities:
+        return endpoint_profile("dashscope-tts", self._model)
+
+    async def list_voices(self) -> list[VoiceOption]:
+        return list(self.audio_capabilities().voices)
 
     def _synthesis_input(self, request: AudioSynthesisRequest) -> dict[str, Any]:
         """请求体 ``input`` 段。multimodal 端点只收文本、音色与语种。"""
-        endpoint_profile("dashscope-tts", self._model).validate(request.voice, None)
         if request.speed is not None:
             logger.debug("DashScope 同步 TTS 不支持语速参数 speed=%s，已忽略", request.speed)
         return {
@@ -114,6 +116,7 @@ class DashScopeAudioBackend:
         return None, None, None
 
     async def synthesize(self, request: AudioSynthesisRequest) -> AudioSynthesisResult:
+        self.audio_capabilities().validate_source(request.voice_source, request.speed, request.direction)
         response = await self._request_synthesis(request)
         input_tokens, audio_output_tokens, billed_characters = self._usage(response)
         await self._download_audio(extract_audio_url(response), request.output_path)

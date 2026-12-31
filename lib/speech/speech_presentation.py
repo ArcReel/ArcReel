@@ -202,6 +202,9 @@ class SpeechPresentation:
             "cues": [cue.to_dict() for cue in self.subtitles],
         }
 
+    def subtitles_srt(self) -> str:
+        return _serialize_cues(self.subtitles, separator=",")
+
     def subtitles_webvtt(self) -> str:
         return subtitles_webvtt(self.subtitles)
 
@@ -327,29 +330,33 @@ def _media_dict(media: PresentationMedia) -> dict[str, object]:
 
 
 def subtitles_webvtt(cues: tuple[SubtitleCue, ...]) -> str:
-    lines = ["WEBVTT", ""]
+    return "WEBVTT\n\n" + _serialize_cues(cues, separator=".")
+
+
+def _serialize_cues(cues: tuple[SubtitleCue, ...], *, separator: str) -> str:
+    lines: list[str] = []
     for index, cue in enumerate(cues, start=1):
         lines.extend(
             (
                 str(index),
-                f"{_vtt_timestamp(cue.start_microseconds)} --> {_vtt_timestamp(cue.end_microseconds)}",
-                _webvtt_cue_text(cue.text),
+                f"{_cue_timestamp(cue.start_microseconds, separator)} --> {_cue_timestamp(cue.end_microseconds, separator)}",
+                _cue_text(cue.text),
                 "",
             )
         )
     return "\n".join(lines)
 
 
-def _webvtt_cue_text(text: str) -> str:
+def _cue_text(text: str) -> str:
     return "\n".join(line for line in text.split("\n") if line.strip())
 
 
-def _vtt_timestamp(microseconds: int) -> str:
+def _cue_timestamp(microseconds: int, separator: str) -> str:
     milliseconds = microseconds // 1_000
     hours, remainder = divmod(milliseconds, 3_600_000)
     minutes, remainder = divmod(remainder, 60_000)
     seconds, millis = divmod(remainder, 1_000)
-    return f"{hours:02d}:{minutes:02d}:{seconds:02d}.{millis:03d}"
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d}{separator}{millis:03d}"
 
 
 __all__ = [

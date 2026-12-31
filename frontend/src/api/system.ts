@@ -7,6 +7,7 @@ import type {
   GetSystemVersionResponse,
   NarrationDefaultsResponse,
   TtsModelCapabilitiesResponse,
+  TtsAuditionRequest,
   ModelCandidatesResponse,
   ExternalLinkEvent,
   OnboardingEvent,
@@ -79,6 +80,17 @@ export const systemApi = {
     options: { signal?: AbortSignal } = {},
   ): Promise<NarrationDefaultsResponse> {
     return apiTransport.request("/system/global-narration-settings", { signal: options.signal });
+  },
+
+  async auditionTts(draft: TtsAuditionRequest, signal: AbortSignal): Promise<Blob> {
+    const response = await fetch(`${API_BASE}/system/tts-audition`, withAuth({
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(draft),
+      signal,
+    }));
+    await throwIfNotOk(response, `HTTP ${response.status}`);
+    return response.blob();
   },
 
   async getTtsModelCapabilities(

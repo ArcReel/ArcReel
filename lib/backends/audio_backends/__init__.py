@@ -2,19 +2,35 @@
 
 from lib.backends.audio_backends.base import (
     AudioBackend,
+    AudioCapabilities,
     AudioCapability,
+    AudioReferenceClip,
     AudioSynthesisRequest,
     AudioSynthesisResult,
+    DesignedVoice,
+    PresetVoice,
+    PromptDrivenAudio,
+    ReferenceVoice,
     VoiceOption,
+    VoiceSource,
+    VoiceSourceKind,
 )
 from lib.backends.audio_backends.registry import create_backend, register_backend
 
 __all__ = [
     "AudioBackend",
+    "AudioCapabilities",
     "AudioCapability",
+    "AudioReferenceClip",
     "AudioSynthesisRequest",
     "AudioSynthesisResult",
+    "DesignedVoice",
+    "PresetVoice",
+    "PromptDrivenAudio",
+    "ReferenceVoice",
     "VoiceOption",
+    "VoiceSource",
+    "VoiceSourceKind",
     "create_backend",
     "register_backend",
 ]

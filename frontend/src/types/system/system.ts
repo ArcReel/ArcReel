@@ -12,6 +12,7 @@ export interface SystemConfigSettings {
   default_audio_backend?: string;
   default_decision_backend?: string;
   narration_voice?: string;
+  narration_direction?: string | null;
   narration_speed?: number | null;
   video_generate_audio: boolean;
   video_poll_timeout_seconds: number;
@@ -48,6 +49,7 @@ export interface SystemConfigOptions {
 export interface NarrationDefaultsResponse {
   audio_backend: string | null;
   narration_voice: string;
+  narration_direction?: string | null;
   narration_speed: number | null;
 }
 
@@ -56,7 +58,29 @@ export interface TtsVoiceOption {
   label: string;
 }
 
+export type VoiceSourceKind = "preset" | "design" | "reference" | "prompt_only";
+
+export interface TtsAuditionRequest {
+  provider: string;
+  model: string;
+  voice?: string;
+  speed?: number;
+  direction?: string;
+  text?: string;
+  language_type?: string;
+}
+
 export interface TtsModelCapabilitiesResponse {
+  supported_voice_sources?: VoiceSourceKind[];
+  supports_dynamic_voices?: boolean;
+  closed_voices?: boolean;
+  speed_bounds?: [number, number] | null;
+  supports_direction?: boolean;
+  supports_paralinguistic_tags?: boolean;
+  max_reference_audio_count?: number;
+  reference_transcript_required?: boolean;
+  supports_narration_tts?: boolean;
+  voices_unavailable?: boolean;
   supports_speed: boolean;
   voices: TtsVoiceOption[];
 }
@@ -163,6 +187,7 @@ export interface SystemConfigPatch {
   default_audio_backend?: string;
   default_decision_backend?: string;
   narration_voice?: string;
+  narration_direction?: string | null;
   narration_speed?: number | null;
   video_generate_audio?: boolean;
   video_poll_timeout_seconds?: number;

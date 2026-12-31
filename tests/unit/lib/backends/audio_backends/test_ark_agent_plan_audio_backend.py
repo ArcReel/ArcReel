@@ -15,6 +15,7 @@ from lib.backends.backend_assembly.loaded_config import LoadedConfig
 from lib.backends.backend_assembly.specs import builtin_model_spec
 from lib.backends.builtin_endpoints import PROVIDER_ONLY_ENDPOINTS
 from lib.backends.endpoint_prefill import infer_builtin_endpoint
+from lib.backends.voice_sources import PresetVoice
 from lib.billing.call_failure import classify_call_failure
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.i18n import SUPPORTED_LOCALES
@@ -52,7 +53,9 @@ async def test_assembled_backend_posts_to_the_plan_tts_url_with_the_plan_key(tmp
             return_value=httpx2.Response(200, text=body, headers={"Content-Type": "application/json"})
         )
         result = await _backend({"api_key": "plan-key"}).synthesize(
-            AudioSynthesisRequest(text="你好", output_path=tmp_path / "o.wav", voice="zh_female_vv_uranus_bigtts")
+            AudioSynthesisRequest(
+                text="你好", output_path=tmp_path / "o.wav", voice_source=PresetVoice("zh_female_vv_uranus_bigtts")
+            )
         )
     submitted = only_request(route)
     assert (submitted.headers["X-Api-Key"], submitted.headers["X-Api-Resource-Id"]) == ("plan-key", "seed-tts-2.0")
@@ -80,7 +83,9 @@ async def test_read_timeout_retries_three_times_and_retains_classification_witho
             side_effect=httpx2.ReadTimeout("upstream-private-message plan-key")
         )
         with pytest.raises(BadGatewayError) as caught:
-            await backend.synthesize(AudioSynthesisRequest(text="你好", output_path=tmp_path / "o.wav", voice="v"))
+            await backend.synthesize(
+                AudioSynthesisRequest(text="你好", output_path=tmp_path / "o.wav", voice_source=PresetVoice("v"))
+            )
     assert route.call_count == 3
     assert classify_call_failure(caught.value).error_code == "timeout"
     diagnostics = "".join(traceback.format_exception(caught.value))
@@ -89,10 +94,10 @@ async def test_read_timeout_retries_three_times_and_retains_classification_witho
     assert not (tmp_path / "o.wav").exists()
 
 
-def test_declares_speed_and_a_voice_list_with_translated_labels():
+async def test_declares_speed_and_a_voice_list_with_translated_labels():
     backend = _backend({"api_key": "plan-key"})
     assert backend.capabilities == {AudioCapability.TEXT_TO_SPEECH, AudioCapability.SPEECH_SPEED}
-    voices = backend.list_voices()
+    voices = await backend.list_voices()
     assert voices[0].id == "zh_female_vv_uranus_bigtts"
     assert all(voice.id.endswith("_uranus_bigtts") for voice in voices)
     for locale in SUPPORTED_LOCALES:

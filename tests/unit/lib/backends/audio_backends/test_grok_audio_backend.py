@@ -1,5 +1,6 @@
 """内置 grok 供应商的语音合成：经实际装配路径发出的 ``POST /v1/tts`` 请求，capture_http() 在 transport 层捕获。"""
 
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from lib.backends.backend_assembly.loaded_config import LoadedConfig
 from lib.backends.backend_assembly.specs import builtin_model_spec
 from lib.backends.builtin_endpoints import PROVIDER_ONLY_ENDPOINTS
 from lib.backends.endpoint_prefill import infer_builtin_endpoint
+from lib.backends.voice_sources import PresetVoice
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.generation.task_failure import render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
@@ -40,7 +42,7 @@ def _audio(body: bytes = b"RIFFwave", content_type: str = "audio/wav") -> httpx2
 
 
 def _request(tmp_path: Path, *, name: str = "o.wav", text: str = "你好世界", **kwargs) -> AudioSynthesisRequest:
-    return AudioSynthesisRequest(text=text, output_path=tmp_path / name, voice="eve", **kwargs)
+    return AudioSynthesisRequest(text=text, output_path=tmp_path / name, voice_source=PresetVoice("eve"), **kwargs)
 
 
 async def test_assembled_backend_sends_the_documented_request_without_a_model(tmp_path: Path):
@@ -134,19 +136,34 @@ async def test_out_of_range_speed_fails_before_any_billed_request(tmp_path: Path
 
 
 async def test_unknown_voice_is_rejected_before_submission(tmp_path: Path):
-    request = _request(tmp_path)
-    request.voice = "outside-the-grok-list"
+    request = replace(_request(tmp_path), voice_source=PresetVoice("outside-the-grok-list"))
     with capture_http(), pytest.raises(UnprocessableError, match="narration_tts_voice_invalid"):
         await _backend().synthesize(request)
 
 
-def test_declares_speed_and_the_official_voice_list():
+async def test_declares_speed_and_the_official_voice_list():
     backend = _backend()
     assert backend.capabilities == {AudioCapability.TEXT_TO_SPEECH, AudioCapability.SPEECH_SPEED}
-    voices = {voice.id: voice.label for voice in backend.list_voices()}
-    assert len(voices) == 28
-    assert voices["eve"] == "Eve"
-    assert {"ara", "rex", "sal", "leo", "carina", "naksh", "aurora", "liora"} <= set(voices)
+    static = {voice.id: voice.label for voice in backend.audio_capabilities().voices}
+    assert len(static) == 28
+    assert static["eve"] == "Eve"
+    assert {"ara", "rex", "sal", "leo", "carina", "naksh", "aurora", "liora"} <= set(static)
+
+    with capture_http() as router:
+        route = router.get("https://api.x.ai/v1/tts/voices").mock(
+            return_value=httpx2.Response(
+                200,
+                json={
+                    "voices": [
+                        {"voice_id": "eve", "name": "Eve", "description": "Warm and conversational"},
+                        {"voice_id": "leo", "name": "Leo"},
+                    ]
+                },
+            )
+        )
+        dynamic = {voice.id: voice.label for voice in await backend.list_voices()}
+    assert only_request(route).headers["Authorization"] == "Bearer xai-key"
+    assert dynamic == {"eve": "Eve · Warm and conversational", "leo": "Leo"}
 
 
 async def test_read_timeout_is_retried_up_to_three_attempts(tmp_path: Path, poll_clock):
@@ -166,7 +183,9 @@ async def test_explicit_server_error_is_retried(tmp_path: Path, poll_clock):
 
 
 async def test_write_failure_does_not_synthesize_again(tmp_path: Path):
-    request = AudioSynthesisRequest(text="x", output_path=tmp_path / "missing" / "o.wav", voice="eve")
+    request = AudioSynthesisRequest(
+        text="x", output_path=tmp_path / "missing" / "o.wav", voice_source=PresetVoice("eve")
+    )
     with capture_http() as router:
         route = router.post(_TTS_URL).mock(return_value=_audio())
         with pytest.raises(FileNotFoundError):

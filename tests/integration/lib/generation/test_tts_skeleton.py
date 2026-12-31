@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from lib.artifacts.version_manager import VersionManager
 from lib.backends.audio_backends.base import AudioCapability, AudioSynthesisResult
+from lib.backends.voice_sources import PresetVoice
 from lib.billing.metering import Usage
 from lib.db.base import Base
 from lib.db.models.api_call import ApiCall
@@ -69,7 +70,7 @@ class TestGenerateAudioAsync:
 
         gen._audio_backend.synthesize = _overwrite_then_fail
         with pytest.raises(type(failure)):
-            await gen.generate_audio_async(text="new", resource_id="E1S04", voice="Cherry")
+            await gen.generate_audio_async(text="new", resource_id="E1S04", voice_source=PresetVoice("Cherry"))
 
         assert formal.read_bytes() == b"paid-old-audio"
         assert list(formal.parent.iterdir()) == [formal]
@@ -106,7 +107,7 @@ class TestGenerateAudioAsync:
             await gen.generate_audio_async(
                 text="new text",
                 resource_id="E1S07",
-                voice="Cherry",
+                voice_source=PresetVoice("Cherry"),
                 commit_staged=_commit,
             )
 
@@ -132,7 +133,7 @@ class TestGenerateAudioAsync:
         output_path, version = await gen.generate_audio_async(
             text="late text",
             resource_id="E1S08",
-            voice="Cherry",
+            voice_source=PresetVoice("Cherry"),
             commit_staged=_commit,
         )
 

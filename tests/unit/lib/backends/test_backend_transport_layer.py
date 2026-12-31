@@ -57,6 +57,7 @@ from lib.backends.video_backends.kling import KlingVideoBackend
 from lib.backends.video_backends.kling_model_path import KlingModelPathVideoBackend
 from lib.backends.video_backends.openai import OpenAIVideoBackend
 from lib.backends.video_backends.vidu import ViduVideoBackend
+from lib.backends.voice_sources import PresetVoice
 from tests.fakes import bounded_poll_clock
 from tests.http_capture import PathPrefixRewrite, capture_http
 
@@ -78,7 +79,7 @@ def _video(tmp_path: Path) -> VideoGenerationRequest:
 
 
 def _speech(tmp_path: Path, voice: str = "Cherry") -> AudioSynthesisRequest:
-    return AudioSynthesisRequest(text="你好", output_path=tmp_path / "out.wav", voice=voice)
+    return AudioSynthesisRequest(text="你好", output_path=tmp_path / "out.wav", voice_source=PresetVoice(voice))
 
 
 _CALLS: dict[str, Call] = {

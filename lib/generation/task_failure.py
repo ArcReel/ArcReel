@@ -158,6 +158,7 @@ FAILURE_CODE_KEYS: dict[str, str] = {
     **{code: code for code in VIDEO_REQUEST_FACTS_FAILURE_CODES},
     **{code: code for code in PROVIDER_ASSET_FAILURE_CODES},
     "provider_unsupported_media": "task_fail_provider_unsupported_media",
+    "narration_tts_direction_unsupported": "narration_tts_direction_unsupported",
     "narration_tts_voice_invalid": "narration_tts_voice_invalid",
     "narration_tts_voice_required": "narration_tts_voice_required",
     "narration_tts_speed_invalid": "narration_tts_speed_invalid",

@@ -77,6 +77,7 @@ AGENT_PROJECT_SETTINGS = (
     "audio_backend",
     "narration_delivery",
     "narration_voice",
+    "narration_direction",
     "narration_speed",
     "character_voice_binding",
     *PROJECT_BACKEND_FIELDS,
@@ -90,6 +91,7 @@ _NULLABLE_STRING_FIELDS = frozenset(
         "style_template_id",
         "audio_backend",
         "narration_voice",
+        "narration_direction",
     }
 )
 

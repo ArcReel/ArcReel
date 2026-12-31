@@ -46,10 +46,16 @@ class _FakeAudioGenerator:
         self.audio_calls: list[dict] = []
         self.versions = self
 
-    async def generate_audio_async(self, *, text, resource_id, voice, speed, task_id=None, target_resource=None):
+    async def generate_audio_async(self, *, text, resource_id, voice_source, speed, task_id=None, target_resource=None):
         self.target_resource = target_resource
         self.audio_calls.append(
-            {"text": text, "resource_id": resource_id, "voice": voice, "speed": speed, "task_id": task_id}
+            {
+                "text": text,
+                "resource_id": resource_id,
+                "voice": voice_source.voice_id,
+                "speed": speed,
+                "task_id": task_id,
+            }
         )
         path = self._project_path / resource_relative_path("audio", resource_id)
         await write_backend_output(path, self._content)

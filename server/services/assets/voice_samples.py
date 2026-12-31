@@ -14,6 +14,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from lib.artifacts.formal_write import project_metadata_lock
+from lib.backends.voice_sources import PresetVoice
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.resolver import NoAvailableProviderError
 from lib.generation.asset_admission import AssetResourceBusy, AssetTarget, idle_asset_write
@@ -88,10 +89,11 @@ async def generate_character_voice_sample(
 ) -> ToolOutcome[GenerateCharacterVoiceSampleResult]:
     value = request.value
     text = value.text.strip()
-    voice = value.voice.strip()
     if not text:
         return tool_problem("试听台词文本不能为空", code="prompt_text_empty")
-    if not voice:
+    try:
+        voice = PresetVoice(value.voice).voice_id
+    except ValueError:
         return tool_problem(
             "音色 ID 不能为空；请先调用 get_model_capabilities(media_type='audio') 查询可用音色",
             code="voice_sample_voice_required",

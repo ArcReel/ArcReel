@@ -17,15 +17,17 @@ from lib.backends.audio_backends.base import (
     VoiceOption,
     audio_format_for,
 )
-from lib.backends.audio_profiles import endpoint_profile
+from lib.backends.audio_profiles import AudioCapabilities, endpoint_profile
 from lib.backends.backend_runtime import submit_post
 from lib.backends.grok_shared import resolve_grok_api_key
+from lib.backends.http_status_errors import raise_for_status_redacted
 from lib.backends.providers import PROVIDER_GROK
 from lib.infra.async_thread import run_noninterruptible_sync
 
 logger = logging.getLogger(__name__)
 
 _TTS_URL = "https://api.x.ai/v1/tts"
+_VOICES_URL = "https://api.x.ai/v1/tts/voices"
 
 DEFAULT_MODEL = "grok-tts"
 
@@ -81,11 +83,35 @@ class GrokAudioBackend:
     def capabilities(self) -> set[AudioCapability]:
         return {AudioCapability.TEXT_TO_SPEECH, AudioCapability.SPEECH_SPEED}
 
-    def list_voices(self) -> list[VoiceOption]:
-        return list(endpoint_profile("grok-tts", self._model).voices)
+    def audio_capabilities(self) -> AudioCapabilities:
+        return endpoint_profile("grok-tts", self._model)
+
+    async def list_voices(self) -> list[VoiceOption]:
+        async with artifact_http_client(timeout=10.0) as client:
+            resp = await client.get(_VOICES_URL, headers={"Authorization": f"Bearer {self._api_key}"})
+        raise_for_status_redacted(resp)
+        payload = resp.json()
+        raw_voices = payload.get("voices") if isinstance(payload, dict) else None
+        if not isinstance(raw_voices, list):
+            return list(self.audio_capabilities().voices)
+        options: dict[str, VoiceOption] = {}
+        for item in raw_voices:
+            if not isinstance(item, dict):
+                continue
+            voice_id = item.get("voice_id")
+            if not isinstance(voice_id, str) or not voice_id.strip():
+                continue
+            name = item.get("name")
+            description = item.get("description")
+            parts = [
+                name.strip() if isinstance(name, str) and name.strip() else voice_id.capitalize(),
+                description.strip() if isinstance(description, str) and description.strip() else None,
+            ]
+            options[voice_id] = VoiceOption(id=voice_id, label=" · ".join(p for p in parts if p))
+        return list(options.values()) or list(self.audio_capabilities().voices)
 
     async def synthesize(self, request: AudioSynthesisRequest) -> AudioSynthesisResult:
-        endpoint_profile("grok-tts", self._model).validate(request.voice, request.speed)
+        self.audio_capabilities().validate_source(request.voice_source, request.speed, request.direction)
         audio = await self._request_speech(request)
         await run_noninterruptible_sync(request.output_path.write_bytes, audio)
         logger.info("xAI 语音合成完成: %s", request.output_path)

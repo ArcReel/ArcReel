@@ -21,9 +21,9 @@ https://help.aliyun.com/zh/model-studio/regions 。
 
 from typing import Any
 
-from lib.backends.audio_backends.base import AudioCapability, AudioSynthesisRequest, VoiceOption, audio_format_for
+from lib.backends.audio_backends.base import AudioCapability, AudioSynthesisRequest, audio_format_for
 from lib.backends.audio_backends.dashscope import DashScopeAudioBackend
-from lib.backends.audio_profiles import endpoint_profile
+from lib.backends.audio_profiles import AudioCapabilities, endpoint_profile
 from lib.backends.audio_profiles import voices_for_model as voices_for_model
 from lib.backends.backend_runtime import SYNC_SUBMIT_TIMEOUT_SECONDS
 from lib.backends.transport_layer import TransportLayer
@@ -69,8 +69,8 @@ class DashScopeSpeechSynthesizerBackend(DashScopeAudioBackend):
     def capabilities(self) -> set[AudioCapability]:
         return {AudioCapability.TEXT_TO_SPEECH, AudioCapability.SPEECH_SPEED}
 
-    def list_voices(self) -> list[VoiceOption]:
-        return list(endpoint_profile("dashscope-speech-synthesizer", self._model).voices)
+    def audio_capabilities(self) -> AudioCapabilities:
+        return endpoint_profile("dashscope-speech-synthesizer", self._model)
 
     def _synthesis_input(self, request: AudioSynthesisRequest) -> dict[str, Any]:
         body: dict[str, Any] = {
@@ -79,7 +79,6 @@ class DashScopeSpeechSynthesizerBackend(DashScopeAudioBackend):
             "format": audio_format_for(request.output_path, _SUPPORTED_FORMATS),
             "sample_rate": _SAMPLE_RATE,
         }
-        endpoint_profile("dashscope-speech-synthesizer", self._model).validate(request.voice, request.speed)
         if request.speed is not None:
             body["rate"] = request.speed
         return body

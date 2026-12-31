@@ -93,6 +93,7 @@ class PresentationBundleService:
                 json.dumps(subtitle_value, ensure_ascii=False, indent=2) + "\n",
             )
             archive.writestr("subtitles.vtt", subtitle_webvtt)
+            archive.writestr("subtitles.srt", presentation.subtitles_srt())
 
 
 def _selected_path(project_path: Path, relative_path: str) -> Path:

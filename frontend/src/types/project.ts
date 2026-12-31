@@ -208,6 +208,7 @@ export interface ProjectData {
   narration_delivery?: NarrationDelivery;
   audio_backend?: string | null;
   narration_voice?: string | null;
+  narration_direction?: string | null;
   narration_speed?: number | null;
   source_language?: string | null;
   speech_rate_units_per_second?: number | null;

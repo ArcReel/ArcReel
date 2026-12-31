@@ -112,6 +112,8 @@ sidebar_position: 6
 
 ArcReel 支持阿里百炼（Qwen TTS 与 qwen-audio TTS）、MiniMax、Gemini（AI Studio 与 Vertex AI）、Grok、火山方舟 Agent Plan（豆包语音合成模型 2.0）及兼容的自定义 TTS 接口。
 
+- **试听旁白**。在全局默认模型或项目设置的「配音」中，选择音色后点击「试听」。试听采用当前未保存的设置，不会创建项目任务。供应商可能收取合成费用。支持演绎指导的模型可填写语气或节奏，支持动态音色的模型可刷新音色列表。
+- **旁白与字幕**。旁白中的 `[叹气]`、`[笑]`、`(laugh)` 等事件标签会原样交给语音模型，实际效果取决于模型。字幕预览与可编辑下载包中的 JSON、WebVTT 和 SRT 字幕会省略这些标签，保留普通括号注释。
 - **音色列表**。下拉框只列出官方确认适用于该精确型号的常用音色。未列出音色时，百炼、MiniMax、方舟 Agent Plan 和自定义供应商仍可手填自定义音色 ID（如复刻音色），切换默认 TTS 模型时会清空配音语速并重置为新模型的首个建议音色。
 - **语速范围**。阿里百炼 qwen-audio 端点与火山方舟 Agent Plan 豆包 2.0 端点支持 `0.5` 到 `2.0` 倍速，Grok TTS 支持 `0.7` 到 `1.5` 倍速。超出范围的任务会在提交前拒绝，不产生费用。
 - **百炼端点区分**。Qwen TTS（`qwen3-tts`）与 qwen-audio TTS（`qwen-audio-3.0-tts`、`qwen-audio-3.1-tts`）分别使用独立端点，两者音色不通用，且 qwen-audio 各型号音色各自独立。ArcReel 为 qwen-audio 的 Flash 和 Plus 型号预填语音合成端点，遇到 `qwen-audio-3.1-tts-next` 等 Next 型号时留空，自动同步会跳过这些型号。

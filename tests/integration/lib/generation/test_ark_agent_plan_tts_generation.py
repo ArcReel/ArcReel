@@ -17,6 +17,7 @@ import pytest
 from arcreel_catalog_core import parse_entry
 from lib.backends.audio_backends.ark_agent_plan import ArkAgentPlanAudioBackend
 from lib.backends.builtin_endpoints import builtin_model_endpoint
+from lib.backends.voice_sources import PresetVoice
 from lib.billing.ledger import Ledger
 from lib.catalog import query
 from lib.db.repositories.usage_repo import UsageRepository
@@ -128,7 +129,7 @@ async def test_successful_synthesis_becomes_a_version_and_records_billed_charact
         output, version = await generator.generate_audio_async(
             text="你好世界",
             resource_id=resource_id,
-            voice="zh_female_vv_uranus_bigtts",
+            voice_source=PresetVoice("zh_female_vv_uranus_bigtts"),
             task_id=_TASK_ID,
             target_resource=target,
         )
@@ -195,7 +196,7 @@ async def test_incomplete_stream_records_a_failed_call_and_keeps_no_version(
             await generator.generate_audio_async(
                 text="你好世界",
                 resource_id=resource_id,
-                voice="zh_female_vv_uranus_bigtts",
+                voice_source=PresetVoice("zh_female_vv_uranus_bigtts"),
                 task_id=_TASK_ID,
                 target_resource=target,
             )
@@ -238,7 +239,7 @@ async def test_unreachable_service_fails_with_a_localized_reason_and_keeps_no_ve
         await generator.generate_audio_async(
             text="你好世界",
             resource_id=resource_id,
-            voice="zh_female_vv_uranus_bigtts",
+            voice_source=PresetVoice("zh_female_vv_uranus_bigtts"),
             task_id=_TASK_ID,
             target_resource=target,
         )

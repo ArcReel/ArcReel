@@ -175,6 +175,7 @@ _TASK_FAILURE_ACTIONS: dict[str, GenerationAction] = {
     "video_kling_api_key_required": GenerationAction.CONFIGURE_PROVIDER,
     "image_seedream_edits_unavailable": GenerationAction.CONFIGURE_PROVIDER,
     "provider_unsupported_media": GenerationAction.CONFIGURE_PROVIDER,
+    "narration_tts_direction_unsupported": GenerationAction.FIX_INPUT,
     "narration_tts_voice_invalid": GenerationAction.FIX_INPUT,
     "narration_tts_voice_required": GenerationAction.FIX_INPUT,
     "narration_tts_speed_invalid": GenerationAction.FIX_INPUT,
