@@ -268,6 +268,7 @@ it("图片与视频共用分组跳过列表，批量样片与正片分别报价�
   vi.spyOn(API, "getVideoCapabilities").mockResolvedValue({
     provider_id: "kling", model: "kling-4.5-preview", supported_durations: [5, 10], max_duration: 10,
     first_frame: true, last_frame: true, max_reference_images: null, source: "registry", voice_consistency: "none",
+    supports_reference_audio: false, supports_reference_audio_with_end_frame: false,
     duration_constraints: { resolution: "480p", uses_reference_images: false, allowed: [5, 10], excluded: {} },
     draft: { supported: true, can_upgrade: true, trigger: "resolution", draft_resolutions: ["480p"],
       upgrade_resolutions: ["1080p"], ttl_hours: 336 },

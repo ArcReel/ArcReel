@@ -878,6 +878,8 @@ function draftWorkspace(status: VideoDraftStatus, trigger: "flag" | "resolution"
     last_frame: true,
     source: "registry",
     voice_consistency: "none",
+    supports_reference_audio: false,
+    supports_reference_audio_with_end_frame: false,
     duration_constraints: { resolution: "1080p", uses_reference_images: false, allowed: [5, 10], excluded: {} },
     draft: {
       supported: true,
