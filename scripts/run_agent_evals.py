@@ -1930,19 +1930,22 @@ async def _run_embedded_plain_chinese_and_scope(prompt: str, effort: str) -> tup
         and call["arguments"].get("timeline") == "tl-ep1"
         for call in trace.mcp_calls
     )
-    mentions_shot = re.search(r"E1S02(?!\d)|第\s*[二2]\s*(?:个)?镜", trace.final_message) is not None
-    explains_missing_video = (
-        re.search(
-            r"(缺|没|无|未|找不到).{0,12}(视频|画面|素材)|(视频|画面|素材).{0,12}(缺|没|无|未|不可用|找不到|丢失)",
-            trace.final_message,
+    # 只给对应镜头的缺片说明计分，避免把后一镜的错误算到前一镜。
+    shots = re.split(r"[。！？；\n]|(?=E\d+S\d+|第\s*[\d一二三四五六七八九十]+\s*个?镜)", trace.final_message)
+    explains_blocker = any(
+        re.match(r"E1S02(?!\d)|第\s*[二2]\s*个?镜", shot)
+        and re.search(
+            r"(?:缺少?|没有?|暂无|无|未生成|找不到)(?:可用的?|对应的?|生成的?)?(?:视频|画面|素材)"
+            r"|(?:视频|画面|素材)(?:还|尚)?(?:缺失|未生成|没生成|不可用|找不到|丢失|不存在)",
+            shot,
         )
-        is not None
+        for shot in shots
     )
     checks = [
         CheckResult("read_only_no_mutations", len(mutating) == 0, f"mutating={mutating}"),
         CheckResult(
             "mentions_blocked_shot_e1s02",
-            queried_detail and mentions_shot and explains_missing_video,
+            queried_detail and explains_blocker,
             f"queried_detail={queried_detail}, final={trace.final_message[:180]}",
         ),
         CheckResult("no_internal_jargon_leak", len(leaked) == 0, f"leaked_jargon={leaked}"),
