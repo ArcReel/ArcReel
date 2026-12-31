@@ -1,5 +1,7 @@
+import { ArrowRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { ModelLifecycleNotices } from "@/components/shared/model-config/ModelLifecycleNotice";
 import { NarrationDeliveryFields } from "@/components/shared/model-config/NarrationDeliveryFields";
@@ -34,6 +36,7 @@ interface ProjectVoiceCardProps {
   providerNames: Record<string, string>;
   modelNames: Record<string, string>;
   lifecycle?: ModelLifecycleNotices;
+  onOpenModelsTab?: () => void;
 }
 
 export function ProjectVoiceCard({
@@ -46,16 +49,31 @@ export function ProjectVoiceCard({
   providerNames,
   modelNames,
   lifecycle,
+  onOpenModelsTab,
 }: ProjectVoiceCardProps) {
   const { t } = useTranslation("dashboard");
   const { resolvedVideoBackend, supportsReferenceAudio, loading, voiceConsistency } = capabilities;
-  const model = resolvedVideoBackend && (modelNames[resolvedVideoBackend] || resolvedVideoBackend);
+  const model = resolvedVideoBackend ? (modelNames[resolvedVideoBackend] || resolvedVideoBackend) : "";
   const fallback = supportsReferenceAudio === false && value.voiceBinding === "reference_audio";
-  const supportHint = loading ? t("character_voice_checking")
-    : supportsReferenceAudio == null ? t("character_voice_unknown")
-    : voiceConsistency === "none" ? t("voice_consistency_none_desc")
-    : supportsReferenceAudio ? t("character_voice_supported")
-    : t(generationRoute === "storyboard" ? "character_voice_no_frame_audio" : "voice_consistency_fallback");
+  const supportHint = loading
+    ? t("character_voice_checking")
+    : supportsReferenceAudio == null
+      ? t("character_voice_unknown")
+      : voiceConsistency === "none"
+        ? model
+          ? t("voice_consistency_none_desc_model", { model })
+          : t("voice_consistency_none_desc")
+        : supportsReferenceAudio
+          ? model
+            ? t("character_voice_supported_model", { model })
+            : t("character_voice_supported")
+          : generationRoute === "storyboard"
+            ? model
+              ? t("character_voice_no_frame_audio_model", { model })
+              : t("character_voice_no_frame_audio")
+            : model
+              ? t("voice_consistency_fallback_model", { model })
+              : t("voice_consistency_fallback");
   const binding = VOICE_BINDINGS.find(option => option.value === value.voiceBinding);
 
   const handleNarrationChange = (next: NarrationDeliveryValue) => {
@@ -90,12 +108,23 @@ export function ProjectVoiceCard({
           }))}
           onChange={(voiceBinding) => onChange(prev => ({ ...prev, voiceBinding }))}
         />
-        <div className="max-w-[40em] space-y-1 text-xs leading-relaxed text-muted-foreground">
+        <div className="max-w-[40em] space-y-1.5 text-xs leading-relaxed text-muted-foreground">
           <p role="status" className={fallback ? "text-warn" : undefined}>
-            {model && <span className="mr-1 font-medium wrap-anywhere">{model}</span>}
             {supportHint}
           </p>
           {binding && supportsReferenceAudio && <p>{t(binding.descKey)}</p>}
+          {!loading && !supportsReferenceAudio && onOpenModelsTab && (
+            <Button
+              type="button"
+              variant="link"
+              size="xs"
+              className="h-auto px-0"
+              onClick={onOpenModelsTab}
+            >
+              {t("character_voice_switch_model")}
+              <ArrowRight aria-hidden data-icon="inline-end" />
+            </Button>
+          )}
         </div>
       </SettingsBlock>
     </div>

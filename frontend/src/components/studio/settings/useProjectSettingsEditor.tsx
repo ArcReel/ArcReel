@@ -127,6 +127,7 @@ interface EditorOptions {
   source: ProjectSettingsForm;
   allowNavigation: (to: string) => boolean;
   refresh: () => Promise<ProjectSettingsForm | null>;
+  onOpenModelsTab?: () => void;
 }
 
 export interface ProjectSettingsEditor {
@@ -144,6 +145,7 @@ export function useProjectSettingsEditor({
   source,
   allowNavigation,
   refresh,
+  onOpenModelsTab,
 }: EditorOptions): ProjectSettingsEditor {
   const { t, i18n } = useTranslation("dashboard");
   const { globals } = context;
@@ -370,6 +372,7 @@ export function useProjectSettingsEditor({
             providerNames={providerNames}
             modelNames={modelNames}
             lifecycle={candidates?.lifecycle}
+            onOpenModelsTab={onOpenModelsTab}
           />
         );
       case "models":
