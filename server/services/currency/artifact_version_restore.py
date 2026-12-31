@@ -1,6 +1,7 @@
 """Typed media-version restore coordinated with script and Artifact Manifest state."""
 
 from collections.abc import Callable, Mapping
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from lib.artifacts.artifact_version_provenance import (
     parse_typed_media_version_target,
     uploaded_video_version_basis,
 )
+from lib.artifacts.formal_write import formal_write_transaction
 from lib.artifacts.version_manager import PreparedMedia, VersionManager
 from lib.infra.api_errors import NotFoundError
 from lib.infra.content_digest import sha256_file
@@ -53,6 +55,12 @@ class UploadedVideoRestoreTarget:
     episode: int
     script_file: str
     created_at: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class RestoreThumbnail:
+    relative_path: str
+    staged: Path | None
 
 
 def get_typed_media_restore_target(
@@ -101,6 +109,7 @@ def restore_typed_media_version(
     artifact_path: str,
     target: TypedMediaRestoreTarget | UploadedVideoRestoreTarget | None = None,
     prepared: PreparedMedia | None = None,
+    thumbnail: RestoreThumbnail | None = None,
 ) -> dict[str, Any]:
     """Restore the selected media, script, version pointer and Manifest together."""
 
@@ -153,16 +162,25 @@ def restore_typed_media_version(
                 basis=basis,
             )
 
-        restored.append(
-            versions.restore_version(
-                resource_type,
-                resource_id,
-                version,
-                current_file,
-                on_restore=_register,
-                prepared=prepared,
+        with ExitStack() as stack:
+            if thumbnail is not None:
+                thumbnail_file = project_path / thumbnail.relative_path
+                stack.enter_context(formal_write_transaction(thumbnail_file))
+                if thumbnail.staged is None:
+                    thumbnail_file.unlink(missing_ok=True)
+                else:
+                    thumbnail.staged.replace(thumbnail_file)
+
+            restored.append(
+                versions.restore_version(
+                    resource_type,
+                    resource_id,
+                    version,
+                    current_file,
+                    on_restore=_register,
+                    prepared=prepared,
+                )
             )
-        )
 
     with project_manager.locked_episode_script(
         project_name,
@@ -177,6 +195,7 @@ def restore_typed_media_version(
             resource_id=resource_id,
             artifact_path=artifact_path,
             created_at=resolved.created_at,
+            thumb_rel=thumbnail.relative_path if thumbnail and thumbnail.staged else None,
         )
 
     if not restored:
@@ -192,13 +211,14 @@ def _apply_restored_asset(
     resource_id: str,
     artifact_path: str,
     created_at: str | None,
+    thumb_rel: str | None,
 ) -> None:
     if resource_type == "reference_videos":
         apply_unit_video_assets(
             script,
             resource_id,
             video_uri=None,
-            thumb_rel=None,
+            thumb_rel=thumb_rel,
             generated_at=created_at,
         )
         return
@@ -223,11 +243,12 @@ def _apply_restored_asset(
     else:
         assets["video_clip"] = artifact_path
         assets["video_uri"] = None
-        assets["video_thumbnail"] = None
+        assets["video_thumbnail"] = thumb_rel
     project_manager.update_scene_status(item)
 
 
 __all__ = [
+    "RestoreThumbnail",
     "TypedMediaRestoreTarget",
     "UploadedVideoRestoreTarget",
     "get_typed_media_restore_target",

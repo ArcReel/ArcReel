@@ -7,10 +7,12 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from lib.artifacts.artifact_activation import ArtifactCurrencyResolver
 from lib.artifacts.artifact_manifest import (
@@ -27,13 +29,14 @@ from lib.artifacts.visual_artifact_provenance import (
     build_storyboard_image_visual_basis,
 )
 from lib.generation.result_sink import CandidateSelection
+from lib.infra.ffmpeg import FfmpegUnavailableError
 from lib.project.project_manager import ProjectManager
 from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.episodes import shot_status
 from server.routers.projects import versions
 from tests.auth_deps import AUTH_DEPENDENCIES
-from tests.factories import add_typed_video_version
+from tests.factories import add_typed_video_version, make_test_video
 from tests.fakes import bind_session_factory, use_project_manager
 
 
@@ -335,8 +338,16 @@ def test_storyboard_cross_episode_sync_orphan_and_transient_sibling_io(tmp_path,
     assert pm.load_script("demo", "episode_2.json")["segments"][0]["generated_assets"]["storyboard_image"] is None
 
 
+@pytest.mark.parametrize(
+    ("resource_type", "resource_id", "items", "thumb_rel"),
+    [
+        ("videos", "E1S01", "segments", "thumbnails/scene_E1S01.jpg"),
+        ("reference_videos", "E1U1", "video_units", "reference_videos/thumbnails/E1U1.jpg"),
+    ],
+)
+@pytest.mark.parametrize("extraction", ["success", "failed", "unavailable"])
 def test_typed_video_and_reference_video_restore_clears_stale_uri_and_preserves_legacy_signature(
-    tmp_path, monkeypatch, db_factory
+    tmp_path, monkeypatch, db_factory, resource_type, resource_id, items, thumb_rel, extraction
 ):
     pm, project_path = _create_project(
         tmp_path,
@@ -374,42 +385,78 @@ def test_typed_video_and_reference_video_restore_clears_stale_uri_and_preserves_
             }
         },
     )
-    sb_thumb = project_path / "thumbnails" / "scene_E1S01.jpg"
-    sb_thumb.parent.mkdir(parents=True, exist_ok=True)
-    sb_thumb.write_bytes(b"jpg")
-    ref_thumb = project_path / "reference_videos" / "thumbnails" / "E1U1.jpg"
-    ref_thumb.parent.mkdir(parents=True, exist_ok=True)
-    ref_thumb.write_bytes(b"jpg")
+    thumb = project_path / thumb_rel
+    thumb.parent.mkdir(parents=True, exist_ok=True)
+    thumb.write_bytes(b"stale")
+    historical = tmp_path / "historical.mp4"
+    make_test_video(historical)
+    add_typed_video_version(project_path, resource_type, resource_id, content=historical.read_bytes())
+    add_typed_video_version(project_path, resource_type, resource_id, content=b"current")
 
-    add_typed_video_version(project_path, "videos", "E1S01")
-    add_typed_video_version(project_path, "reference_videos", "E1U1")
+    if extraction == "failed":
+        monkeypatch.setattr("lib.infra.thumbnail.run_with_deadline", AsyncMock(side_effect=OSError("failed")))
+    elif extraction == "unavailable":
+        monkeypatch.setattr("lib.infra.thumbnail.ffmpeg_executable", Mock(side_effect=FfmpegUnavailableError))
 
     with _make_client(monkeypatch, pm, db_factory) as client:
-        v_resp = client.post("/api/v1/projects/demo/versions/videos/E1S01/restore/1")
-        assert v_resp.status_code == 200
-        assert v_resp.json()["asset_fingerprints"]["thumbnails/scene_E1S01.jpg"] == 0
+        response = client.post(f"/api/v1/projects/demo/versions/{resource_type}/{resource_id}/restore/1")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["current_version"] == 1
+    assert (project_path / body["file_path"]).read_bytes() == historical.read_bytes()
+    assets = pm.load_script("demo", "episode_1.json")[items][0]["generated_assets"]
+    if resource_type == "reference_videos":
+        assert "video_uri" not in assets
+        assert assets["source_signature"] == "signature-of-current-product"
+    else:
+        assert assets["video_uri"] is None
 
-        r_resp = client.post("/api/v1/projects/demo/versions/reference_videos/E1U1/restore/1")
-        assert r_resp.status_code == 200
-        assert r_resp.json()["asset_fingerprints"]["reference_videos/thumbnails/E1U1.jpg"] == 0
+    fingerprint = body["asset_fingerprints"][thumb_rel]
+    if extraction == "success":
+        assert assets["video_thumbnail"] == thumb_rel
+        assert fingerprint == thumb.stat().st_mtime_ns > 0
+        with Image.open(thumb) as image:
+            assert image.format == "JPEG"
+            assert image.size == (64, 64)
+    else:
+        assert fingerprint == 0
+        assert not thumb.exists()
+        if resource_type == "reference_videos":
+            assert "video_thumbnail" not in assets
+        else:
+            assert assets["video_thumbnail"] is None
 
-    assert not sb_thumb.exists()
-    assert not ref_thumb.exists()
-    script = pm.load_script("demo", "episode_1.json")
-    v_ga = script["segments"][0]["generated_assets"]
-    assert v_ga["video_uri"] is None
-    assert v_ga["video_thumbnail"] is None
-    r_ga = script["video_units"][0]["generated_assets"]
-    assert "video_uri" not in r_ga
-    assert "video_thumbnail" not in r_ga
-    assert r_ga["source_signature"] == "signature-of-current-product"
+
+def test_video_restore_rolls_back_thumbnail_on_manifest_failure(tmp_path, monkeypatch, db_factory):
+    pm, root = _create_project(
+        tmp_path,
+        scripts={"episode_1.json": {"episode": 1, "content_mode": "narration", "segments": [{"segment_id": "E1S01"}]}},
+    )
+    video = tmp_path / "historical.mp4"
+    make_test_video(video)
+    add_typed_video_version(root, "videos", "E1S01", content=video.read_bytes())
+    add_typed_video_version(root, "videos", "E1S01", content=b"current")
+    thumb = root / "thumbnails" / "scene_E1S01.jpg"
+    thumb.parent.mkdir(parents=True, exist_ok=True)
+    thumb.write_bytes(b"current thumbnail")
+
+    with (
+        _make_client(monkeypatch, pm, db_factory) as client,
+        patch.object(
+            ArtifactManifest, "register_descriptor_transactionally", side_effect=RuntimeError("manifest failed")
+        ),
+        pytest.raises(RuntimeError, match="manifest failed"),
+    ):
+        client.post("/api/v1/projects/demo/versions/videos/E1S01/restore/1")
+
+    assert thumb.read_bytes() == b"current thumbnail"
+    assert list(thumb.parent.iterdir()) == [thumb]
+    assert (root / "videos" / "scene_E1S01.mp4").read_bytes() == b"current"
+    assert VersionManager(root).get_current_version("videos", "E1S01") == 2
 
 
 def test_reselect_video_retries_missing_measurement(tmp_path, monkeypatch, db_factory):
-    from unittest.mock import patch
-
     from lib.infra.media_probe import MediaProbeError
-    from tests.factories import make_test_video
 
     pm, root = _create_project(
         tmp_path,
