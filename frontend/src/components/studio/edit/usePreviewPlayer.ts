@@ -153,9 +153,21 @@ function transitionAt(list: PreviewClip[], index: number, at: number) {
   return { outgoing, incoming, progress };
 }
 
-function alignPicture(slot: PictureSlot, clip: PreviewClip, at: number, running: boolean, explicit: boolean, active: boolean, blocked: (value: boolean) => void) {
+function alignPicture(
+  slot: PictureSlot,
+  clip: PreviewClip,
+  at: number,
+  running: boolean,
+  explicit: boolean,
+  active: boolean,
+  blocked: (value: boolean) => void,
+  playbackRate: PlaybackRate,
+) {
   if (!("generation" in slot)) return false;
   const video = slot.element;
+  if (Math.abs(video.playbackRate - playbackRate) > 1e-3 || video.defaultPlaybackRate !== playbackRate) {
+    setMediaRate(video, playbackRate);
+  }
   pictureReady(slot); // 改写 currentTime 前记录已有的画面。
   // 与导出一致：叠化借用入点前和出点后的素材，越界或定格时延用边界帧。
   const source = clip.sourceIn + at - clip.start;
@@ -163,7 +175,7 @@ function alignPicture(slot: PictureSlot, clip: PreviewClip, at: number, running:
   const limit = at >= clip.end && clip.end === clip.holdStart ? clip.mediaDuration : end;
   const moving = source >= 0 && source < limit;
   const target = moving ? source : source < 0 ? 0 : Math.max(0, limit - FRAME);
-  const tolerance = explicit ? 0 : running && moving ? DRIFT_RESEEK : FRAME / 2;
+  const tolerance = explicit ? 0 : running && moving ? DRIFT_RESEEK * playbackRate : FRAME / 2;
   if (Math.abs(video.currentTime - target) > tolerance && (explicit || !video.seeking)) video.currentTime = target;
   video.volume = active ? Math.min(Math.max(clip.volume * fadeOpacity(clip, at), 0), 1) : 0;
   if (!running || !moving) {
@@ -495,7 +507,16 @@ export function usePreviewPlayer(
           }
           continue;
         }
-        waiting = alignPicture(slot, clip, at, running && !imageWaiting, explicitSeek, clip === current, updateBlocked) || waiting;
+        waiting = alignPicture(
+          slot,
+          clip,
+          at,
+          running && !imageWaiting,
+          explicitSeek,
+          clip === current,
+          updateBlocked,
+          clock.current.playbackRate,
+        ) || waiting;
       }
       if (base) {
         base.element.style.zIndex = "0";

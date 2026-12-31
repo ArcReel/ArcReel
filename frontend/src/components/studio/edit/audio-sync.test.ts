@@ -495,6 +495,19 @@ describe("preview player", () => {
     unmount();
   });
 
+  it("reapplies selected speed and scales video drift reseek threshold at 2x", () => {
+    const { result, video, unmount } = playingPreview();
+    act(() => result.current.setPlaybackRate(2));
+    video.playbackRate = 1;
+    const withinWallClockTolerance = 2 + result.current.t + 0.4;
+    video.currentTime = withinWallClockTolerance;
+    act(() => vi.advanceTimersByTime(16));
+    expect(video.playbackRate).toBe(2);
+    expect(video.defaultPlaybackRate).toBe(2);
+    expect(video.currentTime).toBe(withinWallClockTolerance);
+    unmount();
+  });
+
   it("silences narration while video is buffering and resumes at the frozen playhead", () => {
     const { result, video, audio, unmount } = playingPreview();
     expect(audio.paused).toBe(false);
