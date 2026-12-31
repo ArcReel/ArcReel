@@ -43,7 +43,6 @@ interface LeaveRequest extends ConfirmLeaveOptions {
 }
 
 interface RequestLeaveOptions extends ConfirmLeaveOptions {
-  to?: string;
   fromHistory?: boolean;
 }
 
@@ -102,10 +101,8 @@ export function LeaveGuardProvider({ children }: { children: ReactNode }) {
   const unitsRef = useRef(new Map<string, RegisteredUnit>());
   const passingRef = useRef(false);
   const settlingRef = useRef(new Map<string, number>());
-  const releasingPopRef = useRef(false);
   const pendingLeaveRef = useRef<PendingLeave | null>(null);
   const requestGenRef = useRef(0);
-  const lastUrlRef = useRef("");
   const [request, setRequest] = useState<LeaveRequest | null>(null);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -115,8 +112,8 @@ export function LeaveGuardProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const dirtyUnitIds = useCallback(
-    (to?: string) => leavingUnits(to).flatMap(([id, unit]) => (unit.dirty ? [id] : [])),
+  const needsProtection = useCallback(
+    (to?: string) => leavingUnits(to).some(([, unit]) => unit.dirty || unit.saving),
     [leavingUnits],
   );
 
@@ -220,10 +217,7 @@ export function LeaveGuardProvider({ children }: { children: ReactNode }) {
 
   const aroundNav = useCallback<AroundNavHandler>(
     (go, to, options) => {
-      const navigate = () => {
-        go(to, options);
-        lastUrlRef.current = currentUrl();
-      };
+      const navigate = () => go(to, options);
       if (isSameLocation(to, hereRef.current)) navigate();
       else requestLeave(navigate, { to });
     },
@@ -233,40 +227,87 @@ export function LeaveGuardProvider({ children }: { children: ReactNode }) {
   // 先于 wouter 的位置订阅（子组件的 passive effect）登记，并在捕获阶段监听，
   // 保证有未保存修改时 wouter 收不到这次 popstate。
   useLayoutEffect(() => {
-    lastUrlRef.current = currentUrl();
-    const onPopState = (event: PopStateEvent) => {
-      const target = currentUrl();
-      // 保存在途的单元即使此刻没有修改也不放行：保存失败或期间又改过时还要询问
-      const unaffected =
-        dirtyUnitIds(target).length === 0 && !leavingUnits(target).some(([, unit]) => unit.saving);
-      if (releasingPopRef.current || passingRef.current || unaffected) {
-        releasingPopRef.current = false;
-        lastUrlRef.current = target;
+    // 优先使用浏览器的历史位置。旧浏览器通过 wouter 的写入事件给同页历史编号，
+    // 保留路由携带的 state，replaceState 不占用新位置。
+    const snapshot = () => ({ url: currentUrl(), state: window.history.state as unknown });
+    const index = (): number | undefined => {
+      if (window.navigation?.currentEntry) return window.navigation.currentEntry.index;
+      const state: unknown = window.history.state;
+      if (state && typeof state === "object" && "arcreelIndex" in state && typeof state.arcreelIndex === "number") {
+        return state.arcreelIndex;
+      }
+    };
+    let position = index() ?? 0;
+    let previous = snapshot();
+    const trackWrite = (event?: Event) => {
+      previous = snapshot();
+      if (window.navigation?.currentEntry) {
+        position = window.navigation.currentEntry.index;
         return;
       }
-      // 浏览器前进后退不经过 aroundNav，地址已经变了：先压入离开前的地址，目标记录正好在它前一条。
-      // 用户放行后退回一条，回到浏览器原本要去的那条历史记录，不另压新记录
+      if (event?.type === "pushState") position++;
+      if (index() !== position) {
+        window.history.replaceState({ ...window.history.state, arcreelIndex: position }, "");
+      }
+    };
+    trackWrite();
+
+    let restoring: (() => void) | null = null;
+    let releasing = false;
+    const onPopState = (event: PopStateEvent) => {
+      if (restoring) {
+        event.stopImmediatePropagation();
+        const restored = restoring;
+        restoring = null;
+        restored();
+        return;
+      }
+      const target = currentUrl();
+      const next = index();
+      if (releasing || passingRef.current || !needsProtection(target)) {
+        releasing = false;
+        position = next ?? position - 1;
+        trackWrite();
+        return;
+      }
+
       event.stopImmediatePropagation();
-      window.history.pushState(null, "", lastUrlRef.current);
-      requestLeave(
+      const confirmTraversal = (delta: number) => requestLeave(
         () => {
-          releasingPopRef.current = true;
-          window.history.back();
+          releasing = true;
+          window.history.go(delta);
         },
         { to: target, fromHistory: true },
       );
+      // 旧浏览器遇到挂载守卫前的无编号记录时，无法推断移动距离。
+      if (next === undefined || next === position) {
+        window.history.pushState(previous.state, "", previous.url);
+        confirmTraversal(-1);
+        return;
+      }
+      // popstate 到达时地址已经改变。反向移动相同步数，等恢复完成再询问，
+      // 避免 pushState 截断前进记录，也避免保存已结束时立即重放与恢复相撞。
+      const delta = next - position;
+      restoring = () => confirmTraversal(delta);
+      window.history.go(-delta);
     };
-    window.addEventListener("popstate", onPopState, { capture: true });
-    return () => window.removeEventListener("popstate", onPopState, { capture: true });
-  }, [dirtyUnitIds, leavingUnits, requestLeave]);
+    window.addEventListener("pushState", trackWrite, true);
+    window.addEventListener("replaceState", trackWrite, true);
+    window.addEventListener("popstate", onPopState, true);
+    return () => {
+      window.removeEventListener("pushState", trackWrite, true);
+      window.removeEventListener("replaceState", trackWrite, true);
+      window.removeEventListener("popstate", onPopState, true);
+    };
+  }, [needsProtection, requestLeave]);
 
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (dirtyUnitIds().length > 0) event.preventDefault();
+      if (needsProtection()) event.preventDefault();
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [dirtyUnitIds]);
+  }, [needsProtection]);
 
   const discardAll = () => {
     if (!request) return;

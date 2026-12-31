@@ -2,7 +2,7 @@ import { API } from "@/api";
 import type { ProjectSettingsTab } from "@/app-routes";
 import type { MergeEdits } from "@/components/shared/edit-unit/useEditUnit";
 import { executingImageModel, executingVideoModel } from "@/components/shared/model-config/model-layers";
-import type { ModelConfigValue } from "../ProjectModelsCard";
+import type { ModelConfigValue } from "./model-overrides";
 import type { NarrationDeliveryValue } from "@/components/shared/model-config/narration-delivery";
 import type {
   AutoBackendsResponse,
@@ -52,7 +52,7 @@ export interface ProjectSettingsForm {
   episodeTargetDuration: number | null;
   adTargetDuration: number | null;
   style: ProjectStyle;
-  models: Omit<ModelConfigValue, "videoResolution" | "videoResolutions" | "imageResolution" | "imageResolutions"> & {
+  models: Omit<ModelConfigValue, "videoResolution" | "videoResolutions" | "imageResolution" | "imageResolutions" | "imageQuality"> & {
     modelResolutions: Record<string, string | null>;
     generateAudio: boolean | null;
   };
@@ -64,7 +64,7 @@ export interface ProjectSettingsForm {
 export const FORM_TAB_FIELDS = {
   basics: ["aspectRatio", "story", "pendingStory", "speechRate", "episodeTargetDuration", "adTargetDuration"],
   style: ["style"],
-  models: ["models"],
+  models: ["models", "modelSettings"],
   voice: ["narration", "voiceBinding"],
 } as const satisfies Partial<Record<ProjectSettingsTab, readonly (keyof ProjectSettingsForm)[]>>;
 
@@ -128,6 +128,17 @@ function str(value: unknown): string {
 export function storedImageQuality(settings: Record<string, ModelSettingEntry>, model: string): string | null {
   const value = settings[model]?.quality;
   return typeof value === "string" ? value : null;
+}
+
+export function withImageQuality(settings: ProjectSettingsForm["modelSettings"], model: string, quality: string | null) {
+  if (!model || storedImageQuality(settings, model) === quality) return settings;
+  const next = { ...settings };
+  const entry = { ...settingEntry(settings[model]) };
+  if (quality) entry.quality = quality;
+  else delete entry.quality;
+  if (Object.keys(entry).length) next[model] = entry;
+  else delete next[model];
+  return next;
 }
 
 function finiteOrNull(value: unknown): number | null {
@@ -248,7 +259,6 @@ export function deriveForm(
     modelResolutions[model] = modelResolutions[model] ?? null;
   }
 
-  const rawSpeed = project.narration_speed;
   const rawTarget = project.target_duration;
   const styleImage = str(project.style_image);
   const templateId = str(project.style_template_id);
@@ -275,7 +285,6 @@ export function deriveForm(
       ...models,
       defaultDuration: finiteOrNull(project.default_duration),
       modelResolutions,
-      imageQuality: storedImageQuality(modelSettings, executingIb),
       generateAudio: typeof project.video_generate_audio === "boolean" ? project.video_generate_audio : null,
     },
     narration: {
@@ -284,7 +293,7 @@ export function deriveForm(
       audioBackend: str(project.audio_backend),
       narrationVoice: str(project.narration_voice),
       narrationDirection: str(project.narration_direction),
-      narrationSpeed: typeof rawSpeed === "number" && Number.isFinite(rawSpeed) ? rawSpeed : null,
+      narrationSpeed: finiteOrNull(project.narration_speed),
     },
     voiceBinding: project.character_voice_binding === "reference_audio" ? "reference_audio" : DEFAULT_CHARACTER_VOICE_BINDING,
     modelSettings,
@@ -328,11 +337,11 @@ function fullProjectPatch(
     modelSettings[model] = { ...settingEntry(modelSettings[model]), resolution };
   }
   if (executingImage) {
-    const { quality: _quality, ...rest } = settingEntry(modelSettings[executingImage]);
+    const { quality, ...rest } = settingEntry(modelSettings[executingImage]);
     modelSettings[executingImage] = {
       ...rest,
       resolution: models.modelResolutions[executingImage] ?? null,
-      ...(models.imageQuality ? { quality: models.imageQuality } : {}),
+      ...(quality ? { quality } : {}),
     };
   }
 

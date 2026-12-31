@@ -55,7 +55,19 @@ describe("usage-records-store", () => {
     vi.spyOn(API, "getUsageSummary").mockResolvedValue(makeUsageSummary());
   });
 
-  it("refreshes from page one when the pending cursor belongs to yesterday's date window", async () => {
+  it("loads every pending trial page independently of the date range", async () => {
+    const first = Array.from({ length: 20 }, (_, id) => makeUsageRecord({ id, status: "pending" }));
+    vi.spyOn(API, "getUsageRecords").mockImplementation(async (query) => {
+      if (!isPending(query) || query?.since || query?.scopeKind !== "endpoint_trial") return EMPTY_RECORDS;
+      return query.cursor === "more"
+        ? { items: [makeUsageRecord({ id: 20, status: "pending" })], next_cursor: null, total: 21 }
+        : { items: first, next_cursor: "more", total: 21 };
+    });
+    await useUsageRecordsStore.getState().applyFilters({ ...GENERATION, scopeKind: "endpoint_trial", status: "pending" });
+    expect(useUsageRecordsStore.getState().pendingRecords.map((record) => record.id)).toEqual(Array.from({ length: 21 }, (_, id) => id));
+  });
+
+  it.each(["pending", "loaded"])("refreshes from page one when the %s cursor belongs to yesterday's date window", async (phase) => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       const before = new Date(2026, 10, 24, 23, 59);
@@ -71,9 +83,14 @@ describe("usage-records-store", () => {
       await store.applyFilters(filters);
       const page = store.goToPage("next");
 
+      if (phase === "loaded") {
+        nextPage.resolve(recordPage(null));
+        await page;
+      }
+      expect(useUsageRecordsStore.getState().pageIndex).toBe(phase === "loaded" ? 1 : 0);
       vi.setSystemTime(after);
       const refresh = store.refresh();
-      nextPage.resolve(recordPage(null));
+      if (phase === "pending") nextPage.resolve(recordPage(null));
       await Promise.all([page, refresh]);
 
       expect(useUsageRecordsStore.getState().pageIndex).toBe(0);

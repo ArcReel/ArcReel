@@ -18,6 +18,9 @@ it("滑块跟随选中项，方向键环绕并移动焦点", () => {
   expect(container.querySelector(".sg-seg-thumb")).toHaveStyle({ width: "78px", transform: "translateX(56px)" });
   fireEvent.keyDown(grid, { key: "ArrowRight" });
   expect(list).toHaveFocus();
+  expect(grid).toHaveAttribute("aria-pressed", "false");
   fireEvent.click(grid);
+  expect(grid).toHaveAttribute("aria-pressed", "true");
+  expect(list).toHaveAttribute("aria-pressed", "false");
   expect(grid).toHaveTextContent("网格6");
 });

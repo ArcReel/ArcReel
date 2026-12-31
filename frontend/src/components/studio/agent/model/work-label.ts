@@ -82,8 +82,13 @@ function strings(value: unknown): string[] {
 }
 
 function fileName(path: string): string {
-  return path.split("/").pop() ?? path;
+  return path.slice(path.lastIndexOf("/") + 1);
 }
+
+const record = (value: unknown): Record<string, unknown> =>
+  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+const field: SummaryFormat["field"] = (value, key) =>
+  Array.isArray(value) ? value.map((entry) => record(entry)[key]) : [];
 
 export function createSummaryFormat(
   t: TFunction,
@@ -100,8 +105,6 @@ export function createSummaryFormat(
   };
   const episode = (value: unknown): string =>
     typeof value === "number" && Number.isInteger(value) ? episodeDisplayName(episodes, value, t) : "";
-  const record = (value: unknown): Record<string, unknown> =>
-    value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 
   return {
     text: str,
@@ -153,7 +156,7 @@ export function createSummaryFormat(
       return "";
     },
     record,
-    field: (value, key) => (Array.isArray(value) ? value.map((entry) => record(entry)[key]) : []),
+    field,
     join: (...parts) => parts.filter(Boolean).join(SUMMARY_JOINER),
   };
 }
@@ -255,8 +258,6 @@ export function extractToolItemIds(name: string, input: ToolInput | undefined): 
   const addId = (id: string) => {
     if (isLocatableItemId(id)) collected.add(id);
   };
-  const record = (value: unknown): Record<string, unknown> =>
-    value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
   const collector: SummaryFormat = {
     text: () => "",
     enumLabel: () => "",
@@ -281,7 +282,7 @@ export function extractToolItemIds(name: string, input: ToolInput | undefined): 
     count: () => "",
     projectFields: () => "",
     record,
-    field: (value, key) => (Array.isArray(value) ? value.map((entry) => record(entry)[key]) : []),
+    field,
     join: () => "",
   };
   summarize(input, collector);

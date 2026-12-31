@@ -26,7 +26,6 @@ export interface AssistantSessionLifecycle {
   markLoaded: (sessionId: string) => void;
   handleResumeSignals: (projectName: string | null) => void;
   sessionOperation: (projectName: string | null) => SessionOperation;
-  invalidateSession: () => void;
   abortSessionLoad: () => void;
   writeSessions: (projectName: string | null, sessions: SessionMeta[]) => void;
   refreshSessions: (projectName: string | null) => void;
@@ -50,7 +49,6 @@ export function createAssistantSessionLifecycle(deps: {
   let sessionAbort: AbortController | null = null;
   let loadAbort: AbortController | null = null;
   let defaultsAbort: AbortController | null = null;
-  let defaultsVersion = 0;
   let projectAbort: AbortController | null = null;
   let projectAbortOwner: string | null = null;
   let sessionsWriteVersion = 0;
@@ -63,7 +61,6 @@ export function createAssistantSessionLifecycle(deps: {
   const deletedSessionIds = new Set<string>();
 
   const invalidateDefaults = () => {
-    defaultsVersion += 1;
     defaultsAbort?.abort();
     defaultsAbort = null;
   };
@@ -164,8 +161,6 @@ export function createAssistantSessionLifecycle(deps: {
   };
 
   const loadSessionDefaults = (projectName: string | null, signal?: AbortSignal) => {
-    defaultsVersion += 1;
-    const version = defaultsVersion;
     defaultsAbort?.abort();
     const controller = new AbortController();
     defaultsAbort = controller;
@@ -173,7 +168,6 @@ export function createAssistantSessionLifecycle(deps: {
     API.getAgentSessionDefaults({ signal: combinedSignal })
       .then((res) => {
         if (combinedSignal.aborted) return;
-        if (defaultsVersion !== version) return;
         if (projectAbortOwner !== projectName) return;
         if (store.getState().currentSessionId !== null) return;
         store.getState().setSessionConfig(defaultsResponseToConfig(res));
@@ -359,7 +353,6 @@ export function createAssistantSessionLifecycle(deps: {
     store.getState().resetTimeline();
     store.getState().setError(null);
     store.getState().setSessionStatus("idle");
-    stream.clearPendingInteractions();
     store.getState().setCurrentSessionId(null);
     store.getState().setIsDraftSession(true);
     store.getState().setMessagesLoading(false);
@@ -377,7 +370,6 @@ export function createAssistantSessionLifecycle(deps: {
     store.getState().setCurrentSessionId(sessionId);
     store.getState().setIsDraftSession(false);
     store.getState().resetTimeline();
-    stream.clearPendingInteractions();
     store.getState().setError(null);
     store.getState().setMessagesLoading(true);
 
@@ -430,7 +422,6 @@ export function createAssistantSessionLifecycle(deps: {
           store.getState().resetTimeline();
           store.getState().setError(null);
           store.getState().setSessionStatus(null);
-          stream.clearPendingInteractions();
           store.getState().setMessagesLoading(false);
           stream.setStatus("idle");
           loadSessionDefaults(projectName, projectAbort?.signal);
@@ -458,7 +449,6 @@ export function createAssistantSessionLifecycle(deps: {
     activateProject,
     handleResumeSignals,
     sessionOperation,
-    invalidateSession,
     abortSessionLoad,
     writeSessions,
     refreshSessions,

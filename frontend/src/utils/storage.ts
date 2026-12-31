@@ -51,6 +51,10 @@ export function safeLocalStorageSet(key: string, value: string): boolean {
   return safeSet("local", key, value);
 }
 
+export function safeLocalStorageRemove(key: string): boolean {
+  return safeRemove("local", key);
+}
+
 export function safeSessionStorageGet(key: string): string | null {
   return safeGet("session", key);
 }

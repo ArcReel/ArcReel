@@ -103,8 +103,18 @@ export function useChatAttachments(initialImages?: () => AttachedImage[], initia
     }
   };
 
+  const handlePaste = (event: React.ClipboardEvent) => {
+    const files = Array.from(event.clipboardData.items)
+      .filter(isChatFile)
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => file !== null);
+    if (files.length === 0) return;
+    event.preventDefault();
+    addFiles(files);
+  };
+
   return {
-    ...imageState, media, uploads, addFiles, clearMedia, removeMedia, count,
+    ...imageState, media, uploads, addFiles, handlePaste, clearMedia, removeMedia, count,
     isReading: imageState.isReading || uploads.length > 0,
     error: error ?? imageState.error,
   };

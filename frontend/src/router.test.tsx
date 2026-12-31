@@ -26,6 +26,17 @@ vi.mock("@/components/studio/StudioWorkbench", async () => {
   };
 });
 
+function episodeProjection(ws: ReturnType<typeof makeWorkspaceResponse>, episode: number) {
+  return {
+    ...ws,
+    project: {
+      ...ws.project,
+      episodes: ws.project.episodes.map(({ script_status: _status, ...row }) => row),
+    },
+    summary: { ...ws.summary, episodes_summary: null, episodes: ws.summary.episodes.filter((row) => row.episode === episode) },
+  };
+}
+
 function renderAt(path: string) {
   const { hook, searchHook } = memoryLocation({ path });
   return render(
@@ -98,16 +109,8 @@ describe("AppRoutes", () => {
     });
     const workspace = createDeferred<typeof ws>();
     const broad = createDeferred<typeof ws>();
-    const projection = (episode: number) => ({
-      ...ws,
-      project: {
-        ...ws.project,
-        episodes: ws.project.episodes.map(({ script_status: _status, ...row }) => row),
-      },
-      summary: { ...ws.summary, episodes_summary: null, episodes: ws.summary.episodes.filter((row) => row.episode === episode) },
-    });
     vi.spyOn(API, "getWorkspace").mockImplementation((_name, options) => {
-      if (options?.episodes?.[0] === 2) return Promise.resolve(projection(2));
+      if (options?.episodes?.[0] === 2) return Promise.resolve(episodeProjection(ws, 2));
       return options?.episodes ? workspace.promise : broad.promise;
     });
     const ep1Deferred = createDeferred<Awaited<ReturnType<typeof API.getScript>>>();
@@ -133,7 +136,7 @@ describe("AppRoutes", () => {
       expect(getScriptSpy).toHaveBeenCalledWith("demo", "episode_1.json", { speculative: true, onVersion: expect.any(Function), signal: expect.any(AbortSignal) });
     });
 
-    await act(async () => workspace.resolve(projection(1)));
+    await act(async () => workspace.resolve(episodeProjection(ws, 1)));
     expect(useProjectsStore.getState().currentProjectData?.status).toBeUndefined();
     expect(useProjectsStore.getState().currentProjectData?.episodes[0].script_status).toBe("generated");
     act(() => navigate("/app/studio/demo/episodes/2"));
@@ -173,20 +176,12 @@ describe("AppRoutes", () => {
       scenes: {},
       props: {},
     });
-    const projection = (episode: number) => ({
-      ...ws,
-      project: {
-        ...ws.project,
-        episodes: ws.project.episodes.map(({ script_status: _status, ...row }) => row),
-      },
-      summary: { ...ws.summary, episodes_summary: null, episodes: ws.summary.episodes.filter((row) => row.episode === episode) },
-    });
     const broad = createDeferred<typeof ws>();
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, options) => {
       expect(options?.signal).toBeInstanceOf(AbortSignal);
       switch (String(input)) {
-        case "/api/v1/projects/demo/workspace?episodes=1": return Response.json(projection(1));
-        case "/api/v1/projects/demo/workspace?episodes=2": return Response.json(projection(2));
+        case "/api/v1/projects/demo/workspace?episodes=1": return Response.json(episodeProjection(ws, 1));
+        case "/api/v1/projects/demo/workspace?episodes=2": return Response.json(episodeProjection(ws, 2));
         case "/api/v1/projects/demo/workspace": return Response.json(await broad.promise);
         case "/api/v1/projects/demo/scripts/episode_1.json":
           return Response.json({ script: { episode: 1, segments: [] }, revision: 1 });
@@ -322,10 +317,7 @@ describe("AppRoutes", () => {
   });
 
   it("快速切换项目：旧项目的迟到响应不覆盖新项目的首屏数据", async () => {
-    let resolveA!: (value: Awaited<ReturnType<typeof API.getWorkspace>>) => void;
-    const pendingA = new Promise<Awaited<ReturnType<typeof API.getWorkspace>>>((res) => {
-      resolveA = res;
-    });
+    const { promise: pendingA, resolve: resolveA } = createDeferred<Awaited<ReturnType<typeof API.getWorkspace>>>();
     vi.spyOn(API, "getWorkspace").mockImplementation((name) =>
       name === "A"
         ? pendingA

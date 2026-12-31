@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { useAssistantStore } from "@/stores/assistant-store";
-import { WorkDetail, WorkRow, useSessionDone } from "./WorkRow";
+import { WorkDetails, WorkRow, useSessionDone } from "./WorkRow";
 import { SKILL_ICON } from "./model/work-label";
 
 
@@ -23,12 +23,7 @@ export function SkillChip({ name, args, pending = false, failed = false, result 
 
   return (
     <WorkRow icon={SKILL_ICON} name={`/${name || t("skill_chip_unknown")}`} summary={[label, args].filter(Boolean).join(" · ")} status={status}>
-      {(input || output) && (
-        <>
-          {input && <WorkDetail label={t("tool_call_input_label")} text={input} />}
-          {output && <WorkDetail label={t("tool_call_result_label")} text={output} error={status === "error"} />}
-        </>
-      )}
+      {(input || output) && <WorkDetails input={input} output={output} error={status === "error"} />}
     </WorkRow>
   );
 }

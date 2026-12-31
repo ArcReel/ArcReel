@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { FileViewEntry } from "@/types";
 
-import { canDeleteFile } from "./file-view-model";
+import { canDeleteFile, previewKind } from "./file-view-model";
 
 describe("canDeleteFile", () => {
   const file = (role: FileViewEntry["role"], owner?: FileViewEntry["owner"]): FileViewEntry => ({
@@ -26,4 +26,9 @@ describe("canDeleteFile", () => {
   it("hides delete for the current version snapshot", () => {
     expect(canDeleteFile({ ...file("history"), is_current: true })).toBe(false);
   });
+});
+
+it("rejects inherited object keys as preview extensions", () => {
+  expect(previewKind("a.constructor")).toBeNull();
+  expect(previewKind("a.__proto__")).toBeNull();
 });

@@ -1,5 +1,6 @@
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useProjectsStore } from "@/stores/projects-store";
 import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
@@ -209,7 +210,6 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
         expect(hydrated).toHaveFocus();
       });
 
-      // Unmounting disconnects all observers cleanly (0 leaked observers).
       view.unmount();
       expect(activeObservers).toBe(0);
     } finally {
@@ -217,7 +217,7 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     }
   });
 
-  function renderAgentPanel() {
+  function renderAgentPanel(openFocus = vi.fn()) {
     const studioCtx: StudioContextValue = {
       location: {
         project: "demo",
@@ -240,7 +240,7 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
         inspectorDrawerOpen: false,
       }),
       go: vi.fn(),
-      openFocus: vi.fn(),
+      openFocus,
       openNotification: vi.fn(),
       canReturn: false,
       returnToOrigin: vi.fn(),
@@ -272,6 +272,27 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
       </StudioContext.Provider>,
     );
   }
+
+  it("shows the episode position on an edit receipt but navigates by episode ID", () => {
+    useProjectsStore.setState({
+      currentProjectName: "demo",
+      currentProjectData: { title: "Demo", content_mode: "drama", style: "", characters: {}, episodes: [
+        { episode: 8, title: "开篇", script_file: "opening.json" },
+        { episode: 1, title: "后续", script_file: "episode.json" },
+      ] },
+    });
+    const patch = { success: true, episode: 1, script: "episode.json", revision: 2, affected_ids: ["E1S1"] };
+    useAssistantStore.getState().setEntries([
+      { seq: 1, type: "assistant", content: [{ type: "tool_use", name: "mcp__arcreel__edit_script_batch", id: "edit" }] },
+      { seq: 2, type: "tool_result", tool_use_id: "edit", content: JSON.stringify({ script_patch: patch }) },
+    ]);
+    const openFocus = vi.fn();
+    const view = renderAgentPanel(openFocus);
+    const locate = view.getByRole("button", { name: /定位 E1S1/ });
+    expect(locate).toHaveTextContent("第 2 集 · 镜头 E1S1");
+    fireEvent.click(locate);
+    expect(openFocus).toHaveBeenCalledWith({ kind: "shot", episode_id: 1, shot_id: "E1S1" });
+  });
 
   it("keeps the draft delegation open through commit and shows the outcome instead of its receipt", () => {
     const store = useAssistantStore.getState();

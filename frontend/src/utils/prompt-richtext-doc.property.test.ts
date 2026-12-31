@@ -15,8 +15,7 @@ import { splitShot } from "@/components/studio/script/content";
 
 const plainNoAtArb = fc
   .string({ minLength: 1, maxLength: 24 })
-  .map((s) => s.replace(/[@\r\n]/g, "x").normalize("NFC"))
-  .filter((s) => s.length > 0);
+  .map((s) => s.replace(/[@\r\n]/g, "x").normalize("NFC"));
 
 const plainWithSpecialXmlArb = fc
   .array(
@@ -57,14 +56,12 @@ describe("prompt-richtext-doc TipTap schema & serialization properties", () => {
     await fc.assert(
       fc.property(fc.array(plainWithSpecialXmlArb, { minLength: 1, maxLength: 4 }), (lines) => {
         const paragraphs = lines.map((line) =>
-          promptRichTextSchema.nodes.paragraph.create(
-            null,
-            line ? [promptRichTextSchema.text(line)] : [],
-          ),
+          promptRichTextSchema.nodes.paragraph.create(null, [promptRichTextSchema.text(line)]),
         );
         const doc = promptRichTextSchema.nodes.doc.create(null, Fragment.fromArray(paragraphs));
         const serialized = serializeDocToPrompt(doc);
         const reparsed = parsePromptToDoc(serialized, { parseMentions: false });
+        expect(reparsed.eq(doc)).toBe(true);
         expect(serializeDocToPrompt(reparsed)).toBe(serialized);
       }),
       { numRuns: 120 },

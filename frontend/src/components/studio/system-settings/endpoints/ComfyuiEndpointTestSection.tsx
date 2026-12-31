@@ -1,4 +1,4 @@
-import { useCallback, useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { Loader2, Play } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
@@ -15,8 +15,6 @@ import type {
   ComfyuiMediaType,
   CustomProviderInfo,
   EndpointPreviewResponse,
-  EndpointTestAssets,
-  EndpointTestCredentials,
   TrialRunInfo,
   TrialRunStage,
   TrialRunStageState,
@@ -24,6 +22,7 @@ import type {
 import { TRIAL_RUN_STAGES } from "@/types";
 import { isListBindingKey } from "./comfyui-bindings";
 import { RequestPreview, TestCard, TestField, TestSelect } from "./endpoint-test-primitives";
+import { TrialArtifact, useTrialAssets, useTrialCredentials } from "./endpoint-trial-fields";
 import { useTrialRun } from "./use-trial-run";
 
 const RESOLUTION_TIERS: Record<ComfyuiMediaType, readonly string[]> = {
@@ -38,8 +37,6 @@ const NATIVE_RESOLUTION = "native";
 const DEFAULT_DURATION_SECONDS = 5;
 
 const ASSET_KEYS = ["start_image", "end_image", "reference_images", "reference_audio"] as const;
-
-type ComfyuiAssetKey = (typeof ASSET_KEYS)[number];
 
 const STAGE_ROUTES: Record<TrialRunStage, string | null> = {
   submit: "POST /prompt",
@@ -76,17 +73,14 @@ export function ComfyuiEndpointTestSection({ definition, providers, blocked }: C
   const [aspectRatio, setAspectRatio] = useState<string>(ASPECT_RATIOS[0]);
   const [resolution, setResolution] = useState(NATIVE_RESOLUTION);
   const [durationSeconds, setDurationSeconds] = useState<number | null>(DEFAULT_DURATION_SECONDS);
-  const assetFiles = useRef<Partial<Record<ComfyuiAssetKey, File[]>>>({});
-
-  const [credSource, setCredSource] = useState<"provider" | "inline">(
-    providers.length > 0 ? "provider" : "inline",
-  );
-  const [providerId, setProviderId] = useState(() => (providers[0] ? String(providers[0].id) : ""));
-  const [baseUrl, setBaseUrl] = useState("");
-  const [apiKey, setApiKey] = useState("");
+  const { credentials, fields } = useTrialCredentials(providers, "http://127.0.0.1:8188");
 
   const [previewing, setPreviewing] = useState(false);
-  const [preview, setPreview] = useState<EndpointPreviewResponse | null>(null);
+  const [preview, setPreview] = useState<{
+    request: EndpointPreviewResponse;
+    mediaType: ComfyuiMediaType;
+    seedPolicy: "random" | "keep" | null;
+  } | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
   const trial = useTrialRun();
@@ -96,24 +90,13 @@ export function ComfyuiEndpointTestSection({ definition, providers, blocked }: C
     () =>
       ASSET_KEYS.flatMap((key) => {
         const slots = definition.bindings[key]?.length ?? 0;
-        return slots > 0 ? [{ key, slots }] : [];
+        const source = key === "reference_audio" ? "reference_audio_files" as const : key;
+        return slots > 0 ? [{ key, slots, source }] : [];
       }),
     [definition.bindings],
   );
 
-  const pickAssets = useCallback(() => {
-    const picked: EndpointTestAssets = {};
-    for (const { key } of assetSlots) {
-      const files = assetFiles.current[key];
-      if (files?.length) picked[key === "reference_audio" ? "reference_audio_files" : key] = files;
-    }
-    return picked;
-  }, [assetSlots]);
-
-  const credentials = useCallback((): EndpointTestCredentials => {
-    if (credSource === "provider") return { provider_id: `custom-${providerId}` };
-    return { base_url: baseUrl, api_key: apiKey };
-  }, [credSource, providerId, baseUrl, apiKey]);
+  const { assets, selectFiles } = useTrialAssets(assetSlots);
 
   const parameters = useMemo(
     () => ({
@@ -126,33 +109,27 @@ export function ComfyuiEndpointTestSection({ definition, providers, blocked }: C
     [definition.meta.name, prompt, aspectRatio, resolution, durationSeconds, isVideo],
   );
 
-  const handlePreview = useCallback(async () => {
+  const handlePreview = async () => {
     setPreviewError(null);
     setPreviewing(true);
     try {
-      setPreview(
-        await API.previewEndpointRequest({ definition, parameters, credentials: credentials() }, { assets: pickAssets() }),
-      );
+      const request = await API.previewEndpointRequest({ definition, parameters, credentials }, { assets });
+      setPreview({ request, mediaType: definition.media_type, seedPolicy: definition.bindings.seed?.[0]?.policy ?? null });
     } catch (e) {
       setPreview(null);
       setPreviewError(errMsg(e));
     } finally {
       setPreviewing(false);
     }
-  }, [definition, parameters, credentials, pickAssets]);
+  };
 
-  const handleStartTrial = useCallback(
-    () => startTrial({ definition, parameters, credentials: credentials() }, pickAssets()),
-    [startTrial, definition, parameters, credentials, pickAssets],
-  );
+  const handleStartTrial = () => startTrial({ definition, parameters, credentials }, assets);
 
   const running = trial.run !== null && !trial.finished;
 
   const ids = {
     prompt: `${idBase}-prompt`,
     duration: `${idBase}-duration`,
-    baseUrl: `${idBase}-base-url`,
-    apiKey: `${idBase}-api-key`,
   };
 
   return (
@@ -203,7 +180,7 @@ export function ComfyuiEndpointTestSection({ definition, providers, blocked }: C
             />
           </TestField>
         )}
-        {assetSlots.map(({ key, slots }) => {
+        {assetSlots.map(({ key, slots, source }) => {
           const id = `${idBase}-asset-${key}`;
           return (
             <TestField
@@ -223,9 +200,7 @@ export function ComfyuiEndpointTestSection({ definition, providers, blocked }: C
                 type="file"
                 accept={key === "reference_audio" ? "audio/*" : "image/*"}
                 multiple={isListBindingKey(key)}
-                onChange={(e) => {
-                  assetFiles.current = { ...assetFiles.current, [key]: Array.from(e.target.files ?? []) };
-                }}
+                onChange={(e) => selectFiles(source, e.target.files)}
               />
             </TestField>
           );
@@ -233,48 +208,7 @@ export function ComfyuiEndpointTestSection({ definition, providers, blocked }: C
       </div>
 
       <div className="grid grid-cols-1 gap-3 @2xl/page:grid-cols-2 @4xl/page:grid-cols-4">
-        <TestSelect
-          label={t("ce_trial_credentials")}
-          value={credSource}
-          onValueChange={(value) => setCredSource(value as "provider" | "inline")}
-          items={[
-            { value: "provider", label: t("ce_trial_creds_provider"), disabled: providers.length === 0 },
-            { value: "inline", label: t("ce_trial_creds_inline") },
-          ]}
-        />
-        {credSource === "provider" ? (
-          <TestSelect
-            label={t("ce_trial_provider")}
-            value={providerId}
-            onValueChange={setProviderId}
-            items={providers.map((p) => ({ value: String(p.id), label: p.display_name }))}
-          />
-        ) : (
-          <>
-            <TestField label={t("base_url")} htmlFor={ids.baseUrl}>
-              <Input
-                id={ids.baseUrl}
-                type="url"
-                autoComplete="off"
-                spellCheck={false}
-                value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder="http://127.0.0.1:8188"
-              />
-            </TestField>
-            <TestField label={t("credential_secret_label")} htmlFor={ids.apiKey}>
-              <Input
-                mono
-                id={ids.apiKey}
-                type="password"
-                autoComplete="off"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder={t("ce_trial_key_placeholder")}
-              />
-            </TestField>
-          </>
-        )}
+        {fields}
         <p className="self-end text-xs text-muted-foreground @2xl/page:col-span-2">{t("ce_cf_test_credentials_note")}</p>
       </div>
 
@@ -298,15 +232,15 @@ export function ComfyuiEndpointTestSection({ definition, providers, blocked }: C
         )}
         {preview && (
           <div className="flex flex-col gap-3">
-            {preview.conversions && (
+            {preview.request.conversions && (
               <ConversionsTable
-                conversions={preview.conversions}
-                mediaType={definition.media_type}
-                seedPolicy={definition.bindings.seed?.[0]?.policy ?? null}
+                conversions={preview.request.conversions}
+                mediaType={preview.mediaType}
+                seedPolicy={preview.seedPolicy}
               />
             )}
-            <RequestPreview label={t("ce_cf_test_section_submit")} request={preview.submit} />
-            <RequestPreview label={t("ce_cf_test_section_poll")} request={preview.poll} />
+            <RequestPreview label={t("ce_cf_test_section_submit")} request={preview.request.submit} />
+            <RequestPreview label={t("ce_cf_test_section_poll")} request={preview.request.poll} />
           </div>
         )}
       </TestCard>
@@ -493,23 +427,7 @@ function TrialRunReport({
         )}
       </div>
       {stalled && <p className="text-xs text-warn">{t("ce_cf_test_poll_stopped")}</p>}
-      {artifactUrl &&
-        (run.media_type === "image" ? (
-          <img
-            src={artifactUrl}
-            alt={t("ce_trial_artifact")}
-            className="w-full rounded-lg border border-border bg-black object-contain"
-          />
-        ) : (
-          // eslint-disable-next-line jsx-a11y/media-has-caption -- 试生成产物没有可用的字幕源
-          <video
-            controls
-            preload="metadata"
-            src={artifactUrl}
-            aria-label={t("ce_trial_artifact")}
-            className="w-full rounded-lg border border-border bg-black"
-          />
-        ))}
+      {artifactUrl && <TrialArtifact url={artifactUrl} mediaType={run.media_type} />}
       {run.error !== null && (
         <Alert variant="destructive">
           {run.error_code !== null && (

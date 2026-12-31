@@ -26,8 +26,8 @@ describe("submitRender", () => {
     expect((await submitRender("demo", "tl-1", "final_cut", options)).task_id).toBe("t1");
     expect((await submitRender("demo", "tl-1", "jianying_draft", options)).task_id).toBe("t2");
 
-    expect(finalCut).toHaveBeenCalledWith("demo", "tl-1", options);
-    expect(draft).toHaveBeenCalledWith("demo", "tl-1", { narration: "with_narration" });
+    expect(finalCut).toHaveBeenCalledExactlyOnceWith("demo", "tl-1", options);
+    expect(draft).toHaveBeenCalledExactlyOnceWith("demo", "tl-1", { narration: "with_narration" });
     expect(useAppStore.getState().toast).toBeNull();
   });
 

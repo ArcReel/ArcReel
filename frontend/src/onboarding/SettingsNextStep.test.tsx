@@ -40,6 +40,14 @@ it("引导进行中且供应商就绪时，一键进入创作 Agent 配置；两
   expect(useOnboardingStore.getState().newProjectRequested).toBe(true);
 });
 
+it.each(["agent", "providers"] as const)("尚未配置 %s 时不提示创建首个项目", (page) => {
+  if (page === "providers") {
+    useConfigStatusStore.setState({ availableMediaTypes: [], isEmbeddedAgentConfigured: true });
+  }
+  mount(page);
+  expect(screen.queryByRole("button", { name: "新建首个项目" })).not.toBeInTheDocument();
+});
+
 it("从项目进入设置时，配置就绪后提供返回该项目继续创作", async () => {
   sessionStorage.setItem("arcreel:returnTo", "/app/studio/demo/episodes/1/script");
   useProjectsStore.setState({ projects: [{ name: "demo", title: "雨夜", style: "", thumbnail: null, status: {}, last_activity_at: null }] });

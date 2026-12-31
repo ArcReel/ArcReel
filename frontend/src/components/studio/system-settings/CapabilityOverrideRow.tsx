@@ -21,15 +21,11 @@ function stateToOverride(state: OverrideState): boolean | undefined {
 
 interface CapabilityOverrideRowProps {
   override: boolean | undefined;
-  systemValue: boolean | null;
-  endImageCapable: boolean;
   onChange: (next: boolean | undefined) => void;
 }
 
 export function CapabilityOverrideRow({
   override,
-  systemValue,
-  endImageCapable,
   onChange,
 }: CapabilityOverrideRowProps) {
   const { t } = useTranslation("dashboard");
@@ -38,11 +34,9 @@ export function CapabilityOverrideRow({
 
   const valueLabel = (v: boolean) =>
     v ? t("cap_override_value_supported") : t("cap_override_value_unsupported");
-  const detectedLabel = systemValue === null ? t("cap_override_value_unknown") : valueLabel(systemValue);
+  const detectedLabel = t("cap_override_value_unknown");
 
   const groupRef = useRef<HTMLDivElement>(null);
-  const reachable = SEGMENT_ORDER.filter((s) => s !== "on" || endImageCapable);
-  const tabbable = reachable.includes(state) ? state : reachable[0];
 
   const select = (target: OverrideState) => {
     onChange(stateToOverride(target));
@@ -50,17 +44,16 @@ export function CapabilityOverrideRow({
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
-    const current = reachable.indexOf(state);
-    const from = current === -1 ? 0 : current;
+    const from = SEGMENT_ORDER.indexOf(state);
     let next: OverrideState | undefined;
     if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
-      next = reachable[(from - 1 + reachable.length) % reachable.length];
+      next = SEGMENT_ORDER[(from - 1 + SEGMENT_ORDER.length) % SEGMENT_ORDER.length];
     } else if (e.key === "ArrowRight" || e.key === "ArrowDown") {
-      next = reachable[(from + 1) % reachable.length];
+      next = SEGMENT_ORDER[(from + 1) % SEGMENT_ORDER.length];
     } else if (e.key === "Home") {
-      next = reachable[0];
+      next = SEGMENT_ORDER[0];
     } else if (e.key === "End") {
-      next = reachable[reachable.length - 1];
+      next = SEGMENT_ORDER[SEGMENT_ORDER.length - 1];
     }
     if (next === undefined) return;
     e.preventDefault();
@@ -76,13 +69,12 @@ export function CapabilityOverrideRow({
         aria-checked={active}
         aria-label={ariaLabel}
         data-state={target}
-        disabled={!reachable.includes(target)}
-        tabIndex={target === tabbable ? 0 : -1}
+        tabIndex={active ? 0 : -1}
         title={title}
         onClick={() => select(target)}
         onKeyDown={onKeyDown}
         className={cn(
-          "-ml-px h-8 border px-2.5 text-sm transition-colors first:ml-0 first:rounded-l-lg last:rounded-r-lg focus-visible:relative focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50",
+          "-ml-px h-8 border px-2.5 text-sm transition-colors first:ml-0 first:rounded-l-lg last:rounded-r-lg focus-visible:relative focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
           active ? "relative border-primary/40 bg-primary/15 text-foreground" : "border-input text-muted-foreground hover:text-foreground",
         )}
       >
@@ -123,8 +115,6 @@ export function CapabilityOverrideRow({
           </span>
         )}
       </div>
-
-      {!endImageCapable && <p className="text-xs text-muted-foreground">{t("cap_override_on_unavailable")}</p>}
     </div>
   );
 }

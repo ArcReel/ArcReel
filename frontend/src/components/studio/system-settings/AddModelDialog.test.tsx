@@ -83,7 +83,6 @@ describe("AddModelDialog", () => {
     const confirmBtn = screen.getByRole("button", { name: "确认添加" });
     expect(confirmBtn).toBeDisabled();
 
-    // Open EndpointSelect and pick OpenAI TTS
     fireEvent.click(screen.getByRole("combobox", { name: "调用端点" }));
     fireEvent.click(await screen.findByText("OpenAI 语音合成 (TTS)"));
 

@@ -225,10 +225,7 @@ function RevokeTokenDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [shown, setShown] = useState<ApiKeyInfo | null>(token);
-  if (token && token !== shown) {
-    setShown(token);
-    setError(null);
-  }
+  if (token && token !== shown) setShown(token);
 
   const handleRevoke = async () => {
     if (!token) return;
@@ -249,7 +246,10 @@ function RevokeTokenDialog({
     <AlertDialog
       open={token !== null}
       onOpenChange={(next) => {
-        if (!next && !submitting) onClose();
+        if (!next && !submitting) {
+          setError(null);
+          onClose();
+        }
       }}
     >
       <AlertDialogContent>

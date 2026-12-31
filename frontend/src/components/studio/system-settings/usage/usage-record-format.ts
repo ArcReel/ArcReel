@@ -145,9 +145,9 @@ export function unpricedReasonKey(reason: string | null): string {
   return (reason && UNPRICED_REASON_KEYS[reason]) || "usage_unpriced_reason_unknown";
 }
 
-export function projectTitleResolver(summary: UsageSummary | null): (name: string) => string | null {
+export function projectTitleResolver(summary: UsageSummary | null): (name: string | null) => string | null {
   const titles = summary?.filter_options.project_titles ?? {};
-  return (name) => titles[name] ?? null;
+  return (name) => name === null ? null : titles[name] ?? null;
 }
 
 const INTL_LOCALES: Record<string, string> = {
@@ -235,7 +235,7 @@ export function formatCalendarDay(
 const DELETED_PROJECT = /^(.+)#deleted-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/;
 
 export function usageProjectLabel(
-  name: string,
+  name: string | null,
   t: TFunction,
   language: string,
   title?: string | null,

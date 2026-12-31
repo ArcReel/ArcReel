@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
 import { isCurrentWindowChange } from "@/utils/projects/change-source";
-import type { SseStreamHandle } from "@/utils/sse-stream";
+import { isDocumentHidden } from "./document-visibility";
 import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { useItemLocationsStore } from "@/stores/item-locations-store";
@@ -54,8 +54,8 @@ function isTrashChange(change: ProjectChange): boolean {
   return change.entity_type === "trash";
 }
 
-function isDocumentHidden(): boolean {
-  return typeof document !== "undefined" && document.visibilityState === "hidden";
+function notifyMaterialsChange(projectName: string) {
+  window.dispatchEvent(new CustomEvent("project-materials-change", { detail: projectName }));
 }
 
 function deriveRefreshScope(entityChanges: readonly ProjectChange[]): ProjectRefreshScope {
@@ -117,6 +117,7 @@ interface PendingHiddenSync {
   tasks: boolean;
   trash: boolean;
   grids: boolean;
+  materials: boolean;
   snapshotReady: boolean;
   invalidationKeys: Set<string>;
 }
@@ -129,6 +130,7 @@ function emptyHiddenSync(): PendingHiddenSync {
     tasks: false,
     trash: false,
     grids: false,
+    materials: false,
     snapshotReady: false,
     invalidationKeys: new Set(),
   };
@@ -147,7 +149,6 @@ export function useProjectEventsSSE(
   const invalidateEntities = useAppStore((s) => s.invalidateEntities);
   const pushNotification = useAppStore((s) => s.pushNotification);
   const clearWorkspaceNotifications = useAppStore((s) => s.clearWorkspaceNotifications);
-  const sourceRef = useRef<SseStreamHandle | null>(null);
   const lastFingerprintRef = useRef<string | null>(null);
   const hiddenSyncRef = useRef<PendingHiddenSync | null>(null);
 
@@ -204,6 +205,7 @@ export function useProjectEventsSSE(
         pending.tasks ||
         pending.trash ||
         pending.grids ||
+        pending.materials ||
         pending.snapshotReady ||
         pending.invalidationKeys.size > 0;
       if (!hasPending) return;
@@ -214,6 +216,7 @@ export function useProjectEventsSSE(
         invalidateEntities([...deferred.invalidationKeys]);
       }
       if (deferred.trash) useAppStore.getState().invalidateTrash();
+      if (deferred.materials) notifyMaterialsChange(projectName);
       if (deferred.grids) useAppStore.getState().invalidateGrids();
       if (deferred.snapshotReady) {
         useItemLocationsStore.getState().notifySnapshotReady(projectName, false);
@@ -227,11 +230,6 @@ export function useProjectEventsSSE(
   useEffect(() => {
     if (!projectName) return;
     let disposed = false;
-    if (sourceRef.current) {
-      sourceRef.current.close();
-      sourceRef.current = null;
-    }
-
     const source = API.openProjectEventStream({
       projectName,
       activeEpisode: () => {
@@ -258,6 +256,7 @@ export function useProjectEventsSSE(
             pending.tasks = true;
             pending.trash = true;
             pending.grids = true;
+            pending.materials = true;
           }
           useAssistantStore.getState().requestSessionResync(projectName, reconnected);
           return;
@@ -273,7 +272,7 @@ export function useProjectEventsSSE(
           void useTasksStore.getState().refreshTasks();
           useAppStore.getState().invalidateTrash();
           useAppStore.getState().invalidateGrids();
-          window.dispatchEvent(new CustomEvent("project-materials-change", { detail: projectName }));
+          notifyMaterialsChange(projectName);
         }
         useAssistantStore.getState().requestSessionResync(projectName, reconnected);
       },
@@ -282,9 +281,7 @@ export function useProjectEventsSSE(
         lastFingerprintRef.current = payload.fingerprint;
 
         const taskChanges = payload.changes.filter(isTaskChange);
-        if (taskChanges.some(c => c.task_type === "free_image" || c.task_type === "free_video")) {
-          window.dispatchEvent(new CustomEvent("project-materials-change", { detail: projectName }));
-        }
+        const materialsChanged = taskChanges.some(c => c.task_type === "free_image" || c.task_type === "free_video");
         const entityChanges = payload.changes.filter(
           (c) => !isTaskChange(c) && !isUsageRecordChange(c) && !isTrashChange(c),
         );
@@ -352,6 +349,7 @@ export function useProjectEventsSSE(
           const pending = hiddenSyncRef.current ??= emptyHiddenSync();
           for (const key of invalidationKeys) pending.invalidationKeys.add(key);
           if (hasTrash) pending.trash = true;
+          if (materialsChanged) pending.materials = true;
           if (taskChanges.length > 0) pending.tasks = true;
           if (hasGridEvent) pending.grids = true;
           if (refreshScope) {
@@ -362,6 +360,7 @@ export function useProjectEventsSSE(
           return;
         }
 
+        if (materialsChanged) notifyMaterialsChange(projectName);
         if (hasTrash) {
           useAppStore.getState().invalidateTrash();
         }
@@ -375,7 +374,7 @@ export function useProjectEventsSSE(
 
         if (refreshScope) {
           void refreshProject(refreshScope).then((result) => {
-            if (disposed || !notifyChanges || result !== "success") return;
+            if (!notifyChanges || result !== "success") return;
             deliverNotifications();
           });
         }
@@ -390,23 +389,17 @@ export function useProjectEventsSSE(
       },
       onProjectDeleted() {
         if (disposed) return;
-        if (sourceRef.current) {
-          sourceRef.current.close();
-          sourceRef.current = null;
-        }
+        disposed = true;
+        source.close();
       },
     });
-    sourceRef.current = source;
 
     return () => {
+      if (disposed) return;
       disposed = true;
-      if (sourceRef.current) {
-        sourceRef.current.close();
-        sourceRef.current = null;
-      }
+      source.close();
     };
   }, [
-    clearWorkspaceNotifications,
     markChanges,
     onTerminal,
     invalidateEntities,

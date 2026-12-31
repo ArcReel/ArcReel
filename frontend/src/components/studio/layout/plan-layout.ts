@@ -110,24 +110,24 @@ export function planStudioLayout(input: StudioLayoutInput): StudioLayoutPlan {
   const readingWithAgent = input.stage === "source" && input.agentOpen && !drawers;
   const wide = readingWithAgent || (input.stage === "shots" && input.wideStage && !pinned);
   const want = wide ? px(W.stageWide) : input.stage === "edit" ? px(400) : stageMin;
-  const base: Draft = {
+  const base = {
     sidebar: input.sidebarPreference === "rail" ? "rail" : "full",
     agent: !input.agentOpen ? "off" : drawers ? "drawer" : "pref",
     inspector: input.inspectorKind === "none" ? "off" : drawers ? "drawer" : "pref",
     bin: input.stage === "edit" && input.inspectorKind !== "none" ? "full" : "off",
-  };
+  } satisfies Draft;
   if (input.viewportWidth < STUDIO_MOBILE_BELOW) {
     return {
       mode: "mobile", scale, inspectorMin, stageMin, stageWant: want,
       sidebar: "sheet", sidebarPx: 0, canExpandSidebar: false,
       agent: base.agent, agentPx: 0, agentDrawerPx: input.viewportWidth,
-      inspector: input.inspectorKind === "none" ? "off" : "drawer",
+      inspector: base.inspector,
       inspectorPx: 0, inspectorDocked: false, inspectorDrawerPx: input.viewportWidth,
       bin: base.bin === "full" ? "sheet" : "off", binPx: 0,
       leftGutter: 0, gap: 0, stagePx: input.viewportWidth, steps: [],
     };
   }
-  let draft = { ...base };
+  let draft: Draft = { ...base };
 
   const rail = input.desktopChrome ? 64 : px(W.sidebarRail);
   const full = px(input.desktopChrome ? 224 : W.sidebar);

@@ -58,7 +58,6 @@ export const IDLE_ACTIVE_SCRIPT: ActiveEpisodeScriptState = {
 export interface ProjectsState {
   projects: ProjectSummary[];
   projectsSessionVersion: number | null;
-  projectsLoading: boolean;
 
   currentProjectName: string | null;
   currentProjectData: ProjectData | null;
@@ -73,15 +72,11 @@ export interface ProjectsState {
   episodeRevisions: Record<string, number>;
   assetRevisions: Record<string, number>;
 
-  showCreateModal: boolean;
-  creatingProject: boolean;
-
   assetFingerprints: Record<string, number>;
 
   hasLoadedAnyProject: boolean;
 
   setProjects: (projects: ProjectSummary[]) => void;
-  setProjectsLoading: (loading: boolean) => void;
   setCurrentProject: (
     name: string | null,
     data: ProjectData | null,
@@ -90,8 +85,6 @@ export interface ProjectsState {
     scope?: ProjectRefreshScope,
   ) => void;
   setProjectDetailLoading: (loading: boolean) => void;
-  setShowCreateModal: (show: boolean) => void;
-  setCreatingProject: (creating: boolean) => void;
   updateAssetFingerprints: (fps: Record<string, number>) => void;
   getAssetFingerprint: (path: string) => number | null;
   loadEpisodeScript: (

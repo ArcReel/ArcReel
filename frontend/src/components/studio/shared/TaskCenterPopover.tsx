@@ -64,7 +64,6 @@ export function TaskCenterPopover(props: Scope) {
 }
 
 function taskDestination(task: TaskItem, project: ProjectData | null): FocusTarget | null {
-  if (task.scope_kind === "global") return null;
   const target = buildTaskTarget(task, project);
   if (target) return target;
   const episode = task.episode ?? episodeNumberFromTaskResource(task.resource_id) ?? episodeNumberFromScriptFile(task.script_file);
@@ -97,7 +96,7 @@ function TaskGroups({ scope, close }: { scope: Scope; close: () => void }) {
 
   function locate(task: TaskItem, target: FocusTarget | null) {
     close();
-    if (task.scope_kind === "global") return navigate(ROUTE_APP_ASSETS);
+    if (task.project_name === null) return navigate(ROUTE_APP_ASSETS);
     const stage = task.media_type === "render" ? "edit" : task.task_type === "grid" ? "shots" : "script";
     if ("project" in scope) {
       if (target?.kind === "episode") scope.openFocus(target, stage);
@@ -137,9 +136,10 @@ function TaskGroups({ scope, close }: { scope: Scope; close: () => void }) {
                 const spec = task.payload.spec;
                 const rawPrompt = spec && typeof spec === "object" && "prompt" in spec ? spec.prompt : task.payload.prompt;
                 const prompt = typeof rawPrompt === "string" ? rawPrompt : null;
-                const target = taskDestination(task, data);
-                const globalAsset = task.scope_kind === "global";
-                const name = "project" in scope ? null : globalAsset ? t("mat_global") : scope.labels?.get(task.project_name) || task.project_name;
+                const taskProject = task.project_name;
+                const globalAsset = taskProject === null;
+                const target = globalAsset ? null : taskDestination(task, data);
+                const name = "project" in scope ? null : globalAsset ? t("mat_global") : scope.labels?.get(taskProject) || taskProject;
                 const resource = globalAsset ? null : target?.kind === "episode" || target?.kind === "timeline"
                   ? t("studio_episode_number", { episode: target.episode_id })
                   : target?.kind === "shot" ? target.shot_id : task.resource_id;

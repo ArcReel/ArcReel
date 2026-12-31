@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import type { ContentBlock } from "@/types";
-import { WorkDetail, WorkRow, useSessionDone, useToolLabel } from "./WorkRow";
+import { WorkDetails, WorkRow, useSessionDone, useToolLabel } from "./WorkRow";
 import { stringifyResult } from "./model/utils";
 import { toolStatus } from "./model/work-label";
 
@@ -16,12 +16,7 @@ export function ToolCallWithResult({ block }: { block: ContentBlock }) {
 
   return (
     <WorkRow icon={icon} name={name || t("work_tool_fallback")} summary={summary} status={status}>
-      {(input || result) && (
-        <>
-          {input && <WorkDetail label={t("tool_call_input_label")} text={input} />}
-          {result && <WorkDetail label={t("tool_call_result_label")} text={result} error={status === "error"} />}
-        </>
-      )}
+      {(input || result) && <WorkDetails input={input} output={result} error={status === "error"} />}
     </WorkRow>
   );
 }

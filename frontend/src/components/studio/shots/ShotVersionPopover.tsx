@@ -15,6 +15,23 @@ import { errMsg } from "@/utils/async";
 import { useStudio } from "../studio-context";
 import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "./shot-draft";
 
+export function VersionDraftBadge({ stage, compact, className }: {
+  stage: NonNullable<VersionInfo["video_stage"]>; compact?: boolean; className?: string;
+}) {
+  return <DraftBadge
+    compact={compact}
+    className={className}
+    stageRole={stage.role}
+    draftStatus={stage.draft_status}
+    draftResolution={stage.draft_resolution}
+    expiresAt={stage.draft_expires_at}
+    remainingSeconds={stage.draft_remaining_seconds}
+    upgradedFromVersion={stage.upgraded_from_version}
+    upgradedResolution={stage.upgraded_target_resolution}
+    showExpiry
+  />;
+}
+
 type Resource = "grids" | "storyboards" | "videos" | "reference_videos";
 
 export function useRestore(resource: Resource, id: string, disabled: boolean, versions: VersionInfo[]) {
@@ -99,18 +116,7 @@ export function ShotVersionPopover({ id, resource, history, disabled, compare }:
             <span className="flex flex-wrap items-center justify-between gap-1.5">
               <b className="text-sm">v{v.version}{v.is_current && ` · ${t("shots_viewer_current")}`}</b>
               {v.video_stage && (
-                <DraftBadge
-                  compact
-                  className="ml-auto max-w-full flex-wrap justify-end"
-                  stageRole={v.video_stage.role}
-                  draftStatus={v.video_stage.draft_status}
-                  draftResolution={v.video_stage.draft_resolution}
-                  expiresAt={v.video_stage.draft_expires_at}
-                  remainingSeconds={v.video_stage.draft_remaining_seconds}
-                  upgradedFromVersion={v.video_stage.upgraded_from_version}
-                  upgradedResolution={v.video_stage.upgraded_target_resolution}
-                  showExpiry
-                />
+                <VersionDraftBadge stage={v.video_stage} compact className="ml-auto max-w-full flex-wrap justify-end" />
               )}
             </span>
             <time className="block text-[11px] text-muted-foreground tabular-nums">{new Date(v.created_at).toLocaleString()}</time>

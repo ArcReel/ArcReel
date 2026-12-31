@@ -98,7 +98,6 @@ export function classTypeCounts(nodes: ComfyuiNodeEntry[]): { classType: string;
 }
 
 export function isLinkInput(value: unknown): boolean {
-  if (isWrappedValue(value)) return false;
   return Array.isArray(value) && value.length === 2 && typeof value[1] === "number";
 }
 
@@ -149,17 +148,12 @@ export function toggleListTarget(
   current: ComfyuiBindingTarget[],
   target: ComfyuiBindingTarget,
 ): ComfyuiBindingTarget[] {
-  const next = current.some((entry) => sameTarget(entry, target))
-    ? current.filter((entry) => !sameTarget(entry, target))
-    : [...current, target];
+  const next = toggleSetTarget(current, target);
   const rank = (entry: ComfyuiBindingTarget): number => {
     const index = candidates.findIndex((candidate) => sameTarget(candidate.target, entry));
     return index < 0 ? candidates.length : index;
   };
-  return next
-    .map((entry, index) => ({ entry, index }))
-    .sort((a, b) => rank(a.entry) - rank(b.entry) || a.index - b.index)
-    .map((item) => item.entry);
+  return next.sort((a, b) => rank(a) - rank(b));
 }
 
 export function sameTarget(a: ComfyuiBindingTarget, b: ComfyuiBindingTarget): boolean {
@@ -235,16 +229,14 @@ export function rowStatus(
   }
   if (options.touched) return "manual";
   const origins = boundOrigins(options.candidates, targets);
-  return origins.length > 0 && origins.every((origin) => origin === "inferred") ? "auto" : "manual";
+  return origins.every((origin) => origin === "inferred") ? "auto" : "manual";
 }
 
 function boundOrigins(
   candidates: ComfyuiBindingCandidate[],
   targets: ComfyuiBindingTarget[],
-): ComfyuiMatchOrigin[] {
-  return candidates
-    .filter((candidate) => targets.some((target) => sameTarget(target, candidate.target)))
-    .map((candidate) => candidate.origin);
+) {
+  return targets.map((target) => candidates.find((candidate) => sameTarget(target, candidate.target))?.origin);
 }
 
 export function rowOrigin(
@@ -254,7 +246,7 @@ export function rowOrigin(
   if (targets === undefined || targets.length === 0) return null;
   const origins = boundOrigins(candidates, targets);
   if (origins.includes("rematched")) return "rematched";
-  return origins.length > 0 && origins.every((origin) => origin === "kept") ? "kept" : null;
+  return origins.every((origin) => origin === "kept") ? "kept" : null;
 }
 
 export function statusTally(statuses: ComfyuiRowStatus[]): {

@@ -71,6 +71,17 @@ function providerOf(fullValue: string): string {
   return idx === -1 ? fullValue : fullValue.slice(0, idx);
 }
 
+export function describeModel(
+  fullValue: string,
+  providerNames: Record<string, string>,
+  modelNames?: Record<string, string>,
+): string {
+  const provider = providerOf(fullValue);
+  const label = providerNames[provider] || provider;
+  if (provider === fullValue) return label;
+  return `${label} · ${modelNames?.[fullValue] || modelIdOf(fullValue)}`;
+}
+
 export function ProviderModelSelect({
   value,
   options,
@@ -139,12 +150,7 @@ export function ProviderModelSelect({
     [allowDefault, groups, unavailableGroup],
   );
 
-  const describe = (fullValue: string) => {
-    const idx = fullValue.indexOf("/");
-    if (idx === -1) return providerNames[fullValue] || fullValue;
-    const provider = fullValue.slice(0, idx);
-    return `${providerNames[provider] || provider} · ${modelNames?.[fullValue] || fullValue.slice(idx + 1)}`;
-  };
+  const describe = (fullValue: string) => describeModel(fullValue, providerNames, modelNames);
   const shortName = (fullValue: string) => {
     const idx = fullValue.indexOf("/");
     return idx === -1 ? (providerNames[fullValue] || fullValue) : (modelNames?.[fullValue] || fullValue.slice(idx + 1));

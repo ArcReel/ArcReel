@@ -19,7 +19,7 @@ import { useTrackWrite } from "./model/useAssetWrites";
 const IMAGE_ACCEPT = ".png,.jpg,.jpeg,.webp";
 
 type OriginalsAssetType = "character" | "product";
-type Removal = { kind: "remove"; index: number; path: string };
+type Removal = { index: number; path: string };
 
 interface AssetOriginalsFieldProps {
   projectName: string;
@@ -89,7 +89,7 @@ export function AssetOriginalsField({
     const patch = multiple
       ? { reference_images: paths.filter((_, i) => i !== index) }
       : { reference_image: "" };
-    const removal: Removal = { kind: "remove", index, path: paths[index] };
+    const removal: Removal = { index, path: paths[index] };
     setPending(removal);
     try {
       const result = await track(updateAssetFields(projectName, assetType, name, patch).then(refresh));

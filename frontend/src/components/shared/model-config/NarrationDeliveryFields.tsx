@@ -13,7 +13,7 @@ import {
   VoiceRefreshButton,
 } from "@/components/shared/model-config/TtsAudition";
 import { NarrationVoiceInput } from "@/components/shared/model-config/NarrationVoiceInput";
-import { ProviderModelSelect } from "@/components/shared/model-config/ProviderModelSelect";
+import { describeModel, ProviderModelSelect } from "@/components/shared/model-config/ProviderModelSelect";
 import { useTtsModelCapabilities } from "@/hooks/useTtsModelCapabilities";
 import { narrationDeliveryProblem, type NarrationDeliveryValue } from "./narration-delivery";
 
@@ -43,19 +43,6 @@ export function switchNarrationOverride(
     narrationDirection: override ? defaults?.narration_direction ?? "" : "",
     narrationSpeed: override ? defaults?.narration_speed ?? null : null,
   };
-}
-
-function describeModel(
-  backend: string | null | undefined,
-  providerNames: Record<string, string>,
-  modelNames: Record<string, string>,
-): string {
-  if (!backend) return "—";
-  const slash = backend.indexOf("/");
-  if (slash === -1) return providerNames[backend] || backend;
-  const provider = backend.slice(0, slash);
-  const model = backend.slice(slash + 1);
-  return `${providerNames[provider] || provider} · ${modelNames[backend] || model}`;
 }
 
 function DeliverySelector({
@@ -102,7 +89,7 @@ function InheritedSummary({
   return (
     <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 rounded-lg border border-border/60 bg-muted/25 px-3.5 py-2.5 text-xs">
       <dt className="text-muted-foreground">{t("project_tts_model_label")}</dt>
-      <dd className="break-words text-foreground">{describeModel(backend, providerNames, modelNames)}</dd>
+      <dd className="break-words text-foreground">{backend ? describeModel(backend, providerNames, modelNames) : "—"}</dd>
       <dt className="text-muted-foreground">{t("narration_voice_label")}</dt>
       <dd className="break-words text-foreground">{voiceLabel || "—"}</dd>
       {speed != null && (
@@ -200,7 +187,6 @@ export function NarrationDeliveryFields({
           speed={defaults.narration_speed}
           direction={defaults.narration_direction}
           capabilities={capabilities}
-          readOnly
         />
       )}
 

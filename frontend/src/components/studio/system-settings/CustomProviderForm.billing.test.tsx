@@ -6,10 +6,10 @@ import { useAppStore } from "@/stores/app-store";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import type {
   CustomProviderInfo,
-  CustomProviderModelInfo,
   EndpointDescriptor,
   ProviderMultiplierInfo,
 } from "@/types";
+import { model, provider } from "./customProviderFormFixtures";
 import { CustomProviderForm } from "./CustomProviderForm";
 
 const VIDEO_ENDPOINT: EndpointDescriptor = {
@@ -20,43 +20,6 @@ const VIDEO_ENDPOINT: EndpointDescriptor = {
   request_path_template: "/v1/video/generations",
   end_image_capable: true,
 };
-
-
-function model(id: number, modelId: string, extra: Partial<CustomProviderModelInfo> = {}): CustomProviderModelInfo {
-  return {
-    id,
-    model_id: modelId,
-    display_name: modelId,
-    endpoint: "openai-chat",
-    is_default: false,
-    is_enabled: true,
-    resolution: null,
-    qualities: [],
-    multiplier: 1,
-    entry_binding: null,
-    matched_entry: null,
-    capability_overrides: null,
-    path_overrides: null,
-    requests: [],
-    system_capabilities: null,
-    ...extra,
-  };
-}
-
-function provider(models: CustomProviderModelInfo[]): CustomProviderInfo {
-  return {
-    id: 3,
-    display_name: "我的中转站",
-    discovery_format: "openai",
-    base_url: "https://api.example.invalid",
-    api_key_masked: "sk-***",
-    models,
-    created_at: "2026-01-01T00:00:00Z",
-    image_max_workers: null,
-    video_max_workers: null,
-    audio_max_workers: null,
-  };
-}
 
 async function renderExisting(existing: CustomProviderInfo, providerMultiplier?: ProviderMultiplierInfo) {
   render(<CustomProviderForm existing={existing} providerMultiplier={providerMultiplier} onSaved={vi.fn()} />);
@@ -150,12 +113,8 @@ describe("CustomProviderForm（计费）", () => {
       const onSaved = vi.fn();
       vi.mocked(API.createCustomProvider).mockResolvedValue({ ...provider([]), id: 12 });
       vi.mocked(API.setProviderMultiplier).mockRejectedValue(new Error("网关拒绝"));
-      render(<CustomProviderForm onSaved={onSaved} />);
-      fireEvent.change(screen.getByLabelText("名称"), { target: { value: "我的中转站" } });
-      fireEvent.change(screen.getByLabelText("接口地址"), { target: { value: "https://api.example.invalid" } });
-      fireEvent.change(screen.getByLabelText("密钥"), { target: { value: "sk-live" } });
-      fireEvent.click(screen.getByRole("button", { name: "手动添加模型" }));
-      fireEvent.change(screen.getByRole("textbox", { name: "模型 ID" }), { target: { value: "gpt-4o" } });
+      renderNew(onSaved);
+      addModelRow("gpt-4o");
       fireEvent.change(providerMultiplierInput(), { target: { value: "0.5" } });
 
       save();

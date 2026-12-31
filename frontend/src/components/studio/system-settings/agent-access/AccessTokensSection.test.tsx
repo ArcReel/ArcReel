@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API } from "@/api";
 import { createDeferred } from "@/test/deferred";
@@ -17,21 +17,9 @@ const EXISTING: ApiKeyInfo = {
   last_used_at: null,
 };
 
-// 剪贴板是浏览器边界，jsdom 不实现；userEvent.setup() 会装自己的剪贴板，要在它之后再替换。
-function stubClipboard() {
-  const writeText = vi.fn(() => Promise.resolve());
-  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-  return writeText;
-}
-
 describe("AccessTokensSection", () => {
   beforeEach(() => {
-    vi.restoreAllMocks();
     vi.spyOn(API, "listApiKeys").mockResolvedValue([EXISTING]);
-  });
-
-  afterEach(() => {
-    Reflect.deleteProperty(navigator, "clipboard");
   });
 
   it("新令牌只填入手动配置，列表只留前缀，隐藏后恢复占位符", async () => {
@@ -45,7 +33,7 @@ describe("AccessTokensSection", () => {
       expires_at: null,
     });
     const user = userEvent.setup();
-    const writeText = stubClipboard();
+    const writeText = vi.spyOn(navigator.clipboard, "writeText");
     render(<ExternalAgentSection focusTokens={false} />);
     await screen.findByText("arc-live****");
     expect(screen.getByText(/签发的访问令牌（API Key）/)).toBeInTheDocument();
@@ -69,10 +57,20 @@ describe("AccessTokensSection", () => {
     await user.click(screen.getByRole("button", { name: "复制提示词" }));
     expect(writeText).toHaveBeenLastCalledWith(`帮我接入 ArcReel。请阅读并执行 ${window.location.origin}/agent-installation-guide.md`);
     await user.click(screen.getByRole("button", { name: "手动配置" }));
-    for (const name of ["Claude Code", "Codex", "Cursor", "通用 JSON"]) {
+    const url = `${window.location.origin}/mcp`;
+    const headers = { Authorization: "Bearer arc-new-full-secret" };
+    for (const [name, expected] of [
+      ["Claude Code", `claude mcp add --transport http arcreel ${url} --header "Authorization: ${headers.Authorization}"`],
+      ["Codex", `[mcp_servers.arcreel]\nurl = "${url}"\nhttp_headers = { Authorization = "${headers.Authorization}" }`],
+      ["Cursor", { url, headers }],
+      ["通用 JSON", { type: "http", url, headers }],
+    ] as const) {
+      writeText.mockClear();
       await user.click(screen.getByRole("button", { name }));
       await user.click(screen.getByRole("button", { name: "复制 MCP 配置" }));
-      expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("Bearer arc-new-full-secret"));
+      expect(writeText).toHaveBeenCalledOnce();
+      const [snippet] = writeText.mock.calls[0];
+      expect(typeof expected === "string" ? snippet : JSON.parse(snippet).mcpServers.arcreel).toEqual(expected);
     }
     await user.click(screen.getByRole("button", { name: "隐藏令牌" }));
     await user.click(screen.getByRole("button", { name: "复制 MCP 配置" }));
@@ -116,6 +114,9 @@ describe("AccessTokensSection", () => {
     await user.click(within(confirm).getByRole("button", { name: "吊销" }));
 
     expect(await within(confirm).findByRole("alert")).toHaveTextContent("网络错误");
+    await user.click(within(confirm).getByRole("button", { name: "取消" }));
+    await user.click(await screen.findByRole("button", { name: "吊销「外部智能体」" }));
+    expect(within(await screen.findByRole("alertdialog")).queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByText("arc-live****")).toBeInTheDocument();
     expect(API.listApiKeys).toHaveBeenCalledTimes(1);
   });

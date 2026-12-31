@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { draftRefKey, type DraftRef, useAssistantStore } from "@/stores/assistant-store";
 import { normalizeScriptFile, useProjectsStore } from "@/stores/projects-store";
+import { episodePosition } from "@/utils/episode-display";
 import { identity, kindOf, rows, textFor } from "../script/content";
 
 interface MentionToken {
@@ -24,12 +25,13 @@ export function useMentions(draftKey: string, current: DraftRef | null) {
   }, [token]);
   const [index, setIndex] = useState(0);
   const references = useAssistantStore(s => s.composerDrafts[draftKey]?.references);
-  const project = useProjectsStore(s => token && s.currentProjectName && draftKey.startsWith(s.currentProjectName + ":") ? s.currentProjectData : null);
-  const scripts = useProjectsStore(s => project ? s.currentScripts : null);
+  const project = useProjectsStore(s => (token || references?.length) && s.currentProjectName && draftKey.startsWith(s.currentProjectName + ":") ? s.currentProjectData : null);
+  const scripts = useProjectsStore(s => token && project ? s.currentScripts : null);
   const label = (ref: DraftRef) => {
-    if (ref.kind === "shot") return t("studio_agent_ref_shot", { episode: ref.episode_id, id: ref.shot_id });
     if (ref.kind === "asset") return t("studio_agent_ref_asset", { type: t(`studio_agent_ref_type_${ref.asset_type}`), id: ref.asset_id });
-    return t("studio_episode_number", { episode: ref.episode_id });
+    const episode = episodePosition(project?.episodes ?? [], ref.episode_id) ?? ref.episode_id;
+    if (ref.kind === "shot") return t("studio_agent_ref_shot", { episode, id: ref.shot_id });
+    return t("studio_episode_number", { episode });
   };
   const candidates = useMemo(() => {
     const items = new Map<string, { ref: DraftRef; detail: string }>();
@@ -61,7 +63,7 @@ export function useMentions(draftKey: string, current: DraftRef | null) {
 
   function update(value: string, cursor: number) {
     const match = value.slice(0, cursor).match(/(?:^|[^\w@])@([^\s@]*)$/u);
-    const suffix = match ? value.slice(cursor).match(/^[^\s@]*/u)?.[0] ?? "" : "";
+    const suffix = match ? value.slice(cursor).match(/^[^\s@]*/u)![0] : "";
     setToken(match ? { start: cursor - match[1].length - 1, cursor, end: cursor + suffix.length, query: match[1] } : null);
     setIndex(0);
     return !!match;

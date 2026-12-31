@@ -1,3 +1,4 @@
+import { safeLocalStorageGet, safeLocalStorageSet } from "@/utils/storage";
 import { getDesktopHost } from "@/desktop/host";
 import { useSyncExternalStore } from "react";
 
@@ -10,6 +11,7 @@ export type ThemePreference = (typeof THEME_PREFERENCES)[number];
 
 const STORAGE_KEY = "arcreel_theme";
 const SYSTEM_DARK_QUERY = "(prefers-color-scheme: dark)";
+let unsavedPreference: ThemePreference | null = null;
 const listeners = new Set<() => void>();
 
 export function isThemePreference(value: unknown): value is ThemePreference {
@@ -17,7 +19,7 @@ export function isThemePreference(value: unknown): value is ThemePreference {
 }
 
 export function getThemePreference(): ThemePreference {
-  const stored = window.localStorage.getItem(STORAGE_KEY);
+  const stored = unsavedPreference ?? safeLocalStorageGet(STORAGE_KEY);
   return isThemePreference(stored) ? stored : "system";
 }
 
@@ -46,7 +48,7 @@ function applyAndNotify() {
 }
 
 export function setThemePreference(preference: ThemePreference) {
-  window.localStorage.setItem(STORAGE_KEY, preference);
+  unsavedPreference = safeLocalStorageSet(STORAGE_KEY, preference) ? null : preference;
   applyAndNotify();
 }
 
@@ -62,7 +64,10 @@ export function useThemePreference(): ThemePreference {
 export function initTheme() {
   applyTheme(true);
   window.addEventListener("storage", (event) => {
-    if (event.key === STORAGE_KEY || event.key === null) applyAndNotify();
+    if (event.key === STORAGE_KEY || event.key === null) {
+      unsavedPreference = null;
+      applyAndNotify();
+    }
   });
   if (typeof window.matchMedia === "function") {
     window.matchMedia(SYSTEM_DARK_QUERY).addEventListener("change", () => applyTheme());

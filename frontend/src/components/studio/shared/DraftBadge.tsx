@@ -45,10 +45,10 @@ export function formatDraftRemaining(
   }
   const urgent = seconds <= WARN_WINDOW_SECONDS;
   if (!urgent) {
-    const days = Math.max(1, Math.ceil(seconds / 86400));
+    const days = Math.ceil(seconds / 86400);
     return { text: t(upgrade ? "video_draft_upgrade_days" : "video_draft_remaining_days", { days }), urgent };
   }
-  const hours = Math.max(1, Math.ceil(seconds / 3600));
+  const hours = Math.ceil(seconds / 3600);
   return { text: t(upgrade ? "video_draft_upgrade_hours" : "video_draft_remaining_hours", { hours }), urgent: true };
 }
 

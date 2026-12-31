@@ -3,7 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { stubMediaElementPlayback } from "@/test/media-element";
+import { stubPreviewPlayback } from "./playback-test-support";
 import type { EditTimelinePreviewMedia } from "@/types/edit-timeline";
 import { usePreviewPlayer } from "./usePreviewPlayer";
 
@@ -12,20 +12,17 @@ import {
   AUDIO_PRELOAD_AHEAD,
   DRIFT_RESEEK,
   MAX_RATE_NUDGE,
-  STALL_GRACE_MS,
   audioPlacements,
   audioPreload,
   mediaWaiting,
   placementGain,
   syncAudio,
-  trackStall,
   type AudioPlacement,
 } from "./audio-sync";
 
 
 const NARRATION: AudioPlacement = {
   id: "narration-c2",
-  kind: "narration",
   sourceId: "E1U2",
   start: 4,
   end: 9,
@@ -37,7 +34,6 @@ const NARRATION: AudioPlacement = {
 
 const BGM: AudioPlacement = {
   id: "audio-b1",
-  kind: "audio",
   sourceId: "audio-0001",
   start: 2,
   end: 12,
@@ -201,23 +197,6 @@ describe("mediaWaiting", () => {
   });
 });
 
-describe("trackStall", () => {
-  it("reports a stall only after waiting outlasts the grace period", () => {
-    const first = trackStall(null, true, 1000);
-    const during = trackStall(first.since, true, 1000 + STALL_GRACE_MS - 1);
-    const after = trackStall(during.since, true, 1000 + STALL_GRACE_MS);
-
-    expect(first).toEqual({ since: 1000, stalled: false });
-    expect(during).toEqual({ since: 1000, stalled: false });
-    expect(after).toEqual({ since: 1000, stalled: true });
-  });
-
-  it("clears as soon as the media has data again", () => {
-    expect(trackStall(1000, false, 5000)).toEqual({ since: null, stalled: false });
-    expect(trackStall(null, true, 6000)).toEqual({ since: 6000, stalled: false });
-  });
-});
-
 describe("preview player", () => {
   it("切点恰好落在定格尾端时显示下一片段", () => {
     const source = {
@@ -230,7 +209,7 @@ describe("preview player", () => {
       { ...source, clip_id: "c2", start_us: 300000, hold_us: 0 },
     ]);
     preview.seek(0.3);
-    expect(preview.result.current.active?.clipId).toBe("c2");
+    expect(preview.result.current.getActiveClip()?.clipId).toBe("c2");
   });
 
   function voice(clip: number, start: number, source = clip) {
@@ -241,13 +220,7 @@ describe("preview player", () => {
   }
 
   function renderPreview(narrations: ReturnType<typeof voice>[], clips: EditTimelinePreviewMedia["schedule"]["clips"] = [], audio_clips: EditTimelinePreviewMedia["schedule"]["audio_clips"] = []) {
-    const { play, pause } = stubMediaElementPlayback();
-    const playing = new WeakSet<HTMLMediaElement>();
-    play.mockImplementation(async function (this: HTMLMediaElement) { playing.add(this); });
-    pause.mockImplementation(function (this: HTMLMediaElement) { playing.delete(this); });
-    vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockImplementation(function (this: HTMLMediaElement) {
-      return !playing.has(this);
-    });
+    stubPreviewPlayback();
     const audio = vi.spyOn(globalThis, "Audio");
     const url = (item: AudioPlacement) => item.sourceId;
     const media: EditTimelinePreviewMedia = {
@@ -369,7 +342,7 @@ describe("preview player", () => {
     stage.querySelector("img")!.dispatchEvent(new Event("load"));
     act(() => vi.advanceTimersByTime(16));
     expect(video.paused).toBe(false);
-    expect(result.current.t).toBeGreaterThan(4);
+    expect(result.current.getTime()).toBeGreaterThan(4);
     unmount();
   });
 
@@ -380,7 +353,7 @@ describe("preview player", () => {
     Object.defineProperty(image, "naturalWidth", { value: 120 });
     seek(3.9);
     act(() => result.current.seek(4, "clip"));
-    expect(result.current.t).toBe(4);
+    expect(result.current.getTime()).toBe(4);
     expect(image).toHaveStyle({ opacity: "1" });
     Object.defineProperty(video, "readyState", { value: 4 });
     video.dispatchEvent(new Event("seeked"));
@@ -394,9 +367,9 @@ describe("preview player", () => {
   it("shows flash white at the scrubbed cut but not when inspecting that clip", () => {
     const { result, seek, unmount } = transitionPreview("flash_white");
     act(() => result.current.seek(4, "clip"));
-    expect(result.current.flash).toBeNull();
+    expect(result.current.getFlash()).toBeNull();
     seek(4);
-    expect(result.current.flash).toEqual({ white: true, opacity: 1 });
+    expect(result.current.getFlash()).toEqual({ white: true, opacity: 1 });
     unmount();
   });
 
@@ -423,7 +396,7 @@ describe("preview player", () => {
     seek(0.2);
     expect(elements.filter(el => !el.paused)).toHaveLength(3);
     expect(elements[1].muted).toBe(true);
-    expect(result.current.active?.isImage).toBe(true);
+    expect(result.current.getActiveClip()?.isImage).toBe(true);
     unmount();
   });
 
@@ -451,7 +424,7 @@ describe("preview player", () => {
 
     const { result, audio, video, unmount } = playingPreview();
     expect(result.current.playbackRate).toBe(1.5);
-    expect(result.current.t).toBeCloseTo(1.024, 4);
+    expect(result.current.getTime()).toBeCloseTo(1.024, 4);
     expect(video.playbackRate).toBe(1.5);
     expect(audio.playbackRate).toBe(1.5);
     unmount();
@@ -473,7 +446,7 @@ describe("preview player", () => {
     expect(result.current.playbackRate).toBe(1);
     act(() => result.current.setPlaybackRate(0.75));
     act(() => vi.advanceTimersByTime(16));
-    expect(result.current.t).toBeCloseTo(1.028, 4);
+    expect(result.current.getTime()).toBeCloseTo(1.028, 4);
     expect(video.playbackRate).toBe(0.75);
     expect(audio.playbackRate).toBe(0.75);
     unmount();
@@ -484,12 +457,12 @@ describe("preview player", () => {
     act(() => result.current.setPlaybackRate(2));
     expect(video.playbackRate).toBe(2);
     expect(audio.playbackRate).toBe(2);
-    const ahead = result.current.t + 0.1;
+    const ahead = result.current.getTime() + 0.1;
     audio.currentTime = ahead;
     act(() => vi.advanceTimersByTime(16));
     expect(audio.playbackRate).toBeCloseTo(1.9);
     expect(audio.currentTime).toBe(ahead);
-    audio.currentTime = result.current.t;
+    audio.currentTime = result.current.getTime();
     act(() => vi.advanceTimersByTime(16));
     expect(audio.playbackRate).toBe(2);
     unmount();
@@ -499,7 +472,7 @@ describe("preview player", () => {
     const { result, video, unmount } = playingPreview();
     act(() => result.current.setPlaybackRate(2));
     video.playbackRate = 1;
-    const withinWallClockTolerance = 2 + result.current.t + 0.4;
+    const withinWallClockTolerance = 2 + result.current.getTime() + 0.4;
     video.currentTime = withinWallClockTolerance;
     act(() => vi.advanceTimersByTime(16));
     expect(video.playbackRate).toBe(2);
@@ -512,18 +485,18 @@ describe("preview player", () => {
     const { result, video, audio, unmount } = playingPreview();
     expect(audio.paused).toBe(false);
     act(() => result.current.setPlaybackRate(2));
-    const frozen = result.current.t;
+    const frozen = result.current.getTime();
     Object.defineProperty(video, "readyState", { value: 2 });
     act(() => vi.advanceTimersByTime(500));
     expect(result.current.buffering).toBe(true);
-    expect(result.current.t).toBe(frozen);
+    expect(result.current.getTime()).toBe(frozen);
     expect(audio.paused).toBe(true);
     expect(audio.muted).toBe(true);
 
     Object.defineProperty(video, "readyState", { value: 4 });
     act(() => vi.advanceTimersByTime(16));
     expect(result.current.buffering).toBe(false);
-    expect(result.current.t).toBeCloseTo(frozen + 0.032, 4);
+    expect(result.current.getTime()).toBeCloseTo(frozen + 0.032, 4);
     expect(audio.playbackRate).toBe(2);
     expect(audio.paused).toBe(false);
     expect(audio.muted).toBe(false);

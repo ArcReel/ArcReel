@@ -4,7 +4,7 @@ import { enqueueGeneration } from "@/actions/generation";
 import { API } from "@/api";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { StaleBasisBanner } from "../shared/StaleBasisBanner";
-import { useGenerationEstimate, type EstimateState } from "@/hooks/useGenerationEstimate";
+import { useGenerationEstimate } from "@/hooks/useGenerationEstimate";
 import i18n from "@/i18n";
 import { useAppStore } from "@/stores/app-store";
 import type { AssetSheetStatusRow, GenerationEstimateRequest, GenerationMember, GenerationTarget } from "@/types";
@@ -58,10 +58,6 @@ export function useSheetGeneration(project: string, id: string, force: boolean, 
     () => ({ action: "asset", scope: "single", unit_ids: [id], force, ...(count > 1 ? { count } : {}) }), [id, force, count],
   );
   const quote = useGenerationEstimate(enabled ? request : null);
-  return sheetGeneration(project, id, force, quote, count, reset);
-}
-
-function sheetGeneration(project: string, id: string, force: boolean, quote: EstimateState | null, count = 1, reset?: () => void) {
   const estimate = quote?.status === "ready" ? quote.estimate : null;
   const skipped = estimate?.skipped.find(row => row.unit_id === id);
   const target = estimate?.targets.find(row => row.unit_id === id);
@@ -75,7 +71,7 @@ function sheetGeneration(project: string, id: string, force: boolean, quote: Est
   const generate = async () => {
     const { pushToast } = useAppStore.getState();
     try {
-      const { generation_batch: batch } = await enqueueGeneration(project, { action: "asset", scope: "single", unit_ids: [id], force, ...(count > 1 ? { count } : {}) });
+      const { generation_batch: batch } = await enqueueGeneration(project, request);
       const submitted = batch.members.some(m => m.receipt === "submitted" && m.task_id);
       if (submitted) reset?.();
       const text = batch.members.length ? summarizeReceipts(batch.members) : sheetReason({ reason: "reuse" });

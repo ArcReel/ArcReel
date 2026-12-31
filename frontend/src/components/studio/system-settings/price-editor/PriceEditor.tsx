@@ -149,6 +149,7 @@ function MeterCard({ meter, currency, mediaType, resolutions, issues, onChange, 
   const unit = meterUnit(t, meter.meter);
   const symbol = currencySymbol(t, currency);
   const conditional = meter.dims.length > 0;
+  const defaultDims = meter.dims.filter((dim) => dim !== "video_stage");
   const addableDims = addableDimensions(meter, mediaType);
   const canAddAllowance = isKnownMeter(meter.meter) && METERS[meter.meter].kind === "count" && meter.meter !== "requests";
   const rowIds = useRowIds(meter.rows.length);
@@ -220,10 +221,10 @@ function MeterCard({ meter, currency, mediaType, resolutions, issues, onChange, 
         })}
       </ul>
 
-      {conditional && (
+      {defaultDims.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-muted-foreground">
           <span>{t("pm_pe_defaults")}</span>
-          {meter.dims.map((dim) => (
+          {defaultDims.map((dim) => (
             <ConditionTag
               key={dim}
               meter={meter}
@@ -358,7 +359,7 @@ function ConditionTag({ meter, dim, value, resolutions, onChange, anyKey }: Cond
     kind === "label"
       ? [
           ...new Set([
-            ...resolutions,
+            ...(dim === "resolution" ? resolutions : []),
             ...meter.rows.map((r) => r.when[dim]).filter((v): v is string => typeof v === "string"),
           ]),
         ]

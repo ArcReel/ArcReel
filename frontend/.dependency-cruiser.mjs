@@ -7,7 +7,6 @@ export default {
       comment: '禁止模块循环依赖',
       from: {
         path: '^src/',
-        pathNot: ['\\.(test|spec)\\.[tj]sx?$', '^src/test/', '^src/__mocks__/'],
       },
       to: {
         circular: true,
@@ -19,7 +18,6 @@ export default {
       comment: '底层 api 不可反向依赖 hooks、stores、components 或路由层',
       from: {
         path: '^src/api/',
-        pathNot: '\\.(test|spec)\\.[tj]sx?$',
       },
       to: {
         path: '^src/(hooks|stores|components|actions|onboarding|router)',
@@ -33,7 +31,6 @@ export default {
       comment: '底层 utils 不可反向依赖 hooks、stores、components 或路由层',
       from: {
         path: '^src/utils/',
-        pathNot: '\\.(test|spec)\\.[tj]sx?$',
       },
       to: {
         path: '^src/(hooks|stores|components|actions|onboarding|router)',
@@ -47,7 +44,6 @@ export default {
       comment: 'hooks 与 stores 不可反向依赖 components 或路由层',
       from: {
         path: '^src/(hooks|stores)/',
-        pathNot: '\\.(test|spec)\\.[tj]sx?$',
       },
       to: {
         path: '^src/(components|onboarding|router)',
@@ -61,7 +57,6 @@ export default {
       comment: '基础 UI 原语（components/ui）不可依赖业务页面/画布组件、stores 或 api',
       from: {
         path: '^src/components/ui/',
-        pathNot: '\\.(test|spec)\\.[tj]sx?$',
       },
       to: {
         path: '^src/(components/studio|stores|api|actions|onboarding|router)',
@@ -75,7 +70,6 @@ export default {
       comment: '共享组件（components/shared）不可依赖业务页面或画布组件',
       from: {
         path: '^src/components/shared/',
-        pathNot: '\\.(test|spec)\\.[tj]sx?$',
       },
       to: {
         path: '^src/(components/studio|router)',

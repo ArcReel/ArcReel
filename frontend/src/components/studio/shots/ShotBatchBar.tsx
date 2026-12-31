@@ -151,8 +151,8 @@ export function ShotBatchBar({ picked: chosen, read }: { picked: string[]; read:
   };
 
   const handoff = () => {
-    if (!estimate?.targets.length) return;
-    const text = handoffText(estimate, { episode, action, redo, grid }, t);
+    if (!estimate?.targets.length || !request) return;
+    const text = handoffText(estimate, request, action, t);
     const assistant = useAssistantStore.getState();
     const session = location.session && location.session !== NEW_SESSION ? location.session : null;
     const draftKey = composerDraftKey(location.project, session);
@@ -356,30 +356,30 @@ function BatchReceipt({ result }: { result: ShotReceipt }) {
 
 function handoffText(
   estimate: GenerationEstimate,
-  scope: { episode: number; action: BatchAction; redo: boolean; grid: boolean },
+  request: GenerationEstimateRequest,
+  action: BatchAction,
   t: TFunction<"dashboard">,
 ) {
-  const action = t(
-    scope.action === "narration"
-      ? "narration_section"
-      : scope.action === "video_upgrade"
-        ? "shots_handoff_action_video_upgrade"
-        : scope.action === "video"
-          ? "shots_handoff_action_video"
-          : scope.grid
-            ? "shots_handoff_action_grid"
-            : "shots_handoff_action_storyboard",
+  const grid = request.action === "storyboard" && request.storyboard_method === "grid";
+  const label = t(
+    request.action === "narration_audio" ? "narration_section"
+      : request.action === "video_upgrade" ? "shots_handoff_action_video_upgrade"
+      : request.action === "video" ? "shots_handoff_action_video"
+      : grid ? "shots_handoff_action_grid" : "shots_handoff_action_storyboard",
   );
-  const mode = t(scope.redo ? "shots_batch_redo" : "shots_batch_missing");
+  const mode = t(request.force ? "shots_batch_redo" : "shots_batch_missing");
+  const count = estimate.count_per_target ?? request.count ?? 1;
   // 只交接可执行的镜头；没有可执行镜头时按钮不可用。
   const lines = [
-    t("shots_handoff_intro", { episode: scope.episode, action, mode }),
-    ...(estimate.count_per_target && estimate.count_per_target > 1 ? [t("candidate_count") + " · " + estimate.count_per_target] : []),
+    t("shots_handoff_intro", { episode: request.episode_id, action: label, mode }),
+    ...(request.action === "video" ? [t(request.draft ? "video_stage_mode_draft" : "video_stage_mode_final")] : []),
+    ...(request.resolution ? [t("resolution_label") + " · " + request.resolution.replace(/k$/, "K")] : []),
+    ...(count > 1 ? [t("candidate_count") + " · " + count] : []),
     t("shots_handoff_ready", { ids: estimate.targets.map((row) => row.unit_id).join(t("shots_id_separator")) }),
   ];
   if (estimate.skipped.length) {
     lines.push(t("shots_handoff_skipped"));
-    for (const row of estimate.skipped) lines.push(t("shots_handoff_skip_item", { id: row.unit_id, reason: shotSkipReasonText(row, scope.action, scope.grid) }));
+    for (const row of estimate.skipped) lines.push(t("shots_handoff_skip_item", { id: row.unit_id, reason: shotSkipReasonText(row, action, grid) }));
     lines.push(t("shots_handoff_diagnose"));
   }
   return lines.join("\n");

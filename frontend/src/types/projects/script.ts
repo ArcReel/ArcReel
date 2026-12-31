@@ -16,13 +16,9 @@ export interface GeneratedAssets {
   status: AssetStatus;
 }
 
-export interface NarrationSegment {
-  segment_id: string;
-  episode: number;
+interface ShotFields {
   duration_seconds: DurationSeconds;
-  novel_text: string;
   source_anchor?: SourceAnchor;
-  characters_in_segment: string[];
   scenes?: string[];
   props?: string[];
   image_model?: string | null;
@@ -37,26 +33,19 @@ export interface NarrationSegment {
   pending_authoring?: boolean;
 }
 
-export interface DramaScene {
+export interface NarrationSegment extends ShotFields {
+  segment_id: string;
+  episode: number;
+  novel_text: string;
+  characters_in_segment: string[];
+}
+
+export interface DramaScene extends ShotFields {
   scene_id: string;
-  duration_seconds: DurationSeconds;
   characters_in_scene: string[];
-  scenes?: string[];
-  props?: string[];
-  image_model?: string | null;
-  video_model?: string | null;
-  image_resolution?: string | null;
-  video_resolution?: string | null;
-  image_prompt: string | null;
-  video_prompt: string | null;
   voiceover?: string;
   scene_description?: string;
   source_text?: string;
-  source_anchor?: SourceAnchor;
-  note?: string;
-  end_frame_image?: string | null;
-  generated_assets?: GeneratedAssets;
-  pending_authoring?: boolean;
 }
 
 export interface NovelInfo {
@@ -82,27 +71,13 @@ export interface DramaEpisodeScript {
   scenes: DramaScene[];
 }
 
-export interface AdShot {
+export interface AdShot extends ShotFields {
   source_text?: string;
-  source_anchor?: SourceAnchor;
   shot_id: string;
   section: string;
-  duration_seconds: DurationSeconds;
   voiceover_text: string;
   characters_in_shot?: string[];
-  scenes?: string[];
-  props?: string[];
   products_in_shot?: string[];
-  image_model?: string | null;
-  video_model?: string | null;
-  image_resolution?: string | null;
-  video_resolution?: string | null;
-  image_prompt: string | null;
-  video_prompt: string | null;
-  note?: string;
-  end_frame_image?: string | null;
-  generated_assets?: GeneratedAssets;
-  pending_authoring?: boolean;
 }
 
 export interface AdEpisodeScript {

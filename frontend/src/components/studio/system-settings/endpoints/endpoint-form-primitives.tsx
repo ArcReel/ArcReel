@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useRef } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
@@ -20,9 +20,7 @@ interface InsertionTarget {
 }
 
 interface InsertionApi {
-  bind: (onChange: (next: string) => void) => {
-    onFocus: (e: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => void;
-  };
+  bind: (target: InsertionTarget) => void;
   insert: (token: string) => void;
 }
 
@@ -31,19 +29,14 @@ const InsertionContext = createContext<InsertionApi | null>(null);
 export function VariableInsertionProvider({ children }: { children: React.ReactNode }) {
   const targetRef = useRef<InsertionTarget | null>(null);
 
-  const bind = useCallback(
-    (onChange: (next: string) => void) => ({
-      onFocus: (e: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-        targetRef.current = { el: e.currentTarget, onChange };
-      },
-    }),
-    [],
-  );
+  const bind = useCallback((target: InsertionTarget) => {
+    targetRef.current = target;
+  }, []);
 
   const insert = useCallback((token: string) => {
     const target = targetRef.current;
     if (!target) return;
-    if (!target.el.isConnected) {
+    if (!target.el.isConnected || target.el.readOnly || target.el.disabled) {
       targetRef.current = null;
       return;
     }
@@ -62,8 +55,15 @@ export function VariableInsertionProvider({ children }: { children: React.ReactN
   return <InsertionContext.Provider value={api}>{children}</InsertionContext.Provider>;
 }
 
-function useInsertion(): InsertionApi | null {
-  return useContext(InsertionContext);
+export function useVariableInsertion(onChange?: (next: string) => void) {
+  const insertion = useContext(InsertionContext);
+  const latest = useRef(onChange);
+  useLayoutEffect(() => { latest.current = onChange; }, [onChange]);
+
+  if (!insertion || !onChange) return undefined;
+  return (event: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    insertion.bind({ el: event.currentTarget, onChange: (next) => latest.current?.(next) });
+  };
 }
 
 export function VariableChips({
@@ -74,7 +74,7 @@ export function VariableChips({
   note?: string;
 }) {
   const { t } = useTranslation("dashboard");
-  const insertion = useInsertion();
+  const insertion = useContext(InsertionContext);
   return (
     <div className="mt-3 flex flex-col gap-2 surface-well px-3 py-2.5">
       <span className="text-xs text-muted-foreground">{t("ce_variables_hint")}</span>
@@ -157,8 +157,7 @@ export function TextField({
   placeholder,
   insertable,
 }: TextFieldProps) {
-  const insertion = useInsertion();
-  const bound = insertable && onChange && insertion ? insertion.bind(onChange) : {};
+  const onFocus = useVariableInsertion(insertable && !readOnly ? onChange : undefined);
   return (
     <label className="block">
       {label && <span className={LABEL_CLS}>{label}</span>}
@@ -173,7 +172,7 @@ export function TextField({
           autoComplete="off"
           spellCheck={spellCheck}
           onChange={onChange ? (e) => onChange(e.target.value) : undefined}
-          {...bound}
+          onFocus={onFocus}
         />
       </span>
       {hint && <span className={HINT_CLS}>{hint}</span>}

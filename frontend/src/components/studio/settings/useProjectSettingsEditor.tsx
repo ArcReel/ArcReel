@@ -32,6 +32,7 @@ import {
   pendingStyleUpload,
   reconcileStory,
   storedImageQuality,
+  withImageQuality,
   STORY_FIELDS,
   storyEdit,
   storySetting,
@@ -332,6 +333,7 @@ export function useProjectSettingsEditor({
     videoResolutions: value.models.modelResolutions,
     imageResolution: value.models.modelResolutions[t2iModel] ?? null,
     imageResolutions: value.models.modelResolutions,
+    imageQuality: storedImageQuality(value.modelSettings, t2iModel),
   };
 
   // 编辑器跨分页保留能力结果，切回模型页时不再先画一版缺少时长控件的卡片。
@@ -389,6 +391,7 @@ export function useProjectSettingsEditor({
               videoResolutions,
               imageResolution: _imageResolution,
               imageResolutions,
+              imageQuality,
               ...next
             }) => {
               const nextT2iModel = executingImageModel(next, globals, "t2i");
@@ -400,10 +403,13 @@ export function useProjectSettingsEditor({
                     : value.models.modelResolutions;
               setValue((prev) => ({
                 ...prev,
+                // 模型切换时卡片会清空画质占位值，只有当前模型上的画质编辑才应写回草稿。
+                modelSettings: nextT2iModel === t2iModel
+                  ? withImageQuality(prev.modelSettings, t2iModel, imageQuality)
+                  : prev.modelSettings,
                 models: {
                   ...prev.models,
                   ...next,
-                  imageQuality: nextT2iModel === t2iModel ? next.imageQuality : storedImageQuality(prev.modelSettings, nextT2iModel),
                   modelResolutions: nextResolutions ?? prev.models.modelResolutions,
                 },
               }));

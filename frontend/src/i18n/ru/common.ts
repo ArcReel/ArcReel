@@ -2,8 +2,6 @@ import type enCommon from '../en/common';
 
 export default {
   'language': 'Язык',
-  'chinese': 'Китайский',
-  'english': 'Английский',
   'settings': 'Настройки',
   'documentation': 'Документация',
   'logout': 'Выйти',

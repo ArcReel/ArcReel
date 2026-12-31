@@ -202,6 +202,18 @@ export function isAgentFailureDetail(value: unknown): value is AgentFailureDetai
   );
 }
 
+function isProblemLocations(value: unknown): boolean {
+  return Array.isArray(value) && value.every((location) => {
+    if (!location || typeof location !== "object" || Array.isArray(location)) return false;
+    const field = location as Record<string, unknown>;
+    return (
+      Array.isArray(field.path)
+      && field.path.every((part) => typeof part === "string" || typeof part === "number")
+      && (field.line === null || typeof field.line === "number")
+    );
+  });
+}
+
 export function isSpeechAdmission(value: unknown): value is SpeechAdmission {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const detail = value as Record<string, unknown>;
@@ -217,16 +229,7 @@ export function isSpeechAdmission(value: unknown): value is SpeechAdmission {
       return (
         ["mixed_speech", "needs_replan", "parse_failed", "empty_speaker"].includes(String(entry.code))
         && typeof entry.unit_id === "string"
-        && Array.isArray(entry.locations)
-        && entry.locations.every((location) => {
-          if (!location || typeof location !== "object" || Array.isArray(location)) return false;
-          const field = location as Record<string, unknown>;
-          return (
-            Array.isArray(field.path)
-            && field.path.every((part) => typeof part === "string" || typeof part === "number")
-            && (field.line === null || typeof field.line === "number")
-          );
-        })
+        && isProblemLocations(entry.locations)
         && typeof entry.reason === "string"
         && typeof entry.action === "string"
       );
@@ -262,16 +265,7 @@ export function isReferenceProjectionAdmission(value: unknown): value is Referen
         typeof entry.code === "string"
         && typeof entry.blocking === "boolean"
         && typeof entry.unit_id === "string"
-        && Array.isArray(entry.locations)
-        && entry.locations.every((location) => {
-          if (!location || typeof location !== "object" || Array.isArray(location)) return false;
-          const field = location as Record<string, unknown>;
-          return (
-            Array.isArray(field.path)
-            && field.path.every((part) => typeof part === "string" || typeof part === "number")
-            && (field.line === null || typeof field.line === "number")
-          );
-        })
+        && isProblemLocations(entry.locations)
         && Boolean(entry.params)
         && typeof entry.params === "object"
         && !Array.isArray(entry.params)
@@ -319,7 +313,7 @@ function formatScriptEditResult(result: ScriptEditResult): string {
       ))
       .map((problem) => ({
         code: problem.code as SpeechAdmissionProblem["code"],
-        unit_id: problem.unit_id ?? unitId,
+        unit_id: unitId,
         episode: problem.episode,
         item_id: problem.item_id,
         position: problem.position,

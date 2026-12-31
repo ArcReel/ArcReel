@@ -35,7 +35,8 @@ describe("readPaths / writePaths", () => {
 
   it("carries json_decode path items through a round trip untouched", () => {
     const spec = [{ path: "$.payload", json_decode: true, then: ["$.url"] }];
-    expect(writePaths(spec, readPaths(spec))).toEqual(spec);
+    const expected = structuredClone(spec);
+    expect(writePaths(spec, readPaths(spec))).toEqual(expected);
   });
 });
 
@@ -68,9 +69,14 @@ describe("renameKey", () => {
   it("keeps both rows when the target key already exists", () => {
     const original = { Authorization: "Bearer {{ api_key }}", "X-Token": "abc" };
 
-    expect(renameKey(original, "Authorization", "X-Token", "Bearer {{ api_key }}")).toEqual(
-      original,
-    );
+    expect(renameKey(original, "Authorization", "X-Token", "Bearer {{ api_key }}")).toEqual({
+      Authorization: "Bearer {{ api_key }}",
+      "X-Token": "abc",
+    });
+  });
+
+  it.each(["constructor", "toString", "__proto__"])("allows the unused own key %s", (key) => {
+    expect(renameKey({ "": "value" }, "", key, "value")).toEqual({ [key]: "value" });
   });
 });
 
@@ -113,6 +119,17 @@ describe("isRenderableDefinition", () => {
     const noMeta = newEndpointDefinition("Ada") as unknown as Record<string, unknown>;
     delete noMeta.meta;
     expect(isRenderableDefinition(noMeta)).toBe(false);
+  });
+
+  it.each([
+    { media_type: "audio" },
+    { inputs: { x: null } },
+    { meta: { author: {} } },
+    { poll: { extract: { video_url: { paths: "url" } } } },
+    { submit: { extract: { task_id: [null] } } },
+    { result: { url: "/" } },
+  ])("rejects nested fields that would break the editor: %j", (fields) => {
+    expect(isRenderableDefinition({ ...newEndpointDefinition("Ada"), ...fields })).toBe(false);
   });
 
   it("tolerates missing leaf fields inside the containers", () => {

@@ -137,6 +137,7 @@ describe("StudioWorkbench root re-render isolation", () => {
     expect(useTasksStore.getState().rowsById.size).toBe(200);
 
     // 1) 3 identical 3s task polls -> 0 store notifications & 0 root renders
+    expect(rootLayoutSpy).toHaveBeenCalled();
     rootLayoutSpy.mockClear();
     const taskListener = vi.fn();
     const unsubTasks = useTasksStore.subscribe(taskListener);

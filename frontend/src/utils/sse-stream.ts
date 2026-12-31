@@ -124,13 +124,16 @@ export function openSseStream(options: SseStreamOptions): SseStreamHandle {
     const parser = createParser({
       // 按 EventSource 规范：不带 data 的块里的 id 同样更新续传位置；空 id 清空续传位置，重连不再带头。
       onId(id) {
+        if (closed) return;
         lastEventId = id === "" ? null : id;
       },
       onEvent(message) {
+        if (closed) return;
         attempt = 0;
         options.onMessage({ event: message.event ?? "message", data: message.data, id: message.id });
       },
       onRetry(retry) {
+        if (closed) return;
         retryDelayMs = retry;
       },
     });

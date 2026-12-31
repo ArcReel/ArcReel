@@ -54,10 +54,11 @@ export function UsageRecordsCard({
   const headingId = useId();
   const providerLabel = providerLabelResolver(summary);
   const titleOf = projectTitleResolver(summary);
-  const projectLabel = (record: UsageRecordView) =>
-    record.purpose === "endpoint_trial"
-      ? "—"
-      : usageProjectLabel(record.projectName, t, i18n.language, record.projectTitle ?? titleOf(record.projectName));
+  const projectLabel = (record: UsageRecordView) => {
+    if (record.scopeKind === "global") return t("usage_scope_global");
+    if (record.scopeKind === "endpoint_trial") return "—";
+    return usageProjectLabel(record.projectName, t, i18n.language, record.projectTitle ?? titleOf(record.projectName));
+  };
   const showProject = filters.project === null;
   const columns = showProject ? 9 : 8;
   const from = total === 0 ? 0 : pageIndex * USAGE_PAGE_SIZE + 1;

@@ -2,11 +2,8 @@ import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { CapabilityKey } from "@/types";
 import { FieldRow } from "./CustomProviderFieldRow";
+import { sameJson } from "./providerModelEntry";
 import { CapabilityValueEditor } from "./ProviderCapabilityOverrides";
-
-function sameJson(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
-}
 
 export interface FactFieldProps {
   dimension: CapabilityKey;

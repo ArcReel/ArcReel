@@ -83,6 +83,23 @@ describe("PriceEditor", () => {
     expect(JSON.stringify(saved())).not.toContain("free_allowance");
   });
 
+  it("offers video stage only as a row condition, never as a default", async () => {
+    render(<Harness mediaType="video" />);
+    await pickMenuItem("添加计费项", "视频时长");
+    await pickMenuItem("按条件分价", "视频阶段");
+    expect(screen.getAllByRole("button", { name: /修改条件：视频阶段/ })).toHaveLength(1);
+    expect(screen.queryByText("请求没有给出条件时按")).not.toBeInTheDocument();
+  });
+
+  it("does not suggest model resolutions for quality", async () => {
+    render(<Harness mediaType="image" resolutions={["1K", "2K"]} />);
+    await pickMenuItem("添加计费项", "生成图片");
+    await pickMenuItem("按条件分价", "质量");
+    fireEvent.click(screen.getAllByRole("button", { name: /修改条件：质量/ })[0]);
+    const options = within(await screen.findByRole("group", { name: "质量" }));
+    expect(options.queryByRole("button", { name: "1K" })).not.toBeInTheDocument();
+  });
+
   it("flags rows with repeated conditions and unfilled prices as not savable", async () => {
     render(<Harness mediaType="text" />);
     await pickMenuItem("添加计费项", "输入");
@@ -118,10 +135,11 @@ describe("PriceEditor", () => {
         mediaType="text"
         initial={{
           currency: "USD",
-          meters: [tiered("uncached_input_tokens", [0, 200_000]), tiered("output_tokens", [0, 128_000])],
+          meters: [{ ...tiered("uncached_input_tokens", [0, 200_000]), defaults: { context_tier: 100_000 } }, tiered("output_tokens", [0, 128_000])],
         }}
       />,
     );
+    expect(within(card("输入")).getByRole("textbox", { name: /≤ 200,000 token/ })).toBeVisible();
     expect(within(card("输出")).getByText(/各计费项按输入长度分档的位置要相同/)).toBeInTheDocument();
     expect(within(card("输入")).queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByTestId("valid")).toHaveTextContent("false");

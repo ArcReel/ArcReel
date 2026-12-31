@@ -36,7 +36,7 @@ import { PriceEditor } from "./price-editor/PriceEditor";
 export { FactField };
 import { isPriceTableValid, priceTableOf, type PriceTable } from "./price-editor/priceTable";
 import { MEDIA_LABEL_KEY } from "./providerModelDisplay";
-import { EDITABLE_FACTS, providerNames, type EntryDraft } from "./providerModelEntry";
+import { EDITABLE_FACTS, providerNames, sameJson, type EntryDraft } from "./providerModelEntry";
 
 export type PendingEntryChange =
   | { kind: "link"; entry: CatalogEntryHit }
@@ -45,10 +45,6 @@ export type PendingEntryChange =
 
 export const ENTRY_INVALID_PREFIX = "entry:";
 const PRICE_INVALID_KEY = `${ENTRY_INVALID_PREFIX}price`;
-
-function sameJson(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
-}
 
 function makerLabel(t: TFunction, maker: string): string {
   return t(`dashboard:catalog_maker_${maker}`, { defaultValue: maker });

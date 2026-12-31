@@ -48,15 +48,15 @@ async function fetchArtifact(
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(resolve, ms);
-    signal.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(timer);
-        reject(signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError"));
-      },
-      { once: true },
-    );
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", abort, { once: true });
   });
 }
 
@@ -162,7 +162,7 @@ export function useRenderArtifact(
 
   const submit = async (checkSelection?: () => Promise<boolean>) => {
     const signal = scopeRef.current?.signal;
-    if (!signal || signal.aborted || checking || loading || loadError || taskId || requesting) return;
+    if (!signal || signal.aborted || loading || loadError || taskId || requesting) return;
     setRequesting(true);
     setSubmitError(null);
     try {

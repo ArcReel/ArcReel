@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Router } from "wouter";
@@ -323,6 +323,12 @@ describe("MarketSection", () => {
     await userEvent.click(dialog.getByRole("button", { name: "scripts/check.py" }));
     expect(dialog.getByText("print(123)")).toBeVisible();
     if (project) {
+      vi.mocked(API.listMarketEntries).mockRejectedValueOnce(new Error("project unavailable"));
+      await userEvent.click(dialog.getByRole("combobox"));
+      await userEvent.click(await screen.findByRole("option", { name: "演示项目" }));
+    }
+    await waitFor(() => expect(dialog.getByRole("combobox")).toHaveTextContent("全局"));
+    if (project) {
       await userEvent.click(dialog.getByRole("combobox"));
       await userEvent.click(await screen.findByRole("option", { name: "演示项目" }));
     }
@@ -381,10 +387,10 @@ describe("MarketSection", () => {
       await renameSource("团队市场", "同事的源");
       await userEvent.click(enableSwitch("同事的源"));
 
-      toggle.resolve({ ...TEAM, is_enabled: false });
-      rename.resolve({ ...TEAM, display_name: "同事的源", is_enabled: true });
-
-      await waitFor(() => expect(enableSwitch("同事的源")).not.toBeChecked());
+      await act(async () => toggle.resolve({ ...TEAM, is_enabled: false }));
+      expect(enableSwitch("同事的源")).not.toBeChecked();
+      await act(async () => rename.resolve({ ...TEAM, display_name: "同事的源", is_enabled: true }));
+      expect(enableSwitch("同事的源")).not.toBeChecked();
       expect(sourceOrder()).toContain("同事的源");
     });
 

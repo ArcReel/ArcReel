@@ -8,18 +8,16 @@ import { blockingIssues, issueUnitIds } from "./edit-render-model";
 export function useBlockedReason(
   issues: readonly EditTimelineIssueRef[],
   narration?: TimelineNarration,
-): { count: number; reason: string | null } {
+): string | null {
   const { t, i18n } = useTranslation("dashboard");
   const itemLabel = useItemPositionLabeler();
   const blocking = blockingIssues(issues, narration);
-  if (blocking.length === 0) return { count: 0, reason: null };
+  if (blocking.length === 0) return null;
   const units = issueUnitIds(blocking);
-  const reason =
-    units.length > 0
-      ? t("edit_render_blocked_reason_units", {
-          count: blocking.length,
-          units: formatNameList(units.map(itemLabel), i18n.language),
-        })
-      : t("edit_render_blocked_reason", { count: blocking.length });
-  return { count: blocking.length, reason };
+  return units.length > 0
+    ? t("edit_render_blocked_reason_units", {
+        count: blocking.length,
+        units: formatNameList(units.map(itemLabel), i18n.language),
+      })
+    : t("edit_render_blocked_reason", { count: blocking.length });
 }

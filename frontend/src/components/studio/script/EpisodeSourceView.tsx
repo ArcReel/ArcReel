@@ -130,13 +130,12 @@ export default function EpisodeSourceView() {
             </div>
           </div> : <ShotPresence className="shot-status sticky bottom-2 mx-auto mt-auto w-fit max-w-full">
             {!edit && !!selection.trim() && <div className="glass-surface flex flex-wrap items-center gap-1.5 rounded-xl p-1.5">
-              {dirty && <p className="basis-full text-xs">{t("shot_detail_save_first")}</p>}
               {longPassage && <p className="basis-full text-xs">{t("source_agent_limit", { limit: AGENT_PASSAGE_LIMIT })}</p>}
-              <Button size="sm" disabled={dirty || !canEdit} onClick={() => void begin(at(items.length - 1), selection, selectionEnd)}>
+              <Button size="sm" disabled={!canEdit} onClick={() => void begin(at(items.length - 1), selection, selectionEnd)}>
                 {t("script_from_source")}
               </Button>
-              <Button size="sm" variant="outline" disabled={dirty || !canEdit || longPassage || author.pending} onClick={() => askAgent(selection)}>{t("source_send")}</Button>
-              <Button size="sm" variant="ghost" disabled={dirty} onClick={() => setPatch({ old_text: selection, new_text: selection })}>{t("source_replace")}</Button>
+              <Button size="sm" variant="outline" disabled={!canEdit || longPassage || author.pending} onClick={() => askAgent(selection)}>{t("source_send")}</Button>
+              <Button size="sm" variant="ghost" onClick={() => setPatch({ old_text: selection, new_text: selection })}>{t("source_replace")}</Button>
             </div>}
           </ShotPresence>}
         </>

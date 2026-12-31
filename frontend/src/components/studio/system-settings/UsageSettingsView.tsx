@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useSearch } from "wouter";
 import { useShallow } from "zustand/react/shallow";
@@ -70,6 +70,7 @@ export function UsageSettingsView() {
   const summary = useUsageRecordsStore((s) => s.filters.view === view ? s.summary : null);
   const records = useUsageRecordsStore((s) => s.records);
   const sessions = useUsageRecordsStore((s) => s.sessions);
+  const [sessionRefresh, setSessionRefresh] = useState(0);
   const pendingRecords = useUsageRecordsStore((s) => s.pendingRecords);
   const recordsLoading = useUsageRecordsStore((s) => s.filters.view !== view || s.recordsLoading);
   const recordsFailed = useUsageRecordsStore((s) => s.recordsFailed);
@@ -224,7 +225,10 @@ export function UsageSettingsView() {
             : null
         }
         onChange={onFiltersChange}
-        onRefresh={() => void refresh()}
+        onRefresh={() => {
+          if (view === "agent") setSessionRefresh((revision) => revision + 1);
+          void refresh();
+        }}
         refreshing={summaryLoading || recordsLoading}
       />
 
@@ -263,6 +267,7 @@ export function UsageSettingsView() {
           filters={filters}
           summary={summary}
           sessions={sessions}
+          refreshRevision={sessionRefresh}
           loading={recordsLoading}
           failed={recordsFailed}
           total={total}

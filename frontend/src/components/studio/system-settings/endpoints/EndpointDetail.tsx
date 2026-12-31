@@ -79,6 +79,12 @@ function savedRecordOf(selection: EndpointSelection): CustomEndpointInfo | null 
   return selection.mode === "custom" || selection.mode === "comfyui" ? selection.record : null;
 }
 
+interface EndpointDraft {
+  definition: EndpointDefinition | null;
+  jsonText: string | null;
+  invalidBody: string | null;
+}
+
 interface EndpointDetailProps {
   selection: EndpointSelection;
   providers: CustomProviderInfo[];
@@ -164,8 +170,9 @@ export function EndpointDetail({
   }, [builtinKey]);
 
   const saveDefinition = useCallback(
-    async (value: { definition: EndpointDefinition | null; jsonText: string | null }) => {
+    async (value: EndpointDraft) => {
       if (!value.definition) return;
+      if (value.invalidBody !== null) throw new Error(t("ce_json_parse_error"));
       if (value.jsonText !== null) {
         let parsed: unknown;
         try {
@@ -183,16 +190,20 @@ export function EndpointDetail({
           ? await API.createCustomEndpoint(value.definition)
           : await API.updateCustomEndpoint(persistedId, value.definition);
       onSaved(saved);
-      return { definition: isRenderableDefinition(saved.definition) ? saved.definition : value.definition, jsonText: null };
+      return { definition: isRenderableDefinition(saved.definition) ? saved.definition : value.definition, jsonText: null, invalidBody: null };
     },
     [validated, persistedId, onSaved, t],
   );
 
   const editableSource = selection.mode === "new" || selection.mode === "custom" ? selection.definition : null;
-  const source = useMemo(() => ({ definition: editableSource, jsonText: null as string | null }), [editableSource]);
+  const source = useMemo<EndpointDraft>(
+    () => ({ definition: editableSource, jsonText: null, invalidBody: null }),
+    [editableSource],
+  );
   const unit = useEditUnit({ source, save: saveDefinition });
   const discard = () => {
     unit.discard();
+    setTemplateId(BLANK_TEMPLATE);
     setFormEpoch((epoch) => epoch + 1);
   };
   const draft = editable ? unit.value.definition : builtinDefinition;
@@ -248,7 +259,7 @@ export function EndpointDetail({
     const template = EXAMPLE_TEMPLATES.find((item) => item.id === id);
     const next = structuredClone(template ? template.definition : selection.definition);
     setTemplateId(id);
-    unit.setValue({ definition: next, jsonText: null });
+    unit.setValue({ definition: next, jsonText: null, invalidBody: null });
     setFormEpoch((n) => n + 1);
   };
 
@@ -626,7 +637,7 @@ export function EndpointDetail({
                       const parsed = tryParseJson(text);
                       // 非法原文仍登记为修改，表单与诊断保留最后一份可渲染定义。
                       const definition = parsed.ok && isRenderableDefinition(parsed.value) ? parsed.value : draft;
-                      unit.setValue({ definition, jsonText: text });
+                      unit.setValue({ definition, jsonText: text, invalidBody: null });
                     }}
                   />
                   {jsonIssue !== null && (
@@ -637,7 +648,14 @@ export function EndpointDetail({
                 </div>
               ) : (
                 <VariableInsertionProvider key={formEpoch}>
-                  <EndpointForm definition={draft} onChange={(next) => unit.setValue({ definition: next, jsonText: null })} readOnly={readOnly} />
+                  <EndpointForm
+                    definition={draft}
+                    invalidBody={unit.value.invalidBody}
+                    onChange={(definition, invalidBody = unit.value.invalidBody) =>
+                      unit.setValue({ definition, jsonText: null, invalidBody })
+                    }
+                    readOnly={readOnly}
+                  />
                   <EndpointTestSection definition={draft} providers={providers} />
                 </VariableInsertionProvider>
               )}

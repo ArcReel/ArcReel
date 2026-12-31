@@ -257,7 +257,7 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
   };
 }
 
-// Initial read is a single batch. Editing only sends changed speech, never camera prompts or generated media.
+// 首次整批估时，之后只重估输入有变化的镜头。
 function useManuscriptTiming(project: string, cards: { id: string; row: Shot }[], kind: Kind,
   rate?: number | null, language?: string | null) {
   const [estimates, setEstimates] = useState(() => new Map<string, { key: string; seconds: number }>());

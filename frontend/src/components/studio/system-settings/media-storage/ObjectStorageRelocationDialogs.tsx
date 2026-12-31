@@ -58,6 +58,23 @@ function formatBytes(bytes: number): string {
   return index === 0 ? `${Math.round(value)} ${units[index]}` : `${value.toFixed(1)} ${units[index]}`;
 }
 
+function RelocationProgress({ progress }: {
+  progress: ObjectStorageRelocationProgress | ObjectStorageRelocationRunResult | null;
+}) {
+  const { t } = useTranslation("dashboard");
+  if (!progress || progress.total_objects <= 0) return null;
+  return (
+    <p className="text-muted-foreground">
+      {t("object_storage_relocation_progress", {
+        completed: progress.completed_objects,
+        total: progress.total_objects,
+        downloaded: progress.downloaded_objects,
+        reused: progress.reused_local_objects,
+      })}
+    </p>
+  );
+}
+
 export function RelocationDialog({
   mode,
   target,
@@ -141,7 +158,6 @@ export function RelocationDialog({
         if (!controller.signal.aborted) setProgress(next);
       } catch (err) {
         reportNonAbortError("object-storage:relocation-status", err, controller.signal);
-        return;
       } finally {
         if (!controller.signal.aborted) {
           timer = setTimeout(() => void poll(), 300);
@@ -318,16 +334,7 @@ export function RelocationDialog({
                   <Loader2 aria-hidden className="size-3.5 animate-spin text-primary" />
                   {t("object_storage_relocation_running")}
                 </p>
-                {progress && progress.total_objects > 0 && (
-                  <p className="text-muted-foreground">
-                    {t("object_storage_relocation_progress", {
-                      completed: progress.completed_objects,
-                      total: progress.total_objects,
-                      downloaded: progress.downloaded_objects,
-                      reused: progress.reused_local_objects,
-                    })}
-                  </p>
-                )}
+                <RelocationProgress progress={progress} />
               </div>
             )}
 
@@ -341,16 +348,7 @@ export function RelocationDialog({
                   <p className="wrap-break-word text-foreground">{incomplete.error_message}</p>
                 )}
                 <p className="text-muted-foreground">{t("object_storage_relocation_incomplete_desc")}</p>
-                {incomplete.total_objects > 0 && (
-                  <p className="text-muted-foreground">
-                    {t("object_storage_relocation_progress", {
-                      completed: incomplete.completed_objects,
-                      total: incomplete.total_objects,
-                      downloaded: incomplete.downloaded_objects,
-                      reused: incomplete.reused_local_objects,
-                    })}
-                  </p>
-                )}
+                <RelocationProgress progress={incomplete} />
                 {incomplete.conflicts_preserved > 0 && (
                   <p className="text-warn">
                     {t("object_storage_relocation_conflicts_note", { count: incomplete.conflicts_preserved })}

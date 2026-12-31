@@ -1,8 +1,9 @@
 import { FileRowsSkeleton } from "../../shared/StudioSkeleton";
-import { useCallback, useEffect, useId, useRef, useState, type Ref } from "react";
-import { ChevronRight, CircleAlert, CircleCheck, CircleX, Loader2, Minus, Pencil, Plus, Trash2, Wifi } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type Ref } from "react";
+import { CircleAlert, CircleCheck, CircleX, Loader2, Minus, Pencil, Plus, Trash2, Wifi } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { DeleteDialogFooter } from "../DeleteDialogFooter";
 import { API } from "@/api";
 import { ApiRequestError } from "@/api/errors";
 import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
@@ -21,7 +22,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { ProbeDiagnostic } from "./ProbeDiagnostic";
 import {
   Dialog,
   DialogBody,
@@ -40,7 +41,6 @@ import type {
   ObjectStorageCleanupResult,
   ObjectStorageConnection,
   ObjectStorageForceDisconnectResult,
-  ObjectStorageProbeDiagnostic,
   ObjectStorageProbeStep,
   ObjectStorageProbeStepName,
   ObjectStorageProbeStepStatus,
@@ -96,15 +96,6 @@ type TestState =
   | { status: "testing" }
   | { status: "result"; result: ObjectStorageTestResult }
   | { status: "error"; error: unknown };
-
-function formatProbeDiagnostic(diagnostic: ObjectStorageProbeDiagnostic | null | undefined): string | null {
-  if (!diagnostic) return null;
-  const parts: string[] = [];
-  if (diagnostic.code) parts.push(diagnostic.code);
-  if (typeof diagnostic.status === "number") parts.push(`HTTP ${diagnostic.status}`);
-  if (diagnostic.message) parts.push(diagnostic.message);
-  return parts.length > 0 ? parts.join(": ") : null;
-}
 
 type StorageDraft = {
   presetId: ObjectStoragePresetId;
@@ -243,25 +234,28 @@ export function ObjectStorageBlock({ onConnectionChanged }: { onConnectionChange
     },
     [resetTest, patchSettings, fetchConnection, invalidateReads, onConnectionChanged],
   );
+  const reloadAfterConnectionChange = useCallback(() => {
+    setRelocationModal(null);
+    setDraft(null);
+    setEditing(false);
+    setDeleteConnectionId(null);
+    resetTest();
+    setForceDisconnectResult(null);
+    setRelocationResult(null);
+    setCleanupFailures({});
+    invalidateReads();
+    setLoad({ status: "loading" });
+    onConnectionChanged?.();
+    return fetchConnection();
+  }, [resetTest, fetchConnection, invalidateReads, onConnectionChanged]);
   const handleRelocationCompleted = useCallback(
     async (result: ObjectStorageRelocationRunResult) => {
-      setRelocationModal(null);
-      setDraft(null);
-      setEditing(false);
-      setDeleteConnectionId(null);
-      resetTest();
-      setForceDisconnectResult(null);
-      setRelocationResult(null);
-      setCleanupFailures({});
-      invalidateReads();
-      setLoad({ status: "loading" });
-      onConnectionChanged?.();
-      if (await fetchConnection()) {
+      if (await reloadAfterConnectionChange()) {
         setRelocationResult(result);
         setCleanupFailures(result.cleanup_failures);
       }
     },
-    [resetTest, fetchConnection, invalidateReads, onConnectionChanged],
+    [reloadAfterConnectionChange],
   );
   const handleRelocationCancelled = useCallback(
     (nextSettings: ObjectStorageSettings) => {
@@ -283,20 +277,9 @@ export function ObjectStorageBlock({ onConnectionChanged }: { onConnectionChange
   const handleForceDisconnected = useCallback(
     async (result: ObjectStorageForceDisconnectResult) => {
       setForceDisconnectModal(null);
-      setRelocationModal(null);
-      setDraft(null);
-      setEditing(false);
-      setDeleteConnectionId(null);
-      resetTest();
-      setRelocationResult(null);
-      setCleanupFailures({});
-      setForceDisconnectResult(null);
-      invalidateReads();
-      setLoad({ status: "loading" });
-      onConnectionChanged?.();
-      if (await fetchConnection()) setForceDisconnectResult(result);
+      if (await reloadAfterConnectionChange()) setForceDisconnectResult(result);
     },
-    [resetTest, fetchConnection, invalidateReads, onConnectionChanged],
+    [reloadAfterConnectionChange],
   );
   const handleBannerCancelRelocation = async () => {
     if (cancellingRelocation || !connection) return;
@@ -429,12 +412,11 @@ export function ObjectStorageBlock({ onConnectionChanged }: { onConnectionChange
           onCancel={closeEditor}
           onConflict={() => void fetchConnection(true)}
           onSaved={handleSaved}
-          onStartRelocation={(target, nextDraft) => {
+          onStartRelocation={(connectionId, target, nextDraft) => {
             dialogActionSeq.current += 1;
-            if (!baselineConnection) return;
             setDraft(nextDraft);
             setEditing(false);
-            setRelocationModal({ connectionId: baselineConnection.id, mode: "switch", target, initialDeleteRemote: nextDraft.deleteRemote });
+            setRelocationModal({ connectionId, mode: "switch", target, initialDeleteRemote: nextDraft.deleteRemote });
           }}
         />
       )}
@@ -687,7 +669,6 @@ function ProbeResultPanel({ result }: { result: ObjectStorageTestResult }) {
 
 function ProbeStepRow({ step }: { step: ObjectStorageProbeStep }) {
   const { t } = useTranslation(["dashboard", "common"]);
-  const diagnostic = formatProbeDiagnostic(step.diagnostic);
   return (
     <li className="flex flex-col gap-1">
       <div className="flex items-center gap-2">
@@ -713,21 +694,7 @@ function ProbeStepRow({ step }: { step: ObjectStorageProbeStep }) {
       {step.status === "failed" && step.message && (
         <p className="pl-5 wrap-break-word text-destructive">{step.message}</p>
       )}
-      {step.status === "failed" && diagnostic && (
-        <div className="pl-5">
-          <Collapsible>
-            <CollapsibleTrigger render={<Button variant="ghost" size="xs" className="-ml-2" />}>
-              <ChevronRight aria-hidden className="transition-transform group-aria-expanded/button:rotate-90" />
-              {t("common:error_details")}
-            </CollapsibleTrigger>
-            <CollapsibleContent>
-              <p className="font-mono text-xs wrap-break-word text-muted-foreground" translate="no">
-                {diagnostic}
-              </p>
-            </CollapsibleContent>
-          </Collapsible>
-        </div>
-      )}
+      {step.status === "failed" && <ProbeDiagnostic diagnostic={step.diagnostic} className="pl-5" />}
     </li>
   );
 }
@@ -893,7 +860,7 @@ function ObjectStorageDialog({
   onCancel: () => void;
   onSaved: (connection: SavedObjectStorageConnection) => void;
   onConflict: () => void;
-  onStartRelocation: (target: ObjectStorageRelocationTargetPayload, draft: StorageDraft) => void;
+  onStartRelocation: (connectionId: number, target: ObjectStorageRelocationTargetPayload, draft: StorageDraft) => void;
 }) {
   const { t } = useTranslation(["dashboard", "common"]);
   const idPrefix = useId();
@@ -982,6 +949,16 @@ function ObjectStorageDialog({
     { value: "path", label: t("object_storage_addressing_style_path") },
   ];
 
+  const target = useMemo(() => ({
+    kind: "s3",
+    region: region.trim(),
+    endpoint: endpoint.trim(),
+    bucket: bucket.trim(),
+    addressing_style: addressingStyle,
+    access_key_id: accessKeyId.trim() || undefined,
+    secret_access_key: secretAccessKey.trim() || undefined,
+  } satisfies ObjectStorageRelocationTargetPayload), [region, endpoint, bucket, addressingStyle, accessKeyId, secretAccessKey]);
+
   const submit = useCallback(async (): Promise<boolean> => {
     if (!complete) return false;
     setSubmitting(true);
@@ -989,13 +966,7 @@ function ObjectStorageDialog({
     try {
       const saved = await API.saveObjectStorageConnection({
         expected_connection_id: connection?.id ?? null,
-        kind: "s3",
-        region: region.trim(),
-        endpoint: endpoint.trim(),
-        bucket: bucket.trim(),
-        addressing_style: addressingStyle,
-        access_key_id: accessKeyId.trim() || undefined,
-        secret_access_key: secretAccessKey.trim() || undefined,
+        ...target,
         delete_remote_objects: changesBucket ? deleteRemote : undefined,
       });
       onSaved(saved);
@@ -1010,12 +981,7 @@ function ObjectStorageDialog({
   }, [
     complete,
     connection,
-    region,
-    endpoint,
-    bucket,
-    addressingStyle,
-    accessKeyId,
-    secretAccessKey,
+    target,
     changesBucket,
     deleteRemote,
     onConflict,
@@ -1026,15 +992,8 @@ function ObjectStorageDialog({
     if (!complete) return false;
     if (requiresRelocation) {
       onStartRelocation(
-        {
-          kind: "s3",
-          region: region.trim(),
-          endpoint: endpoint.trim(),
-          bucket: bucket.trim(),
-          addressing_style: addressingStyle,
-          access_key_id: accessKeyId.trim() || undefined,
-          secret_access_key: secretAccessKey.trim() || undefined,
-        },
+        connection.id,
+        target,
         { presetId, autoSyncEndpoint, region, endpoint, bucket, addressingStyle, accessKeyId, secretAccessKey, deleteRemote },
       );
       return false;
@@ -1047,6 +1006,8 @@ function ObjectStorageDialog({
   }, [
     complete,
     requiresRelocation,
+    connection,
+    target,
     presetId,
     autoSyncEndpoint,
     onStartRelocation,
@@ -1323,13 +1284,7 @@ function DeleteObjectStorageDialog({
             {error !== null && <StudioErrorBanner error={error} className="text-xs" />}
           </div>
         </AlertDialogBody>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={submitting}>{t("common:cancel")}</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" disabled={submitting} onClick={() => void handleDelete()}>
-            {submitting && <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />}
-            {t("common:delete")}
-          </AlertDialogAction>
-        </AlertDialogFooter>
+        <DeleteDialogFooter submitting={submitting} onDelete={handleDelete} />
       </AlertDialogContent>
     </AlertDialog>
   );

@@ -109,7 +109,7 @@ function useReferencePreviews(
     const id = referenceId(ref);
     if (id) return picked[id] ?? resolved[id];
     if (!project || !ref.locator) return;
-    return API.getFileUrl(project, ref.locator.split("/").map(encodeURIComponent).join("/"), null, { width: 160 });
+    return API.getFileUrl(project, ref.locator, null, { width: 160 });
   };
 }
 

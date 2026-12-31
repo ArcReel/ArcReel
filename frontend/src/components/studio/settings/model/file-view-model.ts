@@ -35,5 +35,7 @@ export const TEXT_PREVIEW_MAX_BYTES = 1024 * 1024;
 
 export function previewKind(name: string): FilePreviewKind | null {
   const dot = name.lastIndexOf(".");
-  return dot < 0 ? null : (PREVIEW_KINDS[name.slice(dot + 1).toLowerCase()] ?? null);
+  if (dot < 0) return null;
+  const ext = name.slice(dot + 1).toLowerCase();
+  return Object.hasOwn(PREVIEW_KINDS, ext) ? PREVIEW_KINDS[ext] : null;
 }

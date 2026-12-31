@@ -86,6 +86,9 @@ it("从大厅点里程碑先跳到对应设置页，目标控件挂载后才开�
   await userEvent.click(within(panel()!).getByRole("button", { name: /配置图像或视频供应商/ }));
   expect(router.history.at(-1)).toBe("/app/settings?section=providers&cap=image");
   await vi.waitFor(() => expect(document.querySelector(".driver-popover-title")).toHaveTextContent("选择内置供应商"));
+
+  await act(async () => router.navigate("/app/settings"));
+  await vi.waitFor(() => expect(document.querySelector(".driver-popover")).toBeNull());
 });
 
 it("打开示例项目进入工作台后自动启动五步互动流程导览，真实点击项目资产与分集推进", async () => {

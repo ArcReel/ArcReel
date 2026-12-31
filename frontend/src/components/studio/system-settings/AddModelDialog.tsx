@@ -142,6 +142,14 @@ function AddModelBody({
     voidCall(run(async () => (await API.addProviderModel(providerId, body)).model, body));
 
   if (pendingStep) {
+    const goBack = () => {
+      setPendingStep(null);
+      setError(null);
+    };
+    const selectEndpoint = (endpoint: string) => {
+      setError(null);
+      setPendingStep({ ...pendingStep, endpoint });
+    };
     const builtinMediaTypes = (Object.keys(builtinEndpointOptions ?? {}) as MediaType[]).filter(
       (key) => (builtinEndpointOptions?.[key]?.length ?? 0) > 0,
     );
@@ -158,10 +166,7 @@ function AddModelBody({
             size="icon-sm"
             disabled={busy}
             aria-label={t("pm_add_back")}
-            onClick={() => {
-              setPendingStep(null);
-              setError(null);
-            }}
+            onClick={goBack}
           >
             <ArrowLeft aria-hidden />
           </Button>
@@ -211,10 +216,7 @@ function AddModelBody({
               <BuiltinEndpointSelect
                 value={pendingStep.endpoint}
                 options={builtinChoices}
-                onChange={(endpoint) => {
-                  setError(null);
-                  setPendingStep({ ...pendingStep, endpoint });
-                }}
+                onChange={selectEndpoint}
               />
             ) : (
               <p className="text-xs text-muted-foreground">{t("pm_add_no_builtin_endpoints")}</p>
@@ -226,10 +228,7 @@ function AddModelBody({
               mediaType={activeMedia}
               value={pendingStep.endpoint}
               disabled={busy}
-              onChange={(endpoint) => {
-                setError(null);
-                setPendingStep({ ...pendingStep, endpoint });
-              }}
+              onChange={selectEndpoint}
             />
           )}
         </div>
@@ -259,10 +258,7 @@ function AddModelBody({
               variant="outline"
               size="sm"
               disabled={busy}
-              onClick={() => {
-                setPendingStep(null);
-                setError(null);
-              }}
+              onClick={goBack}
             >
               {t("pm_add_back")}
             </Button>

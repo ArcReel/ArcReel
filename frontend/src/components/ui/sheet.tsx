@@ -3,7 +3,7 @@ import { Dialog as SheetPrimitive } from "@base-ui/react/dialog"
 import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
-import { useDesktopChromeTop } from "@/desktop/host"
+import { useOverlayChrome } from "./use-overlay-chrome"
 import { XIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
@@ -48,10 +48,7 @@ function SheetContent({
   showCloseButton?: boolean
 }) {
   const { t } = useTranslation("common")
-  const desktopTop = useDesktopChromeTop()
-  const chromeStyle = desktopTop > 0
-    ? { "--desktop-chrome-top": `${desktopTop}px` } as React.CSSProperties
-    : undefined
+  const chromeStyle = useOverlayChrome()
   return (
     <SheetPortal>
       <SheetOverlay />
@@ -59,10 +56,10 @@ function SheetContent({
         data-slot="sheet-content"
         style={chromeStyle ? { ...chromeStyle, ...style } : style}
         data-side={side}
-        data-desktop-inset={desktopTop > 0 ? "true" : undefined}
+        data-desktop-inset={chromeStyle ? "true" : undefined}
         className={cn(
           "fixed z-overlay flex max-w-[calc(100%-3rem)] flex-col bg-popover bg-clip-padding text-sm text-popover-foreground shadow-overlay",
-          desktopTop > 0
+          chromeStyle
             ? [
                 "overflow-hidden",
                 "data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:max-h-[calc(100dvh-var(--desktop-chrome-top)-1rem)] data-[side=bottom]:border-t",

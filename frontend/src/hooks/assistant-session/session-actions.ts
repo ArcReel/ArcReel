@@ -245,141 +245,70 @@ export function createAssistantSessionActions(deps: {
     }
   };
 
-  const rewriteMessage = async (
+  const branchSession = async (
     projectName: string | null,
-    anchorEntryUuid: string,
-    content: string,
     t: TFunction<"dashboard">,
-    files?: MessageAttachment[],
+    request: { kind: "rewrite"; anchorEntryUuid: string; content: string; files?: MessageAttachment[] }
+      | { kind: "summary_branch"; content: string },
   ): Promise<boolean> => {
-    const originSessionId = store.getState().currentSessionId;
-    if (!projectName || !originSessionId) return false;
-    if (!content.trim() && (!files || files.length === 0)) return false;
-    if (store.getState().sending) return false;
+    const { currentSessionId: originId, sending } = store.getState();
+    if (!projectName || !originId || sending) return false;
+    const { content } = request;
+    const rewrite = request.kind === "rewrite";
+    if (rewrite && !content.trim() && !request.files?.length) return false;
 
     const operation = lifecycle.sessionOperation(projectName);
-    const projectSignal = lifecycle.getProjectSignal();
     if (!operation.isCurrent()) return false;
+    const projectSignal = lifecycle.getProjectSignal();
+    const isStale = () => {
+      if (operation.isCurrent()) return false;
+      if (!projectSignal?.aborted) lifecycle.reconcileAfterStaleBranch(projectName, originId);
+      return true;
+    };
     store.getState().setSending(true);
     store.getState().setError(null);
     store.getState().setStartupFailure(null);
 
-    const signature = JSON.stringify([projectName, originSessionId, anchorEntryUuid, content.trim(), files ?? []]);
-    const clientKey = rewriteAttempt?.signature === signature ? rewriteAttempt.clientKey : uid();
-    rewriteAttempt = { clientKey, signature };
-
     try {
-      const result = await API.rewriteAssistantMessage(
-        projectName,
-        originSessionId,
-        anchorEntryUuid,
-        content,
-        files,
-        clientKey,
-      );
-
-      if (!operation.isCurrent()) {
-        if (!projectSignal?.aborted) lifecycle.reconcileAfterStaleBranch(projectName, originSessionId);
-        return false;
+      let newSessionId: string;
+      if (rewrite) {
+        const { anchorEntryUuid, files } = request;
+        const signature = JSON.stringify([projectName, originId, anchorEntryUuid, content.trim(), files ?? []]);
+        const clientKey = rewriteAttempt?.signature === signature ? rewriteAttempt.clientKey : uid();
+        rewriteAttempt = { clientKey, signature };
+        const result = await API.rewriteAssistantMessage(projectName, originId, anchorEntryUuid, content, files, clientKey);
+        if (isStale()) return false;
+        rewriteAttempt = null;
+        newSessionId = result.session_id;
+      } else {
+        const signature = JSON.stringify([projectName, originId, content]);
+        const attempt = { clientKey: summaryBranchAttempts.get(signature)?.clientKey ?? uid() };
+        summaryBranchAttempts.set(signature, attempt);
+        const result = await API.branchAssistantSessionFromSummary(
+          projectName, originId, content, undefined, undefined, attempt.clientKey,
+        );
+        if (summaryBranchAttempts.get(signature) === attempt) summaryBranchAttempts.delete(signature);
+        if (isStale()) return false;
+        newSessionId = result.session_id;
       }
-      rewriteAttempt = null;
 
-      const newSessionId = result.session_id;
-      const sessions = store.getState().sessions;
-      const origin = sessions.find((s) => s.id === originSessionId);
-      const branch = buildOptimisticBranchSession(
-        projectName,
-        newSessionId,
-        origin,
-        store.getState().sessionConfig,
-        true,
-      );
+      const { sessions, sessionConfig } = store.getState();
+      const origin = sessions.find((s) => s.id === originId);
+      const branch = buildOptimisticBranchSession(projectName, newSessionId, origin, sessionConfig, rewrite);
+      const others = sessions.filter((s) => s.id !== newSessionId);
       lifecycle.writeSessions(projectName, [
         branch,
-        ...sessions.filter((s) => s.id !== newSessionId).map((s) =>
-          s.id === originSessionId ? { ...s, archived_readonly: true } : s,
-        ),
+        ...others.map((s) => rewrite && s.id === originId ? { ...s, archived_readonly: true } : s),
       ]);
       store.getState().setSending(false);
-
       await lifecycle.switchSession(projectName, newSessionId, t);
       return true;
     } catch (err) {
-      if (!operation.isCurrent()) {
-        if (!projectSignal?.aborted) lifecycle.reconcileAfterStaleBranch(projectName, originSessionId);
-        return false;
-      }
+      if (isStale()) return false;
       if (err instanceof AgentFailureError) {
-        store.getState().setStartupFailure(err.failure, "rewrite");
+        store.getState().setStartupFailure(err.failure, request.kind);
       } else {
-        store.getState().setError(errMsg(err, t("message_rewrite_failed")));
-      }
-      store.getState().setSending(false);
-      return false;
-    }
-  };
-
-  const branchFromSummary = async (
-    projectName: string | null,
-    t: TFunction<"dashboard">,
-    content = "",
-  ): Promise<boolean> => {
-    const originSessionId = store.getState().currentSessionId;
-    if (!projectName || !originSessionId || store.getState().sending) return false;
-
-    const operation = lifecycle.sessionOperation(projectName);
-    const projectSignal = lifecycle.getProjectSignal();
-    if (!operation.isCurrent()) return false;
-    store.getState().setSending(true);
-    store.getState().setError(null);
-    store.getState().setStartupFailure(null);
-
-    const signature = JSON.stringify([projectName, originSessionId, content]);
-    const existing = summaryBranchAttempts.get(signature);
-    const attempt = { clientKey: existing?.clientKey ?? uid() };
-    summaryBranchAttempts.set(signature, attempt);
-
-    try {
-      const result = await API.branchAssistantSessionFromSummary(
-        projectName,
-        originSessionId,
-        content,
-        undefined,
-        undefined,
-        attempt.clientKey,
-      );
-      if (summaryBranchAttempts.get(signature) === attempt) {
-        summaryBranchAttempts.delete(signature);
-      }
-      if (!operation.isCurrent()) {
-        if (!projectSignal?.aborted) lifecycle.reconcileAfterStaleBranch(projectName, originSessionId);
-        return false;
-      }
-
-      const newSessionId = result.session_id;
-      const sessions = store.getState().sessions;
-      const origin = sessions.find((s) => s.id === originSessionId);
-      const branch = buildOptimisticBranchSession(
-        projectName,
-        newSessionId,
-        origin,
-        store.getState().sessionConfig,
-        false,
-      );
-      lifecycle.writeSessions(projectName, [branch, ...sessions.filter((s) => s.id !== newSessionId)]);
-      store.getState().setSending(false);
-
-      await lifecycle.switchSession(projectName, newSessionId, t);
-      return true;
-    } catch (err) {
-      if (!operation.isCurrent()) {
-        if (!projectSignal?.aborted) lifecycle.reconcileAfterStaleBranch(projectName, originSessionId);
-        return false;
-      }
-      if (err instanceof AgentFailureError) {
-        store.getState().setStartupFailure(err.failure, "summary_branch");
-      } else {
-        store.getState().setError(errMsg(err, t("agent_branch_from_summary_failed")));
+        store.getState().setError(errMsg(err, t(rewrite ? "message_rewrite_failed" : "agent_branch_from_summary_failed")));
       }
       store.getState().setSending(false);
       return false;
@@ -393,18 +322,18 @@ export function createAssistantSessionActions(deps: {
   ) => {
     const operation = lifecycle.sessionOperation(projectName);
     const { sessionId } = operation;
-    if (!projectName || !sessionId || !operation.isCurrent()) return;
+    const isCurrent = () => operation.isCurrent() && store.getState().pendingQuestion?.question_id === questionId;
+    if (!projectName || !sessionId || !isCurrent() || store.getState().answeringQuestion) return;
 
     store.getState().setError(null);
     store.getState().setAnsweringQuestion(true);
-
     try {
       await API.answerAssistantQuestion(projectName, sessionId, questionId, answers);
-      if (operation.isCurrent()) store.getState().setPendingQuestion(null);
+      if (isCurrent()) store.setState({ pendingQuestion: null, answeringQuestion: false });
     } catch (err) {
-      if (operation.isCurrent()) store.getState().setError(errMsg(err, "回答失败"));
-    } finally {
-      if (operation.isCurrent()) store.getState().setAnsweringQuestion(false);
+      if (!isCurrent()) return;
+      store.getState().setError(errMsg(err, "回答失败"));
+      store.getState().setAnsweringQuestion(false);
     }
   };
 
@@ -544,8 +473,10 @@ export function createAssistantSessionActions(deps: {
   return {
     sendMessage,
     renameSession,
-    rewriteMessage,
-    branchFromSummary,
+    rewriteMessage: (projectName, anchorEntryUuid, content, t, files) =>
+      branchSession(projectName, t, { kind: "rewrite", anchorEntryUuid, content, files }),
+    branchFromSummary: (projectName, t, content = "") =>
+      branchSession(projectName, t, { kind: "summary_branch", content }),
     answerQuestion,
     respondApproval,
     updateQueuedMessage,

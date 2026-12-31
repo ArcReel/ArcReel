@@ -61,11 +61,11 @@ describe("UsageSettingsView filters", () => {
   });
 
   it("returns to the first page when a filter changes", async () => {
-    vi.mocked(API.getUsageRecords).mockResolvedValue({
-      items: [makeUsageRecord()],
-      next_cursor: "cursor-2",
-      total: 40,
-    });
+    vi.mocked(API.getUsageRecords).mockImplementation(async (query) =>
+      query?.statuses?.includes("pending")
+        ? { items: [], next_cursor: null, total: 0 }
+        : { items: [makeUsageRecord()], next_cursor: query?.cursor ? null : "cursor-2", total: 40 },
+    );
     renderUsageRecordsSection();
     await waitFor(() => expect(API.getUsageRecords).toHaveBeenCalled());
 

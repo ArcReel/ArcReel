@@ -42,7 +42,7 @@ export function normalizePromptSource(text: string): string {
 
 export function unescapeSpeechXml(value: string): string {
   if (!value.includes("&")) return value;
-  return value.replace(XML_ENTITY_RE, (_, name: string) => XML_ENTITIES[name] ?? `&${name};`);
+  return value.replace(XML_ENTITY_RE, (_, name: string) => XML_ENTITIES[name]);
 }
 
 export function escapeSpeechAttr(value: string): string {

@@ -64,6 +64,31 @@ function derivativesPath(projectName: string, assetType: DerivativeOwnerType, ow
   return `/projects/${encodeURIComponent(projectName)}/${ASSET_TYPE_PATH[assetType]}/${encodeURIComponent(ownerName)}/derivatives`;
 }
 
+function updateProjectAsset(
+  projectName: string,
+  type: ProjectAssetType,
+  name: string,
+  updates: Record<string, unknown>,
+): Promise<SuccessResponse> {
+  return apiTransport.request(
+    `/projects/${encodeURIComponent(projectName)}/${ASSET_TYPE_PATH[type]}/${encodeURIComponent(name)}`,
+    { method: "PATCH", body: JSON.stringify(updates) },
+  );
+}
+
+async function postAssetForm(endpoint: string, form: FormData) {
+  const url = `${API_BASE}${endpoint}`;
+  const response = await fetch(url, withAuth({ method: "POST", body: form }));
+  if (!response.ok) {
+    handleUnauthorized(response);
+    const error = (await response.json().catch(() => ({ detail: response.statusText }))) as {
+      detail?: string;
+    };
+    throw new Error(typeof error.detail === "string" ? error.detail : i18n.t("errors:request_failed"));
+  }
+  return response.json() as Promise<{ asset: Asset }>;
+}
+
 export const assetsApi = {
   async addCharacter(
     projectName: string,
@@ -89,13 +114,7 @@ export const assetsApi = {
     charName: string,
     updates: Record<string, unknown>
   ): Promise<SuccessResponse> {
-    return apiTransport.request(
-      `/projects/${encodeURIComponent(projectName)}/characters/${encodeURIComponent(charName)}`,
-      {
-        method: "PATCH",
-        body: JSON.stringify(updates),
-      }
-    );
+    return updateProjectAsset(projectName, "character", charName, updates);
   },
 
   async addAssetDerivative(
@@ -239,13 +258,7 @@ export const assetsApi = {
     sceneName: string,
     updates: Record<string, unknown>
   ): Promise<SuccessResponse> {
-    return apiTransport.request(
-      `/projects/${encodeURIComponent(projectName)}/scenes/${encodeURIComponent(sceneName)}`,
-      {
-        method: "PATCH",
-        body: JSON.stringify(updates),
-      }
-    );
+    return updateProjectAsset(projectName, "scene", sceneName, updates);
   },
 
   async addProjectProp(
@@ -267,13 +280,7 @@ export const assetsApi = {
     propName: string,
     updates: Record<string, unknown>
   ): Promise<SuccessResponse> {
-    return apiTransport.request(
-      `/projects/${encodeURIComponent(projectName)}/props/${encodeURIComponent(propName)}`,
-      {
-        method: "PATCH",
-        body: JSON.stringify(updates),
-      }
-    );
+    return updateProjectAsset(projectName, "prop", propName, updates);
   },
 
   async addProjectProduct(
@@ -302,13 +309,7 @@ export const assetsApi = {
     productName: string,
     updates: Record<string, unknown>
   ): Promise<SuccessResponse> {
-    return apiTransport.request(
-      `/projects/${encodeURIComponent(projectName)}/products/${encodeURIComponent(productName)}`,
-      {
-        method: "PATCH",
-        body: JSON.stringify(updates),
-      }
-    );
+    return updateProjectAsset(projectName, "product", productName, updates);
   },
 
   async renameProjectAsset(
@@ -499,17 +500,7 @@ export const assetsApi = {
     form.append("description", payload.description ?? "");
     form.append("voice_style", payload.voice_style ?? "");
     if (payload.image) form.append("image", payload.image);
-    const endpoint = "/assets";
-    const url = `${API_BASE}${endpoint}`;
-    const response = await fetch(url, withAuth({ method: "POST", body: form }));
-    if (!response.ok) {
-      handleUnauthorized(response);
-      const error = (await response.json().catch(() => ({ detail: response.statusText }))) as {
-        detail?: string;
-      };
-      throw new Error(typeof error.detail === "string" ? error.detail : i18n.t("errors:request_failed"));
-    }
-    return response.json() as Promise<{ asset: Asset }>;
+    return postAssetForm("/assets", form);
   },
 
   async updateAsset(id: string, patch: AssetUpdatePayload) {
@@ -522,17 +513,7 @@ export const assetsApi = {
   async replaceAssetImage(id: string, image: File) {
     const form = new FormData();
     form.append("image", image);
-    const endpoint = `/assets/${encodeURIComponent(id)}/image`;
-    const url = `${API_BASE}${endpoint}`;
-    const response = await fetch(url, withAuth({ method: "POST", body: form }));
-    if (!response.ok) {
-      handleUnauthorized(response);
-      const error = (await response.json().catch(() => ({ detail: response.statusText }))) as {
-        detail?: string;
-      };
-      throw new Error(typeof error.detail === "string" ? error.detail : i18n.t("errors:request_failed"));
-    }
-    return response.json() as Promise<{ asset: Asset }>;
+    return postAssetForm(`/assets/${encodeURIComponent(id)}/image`, form);
   },
 
   async deleteAsset(id: string): Promise<void> {

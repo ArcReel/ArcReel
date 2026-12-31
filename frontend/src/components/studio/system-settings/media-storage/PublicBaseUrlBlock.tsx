@@ -20,7 +20,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
-import type { ObjectStorageProbeDiagnostic, PublicBaseUrlSettings, PublicBaseUrlTestResult } from "@/types";
+import { ProbeDiagnostic } from "./ProbeDiagnostic";
+import type { PublicBaseUrlSettings, PublicBaseUrlTestResult } from "@/types";
 import { cn } from "cn";
 
 type LoadState =
@@ -46,18 +47,16 @@ export function validatePublicBaseUrl(raw: string): { valid: true; normalized: s
     const code = trimmed.charCodeAt(i);
     if (code <= 32 || code === 127) return { valid: false };
   }
-  const schemeEnd = trimmed.indexOf("://");
-  if (schemeEnd < 0) return { valid: false };
+  const authority = /^https?:\/\/([^/?#]+)/i.exec(trimmed);
+  if (!authority || authority[1].includes("@") || trimmed.includes("\\")) return { valid: false };
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
     return { valid: false };
   }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return { valid: false };
-  if (!parsed.hostname || parsed.username || parsed.password || parsed.search || parsed.hash) return { valid: false };
-  if (parsed.pathname.includes("\\") || trimmed.includes("\\")) return { valid: false };
-  const pathStart = trimmed.indexOf("/", schemeEnd + 3);
+  if (!parsed.hostname || parsed.search || parsed.hash) return { valid: false };
+  const pathStart = trimmed.indexOf("/", authority[0].length);
   if (pathStart >= 0) {
     const rawSegments = trimmed.slice(pathStart).split("/").filter(Boolean);
     for (const seg of rawSegments) {
@@ -71,20 +70,10 @@ export function validatePublicBaseUrl(raw: string): { valid: true; normalized: s
     }
   }
   const segments = parsed.pathname.split("/").filter(Boolean);
-  if (segments.some((seg) => seg === "." || seg === "..")) return { valid: false };
   const path = segments.length > 0 ? `/${segments.join("/")}` : "";
   const normalized = `${parsed.origin}${path}`;
   if (normalized.length > MAX_PUBLIC_BASE_URL_LENGTH) return { valid: false };
   return { valid: true, normalized };
-}
-
-function formatDiagnostic(diagnostic: ObjectStorageProbeDiagnostic | null | undefined): string | null {
-  if (!diagnostic) return null;
-  const parts: string[] = [];
-  if (diagnostic.code) parts.push(diagnostic.code);
-  if (typeof diagnostic.status === "number") parts.push(`HTTP ${diagnostic.status}`);
-  if (diagnostic.message) parts.push(diagnostic.message);
-  return parts.length > 0 ? parts.join(": ") : null;
 }
 
 export function PublicBaseUrlBlock({ refreshNonce = 0 }: { refreshNonce?: number }) {
@@ -168,16 +157,15 @@ export function PublicBaseUrlBlock({ refreshNonce = 0 }: { refreshNonce?: number
     [resetTest],
   );
 
-  const handleSaveDirect = useCallback(async (): Promise<boolean> => {
-    const currentValidation = validatePublicBaseUrl(draft);
-    if (!currentValidation.valid) return false;
-    if (savedUrl && currentValidation.normalized !== savedUrl) {
+  const handleSave = useCallback(async (): Promise<boolean> => {
+    if (normalizedDraft === null) return false;
+    if (savedUrl && normalizedDraft !== savedUrl) {
       setSaveError(null);
-      setConfirmMode(currentValidation.normalized ? "change" : "clear");
+      setConfirmMode(normalizedDraft ? "change" : "clear");
       return false;
     }
-    return commitSave(currentValidation.normalized || null);
-  }, [draft, savedUrl, commitSave]);
+    return commitSave(normalizedDraft || null);
+  }, [normalizedDraft, savedUrl, commitSave]);
 
   const handleDiscard = useCallback(() => {
     setDraft(savedUrl);
@@ -188,19 +176,9 @@ export function PublicBaseUrlBlock({ refreshNonce = 0 }: { refreshNonce?: number
   useLeaveGuard({
     dirty,
     saving,
-    save: handleSaveDirect,
+    save: handleSave,
     discard: handleDiscard,
   });
-
-  const handleSaveClick = () => {
-    if (!validation.valid || !dirty || saving) return;
-    if (savedUrl && validation.normalized !== savedUrl) {
-      setSaveError(null);
-      setConfirmMode(validation.normalized ? "change" : "clear");
-      return;
-    }
-    void commitSave(validation.normalized || null);
-  };
 
   const handleClearClick = () => {
     if (!savedUrl || saving) return;
@@ -294,7 +272,7 @@ export function PublicBaseUrlBlock({ refreshNonce = 0 }: { refreshNonce?: number
           {saveError != null && <StudioErrorBanner error={saveError} />}
 
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" size="sm" disabled={!canSave} onClick={handleSaveClick}>
+            <Button type="button" size="sm" disabled={!canSave} onClick={() => void handleSave()}>
               {saving && <Loader2 aria-hidden className="animate-spin" />}
               {t("common:save")}
             </Button>
@@ -343,19 +321,7 @@ export function PublicBaseUrlBlock({ refreshNonce = 0 }: { refreshNonce?: number
                       {t("public_base_url_tested_endpoint", { url: test.result.tested_url })}
                     </p>
                   )}
-                  {!test.result.success && formatDiagnostic(test.result.diagnostic) && (
-                    <Collapsible>
-                      <CollapsibleTrigger render={<Button variant="ghost" size="xs" className="-ml-2" />}>
-                        <ChevronRight aria-hidden className="transition-transform group-aria-expanded/button:rotate-90" />
-                        {t("common:error_details")}
-                      </CollapsibleTrigger>
-                      <CollapsibleContent>
-                        <p className="font-mono text-xs wrap-break-word text-muted-foreground" translate="no">
-                          {formatDiagnostic(test.result.diagnostic)}
-                        </p>
-                      </CollapsibleContent>
-                    </Collapsible>
-                  )}
+                  {!test.result.success && <ProbeDiagnostic diagnostic={test.result.diagnostic} />}
                 </div>
               </div>
             </div>

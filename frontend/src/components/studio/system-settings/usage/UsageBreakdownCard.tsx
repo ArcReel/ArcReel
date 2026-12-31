@@ -10,6 +10,7 @@ import type { UsageRecordsFilters } from "@/stores/usage-records-store";
 import { UsageCostCell } from "./UsageCostCell";
 import { usageCostParts } from "../../shared/usage-cost";
 import { formatRatio, projectTitleResolver, providerLabelResolver, usageProjectLabel } from "./usage-record-format";
+import { scopeLabelKey } from "./usage-summary-values";
 
 type BreakdownDim = "project" | "provider" | "model";
 
@@ -58,12 +59,7 @@ export function UsageBreakdownCard({
   const rows = buildRows(dim, summary, filters, {
     providerLabel,
     projectLabel: (name: string) => usageProjectLabel(name, t, i18n.language, titleOf(name)),
-    scopeLabel: (scope: UsageScopeKind) =>
-      scope === "global"
-        ? t("usage_scope_global")
-        : scope === "endpoint_trial"
-          ? t("usage_purpose_endpoint_trial")
-          : t("usage_project_untitled"),
+    scopeLabel: (scope: UsageScopeKind) => t(scopeLabelKey(scope)),
     other: (count: number) => t("usage_breakdown_other", { count }),
     agentSessions: t("usage_breakdown_agent_sessions"),
   });

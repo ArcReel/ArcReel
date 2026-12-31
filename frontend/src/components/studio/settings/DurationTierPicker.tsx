@@ -15,27 +15,24 @@ function parseSeconds(text: string): number | null {
   return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
-function chipClass(active: boolean, disabled: boolean): string {
+function chipClass(active: boolean): string {
   return cn(
     "relative inline-flex h-8 cursor-pointer items-center rounded-lg border px-3 text-sm tabular-nums transition-colors has-focus-visible:ring-3 has-focus-visible:ring-ring/50",
     active ? "border-primary/50 bg-primary/10 text-foreground" : "border-border text-subtle-foreground hover:text-foreground",
-    disabled && "cursor-not-allowed opacity-50",
   );
 }
 
 export interface DurationTierPickerProps {
   value: number | null;
   onChange: (value: number | null) => void;
-  label?: string;
-  disabled?: boolean;
 }
 
-export function DurationTierPicker({ value, onChange, label, disabled = false }: DurationTierPickerProps) {
+export function DurationTierPicker({ value, onChange }: DurationTierPickerProps) {
   const { t } = useTranslation("dashboard");
   const reactId = useId();
   const labelId = `${reactId}-label`;
   const errorId = `${reactId}-error`;
-  const fieldLabel = label ?? t("target_duration_label");
+  const fieldLabel = t("target_duration_label");
 
   const [custom, setCustom] = useState(value !== null && !isTier(value));
   const [customText, setCustomText] = useState(value !== null && !isTier(value) ? String(value) : "");
@@ -57,7 +54,7 @@ export function DurationTierPicker({ value, onChange, label, disabled = false }:
       </div>
       <div role="radiogroup" aria-labelledby={labelId} className="flex flex-wrap items-center gap-2">
         {DURATION_TIERS.map((tier) => (
-          <label key={tier} className={chipClass(!custom && value === tier, disabled)}>
+          <label key={tier} className={chipClass(!custom && value === tier)}>
             <input
               type="radio"
               name={reactId}
@@ -66,13 +63,12 @@ export function DurationTierPicker({ value, onChange, label, disabled = false }:
                 setCustom(false);
                 onChange(tier);
               }}
-              disabled={disabled}
               className="sr-only"
             />
             {t("duration_seconds_value_text", { value: tier })}
           </label>
         ))}
-        <label className={chipClass(custom, disabled)}>
+        <label className={chipClass(custom)}>
           <input
             type="radio"
             name={reactId}
@@ -81,7 +77,6 @@ export function DurationTierPicker({ value, onChange, label, disabled = false }:
               setCustom(true);
               onChange(parseSeconds(customText));
             }}
-            disabled={disabled}
             className="sr-only"
           />
           {t("ad_target_duration_custom")}
@@ -98,7 +93,6 @@ export function DurationTierPicker({ value, onChange, label, disabled = false }:
                 setCustomText(event.target.value);
                 onChange(parseSeconds(event.target.value));
               }}
-              disabled={disabled}
               aria-label={t("ad_target_duration_custom_label", { label: fieldLabel })}
               aria-invalid={invalid || undefined}
               aria-describedby={invalid ? errorId : undefined}

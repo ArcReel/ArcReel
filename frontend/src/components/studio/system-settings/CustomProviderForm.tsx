@@ -146,15 +146,18 @@ export function CustomProviderForm({
     void fetchEndpointCatalog();
   }, [fetchEndpointCatalog]);
 
-  const [newForm] = useState(() => {
-    const form = newProviderForm(initialBaseUrl ?? sponsor?.base_url, initialEndpoint);
-    return sponsor ? { ...form, displayName: sponsor.display_name, pickedFormat: sponsor.discovery_format } : form;
-  });
+  const [newForm] = useState(() => newProviderForm(initialBaseUrl, initialEndpoint));
   const [savedMultiplier, setSavedMultiplier] = useState(providerMultiplier ?? DEFAULT_PROVIDER_MULTIPLIER);
-  const source = useMemo(
-    () => (existing ? formFromProvider(existing, savedMultiplier) : newForm),
-    [existing, savedMultiplier, newForm],
-  );
+  const source = useMemo(() => {
+    if (existing) return formFromProvider(existing, savedMultiplier);
+    if (!sponsor) return newForm;
+    return {
+      ...newForm,
+      baseUrl: initialBaseUrl ?? sponsor.base_url,
+      displayName: sponsor.display_name,
+      pickedFormat: sponsor.discovery_format,
+    };
+  }, [existing, savedMultiplier, newForm, initialBaseUrl, sponsor]);
 
   const wiredFormat: DiscoveryFormat | null = useMemo(() => {
     if (comfyui) return "comfyui";
@@ -337,13 +340,11 @@ export function CustomProviderForm({
   const [testing, setTesting] = useState(false);
   const [autoVerifying, setAutoVerifying] = useState(false);
   const [testResult, setTestResult] = useState<ConnectivityCheckResult | null>(null);
-  const testGenRef = useRef(0);
   const testAbortRef = useRef<AbortController | null>(null);
   const autoVerifiedIdRef = useRef<number | null>(null);
   const showError = useCallback((msg: string) => useAppStore.getState().pushToast(msg, "error"), []);
 
   const invalidateTest = useCallback(() => {
-    testGenRef.current += 1;
     testAbortRef.current?.abort();
     testAbortRef.current = null;
     setTesting(false);
@@ -357,8 +358,6 @@ export function CustomProviderForm({
       options: { auto?: boolean } = {},
     ) => {
       const auto = Boolean(options.auto);
-      const gen = testGenRef.current + 1;
-      testGenRef.current = gen;
       testAbortRef.current?.abort();
       const controller = new AbortController();
       testAbortRef.current = controller;
@@ -368,10 +367,10 @@ export function CustomProviderForm({
       setTestResult(null);
       try {
         const res = await request(controller.signal);
-        if (controller.signal.aborted || testGenRef.current !== gen) return;
+        if (controller.signal.aborted) return;
         setTestResult(res);
       } catch (e) {
-        if (controller.signal.aborted || testGenRef.current !== gen) return;
+        if (controller.signal.aborted) return;
         setTestResult({
           success: false,
           operation: null,
@@ -383,9 +382,7 @@ export function CustomProviderForm({
         if (testAbortRef.current === controller) {
           testAbortRef.current = null;
         }
-        if (!controller.signal.aborted && testGenRef.current === gen) {
-          setTesting(false);
-        }
+        if (!controller.signal.aborted) setTesting(false);
       }
     },
     [t],
@@ -393,7 +390,6 @@ export function CustomProviderForm({
 
   useEffect(() => {
     return () => {
-      testGenRef.current += 1;
       testAbortRef.current?.abort();
       testAbortRef.current = null;
     };
@@ -745,7 +741,7 @@ export function CustomProviderForm({
               checking={testing}
               autoVerifying={autoVerifying}
               result={testResult}
-              onRetry={testResult && !testResult.success ? () => void handleTest() : undefined}
+              onRetry={() => void handleTest()}
             />
           )}
         </section>

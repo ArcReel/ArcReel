@@ -133,4 +133,5 @@ export default {
   'draft_base_url_mismatch': 'Адрес сервиса для этого черновика изменился. Создайте видео заново.',
   'draft_credential_mismatch': 'Активные учётные данные отличаются от аккаунта, создавшего черновик. Переключите их обратно или создайте видео заново.',
   'draft_resolution_unsupported': 'Текущая модель не поддерживает улучшение до выбранного HD-разрешения.',
+  'image_reference_images_insufficient': 'Модели {{model}} требуется не менее {{minimum}} референсов. Предоставлено {{count}}.',
 } satisfies Record<keyof typeof enErrors, string> & Record<string, string>;

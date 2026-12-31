@@ -6,8 +6,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useStudio } from "../studio-context";
 import { shapes, type Kind, type Shot } from "./content";
 
-interface Props {
-  kind: Kind;
+interface ShotExcerptProps {
   value: Shot;
   patch: (fields: Shot) => void;
 }
@@ -36,7 +35,7 @@ export function useShotTiming(kind: Kind, value: Shot) {
   return estimate;
 }
 
-export function ShotExcerpt({ value, patch }: Pick<Props, "value" | "patch">) {
+export function ShotExcerpt({ value, patch }: ShotExcerptProps) {
   const { t } = useTranslation("dashboard");
   return (
     <label className="grid gap-1 text-sm">

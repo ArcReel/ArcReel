@@ -1,5 +1,5 @@
 import userEvent from "@testing-library/user-event";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
@@ -15,6 +15,7 @@ import { useStudioStore } from "../studio-store";
 import { matchesShot, shotFacts, ShotReadContext, shotsViewKey, type EpisodeScriptRead } from "./episode-shots";
 import { CredentialList } from "../system-settings/CredentialList";
 import { editShotDraft, useShotDrafts } from "./shot-draft";
+import { useStripSize } from "./strip-size";
 import { ShotsStage } from "./ShotsStage";
 
 afterEach(() => {
@@ -361,4 +362,18 @@ it("舞台和历史版本只展示样片状态，不提供转正片操作", asyn
   const versions = within(await screen.findByRole("dialog"));
   expect(versions.getByText("样片 480p")).toBeVisible();
   expect(versions.queryByRole("button", { name: /转.*正片|转高清/ })).not.toBeInTheDocument();
+});
+
+it("本地存储受限时以自动尺寸打开胶片条，仍可在本次会话切换尺寸", () => {
+  const storage = vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+    throw new DOMException("Blocked", "SecurityError");
+  });
+  try {
+    const { result } = renderHook(useStripSize);
+    expect(result.current.size).toBe("auto");
+    act(() => result.current.setSize("l"));
+    expect(result.current.size).toBe("l");
+  } finally {
+    storage.mockRestore();
+  }
 });

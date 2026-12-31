@@ -88,12 +88,11 @@ function seedEpisodeScript() {
 function renderDialog({
   issues = [],
   narrationAvailable = false,
-  onClose = vi.fn(),
-}: { issues?: EditTimelineIssue[]; narrationAvailable?: boolean; onClose?: () => void } = {}) {
+}: { issues?: EditTimelineIssue[]; narrationAvailable?: boolean } = {}) {
   return render(
     <ExportCompositionDialog
       open
-      onClose={onClose}
+      onClose={vi.fn()}
       projectName="demo"
       timelineId="tl-1"
       timelineName="初剪" revision={1} counts={{ video: 1, image: 0, placeholder: 0 }}
@@ -116,6 +115,30 @@ describe("ExportCompositionDialog", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("浏览器禁用存储时仍可填写路径并下载剪映草稿", async () => {
+    const deny = () => { throw new DOMException("Denied", "SecurityError"); };
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(deny);
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(deny);
+    vi.spyOn(API, "getFinalCutStatus").mockResolvedValue(finalCut());
+    vi.spyOn(API, "getJianyingDraftStatus").mockResolvedValue(draft({ status: "current", version: 1 }));
+    vi.spyOn(API, "requestRenderToken").mockResolvedValue({ download_token: "fake", expires_in: 30 });
+
+    renderDialog();
+    await userEvent.click(screen.getByRole("radio", { name: /剪映草稿/ }));
+    const path = screen.getByRole("textbox", { name: "草稿目录路径" });
+    expect(path).toHaveValue("");
+    fireEvent.change(path, { target: { value: "/drafts" } });
+    const download = await screen.findByRole("button", { name: "下载" });
+    await waitFor(() => expect(download).toBeEnabled());
+    await userEvent.click(download);
+    const frame = document.querySelector("iframe");
+    expect(frame).toBeInTheDocument();
+    const url = new URL(frame!.src);
+    expect(url.pathname).toMatch(/jianying-draft\/download$/);
+    expect(url.searchParams.get("draft_path")).toBe("/drafts");
+    expect(url.searchParams.get("jianying_version")).toBe("6");
   });
 
   it("重新打开时接回同一产物的在途任务，不重复提交", async () => {

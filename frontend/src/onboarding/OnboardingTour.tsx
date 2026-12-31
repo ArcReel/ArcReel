@@ -6,8 +6,9 @@ import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useLocation, useSearch } from "wouter";
-import { driver, type Config, type Driver } from "driver.js";
+import { driver, type Config, type Driver, type DriveStep } from "driver.js";
 import { checklist, type Checklist, type ChecklistEvent } from "driver.js/checklist";
+import { parseSettingsSection } from "@/app-routes";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { useAuthStore } from "@/stores/auth-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
@@ -79,6 +80,11 @@ function tourConfig(t: TFunction<"onboarding">, options?: { animate?: boolean; s
   };
 }
 
+type TourScope =
+  | { kind: "settings"; section: string; custom?: boolean }
+  | { kind: "lobby" }
+  | { kind: "project"; project: string };
+
 function OnboardingChecklist({ surface }: { surface: OnboardingSurface }) {
   const { t, i18n } = useTranslation("onboarding");
   const [path, navigate] = useLocation();
@@ -100,11 +106,7 @@ function OnboardingChecklist({ surface }: { surface: OnboardingSurface }) {
     hereRef.current = { pathname: path, search, surface };
   });
   const listRef = useRef<Checklist | null>(null);
-  const tourRef = useRef<{
-    step: OnboardingStep;
-    scope: { kind: "settings"; section: string; custom?: boolean } | { kind: "lobby" } | { kind: "project"; project: string };
-    driver: Driver;
-  } | null>(null);
+  const tourRef = useRef<{ step: OnboardingStep; scope: TourScope; driver: Driver } | null>(null);
   const runRef = useRef<AbortController | null>(null);
   const suppressedRef = useRef(false);
 
@@ -162,6 +164,19 @@ function OnboardingChecklist({ surface }: { surface: OnboardingSurface }) {
     };
   }, []);
 
+  const startTour = useCallback((step: OnboardingStep, scope: TourScope, steps: DriveStep[]) => {
+    const tour = driver({
+      ...tourConfig(tRef.current, { animate: step !== "provider", showProgress: steps.length > 1 }),
+      steps,
+      onDestroyed: () => {
+        if (tourRef.current?.driver === tour) tourRef.current = null;
+        listRef.current?.refresh();
+      },
+    });
+    tourRef.current = { step, scope, driver: tour };
+    tour.drive();
+  }, []);
+
   const run = useCallback(async (step: OnboardingStep) => {
     runRef.current?.abort();
     tourRef.current?.driver.destroy();
@@ -178,14 +193,6 @@ function OnboardingChecklist({ surface }: { surface: OnboardingSurface }) {
       return;
     }
     const steps = milestoneSteps(step, plan, latestProgress, tRef.current);
-    const tour = driver({
-      ...tourConfig(tRef.current, { animate: step !== "provider", showProgress: steps.length > 1 }),
-      steps,
-      onDestroyed: () => {
-        if (tourRef.current?.driver === tour) tourRef.current = null;
-        listRef.current?.refresh();
-      },
-    });
     const scope = step === "provider"
       ? { kind: "settings" as const, section: "providers" }
       : step === "agent"
@@ -193,9 +200,8 @@ function OnboardingChecklist({ surface }: { surface: OnboardingSurface }) {
         : latestProgress?.has_project && latestProgress.first_project
           ? { kind: "project" as const, project: latestProgress.first_project }
           : { kind: "lobby" as const };
-    tourRef.current = { step, scope, driver: tour };
-    tour.drive();
-  }, []);
+    startTour(step, scope, steps);
+  }, [startTour]);
 
   useEffect(() => {
     const t = tRef.current;
@@ -331,7 +337,7 @@ function OnboardingChecklist({ surface }: { surface: OnboardingSurface }) {
     if (activeTour) {
       const { scope } = activeTour;
       if (scope.kind === "settings") {
-        const currentSection = params.get("section") ?? "providers";
+        const currentSection = parseSettingsSection(search);
         if (surface !== "settings" || currentSection !== scope.section) {
           activeTour.driver.destroy();
         } else if (scope.section === "providers" && !scope.custom && params.get("custom") === "new") {
@@ -342,17 +348,7 @@ function OnboardingChecklist({ surface }: { surface: OnboardingSurface }) {
           runRef.current = controller;
           void waitForAnchor(['[data-onboarding="custom-provider-connect"]'], { signal: controller.signal }).then((el) => {
             if (controller.signal.aborted || !el || hasBlockingDialog()) return;
-            const steps = customProviderSteps(tRef.current);
-            const tour = driver({
-              ...tourConfig(tRef.current, { animate: false, showProgress: steps.length > 1 }),
-              steps,
-              onDestroyed: () => {
-                if (tourRef.current?.driver === tour) tourRef.current = null;
-                listRef.current?.refresh();
-              },
-            });
-            tourRef.current = { step: "provider", scope: { kind: "settings", section: "providers", custom: true }, driver: tour };
-            tour.drive();
+            startTour("provider", { kind: "settings", section: "providers", custom: true }, customProviderSteps(tRef.current));
           });
           return () => controller.abort();
         } else if (scope.section === "providers" && Boolean(scope.custom) !== params.has("custom")) {
@@ -372,20 +368,10 @@ function OnboardingChecklist({ surface }: { surface: OnboardingSurface }) {
     void waitForAnchor(['[data-onboarding="studio-stages"]'], { signal: controller.signal }).then((anchor) => {
       if (controller.signal.aborted || !anchor || hasBlockingDialog()) return;
       if (!takeSampleTourPending(location.project)) return;
-      const steps = sampleWorkbenchSteps(tRef.current);
-      const tour = driver({
-        ...tourConfig(tRef.current, { showProgress: steps.length > 1 }),
-        steps,
-        onDestroyed: () => {
-          if (tourRef.current?.driver === tour) tourRef.current = null;
-          listRef.current?.refresh();
-        },
-      });
-      tourRef.current = { step: "project", scope: { kind: "project", project: location.project }, driver: tour };
-      tour.drive();
+      startTour("project", { kind: "project", project: location.project }, sampleWorkbenchSteps(tRef.current));
     });
     return () => controller.abort();
-  }, [path, search, surface]);
+  }, [path, search, surface, startTour]);
 
   useEffect(() => {
     if ((replay > 0 || openCount > 0) && !suppressedRef.current) listRef.current?.open();

@@ -120,7 +120,7 @@ export function useShotNarration(read: EpisodeScriptRead, shot: ShotFacts) {
   const blocked = !canSpeak || dirty || busy || !file || read.revision === null || state?.status === "loading";
   const failure = !busy && state?.status === "failed" ? state : null;
   const generate = async () => {
-    if (blocked || !file || isResourceBusy("tts", project, shot.id)) return;
+    if (blocked || isResourceBusy("tts", project, shot.id)) return;
     try {
       await enqueueNarration(project, file, shot.id);
     } catch (error) {

@@ -133,4 +133,5 @@ export default {
   'draft_base_url_mismatch': 'Địa chỉ dịch vụ của bản nháp này đã thay đổi. Hãy tạo lại video.',
   'draft_credential_mismatch': 'Thông tin xác thực hiện tại khác với tài khoản đã tạo bản nháp. Hãy chuyển lại hoặc tạo mới.',
   'draft_resolution_unsupported': 'Mô hình hiện tại không hỗ trợ nâng cấp lên độ phân giải HD đã chọn.',
+  'image_reference_images_insufficient': 'Mô hình {{model}} cần ít nhất {{minimum}} ảnh tham chiếu. Bạn đã cung cấp {{count}} ảnh.',
 } satisfies Record<keyof typeof enErrors, string>;

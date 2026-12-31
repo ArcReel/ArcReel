@@ -7,7 +7,8 @@ import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { Button } from "@/components/ui/button";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { diffWords } from "../shared/word-diff";
-import { useStudio } from "../studio-context";
+import { episodePosition } from "@/utils/episode-display";
+import { useStudio, useStudioProject } from "../studio-context";
 import type { ScriptReceipt } from "./model/receipts";
 
 const InlineDiff = memo(function InlineDiff({ before, after }: { before: string; after: string }) {
@@ -36,6 +37,7 @@ export function AgentEditDiffCard({ receipt }: { receipt: ScriptReceipt }) {
   const { t } = useTranslation("dashboard");
   const { location: { project }, openFocus } = useStudio();
   const { episode, script, revision, preview, ids } = receipt;
+  const position = episodePosition(useStudioProject()?.episodes ?? [], episode) ?? episode;
   const archived = useAssistantStore(s => s.sessionConfig?.archived_readonly);
   const [state, setState] = useState<"idle" | "saving" | "done" | "error">("idle");
   const id = preview?.shot_id ?? ids[0];
@@ -62,7 +64,7 @@ export function AgentEditDiffCard({ receipt }: { receipt: ScriptReceipt }) {
           {preview?.thumbnail
             ? <img alt="" className="aspect-video w-16 shrink-0 rounded-md object-cover" loading="lazy" src={API.getFileUrl(project, preview.thumbnail, revision, { width: 160 })} />
             : <Crosshair aria-hidden className="size-4 shrink-0" />}
-          <span className="truncate">{t("studio_agent_ref_shot", { episode, id })}{ids.length > 1 && ` +${ids.length - 1}`}</span>
+          <span className="truncate">{t("studio_agent_ref_shot", { episode: position, id })}{ids.length > 1 && ` +${ids.length - 1}`}</span>
         </button>}
         {!archived && <Button size="xs" variant="ghost" disabled={state === "saving" || state === "done"}
           title={t("script_undo", { number: revision })} onClick={() => void undo()}>

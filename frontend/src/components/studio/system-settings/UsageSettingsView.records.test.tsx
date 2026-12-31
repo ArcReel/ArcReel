@@ -77,6 +77,19 @@ describe("UsageSettingsView records", () => {
     },
   );
 
+  it("retries expanded session details on refresh even when the latest call time is unchanged", async () => {
+    const session = makeUsageAgentSession();
+    vi.spyOn(API, "getUsageSessions").mockResolvedValue({ items: [session], next_cursor: null, total: 1 });
+    vi.spyOn(API, "getUsageSession")
+      .mockRejectedValueOnce(new Error("unavailable"))
+      .mockResolvedValue({ session_id: session.session_id, items: [] });
+    renderUsageRecordsSection("section=usage&u_view=agent");
+    await userEvent.click(await screen.findByRole("button", { name: /展开.*分镜讨论/ }));
+    expect(await screen.findByText(/明细加载失败/)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "刷新" }));
+    expect(await screen.findByRole("table", { name: /分镜讨论/ })).toBeVisible();
+  });
+
   it("keeps each currency, including explicit zero, separate from subscription usage in a session", async () => {
     vi.spyOn(API, "getUsageSessions").mockResolvedValue({
       items: [makeUsageAgentSession({
@@ -92,6 +105,16 @@ describe("UsageSettingsView records", () => {
     expect(row).toHaveTextContent("$0.000012");
     expect(row).toHaveTextContent("订阅内 1 次");
     expect(row).not.toHaveTextContent("12.80");
+  });
+
+  it("labels global generation records as global library usage", async () => {
+    recordsPage = {
+      items: [makeUsageRecord({ project_name: null, scope_kind: "global", purpose: "free_generation" })],
+      next_cursor: null,
+      total: 1,
+    };
+    renderUsageRecordsSection();
+    expect(await screen.findByRole("row", { name: /全局素材库/ })).toBeInTheDocument();
   });
 
   it("distinguishes missing prices, zero cost and small charges", async () => {

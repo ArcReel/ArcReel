@@ -64,6 +64,23 @@ describe("pages/CredentialList", () => {
     vi.restoreAllMocks();
   });
 
+  it("clears a failed deletion when reopening the same credential", async () => {
+    vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [mockCred()] });
+    vi.spyOn(API, "deleteCredential").mockRejectedValue(new Error("删除失败"));
+    renderList();
+    async function openDelete() {
+      fireEvent.click(await screen.findByRole("button", { name: "「默认账号」的更多操作" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "删除" }));
+      return within(await screen.findByRole("alertdialog"));
+    }
+    const dialog = await openDelete();
+    fireEvent.click(dialog.getByRole("button", { name: "删除" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("删除失败");
+    fireEvent.click(dialog.getByRole("button", { name: "取消" }));
+    const reopened = await openDelete();
+    expect(reopened.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("validates base_url on save-and-leave and keeps input open when invalid", async () => {
     const user = userEvent.setup();
     vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [] });

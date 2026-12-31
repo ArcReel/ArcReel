@@ -47,7 +47,6 @@ beforeEach(() => {
   vi.spyOn(API, "estimateGeneration").mockResolvedValue({ targets: [], skipped: [], estimated_cost: null, unpriced_count: 0 });
 });
 afterEach(() => {
-  window.localStorage.removeItem("arcreel.video_draft_mode");
   vi.restoreAllMocks();
   useTasksStore.setState(useTasksStore.getInitialState(), true);
   useProjectsStore.setState({ currentProjectName: null, currentProjectData: null });
@@ -563,12 +562,21 @@ it("直接选择其他镜头的分镜图作为尾帧，构图参考只随分镜�
   expect(screen.getByRole("textbox",{name:"分镜图提示词"})).toHaveValue(original.image_prompt);
 });
 
+it("剪辑页分段镜头粘贴对白时仅保留文字", () => {
+  inspector({ ...read, shots: [{ ...read.shots[0], image: "a.png" }] }, target.id);
+  fireEvent.paste(screen.getByRole("textbox", { name: "视频提示词" }), {
+    clipboardData: { getData: (type: string) => type === "text/plain" ? '<say who="演员">你好</say>' : "" },
+  });
+  expect(useShotDrafts.getState().drafts[shotDraftKey(target)]?.patch.video_prompt).toBe("你好");
+});
+
 it.each(["storyboard", "video", "reference_video"] as const)("quotes and submits several candidates for %s and resets only after acceptance", async (resource) => {
   useProjectsStore.setState({ currentProjectName: target.project });
   vi.mocked(API.estimateGeneration).mockResolvedValue({
     targets: [{ unit_id: target.id }], skipped: [], estimated_cost: { USD: 1 }, unpriced_count: 0,
   });
-  const submit = vi.spyOn(API, "submitGeneration").mockResolvedValue({ generation_batch: {
+  const pending = createDeferred<Awaited<ReturnType<typeof API.submitGeneration>>>();
+  const submit = vi.spyOn(API, "submitGeneration").mockReturnValueOnce(pending.promise).mockResolvedValue({ generation_batch: {
     batch_id: "batch", project: target.project, done: false, skipped: [],
     members: [{ unit_id: target.id, task_id: "1", task_type: "storyboard", task: null, status: "queued", receipt: "submitted", deduped: false }],
   } });
@@ -593,6 +601,11 @@ it.each(["storyboard", "video", "reference_video"] as const)("quotes and submits
   expect(submit).toHaveBeenCalledWith("demo", expect.objectContaining({
     count: 4, action: resource === "storyboard" ? "storyboard" : "video", scope: "single",
   }));
+  expect(count).toHaveTextContent("4 " + unit);
+  await act(async () => pending.reject(new Error("未接受")));
+  await waitFor(() => expect(button).toBeEnabled());
+  expect(count).toHaveTextContent("4 " + unit);
+  fireEvent.click(button);
   await waitFor(() => expect(count).toHaveTextContent("1 " + unit));
 });
 
@@ -636,7 +649,7 @@ it("分镜图过期时，行内编辑器显示分镜评分，视频可用后仍�
   expect(screen.getByText("视频 64分")).toBeVisible();
 });
 
-it("renders dedicated voiceover box, alerts on mixed speech, and extracts legacy {} voiceover in reference_video", async () => {
+it("renders a dedicated voiceover box and warns while speech is mixed in reference_video", async () => {
   const user = userEvent.setup();
   useProjectsStore.setState({
     currentProjectName: target.project,

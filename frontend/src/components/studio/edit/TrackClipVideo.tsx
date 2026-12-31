@@ -13,11 +13,11 @@ import { clipLabel, formatSeconds } from "./timeline-format";
 export function useThumbnails() {
   const { shots } = useEpisodeScript();
   const { project } = useEditSession();
-  const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
+  const fingerprints = useProjectsStore((s) => s.assetFingerprints);
   return useMemo(() => new Map(shots.map(({ id, thumbnail, row }) => {
     const path = (row.generated_assets as { video_thumbnail?: string } | undefined)?.video_thumbnail || thumbnail;
-    return [id, path ? API.getFileUrl(project, path, fingerprint(path), { width: 160 }) : null];
-  })), [shots, project, fingerprint]);
+    return [id, path ? API.getFileUrl(project, path, fingerprints[path] ?? null, { width: 160 }) : null];
+  })), [shots, project, fingerprints]);
 }
 
 // The upper rail belongs exclusively to transitions. No hit testing depends on z-index.

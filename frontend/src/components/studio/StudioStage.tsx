@@ -73,17 +73,11 @@ const STAGE_MOUNTS: Record<StudioStage, StageMount> = {
   shots: { stage: () => <ShotsStage />, inspector: () => <ShotInspector />, title: () => <ShotInspectorTitle /> },
   edit: {
     stage: () => <EditStageBody />,
-    title: () => <EpisodeOnly><EditInspectorTitle /></EpisodeOnly>,
-    inspector: () => <EpisodeOnly><EditInspector /></EpisodeOnly>,
-    bin: () => <EpisodeOnly><EditBin /></EpisodeOnly>,
+    title: () => <EditInspectorTitle />,
+    inspector: () => <EditInspector />,
+    bin: () => <EditBin />,
   },
 };
-
-/** 剪辑素材库与检查器只在选中分集时读取剪辑状态。 */
-function EpisodeOnly({ children }: { children: ReactNode }) {
-  const { location } = useStudio();
-  return location.episode === null ? null : children;
-}
 
 /** 脚本和分镜共用分集脚本投影，只有分镜阶段请求产物状态。 */
 function ShotScope({ children }: { children: ReactNode }) {
@@ -102,20 +96,14 @@ function ScriptScope({ children, episode }: { children: ReactNode; episode: numb
   return <ScriptContext.Provider value={script}>{children}</ScriptContext.Provider>;
 }
 
-function StageScope({ children }: { children: ReactNode }) {
+function StageScope({ children, episode }: { children: ReactNode; episode: number }) {
   const { location } = useStudio();
-  if (location.view !== "workbench") return children;
-  if (location.stage === "script" && location.episode !== null) return (
-    <ScriptScope key={JSON.stringify([location.project, location.episode])} episode={location.episode}>
-      {children}
-    </ScriptScope>
-  );
   if (location.stage === "shots") return <ShotScope>{children}</ShotScope>;
-  if (location.stage !== "edit" || location.episode === null) return children;
+  const Provider = location.stage === "script" ? ScriptScope : EditSessionProvider;
   return (
-    <EditSessionProvider key={JSON.stringify([location.project, location.episode])} episode={location.episode}>
+    <Provider key={JSON.stringify([location.project, episode])} episode={episode}>
       {children}
-    </EditSessionProvider>
+    </Provider>
   );
 }
 
@@ -139,14 +127,14 @@ export function StudioWorkArea() {
         <Suspense fallback={<ProjectSettingsSkeleton />}><StudioProjectSettings key={location.project} /></Suspense>
       ) : location.view === "source" ? (
         <Suspense fallback={<StageLoading source />}><SourceWorkspace /></Suspense>
-      ) : location.view === "workbench" && location.episode === null ? (
-        <StageLoading />
       ) : location.view === "materials" ? (
         <MaterialLibrary projectName={location.project} />
       ) : location.view === "assets" ? (
         <AssetStage>{(stage, inspector) => <StageColumns stage={stage} inspector={inspector} />}</AssetStage>
+      ) : location.episode === null ? (
+        <StageLoading />
       ) : (
-        <StageScope>
+        <StageScope episode={location.episode}>
           <StageColumns stage={mount.stage()} bin={mount.bin?.()}
             title={mount.title?.()} inspector={mount.inspector()} />
         </StageScope>

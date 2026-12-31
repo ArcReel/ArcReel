@@ -67,10 +67,8 @@ export function useStaleRegenerateConfirm({
     [],
   );
 
-  const firstGeneration = !hasSheet || status?.status === "missing";
-
   const confirm = (options?: StaleConfirmOptions): Promise<boolean> => {
-    if (firstGeneration) return Promise.resolve(true);
+    if (!hasSheet) return Promise.resolve(true);
     const previous = pendingRef.current;
     pendingRef.current = null;
     previous?.controller.abort();

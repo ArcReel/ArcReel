@@ -69,10 +69,6 @@ function DraftVideoNotice({ view, close }: { view: EditTimelineReadout; close: (
     const store = useStudioStore.getState();
     const current = (store.viewState[key] as ShotsView | undefined) ?? {
       query: "",
-      filter: "all" as const,
-      grid: false,
-      selecting: false,
-      picked: [],
       preview: "image" as const,
       viewing: false,
     };

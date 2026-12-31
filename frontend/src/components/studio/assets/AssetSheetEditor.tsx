@@ -32,19 +32,12 @@ import { SheetControls } from "./SheetControls";
 import type { AssetFields } from "./model/asset-editor-model";
 import { ASSET_SHEET_TYPE_ICON, sheetPreviewStyle } from "./model/asset-type-icons";
 import { hasActiveDerivativeId, isAssetBusy, rejectIfAssetBusy, useAssetBusy } from "./model/assetBusyGuard";
-import { hasUsableDescription } from "./model/description";
+import { DESCRIPTION_PLACEHOLDER, hasUsableDescription } from "./model/description";
 import { DERIVATIVE_CONFIG, GALLERY_THUMB_WIDTH, VERSION_RESOURCE, markerOf, toGalleryAsset, type GalleryAssetSource } from "./model/gallery-model";
 import { useTrackWrite } from "./model/useAssetWrites";
 import { type SheetSelection, SheetStaleBanner, sheetReason, useSheetGeneration } from "./sheet-generation";
 import type { useAssetEvaluations } from "./useAssetEvaluations";
 import { useStaleRegenerateConfirm } from "./useStaleRegenerateConfirm";
-
-const DESCRIPTION_PLACEHOLDER = {
-  character: "dashboard:character_desc_placeholder",
-  scene: "dashboard:scene_desc_placeholder",
-  prop: "dashboard:prop_desc_placeholder",
-  product: "dashboard:product_desc_placeholder",
-} as const;
 
 export interface SelectedDerivative {
   type: DerivativeOwnerType;

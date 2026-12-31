@@ -1,5 +1,5 @@
-import { useCallback, useContext, useId, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
-import { EditUnitRetentionContext } from "./edit-unit-retention";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { EditUnitRetentionContext, useRetainWhile } from "./edit-unit-retention";
 
 export function RetainedEditUnit<T>({
   identity, value, message, children,
@@ -9,8 +9,6 @@ export function RetainedEditUnit<T>({
   message: string;
   children: (value: T) => ReactNode;
 }) {
-  const parent = useContext(EditUnitRetentionContext);
-  const key = useId();
   const [protectedKeys, setProtectedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const protect = useCallback((unit: string, on: boolean) => {
     setProtectedKeys((prev) => {
@@ -27,11 +25,7 @@ export function RetainedEditUnit<T>({
   if (!retained && (shown.identity !== identity || shown.value !== value)) {
     setShown({ identity, value });
   }
-  const protectParent = parent?.protect;
-  useLayoutEffect(() => {
-    protectParent?.(key, protectedUnit);
-    return () => protectParent?.(key, false);
-  }, [protectedUnit, protectParent, key]);
+  const parent = useRetainWhile(protectedUnit);
   const shownMessage = retained ? message : parent?.message;
   const retention = useMemo(() => ({ protect, message: shownMessage }), [protect, shownMessage]);
   return (

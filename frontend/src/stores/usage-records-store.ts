@@ -85,7 +85,7 @@ export function parseUsageFilters(search: string): UsageRecordsFilters {
   return {
     view: get("view") === "agent" ? "agent" : DEFAULT_USAGE_FILTERS.view,
     range: isRange(range) ? range : DEFAULT_USAGE_FILTERS.range,
-    project: project === null ? null : project,
+    project,
     scopeKind: project === null ? scopeKind : null,
     provider: get("provider"),
     model: get("model"),
@@ -145,7 +145,6 @@ function viewParam(filters: UsageRecordsFilters): "agent" | undefined {
 
 function statusesFor(status: UsageStatusFilter): readonly string[] {
   if (status === "all") return ["success", "failed", "cancelled"];
-  if (status === "pending") return ["pending"];
   return [status];
 }
 
@@ -328,6 +327,7 @@ export const useUsageRecordsStore = create<UsageRecordsState>((set, get) => {
     return scheduleSummary(JSON.stringify(query), query);
   };
 
+  let loadedSince: string | undefined;
   const runPage = async (target: PageTarget, signal: AbortSignal) => {
     set({ recordsLoading: true, recordsFailed: false });
     const paging = (page: { total: number; next_cursor: string | null }) => ({
@@ -341,10 +341,12 @@ export const useUsageRecordsStore = create<UsageRecordsState>((set, get) => {
       if (target.view === "agent") {
         const page = await API.getUsageSessions(target.query, { signal });
         if (signal.aborted) return;
+        loadedSince = target.query.since;
         set({ sessions: page.items, ...paging(page) });
       } else {
         const page = await API.getUsageRecords(target.query, { signal });
         if (signal.aborted) return;
+        loadedSince = target.query.since;
         set({ records: page.items, ...paging(page) });
       }
     } catch {
@@ -380,9 +382,15 @@ export const useUsageRecordsStore = create<UsageRecordsState>((set, get) => {
 
   const runPending = async (query: UsageRecordsQuery, signal: AbortSignal) => {
     try {
-      const page = await API.getUsageRecords(query, { signal });
-      if (signal.aborted) return;
-      set({ pendingRecords: page.items });
+      const pendingRecords: UsageRecord[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await API.getUsageRecords({ ...query, cursor }, { signal });
+        if (signal.aborted) return;
+        pendingRecords.push(...page.items);
+        cursor = page.next_cursor ?? undefined;
+      } while (cursor);
+      set({ pendingRecords });
     } catch {
       if (signal.aborted) return;
       set({ pendingRecords: [] });
@@ -390,17 +398,7 @@ export const useUsageRecordsStore = create<UsageRecordsState>((set, get) => {
   };
   const schedulePending = createRefreshCoordinator(runPending);
   const fetchPending = (filters: UsageRecordsFilters) => {
-    const query: UsageRecordsQuery = {
-      projectName: filters.project ?? undefined,
-      scopeKind: filters.scopeKind ?? undefined,
-      providers: filters.provider ? [filters.provider] : undefined,
-      models: filters.model ? [filters.model] : undefined,
-      mediaTypes: filters.mediaType ? [filters.mediaType] : undefined,
-      segmentIds: filters.segment ? [filters.segment] : undefined,
-      statuses: ["pending"],
-      limit: USAGE_PAGE_SIZE,
-      view: viewParam(filters),
-    };
+    const query = recordQuery({ ...filters, status: "pending" }, null, undefined);
     return schedulePending(JSON.stringify(query), query);
   };
 
@@ -430,11 +428,12 @@ export const useUsageRecordsStore = create<UsageRecordsState>((set, get) => {
       const { filters, cursors, pageIndex } = get();
       const since = rangeSince(filters.range, new Date());
       const target = pendingPage?.target;
-      const refreshPage = target === undefined
-        ? fetchPage(filters, cursors[pageIndex] ?? null, pageIndex, cursors, since)
-        : target.query.since === since
+      const previousSince = target ? target.query.since : loadedSince;
+      const refreshPage = previousSince !== since
+        ? fetchPage(filters, null, 0, [null], since)
+        : target
           ? requestPage(target)
-          : fetchPage(filters, null, 0, [null], since);
+          : fetchPage(filters, cursors[pageIndex] ?? null, pageIndex, cursors, since);
       await Promise.all([
         fetchSummary(filters, since),
         refreshPage,
@@ -453,6 +452,10 @@ export const useUsageRecordsStore = create<UsageRecordsState>((set, get) => {
 
     goToPage: async (direction) => {
       const { filters, cursors, pageIndex, nextCursor } = get();
+      if (loadedSince !== rangeSince(filters.range, new Date())) {
+        await get().refresh();
+        return;
+      }
       if (direction === "prev") {
         if (pageIndex === 0) return;
         await fetchPage(filters, cursors[pageIndex - 1] ?? null, pageIndex - 1, cursors);

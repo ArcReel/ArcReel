@@ -11,7 +11,6 @@ export const DURATION_ERROR_KEY: Record<DurationParseErrorCode, string> = {
 };
 
 export function durationsError(t: TFunction, text: string): string | null {
-  if (!text.trim()) return null;
   try {
     parseDurationInput(text);
     return null;

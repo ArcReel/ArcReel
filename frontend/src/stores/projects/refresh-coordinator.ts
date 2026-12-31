@@ -54,11 +54,9 @@ export function createWorkspaceRefreshCoordinator(deps: {
   const { get, commitCurrentProject, reconcileActiveEpisode, onProjectScopeRotated } = deps;
 
   let refreshRunning = false;
-  let refreshQueued = false;
   let queuedName: string | null = null;
   let queuedKeys: string[] = [];
   let queuedScope: ProjectRefreshScope | undefined = undefined;
-  let queuedHasScope = false;
   let queuedOnErrors: Array<(err: unknown) => void> = [];
   let queuedResolvers: Array<(result: WorkspaceRefreshResult) => void> = [];
 
@@ -133,7 +131,6 @@ export function createWorkspaceRefreshCoordinator(deps: {
 
         const { currentProjectName, currentProjectData, hasLoadedAnyProject } = get();
         const supersededByOtherProject =
-          refreshQueued &&
           queuedName !== null &&
           queuedName !== curName &&
           (currentProjectName === null || queuedName === currentProjectName);
@@ -176,17 +173,15 @@ export function createWorkspaceRefreshCoordinator(deps: {
       }
 
       curResolvers.forEach((resolve) => resolve(result));
-      if (refreshQueued) {
-        refreshQueued = false;
-        curName = queuedName ?? curName;
+      if (queuedName !== null) {
+        curName = queuedName;
         curKeys = queuedKeys;
-        curScope = queuedHasScope ? queuedScope : undefined;
+        curScope = queuedScope;
         curOnErrors = queuedOnErrors;
         curResolvers = queuedResolvers;
         queuedName = null;
         queuedKeys = [];
         queuedScope = undefined;
-        queuedHasScope = false;
         queuedOnErrors = [];
         queuedResolvers = [];
         again = true;
@@ -195,62 +190,32 @@ export function createWorkspaceRefreshCoordinator(deps: {
     refreshRunning = false;
   };
 
-  const hydrateEpisodeWorkspace = async (
+  const hydratePreview = async (
     projectName: string,
-    episode: number,
+    episode: number | null,
     options?: { onError?: (err: unknown) => void },
   ): Promise<RefreshProjectResult> => {
     if (!projectName) return "cancelled";
-    const previewSignal = rotatePreviewScope();
-    const signal = AbortSignal.any([projectScope.signal, previewSignal]);
+    const signal = AbortSignal.any([projectScope.signal, rotatePreviewScope()]);
+    const episodes = episode === null ? undefined : [episode];
     try {
-      const response = await API.getWorkspace(projectName, { episodes: [episode], signal });
+      const response = await API.getWorkspace(projectName, episodes ? { episodes, signal } : { includeEpisodes: false, signal });
       if (signal.aborted) return "cancelled";
       const state = get();
       if (state.currentProjectName !== projectName || state.currentProjectData?.status) return "cancelled";
       if (!state.projectDetailLoading && state.currentProjectData === null) return "cancelled";
-      const target = response.summary.episodes.find((row) => row.episode === episode);
-      if (state.projectDetailLoading && (!hasEpisodeDraft(target) || response.summary.needs_repair)) {
-        return "cancelled";
+      if (state.projectDetailLoading) {
+        if (response.summary.needs_repair) return "cancelled";
+        if (episode !== null && !hasEpisodeDraft(response.summary.episodes.find((row) => row.episode === episode))) {
+          return "cancelled";
+        }
       }
       const merged = mergeWorkspaceProject(response, state.currentProjectData);
       const fingerprints = { ...state.assetFingerprints, ...response.asset_fingerprints };
-      commitCurrentProject(projectName, merged, undefined, fingerprints, { episodes: [episode] }, false, {
+      commitCurrentProject(projectName, merged, undefined, fingerprints, episodes ? { episodes } : { projectWide: false }, false, {
+        previewAssets: episodes ? undefined : response.summary.assets,
         migrationReport: response.migration_report,
       });
-      return "success";
-    } catch (error) {
-      if (signal.aborted) return "cancelled";
-      if (!get().projectDetailLoading) options?.onError?.(error);
-      return "failed";
-    }
-  };
-
-  const hydrateOverviewWorkspace = async (
-    projectName: string,
-    options?: { onError?: (err: unknown) => void },
-  ): Promise<RefreshProjectResult> => {
-    if (!projectName) return "cancelled";
-    const previewSignal = rotatePreviewScope();
-    const signal = AbortSignal.any([projectScope.signal, previewSignal]);
-    try {
-      const response = await API.getWorkspace(projectName, { includeEpisodes: false, signal });
-      if (signal.aborted) return "cancelled";
-      const state = get();
-      if (state.currentProjectName !== projectName || state.currentProjectData?.status) return "cancelled";
-      if (!state.projectDetailLoading && state.currentProjectData === null) return "cancelled";
-      if (state.projectDetailLoading && response.summary.needs_repair) return "cancelled";
-      const merged = mergeWorkspaceProject(response, state.currentProjectData);
-      const fingerprints = { ...state.assetFingerprints, ...response.asset_fingerprints };
-      commitCurrentProject(
-        projectName,
-        merged,
-        undefined,
-        fingerprints,
-        { projectWide: false },
-        false,
-        { previewAssets: response.summary.assets, migrationReport: response.migration_report },
-      );
       return "success";
     } catch (error) {
       if (signal.aborted) return "cancelled";
@@ -264,9 +229,9 @@ export function createWorkspaceRefreshCoordinator(deps: {
     const invalidateKeys = options?.invalidateKeys ?? [];
     return new Promise<WorkspaceRefreshResult>((resolve) => {
       if (refreshRunning) {
-        if (refreshQueued && queuedName !== null && queuedName !== name) {
+        if (queuedName !== null && queuedName !== name) {
           const { currentProjectName } = get();
-          if (currentProjectName !== null && queuedName === currentProjectName && name !== currentProjectName) {
+          if (queuedName === currentProjectName) {
             resolve("cancelled");
             return;
           }
@@ -274,15 +239,13 @@ export function createWorkspaceRefreshCoordinator(deps: {
           queuedResolvers = [];
           queuedKeys = [];
           queuedScope = undefined;
-          queuedHasScope = false;
+          queuedName = null;
           queuedOnErrors = [];
           supersededResolvers.forEach((r) => r("cancelled"));
         }
-        refreshQueued = true;
-        queuedName = name;
         queuedKeys = [...queuedKeys, ...invalidateKeys];
-        queuedScope = queuedHasScope ? mergeScopes(queuedScope, options?.scope) : options?.scope;
-        queuedHasScope = true;
+        queuedScope = queuedName !== null ? mergeScopes(queuedScope, options?.scope) : options?.scope;
+        queuedName = name;
         if (options?.onError) {
           queuedOnErrors = [...queuedOnErrors, options.onError];
         }
@@ -301,8 +264,8 @@ export function createWorkspaceRefreshCoordinator(deps: {
   return {
     rotateProjectScope,
     rotatePreviewScope,
-    hydrateEpisodeWorkspace,
-    hydrateOverviewWorkspace,
+    hydrateEpisodeWorkspace: hydratePreview,
+    hydrateOverviewWorkspace: (name, options) => hydratePreview(name, null, options),
     cancelWorkspacePreviewHydration: () => {
       rotatePreviewScope();
     },

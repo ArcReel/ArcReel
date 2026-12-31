@@ -36,17 +36,21 @@ import {
 import { JsonBodyEditor } from "./JsonBodyEditor";
 import { useNamedRowIds } from "../useRowIds";
 
+const METHOD_OPTIONS = HTTP_METHODS.map((method) => ({ value: method, label: method }));
+
 interface EndpointFormProps {
   definition: EndpointDefinition;
-  onChange: (next: EndpointDefinition) => void;
+  invalidBody: string | null;
+  onChange: (next: EndpointDefinition, invalidBody?: string | null) => void;
   readOnly: boolean;
 }
 
-export function EndpointForm({ definition, onChange, readOnly }: EndpointFormProps) {
+export function EndpointForm({ definition, invalidBody, onChange, readOnly }: EndpointFormProps) {
   const { t } = useTranslation("dashboard");
   const pushToast = useAppStore((s) => s.pushToast);
 
-  const patch = (partial: Partial<EndpointDefinition>) => onChange({ ...definition, ...partial });
+  const patch = (partial: Partial<EndpointDefinition>, bodyError?: string | null) =>
+    onChange({ ...definition, ...partial }, bodyError);
 
   const mediaType = definitionMediaType(definition);
   const isImage = mediaType === "image";
@@ -115,7 +119,34 @@ export function EndpointForm({ definition, onChange, readOnly }: EndpointFormPro
       },
     });
 
-  const methodOptions = HTTP_METHODS.map((m) => ({ value: m, label: m }));
+  const requestFields = (stage: "submit" | "poll") => {
+    const request = definition[stage];
+    const update = (change: { method: string } | { url: string }) => patch({ [stage]: { ...request, ...change } });
+    return (
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-[120px_1fr]">
+        <div>
+          <span className={LABEL_CLS}>{t("ce_request_method")}</span>
+          <SelectField
+            value={request.method}
+            disabled={readOnly}
+            ariaLabel={t("ce_request_method")}
+            options={METHOD_OPTIONS}
+            onChange={(method) => update({ method })}
+          />
+        </div>
+        <TextField
+          label={t(stage === "submit" ? "ce_submit_url" : "ce_poll_url")}
+          value={request.url}
+          readOnly={readOnly}
+          mono
+          insertable
+          hint={t(stage === "submit" ? "ce_base_url_hint" : "ce_poll_url_hint")}
+          onChange={(url) => update({ url })}
+        />
+      </div>
+    );
+  };
+  const { result } = definition;
   const rename = <T,>(
     record: Record<string, T>,
     from: string,
@@ -333,7 +364,7 @@ export function EndpointForm({ definition, onChange, readOnly }: EndpointFormPro
             </div>
           ))}
         </div>
-        {!readOnly && profile.inputSources.length > 0 && (
+        {!readOnly && (
           <AddRowButton
             label={t("ce_input_add")}
             disabled={"" in inputs}
@@ -349,34 +380,15 @@ export function EndpointForm({ definition, onChange, readOnly }: EndpointFormPro
       </FormSection>
 
       <FormSection id="submit" step={4} title={t("ce_section_submit")} desc={t("ce_section_submit_desc")}>
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-[120px_1fr]">
-          <div>
-            <span className={LABEL_CLS}>{t("ce_request_method")}</span>
-            <SelectField
-              value={definition.submit.method}
-              disabled={readOnly}
-              ariaLabel={t("ce_request_method")}
-              options={methodOptions}
-              onChange={(method) => patch({ submit: { ...definition.submit, method } })}
-            />
-          </div>
-          <TextField
-            label={t("ce_submit_url")}
-            value={definition.submit.url}
-            readOnly={readOnly}
-            mono
-            insertable
-            hint={t("ce_base_url_hint")}
-            onChange={(url) => patch({ submit: { ...definition.submit, url } })}
-          />
-        </div>
+        {requestFields("submit")}
         <div className="mt-3">
           <span className={LABEL_CLS}>{t("ce_submit_body")}</span>
           <JsonBodyEditor
             value={definition.submit.body}
             readOnly={readOnly}
             ariaLabel={t("ce_submit_body")}
-            onChange={(body) => patch({ submit: { ...definition.submit, body } })}
+            invalidText={invalidBody}
+            onChange={(body, invalidText) => patch({ submit: { ...definition.submit, body } }, invalidText)}
           />
           <VariableChips variables={submitVariables} note={t("ce_submit_variables_note")} />
         </div>
@@ -398,27 +410,7 @@ export function EndpointForm({ definition, onChange, readOnly }: EndpointFormPro
       </FormSection>
 
       <FormSection id="poll" step={5} title={t("ce_section_poll")} desc={mediaCopy("ce_section_poll_desc")}>
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-[120px_1fr]">
-          <div>
-            <span className={LABEL_CLS}>{t("ce_request_method")}</span>
-            <SelectField
-              value={definition.poll.method}
-              disabled={readOnly}
-              ariaLabel={t("ce_request_method")}
-              options={methodOptions}
-              onChange={(method) => patch({ poll: { ...definition.poll, method } })}
-            />
-          </div>
-          <TextField
-            label={t("ce_poll_url")}
-            value={definition.poll.url}
-            readOnly={readOnly}
-            mono
-            insertable
-            hint={t("ce_poll_url_hint")}
-            onChange={(url) => patch({ poll: { ...definition.poll, url } })}
-          />
-        </div>
+        {requestFields("poll")}
         <div className="mt-3 space-y-3">
           <PathsEditor
             label={t("ce_poll_status")}
@@ -454,7 +446,7 @@ export function EndpointForm({ definition, onChange, readOnly }: EndpointFormPro
         <div className="mt-4 border-t border-border pt-3.5">
           <CheckboxField
             label={t("ce_result_enabled")}
-            checked={definition.result !== undefined}
+            checked={result !== undefined}
             disabled={readOnly}
             onChange={(checked) =>
               patch({
@@ -465,32 +457,29 @@ export function EndpointForm({ definition, onChange, readOnly }: EndpointFormPro
             }
           />
           <span className={HINT_CLS}>{mediaCopy("ce_result_hint")}</span>
-          {definition.result && (
+          {result && (
             <div className="mt-3 flex flex-col gap-3 rounded-lg border border-border p-3.5">
               <TextField
                 label={t("ce_result_url")}
-                value={definition.result.url}
+                value={result.url}
                 readOnly={readOnly}
                 mono
                 insertable
-                onChange={(url) =>
-                  definition.result && patch({ result: { ...definition.result, url } })
-                }
+                onChange={(url) => patch({ result: { ...result, url } })}
               />
               {profile.artifactKeys.map((key) => (
                 <PathsEditor
                   key={key}
                   label={t(`ce_result_${key}`)}
-                  paths={readPaths(definition.result?.extract[key])}
+                  paths={readPaths(result.extract[key])}
                   readOnly={readOnly}
                   onChange={(paths) =>
-                    definition.result &&
                     patch({
                       result: {
-                        ...definition.result,
+                        ...result,
                         extract: {
-                          ...definition.result.extract,
-                          [key]: writePaths(definition.result.extract[key], paths),
+                          ...result.extract,
+                          [key]: writePaths(result.extract[key], paths),
                         },
                       },
                     })

@@ -5,7 +5,8 @@ export type UsageRecordStatus = "pending" | "success" | "failed" | "cancelled";
 
 export interface UsageRecord {
   id: number;
-  project_name: string;
+  project_name: string | null;
+  scope_kind?: UsageScopeKind;
   project_title?: string | null;
   purpose: string | null;
   task_id: string | null;

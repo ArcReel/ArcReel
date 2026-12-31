@@ -8,7 +8,7 @@ import { TimelineToolbar, ZOOMS } from "./TimelineToolbar";
 import { CutTransition, TrackClipVideo, TRIM_TOP, useThumbnails } from "./TrackClipVideo";
 import { TrackClipAudio } from "./TrackClipAudio";
 import type { AudioClip, EditClip, EditTimelinePreviewMedia, TimelineOperation } from "@/types/edit-timeline";
-import { MIN_PICTURE, canSplit, roundMs, sourceLimit, splitOperations } from "./edit-operations";
+import { MIN_PICTURE, canSplit, roundMs, splitOperations } from "./edit-operations";
 import { useEditSession, type EditView } from "./edit-session";
 import { clipLabel, formatSeconds, rulerStep, timecode, unitHue } from "./timeline-format";
 import type { PreviewPlayer } from "./usePreviewPlayer";
@@ -63,7 +63,7 @@ function clamp(value: number, min: number, max: number) {
 function trimmed(clip: EditClip, kind: GestureKind, delta: number) {
   const trim = clip.trim;
   if (!trim) return null;
-  const limit = sourceLimit(clip) ?? trim.source_out;
+  const limit = clip.media_type === "image" ? 60 : clip.source_duration ?? trim.source_out;
   if (limit < MIN_PICTURE) return null;
   // 换短版后旧入点也可能已越界。只有作者拖动手柄时才重设这段区间。
   const start = Math.round((limit - trim.source_in) * 1e6) >= MIN_PICTURE * 1e6 ? trim.source_in : 0;
@@ -99,7 +99,7 @@ function moveDestination(gesture: Gesture) {
   if (!dragged) return null;
   const center = (dragged.start + dragged.duration / 2) * pps + gesture.dx;
   const gap = others.filter((clip) => (clip.start + clip.duration / 2) * pps < center).length;
-  return { gap, after: gap === 0 ? null : others[gap - 1].id, x: gap === 0 ? 0 : (others[gap - 1].start + others[gap - 1].duration) * pps };
+  return { after: gap === 0 ? null : others[gap - 1].id, x: gap === 0 ? 0 : (others[gap - 1].start + others[gap - 1].duration) * pps };
 }
 
 /** 播放头指针：订阅 player.subscribeTime 并直接写入 GPU 合成属性 translate3d，60fps 零 React 重渲染。 */
@@ -257,33 +257,10 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
     });
   }, [player, pps, session]);
 
-  const interactionRef = useRef({
-    view,
-    readout,
-    zoom,
-    pps,
-    duration,
-    snap,
-    editable,
-    session,
-    player,
-    finish,
-    activate,
-  });
+  const interaction = { view, readout, zoom, pps, duration, snap, editable, session, player, finish, activate };
+  const interactionRef = useRef(interaction);
   useLayoutEffect(() => {
-    interactionRef.current = {
-      view,
-      readout,
-      zoom,
-      pps,
-      duration,
-      snap,
-      editable,
-      session,
-      player,
-      finish,
-      activate,
-    };
+    interactionRef.current = interaction;
   });
 
   const onActivateClip = useCallback((clip: EditClip) => {
@@ -592,7 +569,6 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
   );
 });
 
-/** 一条轨道：左侧固定标签单行截断，完整名称见悬停提示。 */
 function Lane({ label, className, children }: {
   label?: string; className: string; children: ReactNode;
 }) {

@@ -1,6 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createDeferred } from "@/test/deferred";
 import type { TrialRunInfo } from "@/types";
 
 import { useTrialRun } from "./use-trial-run";
@@ -138,26 +139,50 @@ describe("useTrialRun cancel", () => {
     expect(result.current.error).toBe("network down");
   });
 
-  it.each([
-    ["the kept result", SUCCEEDED],
-    ["not found", 404],
-  ] as const)("leaves a newly started run alone when the old cancel reads back %s", async (_, readBack) => {
-    let answerCancel: (response: Response) => void = () => {};
-    const cancelReply = () => new Promise<Response>((resolve) => (answerCancel = resolve));
-    const next: TrialRunInfo = { ...RUNNING, id: "run-2" };
-    const { result } = await startedTrial({ create: [RUNNING, next], cancel: [cancelReply], read: [readBack] });
+  it("does not read back a late 404 cancellation after starting a new run", async () => {
+    const reply = createDeferred<Response>();
+    const next = { ...RUNNING, id: "run-2" };
+    const { result, server } = await startedTrial({ create: [RUNNING, next], cancel: [() => reply.promise] });
 
-    let cancelling: Promise<void> = Promise.resolve();
-    act(() => {
-      cancelling = result.current.cancel();
-    });
+    const cancelling = result.current.cancel();
     await act(() => result.current.start({ parameters: {} as never }));
     await act(async () => {
-      answerCancel(json({ detail: "not found" }, 404));
+      reply.resolve(json({ detail: "not found" }, 404));
+      await cancelling;
+    });
+
+    expect(server.requested("read")).toEqual([]);
+    expect(result.current.run).toEqual(next);
+    expect(result.current.cancelled).toBe(false);
+  });
+
+  it.each([
+    ["the kept result", 200],
+    ["not found", 404],
+    ["a server error", 503],
+  ] as const)("leaves a newly started run alone when the old cancel reads back %s", async (_, status) => {
+    const reading = createDeferred<void>();
+    const reply = createDeferred<Response>();
+    const next = { ...RUNNING, id: "run-2" };
+    const { result } = await startedTrial({
+      create: [RUNNING, next],
+      cancel: [404],
+      read: [() => {
+        reading.resolve();
+        return reply.promise;
+      }],
+    });
+
+    const cancelling = result.current.cancel();
+    await reading.promise;
+    await act(() => result.current.start({ parameters: {} as never }));
+    await act(async () => {
+      reply.resolve(json(status === 200 ? SUCCEEDED : { detail: "read failed" }, status));
       await cancelling;
     });
 
     expect(result.current.run).toEqual(next);
     expect(result.current.cancelled).toBe(false);
+    expect(result.current.error).toBeNull();
   });
 });

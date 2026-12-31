@@ -307,7 +307,10 @@ describe("useImageAttachments", () => {
     });
 
     expect(result.current.isReading).toBe(false);
-    expect(result.current.images.every((image) => image.mimeType === "image/jpeg")).toBe(true);
+    expect(result.current.images).toMatchObject([
+      { id: "first", mimeType: "image/jpeg" },
+      { id: "second", mimeType: "image/jpeg" },
+    ]);
   });
 
   it("removes only the failed prefilled image and keeps the others in order", async () => {

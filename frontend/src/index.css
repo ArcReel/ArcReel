@@ -87,13 +87,6 @@
 }
 
 @custom-variant dark (&:where(.dark, .dark *));
-/* 剪辑视图矮于 36rem 时（如 1024×600、1280×600）压紧标签行与轨道，把高度留给播放器；
-   剪辑视图根节点用 @container-size/edit-view 声明尺寸容器。 */
-@custom-variant edit-short {
-    @container edit-view (height < 36rem) {
-        @slot;
-    }
-}
 
 :root {
     --radius: 0.625rem;
@@ -110,7 +103,6 @@
 
     --scrim: oklch(0.25 0.02 265 / 0.45);
 
-    --episode-lightness: 0.52;
     --shadow-ink: oklch(0.35 0.03 265 / 0.4);
 
     --z-sticky: 10;
@@ -136,7 +128,6 @@
 
     --scrim: oklch(0.10 0.012 265 / 0.78);
 
-    --episode-lightness: 0.72;
     --shadow-ink: oklch(0 0 0);
 }
 
@@ -151,13 +142,6 @@
     @keyframes breath {
         0%, 100% { opacity: 1; }
         50% { opacity: 0.3; }
-    }
-
-    --animate-caret-blink: caret-blink 1.4s steps(2, end) infinite;
-    --animate-caret-linger: caret-blink 1.4s steps(2, end) 3 forwards;
-    @keyframes caret-blink {
-        0%, 50% { opacity: 1; }
-        50.01%, 100% { opacity: 0; }
     }
 }
 
@@ -200,10 +184,7 @@
     --color-asset-scene: var(--asset-scene);
     --color-asset-prop: var(--asset-prop);
     --color-scrim: var(--scrim);
-    --color-episode: oklch(var(--episode-lightness) 0.1 var(--episode-hue, 0));
     --color-unit-clip: oklch(0.42 0.07 var(--unit-hue, 0));
-    --color-unit-narration: oklch(0.5 0.08 var(--unit-hue, 0) / 0.75);
-    --color-bgm: oklch(0.45 0.09 300);
 
     --shadow-overlay: var(--sg-shadow-pop, 0 16px 40px -12px color-mix(in oklab, var(--shadow-ink) 60%, transparent));
 
@@ -247,7 +228,6 @@ body {
     @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring;
 }
 
-/* 剪辑视图 BGM 片段：两端按实际淡入淡出画成渐变，--fade-in / --fade-out 是渐变平台的起止位置（百分比）。 */
 @utility burned-subtitle {
     font-family: "PingFang SC", "Hiragino Sans GB", "Source Han Sans SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
     font-size: var(--subtitle-size);

@@ -197,7 +197,6 @@ export interface PreviewFlash {
 
 export interface PreviewPlayer {
   /** 当前播放时刻（秒）；直读 ref，不触发 React 重渲染。高频 UI 请订阅 subscribeTime。 */
-  readonly t: number;
   getTime: () => number;
   subscribeTime: (listener: (t: number) => void) => () => void;
   duration: number;
@@ -206,11 +205,9 @@ export interface PreviewPlayer {
   setPlaybackRate: (rate: PlaybackRate) => void;
   buffering: boolean;
   /** 当前闪白/黑场转场遮罩；直读 ref，高频 UI 请订阅 subscribeTime + getFlash。 */
-  readonly flash: PreviewFlash | null;
   getFlash: () => PreviewFlash | null;
   blocked: boolean;
   /** 当前时刻对应的片段；直读 ref，高频 UI 请订阅 subscribeTime + getActiveClip。 */
-  readonly active: PreviewClip | null;
   getActiveClip: () => PreviewClip | null;
   /** 当前片段已有可显示的画面，预载槽就绪不计入。 */
   getFrameReady: () => boolean;
@@ -463,7 +460,6 @@ export function usePreviewPlayer(
     element.playsInline = true;
     element.preload = "auto";
     element.muted = true;
-    element.dataset.slotKey = clip.key;
     const slot: VideoSlot = { key: clip.key, element, used: performance.now(), generation: 0, hasFrame: false };
     element.addEventListener("loadeddata", () => { slot.hasFrame = true; }, { once: true });
     pool.current.set(clip.key, slot);
@@ -696,14 +692,8 @@ export function usePreviewPlayer(
 
   return useMemo<PreviewPlayer>(
     () => ({
-      get t() {
-        return getTime();
-      },
       getTime,
       subscribeTime,
-      get flash() {
-        return getFlash();
-      },
       getFlash,
       duration,
       playbackRate,
@@ -711,9 +701,6 @@ export function usePreviewPlayer(
       playing,
       buffering,
       blocked,
-      get active() {
-        return getActiveClip();
-      },
       getActiveClip,
       getFrameReady,
       clips,

@@ -2,13 +2,10 @@ import { useEffect, useRef } from "react";
 import { selectNeedsFastPolling, useTasksStore } from "@/stores/tasks-store";
 import { materialsApi } from "@/api/materials";
 import { voidCall } from "@/utils/async";
+import { isDocumentHidden } from "./document-visibility";
 
 const FAST_POLL_INTERVAL_MS = 3000;
 const IDLE_POLL_INTERVAL_MS = 30000;
-
-function isDocumentHidden(): boolean {
-  return typeof document !== "undefined" && document.visibilityState === "hidden";
-}
 
 export function useTaskRefresh(projectName?: string | null, enabled = true): void {
   const setRefreshScope = useTasksStore((s) => s.setRefreshScope);

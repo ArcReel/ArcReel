@@ -285,7 +285,6 @@ describe("ProviderModelSheet", () => {
           { maker: "openai", name: "gpt-5.5", media_type: "text", display_name: "GPT-5.5", discontinued: false },
         ],
       });
-      vi.spyOn(API, "getNewEntryHints").mockResolvedValue({ existing: null, durations: [5, 10] });
     });
 
     it("rejects an entry of another media type without touching the draft", async () => {

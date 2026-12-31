@@ -14,7 +14,7 @@ import { FactField } from "./FactField";
 import { PriceEditor } from "./price-editor/PriceEditor";
 import { isPriceTableValid, priceForSave, priceTableOf, type PriceTable } from "./price-editor/priceTable";
 import { MEDIA_LABEL_KEY } from "./providerModelDisplay";
-import { EDITABLE_FACTS } from "./providerModelEntry";
+import { EDITABLE_FACTS, updateInvalidKeys } from "./providerModelEntry";
 
 type MediaType = ProviderModelItem["media_type"];
 
@@ -85,18 +85,13 @@ function ManualEntryForm({
 
   const setValidity = useCallback((key: string, valid: boolean) => {
     if (key === "durations") setDurationsTouched(true);
-    setInvalidKeys((prev) => {
-      if (prev.has(key) === !valid) return prev;
-      const next = new Set(prev);
-      if (valid) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+    setInvalidKeys((prev) => updateInvalidKeys(prev, key, valid));
   }, []);
 
-  const lookupName = useDebouncedValue(name.trim(), 250);
+  const trimmedName = name.trim();
+  const lookupName = useDebouncedValue(trimmedName, 250);
   useEffect(() => {
-    if (!lookupName) return;
+    if (!lookupName || lookupName !== trimmedName) return;
     const controller = new AbortController();
     API.getNewEntryHints({ name: lookupName, mediaType: media }, { signal: controller.signal })
       .then((hints) => {
@@ -111,7 +106,7 @@ function ManualEntryForm({
         reportNonAbortError("manual-entry-dialog:lookup-catalog", err, controller.signal);
       });
     return () => controller.abort();
-  }, [lookupName, media, durationsTouched]);
+  }, [lookupName, trimmedName, media, durationsTouched]);
 
   const switchMedia = (next: MediaType) => {
     setMedia(next);
@@ -122,12 +117,12 @@ function ManualEntryForm({
   const trimmedMaker = maker.trim();
   const makerHasSlash = trimmedMaker.includes("/");
   const durations = Array.isArray(facts.durations) ? (facts.durations as number[]) : [];
-  const existing = lookup?.key === `${name.trim()}|${media}` ? lookup.existing : null;
+  const existing = lookup?.key === `${trimmedName}|${media}` ? lookup.existing : null;
   const taken = existing !== null;
   const canConfirm =
     trimmedMaker !== "" &&
     !makerHasSlash &&
-    name.trim() !== "" &&
+    trimmedName !== "" &&
     !taken &&
     invalidKeys.size === 0 &&
     isPriceTableValid(price) &&
@@ -157,7 +152,7 @@ function ManualEntryForm({
             label={t("pm_manual_name")}
             htmlFor={`${idPrefix}-name`}
             hint={
-              taken && existing ? (
+              existing ? (
                 <div className="flex flex-col items-start gap-0.5" role="alert">
                   <FieldHint tone="warn">{t("pm_manual_name_taken")}</FieldHint>
                   {onUseExisting && (
@@ -185,7 +180,13 @@ function ManualEntryForm({
               spellCheck={false}
               value={name}
               aria-invalid={taken}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                if (media === "video" && !durationsTouched && next.trim() !== trimmedName) {
+                  setFacts((prev) => ({ ...prev, durations: [] }));
+                }
+                setName(next);
+              }}
             />
           </FieldRow>
 
@@ -194,7 +195,7 @@ function ManualEntryForm({
               id={`${idPrefix}-display-name`}
               autoComplete="off"
               value={displayName}
-              placeholder={name.trim() || t("pm_manual_display_name_placeholder")}
+              placeholder={trimmedName || t("pm_manual_display_name_placeholder")}
               onChange={(e) => setDisplayName(e.target.value)}
             />
           </FieldRow>
@@ -253,7 +254,7 @@ function ManualEntryForm({
             const saved = priceForSave(price);
             onConfirm({
               maker: trimmedMaker,
-              name: name.trim(),
+              name: trimmedName,
               media_type: media,
               ...(displayName.trim() ? { display_name: displayName.trim() } : {}),
               facts,
