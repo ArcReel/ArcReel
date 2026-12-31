@@ -1,26 +1,30 @@
 """Typed media (audio / video) version restore as one service shared by the Web route and Agent tools.
 
 The service owns everything a restore needs around the artifact transition itself: the generation
-admission guard, the audio-in-use conflict check, media-file resolution, and post-restore
-cleanup of video thumbnails.
+admission guard, the audio-in-use conflict check, media-file resolution, and video thumbnail extraction.
 """
 
 import asyncio
 import logging
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from lib.artifacts.version_manager import VersionManager
 from lib.generation.generation_admission import generation_admission_lock
 from lib.infra.api_errors import BadRequestError, ConflictError
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.path_safety import PathTraversalError, safe_join
+from lib.infra.thumbnail import extract_video_thumbnail
 from lib.material.work_files import ensure_work_file, hold_work_file
 from lib.project.project_change_hints import build_change_label, emit_project_change_batch
 from lib.project.project_manager import ProjectManager
 from lib.project.resource_paths import resource_relative_path
 from lib.script.script_skeleton import SKELETON_ENTITY_TYPES, SKELETON_ITEM_LABEL_KEYS, resolve_script_kind
 from server.services.currency.artifact_version_restore import (
+    RestoreThumbnail,
     UploadedVideoRestoreTarget,
     get_typed_media_restore_target,
     restore_typed_media_version,
@@ -40,16 +44,25 @@ def resolve_media_file(resource_type: str, resource_id: str, project_path: Path)
     return current_file, relative
 
 
-def _clear_video_thumbnail(resource_type: str, resource_id: str, project_path: Path) -> tuple[str, int] | None:
-    """视频还原后内容已失效，同步删除缩略图；返回 (缩略图相对路径, fingerprint=0) 供前端置失效。"""
+@asynccontextmanager
+async def _stage_video_thumbnail(
+    project_path: Path, resource_type: str, resource_id: str, work_file: Path
+) -> AsyncGenerator[RestoreThumbnail | None]:
     if resource_type == "videos":
-        thumbnail_key = f"thumbnails/scene_{resource_id}.jpg"
+        relative = f"thumbnails/scene_{resource_id}.jpg"
     elif resource_type == "reference_videos":
-        thumbnail_key = f"reference_videos/thumbnails/{resource_id}.jpg"
+        relative = f"reference_videos/thumbnails/{resource_id}.jpg"
     else:
-        return None
-    (project_path / thumbnail_key).unlink(missing_ok=True)
-    return thumbnail_key, 0
+        yield None
+        return
+
+    destination = await asyncio.to_thread(safe_join, project_path, relative)
+    staged = destination.with_name(f".{uuid4().hex}.tmp.jpg")
+    try:
+        extracted = await extract_video_thumbnail(work_file, staged)
+        yield RestoreThumbnail(relative, extracted)
+    finally:
+        await asyncio.to_thread(staged.unlink, missing_ok=True)
 
 
 async def restore_typed_media_resource(
@@ -92,6 +105,11 @@ async def restore_typed_media_resource(
                         raise ValueError("upload owner script disappeared during video restore") from exc
                     raise
                 video_kind = resolve_script_kind(script)
+            asset_fingerprints: dict[str, int] = {}
+            if thumbnail is not None:
+                asset_fingerprints[thumbnail.relative_path] = (
+                    thumbnail.staged.stat().st_mtime_ns if thumbnail.staged else 0
+                )
             result = restore_typed_media_version(
                 project_manager=project_manager,
                 project_name=project_name,
@@ -104,13 +122,11 @@ async def restore_typed_media_resource(
                 artifact_path=file_path,
                 target=target,
                 prepared=prepared,
+                thumbnail=thumbnail,
             )
 
-            asset_fingerprints: dict[str, int] = {}
             if current_file.exists():
                 asset_fingerprints[file_path] = current_file.stat().st_mtime_ns
-            if (cleared := _clear_video_thumbnail(resource_type, resource_id, project_path)) is not None:
-                asset_fingerprints[cleared[0]] = cleared[1]
 
             if video_kind is not None:
                 emit_project_change_batch(
@@ -137,13 +153,13 @@ async def restore_typed_media_resource(
             }
 
         content = await run_sync_transaction(versions.ensure_content_version, resource_type, resource_id, version)
-        with hold_work_file(versions.project_path / content.locator.path):
+        with hold_work_file(versions.project_path / content.locator.path) as work_file:
             if content.stored is not None:
                 await ensure_work_file(versions.project_path, content.locator.path)
             prepared = await run_sync_transaction(versions.prepare_media, content, retry=True)
-            async with generation_admission_lock(
-                project_name=project_name,
-                resource_id=resource_id,
+            async with (
+                _stage_video_thumbnail(versions.project_path, resource_type, resource_id, work_file) as thumbnail,
+                generation_admission_lock(project_name=project_name, resource_id=resource_id),
             ):
                 if resource_type == "audio":
                     active_tts = await active_tts_resource_ids(
