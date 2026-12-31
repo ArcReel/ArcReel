@@ -414,7 +414,7 @@ MESSAGES = {
     "unknown_endpoint": "Unknown endpoint: {endpoint}",
     "endpoint_definition_not_found": "Endpoint {endpoint} has no declarative definition",
     "unknown_discovery_format": "Unsupported discovery_format: {discovery_format}",
-    "endpoint_required": "Enabled models must specify endpoint",
+    "endpoint_required": "Could not auto-detect an endpoint for this model. Select one manually.",
     "endpoint_media_type_mismatch": "Endpoint media_type mismatch: {detail}",
     "backend_creation_failed": "Backend creation failed: {err_msg}",
     "connectivity_check_unsupported_format": "Connectivity checks are not supported for {discovery_format}",

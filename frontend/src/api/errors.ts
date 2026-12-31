@@ -116,6 +116,7 @@ export class ApiRequestError extends Error {
     public readonly diagnostic?: unknown,
     public readonly status?: number,
     public readonly detail?: unknown,
+    public readonly code?: string,
   ) {
     super(message);
     this.name = "ApiRequestError";

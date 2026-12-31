@@ -17,7 +17,7 @@ export function BuiltinEndpointSelect({ id, value, onChange, options }: BuiltinE
 
   return (
     <Select<string>
-      value={value}
+      value={value === "" ? null : value}
       onValueChange={(next) => {
         if (next !== null && next !== value) onChange(next);
       }}
@@ -25,7 +25,13 @@ export function BuiltinEndpointSelect({ id, value, onChange, options }: BuiltinE
     >
       <SelectTrigger id={id} className="w-full">
         <SelectValue>
-          {() => <span className="truncate">{selected ? label(selected) : value}</span>}
+          {() =>
+            value === "" ? (
+              <span className="truncate text-muted-foreground">{t("cp_endpoint_unselected")}</span>
+            ) : (
+              <span className="truncate">{selected ? label(selected) : value}</span>
+            )
+          }
         </SelectValue>
       </SelectTrigger>
       <SelectContent alignItemWithTrigger={false}>

@@ -44,7 +44,17 @@ export async function throwIfNotOk(response: Response, fallbackMsg: string): Pro
     if (isSpeechAdmission(detail)) {
       throw new SpeechAdmissionError(detail);
     }
-    throw new ApiRequestError(requestErrorMessage(error, fallbackMsg), error.diagnostic, response.status);
+    const detailCode =
+      detail && typeof detail === "object" && "code" in detail && typeof detail.code === "string"
+        ? detail.code
+        : undefined;
+    throw new ApiRequestError(
+      requestErrorMessage(error, fallbackMsg),
+      error.diagnostic,
+      response.status,
+      detail,
+      error.code ?? detailCode,
+    );
   }
 }
 

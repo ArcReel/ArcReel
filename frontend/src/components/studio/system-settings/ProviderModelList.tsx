@@ -15,8 +15,10 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useAppStore } from "@/stores/app-store";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import type {
+  BuiltinEndpointOption,
   CatalogEntryHit,
   CustomEndpointInfo,
+  MediaType,
   NewCatalogEntry,
   ProviderModelItem,
 } from "@/types";
@@ -64,6 +66,7 @@ export function ProviderModelList({
   const endpoints = useEndpointCatalogStore((s) => s.endpoints);
   const [models, setModels] = useState<ProviderModelItem[] | null>(null);
   const [discoverable, setDiscoverable] = useState(false);
+  const [endpointOptions, setEndpointOptions] = useState<Partial<Record<MediaType, BuiltinEndpointOption[]>>>({});
   const comfyui = custom?.protocol === "comfyui";
   const [workflow, setWorkflow] = useState<CustomEndpointInfo | null>(null);
   const [addOpen, setAddOpen] = useState(false);
@@ -87,6 +90,7 @@ export function ProviderModelList({
     if (connection.providerId !== providerId) {
       setModels(null);
       setDiscoverable(false);
+      setEndpointOptions({});
       setFilter("all");
       setMediaFilter("all");
       setQuery("");
@@ -117,6 +121,7 @@ export function ProviderModelList({
           if (controller.signal.aborted) return;
           setModels(res.models);
           setDiscoverable(res.discoverable);
+          setEndpointOptions(res.endpoint_options ?? {});
           setLoadError(null);
         })
         .catch((err: unknown) => {
@@ -313,6 +318,8 @@ export function ProviderModelList({
         providerId={providerId}
         providerName={providerName}
         builtin={!custom}
+        protocol={custom?.protocol}
+        builtinEndpointOptions={endpointOptions}
         models={models ?? []}
         onAdded={handleAdded}
         onManualEntry={(query) => {

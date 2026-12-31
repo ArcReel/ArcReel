@@ -414,7 +414,7 @@ MESSAGES = {
     "unknown_endpoint": "Неизвестный эндпоинт: {endpoint}",
     "endpoint_definition_not_found": "У эндпоинта {endpoint} нет декларативного определения",
     "unknown_discovery_format": "Неподдерживаемый discovery_format: {discovery_format}",
-    "endpoint_required": "Включённые модели должны указывать endpoint",
+    "endpoint_required": "Не удалось автоматически определить эндпоинт для модели. Выберите его вручную.",
     "endpoint_media_type_mismatch": "Несовпадение media_type эндпоинта: {detail}",
     "backend_creation_failed": "Не удалось создать бэкенд: {err_msg}",
     "connectivity_check_unsupported_format": "Проверка подключения не поддерживается для {discovery_format}",

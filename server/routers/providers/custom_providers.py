@@ -1170,7 +1170,9 @@ async def add_custom_model(
                 else by_name
             )
         if endpoint is None:
-            raise HTTPException(status_code=422, detail=_t("endpoint_required"))
+            raise HTTPException(
+                status_code=422, detail={"code": "endpoint_required", "message": _t("endpoint_required")}
+            )
         if preset is not None:
             endpoint = preset.discovered_endpoint(model_id, endpoint)
     if path_overrides is None and preset is not None:
