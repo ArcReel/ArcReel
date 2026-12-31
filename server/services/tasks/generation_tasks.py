@@ -7,7 +7,7 @@ import copy
 import logging
 import math
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -62,7 +62,7 @@ from lib.generation.generation_queue import (
 )
 from lib.generation.generation_result import GenerationAction, GenerationProblem, QueuedGenerationError
 from lib.generation.render_lane import is_render_task_type
-from lib.generation.request_identity import video_request_basis
+from lib.generation.request_identity import video_request_components
 from lib.generation.spec import generation_options, resolve_target_settings
 from lib.generation.video_request_facts import (
     DEFAULT_PLANNED_DURATION_SECONDS,
@@ -109,11 +109,15 @@ from lib.script.reference_video.execution_checkpoint import (
     StoryboardSubmissionCheckpoint,
     checkpoint_version_metadata,
     cleanup_staged_provider_media_async,
+    speaker_audio_inputs,
     stage_provider_media_for_task,
     staged_frozen_images,
     staged_media_path,
     staged_source_paths,
 )
+from lib.script.reference_video.prompt_render import resolve_reference_audio_paths
+from lib.script.reference_video.script_preview import derive_utterances, derive_voice_bindings
+from lib.script.reference_video.voice_settings import VoiceRenderSettings
 from lib.script.script_editor import ScriptEditError, resolve_items
 from lib.script.script_models import is_pending_authoring, resolve_content_mode
 from lib.script.script_skeleton import SKELETON_ENTITY_TYPES, SKELETON_ITEM_LABEL_KEYS, resolve_script_kind
@@ -141,7 +145,7 @@ from lib.speech.narration_delivery import (
     canonical_narration_text,
     register_narration_audio_transactionally,
 )
-from lib.speech.speech_artifact_provenance import build_video_duration_basis
+from lib.speech.speech_artifact_provenance import build_video_duration_basis, with_staged_reference_audio
 from lib.speech.speech_composition import SpeechAdmissionError, admit_script_unit
 from server.services.admission.reference_admission import input_refusal_error
 from server.services.currency.video_artifact_currency import (
@@ -993,12 +997,20 @@ async def execute_video_task(
             resolve_content_mode(_script, _project),
             _kind,
             _script_input,
-            video_request_basis(_project_path, _project, _item, _kind, resource_id) if task_id is not None else None,
+            video_request_components(_project_path, _project, _item, _kind, resource_id)
+            if task_id is not None
+            else None,
         )
 
-    project, project_path, item, content_mode, script_kind, script_input, request_basis = await run_sync_transaction(
-        _load
-    )
+    (
+        project,
+        project_path,
+        item,
+        content_mode,
+        script_kind,
+        script_input,
+        request_components,
+    ) = await run_sync_transaction(_load)
     project = resolve_target_settings(project, item)
     if is_pending_authoring(item):
         raise ConflictError(PROMPT_PENDING_CODE, segment_id=resource_id)
@@ -1055,6 +1067,21 @@ async def execute_video_task(
     aspect_ratio = get_aspect_ratio(project, "videos")
     seed = payload.get("seed")
 
+    warnings: list[dict[str, Any]] = []
+    voice_characters = (
+        project.get("characters") if content_mode in ("drama", "ad") and not ctx.video.is_silent else None
+    )
+    audio_inputs: tuple[ProviderMediaInput, ...] = ()
+    if voice_characters and request_facts.voice_consistency == "native" and isinstance(prompt, str):
+        audio_paths = await asyncio.to_thread(resolve_reference_audio_paths, project, project_path)
+        utterances, _ = derive_utterances(prompt)
+        bindings = derive_voice_bindings(
+            utterances, voice_characters, VoiceRenderSettings.from_request_facts(request_facts, audio_ready=audio_paths)
+        )
+        warnings.extend(bindings.warnings)
+        audio_inputs = speaker_audio_inputs(bindings.audio_speakers, audio_paths)
+    provider_audio = {entry.logical_name: entry.path for entry in audio_inputs}
+
     def _visual_basis_digest_for(
         storyboard_image: Path,
         end_frame_image: Path | None,
@@ -1075,9 +1102,8 @@ async def execute_video_task(
             seed=seed,
             requested_generate_audio=requested_generate_audio,
             content_mode=content_mode,
-            voice_characters=(None if ctx.video.is_silent else project.get("characters"))
-            if content_mode == "drama"
-            else None,
+            voice_characters=voice_characters,
+            reference_audio=provider_audio,
         ).digest
 
     def _current_visual_basis_digest() -> str:
@@ -1088,9 +1114,8 @@ async def execute_video_task(
     prompt_text = render_storyboard_video_prompt(
         prompt,
         content_mode=content_mode,
-        voice_characters=(None if ctx.video.is_silent else (project.get("characters") or {}))
-        if content_mode == "drama"
-        else None,
+        voice_characters=voice_characters,
+        audio_speakers=tuple(provider_audio),
     )
 
     duration_seconds = (
@@ -1123,14 +1148,8 @@ async def execute_video_task(
     checkpoint_hook: Callable[[], Awaitable[Mapping[str, object] | None]] | None = _admit_before_submit
     staged_media: tuple[StagedProviderMedia, ...] = ()
     if task_id is not None:
-        assert request_basis is not None
+        assert request_components is not None
         artifact_speech_preparation = admit_script_unit(script_kind, item).preparation
-        artifact_speech = await asyncio.to_thread(
-            freeze_video_speech_facts,
-            artifact_speech_preparation,
-            characters=project.get("characters"),
-            include_voice_styles=not ctx.video.is_silent,
-        )
         artifact_duration_basis = build_video_duration_basis(duration_seconds)
         artifact_duration_tiers = tuple(
             sorted(
@@ -1159,7 +1178,7 @@ async def execute_video_task(
                     kind="last_frame",
                 )
             )
-        staged_media = await stage_provider_media_for_task(project_path, task_id, tuple(media_inputs))
+        staged_media = await stage_provider_media_for_task(project_path, task_id, (*media_inputs, *audio_inputs))
         try:
 
             def _bind_staged_media() -> tuple[list[ArtifactInputClaim], Path, Path | None, str, str | None]:
@@ -1183,6 +1202,26 @@ async def execute_video_task(
                 staged_start_digest,
                 staged_end_digest,
             ) = await asyncio.to_thread(_bind_staged_media)
+            if audio_inputs:
+                provider_audio = await asyncio.to_thread(
+                    lambda: {
+                        media.logical_name: staged_media_path(project_path, media)
+                        for media in staged_media
+                        if media.role == "reference_audio"
+                    }
+                )
+            artifact_speech = await asyncio.to_thread(
+                freeze_video_speech_facts,
+                artifact_speech_preparation,
+                characters=project.get("characters"),
+                include_voice_styles=not ctx.video.is_silent,
+                reference_audio_paths=provider_audio,
+            )
+            if provider_audio:
+                request_components = replace(
+                    request_components,
+                    speech=with_staged_reference_audio(request_components.speech, artifact_speech.basis),
+                )
             visual_basis_digest = await asyncio.to_thread(
                 lambda: _visual_basis_digest_for(
                     provider_start_image,
@@ -1244,6 +1283,7 @@ async def execute_video_task(
                     visual_basis_digest=visual_basis_digest,
                     artifact_currency=artifact_currency,
                     media=staged_media,
+                    # 分镜首帧不占角色参考图下标，音频按提示词中的编号绑定。
                     reference_audio_targets=None,
                 )
 
@@ -1251,7 +1291,7 @@ async def execute_video_task(
                 await asyncio.to_thread(assert_current_artifact_input_claims_usable, project_path, formal_input_claims)
                 checkpoint = await asyncio.to_thread(_build_checkpoint)
                 await get_generation_queue().persist_execution_checkpoint(
-                    checkpoint, project=project, request_basis=request_basis
+                    checkpoint, project=project, request_basis=request_components.compose().digest
                 )
                 return checkpoint_version_metadata(checkpoint)
 
@@ -1277,7 +1317,6 @@ async def execute_video_task(
         if task_id is not None
         else None
     )
-    warnings: list[dict[str, Any]] = []
     try:
         await asyncio.to_thread(assert_current_artifact_input_claims_usable, project_path, formal_input_claims)
         if task_id is not None:
@@ -1288,6 +1327,7 @@ async def execute_video_task(
                 reference_sources=staged_source_paths(project_path, staged_media),
                 frozen_images=staged_frozen_images(project_path, staged_media),
                 start_image=provider_start_image,
+                reference_audio_files=list(provider_audio.values()) or None,
                 end_image=provider_end_image,
                 aspect_ratio=aspect_ratio,
                 duration_seconds=duration_seconds,
@@ -1320,6 +1360,7 @@ async def execute_video_task(
                     reference_sources={str(path): path for path in direct_descriptors},
                     frozen_images=direct_descriptors,
                     start_image=provider_start_image,
+                    reference_audio_files=list(provider_audio.values()) or None,
                     end_image=provider_end_image,
                     aspect_ratio=aspect_ratio,
                     duration_seconds=duration_seconds,

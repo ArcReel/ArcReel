@@ -35,6 +35,7 @@ import { VideoModelSpecBar } from "@/components/shared/model-config/VideoModelSp
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import type { ProviderInfo } from "@/types/providers/provider";
 import type { CustomProviderInfo } from "@/types/providers/custom-provider";
+import type { CharacterVoiceBinding } from "@/types";
 import type { AutoBackendsResponse, ModelCandidatesResponse } from "@/types/system/system";
 
 const EMPTY_CUSTOM_PROVIDERS: CustomProviderInfo[] = [];
@@ -42,6 +43,7 @@ const EMPTY_CUSTOM_PROVIDERS: CustomProviderInfo[] = [];
 export type { ModelConfigValue };
 
 export interface ProjectModelsCardProps {
+  voiceBinding?: CharacterVoiceBinding;
   value: ModelConfigValue;
   onChange: (next: ModelConfigValue) => void;
   capabilities: ModelCapabilities;
@@ -92,6 +94,7 @@ export function ProjectModelsCard({
   value,
   onChange,
   capabilities,
+  voiceBinding,
   i2vError,
   options,
   candidates,
@@ -425,7 +428,10 @@ export function ProjectModelsCard({
           <VideoModelSpecBar
             durations={rawDurations}
             resolutions={videoResolutionOptions}
-            tier={voiceConsistency}
+            tier={capabilities.supportsReferenceAudio && voiceBinding
+              ? (voiceBinding === "reference_audio" ? "native" : "soft")
+              : voiceConsistency}
+            voiceFallback={voiceBinding === "reference_audio" && capabilities.supportsReferenceAudio === false}
           />
         )}
 

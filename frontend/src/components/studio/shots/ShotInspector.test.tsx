@@ -392,6 +392,8 @@ it("shows resolved project default models and effective project params in the me
     last_frame: false,
     source: "registry",
     voice_consistency: "none",
+    supports_reference_audio: false,
+    supports_reference_audio_with_end_frame: false,
     duration_constraints: { resolution: "1080p", uses_reference_images: false, allowed: [4, 6, 8], excluded: {} },
   });
   vi.mocked(API.estimateGeneration).mockResolvedValue({
@@ -411,6 +413,28 @@ it("shows resolved project default models and effective project params in the me
   expect(boardAction).toBeVisible();
   fireEvent.change(screen.getByRole("textbox", { name: "分镜图提示词" }), { target: { value: "新画面" } });
   expect(boardAction).toBeDisabled();
+});
+
+it.each([false, true])("warns only when the shot override cannot use the requested audio (end frame %s)", async (endFrame) => {
+  catalogWithoutDefaults([], ["ark/seedance", "custom-1/talking"]);
+  useProjectsStore.setState({ currentProjectData: {
+    title: "Demo", content_mode: "drama", generation_mode: "storyboard", style: "", episodes: [], characters: {},
+    video_provider_i2v: "custom-1/talking", character_voice_binding: "reference_audio",
+  } });
+  const capabilities = vi.spyOn(API, "getVideoCapabilities").mockResolvedValue({
+    provider_id: "ark", model: "seedance", supported_durations: [4], max_duration: 4,
+    first_frame: true, last_frame: true, max_reference_images: null, source: "registry",
+    voice_consistency: endFrame ? "native" : "soft",
+    supports_reference_audio: endFrame, supports_reference_audio_with_end_frame: false,
+    duration_constraints: { resolution: null, uses_reference_images: false, allowed: [4], excluded: {} },
+  });
+  inspector({ ...read, kind: "scenes", shots: [shotFacts({
+    scene_id: target.id, video_model: "ark/seedance", end_frame_image: endFrame ? "last.png" : undefined,
+  }, "scenes")] });
+  expect(await screen.findByText(/此镜头所选模型不支持参考音频/)).toBeVisible();
+  expect(capabilities).toHaveBeenCalledWith("demo", expect.objectContaining({ videoBackend: "ark/seedance", usesReferenceImages: false }));
+  act(() => useProjectsStore.setState(s => ({ currentProjectData: { ...s.currentProjectData!, character_voice_binding: "prompt" } })));
+  expect(screen.queryByText(/此镜头所选模型不支持参考音频/)).not.toBeInTheDocument();
 });
 
 function setupDuration(slots: number[]) {
@@ -451,6 +475,8 @@ function setupDuration(slots: number[]) {
     last_frame: false,
     source: "registry",
     voice_consistency: "none",
+    supports_reference_audio: false,
+    supports_reference_audio_with_end_frame: false,
     duration_constraints: { resolution: "1080p", uses_reference_images: false, allowed: slots, excluded: {} },
   });
 }
@@ -852,6 +878,8 @@ function draftWorkspace(status: VideoDraftStatus, trigger: "flag" | "resolution"
     last_frame: true,
     source: "registry",
     voice_consistency: "none",
+    supports_reference_audio: false,
+    supports_reference_audio_with_end_frame: false,
     duration_constraints: { resolution: "1080p", uses_reference_images: false, allowed: [5, 10], excluded: {} },
     draft: {
       supported: true,

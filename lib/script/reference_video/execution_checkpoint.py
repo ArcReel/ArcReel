@@ -10,7 +10,7 @@ import os
 import re
 import shutil
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
@@ -191,6 +191,27 @@ class ProviderMediaInput:
             raise ValueError("target_index must be a non-negative integer or null")
         if self.role != "reference_audio" and self.target_index is not None:
             raise ValueError(f"{self.role} cannot have target_index")
+
+
+def speaker_audio_inputs(
+    speakers: Sequence[str],
+    paths: Mapping[str, Path],
+    image_indices: Sequence[int | None] | None = None,
+) -> tuple[ProviderMediaInput, ...]:
+    """按提示词的音频编号挂线。只有逐图绑定的端点才传入参考图下标。"""
+    targets = image_indices if image_indices is not None else [None] * len(speakers)
+    return tuple(
+        ProviderMediaInput(
+            path=paths[name],
+            role="reference_audio",
+            logical_type="speaker",
+            logical_name=name,
+            kind="voice_reference",
+            target_index=target,
+        )
+        for name, target in zip(speakers, targets, strict=True)
+        if image_indices is None or target is not None
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -860,9 +881,9 @@ class _VideoSubmissionCheckpoint:
             roles = tuple(item.role for item in self.media)
             if roles.count("start_image") != 1 or roles.count("end_image") > 1:
                 raise ValueError("storyboard checkpoint requires one start image and at most one end image")
-            if any(role not in ("start_image", "end_image") for role in roles):
-                raise ValueError("storyboard checkpoint contains reference media")
-            if self.reference_audio_targets is not None:
+            if "reference_image" in roles:
+                raise ValueError("storyboard checkpoint contains reference images")
+            if self.reference_audio_targets is not None or any(item.target_index is not None for item in self.media):
                 raise ValueError("storyboard checkpoint cannot have reference_audio_targets")
         _require_digest(self.request_digest, "request_digest")
         if self.request_digest != canonical_json_digest(self._request_digest_payload()):

@@ -127,6 +127,7 @@ interface EditorOptions {
   source: ProjectSettingsForm;
   allowNavigation: (to: string) => boolean;
   refresh: () => Promise<ProjectSettingsForm | null>;
+  onOpenModelsTab?: () => void;
 }
 
 export interface ProjectSettingsEditor {
@@ -144,6 +145,7 @@ export function useProjectSettingsEditor({
   source,
   allowNavigation,
   refresh,
+  onOpenModelsTab,
 }: EditorOptions): ProjectSettingsEditor {
   const { t, i18n } = useTranslation("dashboard");
   const { globals } = context;
@@ -364,17 +366,20 @@ export function useProjectSettingsEditor({
             value={value}
             onChange={setValue}
             generationRoute={facts.generationRoute}
+            capabilities={capabilities}
             narrationDefaults={context.narrationDefaults}
             audioBackends={context.options.audioBackends}
             providerNames={providerNames}
             modelNames={modelNames}
             lifecycle={candidates?.lifecycle}
+            onOpenModelsTab={onOpenModelsTab}
           />
         );
       case "models":
         if (!modelsReady) return <LoadingState variant="pane" />;
         return (
           <ProjectModelsCard
+            voiceBinding={value.voiceBinding}
             capabilities={capabilities}
             i2vError={i2vCapabilities.videoModelError}
             value={modelValue}

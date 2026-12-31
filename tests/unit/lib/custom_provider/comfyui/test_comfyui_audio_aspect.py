@@ -22,7 +22,7 @@ from lib.custom_provider.comfyui.inference import BindingState, infer_bindings
 from lib.custom_provider.comfyui.request_builder import MediaInputs, build_workflow
 from lib.custom_provider.endpoint_test import EndpointTestAssets, EndpointTestParameters, preview_comfyui_request
 from lib.custom_provider.endpoints import comfyui_endpoint_spec
-from tests.factories import comfyui_endpoint_definition
+from tests.factories import comfyui_endpoint_definition, comfyui_storyboard_voice_definition
 from tests.fakes import MP4_BYTES, captured_provider_job_ids
 from tests.http_capture import capture_http, only_request, request_json
 
@@ -214,25 +214,7 @@ def test_reference_audio_binding_to_a_missing_node_is_rejected_on_save(definitio
 
 
 def test_start_image_and_reference_audio_can_be_inferred_bound_and_sent_together():
-    definition = comfyui_endpoint_definition(
-        workflow={
-            "10": {"class_type": "LoadImage", "inputs": {"image": "frame.png"}},
-            "11": {"class_type": "LoadAudio", "inputs": {"audio": "voice.wav"}},
-            "12": {
-                "class_type": "TalkingVideo",
-                "inputs": {"start_image": ["10", 0], "reference_audio": ["11", 0], "prompt": "p"},
-            },
-            "13": {"class_type": "CreateVideo", "inputs": {"images": ["12", 0], "audio": ["12", 1], "fps": 24}},
-            "14": {"class_type": "SaveVideo", "inputs": {"video": ["13", 0]}},
-        },
-        bindings={
-            "prompt": [{"node": "12", "class_type": "TalkingVideo", "input": "prompt"}],
-            "output": [{"node": "14", "class_type": "SaveVideo"}],
-        },
-    )
-    inferred = infer_bindings(definition)
-    for key in ("start_image", "reference_audio"):
-        definition["bindings"][key] = list(inferred.keys[key].selected_targets)
+    definition = comfyui_storyboard_voice_definition()
     assert validate_definition(definition).valid
 
     caps = backend(definition).video_capabilities

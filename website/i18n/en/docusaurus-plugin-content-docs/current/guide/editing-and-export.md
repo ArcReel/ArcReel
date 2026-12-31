@@ -41,7 +41,9 @@ In **Edit**, click a missing narration issue to select the clip that plays the n
 
 If a line runs past its clip, ArcReel warns about overlaps and trims only the part past the end of the timeline. Choose **Post-production voiceover** if you plan to record the narration yourself.
 
-**Character speech.** Video generation defaults to text-described voices written into prompts. To reuse a specific character voice, set **Character voice binding** in project settings to **Reference audio**. This requires a reference-to-video project, a video model that supports reference audio, and reference audio configured on every speaking character.
+**Character speech.** By default, the video model uses each character’s voice description. To use samples, open the voice tab in project settings and check whether the current video model supports reference audio. For storyboard videos, the model must accept audio alongside the first frame and any end frame. For reference videos that use images, the model must accept the images and audio together.
+
+Select **Reference audio (optional)** and save. Upload a sample for each speaking character or generate one with TTS. Characters without a sample or beyond the model’s sample limit use their voice description. If you override a shot with a model that can produce speech but cannot use the sample, the shot inspector explains the fallback. The project setting stays unchanged.
 
 TTS and media calls are recorded under **Global settings**, **Usage & cost**. See [Billing and cost estimation](./providers.md#billing).
 
@@ -99,5 +101,5 @@ Click **Download** once rendering finishes. Re-exporting the same format and opt
 | Burned-in subtitle font | Bundled Noto Sans CJK (drawn into frames, cannot be toggled off) |
 | Timeline name | Unique per episode, max `40` characters |
 | Standalone TTS narration | Narrator text in Drama, Narration, and Ad projects |
-| Character reference audio | Reference-to-video projects with a model that supports reference audio |
+| Character reference audio | The video model must accept reference audio together with the shot’s visual inputs |
 | Storyboard exports | **Preview MP4**, **Images ZIP**, and **Storyboard PDF** are unavailable in reference-to-video projects |

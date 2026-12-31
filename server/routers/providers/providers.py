@@ -25,6 +25,7 @@ from lib.backends.connectivity import (
     run_builtin_connectivity_check,
 )
 from lib.backends.image_capabilities import builtin_image_quality_options
+from lib.backends.video_capabilities import supports_reference_audio
 from lib.billing.multipliers import (
     PROVIDER_MULTIPLIER_KEY,
     get_default_provider_multiplier,
@@ -495,7 +496,6 @@ def _providers_json(
             vcaps = _video_model_caps(name, mid) if media_type == "video" else None
             audio_track = vcaps.audio_track_for_route("i2v").value if vcaps is not None else silent
             reference_route_audio_track = vcaps.audio_track_for_route("r2v").value if vcaps is not None else silent
-            reference_audio_mode = vcaps.reference_audio_mode.value if vcaps is not None else "none"
             routes, default_route = effective_builtin_agent_protocols(
                 name,
                 media_type=media_type,
@@ -513,8 +513,8 @@ def _providers_json(
                 audio_track=audio_track,
                 reference_route_audio_track=reference_route_audio_track,
                 voice_consistency=derive_voice_consistency(
-                    reference_audio_mode=reference_audio_mode,
-                    generation_mode=None,
+                    supports_reference_audio=vcaps is not None
+                    and supports_reference_audio(vcaps, frozenset({"first_frame"})),
                     has_audio=audio_track != silent,
                     character_voice_binding=None,
                 ),

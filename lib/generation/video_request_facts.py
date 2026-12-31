@@ -11,7 +11,7 @@ from typing import Any, Literal
 from arcreel_catalog_core import DurationConstraints
 from arcreel_market_core.video_backend_contract import VideoGenerationRequest
 from lib.backends.providers import is_custom_provider
-from lib.backends.video_capabilities import projected_video_capabilities
+from lib.backends.video_capabilities import projected_video_capabilities, supports_reference_audio
 from lib.capabilities.kernel import (
     CapabilitySnapshot,
     EffectiveDraftCapabilities,
@@ -87,7 +87,8 @@ class VideoRequestFacts:
 
     请求形态能力取自同一次能力合成，请求组装与投影直接读取：``max_reference_images`` 是每请求
     参考图上限的生效值（None = 未收录，不裁剪；0 = 不接受），``text_to_video`` / ``first_frame`` 是无图请求的能力位，
-    ``voice_consistency`` 是声音一致性档位，``max_reference_audio_count`` 与
+    ``supports_reference_audio`` 表示当前输入组合允许附带角色音频，``voice_consistency`` 再计入项目偏好。
+    ``max_reference_audio_count`` 与
     ``reference_audio_per_image`` 描述参考音频的段数上限（None = 未收录）与是否逐段挂在参考图上。
     """
 
@@ -110,6 +111,7 @@ class VideoRequestFacts:
     voice_consistency: VoiceConsistency
     max_reference_audio_count: int | None
     reference_audio_per_image: bool
+    supports_reference_audio: bool = False
     uses_end_frame: bool = False
     service_tier: str = "default"
     draft: bool = False
@@ -336,9 +338,13 @@ def snapshot_video_request_facts(
         return VideoRequestFactsFailure("video_last_frame_unsupported", identity_params, action="fix_input")
     audio = req_snapshot.audio(generation_type, requested=requested_audio)
     model_has_audio = req_snapshot.audio(generation_type, requested=True).output
+    can_bind_audio = (
+        model_has_audio
+        and values["reference_audio_mode"] == "direct"
+        and supports_reference_audio(projected_video_capabilities(req_snapshot), frozenset(inputs))
+    )
     voice = derive_voice_consistency(
-        reference_audio_mode=values["reference_audio_mode"],
-        generation_mode=caps_generation_mode(project),
+        supports_reference_audio=can_bind_audio,
         has_audio=model_has_audio,
         character_voice_binding=character_voice_binding(project),
     )
@@ -365,6 +371,7 @@ def snapshot_video_request_facts(
         text_to_video=values["text_to_video"],
         first_frame=values["first_frame"],
         voice_consistency=voice,
+        supports_reference_audio=can_bind_audio,
         max_reference_audio_count=values["max_reference_audio_count"],
         reference_audio_per_image=values.get("reference_audio_per_image", False),
     )
@@ -484,6 +491,10 @@ def project_video_capabilities_with_facts(
         "content_mode": _project_content_mode(project),
         "generation_mode": caps_generation_mode(project),
         "voice_consistency": facts.voice_consistency,
+        "supports_reference_audio": facts.supports_reference_audio,
+        "supports_reference_audio_with_end_frame": (
+            isinstance(with_end_frame, VideoRequestFacts) and with_end_frame.supports_reference_audio
+        ),
         "duration_constraints": duration_constraints_payload(facts, include_planning=include_planning),
         "end_frame_unit_durations": end_frame_unit_durations_payload(facts, with_end_frame),
         "draft": (

@@ -8,7 +8,9 @@ from lib.custom_provider.capabilities import (
     synthesize_video_capabilities,
     video_capabilities_from_definition,
 )
-from lib.custom_provider.endpoints import get_endpoint_spec
+from lib.custom_provider.endpoints import comfyui_endpoint_spec, get_endpoint_spec
+from lib.generation.video_request_facts import project_video_capabilities_with_facts
+from tests.factories import comfyui_storyboard_voice_definition
 
 
 def test_kling_multi_image_protocol_cannot_be_overridden_to_have_sound():
@@ -78,7 +80,7 @@ def test_reference_audio_excludes_frames_but_allows_reference_images(endpoint: s
     snapshot = custom_video_snapshot(
         endpoint=endpoint,
         model_id="relay",
-        overrides={"reference_audio_mode": "direct", "max_reference_audio_count": 1},
+        overrides={"reference_audio_mode": "direct", "max_reference_audio_count": 1, "durations": [4, 8]},
     )
     for frame in ("first_frame", "last_frame"):
         with pytest.raises(IncompatibleInputsError):
@@ -89,6 +91,72 @@ def test_reference_audio_excludes_frames_but_allows_reference_images(endpoint: s
     )
     assert reference.effective["reference_audio_mode"] == "direct"
     assert reference.reference_images.accepts_input
+    for bucket, route, tier in [("i2v", "storyboard", "soft"), ("r2v", "reference_video", "native")]:
+        payload, _ = project_video_capabilities_with_facts(
+            snapshot,
+            {"generation_mode": route, "character_voice_binding": "reference_audio"},
+            generation_type=bucket,
+            requested_audio=True,
+        )
+        assert payload["voice_consistency"] == tier
+        assert payload["supports_reference_audio"] is (tier == "native")
+
+
+def test_storyboard_voice_capability_is_independent_of_binding_and_checks_end_frame():
+    from dataclasses import replace
+
+    from lib.capabilities.kernel import resolve
+
+    spec = comfyui_endpoint_spec("ce-1", comfyui_storyboard_voice_definition())
+    snapshot = custom_video_snapshot(endpoint="ce-1", model_id="talking", endpoint_spec=spec)
+    for binding, tier in [("prompt", "soft"), ("reference_audio", "native")]:
+        payload, _ = project_video_capabilities_with_facts(
+            snapshot,
+            {"generation_mode": "storyboard", "character_voice_binding": binding},
+            generation_type="i2v",
+            requested_audio=True,
+        )
+        assert payload["voice_consistency"] == tier
+        assert payload["supports_reference_audio"] is True
+
+    endpoint = replace(
+        snapshot.endpoint,
+        slots=snapshot.endpoint.slots | {"last_frame"},
+        exclusive_inputs=(frozenset({"last_frame", "reference_audio"}),),
+    )
+    payload, _ = project_video_capabilities_with_facts(
+        resolve(endpoint),
+        {"generation_mode": "storyboard", "character_voice_binding": "reference_audio"},
+        generation_type="i2v",
+        requested_audio=True,
+    )
+    assert payload["last_frame"]
+    assert payload["supports_reference_audio"]
+    assert not payload["supports_reference_audio_with_end_frame"]
+
+
+def test_reference_image_exclusion_only_affects_shots_that_send_images():
+    from lib.capabilities.kernel import Endpoint, FixedDuration, resolve
+
+    snapshot = resolve(
+        Endpoint(
+            "video",
+            frozenset({"text_to_video", "reference_images", "reference_audio"}),
+            duration=FixedDuration("no_frames"),
+            binding_owned=True,
+            exclusive_inputs=(frozenset({"reference_images", "reference_audio"}),),
+        )
+    )
+    project = {"generation_mode": "reference_video", "character_voice_binding": "reference_audio"}
+    for bucket, tier in [("i2v", "native"), ("r2v", "soft")]:
+        payload, _ = project_video_capabilities_with_facts(
+            snapshot, project, generation_type=bucket, requested_audio=True
+        )
+        assert payload["voice_consistency"] == tier
+    storyboard, _ = project_video_capabilities_with_facts(
+        snapshot, {**project, "generation_mode": "storyboard"}, generation_type="i2v", requested_audio=True
+    )
+    assert storyboard["voice_consistency"] == "soft"
 
 
 def test_minimax_h3_exclusions_survive_channel_and_model_projection():

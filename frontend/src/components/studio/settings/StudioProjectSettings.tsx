@@ -121,7 +121,19 @@ function LoadedSettings({ context, project }: { context: ProjectSettingsContext;
     if (currentProjectName !== projectName || !currentProjectData) return null;
     return deriveForm(currentProjectData, projectName, context.globals, assetFingerprints);
   }, [projectName, context.globals, t]);
-  const editor = useProjectSettingsEditor({ projectName, context, facts, source, allowNavigation, refresh });
+  const onOpenModelsTab = useCallback(
+    () => go({ ...location, settingsTab: "models" }, { replace: true }),
+    [go, location],
+  );
+  const editor = useProjectSettingsEditor({
+    projectName,
+    context,
+    facts,
+    source,
+    allowNavigation,
+    refresh,
+    onOpenModelsTab,
+  });
 
   let content: ReactNode;
   if (isFormTab(tab)) {

@@ -324,6 +324,8 @@ export interface VideoCapabilities {
   content_mode?: string | null;
   generation_mode?: string | null;
   voice_consistency: VoiceConsistencyTier;
+  supports_reference_audio: boolean;
+  supports_reference_audio_with_end_frame: boolean;
   duration_constraints: DurationConstraints;
   end_frame_unit_durations?: {
     without_end_frame: number[];
