@@ -8,6 +8,7 @@ import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
+from unittest.mock import AsyncMock
 
 import psutil
 import pytest
@@ -980,14 +981,19 @@ async def test_acp_stdio_only_agent_uses_live_stdio_to_http_bridge_and_isolates_
 
 
 @pytest.mark.parametrize(
-    "submission",
+    ("submission", "cli_version", "expected_version"),
     [
-        {"code": "stub-code-123"},
-        {"callback_url": "https://antigravity.google/oauth-callback?code=stub-code-123"},
+        ({"code": "stub-code-123"}, "1.5.16-stub", "1.5.16-stub"),
+        ({"callback_url": "https://antigravity.google/oauth-callback?code=stub-code-123"}, None, "1.5.16"),
     ],
 )
 async def test_antigravity_shared_acp_oauth_managed_lease_and_process_per_session(
-    session_factory: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, submission: dict[str, str]
+    session_factory: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    submission: dict[str, str],
+    cli_version: str | None,
+    expected_version: str,
 ) -> None:
     from tests.fakes import bind_session_factory
 
@@ -999,7 +1005,6 @@ async def test_antigravity_shared_acp_oauth_managed_lease_and_process_per_sessio
 
     wrapper = (
         f"#!/bin/sh\n"
-        'if [ "$1" = "--version" ]; then echo 1.5.16-stub; exit 0; fi\n'
         f"export ACP_STUB_MODE=antigravity\n"
         f"export ACP_STUB_STATE_FILE={json.dumps(str(state_file))}\n"
         f'exec {json.dumps(sys.executable)} {json.dumps(str(stub))} "$@"\n'
@@ -1014,11 +1019,12 @@ async def test_antigravity_shared_acp_oauth_managed_lease_and_process_per_sessio
     isolated_state_dir = str(tmp_path / "isolated-ag-state")
 
     monkeypatch.setattr(session_config, "_ACP_CACHED_MODELS", {})
+    monkeypatch.setattr(acp, "probe_cli_version", AsyncMock(return_value=cli_version))
     before = await driver.probe_auth(state_dir=isolated_state_dir)
     assert before.cli_installed is True
     assert before.logged_in is False
     assert before.auth_status == "unauthenticated"
-    assert before.cli_version == "1.5.16-stub"
+    assert before.cli_version == expected_version
 
     started = await driver.start_oauth_login(mode="remote_callback", state_dir=isolated_state_dir)
     assert started.status == "pending"
