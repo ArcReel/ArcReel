@@ -1,16 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 
+import { tempRepo } from "./temp-repo.mjs";
 import { cleanMarkdownForAgent, postbuildArtifacts } from "./postbuild-artifacts.mjs";
 
 function makeTempRepo(t) {
-  const root = mkdtempSync(join(tmpdir(), "arcreel-postbuild-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const root = tempRepo(t);
   const write = (rel, content) => {
     const target = join(root, rel);
     mkdirSync(dirname(target), { recursive: true });
@@ -64,6 +63,8 @@ ${code}
   assert.ok(result.startsWith("# Home\n\n> Read me\n\nSource: https://docs.arc-reel.com/en/\n"));
   assert.ok(result.includes("- [Start](/en/guide/start): My task."));
   assert.ok(result.includes("[llms.txt](/en/llms.txt)"));
+  assert.ok(result.includes('<a id="home"></a>'));
+  assert.ok(result.includes('<a id="tasks"></a>\n## Tasks'));
   assert.ok(result.includes(table));
   assert.ok(result.includes(code));
   assert.doesNotMatch(result.replace(code, ""), /className|import Link|\{#|<div|<\/div>|pathname:\/\//);
@@ -102,16 +103,21 @@ test("orders both indexes by category and position, supports --root and avoids d
   write("website/docs/guide/_category_.json", '{"position":2}');
   write("website/docs/ops/_category_.json", '{"position":1}');
   execFileSync(process.execPath, [join(import.meta.dirname, "postbuild-artifacts.mjs"), "--root", root]);
-  postbuildArtifacts(root, []);
   for (const prefix of ["", "en/"]) {
     const index = read(prefix + "llms.txt");
     assert.match(index, /\[Home\].*\n- \[First\].*\n- \[Last\].*\n- \[Start\]/);
     assert.doesNotMatch(index, /draft/);
-    assert.ok(read(prefix + "llms-full.txt").includes("[Home](/" + prefix + "index.md)"));
+    const full = read(prefix + "llms-full.txt");
+    assert.deepEqual(full.match(/^# .*$/gm), ["# Home", "# First", "# Last", "# Start"]);
+    assert.ok(full.includes("[Home](/" + prefix + "index.md)"));
     assert.ok(read(prefix + "index.md").includes("Source: https://docs.arc-reel.com/" + prefix));
     const html = read(prefix + "guide/start/index.html");
     assert.equal(html.match(/text\/markdown/g).length, 1);
     assert.ok(html.includes('href="/' + prefix + 'guide/start.md"></head>'));
+  }
+  postbuildArtifacts(root, []);
+  for (const prefix of ["", "en/"]) {
+    assert.equal(read(prefix + "guide/start/index.html").match(/text\/markdown/g).length, 1);
   }
 });
 

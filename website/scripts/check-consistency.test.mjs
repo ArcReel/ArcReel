@@ -19,8 +19,14 @@ test("--docs-only checks translations, anchors, descriptions, inbound links and 
   mkdirSync(join(root, "frontend/src"), { recursive: true });
   writeFileSync(join(docs, "index.mdx"), "---\nslug: /\ndescription: 首页摘要\n---\n<h2>首页</h2>\n");
   writeFileSync(join(translations, "index.mdx"), "---\nslug: /\ndescription: Home summary\n---\n<h2>Home</h2>\n");
-  writeFileSync(join(docs, "guide/faq.md"), "---\ndescription: 常见问题\n---\n# 常见问题 {#faq}\n## 登录 {#login}\n");
-  writeFileSync(join(translations, "guide/faq.md"), "---\ndescription: FAQ\n---\n# FAQ {#faq}\n## Login {#login}\n");
+  writeFileSync(
+    join(docs, "guide/faq.md"),
+    "---\ndescription: 常见问题\n---\n# 常见问题 {#faq}\n## 登录 {#login}\n示例 `<h2>示例</h2>`\n",
+  );
+  writeFileSync(
+    join(translations, "guide/faq.md"),
+    "---\ndescription: FAQ\n---\n# FAQ {#faq}\n## Login {#login}\n`` `<h2>Sample</h2>` ``\n",
+  );
   writeFileSync(join(root, "frontend/src/Help.tsx"), 'export const url = getDocsPageUrl("zh", "guide/faq#login");\n');
   writeFileSync(join(root, "README.md"), "[FAQ](https://docs.arc-reel.com/guide/faq#login)\n");
   writeFileSync(join(root, "README.en.md"), "[FAQ](https://docs.arc-reel.com/en/guide/faq#login)\n");
@@ -33,7 +39,7 @@ test("--docs-only checks translations, anchors, descriptions, inbound links and 
   assert.equal(clean.status, 0, clean.stderr);
 
   writeFileSync(join(docs, "index.mdx"), "---\nslug: /\ndescription: 首页}\n---\n<h2>新首页</h2>\n");
-  writeFileSync(join(docs, "guide.md"), "# 入门\n## 甲 {#same}\n## 乙 {#same}\n");
+  writeFileSync(join(docs, "guide.md"), "# 入门\n## 甲 {#same}\n## 乙 {#same}\n`<code>` <h2>未登记</h2>\n");
   writeFileSync(join(root, "README.md"), "[Broken](https://docs.arc-reel.com/guide/faq#missing)\n");
   writeFileSync(join(en, "code.json"), '{"home":{"message":"首页"}}');
   const dirty = spawnSync(process.execPath, args, { encoding: "utf8" });
@@ -44,6 +50,7 @@ test("--docs-only checks translations, anchors, descriptions, inbound links and 
     /源文变更后尚未确认译文：website\/docs\/index\.mdx.*（核对译文后执行：node website\/scripts\/translation-lock\.mjs record website\/docs\/index\.mdx）/,
   );
   assert.doesNotMatch(dirty.stderr, /缺少译文：.*translation-lock/);
+  assert.match(dirty.stderr, /guide.md 含 JSX 标题标签/);
   assert.match(dirty.stderr, /guide.md:1 标题缺少显式锚点/);
   assert.match(dirty.stderr, /guide.md 锚点 id「same」在同页内重复/);
   assert.match(dirty.stderr, /website\/docs\/index\.mdx 缺少有效的 description/);

@@ -6,16 +6,12 @@ import { dirname, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { documents, locales, publishedDocs, REDIRECTS, redirectsFor, route, validDescription } from "./doc-pages.mjs";
-import { scanMarkdownLines, walkMarkdownFiles } from "./markdown-scan.mjs";
+import { scanMarkdownLines, toPosix, walkMarkdownFiles } from "./markdown-scan.mjs";
 import { translationStatus } from "./translation-lock.mjs";
 import { untranslatedMessages } from "./ui-messages.mjs";
 
 const websiteDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = resolve(websiteDir, "..");
-
-function toPosix(path) {
-  return path.split(sep).join("/");
-}
 
 function checkDocTranslations() {
   const labels = {
@@ -179,7 +175,7 @@ function checkRepoDocLinks() {
   for (const locale of locales) {
     for (const redirect of redirectsFor(REDIRECTS, locale)) {
       redirects.set(redirect.from, redirect);
-      if (anchorsByRoute.size > 0 && anchorsByRoute.has(redirect.from)) {
+      if (anchorsByRoute.has(redirect.from)) {
         problems.add(`redirects 路径冲突：${redirect.from}`);
       }
     }
@@ -213,34 +209,31 @@ const UI_JSON_FILES = [
 ];
 const KNOWN_OMITTED_KEYS = new Map([["i18n/en/docusaurus-theme-classic/footer.json", new Set(["copyright"])]]);
 
-function readKeys(relativePath) {
-  const path = resolve(websiteDir, relativePath);
-  if (!existsSync(path)) return new Set();
-  return new Set(Object.keys(JSON.parse(readFileSync(path, "utf8"))));
+function readUiFile(file) {
+  const path = resolve(websiteDir, file);
+  return existsSync(path) ? readFileSync(path) : null;
+}
+
+function uiKeys(content) {
+  return content === null ? [] : Object.keys(JSON.parse(content.toString("utf8")));
 }
 
 function checkUiJsonKeys() {
   const problems = [];
-  const before = new Map(UI_JSON_FILES.map((file) => [file, readKeys(file)]));
   // write-translations 会就地改写委托文件。恢复用内存快照按字节写回，而不是 git checkout：
   // 后者会连同工作区里尚未提交的译文编辑一起抹掉（本地跑这个检查的正是刚编辑完 UI JSON 的人），
   // 且原本不存在、被 write-translations 新建的文件也无法靠 checkout 清除。
-  const snapshots = new Map(
-    UI_JSON_FILES.map((file) => {
-      const path = resolve(websiteDir, file);
-      return [file, existsSync(path) ? readFileSync(path) : null];
-    }),
-  );
+  const snapshots = new Map(UI_JSON_FILES.map((file) => [file, readUiFile(file)]));
 
   try {
     execFileSync("pnpm", ["exec", "docusaurus", "write-translations", "--locale", "en"], {
       cwd: websiteDir,
       stdio: "pipe",
     });
-    for (const file of UI_JSON_FILES) {
-      const beforeKeys = before.get(file);
+    for (const [file, content] of snapshots) {
+      const beforeKeys = new Set(uiKeys(content));
       const omitted = KNOWN_OMITTED_KEYS.get(file) ?? new Set();
-      const missing = [...readKeys(file)].filter((key) => !beforeKeys.has(key) && !omitted.has(key));
+      const missing = uiKeys(readUiFile(file)).filter((key) => !beforeKeys.has(key) && !omitted.has(key));
       if (missing.length > 0) {
         problems.push(`${file} 缺少 write-translations 生成的 key：${missing.join(", ")}`);
       }
