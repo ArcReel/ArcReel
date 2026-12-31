@@ -74,18 +74,10 @@ _ASSET_TYPES = ("character", "scene", "prop", "product")
 class ListResourceVersionsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    resource_type: VersionedResourceType = Field(
-        description=(
-            "资源类型：video / character / scene / prop / product / "
-            "character_derivative / scene_derivative / storyboard / grid / narration_audio"
-        )
-    )
+    resource_type: VersionedResourceType
     resource_id: str = Field(
         min_length=1,
-        description=(
-            "资源 ID：video/storyboard/narration_audio 为分镜或单元 ID（如 E1S01、E1U1）；"
-            "character/scene/prop/product 为资产名；character_derivative / scene_derivative 为「本体名/衍生名」；grid 为 grid_id"
-        ),
+        description="视频、分镜图和旁白填镜号或单元 ID（如 E1S01、E1U1），资产填名称，造型和变体填“本体名/衍生名”，宫格填 grid_id。",
     )
 
 

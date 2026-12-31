@@ -83,19 +83,10 @@ PromptPreviewTargetType = Literal[
 class PromptPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    target_type: PromptPreviewTargetType = Field(
-        default="script_item",
-        description=(
-            "预览目标类型：script_item（分镜条目或参考生视频单元）、"
-            "character / scene / prop / product（资产图）或 character_derivative / scene_derivative（角色造型或场景变体图）"
-        ),
-    )
+    target_type: PromptPreviewTargetType = "script_item"
     target_id: str = Field(
         min_length=1,
-        description=(
-            "目标 ID：script_item 为分镜/单元 ID（如 E1S01、E1U1）；"
-            "资产图为资产名；character_derivative / scene_derivative 为「本体名/衍生名」"
-        ),
+        description="script_item 填镜号或单元 ID（如 E1S01、E1U1），资产图填名称，角色造型和场景变体填“本体名/衍生名”。",
     )
     script: str | SkipJsonSchema[None] = Field(
         default=None,
