@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import userEvent from "@testing-library/user-event";
@@ -200,6 +200,40 @@ describe("AgentComposer 草稿", () => {
     await user.clear(input);
     await user.type(input, "改成雨夜{Enter}");
     expect(send).toHaveBeenCalledWith("改成雨夜", undefined);
+  });
+
+  it.each(["Enter", "button"])("只在目标草稿就绪后聚焦末尾，通过 %s 发送一次", async method => {
+    const user = userEvent.setup();
+    const send = vi.fn().mockResolvedValue(true);
+    const key = "demo:draft";
+    const request = { prompt: "拆分镜头\n请只拆分以下选段：\n雨落。\n\n天晴。", episodeId: 1 };
+    const store = useAssistantStore.getState();
+    store.setComposerDraft(key, "保留对白  ");
+    const view = render(composer("demo:other"));
+    const input = screen.getByRole<HTMLTextAreaElement>("combobox", { name: "Agent 输入" });
+    act(() => store.prefillAuthoring(key, request));
+    expect(input).toHaveValue("");
+    expect(input).not.toHaveFocus();
+    view.rerender(composer(key, null, send));
+    const expected = "保留对白\n" + request.prompt;
+    expect(input).toHaveValue(expected);
+    await waitFor(() => expect(input).toHaveFocus());
+    input.setSelectionRange(0, 2);
+    input.blur();
+    act(() => store.prefillAuthoring(key, { ...request }));
+    await waitFor(() => expect(input).toHaveFocus());
+    expect(input).toHaveValue(expected);
+    expect([input.selectionStart, input.selectionEnd]).toEqual([expected.length, expected.length]);
+    fireEvent.compositionStart(input);
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.compositionEnd(input);
+    if (method === "button") await user.keyboard("{Shift>}{Enter}{/Shift}节奏快些");
+    const finalText = method === "Enter" ? expected : expected + "\n节奏快些";
+    expect(input).toHaveValue(finalText);
+    expect(send).not.toHaveBeenCalled();
+    if (method === "Enter") await user.keyboard("{Enter}");
+    else await user.click(screen.getByRole("button", { name: "发送消息" }));
+    expect(send).toHaveBeenCalledExactlyOnceWith(finalText, undefined);
   });
 
   it("输入框为空时填入预填文本；已有草稿时只追加，不覆盖", async () => {
