@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   createLocalCapabilities,
   createRemoteCapabilities,
@@ -67,6 +67,7 @@ it("persists the selection, deduplicates normalized URLs and forgets an active t
 
 it("probes public endpoints only, including older servers and connection failures", async () => {
   const paths: string[] = [];
+  const deadlines = new Map<number, AbortController>();
   let health = '{"status":"ok"}';
   let versioned = "";
   let auth = '{"enabled":true}';
@@ -78,13 +79,21 @@ it("probes public endpoints only, including older servers and connection failure
         : req.url === "/api/v1/health"
           ? versioned
           : auth;
-    if (body === "hang") return;
+    if (body === "hang") {
+      deadlines.get(req.url === "/health" ? 5000 : 800)?.abort();
+      return;
+    }
     res.writeHead(body ? 200 : 404).end(body);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   if (!address || typeof address === "string") throw Error("No listener");
   const url = "http://127.0.0.1:" + address.port;
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    const controller = new AbortController();
+    deadlines.set(ms, controller);
+    return controller.signal;
+  });
   try {
     expect(await probeRemote(url)).toEqual({ ok: true, authEnabled: true });
     auth = '{"enabled":false}';
@@ -142,6 +151,7 @@ it("probes public endpoints only, including older servers and connection failure
     health = '{"status":"ok"}';
     expect(await probeRemote(url)).toEqual({ ok: true, authEnabled: null });
   } finally {
+    timeout.mockRestore();
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
@@ -149,7 +159,7 @@ it("probes public endpoints only, including older servers and connection failure
     ok: false,
     error: probeErrors.unreachable,
   });
-}, 12000);
+});
 
 it("offers switching on both targets and limits remote integrations", () => {
   expect(createLocalCapabilities().remoteConnections).toBe(true);

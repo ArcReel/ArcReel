@@ -1,4 +1,4 @@
-import { transcodeRecording } from "./recording";
+import { recordVideo, transcodeRecording } from "./recording";
 import { expectSingleHeader } from "./window-chrome";
 import {
   test,
@@ -44,7 +44,7 @@ const profile = () => join(root, "profile");
 const data = () => join(root, "中文 数据");
 async function launch(
   port: number,
-  record = true,
+  record = recordVideo,
   useConfig = false,
   runtime?: string,
 ) {
@@ -82,11 +82,11 @@ async function launch(
 }
 async function finish(page: Page, name: string) {
   // Leave enough frames to inspect the destination in the recording.
-  await page.waitForTimeout(1200);
-  const video = page.video()!;
+  if (recordVideo) await page.waitForTimeout(1200);
+  const video = page.video();
   await app!.close();
   app = undefined;
-  transcodeRecording([await video.path()], join(output, name + ".mp4"));
+  if (video) transcodeRecording([await video.path()], join(output, name + ".mp4"));
 }
 async function ready(page: Page) {
   await page.waitForURL(/^arcreel-app:\/\/local\//, {
@@ -130,13 +130,10 @@ test("cold boot, live bridge, range and SSE, persistent origin and forced shutdo
     versions: { engineVersion: expect.any(String) },
   });
   await expectSingleHeader(page);
-  await expect(
-    page.locator('[data-slot="empty-content"] button'),
-  ).toBeVisible();
-  const tour = page.getByRole("dialog");
-  await expect(tour).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(tour).toBeHidden();
+  await expect(page.locator('[data-slot="empty-content"] [data-onboarding="new-project"]')).toBeVisible();
+  const dismiss = page.locator(".sg-onboarding-dismiss");
+  await dismiss.click();
+  await expect(dismiss).toBeHidden();
   await page.screenshot({
     path: join(output, "arcreel-ready.png"),
     animations: "disabled",
@@ -271,10 +268,10 @@ test("diagnose invalid data folder and recover on retry", async () => {
     ),
   ).rejects.toThrow("unavailable");
   await page.screenshot({ path: join(output, "env-override.png") });
-  await page.waitForTimeout(1200);
+  if (recordVideo) await page.waitForTimeout(1200);
   await page.locator("#details").click();
   await expect(page.locator("pre")).toContainText("Data directory");
-  await page.waitForTimeout(800);
+  if (recordVideo) await page.waitForTimeout(800);
   unlinkSync(data());
   await page.locator("#retry").click();
   await ready(page);

@@ -1,4 +1,4 @@
-import { transcodeRecording } from "./recording";
+import { recordVideo, transcodeRecording } from "./recording";
 import { createServer } from "node:http";
 import { TargetStore } from "../src/main/target-store";
 import {
@@ -24,7 +24,7 @@ mkdirSync(output, { recursive: true });
 test.setTimeout(240000);
 
 async function capture(app: ElectronApplication, page: Page, name: string) {
-  await page.waitForTimeout(800);
+  if (recordVideo) await page.waitForTimeout(800);
   const path = join(output, "phase4-" + name + ".png");
   if (process.platform === "darwin") {
     const win = await app.browserWindow(page);
@@ -130,7 +130,7 @@ test("local startup, authenticated remote workspace, direct export and offline r
     const app = (electron = await _electron.launch({
       args: ["."],
       env,
-      recordVideo: { dir: root, size: { width: 1400, height: 900 } },
+      recordVideo: recordVideo ? { dir: root, size: { width: 1400, height: 900 } } : undefined,
     }));
     const partition = (name: string) =>
       app.evaluate(
@@ -279,7 +279,7 @@ test("local startup, authenticated remote workspace, direct export and offline r
     expect(app.windows().filter((p) => !isSwitcher(p))).toHaveLength(1);
     await go("/app/studio/phase3/episodes/1/edit?tl=" + timeline);
     await exportDraft(page, app, drafts);
-    await page.waitForTimeout(700);
+    if (recordVideo) await page.waitForTimeout(700);
     instance("stop");
     running = false;
     await page.reload({ waitUntil: "commit" }).catch(() => {});
@@ -311,10 +311,10 @@ test("local startup, authenticated remote workspace, direct export and offline r
         localStorage.getItem("local-marker"),
       ]),
     ).toEqual(["local", "preserved"]);
-    await restored.waitForTimeout(1000);
+    if (recordVideo) await restored.waitForTimeout(1000);
     await app.close();
     electron = undefined;
-    await movie([local, page, restored]);
+    if (recordVideo) await movie([local, page, restored]);
   } catch (error) {
     for (const page of electron?.windows() ?? [])
       console.error(

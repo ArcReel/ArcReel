@@ -1,4 +1,4 @@
-import { transcodeRecording } from "./recording";
+import { recordVideo, transcodeRecording } from "./recording";
 import { seed, exportDraft } from "./draft";
 import { expectSingleHeader } from "./window-chrome";
 import { _electron, test, expect, type Page } from "@playwright/test";
@@ -34,6 +34,7 @@ async function capture(page: Page, name: string, windowId?: string) {
   if (studio) {
     const sidebar = page.getByTestId("studio-sidebar");
     const rail = name.endsWith("-rail");
+    await expect(sidebar).toHaveCSS("width", rail ? "64px" : "224px");
     const box = await sidebar.boundingBox();
     const stage = await page.getByTestId("studio-stage").boundingBox();
     console.log(name, "sidebar", box, "stage", stage);
@@ -90,12 +91,12 @@ test("React chrome, native theme, storage, agent, updates and draft installation
   const app = await _electron.launch({
     args: ["."],
     env,
-    recordVideo: { dir: root, size: { width: 1400, height: 900 } },
+    recordVideo: recordVideo ? { dir: root, size: { width: 1400, height: 900 } } : undefined,
   });
   const page = await app.firstWindow();
   page.setDefaultTimeout(12000);
   page.on("pageerror", (err) => console.error(err.message));
-  const video = page.video()!;
+  const video = page.video();
   const go = async (path: string) =>
     page.evaluate((next) => {
       window.history.pushState(null, "", next);
@@ -205,14 +206,14 @@ test("React chrome, native theme, storage, agent, updates and draft installation
     await page.getByRole("button", { name: "展开侧栏" }).click();
     await exportDraft(page, app, drafts);
     await snapshot("phase3-jianying");
-    await page.waitForTimeout(1000);
+    if (recordVideo) await page.waitForTimeout(1000);
   } catch (error) {
     console.error((await page.locator("body").innerText()).slice(-1000));
     throw error;
   } finally {
     await app.close();
     try {
-      transcodeRecording([await video.path()], join(output, "phase3-ui-integration.mp4"));
+      if (video) transcodeRecording([await video.path()], join(output, "phase3-ui-integration.mp4"));
     } finally {
       rmSync(root, { recursive: true, force: true, maxRetries: 5 });
     }

@@ -144,7 +144,12 @@ test("independent AUTH_ENABLED=true server enforces 401/login gate, real login, 
   await page.getByRole("button", { name: "登录" }).click();
   await expect(page).toHaveURL(`${authServer.baseURL}/app/studio`);
 
-  await page.evaluate(() => localStorage.removeItem("arcreel_auth_token"));
+  await expect(page.getByTestId("lobby-topbar")).toBeVisible();
+  await test.step("Clear the session outside the running app", async () => {
+    await page.goto(`${authServer.baseURL}/api/v1/auth/status`);
+    await page.evaluate(() => localStorage.removeItem("arcreel_auth_token"));
+  });
   await page.goto(`${authServer.baseURL}/app/studio`);
   await expect(page).toHaveURL(/\/login\?from=%2Fapp%2Fstudio/);
+  await expect(page.getByTestId("login-page")).toBeVisible();
 });

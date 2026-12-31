@@ -5,15 +5,19 @@ import type { EditTimelineSummary } from "@/types/edit-timeline";
 import { StudioContext, type StudioContextValue } from "../studio-context";
 import { EditInspector } from "./EditInspector";
 import { EditTracks } from "./EditTracks";
-import { EditSessionProvider, useEditSession } from "./edit-session";
+import { EditSessionProvider, useEditSession, type EditView } from "./edit-session";
 import { usePreviewPlayer } from "./usePreviewPlayer";
 
 afterEach(() => vi.restoreAllMocks());
 
 function Tracks() {
   const { view } = useEditSession();
-  const player = usePreviewPlayer(view?.media ?? null, () => null, [], () => null);
-  return view && <EditTracks view={view} player={player} />;
+  return view && <ReadyTracks view={view} />;
+}
+
+function ReadyTracks({ view }: { view: EditView }) {
+  const player = usePreviewPlayer(view.media, () => null, [], () => null);
+  return <EditTracks view={view} player={player} />;
 }
 
 async function renderTracks(duration = 2, materials = false) {

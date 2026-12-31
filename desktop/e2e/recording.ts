@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { python } from "./draft";
 
+export const recordVideo = process.env.ARCREEL_DESKTOP_RECORD === "1";
+
 export function transcodeRecording(paths: string[], output: string) {
   const ffmpeg = execFileSync(
     python,
