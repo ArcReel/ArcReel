@@ -67,9 +67,31 @@ async def test_declares_speed_and_voice_catalog():
     b = MiniMaxAudioBackend(api_key="sk", provider_name="my-relay")
     assert b.name == "my-relay"
     assert AudioCapability.SPEECH_SPEED in b.capabilities
-    ids = [v.id for v in await b.list_voices()]
-    assert "male-qn-qingse" in ids
-    assert len(ids) == len(set(ids))
+    static_ids = [v.id for v in b.audio_capabilities().voices]
+    assert "male-qn-qingse" in static_ids
+    assert len(static_ids) == len(set(static_ids))
+
+    with capture_http() as router:
+        route = router.post("https://api.minimaxi.com/v1/get_voice").mock(
+            return_value=httpx2.Response(
+                200,
+                json={
+                    "base_resp": {"status_code": 0, "status_msg": "success"},
+                    "voice_cloning": [{"voice_id": "my_clone_1", "voice_name": "我的旁白"}],
+                    "voice_generation": [
+                        {"voice_id": "my_design_1", "name": "沧桑男声", "description": ["低沉", "缓慢"]}
+                    ],
+                    "system_voice": [{"voice_id": "female-shaonv", "voice_name": "少女音色", "description": "清新"}],
+                },
+            )
+        )
+        voices = await b.list_voices()
+    assert request_json(only_request(route)) == {"voice_type": "all"}
+    assert [(v.id, v.label) for v in voices] == [
+        ("my_clone_1", "我的旁白"),
+        ("my_design_1", "沧桑男声 · 低沉 / 缓慢"),
+        ("female-shaonv", "少女音色 · 清新"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -83,7 +105,10 @@ async def test_declares_speed_and_voice_catalog():
     ],
 )
 async def test_system_voices_are_listed_only_for_official_t2a_models(model: str, listed: bool):
-    ids = [v.id for v in await MiniMaxAudioBackend(api_key="sk", model=model, provider_name="my-relay").list_voices()]
+    ids = [
+        v.id
+        for v in MiniMaxAudioBackend(api_key="sk", model=model, provider_name="my-relay").audio_capabilities().voices
+    ]
     assert ("female-shaonv" in ids) is listed
     assert bool(ids) is listed
 

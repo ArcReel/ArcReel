@@ -645,7 +645,11 @@ async def get_tts_model_capabilities(
         reference_transcript_required=profile.reference_transcript_required,
         supports_narration_tts=profile.supports_narration_tts,
         voices=[
-            TtsVoiceOption(id=v.id, label=v.label if profile.supports_dynamic_voices else _t(v.label)) for v in voices
+            TtsVoiceOption(
+                id=v.id,
+                label=_t(v.label) if (not profile.supports_dynamic_voices or voices_unavailable) else v.label,
+            )
+            for v in voices
         ],
     )
 

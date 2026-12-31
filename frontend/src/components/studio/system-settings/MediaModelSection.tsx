@@ -34,7 +34,13 @@ import { InlineWarning } from "@/components/shared/InlineWarning";
 import { ModelLifecycleNotice } from "@/components/shared/model-config/ModelLifecycleNotice";
 import { ConfigIssueNotice } from "./ConfigIssueNotice";
 import { RecommendationNotice } from "./RecommendationNotice";
-import { TtsAudition, NarrationDirection } from "@/components/shared/model-config/TtsAudition";
+import { NarrationSpeedField } from "@/components/shared/model-config/NarrationSpeedField";
+import {
+  NarrationDirection,
+  TtsAudition,
+  TtsVoicesStatus,
+  VoiceRefreshButton,
+} from "@/components/shared/model-config/TtsAudition";
 import { NarrationVoiceInput } from "@/components/shared/model-config/NarrationVoiceInput";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { SettingsFooter } from "@/components/studio/system-settings/SettingsBody";
@@ -301,11 +307,14 @@ export function MediaModelSection() {
   const currentAudioBackend = fields.default_audio_backend || auto?.audio || "";
   const capabilities = useTtsModelCapabilities(currentAudioBackend, (model, caps) => {
     const first = caps.voices[0]?.id;
-    if (!caps.supportsDynamicVoices || !first) return;
-    setFields((prev) => prev.default_audio_backend === model && prev.narration_voice === undefined
-      ? { ...prev, narration_voice: first }
-      : prev);
+    if (!first) return;
+    setFields((prev) =>
+      prev.default_audio_backend === model && prev.narration_voice === undefined
+        ? { ...prev, narration_voice: first }
+        : prev,
+    );
   });
+  const loadingAudioVoices = Boolean(currentAudioBackend) && (capabilities === null || capabilities.refreshing);
   const audioVoices = capabilities?.voices ?? [];
   const changeAudioBackend = (backend: string) => {
     setFields((prev) => {
@@ -611,8 +620,10 @@ export function MediaModelSection() {
         )}
 
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="narration-voice-input">{t("narration_voice_label")}</Label>
-          <div className="flex flex-wrap items-center gap-1.5">
+          <Label htmlFor="narration-voice-input" className="text-xs font-medium text-muted-foreground">
+            {t("narration_voice_label")}
+          </Label>
+          <div className="flex items-center gap-1.5">
             <div className="min-w-28 flex-1">
               <NarrationVoiceInput
                 id="narration-voice-input"
@@ -623,46 +634,57 @@ export function MediaModelSection() {
                   setFields((prev) => ({ ...prev, default_audio_backend: currentAudioBackend, narration_voice }))
                 }
                 voices={audioVoices}
+                closedVoices={capabilities?.closedVoices}
+                loading={loadingAudioVoices}
               />
             </div>
-            <TtsAudition backend={currentAudioBackend} voice={currentNarrationVoice} speed={currentNarrationSpeed}
-              direction={fields.narration_direction} capabilities={capabilities} />
+            <VoiceRefreshButton capabilities={capabilities} disabled={!currentAudioBackend} />
           </div>
           <FieldHint id="narration-voice-hint">
-            {t(capabilities?.supportedVoiceSources.includes("preset") === false ? "tts_no_preset"
-              : !settings.default_audio_backend && currentAudioBackend === auto?.audio && !currentNarrationVoice
-              ? "discovered_audio_model_hint"
-              : audioVoices.length > 0 ? "project_narration_voice_hint_with_voices" : "project_narration_voice_hint")}
+            {t(
+              capabilities?.supportedVoiceSources.includes("preset") === false
+                ? "tts_no_preset"
+                : !settings.default_audio_backend && currentAudioBackend === auto?.audio && !currentNarrationVoice
+                  ? "discovered_audio_model_hint"
+                  : audioVoices.length > 0
+                    ? capabilities?.closedVoices
+                      ? "narration_voice_hint_closed"
+                      : "project_narration_voice_hint_with_voices"
+                    : "project_narration_voice_hint",
+            )}
           </FieldHint>
+          <TtsVoicesStatus capabilities={capabilities} />
         </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="narration-speed-input">{t("narration_speed_label")}</Label>
-          <Input
-            id="narration-speed-input"
-            type="number"
-            disabled={!fields.default_audio_backend || (!currentNarrationVoice.trim() && !capabilities?.supportedVoiceSources.includes("prompt_only")) || capabilities?.supportsSpeed === false}
-            min={capabilities?.speedBounds?.[0] ?? 0.1}
-            max={capabilities?.speedBounds?.[1]}
-            step="any"
-            aria-describedby="narration-speed-hint"
-            value={currentNarrationSpeed ?? ""}
-            onChange={(e) => {
-              const raw = e.target.value;
-              setFields((prev) => {
-                if (raw === "") return { ...prev, narration_speed: null };
-                const next = Number(raw);
-                if (!Number.isFinite(next)) return prev;
-                return { ...prev, narration_speed: next };
-              });
-            }}
-            className="w-40"
-          />
-          <FieldHint id="narration-speed-hint">{t(capabilities?.supportsSpeed === false ? "project_narration_speed_unsupported" : "narration_speed_hint")}</FieldHint>
-        </div>
+        <NarrationSpeedField
+          id="narration-speed-input"
+          value={currentNarrationSpeed ?? null}
+          onChange={(narration_speed) => setFields((prev) => ({ ...prev, narration_speed }))}
+          capabilities={capabilities}
+          disabled={
+            !fields.default_audio_backend ||
+            (!currentNarrationVoice.trim() && !capabilities?.supportedVoiceSources.includes("prompt_only"))
+          }
+        />
         {capabilities?.supportsDirection && (
-          <NarrationDirection value={fields.narration_direction} onChange={(narration_direction) =>
-            setFields((prev) => ({ ...prev, default_audio_backend: currentAudioBackend, narration_direction: narration_direction || null }))
-          } />
+          <NarrationDirection
+            value={fields.narration_direction}
+            onChange={(narration_direction) =>
+              setFields((prev) => ({
+                ...prev,
+                default_audio_backend: currentAudioBackend,
+                narration_direction: narration_direction || null,
+              }))
+            }
+          />
+        )}
+        {currentAudioBackend && (
+          <TtsAudition
+            backend={currentAudioBackend}
+            voice={currentNarrationVoice}
+            speed={currentNarrationSpeed}
+            direction={fields.narration_direction}
+            capabilities={capabilities}
+          />
         )}
       </ChannelCard>
 

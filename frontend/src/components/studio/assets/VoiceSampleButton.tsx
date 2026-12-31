@@ -218,6 +218,7 @@ export function VoiceSampleButton({
                     value={selectedVoice}
                     onChange={handleVoiceChange}
                     voices={voices}
+                    loading={voicesLoading}
                     disabled={voicesLoading || locked}
                     aria-describedby={`${voiceFieldId}-hint`}
                   />

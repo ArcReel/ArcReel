@@ -41,7 +41,7 @@ function mockVoiceSampleEnqueue(deduped = false) {
 async function openSampleModal() {
   fireEvent.click(screen.getByRole("button", { name: /用 TTS 生成参考音频/ }));
   await waitFor(() => {
-    expect(screen.getByRole("combobox", { name: "音色" })).toHaveValue("Cherry");
+    expect(screen.getByRole("combobox", { name: "音色" })).toHaveTextContent("芊悦 · 阳光正向的自然年轻女声");
   });
 }
 
@@ -89,7 +89,7 @@ describe("VoiceSampleButton", () => {
     render(<VoiceSampleButton projectName="demo" characterName="艾莉" onSaved={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: /用 TTS 生成参考音频/ }));
     await waitFor(() => {
-      expect(screen.getByRole("combobox", { name: "音色" })).toHaveValue("Cherry");
+      expect(screen.getByRole("combobox", { name: "音色" })).toHaveTextContent("芊悦 · 阳光正向的自然年轻女声");
     });
 
     fireEvent.click(screen.getByRole("button", { name: "生成" }));

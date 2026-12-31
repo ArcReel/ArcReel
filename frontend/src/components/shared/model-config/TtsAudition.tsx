@@ -16,7 +16,44 @@ interface Props {
   readOnly?: boolean;
 }
 
-export function TtsAudition({ backend, voice, speed, direction, capabilities, readOnly }: Props) {
+export function VoiceRefreshButton({
+  capabilities,
+  disabled,
+}: {
+  capabilities: TtsModelCapabilities | null;
+  disabled?: boolean;
+}) {
+  const { t } = useTranslation("dashboard");
+  if (!capabilities?.supportsDynamicVoices) return null;
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="icon"
+      aria-label={t("tts_refresh_voices")}
+      title={t("tts_refresh_voices")}
+      disabled={disabled || capabilities.refreshing}
+      onClick={capabilities.refreshVoices}
+    >
+      <RefreshCw className={capabilities.refreshing ? "animate-spin" : undefined} />
+    </Button>
+  );
+}
+
+export function TtsVoicesStatus({ capabilities }: { capabilities: TtsModelCapabilities | null }) {
+  const { t } = useTranslation("dashboard");
+  if (!capabilities?.voicesUnavailable) return null;
+  if (capabilities.voices.length > 0) {
+    return <p className="text-xs text-muted-foreground">{t("tts_voices_fallback")}</p>;
+  }
+  return (
+    <p role="alert" className="text-xs text-warn">
+      {t("tts_voices_failed")}
+    </p>
+  );
+}
+
+export function TtsAudition({ backend, voice, speed, direction, capabilities }: Props) {
   const { t, i18n } = useTranslation("dashboard");
   const slash = backend.indexOf("/");
   const draft: TtsAuditionRequest = {
@@ -27,19 +64,18 @@ export function TtsAudition({ backend, voice, speed, direction, capabilities, re
     direction: capabilities?.supportsDirection === false ? undefined : direction?.trim() || undefined,
     language_type: i18n.language.startsWith("en") ? "English" : "Chinese",
   };
-  const disabled = slash < 1 || !draft.model || capabilities?.supportsNarrationTts === false
-    || (!draft.voice && !capabilities?.supportedVoiceSources.includes("prompt_only"));
+  const disabled =
+    slash < 1 ||
+    !draft.model ||
+    capabilities?.supportsNarrationTts === false ||
+    (!draft.voice && !capabilities?.supportedVoiceSources.includes("prompt_only"));
   return (
-    <>
-      {!readOnly && capabilities?.supportsDynamicVoices && (
-        <Button type="button" variant="ghost" size="icon" aria-label={t("tts_refresh_voices")}
-          title={t("tts_refresh_voices")} disabled={capabilities.refreshing} onClick={capabilities.refreshVoices}>
-          <RefreshCw className={capabilities.refreshing ? "animate-spin" : undefined} />
-        </Button>
-      )}
-      <AuditionPlayer key={JSON.stringify(draft)} draft={draft} disabled={disabled} />
-      {!readOnly && capabilities?.voicesUnavailable && <p role="alert" className="basis-full text-xs text-warn">{t("tts_voices_failed")}</p>}
-    </>
+    <div className="flex flex-col gap-1.5 border-t border-border/60 pt-3">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <AuditionPlayer key={JSON.stringify(draft)} draft={draft} disabled={disabled} />
+        <span className="text-xs text-muted-foreground">{t("tts_audition_hint")}</span>
+      </div>
+    </div>
   );
 }
 
@@ -90,14 +126,35 @@ function AuditionPlayer({ draft, disabled }: { draft: TtsAuditionRequest; disabl
 
   return (
     <>
-      <Button type="button" variant="outline" disabled={disabled || state === "loading"}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={disabled || state === "loading"}
         onClick={state === "playing" ? stop : () => void play()}
-        title={state === "idle" ? t("tts_audition_hint") : undefined}>
-        {state === "playing" ? <><Square />{t("tts_audition_stop")}</>
-          : state === "loading" ? <><LoaderCircle className="animate-spin" />{t("tts_audition_loading")}</>
-            : <><Play />{t("tts_audition")}</>}
+      >
+        {state === "playing" ? (
+          <>
+            <Square />
+            {t("tts_audition_stop")}
+          </>
+        ) : state === "loading" ? (
+          <>
+            <LoaderCircle className="animate-spin" />
+            {t("tts_audition_loading")}
+          </>
+        ) : (
+          <>
+            <Play />
+            {t("tts_audition")}
+          </>
+        )}
       </Button>
-      {error && <p role="alert" className="basis-full text-xs text-destructive">{error}</p>}
+      {error && (
+        <p role="alert" className="basis-full text-xs text-destructive">
+          {error}
+        </p>
+      )}
     </>
   );
 }
@@ -107,7 +164,12 @@ export function NarrationDirection({ value, onChange }: { value?: string | null;
   return (
     <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
       {t("tts_direction")}
-      <Input value={value ?? ""} maxLength={1000} placeholder={t("tts_direction_hint")} onChange={(e) => onChange(e.target.value)} />
+      <Input
+        value={value ?? ""}
+        maxLength={1000}
+        placeholder={t("tts_direction_hint")}
+        onChange={(e) => onChange(e.target.value)}
+      />
     </label>
   );
 }

@@ -18,6 +18,7 @@ from lib.backends.audio_backends.base import (
 )
 from lib.backends.audio_profiles import AudioCapabilities, endpoint_profile
 from lib.backends.backend_runtime import SYNC_SUBMIT_TIMEOUT_SECONDS, submit_post
+from lib.backends.http_status_errors import raise_for_status_redacted
 from lib.backends.minimax_shared import minimax_headers, minimax_text_base_url, resolve_minimax_api_key
 from lib.backends.providers import PROVIDER_MINIMAX
 from lib.backends.transport_layer import TransportLayer
@@ -85,7 +86,39 @@ class MiniMaxAudioBackend:
         return endpoint_profile("minimax-tts", self._model)
 
     async def list_voices(self) -> list[VoiceOption]:
-        return list(self.audio_capabilities().voices)
+        async with artifact_http_client(timeout=10.0, transport_layer=self._transport_layer) as client:
+            resp = await client.post(
+                f"{self._base_url}/get_voice",
+                json={"voice_type": "all"},
+                headers=minimax_headers(self._api_key),
+            )
+        raise_for_status_redacted(resp)
+        payload = resp.json()
+        body = payload if isinstance(payload, dict) else {}
+        base = body.get("base_resp")
+        if isinstance(base, dict) and base.get("status_code") not in (None, 0):
+            raise RuntimeError(f"MiniMax get_voice failed status_code={base.get('status_code')}")
+        options: dict[str, VoiceOption] = {}
+        for group in ("voice_cloning", "voice_generation", "system_voice"):
+            items = body.get(group)
+            if not isinstance(items, list):
+                continue
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                voice_id = item.get("voice_id")
+                if not isinstance(voice_id, str) or not voice_id.strip():
+                    continue
+                name = item.get("voice_name") or item.get("name") or voice_id
+                desc = item.get("description")
+                desc_text = (
+                    " / ".join(s.strip() for s in desc if isinstance(s, str) and s.strip())
+                    if isinstance(desc, list)
+                    else (desc.strip() if isinstance(desc, str) and desc.strip() else "")
+                )
+                label = " · ".join(p for p in (str(name).strip() or voice_id, desc_text) if p)
+                options.setdefault(voice_id, VoiceOption(id=voice_id, label=label))
+        return list(options.values()) or list(self.audio_capabilities().voices)
 
     async def synthesize(self, request: AudioSynthesisRequest) -> AudioSynthesisResult:
         self.audio_capabilities().validate_source(request.voice_source, request.speed, request.direction)

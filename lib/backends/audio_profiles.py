@@ -307,7 +307,11 @@ def endpoint_profile(
             return AudioCapabilities(voices=voices_for_model(model), supports_speed=True, speed_bounds=(0.5, 2.0))
         case "grok-tts":
             return AudioCapabilities(
-                voices=GROK_VOICES, supports_speed=True, speed_bounds=(0.7, 1.5), closed_voices=not custom_provider
+                voices=GROK_VOICES,
+                supports_dynamic_voices=True,
+                supports_speed=True,
+                speed_bounds=(0.7, 1.5),
+                closed_voices=not custom_provider,
             )
         case "gemini-tts":
             voices = GEMINI_VOICES if model in _VOICE_MODELS else ()
@@ -316,7 +320,10 @@ def endpoint_profile(
             return AudioCapabilities(voices=ARK_AGENT_PLAN_VOICES, supports_speed=True, speed_bounds=(0.5, 2.0))
         case "minimax-tts":
             return AudioCapabilities(
-                voices=MINIMAX_VOICES if model in _T2A_MODELS else (), supports_speed=True, speed_bounds=(0.5, 2.0)
+                voices=MINIMAX_VOICES if model in _T2A_MODELS else (),
+                supports_dynamic_voices=True,
+                supports_speed=True,
+                speed_bounds=(0.5, 2.0),
             )
         case "openai-tts":
             return AudioCapabilities(

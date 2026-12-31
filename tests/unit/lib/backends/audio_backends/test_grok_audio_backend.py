@@ -144,10 +144,26 @@ async def test_unknown_voice_is_rejected_before_submission(tmp_path: Path):
 async def test_declares_speed_and_the_official_voice_list():
     backend = _backend()
     assert backend.capabilities == {AudioCapability.TEXT_TO_SPEECH, AudioCapability.SPEECH_SPEED}
-    voices = {voice.id: voice.label for voice in await backend.list_voices()}
-    assert len(voices) == 28
-    assert voices["eve"] == "Eve"
-    assert {"ara", "rex", "sal", "leo", "carina", "naksh", "aurora", "liora"} <= set(voices)
+    static = {voice.id: voice.label for voice in backend.audio_capabilities().voices}
+    assert len(static) == 28
+    assert static["eve"] == "Eve"
+    assert {"ara", "rex", "sal", "leo", "carina", "naksh", "aurora", "liora"} <= set(static)
+
+    with capture_http() as router:
+        route = router.get("https://api.x.ai/v1/tts/voices").mock(
+            return_value=httpx2.Response(
+                200,
+                json={
+                    "voices": [
+                        {"voice_id": "eve", "name": "Eve", "description": "Warm and conversational"},
+                        {"voice_id": "leo", "name": "Leo"},
+                    ]
+                },
+            )
+        )
+        dynamic = {voice.id: voice.label for voice in await backend.list_voices()}
+    assert only_request(route).headers["Authorization"] == "Bearer xai-key"
+    assert dynamic == {"eve": "Eve · Warm and conversational", "leo": "Leo"}
 
 
 async def test_read_timeout_is_retried_up_to_three_attempts(tmp_path: Path, poll_clock):
