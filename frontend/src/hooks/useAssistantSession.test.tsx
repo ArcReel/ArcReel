@@ -2,6 +2,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-li
 import { beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { AgentFailureError, API } from "@/api";
 import { apiTransport } from "@/api/transport";
+import { AgentDock } from "@/components/studio/agent/AgentDock";
 import { AgentComposer } from "@/components/studio/agent/AgentComposer";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type {
@@ -87,12 +88,36 @@ describe("useAssistantSession", () => {
         status: "accepted", session_id: "session-1", entry: userEntry(0, "继续写稿"), queued_message: null,
       });
       const { result } = await openSession();
-      await act(async () => {
-        await result.current.sendMessage("继续写稿", undefined, undefined, 2);
+      vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [], provider_groups: [], favorites: [] });
+      const key = "demo:session-1";
+      useAssistantStore.getState().prefillComposerDraft(key, "继续写稿", {
+        reference: { kind: "episode", episode_id: 2 },
+        title: "拆分镜头",
       });
-      expect(send.mock.calls[0][6]).toEqual([{ kind: "episode", episode_id: 2 }]);
+      render(<AgentDock agent={result.current} draftKey={key} currentRef={null} onNewSession={vi.fn()} />);
+      await act(async () => fireEvent.keyDown(screen.getByRole("combobox", { name: "Agent 输入" }), { key: "Enter" }));
+      expect(send.mock.calls[0].slice(6)).toEqual([[{ kind: "episode", episode_id: 2 }], undefined]);
       act(() => FakeSseStream.instances.at(-1)!.emit("session_title", { session_id: "session-1", title: "雨夜" }));
       expect(useAssistantStore.getState().sessions[0].title).toBe("雨夜");
+    });
+
+    it("keeps existing references and files alongside the prefilled episode chip", async () => {
+      mockIdleSession();
+      const { result } = await openSession();
+      const send = vi.spyOn(API, "sendAssistantMessage").mockResolvedValue({
+        status: "accepted", session_id: "session-1", entry: null, queued_message: null,
+      });
+      const key = "demo:session-1";
+      const store = useAssistantStore.getState();
+      const episode = { kind: "episode", episode_id: 2 } as const;
+      const asset = { kind: "asset", asset_type: "scene", asset_id: "车站" } as const;
+      const files = [{ attachment_id: "clip" }];
+      store.setComposerReference(key, asset);
+      store.prefillComposerDraft(key, "保留对白", { reference: episode });
+      await act(async () => { expect(await result.current.sendMessage("保留对白", files, key)).toBe(true); });
+      expect(send).toHaveBeenCalledExactlyOnceWith("demo", "保留对白", "session-1", files,
+        expect.any(String), undefined, [asset, episode], undefined);
+      expect(useAssistantStore.getState().composerDrafts[key]).toBeUndefined();
     });
 
     it("uses the preset title immediately when sending an authoring request", async () => {
@@ -299,6 +324,70 @@ describe("useAssistantSession", () => {
   });
 
   describe("sending messages and status ordering", () => {
+    it("retries the edited authoring draft and migrates only unsent text to the new session", async () => {
+      mockIdleSession();
+      vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [], provider_groups: [], favorites: [] });
+      const { result } = await openSession();
+      const receipt = createDeferred<AcceptedMessageResponse>();
+      const send = vi.spyOn(API, "sendAssistantMessage").mockRejectedValueOnce(new Error("offline"))
+        .mockReturnValueOnce(receipt.promise).mockResolvedValue({
+          status: "accepted", session_id: "created", entry: null, queued_message: null,
+        });
+      const store = useAssistantStore.getState();
+      act(() => {
+        result.current.createNewSession();
+        store.prefillComposerDraft("demo:draft", "写稿", {
+          reference: { kind: "episode", episode_id: 2 },
+          title: "第 2 集拆分镜头",
+        });
+      });
+      const dock = (key: string) => <AgentDock agent={result.current} draftKey={key} currentRef={null} onNewSession={vi.fn()} />;
+      const panel = render(dock("demo:draft"));
+      const input = screen.getByRole("combobox", { name: "Agent 输入" });
+      fireEvent.change(input, { target: { value: "写稿，保留对白" } });
+      await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
+      expect(input).toHaveValue("写稿，保留对白");
+      fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(send.mock.calls[0]).toEqual(send.mock.calls[1]);
+      expect(send).toHaveBeenLastCalledWith("demo", "写稿，保留对白", null, undefined, expect.any(String),
+        undefined, [{ kind: "episode", episode_id: 2 }], "第 2 集拆分镜头");
+      act(() => store.setInput("下一条"));
+      await act(async () => receipt.resolve({ status: "accepted", session_id: "created", entry: null, queued_message: null }));
+      panel.rerender(dock("demo:created"));
+      expect(input).toHaveValue("下一条");
+      expect(useAssistantStore.getState().sessions[0]).toMatchObject({ episode_id: 2, title: "第 2 集拆分镜头" });
+      await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
+      expect(send).toHaveBeenLastCalledWith("demo", "下一条", "created", undefined, expect.any(String), undefined, [], undefined);
+    });
+
+    it("clears the preset new-session title when the draft is emptied", async () => {
+      mockIdleSession();
+      vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [], provider_groups: [], favorites: [] });
+      const { result } = renderHook(() => useAssistantSession("demo"));
+      const send = vi.spyOn(API, "sendAssistantMessage").mockResolvedValue({
+        status: "accepted", session_id: "session-1", entry: null, queued_message: null,
+      });
+      const store = useAssistantStore.getState();
+      const key = "demo:draft";
+      act(() => {
+        result.current.createNewSession();
+        store.prefillComposerDraft(key, "草稿", {
+          reference: { kind: "episode", episode_id: 1 },
+          title: "拆分镜头",
+        });
+      });
+      store.setComposerDraft(key, "  \n");
+      store.removeComposerReference(key, { kind: "episode", episode_id: 1 });
+      store.setComposerDraft(key, "普通消息");
+      expect(useAssistantStore.getState().composerDrafts[key].title).toBeUndefined();
+      render(<AgentDock agent={result.current} draftKey={key} currentRef={null} onNewSession={vi.fn()} />);
+      const input = screen.getByRole("combobox", { name: "Agent 输入" });
+      expect(input).toHaveValue("普通消息");
+      await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
+      expect(send.mock.calls[0].slice(6)).toEqual([[], undefined]);
+    });
+
     it.each([
       ["demo:session-1", true, "", ""],
       ["demo:session-1", true, "后来追加", "后来追加"],
@@ -684,12 +773,12 @@ describe("useAssistantSession", () => {
       await waitFor(() => expect(useAssistantStore.getState().currentSessionId).toBe("session-1"));
 
       await act(async () => {
-        await result.current.switchSession("session-2");
+        expect(await result.current.switchSession("session-2")).toBe(false);
       });
       expect(useAssistantStore.getState().error).toBe("会话内容加载失败，请重新选择该会话重试");
 
       await act(async () => {
-        await result.current.switchSession("session-2");
+        expect(await result.current.switchSession("session-2")).toBe(true);
       });
       expect(useAssistantStore.getState().turns).toHaveLength(1);
       expect(useAssistantStore.getState().error).toBeNull();

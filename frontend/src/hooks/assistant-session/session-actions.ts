@@ -168,7 +168,8 @@ export function createAssistantSessionActions(deps: {
           undefined,
           title,
         );
-        newSession.episode_id = episodeId ?? null;
+        const refEpisodes = new Set(references.flatMap(ref => ref.kind === "asset" ? [] : [ref.episode_id]));
+        newSession.episode_id = episodeId ?? (refEpisodes.size === 1 ? [...refEpisodes][0] : null);
         store.getState().setCurrentSessionId(returnedSessionId);
         // 首轮活动可能早于发送回执，侧栏已读到的会话和待确认状态优先。
         const { sessions, sessionActivities } = store.getState();

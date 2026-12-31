@@ -107,6 +107,7 @@ export function AgentComposer({
   const [feedback, setFeedback] = useState({ id: feedbackId, text: "" });
   if (feedback.id !== feedbackId) setFeedback({ id: feedbackId, text: "" });
   const draftText = useAssistantStore((s) => s.composerDrafts[draftKey]?.text ?? "");
+  const focusSeq = useAssistantStore((s) => (s.composerFocus?.key === draftKey ? s.composerFocus.seq : 0));
   const text = feedbackId ? feedback.text : draftText;
   const setText = useCallback((value: string) => useAssistantStore.getState().setComposerDraft(draftKey, value), [draftKey]);
   const [isDragOver, setIsDragOver] = useState(false);
@@ -217,6 +218,19 @@ export function AgentComposer({
   }, [canSend, closeSlash, count, media, removeMedia, feedbackId, onFeedback, images, invalidatePendingTranscodes, onSend, removeImages, text]);
 
   useImperativeHandle(ref, () => ({ send }), [send]);
+
+  const focusedSeq = useRef(0);
+  useEffect(() => {
+    if (!focusSeq || focusSeq === focusedSeq.current || disabled || feedbackId || questionPending) return;
+    const frame = requestAnimationFrame(() => {
+      const node = textareaRef.current;
+      if (!node || useAssistantStore.getState().composerFocus?.key !== draftKey) return;
+      node.focus();
+      node.setSelectionRange(node.value.length, node.value.length);
+      focusedSeq.current = focusSeq;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [disabled, draftKey, feedbackId, focusSeq, questionPending]);
 
   // 挂载前和发送期间的预填都追加到所属草稿，保留尚未发送的内容。
   useEffect(() => {

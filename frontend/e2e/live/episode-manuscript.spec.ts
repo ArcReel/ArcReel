@@ -17,9 +17,15 @@ test("原文选段建镜后保留本地草稿，核对另一窗口的修订再�
   });
   const sent = page.waitForRequest(req => req.url().endsWith("/sessions/send") && req.method() === "POST");
   await click("生成脚本");
-  expect((await sent).postDataJSON()).toMatchObject({ content: expect.stringContaining("第 1 集原文") });
   const composer = page.locator("[data-agent-composer]");
+  await expect(composer).toHaveValue("请根据第 1 集原文拆分镜头，保留已写好的镜头。");
   await expect(composer).toBeFocused();
+  await page.keyboard.press("Enter");
+  expect((await sent).postDataJSON()).toMatchObject({
+    content: "请根据第 1 集原文拆分镜头，保留已写好的镜头。",
+    references: [{ kind: "episode", episode_id: 1 }],
+    title: "第 1 集拆分镜头",
+  });
   await expect(page.getByTestId("studio-agent").getByText(/Agent reply: 请根据第 1 集原文/)).toBeVisible();
   await page.goto(`/app/studio/${name}/episodes/1/script`);
   await click("原文");
@@ -236,7 +242,7 @@ test("整本续切只复制选定原文，保留出处和后续进度", async ({
   await expect(stage.locator(".paper")).toContainText("星光。");
 });
 
-test("故事设定和风格提炼独立生成，只有辅助切分向项目会话发送消息", async ({ page, request }) => {
+test("故事设定和风格提炼独立生成，辅助切分可在发送前追加要求", async ({ page, request }) => {
   const name = "live-agent-authoring";
   const project = `/api/v1/projects/${name}`;
   await expect(await request.post("/api/v1/onboarding/seen", { data: {} })).toBeOK();
@@ -265,8 +271,13 @@ test("故事设定和风格提炼独立生成，只有辅助切分向项目会�
   await expect(page.getByTestId("studio-sidebar").getByText("还没有会话")).toBeVisible();
 
   await stage.getByRole("button", { name: "辅助切分" }).click();
-  await expect(page.getByTestId("studio-agent").getByText(/Agent reply: .*剩余整本原文/)).toBeVisible();
-  await expect(page.locator("[data-agent-composer]")).toBeFocused();
+  const composer = page.locator("[data-agent-composer]");
+  await expect(composer).toHaveValue(/剩余整本原文/);
+  await expect(composer).toBeFocused();
+  expect(sent).toHaveLength(0);
+  await page.keyboard.insertText("每集保留悬念。");
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect(page.getByTestId("studio-agent").getByText(/Agent reply: .*剩余整本原文.*每集保留悬念。/)).toBeVisible();
   await page.getByRole("button", { name: "关闭 Agent 面板" }).click();
 
   await page.getByRole("button", { name: "项目设置" }).click();
@@ -299,5 +310,6 @@ test("故事设定和风格提炼独立生成，只有辅助切分向项目会�
   expect(saved.style_image).toBeUndefined();
   expect(saved.style_description).toBe("细腻的纸张纹理\n蓝灰色水彩");
   await expect(page.locator("[data-agent-composer]")).not.toBeVisible();
-  expect(sent).toMatchObject([{ content: expect.stringContaining("剩余整本原文") }]);
+  expect(sent).toMatchObject([{ content: expect.stringMatching(/剩余整本原文.*每集保留悬念。$/), title: "切分剩余原文" }]);
+  expect(sent[0]).not.toHaveProperty("references");
 });

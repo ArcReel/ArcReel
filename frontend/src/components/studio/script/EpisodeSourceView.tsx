@@ -134,7 +134,7 @@ export default function EpisodeSourceView() {
               <Button size="sm" disabled={dirty || !canEdit} onClick={() => void begin(at(items.length - 1), selection, selectionEnd)}>
                 {t("script_from_source")}
               </Button>
-              <Button size="sm" variant="outline" disabled={dirty || longPassage || author.pending} onClick={() => askAgent(selection)}>{t("source_send")}</Button>
+              <Button size="sm" variant="outline" disabled={dirty || !canEdit || longPassage || author.pending} onClick={() => askAgent(selection)}>{t("source_send")}</Button>
               <Button size="sm" variant="ghost" disabled={dirty} onClick={() => setPatch({ old_text: selection, new_text: selection })}>{t("source_replace")}</Button>
             </div>}
           </ShotPresence>}

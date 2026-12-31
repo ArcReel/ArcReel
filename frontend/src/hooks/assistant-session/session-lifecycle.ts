@@ -36,7 +36,7 @@ export interface AssistantSessionLifecycle {
   getProjectSignal: () => AbortSignal | undefined;
   createNewSession: (projectName: string | null) => void;
   retrySessionList: (projectName: string | null, t: TFunction<"dashboard">) => Promise<void>;
-  switchSession: (projectName: string | null, sessionId: string, t: TFunction<"dashboard">) => Promise<void>;
+  switchSession: (projectName: string | null, sessionId: string, t: TFunction<"dashboard">) => Promise<boolean>;
   deleteSession: (projectName: string | null, sessionId: string, t: TFunction<"dashboard">) => Promise<boolean>;
 }
 
@@ -368,8 +368,8 @@ export function createAssistantSessionLifecycle(deps: {
   };
 
   const switchSession = async (projectName: string | null, sessionId: string, t: TFunction<"dashboard">) => {
-    if (!projectName) return;
-    if (store.getState().currentSessionId === sessionId && loadedSessionId === sessionId) return;
+    if (!projectName) return false;
+    if (store.getState().currentSessionId === sessionId && loadedSessionId === sessionId) return true;
 
     invalidateSession();
     const signal = beginSessionLoad(projectName);
@@ -381,16 +381,18 @@ export function createAssistantSessionLifecycle(deps: {
     store.getState().setError(null);
     store.getState().setMessagesLoading(true);
 
-
     loadedSessionId = null;
     try {
       await loadSession(projectName, sessionId, { signal });
-      if (!signal.aborted) loadedSessionId = sessionId;
+      if (signal.aborted) return false;
+      loadedSessionId = sessionId;
+      return true;
     } catch (err) {
       if (!signal.aborted) {
         reportNonAbortError("assistant-session:switch", err, signal);
         store.getState().setError(t("session_load_failed"));
       }
+      return false;
     } finally {
       if (!signal.aborted) store.getState().setMessagesLoading(false);
     }
