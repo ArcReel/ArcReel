@@ -3,7 +3,7 @@
 from typing import Any
 
 import pytest
-from definition_factories import custom_endpoint_definition
+from definition_factories import custom_endpoint_definition, image_endpoint_definition
 
 from arcreel_market_core.endpoint_definition import (
     DefinitionDiagnostics,
@@ -84,6 +84,43 @@ def _full_featured() -> dict[str, Any]:
         "extract": {"video_url": [{"path": "$.data.result_json", "json_decode": True, "then": ["$.download_url"]}]},
     }
     return definition
+
+
+def test_video_exclusions_accept_slot_groups_and_reject_unavailable_inputs():
+    definition = _full_featured()
+    definition["capabilities"]["exclusive_inputs"] = [
+        ["first_frame", "reference_images"],
+        ["first_frame", "last_frame", "reference_images"],
+    ]
+    assert validate_definition(definition).valid
+
+    definition["capabilities"]["exclusive_inputs"] = [["first_frame", "reference_audio"]]
+    assert ("capabilities.exclusive_inputs[0][1]", "capability_incoherent") in _codes(validate_definition(definition))
+
+    image = image_endpoint_definition()
+    image["capabilities"]["exclusive_inputs"] = []
+    assert ("capabilities.exclusive_inputs", "media_type_field_not_allowed") in _codes(validate_definition(image))
+
+
+@pytest.mark.parametrize(
+    "groups",
+    [
+        "first_frame",
+        ["first_frame", "last_frame"],
+        [[]],
+        [["first_frame"]],
+        [["first_frame", "first_frame"]],
+        [["start_image", "reference_images"]],
+        [["first_frame", "reference_audio_files"]],
+        [["text_to_video", "last_frame"]],
+    ],
+)
+def test_invalid_exclusive_inputs_are_located_in_capabilities(groups):
+    definition = _full_featured()
+    definition["capabilities"]["exclusive_inputs"] = groups
+    errors = validate_definition(definition).errors
+    assert errors
+    assert all(issue.path.startswith("capabilities.exclusive_inputs") for issue in errors)
 
 
 class TestAcceptedDefinitions:

@@ -9,7 +9,7 @@
 ```json
 {
   "kind": "declarative",
-  "schema_version": "1.2.0",
+  "schema_version": "1.3.0",
   "meta": {"name": "Demo Video", "author": "user", "version": "1.0.0"},
   "auth": {"headers": {"Authorization": "Bearer {{ api_key }}"}},
   "submit": {
@@ -47,6 +47,9 @@
 - 素材在 `inputs` 声明，`source` 取 `start_image`、`end_image`、`reference_images` 或
   `reference_audio_files`，`encoding` 取 `data_uri` 或 `base64`。列表素材用 `$each` 展开；可选对象
   用 `$when` 守卫。`capabilities` 必须与 submit 实际引用的素材双向一致。
+- 视频端点可用 `capabilities.exclusive_inputs` 列出禁止同时传入的组合。每组至少包含两个不同且已启用的槽位，
+  可选 `first_frame`、`last_frame`、`reference_images`、`reference_audio`。只有整组同时出现才冲突。
+  例如首帧、尾帧各自与参考音频互斥时，写 `[["first_frame", "reference_audio"], ["last_frame", "reference_audio"]]`。
 - `enum_maps` 把 ArcReel 参数值映射到供应商值；`defaults` 只为可选参数填 ArcReel 侧缺省值。
 - `extract` 是按优先级排列的 JSONPath 数组。路径从 `$` 开始，只用 child segment 与简单过滤；
   不用递归下降、联合、带 step 的切片或函数。响应字段包含 JSON 字符串时使用
