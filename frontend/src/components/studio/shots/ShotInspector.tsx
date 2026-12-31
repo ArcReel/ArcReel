@@ -308,9 +308,9 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
 
   return (
     <TargetCatalog>
-      <div className="shot-inspector-body relative min-h-0 flex-1 overflow-y-auto p-3 max-md:overscroll-contain max-md:wrap-anywhere">
+      <div className="shot-inspector-body relative flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 max-md:overscroll-contain max-md:wrap-anywhere">
         {outside && (
-          <div role="status" data-testid="shot-filtered-out" className="mb-3 space-y-2 rounded-xl bg-warn/10 p-3 text-sm text-warn">
+          <div role="status" data-testid="shot-filtered-out" className="space-y-2 rounded-xl bg-warn/10 p-3 text-sm text-warn">
             <p>{t("shots_filtered_out")}</p>
             <div className="flex flex-wrap gap-2">
               {visible.length > 0 && (
@@ -330,7 +330,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
             stageVisible={!view.grid && !shot.image && shotPreviewMode(view.preview, shot) === "image" && !hasShotTaskOverlay(shot)} />
         )}
         {draft?.notice && (
-          <div role="alert" className="mb-3 space-y-2 rounded-xl bg-warn/10 p-3 text-sm wrap-anywhere">
+          <div role="alert" className="space-y-2 rounded-xl bg-warn/10 p-3 text-sm wrap-anywhere">
             <p>{draft.notice}</p>
             {draft.written !== undefined && (
               <Button size="sm" variant="outline" onClick={() => void reloadShotDraft(target)}>{t("common:refresh")}</Button>
@@ -351,7 +351,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
           </div>
         )}
         {!inlineId && view.selecting && (
-          <p className="mb-3 w-fit rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
+          <p className="w-fit rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
             {t("shots_only_this")}
           </p>
         )}
@@ -359,7 +359,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
           image={inlineId && needsBoard ? modelSetup(value.image_model || defaultImage, options?.image_backends) : undefined}
           video={needsBoard ? undefined : modelMeta.videoSetup} />}
         {inlineId ? (
-          <div className="space-y-3 px-2 py-1">
+          <div className="flex flex-col gap-3 px-2 py-1">
             <div className="flex flex-wrap items-center gap-1 empty:hidden">
               {needsBoard && <MediaScoreBadge evaluation={shot.flags?.find(item => item.resource_type === "storyboards")} prefix={t("shots_preview_image")} />}
               {(!needsBoard || shot.video) && <MediaScoreBadge evaluation={shot.flags?.find(item => item.resource_type === (reference ? "reference_videos" : "videos"))} prefix={t("shots_preview_video")} />}

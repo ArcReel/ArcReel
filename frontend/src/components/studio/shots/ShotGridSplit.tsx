@@ -119,7 +119,7 @@ export function ShotGridSplit({ shot, shots, disabled, stage, stageVisible, chil
   return <>
     {stage && latest && review(latest, true)}
     {!stage && !stageVisible && latest && (
-      <div data-testid="shot-grid-pending" className="mb-3 flex items-center justify-between gap-2 rounded-xl bg-primary/5 p-2 text-sm">
+      <div data-testid="shot-grid-pending" className="flex items-center justify-between gap-2 rounded-xl bg-primary/5 p-2 text-sm">
         <p className="flex min-w-0 items-center gap-1.5 font-medium">
           <LayoutGrid aria-hidden className="size-4 shrink-0" />
           <span className="truncate" title={status}>{status}</span>

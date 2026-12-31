@@ -34,8 +34,9 @@ export default function EpisodeSourceView() {
     else if (base && !busy && !stale && !draft) setIncoming(input);
   }
   return (
-    <fieldset disabled={busy || stale || !!draft} className="@container min-h-full min-w-0 space-y-2 p-2"
+    <fieldset disabled={busy || stale || !!draft} className="contents"
       onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); receive(e.dataTransfer.files[0]); }}>
+      <div className="@container flex min-h-full min-w-0 flex-col gap-2 p-2">
       {incoming && <Suspense><SourceImportDialog file={incoming} episode={episode}
         confirm={() => void preview(incoming)} close={() => setIncoming(undefined)} /></Suspense>}
       {message && (
@@ -118,7 +119,7 @@ export default function EpisodeSourceView() {
                   </DropdownMenuContent>
                 </DropdownMenu>
               </>} />}
-          {patch ? <div className="glass-surface sticky bottom-2 grid gap-2 rounded-xl p-3 text-sm">
+          {patch ? <div className="glass-surface sticky bottom-2 mt-auto grid gap-2 rounded-xl p-3 text-sm">
             <label className="max-h-40 overflow-auto wrap-anywhere">
               {t("source_replace")} · {patch.old_text}
               <Textarea value={patch.new_text} onChange={event => setPatch({ ...patch, new_text: event.target.value })}/>
@@ -127,8 +128,8 @@ export default function EpisodeSourceView() {
               <Button size="sm" variant="ghost" onClick={() => { load(latest ?? base); setMessage(""); }}>{t("common:cancel")}</Button>
               <Button size="sm" disabled={!!latest} onClick={() => void save()}>{t("common:save")}</Button>
             </div>
-          </div> : <ShotPresence className="shot-status sticky bottom-2">
-            {!edit && !!selection.trim() && <div className="glass-surface flex flex-wrap gap-1.5 rounded-xl p-2">
+          </div> : <ShotPresence className="shot-status sticky bottom-2 mx-auto mt-auto w-fit max-w-full">
+            {!edit && !!selection.trim() && <div className="glass-surface flex flex-wrap items-center gap-1.5 rounded-xl p-1.5">
               {dirty && <p className="basis-full text-xs">{t("shot_detail_save_first")}</p>}
               {longPassage && <p className="basis-full text-xs">{t("source_agent_limit", { limit: AGENT_PASSAGE_LIMIT })}</p>}
               <Button size="sm" disabled={dirty || !canEdit} onClick={() => void begin(at(items.length - 1), selection, selectionEnd)}>
@@ -140,6 +141,7 @@ export default function EpisodeSourceView() {
           </ShotPresence>}
         </>
       )}
+      </div>
     </fieldset>
   );
 }
