@@ -103,3 +103,23 @@ def test_release_workflows_format_release_notes_in_order() -> None:
         if "scripts/format_release_notes.py" in s.get("run", "") and "--assets-dir release" in s.get("run", "")
     )
     assert checkout_idx < download_idx < upload_idx < format_idx
+
+
+def test_desktop_automatic_updates_use_latest_stable_tag() -> None:
+    steps = yaml.safe_load((_GITHUB / "workflows/desktop-release.yml").read_text())["jobs"]["publish-r2"]["steps"]
+    checkout = next(s for s in steps if s.get("uses", "").startswith("actions/checkout@"))
+    assert checkout["with"]["fetch-depth"] == 0
+    guard = next(s for s in steps if "is-latest-stable.sh" in s.get("run", ""))
+    publish = next(s for s in steps if "aws s3 cp" in s.get("run", ""))
+    assert steps.index(guard) < steps.index(publish)
+    assert "steps.version_guard.outputs.is_latest == 'true'" in publish["if"]
+    assert "inputs.publish_r2" in publish["if"]
+
+
+def test_ci_covers_lint_and_image_inputs() -> None:
+    action = yaml.safe_load((_GITHUB / "actions/domain-filter/action.yml").read_text())
+    filters = yaml.safe_load(next(s for s in action["runs"]["steps"] if s.get("id") == "filter")["with"]["filters"])
+    assert ".pre-commit-config.yaml" in filters["workflow"]
+    edge = yaml.safe_load((_GITHUB / "workflows/docker-edge.yml").read_text())
+    for paths in (filters["docker"], edge[True]["push"]["paths"]):
+        assert {"LICENSE", "NOTICE", "LICENSES/**"} <= set(paths)

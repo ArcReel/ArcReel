@@ -67,6 +67,10 @@ coverage.xml
 
 claude_data/
 
+deploy/**/codex_data/
+deploy/**/gemini_data/
+deploy/**/pi_data/
+
 deploy/.env
 deploy/projects/
 deploy/vertex_keys/
