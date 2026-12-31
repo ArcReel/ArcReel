@@ -526,8 +526,15 @@ async def get_audio_backend_voices(project_name: str, _t: Translator):
         "model": audio.backend_model,
         "supported_voice_sources": sorted(audio.capabilities.supported_voice_sources),
         "supports_direction": audio.capabilities.supports_direction,
+        "closed_voices": audio.capabilities.closed_voices,
+        "voices_unavailable": audio.voices_unavailable,
         "voices": [
-            {"id": v.id, "label": v.label if audio.capabilities.supports_dynamic_voices else _t(v.label)}
+            {
+                "id": v.id,
+                "label": _t(v.label)
+                if (not audio.capabilities.supports_dynamic_voices or audio.voices_unavailable)
+                else v.label,
+            }
             for v in audio.voices
         ],
     }

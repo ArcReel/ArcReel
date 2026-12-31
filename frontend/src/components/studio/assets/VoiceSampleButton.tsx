@@ -6,6 +6,7 @@ import { API } from "@/api";
 import type { VoiceSampleSelection } from "@/api/generation";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
   Dialog,
   DialogBody,
@@ -61,6 +62,7 @@ export function VoiceSampleButton({
   const [description, setDescription] = useState("");
   const [reference, setReference] = useState<File | null>(null);
   const [canDirect, setCanDirect] = useState(false);
+  const [closedVoices, setClosedVoices] = useState(false);
   const [direction, setDirection] = useState("");
   const styleOnOpen = useRef("");
   const [text, setText] = useState("");
@@ -100,6 +102,7 @@ export function VoiceSampleButton({
         const kinds = res.supported_voice_sources ?? ["preset"];
         setSources(kinds);
         setCanDirect(!!res.supports_direction);
+        setClosedVoices(!!res.closed_voices);
         setMode(kinds.includes("design") && styleOnOpen.current ? "design" : "preset");
         setVoices(res.voices);
         setSelectedVoice((prev) => prev || res.voices[0]?.id || "");
@@ -127,6 +130,7 @@ export function VoiceSampleButton({
     setMode("preset");
     setSources([]);
     setCanDirect(false);
+    setClosedVoices(false);
     setDirection("");
     setReference(null);
     setVoices([]);
@@ -219,7 +223,7 @@ export function VoiceSampleButton({
     ? t("voice_sample_voice_loading")
     : voices.length === 0
       ? t("voice_sample_no_voices")
-      : t("voice_sample_voice_hint");
+      : t(closedVoices ? "narration_voice_hint_closed" : "project_narration_voice_hint_with_voices");
   const locked = generating || confirming;
 
   return (
@@ -251,27 +255,21 @@ export function VoiceSampleButton({
             ) : (
               <div className="flex flex-col gap-4">
                 {sources.includes("design") && (
-                  <div className="flex flex-wrap gap-1 rounded-lg bg-muted p-1">
-                    {(["design", "preset", "reference"] as const).filter((kind) => sources.includes(kind)).map((kind) => (
-                      <Button
-                        key={kind}
-                        size="sm"
-                        className="flex-1"
-                        variant={mode === kind ? "outline" : "ghost"}
-                        aria-pressed={mode === kind}
-                        disabled={locked}
-                        onClick={() => {
-                          if (mode === kind) return;
-                          setMode(kind);
-                          setReference(null);
-                          setTaskId(null);
-                          setIsPreviewPlaying(false);
-                        }}
-                      >
-                        {t(`voice_sample_${kind}`)}
-                      </Button>
-                    ))}
-                  </div>
+                  <SegmentedControl<"design" | "preset" | "reference">
+                    label={t("voice_sample_modal_title")}
+                    className="w-full"
+                    value={mode}
+                    options={(["design", "preset", "reference"] as const)
+                      .filter((kind) => sources.includes(kind))
+                      .map((kind) => ({ value: kind, label: t(`voice_sample_${kind}`), disabled: locked }))}
+                    onChange={(kind) => {
+                      if (mode === kind) return;
+                      setMode(kind);
+                      setReference(null);
+                      setTaskId(null);
+                      setIsPreviewPlaying(false);
+                    }}
+                  />
                 )}
                 {mode === "design" ? (
                   <div className="flex flex-col gap-1.5">
@@ -314,6 +312,7 @@ export function VoiceSampleButton({
                       value={selectedVoice}
                       onChange={handleVoiceChange}
                       voices={voices}
+                      closedVoices={closedVoices}
                       loading={voicesLoading}
                       disabled={voicesLoading || locked}
                       aria-describedby={`${voiceFieldId}-hint`}

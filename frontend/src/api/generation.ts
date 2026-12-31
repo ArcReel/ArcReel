@@ -69,6 +69,7 @@ export const generationApi = {
     model: string | null;
     supported_voice_sources?: VoiceSourceKind[];
     supports_direction?: boolean;
+    closed_voices?: boolean;
     voices: { id: string; label: string }[];
   }> {
     return apiTransport.request(`/projects/${encodeURIComponent(projectName)}/audio-backend/voices`, {

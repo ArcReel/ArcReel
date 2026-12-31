@@ -494,9 +494,16 @@ async def _resolve_audio_capabilities(
         "capabilities": sorted(cap.value for cap in backend.capabilities),
         "supported_voice_sources": sorted(profile.supported_voice_sources),
         "supports_direction": profile.supports_direction,
+        "closed_voices": profile.closed_voices,
         "voices_unavailable": voices_unavailable,
         "voices": [
-            {"id": v.id, "label": v.label if profile.supports_dynamic_voices else i18n_message(v.label)} for v in voices
+            {
+                "id": v.id,
+                "label": i18n_message(v.label)
+                if (not profile.supports_dynamic_voices or voices_unavailable)
+                else v.label,
+            }
+            for v in voices
         ],
         **base,
     }

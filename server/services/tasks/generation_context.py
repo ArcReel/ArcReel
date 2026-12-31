@@ -266,6 +266,7 @@ class AudioLaneResult:
     backend_model: str
     voices: tuple[VoiceOption, ...]
     capabilities: AudioCapabilities = field(default_factory=AudioCapabilities)
+    voices_unavailable: bool = False
 
 
 def _lane_not_declared(lane: str, request_hint: str) -> RuntimeError:
@@ -481,14 +482,16 @@ async def resolve_generation_context(
             audio_backend = await _audio_backend_for_target(audio_target)
             profile = audio_backend.audio_capabilities()
             voices = profile.voices
+            voices_unavailable = False
             if audio.include_voices:
-                voices, _ = await voice_options(audio_backend, profile)
+                voices, voices_unavailable = await voice_options(audio_backend, profile)
             audio_result = AudioLaneResult(
                 provider_model=ProviderModel(audio_target.provider_id, audio_target.model_id),
                 backend_name=audio_backend.name,
                 backend_model=audio_backend.model,
                 voices=voices,
                 capabilities=profile,
+                voices_unavailable=voices_unavailable,
             )
 
     if image_target is not None and image_provider_model is not None:
