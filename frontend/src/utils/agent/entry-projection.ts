@@ -234,6 +234,7 @@ export function createTimelineProjector(): TimelineProjector {
       }
     }
     site.block.is_error = Boolean(entry.is_error);
+    if (entry.timestamp && site.turn === site.fold.cursor) site.turn.timestamp = entry.timestamp;
     touch(site.fold, site.turn);
   }
 
@@ -304,6 +305,7 @@ export function createTimelineProjector(): TimelineProjector {
       let turn: InternalTurn;
       if (fold.cursor && fold.cursor.type === "assistant") {
         fold.cursor.content.push(...blocks);
+        if (entry.timestamp) fold.cursor.timestamp = entry.timestamp;
         turn = fold.cursor;
         touch(fold, turn);
       } else {

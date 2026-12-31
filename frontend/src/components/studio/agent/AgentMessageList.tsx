@@ -1,4 +1,4 @@
-import { memo, useCallback, useState, useImperativeHandle, useMemo, type Ref } from "react";
+import { memo, useCallback, useEffect, useState, useImperativeHandle, useMemo, type Ref } from "react";
 import { AgentEmptyState } from "./AgentEmptyState";
 import { useTranslation } from "react-i18next";
 import type { MessageAttachment, TimelineEntry } from "@/types";
@@ -15,15 +15,11 @@ import {
 import { hasActiveQueuedMessages, useAssistantStore } from "@/stores/assistant-store";
 import { AgentFailureCard } from "./AgentFailureCard";
 import { ArrivedFailuresContext } from "./arrived-failures";
-import {
-  buildTailDisplayItems,
-  draftContainsPlan,
-  splitCommittedDisplayItems,
-  type DisplayItem,
-  type SplitCommittedItems,
-} from "./model/display-items";
-import { CodeBlockFocusDelegatedContext, useKeepCodeBlockFocus } from "./model/StreamMarkdown";
-import { MessageRow } from "./MessageRow";
+import { buildTimelineTail, splitCommittedRows, type CommittedTimeline, type TimelineRow } from "./model/timeline-rows";
+import { CodeBlockFocusDelegatedContext, preloadStreamMarkdown, useKeepCodeBlockFocus } from "./model/StreamMarkdown";
+import { AssistantTextRow, MessageRow } from "./MessageRow";
+import { ContentBlockRenderer } from "./ContentBlockRenderer";
+import { ThinkingTimelineRow, TimelineWorkRow, WorkingTimelineRow } from "./TimelineWorkRows";
 import { canEditUserTurn } from "./model/utils";
 
 
@@ -46,8 +42,12 @@ export function AgentMessageList(props: AgentMessageListProps) {
 }
 
 interface MessageListRowsProps {
-  committed: SplitCommittedItems;
-  arrived: ReadonlySet<string>;
+  committed: CommittedTimeline;
+  active: boolean;
+  startedAtMs: number | null;
+  settledDurations: Record<string, number>;
+  expandedWorkGroups: ReadonlySet<string>;
+  setGroupOpen: (key: string, open: boolean) => void;
   editingTurnUuid: string | null;
   sending: boolean;
   hasPendingQuestion: boolean;
@@ -57,36 +57,54 @@ interface MessageListRowsProps {
   onSubmitEdit?: (turnUuid: string, text: string, files: MessageAttachment[]) => void;
 }
 
-function renderRow(
-  { key, turn, streaming }: DisplayItem,
-  {
-    arrived,
-    editingTurnUuid,
-    sending,
-    hasPendingQuestion,
-    hasQueuedMessages,
-    onStartEdit,
-    onCancelEdit,
-    onSubmitEdit,
-  }: MessageListRowsProps,
-) {
-  const isEditing = Boolean(turn.uuid) && turn.uuid === editingTurnUuid;
+function renderContent(row: TimelineRow, props: MessageListRowsProps) {
+  switch (row.kind) {
+    case "user": {
+      const { turn } = row;
+      const editing = Boolean(turn.uuid) && turn.uuid === props.editingTurnUuid;
+      return (
+        <MessageRow
+          turn={turn}
+          editable={Boolean(props.onSubmitEdit) && canEditUserTurn(turn, {
+            hasPendingQuestion: props.hasPendingQuestion, isSending: props.sending, hasQueuedMessages: props.hasQueuedMessages,
+          })}
+          editing={editing}
+          submitting={editing && props.sending}
+          onStartEdit={props.onStartEdit}
+          onCancelEdit={props.onCancelEdit}
+          onSubmitEdit={props.onSubmitEdit}
+        />
+      );
+    }
+    case "assistant-text": return <AssistantTextRow row={row} />;
+    case "working": return <WorkingTimelineRow startedAtMs={row.startedAtMs} />;
+    case "thinking": return <ThinkingTimelineRow />;
+    case "turn-fold":
+    case "work-single":
+    case "work-live":
+    case "work-group": {
+      const groupKey = row.kind === "work-single" ? row.key : row.groupKey;
+      return (
+        <TimelineWorkRow
+          row={row}
+          observedMs={row.kind === "turn-fold" ? props.settledDurations[row.anchor] : undefined}
+          open={props.expandedWorkGroups.has(groupKey)}
+          onOpenChange={open => props.setGroupOpen(groupKey, open)}
+        />
+      );
+    }
+    case "system": return <ContentBlockRenderer block={row.block} index={row.index} announce={row.announce} />;
+    case "subagent": return <ContentBlockRenderer block={row.block} index={row.index} />;
+    case "inline-block": return <ContentBlockRenderer block={row.block} index={row.index} streaming={row.streaming} />;
+  }
+}
+
+const spacing = { work: "pb-1", tight: "pb-2", turn: "pb-4" };
+
+function renderRow(row: TimelineRow, props: MessageListRowsProps) {
   return (
-    <MessageScrollerItem key={key} messageId={key}>
-      <MessageRow
-        turn={turn}
-        streaming={streaming}
-        announce={turn.uuid !== undefined && arrived.has(turn.uuid)}
-        editable={
-          Boolean(onSubmitEdit) &&
-          canEditUserTurn(turn, { hasPendingQuestion, isSending: sending, hasQueuedMessages })
-        }
-        editing={isEditing}
-        submitting={isEditing && sending}
-        onStartEdit={onStartEdit}
-        onCancelEdit={onCancelEdit}
-        onSubmitEdit={onSubmitEdit}
-      />
+    <MessageScrollerItem key={row.key} messageId={row.key} className={spacing[row.spacing]}>
+      {renderContent(row, props)}
     </MessageScrollerItem>
   );
 }
@@ -96,10 +114,37 @@ const MessageListRows = memo(MessageListRowsBody);
 function MessageListRowsBody(props: MessageListRowsProps) {
   const draftTurn = useAssistantStore((s) => s.draftTurn);
   const frozenRows = useMemo(() => props.committed.frozen.map((item) => renderRow(item, props)), [props]);
-  const { tail, previousKey } = props.committed;
-  const tailItems = buildTailDisplayItems(tail, previousKey, draftTurn);
+  const tailItems = buildTimelineTail(props.committed, draftTurn, props);
   // Keep one keyed sibling list when a reply moves from the tail into history.
   return frozenRows.concat(tailItems.map((item) => renderRow(item, props)));
+}
+
+function useRunClock(active: boolean, anchor: string | null) {
+  const [run, setRun] = useState<{ anchor: string | null; startedAtMs: number } | null>(
+    () => active ? { anchor, startedAtMs: Date.now() } : null,
+  );
+  const [settledDurations, setSettledDurations] = useState<Record<string, number>>({});
+  if (active) {
+    if (!run) {
+      setRun(() => ({ anchor, startedAtMs: Date.now() }));
+    } else if (run.anchor !== anchor) {
+      if (run.anchor !== null) {
+        const previousAnchor = run.anchor;
+        setSettledDurations(previous => ({ ...previous, [previousAnchor]: Date.now() - run.startedAtMs }));
+      }
+      setRun(previous => ({
+        anchor,
+        startedAtMs: previous?.anchor === null ? previous.startedAtMs : Date.now(),
+      }));
+    }
+  } else if (run) {
+    if (run.anchor !== null) {
+      const previousAnchor = run.anchor;
+      setSettledDurations(previous => ({ ...previous, [previousAnchor]: Date.now() - run.startedAtMs }));
+    }
+    setRun(null);
+  }
+  return { startedAtMs: run?.startedAtMs ?? null, settledDurations };
 }
 
 function AgentMessageListBody({ ref, onSubmitEdit, onRetryStartup }: AgentMessageListProps) {
@@ -108,8 +153,6 @@ function AgentMessageListBody({ ref, onSubmitEdit, onRetryStartup }: AgentMessag
   useImperativeHandle(ref, () => ({ scrollToEnd: () => void scrollToEnd() }), [scrollToEnd]);
 
   const turns = useAssistantStore((s) => s.turns);
-  const hasDraft = useAssistantStore((s) => s.draftTurn !== null);
-  const draftHasPlan = useAssistantStore((s) => draftContainsPlan(s.draftTurn));
   const messagesLoading = useAssistantStore((s) => s.messagesLoading);
   const [editingTurnUuid, setEditingTurnUuid] = useState<string | null>(null);
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
@@ -121,16 +164,33 @@ function AgentMessageListBody({ ref, onSubmitEdit, onRetryStartup }: AgentMessag
   const historySeq = useAssistantStore((s) => s.historySeq);
 
   useKeepCodeBlockFocus(viewport);
+  useEffect(preloadStreamMarkdown, []);
 
-  const committed = useMemo(
-    () => splitCommittedDisplayItems(turns, draftHasPlan),
-    [turns, draftHasPlan],
-  );
+  const running = useAssistantStore(s => s.sessionStatus === "running");
+  const hasDraft = useAssistantStore(s => s.draftTurn !== null);
+  const active = sending || running;
+  const keepTailOpen = running || hasDraft;
+  const [expandedWorkGroups, setExpandedWorkGroups] = useState<ReadonlySet<string>>(() => new Set());
+  const setGroupOpen = useCallback((key: string, open: boolean) => {
+    setExpandedWorkGroups(previous => {
+      const next = new Set(previous);
+      if (open) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+
   const arrived = useMemo(() => arrivedFailures(entries, historySeq), [entries, historySeq]);
+  const committed = useMemo(
+    () => splitCommittedRows(turns, arrived, keepTailOpen),
+    [turns, arrived, keepTailOpen],
+  );
+  const clockAnchor = sending && !running ? null : committed.anchor;
+  const { startedAtMs, settledDurations } = useRunClock(active, clockAnchor);
   const handleCancelEdit = useCallback(() => setEditingTurnUuid(null), []);
 
-  const hasVisibleCommitted = committed.frozen.length > 0 || committed.tail.length > 0;
-  if (!hasVisibleCommitted && !hasDraft && !startupFailure) {
+  const hasVisibleCommitted = committed.frozen.length > 0 || committed.tail.length > 0 || committed.interrupt;
+  if (!hasVisibleCommitted && !active && !hasDraft && !startupFailure) {
     return messagesLoading ? <AgentTranscriptSkeleton /> : <AgentEmptyState />;
   }
 
@@ -142,7 +202,11 @@ function AgentMessageListBody({ ref, onSubmitEdit, onRetryStartup }: AgentMessag
             <ArrivedFailuresContext.Provider value={arrived}>
               <MessageListRows
                 committed={committed}
-                arrived={arrived}
+                active={active}
+                startedAtMs={startedAtMs}
+                settledDurations={settledDurations}
+                expandedWorkGroups={expandedWorkGroups}
+                setGroupOpen={setGroupOpen}
                 editingTurnUuid={editingTurnUuid}
                 sending={sending}
                 hasPendingQuestion={hasPendingQuestion}
@@ -153,7 +217,7 @@ function AgentMessageListBody({ ref, onSubmitEdit, onRetryStartup }: AgentMessag
               />
             </ArrivedFailuresContext.Provider>
             {startupFailure && (
-              <MessageScrollerItem messageId="startup-failure">
+              <MessageScrollerItem messageId="startup-failure" className="pb-4">
                 <AgentFailureCard failure={startupFailure} announce onRetry={onRetryStartup} />
               </MessageScrollerItem>
             )}

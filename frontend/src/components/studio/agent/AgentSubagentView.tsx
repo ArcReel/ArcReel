@@ -1,5 +1,4 @@
-import { ArrowLeft, Check, ChevronRight, CircleStop, Loader2, Square, X } from "lucide-react";
-import { cn } from "cn";
+import { ArrowLeft, Check, Loader2, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
@@ -133,75 +132,27 @@ export function renderDelegatedReport(block: ContentBlock, index: number) {
 function DelegatedTaskReportRow({ block }: { block: ContentBlock }) {
   const { t } = useTranslation("dashboard");
   const openSubagent = useContext(SubagentNavContext);
-  const title = block.title || t("subagent_card_label");
-  const targetLabel = [block.target_engine_kind, block.target_model].filter(Boolean).join(" · ");
-  const summary = block.summary?.trim() ?? "";
+  const status = deriveStatus(block, block.task_status ?? "completed", true);
   const time = formatClockTime(block.timestamp);
-  const status = block.task_status;
-  const failed = status === "failed" || status === "timeout";
-  const stopped = status === "cancelled" || status === "interrupted" || status === "stopped";
-  const statusText = failed
-    ? t("subagent_report_failed")
-    : stopped
-      ? t("work_status_stopped")
-      : t("subagent_report_completed");
   const anchorId = block.tool_use_id;
-  const clickable = Boolean(openSubagent && anchorId);
-  const Icon = SUBAGENT_ICON;
-
-  const content = (
-    <>
-      <div className="flex min-w-0 items-center gap-1.5 text-xs">
-        <Icon aria-hidden className={cn("size-3.5 shrink-0", failed ? "text-destructive" : "text-muted-foreground")} />
-        <span className="min-w-0 truncate font-medium text-foreground">{title}</span>
-        {targetLabel && (
-          <span className="max-w-32 shrink-0 truncate rounded bg-muted px-1 text-[11px] font-normal text-muted-foreground">
-            {targetLabel}
-          </span>
-        )}
-        <span className="ml-auto flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground tabular-nums">
-          {failed ? (
-            <X aria-hidden className="size-3 text-destructive" />
-          ) : stopped ? (
-            <CircleStop aria-hidden className="size-3 text-muted-foreground" />
-          ) : (
-            <Check aria-hidden className="size-3 text-success" />
-          )}
-          <span className={cn(failed && "text-destructive")}>{statusText}</span>
-          {time && <span>{time}</span>}
-          {clickable && <ChevronRight aria-hidden className="size-3 opacity-60" />}
-        </span>
-      </div>
-      {summary && (
-        <p className="mt-1 line-clamp-2 pl-5 text-xs leading-relaxed text-muted-foreground">
-          {summary}
-        </p>
-      )}
-    </>
-  );
-
-  const shellClass = cn(
-    "w-full min-w-0 rounded-lg border border-border/60 bg-muted/25 px-2.5 py-2 text-left transition-colors",
-    clickable && "cursor-pointer hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring",
-  );
-
-  if (clickable && openSubagent && anchorId) {
-    return (
-      <button
-        type="button"
-        data-testid="delegated-task-report"
-        className={shellClass}
-        onClick={() => openSubagent(anchorId)}
-      >
-        {content}
-      </button>
-    );
-  }
-
+  const summary = block.summary?.trim();
   return (
-    <div data-testid="delegated-task-report" className={shellClass}>
-      {content}
-    </div>
+    <WorkRow
+      testId="delegated-task-report"
+      icon={SUBAGENT_ICON}
+      name={block.title || t("subagent_card_label")}
+      beside={<SubagentTarget block={block} />}
+      status={status}
+      onOpen={openSubagent && anchorId ? () => openSubagent(anchorId) : undefined}
+      trailing={
+        <span className="ml-auto flex shrink-0 items-center gap-1 tabular-nums">
+          {status === "ok" && <><Check aria-hidden className="size-3 text-good" />{t("subagent_report_completed")}</>}
+          {status === "error" && <span className="text-destructive">{t("subagent_report_failed")}</span>}
+          {time && <time>{time}</time>}
+        </span>
+      }
+      detail={summary && <span className="line-clamp-2 wrap-anywhere">{summary}</span>}
+    />
   );
 }
 
@@ -231,7 +182,7 @@ function SubagentLink({ block }: { block: ContentBlock }) {
     const id = block.id;
     return (
       <div className="flex min-w-0 items-center gap-1">
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <WorkRow
             icon={SUBAGENT_ICON}
             name={t("subagent_card_label")}

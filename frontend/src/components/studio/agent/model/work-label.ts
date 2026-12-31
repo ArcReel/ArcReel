@@ -19,10 +19,9 @@ import {
   Zap,
   type LucideIcon,
 } from "lucide-react";
-import type { ContentBlock, EpisodeMeta, ItemLocation } from "@/types";
+import type { ContentBlock, EpisodeMeta, ItemLocation, TodoItem } from "@/types";
 import { episodeDisplayName, episodeItemLabel, type ProjectScripts } from "@/utils/episode-display";
 import { isLocatableItemId } from "@/utils/episode-item";
-import { isPlanBlock, isTodoList } from "./display-items";
 import { ARCREEL_TOOL_SUMMARIES } from "./arcreel-tool-summaries";
 import {
   SUMMARY_ENUM_KEYS,
@@ -35,6 +34,20 @@ export type { SummaryFormat, ToolInput };
 
 export type WorkStatus = "running" | "ok" | "error" | "stopped";
 
+function isTodoList(value: unknown): value is TodoItem[] {
+  return Array.isArray(value) && value.every((item: unknown) =>
+    typeof item === "object" && item !== null &&
+    "content" in item && typeof item.content === "string" &&
+    "activeForm" in item && typeof item.activeForm === "string" &&
+    "status" in item &&
+    (item.status === "pending" || item.status === "in_progress" || item.status === "completed"),
+  );
+}
+
+export function isPlanBlock(block: ContentBlock): block is ContentBlock & { input: { todos: TodoItem[] } } {
+  return block.type === "tool_use" && block.name === "TodoWrite" && block.is_error !== true && isTodoList(block.input?.todos);
+}
+
 export function isWorkBlock(block: ContentBlock): boolean {
   if (isPlanBlock(block) || isSubagentBlock(block)) return false;
   return (
@@ -46,14 +59,15 @@ export function isWorkBlock(block: ContentBlock): boolean {
   );
 }
 
-export interface BlockSegment {
+interface BlockSegment {
   work: boolean;
   items: Array<{ block: ContentBlock; index: number }>;
 }
 
-export function segmentWorkBlocks(blocks: ContentBlock[]): BlockSegment[] {
+export function segmentWorkBlocks(blocks: ContentBlock[], offset = 0): BlockSegment[] {
   const segments: BlockSegment[] = [];
-  blocks.forEach((block, index) => {
+  blocks.forEach((block, i) => {
+    const index = offset + i;
     const work = isWorkBlock(block);
     const last = segments.at(-1);
     if (work && last?.work) last.items.push({ block, index });
