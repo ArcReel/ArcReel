@@ -29,7 +29,8 @@ from lib.backends.backend_assembly.specs import (
     builtin_video_snapshot,
     builtin_video_snapshot_from_view,
 )
-from lib.backends.builtin_endpoints import select_provider_endpoint
+from lib.backends.builtin_endpoints import builtin_model_endpoint, select_provider_endpoint
+from lib.backends.decision_backends import clamp_decision_facts
 from lib.backends.image_capabilities import (
     builtin_image_snapshot,
     builtin_image_snapshot_from_view,
@@ -60,7 +61,9 @@ from lib.custom_provider.model_facts import (
     MODEL_FACT_OVERRIDE_KEYS,
     builtin_text_snapshot,
     builtin_text_snapshot_from_view,
+    decision_fact_overrides,
     decision_model_facts,
+    decision_overridable_keys,
     model_fact_overrides,
     model_fact_type_name,
     model_fact_value_matches,
@@ -139,12 +142,15 @@ def _ordered(keys: frozenset[str] | set[str]) -> tuple[str, ...]:
     return tuple(key for key in OVERRIDE_KEY_ORDER if key in keys)
 
 
-def _decision_view(facts: DecisionFacts, overrides: object, *, official: bool = False) -> CapabilityView:
+def _decision_view(
+    facts: DecisionFacts, overrides: object, *, endpoint: str | None = None, official: bool = False
+) -> CapabilityView:
+    clamped = clamp_decision_facts(facts, endpoint) if endpoint else facts
     return CapabilityView(
         "decision",
-        editable=() if official else _ordered(overridable_keys("decision")),
-        base={k: list(v) if isinstance(v, tuple) else v for k, v in asdict(facts).items()},
-        overrides={} if official else model_fact_overrides(overrides, "decision"),
+        editable=() if official else _ordered(decision_overridable_keys(endpoint)),
+        base={k: list(v) if isinstance(v, tuple) else v for k, v in asdict(clamped).items()},
+        overrides={} if official else decision_fact_overrides(overrides, endpoint=endpoint),
     )
 
 
@@ -246,7 +252,9 @@ def custom_capability_view(
     media_type = spec.media_type
     if media_type == "decision":
         facts = decision_model_facts(model_id, None, endpoint=endpoint, entry_binding=entry_binding)
-        return _decision_view(facts, raw_overrides if raw_overrides is not None else applied_overrides)
+        return _decision_view(
+            facts, raw_overrides if raw_overrides is not None else applied_overrides, endpoint=endpoint
+        )
     if media_type == "video":
         raw = raw_overrides if isinstance(raw_overrides, Mapping) else {}
         try:
@@ -323,7 +331,13 @@ def builtin_capability_view(
     """内置供应商模型的参数视图。官方收录的模型只读；用户添加的可以修改该媒体类型的全部维度。"""
     media_type = base_model.media_type
     if media_type == "decision":
-        return _decision_view(base_model.decision or DecisionFacts(), overrides, official=official)
+        try:
+            resolved_endpoint: str | None = builtin_model_endpoint(provider_id, "decision", model_id)
+        except ValueError:
+            resolved_endpoint = None
+        return _decision_view(
+            base_model.decision or DecisionFacts(), overrides, endpoint=resolved_endpoint, official=official
+        )
     if media_type == "video":
         try:
             snapshot = builtin_video_snapshot(
@@ -424,6 +438,16 @@ def user_added_runtime_overrides(
             if key not in applied_text:
                 logger.warning("忽略 %s 的能力覆盖 %s=%r：值不合法或维度不适用", model_id, key, value)
         return applied_text
+    if media_type == "decision":
+        resolved_endpoint: str | None = None
+        try:
+            if provider_id is not None:
+                resolved_endpoint = select_provider_endpoint(provider_id, "decision", endpoint)
+            elif endpoint is not None:
+                resolved_endpoint = endpoint
+        except ValueError:
+            resolved_endpoint = None
+        return decision_fact_overrides(raw, endpoint=resolved_endpoint, model_id=model_id)
     return model_fact_overrides(raw, media_type, model_id=model_id)
 
 
@@ -571,13 +595,27 @@ def check_user_added_overrides(
             carried=carried,
             explicit=explicit,
         )
-    applicable = overridable_keys(media_type)
+    resolved_endpoint = provider_id
+    if media_type == "decision":
+        try:
+            resolved_endpoint = select_provider_endpoint(provider_id, "decision", endpoint)
+            applicable = decision_overridable_keys(resolved_endpoint)
+        except ValueError as exc:
+            raise OverrideRejected(
+                "capability_override_not_applicable",
+                model_id=model_id,
+                endpoint=endpoint or provider_id,
+                media_type=media_type,
+                capability=str(exc),
+            ) from exc
+    else:
+        applicable = overridable_keys(media_type)
     for key, value in overrides.items():
         if key not in applicable:
             raise OverrideRejected(
                 "capability_override_not_applicable",
                 model_id=model_id,
-                endpoint=provider_id,
+                endpoint=resolved_endpoint,
                 media_type=media_type,
                 capability=key,
             )

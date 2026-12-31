@@ -8,7 +8,7 @@ import asyncio
 import json
 import logging
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
@@ -527,7 +527,7 @@ def _providers_json(
                 display_name=translate_or(f"provider_name_{name}", meta.display_name, locale),
                 description=_(f"provider_desc_{name}", locale=locale),
                 status="ready" if ready else "unconfigured",
-                media_types=sorted({m.media_type for m in models.values()}),
+                media_types=_provider_media_types(name, (m.media_type for m in models.values())),
                 capabilities=sorted({c for m in models.values() for c in m.capabilities}),
                 credential_count=count,
                 models=models,
@@ -537,6 +537,13 @@ def _providers_json(
             )
         )
     return ProvidersListResponse(providers=providers, sponsors=list(sponsors)).model_dump_json().encode()
+
+
+def _provider_media_types(provider_id: str, model_media_types: Iterable[str]) -> list[str]:
+    media = set(model_media_types)
+    if endpoint_options(provider_id, "decision"):
+        media.add("decision")
+    return sorted(media)
 
 
 @router.get("/video-capabilities")
@@ -622,10 +629,7 @@ async def get_provider_config(
         display_name=translate_or(f"provider_name_{provider_id}", meta.display_name, locale),
         description=_t(f"provider_desc_{provider_id}"),
         status=status,
-        media_types=sorted(
-            set(catalog.provider_media_types(provider_id))
-            | ({"decision"} if endpoint_options(provider_id, "decision") else set())
-        ),
+        media_types=_provider_media_types(provider_id, catalog.provider_media_types(provider_id)),
         fields=fields,
         supports_base_url="base_url" in meta.optional_keys,
         secret_fields=secret_fields,

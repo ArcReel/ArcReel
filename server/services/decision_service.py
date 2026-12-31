@@ -28,7 +28,7 @@ async def resolve_decision(session: AsyncSession, setting: str) -> tuple[Decisio
     backends = await decision_backends(session)
     candidates = {target.pair_key: target for target in backends}
     automatic = max(
-        (t for t in backends if t.capabilities.image_input),
+        (t for t in backends if t.capabilities.image_input and "score" in t.capabilities.question_kinds),
         key=lambda t: (t.capabilities.video_input, t.capabilities.audio_input, t.pair_key),
         default=None,
     )

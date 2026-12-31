@@ -27,6 +27,7 @@ from arcreel_catalog_core import (
     VideoFacts,
 )
 from lib.backends.builtin_endpoints import builtin_model_endpoint, select_provider_endpoint
+from lib.backends.decision_backends import clamp_decision_facts, unsupported_decision_input_keys
 from lib.backends.providers import decision_defaults
 from lib.backends.text_backends.reasoning import text_endpoint
 from lib.capabilities.kernel import CapabilitySnapshot, Endpoint, resolve
@@ -154,12 +155,40 @@ def model_entry(
     return pending if pending and matched and pending.key == matched.key else matched
 
 
+def decision_overridable_keys(endpoint: str | None = None) -> frozenset[str]:
+    keys = MODEL_FACT_OVERRIDE_KEYS["decision"]
+    if endpoint is None:
+        return keys
+    return keys - unsupported_decision_input_keys(endpoint)
+
+
+def decision_fact_overrides(
+    overrides: object | None, *, endpoint: str | None = None, model_id: str = ""
+) -> dict[str, object]:
+    applied = model_fact_overrides(overrides, "decision", model_id=model_id)
+    if endpoint is None or not applied:
+        return applied
+    unsupported = unsupported_decision_input_keys(endpoint)
+    if not unsupported:
+        return applied
+    kept: dict[str, object] = {}
+    for key, value in applied.items():
+        if key in unsupported:
+            logger.warning("忽略 %s 的能力覆盖 %s=%r：端点 %s 不支持该输入", model_id, key, value, endpoint)
+            continue
+        kept[key] = value
+    return kept
+
+
 def decision_model_facts(
     model_id: str, overrides: object | None, *, endpoint: str, entry_binding: str | None = None
 ) -> DecisionFacts:
     entry = model_entry(model_id, "decision", entry_binding)
     base = entry.facts if entry and isinstance(entry.facts, DecisionFacts) else decision_defaults(endpoint, model_id)
-    return catalog.apply_decision_overrides(base, model_fact_overrides(overrides, "decision", model_id=model_id))
+    merged = catalog.apply_decision_overrides(
+        base, decision_fact_overrides(overrides, endpoint=endpoint, model_id=model_id)
+    )
+    return clamp_decision_facts(merged, endpoint)
 
 
 def _text_entry_facts(entry: CatalogEntry | None) -> dict[str, object]:

@@ -1168,6 +1168,85 @@ def test_first_decision_model_requires_a_declared_endpoint(models_client: TestCl
     assert resp.status_code == 422
 
 
+def test_openai_builtin_decision_clamps_and_rejects_unsupported_inputs(models_client: TestClient) -> None:
+    created = models_client.post(
+        "/api/v1/providers/openai/models",
+        json={"model_id": "judge-img", "media_type": "decision"},
+    )
+    assert created.status_code == 201, created.text
+    url = "/api/v1/providers/openai/models/judge-img"
+    detail = models_client.get(url).json()
+    assert detail["endpoint"] == "openai-decisions"
+    for key in ("video_input", "audio_input", "document_input"):
+        assert key not in detail["capabilities"]["editable"]
+        assert detail["capabilities"]["effective"][key] is False
+    assert "image_input" in detail["capabilities"]["editable"]
+
+    for key in ("video_input", "audio_input", "document_input"):
+        rejected = models_client.patch(url, json={"capability_overrides": {key: True}})
+        assert rejected.status_code == 422
+
+    bound = models_client.patch(
+        url,
+        json={
+            "new_entry": {
+                "maker": "openai",
+                "name": "judge-img-entry",
+                "media_type": "decision",
+                "facts": {"image_input": True, "video_input": True, "audio_input": True, "document_input": True},
+            },
+            "capability_overrides": {"max_questions_per_request": 12},
+        },
+    )
+    assert bound.status_code == 200, bound.text
+    caps = bound.json()["capabilities"]
+    for key in ("video_input", "audio_input", "document_input"):
+        assert key not in caps["editable"]
+        assert caps["base"][key] is False
+        assert caps["effective"][key] is False
+    assert caps["effective"]["max_questions_per_request"] == 12
+
+
+async def test_custom_decision_endpoint_switch_from_openai_does_not_resurrect_hidden_overrides(
+    models_client: TestClient, db_factory
+) -> None:
+    async with db_factory() as session:
+        provider = await CustomProviderRepository(session).create_provider(
+            display_name="Relay",
+            discovery_format="openai",
+            base_url="https://relay.test/v1",
+            api_key="sk-relay",
+            models=[
+                {
+                    "model_id": "judge-legacy",
+                    "display_name": "Judge Legacy",
+                    "endpoint": "openai-decisions",
+                    "is_enabled": True,
+                    "is_default": True,
+                    "capability_overrides": {
+                        "video_input": False,
+                        "audio_input": False,
+                        "max_questions_per_request": 5,
+                    },
+                }
+            ],
+        )
+        pid = provider.provider_id
+        await session.commit()
+
+    url = f"/api/v1/providers/{pid}/models/judge-legacy"
+    before = models_client.get(url)
+    assert before.status_code == 200, before.text
+    assert before.json()["capabilities"]["overrides"] == {"max_questions_per_request": 5}
+
+    switched = models_client.patch(url, json={"endpoint": "gemini-decisions"})
+    assert switched.status_code == 200, switched.text
+    caps = switched.json()["capabilities"]
+    assert caps["overrides"] == {"max_questions_per_request": 5}
+    assert caps["effective"]["video_input"] is True
+    assert caps["effective"]["audio_input"] is True
+
+
 def test_add_and_list_priced_decision_model(models_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     from arcreel_catalog_core import CatalogEntry, DecisionFacts, Meter, PriceRow, PriceTable
     from tests.catalog_support import catalog_of

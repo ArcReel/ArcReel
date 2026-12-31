@@ -181,10 +181,19 @@ def keyed_questions(request: DecisionRequest, *, assets: bool) -> dict[str, Any]
     return questions
 
 
+DECISION_INPUT_KEYS: Mapping[str, str] = {
+    "image": "image_input",
+    "video": "video_input",
+    "audio": "audio_input",
+    "document": "document_input",
+}
+
+
 class DecisionBackend(ABC):
     default_facts: ClassVar[DecisionFacts]
     default_provider: ClassVar[str]
     path: ClassVar[str]
+    supported_inputs: ClassVar[frozenset[str]] = frozenset(DECISION_INPUT_KEYS)
 
     def __init__(
         self,

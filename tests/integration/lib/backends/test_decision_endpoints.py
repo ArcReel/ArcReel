@@ -87,6 +87,39 @@ def test_decision_facts_from_user_entry_and_overrides():
             check_user_added_overrides("dashscope", "alias", builtin, {"max_images_per_question": False})
 
 
+def test_openai_decision_facts_clamp_entry_and_legacy_overrides():
+    entry = new_entry(
+        maker="sample",
+        name="omni-judge",
+        media_type="decision",
+        facts={"image_input": True, "video_input": True, "audio_input": True, "document_input": True},
+    )
+    with query.bind_catalog_runtime():
+        query.install_user_entries([entry], [entry.key])
+        facts = decision_model_facts(
+            "alias",
+            {"video_input": True, "audio_input": True, "document_input": True, "max_questions_per_request": 9},
+            endpoint="openai-decisions",
+            entry_binding="sample/omni-judge",
+        )
+        assert facts.image_input is True
+        assert facts.video_input is False
+        assert facts.audio_input is False
+        assert facts.document_input is False
+        assert facts.max_questions_per_request == 9
+        view = custom_capability_view(
+            model_id="alias",
+            endpoint="openai-decisions",
+            spec=get_endpoint_spec("openai-decisions"),
+            raw_overrides={"video_input": True, "max_questions_per_request": 9},
+            applied_overrides=None,
+            entry_binding="sample/omni-judge",
+        )
+        assert {"video_input", "audio_input", "document_input"}.isdisjoint(view.editable)
+        assert view.overrides == {"max_questions_per_request": 9}
+        assert view.effective["video_input"] is False
+
+
 def test_decision_catalog_version_gate(monkeypatch: pytest.MonkeyPatch):
     entry = new_entry(maker="sample", name="inspector", media_type="decision")
     data = with_min_app_version(catalog_of((entry,), {"openai": ("sample/inspector",)}), "openai", "inspector", "1.1.0")

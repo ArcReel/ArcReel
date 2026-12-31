@@ -57,6 +57,8 @@ from lib.custom_provider.endpoints import (
 )
 from lib.custom_provider.model_facts import (
     COMFYUI_VIDEO_OVERRIDE_KEYS,
+    decision_fact_overrides,
+    decision_overridable_keys,
     matched_entry_summary,
     model_fact_overrides,
     model_fact_type_name,
@@ -374,6 +376,8 @@ def _effective_overrides_for_response(
             ).override_dict()
             or None
         )
+    if media_type == "decision":
+        return decision_fact_overrides(overrides, endpoint=endpoint, model_id=model_id) or None
     return dict(model_fact_overrides(overrides, media_type, model_id=model_id)) or None
 
 
@@ -696,14 +700,16 @@ def _check_capability_overrides(
             )
         except OverrideRejected as exc:
             raise HTTPException(status_code=422, detail=_t(exc.code, **exc.params)) from exc
-    if carried:
+    if not explicit and not carried:
+        overrides = _effective_overrides_for_response(endpoint, model_id, overrides, resolved_spec, entry_binding) or {}
+    elif carried:
         valid = _effective_overrides_for_response(endpoint, model_id, overrides, resolved_spec, entry_binding) or {}
         overrides = {
             k: v
             for k, v in overrides.items()
             if k in valid or k not in carried or not same_override_value(k, carried[k], v)
         }
-    applicable = overridable_keys(media_type)
+    applicable = decision_overridable_keys(endpoint) if media_type == "decision" else overridable_keys(media_type)
     for key, value in overrides.items():
         if key not in applicable:
             raise HTTPException(
@@ -726,7 +732,7 @@ def _check_capability_overrides(
                     expected=model_fact_type_name(key),
                 ),
             )
-    return overrides
+    return overrides or None
 
 
 def _check_model_capability_overrides(
@@ -740,6 +746,19 @@ def _check_model_capability_overrides(
     for m in models:
         row = (stored or {}).get(m.model_id)
         carried = row.capability_overrides if row and row.endpoint != m.endpoint else None
+        if not explicit and row is not None and row.endpoint != m.endpoint and m.capability_overrides:
+            source_spec = specs.get(row.endpoint) or (
+                get_endpoint_spec(row.endpoint) if row.endpoint in ENDPOINT_REGISTRY else None
+            )
+            if source_spec is not None and source_spec.media_type == "decision":
+                m.capability_overrides = _effective_overrides_for_response(
+                    row.endpoint,
+                    row.model_id,
+                    m.capability_overrides,
+                    source_spec,
+                    row.entry_binding,
+                )
+                carried = m.capability_overrides
         m.capability_overrides = _check_capability_overrides(
             m.capability_overrides,
             m.endpoint,

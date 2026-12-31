@@ -54,7 +54,7 @@ ArcReel selects the execution model in priority order, checking project settings
 
 Decision models use dedicated decision endpoints and are configured separately from text or chat models. Regular text models not registered with the **Decision** media type do not appear in the **Default decision model** selector. Built-in support covers **Google: AI Studio**, **Google: Vertex AI**, **OpenAI**, **Alibaba Model Studio**, and **Agnes**, along with compatible custom providers.
 
-Choose a decision model based on the input types it supports. Background scoring and automatic candidate selection require **Rating** question support plus at least **Image input** or **Video input**. **Automatic** selection considers only models with **Image input** enabled.
+Choose a decision model based on the input types it supports. Background scoring and automatic candidate selection require **Rating** question support plus at least **Image input** or **Video input**. **Automatic** selection considers only models with both **Image input** and **Rating** support enabled.
 
 | Supported inputs | Image evaluation | Background video evaluation | Soundtrack and dialogue check | Best fit |
 | --- | --- | --- | --- | --- |
@@ -66,19 +66,19 @@ Choose a decision model based on the input types it supports. Background scoring
 The default input capabilities below apply when a model does not match a catalog entry (matched catalog facts and provider overrides take precedence):
 
 - **Gemini Decisions** (built-in Google: AI Studio and compatible custom providers) and **Vertex AI Decisions** (built-in Google: Vertex AI only). Enable **Image input**, **Video input**, and **Audio input** by default.
-- **OpenAI Decisions** (built-in OpenAI and compatible custom providers). Accepts image inputs only. Do not override it to enable video or audio input. Videos are evaluated through contact sheets.
+- **OpenAI Decisions** (built-in OpenAI and compatible custom providers). Accepts image inputs only. Video, audio, and document inputs cannot be enabled via overrides. Videos are evaluated through contact sheets.
 - **SystemOne** (built-in Alibaba Model Studio, Agnes, and compatible custom providers). Enables **Image input** by default. Actual multimodal inputs depend on the model (for example, `agnes-sys1-*` models default to text-only without image input).
 
 Follow these steps to add and enable a default decision model:
 
-1. Under **Settings → Providers & Models → Providers**, open a built-in provider with decision support (Google: AI Studio, Google: Vertex AI, OpenAI, Alibaba Model Studio, or Agnes) or a custom provider by name, then click **Add model**. Before you add a decision model, the **Decision** filter on the providers list may hide built-in providers, so open the provider directly by name.
+1. Under **Settings → Providers & Models → Providers**, filter by **Decision** or open a built-in provider with decision support (Google: AI Studio, Google: Vertex AI, OpenAI, Alibaba Model Studio, or Agnes) or a custom provider by name, then click **Add model**.
 2. Filter by **Decision** to add a model by ID, or click **Advanced · Model catalog** to choose an existing entry. If the model is not in the catalog, click **Enter manually**, set the media type to **Decision**, and enable the input types the model actually supports (**Image input**, **Video input**, or **Audio input**). All three start off when entering manually.
 3. Open the model row to check its endpoint and input capabilities. Click **Save** in the bottom bar if you made changes:
    - Official built-in models hide the endpoint selector and lock provider parameters as read-only. Editing the shared **Model info** section below stops official updates and affects other providers sharing that entry.
    - User-added models on built-in providers keep that provider's single built-in decision endpoint. To adjust input capabilities, expand **Advanced · Catalog, bindings and endpoints** → **Parameters this provider supports**, edit, and save.
    - Custom provider models let you switch the endpoint (**Gemini Decisions**, **OpenAI Decisions**, or **SystemOne**) under **Advanced · Catalog, bindings and endpoints**. Save the endpoint change first, then edit **Parameters this provider supports** and save again.
 4. Click **Test** on the model row to verify connectivity. Connection tests require **Yes or no** question support (models supporting only **Rating** questions are rejected before sending), send one real yes-or-no question, and may incur charges. Passing the test confirms connectivity only and does not verify background media scoring support.
-5. Open **Settings → Providers & Models → Default models → Default decision model**. Keep **Automatic** to pick an enabled model with **Image input** (favoring models that also accept video and audio), pin a specific model, or select **Off** to stop automatic evaluation and hide `evaluate_media`. If you change the current selection, click **Save**. If a pinned model is disabled, retired, or loses valid credentials, check its status and provider credentials. ArcReel does not switch to another model automatically.
+5. Open **Settings → Providers & Models → Default models → Default decision model**. Keep **Automatic** to pick an enabled model with **Image input** and **Rating** support (favoring models that also accept video and audio), pin a specific model, or select **Off** to stop automatic evaluation and hide `evaluate_media`. If you change the current selection, click **Save**. If a pinned model is disabled, retired, or loses valid credentials, check its status and provider credentials. ArcReel does not switch to another model automatically.
 
 Background scoring checks visual quality and how well each output matches the saved generation requirements, producing a score out of 100 for version comparisons and automatic selection within a candidate group. If you requested character dialogue with audio enabled, a video with a missing or silent track is flagged as missing (capped at `35/100`) and excluded from automatic selection. When the active model accepts images, video, or audio, the Agent can also call the read-only `evaluate_media` tool to ask about plot, audio, or product details (these questions may incur separate charges and leave the background score unchanged).
 

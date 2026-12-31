@@ -65,6 +65,12 @@ def test_providers_api_exposes_vendor_grouping_site_presets_and_risk_hints(custo
         assert openai_models["gpt-5.4-mini"]["agent_protocols"] == ["openai_responses", "openai_chat"]
 
         assert by_id["ark"]["vendor_id"] == "ark"
+        assert "decision" not in by_id["ark"]["media_types"]
+        for decision_provider in ("gemini-aistudio", "gemini-vertex", "openai", "dashscope", "agnes"):
+            assert "decision" in by_id[decision_provider]["media_types"]
+            detail = client.get(f"/api/v1/providers/{decision_provider}/config")
+            assert detail.status_code == 200
+            assert by_id[decision_provider]["media_types"] == detail.json()["media_types"]
         assert by_id["ark"]["default_billing_mode"] == "metered"
         assert by_id["ark"]["plan_risk_hint"] is False
         assert by_id["ark-coding-plan"]["vendor_id"] == "ark"
