@@ -10,8 +10,8 @@ def test_generate_color_refs_creates_n_pngs(tmp_path: Path):
     assert len(paths) == 3
     for p in paths:
         assert p.suffix == ".png"
-        assert p.exists()
         with Image.open(p) as img:
+            assert img.format == "PNG"
             assert img.size == (128, 128)
 
 

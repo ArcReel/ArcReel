@@ -12,6 +12,7 @@ import argparse
 import contextlib
 import ipaddress
 import json
+import math
 import os
 import shutil
 import socket
@@ -19,7 +20,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -172,7 +172,7 @@ def fetch_health(
             if getattr(response, "status", 200) != 200:
                 return None
             payload = json.loads(response.read().decode("utf-8"))
-    except OSError, ValueError, urllib.error.URLError:
+    except OSError, ValueError:
         return None
     if isinstance(payload, dict) and payload.get("status") == "ok":
         return payload
@@ -221,10 +221,8 @@ def read_log_tail(log_file: Path, max_lines: int = 40) -> str:
 
 
 def owned_process(state: dict[str, Any]) -> psutil.Process | None:
-    if "created_at" not in state:
-        raise RuntimeError("实例状态缺少进程身份，拒绝操作")
     try:
-        process = psutil.Process(int(state["pid"]))
+        process = psutil.Process(state["pid"])
         if process.create_time() == state["created_at"] and process.status() != psutil.STATUS_ZOMBIE:
             return process
     except psutil.NoSuchProcess:
@@ -257,6 +255,10 @@ def start_instance(
         host = DEFAULT_HOST
     if not ipaddress.IPv4Address(host).is_loopback:
         raise ValueError("本地验证实例仅支持 IPv4 回环地址")
+    if port is not None and not 0 <= port <= 65535:
+        raise ValueError("端口须在 0 到 65535 之间")
+    if not math.isfinite(wait_timeout) or wait_timeout < 0:
+        raise ValueError("等待超时须为有限非负数")
     ensure_frontend_dist(root, skip_build=skip_build, runner=runner)
     chosen_port = port_picker(port, host)
     new_dir = data_dir is None or not data_dir.expanduser().exists()
@@ -328,7 +330,22 @@ def load_instance_state(data_dir: Path | None = None, state_file: Path | None = 
     if not target_state.is_file():
         raise FileNotFoundError(f"找不到实例状态文件：{target_state}")
     payload = json.loads(target_state.read_text(encoding="utf-8"))
-    if not isinstance(payload, dict):
+    if (
+        not isinstance(payload, dict)
+        or any(
+            not isinstance(payload.get(key), str) or not payload[key]
+            for key in ("host", "data_dir", "log_file", "state_file")
+        )
+        or type(payload.get("auth_enabled")) is not bool
+        or type(payload.get("pid")) is not int
+        or not 0 < payload["pid"] <= 2**31 - 1
+        or type(payload.get("port")) is not int
+        or not 0 < payload["port"] <= 65535
+        or type(payload.get("created_at")) not in (int, float)
+        or not 0 < payload["created_at"] < math.inf
+        or not ipaddress.IPv4Address(payload["host"]).is_loopback
+        or payload.get("base_url") != f"http://{payload['host']}:{payload['port']}"
+    ):
         raise ValueError(f"实例状态文件格式无效：{target_state}")
     return target_state, payload
 
@@ -342,11 +359,10 @@ def instance_status(
 ) -> dict[str, Any]:
     """查询实例进程存活、端口监听与 /health 状态。"""
     _, state = load_instance_state(data_dir, state_file)
-    host = str(state.get("host") or DEFAULT_HOST)
-    port = int(state["port"])
-    base_url = str(state["base_url"])
+    host = state["host"]
+    port = state["port"]
     alive = owned_process(state) is not None
-    health = fetch_health(base_url, opener=opener) if alive else None
+    health = fetch_health(state["base_url"], opener=opener) if alive else None
     return {
         **state,
         "process_alive": alive,
@@ -367,11 +383,13 @@ def stop_instance(
     port_checker: Callable[[int, str], bool] = is_port_free,
 ) -> dict[str, Any]:
     """停止实例进程、确认端口释放并按需清理带哨兵的数据目录。"""
+    if not math.isfinite(timeout) or timeout < 0:
+        raise ValueError("停止超时须为有限非负数")
     _, state = load_instance_state(data_dir, state_file)
-    pid = int(state["pid"])
-    host = str(state.get("host") or DEFAULT_HOST)
-    port = int(state["port"])
-    target_dir = Path(str(state["data_dir"])).expanduser().resolve()
+    pid = state["pid"]
+    host = state["host"]
+    port = state["port"]
+    target_dir = Path(state["data_dir"]).expanduser().resolve()
 
     canonical_state = target_dir / STATE_FILENAME
     if not (target_dir / SENTINEL_NAME).is_file() or load_instance_state(target_dir)[1] != state:

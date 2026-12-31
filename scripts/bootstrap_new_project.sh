@@ -16,36 +16,32 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SOURCE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-if [[ -e "${TARGET_DIR}" ]]; then
+if [[ -e "${TARGET_DIR}" || -L "${TARGET_DIR}" ]]; then
   echo "Error: target path already exists: ${TARGET_DIR}"
   exit 1
 fi
 
-mkdir -p "${TARGET_DIR}"
+# Use one recursive filter on every platform, before any private files are copied.
+python3 - "${SOURCE_DIR}" "${TARGET_DIR}" <<'PYTHON'
+import shutil
+import sys
+from pathlib import Path
 
-if command -v rsync >/dev/null 2>&1; then
-  rsync -a \
-    --exclude '.git' \
-    --exclude '.idea' \
-    --exclude '.venv' \
-    --exclude '__pycache__' \
-    --exclude '*.pyc' \
-    --exclude '.DS_Store' \
-    --exclude '.env' \
-    --exclude '/projects' \
-    --exclude '/logs' \
-    --exclude '/vertex_keys' \
-    "${SOURCE_DIR}/" "${TARGET_DIR}/"
-else
-  cp -R "${SOURCE_DIR}/." "${TARGET_DIR}/"
-  rm -rf "${TARGET_DIR}/.git" \
-         "${TARGET_DIR}/.idea" \
-         "${TARGET_DIR}/.venv" \
-         "${TARGET_DIR}/projects" \
-         "${TARGET_DIR}/logs" \
-         "${TARGET_DIR}/vertex_keys"
-  rm -f "${TARGET_DIR}/.env"
-fi
+source = Path(sys.argv[1]).resolve()
+target = Path(sys.argv[2]).resolve()
+if source in target.parents or target == source:
+    sys.exit("Error: target must be outside the template directory")
+
+exclude = shutil.ignore_patterns(".git", ".idea", ".venv", "__pycache__", "*.pyc", ".DS_Store", ".env")
+
+def ignore(directory, names):
+    ignored = exclude(directory, names)
+    if Path(directory) == source:
+        ignored.update(("projects", "logs", "vertex_keys"))
+    return ignored
+
+shutil.copytree(source, target, symlinks=True, ignore=ignore)
+PYTHON
 
 if [[ "${INIT_GIT}" == "true" ]]; then
   (

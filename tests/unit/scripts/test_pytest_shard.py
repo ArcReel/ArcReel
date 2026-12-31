@@ -10,10 +10,8 @@ _INTEGRATION = Path(__file__).resolve().parents[2] / "integration"
 def test_integration_shards_cover_each_file_once() -> None:
     first = shard_files(_INTEGRATION, 1, 2)
     second = shard_files(_INTEGRATION, 2, 2)
-    expected = set(_INTEGRATION.rglob("test_*.py"))
-    assert set(first) | set(second) == expected
-    assert set(first).isdisjoint(second)
-    assert len(first) + len(second) == len(expected)
+    expected = {p for pattern in ("test_*.py", "*_test.py") for p in _INTEGRATION.rglob(pattern) if p.is_file()}
+    assert sorted(first + second) == sorted(expected)
     assert abs(len(first) - len(second)) <= 1
 
 

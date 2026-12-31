@@ -30,28 +30,27 @@ def migrate_project(project_dir: Path, dry_run: bool = False) -> dict:
     Returns:
         迁移统计信息
     """
-    stats = {"project_cleaned": False, "scripts_cleaned": 0, "fields_removed": []}
+    removed: list[str] = []
+    stats = {"project_cleaned": False, "scripts_cleaned": 0, "fields_removed": removed}
 
     project_file = project_dir / "project.json"
     if project_file.exists():
         with open(project_file, encoding="utf-8") as f:
             project = json.load(f)
 
-        original = json.dumps(project)
-
         if "status" in project:
-            stats["fields_removed"].append("project.json: status")
-            project.pop("status", None)
+            removed.append("project.json: status")
+            project.pop("status")
 
         for ep in project.get("episodes", []):
             if "scenes_count" in ep:
-                stats["fields_removed"].append(f"project.json: episodes[{ep.get('episode')}].scenes_count")
-                ep.pop("scenes_count", None)
+                removed.append(f"project.json: episodes[{ep.get('episode')}].scenes_count")
+                ep.pop("scenes_count")
             if "status" in ep:
-                stats["fields_removed"].append(f"project.json: episodes[{ep.get('episode')}].status")
-                ep.pop("status", None)
+                removed.append(f"project.json: episodes[{ep.get('episode')}].status")
+                ep.pop("status")
 
-        if json.dumps(project) != original:
+        if removed:
             stats["project_cleaned"] = True
             if not dry_run:
                 with open(project_file, "w", encoding="utf-8") as f:
@@ -63,30 +62,30 @@ def migrate_project(project_dir: Path, dry_run: bool = False) -> dict:
             with open(script_file, encoding="utf-8") as f:
                 script = json.load(f)
 
-            original = json.dumps(script)
+            before = len(removed)
             script_name = script_file.name
 
             if "characters_in_episode" in script:
-                stats["fields_removed"].append(f"{script_name}: characters_in_episode")
-                script.pop("characters_in_episode", None)
+                removed.append(f"{script_name}: characters_in_episode")
+                script.pop("characters_in_episode")
 
             if "clues_in_episode" in script:
-                stats["fields_removed"].append(f"{script_name}: clues_in_episode")
-                script.pop("clues_in_episode", None)
+                removed.append(f"{script_name}: clues_in_episode")
+                script.pop("clues_in_episode")
 
             if "duration_seconds" in script:
-                stats["fields_removed"].append(f"{script_name}: duration_seconds")
-                script.pop("duration_seconds", None)
+                removed.append(f"{script_name}: duration_seconds")
+                script.pop("duration_seconds")
 
             if "metadata" in script:
                 if "total_scenes" in script["metadata"]:
-                    stats["fields_removed"].append(f"{script_name}: metadata.total_scenes")
-                    script["metadata"].pop("total_scenes", None)
+                    removed.append(f"{script_name}: metadata.total_scenes")
+                    script["metadata"].pop("total_scenes")
                 if "estimated_duration_seconds" in script["metadata"]:
-                    stats["fields_removed"].append(f"{script_name}: metadata.estimated_duration_seconds")
-                    script["metadata"].pop("estimated_duration_seconds", None)
+                    removed.append(f"{script_name}: metadata.estimated_duration_seconds")
+                    script["metadata"].pop("estimated_duration_seconds")
 
-            if json.dumps(script) != original:
+            if len(removed) > before:
                 stats["scripts_cleaned"] += 1
                 if not dry_run:
                     with open(script_file, "w", encoding="utf-8") as f:
@@ -106,9 +105,8 @@ def main():
     layout = DataRootLayout(Path(args.data_root)) if args.data_root else DataRootLayout.current()
     projects_dir = layout.projects_dir
 
-    if not projects_dir.exists():
-        print(f"❌ 项目目录不存在: {projects_dir}")
-        return
+    if not projects_dir.is_dir():
+        sys.exit(f"❌ 项目目录不存在: {projects_dir}")
 
     if args.dry_run:
         print("🔍 预览模式 - 不会修改任何文件\n")

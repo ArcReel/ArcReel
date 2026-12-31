@@ -99,6 +99,10 @@ class RunResult:
     note: str
 
 
+def _cell(text: str) -> str:
+    return "<br>".join(text.splitlines()).replace("|", "&#124;")
+
+
 def render_report(results: list[RunResult], *, generated_at: datetime | None = None) -> str:
     ts = (generated_at or datetime.now()).isoformat(sep=" ", timespec="seconds")
     lines: list[str] = [
@@ -120,17 +124,23 @@ def render_report(results: list[RunResult], *, generated_at: datetime | None = N
     for r in results:
         outcome = "PASS" if r.success else f"FAIL: {r.error or ''}".strip()
         lines.append(
-            f"| {r.provider} | {r.model} | {r.refs} | {r.duration}s "
-            f"| {'yes' if r.multi_shot else 'no'} | {outcome} "
-            f"| {r.elapsed_sec:.1f}s | {r.request_bytes} | {r.note} |"
+            f"| {r.provider} | {_cell(r.model)} | {r.refs} | {r.duration}s "
+            f"| {'yes' if r.multi_shot else 'no'} | {_cell(outcome)} "
+            f"| {r.elapsed_sec:.1f}s | {r.request_bytes} | {_cell(r.note)} |"
         )
     return "\n".join(lines) + "\n"
 
 
 DEFAULT_PROMPT_SINGLE = "A cinematic establishing shot of [图1]."
-DEFAULT_PROMPT_MULTI = (
-    "Shot 1 (3s): medium shot of [图1] walking into the room.\nShot 2 (5s): close-up of [图1] reacting to [图2]."
-)
+
+
+def _multi_shot_prompt(refs: int, duration: int) -> str:
+    first = duration // 2 or 0.5
+    reaction = " reacting to [图2]" if refs > 1 else " reacting"
+    return (
+        f"Shot 1 ({first}s): medium shot of [图1] walking into the room.\n"
+        f"Shot 2 ({duration - first}s): close-up of [图1]{reaction}."
+    )
 
 
 async def run_once(
@@ -146,7 +156,7 @@ async def run_once(
     ref_dir = work_dir / "refs"
     ref_paths = generate_color_refs(ref_dir, count=refs)
     out_path = work_dir / f"{provider.value}_{int(time.time())}.mp4"
-    prompt = DEFAULT_PROMPT_MULTI if multi_shot else DEFAULT_PROMPT_SINGLE
+    prompt = _multi_shot_prompt(refs, duration) if multi_shot else DEFAULT_PROMPT_SINGLE
     request = VideoGenerationRequest(
         prompt=prompt,
         output_path=out_path,
@@ -218,11 +228,7 @@ def _extract_data_rows(report_lines: list[str]) -> list[str]:
     用行前缀精确识别表头和分隔行，避免 Result/Note 字段含 "Provider"
     / "---" 等关键字时被误过滤（如 FAIL: "Provider timeout"）。
     """
-    return [
-        ln
-        for ln in report_lines
-        if ln.startswith("| ") and not ln.startswith("| Provider |") and not ln.startswith("|---")
-    ]
+    return [ln for ln in report_lines if ln.startswith("| ") and not ln.startswith("| Provider |")]
 
 
 async def run_with_backend(

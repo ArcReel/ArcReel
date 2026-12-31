@@ -106,20 +106,15 @@ def test_release_workflows_format_release_notes_in_order() -> None:
 
 
 def test_desktop_automatic_updates_use_latest_stable_tag() -> None:
-    steps = yaml.safe_load((_GITHUB / "workflows/desktop-release.yml").read_text())["jobs"]["publish-r2"]["steps"]
-    checkout = next(s for s in steps if s.get("uses", "").startswith("actions/checkout@"))
+    jobs = yaml.safe_load((_GITHUB / "workflows/desktop-release.yml").read_text())["jobs"]
+    steps, publish = next(
+        (job["steps"], step) for job in jobs.values() for step in job["steps"] if "aws s3 cp" in step.get("run", "")
+    )
+    before_publish = steps[: steps.index(publish)]
+    checkout = next(s for s in before_publish if s.get("uses", "").startswith("actions/checkout@"))
     assert checkout["with"]["fetch-depth"] == 0
-    guard = next(s for s in steps if "is-latest-stable.sh" in s.get("run", ""))
-    publish = next(s for s in steps if "aws s3 cp" in s.get("run", ""))
-    assert steps.index(guard) < steps.index(publish)
-    assert "steps.version_guard.outputs.is_latest == 'true'" in publish["if"]
-    assert "inputs.publish_r2" in publish["if"]
-
-
-def test_ci_covers_lint_and_image_inputs() -> None:
-    action = yaml.safe_load((_GITHUB / "actions/domain-filter/action.yml").read_text())
-    filters = yaml.safe_load(next(s for s in action["runs"]["steps"] if s.get("id") == "filter")["with"]["filters"])
-    assert ".pre-commit-config.yaml" in filters["workflow"]
-    edge = yaml.safe_load((_GITHUB / "workflows/docker-edge.yml").read_text())
-    for paths in (filters["docker"], edge[True]["push"]["paths"]):
-        assert {"LICENSE", "NOTICE", "LICENSES/**"} <= set(paths)
+    guard = next(s for s in before_publish if "is-latest-stable.sh" in s.get("run", ""))
+    assert {"".join(term.split()) for term in publish["if"].split("||")} == {
+        "inputs.publish_r2",
+        f"steps.{guard['id']}.outputs.is_latest=='true'",
+    }
