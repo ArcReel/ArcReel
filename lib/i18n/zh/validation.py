@@ -4,6 +4,17 @@
 以 ``arcreel_market_core.validation_messages.ValidationMessage`` 的形式产出、在各消费边界渲染。
 """
 
+_MISMATCH_KNOWN = (
+    "脚本骨架与项目生成模式不符：项目生成模式是{route}，要求 {expected}（{expected_noun}）骨架，"
+    "当前脚本是 {actual}（{actual_noun}）骨架。"
+    "该脚本仍可查看、编辑与导出。"
+)
+_MISMATCH_NONE = (
+    "脚本骨架与项目生成模式不符：项目生成模式是{route}，要求 {expected}（{expected_noun}）骨架，"
+    "当前脚本没有任何骨架数组。"
+    "该脚本仍可查看、编辑与导出。"
+)
+
 MESSAGES = {
     "val_literal": "{text}",
     "val_missing_field": "缺少必填字段：{field}",
@@ -16,7 +27,6 @@ MESSAGES = {
     "val_field_must_be_string": "{field} 必须是字符串",
     "val_field_must_be_string_typed": "{field} 必须是字符串，当前为 {actual}",
     "val_field_must_be_array": "{field} 必须是数组",
-    "val_field_must_be_nonempty_array": "{field} 必须是非空数组",
     "val_field_must_be_nonempty_string": "{field} 必须是非空字符串",
     "val_field_must_be_object": "{field} 必须是对象",
     "val_field_invalid": "{field} 不合法：{detail}",
@@ -67,55 +77,27 @@ MESSAGES = {
     "val_refs_unregistered": "{prefix}: {field} 引用了不存在于 project.json 的{asset_type}: {names}",
     "val_missing_defaults_empty_array": "{prefix}: 缺少 {field}，将使用默认空数组",
     "val_id_format": "{prefix}: {field} 格式错误 '{value}'，应为 E{{n}}S{{nn}}",
-    "val_missing_duration_default": "{prefix}: 缺少 duration_seconds，将使用默认值 {default}",
     "val_duration_invalid": "{prefix}: duration_seconds 值无效 '{value}'，必须为正整数",
-    "val_utterance_must_be_object": "{prefix} 必须是对象",
-    "val_utterance_kind_invalid": "{prefix} kind 必须是 dialogue 或 voiceover",
-    "val_utterance_text_invalid": "{prefix} text 必须是非空字符串",
-    "val_utterance_speaker_type": "{prefix} speaker 必须是字符串或 null",
-    "val_utterance_dialogue_speaker": "{prefix} dialogue 必须带非空 speaker",
-    "val_utterance_voiceover_speaker": "{prefix} voiceover 不得带 speaker",
     "val_unit_speech_overflow": "{prefix} 的台词和画外音预计需要 {spoken:.1f} 秒，超过镜头时长 {duration} 秒。",
     "val_scene_speech_overflow": (
         "{prefix}: 估算说话时长 {spoken:.1f} 秒超过分镜时长 {duration} 秒逾 {tolerance:.0%}"
         "（容差上界 {budget:.1f} 秒），长对白可能说不完或语速畸快（仅提示，不阻塞保存）"
     ),
     "val_shot_duration_missing_zero": "{prefix}: 缺少 duration_seconds，将按 0 计入总时长",
-    "val_shot_duration_out_of_range": (
-        "{prefix}: duration_seconds 值无效 '{value}'，reference_video 路径必须是 {low}～{high} 之间的整数"
-    ),
     "val_shot_missing_voiceover_text": "{prefix}: 缺少必填字段 voiceover_text（口播文案，可为空字符串）",
     "val_unit_id_missing": "{prefix}: 缺少 unit_id",
-    "val_unit_id_missing_required": "{prefix}: 缺少必填字段 unit_id",
     "val_unit_id_duplicate": "{prefix}: unit_id 重复 '{value}'",
     "val_video_units_missing": "reference_video 脚本缺少 video_units 数组",
-    "val_unit_duration_range": "{prefix}: duration_seconds 必须是 {low}～{high} 之间的整数",
     "val_skeleton_noun_segments": "分镜",
     "val_skeleton_noun_scenes": "分镜",
     "val_skeleton_noun_shots": "分镜",
     "val_skeleton_noun_video_units": "视频单元",
     "val_route_reference_video": "参考生视频（reference_video）",
     "val_route_storyboard": "分镜图生视频（storyboard）",
-    "val_skeleton_mismatch_reference_known": (
-        "脚本骨架与项目生成模式不符：项目生成模式是{route}，要求 {expected}（{expected_noun}）骨架，"
-        "当前脚本是 {actual}（{actual_noun}）骨架。"
-        "该脚本仍可查看、编辑与导出。"
-    ),
-    "val_skeleton_mismatch_reference_none": (
-        "脚本骨架与项目生成模式不符：项目生成模式是{route}，要求 {expected}（{expected_noun}）骨架，"
-        "当前脚本没有任何骨架数组。"
-        "该脚本仍可查看、编辑与导出。"
-    ),
-    "val_skeleton_mismatch_storyboard_known": (
-        "脚本骨架与项目生成模式不符：项目生成模式是{route}，要求 {expected}（{expected_noun}）骨架，"
-        "当前脚本是 {actual}（{actual_noun}）骨架。"
-        "该脚本仍可查看、编辑与导出。"
-    ),
-    "val_skeleton_mismatch_storyboard_none": (
-        "脚本骨架与项目生成模式不符：项目生成模式是{route}，要求 {expected}（{expected_noun}）骨架，"
-        "当前脚本没有任何骨架数组。"
-        "该脚本仍可查看、编辑与导出。"
-    ),
+    "val_skeleton_mismatch_reference_known": _MISMATCH_KNOWN,
+    "val_skeleton_mismatch_reference_none": _MISMATCH_NONE,
+    "val_skeleton_mismatch_storyboard_known": _MISMATCH_KNOWN,
+    "val_skeleton_mismatch_storyboard_none": _MISMATCH_NONE,
     "val_unit_duration_clamped": "unit {unit_id} 时长 {target}s 超出 {low}～{high}s 合理区间，已裁剪为 {clamped}s",
     "val_unit_duration_slotted": ("unit {unit_id} 时长 {duration}s 不是模型档位（{durations}）成员，已取档为 {slot}s"),
     "arch_source_encoding_unconverted": "源文件编码无法识别，未转换为 UTF-8：source/{name}（分集规划无法读取该文件）",
@@ -328,34 +310,4 @@ MESSAGES = {
     "val_market_cli_check_failed": "市场源校验未通过，共 {count} 个问题",
     "val_market_cli_generate_written": "已写入 {path}（{count} 个条目）",
     "val_market_cli_generate_failed": "无法生成索引，共 {count} 个问题",
-    "draft_schema_narration_dialogue_forbidden": "旁白/解说片段不写台词，角色说的话由旁白在正文里转述",
-    "draft_schema_dialogue_speaker_required": "dialogue 发声条目必须带非空 speaker",
-    "draft_schema_voiceover_speaker_forbidden": "voiceover 发声条目不得带 speaker",
-    "draft_schema_empty_video_unit_replan": "空视频单元仅允许 needs_replan=true 且 duration_seconds=0",
-    "draft_schema_non_empty_video_unit_duration": "非空视频单元的 duration_seconds 必须为正整数",
-    "draft_schema_missing": "缺少必填字段",
-    "draft_schema_extra_forbidden": "不支持此字段",
-    "draft_schema_literal_error": "须为以下取值之一：{expected}",
-    "draft_schema_less_than_equal": "不能大于 {le}",
-    "draft_schema_greater_than_equal": "不能小于 {ge}",
-    "draft_schema_less_than": "须小于 {lt}",
-    "draft_schema_greater_than": "须大于 {gt}",
-    "draft_schema_string_too_short": "至少需要 {min_length} 个字符",
-    "draft_schema_string_too_long": "最多 {max_length} 个字符",
-    "draft_schema_too_short": "至少需要 {min_length} 项",
-    "draft_schema_too_long": "最多 {max_length} 项",
-    "draft_schema_string_pattern_mismatch": "须符合格式 {pattern}",
-    "draft_schema_string_type": "须为字符串",
-    "draft_schema_int_type": "须为整数",
-    "draft_schema_int_parsing": "须为整数",
-    "draft_schema_int_from_float": "须为整数",
-    "draft_schema_bool_type": "须为布尔值",
-    "draft_schema_bool_parsing": "须为布尔值",
-    "draft_schema_list_type": "须为数组",
-    "draft_schema_model_type": "须为对象",
-    "draft_schema_dict_type": "须为对象",
-    "draft_schema_non_empty_list": "须为非空数组",
-    "draft_schema_prompt_authoring_unreadable": "无法按提示词编写结果的结构读取",
-    "draft_schema_with_value": "{reason}（当前值：{value}）",
-    "draft_schema_choice_separator": "、",
 }
