@@ -566,7 +566,11 @@ def _require_builtin(provider_id: str, _t: Translator) -> None:
 def _raise_for(exc: builtin_models.BuiltinModelError, _t: Translator) -> HTTPException:
     message = _t(exc.code, **exc.params)
     if not exc.not_found and exc.code in {"endpoint_required", "builtin_model_media_type_required"}:
-        return HTTPException(status_code=422, detail={"code": exc.code, "message": message})
+        detail: dict[str, str] = {"code": exc.code, "message": message}
+        media_type = exc.params.get("media_type")
+        if isinstance(media_type, str) and media_type:
+            detail["media_type"] = media_type
+        return HTTPException(status_code=422, detail=detail)
     return HTTPException(status_code=404 if exc.not_found else 422, detail=message)
 
 

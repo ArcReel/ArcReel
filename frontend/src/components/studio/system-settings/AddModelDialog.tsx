@@ -68,6 +68,12 @@ export function AddModelDialog({ open, onOpenChange, providerName, ...rest }: Pr
   );
 }
 
+function detailMediaType(detail: unknown): MediaType | undefined {
+  if (!detail || typeof detail !== "object" || !("media_type" in detail)) return undefined;
+  const value = (detail as { media_type?: unknown }).media_type;
+  return typeof value === "string" && value in MEDIA_LABEL_KEY ? (value as MediaType) : undefined;
+}
+
 function firstBuiltinMedia(
   options: Partial<Record<MediaType, BuiltinEndpointOption[]>> | undefined,
   preferred?: MediaType,
@@ -113,9 +119,10 @@ function AddModelBody({
         ENDPOINT_PROMPT_CODES.has(err.code)
       ) {
         const needsMedia = err.code === "builtin_model_media_type_required";
+        const preferredMedia = fallbackBody.media_type ?? detailMediaType(err.detail);
         const initialMedia = builtin
-          ? firstBuiltinMedia(builtinEndpointOptions, fallbackBody.media_type)
-          : fallbackBody.media_type;
+          ? firstBuiltinMedia(builtinEndpointOptions, preferredMedia)
+          : preferredMedia;
         const builtinChoices = initialMedia ? (builtinEndpointOptions?.[initialMedia] ?? []) : [];
         setPendingStep({
           body: fallbackBody,

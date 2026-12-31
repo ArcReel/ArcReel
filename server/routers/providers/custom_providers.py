@@ -22,6 +22,7 @@ from arcreel_market_core.video_backend_contract import (
 )
 from lib.agent.session_config import seed_starter_agent
 from lib.backends.connectivity import run_custom_connectivity_check
+from lib.backends.endpoint_prefill import infer_media_type
 from lib.backends.image_backends.base import ImageCapability
 from lib.backends.image_capabilities import custom_image_quality_options
 from lib.backends.video_capabilities import projected_video_capabilities
@@ -1170,9 +1171,13 @@ async def add_custom_model(
                 else by_name
             )
         if endpoint is None:
-            raise HTTPException(
-                status_code=422, detail={"code": "endpoint_required", "message": _t("endpoint_required")}
+            inferred_media = (bound.media_type if bound else media_type) or infer_media_type(
+                model_id, provider.discovery_format
             )
+            detail: dict[str, str] = {"code": "endpoint_required", "message": _t("endpoint_required")}
+            if inferred_media:
+                detail["media_type"] = inferred_media
+            raise HTTPException(status_code=422, detail=detail)
         if preset is not None:
             endpoint = preset.discovered_endpoint(model_id, endpoint)
     if path_overrides is None and preset is not None:

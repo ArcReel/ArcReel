@@ -241,7 +241,7 @@ def _checked_endpoint(provider_id: str, media_type: str, endpoint: str | None, *
     if endpoint is None:
         endpoint = infer_builtin_endpoint(provider_id, media_type, model_id)
         if endpoint is None:
-            raise BuiltinModelError("endpoint_required")
+            raise BuiltinModelError("endpoint_required", media_type=media_type)
         return endpoint
     if endpoint not in endpoint_options(provider_id, media_type):
         raise BuiltinModelError("builtin_model_endpoint_unavailable", endpoint=endpoint, media_type=media_type)

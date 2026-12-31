@@ -98,4 +98,56 @@ describe("AddModelDialog", () => {
     });
     expect(onAdded).toHaveBeenCalledWith(MOCK_MODEL);
   });
+
+  it("preserves backend-inferred media_type for builtin endpoint_required instead of defaulting to text", async () => {
+    const addSpy = vi
+      .spyOn(API, "addProviderModel")
+      .mockRejectedValueOnce(
+        new ApiRequestError(
+          "未能自动识别该模型的调用端点，请手动选择",
+          undefined,
+          422,
+          { code: "endpoint_required", media_type: "audio" },
+          "endpoint_required",
+        ),
+      )
+      .mockResolvedValueOnce({ model: { ...MOCK_MODEL, endpoint: "dashscope-tts" }, official: false });
+    const onAdded = vi.fn();
+
+    render(
+      <AddModelDialog
+        open
+        onOpenChange={vi.fn()}
+        providerId="dashscope"
+        providerName="百炼"
+        builtin
+        builtinEndpointOptions={{
+          text: [{ key: "dashscope-chat", display_name_key: "endpoint_dashscope_chat_display", display_name: null, image_url_input_supported: false }],
+          audio: [{ key: "dashscope-tts", display_name_key: "endpoint_dashscope_tts_display", display_name: null, image_url_input_supported: false }],
+        }}
+        models={[]}
+        onAdded={onAdded}
+      />,
+    );
+
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "qwen-audio-3.1-tts-next" } });
+    fireEvent.click(screen.getByText(/添加「qwen-audio-3\.1-tts-next」/));
+
+    await waitFor(() => {
+      expect(screen.getByText("选择调用端点")).toBeInTheDocument();
+    });
+
+    const confirmBtn = screen.getByRole("button", { name: "确认添加" });
+    expect(confirmBtn).toBeEnabled();
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(addSpy).toHaveBeenLastCalledWith("dashscope", {
+        model_id: "qwen-audio-3.1-tts-next",
+        media_type: "audio",
+        endpoint: "dashscope-tts",
+      });
+    });
+    expect(onAdded).toHaveBeenCalled();
+  });
 });
