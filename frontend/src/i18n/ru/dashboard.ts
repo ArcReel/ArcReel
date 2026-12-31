@@ -1014,6 +1014,7 @@ export default {
   'encrypted': 'Зашифровано',
   'field_cleared': 'очищено',
   'thinking_process_label': 'Ход мысли',
+  'agent_working': 'Обработка',
   'thinking_streaming': 'Думает',
   'skill_chip_unknown': 'навык',
   'subagent_card_label': 'Субагент',

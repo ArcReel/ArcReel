@@ -2,7 +2,7 @@ import type { ContentBlock, TodoItem, Turn } from "@/types";
 import { isSubagentBlock } from "@/utils/agent/subagent";
 import { toolReceipt, type ScriptReceipt } from "./receipts";
 import { turnPlainText } from "./utils";
-import { isPlanBlock, isWorkBlock, segmentWorkBlocks } from "./work-label";
+import { isPlanBlock, segmentWorkBlocks } from "./work-label";
 
 type RowSpacing = "work" | "tight" | "turn";
 type WorkItemEntry = { block: ContentBlock; index: number };
@@ -12,8 +12,9 @@ type WorkSegment = { groupKey: string; items: readonly WorkItemEntry[]; editRece
 export type TimelineRow = { key: string; spacing: RowSpacing } & (
   | { kind: "user"; turn: Turn }
   | { kind: "assistant-text"; block: ContentBlock; streaming: boolean; showActions: boolean; copyText: string; timestamp?: string }
-  | { kind: "working"; key: "working-row"; startedAtMs: number | null }
-  | (WorkSegment & { kind: "work-live"; latestThought: ContentBlock | null; currentItem: WorkItemEntry; streaming: boolean; startedAtMs: number | null })
+  | { kind: "working"; key: "working-header"; startedAtMs: number | null }
+  | { kind: "thinking"; key: "thinking-row" }
+  | (WorkSegment & { kind: "work-live"; currentItem: WorkItemEntry; streaming: boolean })
   | { kind: "work-single"; item: WorkItemEntry; editReceipt: ScriptReceipt | null }
   | (WorkSegment & { kind: "work-group"; hasError: boolean })
   | { kind: "plan"; todos: readonly TodoItem[]; active: boolean }
@@ -48,17 +49,15 @@ function spaceRows(rows: TimelineRow[], following: "work" | "tight" | null = nul
   return rows;
 }
 
-function workRow(key: string, items: WorkItemEntry[], streaming: boolean, runtime?: Runtime): TimelineRow {
+function workRow(key: string, items: WorkItemEntry[], streaming: boolean, active: boolean): TimelineRow {
   const editReceipts = items.flatMap(({ block }) => {
     const receipt = toolReceipt(block);
     return receipt?.kind === "edit" ? [receipt] : [];
   });
-  if (runtime?.active || streaming) {
+  if (active || streaming) {
     return {
       kind: "work-live", key, groupKey: key, items, editReceipts, streaming, spacing: "turn",
-      startedAtMs: runtime?.startedAtMs ?? null,
       currentItem: items[items.length - 1],
-      latestThought: [...items].reverse().find(({ block }) => block.type === "thinking")?.block ?? null,
     };
   }
   if (items.length === 1) {
@@ -71,90 +70,81 @@ function workRow(key: string, items: WorkItemEntry[], streaming: boolean, runtim
 }
 
 function replyRows(
-  anchor: string, blocks: ContentBlock[], offset: number, streaming: boolean, runtime?: Runtime,
+  anchor: string, blocks: ContentBlock[], todos: readonly TodoItem[] | undefined, streaming = false, active = false,
 ): TimelineRow[] {
-  const segments = segmentWorkBlocks(blocks, offset);
-  return segments.map(({ work, items }, i): TimelineRow => {
+  const segments = segmentWorkBlocks(blocks);
+  const rows = segments.map(({ work, items }, i): TimelineRow => {
     const { block, index } = items[0];
     const key = `${anchor}:reply:${block.id ?? index}`;
     const last = i === segments.length - 1;
-    if (work) return workRow(key, items, last && streaming, last ? runtime : undefined);
-    if (isPlanBlock(block)) {
-      return { kind: "plan", key: "latest-plan", todos: block.input.todos, active: Boolean(runtime?.active || streaming), spacing: "turn" };
-    }
+    if (work) return workRow(key, items, last && streaming, last && active);
     if (isSubagentBlock(block)) return { kind: "subagent", key, block, index, spacing: "turn" };
     if (block.type === "text") {
       return { kind: "assistant-text", key, block, streaming: last && streaming, showActions: false, copyText: "", spacing: "turn" };
     }
     return { kind: "inline-block", key, block, index, streaming: last && streaming, spacing: "turn" };
   });
+  if (todos?.length) {
+    rows.unshift({ kind: "plan", key: "latest-plan", todos, active: active || streaming, spacing: "turn" });
+  }
+  return rows;
 }
 
 function latestPlan(turns: readonly Turn[]) {
   for (let i = turns.length - 1; i >= 0; i--) {
-    const blocks = turns[i].content;
-    for (let j = blocks.length - 1; j >= 0; j--) {
-      if (isPlanBlock(blocks[j])) return blocks[j];
+    const turn = turns[i];
+    for (let j = turn.content.length - 1; j >= 0; j--) {
+      const block = turn.content[j];
+      if (isPlanBlock(block)) return { turn, todos: block.input.todos };
     }
   }
-}
-
-function showBlock(block: ContentBlock, plan?: ContentBlock) {
-  return visible(block) && (!isPlanBlock(block) || (block === plan && block.input.todos.length > 0));
-}
-
-export function draftBoundary(draft: Turn | null) {
-  const plan = draft ? latestPlan([draft]) : undefined;
-  const head = draft?.content.find(block => showBlock(block, plan));
-  const start = !head ? null
-    : isWorkBlock(head) ? "merge"
-    : isPlanBlock(head) || isSubagentBlock(head) ? "work"
-    : "tight";
-  return { hasPlan: Boolean(plan), start } as const;
 }
 
 export interface CommittedTimeline {
   frozen: TimelineRow[];
+  frozenPlanIndex: number;
   tail: ContentBlock[];
+  todos?: readonly TodoItem[];
   interrupt?: TimelineRow;
   anchor: string;
-  offset: number;
-}
-
-function takeTrailingWork(blocks: ContentBlock[]): { frozen: ContentBlock[]; tail: ContentBlock[]; offset: number } {
-  let offset = blocks.length;
-  while (offset > 0 && isWorkBlock(blocks[offset - 1])) offset--;
-  return { frozen: blocks.slice(0, offset), tail: blocks.slice(offset), offset };
 }
 
 export function splitCommittedRows(
-  turns: readonly Turn[], draft: ReturnType<typeof draftBoundary>, arrived: ReadonlySet<string>, active: boolean,
+  turns: readonly Turn[], arrived: ReadonlySet<string>, tracking: boolean,
 ): CommittedTimeline {
   const rows: TimelineRow[] = [];
-  const plan = draft.hasPlan ? undefined : latestPlan(turns);
+  const plan = latestPlan(turns);
+  let frozenPlanIndex = -1;
   let anchor = "start";
   let reply: ContentBlock[] = [];
+  let todos: readonly TodoItem[] | undefined;
   let timestamp: string | undefined;
 
-  function finishReply(showActions = true) {
-    if (!reply.length) return;
-    const projected = replyRows(anchor, reply, 0, false);
+  function finishReply() {
+    if (!reply.length && !todos) return;
+    const projected = replyRows(anchor, reply, todos);
     const text = [...projected].reverse().find(row => row.kind === "assistant-text");
-    if (text && showActions) {
+    if (text) {
       text.copyText = turnPlainText({ type: "assistant", content: reply });
       text.showActions = true;
       text.timestamp = timestamp;
     }
+    if (todos?.length) frozenPlanIndex = rows.length;
     rows.push(...projected);
+    reply = [];
+    todos = undefined;
+    timestamp = undefined;
   }
 
   let interrupt: TimelineRow | undefined;
   turns.forEach((turn, i) => {
-    const blocks = turn.content.filter(block => showBlock(block, plan));
+    const blocks = turn.content.filter(visible);
     if (!blocks.length) return;
     if (turn.type === "assistant") {
-      reply.push(...blocks);
-      timestamp = turn.timestamp ?? timestamp;
+      if (turn === plan?.turn) todos = plan.todos;
+      const content = blocks.filter(block => !isPlanBlock(block));
+      reply.push(...content);
+      if (content.length) timestamp = turn.timestamp ?? timestamp;
       return;
     }
     const key = turn.uuid ?? `turn-${i}`;
@@ -164,8 +154,6 @@ export function splitCommittedRows(
     }
     finishReply();
     anchor = key;
-    reply = [];
-    timestamp = undefined;
     if (turn.type === "user") {
       rows.push({ kind: "user", key, turn, spacing: "turn" });
     } else {
@@ -175,29 +163,34 @@ export function splitCommittedRows(
     }
   });
 
-  const shouldHoldTrailingWork = draft.start === "merge" || (active && !draft.start && !interrupt);
-  const { frozen: settledReply, tail, offset } = shouldHoldTrailingWork
-    ? takeTrailingWork(reply)
-    : { frozen: reply, tail: [] as ContentBlock[], offset: reply.length };
-  reply = settledReply;
-  finishReply(!draft.start && !active);
-  const currentPlan = rows.find(row => row.kind === "plan");
-  if (currentPlan) currentPlan.active = active;
-  const following = tail.length || draft.start === "merge"
-    ? "work"
-    : draft.start ?? (interrupt ? "tight" : active ? "work" : null);
-  return { frozen: spaceRows(rows, following), tail, interrupt, anchor, offset };
+  // A new plan can precede even committed text, so keep the whole open reply together.
+  if (!tracking) finishReply();
+  const following = tracking ? "work" : interrupt ? "tight" : null;
+  return {
+    frozen: spaceRows(rows, following), frozenPlanIndex,
+    tail: reply, todos, interrupt, anchor,
+  };
+}
+
+// Drop only the superseded plan. The other cached rows keep their identity across deltas.
+export function draftBoundary<T>(committed: CommittedTimeline, draft: Turn | null, frozen: T[]): T[] {
+  const index = committed.frozenPlanIndex;
+  if (index < 0 || !draft?.content.some(isPlanBlock)) return frozen;
+  return frozen.filter((_, i) => i !== index);
 }
 
 export function buildTimelineTail(committed: CommittedTimeline, draft: Turn | null, runtime: Runtime): TimelineRow[] {
-  const { anchor, tail, offset, interrupt } = committed;
-  const plan = draft ? latestPlan([draft]) : undefined;
-  const blocks = draft?.content.filter(block => showBlock(block, plan)) ?? [];
-  const rows = replyRows(anchor, [...tail, ...blocks], offset, blocks.length > 0, runtime);
+  const { anchor, tail, interrupt } = committed;
+  const todos = (draft && latestPlan([draft]))?.todos ?? committed.todos;
+  const blocks = draft?.content.filter(block => visible(block) && !isPlanBlock(block)) ?? [];
+  const rows = replyRows(anchor, [...tail, ...blocks], todos, blocks.length > 0, runtime.active);
   if (interrupt) rows.push({ ...interrupt });
-  const end = rows.at(-1);
-  if (runtime.active && end?.kind !== "work-live" && !(end?.kind === "assistant-text" && end.streaming)) {
-    rows.push({ kind: "working", key: "working-row", startedAtMs: runtime.startedAtMs, spacing: "turn" });
+  if (runtime.active) {
+    rows.unshift({ kind: "working", key: "working-header", startedAtMs: runtime.startedAtMs, spacing: "turn" });
+    const end = rows.at(-1);
+    if (end?.kind !== "work-live" && !(end?.kind === "assistant-text" && end.streaming)) {
+      rows.push({ kind: "thinking", key: "thinking-row", spacing: "turn" });
+    }
   }
   return spaceRows(rows);
 }

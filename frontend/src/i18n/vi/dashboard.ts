@@ -998,6 +998,7 @@ export default {
   'encrypted': 'Đã mã hóa',
   'field_cleared': 'đã xóa',
   'thinking_process_label': 'Quá trình suy nghĩ',
+  'agent_working': 'Đang xử lý',
   'thinking_streaming': 'Đang suy nghĩ',
   'skill_chip_unknown': 'skill',
   'subagent_card_label': 'Subagent',

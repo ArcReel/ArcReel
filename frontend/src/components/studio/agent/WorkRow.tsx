@@ -65,7 +65,7 @@ export function WorkRow({
   );
   const head = (
     <>
-      <span className="flex min-h-6 w-full min-w-0 items-center gap-1">
+      <span className="flex min-h-[24px] w-full min-w-0 items-center gap-1">
         <Icon aria-hidden className={cn("size-4 shrink-0", tone)} />
         <span className={cn("truncate font-medium", summary && "max-w-2/3 shrink-0", tone ?? "text-subtle-foreground", shimmer && !tone && "sg-live-shimmer")}>
           {name}

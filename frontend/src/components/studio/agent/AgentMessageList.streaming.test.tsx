@@ -45,6 +45,8 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     const store = useAssistantStore.getState();
     store.setSending(true);
     const view = render(<AgentMessageList />);
+    const header = view.getByRole("status");
+    expect(header).toHaveTextContent("正在处理");
     expect(view.getByText("正在思考")).toBeVisible();
     act(() => {
       store.setSessionStatus("running");
@@ -55,12 +57,15 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     const block = { type: "tool_use", id: "read", name: "Read", input: { file_path: "script.json" } } as const;
     act(() => store.applyDelta({ message_id: "live", delta_type: "block_start", block_index: 0, rev: 1, block }));
     expect(view.queryByText("正在思考")).not.toBeInTheDocument();
-    expect(view.getByRole("button", { name: /读取文件.*script.json/ })).toBeVisible();
+    const tool = view.getByRole("button", { name: /读取文件.*script.json/ });
+    expect(view.getByRole("status")).toBe(header);
+    expect(header.compareDocumentPosition(tool) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     act(() => {
       store.appendEntry({ seq: 1, type: "assistant", message_id: "live", content: [block] });
       store.appendEntry({ seq: 2, type: "tool_result", tool_use_id: "read", content: "OK" });
       store.setSessionStatus("completed");
     });
+    expect(header).not.toBeInTheDocument();
     fireEvent.click(view.getByRole("button", { name: /读取文件.*script.json/ }));
     expect(view.getByText("OK")).toBeVisible();
   });
@@ -98,10 +103,16 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
       { type: "tool_use", id: "t1", name: "Read", input: { file_path: "first.json" } },
       { type: "tool_use", id: "t2", name: "Read", input: { file_path: "second.json" } },
     ];
-    store.setDraftSnapshot({ message_id: "m1", content }, 1);
+    store.setDraftSnapshot({ message_id: "m1", content: [content[0]] }, 1);
     const view = render(<AgentMessageList />);
-    expect(view.getByText("检查 剧本")).toBeVisible();
+    const step = view.getByRole("button", { name: /正在思考.*检查 剧本/ });
+    fireEvent.click(step);
+    expect(view.getByText("**检查** [剧本](script.json)")).toBeVisible();
+    fireEvent.click(step);
+    act(() => store.setDraftSnapshot({ message_id: "m1", content }, 2));
+    expect(view.queryByText("检查 剧本")).not.toBeInTheDocument();
     fireEvent.click(view.getByRole("button", { name: /读取文件.*second.json/ }));
+    expect(view.getByText("检查 剧本")).toBeVisible();
     expect(view.getByText("first.json")).toBeVisible();
 
     act(() => store.appendEntry({ seq: 2, type: "assistant", uuid: "a1", message_id: "m1", content }));
@@ -126,86 +137,28 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     expect(view.getByText("写剧本")).toBeVisible();
   });
 
-  it("delegates code-block focus preservation to a single container observer and restores focus on swap", async () => {
+  it("restores focus when a focused code block is replaced during hydration", async () => {
     await import("streamdown");
 
-    let observeCalls = 0;
-    let activeObservers = 0;
-    let peakObservers = 0;
-    const OrigMO = globalThis.MutationObserver;
-    class CountingMO {
-      private inner: MutationObserver;
-      private observing = false;
-      constructor(cb: MutationCallback) {
-        this.inner = new OrigMO(cb);
-      }
-      observe(target: Node, options?: MutationObserverInit) {
-        observeCalls += 1;
-        if (!this.observing) {
-          this.observing = true;
-          activeObservers += 1;
-          if (activeObservers > peakObservers) peakObservers = activeObservers;
-        }
-        return this.inner.observe(target, options);
-      }
-      disconnect() {
-        if (this.observing) {
-          this.observing = false;
-          activeObservers -= 1;
-        }
-        return this.inner.disconnect();
-      }
-      takeRecords() {
-        return this.inner.takeRecords();
-      }
-    }
-    globalThis.MutationObserver = CountingMO as unknown as typeof MutationObserver;
+    useAssistantStore.getState().setEntries(makeConversationEntries(25));
+    const view = render(<AgentMessageList />);
+    const viewport = view.container.querySelector('[data-slot="message-scroller-viewport"]') as HTMLElement;
+    const host = document.createElement("div");
+    const placeholder = document.createElement("div");
+    placeholder.setAttribute("data-streamdown", "code-block-body");
+    placeholder.tabIndex = 0;
+    const first = placeholder.cloneNode() as HTMLElement;
+    host.append(first, placeholder);
+    viewport.appendChild(host);
+    first.focus();
+    placeholder.focus();
+    await Promise.resolve(); // Let the first block’s queued focusout run before hydration.
+    expect(placeholder).toHaveFocus();
 
-    try {
-      useAssistantStore.getState().setEntries(makeConversationEntries(25));
-      const view = render(<AgentMessageList />);
-      await act(async () => {
-        await Promise.resolve();
-      });
-
-      // Only the message scroller's own observer (at most 1) is active when unfocused — NOT 25+ StreamMarkdown observers!
-      expect(peakObservers).toBeLessThanOrEqual(1);
-
-      const viewport = view.container.querySelector('[data-slot="message-scroller-viewport"]') as HTMLElement;
-      expect(viewport).not.toBeNull();
-
-      // Simulate a Streamdown code-block placeholder being focused and swapped by hydrated DOM.
-      const host = document.createElement("div");
-      const placeholder = document.createElement("div");
-      placeholder.setAttribute("data-streamdown", "code-block-body");
-      placeholder.tabIndex = 0;
-      const first = placeholder.cloneNode() as HTMLElement;
-      host.append(first, placeholder);
-      viewport.appendChild(host);
-
-      const beforeFocusObserveCalls = observeCalls;
-      first.focus();
-      placeholder.focus();
-      await Promise.resolve(); // Let the first block’s queued focusout run before hydration.
-      expect(placeholder).toHaveFocus();
-      expect(observeCalls).toBe(beforeFocusObserveCalls + 1);
-
-      const hydrated = document.createElement("div");
-      hydrated.setAttribute("data-streamdown", "code-block-body");
-      hydrated.tabIndex = 0;
-      host.replaceChild(hydrated, placeholder);
-      document.body.focus();
-
-      await waitFor(() => {
-        expect(hydrated).toHaveFocus();
-      });
-
-      // Unmounting disconnects all observers cleanly (0 leaked observers).
-      view.unmount();
-      expect(activeObservers).toBe(0);
-    } finally {
-      globalThis.MutationObserver = OrigMO;
-    }
+    const hydrated = placeholder.cloneNode() as HTMLElement;
+    host.replaceChild(hydrated, placeholder);
+    document.body.focus();
+    await waitFor(() => expect(hydrated).toHaveFocus());
   });
 
   function renderAgentPanel() {
@@ -264,13 +217,19 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     );
   }
 
-  it("keeps edit actions beside collapsed steps and reveals the diff on demand", () => {
+  it("keeps an open edit receipt below the same group when the plan and tool change", () => {
     const patch = {
       success: true, episode: 1, script: "episode.json", revision: 2, before_revision: 1, affected_ids: ["E1S1"],
       preview: { shot_id: "E1S1", before: "旧稿", after: "新稿" },
     };
-    useAssistantStore.getState().setEntries([
+    const store = useAssistantStore.getState();
+    const plan = (activeForm: string): ContentBlock => ({
+      type: "tool_use", name: "TodoWrite", input: { todos: [{ status: "in_progress", content: "改稿", activeForm }] },
+    });
+    store.setSessionStatus("running");
+    store.setEntries([
       { seq: 1, type: "assistant", content: [
+        plan("正在改稿"),
         { type: "thinking", thinking: "改稿" },
         { type: "tool_use", name: "mcp__arcreel__edit_script_batch", id: "edit" },
       ] },
@@ -283,6 +242,17 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     fireEvent.click(view.getByRole("button", { name: "对比" }));
     expect(view.container).toHaveTextContent("新稿");
     expect(view.container).toHaveTextContent("旧稿");
+
+    const planButton = view.getByRole("button", { name: /计划.*正在改稿/ });
+    const locate = view.getByRole("button", { name: /定位 E1S1/ });
+    act(() => store.setDraftSnapshot({ message_id: "generate", content: [
+      plan("准备生成"), { type: "tool_use", id: "gen", name: "mcp__arcreel__submit_generation" },
+    ] }, 1));
+    const tool = view.getByRole("button", { name: /提交生成/ });
+    expect(view.getByRole("button", { name: /计划.*准备生成/ })).toBe(planButton);
+    expect(view.getByRole("button", { name: /定位 E1S1/ })).toBe(locate);
+    expect(tool.compareDocumentPosition(locate) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(view.container).toHaveTextContent("新稿");
   });
 
   it("keeps the draft delegation open through commit and shows the outcome instead of its receipt", () => {

@@ -23,14 +23,20 @@ const Elapsed = memo(function Elapsed({ startedAtMs }: { startedAtMs: number | n
 export function WorkingTimelineRow({ startedAtMs }: { startedAtMs: number | null }) {
   const { t } = useTranslation("dashboard");
   return (
-    <div role="status">
-      <WorkRow icon={Brain} name={t("thinking_streaming")} status="running" shimmer trailing={<Elapsed startedAtMs={startedAtMs} />} />
+    <div role="status" className="flex items-center border-b border-border/60 pb-1.5 pt-0.5 text-xs text-muted-foreground select-none">
+      {t("agent_working")}
+      <Elapsed startedAtMs={startedAtMs} />
     </div>
   );
 }
 
+export function ThinkingTimelineRow() {
+  const { t } = useTranslation("dashboard");
+  return <WorkRow icon={Brain} name={t("thinking_streaming")} status="running" shimmer />;
+}
+
 function stepLabel(block: ContentBlock, t: TFunction, tool?: WorkLabel): WorkLabel {
-  if (block.type === "thinking") return { icon: Brain, name: t("thinking_streaming"), summary: "" };
+  if (block.type === "thinking") return { icon: Brain, name: t("thinking_streaming"), summary: thoughtPreview(block.thinking) };
   if (block.type === "task_progress") {
     return { icon: BACKGROUND_TASK_ICON, name: t("work_background_task"), summary: block.summary || block.description || "" };
   }
@@ -62,25 +68,10 @@ function LiveWorkRow({ row, ...expansion }: { row: Extract<Group, { kind: "work-
   const { t } = useTranslation("dashboard");
   const { block } = row.currentItem;
   const tool = useToolCallLabel(block);
-  const preview = !expansion.open && thoughtPreview(row.latestThought?.thinking);
   return (
-    <>
-      {preview && (
-        <div className="mb-1 flex min-w-0 items-start gap-1 px-1 text-xs/relaxed text-muted-foreground">
-          <Brain aria-hidden className="mt-0.5 size-4 shrink-0 opacity-75" />
-          <p className="line-clamp-2 min-w-0 flex-1 wrap-anywhere">{preview}</p>
-        </div>
-      )}
-      <WorkRow
-        {...stepLabel(block, t, tool)}
-        {...expansion}
-        status={block.is_error ? "error" : "running"}
-        shimmer
-        trailing={<Elapsed startedAtMs={row.startedAtMs} />}
-      >
-        <Steps row={row} />
-      </WorkRow>
-    </>
+    <WorkRow {...stepLabel(block, t, tool)} {...expansion} status={block.is_error ? "error" : "running"} shimmer>
+      <Steps row={row} />
+    </WorkRow>
   );
 }
 

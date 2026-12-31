@@ -997,6 +997,7 @@ export default {
   'encrypted': 'Encrypted',
   'field_cleared': 'cleared',
   'thinking_process_label': 'Thought process',
+  'agent_working': 'Working',
   'thinking_streaming': 'Thinking',
   'skill_chip_unknown': 'skill',
   'subagent_card_label': 'Subagent',

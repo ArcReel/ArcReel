@@ -16,11 +16,10 @@ import { hasActiveQueuedMessages, useAssistantStore } from "@/stores/assistant-s
 import { AgentFailureCard } from "./AgentFailureCard";
 import { ArrivedFailuresContext } from "./arrived-failures";
 import { buildTimelineTail, draftBoundary, splitCommittedRows, type CommittedTimeline, type TimelineRow } from "./model/timeline-rows";
-import { useShallow } from "zustand/react/shallow";
 import { CodeBlockFocusDelegatedContext, preloadStreamMarkdown, useKeepCodeBlockFocus } from "./model/StreamMarkdown";
 import { AssistantTextRow, MessageRow } from "./MessageRow";
 import { ContentBlockRenderer } from "./ContentBlockRenderer";
-import { TimelineWorkRow, WorkingTimelineRow } from "./TimelineWorkRows";
+import { ThinkingTimelineRow, TimelineWorkRow, WorkingTimelineRow } from "./TimelineWorkRows";
 import { AgentPlanCard } from "./AgentPlanCard";
 import { canEditUserTurn } from "./model/utils";
 
@@ -79,6 +78,7 @@ function renderContent(row: TimelineRow, props: MessageListRowsProps) {
     }
     case "assistant-text": return <AssistantTextRow row={row} />;
     case "working": return <WorkingTimelineRow startedAtMs={row.startedAtMs} />;
+    case "thinking": return <ThinkingTimelineRow />;
     case "work-single":
     case "work-live":
     case "work-group": {
@@ -115,7 +115,7 @@ function MessageListRowsBody(props: MessageListRowsProps) {
   const frozenRows = useMemo(() => props.committed.frozen.map((item) => renderRow(item, props)), [props]);
   const tailItems = buildTimelineTail(props.committed, draftTurn, props);
   // Keep one keyed sibling list when a reply moves from the tail into history.
-  return frozenRows.concat(tailItems.map((item) => renderRow(item, props)));
+  return draftBoundary(props.committed, draftTurn, frozenRows).concat(tailItems.map((item) => renderRow(item, props)));
 }
 
 function useRunStartedAt(tracking: boolean): number | null {
@@ -132,8 +132,6 @@ function AgentMessageListBody({ ref, onSubmitEdit, onRetryStartup }: AgentMessag
   useImperativeHandle(ref, () => ({ scrollToEnd: () => void scrollToEnd() }), [scrollToEnd]);
 
   const turns = useAssistantStore((s) => s.turns);
-  const hasDraft = useAssistantStore((s) => s.draftTurn !== null);
-  const boundary = useAssistantStore(useShallow(s => draftBoundary(s.draftTurn)));
   const messagesLoading = useAssistantStore((s) => s.messagesLoading);
   const [editingTurnUuid, setEditingTurnUuid] = useState<string | null>(null);
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
@@ -149,7 +147,7 @@ function AgentMessageListBody({ ref, onSubmitEdit, onRetryStartup }: AgentMessag
 
   const running = useAssistantStore(s => s.sessionStatus === "running");
   const active = sending || running;
-  const tracking = active || hasDraft;
+  const tracking = useAssistantStore(s => active || s.draftTurn !== null);
   const startedAtMs = useRunStartedAt(tracking);
   const [expandedWorkGroups, setExpandedWorkGroups] = useState<ReadonlySet<string>>(() => new Set());
   const setGroupOpen = useCallback((key: string, open: boolean) => {
@@ -163,8 +161,8 @@ function AgentMessageListBody({ ref, onSubmitEdit, onRetryStartup }: AgentMessag
 
   const arrived = useMemo(() => arrivedFailures(entries, historySeq), [entries, historySeq]);
   const committed = useMemo(
-    () => splitCommittedRows(turns, boundary, arrived, active),
-    [turns, boundary, arrived, active],
+    () => splitCommittedRows(turns, arrived, tracking),
+    [turns, arrived, tracking],
   );
   const handleCancelEdit = useCallback(() => setEditingTurnUuid(null), []);
 

@@ -998,6 +998,7 @@ export default {
   'encrypted': '已加密存储',
   'field_cleared': '已清除',
   'thinking_process_label': '思考过程',
+  'agent_working': '正在处理',
   'thinking_streaming': '正在思考',
   'skill_chip_unknown': 'skill',
   'subagent_card_label': '子 Agent',
