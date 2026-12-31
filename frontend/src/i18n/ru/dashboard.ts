@@ -212,6 +212,7 @@ export default {
   agent_edit_show_diff: "Сравнить",
   agent_edit_hide_diff: "Скрыть сравнение",
   work_group_more: "{{list}} · всего шагов {{total}}",
+  work_live_steps: "шагов: {{count}}",
   agent_receipt: "Результат отправки",
   agent_batch_completed: "Готово · {{targets}}",
   agent_batch_progress: "Готово {{done}}/{{total}}",

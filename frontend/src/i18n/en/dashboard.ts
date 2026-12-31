@@ -211,6 +211,7 @@ export default {
   agent_edit_show_diff: "Diff",
   agent_edit_hide_diff: "Hide diff",
   work_group_more: "{{list}} · {{total}} steps in total",
+  work_live_steps: "{{count}} steps",
   agent_receipt: "Submission receipt",
   agent_batch_completed: "Completed {{targets}}",
   agent_batch_progress: "{{done}}/{{total}} complete",

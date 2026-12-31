@@ -68,8 +68,15 @@ function LiveWorkRow({ row, ...expansion }: { row: Extract<Group, { kind: "work-
   const { t } = useTranslation("dashboard");
   const { block } = row.currentItem;
   const tool = useToolCallLabel(block);
+  const count = row.items.length;
   return (
-    <WorkRow {...stepLabel(block, t, tool)} {...expansion} status={block.is_error ? "error" : "running"} shimmer>
+    <WorkRow
+      {...stepLabel(block, t, tool)}
+      {...expansion}
+      status={block.is_error ? "error" : "running"}
+      shimmer
+      trailing={count >= 2 ? <span className="ml-auto shrink-0 tabular-nums">{t("work_live_steps", { count })}</span> : undefined}
+    >
       <Steps row={row} />
     </WorkRow>
   );

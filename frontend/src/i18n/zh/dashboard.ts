@@ -212,6 +212,7 @@ export default {
   agent_edit_show_diff: "对比",
   agent_edit_hide_diff: "收起对比",
   work_group_more: "{{list}} 等 {{total}} 步",
+  work_live_steps: "{{count}} 步",
   agent_receipt: "提交回执",
   agent_batch_completed: "已完成 {{targets}}",
   agent_batch_progress: "已完成 {{done}}/{{total}}",

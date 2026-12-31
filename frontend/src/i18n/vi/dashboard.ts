@@ -212,6 +212,7 @@ export default {
   agent_edit_show_diff: "So sánh",
   agent_edit_hide_diff: "Ẩn so sánh",
   work_group_more: "{{list}} · tổng cộng {{total}} bước",
+  work_live_steps: "{{count}} bước",
   agent_receipt: "Biên nhận gửi tác vụ",
   agent_batch_completed: "Đã hoàn tất {{targets}}",
   agent_batch_progress: "Đã hoàn tất {{done}}/{{total}}",

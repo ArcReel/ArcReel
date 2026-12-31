@@ -106,12 +106,13 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     store.setDraftSnapshot({ message_id: "m1", content: [content[0]] }, 1);
     const view = render(<AgentMessageList />);
     const step = view.getByRole("button", { name: /正在思考.*检查 剧本/ });
+    expect(step).not.toHaveTextContent("1 步");
     fireEvent.click(step);
     expect(view.getByText("**检查** [剧本](script.json)")).toBeVisible();
     fireEvent.click(step);
     act(() => store.setDraftSnapshot({ message_id: "m1", content }, 2));
     expect(view.queryByText("检查 剧本")).not.toBeInTheDocument();
-    fireEvent.click(view.getByRole("button", { name: /读取文件.*second.json/ }));
+    fireEvent.click(view.getByRole("button", { name: /读取文件.*second.json.*3 步/ }));
     expect(view.getByText("检查 剧本")).toBeVisible();
     expect(view.getByText("first.json")).toBeVisible();
 
