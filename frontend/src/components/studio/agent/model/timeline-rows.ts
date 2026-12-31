@@ -1,4 +1,5 @@
 import type { ContentBlock, TodoItem, Turn } from "@/types";
+import { parseIsoTimestamp } from "@/utils/date-format";
 import { isSubagentBlock } from "@/utils/agent/subagent";
 import { toolReceipt, type ScriptReceipt } from "./receipts";
 import { turnPlainText } from "./utils";
@@ -17,7 +18,7 @@ export type TimelineRow = { key: string; spacing: RowSpacing } & (
   | (WorkSegment & { kind: "work-live"; currentItem: WorkItemEntry; streaming: boolean })
   | { kind: "work-single"; item: WorkItemEntry; editReceipt: ScriptReceipt | null }
   | (WorkSegment & { kind: "work-group"; hasError: boolean })
-  | { kind: "plan"; todos: readonly TodoItem[]; active: boolean }
+  | (WorkSegment & { kind: "turn-fold"; hasError: boolean; durationMs: number | null; timestamp?: string; anchor: string })
   | { kind: "subagent"; block: ContentBlock; index: number }
   | { kind: "inline-block"; block: ContentBlock; index: number; streaming: boolean }
   | { kind: "system"; turn: Turn; block: ContentBlock; index: number; announce: boolean }
@@ -25,6 +26,7 @@ export type TimelineRow = { key: string; spacing: RowSpacing } & (
 
 function visible(block: ContentBlock) {
   switch (block.type) {
+    case "tool_use": return !isPlanBlock(block);
     case "text": return Boolean(block.text?.trim());
     case "thinking": return Boolean(block.thinking?.trim());
     case "image": return Boolean(block.source?.data);
@@ -49,62 +51,73 @@ function spaceRows(rows: TimelineRow[], following: "work" | "tight" | null = nul
   return rows;
 }
 
-function workRow(key: string, items: WorkItemEntry[], streaming: boolean, active: boolean): TimelineRow {
+type ReplyState =
+  | { kind: "live"; anchor: string; streaming: boolean; active: boolean }
+  | { kind: "settled"; anchor: string; userTimestamp?: string; timestamp?: string };
+
+function workRow(key: string, items: WorkItemEntry[], state: ReplyState | null): TimelineRow {
   const editReceipts = items.flatMap(({ block }) => {
     const receipt = toolReceipt(block);
     return receipt?.kind === "edit" ? [receipt] : [];
   });
-  if (active || streaming) {
-    return {
-      kind: "work-live", key, groupKey: key, items, editReceipts, streaming, spacing: "turn",
-      currentItem: items[items.length - 1],
-    };
+  const segment = { key, groupKey: key, items, editReceipts, spacing: "turn" } as const;
+  if (state?.kind === "live" && (state.active || state.streaming)) {
+    return { ...segment, kind: "work-live", streaming: state.streaming, currentItem: items[items.length - 1] };
+  }
+  const hasError = items.some(({ block }) => block.is_error || block.task_status === "failed" || block.task_status === "timeout");
+  if (state?.kind === "settled") {
+    const { anchor, userTimestamp, timestamp } = state;
+    const diff = timestamp && userTimestamp
+      ? parseIsoTimestamp(timestamp).getTime() - parseIsoTimestamp(userTimestamp).getTime()
+      : NaN;
+    const durationMs = Number.isFinite(diff) && diff >= 1000 ? diff : null;
+    return { ...segment, kind: "turn-fold", hasError, anchor, timestamp, durationMs };
   }
   if (items.length === 1) {
     return { kind: "work-single", key, item: items[0], editReceipt: editReceipts[0] ?? null, spacing: "turn" };
   }
-  return {
-    kind: "work-group", key, groupKey: key, items, editReceipts, spacing: "turn",
-    hasError: items.some(({ block }) => block.is_error || block.task_status === "failed" || block.task_status === "timeout"),
-  };
+  return { ...segment, kind: "work-group", hasError };
 }
 
-function replyRows(
-  anchor: string, blocks: ContentBlock[], todos: readonly TodoItem[] | undefined, streaming = false, active = false,
-): TimelineRow[] {
+function replyRows(blocks: ContentBlock[], state: ReplyState): TimelineRow[] {
+  const streaming = state.kind === "live" && state.streaming;
   const segments = segmentWorkBlocks(blocks);
-  const rows = segments.map(({ work, items }, i): TimelineRow => {
+  return segments.map(({ work, items }, i): TimelineRow => {
     const { block, index } = items[0];
-    const key = `${anchor}:reply:${block.id ?? index}`;
+    const key = `${state.anchor}:reply:${block.id ?? index}`;
     const last = i === segments.length - 1;
-    if (work) return workRow(key, items, last && streaming, last && active);
+    if (work) {
+      const atBoundary = state.kind === "settled" ? i === 0 : last;
+      return workRow(key, items, atBoundary ? state : null);
+    }
     if (isSubagentBlock(block)) return { kind: "subagent", key, block, index, spacing: "turn" };
     if (block.type === "text") {
       return { kind: "assistant-text", key, block, streaming: last && streaming, showActions: false, copyText: "", spacing: "turn" };
     }
     return { kind: "inline-block", key, block, index, streaming: last && streaming, spacing: "turn" };
   });
-  if (todos?.length) {
-    rows.unshift({ kind: "plan", key: "latest-plan", todos, active: active || streaming, spacing: "turn" });
-  }
-  return rows;
 }
 
-function latestPlan(turns: readonly Turn[]) {
-  for (let i = turns.length - 1; i >= 0; i--) {
-    const turn = turns[i];
+export function latestSessionPlan(
+  turns: readonly Turn[], draftTurn: Turn | null,
+): { key: string; todos: readonly TodoItem[] } | null {
+  for (let i = turns.length; i >= 0; i--) {
+    const turn = i === turns.length ? draftTurn : turns[i];
+    if (turn?.type !== "assistant") continue;
     for (let j = turn.content.length - 1; j >= 0; j--) {
       const block = turn.content[j];
-      if (isPlanBlock(block)) return { turn, todos: block.input.todos };
+      if (isPlanBlock(block)) {
+        const todos = block.input.todos;
+        return { key: `${block.id ?? `${i}:${j}`}:${JSON.stringify(todos)}`, todos };
+      }
     }
   }
+  return null;
 }
 
 export interface CommittedTimeline {
   frozen: TimelineRow[];
-  frozenPlanIndex: number;
   tail: ContentBlock[];
-  todos?: readonly TodoItem[];
   interrupt?: TimelineRow;
   anchor: string;
 }
@@ -113,26 +126,22 @@ export function splitCommittedRows(
   turns: readonly Turn[], arrived: ReadonlySet<string>, tracking: boolean,
 ): CommittedTimeline {
   const rows: TimelineRow[] = [];
-  const plan = latestPlan(turns);
-  let frozenPlanIndex = -1;
   let anchor = "start";
   let reply: ContentBlock[] = [];
-  let todos: readonly TodoItem[] | undefined;
+  let userTimestamp: string | undefined;
   let timestamp: string | undefined;
 
   function finishReply() {
-    if (!reply.length && !todos) return;
-    const projected = replyRows(anchor, reply, todos);
+    if (!reply.length) return;
+    const projected = replyRows(reply, { kind: "settled", anchor, userTimestamp, timestamp });
     const text = [...projected].reverse().find(row => row.kind === "assistant-text");
     if (text) {
       text.copyText = turnPlainText({ type: "assistant", content: reply });
       text.showActions = true;
       text.timestamp = timestamp;
     }
-    if (todos?.length) frozenPlanIndex = rows.length;
     rows.push(...projected);
     reply = [];
-    todos = undefined;
     timestamp = undefined;
   }
 
@@ -141,10 +150,8 @@ export function splitCommittedRows(
     const blocks = turn.content.filter(visible);
     if (!blocks.length) return;
     if (turn.type === "assistant") {
-      if (turn === plan?.turn) todos = plan.todos;
-      const content = blocks.filter(block => !isPlanBlock(block));
-      reply.push(...content);
-      if (content.length) timestamp = turn.timestamp ?? timestamp;
+      reply.push(...blocks);
+      timestamp = turn.timestamp ?? timestamp;
       return;
     }
     const key = turn.uuid ?? `turn-${i}`;
@@ -154,6 +161,7 @@ export function splitCommittedRows(
     }
     finishReply();
     anchor = key;
+    userTimestamp = turn.type === "user" ? turn.timestamp : undefined;
     if (turn.type === "user") {
       rows.push({ kind: "user", key, turn, spacing: "turn" });
     } else {
@@ -163,27 +171,18 @@ export function splitCommittedRows(
     }
   });
 
-  // A new plan can precede even committed text, so keep the whole open reply together.
   if (!tracking) finishReply();
   const following = tracking ? "work" : interrupt ? "tight" : null;
   return {
-    frozen: spaceRows(rows, following), frozenPlanIndex,
-    tail: reply, todos, interrupt, anchor,
+    frozen: spaceRows(rows, following),
+    tail: reply, interrupt, anchor,
   };
-}
-
-// Drop only the superseded plan. The other cached rows keep their identity across deltas.
-export function draftBoundary<T>(committed: CommittedTimeline, draft: Turn | null, frozen: T[]): T[] {
-  const index = committed.frozenPlanIndex;
-  if (index < 0 || !draft?.content.some(isPlanBlock)) return frozen;
-  return frozen.filter((_, i) => i !== index);
 }
 
 export function buildTimelineTail(committed: CommittedTimeline, draft: Turn | null, runtime: Runtime): TimelineRow[] {
   const { anchor, tail, interrupt } = committed;
-  const todos = (draft && latestPlan([draft]))?.todos ?? committed.todos;
-  const blocks = draft?.content.filter(block => visible(block) && !isPlanBlock(block)) ?? [];
-  const rows = replyRows(anchor, [...tail, ...blocks], todos, blocks.length > 0, runtime.active);
+  const blocks = draft?.content.filter(visible) ?? [];
+  const rows = replyRows([...tail, ...blocks], { kind: "live", anchor, streaming: blocks.length > 0, active: runtime.active });
   if (interrupt) rows.push({ ...interrupt });
   if (runtime.active) {
     rows.unshift({ kind: "working", key: "working-header", startedAtMs: runtime.startedAtMs, spacing: "turn" });

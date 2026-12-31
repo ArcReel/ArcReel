@@ -6,6 +6,7 @@ import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type { FocusTarget, PendingApproval } from "@/types";
 import { voidCall } from "@/utils/async";
+import { AgentPlanCard } from "./AgentPlanCard";
 import { AgentApprovalCard } from "./AgentApprovalCard";
 import { AgentOptionsSkeleton } from "../shared/StudioSkeleton";
 import { Button } from "@/components/ui/button";
@@ -50,6 +51,7 @@ export function AgentDock({ agent, approvalId, onLocate, follow, composer, draft
         </div>
       ) : (
         <div hidden={readonly} className="shrink-0">
+          <AgentPlanCard key={draftKey} hidden={readonly || question || Boolean(approval)} />
           <AgentComposer
             ref={composer}
             currentRef={currentRef}

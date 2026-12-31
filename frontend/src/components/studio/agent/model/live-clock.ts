@@ -14,12 +14,12 @@ function syncClock() {
   }
 }
 
-function elapsed(seconds: number) {
+export function formatElapsed(seconds: number) {
   const minutes = Math.floor(seconds / 60);
   return minutes ? `${minutes}m ${String(seconds % 60).padStart(2, "0")}s` : `${seconds}s`;
 }
 
-export function bindLiveElapsed(startedAtMs: number | null, format = elapsed) {
+export function bindLiveElapsed(startedAtMs: number | null, format = formatElapsed) {
   return (node: HTMLElement | null) => {
     if (!node || startedAtMs === null) return;
     const update = (now: number) => {

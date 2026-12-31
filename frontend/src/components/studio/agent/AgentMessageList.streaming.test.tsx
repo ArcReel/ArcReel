@@ -66,6 +66,8 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
       store.setSessionStatus("completed");
     });
     expect(header).not.toBeInTheDocument();
+    expect(view.queryByText("script.json")).not.toBeInTheDocument();
+    fireEvent.click(view.getByRole("button", { name: "已执行 1 步" }));
     fireEvent.click(view.getByRole("button", { name: /读取文件.*script.json/ }));
     expect(view.getByText("OK")).toBeVisible();
   });
@@ -117,25 +119,78 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     expect(view.getByText("first.json")).toBeVisible();
 
     act(() => store.appendEntry({ seq: 2, type: "assistant", uuid: "a1", message_id: "m1", content }));
-    expect(view.getByRole("button", { name: /读取文件 ×2/ })).toHaveAttribute("aria-expanded", "true");
+    expect(view.getByRole("button", { name: "已执行 3 步" })).toHaveAttribute("aria-expanded", "true");
     act(() => store.appendEntry({ seq: 3, type: "user", uuid: "u2", content: [{ type: "text", text: "继续" }] }));
     expect(view.getByText("second.json")).toBeVisible();
   });
 
-  it("folds a completed plan and respects reopening it during the next update", () => {
+  it("keeps the observed elapsed time and expanded steps when server timestamps are identical", () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    try {
+      const store = useAssistantStore.getState();
+      const timestamp = new Date(2026, 0, 1, 2, 11).toISOString();
+      store.setEntries([{ seq: 1, type: "user", uuid: "u1", timestamp, content: [{ type: "text", text: "检查" }] }]);
+      store.setSessionStatus("running");
+      const content: ContentBlock[] = [
+        { type: "thinking", thinking: "检查剧本" },
+        { type: "tool_use", id: "read", name: "Read", input: { file_path: "script.json" } },
+      ];
+      store.setDraftSnapshot({ message_id: "m1", content }, 1);
+      const view = render(<AgentMessageList />);
+      fireEvent.click(view.getByRole("button", { name: /读取文件.*2 步/ }));
+      act(() => { vi.advanceTimersByTime(11000); });
+      expect(view.getByRole("status")).toHaveTextContent("正在处理11s");
+      act(() => {
+        store.appendEntry({ seq: 2, type: "assistant", timestamp, message_id: "m1", content });
+        store.setSessionStatus("completed");
+        store.appendEntry({ seq: 3, type: "user", uuid: "u2", content: [{ type: "text", text: "下一步" }] });
+      });
+      expect(view.queryByText("正在处理")).not.toBeInTheDocument();
+      const fold = view.getByRole("button", { name: "已处理 11s · 2 步" });
+      expect(fold).toHaveAttribute("aria-expanded", "true");
+      const [, replyTime] = view.getAllByText("02:11");
+      expect(fold).toAppearBefore(replyTime);
+      expect(replyTime).toBeVisible();
+      expect(view.getByText("script.json")).toBeVisible();
+      fireEvent.click(fold);
+      expect(fold).toHaveAttribute("aria-expanded", "false");
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("docks the plan above the composer, keeps updates open and dismisses only the completed snapshot", () => {
     const store = useAssistantStore.getState();
-    const plan = (status: string): ContentBlock => ({
-      type: "tool_use", name: "TodoWrite", input: { todos: [{ status, content: "写剧本", activeForm: "正在写剧本" }] },
+    const plan = (id: string, status: string, activeForm = "正在写剧本"): ContentBlock => ({
+      type: "tool_use", id, name: "TodoWrite", input: { todos: [{ status, content: "写剧本", activeForm }] },
     });
-    store.setEntries([{ seq: 1, type: "assistant", content: [plan("in_progress")] }]);
-    const view = render(<AgentMessageList />);
-    const button = () => view.getByRole("button", { name: /计划/ });
-    expect(button()).toHaveAttribute("aria-expanded", "true");
-    act(() => store.appendEntry({ seq: 2, type: "assistant", content: [plan("completed")] }));
-    expect(button()).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(button());
-    act(() => store.appendEntry({ seq: 3, type: "assistant", content: [plan("completed")] }));
-    expect(view.getByText("写剧本")).toBeVisible();
+    store.setEntries([
+      { seq: 1, type: "user", content: [{ type: "text", text: "创作" }] },
+      { seq: 2, type: "assistant", content: [plan("p1", "in_progress")] },
+    ]);
+    const view = renderAgentPanel();
+    const strip = view.getByTestId("agent-plan");
+    expect(view.getByLabelText("对话记录")).not.toContainElement(strip);
+    expect(strip).toAppearBefore(view.getByRole("combobox", { name: "Agent 输入" }));
+    const button = view.getByRole("button", { name: /计划.*正在写剧本.*0\/1/ });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(view.queryByRole("button", { name: "隐藏计划" })).not.toBeInTheDocument();
+    fireEvent.click(button);
+    expect(view.getByRole("region", { name: "待办清单" })).toHaveAttribute("tabindex", "0");
+    act(() => store.appendEntry({ seq: 3, type: "assistant", content: [plan("p2", "in_progress", "正在改稿")] }));
+    expect(button).toHaveTextContent("正在改稿");
+    expect(button).toHaveAttribute("aria-expanded", "true");
+
+    const content = [plan("p3", "completed")];
+    act(() => store.setDraftSnapshot({ message_id: "done", content }, 1));
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(button).toHaveTextContent("全部完成");
+    fireEvent.click(view.getByRole("button", { name: "隐藏计划" }));
+    act(() => store.appendEntry({ seq: 4, type: "assistant", message_id: "done", content }));
+    expect(view.queryByTestId("agent-plan")).not.toBeInTheDocument();
+    act(() => store.appendEntry({ seq: 5, type: "assistant", content: [plan("p4", "completed")] }));
+    expect(view.getByTestId("agent-plan")).toHaveTextContent("1/1");
   });
 
   it("restores focus when a focused code block is replaced during hydration", async () => {
@@ -253,6 +308,13 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     expect(view.getByRole("button", { name: /计划.*准备生成/ })).toBe(planButton);
     expect(view.getByRole("button", { name: /定位 E1S1/ })).toBe(locate);
     expect(tool.compareDocumentPosition(locate) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(view.container).toHaveTextContent("新稿");
+    act(() => {
+      store.clearDraft();
+      store.setSessionStatus("completed");
+    });
+    expect(view.getByRole("button", { name: "已执行 2 步" })).toHaveAttribute("aria-expanded", "false");
+    expect(view.getByRole("button", { name: /定位 E1S1/ })).toBe(locate);
     expect(view.container).toHaveTextContent("新稿");
   });
 

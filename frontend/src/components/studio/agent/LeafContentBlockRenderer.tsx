@@ -2,7 +2,6 @@ import { isSubagentBlock } from "@/utils/agent/subagent";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { ContentBlock } from "@/types";
-import { AgentPlanCard } from "./AgentPlanCard";
 import { Marker, MarkerContent } from "@/components/ui/marker";
 import { ChatImage } from "./ChatImage";
 import { TextBlock } from "./TextBlock";
@@ -35,9 +34,7 @@ function renderToolUseBlock(
   if (isSubagentBlock(block) && renderSubagent) {
     return renderSubagent(block, index);
   }
-  if (isPlanBlock(block)) {
-    return <AgentPlanCard key={key} todos={block.input.todos} />;
-  }
+  if (isPlanBlock(block)) return null;
   if (block.name === "Skill") {
     return (
       <SkillChip

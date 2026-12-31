@@ -15,12 +15,11 @@ import {
 import { hasActiveQueuedMessages, useAssistantStore } from "@/stores/assistant-store";
 import { AgentFailureCard } from "./AgentFailureCard";
 import { ArrivedFailuresContext } from "./arrived-failures";
-import { buildTimelineTail, draftBoundary, splitCommittedRows, type CommittedTimeline, type TimelineRow } from "./model/timeline-rows";
+import { buildTimelineTail, splitCommittedRows, type CommittedTimeline, type TimelineRow } from "./model/timeline-rows";
 import { CodeBlockFocusDelegatedContext, preloadStreamMarkdown, useKeepCodeBlockFocus } from "./model/StreamMarkdown";
 import { AssistantTextRow, MessageRow } from "./MessageRow";
 import { ContentBlockRenderer } from "./ContentBlockRenderer";
 import { ThinkingTimelineRow, TimelineWorkRow, WorkingTimelineRow } from "./TimelineWorkRows";
-import { AgentPlanCard } from "./AgentPlanCard";
 import { canEditUserTurn } from "./model/utils";
 
 
@@ -46,6 +45,7 @@ interface MessageListRowsProps {
   committed: CommittedTimeline;
   active: boolean;
   startedAtMs: number | null;
+  settledDurations: Record<string, number>;
   expandedWorkGroups: ReadonlySet<string>;
   setGroupOpen: (key: string, open: boolean) => void;
   editingTurnUuid: string | null;
@@ -79,6 +79,7 @@ function renderContent(row: TimelineRow, props: MessageListRowsProps) {
     case "assistant-text": return <AssistantTextRow row={row} />;
     case "working": return <WorkingTimelineRow startedAtMs={row.startedAtMs} />;
     case "thinking": return <ThinkingTimelineRow />;
+    case "turn-fold":
     case "work-single":
     case "work-live":
     case "work-group": {
@@ -86,12 +87,12 @@ function renderContent(row: TimelineRow, props: MessageListRowsProps) {
       return (
         <TimelineWorkRow
           row={row}
+          observedMs={row.kind === "turn-fold" ? props.settledDurations[row.anchor] : undefined}
           open={props.expandedWorkGroups.has(groupKey)}
           onOpenChange={open => props.setGroupOpen(groupKey, open)}
         />
       );
     }
-    case "plan": return <AgentPlanCard todos={row.todos} active={row.active} />;
     case "system": return <ContentBlockRenderer block={row.block} index={row.index} announce={row.announce} />;
     case "subagent": return <ContentBlockRenderer block={row.block} index={row.index} />;
     case "inline-block": return <ContentBlockRenderer block={row.block} index={row.index} streaming={row.streaming} />;
@@ -115,15 +116,19 @@ function MessageListRowsBody(props: MessageListRowsProps) {
   const frozenRows = useMemo(() => props.committed.frozen.map((item) => renderRow(item, props)), [props]);
   const tailItems = buildTimelineTail(props.committed, draftTurn, props);
   // Keep one keyed sibling list when a reply moves from the tail into history.
-  return draftBoundary(props.committed, draftTurn, frozenRows).concat(tailItems.map((item) => renderRow(item, props)));
+  return frozenRows.concat(tailItems.map((item) => renderRow(item, props)));
 }
 
-function useRunStartedAt(tracking: boolean): number | null {
-  const [startedAtMs, setStartedAtMs] = useState<number | null>(() => (tracking ? Date.now() : null));
-  if (tracking !== (startedAtMs !== null)) {
-    setStartedAtMs(tracking ? Date.now : null);
+function useRunClock(tracking: boolean, anchor: string) {
+  const [run, setRun] = useState(() => tracking ? { anchor, startedAtMs: Date.now() } : null);
+  const [settledDurations, setSettledDurations] = useState<Record<string, number>>({});
+  if (tracking && run?.anchor !== anchor) {
+    setRun(previous => ({ anchor, startedAtMs: previous?.startedAtMs ?? Date.now() }));
+  } else if (!tracking && run) {
+    setSettledDurations(previous => ({ ...previous, [run.anchor]: Date.now() - run.startedAtMs }));
+    setRun(null);
   }
-  return startedAtMs;
+  return { startedAtMs: run?.startedAtMs ?? null, settledDurations };
 }
 
 function AgentMessageListBody({ ref, onSubmitEdit, onRetryStartup }: AgentMessageListProps) {
@@ -148,7 +153,6 @@ function AgentMessageListBody({ ref, onSubmitEdit, onRetryStartup }: AgentMessag
   const running = useAssistantStore(s => s.sessionStatus === "running");
   const active = sending || running;
   const tracking = useAssistantStore(s => active || s.draftTurn !== null);
-  const startedAtMs = useRunStartedAt(tracking);
   const [expandedWorkGroups, setExpandedWorkGroups] = useState<ReadonlySet<string>>(() => new Set());
   const setGroupOpen = useCallback((key: string, open: boolean) => {
     setExpandedWorkGroups(previous => {
@@ -164,6 +168,7 @@ function AgentMessageListBody({ ref, onSubmitEdit, onRetryStartup }: AgentMessag
     () => splitCommittedRows(turns, arrived, tracking),
     [turns, arrived, tracking],
   );
+  const { startedAtMs, settledDurations } = useRunClock(tracking, committed.anchor);
   const handleCancelEdit = useCallback(() => setEditingTurnUuid(null), []);
 
   const hasVisibleCommitted = committed.frozen.length > 0 || committed.tail.length > 0 || committed.interrupt;
@@ -181,6 +186,7 @@ function AgentMessageListBody({ ref, onSubmitEdit, onRetryStartup }: AgentMessag
                 committed={committed}
                 active={active}
                 startedAtMs={startedAtMs}
+                settledDurations={settledDurations}
                 expandedWorkGroups={expandedWorkGroups}
                 setGroupOpen={setGroupOpen}
                 editingTurnUuid={editingTurnUuid}

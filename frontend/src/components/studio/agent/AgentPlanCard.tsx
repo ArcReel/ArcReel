@@ -1,50 +1,76 @@
-import { useState } from "react";
-import { Check, ListChecks, Circle } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Check, ChevronDown, Circle, ListChecks, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
-import { WorkRow } from "./WorkRow";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { useAssistantStore } from "@/stores/assistant-store";
 import type { TodoItem } from "@/types";
+import { latestSessionPlan } from "./model/timeline-rows";
+import { isPlanBlock } from "./model/work-label";
 
+export function AgentPlanCard({ hidden }: { hidden: boolean }) {
+  const turns = useAssistantStore(s => s.turns);
+  const draft = useAssistantStore(s => s.draftTurn?.content.some(isPlanBlock) ? s.draftTurn : null);
+  const plan = useMemo(() => latestSessionPlan(turns, draft), [turns, draft]);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  if (hidden || !plan?.todos.length || plan.key === dismissed) return null;
+  return <PlanStrip todos={plan.todos} onDismiss={() => setDismissed(plan.key)} />;
+}
 
-/** 消息流里最新的一版计划：未完成时默认展开，可折叠；不常驻在输入框上方。 */
-export function AgentPlanCard({ todos, active = false }: { todos: readonly TodoItem[]; active?: boolean }) {
+function PlanStrip({ todos, onDismiss }: { todos: readonly TodoItem[]; onDismiss: () => void }) {
   const { t } = useTranslation("dashboard");
-  const done = todos.filter((todo) => todo.status === "completed").length;
+  const done = todos.filter(todo => todo.status === "completed").length;
   const finished = done === todos.length;
-  const [choice, setChoice] = useState<{ finished: boolean; open: boolean } | null>(null);
-  if (choice && choice.finished !== finished) setChoice(null);
-  const open = choice?.open ?? !finished;
-  const current = todos.find((todo) => todo.status === "in_progress");
-  if (todos.length === 0) return null;
+  const current = todos.find(todo => todo.status === "in_progress");
+  const [expanded, setExpanded] = useState<"active" | "finished" | null>(null);
+  const phase = finished ? "finished" : "active";
+  if (expanded && expanded !== phase) setExpanded(null);
+  const open = expanded === phase;
+  const Icon = finished ? Check : ListChecks;
 
   return (
-    <WorkRow
-      testId="agent-plan"
-      icon={finished ? Check : ListChecks}
-      name={t("agent_plan_title")}
-      summary={current?.activeForm || (finished ? t("agent_plan_done") : t("task_in_progress_default"))}
-      status={active && current ? "running" : "ok"}
+    <Collapsible
+      data-testid="agent-plan"
+      className="mx-3 mb-1.5 rounded-lg border border-border/50 bg-muted/25 px-2 py-1 text-xs text-muted-foreground"
       open={open}
-      onOpenChange={value => setChoice({ finished, open: value })}
-      trailing={
-        <span className="ml-auto shrink-0 tabular-nums">
-          <span className="sr-only">{t("todo_progress_done")}</span>
-          {done}/{todos.length}
-        </span>
-      }
+      onOpenChange={value => setExpanded(value ? phase : null)}
     >
-      <div
-        role="region"
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 只读的滚动区域需要键盘聚焦才能滚动
-        tabIndex={0}
-        aria-label={t("todo_list_label")}
-        className="max-h-64 overflow-y-auto rounded-md py-1 outline-none focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50"
-      >
-        <ul className="flex flex-col gap-1">
-          {todos.map((todo, index) => <TodoRow key={`${index}-${todo.content}`} todo={todo} />)}
-        </ul>
+      <div className="flex items-center gap-1">
+        <CollapsibleTrigger className="group/plan flex min-h-5 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded text-left transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+          <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="shrink-0">{t("agent_plan_title")}</span>
+          <span className="truncate">
+            {finished ? t("agent_plan_done") : current?.activeForm || current?.content || t("task_in_progress_default")}
+          </span>
+          <span className="ml-auto shrink-0 tabular-nums">
+            <span className="sr-only">{t("todo_progress_done")}</span>
+            {done}/{todos.length}
+          </span>
+          <ChevronDown aria-hidden className="size-3.5 shrink-0 opacity-70 transition-transform group-aria-expanded/plan:rotate-180" />
+        </CollapsibleTrigger>
+        {finished && (
+          <button type="button" aria-label={t("agent_plan_dismiss")} onClick={onDismiss}
+            className="grid size-5 shrink-0 cursor-pointer place-items-center rounded hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+            <X aria-hidden className="size-3" />
+          </button>
+        )}
       </div>
-    </WorkRow>
+      <CollapsibleContent className="sg-agent-fold" inert={!open}>
+        <div className="min-h-0 overflow-hidden">
+          <div
+            role="region"
+            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 只读的滚动区域需要键盘聚焦才能滚动
+            tabIndex={0}
+            aria-label={t("todo_list_label")}
+            className="max-h-36 overflow-y-auto rounded-md py-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
+          >
+            <ul className="flex flex-col gap-1">
+              {todos.map((todo, index) => <TodoRow key={`${index}-${todo.content}`} todo={todo} />)}
+            </ul>
+          </div>
+        </div>
+      </CollapsibleContent>
+    </Collapsible>
   );
 }
 
@@ -57,7 +83,7 @@ function TodoRow({ todo }: { todo: TodoItem }) {
         {status === "completed" ? (
           <Check aria-label={t("todo_status_completed")} className="size-3.5 text-muted-foreground" />
         ) : status === "in_progress" ? (
-          <span role="img" aria-label={t("todo_status_in_progress")} className="size-1.5 in-data-[sg-motion=full]:animate-breath rounded-full bg-primary" />
+          <span role="img" aria-label={t("todo_status_in_progress")} className="size-1.5 rounded-full bg-muted-foreground" />
         ) : (
           <Circle aria-label={t("todo_status_pending")} className="size-3 text-muted-foreground" />
         )}
