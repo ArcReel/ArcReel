@@ -507,7 +507,7 @@ def _should_retry_gemini_download(exc: Exception) -> bool:
     """Gemini 视频取件重试谓词：覆盖 urllib、httpx2 与 SDK 状态/传输异常，确定性 4xx 快速失败。"""
     if isinstance(exc, urllib.error.HTTPError):
         return is_retryable_http_status(exc.code, retry_not_found=False)
-    if isinstance(exc, (urllib.error.URLError, urllib.error.ContentTooShortError)):
+    if isinstance(exc, urllib.error.URLError):
         return True
     return should_retry_poll(exc, retry_not_found=False, transport_errors=GEMINI_TRANSPORT_ERRORS)
 

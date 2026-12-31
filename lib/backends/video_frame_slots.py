@@ -229,8 +229,7 @@ def gate_video_request(
             )
 
     if reference_audio_files:
-        audio_limit = InputLimit.unsupported() if caps is None else reference_audio_count_limit(caps)
-        if not audio_limit.accepts_input:
+        if caps is None or not (audio_limit := reference_audio_count_limit(caps)).accepts_input:
             raise VideoCapabilityError("video_reference_audio_unsupported", provider=provider, model=model)
         audio_bound = audio_limit.clamp_bound()
         if audio_bound is not None and len(reference_audio_files) > audio_bound:
@@ -242,7 +241,7 @@ def gate_video_request(
                 count=len(reference_audio_files),
             )
 
-        total_limit = None if caps is None else caps.max_reference_audio_total_seconds
+        total_limit = caps.max_reference_audio_total_seconds
         if (
             total_limit is not None
             and reference_audio_total_seconds is not None

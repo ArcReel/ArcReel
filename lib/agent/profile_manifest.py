@@ -272,9 +272,7 @@ def enumerate_dest_files(project_dir: Path, *, exclude_skills: bool = False) -> 
     if dest_tree.is_symlink():
         raise ValueError(f"profile tree is a symlink, refusing to enumerate: {dest_tree}")
     skip_dirs = frozenset({_SKILLS_SUBDIR}) if exclude_skills else frozenset()
-    files |= {
-        rel for rel in _walk_files(dest_tree, project_dir, skip_top_dirs=skip_dirs) if not _is_skippable_dest(rel)
-    }
+    files |= _walk_files(dest_tree, project_dir, skip_top_dirs=skip_dirs)
     return files
 
 
@@ -302,13 +300,8 @@ def _is_windows_junction(path: Path) -> bool:
         st = os.lstat(path)
     except OSError:
         return False
-    is_junction = getattr(os.path, "isjunction", None)
-    if callable(is_junction):
-        try:
-            if is_junction(path):
-                return True
-        except OSError:
-            pass
+    if path.is_junction():
+        return True
     file_attributes = getattr(st, "st_file_attributes", 0)
     reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
     return bool(reparse_flag and (file_attributes & reparse_flag) and not path.is_symlink())
@@ -549,8 +542,6 @@ class Manifest:
             schema_version=MANIFEST_SCHEMA_VERSION,
             profile_id=EXPECTED_PROFILE_ID,
             entries={},
-            content_mode=None,
-            projections={},
         )
 
     def to_jsonable(self) -> dict:
@@ -607,7 +598,7 @@ def _parse_projections(raw: object, path: Path) -> dict[str, dict[str, str]] | N
             logger.warning("manifest %s malformed projection %r, will reset", path, key)
             return None
         mode = value.get("mode")
-        if mode not in {"symlink", "junction", "copy"}:
+        if not isinstance(mode, str) or mode not in {"symlink", "junction", "copy"}:
             logger.warning("manifest %s unknown projection mode %r, will reset", path, mode)
             return None
         item: dict[str, str] = {"mode": mode}
@@ -632,7 +623,7 @@ def _load_raw_manifest(project_dir: Path) -> tuple[Manifest, bytes] | None:
         return None
     try:
         data = json.loads(raw)
-    except json.JSONDecodeError:
+    except ValueError:
         logger.warning("manifest %s corrupt, will reset", path)
         return None
     if not isinstance(data, dict):
@@ -871,9 +862,7 @@ def _unmanaged_claude_files(project_dir: Path, projections: dict[str, dict[str, 
         for name in filenames:
             path = current / name
             if path.is_file() and not path.is_symlink():
-                rel = path.relative_to(project_dir).as_posix()
-                if not _is_skippable_dest(rel):
-                    out.add(rel)
+                out.add(path.relative_to(project_dir).as_posix())
     return out
 
 
@@ -894,7 +883,7 @@ def _trash_discarded_files(
             candidates.extend(Path(dirpath) / name for name in filenames)
     for path in candidates:
         rel = path.relative_to(project_dir).as_posix()
-        if rel.startswith(SKILL_PREFIX) or path.is_symlink() or not path.is_file() or _is_skippable_dest(rel):
+        if rel.startswith(SKILL_PREFIX) or path.is_symlink() or not path.is_file():
             continue
         source = profile_dir / mapping[rel] if rel in mapping else None
         if source is None or not source.is_file() or sha256_file(source) != sha256_file(path):
@@ -976,12 +965,12 @@ def _apply_decision(
             if d_hash == p_hash and m_hash == p_hash:
                 stats["unchanged"] += 1
                 stats["skipped"] += 1
-            elif d_hash == m_hash and d_hash != p_hash:
+            elif d_hash == m_hash:
                 _safe_copy(p, d)
                 manifest.entries[rel] = _profile_active_entry(p_hash, p_size)
                 stats["upgraded"] += 1
                 stats["repaired"] += 1
-            elif d_hash != m_hash and d_hash == p_hash:
+            elif d_hash == p_hash:
                 manifest.entries[rel] = _profile_active_entry(p_hash, p_size)
                 stats["unchanged"] += 1
                 stats["skipped"] += 1
@@ -1001,18 +990,11 @@ def _apply_decision(
         case (False, True, "none"):
             stats["user_only"] += 1
             stats["skipped"] += 1
-        case (True, True, "tombstone"):
+        case (_, True, "tombstone"):
             manifest.entries.pop(rel, None)
             stats["user_only"] += 1
             stats["skipped"] += 1
-        case (True, False, "tombstone"):
-            stats["tombstoned"] += 1
-            stats["skipped"] += 1
-        case (False, True, "tombstone"):
-            manifest.entries.pop(rel, None)
-            stats["user_only"] += 1
-            stats["skipped"] += 1
-        case (False, False, "tombstone"):
+        case (_, False, "tombstone"):
             stats["tombstoned"] += 1
             stats["skipped"] += 1
         case (False, False, "active"):
@@ -1300,13 +1282,12 @@ def sync_profile_to_project(
 ) -> dict:
     """profile → project_dir 物化主入口（.agents/skills/ + AGENTS.md + Claude 投影）。"""
     global_skills_dir = DataRootLayout.for_project_dir(project_dir).global_skills_dir
-    use_prepared = (
+    if (
         prepared is not None
         and prepared.profile_dir == profile_dir
         and prepared.content_mode == content_mode
         and prepared.global_skills_dir == global_skills_dir
-    )
-    if use_prepared and prepared is not None:
+    ):
         mapping = prepared.mapping
         shared_skills: SharedSkillSources | None = prepared.shared_skills
         file_digests: dict[str, tuple[str, int]] = prepared.file_digests
@@ -1390,10 +1371,7 @@ def get_profile_status(
         if rel.startswith(SKILL_PREFIX) and rel.split("/")[2] in manifest.skills:
             continue
         entry = manifest.entries.get(rel)
-        if entry is None:
-            customized.add(rel)
-            continue
-        if entry.get("source") == "tombstone":
+        if entry is None or entry.get("source") == "tombstone":
             customized.add(rel)
             continue
         try:

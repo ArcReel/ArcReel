@@ -1,12 +1,10 @@
 """GrokImageBackend — xAI Grok (Aurora) 图片生成后端。"""
 
-import asyncio
 import logging
-from pathlib import Path
 from typing import ClassVar
 
-from lib.backends.backend_runtime import read_reference_images, submit_sdk, with_artifact_retry
-from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
+from lib.backends.backend_runtime import submit_sdk, with_artifact_retry
+from lib.backends.external_image_inputs import external_image_url_session
 from lib.backends.grok_shared import create_grok_client
 from lib.backends.http_status_errors import ProviderResponseError
 from lib.backends.image_backends.base import (
@@ -15,9 +13,11 @@ from lib.backends.image_backends.base import (
     ImageGenerationRequest,
     ImageGenerationResult,
     ImageRequestFacts,
+    StaticImageBackend,
     download_image_to_path,
     per_image_usage,
 )
+from lib.backends.image_backends.references import reference_values
 from lib.backends.providers import PROVIDER_GROK
 from lib.billing.metering import Usage
 from lib.infra.logging_utils import format_kwargs_for_log
@@ -53,7 +53,7 @@ def _validate_aspect_ratio(aspect_ratio: str) -> str:
     return aspect_ratio
 
 
-class GrokImageBackend(UrlImageInputMixin):
+class GrokImageBackend(StaticImageBackend):
     """xAI Grok (Aurora) 图片生成后端，支持 T2I 和 I2I。"""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
@@ -79,13 +79,6 @@ class GrokImageBackend(UrlImageInputMixin):
     def model(self) -> str:
         return self._model
 
-    @property
-    def capabilities(self) -> set[ImageCapability]:
-        return set(self.CHANNEL_CAPABILITIES)
-
-    async def reference_image_limit(self) -> int | None:
-        return self.CHANNEL_REFERENCE_LIMIT
-
     @classmethod
     def _usage(cls, image_size: str | None, reference_count: int | None) -> Usage:
         dimensions: dict[str, object] = {"quality": cls.CHANNEL_DEFAULT_QUALITY[reference_count != 0]}
@@ -110,17 +103,11 @@ class GrokImageBackend(UrlImageInputMixin):
         reference_count = 0
         async with external_image_url_session(task_id=request.task_id) as url_session:
             if request.reference_images:
-                if self.image_input_uses_url("reference_images"):
-                    image_values = [await url_session.issue_url(Path(ref.path)) for ref in request.reference_images]
-                else:
-                    image_values = await asyncio.to_thread(
-                        lambda: [
-                            image.data_uri()
-                            for image in read_reference_images(
-                                (ref.path for ref in request.reference_images), self.model
-                            )
-                        ]
-                    )
+                image_values = await reference_values(
+                    request.reference_images,
+                    self.model,
+                    url_session if self.image_input_uses_url("reference_images") else None,
+                )
                 generate_kwargs["image_urls"] = image_values
                 reference_count = len(image_values)
 

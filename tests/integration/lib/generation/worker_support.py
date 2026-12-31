@@ -147,30 +147,24 @@ class FakeWorkerQueue:
         self.succeeded = []
         self.failed = []
         self.interrupted: list[str] = []
-        self._lease_calls = 0
         self._failed_rows = failed_rows
         self._orphans: list[dict] = []
-        self.persisted_providers: list[tuple[str, str]] = []
 
     @property
     def session_factory(self):
-        """替身不自带库：worker 经队列取到的落库接线就是当前的全局 factory（``worker_db`` 换成内存库）。"""
+        """替身不自带库：worker 经队列取到的落库接线就是当前的全局 factory（``bound_db_factory`` 换成内存库）。"""
         import lib.db
 
         return lib.db.safe_session_factory
 
     async def persist_execution_provider_id(self, task_id, provider_id):
-        self.persisted_providers.append((task_id, provider_id))
+        pass
 
     async def acquire_or_renew_worker_lease(self, name, owner_id, ttl_seconds) -> bool:
-        self._lease_calls += 1
         return True
 
     async def release_worker_lease(self, name, owner_id):
         self.released = True
-
-    async def requeue_running_tasks(self):
-        return 0
 
     async def get_task(self, task_id):
         for status, rows in (("succeeded", self.succeeded), ("failed", self.failed)):

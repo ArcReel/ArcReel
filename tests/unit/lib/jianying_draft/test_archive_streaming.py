@@ -7,6 +7,8 @@ import tracemalloc
 import zipfile
 from pathlib import Path
 
+from PIL import Image
+
 from lib.jianying_draft.archive import (
     ASSETS_DIR,
     ASSETS_PLACEHOLDER,
@@ -16,7 +18,38 @@ from lib.jianying_draft.archive import (
     INDEX_NAME,
     META_NAME,
     package_jianying_draft,
+    write_jianying_draft,
 )
+from lib.jianying_draft.placement import DraftPlacement, PlacedClip
+
+
+def test_staged_assets_survive_case_insensitive_extraction_without_overwriting_sources(tmp_path: Path) -> None:
+    clips = []
+    originals = {}
+    for i, (relative, color) in enumerate((("materials/a/A.png", "red"), ("materials/b/a.png", "blue"))):
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True)
+        Image.new("RGB", (32, 32), color).save(path)
+        originals[path] = path.read_bytes()
+        clips.append(PlacedClip(f"c{i + 1}", None, relative, i * 1_000_000, 0, 1_000_000, 0, 0, is_image=True))
+
+    output = tmp_path / "draft.zip"
+    write_jianying_draft(
+        DraftPlacement(duration_us=2_000_000, clips=tuple(clips), narrations=(), subtitles=()),
+        project_dir=tmp_path,
+        width=1920,
+        height=1080,
+        hold_frames={},
+        with_narration_track=False,
+        output=output,
+        workspace=tmp_path,
+    )
+
+    assert all(path.read_bytes() == data for path, data in originals.items())
+    with zipfile.ZipFile(output) as archive:
+        names = json.loads(archive.read(INDEX_NAME))["assets"]
+        assert len({name.casefold() for name in names}) == 2
+        assert {archive.read(f"{ASSETS_DIR}/{name}") for name in names} == set(originals.values())
 
 
 def test_package_jianying_draft_streams_bundled_assets_with_constant_ram_and_compression(tmp_path: Path) -> None:
@@ -51,6 +84,7 @@ def test_package_jianying_draft_streams_bundled_assets_with_constant_ram_and_com
                     "materials": {
                         "videos": [{"path": f"{ASSETS_PLACEHOLDER}/bundled_clip.mp4"}],
                         "audios": [{"path": f"{ASSETS_PLACEHOLDER}/bundled_tone.wav"}],
+                        "texts": [{"content": f"{ASSETS_PLACEHOLDER}/bundled_clip.mp4"}],
                     }
                 }
             ),
@@ -102,6 +136,7 @@ def test_package_jianying_draft_streams_bundled_assets_with_constant_ram_and_com
         assert packed.read(wav_entry) == wav_payload
 
         content = json.loads(packed.read("StreamDraft/draft_info.json"))
+        assert content["materials"]["texts"][0]["content"] == f"{ASSETS_PLACEHOLDER}/bundled_clip.mp4"
         assert (
             content["materials"]["videos"][0]["path"]
             == "/Users/me/JianyingPro Drafts/StreamDraft/assets/bundled_clip.mp4"

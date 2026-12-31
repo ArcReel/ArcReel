@@ -46,6 +46,7 @@ from lib.backends.image_backends.dashscope import (
 from lib.backends.image_backends.dashscope import (
     DASHSCOPE_ASYNC_IMAGE_BACKENDS,
     DASHSCOPE_IMAGE_BACKENDS,
+    DashScopeImageBackend,
 )
 from lib.backends.image_backends.gemini import GeminiImageBackend
 from lib.backends.image_backends.kling import KLING_IMAGE_BACKENDS
@@ -70,7 +71,7 @@ from lib.backends.text_backends.openai import OpenAITextBackend
 from lib.backends.text_backends.openai_responses import OpenAIResponsesTextBackend
 from lib.backends.text_backends.reasoning import text_endpoint
 from lib.backends.video_backends.ark import SEEDANCE_BACKENDS
-from lib.backends.video_backends.dashscope import DASHSCOPE_VIDEO_BACKENDS
+from lib.backends.video_backends.dashscope import DASHSCOPE_VIDEO_BACKENDS, DashScopeVideoBackend
 from lib.backends.video_backends.gemini import GeminiVideoBackend
 from lib.backends.video_backends.gemini_interactions import GeminiInteractionsVideoBackend
 from lib.backends.video_backends.kling import KLING_BACKENDS
@@ -318,28 +319,13 @@ class EndpointSpec:
         return None if self.definition is None else declarative_display_name(self.definition)
 
 
-def _build_openai_chat(provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES) -> CustomTextBackend:
-    base_url = ensure_openai_base_url(provider.base_url)
-    delegate = OpenAITextBackend(
-        provider_name=provider.provider_id,
-        endpoint="openai-chat",
-        api_key=provider.api_key,
-        base_url=base_url,
-        model=model_id,
-        transport_layer=path_override_layer(
-            _OPENAI_CHAT_REQUESTS, path_overrides, provider.base_url, base_url, model_id
-        ),
-    )
-    return CustomTextBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
-
-
-def _build_dashscope_chat(
-    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
+def _build_openai_chat(
+    provider: ProviderConnection, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES, *, endpoint: str
 ) -> CustomTextBackend:
     base_url = ensure_openai_base_url(provider.base_url)
     delegate = OpenAITextBackend(
         provider_name=provider.provider_id,
-        endpoint="dashscope-chat",
+        endpoint=endpoint,
         api_key=provider.api_key,
         base_url=base_url,
         model=model_id,
@@ -793,84 +779,46 @@ def _build_vidu_video(
     return CustomVideoBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
 
 
-def _build_dashscope_image(
-    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES, *, endpoint: str
-) -> CustomImageBackend:
-    layer = path_override_layer(
-        _DASHSCOPE_GENERATION_REQUESTS,
-        path_overrides,
-        provider.base_url,
-        dashscope_native_base_url(provider.base_url),
-        model_id,
-    )
-    delegate = DASHSCOPE_IMAGE_BACKENDS[endpoint](
-        api_key=provider.api_key, base_url=provider.base_url, model=model_id, transport_layer=layer
-    )
-    return CustomImageBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
+type _NativeImageBackend = DashScopeImageBackend | MiniMaxImageBackend | MiniMaxH3ImageBackend
 
 
-def _build_dashscope_async_image(
-    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES, *, endpoint: str
+def _native_media_delegate[Backend: _NativeImageBackend | DashScopeVideoBackend](
+    provider: ProviderConnection,
+    model_id: str,
+    path_overrides: PathOverrides,
+    backend_class: type[Backend],
+    requests: tuple[EndpointRequest, ...],
+    normalize: Callable[[str], str],
+) -> Backend:
+    # 通道自己规范化配置地址，路径覆盖层用同一规则匹配默认路径。
+    layer = path_override_layer(requests, path_overrides, provider.base_url, normalize(provider.base_url), model_id)
+    return backend_class(api_key=provider.api_key, base_url=provider.base_url, model=model_id, transport_layer=layer)
+
+
+def _build_native_image(
+    provider: ProviderConnection,
+    model_id: str,
+    path_overrides: PathOverrides = NO_PATH_OVERRIDES,
+    *,
+    backend_class: type[_NativeImageBackend],
+    requests: tuple[EndpointRequest, ...],
+    normalize: Callable[[str], str],
 ) -> CustomImageBackend:
-    layer = path_override_layer(
-        _DASHSCOPE_ASYNC_IMAGE_REQUESTS,
-        path_overrides,
-        provider.base_url,
-        dashscope_native_base_url(provider.base_url),
-        model_id,
-    )
-    delegate = DASHSCOPE_ASYNC_IMAGE_BACKENDS[endpoint](
-        api_key=provider.api_key, base_url=provider.base_url, model=model_id, transport_layer=layer
-    )
+    delegate = _native_media_delegate(provider, model_id, path_overrides, backend_class, requests, normalize)
     return CustomImageBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
 
 
 def _build_dashscope_async_video(
-    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES, *, endpoint: str
+    provider: ProviderConnection,
+    model_id: str,
+    path_overrides: PathOverrides = NO_PATH_OVERRIDES,
+    *,
+    backend_class: type[DashScopeVideoBackend],
 ) -> CustomVideoBackend:
-    layer = path_override_layer(
-        _DASHSCOPE_ASYNC_VIDEO_REQUESTS,
-        path_overrides,
-        provider.base_url,
-        dashscope_native_base_url(provider.base_url),
-        model_id,
-    )
-    delegate = DASHSCOPE_VIDEO_BACKENDS[endpoint](
-        api_key=provider.api_key, base_url=provider.base_url, model=model_id, transport_layer=layer
+    delegate = _native_media_delegate(
+        provider, model_id, path_overrides, backend_class, _DASHSCOPE_ASYNC_VIDEO_REQUESTS, dashscope_native_base_url
     )
     return CustomVideoBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
-
-
-def _build_minimax_image(
-    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
-) -> CustomImageBackend:
-    layer = path_override_layer(
-        _MINIMAX_IMAGE_REQUESTS,
-        path_overrides,
-        provider.base_url,
-        minimax_text_base_url(provider.base_url),
-        model_id,
-    )
-    delegate = MiniMaxImageBackend(
-        api_key=provider.api_key, base_url=provider.base_url, model=model_id, transport_layer=layer
-    )
-    return CustomImageBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
-
-
-def _build_minimax_h3_image(
-    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
-) -> CustomImageBackend:
-    layer = path_override_layer(
-        _MINIMAX_H3_IMAGE_REQUESTS,
-        path_overrides,
-        provider.base_url,
-        minimax_text_base_url(provider.base_url),
-        model_id,
-    )
-    delegate = MiniMaxH3ImageBackend(
-        api_key=provider.api_key, base_url=provider.base_url, model=model_id, transport_layer=layer
-    )
-    return CustomImageBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
 
 
 def _build_kling_image(
@@ -989,7 +937,7 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
         display_name_key="endpoint_openai_chat_display",
         request_method="POST",
         request_path_template="/v1/chat/completions",
-        build_backend=_build_openai_chat,
+        build_backend=partial(_build_openai_chat, endpoint="openai-chat"),
         requests=_OPENAI_CHAT_REQUESTS,
     ),
     "dashscope-chat": EndpointSpec(
@@ -999,7 +947,7 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
         display_name_key="endpoint_dashscope_chat_display",
         request_method="POST",
         request_path_template="/v1/chat/completions",
-        build_backend=_build_dashscope_chat,
+        build_backend=partial(_build_openai_chat, endpoint="dashscope-chat"),
         requests=_OPENAI_CHAT_REQUESTS,
     ),
     "openai-responses": EndpointSpec(
@@ -1170,7 +1118,12 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
             request_method="POST",
             request_path_template="/api/v1/services/aigc/multimodal-generation/generation",
             image_capabilities=backend_class.CHANNEL_CAPABILITIES,
-            build_backend=partial(_build_dashscope_image, endpoint=key),
+            build_backend=partial(
+                _build_native_image,
+                backend_class=backend_class,
+                requests=_DASHSCOPE_GENERATION_REQUESTS,
+                normalize=dashscope_native_base_url,
+            ),
             requests=_DASHSCOPE_GENERATION_REQUESTS,
             metering_backend=backend_class,
         )
@@ -1185,7 +1138,12 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
             request_method="POST",
             request_path_template=f"/api/v1{DASHSCOPE_ASYNC_IMAGE_PATH}",
             image_capabilities=backend_class.CHANNEL_CAPABILITIES,
-            build_backend=partial(_build_dashscope_async_image, endpoint=key),
+            build_backend=partial(
+                _build_native_image,
+                backend_class=backend_class,
+                requests=_DASHSCOPE_ASYNC_IMAGE_REQUESTS,
+                normalize=dashscope_native_base_url,
+            ),
             requests=_DASHSCOPE_ASYNC_IMAGE_REQUESTS,
             metering_backend=backend_class,
         )
@@ -1291,7 +1249,7 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
             display_name_key="endpoint_" + endpoint.replace("-", "_") + "_display",
             request_method="POST",
             request_path_template="/api/v1/services/aigc/video-generation/video-synthesis",
-            build_backend=partial(_build_dashscope_async_video, endpoint=endpoint),
+            build_backend=partial(_build_dashscope_async_video, backend_class=backend),
             requests=_DASHSCOPE_ASYNC_VIDEO_REQUESTS,
             metering_backend=backend,
             describe_video=backend.describe_video_endpoint,
@@ -1306,7 +1264,12 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
         request_method="POST",
         request_path_template="/image_generation",
         image_capabilities=frozenset({ImageCapability.TEXT_TO_IMAGE, ImageCapability.IMAGE_TO_IMAGE}),
-        build_backend=_build_minimax_image,
+        build_backend=partial(
+            _build_native_image,
+            backend_class=MiniMaxImageBackend,
+            requests=_MINIMAX_IMAGE_REQUESTS,
+            normalize=minimax_text_base_url,
+        ),
         requests=_MINIMAX_IMAGE_REQUESTS,
         metering_backend=MiniMaxImageBackend,
     ),
@@ -1318,7 +1281,12 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
         request_method="POST",
         request_path_template=MINIMAX_H3_GENERATIONS_PATH,
         image_capabilities=frozenset({ImageCapability.TEXT_TO_IMAGE, ImageCapability.IMAGE_TO_IMAGE}),
-        build_backend=_build_minimax_h3_image,
+        build_backend=partial(
+            _build_native_image,
+            backend_class=MiniMaxH3ImageBackend,
+            requests=_MINIMAX_H3_IMAGE_REQUESTS,
+            normalize=minimax_text_base_url,
+        ),
         requests=_MINIMAX_H3_IMAGE_REQUESTS,
         metering_backend=MiniMaxH3ImageBackend,
     ),
@@ -1696,8 +1664,6 @@ def static_media_type(endpoint: str) -> str:
     Raises:
         ValueError: 传入 ``ce-`` 键（须读定义），或内置注册表里没有该键。
     """
-    from lib.custom_provider import is_custom_endpoint
-
     if is_custom_endpoint(endpoint):
         raise ValueError(f"custom endpoint media type comes from its definition: {endpoint!r}")
     return endpoint_to_media_type(endpoint)

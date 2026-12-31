@@ -309,7 +309,7 @@ class OpenAIVideoBackend(
         if _video_status(final) is ProviderJobStatus.EXPIRED:
             raise RuntimeError(f"OpenAI video job expired during generate: {final.id}")
 
-        return await self._download_and_build_result(self._client, final, request, kwargs)
+        return await self._download_and_build_result(self._client, final, request, seconds=kwargs["seconds"])
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
         """接续已 submit 的 OpenAI job：仅 poll + 下载，不调 videos.create；轮询与取件按提交域名回放。"""
@@ -328,10 +328,10 @@ class OpenAIVideoBackend(
                 message=f"OpenAI video job expired: {final.id}",
             )
 
-        return await self._download_and_build_result(client, final, request, {"seconds": str(request.duration_seconds)})
+        return await self._download_and_build_result(client, final, request, seconds=str(request.duration_seconds))
 
     async def _download_and_build_result(
-        self, client: AsyncOpenAI, final, request: VideoGenerationRequest, kwargs: dict
+        self, client: AsyncOpenAI, final, request: VideoGenerationRequest, *, seconds: str
     ) -> VideoGenerationResult:
         from openai import BadRequestError
 
@@ -350,9 +350,7 @@ class OpenAIVideoBackend(
             video_path=request.output_path,
             provider=PROVIDER_OPENAI,
             model=self._model,
-            duration_seconds=int(
-                final.seconds if final.seconds is not None else kwargs.get("seconds") or request.duration_seconds
-            ),
+            duration_seconds=int(final.seconds if final.seconds is not None else seconds),
             task_id=final.id,
         )
 

@@ -254,7 +254,7 @@ def default_supported_durations(definition: Mapping[str, Any]) -> list[int]:
     推不出原生时长时返回空集。界面禁用时长控件，提交时保留工作流原值。
     """
     native = native_duration(definition)
-    return [] if native is None or native <= 0 else [native]
+    return [] if native is None else [native]
 
 
 def comfyui_description(definition: Mapping[str, Any], media: str) -> Endpoint:

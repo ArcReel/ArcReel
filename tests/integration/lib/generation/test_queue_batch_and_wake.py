@@ -12,17 +12,13 @@ from sqlalchemy import event, update
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.models.task import Task
 from lib.db.models.user import User
-from lib.generation.generation_batch import (
-    GenerationBatchRequestedItem,
-    GenerationBatchRequestSnapshot,
-)
 from lib.generation.generation_queue import GenerationQueue
-from lib.generation.generation_result import GenerationSelectionMode
 from lib.generation.generation_worker import CapacityTable, GenerationWorker
 from lib.generation.spec import GenerationSpec
 from lib.project.project_manager import ProjectManager
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from tests.fakes import bind_session_factory, use_project_manager
+from tests.integration.lib.generation.batch_support import explicit_snapshot
 from tests.integration.lib.generation.worker_support import (
     seed_running_task,
     storyboard_resume_task,
@@ -71,13 +67,6 @@ def _setup_storyboard_project(pm: ProjectManager, name: str, num_shots: int = 25
         encoding="utf-8",
     )
     return pdir
-
-
-def _snapshot(*unit_ids: str) -> GenerationBatchRequestSnapshot:
-    return GenerationBatchRequestSnapshot(
-        selection=GenerationSelectionMode.EXPLICIT,
-        requested=[GenerationBatchRequestedItem(unit_id=uid) for uid in unit_ids],
-    )
 
 
 async def test_worker_wakes_immediately_on_enqueue_completion_and_keeps_polling_fallback(
@@ -238,7 +227,7 @@ async def test_cancel_generation_batch_bulk_cascades_dependents_and_emits_single
     batch_id = await queue.create_generation_batch(
         project_name="demo",
         operation="generate_storyboards",
-        requested=_snapshot(*ids),
+        requested=explicit_snapshot(*ids),
         blocked=[],
         source="webui",
     )
@@ -419,7 +408,7 @@ async def test_bulk_cancel_and_bulk_fail_preserve_strict_updated_at_monotonicity
     bid = await queue.create_generation_batch(
         project_name="demo",
         operation="generate_storyboards",
-        requested=_snapshot("M1"),
+        requested=explicit_snapshot("M1"),
         blocked=[],
         source="webui",
     )

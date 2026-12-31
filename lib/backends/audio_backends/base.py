@@ -1,5 +1,6 @@
 """语音合成（TTS）服务层核心接口定义。"""
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -14,6 +15,7 @@ from lib.backends.voice_sources import PromptDrivenAudio as PromptDrivenAudio
 from lib.backends.voice_sources import ReferenceVoice as ReferenceVoice
 from lib.backends.voice_sources import VoiceSource as VoiceSource
 from lib.backends.voice_sources import VoiceSourceKind as VoiceSourceKind
+from lib.infra.async_thread import run_noninterruptible_sync
 
 
 def audio_format_for(output_path: Path, supported: frozenset[str]) -> str:
@@ -81,3 +83,20 @@ class AudioBackend(Protocol):
     async def list_voices(self) -> list[VoiceOption]: ...
 
     async def synthesize(self, request: AudioSynthesisRequest) -> AudioSynthesisResult: ...
+
+
+async def synthesize_audio_bytes(
+    backend: AudioBackend,
+    request: AudioSynthesisRequest,
+    request_speech: Callable[[AudioSynthesisRequest], Awaitable[bytes]],
+) -> AudioSynthesisResult:
+    """单次请求直接返回音频字节的通道共用校验与不可中断写盘。"""
+    backend.audio_capabilities().validate_source(request.voice_source, request.speed, request.direction)
+    audio = await request_speech(request)
+    await run_noninterruptible_sync(request.output_path.write_bytes, audio)
+    return AudioSynthesisResult(
+        provider=backend.name,
+        model=backend.model,
+        text=request.text,
+        output_path=request.output_path,
+    )

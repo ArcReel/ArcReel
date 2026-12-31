@@ -33,6 +33,7 @@ from lib.artifacts.version_media import VersionMedia, version_media
 from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
 from lib.edit_timeline.materials import MaterialSources, material_basis
 from lib.edit_timeline.model import AudioClip, EditClip, EditTimelineDocument, TimelineRevision
+from lib.edit_timeline.sources import video_resource_type_for
 from lib.final_cut.render_plan import OutputProfile, output_profile_for_aspect_ratio
 from lib.jianying_draft.basis import DraftNarration, DraftUnitBasis, default_draft_narration
 from lib.project.resource_paths import resource_relative_path
@@ -101,10 +102,6 @@ def final_cut_artifact_path(episode: int, timeline_id: str, variant: FinalCutVar
 def final_cut_download_url(project_name: str, artifact_path: str, version: int) -> str:
     """成片的下载地址；``v`` 随版本变化，旧版本的缓存不会遮住新文件。"""
     return f"/api/v1/files/{quote(project_name, safe='')}/{quote(artifact_path)}?v={version}"
-
-
-def video_resource_type_for(script_kind: str) -> str:
-    return "reference_videos" if script_kind == "video_units" else "videos"
 
 
 def output_profile_for_project(project: Mapping[str, Any], script_kind: str) -> OutputProfile:

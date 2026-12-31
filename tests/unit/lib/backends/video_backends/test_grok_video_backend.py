@@ -1,6 +1,7 @@
 """GrokVideoBackend 契约测试（gRPC 客户端注入 + capture_http() 成片下载拦截）。"""
 
 import asyncio
+from base64 import b64encode
 from collections.abc import Awaitable, Callable, Generator
 from contextlib import asynccontextmanager, contextmanager, suppress
 from pathlib import Path
@@ -38,19 +39,17 @@ class _FakeGrokVideoService:
     def __init__(
         self,
         *,
-        request_id: str = "req-1",
-        poll_response: Any = None,
+        poll_response: Any,
         get_handler: Callable[[str], Awaitable[Any]] | None = None,
     ) -> None:
-        self._request_id = request_id
-        self._poll_response = poll_response if poll_response is not None else _done_poll_response()
+        self._poll_response = poll_response
         self._get_handler = get_handler
         self.start_calls: list[dict[str, Any]] = []
         self.get_calls: list[str] = []
 
     async def start(self, **kwargs: Any):
         self.start_calls.append(kwargs)
-        return deferred_pb2.StartDeferredResponse(request_id=self._request_id)
+        return deferred_pb2.StartDeferredResponse(request_id="req-1")
 
     async def get(self, request_id: str):
         self.get_calls.append(request_id)
@@ -90,8 +89,8 @@ def _grok_session(
             yield service
 
 
-def _png(path: Path) -> Path:
-    path.write_bytes(image_bytes())
+def _png(path: Path, shade: int = 0) -> Path:
+    path.write_bytes(image_bytes(shade))
     return path
 
 
@@ -331,15 +330,15 @@ class TestGrokVideo15Models:
                     prompt="Dolly",
                     output_path=video_output_path,
                     start_image=_png(tmp_path / "start.png"),
-                    end_image=_png(tmp_path / "end.png"),
+                    end_image=_png(tmp_path / "end.png", 1),
                     duration_seconds=8,
                     resolution="720p",
                 )
             )
 
         first = svc.start_calls[0]
-        assert first["image_url"].startswith("data:image/png;base64,")
-        assert first["last_frame_url"].startswith("data:image/png;base64,")
+        assert first["image_url"] == "data:image/png;base64," + b64encode(image_bytes()).decode()
+        assert first["last_frame_url"] == "data:image/png;base64," + b64encode(image_bytes(1)).decode()
 
     @pytest.mark.parametrize("model", ["grok-imagine-video", "grok-imagine-video-1.5"])
     async def test_reference_only_route_succeeds_at_720p(self, video_output_path: Path, tmp_path: Path, model: str):

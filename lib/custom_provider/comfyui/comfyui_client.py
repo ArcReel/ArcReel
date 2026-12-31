@@ -28,7 +28,7 @@ from lib.backends.backend_runtime import (
     url_origin,
     with_artifact_retry,
 )
-from lib.backends.http_status_errors import redacted_status_error
+from lib.backends.http_status_errors import raise_for_status_redacted, redacted_status_error
 from lib.custom_provider.comfyui.failures import (
     NODE_ERRORS,
     UPLOAD_FAILED,
@@ -36,6 +36,7 @@ from lib.custom_provider.comfyui.failures import (
     error_type_name,
     redacted_error_text,
 )
+from lib.custom_provider.path_overrides import raw_base_url
 from lib.infra.logging_utils import format_kwargs_for_log
 
 logger = logging.getLogger(__name__)
@@ -58,10 +59,7 @@ def normalize_comfyui_base_url(base_url: str) -> str:
     无 scheme 的纯域名补 ``https://``——httpx2 拒收缺协议的相对 URL，而自定义供应商的 ``base_url``
     是不受约束的字符串。
     """
-    stripped = base_url.strip().rstrip("/")
-    if stripped and "://" not in stripped:
-        stripped = f"https://{stripped}"
-    return stripped
+    return raw_base_url(base_url)
 
 
 def media_reference(subfolder: str, name: str) -> str:
@@ -218,18 +216,7 @@ class ComfyuiClient:
         2xx 却读不出记录（非 JSON 的代理错误页、``{"error": ...}`` 之类）不在这里吸收：这一格
         与声明式通道同口径，判为确定性失败而不是继续轮询。
         """
-        response = await request_with_scoped_credentials(
-            http,
-            "GET",
-            self._authed_url(f"/history/{prompt_id}"),
-            headers=self._headers,
-            json=None,
-            auth_query=self._query,
-        )
-        try:
-            response.raise_for_status()
-        except httpx2.HTTPStatusError as exc:
-            raise redacted_status_error(exc) from None
+        response = await self._request(http, "GET", f"/history/{prompt_id}")
         body = response.json()
         if not isinstance(body, Mapping) or not body:
             return None
@@ -249,18 +236,7 @@ class ComfyuiClient:
         内容可读。``None`` 只管响应体读不懂这一种；HTTP 失败照常抛出，由调用方按自己那一格该不该
         据此判死来处置。
         """
-        response = await request_with_scoped_credentials(
-            http,
-            "GET",
-            self._authed_url("/queue"),
-            headers=self._headers,
-            json=None,
-            auth_query=self._query,
-        )
-        try:
-            response.raise_for_status()
-        except httpx2.HTTPStatusError as exc:
-            raise redacted_status_error(exc) from None
+        response = await self._request(http, "GET", "/queue")
         try:
             body = response.json()
         except ValueError:
@@ -278,18 +254,7 @@ class ComfyuiClient:
         与连通性检查读的是同一个字段。老版本与部分代理不回这一字段，故「读不到」不是错误，
         由调用方按低版本路径处置。
         """
-        response = await request_with_scoped_credentials(
-            http,
-            "GET",
-            self._authed_url("/system_stats"),
-            headers=self._headers,
-            json=None,
-            auth_query=self._query,
-        )
-        try:
-            response.raise_for_status()
-        except httpx2.HTTPStatusError as exc:
-            raise redacted_status_error(exc) from None
+        response = await self._request(http, "GET", "/system_stats")
         body = response.json()
         system = body.get("system") if isinstance(body, Mapping) else None
         version = system.get("comfyui_version") if isinstance(system, Mapping) else None
@@ -297,32 +262,32 @@ class ComfyuiClient:
 
     async def cancel_job(self, http: httpx2.AsyncClient, prompt_id: str) -> None:
         """``POST /api/jobs/{id}/cancel``：新版本上一个动作同时覆盖排队中与执行中。"""
-        await self._post_and_raise(http, f"/api/jobs/{prompt_id}/cancel", body=None)
+        await self._request(http, "POST", f"/api/jobs/{prompt_id}/cancel")
 
     async def drop_from_queue(self, http: httpx2.AsyncClient, prompt_id: str) -> None:
         """``POST /queue {"delete": [id]}``：低版本上取消一个还在排队的执行。"""
-        await self._post_and_raise(http, "/queue", body={"delete": [prompt_id]})
+        await self._request(http, "POST", "/queue", body={"delete": [prompt_id]})
 
     async def interrupt(self, http: httpx2.AsyncClient) -> None:
         """``POST /interrupt``：低版本上打断**当前正在执行**的那一个，不认 id。
 
         因此调用方必须先确认 running 里就是自己这一笔，否则打断的是别人的活。
         """
-        await self._post_and_raise(http, "/interrupt", body=None)
+        await self._request(http, "POST", "/interrupt")
 
-    async def _post_and_raise(self, http: httpx2.AsyncClient, path: str, *, body: object | None) -> None:
+    async def _request(
+        self, http: httpx2.AsyncClient, method: str, path: str, *, body: object | None = None
+    ) -> httpx2.Response:
         response = await request_with_scoped_credentials(
             http,
-            "POST",
+            method,
             self._authed_url(path),
             headers=self._headers,
             json=body,
             auth_query=self._query,
         )
-        try:
-            response.raise_for_status()
-        except httpx2.HTTPStatusError as exc:
-            raise redacted_status_error(exc) from None
+        raise_for_status_redacted(response)
+        return response
 
     async def download_output(
         self,
@@ -362,9 +327,7 @@ class ComfyuiClient:
         await faststart_video_artifact(output_path)
 
 
-def _queue_ids(entries: object) -> list[str]:
-    if not isinstance(entries, list):
-        return []
+def _queue_ids(entries: list[object]) -> list[str]:
     found: list[str] = []
     for entry in entries:
         if isinstance(entry, Mapping):

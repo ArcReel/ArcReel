@@ -29,7 +29,7 @@ from lib.backends.backend_runtime import (
     submit_post,
     with_artifact_retry,
 )
-from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
+from lib.backends.external_image_inputs import external_image_url_session
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
     ImageCapability,
@@ -38,10 +38,12 @@ from lib.backends.image_backends.base import (
     ImageGenerationResult,
     ImageOutputMissingError,
     ImageRequestFacts,
+    StaticImageBackend,
     download_image_to_path,
     per_image_usage,
     write_base64_image,
 )
+from lib.backends.image_backends.references import reference_values
 from lib.backends.input_limits import excess_image_names
 from lib.backends.minimax_shared import (
     extract_image_base64,
@@ -78,13 +80,9 @@ def _clamp_edge(value: int) -> int:
     return max(_MIN_EDGE, min(_MAX_EDGE, value))
 
 
-class MiniMaxImageBackend(UrlImageInputMixin):
-    """MiniMax 图像后端（单步同步 image_generation 端点）。"""
-
-    CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
-    CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = _SUBJECT_REF_LIMIT
-    CHANNEL_REFERENCE_LIMIT_HARD: ClassVar[bool] = True
-    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"reference_images"})
+class _MiniMaxImageBackend(StaticImageBackend):
+    _default_model: ClassVar[str]
+    _default_timeout: ClassVar[float]
 
     def __init__(
         self,
@@ -92,13 +90,13 @@ class MiniMaxImageBackend(UrlImageInputMixin):
         api_key: str | None = None,
         model: str | None = None,
         base_url: str | None = None,
-        http_timeout: float = SYNC_SUBMIT_TIMEOUT_SECONDS,
+        http_timeout: float | None = None,
         transport_layer: TransportLayer | None = None,
     ) -> None:
         self._api_key = resolve_minimax_api_key(api_key)
         self._base_url = minimax_text_base_url(base_url)
-        self._model = model or DEFAULT_MODEL
-        self._http_timeout = http_timeout
+        self._model = model or self._default_model
+        self._http_timeout = self._default_timeout if http_timeout is None else http_timeout
         self._transport_layer = transport_layer
 
     @property
@@ -109,12 +107,28 @@ class MiniMaxImageBackend(UrlImageInputMixin):
     def model(self) -> str:
         return self._model
 
-    @property
-    def capabilities(self) -> set[ImageCapability]:
-        return set(self.CHANNEL_CAPABILITIES)
+    async def _submit_json(self, path: str, payload: dict) -> httpx2.Response:
+        async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
+            return await submit_post(
+                lambda: client.post(
+                    f"{self._base_url}{path}",
+                    json=payload,
+                    headers=minimax_headers(self._api_key),
+                ),
+                provider=PROVIDER_MINIMAX,
+            )
 
-    async def reference_image_limit(self) -> int | None:
-        return self.CHANNEL_REFERENCE_LIMIT
+
+class MiniMaxImageBackend(_MiniMaxImageBackend):
+    """MiniMax 图像后端（单步同步 image_generation 端点）。"""
+
+    CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
+    CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = _SUBJECT_REF_LIMIT
+    CHANNEL_REFERENCE_LIMIT_HARD: ClassVar[bool] = True
+    URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"reference_images"})
+
+    _default_model = DEFAULT_MODEL
+    _default_timeout = SYNC_SUBMIT_TIMEOUT_SECONDS
 
     @staticmethod
     def estimate_usage(facts: ImageRequestFacts) -> Usage:
@@ -136,26 +150,15 @@ class MiniMaxImageBackend(UrlImageInputMixin):
         }
         if request.seed is not None:
             payload["seed"] = request.seed
-        if request.reference_images and len(request.reference_images) > _SUBJECT_REF_LIMIT:
-            raise ImageCapabilityError(
-                "image_reference_images_exceeded",
-                names=excess_image_names(
-                    _SUBJECT_REF_LIMIT,
-                    len(request.reference_images),
-                    (ref.path for ref in request.reference_images),
-                ),
-                model=self._model,
-                limit=self.CHANNEL_REFERENCE_LIMIT,
-                count=len(request.reference_images),
-            )
-
         async with external_image_url_session(task_id=request.task_id) as url_session:
-            if request.reference_images:
-                if self.image_input_uses_url("reference_images"):
-                    image_url = await url_session.issue_url(Path(request.reference_images[0].path))
-                    payload["subject_reference"] = [{"type": "character", "image_file": image_url}]
-                else:
-                    payload["subject_reference"] = await asyncio.to_thread(self._build_subject_reference, request)
+            images = await reference_values(
+                request.reference_images,
+                self.model,
+                url_session if self.image_input_uses_url("reference_images") else None,
+                limit=_SUBJECT_REF_LIMIT,
+            )
+            if images:
+                payload["subject_reference"] = [{"type": "character", "image_file": images[0]}]
 
             url_session.mark_submitting()
             resp = await self._submit(payload)
@@ -188,15 +191,7 @@ class MiniMaxImageBackend(UrlImageInputMixin):
             self._model,
             format_kwargs_for_log(safe_body_for_log(payload)),
         )
-        async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
-            return await submit_post(
-                lambda: client.post(
-                    f"{self._base_url}{_IMAGE_ENDPOINT}",
-                    json=payload,
-                    headers=minimax_headers(self._api_key),
-                ),
-                provider=PROVIDER_MINIMAX,
-            )
+        return await self._submit_json(_IMAGE_ENDPOINT, payload)
 
     def _resolve_dimensions(self, request: ImageGenerationRequest) -> tuple[int, int]:
         """按「比例优先、清晰度其次」算出 (宽, 高)。
@@ -216,20 +211,6 @@ class MiniMaxImageBackend(UrlImageInputMixin):
             request.aspect_ratio, short, round_to=_ROUND_TO, max_long_edge=_MAX_EDGE, max_ratio=_MAX_RATIO
         )
         return _clamp_edge(w), _clamp_edge(h)
-
-    def _build_subject_reference(self, request: ImageGenerationRequest) -> list[dict]:
-        """构建单脸参考；拒绝超量或不可读输入，避免丢图后照常计费。"""
-        refs = request.reference_images
-        if len(refs) > _SUBJECT_REF_LIMIT:
-            raise ImageCapabilityError(
-                "image_reference_images_exceeded",
-                names=excess_image_names(_SUBJECT_REF_LIMIT, len(refs), (ref.path for ref in refs)),
-                model=self._model,
-                limit=self.CHANNEL_REFERENCE_LIMIT,
-                count=len(refs),
-            )
-        image_file = read_reference_images([refs[0].path], self.model)[0].data_uri()
-        return [{"type": "character", "image_file": image_file}]
 
     async def _persist_image(self, data: dict, output_path: Path) -> str | None:
         """把 image_generation 响应落地为本地文件，返回远端 URL（base64 路径返回 None）。
@@ -362,7 +343,7 @@ def _h3_safe_log_view(fields: dict, reference_count: int, *, url_mode: bool = Fa
     return view
 
 
-class MiniMaxH3ImageBackend(UrlImageInputMixin):
+class MiniMaxH3ImageBackend(_MiniMaxImageBackend):
     """MiniMax H3 图像后端：文生图 /images/generations（JSON），参考图编辑 /images/edits（默认 multipart，URL 偏好切 JSON ``images[].image_url`` 变体）。
 
     提交与下载分属两段重试：生成 POST 只在请求确定未被受理时重试；结果 URL 的下载在产物下载预算内
@@ -374,35 +355,8 @@ class MiniMaxH3ImageBackend(UrlImageInputMixin):
     CHANNEL_REFERENCE_LIMIT_HARD: ClassVar[bool] = True
     URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"reference_images"})
 
-    def __init__(
-        self,
-        *,
-        api_key: str | None = None,
-        model: str | None = None,
-        base_url: str | None = None,
-        http_timeout: float = _H3_HTTP_TIMEOUT_SECONDS,
-        transport_layer: TransportLayer | None = None,
-    ) -> None:
-        self._api_key = resolve_minimax_api_key(api_key)
-        self._base_url = minimax_text_base_url(base_url)
-        self._model = model or H3_DEFAULT_MODEL
-        self._http_timeout = http_timeout
-        self._transport_layer = transport_layer
-
-    @property
-    def name(self) -> str:
-        return PROVIDER_MINIMAX
-
-    @property
-    def model(self) -> str:
-        return self._model
-
-    @property
-    def capabilities(self) -> set[ImageCapability]:
-        return set(self.CHANNEL_CAPABILITIES)
-
-    async def reference_image_limit(self) -> int | None:
-        return self.CHANNEL_REFERENCE_LIMIT
+    _default_model = H3_DEFAULT_MODEL
+    _default_timeout = _H3_HTTP_TIMEOUT_SECONDS
 
     @staticmethod
     def estimate_usage(facts: ImageRequestFacts) -> Usage:
@@ -508,15 +462,7 @@ class MiniMaxH3ImageBackend(UrlImageInputMixin):
             self._model,
             format_kwargs_for_log(_h3_safe_log_view(payload, 0)),
         )
-        async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
-            return await submit_post(
-                lambda: client.post(
-                    f"{self._base_url}{H3_GENERATIONS_PATH}",
-                    json=payload,
-                    headers=minimax_headers(self._api_key),
-                ),
-                provider=PROVIDER_MINIMAX,
-            )
+        return await self._submit_json(H3_GENERATIONS_PATH, payload)
 
     async def _submit_edit_json(self, payload: dict) -> httpx2.Response:
         """参考图编辑 POST（JSON ``images[].image_url`` 变体），重试由共享执行器 :func:`submit_post` 承担。"""
@@ -528,15 +474,7 @@ class MiniMaxH3ImageBackend(UrlImageInputMixin):
             self._model,
             format_kwargs_for_log(_h3_safe_log_view(payload, ref_count, url_mode=True)),
         )
-        async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
-            return await submit_post(
-                lambda: client.post(
-                    f"{self._base_url}{H3_EDITS_PATH}",
-                    json=payload,
-                    headers=minimax_headers(self._api_key),
-                ),
-                provider=PROVIDER_MINIMAX,
-            )
+        return await self._submit_json(H3_EDITS_PATH, payload)
 
     async def _submit_edit(self, fields: dict, files: list[tuple[str, tuple[str, bytes, str]]]) -> httpx2.Response:
         """参考图编辑 POST（multipart），返回 HTTP 响应；重试由共享执行器 :func:`submit_post` 承担。

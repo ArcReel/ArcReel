@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from arcreel_catalog_core import ReasoningEffort
 from lib.backends.backend_assembly.assembler import load_builtin_config
 from lib.backends.backend_assembly.loaded_config import LoadedConfig
-from lib.backends.backend_assembly.specs import get_provider_spec
+from lib.backends.backend_assembly.specs import ProviderSpec, get_provider_spec
 from lib.backends.text_backends.base import (
     TextBackend,
     TextCapability,
@@ -32,6 +32,7 @@ from lib.video_runtime.builtin import build_builtin_text
 from lib.video_runtime.custom_models import resolve_model_row
 
 if TYPE_CHECKING:
+    from lib.backends.text_generator import TextGenerator
     from lib.billing.ledger import Ledger
 
 
@@ -98,10 +99,7 @@ async def inspect_text_model_capabilities(resolver: ConfigResolver, selected: Pr
         snapshot = spec.snapshot
         endpoint = spec.endpoint
     else:
-        provider, model = selected.provider_id, selected.model_id
-        view, endpoint_key = catalog.callable_model_view(provider, model, "text", submitted=False)
-        builtin = get_provider_spec(provider, "text", endpoint_key)
-        snapshot = builtin_text_snapshot_from_view(provider, model, view, endpoint=builtin.endpoint)
+        builtin, snapshot = _builtin_text_snapshot(selected)
         endpoint = builtin.endpoint
     protocol = text_endpoint_protocol(endpoint)
     return TextModelCapabilities(
@@ -115,6 +113,28 @@ async def inspect_text_model_capabilities(resolver: ConfigResolver, selected: Pr
     )
 
 
+def text_trial_generator(
+    spec: TextAssemblySpec,
+    backend: TextBackend,
+    ledger: Ledger,
+    *,
+    reasoning_effort: ReasoningEffort | None = None,
+) -> TextGenerator:
+    from lib.backends.providers import CallPurpose
+    from lib.backends.text_generator import TextGenerator
+
+    max_output = spec.snapshot.effective.get("max_output_tokens")
+    return TextGenerator(
+        backend,
+        ledger,
+        spec.snapshot.provider_id,
+        purpose=CallPurpose.ENDPOINT_TRIAL,
+        registered_max_output_tokens=max_output if isinstance(max_output, int) else None,
+        custom_model=isinstance(spec, CustomTextSpec),
+        reasoning_effort=reasoning_effort,
+    )
+
+
 async def run_text_model_test(
     resolver: ConfigResolver,
     selected: ProviderModel,
@@ -123,8 +143,6 @@ async def run_text_model_test(
     ledger: Ledger | None = None,
 ) -> TextModelTestOutcome:
     """使用正式文本请求与费用记账路径对所选模型和推理强度执行一次短文本试跑（绝不修改已保存配置）。"""
-    from lib.backends.providers import CallPurpose
-    from lib.backends.text_generator import TextGenerator
     from lib.billing.ledger import Ledger as BillingLedger
 
     spec = await resolve_text_spec_for_model(resolver, selected)
@@ -136,18 +154,8 @@ async def run_text_model_test(
         model=spec.snapshot.model_id,
     )
     backend = await assemble_text(spec)
-    max_output = spec.snapshot.effective.get("max_output_tokens")
-    registered_max = max_output if isinstance(max_output, int) else None
     effective_ledger = ledger or BillingLedger(session_factory=getattr(resolver, "_session_factory", None))
-    generator = TextGenerator(
-        backend,
-        effective_ledger,
-        spec.snapshot.provider_id,
-        purpose=CallPurpose.ENDPOINT_TRIAL,
-        registered_max_output_tokens=registered_max,
-        custom_model=isinstance(spec, CustomTextSpec),
-        reasoning_effort=validated_effort,
-    )
+    generator = text_trial_generator(spec, backend, effective_ledger, reasoning_effort=validated_effort)
     started = time.monotonic()
     result = await generator.generate(
         TextGenerationRequest(
@@ -172,12 +180,17 @@ async def run_text_model_test(
     )
 
 
-async def _builtin_text_spec(resolver: ConfigResolver, selected: ProviderModel) -> BuiltinTextSpec:
+def _builtin_text_snapshot(selected: ProviderModel) -> tuple[ProviderSpec, CapabilitySnapshot]:
     provider, model = selected.provider_id, selected.model_id
     view, endpoint = catalog.callable_model_view(provider, model, "text", submitted=False)
     builtin = get_provider_spec(provider, "text", endpoint)
     snapshot = builtin_text_snapshot_from_view(provider, model, view, endpoint=builtin.endpoint)
-    config = await load_builtin_config(resolver, provider, None)
+    return builtin, snapshot
+
+
+async def _builtin_text_spec(resolver: ConfigResolver, selected: ProviderModel) -> BuiltinTextSpec:
+    builtin, snapshot = _builtin_text_snapshot(selected)
+    config = await load_builtin_config(resolver, selected.provider_id, None)
     return BuiltinTextSpec(snapshot, builtin.endpoint, builtin.registry_backend, config)
 
 

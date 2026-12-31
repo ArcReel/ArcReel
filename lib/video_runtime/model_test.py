@@ -41,7 +41,6 @@ from lib.backends.decision_backends import BinaryQuestion, DecisionRequest
 from lib.backends.gemini_shared import VertexCredentialsError
 from lib.backends.providers import CALL_TYPE_AUDIO, CallPurpose
 from lib.backends.text_backends.base import TextGenerationRequest
-from lib.backends.text_generator import TextGenerator
 from lib.billing.ledger import Ledger
 from lib.catalog import query as catalog
 from lib.catalog.errors import ModelDiscontinuedError, ModelNotInCatalogError
@@ -55,9 +54,15 @@ from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.infra.api_errors import ApiError, BadGatewayError, NotFoundError
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
-from lib.video_runtime.audio import BuiltinAudioSpec, assemble_audio, resolve_audio_spec_for_model
+from lib.video_runtime.audio import AudioAssemblySpec, BuiltinAudioSpec, assemble_audio, resolve_audio_spec_for_model
 from lib.video_runtime.decision import decision_backends
-from lib.video_runtime.text import BuiltinTextSpec, CustomTextSpec, assemble_text, resolve_text_spec_for_model
+from lib.video_runtime.text import (
+    BuiltinTextSpec,
+    TextAssemblySpec,
+    assemble_text,
+    resolve_text_spec_for_model,
+    text_trial_generator,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -171,6 +176,49 @@ async def _audio_probe_source(backend: AudioBackend, endpoint: str) -> VoiceSour
     return None
 
 
+def _probe_resolution_error(media_type: MediaType, exc: ValueError, _t: Callable[..., str]) -> ModelTestResult:
+    if isinstance(exc, ModelNotInCatalogError):
+        code, message = classify_model_test_exception(exc, _t=_t)
+    elif "disabled" in str(exc).lower():
+        code, message = "invalid_config", _t("model_test_model_disabled")
+    elif media_type == "audio":
+        code, message = "unsupported", _t("model_test_unsupported_no_backend")
+    else:
+        code, message = "invalid_config", _t("connectivity_error_invalid_config")
+    return ModelTestResult(False, media_type, None, code, message)
+
+
+def _probe_credential_error(
+    media_type: MediaType, provider_id: str, spec: TextAssemblySpec | AudioAssemblySpec, _t: Callable[..., str]
+) -> ModelTestResult | None:
+    if isinstance(spec, BuiltinTextSpec | BuiltinAudioSpec):
+        meta = PROVIDER_REGISTRY.get(provider_id)
+        if meta is not None and not has_usable_builtin_credentials(meta, spec.config.credentials):
+            return ModelTestResult(False, media_type, None, "invalid_config", _t("missing_credentials"))
+    elif not (spec.connection.base_url or "").strip():
+        return ModelTestResult(
+            False, media_type, None, "invalid_config", _t("endpoint_test_provider_base_url_required")
+        )
+    return None
+
+
+def _probe_execution_error(
+    media_type: MediaType, provider_id: str, model_id: str, started: float, exc: Exception, _t: Callable[..., str]
+) -> ModelTestResult:
+    elapsed = _elapsed_ms(started)
+    error_code, message = classify_model_test_exception(exc, _t=_t)
+    logger.warning(
+        "%s模型连接测试失败 [%s/%s] code=%s elapsed_ms=%d: %s",
+        "文本" if media_type == "text" else "音频",
+        provider_id,
+        model_id,
+        error_code,
+        elapsed,
+        safe_error_summary(exc),
+    )
+    return ModelTestResult(False, media_type, None if error_code == "invalid_config" else elapsed, error_code, message)
+
+
 async def _probe_text_model(
     provider_id: str,
     model_id: str,
@@ -182,72 +230,16 @@ async def _probe_text_model(
 ) -> ModelTestResult:
     try:
         spec = await resolve_text_spec_for_model(resolver, ProviderModel(provider_id, model_id))
-    except ModelDiscontinuedError:
-        return ModelTestResult(
-            success=False,
-            media_type="text",
-            latency_ms=None,
-            error_code="unsupported",
-            message=_t("model_test_model_discontinued"),
-        )
-    except ModelNotInCatalogError:
-        return ModelTestResult(
-            success=False,
-            media_type="text",
-            latency_ms=None,
-            error_code="unsupported",
-            message=_t("model_test_unsupported_no_backend"),
-        )
     except ValueError as exc:
-        if "disabled" in str(exc).lower():
-            return ModelTestResult(
-                success=False,
-                media_type="text",
-                latency_ms=None,
-                error_code="invalid_config",
-                message=_t("model_test_model_disabled"),
-            )
-        return ModelTestResult(
-            success=False,
-            media_type="text",
-            latency_ms=None,
-            error_code="invalid_config",
-            message=_t("connectivity_error_invalid_config"),
-        )
+        return _probe_resolution_error("text", exc, _t)
 
-    if isinstance(spec, BuiltinTextSpec):
-        meta = PROVIDER_REGISTRY.get(provider_id)
-        if meta is not None and not has_usable_builtin_credentials(meta, spec.config.credentials):
-            return ModelTestResult(
-                success=False,
-                media_type="text",
-                latency_ms=None,
-                error_code="invalid_config",
-                message=_t("missing_credentials"),
-            )
-    else:
-        if not (spec.connection.base_url or "").strip():
-            return ModelTestResult(
-                success=False,
-                media_type="text",
-                latency_ms=None,
-                error_code="invalid_config",
-                message=_t("endpoint_test_provider_base_url_required"),
-            )
+    if failure := _probe_credential_error("text", provider_id, spec, _t):
+        return failure
 
     started = time.perf_counter()
     try:
         backend = await assemble_text(spec)
-        max_output = spec.snapshot.effective.get("max_output_tokens")
-        registered_max = max_output if isinstance(max_output, int) else None
-        generator = TextGenerator(
-            backend,
-            ledger,
-            spec.snapshot.provider_id,
-            purpose=CallPurpose.ENDPOINT_TRIAL,
-            registered_max_output_tokens=registered_max,
-            custom_model=isinstance(spec, CustomTextSpec),
-        )
+        generator = text_trial_generator(spec, backend, ledger)
         result = await asyncio.wait_for(
             generator.generate(
                 TextGenerationRequest(
@@ -260,23 +252,7 @@ async def _probe_text_model(
             timeout=timeout_seconds,
         )
     except Exception as exc:
-        elapsed = _elapsed_ms(started)
-        error_code, message = classify_model_test_exception(exc, _t=_t)
-        logger.warning(
-            "文本模型连接测试失败 [%s/%s] code=%s elapsed_ms=%d: %s",
-            provider_id,
-            model_id,
-            error_code,
-            elapsed,
-            safe_error_summary(exc),
-        )
-        return ModelTestResult(
-            success=False,
-            media_type="text",
-            latency_ms=None if error_code == "invalid_config" else elapsed,
-            error_code=error_code,
-            message=message,
-        )
+        return _probe_execution_error("text", provider_id, model_id, started, exc, _t)
 
     elapsed = _elapsed_ms(started)
     raw_preview = (result.text or "").strip()
@@ -316,58 +292,11 @@ async def _probe_audio_model(
         spec = await resolve_audio_spec_for_model(
             resolver, ProviderModel(provider_id, model_id), allow_default_fallback=False
         )
-    except ModelDiscontinuedError:
-        return ModelTestResult(
-            success=False,
-            media_type="audio",
-            latency_ms=None,
-            error_code="unsupported",
-            message=_t("model_test_model_discontinued"),
-        )
-    except ModelNotInCatalogError:
-        return ModelTestResult(
-            success=False,
-            media_type="audio",
-            latency_ms=None,
-            error_code="unsupported",
-            message=_t("model_test_unsupported_no_backend"),
-        )
     except ValueError as exc:
-        if "disabled" in str(exc).lower():
-            return ModelTestResult(
-                success=False,
-                media_type="audio",
-                latency_ms=None,
-                error_code="invalid_config",
-                message=_t("model_test_model_disabled"),
-            )
-        return ModelTestResult(
-            success=False,
-            media_type="audio",
-            latency_ms=None,
-            error_code="unsupported",
-            message=_t("model_test_unsupported_no_backend"),
-        )
+        return _probe_resolution_error("audio", exc, _t)
 
-    if isinstance(spec, BuiltinAudioSpec):
-        meta = PROVIDER_REGISTRY.get(provider_id)
-        if meta is not None and not has_usable_builtin_credentials(meta, spec.config.credentials):
-            return ModelTestResult(
-                success=False,
-                media_type="audio",
-                latency_ms=None,
-                error_code="invalid_config",
-                message=_t("missing_credentials"),
-            )
-    else:
-        if not (spec.connection.base_url or "").strip():
-            return ModelTestResult(
-                success=False,
-                media_type="audio",
-                latency_ms=None,
-                error_code="invalid_config",
-                message=_t("endpoint_test_provider_base_url_required"),
-            )
+    if failure := _probe_credential_error("audio", provider_id, spec, _t):
+        return failure
 
     started = time.perf_counter()
     staged_dirs: list[Path] = []
@@ -407,23 +336,7 @@ async def _probe_audio_model(
             call.success(result)
             api_call_id = call.call_id
     except Exception as exc:
-        elapsed = _elapsed_ms(started)
-        error_code, message = classify_model_test_exception(exc, _t=_t)
-        logger.warning(
-            "音频模型连接测试失败 [%s/%s] code=%s elapsed_ms=%d: %s",
-            provider_id,
-            model_id,
-            error_code,
-            elapsed,
-            safe_error_summary(exc),
-        )
-        return ModelTestResult(
-            success=False,
-            media_type="audio",
-            latency_ms=None if error_code == "invalid_config" else elapsed,
-            error_code=error_code,
-            message=message,
-        )
+        return _probe_execution_error("audio", provider_id, model_id, started, exc, _t)
     finally:
         if staged_dirs:
             await run_noninterruptible_sync(_cleanup_staging, staged_dirs)

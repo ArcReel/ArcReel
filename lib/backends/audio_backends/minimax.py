@@ -15,6 +15,7 @@ from lib.backends.audio_backends.base import (
     AudioSynthesisResult,
     VoiceOption,
     audio_format_for,
+    synthesize_audio_bytes,
 )
 from lib.backends.audio_profiles import AudioCapabilities, endpoint_profile
 from lib.backends.backend_runtime import SYNC_SUBMIT_TIMEOUT_SECONDS, submit_post
@@ -42,7 +43,7 @@ def _decode_audio(payload: object) -> bytes:
     data = body.get("data")
     data = data if isinstance(data, dict) else {}
     audio_hex = data.get("audio")
-    if not isinstance(audio_hex, str) or not audio_hex:
+    if not isinstance(audio_hex, str) or not audio_hex.strip():
         raise RuntimeError("MiniMax 语音合成响应缺少 data.audio")
     try:
         return bytes.fromhex(audio_hex)
@@ -121,16 +122,9 @@ class MiniMaxAudioBackend:
         return list(options.values()) or list(self.audio_capabilities().voices)
 
     async def synthesize(self, request: AudioSynthesisRequest) -> AudioSynthesisResult:
-        self.audio_capabilities().validate_source(request.voice_source, request.speed, request.direction)
-        audio = await self._request_speech(request)
-        await run_noninterruptible_sync(request.output_path.write_bytes, audio)
+        result = await synthesize_audio_bytes(self, request, self._request_speech)
         logger.info("MiniMax 语音合成完成: %s", request.output_path)
-        return AudioSynthesisResult(
-            provider=self._provider_name,
-            model=self._model,
-            text=request.text,
-            output_path=request.output_path,
-        )
+        return result
 
     async def _request_speech(self, request: AudioSynthesisRequest) -> bytes:
         voice_setting: dict = {"voice_id": request.voice}

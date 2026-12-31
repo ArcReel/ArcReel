@@ -1,10 +1,3 @@
-"""Tests for ``lib.agent.profile_manifest`` module utilities.
-
-仅覆盖 manifest 模块本身的 utility（sha256、load/save、enumerate、deterministic
-序列化、schema_version 兼容性）。决策表 15 行的端到端测试在
-``tests/test_project_manager_symlink.py`` 里覆盖。
-"""
-
 import json
 from pathlib import Path
 
@@ -31,7 +24,6 @@ from lib.agent.profile_manifest import (
     ],
 )
 def test_normalize_rel_path_rejects_traversal_and_self(evil: str) -> None:
-    """绝对路径 / `..` / manifest 自身 / 空串都必须拒。"""
     with pytest.raises(ValueError, match="profile sync"):
         _normalize_profile_rel_path(evil)
 
@@ -171,3 +163,20 @@ def test_create_windows_junction_decodes_non_utf8_bytes_without_crashing(
     assert seen_kwargs.get("capture_output") is True
     assert "text" not in seen_kwargs
     assert seen_kwargs.get("creationflags") == getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+@pytest.mark.parametrize("damage", ["encoding", "projection_mode"])
+def test_sync_rebuilds_damaged_manifest(tmp_path: Path, damage: str) -> None:
+    profile = _make_profile(tmp_path)
+    project = _fresh_project(tmp_path)
+    sync_profile_to_project(profile, project, "drama")
+    path = project / MANIFEST_FILENAME
+    if damage == "encoding":
+        path.write_bytes(b"\xff")
+    else:
+        data = json.loads(path.read_bytes())
+        data["projections"] = {"CLAUDE.md": {"mode": []}}
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    sync_profile_to_project(profile, project, "drama")
+    assert "AGENTS.md" in json.loads(path.read_bytes())["entries"]

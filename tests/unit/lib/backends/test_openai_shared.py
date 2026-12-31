@@ -1,6 +1,7 @@
 """create_openai_client 客户端工厂行为。"""
 
 import httpx2
+import pytest
 
 from lib.backends.openai_shared import create_openai_client
 from lib.backends.probe_clients import open_openai_probe_client
@@ -26,28 +27,17 @@ class TestCreateOpenAIClientBaseURL:
         client = create_openai_client(api_key="x", base_url="https://vllm.internal:8000/v1")
         assert str(client.base_url).rstrip("/") == "https://vllm.internal:8000/v1"
 
-    async def test_empty_api_key_ignores_env_var_and_omits_authorization_header(self, monkeypatch):
-        monkeypatch.setenv("OPENAI_API_KEY", "sk-host-secret-must-not-leak")
+    @pytest.mark.parametrize(("api_key", "env_key"), [("", "sk-host-secret-must-not-leak"), ("   ", None)])
+    async def test_empty_api_key_omits_authorization_header(self, monkeypatch, api_key, env_key):
+        if env_key is None:
+            monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        else:
+            monkeypatch.setenv("OPENAI_API_KEY", env_key)
         with capture_http() as router:
             route = router.get("https://ollama.internal/v1/models").mock(
                 return_value=httpx2.Response(200, json={"object": "list", "data": []})
             )
-            client = create_openai_client(api_key="", base_url="https://ollama.internal/v1")
-            try:
-                await client.models.list()
-            finally:
-                await client.close()
-
-        req = only_request(route)
-        assert "authorization" not in {k.lower() for k in req.headers}
-
-    async def test_empty_api_key_works_without_env_var(self, monkeypatch):
-        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-        with capture_http() as router:
-            route = router.get("https://ollama.internal/v1/models").mock(
-                return_value=httpx2.Response(200, json={"object": "list", "data": []})
-            )
-            client = create_openai_client(api_key="   ", base_url="https://ollama.internal/v1")
+            client = create_openai_client(api_key=api_key, base_url="https://ollama.internal/v1")
             try:
                 await client.models.list()
             finally:

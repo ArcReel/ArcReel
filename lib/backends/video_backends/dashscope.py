@@ -85,6 +85,7 @@ from lib.backends.input_limits import excess_image_names, reference_image_name
 from lib.backends.providers import PROVIDER_DASHSCOPE
 from lib.backends.transport_layer import TransportLayer
 from lib.backends.video_backends.dashscope_kling import DashScopeKlingVideoContract, validate_kling_images
+from lib.backends.video_backends.drafts import is_draft_expired, upgrade_poll_request
 from lib.backends.video_backends.metering import video_upgrade_usage, video_usage
 from lib.backends.video_backends.name_family import EntryBoundCapabilities, match_by_names
 from lib.backends.video_capabilities import (
@@ -854,17 +855,6 @@ class DashScopeHappyWanVideoBackend(DashScopeVideoBackend):
                 resolution=request.resolution,
                 supported="480p, 720p, 1080p",
             )
-        if (
-            not (request.start_image or request.end_image)
-            and request.aspect_ratio
-            and request.aspect_ratio not in (self.endpoint.allowed_aspect_ratios or ())
-        ):
-            raise VideoCapabilityError(
-                "video_aspect_ratio_not_supported",
-                model=self.model,
-                aspect_ratio=request.aspect_ratio,
-                supported=", ".join(self.endpoint.allowed_aspect_ratios or ()),
-            )
         gate_video_request(
             caps=request.video_capabilities or self.video_capabilities,
             provider=self.name,
@@ -976,32 +966,6 @@ _DASHSCOPE_KLING_V45_DRAFT_PROTOCOL = DraftProtocol(
 )
 
 
-def _is_dashscope_draft_expired(exc: BaseException) -> bool:
-    parts = [str(exc).lower()]
-    resp = getattr(exc, "response", None)
-    if resp is not None:
-        text = getattr(resp, "text", None)
-        if isinstance(text, str):
-            parts.append(text.lower())
-    haystack = " ".join(parts)
-    if "draft" not in haystack and "样片" not in haystack:
-        return False
-    return any(
-        token in haystack
-        for token in (
-            "expired",
-            "not found",
-            "not_found",
-            "not exist",
-            "does not exist",
-            "deleted",
-            "过期",
-            "不存在",
-            "失效",
-        )
-    )
-
-
 class DashScopeKlingV45VideoBackend(DashScopeKlingVideoBackend):
     URL_IMAGE_SLOTS = REQUIRED_URL_IMAGE_SLOTS = frozenset({"start_image", "end_image"})
     contract = DashScopeKlingVideoContract(
@@ -1064,27 +1028,12 @@ class DashScopeKlingV45VideoBackend(DashScopeKlingVideoBackend):
             )
         payload = {"model": self._model, "input": {"draft_id": request.provider_draft_id}}
         logger.info("调用 DashScope 可灵样片转正片 model=%s resolution=%s", self._model, target_res)
-        poll_request = VideoGenerationRequest(
-            prompt="",
-            output_path=request.output_path,
-            aspect_ratio=request.aspect_ratio,
-            duration_seconds=request.duration_seconds,
-            resolution=target_res,
-            generate_audio=request.generate_audio,
-            poll_timeout_seconds=request.poll_timeout_seconds,
-            project_name=request.project_name,
-            task_id=request.task_id,
-            on_provider_resubmit_unsafe=request.on_provider_resubmit_unsafe,
-            on_provider_response=request.on_provider_response,
-            execution_endpoint=request.execution_endpoint,
-            submitted_base_url=request.submitted_base_url,
-            service_tier=request.service_tier,
-        )
+        poll_request = upgrade_poll_request(request, target_res)
         async with artifact_http_client(timeout=60.0, transport_layer=self._transport_layer) as client:
             try:
                 task_id = await self._create_task(client, payload, poll_request)
             except Exception as exc:
-                if _is_dashscope_draft_expired(exc):
+                if is_draft_expired(exc):
                     raise DraftExpiredError(str(exc)) from exc
                 raise
             logger.info("DashScope 可灵样片转正片任务已创建: task_id=%s", task_id)
@@ -1094,7 +1043,7 @@ class DashScopeKlingV45VideoBackend(DashScopeKlingVideoBackend):
             try:
                 return await self._poll_and_build(client, task_id, poll_request, is_resume=False, capture_draft=False)
             except Exception as exc:
-                if _is_dashscope_draft_expired(exc):
+                if is_draft_expired(exc):
                     raise DraftExpiredError(str(exc)) from exc
                 raise
 

@@ -211,9 +211,6 @@ class SpeechComposition:
         return SpeechPreparation(snapshot.unit_id, mode, tuple(utterances), tuple(problems))
 
 
-_MISSING = object()
-
-
 def _empty_speaker_problem(unit_id: str, location: SpeechFieldLocation) -> SpeechProblem:
     return SpeechProblem(
         code=SpeechProblemCode.EMPTY_SPEAKER,
@@ -301,15 +298,17 @@ def _append_inline_say_speech(
             problems.append(_parse_problem(unit_id, location))
 
 
-def _append_optional_voiceover(
+def _append_voiceover(
     entries: list[SpeechInputUtterance],
     problems: list[SpeechProblem],
     unit_id: str,
     source: Mapping[str, object],
+    *,
     field_name: str = "voiceover",
+    required: bool = False,
 ) -> None:
     voiceover = source.get(field_name)
-    if voiceover is None:
+    if voiceover is None and not required:
         return
     if not isinstance(voiceover, str):
         problems.append(_parse_problem(unit_id, SpeechFieldLocation((field_name,))))
@@ -354,7 +353,7 @@ def adapt_drama_scene(scene: Mapping[str, object]) -> SpeechUnitSnapshot:
     entries: list[SpeechInputUtterance] = []
     problems = _initial_problems(scene, normalized_unit_id, "scene_id")
     _append_inline_say_speech(entries, problems, normalized_unit_id, scene.get("video_prompt"), "video_prompt")
-    _append_optional_voiceover(entries, problems, normalized_unit_id, scene)
+    _append_voiceover(entries, problems, normalized_unit_id, scene)
     return SpeechUnitSnapshot(normalized_unit_id, tuple(entries), tuple(problems))
 
 
@@ -366,20 +365,7 @@ def adapt_ad_shot(shot: Mapping[str, object]) -> SpeechUnitSnapshot:
     entries: list[SpeechInputUtterance] = []
     problems = _initial_problems(shot, normalized_unit_id, "shot_id")
     _append_inline_say_speech(entries, problems, normalized_unit_id, shot.get("video_prompt"), "video_prompt")
-    voiceover = shot.get("voiceover_text", _MISSING)
-    if isinstance(voiceover, str):
-        cleaned_vo = normalize_prompt_source(voiceover)
-        if cleaned_vo.strip():
-            entries.append(
-                SpeechInputUtterance(
-                    speaker=None,
-                    speaker_required=False,
-                    text=cleaned_vo,
-                    location=SpeechFieldLocation(("voiceover_text",)),
-                )
-            )
-    else:
-        problems.append(_parse_problem(normalized_unit_id, SpeechFieldLocation(("voiceover_text",))))
+    _append_voiceover(entries, problems, normalized_unit_id, shot, field_name="voiceover_text", required=True)
     return SpeechUnitSnapshot(normalized_unit_id, tuple(entries), tuple(problems))
 
 
@@ -393,7 +379,7 @@ def adapt_video_unit(unit: Mapping[str, object]) -> SpeechUnitSnapshot:
         problems.append(_parse_problem(normalized_unit_id, SpeechFieldLocation(("text",))))
         return SpeechUnitSnapshot(normalized_unit_id, tuple(entries), tuple(problems))
     _append_inline_say_speech(entries, problems, normalized_unit_id, text, "text", check_mentions=True)
-    _append_optional_voiceover(entries, problems, normalized_unit_id, unit)
+    _append_voiceover(entries, problems, normalized_unit_id, unit)
     return SpeechUnitSnapshot(normalized_unit_id, tuple(entries), tuple(problems))
 
 

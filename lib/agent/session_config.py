@@ -768,33 +768,23 @@ async def resolve_session_runtime_source(
                 wire_protocol=proto,
                 state_namespace=state_namespace,
             )
-            return ResolvedRuntimeSource(
-                agent_id=agent_id,
-                source_kind="provider",
-                engine_kind=resolved_engine,
-                model=model,
-                billing_mode=binding.billing_mode,
-                pricing=pricing,
-                connection=None,
-                api_binding=binding,
+        else:
+            cp_repo = CustomProviderRepository(session)
+            cp = await cp_repo.get_provider(credential_id)
+            if cp is None:
+                raise MissingAgentError(
+                    provider_id=provider_id,
+                    credential_type="custom",
+                    credential_id=credential_id,
+                )
+            model_row = await cp_repo.get_model_by_ids(cp.id, model, media_type="text") if model else None
+            binding, pricing = await _resolve_custom_binding_from_provider(
+                session,
+                provider=cp,
+                model_row=model_row,
+                wire_protocol=proto,
+                state_namespace=state_namespace,
             )
-
-        cp_repo = CustomProviderRepository(session)
-        cp = await cp_repo.get_provider(credential_id)
-        if cp is None:
-            raise MissingAgentError(
-                provider_id=provider_id,
-                credential_type="custom",
-                credential_id=credential_id,
-            )
-        model_row = await cp_repo.get_model_by_ids(cp.id, model, media_type="text") if model else None
-        binding, pricing = await _resolve_custom_binding_from_provider(
-            session,
-            provider=cp,
-            model_row=model_row,
-            wire_protocol=proto,
-            state_namespace=state_namespace,
-        )
         return ResolvedRuntimeSource(
             agent_id=agent_id,
             source_kind="provider",
@@ -813,15 +803,7 @@ async def resolve_session_runtime_source(
             raise MissingAgentError(agent_id)
     resolved_engine = conn.engine_kind if conn is not None else (engine_kind or "claude_code")
     billing_mode = _normalize_billing(conn.billing_mode, default="subscription") if conn is not None else "metered"
-    pricing = AgentPricing(
-        provider_id=None,
-        source_kind="direct",
-        model=model,
-        multiplier=1.0,
-        model_multiplier=1.0,
-        entry_binding=None,
-        billing_mode=billing_mode,
-    )
+    pricing = AgentPricing(model=model, billing_mode=billing_mode)
     return ResolvedRuntimeSource(
         agent_id=agent_id,
         source_kind="direct",
@@ -880,7 +862,7 @@ async def _resolve_provider_target_for_channel(
             raise MissingAgentError(provider_id=provider_id, credential_type="custom", credential_id=db_id)
         models = await cp_repo.list_models(db_id)
         group = custom_model_options_for_provider(cp, models, enabled_drivers=enabled_drivers)
-        if group is None or not group.models:
+        if group is None:
             raise InvalidAgentSelectionError(f"custom provider {provider_id!r} has no Agent-eligible models")
         chosen_model = _pick_model_option(group, model)
         route = _pick_route_option(chosen_model, wire_protocol=wire_protocol, engine_kind=engine_kind)
@@ -897,73 +879,57 @@ async def _resolve_provider_target_for_channel(
             wire_protocol=route.wire_protocol,
             state_namespace=ns,
         )
-        cap = evaluate_agent_model_capability(
-            provider_id=provider_id,
-            model=chosen_model.model_id,
-            entry_binding=chosen_model.entry_binding,
-        )
-        cfg = AgentSessionConfig(
-            source_kind="provider",
-            agent_id=None,
-            provider_id=provider_id,
-            credential_type="custom",
-            credential_id=cp.id,
-            wire_protocol=route.wire_protocol,
-            engine_kind=route.engine_kind,
-            state_namespace=binding.state_namespace,
-            model=chosen_model.model_id,
-        )
-        return cfg, binding, pricing, cap
+    else:
+        if provider_id not in PROVIDER_REGISTRY:
+            raise InvalidAgentSelectionError(f"unknown provider_id: {provider_id!r}")
 
-    if provider_id not in PROVIDER_REGISTRY:
-        raise InvalidAgentSelectionError(f"unknown provider_id: {provider_id!r}")
-
-    cred_repo = CredentialRepository(session)
-    cred: ProviderCredential | None = None
-    if preserve_credential_type == "builtin" and preserve_credential_id is not None:
-        candidate = await cred_repo.get_by_id(preserve_credential_id)
-        if candidate is not None and candidate.provider == provider_id:
-            cred = candidate
-        elif strict_preserve_credential:
+        cred_repo = CredentialRepository(session)
+        cred: ProviderCredential | None = None
+        if preserve_credential_type == "builtin" and preserve_credential_id is not None:
+            candidate = await cred_repo.get_by_id(preserve_credential_id)
+            if candidate is not None and candidate.provider == provider_id:
+                cred = candidate
+            elif strict_preserve_credential:
+                raise MissingAgentError(
+                    provider_id=provider_id, credential_type="builtin", credential_id=preserve_credential_id
+                )
+        if cred is None:
+            cred = await cred_repo.get_active(provider_id)
+        if cred is None:
             raise MissingAgentError(
-                provider_id=provider_id, credential_type="builtin", credential_id=preserve_credential_id
+                provider_id=provider_id,
+                credential_type="builtin",
+                credential_id=preserve_credential_id,
             )
-    if cred is None:
-        cred = await cred_repo.get_active(provider_id)
-    if cred is None:
-        raise MissingAgentError(
+
+        disabled = (await disabled_builtin_models(session)).get(provider_id, frozenset())
+        group = builtin_model_options_for_channel(
+            provider_id,
+            cred,
+            disabled,
+            enabled_drivers=enabled_drivers,
+            locale=DEFAULT_LOCALE,
+        )
+        if group is None:
+            raise InvalidAgentSelectionError(
+                f"provider {provider_id!r} has no Agent-eligible text models (e.g. Vertex AI is excluded)"
+            )
+        chosen_model = _pick_model_option(group, model)
+        route = _pick_route_option(chosen_model, wire_protocol=wire_protocol, engine_kind=engine_kind)
+        ns = (
+            preserve_state_namespace
+            if preserve_credential_type == "builtin" and preserve_credential_id == cred.id and preserve_state_namespace
+            else state_namespace_for_credential("builtin", cred.id)
+        )
+        binding, pricing = await _resolve_builtin_binding_from_credential(
+            session,
             provider_id=provider_id,
-            credential_type="builtin",
-            credential_id=preserve_credential_id,
+            cred=cred,
+            model=chosen_model.model_id,
+            wire_protocol=route.wire_protocol,
+            state_namespace=ns,
         )
 
-    disabled = (await disabled_builtin_models(session)).get(provider_id, frozenset())
-    group = builtin_model_options_for_channel(
-        provider_id,
-        cred,
-        disabled,
-        enabled_drivers=enabled_drivers,
-        locale=DEFAULT_LOCALE,
-    )
-    if group is None or not group.models:
-        raise InvalidAgentSelectionError(
-            f"provider {provider_id!r} has no Agent-eligible text models (e.g. Vertex AI is excluded)"
-        )
-    chosen_model = _pick_model_option(group, model)
-    route = _pick_route_option(chosen_model, wire_protocol=wire_protocol, engine_kind=engine_kind)
-    ns = (
-        preserve_state_namespace
-        if preserve_credential_type == "builtin" and preserve_credential_id == cred.id and preserve_state_namespace
-        else state_namespace_for_credential("builtin", cred.id)
-    )
-    binding, pricing = await _resolve_builtin_binding_from_credential(
-        session,
-        provider_id=provider_id,
-        cred=cred,
-        model=chosen_model.model_id,
-        wire_protocol=route.wire_protocol,
-        state_namespace=ns,
-    )
     cap = evaluate_agent_model_capability(
         provider_id=provider_id,
         model=chosen_model.model_id,
@@ -973,8 +939,8 @@ async def _resolve_provider_target_for_channel(
         source_kind="provider",
         agent_id=None,
         provider_id=provider_id,
-        credential_type="builtin",
-        credential_id=cred.id,
+        credential_type=binding.credential_type,
+        credential_id=binding.credential_id,
         wire_protocol=route.wire_protocol,
         engine_kind=route.engine_kind,
         state_namespace=binding.state_namespace,
@@ -1161,12 +1127,7 @@ async def resolve_switch_target(
         if not changed and target_model == current.model and native_efforts is not None:
             cap = replace(cap, reasoning_efforts_known=True, allowed_reasoning_efforts=tuple(native_efforts))
         pricing = AgentPricing(
-            provider_id=None,
-            source_kind="direct",
             model=target_model,
-            multiplier=1.0,
-            model_multiplier=1.0,
-            entry_binding=None,
             billing_mode=_normalize_billing(agent.billing_mode, default="subscription") if agent else "metered",
         )
     if (
@@ -1194,7 +1155,7 @@ async def resolve_switch_target(
                 effort=effort, model=cap.effective_model or "", allowed=cap.allowed_reasoning_efforts
             )
         reset_from, effort = effort, None
-    if effort is None and (target_id is not None or cfg.model) and (touching_effort or reset_from is not None):
+    if effort is None and (target_id is not None or cfg.model) and touching_effort:
         effort = cap.default_effort
     permission = (
         normalize_permission_mode(permission_mode, default=current.permission_mode)

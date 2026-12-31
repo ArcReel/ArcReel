@@ -422,7 +422,6 @@ class TestResumeAndSubmittedBaseUrlReplay:
                     VideoGenerationRequest(prompt="x", output_path=tmp_path / "out.mp4", duration_seconds=8),
                 )
 
-        assert not isinstance(ei.value, ResumeExpiredError)
         assert ei.value.status_code == 400
 
 

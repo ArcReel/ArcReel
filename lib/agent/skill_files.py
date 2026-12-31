@@ -344,6 +344,17 @@ class SharedSkillSources:
     global_disabled: frozenset[str]
 
 
+def _folder_skills(root: Path, scope: Scope, lock: dict[str, Any]) -> Generator[Skill]:
+    if not root.exists():
+        return
+    for directory in sorted(root.iterdir()):
+        if not valid_name(directory.name) or not directory.is_dir():
+            continue
+        files = read_folder(directory)
+        if "SKILL.md" in files:
+            yield Skill(directory.name, files, scope, lock["skills"].get(directory.name, {}))
+
+
 def load_shared_skill_sources(profile: Path, mapping: dict[str, str], global_root: Path) -> SharedSkillSources:
     """Read and hash built-in + global skills once for reuse across many projects."""
     builtins: dict[str, Files] = {}
@@ -359,15 +370,9 @@ def load_shared_skill_sources(profile: Path, mapping: dict[str, str], global_roo
         skills["builtin", name] = skill
     lock = read_lock(global_root)
     global_disabled = frozenset(lock.get("disabled", []))
-    if global_root.exists():
-        for directory in sorted(global_root.iterdir()):
-            if not valid_name(directory.name) or not directory.is_dir():
-                continue
-            files = read_folder(directory)
-            if "SKILL.md" in files:
-                skill = Skill(directory.name, files, "global", lock["skills"].get(directory.name, {}))
-                _ = skill.digest
-                skills["global", directory.name] = skill
+    for skill in _folder_skills(global_root, "global", lock):
+        _ = skill.digest
+        skills["global", skill.name] = skill
     return SharedSkillSources(skills=skills, global_disabled=global_disabled)
 
 
@@ -388,14 +393,8 @@ def catalog(
         root = project_skills_dir(project)
         lock = read_lock(root)
         disabled.update(lock.get("disabled", []))
-        if root.exists():
-            for directory in sorted(root.iterdir()):
-                if not valid_name(directory.name) or not directory.is_dir():
-                    continue
-                files = read_folder(directory)
-                if "SKILL.md" in files:
-                    skill = Skill(directory.name, files, "project", lock["skills"].get(directory.name, {}))
-                    skills["project", directory.name] = skill
+        for skill in _folder_skills(root, "project", lock):
+            skills["project", skill.name] = skill
     return Catalog(skills, disabled, global_disabled)
 
 

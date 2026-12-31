@@ -69,6 +69,9 @@ def test_zero_token_usage_missing_from_table_is_not_unpriced() -> None:
 )
 def test_settlement_with_no_usage_on_any_table_meter_is_unpriced(usage: Usage) -> None:
     assert price_usage(_PER_SECOND, usage, multiplier=1.0) == Unpriced(UnpricedReason.MISSING_RATE)
+
+
+def test_empty_request_batch_is_unpriced() -> None:
     assert price_requests(_PER_SECOND, (), multiplier=1.0) == Unpriced(UnpricedReason.MISSING_RATE)
 
 

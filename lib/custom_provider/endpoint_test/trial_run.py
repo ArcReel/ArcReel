@@ -8,8 +8,8 @@
 不同：进程内 asyncio 任务，不走 tasks/worker 队列，产物不进项目也不进资产库。这样「测试连接通过」
 才等价于「这个模型行真的能用」，而不是等价于「另一条只在测试里存在的路径能用」。
 
-状态只在内存里活到终态，终态一到写盘（``DataRootLayout.trial_runs_dir/{id}/``）并从内存移除，读接口
-一律读盘；24 小时后整目录清掉。取消停的是本地轮询，记账按失败结算——远端叫不叫得停由 backend 自己在
+终态写盘（``DataRootLayout.trial_runs_dir/{id}/``）后从内存移除。写盘失败时保留进程内副本，
+两者均在 24 小时后过期。取消停的是本地轮询，记账按失败结算——远端叫不叫得停由 backend 自己在
 它的取消路径上决定，与结算无关：钱可能已经花了，账本不能因为用户点了取消就假装没发生。
 """
 
@@ -42,6 +42,7 @@ from arcreel_market_core.video_backend_contract import (
 from lib.backends.backend_runtime import on_poll_started
 from lib.backends.connectivity import ConnectivityErrorCode, classify_probe_exception, safe_error_summary
 from lib.backends.container_sniff import CONTAINER_HEAD_BYTES, sniff_container
+from lib.backends.external_image_inputs import external_image_lease_context
 from lib.backends.gemini_shared import VertexCredentialsError
 from lib.backends.image_backends.base import (
     ImageCapabilityError,
@@ -65,7 +66,6 @@ from lib.catalog.errors import ModelNotInCatalogError
 from lib.custom_provider.comfyui.failures import ComfyuiError
 from lib.custom_provider.declarative_backend import DeclarativeRuntimeError, DeclarativeVideoBackend
 from lib.custom_provider.declarative_image_backend import DeclarativeImageBackend
-from lib.custom_provider.declarative_image_inputs import external_image_lease_context
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.engine import AsyncSessionFactory
 from lib.db.repositories.usage_repo import bound_provider_response
@@ -311,6 +311,7 @@ class TrialRunManager:
         self._data_root = data_root
         self._max_concurrent_per_user = max_concurrent_per_user
         self._runs: dict[str, TrialRun] = {}
+        self._unsaved: dict[str, TrialRun] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
         self._owners: dict[str, str] = {}
         self._targets: dict[str, tuple[str, ...]] = {}
@@ -339,6 +340,7 @@ class TrialRunManager:
                 if not _expired(entry, moment):
                     continue
                 _remove_tree(entry)
+                self._unsaved.pop(entry.name, None)
             except OSError:
                 logger.warning("测试连接结果目录清理失败：%s", entry.name, exc_info=True)
                 continue
@@ -405,13 +407,15 @@ class TrialRunManager:
         return run
 
     def get(self, run_id: str) -> TrialRun | None:
-        """读一次 run：运行中读内存，终态读盘。取消或重启中断的 run 没有结果文件。"""
-        if run_id in self._runs:
-            return self._runs[run_id]
+        """读取进行中的 run，或 TTL 内已落盘及写盘失败的终态。"""
+        if (active := self._runs.get(run_id)) is not None:
+            return active
         if _RUN_ID_PATTERN.fullmatch(run_id) is None:
             return None
         if self._expired(run_id):
             return None
+        if (unsaved := self._unsaved.get(run_id)) is not None:
+            return unsaved
         path = self.root / run_id / _RESULT_FILE
         try:
             return TrialRun.from_payload(json.loads(path.read_text(encoding="utf-8")))
@@ -602,8 +606,6 @@ class TrialRunManager:
                 run.duration_seconds = getattr(result, "duration_seconds", None)
                 run.has_artifact = await run_noninterruptible_sync(_artifact_file(run_dir, target.media_type).is_file)
             await run_noninterruptible_async(self._finish(run, run_dir, target, capture, TrialRunStatus.SUCCEEDED))
-        except asyncio.CancelledError:
-            raise
         except Exception as exc:
             if (
                 isinstance(
@@ -734,7 +736,11 @@ class TrialRunManager:
         extractions = _stage_reports(target.definition, capture)
         settled = replace(run, status=status, finished_at=finished_at, extractions=extractions)
         payload = json.dumps(settled.to_payload(), ensure_ascii=False, default=str)
-        await run_sync_transaction(_settle_files, run_dir / _RESULT_FILE, payload, self._staging.get(run.id))
+        written = await run_sync_transaction(_settle_files, run_dir / _RESULT_FILE, payload, self._staging.get(run.id))
+        if not written:
+            # 结果已经计费。只保留终态，不占用运行名额，目录不可读时也要按时淘汰。
+            self._unsaved[run.id] = settled
+            asyncio.get_running_loop().call_later(TRIAL_RUN_TTL_SECONDS, self._unsaved.pop, run.id, None)
         run.status = status
         run.finished_at = finished_at
         run.extractions = extractions
@@ -814,14 +820,17 @@ def _artifact_file(run_dir: Path, media_type: str) -> Path:
     return run_dir / _ARTIFACT_FILE_BY_MEDIA_TYPE[media_type]
 
 
-def _settle_files(result_file: Path, payload: str, staging: Path | None) -> None:
+def _settle_files(result_file: Path, payload: str, staging: Path | None) -> bool:
     """终态落盘：写结果体并删掉素材临时目录。线程里跑。"""
     try:
         result_file.write_text(payload, encoding="utf-8")
     except OSError:
         logger.warning("测试连接结果写盘失败 run_id=%s", result_file.parent.name, exc_info=True)
-    if staging is not None:
-        _remove_tree(staging)
+        return False
+    finally:
+        if staging is not None:
+            _remove_tree(staging)
+    return True
 
 
 async def _gate_trial_video_request(

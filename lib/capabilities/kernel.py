@@ -508,7 +508,7 @@ class CapabilitySnapshot:
     def with_remote_reference_limit(self, remote_limit: int | None) -> InputLimit[int]:
         if remote_limit is None or not self.reference_images.accepts_input:
             return self.reference_images
-        if self.reference_images.state == LimitState.UNRECORDED or self.reference_images.maximum is None:
+        if self.reference_images.maximum is None:
             return InputLimit.at_most(remote_limit)
         return InputLimit.at_most(min(self.reference_images.maximum, remote_limit))
 
@@ -546,9 +546,9 @@ def bucket_fit(media: Media, snapshot: CapabilitySnapshot | None) -> dict[str, t
         return video_bucket_unmet(snapshot.effective["first_frame"], snapshot.reference_images)
     result = {}
     for bucket, key in dimensions.items():
-        if bucket in ("r2v", "i2i"):
+        if bucket == "i2i":
             if not snapshot.reference_images.accepts_input:
-                missing_slot = bucket == "i2i" and snapshot.reference_images.state == "unsupported"
+                missing_slot = snapshot.reference_images.state == LimitState.UNSUPPORTED
                 result[bucket] = ("image_to_image" if missing_slot else "max_reference_images",)
         elif not snapshot.effective[key]:
             result[bucket] = (key,)
@@ -557,7 +557,7 @@ def bucket_fit(media: Media, snapshot: CapabilitySnapshot | None) -> dict[str, t
 
 def _resolve_draft(endpoint: Endpoint, facts: Values) -> EffectiveDraftCapabilities | None:
     protocol = endpoint.draft
-    if protocol is None or endpoint.media != "video":
+    if protocol is None:
         return None
     raw_facts = facts.get("draft")
     if not isinstance(raw_facts, Mapping):

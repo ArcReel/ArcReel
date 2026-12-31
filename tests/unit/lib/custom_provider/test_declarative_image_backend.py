@@ -11,6 +11,7 @@ from lib.custom_provider.declarative_image_backend import DeclarativeImageBacken
 from tests.factories import image_bytes, image_endpoint_definition
 from tests.fakes import PNG_BYTES, bounded_poll_clock
 from tests.http_capture import capture_http, only_request, request_json
+from tests.unit.lib.backends.image_references import assert_unreadable_references_rejected
 
 
 def _backend(definition: dict[str, Any] | None = None) -> DeclarativeImageBackend:
@@ -184,21 +185,30 @@ class TestDeclarativeImageBackend:
         assert result.image_path.read_bytes() == PNG_BYTES
         assert result.image_uri is None
 
-    async def test_undecodable_base64_fails_with_a_stable_code(self, tmp_path: Path):
+    @pytest.mark.parametrize(("extra", "padding"), [(0, True), (1, False)])
+    async def test_inline_base64_size_limit(self, tmp_path: Path, monkeypatch, extra: int, padding: bool):
+        limit = len(PNG_BYTES) + (1 - len(PNG_BYTES)) % 3
+        monkeypatch.setattr("lib.custom_provider.declarative_image_backend.IMAGE_ARTIFACT_MAX_BYTES", limit)
+        image = PNG_BYTES.ljust(limit + extra, b"\0")
+        encoded = base64.b64encode(image).decode("ascii")
+        if not padding:
+            encoded = encoded.rstrip("=")
         with capture_http() as router, bounded_poll_clock():
             router.post("https://relay.test/v1/images/generations").mock(return_value=_submitted())
             router.get("https://relay.test/v1/tasks/task_9").mock(
-                return_value=_task("completed", result={"images": [{"b64_json": "not base64!"}]})
+                return_value=_task("completed", result={"images": [{"b64_json": encoded}]})
             )
+            backend = _backend(_base64_only_definition())
+            if extra:
+                with pytest.raises(DeclarativeRuntimeError, match="exceeds"):
+                    await backend.generate(_request(tmp_path))
+                assert not (tmp_path / "out.png").exists()
+            else:
+                result = await backend.generate(_request(tmp_path))
+                assert result.image_path.read_bytes() == image
 
-            with pytest.raises(DeclarativeRuntimeError) as caught:
-                await _backend(_base64_only_definition()).generate(_request(tmp_path))
-
-        assert caught.value.code == "declarative_response_extract_failed"
-        assert not (tmp_path / "out.png").exists()
-
-    @pytest.mark.parametrize("value", ["0123456789abcdef0123456789abcdef", "SUCCESS"])
-    async def test_decodable_base64_that_is_not_an_image_fails_without_writing(self, tmp_path: Path, value: str):
+    @pytest.mark.parametrize("value", ["not base64!", "0123456789abcdef0123456789abcdef", "SUCCESS"])
+    async def test_invalid_inline_image_fails_without_writing(self, tmp_path: Path, value: str):
         with capture_http() as router, bounded_poll_clock():
             router.post("https://relay.test/v1/images/generations").mock(return_value=_submitted())
             router.get("https://relay.test/v1/tasks/task_9").mock(
@@ -239,17 +249,4 @@ class TestDeclarativeImageBackend:
 
 
 async def test_corrupt_and_missing_references_are_reported_before_submission(tmp_path):
-    from lib.backends.image_errors import ImageCapabilityError
-    from tests.http_capture import capture_http
-
-    backend = _backend(_image_to_image_definition())
-    corrupt = tmp_path / "broken.png"
-    corrupt.write_bytes(b"bad")
-    refs = [ReferenceImage(path=str(path)) for path in (corrupt, tmp_path / "gone.png")]
-    with capture_http() as router, pytest.raises(ImageCapabilityError) as caught:
-        await backend.generate(
-            ImageGenerationRequest(prompt="p", reference_images=refs, output_path=tmp_path / "out.png")
-        )
-    assert caught.value.code == "image_reference_images_unreadable"
-    assert caught.value.params["names"] == "broken.png, gone.png"
-    assert not router.calls
+    await assert_unreadable_references_rejected(_backend(_image_to_image_definition()), tmp_path)

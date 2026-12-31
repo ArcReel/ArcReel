@@ -30,8 +30,8 @@ def _profile(model: str) -> type[ViduVideoBackend]:
 
 def _files(tmp_path: Path, suffix: str, count: int) -> list[Path]:
     paths = [tmp_path / f"f{i}{suffix}" for i in range(count)]
-    for p in paths:
-        p.write_bytes(image_bytes() if suffix == ".png" else b"audio")
+    for index, p in enumerate(paths):
+        p.write_bytes(image_bytes(index) if suffix == ".png" else b"audio")
     return paths
 
 
@@ -81,6 +81,7 @@ class TestEndpointSelectionDurationAndWireBody:
         }
 
         start, end = _files(tmp_path, ".png", 2)
+        images = ["data:image/png;base64," + b64encode(path.read_bytes()).decode() for path in (start, end)]
         ep_img, body_img = await _submit_wire(
             backend,
             VideoGenerationRequest(
@@ -88,15 +89,16 @@ class TestEndpointSelectionDurationAndWireBody:
             ),
         )
         assert ep_img == "/img2video"
-        assert body_img["images"] == ["data:image/png;base64," + b64encode(image_bytes()).decode()]
+        assert body_img["images"] == images[:1]
         assert "aspect_ratio" not in body_img
         assert "resolution" not in body_img
 
-        ep_se, _ = await _submit_wire(
+        ep_se, body_se = await _submit_wire(
             backend,
             VideoGenerationRequest(prompt="x", output_path=video_output_path, start_image=start, end_image=end),
         )
         assert ep_se == "/start-end2video"
+        assert body_se["images"] == images
 
         ep_ref, body_ref = await _submit_wire(
             backend,
@@ -109,7 +111,7 @@ class TestEndpointSelectionDurationAndWireBody:
             ),
         )
         assert ep_ref == "/reference2video"
-        assert len(body_ref["images"]) == 2
+        assert body_ref["images"] == images
         assert body_ref["aspect_ratio"] == "9:16"
         assert body_ref["duration"] == 5
 
@@ -326,7 +328,7 @@ class TestQ4Endpoint:
             ),
         )
         assert ep == "/reference2video"
-        assert len(body["images"]) == 15
+        assert body["images"] == ["data:image/png;base64," + b64encode(image_bytes(i)).decode() for i in range(15)]
         assert len(body["prompt"]) == 20000
         assert body["audio"] is True
         assert body["sounds"] == [

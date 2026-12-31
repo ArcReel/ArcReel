@@ -35,8 +35,9 @@ def test_a_model_that_maps_to_no_entry_is_unpriced_with_reason_no_entry():
     assert _price("my-private-llm") == Unpriced(UnpricedReason.NO_ENTRY)
 
 
-def test_an_entry_binding_wins_over_the_name():
-    cost = _price("relay-renamed-model", binding="openai/gpt-5.4")
+@pytest.mark.parametrize("model", ["relay-renamed-model", "gpt-5.4-mini"])
+def test_an_entry_binding_wins_over_the_name(model: str):
+    cost = _price(model, binding="openai/gpt-5.4")
 
     assert isinstance(cost, Priced)
     assert cost.amount == pytest.approx(2.0)

@@ -10,6 +10,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, tzinfo
+from typing import Literal, TypedDict
 
 from arcreel_catalog_core import MEDIA_TYPES
 from lib.backends.providers import CallStatus
@@ -290,7 +291,28 @@ def _breakdown(rows: list[UsageSummaryRow]) -> dict[str, object]:
     }
 
 
-def _failure_rate_attention(rows: list[UsageSummaryRow]) -> list[dict[str, object]]:
+class _FailureRate(TypedDict):
+    type: Literal["failure_rate"]
+    provider: str
+    model: str | None
+    success: int
+    failed: int
+    failure_rate: float
+    overall_failure_rate: float
+
+
+class _ConsecutiveFailures(TypedDict):
+    type: Literal["consecutive_failures"]
+    project_name: str
+    media_type: str
+    segment_id: str
+    count: int
+    first_failed_at: str
+    last_failed_at: str
+    last_error_code: str | None
+
+
+def _failure_rate_attention(rows: list[UsageSummaryRow]) -> list[_FailureRate]:
     """失败率偏高：分组失败率的 Wilson 95% 下界高于总体失败率，且分组失败 ≥ 2 次。"""
     by_provider: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     by_model: dict[tuple[str, str], list[int]] = defaultdict(lambda: [0, 0])
@@ -315,7 +337,7 @@ def _failure_rate_attention(rows: list[UsageSummaryRow]) -> list[dict[str, objec
         return failed >= MIN_ATTENTION_FAILED and wilson_lower_bound(failed, success + failed) > overall
 
     flagged_providers = {provider for provider, (ok, bad) in by_provider.items() if _triggered(ok, bad)}
-    items: list[dict[str, object]] = [
+    items: list[_FailureRate] = [
         {
             "type": "failure_rate",
             "provider": provider,
@@ -343,7 +365,7 @@ def _failure_rate_attention(rows: list[UsageSummaryRow]) -> list[dict[str, objec
     return items
 
 
-def _consecutive_failure_attention(rows: list[UsageSummaryRow]) -> list[dict[str, object]]:
+def _consecutive_failure_attention(rows: list[UsageSummaryRow]) -> list[_ConsecutiveFailures]:
     """同一目标连续失败：期间内末尾连续失败 ≥ 2 次且之后没有成功。
 
     目标键是 (项目, 媒体类型, 分镜)，没有分镜的调用不参与——「同一个分镜反复生成不出来」才是
@@ -354,7 +376,7 @@ def _consecutive_failure_attention(rows: list[UsageSummaryRow]) -> list[dict[str
         if row.project_name and row.segment_id:
             grouped[(row.project_name, row.media_type, row.segment_id)].append(row)
 
-    items: list[dict[str, object]] = []
+    items: list[_ConsecutiveFailures] = []
     for (project_name, media_type, segment_id), group in sorted(grouped.items()):
         run: list[UsageSummaryRow] = []
         for row in sorted(group, key=lambda item: (_as_utc(item.started_at), item.id), reverse=True):
@@ -381,12 +403,11 @@ def _consecutive_failure_attention(rows: list[UsageSummaryRow]) -> list[dict[str
     return items
 
 
-def _failure_count(item: dict[str, object]) -> int:
-    value = item["failed"] if item["type"] == "failure_rate" else item["count"]
-    return value if isinstance(value, int) else 0
+def _failure_count(item: _FailureRate | _ConsecutiveFailures) -> int:
+    return item["failed"] if item["type"] == "failure_rate" else item["count"]
 
 
-def _attention(rows: list[UsageSummaryRow]) -> list[dict[str, object]]:
+def _attention(rows: list[UsageSummaryRow]) -> list[_FailureRate | _ConsecutiveFailures]:
     rows = [row for row in rows if not row.agent]
     items = _failure_rate_attention(rows) + _consecutive_failure_attention(rows)
 

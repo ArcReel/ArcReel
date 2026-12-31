@@ -5,7 +5,14 @@ from collections.abc import Mapping
 
 from arcreel_catalog_core import BUILTIN_ENDPOINTS
 from lib.backends.builtin_endpoints import get_provider_endpoints
-from lib.backends.dashscope_model_names import classify_wan_model
+from lib.backends.dashscope_model_names import (
+    WAN2_PATTERN,
+    WAN3_PATTERN,
+    WAN_S2V_V2V_PATTERN,
+    WAN_VIDEOEDIT_PATTERN,
+    classify_wan_model,
+    normalize_wan27_alias,
+)
 from lib.catalog import query as catalog
 
 _PROVIDER_IMAGE_PREFILL = frozenset({"ark", "ark-agent-plan", "dashscope", "agnes"})
@@ -172,16 +179,13 @@ def dashscope_video_endpoint_for_name(name: str) -> str:
         return "dashscope-happywan-video"
     if endpoint := _pixverse_video_endpoint(normalized):
         return endpoint
-    if re.search(r"(?<![a-z0-9])wan[-_]?3(?![a-z0-9])", normalized):
+    if WAN3_PATTERN.search(normalized):
         return "dashscope-wan3-video"
-    wan27 = re.search(r"(?<![a-z0-9])wan[-_]?2\.7(?![a-z0-9])", normalized)
-    if wan27:
+    if wan27 := WAN2_PATTERN.search(normalized):
         suffix = normalized[wan27.start() :]
-        if re.search(r"(?<![a-z0-9])(?:video[-_]?edit|[sv]2v)(?![a-z0-9])", suffix):
+        if WAN_VIDEOEDIT_PATTERN.search(suffix) or WAN_S2V_V2V_PATTERN.search(suffix):
             return "dashscope-video"
-        suffix = re.sub(r"wan[-_]?2\.7[_-]", "wan2.7-", suffix)
-        suffix = re.sub(r"(?<![a-z0-9])image[-_]?(?:to|2)[-_]?video(?![a-z0-9])", "i2v", suffix)
-        normalized = normalized[: wan27.start()] + suffix
+        normalized = normalized[: wan27.start()] + normalize_wan27_alias(suffix)
     if re.search(r"(?<![a-z0-9])wan2\.7-r2v(?![a-z0-9])", normalized):
         return "dashscope-reference-voice-video"
     if re.search(r"(?<![a-z0-9])happyhorse-1\.[01]-r2v(?![a-z0-9])", normalized):
@@ -215,13 +219,7 @@ def infer_builtin_endpoint(provider_id: str, media_type: str, model_id: str) -> 
     if media_type == "video" and provider_id == "dashscope" and (endpoint := _dashscope_kling_video_endpoint(model_id)):
         return endpoint
     if media_type == "video" and provider_id == "grok":
-        entry = catalog.find_entry(model_id, media_type="video")
-        names = (entry.name, *entry.aliases) if entry is not None else (model_id,)
-        for name in names:
-            endpoint = request_profile_endpoint_for_name(provider_id, name)
-            if endpoint is not None:
-                return endpoint
-        return declared.default
+        return _request_profile_endpoint(provider_id, model_id, default=declared.default)
     if media_type == "video" and provider_id in _GEMINI_INTERACTIONS_ENDPOINTS:
         return gemini_video_endpoint_for_name(provider_id, model_id) or declared.default
     if provider_id in _GEMINI_INTERACTIONS_ENDPOINTS:
@@ -274,13 +272,15 @@ _DEFAULT_ENDPOINTS: Mapping[str, tuple[str, str]] = {
 }
 
 
-def _request_profile_endpoint(provider: str, model_id: str) -> str:
+def _request_profile_endpoint(provider: str, model_id: str, *, default: str | None = None) -> str:
     entry = catalog.find_entry(model_id, media_type="video")
     names = (entry.name, *entry.aliases) if entry is not None else (model_id,)
     for name in names:
         endpoint = request_profile_endpoint_for_name(provider, name)
         if endpoint is not None:
             return endpoint
+    if default is not None:
+        return default
     return {
         "vidu": "vidu-video-generic",
         "kling": "kling-video-silent",

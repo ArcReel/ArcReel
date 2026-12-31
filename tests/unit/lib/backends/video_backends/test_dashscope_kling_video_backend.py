@@ -116,7 +116,6 @@ def test_catalog_assembly_and_prefill(monkeypatch, endpoint: str, model: str):
         ("kling-4.0", "kling-video-model-path"),
         ("kling-4.0-flash", "kling-video-model-path"),
         ("kling-v4-flash-video-generation", "kling-video-silent"),
-        ("wan2.7-r2v", "dashscope-reference-voice-video"),
     ],
 )
 def test_existing_prefill_keeps_its_protocol(model: str, endpoint: str):

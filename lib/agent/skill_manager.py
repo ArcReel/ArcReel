@@ -153,6 +153,15 @@ class SkillManager:
             confirm_overwrite=confirm_overwrite,
         )
 
+    def _check_target(self, name: str, confirm_overwrite: bool, existing: Skill | None = None) -> None:
+        target = checked_path(self.root, name)
+        if not target.exists():
+            return
+        if not target.is_dir():
+            raise ValueError("Skill path is not a directory")
+        if existing is None or existing.modified:
+            _confirm(confirm_overwrite, name)
+
     def change(
         self,
         action: Action,
@@ -182,20 +191,17 @@ class SkillManager:
                 raise ValueError("Invalid skill selection")
             for name in names:
                 existing = sources.skills.get((scope, name))
-                if not existing and action != "install":
+                if action == "install":
+                    self._check_target(name, confirm_overwrite)
+                    updates[name].metadata()
+                elif existing is None:
                     raise NotFoundError("skill_missing", name=name)
-                if action in {"install", "edit", "remove"}:
-                    target = checked_path(self.root, name)
-                    if target.exists() and not target.is_dir():
-                        raise ValueError("Skill path is not a directory")
-                    if target.exists() and (action == "install" or not existing or existing.modified):
-                        _confirm(confirm_overwrite, name)
-                    if action != "remove":
+                elif action in {"edit", "remove"}:
+                    self._check_target(name, confirm_overwrite, existing)
+                    if action == "edit":
                         incoming = updates[name]
                         incoming.metadata()
-                        if action == "edit" and existing:
-                            incoming = Skill(name, {**existing.files, **incoming.files}, scope, existing.entry)
-                            updates[name] = incoming
+                        updates[name] = Skill(name, {**existing.files, **incoming.files}, scope, existing.entry)
                 key = f"{scope}:{name}"
                 if action == "toggle" and not enabled:
                     disabled.add(key)

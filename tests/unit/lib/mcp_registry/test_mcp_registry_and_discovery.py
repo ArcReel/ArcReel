@@ -210,8 +210,7 @@ def test_readonly_discovery_strips_hardcoded_secrets_and_never_modifies_external
         assert p.stat().st_mtime_ns == orig_mtime
 
     by_key = {(d.source_cli, d.name): d for d in discovered}
-    assert ("claude_code", "arcreel") not in by_key
-    assert set(by_key.keys()) == {
+    assert set(by_key) == {
         ("claude_code", "context7"),
         ("codex", "node_repl"),
         ("antigravity", "linear"),
@@ -482,8 +481,15 @@ def test_transport_override_discards_previous_target(to_http):
         instance_rows=[base], project_rows=[override], secret_store=SecretStore(master_key="registry-test")
     )
     if to_http:
+        assert (effective.transport, effective.url) == ("http", "https://docs.test")
         assert not effective.command
         assert not effective.args
         assert not effective.cwd
     else:
+        assert (effective.transport, effective.command, effective.args, effective.cwd) == (
+            "stdio",
+            "tool",
+            ("docs",),
+            "/base",
+        )
         assert not effective.url

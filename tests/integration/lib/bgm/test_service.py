@@ -2,12 +2,14 @@
 
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from lib.artifacts.artifact_activation import ArtifactCurrencyResolver
 from lib.artifacts.artifact_manifest import ArtifactStatus
 from lib.bgm.library import TARGET_LOUDNESS_LUFS, bgm_key
+from lib.bgm.loudness import measure_integrated_loudness
 from lib.bgm.service import BgmError, BgmLibraryService
 from lib.project.project_manager import ProjectManager
 from tests.factories import wav_bytes
@@ -29,7 +31,10 @@ def _leftovers(blank_pm: ProjectManager) -> list[str]:
 async def test_upload_measures_loudness_once_and_registers_the_bytes(blank_pm: ProjectManager) -> None:
     service = BgmLibraryService(blank_pm)
 
-    track = await service.upload("demo", filename="雨夜钢琴.wav", content=wav_bytes(1.5, tone_hz=330))
+    with patch("lib.bgm.service.measure_integrated_loudness", wraps=measure_integrated_loudness) as measure:
+        track = await service.upload("demo", filename="雨夜钢琴.wav", content=wav_bytes(1.5, tone_hz=330))
+        assert await service.list("demo") == (track,)
+        measure.assert_awaited_once()
 
     project_dir = blank_pm.get_project_path("demo")
     assert track.name == "雨夜钢琴"
@@ -40,7 +45,6 @@ async def test_upload_measures_loudness_once_and_registers_the_bytes(blank_pm: P
     assert track.gain_db == pytest.approx(TARGET_LOUDNESS_LUFS - track.integrated_lufs, abs=0.01)
     stored = json.loads((project_dir / "project.json").read_text(encoding="utf-8"))["bgm"]
     assert stored == {track.id: track.model_dump(mode="json", exclude={"id"})}
-    assert await service.list("demo") == (track,)
     assert _leftovers(blank_pm) == [f"{track.id}.wav"]
     status = ArtifactCurrencyResolver(project_dir).compare(bgm_key(track.id), artifact_path=track.file).status
     assert status is ArtifactStatus.CURRENT

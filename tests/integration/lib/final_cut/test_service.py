@@ -43,6 +43,7 @@ from lib.material.materials import find_bgm_material
 from lib.project.project_manager import ProjectManager
 from lib.project.resource_paths import resource_relative_path
 from tests.factories import install_current_video, make_test_clip
+from tests.integration.lib.edit_timeline.edit_support import make_timeline_project
 
 CREATOR = RevisionAuthor(kind="creator", user_id="u1")
 VARIANT = FinalCutVariant()
@@ -50,37 +51,9 @@ PLAIN: dict[str, Any] = {"narration": VARIANT.narration, "subtitles": VARIANT.su
 """现场合成的素材没有呈现模型，这里只渲染不带旁白、不烧入字幕的版本。"""
 
 
-def _unit(unit_id: str, text: str) -> dict[str, Any]:
-    return {"unit_id": unit_id, "text": text, "duration_seconds": 4}
-
-
 @pytest.fixture
 def render_project(tmp_path: Path) -> ProjectManager:
-    manager = ProjectManager(str(tmp_path / "projects"))
-    manager.create_project("demo")
-    manager.create_project_metadata("demo", "Demo", "Anime", "narration")
-    manager.upsert_assets("demo", "characters", {"角色A": {"description": "主角"}})
-    manager.update_project(
-        "demo", lambda project: project.update({"generation_mode": "reference_video", "aspect_ratio": "9:16"})
-    )
-    manager.save_script(
-        "demo",
-        {
-            "episode": 1,
-            "title": "第一集",
-            "content_mode": "narration",
-            "generation_mode": "reference_video",
-            "summary": "摘要",
-            "novel": {"title": "小说", "chapter": "第一章"},
-            "video_units": [
-                _unit("E1U1", '@[角色A] 站立 <say who="角色A">你好</say>'),
-                {**_unit("E1U2", "风吹草动"), "voiceover": "风起了"},
-                _unit("E1U3", "推门进屋"),
-            ],
-        },
-        "episode_1.json",
-    )
-    return manager
+    return make_timeline_project(tmp_path, aspect_ratio="9:16")
 
 
 def _install_video(render_project: ProjectManager, tmp_path: Path, unit_id: str, **clip: Any) -> None:
@@ -381,49 +354,26 @@ async def test_still_image_clips_render_across_formats_with_transitions_and_exac
     video_path = tmp_path / "shot4.mp4"
     make_test_clip(video_path, size="160x90", fps=30, seconds=1.2, tone=False)
 
+    def still(index: int, path: Path, transition: Transition) -> PlacedClip:
+        return PlacedClip(
+            clip_id=f"c{index}",
+            unit_id=f"E1U{index}",
+            video_path=str(path),
+            start_us=(index - 1) * 1_000_000,
+            source_in_us=0,
+            source_duration_us=1_000_000,
+            hold_us=0,
+            volume=0,
+            transition_to_next=transition,
+            media_duration_us=0,
+            fade_out_us=200_000,
+            is_image=True,
+        )
+
     clips = [
-        PlacedClip(
-            clip_id="c1",
-            unit_id="E1U1",
-            video_path=str(png_path),
-            start_us=0,
-            source_in_us=0,
-            source_duration_us=1_000_000,
-            hold_us=0,
-            volume=0,
-            transition_to_next=Transition(type="dissolve", duration_us=400_000),
-            media_duration_us=0,
-            fade_out_us=200_000,
-            is_image=True,
-        ),
-        PlacedClip(
-            clip_id="c2",
-            unit_id="E1U2",
-            video_path=str(webp_path),
-            start_us=1_000_000,
-            source_in_us=0,
-            source_duration_us=1_000_000,
-            hold_us=0,
-            volume=0,
-            transition_to_next=Transition(type="fade_black", duration_us=400_000),
-            media_duration_us=0,
-            fade_out_us=200_000,
-            is_image=True,
-        ),
-        PlacedClip(
-            clip_id="c3",
-            unit_id="E1U3",
-            video_path=str(jpg_path),
-            start_us=2_000_000,
-            source_in_us=0,
-            source_duration_us=1_000_000,
-            hold_us=0,
-            volume=0,
-            transition_to_next=Transition(type="dissolve", duration_us=400_000),
-            media_duration_us=0,
-            fade_out_us=200_000,
-            is_image=True,
-        ),
+        still(1, png_path, Transition(type="dissolve", duration_us=400_000)),
+        still(2, webp_path, Transition(type="fade_black", duration_us=400_000)),
+        still(3, jpg_path, Transition(type="dissolve", duration_us=400_000)),
         PlacedClip(
             clip_id="c4",
             unit_id="E1U4",

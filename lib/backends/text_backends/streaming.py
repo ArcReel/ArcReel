@@ -36,11 +36,8 @@ class NativeSchemaRejected(Exception):
 
 _REASONING_PARAM_PREFIXES = (
     "reasoning",
-    "reasoning_effort",
     "thinking",
     "enable_thinking",
-    "thinking_config",
-    "thinkingconfig",
     "output_config.effort",
 )
 
@@ -149,8 +146,6 @@ def is_native_schema_rejection(exc: Exception, *, has_reasoning_effort: bool, al
     if is_reasoning_param_rejection(exc):
         return False
     if has_reasoning_effort:
-        if "output_config" in text and not _SCHEMA_ERROR_RE.search(text):
-            return False
         return bool(_SCHEMA_ERROR_RE.search(text))
     return allow_coded_generic or not code or bool(_SCHEMA_ERROR_RE.search(text))
 

@@ -142,7 +142,7 @@ def encode_openai_chat_reasoning(endpoint: str, effort: ReasoningEffort) -> tupl
         raise UnsupportedReasoningEffortError(effort=effort, endpoint=endpoint, supported=protocol.expressible_efforts)
     if endpoint == "openai-chat":
         return ("none" if effort == "off" else effort), {}
-    if endpoint == "dashscope-chat":
+    if endpoint in ("dashscope-chat", "agnes-chat"):
         if effort == "off":
             return None, {"enable_thinking": False}
         return effort, {"enable_thinking": True}
@@ -150,10 +150,6 @@ def encode_openai_chat_reasoning(endpoint: str, effort: ReasoningEffort) -> tupl
         if effort == "off":
             return None, {"thinking": {"type": "disabled"}}
         return effort, {"thinking": {"type": "enabled"}}
-    if endpoint == "agnes-chat":
-        if effort == "off":
-            return None, {"enable_thinking": False}
-        return effort, {"enable_thinking": True}
     raise ValueError(f"endpoint {endpoint!r} is not an OpenAI Chat Completions dialect")
 
 

@@ -121,6 +121,18 @@ def build_builtin_text(
     return text_backends.create_backend(registry, **kwargs)
 
 
+def _gemini_auth(credentials: Mapping[str, str | None], provider_id: str) -> dict[str, str | None]:
+    vertex = provider_id == "gemini-vertex"
+    auth = {
+        "backend_type": "vertex" if vertex else "aistudio",
+        "api_key": credentials.get("api_key"),
+        "base_url": credentials.get("base_url"),
+    }
+    if vertex:
+        auth["credentials_path"] = credentials.get("credentials_path")
+    return auth
+
+
 def build_builtin_audio(config: LoadedConfig, model: str | None, provider_id: str, registry: str) -> AudioBackend:
     from lib.backends.audio_backends import registry as audio_backends
 
@@ -128,15 +140,7 @@ def build_builtin_audio(config: LoadedConfig, model: str | None, provider_id: st
     api_key = credentials.get("api_key")
     default_base_url = config.provider_meta.default_base_url if config.provider_meta else None
     if provider_id in {"gemini-aistudio", "gemini-vertex"}:
-        vertex = provider_id == "gemini-vertex"
-        return audio_backends.create_backend(
-            registry,
-            backend_type="vertex" if vertex else "aistudio",
-            api_key=api_key,
-            base_url=credentials.get("base_url"),
-            model=model,
-            **({"credentials_path": credentials.get("credentials_path")} if vertex else {}),
-        )
+        return audio_backends.create_backend(registry, model=model, **_gemini_auth(credentials, provider_id))
     if provider_id == "ark-agent-plan":
         kwargs: dict[str, Any] = {"model": model}
         if api_key:
@@ -166,15 +170,8 @@ def build_builtin_image(
     default_base_url = config.provider_meta.default_base_url if config.provider_meta else None
     base_url = credentials.get("base_url") or default_base_url
     if registry == "gemini":
-        vertex = provider_id == "gemini-vertex"
         return image_backends.create_backend(
-            registry,
-            backend_type="vertex" if vertex else "aistudio",
-            api_key=api_key,
-            base_url=credentials.get("base_url"),
-            rate_limiter=config.rate_limiter,
-            image_model=model,
-            **({"credentials_path": credentials.get("credentials_path")} if vertex else {}),
+            registry, rate_limiter=config.rate_limiter, image_model=model, **_gemini_auth(credentials, provider_id)
         )
     kwargs: dict[str, Any] = {"model": model}
     if provider_id == "kling":
@@ -222,15 +219,8 @@ def build_builtin_video(
             provider=provider_id,
         )
     if provider_id in {"gemini-aistudio", "gemini-vertex"}:
-        vertex = provider_id == "gemini-vertex"
         return video_backends.create_backend(
-            registry,
-            backend_type="vertex" if vertex else "aistudio",
-            api_key=api_key,
-            base_url=credentials.get("base_url"),
-            rate_limiter=config.rate_limiter,
-            video_model=model,
-            **({"credentials_path": credentials.get("credentials_path")} if vertex else {}),
+            registry, rate_limiter=config.rate_limiter, video_model=model, **_gemini_auth(credentials, provider_id)
         )
     kwargs: dict[str, Any] = {"model": model}
     if base_url:

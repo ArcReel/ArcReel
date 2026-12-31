@@ -35,6 +35,7 @@ def test_text_without_chinese_is_left_to_libass() -> None:
 
 
 def test_closing_punctuation_hangs_on_the_previous_line() -> None:
+    assert wrap_chinese("一二三四五,English", 5) == ("一二三四五,", "English")
     assert wrap_chinese("一二三四五，六七", 5) == ("一二三四五，", "六七")
     assert wrap_chinese("一二三四五……六", 5) == ("一二三四五……", "六")
 

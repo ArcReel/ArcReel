@@ -5,7 +5,6 @@
 渲染文件随新 ID 加回、不带登记。显示名在集内被占用时加「 (n)」后缀。
 """
 
-import contextlib
 import os
 import secrets
 from collections.abc import Mapping
@@ -23,6 +22,7 @@ from lib.edit_timeline.store import (
     document_relpath,
     read_timeline_document,
 )
+from lib.episode.episode_deletion import remove_empty_dirs
 from lib.episode.episode_trash import require_live_episode
 from lib.infra.api_errors import ConflictError
 from lib.project import project_trash
@@ -50,9 +50,9 @@ def delete_edit_timeline(project_dir: Path, document: EditTimelineDocument) -> p
         snapshot=True,
     )
     forget_timeline_render_artifacts(project_dir, document.id)
-    _remove_empty_dirs(project_dir / renders)
+    remove_empty_dirs(project_dir / renders)
     (project_dir / history / ".index.json.lock").unlink(missing_ok=True)
-    _remove_empty_dirs(project_dir / history)
+    remove_empty_dirs(project_dir / history)
     return record
 
 
@@ -147,9 +147,3 @@ def _files_under(root: Path, rel_dir: str) -> list[str]:
             if path.is_file() and not path.is_symlink() and name != ".index.json.lock":
                 found.append(path.relative_to(root).as_posix())
     return sorted(found)
-
-
-def _remove_empty_dirs(directory: Path) -> None:
-    for dirpath, _dirnames, _filenames in os.walk(directory, topdown=False):
-        with contextlib.suppress(OSError):
-            os.rmdir(dirpath)

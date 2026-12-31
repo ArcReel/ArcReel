@@ -514,9 +514,6 @@ class TestDeclarations:
 
 
 async def test_unreadable_start_frame_prevents_generation(tmp_path):
-    from arcreel_market_core.video_backend_contract import VideoCapabilityError
-    from tests.http_capture import capture_http
-
     backend = _aistudio()
     with capture_http() as router, pytest.raises(VideoCapabilityError) as caught:
         await backend.generate(

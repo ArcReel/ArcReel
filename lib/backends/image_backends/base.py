@@ -5,12 +5,13 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, ClassVar, Protocol
 
 from arcreel_market_core.video_backend_contract import IMAGE_MIME_TYPES, ProviderResponseStage
 from lib.backends.artifact_download_guard import IMAGE_ARTIFACT_MAX_BYTES, artifact_http_client
 from lib.backends.backend_runtime import stream_to_file
 from lib.backends.data_uri import image_to_data_uri as _image_to_data_uri
+from lib.backends.external_image_inputs import UrlImageInputMixin
 from lib.backends.image_errors import ImageCapabilityError as ImageCapabilityError
 from lib.billing.metering import Usage
 from lib.infra.async_thread import run_noninterruptible_sync
@@ -77,6 +78,20 @@ class ImageCapability(StrEnum):
 BOTH_IMAGE_CAPABILITIES: frozenset[ImageCapability] = frozenset(
     {ImageCapability.TEXT_TO_IMAGE, ImageCapability.IMAGE_TO_IMAGE}
 )
+
+
+class StaticImageBackend(UrlImageInputMixin):
+    """能力与参考图上限仅由通道类声明的图片后端。"""
+
+    CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]]
+    CHANNEL_REFERENCE_LIMIT: ClassVar[int | None]
+
+    @property
+    def capabilities(self) -> set[ImageCapability]:
+        return set(self.CHANNEL_CAPABILITIES)
+
+    async def reference_image_limit(self) -> int | None:
+        return self.CHANNEL_REFERENCE_LIMIT
 
 
 @dataclass

@@ -89,6 +89,20 @@ async def _await_terminal(trial_runs: TrialRunManager, run_id: str):
     return run
 
 
+def _stage_frame(staging_dir: Path) -> Path:
+    staging_dir.mkdir()
+    frame = staging_dir / "frame.png"
+    frame.write_bytes(image_bytes())
+    return frame
+
+
+async def _assert_retry_succeeds(trial_runs: TrialRunManager, router) -> None:
+    _mock_successful_run(router)
+    retried = await trial_runs.start(_target(), PARAMETERS)
+    settled = await _await_terminal(trial_runs, retried.id)
+    assert settled.status is TrialRunStatus.SUCCEEDED
+
+
 def _mock_pending_run(router) -> asyncio.Event:
     """一直停在 processing 的 run；返回的事件在提交请求发出时置位。
 
@@ -386,9 +400,7 @@ class TestConcurrencyAndCancel:
             await submitted.wait()
 
             assert await trial_runs.cancel(started.id) is True
-            _mock_successful_run(router)
-            retried = await trial_runs.start(_target(), PARAMETERS)
-            await _await_terminal(trial_runs, retried.id)
+            await _assert_retry_succeeds(trial_runs, router)
 
         async with db_factory() as session:
             rows = (await session.execute(select(ApiCall).order_by(ApiCall.id))).scalars().all()
@@ -406,14 +418,12 @@ class TestConcurrencyAndCancel:
             started = await trial_runs.start(_target(), PARAMETERS)
             await submitted.wait()
 
-            monkeypatch.setattr(Ledger, "resume_cancelled", _boom)
-            with pytest.raises(RuntimeError):
-                await trial_runs.cancel(started.id)
+            with monkeypatch.context() as patch:
+                patch.setattr(Ledger, "resume_cancelled", _boom)
+                with pytest.raises(RuntimeError, match="db down"):
+                    await trial_runs.cancel(started.id)
 
-            monkeypatch.undo()
-            _mock_successful_run(router)
-            retried = await trial_runs.start(_target(), PARAMETERS)
-            await _await_terminal(trial_runs, retried.id)
+            await _assert_retry_succeeds(trial_runs, router)
 
     async def test_cancel_still_settles_and_releases_slot_when_pending_diagnostic_write_fails(
         self,
@@ -432,9 +442,7 @@ class TestConcurrencyAndCancel:
             raise OperationalError("UPDATE api_calls", {}, OSError("database is locked"))
 
         staging_dir = tmp_path / "trial-staging"
-        staging_dir.mkdir()
-        frame = staging_dir / "frame.png"
-        frame.write_bytes(image_bytes())
+        frame = _stage_frame(staging_dir)
 
         with capture_http() as router, bounded_poll_clock():
             with monkeypatch.context() as mp:
@@ -452,10 +460,7 @@ class TestConcurrencyAndCancel:
                 assert await cancel_task is True
 
             assert not staging_dir.exists()
-            _mock_successful_run(router)
-            retried = await trial_runs.start(_target(), PARAMETERS)
-            settled = await _await_terminal(trial_runs, retried.id)
-            assert settled.status is TrialRunStatus.SUCCEEDED
+            await _assert_retry_succeeds(trial_runs, router)
 
         async with db_factory() as session:
             rows = (await session.execute(select(ApiCall).order_by(ApiCall.id))).scalars().all()
@@ -476,9 +481,7 @@ class TestConcurrencyAndCancel:
             await release_write.wait()
 
         staging_dir = tmp_path / "trial-staging-cancel"
-        staging_dir.mkdir()
-        frame = staging_dir / "frame.png"
-        frame.write_bytes(image_bytes())
+        frame = _stage_frame(staging_dir)
 
         with capture_http() as router, bounded_poll_clock():
             with monkeypatch.context() as mp:
@@ -501,10 +504,7 @@ class TestConcurrencyAndCancel:
                 await trial_runs.shutdown()
 
             assert not staging_dir.exists()
-            _mock_successful_run(router)
-            retried = await trial_runs.start(_target(), PARAMETERS)
-            settled = await _await_terminal(trial_runs, retried.id)
-            assert settled.status is TrialRunStatus.SUCCEEDED
+            await _assert_retry_succeeds(trial_runs, router)
 
     async def test_cancelling_cancel_caller_while_run_task_is_still_settling_still_cleans_up(
         self,
@@ -528,9 +528,7 @@ class TestConcurrencyAndCancel:
             return await original_finish_call(repo_self, call_id, status=status, **kwargs)
 
         staging_dir = tmp_path / "trial-staging-early-cancel"
-        staging_dir.mkdir()
-        frame = staging_dir / "frame.png"
-        frame.write_bytes(image_bytes())
+        frame = _stage_frame(staging_dir)
 
         with capture_http() as router, bounded_poll_clock():
             with monkeypatch.context() as mp:
@@ -553,10 +551,7 @@ class TestConcurrencyAndCancel:
                 await trial_runs.shutdown()
 
             assert not staging_dir.exists()
-            _mock_successful_run(router)
-            retried = await trial_runs.start(_target(), PARAMETERS)
-            settled = await _await_terminal(trial_runs, retried.id)
-            assert settled.status is TrialRunStatus.SUCCEEDED
+            await _assert_retry_succeeds(trial_runs, router)
 
         async with db_factory() as session:
             rows = (await session.execute(select(ApiCall).order_by(ApiCall.id))).scalars().all()
@@ -568,15 +563,13 @@ class TestConcurrencyAndCancel:
         def _boom(*_args, **_kwargs) -> None:
             raise OSError("disk full")
 
-        monkeypatch.setattr(Path, "mkdir", _boom)
-        with pytest.raises(OSError, match="disk full"):
-            await trial_runs.start(_target(), PARAMETERS)
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "mkdir", _boom)
+            with pytest.raises(OSError, match="disk full"):
+                await trial_runs.start(_target(), PARAMETERS)
 
-        monkeypatch.undo()
         with capture_http() as router, bounded_poll_clock():
-            _mock_successful_run(router)
-            retried = await trial_runs.start(_target(), PARAMETERS)
-            await _await_terminal(trial_runs, retried.id)
+            await _assert_retry_succeeds(trial_runs, router)
 
     async def test_shutdown_keeps_draining_after_a_failed_settlement(
         self, tmp_path: Path, file_db_factory: async_sessionmaker, monkeypatch
@@ -611,7 +604,10 @@ class TestConcurrencyAndCancel:
             monkeypatch.setattr(ledger, "resume_cancelled", _boom_once)
             await trial_runs.shutdown()
 
-        assert len(settled) == 2
+        assert first.api_call_id is not None
+        assert second.api_call_id is not None
+        assert first.api_call_id != second.api_call_id
+        assert sorted(settled) == sorted([first.api_call_id, second.api_call_id])
         assert trial_runs.get(first.id) is None
         assert trial_runs.get(second.id) is None
 
@@ -722,25 +718,49 @@ class TestConcurrencyAndCancel:
         assert [row.status for row in rows] == ["success"]
 
 
-class TestRunIdShape:
-    """run_id 是调用方传入的路径段：非生成格式的值不许触达盘上路径。"""
+def test_a_traversal_shaped_run_id_reads_nothing(trial_runs: TrialRunManager):
+    parent = trial_runs.root.parent
+    (parent / "result.json").write_text(
+        json.dumps({"id": "..", "status": "succeeded", "has_artifact": True}), encoding="utf-8"
+    )
+    (parent / "artifact.mp4").write_bytes(b"video")
 
-    def test_a_traversal_shaped_run_id_reads_nothing(self, trial_runs: TrialRunManager):
-        (trial_runs.root.parent / "result.json").write_text("{}", encoding="utf-8")
-
-        assert trial_runs.get("..") is None
-        assert trial_runs.artifact_path("..") is None
-
-    async def test_a_generated_run_id_still_round_trips(self, trial_runs: TrialRunManager):
-        with capture_http() as router, bounded_poll_clock():
-            _mock_successful_run(router)
-            started = await trial_runs.start(_target(), PARAMETERS)
-            await _await_terminal(trial_runs, started.id)
-
-        assert trial_runs.get(started.id) is not None
+    assert trial_runs.get("..") is None
+    assert trial_runs.artifact_path("..") is None
 
 
 class TestRetention:
+    async def test_result_write_failure_keeps_terminal_state_until_expiry(
+        self, trial_runs: TrialRunManager, monkeypatch, tmp_path: Path
+    ):
+        write_text = Path.write_text
+
+        def disk_full(path: Path, *args, **kwargs):
+            if path.name == "result.json":
+                raise OSError("disk full")
+            return write_text(path, *args, **kwargs)
+
+        staging = tmp_path / "inputs"
+        staging.mkdir()
+        with capture_http() as router, bounded_poll_clock(), monkeypatch.context() as patch:
+            patch.setattr(Path, "write_text", disk_full)
+            _mock_successful_run(router)
+            started = await trial_runs.start(_target(), PARAMETERS, staging=staging)
+            run = await _await_terminal(trial_runs, started.id)
+            assert run.status == TrialRunStatus.SUCCEEDED
+            assert run.api_call_id is not None
+            assert run.has_artifact
+            assert not (trial_runs.root / started.id / "result.json").exists()
+            assert not staging.exists()
+            assert not await trial_runs.cancel(started.id)
+
+        with capture_http() as router, bounded_poll_clock():
+            await _assert_retry_succeeds(trial_runs, router)
+
+        assert trial_runs.get(started.id) is not None
+        trial_runs.purge_expired(now=time.time() + TRIAL_RUN_TTL_SECONDS + 1)
+        assert trial_runs.get(started.id) is None
+
     def test_results_older_than_the_ttl_are_purged(self, trial_runs: TrialRunManager):
         stale = trial_runs.root / "stale"
         stale.mkdir(parents=True)
@@ -752,6 +772,7 @@ class TestRetention:
 
         assert removed == 2
         assert not stale.exists()
+        assert not fresh.exists()
 
     def test_a_result_file_with_ill_typed_fields_reads_as_missing(self, trial_runs: TrialRunManager):
         """坏掉的结果文件走受控失败路径：读接口据此 404，而不是让响应校验在出口炸成 500。"""
@@ -771,6 +792,7 @@ class TestRetention:
             await _await_terminal(trial_runs, started.id)
 
         assert trial_runs.get(started.id) is not None
+        assert trial_runs.artifact_path(started.id) is not None
         aged = time.time() - TRIAL_RUN_TTL_SECONDS - 1
         os.utime(trial_runs.root / started.id, (aged, aged))
 

@@ -5,7 +5,6 @@
 
 import math
 from collections.abc import Sequence
-from itertools import pairwise
 
 from lib.video_review.signals import VideoSignals, frame_index_at, last_frame_index_before
 
@@ -55,18 +54,11 @@ def _add_evenly(selected: set[int], candidates: Sequence[int], room: int) -> Non
         selected.update(fresh[position] for position in sample_frame_indices(len(fresh), room))
 
 
-def _fill_uniformly(selected: set[int], even: Sequence[int], frame_count: int, room: int) -> None:
-    """依次补入离已选帧最远的均匀取样点；取样点用完仍有余量时，补进最大的空隙。"""
-    for _ in range(room):
-        pool = [index for index in even if index not in selected]
-        if pool:
-            selected.add(max(pool, key=lambda index: min((abs(index - other) for other in selected), default=0)))
-            continue
-        anchors = [-1, *sorted(selected), frame_count]
-        gap_start, gap_end = max(pairwise(anchors), key=lambda gap: gap[1] - gap[0])
-        if gap_end - gap_start < 2:
-            return
-        selected.add((gap_start + gap_end) // 2)
+def _fill_uniformly(selected: set[int], even: Sequence[int]) -> None:
+    """均匀取样点互异且总数等于预算，依次补入离已选帧最远的点。"""
+    while len(selected) < len(even):
+        pool = (index for index in even if index not in selected)
+        selected.add(max(pool, key=lambda index: min((abs(index - other) for other in selected), default=0)))
 
 
 def plan_frame_indices(
@@ -94,7 +86,7 @@ def plan_frame_indices(
             if len(selected) >= target:
                 break
             _add_evenly(selected, tier, target - len(selected))
-    _fill_uniformly(selected, even, frame_count, target - len(selected))
+    _fill_uniformly(selected, even)
     return sorted(selected)
 
 

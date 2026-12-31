@@ -71,8 +71,8 @@ def validate_probe_base_url(raw: str | None) -> str:
     cleaned = (raw or "").strip()
     if not cleaned:
         raise ProbeConfigError("connectivity_error_invalid_endpoint", error_code="invalid_endpoint")
-    parsed = urlparse(cleaned)
     try:
+        parsed = urlparse(cleaned)
         host = parsed.hostname
         _ = parsed.port
         httpx2.URL(cleaned)

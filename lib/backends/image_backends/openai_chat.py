@@ -6,25 +6,26 @@
 两处都认；图片本身可以是 data URI 或可下载的 URL。
 """
 
-import asyncio
 import logging
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from arcreel_market_core.aspect_size import IMAGE_TIER_SHORT_EDGE
-from lib.backends.backend_runtime import read_reference_images, submit_sdk, with_artifact_retry
-from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
+from lib.backends.backend_runtime import submit_sdk, with_artifact_retry
+from lib.backends.external_image_inputs import external_image_url_session
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
     ImageCapability,
     ImageGenerationRequest,
     ImageGenerationResult,
     ImageRequestFacts,
+    StaticImageBackend,
     download_image_to_path,
     per_image_usage,
     write_base64_image,
 )
+from lib.backends.image_backends.references import image_url_parts
 from lib.backends.providers import PROVIDER_OPENAI
 from lib.backends.transport_layer import TransportLayer
 from lib.billing.metering import Usage
@@ -36,7 +37,7 @@ _MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\(\s*([^)\s]+)\s*\)")
 
 
 if TYPE_CHECKING:
-    from openai.types.chat import ChatCompletion, ChatCompletionContentPartImageParam, ChatCompletionContentPartParam
+    from openai.types.chat import ChatCompletion, ChatCompletionContentPartParam
 
 
 def _image_config(request: ImageGenerationRequest | ImageRequestFacts) -> dict[str, str]:
@@ -70,7 +71,7 @@ async def _save_image(url: str, output_path: Path) -> None:
     await write_base64_image(url, output_path)
 
 
-class OpenAIChatImageBackend(UrlImageInputMixin):
+class OpenAIChatImageBackend(StaticImageBackend):
     """经 Chat Completions 出图，支持文生图与图生图。"""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
@@ -100,13 +101,6 @@ class OpenAIChatImageBackend(UrlImageInputMixin):
     def model(self) -> str:
         return self._model
 
-    @property
-    def capabilities(self) -> set[ImageCapability]:
-        return set(self.CHANNEL_CAPABILITIES)
-
-    async def reference_image_limit(self) -> int | None:
-        return self.CHANNEL_REFERENCE_LIMIT
-
     @staticmethod
     def estimate_usage(facts: ImageRequestFacts) -> Usage:
         config = _image_config(facts)
@@ -119,12 +113,13 @@ class OpenAIChatImageBackend(UrlImageInputMixin):
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
         content: list[ChatCompletionContentPartParam] = [{"type": "text", "text": request.prompt}]
         async with external_image_url_session(task_id=request.task_id) as url_session:
-            if request.reference_images and self.image_input_uses_url("reference_images"):
-                for ref in request.reference_images:
-                    url = await url_session.issue_url(Path(ref.path))
-                    content.append({"type": "image_url", "image_url": {"url": url}})
-            else:
-                content.extend(await asyncio.to_thread(self._reference_parts, request))
+            content.extend(
+                await image_url_parts(
+                    request.reference_images,
+                    self.model,
+                    url_session if self.image_input_uses_url("reference_images") else None,
+                )
+            )
             url_session.mark_submitting()
             response = await self._complete(content, request)
             url_session.mark_submitted()
@@ -169,9 +164,3 @@ class OpenAIChatImageBackend(UrlImageInputMixin):
             ),
             transport_errors=OPENAI_TRANSPORT_ERRORS,
         )
-
-    def _reference_parts(self, request: ImageGenerationRequest) -> list[ChatCompletionContentPartImageParam]:
-        return [
-            {"type": "image_url", "image_url": {"url": image.data_uri()}}
-            for image in read_reference_images((ref.path for ref in request.reference_images), self.model)
-        ]

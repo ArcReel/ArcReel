@@ -38,8 +38,7 @@ def parse_integrated_loudness(stderr: str) -> float:
     matches = _INTEGRATED_RE.findall(stderr)
     if not matches:
         raise LoudnessMeasurementError("ffmpeg 输出里没有积分响度汇总")
-    value = matches[-1]
-    return float("-inf") if value == "-inf" else float(value)
+    return float(matches[-1])
 
 
 async def measure_integrated_loudness(

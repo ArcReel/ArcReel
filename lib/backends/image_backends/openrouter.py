@@ -39,7 +39,7 @@ from arcreel_market_core.aspect_size import (
     resolution_to_short_edge,
 )
 from lib.backends.artifact_download_guard import artifact_http_client
-from lib.backends.backend_runtime import read_reference_images, submit_post, with_artifact_retry
+from lib.backends.backend_runtime import submit_post, with_artifact_retry
 from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
@@ -52,6 +52,7 @@ from lib.backends.image_backends.base import (
     download_image_to_path,
     per_image_usage,
 )
+from lib.backends.image_backends.references import image_url_parts
 from lib.backends.input_limits import excess_image_names
 from lib.backends.openai_image_quality import quality_for as _quality_for
 from lib.backends.providers import PROVIDER_OPENROUTER
@@ -125,22 +126,12 @@ def _resolution_px(value: str) -> int | None:
     return px if px > 0 else None
 
 
-def _pick_resolution(values: list[str], short_edge: int | None) -> str | None:
-    """档位短边 → 声明枚举里「≥ 请求值的最小档」（不降档）；全档都低于请求值取最大档。"""
-    if short_edge is None:
-        return None
-    candidates = sorted(px for v in values if (px := _resolution_px(v)) is not None)
+def _pick_resolution(values: list[str], short_edge: int) -> str | None:
+    """优先选择不降档的最小分辨率，全部不足时取最大档。同尺寸保留首个声明。"""
+    candidates = [(px, v) for v in values if (px := _resolution_px(v)) is not None]
     if not candidates:
         return None
-    for px in candidates:
-        if px >= short_edge:
-            for v in values:
-                if _resolution_px(v) == px:
-                    return v
-    for v in values:
-        if _resolution_px(v) == candidates[-1]:
-            return v
-    return None
+    return min(candidates, key=lambda item: (item[0] < short_edge, abs(item[0] - short_edge)))[1]
 
 
 def _pick_aspect_ratio(values: list[str], aspect_ratio: str) -> str | None:
@@ -293,13 +284,9 @@ class OpenRouterImageBackend(UrlImageInputMixin):
             raise ImageOutputFormatError(model=self._model, media_type="/".join(output_formats))
 
         async with external_image_url_session(task_id=request.task_id) as url_session:
-            if refs and self.image_input_uses_url("reference_images"):
-                input_references = [
-                    {"type": "image_url", "image_url": {"url": await url_session.issue_url(Path(ref.path))}}
-                    for ref in refs
-                ]
-            else:
-                input_references = await asyncio.to_thread(self._encode_references, refs)
+            input_references = await image_url_parts(
+                refs, self.model, url_session if self.image_input_uses_url("reference_images") else None
+            )
             if input_references:
                 payload["input_references"] = input_references
 
@@ -331,8 +318,12 @@ class OpenRouterImageBackend(UrlImageInputMixin):
                     detail=f"model {self._model} declares no input_references",
                 )
             declared_min = _range_bound(supported, "input_references", "min") or 0
-            if not refs and declared_min > 0:
-                raise ImageCapabilityError("image_endpoint_mismatch_no_t2i", model=self._model)
+            if len(refs) < declared_min:
+                if not refs:
+                    raise ImageCapabilityError("image_endpoint_mismatch_no_t2i", model=self._model)
+                raise ImageCapabilityError(
+                    "image_reference_images_insufficient", model=self._model, minimum=declared_min, count=len(refs)
+                )
         limit = _effective_reference_limit(supported)
         if len(refs) > limit:
             raise ImageCapabilityError(
@@ -369,7 +360,9 @@ class OpenRouterImageBackend(UrlImageInputMixin):
                     headers={"Authorization": f"Bearer {self._api_key}"},
                 )
                 resp.raise_for_status()
-                items = (resp.json() or {}).get("data") or []
+                items = resp.json().get("data")
+                if not isinstance(items, list):
+                    raise ValueError("OpenRouter model list must contain a data array")
         except Exception:
             logger.warning(
                 "OpenRouter 模型目录查询失败，%ds 内按未收录处理: model=%s",
@@ -383,17 +376,6 @@ class OpenRouterImageBackend(UrlImageInputMixin):
                 raw = item.get("supported_parameters")
                 return (raw if isinstance(raw, dict) else None), _MODEL_PARAMS_TTL_SECONDS
         return None, _MODEL_PARAMS_TTL_SECONDS
-
-    def _encode_references(self, refs) -> list[dict]:
-        """参考图 data URI 编码；任一张读不出即 fail-loud。
-
-        prompt 按数组序位用「图N」指认参考图，跳过缺失的图会让后续参考图前移、序位错指，
-        生成照常计费。因此收集全部读不出的参考图后统一报 image_reference_images_unreadable。
-        """
-        return [
-            {"type": "image_url", "image_url": {"url": image.data_uri()}}
-            for image in read_reference_images((ref.path for ref in refs), self.model)
-        ]
 
     async def _submit(self, payload: dict) -> Any:
         """单步图像生成 POST，返回解析后的响应体；重试由共享执行器 :func:`submit_post` 承担，不含落盘。"""

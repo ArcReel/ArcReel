@@ -8,8 +8,6 @@ CancelledError 结算 cancelled 后重抛。
 
 import asyncio
 import re
-from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -25,16 +23,17 @@ from arcreel_market_core.video_backend_contract import ResumeExpiredError
 from lib.agent.pricing import AgentPricing
 from lib.backends.audio_backends.base import AudioSynthesisRequest
 from lib.backends.audio_backends.dashscope_speech_synthesizer import DashScopeSpeechSynthesizerBackend
-from lib.backends.http_status_errors import ArtifactDownloadError
+from lib.backends.http_status_errors import ArtifactDownloadError, ProviderTaskFailedError
 from lib.backends.providers import CallPurpose, CallStatus
 from lib.backends.text_backends.base import TextGenerationResult, merge_billed_usage
 from lib.backends.voice_sources import PresetVoice
 from lib.billing.ledger import Ledger
-from lib.billing.metering import Usage, token_usage
+from lib.billing.metering import Usage
 from lib.db.base import utc_now
 from lib.db.models.api_call import ApiCall
-from lib.db.repositories.usage_repo import AgentModelCall, UsageRepository
+from lib.db.repositories.usage_repo import UsageRepository
 from tests.http_capture import capture_http
+from tests.integration.lib.billing.factories import agent_call
 
 _HTTP_REQUEST = httpx2.Request("POST", "https://provider.example/v1/videos")
 
@@ -211,6 +210,20 @@ class TestSettlementDispatch:
                 call.success(object())
 
 
+def _fail_settlement(monkeypatch: pytest.MonkeyPatch, fail_on: CallStatus) -> list[CallStatus]:
+    attempts: list[CallStatus] = []
+    finish_call = UsageRepository.finish_call
+
+    async def finish(repo: UsageRepository, call_id: int, *, status: CallStatus, **kwargs: Any) -> bool:
+        attempts.append(status)
+        if status == fail_on:
+            raise RuntimeError("settlement write down")
+        return await finish_call(repo, call_id, status=status, **kwargs)
+
+    monkeypatch.setattr(UsageRepository, "finish_call", finish)
+    return attempts
+
+
 class TestRecordBracket:
     async def test_call_id_available_in_block_and_success_flips_row(self, db_factory: async_sessionmaker) -> None:
         ledger = Ledger(session_factory=db_factory)
@@ -335,30 +348,19 @@ class TestRecordBracket:
         ]
 
     async def test_cancellation_settlement_failure_still_reraises_cancellation(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, db_factory: async_sessionmaker, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """取消分支记账写入自身抛异常时，取消必须照常冒泡（行留 pending 交兜底处理）。"""
 
-        class _BoomOnCancelRepo:
-            def __init__(self, _session: Any) -> None:
-                pass
-
-            async def start_call(self, **_kwargs: Any) -> int:
-                return 1
-
-            async def finish_call(self, *_args: Any, **_kwargs: Any) -> None:
-                raise RuntimeError("db down")
-
-        @asynccontextmanager
-        async def _factory() -> AsyncGenerator[Any]:
-            yield object()
-
-        monkeypatch.setattr("lib.billing.ledger.UsageRepository", _BoomOnCancelRepo)
-        ledger = Ledger(session_factory=_factory)
+        attempts = _fail_settlement(monkeypatch, CallStatus.CANCELLED)
+        ledger = Ledger(session_factory=db_factory)
 
         with pytest.raises(asyncio.CancelledError):
             async with ledger.record(project_name="demo", call_type="text", model="m", provider="anthropic"):
                 raise asyncio.CancelledError()
+
+        assert attempts == [CallStatus.CANCELLED]
+        assert (await _only_row(db_factory)).status == "pending"
 
     async def test_record_persists_task_purpose_session_and_inputs(self, db_factory: async_sessionmaker) -> None:
         ledger = Ledger(session_factory=db_factory)
@@ -415,6 +417,22 @@ class TestRecordBracket:
                 id="rate_limited",
             ),
             pytest.param(
+                httpx2.HTTPStatusError(
+                    "429 response",
+                    request=_HTTP_REQUEST,
+                    response=httpx2.Response(429, headers={"Retry-After": "9" * 5000}, request=_HTTP_REQUEST),
+                ),
+                "rate_limited",
+                {},
+                id="oversized-retry-after",
+            ),
+            pytest.param(
+                ProviderTaskFailedError("filtered", provider_code="content_filter"),
+                "content_policy",
+                {},
+                id="video-content-filter",
+            ),
+            pytest.param(
                 BadRequestError(
                     "rejected",
                     response=httpx2.Response(400, request=_HTTP_REQUEST),
@@ -459,80 +477,50 @@ class TestRecordBracket:
         assert row.error_message == "API 未返回图片"
 
     async def test_accounting_failure_does_not_swallow_original_exception(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, db_factory: async_sessionmaker, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """失败分支记账写入自身抛异常时，必须让原异常照常冒泡（不被记账错误遮蔽）。"""
 
-        class _BoomOnFailRepo:
-            def __init__(self, _session: Any) -> None:
-                pass
-
-            async def start_call(self, **_kwargs: Any) -> int:
-                return 1
-
-            async def finish_call(self, _call_id: int, *, status: str, **_kwargs: Any) -> None:
-                if status == "failed":
-                    raise RuntimeError("ledger write down")
-
-        monkeypatch.setattr("lib.billing.ledger.UsageRepository", _BoomOnFailRepo)
-
-        @asynccontextmanager
-        async def _dummy_session() -> AsyncGenerator[None]:
-            yield None
-
-        ledger = Ledger(session_factory=lambda: _dummy_session())
+        attempts = _fail_settlement(monkeypatch, CallStatus.FAILED)
+        ledger = Ledger(session_factory=db_factory)
 
         with pytest.raises(ValueError, match="original"):
             async with ledger.record(project_name="demo", call_type="text", model="m", provider="anthropic"):
                 raise ValueError("original")
 
-    async def test_success_write_failure_flips_failed_and_reraises(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        assert attempts == [CallStatus.FAILED]
+        assert (await _only_row(db_factory)).status == "pending"
+
+    async def test_success_write_failure_flips_failed_and_reraises(
+        self, db_factory: async_sessionmaker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """call.success() 已声明，但成功结算写入本身抛异常时，须尝试翻 failed 而非永久留 pending。"""
 
-        statuses: list[str] = []
-
-        class _BoomOnSuccessRepo:
-            def __init__(self, _session: Any) -> None:
-                pass
-
-            async def start_call(self, **_kwargs: Any) -> int:
-                return 1
-
-            async def finish_call(self, _call_id: int, *, status: str, **_kwargs: Any) -> None:
-                statuses.append(status)
-                if status == "success":
-                    raise RuntimeError("settlement write down")
-
-        monkeypatch.setattr("lib.billing.ledger.UsageRepository", _BoomOnSuccessRepo)
-
-        @asynccontextmanager
-        async def _dummy_session() -> AsyncGenerator[None]:
-            yield None
-
-        ledger = Ledger(session_factory=lambda: _dummy_session())
+        attempts = _fail_settlement(monkeypatch, CallStatus.SUCCESS)
+        ledger = Ledger(session_factory=db_factory)
 
         with pytest.raises(RuntimeError, match="settlement write down"):
             async with ledger.record(project_name="demo", call_type="text", model="m", provider="anthropic") as call:
                 call.success(_text_result(input_tokens=1, output_tokens=1))
 
-        assert statuses == ["success", "failed"]
+        assert attempts == [CallStatus.SUCCESS, CallStatus.FAILED]
+        assert (await _only_row(db_factory)).status == "failed"
+
+
+async def _seed_pending_video(db_factory: async_sessionmaker) -> int:
+    async with db_factory() as session:
+        return await UsageRepository(session).start_call(
+            project_name="demo",
+            call_type="video",
+            model="veo-3.1-generate-preview",
+            duration_seconds=8,
+            provider="gemini",
+        )
 
 
 class TestResumeAndAgentTurn:
-    async def _seed_pending_video(self, db_factory: async_sessionmaker) -> int:
-        from lib.db.repositories.usage_repo import UsageRepository
-
-        async with db_factory() as session:
-            return await UsageRepository(session).start_call(
-                project_name="demo",
-                call_type="video",
-                model="veo-3.1-generate-preview",
-                duration_seconds=8,
-                provider="gemini",
-            )
-
     async def test_resume_success_flips_pending_by_call_id(self, db_factory: async_sessionmaker) -> None:
-        call_id = await self._seed_pending_video(db_factory)
+        call_id = await _seed_pending_video(db_factory)
         ledger = Ledger(session_factory=db_factory)
 
         affected = await ledger.resume_success(
@@ -547,7 +535,7 @@ class TestResumeAndAgentTurn:
     async def test_resume_failed_flips_pending_zero_cost_and_empty_error_columns(
         self, db_factory: async_sessionmaker
     ) -> None:
-        call_id = await self._seed_pending_video(db_factory)
+        call_id = await _seed_pending_video(db_factory)
         ledger = Ledger(session_factory=db_factory)
 
         affected = await ledger.resume_failed(call_id=call_id)
@@ -562,7 +550,7 @@ class TestResumeAndAgentTurn:
         self, db_factory: async_sessionmaker
     ) -> None:
         """续跑过期的失败原文只有调用方手上有；不传就只剩一个裸「失败」。"""
-        call_id = await self._seed_pending_video(db_factory)
+        call_id = await _seed_pending_video(db_factory)
         ledger = Ledger(session_factory=db_factory)
         expired = ResumeExpiredError(job_id="job-1", provider="ark")
 
@@ -576,7 +564,7 @@ class TestResumeAndAgentTurn:
 
     async def test_resume_failed_classifies_the_exception_it_is_given(self, db_factory: async_sessionmaker) -> None:
         """认得出类别的异常在 resume 路径也落码，与记账括号同一口径。"""
-        call_id = await self._seed_pending_video(db_factory)
+        call_id = await _seed_pending_video(db_factory)
         ledger = Ledger(session_factory=db_factory)
         exc = httpx2.HTTPStatusError(
             "429 response",
@@ -593,7 +581,7 @@ class TestResumeAndAgentTurn:
 
     async def test_resume_failed_takes_a_plain_failure_text(self, db_factory: async_sessionmaker) -> None:
         """派发前判死的出口手上没有异常，只有一段原文——照落，无码。"""
-        call_id = await self._seed_pending_video(db_factory)
+        call_id = await _seed_pending_video(db_factory)
         ledger = Ledger(session_factory=db_factory)
 
         await ledger.resume_failed(call_id=call_id, failure="provider has no video capacity")
@@ -603,7 +591,7 @@ class TestResumeAndAgentTurn:
         assert (row.error_code, row.error_params) == (None, None)
 
     async def test_resume_cancelled_flips_pending_zero_cost(self, db_factory: async_sessionmaker) -> None:
-        call_id = await self._seed_pending_video(db_factory)
+        call_id = await _seed_pending_video(db_factory)
         ledger = Ledger(session_factory=db_factory)
 
         affected = await ledger.resume_cancelled(call_id=call_id)
@@ -614,12 +602,20 @@ class TestResumeAndAgentTurn:
         assert row.cost_amount == 0.0
 
     async def test_resume_success_idempotent_on_terminal_row(self, db_factory: async_sessionmaker) -> None:
-        call_id = await self._seed_pending_video(db_factory)
+        call_id = await _seed_pending_video(db_factory)
         ledger = Ledger(session_factory=db_factory)
-        await ledger.resume_success(call_id=call_id, result=_VideoResult())
+        assert await ledger.resume_success(call_id=call_id, result=_VideoResult(duration_seconds=6)) == 1
+        before = await _only_row(db_factory)
+        assert (before.status, before.duration_seconds) == ("success", 6)
 
-        affected = await ledger.resume_success(call_id=call_id, result=_VideoResult())
-        assert affected == 0
+        assert await ledger.resume_success(call_id=call_id, result=_VideoResult(duration_seconds=12)) == 0
+        after = await _only_row(db_factory)
+        assert (after.status, after.duration_seconds, after.cost_amount, after.finished_at) == (
+            before.status,
+            before.duration_seconds,
+            before.cost_amount,
+            before.finished_at,
+        )
 
     async def test_cancel_during_agent_turn_write_still_lands_the_rows(
         self, db_factory: async_sessionmaker, monkeypatch: pytest.MonkeyPatch
@@ -647,7 +643,7 @@ class TestResumeAndAgentTurn:
                 provider="agent-1",
                 pricing=AgentPricing(provider_id="agent-1", source_kind="direct"),
                 status=CallStatus.CANCELLED,
-                calls=[_agent_call("claude-sonnet-4-6"), _agent_call("claude-haiku-4-5")],
+                calls=[agent_call("claude-sonnet-4-6"), agent_call("claude-haiku-4-5")],
             )
         )
         await committed.wait()
@@ -665,19 +661,6 @@ class TestResumeAndAgentTurn:
         assert [(project, [c["status"] for c in changes]) for project, changes in publisher.batches] == [
             ("demo", ["cancelled", "cancelled"])
         ]
-
-
-def _agent_call(model: str) -> AgentModelCall:
-    """一个模型一轮一次请求、100 万未缓存输入 token。"""
-    return AgentModelCall(
-        model=model,
-        requests=(Usage(quantities=token_usage(input_tokens=1_000_000, output_tokens=0)),),
-        input_tokens=1_000_000,
-        output_tokens=0,
-        cache_read_tokens=0,
-        cache_write_5m_tokens=0,
-        cache_write_1h_tokens=0,
-    )
 
 
 class _RecordingPublisher:
@@ -717,6 +700,35 @@ class TestSettlementEvents:
                 ],
             )
         ]
+
+    async def test_lost_success_commit_ack_does_not_reverse_the_charge(
+        self, db_factory: async_sessionmaker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        publisher = _RecordingPublisher()
+        ledger = Ledger(session_factory=db_factory, publish_change=publisher)
+        real_commit = db_factory.class_.commit
+
+        async def commit_then_disconnect(session):
+            await real_commit(session)
+            monkeypatch.setattr(db_factory.class_, "commit", real_commit)
+            raise ConnectionError("lost commit acknowledgement")
+
+        async def charge() -> None:
+            async with ledger.record(
+                project_name="demo", call_type="audio", model="qwen3-tts-flash", provider="dashscope"
+            ) as call:
+                monkeypatch.setattr(db_factory.class_, "commit", commit_then_disconnect)
+                call.success(_AudioResult())
+
+        with pytest.raises(ConnectionError, match="lost commit acknowledgement"):
+            await charge()
+
+        row = await _only_row(db_factory)
+        assert row.status == "success"
+        assert row.cost_amount is not None
+        assert row.cost_amount > 0
+        assert row.error_message is None
+        assert not any(change["status"] == "failed" for _, changes in publisher.batches for change in changes)
 
     async def test_failure_emits_recorded_change(self, db_factory: async_sessionmaker) -> None:
         publisher = _RecordingPublisher()
@@ -776,16 +788,7 @@ class TestSettlementEvents:
     ) -> None:
         publisher = _RecordingPublisher()
         ledger = Ledger(session_factory=db_factory, publish_change=publisher)
-        async with db_factory() as session:
-            from lib.db.repositories.usage_repo import UsageRepository
-
-            call_id = await UsageRepository(session).start_call(
-                project_name="demo",
-                call_type="video",
-                model="veo-3.1-generate-preview",
-                provider="gemini",
-                duration_seconds=8,
-            )
+        call_id = await _seed_pending_video(db_factory)
 
         assert await ledger.resume_success(call_id=call_id, result=_VideoResult()) == 1
         assert await ledger.resume_success(call_id=call_id, result=_VideoResult()) == 0
@@ -797,13 +800,19 @@ class TestSettlementEvents:
     async def test_publisher_failure_does_not_break_settlement(self, db_factory: async_sessionmaker) -> None:
         """事件只是实时性优化：发布炸了，账照样落，调用方看不见异常。"""
 
-        def _boom(_project_name: str, _changes: Any) -> None:
+        attempts = _RecordingPublisher()
+
+        def _boom(project_name: str, changes: Any) -> None:
+            attempts(project_name, changes)
             raise RuntimeError("bus down")
 
         ledger = Ledger(session_factory=db_factory, publish_change=_boom)
         async with ledger.record(project_name="demo", call_type="text", model="m", provider="anthropic") as call:
             call.success(_text_result())
 
+        assert [(project, [change["status"] for change in changes]) for project, changes in attempts.batches] == [
+            ("demo", ["success"])
+        ]
         assert (await _only_row(db_factory)).status == "success"
 
 
@@ -811,8 +820,6 @@ class TestSettleInterruptedCalls:
     """启动收口：翻掉无存活任务的 pending 行，并按项目分组发结算事件。"""
 
     async def _seed_pending(self, db_factory: async_sessionmaker, *, project_name: str) -> int:
-        from lib.db.repositories.usage_repo import UsageRepository
-
         async with db_factory() as session:
             return await UsageRepository(session).start_call(
                 project_name=project_name, call_type="text", model="m", provider="anthropic"

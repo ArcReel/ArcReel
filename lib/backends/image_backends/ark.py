@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-from pathlib import Path
 from typing import ClassVar
 
 from lib.backends.ark_shared import (
@@ -12,17 +11,19 @@ from lib.backends.ark_shared import (
     encode_ark_json_body,
     resolve_ark_api_key,
 )
-from lib.backends.backend_runtime import read_reference_images, submit_post, with_artifact_retry
-from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
+from lib.backends.backend_runtime import submit_post, with_artifact_retry
+from lib.backends.external_image_inputs import external_image_url_session
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
     ImageCapability,
     ImageGenerationRequest,
     ImageGenerationResult,
     ImageRequestFacts,
+    StaticImageBackend,
     per_image_usage,
     save_image_from_response_item,
 )
+from lib.backends.image_backends.references import reference_values
 from lib.backends.providers import PROVIDER_ARK
 from lib.backends.transport_layer import TransportLayer
 from lib.billing.metering import Usage
@@ -53,7 +54,7 @@ _SEEDREAM_1K_SIZE_MAP: dict[str, str] = {
 }
 
 
-class ArkImageBackend(UrlImageInputMixin):
+class ArkImageBackend(StaticImageBackend):
     """Ark (火山方舟) Seedream 图片生成后端。"""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
@@ -86,13 +87,6 @@ class ArkImageBackend(UrlImageInputMixin):
     def model(self) -> str:
         return self._model
 
-    @property
-    def capabilities(self) -> set[ImageCapability]:
-        return set(self.CHANNEL_CAPABILITIES)
-
-    async def reference_image_limit(self) -> int | None:
-        return self.CHANNEL_REFERENCE_LIMIT
-
     @classmethod
     def _size(cls, image_size: str | None, aspect_ratio: str) -> str:
         return image_size or cls.SIZE_MAP.get(aspect_ratio, cls.DEFAULT_SIZE)
@@ -118,17 +112,11 @@ class ArkImageBackend(UrlImageInputMixin):
 
         async with external_image_url_session(task_id=request.task_id) as url_session:
             if request.reference_images:
-                if self.image_input_uses_url("reference_images"):
-                    image_values = [await url_session.issue_url(Path(ref.path)) for ref in request.reference_images]
-                else:
-                    image_values = await asyncio.to_thread(
-                        lambda: [
-                            image.data_uri()
-                            for image in read_reference_images(
-                                (ref.path for ref in request.reference_images), self.model
-                            )
-                        ]
-                    )
+                image_values = await reference_values(
+                    request.reference_images,
+                    self.model,
+                    url_session if self.image_input_uses_url("reference_images") else None,
+                )
                 reference_count = len(image_values)
                 kwargs["image"] = image_values[0] if len(image_values) == 1 else image_values
 

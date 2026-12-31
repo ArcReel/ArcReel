@@ -16,13 +16,13 @@ from lib.backends.audio_backends.base import (
     AudioSynthesisResult,
     VoiceOption,
     audio_format_for,
+    synthesize_audio_bytes,
 )
 from lib.backends.audio_profiles import AudioCapabilities, endpoint_profile
 from lib.backends.backend_runtime import submit_sdk
 from lib.backends.providers import PROVIDER_OPENAI
 from lib.backends.transport_layer import TransportLayer
 from lib.config.url_utils import is_official_openai_base_url
-from lib.infra.async_thread import run_noninterruptible_sync
 
 logger = logging.getLogger(__name__)
 
@@ -67,18 +67,10 @@ class OpenAIAudioBackend:
         return list(self.audio_capabilities().voices)
 
     async def synthesize(self, request: AudioSynthesisRequest) -> AudioSynthesisResult:
-        self.audio_capabilities().validate_source(request.voice_source, request.speed, request.direction)
-        audio_bytes = await self._request_speech(request)
-        await run_noninterruptible_sync(request.output_path.write_bytes, audio_bytes)
-
+        result = await synthesize_audio_bytes(self, request, self._request_speech)
         logger.info("OpenAI 兼容语音合成完成: %s", request.output_path)
 
-        return AudioSynthesisResult(
-            provider=self._provider_name,
-            model=self._model,
-            text=request.text,
-            output_path=request.output_path,
-        )
+        return result
 
     async def _request_speech(self, request: AudioSynthesisRequest) -> bytes:
         """提交合成请求（计费段），返回音频字节；重试由共享执行器 :func:`submit_sdk` 承担。"""

@@ -279,7 +279,7 @@ def validate_explicit_cli_path(
     cleaned = raw_path.strip()
     if not cleaned or "\x00" in cleaned:
         raise CliPathInvalidError("CLI path must be a non-empty absolute path", message_key="cli_path_absolute")
-    candidate = Path(cleaned).expanduser()
+    candidate = Path(os.path.expanduser(cleaned))
     if not candidate.is_absolute():
         raise CliPathInvalidError(
             f"CLI path must be absolute: {cleaned!r}", message_key="cli_path_absolute", path=cleaned
@@ -293,11 +293,7 @@ def validate_explicit_cli_path(
 
 
 def _looks_like_path(command: str) -> bool:
-    if command.startswith("~"):
-        return True
-    if os.path.sep in command or "/" in command or "\\" in command:
-        return True
-    return Path(command).is_absolute()
+    return command.startswith("~") or "/" in command or "\\" in command
 
 
 def validate_literal_argv(
@@ -365,15 +361,11 @@ def resolve_cli_executable(
 
     chosen_explicit = (explicit_path or "").strip() or str(env_map.get(spec.env_path_var, "")).strip()
     if chosen_explicit:
-        candidate = Path(chosen_explicit).expanduser()
+        candidate = Path(os.path.expanduser(chosen_explicit))
         if candidate.is_file():
             resolved = candidate.absolute()
         else:
-            found = (
-                shutil.which(chosen_explicit, path=search_path)
-                if search_path is not None
-                else shutil.which(chosen_explicit)
-            )
+            found = shutil.which(chosen_explicit, path=search_path)
             resolved = Path(found).absolute() if found else None
         if (
             resolved

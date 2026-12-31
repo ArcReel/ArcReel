@@ -269,15 +269,13 @@ class Ledger:
             if call._settlement is None:
                 raise RuntimeError(f"ledger.record(call_type={call_type!r}) 正常退出但未调用 call.success(result)")
             try:
-                await self._finish_success(call_id, call._settlement, output_path=output_path)
-            except asyncio.CancelledError:
-                self._emit_recorded(project_name, call_id, CallStatus.SUCCESS)
-                raise
+                await self._settle(
+                    self._write_success(call_id, call._settlement, project_name=project_name, output_path=output_path)
+                )
             except Exception as exc:
                 if await self._finish_failed(call, exc):
                     self._emit_recorded(project_name, call_id, CallStatus.FAILED)
                 raise
-            self._emit_recorded(project_name, call_id, CallStatus.SUCCESS)
 
     async def pending_call_id_for_task(self, task_id: str) -> int | None:
         """按任务反查它那条待结算的调用行 id，供续跑与派发终态补账定位。"""
@@ -300,12 +298,12 @@ class Ledger:
         ``error_message`` 是脱敏文本，认得出的类型再落 ``error_code`` / ``error_params``。不给
         失败信息时那三列保持空——记录表对这些行只有一个「失败」状态，没有短语也没有原文。
         """
-        classified = None if failure is None else classify_call_failure(failure)
-        fallback_code = (
-            classify_transport_error(failure)
-            if isinstance(failure, BaseException) and (classified is None or classified.error_code is None)
-            else None
-        )
+        classified = None
+        fallback_code = None
+        if failure is not None:
+            classified = classify_call_failure(failure)
+            if isinstance(failure, BaseException) and classified.error_code is None:
+                fallback_code = classify_transport_error(failure)
         return await self._finalize(
             call_id=call_id,
             status=CallStatus.FAILED,
@@ -422,14 +420,15 @@ class Ledger:
                 await asyncio.shield(pending)
             raise
 
-    async def _finish_success(self, call_id: int, settlement: SettlementInput, *, output_path: str | None) -> None:
-        await self._settle(self._write_success(call_id, settlement, output_path=output_path))
-
-    async def _write_success(self, call_id: int, settlement: SettlementInput, *, output_path: str | None) -> None:
+    async def _write_success(
+        self, call_id: int, settlement: SettlementInput, *, project_name: str | None, output_path: str | None
+    ) -> None:
         async with self._session_factory() as session:
-            await UsageRepository(session).finish_call(
+            written = await UsageRepository(session).finish_call(
                 call_id, status=CallStatus.SUCCESS, settlement=settlement, output_path=output_path
             )
+        if written:
+            self._emit_recorded(project_name, call_id, CallStatus.SUCCESS)
 
     async def _finish_failed(self, call: LedgerCall, exc: BaseException) -> bool:
         """翻 failed；返回是否真的写进去了（写失败时不发事件）。
@@ -441,7 +440,7 @@ class Ledger:
         try:
             failure = classify_call_failure(exc)
             fallback_code = classify_transport_error(exc) if failure.error_code is None else None
-            await self._settle(
+            return await self._settle(
                 self._write_failed(
                     call_id,
                     failure,
@@ -452,7 +451,6 @@ class Ledger:
         except Exception:
             logger.exception("ledger 失败分支记账写入自身失败 call_id=%s（原异常照常重抛）", call_id)
             return False
-        return True
 
     async def _write_failed(
         self,
@@ -461,9 +459,9 @@ class Ledger:
         settlement: SettlementInput,
         *,
         telemetry_error_code: str | None = None,
-    ) -> None:
+    ) -> bool:
         async with self._session_factory() as session:
-            await UsageRepository(session).finish_call(
+            return await UsageRepository(session).finish_call(
                 call_id,
                 status=CallStatus.FAILED,
                 settlement=settlement,
@@ -480,15 +478,14 @@ class Ledger:
         （行留 pending，交由取消方的兜底结算或启动收口）。
         """
         try:
-            await self._settle(self._write_cancelled(call_id, settlement))
+            return await self._settle(self._write_cancelled(call_id, settlement))
         except Exception:
             logger.exception("ledger 取消分支记账写入自身失败 call_id=%s（取消照常重抛）", call_id)
             return False
-        return True
 
-    async def _write_cancelled(self, call_id: int, settlement: SettlementInput | None = None) -> None:
+    async def _write_cancelled(self, call_id: int, settlement: SettlementInput | None = None) -> bool:
         async with self._session_factory() as session:
-            await UsageRepository(session).finish_call(
+            return await UsageRepository(session).finish_call(
                 call_id,
                 status=CallStatus.CANCELLED,
                 settlement=settlement if settlement and settlement.usage else SettlementInput(cost_amount=0.0),

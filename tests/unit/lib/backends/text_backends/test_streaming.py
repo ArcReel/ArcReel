@@ -36,6 +36,7 @@ async def test_status_retries_obey_total_deadline(status, limit, expected):
         )
     assert len(calls) == expected
     assert all(t < limit for t in calls)
+    assert progress
     assert all(p.max_attempts == 3 for p in progress)
 
 

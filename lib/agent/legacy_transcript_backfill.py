@@ -405,7 +405,7 @@ class _LegacyNormalizer:
                     item: dict[str, Any] = {
                         "type": "system",
                         "subtype": "task_notification",
-                        "task_id": (notice.findtext("task-id") or "").strip() or None,
+                        "task_id": notice.findtext("task-id", "").strip(),
                         "description": "",
                         "summary": (notice.findtext("summary") or "").strip() or None,
                         "task_status": (notice.findtext("status") or "").strip() or None,
@@ -441,22 +441,6 @@ class _LegacyNormalizer:
         for block in blocks:
             if block.get("type") == "tool_result":
                 tool_use_id = block.get("tool_use_id")
-                if tool_use_id and str(tool_use_id) in self._question_tool_use_ids:
-                    qa: dict[str, Any] = {
-                        "type": "user",
-                        "subtype": "question_answer",
-                        "tool_use_id": tool_use_id,
-                        "content": _stringify_content(block.get("content", "")),
-                        "is_error": bool(block.get("is_error", False)),
-                        "answers": structured_answers if question_result_count == 1 else None,
-                        "uuid": f"{base_uuid}-tr{tr_idx}" if base_uuid else f"entry-{uuid4().hex}",
-                        "timestamp": timestamp,
-                    }
-                    if parent:
-                        qa["parent_tool_use_id"] = parent
-                    entries.append(qa)
-                    tr_idx += 1
-                    continue
                 tr: dict[str, Any] = {
                     "type": "tool_result",
                     "tool_use_id": tool_use_id,
@@ -465,6 +449,13 @@ class _LegacyNormalizer:
                     "uuid": f"{base_uuid}-tr{tr_idx}" if base_uuid else f"entry-{uuid4().hex}",
                     "timestamp": timestamp,
                 }
+                if tool_use_id and str(tool_use_id) in self._question_tool_use_ids:
+                    tr.update(
+                        type="user",
+                        subtype="question_answer",
+                        content=_stringify_content(tr["content"]),
+                        answers=structured_answers if question_result_count == 1 else None,
+                    )
                 if parent:
                     tr["parent_tool_use_id"] = parent
                 entries.append(tr)
@@ -508,19 +499,16 @@ class _LegacyNormalizer:
 
 def _infer_subagent_outcome(
     tool_use_id: str, messages: list[dict[str, Any]], description: str | None = None
-) -> dict[str, Any] | None:
-    conversation = [m for m in messages if m.get("type") in ("user", "assistant")]
-    if not conversation:
-        return None
+) -> dict[str, Any]:
     text = (description or "").strip()
     if not text:
-        for msg in conversation:
+        for msg in messages:
             if msg.get("type") == "user":
                 text = _blocks_text(_normalize_content(msg.get("content", ""))).strip()
                 if text:
                     break
     desc = " ".join(text.split())[:_SUBAGENT_DESCRIPTION_MAX_CHARS]
-    last = conversation[-1]
+    last = messages[-1]
     last_blocks = _normalize_content(last.get("content", ""))
     summary: str | None = None
     if last.get("type") == "assistant" and last.get("error") is not None:
@@ -738,9 +726,7 @@ def build_event_log_entries_from_raw_transcript(
             continue
         for sub_msg in sub_msgs:
             append_message(sub_msg)
-        outcome = _infer_subagent_outcome(tid, sub_msgs, description=descriptions.get(tid))
-        if outcome is not None:
-            entries.append(outcome)
+        entries.append(_infer_subagent_outcome(tid, sub_msgs, description=descriptions.get(tid)))
 
     inferred_title: str | None = None
     for entry in entries:

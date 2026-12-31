@@ -32,9 +32,11 @@ from lib.backends.voice_sources import PresetVoice, VoiceSource
 
 if TYPE_CHECKING:
     from arcreel_market_core.video_backend_contract import (
+        ProviderDraftOutput,
         VideoAudioMode,
         VideoGenerationResult,
     )
+    from lib.artifacts.video_draft import DraftUpgradeBinding
     from lib.asset_library.generation_inputs import ReferenceAssetChoice, ReferenceImageSource
     from lib.backends.audio_backends.base import AudioBackend
     from lib.backends.image_backends.base import ImageBackend
@@ -71,11 +73,6 @@ def task_media_staging_path(output_path: Path, task_id: str) -> Path:
     return output_path.with_name(f".{token}.task-output{output_path.suffix}")
 
 
-def _is_junction(path: Path) -> bool:
-    isjunction = getattr(os.path, "isjunction", None)
-    return bool(isjunction is not None and isjunction(path))
-
-
 def task_video_staging_path(output_path: Path, task_id: str) -> Path:
     """Compatibility name for video task staging."""
 
@@ -93,7 +90,7 @@ def _remove_task_staging_path(path: Path) -> None:
 
     if path.is_symlink():
         path.unlink(missing_ok=True)
-    elif _is_junction(path):
+    elif path.is_junction():
         path.rmdir()
     elif os.path.lexists(path):
         if not path.is_file():
@@ -230,6 +227,48 @@ def _aligned_reference_asset_uris(
     return list(asset_uris)
 
 
+def _video_duration_seconds(duration_seconds: str | int) -> int:
+    try:
+        return int(float(duration_seconds)) if duration_seconds else DEFAULT_PLANNED_DURATION_SECONDS
+    except ValueError, TypeError:
+        return DEFAULT_PLANNED_DURATION_SECONDS
+
+
+def _merge_draft_metadata(
+    version_metadata: dict[str, Any],
+    draft_output: ProviderDraftOutput,
+    binding: DraftUpgradeBinding,
+    *,
+    backend: Any,
+    submitted_base_url: str | None = None,
+    duration_seconds: int,
+    aspect_ratio: str,
+    generate_audio: bool,
+) -> None:
+    from lib.artifacts.video_draft import VIDEO_STAGE_METADATA_KEY, build_draft_stage_metadata
+
+    submitted_base = (
+        binding.base_url
+        or submitted_base_url
+        or getattr(backend, "_base_url", None)
+        or getattr(backend, "base_url", None)
+    )
+    stage = build_draft_stage_metadata(
+        draft_output=draft_output,
+        provider_id=binding.provider_id,
+        endpoint_key=binding.endpoint_key,
+        provider_model_id=binding.provider_model_id,
+        backend_model_id=binding.backend_model_id,
+        submitted_base_url=str(submitted_base or ""),
+        cred_fingerprint=binding.credential_fingerprint,
+        duration_seconds=duration_seconds,
+        aspect_ratio=aspect_ratio,
+        generate_audio=generate_audio,
+        ttl_hours=binding.ttl_hours,
+    )
+    version_metadata[VIDEO_STAGE_METADATA_KEY] = stage.model_dump(mode="json")
+
+
 def _merge_result_provenance(version_metadata: dict[str, Any], result: VideoGenerationResult) -> None:
     """把只有生成过一次才知道的事实并进版本元数据，在落盘之前。
 
@@ -274,12 +313,6 @@ def _commit_formal_image_output(
 
 
 class MediaGenerator:
-    """
-    媒体生成器中间层
-
-    封装 GeminiClient + VersionManager，提供自动版本管理。
-    """
-
     def __init__(
         self,
         project_path: Path,
@@ -298,8 +331,6 @@ class MediaGenerator:
         video_limits: tuple[int, int] | None = None,
     ):
         """
-        初始化 MediaGenerator
-
         Args:
             project_path: 项目根目录路径
             rate_limiter: 可选的限流器实例
@@ -658,7 +689,6 @@ class MediaGenerator:
             raise ValueError(f"非法资源 ID: '{resource_id}'") from exc
 
     def _ensure_parent_dir(self, output_path: Path) -> None:
-        """确保输出目录存在"""
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
     async def _reference_limits(self, provider_id: str | None) -> PayloadLimits:
@@ -1196,10 +1226,7 @@ class MediaGenerator:
         Returns:
             (output_path, version_number, video_ref, video_uri) 四元组
         """
-        try:
-            duration_int = int(float(duration_seconds)) if duration_seconds else DEFAULT_PLANNED_DURATION_SECONDS
-        except ValueError, TypeError:
-            duration_int = DEFAULT_PLANNED_DURATION_SECONDS
+        duration_int = _video_duration_seconds(duration_seconds)
 
         output_path = await run_sync_transaction(
             self._prepare_video_target_sync,
@@ -1375,7 +1402,6 @@ class MediaGenerator:
                 self._video_provider_id, video_caps, conditions.bucket, effective_generate_audio
             )
         video_ref = None
-        video_uri: str | None = None
         async with (
             _remove_staged_output_on_error(staged_output_path, should_remove=lambda: staged_output_owned),
             self.ledger.record(
@@ -1468,61 +1494,48 @@ class MediaGenerator:
                 sent_request[:] = [request]
                 return video_backend.generate(request)
 
-            async def _before_first_submit() -> None:
-                nonlocal staged_output_owned
-                if before_submit is not None:
+            before_first_submit: Callable[[], Awaitable[None]] | None = None
+            if before_submit is not None:
+
+                async def checkpoint_before_submit() -> None:
+                    nonlocal staged_output_owned
                     checkpoint_metadata = await before_submit()
                     if checkpoint_metadata is not None:
                         version_metadata.update(checkpoint_metadata)
-                if staged_output_path is not None and not staged_output_owned:
-                    await run_sync_transaction(_remove_task_staging_path, staged_output_path)
-                    staged_output_owned = True
+                    if staged_output_path is not None:
+                        await run_sync_transaction(_remove_task_staging_path, staged_output_path)
+                        staged_output_owned = True
+
+                before_first_submit = checkpoint_before_submit
 
             from lib.backends.external_image_inputs import resolve_external_image_session_factory
 
-            try:
-                result = await self._run_with_reference_compression(
-                    specs=specs,
-                    provider_id=self._video_provider_id,
-                    build_and_call=_call_video,
-                    reference_sources=reference_sources,
-                    before_submit=_before_first_submit if before_submit is not None else None,
-                    provider_resubmit_is_unsafe=lambda: provider_resubmit_unsafe,
-                    frozen_images=frozen_images,
-                    session_factory=resolve_external_image_session_factory(
-                        getattr(video_backend, "external_image_session_factory", None)
-                    ),
-                )
-            except BaseException:
-                if staged_output_owned:
-                    await _discard_staged_output(staged_output_path)
-                raise
+            result = await self._run_with_reference_compression(
+                specs=specs,
+                provider_id=self._video_provider_id,
+                build_and_call=_call_video,
+                reference_sources=reference_sources,
+                before_submit=before_first_submit,
+                provider_resubmit_is_unsafe=lambda: provider_resubmit_unsafe,
+                frozen_images=frozen_images,
+                session_factory=resolve_external_image_session_factory(
+                    getattr(video_backend, "external_image_session_factory", None)
+                ),
+            )
             video_uri = result.video_uri
             _merge_result_provenance(version_metadata, result)
             _collect_result_warnings(warnings, result)
             draft_output = getattr(result, "draft_output", None)
             if draft_output is not None and draft_binding is not None:
-                from lib.artifacts.video_draft import VIDEO_STAGE_METADATA_KEY, build_draft_stage_metadata
-
-                submitted_base = (
-                    draft_binding.base_url
-                    or getattr(video_backend, "_base_url", None)
-                    or getattr(video_backend, "base_url", None)
-                )
-                stage_meta = build_draft_stage_metadata(
-                    draft_output=draft_output,
-                    provider_id=draft_binding.provider_id,
-                    endpoint_key=draft_binding.endpoint_key,
-                    provider_model_id=draft_binding.provider_model_id,
-                    backend_model_id=draft_binding.backend_model_id,
-                    submitted_base_url=str(submitted_base or ""),
-                    cred_fingerprint=draft_binding.credential_fingerprint,
+                _merge_draft_metadata(
+                    version_metadata,
+                    draft_output,
+                    draft_binding,
+                    backend=video_backend,
                     duration_seconds=result.duration_seconds or duration_int,
                     aspect_ratio=aspect_ratio,
                     generate_audio=effective_generate_audio if billed_audio is None else billed_audio,
-                    ttl_hours=draft_binding.ttl_hours,
                 )
-                version_metadata[VIDEO_STAGE_METADATA_KEY] = stage_meta.model_dump(mode="json")
             metered_request = (
                 replace(sent_request[0], draft=True)
                 if draft_output is not None and not sent_request[0].draft
@@ -1598,7 +1611,6 @@ class MediaGenerator:
         from lib.backends.video_backends.registry import backend_metered_upgrade_usage
 
         effective_audio = generate_audio if billed_audio is None else billed_audio
-        video_uri: str | None = None
         async with (
             _remove_staged_output_on_error(staged_output_path, should_remove=lambda: staged_output_owned),
             self.ledger.record(
@@ -1629,7 +1641,7 @@ class MediaGenerator:
                 checkpoint_metadata = await before_submit()
                 if checkpoint_metadata is not None:
                     version_metadata.update(checkpoint_metadata)
-                if staged_output_path is not None and not staged_output_owned:
+                if staged_output_path is not None:
                     await run_sync_transaction(_remove_task_staging_path, staged_output_path)
                     staged_output_owned = True
 
@@ -1725,10 +1737,7 @@ class MediaGenerator:
             track_existing=False,
         )
 
-        try:
-            duration_int = int(float(duration_seconds)) if duration_seconds else DEFAULT_PLANNED_DURATION_SECONDS
-        except ValueError, TypeError:
-            duration_int = DEFAULT_PLANNED_DURATION_SECONDS
+        duration_int = _video_duration_seconds(duration_seconds)
 
         if self._video_backend is None:
             raise RuntimeError("video_backend not configured")
@@ -1804,28 +1813,16 @@ class MediaGenerator:
         _collect_result_warnings(warnings, result)
         draft_output = getattr(result, "draft_output", None)
         if draft_output is not None and draft_binding is not None and draft_upgrade_request is None:
-            from lib.artifacts.video_draft import VIDEO_STAGE_METADATA_KEY, build_draft_stage_metadata
-
-            submitted_base = (
-                draft_binding.base_url
-                or submitted_base_url
-                or getattr(self._video_backend, "_base_url", None)
-                or getattr(self._video_backend, "base_url", None)
-            )
-            stage_meta = build_draft_stage_metadata(
-                draft_output=draft_output,
-                provider_id=draft_binding.provider_id,
-                endpoint_key=draft_binding.endpoint_key,
-                provider_model_id=draft_binding.provider_model_id,
-                backend_model_id=draft_binding.backend_model_id,
-                submitted_base_url=str(submitted_base or ""),
-                cred_fingerprint=draft_binding.credential_fingerprint,
+            _merge_draft_metadata(
+                version_metadata,
+                draft_output,
+                draft_binding,
+                backend=self._video_backend,
+                submitted_base_url=submitted_base_url,
                 duration_seconds=result.duration_seconds or duration_int,
                 aspect_ratio=aspect_ratio,
                 generate_audio=effective_generate_audio,
-                ttl_hours=draft_binding.ttl_hours,
             )
-            version_metadata[VIDEO_STAGE_METADATA_KEY] = stage_meta.model_dump(mode="json")
 
         if api_call_id is not None:
             from lib.backends.video_backends.registry import backend_metered_upgrade_usage
