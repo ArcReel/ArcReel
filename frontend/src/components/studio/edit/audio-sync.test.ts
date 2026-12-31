@@ -79,7 +79,7 @@ describe("syncAudio", () => {
     expect(syncAudio(NARRATION, 5.5, true, pausedAt(0))).toEqual({
       play: true,
       seekTo: 1.5,
-      playbackRate: 1,
+      rateNudge: 0,
       volume: 1,
     });
   });
@@ -92,7 +92,7 @@ describe("syncAudio", () => {
     expect(syncAudio(BGM, 6, true, playingAt(14.02))).toEqual({
       play: true,
       seekTo: null,
-      playbackRate: 1,
+      rateNudge: 0,
       volume: 0.25,
     });
   });
@@ -102,21 +102,30 @@ describe("syncAudio", () => {
     const behind = syncAudio(NARRATION, 6, true, playingAt(1.95));
 
     expect(ahead.seekTo).toBeNull();
-    expect(ahead.playbackRate).toBeCloseTo(0.95);
-    expect(behind.playbackRate).toBeCloseTo(1.05);
+    expect(ahead.rateNudge).toBeCloseTo(-0.05);
+    expect(behind.rateNudge).toBeCloseTo(0.05);
+  });
+
+  it("uses wall-clock drift for the deadband, relative nudge and reseek threshold", () => {
+    const atDoubleSpeed = (time: number) => syncAudio(BGM, 6, true, playingAt(time), false, 2);
+    expect(atDoubleSpeed(14.05)).toMatchObject({ rateNudge: 0, seekTo: null });
+    expect(atDoubleSpeed(14.1).rateNudge).toBeCloseTo(-0.05);
+    expect(atDoubleSpeed(13.6)).toMatchObject({ rateNudge: MAX_RATE_NUDGE, seekTo: null });
+    expect(atDoubleSpeed(14.51)).toMatchObject({ rateNudge: 0, seekTo: 14 });
+    expect(syncAudio(BGM, 6, true, playingAt(14.13), false, 0.5)).toMatchObject({ rateNudge: 0, seekTo: 14 });
   });
 
   it("caps the speed nudge", () => {
     const directive = syncAudio(NARRATION, 6, true, playingAt(2 + DRIFT_RESEEK - 0.01));
 
-    expect(directive.playbackRate).toBeCloseTo(1 - MAX_RATE_NUDGE);
+    expect(directive.rateNudge).toBeCloseTo(-MAX_RATE_NUDGE);
   });
 
   it("jumps when the drift is too large to catch up smoothly", () => {
     expect(syncAudio(NARRATION, 6, true, playingAt(2.5))).toEqual({
       play: true,
       seekTo: 2,
-      playbackRate: 1,
+      rateNudge: 0,
       volume: 1,
     });
   });
@@ -132,7 +141,7 @@ describe("syncAudio", () => {
     expect(syncAudio(NARRATION, 6, false, playingAt(2))).toEqual({
       play: false,
       seekTo: null,
-      playbackRate: 1,
+      rateNudge: 0,
       volume: 0,
     });
     expect(syncAudio(NARRATION, 6, false, pausedAt(1.2))).toMatchObject({ play: false, seekTo: 2 });
@@ -142,7 +151,7 @@ describe("syncAudio", () => {
     expect(syncAudio(NARRATION, 9, true, playingAt(5))).toEqual({
       play: false,
       seekTo: null,
-      playbackRate: 1,
+      rateNudge: 0,
       volume: 0,
     });
     expect(syncAudio(NARRATION, 4 - AUDIO_LOOKAHEAD - 0.1, true, pausedAt(3)).seekTo).toBeNull();
@@ -153,7 +162,7 @@ describe("syncAudio", () => {
   it("holds audio that ran out before its placement ends instead of replaying it from the start", () => {
     const ended = { currentTime: 4.98, paused: true, seeking: false, ended: true };
 
-    expect(syncAudio(NARRATION, 8.99, true, ended)).toEqual({ play: false, seekTo: null, playbackRate: 1, volume: 0 });
+    expect(syncAudio(NARRATION, 8.99, true, ended)).toEqual({ play: false, seekTo: null, rateNudge: 0, volume: 0 });
     expect(syncAudio(NARRATION, 6, true, ended)).toMatchObject({ play: true, seekTo: 2 });
   });
 
@@ -163,7 +172,7 @@ describe("syncAudio", () => {
     const directive = syncAudio(longBgm, 60, true, playingAt(10 + 60 - 0.2));
 
     expect(directive.seekTo).toBeNull();
-    expect(directive.playbackRate).toBeCloseTo(1 + MAX_RATE_NUDGE);
+    expect(directive.rateNudge).toBeCloseTo(MAX_RATE_NUDGE);
   });
 });
 

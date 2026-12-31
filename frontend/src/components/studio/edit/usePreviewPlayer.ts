@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EditTimelinePreviewMedia } from "@/types/edit-timeline";
 import { audioPreload, DRIFT_RESEEK, mediaWaiting, syncAudio, type AudioPlacement } from "./audio-sync";
+import type { PlaybackRate } from "./playback-rate";
 import { findClipIndex } from "./timeline-search";
 
 /**
@@ -261,6 +262,7 @@ function alignAudio(
   at: number,
   running: boolean,
   explicitSeek: boolean,
+  playbackRate: PlaybackRate = 1,
 ) {
   // 旁白的 audio_path 是版本快照，素材按内容版本锁定。项目文件 URL 已包含素材版本。
   const wanted: { placement: AudioPlacement; key: string; slot: AudioSlot | null }[] = [];
@@ -285,7 +287,7 @@ function alignAudio(
     slot.placementId = placement.id;
     pool.push(slot);
     const { element } = slot;
-    const directive = syncAudio(placement, at, running, element, explicitSeek);
+    const directive = syncAudio(placement, at, running, element, explicitSeek, playbackRate);
     // HTMLMediaElement.volume tops out at unity. Preserve boosts on normalized music.
     if (context?.state === "running" && placement.volume > 1 && !slot.gain) {
       slot.gain = context.createGain();
@@ -295,7 +297,8 @@ function alignAudio(
     }
     if (slot.gain) slot.gain.gain.value = directive.volume;
     element.volume = slot.gain ? 1 : Math.min(1, directive.volume);
-    element.playbackRate = directive.playbackRate;
+    const rate = playbackRate * (1 + directive.rateNudge);
+    if (Math.abs(element.playbackRate - rate) > 1e-3) element.playbackRate = rate;
     if (directive.seekTo !== null) element.currentTime = directive.seekTo;
     if (directive.play) start(slot);
     else silence(slot);

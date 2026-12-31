@@ -1,5 +1,6 @@
 
 import type { EditTimelinePreviewMedia } from "@/types/edit-timeline";
+import type { PlaybackRate } from "./playback-rate";
 
 /** 预览里一段要出声的音频：旁白或 音频，时间为秒，按服务端时间安排换算。 */
 export interface AudioPlacement {
@@ -51,7 +52,7 @@ export interface AudioElementState {
 export interface AudioDirective {
   play: boolean;
   seekTo: number | null;
-  playbackRate: number;
+  rateNudge: number;
   volume: number;
 }
 
@@ -61,34 +62,35 @@ export function syncAudio(
   running: boolean,
   element: AudioElementState,
   explicitSeek = false,
+  playbackRate: PlaybackRate = 1,
 ): AudioDirective {
   const active = t >= placement.start && t < placement.end;
   if (!active) {
     const upcoming = t < placement.start && placement.start - t <= AUDIO_LOOKAHEAD;
-    const misplaced = Math.abs(element.currentTime - placement.sourceIn) > DRIFT_DEADBAND;
+    const misplaced = Math.abs(element.currentTime - placement.sourceIn) > DRIFT_DEADBAND * playbackRate;
     return {
       play: false,
       seekTo: upcoming && misplaced && !element.seeking ? placement.sourceIn : null,
-      playbackRate: 1,
+      rateNudge: 0,
       volume: 0,
     };
   }
   const expected = placement.sourceIn + (t - placement.start);
-  const drift = element.currentTime - expected;
+  const driftSeconds = (element.currentTime - expected) / playbackRate;
   const volume = running ? placementGain(placement, t) : 0;
   // 拖动时以最新落点为准，允许覆盖尚未完成的寻址。普通帧只校正漂移。
   const tolerance = explicitSeek ? 0 : DRIFT_DEADBAND;
-  const outOfSync = Math.abs(drift) > tolerance;
-  if (element.seeking && !explicitSeek) return { play: running, seekTo: null, playbackRate: 1, volume };
-  if (element.ended && expected >= element.currentTime - tolerance) {
-    return { play: false, seekTo: null, playbackRate: 1, volume: 0 };
+  const outOfSync = Math.abs(driftSeconds) > tolerance;
+  if (element.seeking && !explicitSeek) return { play: running, seekTo: null, rateNudge: 0, volume };
+  if (element.ended && driftSeconds <= tolerance) {
+    return { play: false, seekTo: null, rateNudge: 0, volume: 0 };
   }
   if (explicitSeek || !running || element.paused) {
-    return { play: running, seekTo: outOfSync ? expected : null, playbackRate: 1, volume };
+    return { play: running, seekTo: outOfSync ? expected : null, rateNudge: 0, volume };
   }
-  if (Math.abs(drift) > DRIFT_RESEEK) return { play: true, seekTo: expected, playbackRate: 1, volume };
-  const playbackRate = outOfSync ? 1 - clamp(drift * NUDGE_GAIN, -MAX_RATE_NUDGE, MAX_RATE_NUDGE) : 1;
-  return { play: true, seekTo: null, playbackRate, volume };
+  if (Math.abs(driftSeconds) > DRIFT_RESEEK) return { play: true, seekTo: expected, rateNudge: 0, volume };
+  const rateNudge = outOfSync ? -clamp(driftSeconds * NUDGE_GAIN, -MAX_RATE_NUDGE, MAX_RATE_NUDGE) : 0;
+  return { play: true, seekTo: null, rateNudge, volume };
 }
 
 export interface MediaReadiness {
