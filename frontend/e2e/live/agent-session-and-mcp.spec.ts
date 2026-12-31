@@ -1,3 +1,4 @@
+import type { APIResponse } from "@playwright/test";
 import { expect, test } from "./live-fixture.ts";
 import { post } from "./request.ts";
 import { createParser, type EventSourceMessage } from "eventsource-parser";
@@ -5,6 +6,26 @@ import { createParser, type EventSourceMessage } from "eventsource-parser";
 const API = "/api/v1";
 
 test.use({ extraHTTPHeaders: { "Accept-Language": "zh" } });
+
+async function rpcResult(response: APIResponse, id: number) {
+  await expect(response).toBeOK();
+  type Reply = { id?: number; result?: Record<string, unknown> };
+  const messages: Reply[] = [];
+  if (response.headers()["content-type"].startsWith("text/event-stream")) {
+    const parser = createParser({
+      onEvent: ({ data }) => {
+        if (data) messages.push(JSON.parse(data) as Reply);
+      },
+    });
+    parser.feed(await response.text());
+  } else {
+    messages.push(await response.json() as Reply);
+  }
+  const reply = messages.find((message) => message.id === id);
+  expect(reply).toMatchObject({ jsonrpc: "2.0", result: expect.any(Object) });
+  expect(reply).not.toHaveProperty("error");
+  return reply!.result!;
+}
 
 async function readSsePrefix(
   url: string,
@@ -184,7 +205,7 @@ test("remote /mcp rejects anonymous calls, accepts UI-minted API key, writes pro
       },
     },
   });
-  await expect(initResp).toBeOK();
+  await rpcResult(initResp, 1);
   const mcpSessionId = initResp.headers()["mcp-session-id"];
   if (mcpSessionId) {
     mcpHeaders["mcp-session-id"] = mcpSessionId;
@@ -194,8 +215,8 @@ test("remote /mcp rejects anonymous calls, accepts UI-minted API key, writes pro
     headers: mcpHeaders,
     data: { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
   });
-  await expect(listResp).toBeOK();
-  expect(await listResp.text()).toContain("memory_save");
+  const list = await rpcResult(listResp, 2);
+  expect(list.tools).toContainEqual(expect.objectContaining({ name: "memory_save" }));
 
   const filename = "remote-mcp-note.md";
   const content = "# Remote MCP\nVerified via real /mcp JSON-RPC call.";
@@ -217,10 +238,9 @@ test("remote /mcp rejects anonymous calls, accepts UI-minted API key, writes pro
       },
     },
   });
-  await expect(callResp).toBeOK();
-  const callBody = await callResp.text();
-  expect(callBody).toContain(filename);
-  expect(callBody).not.toContain('"isError":true');
+  const result = await rpcResult(callResp, 3);
+  expect(result.isError ?? false).toBe(false);
+  expect(JSON.stringify(result)).toContain(filename);
 
   // 4. Verify the written memory appears in the project memory UI after a full page reload.
   await page.goto(`/app/studio/${projectName}/settings?tab=memory`);

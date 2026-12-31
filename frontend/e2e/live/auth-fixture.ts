@@ -5,7 +5,6 @@ import { HEALTH_FETCH_TIMEOUT_MS, type LiveServer, withLiveServer, WORKER_FIXTUR
 interface LiveAuthServer extends LiveServer {
   username: string;
   password: string;
-  tokenSecret: string;
   signExpiredToken: (sub?: string) => string;
 }
 
@@ -37,7 +36,7 @@ export const authTest = base.extend<object, { authServer: LiveAuthServer }>({
         "--auth-token-secret",
         tokenSecret,
       ];
-      await withLiveServer("0", args, async ({ port, baseURL }) => {
+      await withLiveServer("0", args, async ({ baseURL }) => {
         const statusResp = await fetch(`${baseURL}/api/v1/auth/status`, {
           signal: AbortSignal.timeout(HEALTH_FETCH_TIMEOUT_MS),
         });
@@ -51,10 +50,8 @@ export const authTest = base.extend<object, { authServer: LiveAuthServer }>({
 
         await provide({
           baseURL,
-          port,
           username,
           password,
-          tokenSecret,
           signExpiredToken: (sub = username) => {
             const now = Math.floor(Date.now() / 1000);
             return createSignedJwt({ sub, iat: now - 3600, exp: now - 60 }, tokenSecret);

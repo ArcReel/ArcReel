@@ -1,6 +1,7 @@
 import { createReadStream, readFileSync, statSync } from "node:fs";
 import type { APIRequestContext } from "@playwright/test";
 import { expect, test } from "./live-fixture.ts";
+import { expectProjectCharacter } from "./project-character.ts";
 import { post } from "./request.ts";
 
 const API = "/api/v1";
@@ -118,33 +119,10 @@ test("project archive exports a valid ZIP and re-imports with duplicate-ID renam
   await page.reload();
   await expect(page.getByRole("button", { name: characterName, exact: true })).toBeVisible();
 
-  const importedResp = await request.get(`${API}/projects/${importedName}`);
-  await expect(importedResp).toBeOK();
-  const importedBody = (await importedResp.json()) as {
-    project: {
-      title: string;
-      characters: Record<string, { description: string; character_sheet: string }>;
-      episodes: Array<{ episode: number; title: string }>;
-    };
-  };
-  expect(importedBody).toMatchObject({
-    project: {
-      title: projectTitle,
-      characters: {
-        [characterName]: {
-          description: characterDesc,
-          character_sheet: expect.stringMatching(/^characters\//),
-        },
-      },
-      episodes: [expect.objectContaining({ episode: 1, title: "第一集·雨夜书店" })],
-    },
-  });
-  const importedSheetPath = importedBody.project.characters[characterName].character_sheet;
-  const importedSheetResp = await request.get(
-    `${API}/files/${encodeURIComponent(importedName)}/${importedSheetPath.split("/").map(encodeURIComponent).join("/")}`,
+  const imported = await expectProjectCharacter(
+    request, importedName, projectTitle, characterName, characterDesc, sourcePngBytes,
   );
-  await expect(importedSheetResp).toBeOK();
-  expect(Buffer.from(await importedSheetResp.body()).equals(sourcePngBytes)).toBe(true);
+  expect(imported.episodes).toEqual([expect.objectContaining({ episode: 1, title: "第一集·雨夜书店" })]);
 });
 
 test("project-internal trash and whole-project trash support delete, SSE sync, reload readback, and atomic restore", async ({
@@ -243,21 +221,17 @@ test("project-internal trash and whole-project trash support delete, SSE sync, r
 
   // 2. Open project trash tab, reload to verify persistence, restore the character, and verify reload readback.
   const fileSections = page.getByRole("tablist", { name: "文件视图分区" });
-  const initialFileView = page.waitForResponse(
+  const waitForFileView = () => page.waitForResponse(
     (resp) =>
       resp.request().method() === "GET" &&
       new URL(resp.url()).pathname === `${API}/projects/${projectName}/file-view` &&
       resp.status() === 200,
   );
+  const initialFileView = waitForFileView();
   await page.goto(`/app/studio/${projectName}/settings?tab=files`);
   await initialFileView;
   await expect(fileSections).toBeVisible();
-  const reloadedFileView = page.waitForResponse(
-    (resp) =>
-      resp.request().method() === "GET" &&
-      new URL(resp.url()).pathname === `${API}/projects/${projectName}/file-view` &&
-      resp.status() === 200,
-  );
+  const reloadedFileView = waitForFileView();
   await page.reload();
   await reloadedFileView;
   await expect(fileSections).toBeVisible();
@@ -330,29 +304,5 @@ test("project-internal trash and whole-project trash support delete, SSE sync, r
   await page.reload();
   await expect(page.getByRole("button", { name: characterName, exact: true })).toBeVisible();
 
-  const restoredProject = await request.get(`${API}/projects/${projectName}`);
-  await expect(restoredProject).toBeOK();
-  const restoredBody = (await restoredProject.json()) as {
-    project: {
-      title: string;
-      characters: Record<string, { description: string; character_sheet: string }>;
-    };
-  };
-  expect(restoredBody).toMatchObject({
-    project: {
-      title: projectTitle,
-      characters: {
-        [characterName]: {
-          description: characterDesc,
-          character_sheet: expect.stringMatching(/^characters\//),
-        },
-      },
-    },
-  });
-  const restoredSheetPath = restoredBody.project.characters[characterName].character_sheet;
-  const restoredSheetResp = await request.get(
-    `${API}/files/${encodeURIComponent(projectName)}/${restoredSheetPath.split("/").map(encodeURIComponent).join("/")}`,
-  );
-  await expect(restoredSheetResp).toBeOK();
-  expect(Buffer.from(await restoredSheetResp.body()).equals(sourcePngBytes)).toBe(true);
+  await expectProjectCharacter(request, projectName, projectTitle, characterName, characterDesc, sourcePngBytes);
 });
