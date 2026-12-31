@@ -163,8 +163,13 @@ test("custom provider CRUD, real connectivity probe, model discovery, reload rea
   expect((await deleteReply).ok()).toBe(true);
   await expect(page.getByRole("searchbox", { name: "搜索厂商或方案" })).toBeVisible();
 
+  const listReply = page.waitForResponse(
+    (response) => response.request().method() === "GET" && new URL(response.url()).pathname === `${API}/custom-providers`,
+  );
   await page.reload();
-  const listed = (await (await request.get(`${API}/custom-providers`)).json()) as { providers: { id: number }[] };
+  const response = await listReply;
+  expect(response.ok()).toBe(true);
+  const listed = (await response.json()) as { providers: { id: number }[] };
   expect(listed.providers.some((item) => item.id === provider.id)).toBe(false);
 });
 
