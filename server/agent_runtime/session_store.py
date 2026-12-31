@@ -4,7 +4,6 @@ import logging
 from datetime import datetime
 from typing import Any, NamedTuple, cast
 
-from pydantic import ValidationError
 from sqlalchemy import select, update
 
 from arcreel_catalog_core import REASONING_EFFORTS, ReasoningEffort
@@ -36,18 +35,13 @@ def _parse_permission_mode(raw: object) -> PermissionMode:
 
 
 def _parse_context_usage(raw: object) -> ContextUsageSnapshot | None:
-    if isinstance(raw, dict):
-        try:
+    try:
+        if isinstance(raw, dict):
             return ContextUsageSnapshot.model_validate(raw)
-        except ValidationError, ValueError:
-            logger.warning("忽略无法解析的会话 context_usage_json 快照", exc_info=True)
-            return None
-    if isinstance(raw, str) and raw.strip():
-        try:
+        if isinstance(raw, str) and raw.strip():
             return ContextUsageSnapshot.model_validate_json(raw)
-        except ValidationError, ValueError:
-            logger.warning("忽略无法解析的会话 context_usage_json 快照", exc_info=True)
-            return None
+    except ValueError:
+        logger.warning("忽略无法解析的会话 context_usage_json 快照", exc_info=True)
     return None
 
 

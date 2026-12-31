@@ -1,6 +1,7 @@
 import asyncio
 import io
 import logging
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx2
@@ -55,18 +56,18 @@ def remote_projects(tmp_path: Path) -> ProjectManager:
     return manager
 
 
+async def _verify_test_key(token: str):
+    return {"sub": "apikey:test", "via": "apikey"} if token == "arc-valid" else None
+
+
 @pytest.fixture
 def remote_server(remote_projects: ProjectManager):
-
-    async def verify_api_key(token: str):
-        return {"sub": "apikey:test", "via": "apikey"} if token == "arc-valid" else None
-
     services = Services(
         projects=remote_projects,
         capabilities=FakeConfigResolver(image_backend_error=ValueError("image capability unavailable")),
     )
     return build_remote_mcp_server(
-        projects=remote_projects, services=services, token_verifier=ArcApiKeyVerifier(verify_api_key)
+        projects=remote_projects, services=services, token_verifier=ArcApiKeyVerifier(_verify_test_key)
     )
 
 
@@ -106,14 +107,27 @@ def _mounted(server) -> FastAPI:
     return app
 
 
+@asynccontextmanager
+async def _remote_session(
+    app: FastAPI, token: str = "arc-valid", *, base_url: str = "http://localhost", follow_redirects: bool = True
+):
+    async with (
+        httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=app),
+            base_url=base_url,
+            headers={"Authorization": f"Bearer {token}"},
+            follow_redirects=follow_redirects,
+        ) as client,
+        Client(streamable_http_client(f"{base_url}/mcp", http_client=client)) as session,
+    ):
+        yield session
+
+
 async def test_mcp_hosts_publish_the_same_risks(remote_projects, remote_server) -> None:
     app = _mounted(remote_server)
     async with (
         remote_server.session_manager.run(),
-        httpx2.AsyncClient(
-            transport=httpx2.ASGITransport(app=app), headers={"Authorization": "Bearer arc-valid"}
-        ) as http,
-        Client(streamable_http_client("http://127.0.0.1/mcp", http_client=http)) as remote,
+        _remote_session(app, base_url="http://127.0.0.1", follow_redirects=False) as remote,
         session_mcp_client(project_name="demo", data_root=remote_projects.data_root) as session,
     ):
         external = {t.name: t for t in (await remote.list_tools()).tools}
@@ -251,20 +265,7 @@ async def _post_initialize(app: FastAPI, token: str | None = None) -> httpx2.Res
     async with httpx2.AsyncClient(
         transport=httpx2.ASGITransport(app=app), base_url="http://localhost", follow_redirects=True
     ) as client:
-        return await client.post(
-            "/mcp",
-            headers=headers,
-            json={
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "initialize",
-                "params": {
-                    "protocolVersion": "2025-06-18",
-                    "capabilities": {},
-                    "clientInfo": {"name": "test", "version": "1"},
-                },
-            },
-        )
+        return await client.post("/mcp", headers=headers, json=_INITIALIZE_REQUEST)
 
 
 @pytest.mark.parametrize("auth_enabled", ["true", "false"])
@@ -431,13 +432,7 @@ async def test_remote_media_submission_returns_complete_durable_batch_and_dedupe
     app = _mounted(remote_batch_server)
     async with (
         remote_batch_server.session_manager.run(),
-        httpx2.AsyncClient(
-            transport=httpx2.ASGITransport(app=app),
-            base_url="http://localhost",
-            headers={"Authorization": "Bearer arc-valid"},
-            follow_redirects=True,
-        ) as client,
-        Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
+        _remote_session(app) as session,
     ):
         arguments = {
             "project": "demo",
@@ -494,13 +489,7 @@ async def test_remote_asset_batch_keeps_busy_reason_through_terminal_read(remote
     app = _mounted(server)
     async with (
         server.session_manager.run(),
-        httpx2.AsyncClient(
-            transport=httpx2.ASGITransport(app=app),
-            base_url="http://localhost",
-            headers={"Authorization": "Bearer arc-valid"},
-            follow_redirects=True,
-        ) as client,
-        Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
+        _remote_session(app) as session,
     ):
         submitted = await session.call_tool(
             "submit_generation",
@@ -581,15 +570,7 @@ async def test_remote_api_keys_share_the_persisted_single_operator_owner(
     app = _mounted(remote_batch_server)
 
     async def call_as(token: str, tool: str, args: dict[str, object]):
-        async with (
-            httpx2.AsyncClient(
-                transport=httpx2.ASGITransport(app=app),
-                base_url="http://localhost",
-                headers={"Authorization": f"Bearer {token}"},
-                follow_redirects=True,
-            ) as client,
-            Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
-        ):
+        async with _remote_session(app, token) as session:
             return await session.call_tool(tool, args)
 
     async with remote_batch_server.session_manager.run():
@@ -627,10 +608,7 @@ async def test_remote_api_keys_share_the_persisted_single_operator_owner(
 
 
 async def test_remote_mcp_host_initializes_first_request_and_can_restart() -> None:
-    async def verify_api_key(token: str):
-        return {"sub": "apikey:test", "via": "apikey"} if token == "arc-valid" else None
-
-    host = RemoteMCPHost(lambda: build_remote_mcp_server(token_verifier=ArcApiKeyVerifier(verify_api_key)))
+    host = RemoteMCPHost(lambda: build_remote_mcp_server(token_verifier=ArcApiKeyVerifier(_verify_test_key)))
     app = FastAPI()
     mount_remote_mcp(app, host)
 
@@ -656,13 +634,7 @@ async def test_remote_mcp_redacts_unexpected_tool_exception(remote_server, monke
     app = _mounted(remote_server)
     async with (
         remote_server.session_manager.run(),
-        httpx2.AsyncClient(
-            transport=httpx2.ASGITransport(app=app),
-            base_url="http://localhost",
-            headers={"Authorization": "Bearer arc-valid"},
-            follow_redirects=True,
-        ) as client,
-        Client(streamable_http_client("http://localhost/mcp", http_client=client)) as session,
+        _remote_session(app) as session,
     ):
         result = await session.call_tool("get_project_context", {"project": "demo"})
 
@@ -682,10 +654,7 @@ async def test_remote_script_hash_error_points_to_integer_revision(remote_server
     app = _mounted(remote_server)
     async with (
         remote_server.session_manager.run(),
-        httpx2.AsyncClient(
-            transport=httpx2.ASGITransport(app=app), headers={"Authorization": "Bearer arc-valid"}
-        ) as http,
-        Client(streamable_http_client("http://127.0.0.1/mcp", http_client=http)) as remote,
+        _remote_session(app, base_url="http://127.0.0.1", follow_redirects=False) as remote,
     ):
         result = await remote.call_tool(
             "patch_episode_script",
@@ -745,10 +714,7 @@ async def test_pending_items_are_shared_advice_and_never_gate_saves(remote_proje
     app = _mounted(remote_server)
     async with (
         remote_server.session_manager.run(),
-        httpx2.AsyncClient(
-            transport=httpx2.ASGITransport(app=app), headers={"Authorization": "Bearer arc-valid"}
-        ) as http,
-        Client(streamable_http_client("http://127.0.0.1/mcp", http_client=http)) as remote,
+        _remote_session(app, base_url="http://127.0.0.1", follow_redirects=False) as remote,
         session_mcp_client(project_name="demo", data_root=remote_projects.data_root, role="general") as child,
     ):
         for host, args in ((remote, {"project": "demo"}), (child, {})):
@@ -798,14 +764,7 @@ async def test_material_ticket_bound_to_project_and_bearer(remote_projects, remo
         assert (directory / ticket / "upload.wav").is_file()
 
         async def call(token, project, **args):
-            async with (
-                httpx2.AsyncClient(
-                    transport=httpx2.ASGITransport(app=app),
-                    headers={"Authorization": f"Bearer {token}"},
-                    follow_redirects=True,
-                ) as http,
-                Client(streamable_http_client("http://localhost/mcp", http_client=http)) as mcp,
-            ):
+            async with _remote_session(app, token) as mcp:
                 return await mcp.call_tool("import_material", {"project": project, **args})
 
         assert (await call("arc-user-a", "other", upload_ticket=ticket)).is_error

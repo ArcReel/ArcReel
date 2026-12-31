@@ -1,4 +1,3 @@
-from collections import deque
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -83,7 +82,9 @@ async def test_upsert_keeps_only_named_sheets_and_rolls_back_on_failure(ctx, mon
 
 
 @pytest.mark.parametrize("with_video", [False, True])
-async def test_script_patch_keep_is_atomic_and_preserves_video_regeneration(ctx, monkeypatch, with_video):
+async def test_script_patch_keep_is_atomic_and_preserves_video_regeneration(
+    ctx, monkeypatch, with_video, telemetry_events
+):
     pm = ctx.pm
     root = pm.get_project_path("demo")
     path = "storyboards/scene_E1S01.png"
@@ -135,11 +136,10 @@ async def test_script_patch_keep_is_atomic_and_preserves_video_regeneration(ctx,
     def status():
         return episode_shot_status(pm, "demo", 1)["shots"]["E1S01"]
 
-    monkeypatch.setattr(telemetry, "_enabled", True)
-    monkeypatch.setattr(telemetry, "_queue", deque())
+    telemetry._queue.clear()
     first = await edit(image_prompt="细雨")
     assert first.value.success
-    assert [e["properties"] for e in telemetry._queue if e["event"] == "rework_performed"] == [
+    assert telemetry_events("rework_performed") == [
         {
             "action": "basis_keep",
             "source": "session_mcp",

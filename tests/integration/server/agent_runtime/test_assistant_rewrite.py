@@ -1,6 +1,5 @@
 """消息改写编排集成测试：基于 FakeEngineDriver + 真实 SQLite + EventLogStore 的改写、幂等与归档拒写。"""
 
-import asyncio
 from pathlib import Path
 
 import pytest
@@ -13,15 +12,7 @@ from server.agent_runtime.service import AssistantService
 from server.agent_runtime.session_manager import SessionArchivedError
 from server.agent_runtime.session_store import SessionMetaStore
 from tests.fakes import bind_session_factory
-
-
-async def _wait_idle(service: AssistantService, session_id: str) -> None:
-    async with asyncio.timeout(5.0):
-        while True:
-            status = await service.session_manager.get_status(session_id)
-            if status in ("completed", "idle", "interrupted", "error"):
-                return
-            await asyncio.sleep(0.02)
+from tests.integration.server.agent_runtime.test_multi_engine_runtime import _wait_idle
 
 
 @pytest.mark.asyncio

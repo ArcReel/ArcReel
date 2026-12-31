@@ -35,14 +35,16 @@ async def runtime(tmp_path, file_db_factory):
 async def test_explicit_references_reach_agent_but_not_session_title(runtime):
     from lib.project.focus import AssetTarget, ShotTarget
 
-    service, _ = runtime
+    service, driver = runtime
     result = await service.send_or_create(
         "demo",
         "Make it rain",
         references=[ShotTarget(episode_id=2, shot_id="B02"), AssetTarget(asset_type="prop", asset_id="Umbrella")],
     )
     assert (await service.meta_store.get(result["session_id"])).title == "Make it rain"
-    assert result["entry"]["content"][0]["text"] == "Make it rain\n@episode/2/shot/B02\n@prop/Umbrella"
+    expected = "Make it rain\n@episode/2/shot/B02\n@prop/Umbrella"
+    assert result["entry"]["content"][0]["text"] == expected
+    assert driver.handles[-1].sent_messages[-1]["content"] == expected
 
 
 async def test_compact_ignores_draft_references(runtime):

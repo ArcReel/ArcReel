@@ -73,7 +73,7 @@ def snapshot_from_sdk_context_usage(
 
     raw_model = raw.get("model")
     model = raw_model.strip() if isinstance(raw_model, str) and raw_model.strip() else fallback_model
-    percentage = round(min(max(raw_percentage, 0.0), 100.0), 2)
+    percentage = round(min(raw_percentage, 100.0), 2)
     return ContextUsageSnapshot(
         source="sdk_context_usage",
         model=model,
@@ -178,18 +178,10 @@ class ContextUsageTracker:
         """按回退口径原子生成当前快照；尚无主对话调用输入时返回 ``None``。"""
         if self._latest_main_message_id is None:
             return None
-        record = self._main_requests.get(self._latest_main_message_id)
-        if record is None:
-            return None
-        model, tokens = record
+        model, tokens = self._main_requests[self._latest_main_message_id]
         used_tokens = tokens.total_input
-        if used_tokens <= 0:
-            return None
-
         max_tokens = self._resolve_context_window(model)
-        percentage = (
-            round(min(max((used_tokens / max_tokens) * 100.0, 0.0), 100.0), 2) if max_tokens is not None else None
-        )
+        percentage = round(min((used_tokens / max_tokens) * 100.0, 100.0), 2) if max_tokens is not None else None
         return ContextUsageSnapshot(
             source="main_turn_fallback",
             model=model,
@@ -202,7 +194,7 @@ class ContextUsageTracker:
     def _resolve_context_window(self, model: str) -> int | None:
         key = self._model_key(model)
         sdk_window = self._sdk_context_windows.get(key)
-        if sdk_window is not None and sdk_window > 0:
+        if sdk_window is not None:
             return sdk_window
         entry = self._find_catalog_entry(model)
         if entry is not None and entry.context_length is not None and entry.context_length > 0:

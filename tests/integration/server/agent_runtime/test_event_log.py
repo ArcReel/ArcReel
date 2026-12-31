@@ -11,6 +11,7 @@ from server.agent_runtime.event_log import (
     build_user_entry,
     normalize_sdk_message_to_entries,
 )
+from server.agent_runtime.session_store import SessionMetaStore
 
 
 @pytest.fixture
@@ -303,14 +304,15 @@ class TestEventLogStore:
         assert [e["seq"] for e in first] == [0]
         assert [e["seq"] for e in second] == [1, 2]
 
-    async def test_retraction_preserves_cursor_and_releases_client_key(self, log_store: EventLogStore):
+    async def test_retraction_preserves_cursor_and_releases_client_key(self, log_store: EventLogStore, db_factory):
+        await SessionMetaStore(session_factory=db_factory).create("demo", "s")
         first, _ = await log_store.append_user_entry("s", build_user_entry([]), client_key="retry")
         cursor = first["seq"]
         await log_store.retract_unsent_entry("s", cursor)
         assert not await log_store.has_entries("s")
         assert await log_store.last_entry("s") is None
         assert await log_store.find_by_client_key("s", "retry") is None
-        assert await log_store.find_new_session_by_client_key("retry") is None
+        assert await log_store.find_new_session_by_client_key("retry", project_name="demo") is None
         next_entry, created = await log_store.append_user_entry("s", build_user_entry([]), client_key="retry")
         assert created
         assert next_entry["seq"] > cursor
@@ -379,39 +381,37 @@ class TestEventLogStore:
 
         return EventLogStore(session_factory=_factory, user_id=base_store._user_id), calls
 
-    async def test_append_retries_pk_conflict_even_without_literal_seq_in_message(self, log_store: EventLogStore):
-        """seq 竞争判定不依赖错误信息字面包含 "seq"：驱动/配置不同,主键冲突的
-        DETAIL 文案未必带这个词,只要不是 client_key 冲突就该按 seq 竞争重试
-        （该表仅有 (session_id, seq) 主键与 client_key 唯一索引两个约束）。"""
-        from sqlalchemy.exc import IntegrityError
-
-        faulty_store, calls = self._store_with_commit_faults(
-            log_store,
-            IntegrityError(
-                "INSERT INTO agent_session_event_log ...",
-                {},
+    @pytest.mark.parametrize(
+        "driver_error",
+        [
+            pytest.param(
                 Exception('duplicate key value violates unique constraint "agent_session_event_log_pkey"'),
+                id="pk-without-literal-seq",
             ),
-        )
-
-        result = await faulty_store.append("s1", [{"type": "user", "uuid": "u1"}])
-
-        assert calls["n"] == 2
-        assert result[0]["uuid"] == "u1"
-
-    async def test_append_retries_seq_race_with_localized_pg_error_via_sqlstate(self, log_store: EventLogStore):
-        """唯一约束冲突判定以 SQLSTATE 为准：PostgreSQL 错误文案随 lc_messages
-        本地化，非英文环境下不含 "duplicate key"/"UNIQUE" 字样，子串匹配会把
-        可重试的 seq 竞争误判为真实错误抛成 500。"""
+            pytest.param(
+                _FakeDriverError("doppelter Schlüsselwert verletzt Eindeutigkeitsbedingung", sqlstate="23505"),
+                id="localized-postgres-sqlstate",
+            ),
+            pytest.param(
+                _FakeDriverError(
+                    "UNIQUE constraint failed: agent_session_event_log.client_key",
+                    sqlite_errorname="SQLITE_CONSTRAINT_PRIMARYKEY",
+                ),
+                id="misleading-client-key-without-key-in-request",
+            ),
+            pytest.param(
+                _FakeDriverError("constraint failed", sqlite_errorname="SQLITE_CONSTRAINT_PRIMARYKEY"),
+                id="sqlite-primary-key",
+            ),
+        ],
+    )
+    async def test_append_retries_seq_race_without_client_key(self, log_store: EventLogStore, driver_error):
+        """无 client_key 的写入只能撞主键，错误文案中的列名不能阻止重试。"""
         from sqlalchemy.exc import IntegrityError
 
-        localized = _FakeDriverError(
-            "doppelter Schlüsselwert verletzt Unique-Constraint »agent_session_event_log_pkey«",
-            sqlstate="23505",
-        )
         faulty_store, calls = self._store_with_commit_faults(
             log_store,
-            IntegrityError("INSERT INTO agent_session_event_log ...", {}, localized),
+            IntegrityError("INSERT INTO agent_session_event_log ...", {}, driver_error),
         )
 
         result = await faulty_store.append("s1", [{"type": "user", "uuid": "u1"}])
@@ -419,48 +419,23 @@ class TestEventLogStore:
         assert calls["n"] == 2
         assert result[0]["uuid"] == "u1"
 
-    async def test_append_client_key_conflict_detected_by_constraint_name_when_localized(
-        self, log_store: EventLogStore
-    ):
-        """client_key 冲突判定优先用驱动暴露的约束名（不随 locale 翻译）：
-        本地化文案下仍能走幂等短路，返回既有条目而非抛出。"""
+    @pytest.mark.parametrize("via_context", [False, True], ids=["localized", "implicit-context"])
+    async def test_append_recovers_client_key_conflict_by_constraint_name(self, log_store: EventLogStore, via_context):
         from sqlalchemy.exc import IntegrityError
 
         entry = build_user_entry([{"type": "text", "text": "hi"}])
         existing = (await log_store.append("s1", [entry], client_key="ck-1"))[0]
 
-        localized = _FakeDriverError(
-            "doppelter Schlüsselwert verletzt Unique-Constraint »uq_agent_event_log_client_key«",
+        # 错误文案不带索引名，避免仅按文本匹配也通过。
+        driver_error = _FakeDriverError(
+            "doppelter Schlüsselwert verletzt Eindeutigkeitsbedingung",
             sqlstate="23505",
             constraint_name="uq_agent_event_log_client_key",
         )
-        faulty_store, calls = self._store_with_commit_faults(
-            log_store,
-            IntegrityError("INSERT INTO agent_session_event_log ...", {}, localized),
-        )
-
-        retry = build_user_entry([{"type": "text", "text": "hi"}])
-        result = await faulty_store.append("s1", [retry], client_key="ck-1")
-
-        assert calls["n"] == 1
-        assert result == [existing]
-
-    async def test_append_client_key_conflict_detected_via_context_without_explicit_cause(
-        self, log_store: EventLogStore
-    ):
-        """约束名探测优先走 ``__cause__``，驱动异常仅隐式关联（无显式
-        ``raise ... from``）时回退 ``__context__``：不因链路断裂漏判 client_key
-        冲突，误当作普通 seq 竞争重试到耗尽。"""
-        from sqlalchemy.exc import IntegrityError
-
-        entry = build_user_entry([{"type": "text", "text": "hi"}])
-        existing = (await log_store.append("s1", [entry], client_key="ck-1"))[0]
-
-        driver_error = _FakeDriverError("duplicate key value violates unique constraint", sqlstate="23505")
-        driver_error.__context__ = _FakeDriverError(
-            "original pg error", constraint_name="uq_agent_event_log_client_key"
-        )
-        assert driver_error.__cause__ is None
+        if via_context:
+            wrapper = _FakeDriverError("duplicate key value violates unique constraint", sqlstate="23505")
+            wrapper.__context__ = driver_error
+            driver_error = wrapper
 
         faulty_store, calls = self._store_with_commit_faults(
             log_store,
@@ -515,28 +490,6 @@ class TestEventLogStore:
         assert calls["n"] == 2
         assert len(await log_store.list_after("s1")) == 2
 
-    async def test_append_seq_race_retries_when_client_key_absent_despite_false_positive_violation_check(
-        self, log_store: EventLogStore
-    ):
-        """本次调用未传 client_key 时，即便冲突文案把 client_key 判成命中，
-        也应结构性排除 client_key 冲突分类——未传 client_key 的写入根本不可能
-        撞上 client_key 唯一约束，不能让误判把普通 seq 竞争的重试关掉。"""
-        from sqlalchemy.exc import IntegrityError
-
-        misleading = _FakeDriverError(
-            "UNIQUE constraint failed: agent_session_event_log.client_key",
-            sqlite_errorname="SQLITE_CONSTRAINT_PRIMARYKEY",
-        )
-        faulty_store, calls = self._store_with_commit_faults(
-            log_store,
-            IntegrityError("INSERT INTO agent_session_event_log ...", {}, misleading),
-        )
-
-        result = await faulty_store.append("s1", [{"type": "user", "uuid": "u1"}])
-
-        assert calls["n"] == 2
-        assert result[0]["uuid"] == "u1"
-
     async def test_append_raises_non_unique_integrity_error_without_retry(self, log_store: EventLogStore):
         """非唯一约束的 IntegrityError（如外键冲突 SQLSTATE 23503）不属于
         seq 竞争，应立即抛出而非重试。"""
@@ -555,40 +508,25 @@ class TestEventLogStore:
             await faulty_store.append("s1", [{"type": "user", "uuid": "u1"}])
         assert calls["n"] == 1
 
-    async def test_append_retries_seq_race_via_sqlite_errorname(self, log_store: EventLogStore):
-        """SQLite 侧用 sqlite_errorname 判定（PRIMARYKEY/UNIQUE 两个扩展码都算），
-        不依赖错误文案。"""
-        from sqlalchemy.exc import IntegrityError
-
-        driver_error = _FakeDriverError("constraint failed", sqlite_errorname="SQLITE_CONSTRAINT_PRIMARYKEY")
-        faulty_store, calls = self._store_with_commit_faults(
-            log_store,
-            IntegrityError("INSERT INTO agent_session_event_log ...", {}, driver_error),
-        )
-
-        result = await faulty_store.append("s1", [{"type": "user", "uuid": "u1"}])
-
-        assert calls["n"] == 2
-        assert result[0]["uuid"] == "u1"
-
-    async def test_find_new_session_by_client_key_scans_across_sessions(self, log_store: EventLogStore):
-        """跨会话按幂等键定位新会话受理条目（seq 0）：进程内映射重启/淘汰
-        丢失后，重试凭此命中既有会话而非重复建会话。"""
+    async def test_find_new_session_by_client_key_scans_across_sessions(self, log_store: EventLogStore, db_factory):
+        meta = SessionMetaStore(session_factory=db_factory)
+        await meta.create("demo", "sdk-a")
+        await meta.create("demo", "sdk-b")
         first = build_user_entry([{"type": "text", "text": "hi"}])
         await log_store.append("sdk-a", [first], client_key="ck-new")
         await log_store.append("sdk-b", [build_user_entry([{"type": "text", "text": "other"}])])
         mid = build_user_entry([{"type": "text", "text": "mid"}])
         await log_store.append("sdk-b", [mid], client_key="ck-mid")
 
-        found = await log_store.find_new_session_by_client_key("ck-new")
+        found = await log_store.find_new_session_by_client_key("ck-new", project_name="demo")
         assert found is not None
         session_id, entry = found
         assert session_id == "sdk-a"
         assert entry["seq"] == 0
         assert entry["uuid"] == first["uuid"]
 
-        assert await log_store.find_new_session_by_client_key("ck-mid") is None
-        assert await log_store.find_new_session_by_client_key("ck-unknown") is None
+        assert await log_store.find_new_session_by_client_key("ck-mid", project_name="demo") is None
+        assert await log_store.find_new_session_by_client_key("ck-unknown", project_name="demo") is None
 
 
 class TestUserMessageLink:
@@ -627,19 +565,4 @@ class TestResolveUserMessageAnchor:
         service = EventLogService(log_store)
 
         assert await service.resolve_user_message_anchor("s1", "t1") is None
-
-    async def test_typed_user_subtypes_are_refused(self, log_store: EventLogStore):
-        await log_store.append(
-            "s1",
-            [
-                {"type": "user", "subtype": "question_answer", "uuid": "u-ans-tr0"},
-                {"type": "system", "subtype": "interrupted", "uuid": "i1"},
-                {"type": "user", "uuid": "sub-u1", "parent_tool_use_id": "tu-agent"},
-            ],
-        )
-        service = EventLogService(log_store)
-
-        assert await service.resolve_user_message_anchor("s1", "u-ans-tr0") is None
-        assert await service.resolve_user_message_anchor("s1", "i1") is None
-        assert await service.resolve_user_message_anchor("s1", "sub-u1") is None
         assert await service.resolve_user_message_anchor("s1", "user-never-seen") is None

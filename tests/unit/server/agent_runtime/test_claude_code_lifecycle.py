@@ -73,6 +73,13 @@ async def test_expired_login_reaped_and_removed_without_polling(monkeypatch):
         await driver.poll_oauth_login(login.login_id)
 
 
+async def _emit_account_limit(proc: CliProcess, handle: ClaudeCodeSessionHandle) -> None:
+    proc.emit(type="rate_limit_event", rate_limit_info={"rateLimitType": "5h", "status": "allowed"})
+    proc.emit(type="system", subtype="session_state_changed", state="idle")
+    async with asyncio.timeout(3):
+        assert (await anext(handle.events()))["state"] == "idle"
+
+
 async def test_account_limit_cache_is_scoped_to_requested_identity(monkeypatch, tmp_path):
     driver = ClaudeCodeDriver(default_cli_path=sys.executable)
     email = "b@example.test"
@@ -98,10 +105,7 @@ async def test_account_limit_cache_is_scoped_to_requested_identity(monkeypatch, 
     )
     try:
         await handle.start()
-        proc.emit(type="rate_limit_event", rate_limit_info={"rateLimitType": "5h", "status": "allowed"})
-        proc.emit(type="system", subtype="session_state_changed", state="idle")
-        async with asyncio.timeout(3):
-            await anext(handle.events())
+        await _emit_account_limit(proc, handle)
         assert await driver.get_account_limits(account_ref="A") == []
         (window,) = await driver.get_account_limits()
         assert (window.account_ref, window.window_id) == (account, "5h")
@@ -132,10 +136,7 @@ async def test_limits_use_verified_account_when_initialize_omits_identity(monkey
     try:
         await handle.start()
         assert handle.account_ref is None
-        proc.emit(type="rate_limit_event", rate_limit_info={"rateLimitType": "5h", "status": "allowed"})
-        proc.emit(type="system", subtype="session_state_changed", state="idle")
-        async with asyncio.timeout(3):
-            await anext(handle.events())
+        await _emit_account_limit(proc, handle)
         windows = await driver.get_account_limits(account_ref="acct-a")
         assert [(w.account_ref, w.window_id) for w in windows] == ([("acct-a", "5h")] if verified else [])
     finally:

@@ -213,3 +213,20 @@ async def test_acp_only_offers_reported_safe_commands(workspace, tmp_path):
     )
     (compact,) = [r for r in await discovery.snapshot("demo", agent) if r["kind"] == "command"]
     assert (compact["name"], compact["argument_hint"]) == ("compact", "[focus]")
+
+
+async def test_skill_at_scan_limit_is_still_read(workspace, tmp_path, monkeypatch):
+    discovery, _ = workspace
+    config = tmp_path / "instance"
+    root = config / "skills"
+    write_skill(root, "inspect")
+    original_iterdir = Path.iterdir
+
+    def iterdir(path):
+        if path == root:
+            return iter([root / "inspect", *([root / ".ignored"] * 9999)])
+        return original_iterdir(path)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    agent = Agent(id=1, engine_kind="claude_code", state_dir=str(config))
+    assert "inspect" in {row["name"] for row in await discovery.snapshot("demo", agent)}

@@ -23,7 +23,6 @@ async def test_install_update_and_failed_verification_keep_last_good_release(tmp
     manager = CliLifecycleManager(data_root=root)
     monkeypatch.delenv(cli_installer.get_engine_cli_spec(engine).env_path_var, raising=False)
     original = cli_installer._run
-    version = "1.0"
     monkeypatch.setenv("ANTHROPIC_API_KEY", "never-inherit")
     monkeypatch.delenv("USER", raising=False)
     monkeypatch.delenv("TMPDIR", raising=False)
@@ -296,11 +295,6 @@ async def test_pi_proxy_prefix_falls_back_to_direct_github_and_records_update_ch
     tampered_archive = build_archive_bytes(b"#!/bin/sh\necho tampered\n")
     official_digest = hashlib.sha256(official_archive).hexdigest()
 
-    def write_file(path: os.PathLike[str], data: bytes) -> None:
-        from pathlib import Path
-
-        Path(path).write_bytes(data)
-
     async def download(home, *argv, **kwargs):
         if argv[0] != "curl":
             return await original(home, *argv, **kwargs)
@@ -308,10 +302,10 @@ async def test_pi_proxy_prefix_falls_back_to_direct_github_and_records_update_ch
         filename = argv[-2]
         attempted_urls.append(url)
         if filename == "SHA256SUMS":
-            await asyncio.to_thread(write_file, home / filename, f"{official_digest}  {asset}\n".encode())
+            await asyncio.to_thread((home / filename).write_bytes, f"{official_digest}  {asset}\n".encode())
             return True
         payload = tampered_archive if url.startswith("https://mirror.example/") else official_archive
-        await asyncio.to_thread(write_file, home / filename, payload)
+        await asyncio.to_thread((home / filename).write_bytes, payload)
         return True
 
     monkeypatch.setattr(cli_installer, "_run", download)
@@ -339,7 +333,7 @@ async def test_pi_proxy_prefix_falls_back_to_direct_github_and_records_update_ch
             kwargs["job"].detail = "curl: (22) 502 Bad Gateway"
             return False
         data = f"{official_digest}  {asset}\n".encode() if filename == "SHA256SUMS" else official_archive
-        await asyncio.to_thread(write_file, home / filename, data)
+        await asyncio.to_thread((home / filename).write_bytes, data)
         return True
 
     monkeypatch.setattr(cli_installer, "_run", mirror_down_then_github_ok)
@@ -356,28 +350,18 @@ async def test_pi_proxy_prefix_falls_back_to_direct_github_and_records_update_ch
 
 
 async def test_system_proxy_passes_into_installer_and_falls_back_to_direct_on_proxy_failure(tmp_path, monkeypatch):
-    for key in (
-        "HTTP_PROXY",
-        "HTTPS_PROXY",
-        "ALL_PROXY",
-        "http_proxy",
-        "https_proxy",
-        "all_proxy",
-        "ARCREEL_CLI_PROXY",
-    ):
-        monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(
         cli_installer,
         "resolve_cli_proxy_env",
         lambda: ({"https_proxy": "socks5h://127.0.0.1:7890", "HTTPS_PROXY": "socks5h://127.0.0.1:7890"}, True),
     )
-    seen_proxies: list[str | None] = []
+    seen_proxies = []
     original = cli_installer._run
 
     async def fake_run(home, *argv, **kwargs):
         proxy_env = kwargs.get("proxy_env")
         if argv[0] == "curl":
-            seen_proxies.append((proxy_env or {}).get("https_proxy"))
+            seen_proxies.append(proxy_env)
             if proxy_env:
                 kwargs["job"].detail = "curl: (7) proxy failed"
                 return False
@@ -394,4 +378,6 @@ async def test_system_proxy_passes_into_installer_and_falls_back_to_direct_on_pr
     assert job.phase == "completed"
     assert job.error is None
     assert job.detail is None
-    assert seen_proxies == ["socks5h://127.0.0.1:7890", None]
+    proxied, direct = seen_proxies
+    assert proxied["https_proxy"] == "socks5h://127.0.0.1:7890"
+    assert direct == {}

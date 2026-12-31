@@ -3,7 +3,7 @@
 - 流内请求：用量取自 ``AssistantMessage.usage``，按 ``message_id`` 去重（部分消息流下同一请求会出现多帧，
   同一项取各帧的最大值），子智能体的请求（带 ``parent_tool_use_id``）一并计入。usage 一律按 Anthropic 口径解读：
   ``input_tokens`` 不含缓存；缓存写取 ``cache_creation`` 的 5 分钟与 1 小时拆分，只有合计时全部按 5 分钟档计。
-- 流外调用：每轮结束时，用本轮 ``model_usage`` 相对差分基线的增量，按模型减去流内各请求的合计；差额为正的
+- 流外调用：每轮结束时，用本轮 ``model_usage`` 相对差分基线的增量，按模型减去自上次累计值以来已计的流内请求合计；差额为正的
   各项合成一次请求。
 - 差分基线按会话维护：新会话从零开始；恢复会话时以恢复后第一条结果为起点，这一轮不计差额；会话重置时清零；
   某个模型的累计值回落时，把本轮值当作这个模型的单轮值。
@@ -114,17 +114,12 @@ def _model_usage_tokens(entry: Mapping[str, Any]) -> RequestTokens:
     )
 
 
-def _parse_model_usage(raw: object) -> dict[str, RequestTokens] | None:
-    if not isinstance(raw, Mapping):
-        return None
-    return {str(name): _model_usage_tokens(entry) for name, entry in raw.items() if name and isinstance(entry, Mapping)}
-
-
 class TurnUsageMeter:
     """一个会话连接的用量计量。``resumed`` 为真表示恢复会话的冷启动：CLI 的累计值带着此前的花费。"""
 
     def __init__(self, *, resumed: bool) -> None:
-        self._baseline: dict[str, RequestTokens] | None = None if resumed else {}
+        self._baseline: dict[object, RequestTokens] | None = None if resumed else {}
+        self._streamed_since_report: dict[object, RequestTokens] = {}
         self._pending: dict[str, tuple[str, RequestTokens]] = {}
         self._settled: set[str] = set()
         self._model_keys: dict[str, object] = {}
@@ -134,6 +129,7 @@ class TurnUsageMeter:
         msg_type = msg.get("type")
         if msg_type == "conversation_reset":
             self._baseline = {}
+            self._streamed_since_report.clear()
             return
         if msg_type != "assistant":
             return
@@ -151,20 +147,38 @@ class TurnUsageMeter:
     def close_turn(self, model_usage: object) -> list[ModelTurnUsage]:
         """一轮结束：返回本轮每个有用量的模型各次请求的用量，并把差分基线推进到本轮的累计值。
 
-        ``model_usage`` 取本轮 result 的同名字段；没有这个字段时不计差额，基线保持不变。
+        ``model_usage`` 取本轮 result 的同名字段；模型缺报时保留基线，已计的流内用量留到下次报告抵扣。
         """
         groups: dict[object, tuple[str, list[RequestTokens]]] = {}
         for model, tokens in self._pending.values():
-            groups.setdefault(self._model_key(model), (model, []))[1].append(tokens)
+            key = self._model_key(model)
+            groups.setdefault(key, (model, []))[1].append(tokens)
+            self._streamed_since_report[key] = self._streamed_since_report.get(key, _ZERO) + tokens
         self._settled.update(self._pending)
         self._pending.clear()
 
-        current = _parse_model_usage(model_usage)
-        if current is not None:
-            if self._baseline is not None:
-                for name, total in current.items():
-                    self._add_gap(groups, name, self._turn_delta(name, total, self._baseline.get(name, _ZERO)))
-            self._baseline = current
+        current = self._cumulative_totals(model_usage)
+        if current and self._baseline is None:
+            # 冷恢复首份报告可能包含历史用量，只建立基线。缺报的模型仍保留已计用量。
+            self._baseline = {key: total for key, (_, total) in current.items()}
+            for key in current:
+                self._streamed_since_report.pop(key, None)
+        elif self._baseline is not None:
+            for key, (name, total) in current.items():
+                baseline = self._baseline.get(key, _ZERO)
+                streamed = self._streamed_since_report.pop(key, _ZERO)
+                if not total.covers(baseline):
+                    logger.info("Agent model_usage 的累计值回落，本轮值按单轮值计 model=%s", name)
+                    baseline = _ZERO
+                    streamed = sum(groups.get(key, (name, []))[1], _ZERO)
+                # 累计报告只有缓存写入合计，抵扣时也按合计计算。
+                streamed = replace(
+                    streamed, cache_write_5m=streamed.cache_write_5m + streamed.cache_write_1h, cache_write_1h=0
+                )
+                gap = total.surplus_over(baseline + streamed)
+                if not gap.is_empty:
+                    groups.setdefault(key, (name, []))[1].append(gap)
+                self._baseline[key] = total
 
         return [
             ModelTurnUsage(model=model, requests=tuple(requests))
@@ -172,24 +186,16 @@ class TurnUsageMeter:
             if any(not request.is_empty for request in requests)
         ]
 
-    def _add_gap(self, groups: dict[object, tuple[str, list[RequestTokens]]], name: str, delta: RequestTokens) -> None:
-        key = self._model_key(name)
-        model, requests = groups.get(key, (name, []))
-        streamed = _ZERO
-        for request in requests:
-            streamed += request
-        streamed = replace(streamed, cache_write_5m=streamed.cache_write_5m + streamed.cache_write_1h, cache_write_1h=0)
-        gap = delta.surplus_over(streamed)
-        if gap.is_empty:
-            return
-        groups[key] = (model, [*requests, gap])
-
-    @staticmethod
-    def _turn_delta(name: str, total: RequestTokens, baseline: RequestTokens) -> RequestTokens:
-        if total.covers(baseline):
-            return total.surplus_over(baseline)
-        logger.info("Agent model_usage 的累计值回落，本轮值按单轮值计 model=%s", name)
-        return total
+    def _cumulative_totals(self, raw: object) -> dict[object, tuple[str, RequestTokens]]:
+        """累计值也按流内请求的同一模型标识归组，保留首次出现的原名。"""
+        totals: dict[object, tuple[str, RequestTokens]] = {}
+        if isinstance(raw, Mapping):
+            for name, entry in raw.items():
+                if name and isinstance(entry, Mapping):
+                    key = self._model_key(str(name))
+                    label, previous = totals.get(key, (str(name), _ZERO))
+                    totals[key] = (label, previous + _model_usage_tokens(entry))
+        return totals
 
     def _model_key(self, model: str) -> object:
         """同一模型的标识：对应得到条目时取条目，否则取归一化后的名字。"""

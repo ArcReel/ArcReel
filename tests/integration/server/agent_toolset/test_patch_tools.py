@@ -69,26 +69,24 @@ def _reference_script() -> dict[str, Any]:
     }
 
 
-def _register_default_character(pm: ProjectManager) -> None:
+def _narration_project(tmp_path: Path) -> ProjectManager:
+    pm = ProjectManager(str(tmp_path))
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo", "Anime", "narration")
     pm.upsert_assets("demo", "characters", {"角色A": {"description": "主角"}})
+    return pm
 
 
 @pytest.fixture
 def ctx(tmp_path: Path) -> ToolHarness:
-    pm = ProjectManager(str(tmp_path))
-    pm.create_project("demo")
-    pm.create_project_metadata("demo", "Demo", "Anime", "narration")
-    _register_default_character(pm)
+    pm = _narration_project(tmp_path)
     pm.save_script("demo", _script(), "episode_1.json")
     return ToolHarness(project_name="demo", data_root=tmp_path, pm=pm)
 
 
 @pytest.fixture
 def ref_ctx(tmp_path: Path) -> ToolHarness:
-    pm = ProjectManager(str(tmp_path))
-    pm.create_project("demo")
-    pm.create_project_metadata("demo", "Demo", "Anime", "narration")
-    _register_default_character(pm)
+    pm = _narration_project(tmp_path)
     pm.update_project("demo", lambda project: project.update({"generation_mode": "reference_video"}))
     pm.save_script("demo", _reference_script(), "episode_1.json")
     return ToolHarness(project_name="demo", data_root=tmp_path, pm=pm)

@@ -346,7 +346,7 @@ def _extract_pi(archive: Path) -> None:
 def _unlink_if_exists(*paths: Path) -> None:
     for target in paths:
         with contextlib.suppress(OSError):
-            target.unlink(missing_ok=True)
+            target.unlink()
 
 
 async def _download(
@@ -363,12 +363,8 @@ async def _download(
         return True
     if allow_direct_fallback and proxy_env:
         await asyncio.to_thread(_unlink_if_exists, home / filename)
-        previous_detail = job.detail
         job.detail = None
-        if await _run(home, curl, "--proto", "=https", "-fsSL", "-o", filename, url, job=job, proxy_env={}):
-            return True
-        if not job.detail:
-            job.detail = previous_detail
+        return await _run(home, curl, "--proto", "=https", "-fsSL", "-o", filename, url, job=job, proxy_env={})
     return False
 
 
@@ -416,9 +412,7 @@ async def _stage(home: Path, installer: _Installer, job: CliJob, *, proxy_prefix
     archive = home / asset
     checksums = home / "SHA256SUMS"
     candidates = _candidate_base_urls(installer.url, proxy_prefix)
-    verified = False
     checksums_downloaded = False
-    last_failure: Literal["download", "verify"] = "download"
     for index, base_url in enumerate(candidates):
         is_last = index == len(candidates) - 1
         if index > 0:
@@ -432,10 +426,9 @@ async def _stage(home: Path, installer: _Installer, job: CliJob, *, proxy_prefix
             proxy_env=effective_proxy,
             allow_direct_fallback=from_system_proxy,
         ):
-            last_failure = "download"
             if not is_last:
                 continue
-            job.error = last_failure
+            job.error = "download"
             return
         if not checksums_downloaded:
             if not await _download(
@@ -450,14 +443,9 @@ async def _stage(home: Path, installer: _Installer, job: CliJob, *, proxy_prefix
                 return
             checksums_downloaded = True
         if await run_sync_transaction(_verify_pi_archive, archive):
-            verified = True
             break
-        last_failure = "verify"
-        if is_last:
-            job.error = "verify"
-            return
-    if not verified:
-        job.error = last_failure
+    else:
+        job.error = "verify"
         return
     job.phase = "install"
     try:

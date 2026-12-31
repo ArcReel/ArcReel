@@ -451,15 +451,16 @@ class DelegatedTaskOrchestrator:
         result.status = "starting"
         result.started_at = utc_now_iso()
         timeout = (timeout_seconds or DEFAULT_WAIT_TIMEOUT_SECONDS) if result.mode == "wait" else None
+        deadline = asyncio.timeout(timeout)
         try:
             if live.cancellation:
                 raise asyncio.CancelledError
-            async with asyncio.timeout(timeout):
+            async with deadline:
                 outcome = await runner.run_delegated_session(spec)
         except asyncio.CancelledError:
             outcome = DelegatedExecutionOutcome(live.cancellation or "interrupted", live.partial_summary)
         except Exception as exc:
-            if isinstance(exc, TimeoutError) and timeout:
+            if isinstance(exc, TimeoutError) and timeout is not None and deadline.expired():
                 live.problem = ToolProblem(
                     "delegated_task_timeout",
                     f"托管子任务等待超过 {timeout:g} 秒仍未完成；长任务请改用 mode='async'",

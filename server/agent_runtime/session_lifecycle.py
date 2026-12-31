@@ -189,6 +189,15 @@ class SessionLifecycle:
         session_id: str,
         managed_holder: list[ManagedSession],
     ):
+        async def _settle_after_response(managed: ManagedSession) -> None:
+            self._host.notify_activity(session_id)
+            if (
+                managed.deferred_idle
+                and not managed.interrupt_requested
+                and self._host.sessions.get(session_id) is managed
+            ):
+                await self._host._event_loop.settle_turn_idle(managed)
+
         async def _on_question(payload: dict[str, Any]) -> dict[str, str]:
             managed = managed_holder[0]
             question_id = str(payload.get("question_id") or f"q-{uuid4().hex[:12]}")
@@ -210,13 +219,7 @@ class SessionLifecycle:
                 return await fut
             finally:
                 managed.pending_questions.pop(question_id, None)
-                self._host.notify_activity(session_id)
-                if (
-                    managed.deferred_idle
-                    and not managed.interrupt_requested
-                    and self._host.sessions.get(session_id) is managed
-                ):
-                    await self._host._event_loop.settle_turn_idle(managed)
+                await _settle_after_response(managed)
 
         async def _on_approval(request: ApprovalRequest) -> ApprovalResolution:
             managed = managed_holder[0]
@@ -257,13 +260,7 @@ class SessionLifecycle:
                 raise
             finally:
                 managed.pending_approvals.pop(request.approval_id, None)
-                self._host.notify_activity(session_id)
-                if (
-                    managed.deferred_idle
-                    and not managed.interrupt_requested
-                    and self._host.sessions.get(session_id) is managed
-                ):
-                    await self._host._event_loop.settle_turn_idle(managed)
+                await _settle_after_response(managed)
 
         return _on_question, _on_approval
 
@@ -523,7 +520,7 @@ class SessionLifecycle:
                     raise SessionBusyError(
                         "Credential was updated while a turn is running; retry once the current turn finishes."
                     )
-                if current is not resident or current.status == "running" or not credential_changed:
+                if current is not resident or not credential_changed:
                     return current
                 if (
                     not current.handle.capabilities.supports_cold_resume

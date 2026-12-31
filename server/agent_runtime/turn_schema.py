@@ -95,8 +95,6 @@ def normalize_block(block: Any) -> dict[str, Any]:
             normalized["input"] = {}
     elif block_type == "tool_result":
         normalized["content"] = stringify_content(normalized.get("content", ""))
-    elif block_type == "image":
-        pass
 
     return normalized
 

@@ -4,6 +4,8 @@ import asyncio
 import io
 import math
 import shutil
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
@@ -59,7 +61,7 @@ class ListMaterialsRequest(Input):
         if self.scope == "project_sources":
             if self.favorite is not None or self.source_kind:
                 raise ValueError("source_kind and favorite require owned materials")
-        elif self.source_category:
+        elif self.source_category is not None:
             raise ValueError("source_category requires project_sources")
         if self.since and self.until and self.since > self.until:
             raise ValueError("invalid date range")
@@ -147,6 +149,31 @@ def _target_file(root: Path, target: Target) -> tuple[str, int | None]:
     return rel, None
 
 
+@asynccontextmanager
+async def media_file(
+    project: Path, data_root: Path, target: Material | Target | ProjectPath, row: dict[str, Any]
+) -> AsyncGenerator[Path]:
+    """定位媒体并登记工作文件租约，由调用方决定持有到单项检查还是整批评估结束。"""
+    root = project
+    ensure = ensure_work_file
+    if isinstance(target, Target):
+        rel, row["version"] = await asyncio.to_thread(_target_file, project, target)
+    elif isinstance(target, ProjectPath):
+        rel = target.relative_path
+    elif target.scope == "global":
+        root = data_root
+        ensure = ensure_global_material_file
+        rel = (await global_materials.get_global_material(target.material_id)).relative_path
+    else:
+        rel = (await asyncio.to_thread(materials.get_project_material, project, target.material_id)).relative_path
+
+    path = await asyncio.to_thread(_safe, root, rel)
+    row["media_type"] = materials.media_type_for(path.suffix.lower())
+    with hold_work_file(path):
+        await ensure(root, rel)
+        yield path
+
+
 def _image(path: Path, edge: int | None) -> tuple[Image.Image | None, dict]:
     with Image.open(path) as image:
         size = {"width": image.width, "height": image.height}
@@ -221,28 +248,8 @@ async def inspect_media(
         row: dict[str, Any] = {"index": i, "target": target.model_dump(exclude_none=True, exclude=hidden)}
         result.items.append(row)
         try:
-            root = project
-            global_file = False
-            if isinstance(target, Material):
-                if target.scope == "global":
-                    root = scope.data_root
-                    global_file = True
-                    item = await global_materials.get_global_material(target.material_id)
-                else:
-                    item = await asyncio.to_thread(materials.get_project_material, root, target.material_id)
-                rel = item.relative_path
-            elif isinstance(target, Target):
-                rel, row["version"] = await asyncio.to_thread(_target_file, root, target)
-            else:
-                rel = target.relative_path
-            path = await asyncio.to_thread(_safe, root, rel)
-            kind = materials.media_type_for(path.suffix.lower())
-            row.update(media_type=kind)
-            with hold_work_file(path):
-                if global_file:
-                    await ensure_global_material_file(root, rel)
-                else:
-                    await ensure_work_file(root, rel)
+            async with media_file(project, scope.data_root, target, row) as path:
+                kind = row["media_type"]
                 if kind == "image":
                     edge = 420 if args.mode == "contact_sheet" or tiles else (1280 if args.mode == "auto" else 1800)
                     image, size = await asyncio.to_thread(_image, path, None if args.mode == "signals_only" else edge)
@@ -266,7 +273,9 @@ async def inspect_media(
                     )
                     if kind == "video":
                         await _video(path, args, row, result)
-            if caller.is_arcreel_agent and not global_file and not isinstance(target, ProjectPath):
+            if caller.is_arcreel_agent and (
+                isinstance(target, Target) or (isinstance(target, Material) and target.scope == "project")
+            ):
                 row["relative_path"] = path.relative_to(project).as_posix()
             row["status"] = "ok"
         except OSError, ValueError, RuntimeError, ApiError, Image.DecompressionBombError:

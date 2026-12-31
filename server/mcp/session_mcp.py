@@ -785,7 +785,7 @@ class _NoSignalUvicornServer(uvicorn.Server):
 
 
 class SessionMCPLoopbackServer:
-    """Dedicated loopback-only HTTP listener (``127.0.0.1``) serving :class:`SessionMCPHost`."""
+    """Dedicated loopback-only HTTP listener (default ``127.0.0.1``) serving :class:`SessionMCPHost`."""
 
     def __init__(
         self,
@@ -797,12 +797,10 @@ class SessionMCPLoopbackServer:
         if not is_loopback_client_host(bind_host):
             raise ValueError(f"SessionMCPLoopbackServer refuses non-loopback bind host: {bind_host!r}")
         self.host = host
-        self._bind_host = bind_host
+        self._bind_host = bind_host.strip().strip("[]")
         self._bind_port = bind_port
         self._bound_port: int | None = None
-        self._socket: socket.socket | None = None
         self._server: _NoSignalUvicornServer | None = None
-        self._task: asyncio.Task[None] | None = None
 
     @property
     def port(self) -> int:
@@ -812,7 +810,8 @@ class SessionMCPLoopbackServer:
 
     @property
     def url(self) -> str:
-        return f"http://{self._bind_host}:{self.port}{SESSION_MCP_PATH}"
+        host = f"[{self._bind_host}]" if ":" in self._bind_host else self._bind_host
+        return f"http://{host}:{self.port}{SESSION_MCP_PATH}"
 
     @property
     def running(self) -> bool:
@@ -820,62 +819,49 @@ class SessionMCPLoopbackServer:
 
     @asynccontextmanager
     async def run(self) -> AsyncGenerator[SessionMCPLoopbackServer]:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
+        family = socket.AF_INET6 if ":" in self._bind_host else socket.AF_INET
+        with socket.socket(family, socket.SOCK_STREAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind((self._bind_host, self._bind_port))
             sock.listen(128)
             sock.setblocking(False)
-            self._socket = sock
             self._bound_port = int(sock.getsockname()[1])
-        except BaseException:
-            sock.close()
-            raise
-
-        async with self.host.run():
-            config = uvicorn.Config(
-                app=self.host,
-                host=self._bind_host,
-                port=self._bound_port,
-                log_config=None,
-                access_log=False,
-                proxy_headers=False,
-                lifespan="off",
-            )
-            server = _NoSignalUvicornServer(config)
-            self._server = server
-            serve_task = asyncio.create_task(server.serve(sockets=[sock]), name="session-mcp-loopback")
-            self._task = serve_task
             try:
-                while not server.started:
-                    if serve_task.done():
-                        await serve_task
-                        raise RuntimeError("SessionMCPLoopbackServer exited before startup completed")
-                    await asyncio.sleep(0.01)
-                logger.info("会话级回环 MCP 已监听 %s", self.url)
-                yield self
+                async with self.host.run(), self._serve(sock):
+                    yield self
             finally:
-                server.should_exit = True
-                try:
-                    async with asyncio.timeout(5.0):
-                        await serve_task
-                except TimeoutError:
-                    serve_task.cancel()
-                    try:
-                        await serve_task
-                    except asyncio.CancelledError, OSError, RuntimeError:
-                        logger.debug("session MCP loopback task cancelled on shutdown timeout", exc_info=True)
-                except BaseException:
-                    try:
-                        await serve_task
-                    except BaseException:
-                        logger.debug("session MCP loopback task exited with error on shutdown", exc_info=True)
-                finally:
-                    sock.close()
-                    self._socket = None
-                    self._server = None
-                    self._task = None
-                    self._bound_port = None
+                self._server = None
+                self._bound_port = None
+
+    @asynccontextmanager
+    async def _serve(self, sock: socket.socket) -> AsyncGenerator[None]:
+        config = uvicorn.Config(
+            app=self.host,
+            host=self._bind_host,
+            port=self.port,
+            log_config=None,
+            access_log=False,
+            proxy_headers=False,
+            lifespan="off",
+        )
+        server = _NoSignalUvicornServer(config)
+        self._server = server
+        serve_task = asyncio.create_task(server.serve(sockets=[sock]), name="session-mcp-loopback")
+        try:
+            while not server.started:
+                if serve_task.done():
+                    await serve_task
+                    raise RuntimeError("SessionMCPLoopbackServer exited before startup completed")
+                await asyncio.sleep(0.01)
+            logger.info("会话级回环 MCP 已监听 %s", self.url)
+            yield
+        finally:
+            server.should_exit = True
+            try:
+                async with asyncio.timeout(5.0):
+                    await serve_task
+            except Exception:
+                logger.debug("session MCP loopback task exited with error on shutdown", exc_info=True)
 
 
 session_mcp_registry = SessionMCPTokenRegistry()

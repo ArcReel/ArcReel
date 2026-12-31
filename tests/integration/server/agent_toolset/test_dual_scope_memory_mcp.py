@@ -1,6 +1,7 @@
 """Integration tests for atomic memory tools across loopback session MCP and external /mcp."""
 
 import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -38,7 +39,8 @@ def _seed_projects(tmp_path: Path) -> ProjectManager:
     return pm
 
 
-async def _call_session_mcp(host: SessionMCPHost, token: str, tool: str, args: dict[str, Any]) -> Any:
+@asynccontextmanager
+async def _memory_session(host: SessionMCPHost, token: str):
     async with (
         httpx2.AsyncClient(
             transport=httpx2.ASGITransport(app=host),
@@ -47,6 +49,11 @@ async def _call_session_mcp(host: SessionMCPHost, token: str, tool: str, args: d
         ) as client,
         Client(streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=client)) as mcp_session,
     ):
+        yield mcp_session
+
+
+async def _call_session_mcp(host: SessionMCPHost, token: str, tool: str, args: dict[str, Any]) -> Any:
+    async with _memory_session(host, token) as mcp_session:
         if tool == "list":
             return {t.name for t in (await mcp_session.list_tools()).tools if t.name.startswith("memory_")}
         return await mcp_session.call_tool(tool, args)
@@ -125,14 +132,7 @@ async def test_dual_scope_memory_works_across_session_mcp_and_external_mcp_with_
         ).structured_content["memories"]
         assert [h["scope"] for h in hits] == ["global"]
 
-        async with (
-            httpx2.AsyncClient(
-                transport=httpx2.ASGITransport(app=session_host),
-                base_url="http://127.0.0.1",
-                headers={"Authorization": f"Bearer {tok_a.token}"},
-            ) as client,
-            Client(streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=client)) as session,
-        ):
+        async with _memory_session(session_host, tok_a.token) as session:
             names = {"memory_save", "memory_search", "memory_forget"}
             assert {t.name for t in (await session.list_tools()).tools if "memory" in t.name} == names
             for store in (memory.project_store, memory.global_store):
