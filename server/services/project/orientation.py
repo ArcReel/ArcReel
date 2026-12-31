@@ -456,7 +456,6 @@ async def _resolve_audio_capabilities(
     try:
         target = await AudioRuntime(services.capabilities).resolve(project)
         backend = await assemble_audio(target.spec)
-        voices = await asyncio.wait_for(backend.list_voices(), timeout=10)
     except ModelNotInCatalogError as exc:
         return {
             "configured": False,
@@ -486,6 +485,10 @@ async def _resolve_audio_capabilities(
             "problem": {"code": "capabilities_unresolved", "detail": str(exc)},
             **base,
         }
+    try:
+        voices = await asyncio.wait_for(backend.list_voices(), timeout=10)
+    except Exception:
+        voices = list(backend.audio_capabilities().voices)
     return {
         "configured": True,
         "provider_id": target.provider_id,

@@ -213,8 +213,7 @@ test("sibling derivatives can run together and voice can finish off the first ta
   await sheet.getByRole("button", { name: "可选：参考音频" }).click();
   await sheet.getByRole("button", { name: "用 TTS 生成参考音频" }).click();
   const voice = page.getByRole("dialog", { name: "生成语音参考样本" });
-  await voice.getByRole("combobox", { name: "音色" }).fill("fixture-voice");
-  await voice.getByRole("combobox", { name: "音色" }).press("Tab");
+  await voice.getByRole("textbox", { name: "音色" }).fill("fixture-voice");
   const { task_id: voiceId } = await submit<{ task_id: string }>(
     voice.getByRole("button", { name: "生成", exact: true }), `${characterApi}/voice-sample`,
   );
