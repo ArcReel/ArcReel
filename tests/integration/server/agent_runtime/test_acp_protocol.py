@@ -56,10 +56,6 @@ def _write_acp_stub(path: Path) -> Path:
             sys.stdout.write(json.dumps(obj) + "\\n")
             sys.stdout.flush()
 
-        # Simulate `agy --version` and `agy acp --login` when invoked in Antigravity CLI shape
-        if "--version" in sys.argv[1:]:
-            print("1.5.16-stub")
-            sys.exit(0)
         if "--login" in sys.argv[1:]:
             if state_file:
                 with open(state_file + ".login.json", "w", encoding="utf-8") as fh:
@@ -1003,6 +999,7 @@ async def test_antigravity_shared_acp_oauth_managed_lease_and_process_per_sessio
 
     wrapper = (
         f"#!/bin/sh\n"
+        'if [ "$1" = "--version" ]; then echo 1.5.16-stub; exit 0; fi\n'
         f"export ACP_STUB_MODE=antigravity\n"
         f"export ACP_STUB_STATE_FILE={json.dumps(str(state_file))}\n"
         f'exec {json.dumps(sys.executable)} {json.dumps(str(stub))} "$@"\n'
