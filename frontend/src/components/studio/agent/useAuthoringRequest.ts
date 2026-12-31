@@ -1,6 +1,4 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { useTranslation } from "react-i18next";
-import { useAppStore } from "@/stores/app-store";
 import { composerDraftKey, useAssistantStore } from "@/stores/assistant-store";
 import { useStudio, useStudioAgent } from "../studio-context";
 import { NEW_SESSION } from "./useStudioSessionRoute";
@@ -22,7 +20,6 @@ function idleSession(state: ReturnType<typeof useAssistantStore.getState>, proje
 }
 
 export function useAuthoringRequest(destination: Destination) {
-  const { t } = useTranslation("dashboard");
   const agent = useStudioAgent();
   const { openSession, location } = useStudio();
   const episode = destination.mode === "new" ? undefined : destination.episodeId;
@@ -60,9 +57,10 @@ export function useAuthoringRequest(destination: Destination) {
     }
     const key = composerDraftKey(location.project, session?.id ?? null);
     openSession(session?.id ?? NEW_SESSION);
-    if (!state.prefillAuthoring(key, { prompt, episodeId: episode, title })) {
-      useAppStore.getState().pushToast(t("authoring_draft_conflict"), "warning");
-    }
+    useAssistantStore.getState().prefillComposerDraft(key, prompt, {
+      reference: episode === undefined ? undefined : { kind: "episode", episode_id: episode },
+      title: session ? undefined : title,
+    });
   }
 
   return { prefill: (prompt: string, title: string) => void prefill(prompt, title), pending };

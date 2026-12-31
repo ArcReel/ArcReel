@@ -82,9 +82,10 @@ it("辅助切分只预填新会话，手动切分仍由用户选点", async () =
   fireEvent.click(await screen.findByRole("button", { name: "辅助切分" }));
   expect(agent.createNewSession).toHaveBeenCalledOnce();
   expect(context.openSession).toHaveBeenCalledWith("new");
-  expect(useAssistantStore.getState().composerDrafts["demo:draft"]).toMatchObject({
+  expect(useAssistantStore.getState().composerDrafts["demo:draft"]).toEqual({
     text: "请从当前切分位置继续，按剧情将剩余整本原文切成独立分集，保留已有各集。",
-    authoring: { title: "切分剩余原文", episodeId: undefined },
+    references: [],
+    title: "切分剩余原文",
   });
   expect(agent.sendMessage).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "手动在此切出一集" })).toBeDisabled();

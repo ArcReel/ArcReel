@@ -122,16 +122,9 @@ export function createAssistantSessionActions(deps: {
     const draft = draftKey ? store.getState().composerDrafts[draftKey] : undefined;
     const engineKind = store.getState().sessionConfig?.engine_kind;
     const compact = !files?.length && isCompactCommand(content, engineKind);
-    const references = compact ? [] : [...(draft?.references ?? [])];
-    if (!compact && episodeId !== undefined) {
-      if (references.some(ref => ref.kind !== "asset" && ref.episode_id !== episodeId)) {
-        useAppStore.getState().pushToast(t("authoring_episode_conflict", { episode: episodeId }), "warning");
-        return false;
-      }
-      if (!references.some(ref => ref.kind === "episode")) {
-        references.unshift({ kind: "episode", episode_id: episodeId });
-      }
-    }
+    const references = compact ? [] : episodeId === undefined
+      ? draft?.references ?? []
+      : [{ kind: "episode" as const, episode_id: episodeId }];
     store.getState().setSending(true);
     store.getState().setError(null);
     store.getState().setStartupFailure(null);
@@ -175,7 +168,8 @@ export function createAssistantSessionActions(deps: {
           undefined,
           title,
         );
-        newSession.episode_id = episodeId ?? null;
+        const refEpisodes = new Set(references.flatMap(ref => ref.kind === "asset" ? [] : [ref.episode_id]));
+        newSession.episode_id = episodeId ?? (refEpisodes.size === 1 ? [...refEpisodes][0] : null);
         store.getState().setCurrentSessionId(returnedSessionId);
         // 首轮活动可能早于发送回执，侧栏已读到的会话和待确认状态优先。
         const { sessions, sessionActivities } = store.getState();

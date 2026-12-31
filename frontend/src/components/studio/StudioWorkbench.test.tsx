@@ -137,11 +137,9 @@ it("窄侧栏没有会话时仅保留一个新会话入口，关闭面板后焦�
   expect(sessions.getAllByRole("button")).toHaveLength(1);
   fireEvent.click(create);
   const close = await screen.findByRole("button", { name: "关闭 Agent 面板" });
-  act(() => useAssistantStore.getState().prefillAuthoring("live:draft", { prompt: "继续写稿", episodeId: 1 }));
   close.focus();
   fireEvent.click(close);
   expect(create).toHaveFocus();
-  expect(useAssistantStore.getState().composerDrafts["live:draft"]).toEqual({ text: "继续写稿", references: [] });
 });
 
 it("斜杠连续开合时只保留当前形变，收起时焦点立即回到新会话", async () => {

@@ -5,7 +5,6 @@ import { API } from "@/api";
 import { episodesApi } from "@/api/episodes";
 import { ScriptEditCommandError } from "@/api/errors";
 import type { EpisodeScriptSnapshot, ScriptRevision } from "@/api/types";
-import { useAppStore } from "@/stores/app-store";
 import { createDeferred } from "@/test/deferred";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -205,9 +204,10 @@ it("prefills a new episode draft without sending", async () => {
   open(true);
   fireEvent.click(await screen.findByRole("button", { name: "生成脚本" }));
   expect(context.openSession).toHaveBeenCalledWith("new");
-  expect(useAssistantStore.getState().composerDrafts["demo:draft"]).toMatchObject({
+  expect(useAssistantStore.getState().composerDrafts["demo:draft"]).toEqual({
     text: "请根据第 1 集原文拆分镜头，保留已写好的镜头。",
-    authoring: { episodeId: 1, title: "第 1 集拆分镜头" },
+    references: [{ kind: "episode", episode_id: 1 }],
+    title: "第 1 集拆分镜头",
   });
   expect(agent.sendMessage).not.toHaveBeenCalled();
 });
@@ -220,9 +220,10 @@ it("prefills help for a script without source or story", async () => {
   open(true);
   fireEvent.click(screen.getByRole("button", { name: "让 Agent 协助" }));
   expect(context.openSession).toHaveBeenCalledWith("new");
-  expect(useAssistantStore.getState().composerDrafts["demo:draft"]).toMatchObject({
+  expect(useAssistantStore.getState().composerDrafts["demo:draft"]).toEqual({
     text: expect.stringContaining("整理第 1 集原文"),
-    authoring: { episodeId: 1, title: "第 1 集生成脚本" },
+    references: [{ kind: "episode", episode_id: 1 }],
+    title: "第 1 集生成脚本",
   });
   expect(agent.sendMessage).not.toHaveBeenCalled();
 });
@@ -235,15 +236,13 @@ it("uses the active project conversation for continuation and asks before replac
   await user.click(await screen.findByRole("menuitem", { name: "继续写稿" }));
   const draft = () => useAssistantStore.getState().composerDrafts["demo:current"];
   expect(draft().text).toContain("保留已写好的镜头");
-  await user.click(screen.getByRole("button", { name: "更多操作" }));
-  await user.click(await screen.findByRole("menuitem", { name: "重做整集脚本" }));
-  expect(draft().text).toBe("请根据第 1 集原文拆分镜头，保留已写好的镜头。");
-  expect(useAppStore.getState().toast?.text).toContain("发送或清空");
+  expect(draft().references).toEqual([{ kind: "episode", episode_id: 1 }]);
+  expect(draft().title).toBeUndefined();
   act(() => useAssistantStore.getState().setComposerDraft("demo:current", ""));
   await user.click(screen.getByRole("button", { name: "更多操作" }));
-  await user.click(await screen.findByRole("menuitem", { name: /重做整集脚本/ }));
+  await user.click(await screen.findByRole("menuitem", { name: "重做整集脚本" }));
   expect(draft().text).toContain("等我确认后再替换");
-  expect(draft().authoring?.episodeId).toBe(1);
+  expect(draft().references).toEqual([{ kind: "episode", episode_id: 1 }]);
   expect(agent.sendMessage).not.toHaveBeenCalled();
   expect(context.openSession).toHaveBeenCalledWith("current");
   expect(agent.createNewSession).not.toHaveBeenCalled();
@@ -265,8 +264,9 @@ it.each([null, 1])("continues the visible idea draft in its session (episode %s)
   await act(async () => fireEvent.click(start));
   expect(agent.createNewSession).not.toHaveBeenCalled();
   expect(context.openSession).toHaveBeenCalledWith("idea");
-  expect(useAssistantStore.getState().composerDrafts["demo:idea"]).toMatchObject({
-    text: expect.stringContaining("整理第 1 集原文"), authoring: { episodeId: 1 },
+  expect(useAssistantStore.getState().composerDrafts["demo:idea"]).toEqual({
+    text: expect.stringContaining("整理第 1 集原文"),
+    references: [{ kind: "episode", episode_id: 1 }],
   });
   expect(agent.sendMessage).not.toHaveBeenCalled();
 });

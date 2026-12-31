@@ -41,16 +41,10 @@ export function draftRefKey(ref: DraftRef) {
   return `episode:${ref.episode_id}`;
 }
 
-interface AuthoringRequest {
-  prompt: string;
-  episodeId?: number;
-  title?: string;
-}
-
 interface ComposerDraft {
-  authoring?: AuthoringRequest;
   text: string;
   references: DraftRef[];
+  title?: string;
 }
 
 interface AssistantState {
@@ -69,6 +63,7 @@ interface AssistantState {
   input: string;
   /** 未发送的输入框文字与引用，按项目与会话分开保存；面板关闭或切换会话后回来仍在。 */
   composerDrafts: Record<string, ComposerDraft>;
+  composerFocus: { key: string; seq: number } | null;
   /** 当前会话已提交的画布引用。排队时保留，直到对应用户条目进入消息流才标记。 */
   submittedRefs: Record<string, DraftRef[]>;
   sending: boolean;
@@ -117,8 +112,7 @@ interface AssistantState {
   removeQueuedMessage: (id: string) => void;
   setInput: (input: string) => void;
   setComposerDraft: (key: string, text: string) => void;
-  prefillAuthoring: (key: string, request: AuthoringRequest) => boolean;
-  cancelAuthoring: (key: string) => void;
+  prefillComposerDraft: (key: string, prompt: string, options?: { reference?: DraftRef; title?: string }) => void;
   acceptComposerDraft: (key: string, submitted: ComposerDraft, target: string) => void;
   setComposerReference: (key: string, reference: DraftRef) => void;
   removeComposerReference: (key: string, reference: DraftRef) => void;
@@ -199,6 +193,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     queuedMessages: [],
     input: "",
     composerDrafts: {},
+    composerFocus: null,
     submittedRefs: {},
     sending: false,
     interrupting: false,
@@ -349,22 +344,27 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
       const drafts = get().composerDrafts;
       const next = { ...drafts };
       const references = drafts[key]?.references ?? [];
+      const title = text.trim() ? drafts[key]?.title : undefined;
       if (!text && !references.length) delete next[key];
-      else next[key] = { text, references, authoring: text.trim() ? drafts[key]?.authoring : undefined };
+      else next[key] = { text, references, ...(title ? { title } : {}) };
       set({ composerDrafts: next });
     },
-    prefillAuthoring: (key, request) => {
+    prefillComposerDraft: (key, prompt, options) => {
       const drafts = get().composerDrafts;
-      const { text, references = [], authoring } = drafts[key] ?? { text: "" };
-      if (authoring && (authoring.prompt !== request.prompt || authoring.episodeId !== request.episodeId)) return false;
-      const next = authoring || text.includes(request.prompt) ? text : [text.trimEnd(), request.prompt].filter(Boolean).join("\n");
-      set({ composerDrafts: { ...drafts, [key]: { text: next, references, authoring: request } } });
-      return true;
-    },
-    cancelAuthoring: (key) => {
-      const drafts = get().composerDrafts;
-      const draft = drafts[key];
-      if (draft?.authoring) set({ composerDrafts: { ...drafts, [key]: { ...draft, authoring: undefined } } });
+      const prev = drafts[key];
+      const text = prev?.text ?? "";
+      const nextText = text.includes(prompt) ? text : [text.trimEnd(), prompt].filter(Boolean).join("\n");
+      const references = prev?.references ?? [];
+      const ref = options?.reference;
+      const baseRefs = !text.trim() && ref?.kind === "episode"
+        ? references.filter(item => item.kind !== "episode") : references;
+      const nextRefs = ref && !baseRefs.some(item => draftRefKey(item) === draftRefKey(ref))
+        ? [...baseRefs, ref] : baseRefs;
+      const title = options?.title ?? prev?.title;
+      set({
+        composerDrafts: { ...drafts, [key]: { text: nextText, references: nextRefs, ...(title ? { title } : {}) } },
+        composerFocus: { key, seq: (get().composerFocus?.seq ?? 0) + 1 },
+      });
     },
     acceptComposerDraft: (key, submitted, target) => {
       const drafts = get().composerDrafts;
@@ -372,12 +372,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
       if (!draft) return;
       const sent = submitted.text.trimEnd();
       // 预填会去掉末尾空白再换行追加。被替换的草稿不属于本次发送。
-      if (draft.authoring && draft.authoring !== submitted.authoring) return;
-      const prefix = submitted.authoring ? sent : sent + "\n";
-      if (sent && draft.text !== submitted.text && !draft.text.startsWith(prefix)) {
-        get().cancelAuthoring(key);
-        return;
-      }
+      if (sent && draft.text !== submitted.text && !draft.text.startsWith(`${sent}\n`)) return;
       const text = draft.text.slice(sent.length).trimStart();
       const next = { ...drafts };
       delete next[key];

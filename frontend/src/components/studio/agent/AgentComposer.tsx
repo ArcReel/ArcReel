@@ -106,9 +106,9 @@ export function AgentComposer({
   // 审批只接收纯文本。原会话草稿、引用和附件保留到审批结束。
   const [feedback, setFeedback] = useState({ id: feedbackId, text: "" });
   if (feedback.id !== feedbackId) setFeedback({ id: feedbackId, text: "" });
-  const draft = useAssistantStore(s => s.composerDrafts[draftKey]);
-  const authoring = draft?.authoring;
-  const text = feedbackId ? feedback.text : draft?.text ?? "";
+  const draftText = useAssistantStore((s) => s.composerDrafts[draftKey]?.text ?? "");
+  const focusSeq = useAssistantStore((s) => (s.composerFocus?.key === draftKey ? s.composerFocus.seq : 0));
+  const text = feedbackId ? feedback.text : draftText;
   const setText = useCallback((value: string) => useAssistantStore.getState().setComposerDraft(draftKey, value), [draftKey]);
   const [isDragOver, setIsDragOver] = useState(false);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
@@ -219,18 +219,18 @@ export function AgentComposer({
 
   useImperativeHandle(ref, () => ({ send }), [send]);
 
-  const focused = useRef<typeof authoring>(undefined);
+  const focusedSeq = useRef(0);
   useEffect(() => {
-    if (!authoring || authoring === focused.current || disabled || feedbackId || questionPending) return;
+    if (!focusSeq || focusSeq === focusedSeq.current || disabled || feedbackId || questionPending) return;
     const frame = requestAnimationFrame(() => {
       const node = textareaRef.current;
-      if (!node || useAssistantStore.getState().composerDrafts[draftKey]?.authoring !== authoring) return;
+      if (!node || useAssistantStore.getState().composerFocus?.key !== draftKey) return;
       node.focus();
       node.setSelectionRange(node.value.length, node.value.length);
-      focused.current = authoring;
+      focusedSeq.current = focusSeq;
     });
     return () => cancelAnimationFrame(frame);
-  }, [authoring, disabled, draftKey, feedbackId, questionPending]);
+  }, [disabled, draftKey, feedbackId, focusSeq, questionPending]);
 
   // 挂载前和发送期间的预填都追加到所属草稿，保留尚未发送的内容。
   useEffect(() => {
