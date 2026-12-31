@@ -126,36 +126,14 @@ describe("buildDisplayItems", () => {
     expect(items[2].turn.content).toEqual(compaction.content);
   });
 
-  it.each([
-    {
-      label: "interrupt after a committed reply",
-      preceding: [assistant("a-1", [text("已写")]), interrupt],
-      order: ["u-1", "u-1:reply", "sys-interrupt"],
-      reply: [text("已写"), text("写到一半")],
-    },
-    {
-      label: "interrupt before the first reply",
-      preceding: [interrupt],
-      order: ["u-1", "u-1:reply", "sys-interrupt"],
-      reply: [text("写到一半")],
-    },
-    {
-      label: "ordinary task progress",
-      preceding: [{
-        type: "system",
-        uuid: "sys-progress",
-        content: [{ type: "task_progress", task_id: "t1", status: "task_started" }],
-      }] satisfies Turn[],
-      order: ["u-1", "sys-progress", "sys-progress:reply"],
-      reply: [text("写到一半")],
-    },
-  ])("places the live draft around $label", ({ preceding, order, reply }) => {
-    const draft = assistant("draft-m2", [text("写到一半")]);
-    const { frozen, tail, previousKey } = splitCommittedDisplayItems([user("u-1", "你好"), ...preceding]);
-    const items = [...frozen, ...buildTailDisplayItems(tail, previousKey, draft)];
+  it("places an interrupted draft before the interrupt marker, in the same round as its committed part", () => {
+    const items = buildDisplayItems(
+      [user("u-1", "你好"), assistant("a-1", [text("已写")]), interrupt],
+      assistant("draft-m2", [text("写到一半")]),
+    );
 
-    expect(items.map((item) => item.key)).toEqual(order);
-    expect(items.find((item) => item.streaming)?.turn).toMatchObject({ type: "assistant", content: reply });
+    expect(items.map((item) => item.turn.type)).toEqual(["user", "assistant", "system"]);
+    expect(items[1].turn.content).toEqual([text("已写"), text("写到一半")]);
   });
 
   it("splitCommittedDisplayItems + buildTailDisplayItems matches buildDisplayItems across all tail shapes", () => {
@@ -175,6 +153,8 @@ describe("buildDisplayItems", () => {
       ["empty with streaming thinking draft", [], assistant("draft-1", [signedThinking])],
       ["user tail with fresh draft", [user("u-1", "hi"), assistant("a-1", [text("ok")]), user("u-2", "next")], assistant("draft-2", [text("streaming")])],
       ["assistant tail merging with draft", [user("u-1", "hi"), assistant("a-1", [text("part 1")])], assistant("draft-2", [text("part 2")])],
+      ["interrupted assistant tail with draft", [user("u-1", "hi"), assistant("a-1", [text("已写")]), interrupt], assistant("draft-2", [text("写到一半")])],
+      ["user + interrupt with draft", [user("u-1", "hi"), interrupt], assistant("draft-2", [text("写到一半")])],
       ["committed TodoWrite superseded by draft TodoWrite", [user("u-1", "hi"), assistant("a-1", [planV1, text("old")]), user("u-2", "next")], assistant("draft-2", [planV2, text("new")])],
       ["committed TodoWrite only turn superseded by draft TodoWrite", [user("u-1", "hi"), assistant("a-1", [planV1])], assistant("draft-2", [planV2])],
       ["no draft idle conversation", [user("u-1", "hi"), assistant("a-1", [text("done")])], null],

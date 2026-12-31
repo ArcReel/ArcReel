@@ -1,12 +1,45 @@
 import { describe, expect, it } from "vitest";
 import type { Turn } from "@/types";
-import { canEditUserTurn, turnImageAttachments } from "./utils";
+import { canEditUserTurn, composeAllTurns, turnImageAttachments } from "./utils";
 
 const userTurn: Turn = {
   type: "user",
   content: [{ type: "text", text: "你是谁?" }],
   uuid: "u-1",
 };
+
+const assistantDraft: Turn = {
+  type: "assistant",
+  content: [{ type: "text", text: "我是 ArcReel..." }],
+  uuid: "draft-1",
+};
+
+const interruptTurn: Turn = {
+  type: "system",
+  content: [{ type: "interrupt_notice" }],
+  uuid: "sys-1",
+};
+
+const taskProgressSysTurn: Turn = {
+  type: "system",
+  content: [{ type: "task_progress", task_id: "t1", status: "task_started" }],
+  uuid: "sys-2",
+};
+
+describe("composeAllTurns", () => {
+
+  it("inserts draft before interrupt_notice when last turn is interrupt_notice", () => {
+    expect(
+      composeAllTurns([userTurn, interruptTurn], assistantDraft),
+    ).toEqual([userTurn, assistantDraft, interruptTurn]);
+  });
+
+  it("does not reorder for non-interrupt system turns", () => {
+    expect(
+      composeAllTurns([userTurn, taskProgressSysTurn], assistantDraft),
+    ).toEqual([userTurn, taskProgressSysTurn, assistantDraft]);
+  });
+});
 
 describe("turnImageAttachments", () => {
   it("takes image blocks back to the transport shape, in block order", () => {
