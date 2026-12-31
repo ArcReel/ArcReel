@@ -65,10 +65,16 @@ async def test_claude_login_reports_failed_verification_after_successful_exit(mo
     ("session_result", "valid"), [(None, False), ({}, False), ({"sessionId": " "}, False), ({"sessionId": "s"}, True)]
 )
 async def test_acp_probe_requires_a_valid_session_id(cli, session_result, valid):
-    cli.stdin.write.side_effect = None
-    cli.emit(id=1, result={})
-    cli.emit(id=2, result=session_result)
-    cli.exit(0)
+    def receive(raw):
+        msg = json.loads(raw)
+        if msg["method"] == "initialize":
+            cli.emit(id=msg["id"], result={})
+        else:
+            assert msg["method"] == "session/new"
+            cli.emit(id=msg["id"], result=session_result)
+            cli.exit(0)
+
+    cli.stdin.write.side_effect = receive
     probe = await AcpEngineDriver().probe_auth(cli_path=sys.executable, cli_args=[])
     assert probe.cli_installed
     assert probe.logged_in is valid
@@ -148,24 +154,25 @@ async def test_acp_invalid_context_usage(spec, field, value):
 
 
 @pytest.mark.parametrize(
-    ("session_model", "expected_model", "stream_text", "output_tokens", "billed_output"),
+    ("session_model", "requested_model", "expected_model", "stream_text", "output_tokens", "billed_output"),
     [
-        ({"models": {"currentModelId": "default", "availableModels": [{"modelId": "default"}]}}, "default", True, 1, 1),
-        ({"configOptions": [{"id": "model", "currentValue": "configured"}]}, "configured", False, 1, 1),
-        ({"models": {"availableModels": [{"modelId": "unknown"}]}}, "acp", True, json.loads("1e400"), 0),
+        ({"models": {"availableModels": [{"modelId": "selected"}]}}, "selected", "selected", True, 1, 1),
+        ({"models": {"currentModelId": "old", "availableModels": [{"modelId": "old"}]}}, "missing", "old", True, 1, 1),
+        ({"configOptions": [{"id": "model", "currentValue": "configured"}]}, "missing", "configured", False, 1, 1),
+        ({"models": {"availableModels": [{"modelId": "unknown"}]}}, "missing", "acp", True, json.loads("1e400"), 0),
     ],
 )
 async def test_acp_turn_keeps_output_after_thought_and_bills_active_model(
-    cli, spec, session_model, expected_model, stream_text, output_tokens, billed_output
+    cli, spec, session_model, requested_model, expected_model, stream_text, output_tokens, billed_output
 ):
-    spec.model = "unavailable"
+    spec.model = requested_model
 
     def receive(raw):
         msg = json.loads(raw)
         method = msg["method"]
         if method == "session/new":
             result = {"sessionId": "s", **session_model}
-        elif method == "session/set_model":
+        elif method == "session/set_model" and msg["params"]["modelId"] != "selected":
             cli.emit(id=msg["id"], error={"code": -32602, "message": "unavailable"})
             return
         elif method == "session/prompt":
@@ -179,7 +186,7 @@ async def test_acp_turn_keeps_output_after_thought_and_bills_active_model(
                     params={"update": {"sessionUpdate": "agent_message_chunk", "content": {"text": "answer"}}},
                 )
             result = {
-                "output": "answer",
+                "output": "fallback" if stream_text else "answer",
                 "usage": {"inputTokens": 3, "outputTokens": output_tokens},
             }
         else:

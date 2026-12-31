@@ -286,11 +286,12 @@ describe("MarketSection", () => {
     expect(await screen.findByText("Alpha Video")).toBeVisible();
   });
 
-  it.each([undefined, "demo"])("筛选与预览技能，按选定范围安装到 %s", async (project) => {
+  function renderSkillMarket() {
     const description = "技能简介".repeat(500);
     const skill = makeEntry({ type: "skill", slug: "dialogue", name: "Dialogue", media_type: "", description,
       icon_name: "mic", has_scripts: true, user_invocable: true });
-    vi.mocked(API.listMarketEntries).mockResolvedValue({ entries: [...ENTRIES, skill], app_version: "1.0.0" });
+    const catalog = { entries: [...ENTRIES, skill], app_version: "1.0.0" };
+    const entries = vi.mocked(API.listMarketEntries).mockResolvedValue(catalog);
     vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [{
       name: "demo", title: "演示项目", style: "", thumbnail: null, status: {}, last_activity_at: null,
     }] });
@@ -302,6 +303,11 @@ describe("MarketSection", () => {
       state: "current", installed_version: skill.version, modified: false,
     });
     renderMarket();
+    return { description, catalog, entries, install };
+  }
+
+  it("筛选与预览技能，默认安装到全局", async () => {
+    const { description, install } = renderSkillMarket();
     expect(await screen.findByText("Dialogue")).toBeVisible();
     const card = screen.getByRole("article", { name: "Dialogue" });
     expect(card.querySelector('[data-skill-icon="mic"]')).toBeInTheDocument();
@@ -322,19 +328,31 @@ describe("MarketSection", () => {
     expect(dialog.getByText(/含脚本/)).toBeVisible();
     await userEvent.click(dialog.getByRole("button", { name: "scripts/check.py" }));
     expect(dialog.getByText("print(123)")).toBeVisible();
-    if (project) {
-      vi.mocked(API.listMarketEntries).mockRejectedValueOnce(new Error("project unavailable"));
+    await userEvent.click(dialog.getByRole("button", { name: "确认安装" }));
+    expect(install).toHaveBeenCalledWith(1, "dialogue", "checked", undefined, false);
+  });
+
+  it("项目加载失败时恢复全局，重试完成后才可安装到项目", async () => {
+    const { catalog, entries, install } = renderSkillMarket();
+    await userEvent.click(await screen.findByText("Dialogue"));
+    const dialog = within(await screen.findByRole("dialog"));
+    const confirm = dialog.getByRole("button", { name: "确认安装" });
+    const selectProject = async () => {
       await userEvent.click(dialog.getByRole("combobox"));
       await userEvent.click(await screen.findByRole("option", { name: "演示项目" }));
-    }
+    };
+    entries.mockRejectedValueOnce(new Error("project unavailable"));
+    await selectProject();
     await waitFor(() => expect(dialog.getByRole("combobox")).toHaveTextContent("全局"));
-    if (project) {
-      await userEvent.click(dialog.getByRole("combobox"));
-      await userEvent.click(await screen.findByRole("option", { name: "演示项目" }));
-    }
-    await waitFor(() => expect(API.listMarketEntries).toHaveBeenCalledWith(expect.objectContaining({ project })));
-    await userEvent.click(dialog.getByText("确认安装"));
-    expect(install).toHaveBeenCalledWith(1, "dialogue", "checked", project, false);
+    const retry = createDeferred<typeof catalog>();
+    entries.mockReturnValueOnce(retry.promise);
+    await selectProject();
+    expect(entries).toHaveBeenLastCalledWith(expect.objectContaining({ project: "demo" }));
+    expect(confirm).toBeDisabled();
+    await act(async () => retry.resolve(catalog));
+    expect(confirm).toBeEnabled();
+    await userEvent.click(confirm);
+    expect(install).toHaveBeenCalledWith(1, "dialogue", "checked", "demo", false);
   });
 
   it("升级本地改过的技能前明确确认回收站备份", async () => {

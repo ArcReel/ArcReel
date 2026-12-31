@@ -137,7 +137,11 @@ for line in sys.stdin:
         send({{"id": 9001, "method": "mcpServer/elicitation/request", "params": {{"serverName": "arcreel", "message": "Confirm MCP elicitation?"}}}})
         elicitation_resp = json.loads(sys.stdin.readline())
         record["rpc"].append(elicitation_resp)
-        send({{"id": 9002, "method": "item/tool/requestUserInput", "params": {{"questions": [{{"id": "q1", "header": "Style", "question": "Pick style", "options": [{{"label": "Anime", "description": "2D"}}]}}]}}}})
+        send({{"id": 9002, "method": "item/tool/requestUserInput", "params": {{"questions": [
+            {{"id": "first", "header": "Intro", "question": "Pick style", "options": [{{"label": "Anime", "description": "2D"}}]}},
+            {{"id": "second", "header": "Outro", "question": "Pick style"}},
+            {{"id": "third", "header": "Outro", "question": " Pick style "}},
+        ]}}}})
         q_resp = json.loads(sys.stdin.readline())
         record["rpc"].append(q_resp)
         flush_record()
@@ -367,7 +371,11 @@ async def test_codex_driver_api_isolation_elicitation_and_probe_mcp_isolation(
 
     async def on_question(payload: dict[str, Any]) -> dict[str, str]:
         questions.append(payload)
-        return {"Pick style": "Anime"}
+        # The questionnaire keys answers by trimmed display text, even for repeated prompts.
+        return {
+            q["question"].strip(): value
+            for q, value in zip(payload["questions"], ("Anime", "Film", "Ink"), strict=True)
+        }
 
     driver = CodexDriver(default_cli_path=str(fake_codex))
     spec = EngineSessionSpec(
@@ -413,6 +421,12 @@ async def test_codex_driver_api_isolation_elicitation_and_probe_mcp_isolation(
     tool_approval_reply = next(r for r in captured["rpc"] if r.get("id") == 9000)
     assert tool_approval_reply["result"] == {"action": "accept"}
     assert len(questions) == 1
+    question_reply = next(r for r in captured["rpc"] if r.get("id") == 9002)
+    assert question_reply["result"]["answers"] == {
+        "first": {"answers": ["Anime"]},
+        "second": {"answers": ["Film"]},
+        "third": {"answers": ["Ink"]},
+    }
 
     probe = await driver.probe_auth(cli_path=str(fake_codex))
     assert probe.cli_installed is True
@@ -1902,30 +1916,6 @@ def test_codex_tool_completion_without_id_pairs_synthesized_call(codex_protocol_
     call, result = _drain(handle)
     assert call["content"][0]["input"] == {"id": 1}
     assert result["content"][0]["tool_use_id"] == call["content"][0]["id"]
-
-
-@pytest.mark.asyncio
-async def test_codex_same_question_text_returns_independent_answers(codex_protocol_spec: EngineSessionSpec) -> None:
-    async def answer(payload: dict[str, Any]) -> dict[str, str]:
-        return {q["question"].strip(): value for q, value in zip(payload["questions"], ("A", "B", "C"), strict=True)}
-
-    codex_protocol_spec.on_question = answer
-    handle = await CodexDriver().open_session(codex_protocol_spec)
-    reply = await handle._dispatch_server_request(
-        "item/tool/requestUserInput",
-        {
-            "questions": [
-                {"id": "first", "header": "Intro", "question": "Style?"},
-                {"id": "second", "header": "Outro", "question": "Style?"},
-                {"id": "third", "header": "Outro", "question": " Style? "},
-            ]
-        },
-    )
-    assert reply["answers"] == {
-        "first": {"answers": ["A"]},
-        "second": {"answers": ["B"]},
-        "third": {"answers": ["C"]},
-    }
 
 
 @pytest.mark.asyncio
