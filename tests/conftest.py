@@ -576,10 +576,9 @@ async def make_test_engine(*, dialect_aware: bool = True, file_path: Path | None
         schema = f"test_{_uuid.uuid4().hex[:12]}"
         engine = create_async_engine(pg_url, connect_args={"server_settings": {"search_path": schema}})
         async with engine.begin() as conn:
-            await conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{schema}"'))
-        async with engine.begin() as conn:
+            await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
             _register_models()
-            await conn.run_sync(Base.metadata.create_all)
+            await conn.run_sync(Base.metadata.create_all, checkfirst=False)
         await _seed_pg_users(engine)
         try:
             yield engine

@@ -27,8 +27,9 @@ def test_workflow_contract(jobs: dict[str, Any]) -> None:
     matrix = jobs["backend-tests"]["strategy"]["matrix"]
     assert tuple(row["suite"] for row in matrix["include"]) == ci_reuse.SUITES
     assert {row["suite"]: row["shard"] for row in matrix["include"] if row["path"] == "tests/integration"} == {
-        "integration-1": "1/2",
-        "integration-2": "2/2",
+        "integration-1": "1/3",
+        "integration-2": "2/3",
+        "integration-3": "3/3",
     }
     assert set(jobs["ci-required"]["needs"]) == ci_reuse.required_job_ids(_domains(*ci_reuse.DOMAINS), full=True)
     assert "PR checkout ${{ github.event.number }} ${{ github.sha }}" in {
@@ -52,7 +53,6 @@ def test_optional_steps_match_successful_pr(jobs: dict[str, Any]) -> None:
                         "github.event_name == 'pull_request'": False,
                         "failure()": True,
                         "failure() || cancelled()": True,
-                        "startsWith(matrix.suite, 'integration')": not suite.startswith("integration"),
                     }[condition]
                 assert (step.get("name") in optional) == skipped, (name, step)
 
@@ -62,24 +62,8 @@ def test_frontend_static_only_checks_frontend_changes(jobs: dict[str, Any]) -> N
     assert static["if"] == "needs.changes.outputs.frontend == 'true'"
     checks = {"pnpm typecheck", "pnpm lint", "pnpm knip", "pnpm lint:deps"}
     assert checks <= {step.get("run") for step in static["steps"]}
-    assert checks.isdisjoint(step.get("run") for step in jobs["browser-build"]["steps"])
+    assert checks.isdisjoint(step.get("run") for step in jobs["e2e-live"]["steps"])
     assert not any("vite build" in step.get("run", "") for step in static["steps"])
-
-
-def test_live_e2e_waits_for_browser_build(jobs: dict[str, Any]) -> None:
-    build = jobs["browser-build"]
-    live = jobs["e2e-live"]
-    assert build["needs"] == "changes"
-    assert set(live["needs"]) == {"changes", "browser-build"}
-    assert build["if"] == "needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'"
-    assert live["if"] == build["if"]
-    steps = {step["name"]: step for step in build["steps"] if "name" in step}
-    assert steps["Build"]["run"].splitlines() == [
-        "pnpm exec vite build",
-        'node e2e/build-artifact.ts pack "$RUNNER_TEMP/browser-build"',
-    ]
-    restore = yaml.safe_load((_GITHUB / "actions/restore-browser-build/action.yml").read_text(encoding="utf-8"))
-    assert steps["Upload shared browser build"]["with"]["name"] == restore["runs"]["steps"][0]["with"]["name"]
 
 
 def test_desktop_smoke_package_inputs() -> None:
@@ -107,7 +91,6 @@ def evidence() -> dict[str, Any]:
         "backend-static",
         *(f"Backend tests ({suite})" for suite in ci_reuse.SUITES),
         "postgres-compat (16)",
-        "browser-build",
         "e2e-live",
         "website-checks",
         "ci-required",
@@ -197,7 +180,7 @@ def test_reject_incomplete_or_mismatched_evidence(evidence: dict[str, Any], case
         case "marker":
             jobs["changes"]["steps"][1]["name"] = "Checkout"
         case "skipped-job":
-            jobs["browser-build"]["conclusion"] = "skipped"
+            jobs["e2e-live"]["conclusion"] = "skipped"
         case "skipped-step":
             jobs["backend-static"]["steps"][1]["conclusion"] = "skipped"
         case "missing-page":
@@ -218,7 +201,6 @@ def test_ci_required_reports_missing_failed_and_skipped_jobs() -> None:
         "e2e-live": {"result": "skipped"},
     }
     assert ci_required.failures(needs) == [
-        "browser-build: missing",
         "e2e-live: skipped",
         "frontend-static: missing",
         "frontend-tests: failure",

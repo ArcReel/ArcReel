@@ -9,8 +9,7 @@ if (prebuilt && !existsSync(new URL("./dist/index.html", import.meta.url))) {
   throw new Error("Shared browser build is missing frontend/dist/index.html");
 }
 
-const defaultWorkers = isCI ? 2 : 3;
-const workers = Number(process.env.E2E_WORKERS ?? (process.env.E2E_PORT ? 1 : defaultWorkers));
+const workers = Number(process.env.E2E_WORKERS ?? (process.env.E2E_PORT ? 1 : 3));
 if (!Number.isInteger(workers) || workers < 1) {
   throw new Error("E2E_WORKERS must be a positive integer");
 }

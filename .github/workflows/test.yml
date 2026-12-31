@@ -152,10 +152,13 @@ jobs:
             extra_args: --blocking-guard-expect-all-exemptions
           - suite: integration-1
             path: tests/integration
-            shard: "1/2"
+            shard: "1/3"
           - suite: integration-2
             path: tests/integration
-            shard: "2/2"
+            shard: "2/3"
+          - suite: integration-3
+            path: tests/integration
+            shard: "3/3"
           - suite: market-core
             path: packages/arcreel-market-core/tests
           - suite: catalog-core
@@ -170,10 +173,6 @@ jobs:
           version: latest-known
           require-checksums: true
           enable-cache: true
-
-      - name: Install system dependencies
-        if: startsWith(matrix.suite, 'integration')
-        run: sudo apt-get update && sudo apt-get install -y mediainfo
 
       - name: Install dependencies
         run: uv sync
@@ -299,46 +298,6 @@ jobs:
         working-directory: frontend
         run: pnpm lint:deps
 
-  browser-build:
-    needs: changes
-    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          package_json_file: frontend/package.json
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: "pnpm"
-          cache-dependency-path: frontend/pnpm-lock.yaml
-
-      - name: Install dependencies
-        working-directory: frontend
-        run: pnpm install --frozen-lockfile
-
-      - name: Build
-        working-directory: frontend
-        run: |
-          pnpm exec vite build
-          node e2e/build-artifact.ts pack "$RUNNER_TEMP/browser-build"
-
-      - name: Upload shared browser build
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: browser-build-${{ github.run_id }}-${{ github.sha }}
-          path: ${{ runner.temp }}/browser-build/
-          if-no-files-found: error
-          compression-level: 0
-          overwrite: true
-          retention-days: 7
-
   frontend-tests:
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
@@ -368,7 +327,7 @@ jobs:
         run: pnpm test
 
   e2e-live:
-    needs: [changes, browser-build]
+    needs: changes
     if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -379,11 +338,23 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: frontend/package.json
+
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
+          cache: "pnpm"
+          cache-dependency-path: frontend/pnpm-lock.yaml
 
-      - uses: ./.github/actions/restore-browser-build
+      - name: Install dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        working-directory: frontend
+        run: pnpm exec vite build
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -399,6 +370,7 @@ jobs:
         shell: bash
         env:
           E2E_LIVE: "1"
+          E2E_PREBUILT: "1"
         run: |
           set -o pipefail
           node node_modules/@playwright/test/cli.js test --project=live --global-timeout=180000 2>&1 | tee "$RUNNER_TEMP/e2e-live.log"
@@ -532,7 +504,6 @@ jobs:
         backend-tests,
         postgres-compat,
         frontend-static,
-        browser-build,
         frontend-tests,
         e2e-live,
         docker-verify,

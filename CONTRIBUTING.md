@@ -122,7 +122,7 @@ pnpm exec playwright install chromium
 pnpm e2e:live
 ```
 
-常用变量：`E2E_WORKERS` 调整并行数（本地默认 3，CI 默认 2）；`E2E_PORT` 以单 worker 固定端口运行；并行执行多份套件时用 `E2E_OUTPUT_DIR` 区分输出目录（默认 `frontend/test-results`）。手工核验界面与交互时，可用 `scripts/local_instance.py start` 拉起隔离实例，并在 PR 中附上截图或录屏。
+常用变量：`E2E_WORKERS` 调整并行数（默认 3）；`E2E_PORT` 以单 worker 固定端口运行；并行执行多份套件时用 `E2E_OUTPUT_DIR` 区分输出目录（默认 `frontend/test-results`）。手工核验界面与交互时，可用 `scripts/local_instance.py start` 拉起隔离实例，并在 PR 中附上截图或录屏。
 
 ## 依赖管理
 

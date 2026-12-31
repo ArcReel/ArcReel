@@ -35,9 +35,7 @@ jobs:
           enable-cache: true
 
       - name: Install test dependencies
-        run: |
-          sudo apt-get update && sudo apt-get install -y mediainfo
-          uv sync --frozen
+        run: uv sync --frozen
 
       - name: Run registered tests
         shell: bash
@@ -85,9 +83,11 @@ jobs:
           overwrite: true
           if-no-files-found: warn
 
-  browser-build:
+  e2e-live:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      UV_NO_DEV: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -109,36 +109,7 @@ jobs:
 
       - name: Build
         working-directory: frontend
-        run: |
-          pnpm build
-          node e2e/build-artifact.ts pack "$RUNNER_TEMP/browser-build"
-
-      - name: Upload shared browser build
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: browser-build-${{ github.run_id }}-${{ github.sha }}
-          path: ${{ runner.temp }}/browser-build/
-          if-no-files-found: error
-          compression-level: 0
-          overwrite: true
-          retention-days: 7
-
-  e2e-live:
-    needs: browser-build
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      UV_NO_DEV: "1"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-
-      - uses: ./.github/actions/restore-browser-build
+        run: pnpm build
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -155,6 +126,7 @@ jobs:
         shell: bash
         env:
           E2E_LIVE: "1"
+          E2E_PREBUILT: "1"
         run: |
           set -o pipefail
           node node_modules/@playwright/test/cli.js test --project=live 2>&1 | tee "$RUNNER_TEMP/e2e-live.log"
@@ -171,7 +143,7 @@ jobs:
           retention-days: 7
 
   report:
-    needs: [backend-exploration, frontend-exploration, browser-build, e2e-live]
+    needs: [backend-exploration, frontend-exploration, e2e-live]
     if: always()
     runs-on: ubuntu-latest
     permissions:

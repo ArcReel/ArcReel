@@ -130,7 +130,7 @@ pnpm exec playwright install chromium
 pnpm e2e:live
 ```
 
-Set `E2E_WORKERS` to adjust worker concurrency (default 3 locally, 2 in CI), `E2E_PORT` to pin a single worker to one port, and `E2E_OUTPUT_DIR` to separate output folders when running suites in parallel (default `frontend/test-results`). For manual UI checks, start an isolated instance with `scripts/local_instance.py start` and attach screenshots or recordings to your PR.
+Set `E2E_WORKERS` to adjust worker concurrency (default 3), `E2E_PORT` to pin a single worker to one port, and `E2E_OUTPUT_DIR` to separate output folders when running suites in parallel (default `frontend/test-results`). For manual UI checks, start an isolated instance with `scripts/local_instance.py start` and attach screenshots or recordings to your PR.
 
 ## Dependency management {#dependency-management}
 

@@ -25,9 +25,11 @@
 | 跨层读写与任务流全栈实机（E2E） | 修改跨前后端的写入持久化、任务入队与收尾、脚本编辑与冲突处理、SSE 推送或项目迁移时，运行 `uv run python scripts/gate.py e2e-live`（单点调试可在 `frontend/` 下跑 `pnpm e2e:live <spec>`）。每个 worker 使用独立后端和自动分配的端口。失败时在 `frontend/test-results/` 查 `trace.zip`，CI 另归档 `e2e-live-diagnostics`。 |
 | 真机交互与视觉验证 | 需要拉起隔离本地实例、用真实浏览器核验交互与视觉效果时，调用 [`verify-arcreel`](../../.agents/skills/verify-arcreel/SKILL.md)（通过 `uv run python scripts/local_instance.py start` 启动实例）。 |
 
-本地运行 `pnpm e2e:live` 时，Playwright 在启动 worker 前构建一次前端。本地默认使用 3 个 worker，CI 默认使用 2 个，可通过 `E2E_WORKERS` 调整。单独设置 `E2E_PORT` 时改用单 worker 并固定普通后端端口，多个 worker 或认证后端始终自动分配端口。
+本地运行 `pnpm e2e:live` 时，Playwright 在启动 worker 前构建一次前端。本地、PR 和 Nightly 均使用 3 个 worker，可通过 `E2E_WORKERS` 调整。单独设置 `E2E_PORT` 时改用单 worker 并固定普通后端端口，多个 worker 或认证后端始终自动分配端口。
 
-`gate.py e2e-live` 先构建一次 `frontend/dist` 再以 `E2E_PREBUILT=1` 复用。CI 浏览器作业统一通过 [restore-browser-build](../../.github/actions/restore-browser-build/action.yml) 校验并恢复同次运行的构建产物。PR 和 Nightly 均由 `browser-build` 构建。
+`gate.py e2e-live` 先构建一次 `frontend/dist` 再以 `E2E_PREBUILT=1` 复用。PR 和 Nightly 在 `e2e-live` 作业内构建并复用同一份产物。
+
+桌面端实机测试在构建前端后执行 `pnpm --dir desktop build` 和 `pnpm --dir desktop e2e`。默认保留截图，需要录制视频时设置 `ARCREEL_DESKTOP_RECORD=1`。桌面冒烟检查用较低的压缩等级构建安装包，发布工作流仍使用默认等级。
 
 ## 属性测试与反例重放
 
@@ -58,7 +60,7 @@
 
 ## CI 分层与 Nightly 告警
 
-普通 PR 和 `main` 推送按改动选择测试域。前端或后端域变更（包括共享协议、Alembic 和项目迁移）必须通过 `e2e-live`。聚合检查 `ci-required` 逐项核对各域应跑作业，任何必跑作业被跳过都会失败。Nightly 每次运行全部实机用例，并将构建和实机作业结果纳入告警汇总。PR 的 `changes` 作业记录受测合并提交，摘要列出改动涉及的静态门禁文件。PR 压缩合并到 `main` 后，若未改动工作流或 CI 门禁，`main` 会核对该 PR 最近一次未取消的 `Tests` 运行。受测合并提交的两个父提交必须依次为推送前的 `main` 和 PR 头提交，且受测 Git 树必须与合并结果完全一致。只有该次运行和各受影响域的必跑作业、步骤都成功时才复用结果。证据缺失或任一条件不满足时，重新运行受影响域。
+普通 PR 和 `main` 推送按改动选择测试域。后端集成测试按文件轮流分到三个作业。前端或后端域变更（包括共享协议、Alembic 和项目迁移）必须通过 `e2e-live`。聚合检查 `ci-required` 逐项核对各域应跑作业，任何必跑作业被跳过都会失败。Nightly 每次运行全部实机用例，并将构建和实机作业结果纳入告警汇总。PR 的 `changes` 作业记录受测合并提交，摘要列出改动涉及的静态门禁文件。PR 压缩合并到 `main` 后，若未改动工作流或 CI 门禁，`main` 会核对该 PR 最近一次未取消的 `Tests` 运行。受测合并提交的两个父提交必须依次为推送前的 `main` 和 PR 头提交，且受测 Git 树必须与合并结果完全一致。只有该次运行和各受影响域的必跑作业、步骤都成功时才复用结果。证据缺失或任一条件不满足时，重新运行受影响域。
 
 每周日 02:00 UTC、推送 `v*` 标签或手动运行 `weekly-full.yml` 时，Tests 工作流通过 `full: true` 运行全部域。`release-please--*` 发布 PR 自动使用同一范围。巡检包括容器健康检查、PostgreSQL 16、17、18、19 兼容测试和发布完整性检查。
 

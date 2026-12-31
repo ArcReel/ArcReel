@@ -51,6 +51,8 @@ jobs:
           tests/unit/server/agent_runtime/test_windows_pi_installer.py
           tests/integration/server/agent_runtime/test_mcp_and_cli_lifecycle.py::test_cli_jobs_start_poll_cancel_and_conflict
       - run: pnpm --dir desktop package
+        env:
+          ELECTRON_BUILDER_COMPRESSION_LEVEL: "1"
       - run: pnpm --dir desktop verify:packaged
       - if: runner.os == 'macOS'
         run: pnpm --dir desktop smoke:packaged --dmg

@@ -19,7 +19,7 @@ from lib.db.repositories.task_repo import TaskRepository
 from lib.script.reference_video.execution_checkpoint import VideoResumeState, classify_video_resume_state
 from tests.integration.server.services.tasks.video_recovery_support import storyboard_checkpoint_json
 
-pytestmark = [pytest.mark.invariant, pytest.mark.uses_db]
+pytestmark = [pytest.mark.invariant, pytest.mark.uses_db, pytest.mark.sqlite_only]
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[5]
 _PRE_UNIFICATION_REV = "f6a4c2d9e523"

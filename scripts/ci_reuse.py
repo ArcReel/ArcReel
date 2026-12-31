@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 DOMAINS = {"backend", "frontend", "workflow", "website", "docker"}
-SUITES = ("unit", "integration-1", "integration-2", "market-core", "catalog-core")
+SUITES = ("unit", "integration-1", "integration-2", "integration-3", "market-core", "catalog-core")
 PR_CHECKOUT_STEP_PREFIX = "PR checkout"
 FAILURE_ONLY_OPTIONAL_STEPS = frozenset(
     {"Hang and crash diagnostics", "Upload Playwright report", "Upload live diagnostics"}
@@ -36,7 +36,7 @@ def required_job_ids(domains: dict[str, str], *, full: bool = False) -> set[str]
     if full:
         jobs.add("release-integrity")
     if enabled & {"backend", "frontend"}:
-        jobs.update({"browser-build", "e2e-live"})
+        jobs.add("e2e-live")
     if "backend" in enabled:
         jobs.update({"backend-static", "postgres-compat", "backend-tests"})
     if "frontend" in enabled:
@@ -62,8 +62,6 @@ def optional_steps_for_job(job_name: str) -> set[str]:
     optional = set(FAILURE_ONLY_OPTIONAL_STEPS)
     if job_name == "changes":
         optional.add("Verify equivalent PR checks")
-    if job_name.startswith("Backend tests (") and not job_name.startswith("Backend tests (integration"):
-        optional.add("Install system dependencies")
     return optional
 
 
