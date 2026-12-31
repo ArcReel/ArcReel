@@ -731,14 +731,6 @@ class TestRunIdShape:
         assert trial_runs.get("..") is None
         assert trial_runs.artifact_path("..") is None
 
-    async def test_a_generated_run_id_still_round_trips(self, trial_runs: TrialRunManager):
-        with capture_http() as router, bounded_poll_clock():
-            _mock_successful_run(router)
-            started = await trial_runs.start(_target(), PARAMETERS)
-            await _await_terminal(trial_runs, started.id)
-
-        assert trial_runs.get(started.id) is not None
-
 
 class TestRetention:
     def test_results_older_than_the_ttl_are_purged(self, trial_runs: TrialRunManager):

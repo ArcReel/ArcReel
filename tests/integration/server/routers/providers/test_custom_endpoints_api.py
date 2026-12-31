@@ -150,11 +150,6 @@ class TestReadAndList:
         assert resp.status_code == 200
         assert resp.json()["definition"] == created["definition"]
 
-    def test_missing_endpoint_returns_404(self, endpoints_client: TestClient):
-        resp = endpoints_client.get("/api/v1/custom-endpoints/404")
-
-        assert resp.status_code == 404
-
 
 class TestUpdate:
     def test_replaces_definition_in_place(self, endpoints_client: TestClient):

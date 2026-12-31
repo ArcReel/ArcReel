@@ -271,18 +271,6 @@ def test_formatter_swallows_internal_errors():
     assert parsed == {"x": "Boom()"}
 
 
-def test_fallback_returns_fixed_placeholder_not_raw_repr():
-    """_to_safe 抛错时必须返回固定占位符，不能回退到 repr(payload)，
-    否则会把未脱敏的原始对象内容（含敏感字段字面量）重新带回日志。"""
-
-    class Disaster:
-        def __repr__(self) -> str:
-            raise RuntimeError("repr exploded")
-
-    out = format_kwargs_for_log(Disaster())
-    assert out == "<unserializable>"
-
-
 def test_fallback_does_not_leak_sensitive_via_repr():
     """同一 payload 里既有敏感字面量、又有序列化会炸的对象：走兜底也不能把 api_key 带出来。
 

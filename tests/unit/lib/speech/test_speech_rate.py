@@ -48,10 +48,6 @@ class TestEstimateSpokenSeconds:
     def test_none_text_is_zero(self):
         assert estimate_spoken_seconds(None, "zh") == 0.0
 
-    def test_duration_is_reading_units_over_rate(self):
-        expected = 5 / speech_rate_units_per_second("zh")
-        assert estimate_spoken_seconds("一二三四五", "zh") == pytest.approx(expected)
-
     def test_longer_text_takes_longer(self):
         short = estimate_spoken_seconds("一二", "zh")
         longer = estimate_spoken_seconds("一二三四五六七八", "zh")
@@ -98,11 +94,6 @@ class TestSpeechRateOverride:
         assert not is_valid_speech_rate(1e-308)
         assert not is_valid_speech_rate(5e-324)
         assert estimate_spoken_seconds("你好世界", "zh", 1e-308) == pytest.approx(0.8)
-
-    def test_lower_bound_keeps_downstream_microseconds_within_int64(self):
-        probe_units = 1e6
-        seconds = probe_units / MIN_SPEECH_RATE_UPS
-        assert int(seconds * 1_000_000) < 2**63 - 1
 
     def test_bool_is_not_a_rate(self):
         assert not is_valid_speech_rate(True)

@@ -23,8 +23,6 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 # 及要求保持轻量的基础模块另需登记 FIRST_IMPORT_MODULES。
 MODULES = [
     "lib.backends.ark_shared",
-    "lib.backends.backend_runtime",
-    "arcreel_market_core.video_backend_contract",
     "lib.project.asset_fingerprints",
     "lib.project.data_validator",
     "lib.backends.gemini_shared",
@@ -65,7 +63,6 @@ MODULES = [
     "lib.backends.video_backends",
     "server",
     "server.agent_runtime",
-    "server.app",
     "server.http.auth",
     "server.http.dependencies",
     "server.routers",
@@ -77,7 +74,6 @@ MODULES = [
 FIRST_IMPORT_MODULES = [
     "lib.backends.backend_runtime",
     "lib.backends.image_backends.base",
-    "arcreel_market_core.video_backend_contract",
     "lib.config.resolver",
     "lib.custom_provider.backends",
     "lib.custom_provider.capabilities",

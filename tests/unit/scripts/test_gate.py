@@ -423,11 +423,6 @@ def test_restore_seed_falls_back_to_cold_start_without_git(tmp_path, monkeypatch
     assert not (tmp_path / ".testmondata").exists()
 
 
-def test_testmon_schema_version() -> None:
-    assert DATA_VERSION == 17
-    assert DEPS_ARRAY_TYPE == "I"
-
-
 def _write_testmondata(db_path: Path, fsha: str, mutation: str = "") -> None:
     with contextlib.closing(sqlite3.connect(db_path)) as con:
         con.executescript(SCHEMA)

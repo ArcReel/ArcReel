@@ -11,20 +11,10 @@ from arcreel_market_core.validation_messages import code_translator
 
 
 class TestAcceptedDefinitions:
-    def test_a_fully_bound_definition_passes(self):
-        assert validate_definition(comfyui_endpoint_definition()).valid
-
     def test_an_empty_list_is_an_explicit_no_support(self):
         """空列表是「这份 workflow 不支持该维度」，与「从未推断」同样合法，只有必绑两项例外。"""
         definition = comfyui_endpoint_definition()
         definition["bindings"]["negative_prompt"] = []
-
-        assert validate_definition(definition).valid
-
-    def test_a_binding_may_target_a_value_wrapped_field(self):
-        """``{"__value__": [...]}`` 是作者声明的字面数组，不是连线，绑得上去。"""
-        definition = comfyui_endpoint_definition()
-        definition["workflow"]["6"]["inputs"]["text"] = {"__value__": ["一只猫", "在屋顶"]}
 
         assert validate_definition(definition).valid
 

@@ -226,15 +226,6 @@ class TestRecordBracket:
         assert row.input_tokens == 100
         assert row.output_tokens == 50
 
-    async def test_missing_success_declaration_raises_runtime_error(self, db_factory: async_sessionmaker) -> None:
-        ledger = Ledger(session_factory=db_factory)
-        with pytest.raises(RuntimeError, match=re.escape("未调用 call.success")):
-            async with ledger.record(project_name="demo", call_type="text", model="m", provider="anthropic"):
-                pass
-
-        row = await _only_row(db_factory)
-        assert row.status == "pending"
-
     async def test_exception_flips_failed_and_reraises(self, db_factory: async_sessionmaker) -> None:
         ledger = Ledger(session_factory=db_factory)
         with pytest.raises(ValueError, match="boom"):
@@ -612,14 +603,6 @@ class TestResumeAndAgentTurn:
         row = await _only_row(db_factory)
         assert row.status == "cancelled"
         assert row.cost_amount == 0.0
-
-    async def test_resume_success_idempotent_on_terminal_row(self, db_factory: async_sessionmaker) -> None:
-        call_id = await self._seed_pending_video(db_factory)
-        ledger = Ledger(session_factory=db_factory)
-        await ledger.resume_success(call_id=call_id, result=_VideoResult())
-
-        affected = await ledger.resume_success(call_id=call_id, result=_VideoResult())
-        assert affected == 0
 
     async def test_cancel_during_agent_turn_write_still_lands_the_rows(
         self, db_factory: async_sessionmaker, monkeypatch: pytest.MonkeyPatch

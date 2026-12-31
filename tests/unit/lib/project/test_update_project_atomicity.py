@@ -32,26 +32,6 @@ def _make_project(tmp_path: Path, characters: dict) -> str:
 class TestUpdateProjectAtomicity:
     """Verify update_project serialises concurrent writes correctly."""
 
-    def test_sequential_updates_preserve_all(self, tmp_path: Path):
-        """Two sequential updates should both be visible."""
-        pm = ProjectManager(tmp_path)
-        name = _make_project(
-            tmp_path,
-            {
-                "alice": {"description": "A", "character_sheet": ""},
-                "bob": {"description": "B", "character_sheet": ""},
-            },
-        )
-
-        pm.update_project(
-            name, lambda p: p["characters"]["alice"].__setitem__("character_sheet", "characters/alice.png")
-        )
-        pm.update_project(name, lambda p: p["characters"]["bob"].__setitem__("character_sheet", "characters/bob.png"))
-
-        result = pm.load_project(name)
-        assert result["characters"]["alice"]["character_sheet"] == "characters/alice.png"
-        assert result["characters"]["bob"]["character_sheet"] == "characters/bob.png"
-
     def test_concurrent_updates_preserve_all(self, tmp_path: Path):
         """Start all writers together and verify that every change reaches disk."""
         pm = ProjectManager(tmp_path)

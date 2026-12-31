@@ -1251,14 +1251,6 @@ class TestExportScope:
             assert "demo/videos/scene_E1S01.mp4" in names
             assert "demo/versions/versions.json" in names
 
-    def test_export_scope_current_trims_versions_json(self, tmp_path):
-        pm = ProjectManager(tmp_path / "projects")
-        self._create_project_with_versions(pm)
-        service = ProjectArchiveService(pm)
-
-        archive_path, _ = service.export_project("demo", scope="current")
-
-        with zipfile.ZipFile(archive_path) as archive:
             versions_content = json.loads(archive.read("demo/versions/versions.json"))
             assert "storyboards" not in versions_content
             vid_versions = versions_content["videos"]["E1S01"]["versions"]

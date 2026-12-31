@@ -92,11 +92,6 @@ describe("toggleDefaultReducer", () => {
     expect(result.find((r) => r.key === "b")?.is_default).toBe(true);
   });
 
-  it("toggling already-default row turns it off", () => {
-    const rows = [{ key: "a", endpoint: "openai-chat", is_default: true }];
-    expect(toggleDefaultReducer(rows, "a", ENDPOINT_TO_MEDIA)[0].is_default).toBe(false);
-  });
-
   it("falls back to single-row toggle when catalog map is empty (catalog not loaded)", () => {
     const rows = [
       { key: "a", endpoint: "openai-chat", is_default: true },

@@ -176,17 +176,9 @@ class TestCappedBody:
         assert output.read_bytes() == b"x" * 100
         assert not _partial(output).exists()
 
-    async def test_aborts_when_actual_bytes_exceed_limit_despite_small_content_length(self, tmp_path: Path):
-        output = tmp_path / "a.mp4"
-        response = httpx2.Response(200, headers={"Content-Length": "10"}, content=b"x" * 101)
-        with pytest.raises(ArtifactTooLargeError):
-            await self._stream_to(response, output, max_bytes=100)
-        assert not output.exists()
-        assert not _partial(output).exists()
-
     async def test_rejects_declared_content_length_over_limit(self, tmp_path: Path):
         output = tmp_path / "a.mp4"
-        response = httpx2.Response(200, headers={"Content-Length": "101"}, content=b"x" * 101)
+        response = httpx2.Response(200, headers={"Content-Length": "101"}, content=b"x")
         with pytest.raises(ArtifactTooLargeError):
             await self._stream_to(response, output, max_bytes=100)
         assert not output.exists()

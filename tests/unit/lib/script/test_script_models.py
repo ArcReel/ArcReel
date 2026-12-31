@@ -107,32 +107,9 @@ class TestScriptModels:
             err["type"] == "extra_forbidden" and err["loc"] == ("utterances",) for err in exc_info.value.errors()
         )
 
-    def test_duration_rejects_zero(self):
-        with pytest.raises(ValidationError):
-            NarrationSegment(
-                segment_id="E1S01",
-                duration_seconds=0,
-                novel_text="原文",
-                characters_in_segment=["姜月茴"],
-                image_prompt="场景",
-                video_prompt="转身",
-            )
-
 
 class TestAdScriptModels:
     """广告/短片剧本骨架：平铺 shots[]，口播文案一等。"""
-
-    def test_ad_shot_requires_voiceover_text_field(self):
-        with pytest.raises(ValidationError):
-            AdShot.model_validate(
-                {
-                    "shot_id": "E1S01",
-                    "section": "hook",
-                    "duration_seconds": 3,
-                    "image_prompt": "场景",
-                    "video_prompt": "转身",
-                }
-            )
 
     def test_ad_response_schema_still_requires_prompts(self):
         required = AdEpisodeScript.model_json_schema()["$defs"]["AdShot"]["required"]

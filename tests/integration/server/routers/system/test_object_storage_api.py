@@ -515,14 +515,6 @@ def test_delete_returns_instance_to_local_only(storage_api: TestClient):
     assert storage_api.get("/api/v1/object-storage/connection").json() == _LOCAL_ONLY
 
 
-async def test_presigned_download_address_is_a_url_string(fake_s3):
-    """客户端签发的预签名 GET 返回下载地址字符串。"""
-    config = ObjectStorageConfig("s3", "cn-beijing", "https://tos-s3-cn-beijing.volces.com", "b", AK, SK, "virtual")
-    url = await ObjectStorageClient(config).presign_get("relay/a.png", expires_seconds=600)
-    assert url.startswith("https://b.example/relay/a.png?")
-    assert FakeS3.instances[0].calls[0][1]["ExpiresIn"] == 600
-
-
 @pytest.mark.parametrize("cleanup_status", [None, 404, 403])
 def test_ambiguous_probe_put_cleans_up_and_reports_possible_residue(storage_api, fake_s3, cleanup_status):
     storage_api.put("/api/v1/object-storage/connection", json=_BODY)

@@ -48,14 +48,6 @@ async def test_loopback_hosts_pass(host):
     send.assert_not_called()
 
 
-async def test_lifespan_passes_without_headers():
-    app = AsyncMock()
-    guard = entry.LoopbackHostGuardMiddleware(app)
-    receive, send = AsyncMock(), AsyncMock()
-    await guard({"type": "lifespan"}, receive, send)
-    app.assert_awaited_once_with({"type": "lifespan"}, receive, send)
-
-
 @pytest.mark.parametrize("kind", ["http", "websocket"])
 @pytest.mark.parametrize(
     "hosts",

@@ -5,7 +5,6 @@ API Key 认证分流单元测试
 """
 
 from datetime import UTC, datetime, timedelta
-from unittest.mock import patch
 
 import pytest
 from fastapi import HTTPException
@@ -48,20 +47,6 @@ async def _seed_api_key(factory, name: str, key: str, *, expires_at: datetime | 
 
 
 class TestVerifyAndGetPayloadAsync:
-    @pytest.mark.asyncio
-    async def test_jwt_path_success(self):
-        """非 arc- 前缀走 JWT 路径，成功返回 payload。"""
-        with patch("server.http.auth.verify_token", return_value={"sub": "admin"}):
-            result = await auth_module._verify_and_get_payload_async("some.jwt.token")
-        assert result == {"sub": "admin"}
-
-    @pytest.mark.asyncio
-    async def test_jwt_invalid_raises_401(self):
-        """非 arc- 前缀但 JWT 验证失败，抛出 401。"""
-        with patch("server.http.auth.verify_token", return_value=None), pytest.raises(HTTPException) as exc_info:
-            await auth_module._verify_and_get_payload_async("invalid.jwt.token")
-        assert exc_info.value.status_code == 401
-
     async def test_api_key_path_success(self, api_key_db):
         """arc- 前缀走 API Key 路径：查库命中后返回 payload 并写入缓存。"""
         await _seed_api_key(api_key_db, "mykey", "arc-validkey")

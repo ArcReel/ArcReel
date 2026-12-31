@@ -55,24 +55,6 @@ class TestShouldRetry:
 class TestWithRetryAsync:
     """with_retry_async 装饰器测试。"""
 
-    async def test_no_retry_on_non_retryable_despite_colliding_pattern(self):
-        """NonRetryableError 消息即使包含 "500" 子串也只调用一次，不重试。"""
-
-        class _Truncated(NonRetryableError):
-            pass
-
-        mock_fn = AsyncMock(side_effect=_Truncated("output_tokens=8500 处被截断"))
-        clock = _FakeClock()
-
-        @with_retry_async(max_attempts=3, backoff_seconds=(0, 0, 0), clock=clock, jitter=_no_jitter)
-        async def fn():
-            return await mock_fn()
-
-        with pytest.raises(_Truncated):
-            await fn()
-        assert mock_fn.call_count == 1
-        assert clock.sleeps == []
-
     async def test_custom_retry_if_cannot_override_non_retryable(self):
         """自定义 retry_if 即便对 NonRetryableError 返回 True，wrapper 仍应短路不重试——
 

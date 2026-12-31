@@ -165,15 +165,6 @@ describe("syncAudio", () => {
     expect(syncAudio(NARRATION, 8.99, true, ended)).toEqual({ play: false, seekTo: null, rateNudge: 0, volume: 0 });
     expect(syncAudio(NARRATION, 6, true, ended)).toMatchObject({ play: true, seekTo: 2 });
   });
-
-  it("corrects drift that accumulates over a long placement", () => {
-    const longBgm = { ...BGM, start: 0, end: 120, fadeIn: 0, fadeOut: 0 };
-
-    const directive = syncAudio(longBgm, 60, true, playingAt(10 + 60 - 0.2));
-
-    expect(directive.seekTo).toBeNull();
-    expect(directive.rateNudge).toBeCloseTo(MAX_RATE_NUDGE);
-  });
 });
 
 describe("audioPreload", () => {

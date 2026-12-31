@@ -23,10 +23,6 @@ class KeyedLocks:
             self._locks[key] = lock
         return lock
 
-    def discard(self, key: str) -> None:
-        """主动清除键的锁引用；已持有锁对象的等待者不受影响。"""
-        self._locks.pop(key, None)
-
     def __len__(self) -> int:
         return len(self._locks)
 

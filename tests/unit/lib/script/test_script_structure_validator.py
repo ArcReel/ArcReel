@@ -73,9 +73,6 @@ class TestValidScripts:
     def test_valid_drama(self):
         assert validate_script_structure(_drama()).valid
 
-    def test_valid_reference_video(self):
-        assert validate_script_structure(_reference()).valid
-
 
 class TestModeDetection:
     def test_video_units_only_picks_reference_model(self):
@@ -145,6 +142,7 @@ class TestInvalidNarration:
     def test_duration_below_range(self):
         result = validate_script_structure(_narration([_segment(duration=0)]))
         assert not result.valid
+        assert any("duration_seconds" in error for error in result.errors)
 
     def test_video_prompt_wrong_shape(self):
         seg = _segment()

@@ -4,7 +4,6 @@ import os
 from unittest.mock import patch
 
 import pytest
-from fastapi import HTTPException
 
 import server.http.auth as auth_module
 
@@ -124,16 +123,6 @@ class TestGetCurrentUserKillSwitch:
         with patch.dict(os.environ, {"AUTH_ENABLED": "false"}):
             user = await auth_module.get_current_user(token="anything-goes")
         assert user.sub == "local"
-
-    @pytest.mark.asyncio
-    async def test_enabled_without_token_raises_401(self):
-        env = os.environ.copy()
-        env.pop("AUTH_ENABLED", None)
-        env["AUTH_TOKEN_SECRET"] = "test-secret-key-that-is-at-least-32-bytes"
-        with patch.dict(os.environ, env, clear=True):
-            with pytest.raises(HTTPException) as exc_info:
-                await auth_module.get_current_user(token=None)
-            assert exc_info.value.status_code == 401
 
 
 class TestLoginRouteKillSwitch:

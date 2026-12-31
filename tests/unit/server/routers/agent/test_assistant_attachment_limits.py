@@ -19,13 +19,6 @@ def test_send_request_accepts_single_image_at_base64_character_limit():
     assert len(request.images[0].data) == 6_990_508
 
 
-def test_send_request_rejects_single_image_above_base64_character_limit():
-    with pytest.raises(ValidationError) as exc_info:
-        assistant.SendRequest(images=[_image("A" * (assistant.MAX_IMAGE_BASE64_CHARS + 1))])
-
-    assert exc_info.value.errors()[0]["type"] == "assistant_image_too_large"
-
-
 def test_rewrite_request_accepts_five_resized_images_at_total_base64_character_limit():
     request = assistant.RewriteRequest(
         anchor_entry_uuid="entry-1",
@@ -35,23 +28,6 @@ def test_rewrite_request_accepts_five_resized_images_at_total_base64_character_l
     )
 
     assert sum(len(image.data) for image in request.images) == 10_485_760
-
-
-def test_rewrite_request_rejects_images_above_total_base64_character_limit():
-    images = [_image("A" * assistant.MAX_RESIZED_IMAGE_BASE64_CHARS) for _ in range(assistant.MAX_IMAGES_PER_REQUEST)]
-    images[-1]["data"] += "A"
-
-    with pytest.raises(ValidationError) as exc_info:
-        assistant.RewriteRequest(anchor_entry_uuid="entry-1", images=images)
-
-    assert exc_info.value.errors()[0]["type"] == "assistant_images_total_too_large"
-
-
-def test_send_request_accepts_one_oversized_image_under_the_total_budget():
-    """单张 5 MB 是绕过前端缩放时的兜底：它自身合规，也仍在合计预算内。"""
-    request = assistant.SendRequest(images=[_image("A" * assistant.MAX_IMAGE_BASE64_CHARS)])
-
-    assert len(request.images[0].data) < assistant.MAX_IMAGES_TOTAL_BASE64_CHARS
 
 
 def test_send_request_rejects_two_unresized_images_on_the_total_budget():

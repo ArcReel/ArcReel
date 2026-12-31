@@ -58,51 +58,35 @@ def _products(project_dir: Path) -> dict:
     return json.loads((project_dir / "project.json").read_text(encoding="utf-8"))["products"]
 
 
-def test_upload_names(setup):
-    _client, _pm, _dir, uploads = setup
-    print("uploads:", uploads)
-    assert uploads == {
-        "Cup": ["products/refs/Cup_1.png", "products/refs/Cup_2.png"],
-        "Cup_1": ["products/refs/Cup_1_1.png"],
-    }
-
-
 def test_rename_cup_1_leaves_cup_untouched(setup):
     client, _pm, project_dir, uploads = setup
     cup_first = (project_dir / "products/refs/Cup_1.png").read_bytes()
     resp = client.post(f"{PRODUCTS}/Cup_1/rename", json={"new_name": "X"})
-    print("rename:", resp.status_code, resp.text)
-    print("refs dir after rename:", sorted(p.name for p in (project_dir / "products/refs").iterdir()))
-    print("products after rename:", {k: v.get("reference_images") for k, v in _products(project_dir).items()})
     assert resp.status_code == 200
     assert _products(project_dir)["Cup"]["reference_images"] == uploads["Cup"]
     assert (project_dir / "products/refs/Cup_1.png").read_bytes() == cup_first
 
 
-def test_delete_cup_1_leaves_cup_untouched(setup):
-    client, _pm, project_dir, _uploads = setup
-    resp = client.delete(f"{PRODUCTS}/Cup_1")
-    assert resp.status_code == 200, resp.text
-    record = client.get(TRASH).json()["records"][0]
-    print("trash record files:", record["files"])
-    print("refs dir after delete:", sorted(p.name for p in (project_dir / "products/refs").iterdir()))
-    assert "products/refs/Cup_1.png" not in record["files"]
-    assert (project_dir / "products/refs/Cup_1.png").is_file()
-
-
 def test_delete_then_cup_uploads_again_then_restore_cup_1(setup):
     """删除期间 Cup 再传一张图，再恢复 Cup_1，Cup 原有的图仍归 Cup。"""
     client, _pm, project_dir, uploads = setup
+    assert uploads == {
+        "Cup": ["products/refs/Cup_1.png", "products/refs/Cup_2.png"],
+        "Cup_1": ["products/refs/Cup_1_1.png"],
+    }
     cup_images = {rel: (project_dir / rel).read_bytes() for rel in uploads["Cup"]}
     deleted_product_image = (project_dir / uploads["Cup_1"][0]).read_bytes()
     assert client.delete(f"{PRODUCTS}/Cup_1").status_code == 200
+    record = client.get(TRASH).json()["records"][0]
+    assert "products/refs/Cup_1.png" not in record["files"]
+    for rel, content in cup_images.items():
+        assert (project_dir / rel).read_bytes() == content
     reupload_image = _img((9, 9, 9))
     resp = client.post(
         "/api/v1/projects/demo/upload/product_ref?name=Cup", files={"file": ("b.png", reupload_image, "image/png")}
     )
     assert resp.status_code == 200, resp.text
     cup_images[resp.json()["path"]] = reupload_image
-    record = client.get(TRASH).json()["records"][0]
     restored = client.post(f"{TRASH}/{record['id']}/restore")
     assert restored.status_code == 200, restored.text
     assert _products(project_dir)["Cup_1"]["reference_images"] == uploads["Cup_1"]
@@ -110,14 +94,3 @@ def test_delete_then_cup_uploads_again_then_restore_cup_1(setup):
     assert _products(project_dir)["Cup"]["reference_images"] == list(cup_images)
     for rel, content in cup_images.items():
         assert (project_dir / rel).read_bytes() == content
-
-
-def test_restore_after_delete_returns_cup_image(setup):
-    client, _pm, project_dir, _uploads = setup
-    original_first = (project_dir / "products/refs/Cup_1.png").read_bytes()
-    assert client.delete(f"{PRODUCTS}/Cup_1").status_code == 200
-    record = client.get(TRASH).json()["records"][0]
-    restored = client.post(f"{TRASH}/{record['id']}/restore")
-    print("restore:", restored.status_code, restored.json().get("object"))
-    assert restored.status_code == 200
-    assert (project_dir / "products/refs/Cup_1.png").read_bytes() == original_first

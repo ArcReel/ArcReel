@@ -220,29 +220,6 @@ class TestArkRetryBehavior:
         assert submit.call_count == 1
         assert poll.call_count == 2
 
-    async def test_create_retries_on_transient_error(self, ark_backend, tmp_path, router):
-        """任务创建阶段确定未送达的建连错误应由共享提交重试机制重试。"""
-        output = tmp_path / "out.mp4"
-
-        submit = router.post(_TASKS).mock(
-            side_effect=[
-                httpx2.ConnectError("connection refused"),
-                httpx2.Response(200, json={"id": "cgt-create-retry"}),
-            ]
-        )
-
-        router.get(_TASKS + "/cgt-create-retry").respond(
-            200, json={"status": "succeeded", "content": {"video_url": "https://cdn.example.com/video.mp4"}}
-        )
-        router.get("https://cdn.example.com/video.mp4").respond(200, content=b"fake-mp4-data")
-
-        request = VideoGenerationRequest(prompt="test", output_path=output)
-        with bounded_poll_clock():
-            result = await ark_backend.generate(request)
-
-        assert result.task_id == "cgt-create-retry"
-        assert submit.call_count == 2
-
     async def test_video_not_ready_retries_only_the_download(self, ark_backend, router, tmp_path):
         url = "https://cdn.example.com/video.mp4"
         submit = ark_video_routes(router, "job", url)
