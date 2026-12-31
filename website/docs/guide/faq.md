@@ -75,6 +75,12 @@ docker compose up -d --force-recreate
 
 内置火山方舟面向中国大陆站接口。海外 BytePlus ModelArk 账号请按自定义供应商添加对应区域的 ModelArk API 地址与密钥，在模型设置中绑定 Seedream 或 Seedance 调用端点并试生成；如需在 Seedance 使用素材库引用，再在「素材库账号」添加 BytePlus 账号并绑定，详见[供应商与模型配置](./providers.md)与[素材库与对象存储](./asset-storage.md)。
 
+### 如何选择和配置决策模型？ {#choose-decision-model}
+
+决策模型使用专用决策接口（Gemini Decisions、Vertex AI Decisions、OpenAI Decisions 或 SystemOne），不能直接用普通文本或对话模型代替。启用图片评估与后台自动优选至少需要支持评分题和「图片输入」；若希望在审片时直接核对视频动作和角色原声台词，优先选用同时支持「图片输入」「视频输入」和「音频输入」的模型（仅支持图片输入的模型会对视频抽取带时间戳的联系表核对画面，不核听原声）。
+
+如果「设置 → 供应商与模型 → 默认模型 → 默认决策模型」显示暂无可用模型，请先在支持决策通道的内置供应商（Google · AI Studio、Google · Vertex AI、OpenAI、阿里百炼、Agnes）或兼容自定义供应商中点击「添加模型」并配置对应端点，完整选型对比与配置步骤见[默认决策模型](./providers.md#decision-model)。
+
 ## 创作流程、任务与恢复 {#workflow-tasks-recovery}
 
 ### 创作类型和生成方式创建后能改吗？ {#change-mode-or-route}
