@@ -14,10 +14,14 @@ export function AgentPlanCard({ hidden }: { hidden: boolean }) {
   const plan = useMemo(() => latestSessionPlan(turns, draft), [turns, draft]);
   const [dismissed, setDismissed] = useState<string | null>(null);
   if (hidden || !plan?.todos.length || plan.key === dismissed) return null;
-  return <PlanStrip todos={plan.todos} onDismiss={() => setDismissed(plan.key)} />;
+  return <PlanStrip todos={plan.todos} className="mx-3 mb-1.5 shrink-0" onDismiss={() => setDismissed(plan.key)} />;
 }
 
-function PlanStrip({ todos, onDismiss }: { todos: readonly TodoItem[]; onDismiss: () => void }) {
+export function PlanStrip({ todos, onDismiss, className }: {
+  todos: readonly TodoItem[];
+  onDismiss?: () => void;
+  className?: string;
+}) {
   const { t } = useTranslation("dashboard");
   const done = todos.filter(todo => todo.status === "completed").length;
   const finished = done === todos.length;
@@ -27,11 +31,12 @@ function PlanStrip({ todos, onDismiss }: { todos: readonly TodoItem[]; onDismiss
   if (expanded && expanded !== phase) setExpanded(null);
   const open = expanded === phase;
   const Icon = finished ? Check : ListChecks;
+  if (!todos.length) return null;
 
   return (
     <Collapsible
       data-testid="agent-plan"
-      className="mx-3 mb-1.5 rounded-lg border border-border/50 bg-muted/25 px-2 py-1 text-xs text-muted-foreground"
+      className={cn("rounded-lg border border-border/50 bg-muted/25 px-2 py-1 text-xs text-muted-foreground", className)}
       open={open}
       onOpenChange={value => setExpanded(value ? phase : null)}
     >
@@ -48,7 +53,7 @@ function PlanStrip({ todos, onDismiss }: { todos: readonly TodoItem[]; onDismiss
           </span>
           <ChevronDown aria-hidden className="size-3.5 shrink-0 opacity-70 transition-transform group-aria-expanded/plan:rotate-180" />
         </CollapsibleTrigger>
-        {finished && (
+        {finished && onDismiss && (
           <button type="button" aria-label={t("agent_plan_dismiss")} onClick={onDismiss}
             className="grid size-5 shrink-0 cursor-pointer place-items-center rounded hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
             <X aria-hidden className="size-3" />

@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { WorkRow } from "./WorkRow";
 
 export function thoughtPreview(text = "") {
-  return text.replace(/!?\[([^\]]*)\]\([^)]+\)/g, "$1")
+  return text.slice(0, 400).replace(/!?\[([^\]]*)\]\([^)]+\)/g, "$1")
     .replace(/^\s*(?:#{1,6}|>|[-+*]|\d+\.)\s+/gm, "")
     .replace(/[`*~]|__/g, "").replace(/\s+/g, " ").trim();
 }

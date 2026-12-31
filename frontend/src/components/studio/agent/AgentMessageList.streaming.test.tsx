@@ -100,6 +100,7 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
   it("keeps expanded live steps open through commit and the next user message", () => {
     const store = useAssistantStore.getState();
     store.setEntries([{ seq: 1, type: "user", uuid: "u1", content: [{ type: "text", text: "读文件" }] }]);
+    store.setSessionStatus("running");
     const content: ContentBlock[] = [
       { type: "thinking", thinking: "**检查** [剧本](script.json)" },
       { type: "tool_use", id: "t1", name: "Read", input: { file_path: "first.json" } },
@@ -118,7 +119,10 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     expect(view.getByText("检查 剧本")).toBeVisible();
     expect(view.getByText("first.json")).toBeVisible();
 
-    act(() => store.appendEntry({ seq: 2, type: "assistant", uuid: "a1", message_id: "m1", content }));
+    act(() => {
+      store.appendEntry({ seq: 2, type: "assistant", uuid: "a1", message_id: "m1", content });
+      store.setSessionStatus("completed");
+    });
     expect(view.getByRole("button", { name: "已执行 3 步" })).toHaveAttribute("aria-expanded", "true");
     act(() => store.appendEntry({ seq: 3, type: "user", uuid: "u2", content: [{ type: "text", text: "继续" }] }));
     expect(view.getByText("second.json")).toBeVisible();
@@ -154,6 +158,34 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
       expect(view.getByText("script.json")).toBeVisible();
       fireEvent.click(fold);
       expect(fold).toHaveAttribute("aria-expanded", "false");
+
+      // Follow-up sending keeps the prior settled reply intact, and a failed send does not clobber its duration.
+      act(() => store.setSending(true));
+      expect(view.getByRole("button", { name: "已处理 11s · 2 步" })).toBeVisible();
+      act(() => { vi.advanceTimersByTime(5000); });
+      act(() => store.setSending(false));
+      expect(view.getByRole("button", { name: "已处理 11s · 2 步" })).toBeVisible();
+
+      // Interrupting with a retained draft stops the timer so idle time does not leak into the next turn.
+      act(() => {
+        store.setSessionStatus("running");
+        store.setDraftSnapshot({ message_id: "m2", content: [{ type: "thinking", thinking: "中断前" }] }, 1);
+      });
+      act(() => { vi.advanceTimersByTime(10000); });
+      act(() => store.setSessionStatus("interrupted"));
+      expect(view.queryByRole("status")).not.toBeInTheDocument();
+      act(() => { vi.advanceTimersByTime(60000); });
+      act(() => {
+        store.clearDraft();
+        store.appendEntry({ seq: 4, type: "user", uuid: "u3", timestamp, content: [{ type: "text", text: "重试" }] });
+        store.setSessionStatus("running");
+      });
+      act(() => { vi.advanceTimersByTime(5000); });
+      act(() => {
+        store.appendEntry({ seq: 5, type: "assistant", timestamp, message_id: "m3", content: [{ type: "tool_use", id: "r2", name: "Read" }] });
+        store.setSessionStatus("completed");
+      });
+      expect(view.getByRole("button", { name: "已处理 5s · 1 步" })).toBeVisible();
       view.unmount();
     } finally {
       vi.useRealTimers();
@@ -190,6 +222,12 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     act(() => store.appendEntry({ seq: 4, type: "assistant", message_id: "done", content }));
     expect(view.queryByTestId("agent-plan")).not.toBeInTheDocument();
     act(() => store.appendEntry({ seq: 5, type: "assistant", content: [plan("p4", "completed")] }));
+    expect(view.getByTestId("agent-plan")).toHaveTextContent("1/1");
+    act(() => store.setSessionConfig({
+      agent_id: null, model: null, reasoning_effort: null, permission_mode: "auto",
+      connection_missing: false, account_changed: false, archived_readonly: true, capabilities: null,
+      reasoning_efforts_known: false, allowed_reasoning_efforts: [], hide_reasoning_effort: false,
+    }));
     expect(view.getByTestId("agent-plan")).toHaveTextContent("1/1");
   });
 
@@ -331,10 +369,17 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     act(() => {
       store.appendEntry({ seq: 1, type: "assistant", message_id: "draft", content: [block] });
       store.appendEntry({ seq: 2, type: "tool_result", tool_use_id: "call", content: '{"task_id":"sub-1","status":"queued"}' });
+      store.appendEntry({
+        seq: 3, type: "assistant", parent_tool_use_id: "call",
+        content: [{ type: "tool_use", id: "sub-plan", name: "TodoWrite", input: {
+          todos: [{ status: "in_progress", content: "核查分镜", activeForm: "正在核查分镜" }],
+        } }],
+      });
     });
     expect(view.getByRole("button", { name: /取消任务/ })).toBeEnabled();
+    expect(view.getByTestId("studio-agent-subagent")).toHaveTextContent("正在核查分镜");
     act(() => store.appendEntry({
-      seq: 3, type: "system", subtype: "subagent_outcome", tool_use_id: "call", delegated_session_id: "sub-1",
+      seq: 4, type: "system", subtype: "subagent_outcome", tool_use_id: "call", delegated_session_id: "sub-1",
       task_status: "completed", summary: "Review complete",
     }));
     expect(view.getByTestId("studio-agent-subagent")).toHaveTextContent("Review complete");

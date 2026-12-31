@@ -119,13 +119,29 @@ function MessageListRowsBody(props: MessageListRowsProps) {
   return frozenRows.concat(tailItems.map((item) => renderRow(item, props)));
 }
 
-function useRunClock(tracking: boolean, anchor: string) {
-  const [run, setRun] = useState(() => tracking ? { anchor, startedAtMs: Date.now() } : null);
+function useRunClock(active: boolean, anchor: string | null) {
+  const [run, setRun] = useState<{ anchor: string | null; startedAtMs: number } | null>(
+    () => active ? { anchor, startedAtMs: Date.now() } : null,
+  );
   const [settledDurations, setSettledDurations] = useState<Record<string, number>>({});
-  if (tracking && run?.anchor !== anchor) {
-    setRun(previous => ({ anchor, startedAtMs: previous?.startedAtMs ?? Date.now() }));
-  } else if (!tracking && run) {
-    setSettledDurations(previous => ({ ...previous, [run.anchor]: Date.now() - run.startedAtMs }));
+  if (active) {
+    if (!run) {
+      setRun(() => ({ anchor, startedAtMs: Date.now() }));
+    } else if (run.anchor !== anchor) {
+      if (run.anchor !== null) {
+        const previousAnchor = run.anchor;
+        setSettledDurations(previous => ({ ...previous, [previousAnchor]: Date.now() - run.startedAtMs }));
+      }
+      setRun(previous => ({
+        anchor,
+        startedAtMs: previous?.anchor === null ? previous.startedAtMs : Date.now(),
+      }));
+    }
+  } else if (run) {
+    if (run.anchor !== null) {
+      const previousAnchor = run.anchor;
+      setSettledDurations(previous => ({ ...previous, [previousAnchor]: Date.now() - run.startedAtMs }));
+    }
     setRun(null);
   }
   return { startedAtMs: run?.startedAtMs ?? null, settledDurations };
@@ -151,8 +167,9 @@ function AgentMessageListBody({ ref, onSubmitEdit, onRetryStartup }: AgentMessag
   useEffect(preloadStreamMarkdown, []);
 
   const running = useAssistantStore(s => s.sessionStatus === "running");
+  const hasDraft = useAssistantStore(s => s.draftTurn !== null);
   const active = sending || running;
-  const tracking = useAssistantStore(s => active || s.draftTurn !== null);
+  const keepTailOpen = running || hasDraft;
   const [expandedWorkGroups, setExpandedWorkGroups] = useState<ReadonlySet<string>>(() => new Set());
   const setGroupOpen = useCallback((key: string, open: boolean) => {
     setExpandedWorkGroups(previous => {
@@ -165,14 +182,15 @@ function AgentMessageListBody({ ref, onSubmitEdit, onRetryStartup }: AgentMessag
 
   const arrived = useMemo(() => arrivedFailures(entries, historySeq), [entries, historySeq]);
   const committed = useMemo(
-    () => splitCommittedRows(turns, arrived, tracking),
-    [turns, arrived, tracking],
+    () => splitCommittedRows(turns, arrived, keepTailOpen),
+    [turns, arrived, keepTailOpen],
   );
-  const { startedAtMs, settledDurations } = useRunClock(tracking, committed.anchor);
+  const clockAnchor = sending && !running ? null : committed.anchor;
+  const { startedAtMs, settledDurations } = useRunClock(active, clockAnchor);
   const handleCancelEdit = useCallback(() => setEditingTurnUuid(null), []);
 
   const hasVisibleCommitted = committed.frozen.length > 0 || committed.tail.length > 0 || committed.interrupt;
-  if (!hasVisibleCommitted && !tracking && !startupFailure) {
+  if (!hasVisibleCommitted && !active && !hasDraft && !startupFailure) {
     return messagesLoading ? <AgentTranscriptSkeleton /> : <AgentEmptyState />;
   }
 

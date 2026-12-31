@@ -182,7 +182,12 @@ export function splitCommittedRows(
 export function buildTimelineTail(committed: CommittedTimeline, draft: Turn | null, runtime: Runtime): TimelineRow[] {
   const { anchor, tail, interrupt } = committed;
   const blocks = draft?.content.filter(visible) ?? [];
-  const rows = replyRows([...tail, ...blocks], { kind: "live", anchor, streaming: blocks.length > 0, active: runtime.active });
+  const rows = replyRows([...tail, ...blocks], {
+    kind: "live",
+    anchor,
+    streaming: runtime.active && blocks.length > 0,
+    active: runtime.active,
+  });
   if (interrupt) rows.push({ ...interrupt });
   if (runtime.active) {
     rows.unshift({ kind: "working", key: "working-header", startedAtMs: runtime.startedAtMs, spacing: "turn" });

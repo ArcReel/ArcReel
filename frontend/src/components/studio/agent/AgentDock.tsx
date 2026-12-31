@@ -44,6 +44,7 @@ export function AgentDock({ agent, approvalId, onLocate, follow, composer, draft
         <AgentInteraction api={agent} approvalId={approvalId} pendingApproval={approval} responding={responding}
           queued={approvals.length - 1} onLocate={onLocate} follow={follow} />
       )}
+      <AgentPlanCard key={draftKey} hidden={readonly || question || Boolean(approval)} />
       {archived ? (
         <div role="status" className="surface-well flex items-center justify-between gap-2 p-3 text-xs">
           {t("agent_archived_readonly_banner")}
@@ -51,7 +52,6 @@ export function AgentDock({ agent, approvalId, onLocate, follow, composer, draft
         </div>
       ) : (
         <div hidden={readonly} className="shrink-0">
-          <AgentPlanCard key={draftKey} hidden={readonly || question || Boolean(approval)} />
           <AgentComposer
             ref={composer}
             currentRef={currentRef}

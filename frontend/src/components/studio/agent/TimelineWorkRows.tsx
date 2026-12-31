@@ -44,7 +44,7 @@ function TurnFoldRow({ row, observedMs, open, onOpenChange }: {
 } & Expansion) {
   const { t } = useTranslation("dashboard");
   const count = row.items.length;
-  const ms = observedMs ?? row.durationMs ?? 0;
+  const ms = row.durationMs ?? observedMs ?? 0;
   const time = formatClockTime(row.timestamp);
   return (
     <Collapsible className={headerClass} open={open} onOpenChange={onOpenChange}>

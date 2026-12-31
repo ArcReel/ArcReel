@@ -68,7 +68,7 @@ describe("agent timeline", () => {
 
   it("follows the newest thought and tool, then folds even a single leading step", () => {
     const history = [user, reply({ type: "thinking", thinking: "准备" }, thought)];
-    expect(timeline(history, reply(read)).at(-1)).toMatchObject({
+    expect(timeline(history, reply(read), true).at(-1)).toMatchObject({
       kind: "work-live", currentItem: { block: read }, streaming: true,
     });
     expect(timeline([reply(read)], null, true).at(-1)).toMatchObject({ kind: "work-live", streaming: false });
@@ -91,13 +91,14 @@ describe("agent timeline", () => {
     expect(latestSessionPlan(history, draft)?.key).toBe(latestSessionPlan([...history, draft], null)?.key);
     expect(latestSessionPlan(history, reply({ ...latest, id: "a" }))?.key)
       .not.toBe(latestSessionPlan(history, reply({ ...plan, id: "a" }))?.key);
-    expect(timeline(history, draft)).toMatchObject([
-      { kind: "user" }, { kind: "work-live", items: [{ block: { is_error: true } }, { block: { input: { todos: [{}] } } }] },
+    expect(timeline(history, draft, true)).toMatchObject([
+      { kind: "user" }, { kind: "working" },
+      { kind: "work-live", items: [{ block: { is_error: true } }, { block: { input: { todos: [{}] } } }] },
     ]);
   });
 
   it("preserves the group identity as an anonymous thought commits and moves into history", () => {
-    const live = timeline([user], reply(thought, read)).at(-1);
+    const live = timeline([user], reply(thought, read), true).at(-1);
     const settled = timeline([user, reply(thought), reply(read), { ...user, uuid: "u2" }])[1];
     expect(live?.kind).toBe("work-live");
     expect(settled).toMatchObject({ kind: "turn-fold", groupKey: live?.key, spacing: "turn" });
@@ -124,10 +125,14 @@ describe("agent timeline", () => {
     },
   );
 
-  it("inserts a draft before the interrupt, but after ordinary system events", () => {
+  it("inserts an interrupted draft as non-streaming before the interrupt, and after ordinary system events", () => {
     const system: Turn = { type: "system", content: [{ type: "interrupt_notice" }] };
-    expect(timeline([user, reply(read), system], reply(text("未完"))).map(row => row.kind))
-      .toEqual(["user", "work-single", "assistant-text", "system"]);
+    expect(timeline([user, reply(read), system], reply(text("未完")))).toMatchObject([
+      { kind: "user" }, { kind: "work-single" }, { kind: "assistant-text", streaming: false }, { kind: "system" },
+    ]);
+    expect(timeline([user, system], reply(thought, read))).toMatchObject([
+      { kind: "user" }, { kind: "work-group" }, { kind: "system" },
+    ]);
     expect(timeline([{ ...system, content: [{ type: "compact_summary", text: "摘要" }] }], reply(text("继续"))).map(row => row.kind))
       .toEqual(["system", "assistant-text"]);
   });

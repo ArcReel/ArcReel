@@ -13,6 +13,7 @@ import { ThinkingBlock } from "./ThinkingBlock";
 import { SkillChip } from "./SkillChip";
 import { TaskProgressBlock } from "./TaskProgressBlock";
 import { AgentFailureCard } from "./AgentFailureCard";
+import { PlanStrip } from "./AgentPlanCard";
 import { CompactionMarker } from "./CompactionMarker";
 import { WakeupTerminalResultCard } from "./WakeupTerminalResultCard";
 
@@ -34,7 +35,7 @@ function renderToolUseBlock(
   if (isSubagentBlock(block) && renderSubagent) {
     return renderSubagent(block, index);
   }
-  if (isPlanBlock(block)) return null;
+  if (isPlanBlock(block)) return <PlanStrip key={key} todos={block.input.todos} className="my-1" />;
   if (block.name === "Skill") {
     return (
       <SkillChip
