@@ -246,7 +246,7 @@ _VIDEO_PATTERN = re.compile(
 )
 _AUDIO_PATTERN = re.compile(r"tts|speech|cosyvoice", re.IGNORECASE)
 _QWEN_TTS_PATTERN = re.compile(r"qwen3?-tts", re.IGNORECASE)
-_QWEN_AUDIO_TTS_NEXT_PATTERN = re.compile(r"qwen-audio-[^/]+-tts-next", re.IGNORECASE)
+_QWEN_AUDIO_TTS_NEXT_PATTERN = re.compile(r"qwen-audio-[0-9a-z.]+-tts-next", re.IGNORECASE)
 _QWEN_AUDIO_TTS_PATTERN = re.compile(r"qwen-audio-[\d.]+-tts", re.IGNORECASE)
 _MINIMAX_TTS_PATTERN = re.compile(r"speech-[\d.]+-(?:hd|turbo)")
 _ASR_PATTERN = re.compile(r"transcribe|speech.?to.?text|recognition", re.IGNORECASE)
