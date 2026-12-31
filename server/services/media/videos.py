@@ -298,7 +298,7 @@ class ReferenceGenerationComplete:
     """参考单元生成结果与入队前 current-state 投影。"""
 
     projections: list[dict[str, object]]
-    batch: GenerationBatchReadModel | None = None
+    batch: GenerationBatchReadModel
 
 
 @dataclass(frozen=True)
@@ -417,7 +417,6 @@ async def _admit_storyboard_specs(
     *,
     call: _VideoCall,
     project: dict[str, Any],
-    script: dict[str, Any],
     script_filename: str,
     items: list[dict[str, Any]],
     id_field: str,
@@ -716,14 +715,14 @@ async def _run_reference_batch(
         return _preview_outcome(result.admission, builder, log, states=states)
     if isinstance(result, BatchAdmissionRefused):
         return _batch_admission_response(result, log, builder, states)
-    if not call.caller.blocks_for_completion and result.batch is not None:
+    if not call.caller.blocks_for_completion:
         return generation_batch_submission_outcome(result.batch)
     batch = builder.build()
     return generation_result_outcome(
         batch,
         log,
         request_projections=result.projections,
-        batch_id=result.batch.batch_id if result.batch is not None else None,
+        batch_id=result.batch.batch_id,
         **_sole_speech_admission(batch),
     )
 
@@ -1053,7 +1052,6 @@ class _StoryboardBatch:
             admitted_group = await _admit_storyboard_specs(
                 call=self.call,
                 project=effective,
-                script=self.request.script,
                 script_filename=self.request.script_filename,
                 items=members,
                 id_field=self.screening.id_field,
@@ -1124,7 +1122,7 @@ def _check_target_episode(call: _VideoCall, request: _VideoRequestContext, episo
         project=project,
         script=request.script,
         script_filename=request.script_filename,
-    ) or ProjectManager.resolve_episode_from_script(request.script, request.script_filename)
+    )
     if episode != actual_episode:
         raise ValueError(f"target.episode_id={episode} 与剧本所属的集 ID {actual_episode} 不一致")
 
@@ -1331,10 +1329,6 @@ async def _generate_selected(
             continue
         seen_canonical.add(canonical)
         selected.append(item)
-    if not selected and not refused and not screen_refused:
-        if call.preview:
-            return _preview_outcome(None, builder, log)
-        return generation_result_outcome(builder.build(), log)
 
     def load_states() -> tuple[ArtifactCurrencyResolver, dict[str, GenerationTargetState]]:
         resolver = active_artifact_currency_resolver(project_dir, sb.project)

@@ -245,41 +245,28 @@ async def test_execute_grid_task_commits_version_and_does_not_touch_storyboards(
     assert (stored.provider, stored.model) == ("openai", "gpt-image-t2i")
     assert VersionManager(project_path).get_current_version("grids", grid.id) == 1
 
-    submitted_basis = build_grid_composite_visual_basis(
-        group_id=grid.id,
-        members=tuple(
-            GridStoryboardVisual(
-                resource_id=seg["segment_id"],
-                image_prompt=seg["image_prompt"],
-                video_prompt=seg["video_prompt"],
-            )
-            for seg in submitted_scenes
-        ),
-        rows=2,
-        columns=2,
-        style="realistic",
-        style_description="胶片颗粒，低饱和",
-        grid_aspect_ratio=grid_ratio,
-        references=(),
-    )
+    def _basis_for(scenes):
+        return build_grid_composite_visual_basis(
+            group_id=grid.id,
+            members=tuple(
+                GridStoryboardVisual(
+                    resource_id=seg["segment_id"],
+                    image_prompt=seg["image_prompt"],
+                    video_prompt=seg["video_prompt"],
+                )
+                for seg in scenes
+            ),
+            rows=2,
+            columns=2,
+            style="realistic",
+            style_description="胶片颗粒，低饱和",
+            grid_aspect_ratio=grid_ratio,
+            references=(),
+        )
+
+    submitted_basis = _basis_for(submitted_scenes)
     mutated_script = json.loads(script_path.read_text(encoding="utf-8"))
-    mutated_basis = build_grid_composite_visual_basis(
-        group_id=grid.id,
-        members=tuple(
-            GridStoryboardVisual(
-                resource_id=seg["segment_id"],
-                image_prompt=seg["image_prompt"],
-                video_prompt=seg["video_prompt"],
-            )
-            for seg in mutated_script["segments"][:3]
-        ),
-        rows=2,
-        columns=2,
-        style="realistic",
-        style_description="胶片颗粒，低饱和",
-        grid_aspect_ratio=grid_ratio,
-        references=(),
-    )
+    mutated_basis = _basis_for(mutated_script["segments"][:3])
     assert mutated_basis.digest != submitted_basis.digest
 
     manifest = ArtifactManifest(ProjectArtifactManifestAdapter(project_path))
@@ -420,7 +407,7 @@ async def test_unclaimed_script_and_manifest_commit_failure_rollback(grid_projec
     with pytest.raises(RuntimeError, match="manifest commit failed"):
         await execute_grid_task("test-project", grid.id, {"prompt": "p", "script_file": "episode_1.json"}, user_id="u1")
 
-    assert VersionManager(project_path).get_current_version("grids", grid.id) in (0, None)
+    assert VersionManager(project_path).get_current_version("grids", grid.id) == 0
     stored = GridManager(project_path).get(grid.id)
     assert stored is not None
     assert stored.status == "failed"

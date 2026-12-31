@@ -11,10 +11,12 @@ from pydantic import BaseModel
 from lib.episode.episode_ids import episode_display_name, item_id_episode
 from lib.project.project_manager import get_project_manager
 
-_EPISODE_REF = re.compile(r"(?:集（id=(\d+)）|(?:episode|tập) \(id=(\d+)\))", re.IGNORECASE)
-_ITEM_REF = re.compile(r"(?<![A-Za-z0-9])E(\d+)([A-Z](?:\d+|##))")
-_SCRIPT_REF = re.compile(r"(?:scripts/)?episode_(\d+)\.json")
-_EPISODE_PATH = re.compile(r"episode[_-](\d+)")
+_EPISODE_TOKEN = re.compile(
+    r"(?i:集（id=(?P<zh>\d+)）|(?:episode|tập) \(id=(?P<ref>\d+)\))"
+    r"|(?:scripts/)?episode_(?P<script>\d+)\.json"
+    r"|episode[_-](?P<path>\d+)"
+    r"|(?<![A-Za-z0-9])E(?P<item>\d+)(?P<suffix>[A-Z](?:\d+|##))"
+)
 _TEXT_FIELDS = frozenset(
     {"detail", "diagnostic", "message", "error_message", "reason", "repair_reason", "label", "text", "action"}
 )
@@ -24,13 +26,17 @@ _DATA_FIELDS = frozenset({"params", "error_params", "content", "inputs", "last_p
 def render_episode_text(message: str, project: Mapping[str, Any], translate: Callable[..., str]) -> str:
     """把已成文的诊断改成标题或播出位置；已移出账本的集显示为未命名集。"""
 
-    def name(episode_id: int) -> str:
-        return episode_display_name(project, episode_id, translate)
+    def render(match: re.Match[str]) -> str:
+        episode_id = next(group for group in match.groups() if group is not None)
+        name = episode_display_name(project, int(episode_id), translate)
+        if match["script"]:
+            return translate("episode_script_name", name=name)
+        if match["item"]:
+            return f"{name} · {match['suffix']}"
+        return name
 
-    message = _EPISODE_REF.sub(lambda m: name(int(m.group(1) or m.group(2))), message)
-    message = _SCRIPT_REF.sub(lambda m: translate("episode_script_name", name=name(int(m.group(1)))), message)
-    message = _EPISODE_PATH.sub(lambda m: name(int(m.group(1))), message)
-    return _ITEM_REF.sub(lambda m: f"{name(int(m.group(1)))} · {m.group(2)}", message)
+    # 只匹配诊断原文，标题本身也可能形如 episode_2 或 E1S01。
+    return _EPISODE_TOKEN.sub(render, message)
 
 
 def present_episode_diagnostics(value: Any, project: Mapping[str, Any], translate: Callable[..., str]) -> Any:

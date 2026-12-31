@@ -66,6 +66,7 @@ from lib.project.resource_paths import (
     resource_id_segments,
     resource_of_path,
     resource_relative_path,
+    version_snapshot_dir,
 )
 from lib.references.reference_catalog import build_reference_catalog
 from lib.script.reference_video.duration_migration import migrate_unit_durations
@@ -574,7 +575,7 @@ class ProjectArchiveImportRepairer:
                     ):
                         project_changed = True
 
-            if isinstance(assets, dict) and resource_id:
+            if resource_id:
                 for field_name, resource_type in (
                     ("storyboard_image", "storyboards"),
                     ("video_clip", "videos"),
@@ -604,7 +605,7 @@ class ProjectArchiveImportRepairer:
         index: int,
         location_prefix: str,
         diagnostics: ArchiveDiagnostics,
-    ) -> tuple[Any, bool]:
+    ) -> tuple[dict[str, Any], bool]:
         """补全 item.generated_assets 的缺失字段，返回 (assets, changed)。"""
         assets = item.get("generated_assets")
         changed = False
@@ -755,7 +756,7 @@ class ProjectArchiveImportRepairer:
             if assets_changed:
                 changed = True
 
-            if not (isinstance(assets, dict) and resource_id):
+            if not resource_id:
                 continue
 
             if self._repair_path_to_canonical(
@@ -851,8 +852,6 @@ class ProjectArchiveImportRepairer:
         project_changed = False
         for speaker in dialogue_speakers(text):
             name = asset_name_comparison_key(speaker)
-            if resolve_existing_asset(name, project_characters) in project_characters:
-                continue
             if self._add_placeholder_character(project_payload, project_characters, name, diagnostics):
                 project_changed = True
         return project_changed
@@ -921,8 +920,8 @@ class ProjectArchiveImportRepairer:
             if (
                 resource_type
                 and resource_id
-                and resolved_raw.startswith(f"versions/{resource_type}/")
-                and Path(resolved_raw).name.startswith(f"{resource_id}_v")
+                and VersionManager.is_managed_snapshot_path(resource_type, resolved_raw)
+                and resolved_raw.startswith(f"{version_snapshot_dir(resource_type)}/{resource_id}_v")
             ) and self._materialize_current_file(
                 project_dir / resolved_raw,
                 canonical_path,
@@ -991,16 +990,16 @@ class ProjectArchiveImportRepairer:
                         if self._resolve_existing_relative(project_dir, rel_path):
                             return rel_path
 
-        version_dir = project_dir / "versions" / resource_type
-        if not version_dir.exists():
+        prefix = Path(f"{version_snapshot_dir(resource_type)}/{resource_id}_v")
+        version_dir = self._repair_path(project_dir, prefix.parent.as_posix())
+        if not version_dir.is_dir():
             return None
 
-        prefix = f"{resource_id}_v"
         extension = resource_extension(resource_type)
         candidates: list[str] = [
-            candidate.relative_to(project_dir).as_posix()
-            for candidate in sorted(version_dir.iterdir(), key=lambda path: path.name)
-            if candidate.is_file() and candidate.name.startswith(prefix) and candidate.suffix == extension
+            (prefix.parent / candidate.name).as_posix()
+            for candidate in version_dir.iterdir()
+            if candidate.name.startswith(prefix.name) and candidate.suffix == extension and candidate.is_file()
         ]
 
         if len(candidates) == 1:
@@ -1501,30 +1500,23 @@ class ProjectArchiveImportRepairer:
         member: ArchiveMember,
         label: str,
     ) -> dict[str, Any]:
-        if member.is_dir:
-            raise ProjectArchiveValidationError(
+        def invalid_member() -> ProjectArchiveValidationError:
+            return ProjectArchiveValidationError(
                 ValidationMessage("arch_import_validation_failed"),
                 errors=[
                     ValidationMessage("arch_zip_unparsable_member", {"label": label, "path": "/".join(member.parts)})
                 ],
             )
+
+        if member.is_dir:
+            raise invalid_member()
         try:
             with archive.open(member.info) as handle:
                 parsed = json.loads(handle.read().decode("utf-8"))
         except Exception as exc:
-            raise ProjectArchiveValidationError(
-                ValidationMessage("arch_import_validation_failed"),
-                errors=[
-                    ValidationMessage("arch_zip_unparsable_member", {"label": label, "path": "/".join(member.parts)})
-                ],
-            ) from exc
+            raise invalid_member() from exc
         if not isinstance(parsed, dict):
-            raise ProjectArchiveValidationError(
-                ValidationMessage("arch_import_validation_failed"),
-                errors=[
-                    ValidationMessage("arch_zip_unparsable_member", {"label": label, "path": "/".join(member.parts)})
-                ],
-            )
+            raise invalid_member()
         return parsed
 
     @staticmethod
@@ -1644,7 +1636,7 @@ class ProjectArchiveImportRepairer:
         archive: zipfile.ZipFile,
         members: list[ArchiveMember],
         root_parts: tuple[str, ...],
-    ) -> ArchiveMember:
+    ) -> None:
         """在解压任何文件前检查归档内唯一常规 project.json 的格式与 schema_version。"""
         target_parts = (*root_parts, self.project_manager.PROJECT_FILE)
         target_folded = self._casefold_parts(target_parts)
@@ -1708,7 +1700,6 @@ class ProjectArchiveImportRepairer:
                     f"schema_version {version} is newer than supported version {CURRENT_PROJECT_SCHEMA_VERSION}"
                 ),
             )
-        return project_member
 
     def _extract_archive_root(
         self,
@@ -1716,22 +1707,9 @@ class ProjectArchiveImportRepairer:
         members: list[ArchiveMember],
         root_parts: tuple[str, ...],
         staging_dir: Path,
-        *,
-        project_member: ArchiveMember | None = None,
     ) -> None:
         root_length = len(root_parts)
-        target_folded = self._casefold_parts((*root_parts, self.project_manager.PROJECT_FILE))
-
         for member in members:
-            if (
-                project_member is not None
-                and self._casefold_parts(member.parts) == target_folded
-                and member is not project_member
-            ):
-                raise ProjectArchiveValidationError(
-                    ValidationMessage("arch_import_validation_failed"),
-                    errors=[ValidationMessage("arch_multiple_project_json")],
-                )
             if member.parts[:root_length] != root_parts:
                 continue
 

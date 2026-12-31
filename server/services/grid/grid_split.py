@@ -148,9 +148,6 @@ async def _apply_grid_split(
     def _split_and_assign() -> tuple[list[str], list[str]]:
         from lib.script.script_editor import resolve_items
 
-        source_status: ArtifactStatus | None = None
-        source_key: ArtifactKey | None = None
-        source_entry: ArtifactManifestEntry | None = None
         with pm.locked_project_script_snapshot(project_name, script_file) as (frozen_project, script):
             source_key, source_entry, source_status = _registered_grid_source()
             project_snapshot = frozen_project
@@ -302,9 +299,9 @@ async def _apply_grid_split(
                 for metadata in version_metadata_by_resource.values():
                     metadata.pop(IMAGE_ARTIFACT_BASIS_FIELD, None)
 
-                if source_status is ArtifactStatus.STALE:
-                    for cell_index, resource_id, cell_rel in cell_assignments:
-                        try:
+                for cell_index, resource_id, cell_rel in cell_assignments:
+                    try:
+                        if source_status is ArtifactStatus.STALE:
                             basis = build_stale_grid_member_storyboard_visual_basis(
                                 group_id=grid.id,
                                 resource_id=resource_id,
@@ -316,18 +313,7 @@ async def _apply_grid_split(
                                 source_grid_basis_digest=source_entry.basis_digest,
                                 source_composite_digest=composite_digest,
                             )
-                        except OSError, TypeError, ValueError:
-                            continue
-                        manifest_entries[ArtifactKey.episode_storyboard(grid.episode, resource_id)] = (
-                            ArtifactManifestEntry(
-                                artifact_path=cell_rel,
-                                basis_digest=basis.digest,
-                            )
-                        )
-                        version_metadata_by_resource[resource_id][IMAGE_ARTIFACT_BASIS_FIELD] = basis.to_evidence_dict()
-                elif members is not None and references is not None:
-                    for cell_index, resource_id, cell_rel in cell_assignments:
-                        try:
+                        elif members is not None and references is not None:
                             basis = build_grid_member_storyboard_visual_basis(
                                 group_id=grid.id,
                                 members=members,
@@ -342,52 +328,46 @@ async def _apply_grid_split(
                                 source_composite_digest=composite_digest,
                                 asset_names=project_basis_records_asset_names(current_project),
                             )
-                        except OSError, TypeError, ValueError:
+                        else:
                             continue
-                        manifest_entries[ArtifactKey.episode_storyboard(grid.episode, resource_id)] = (
-                            ArtifactManifestEntry(
-                                artifact_path=cell_rel,
-                                basis_digest=basis.digest,
-                            )
-                        )
-                        version_metadata_by_resource[resource_id][IMAGE_ARTIFACT_BASIS_FIELD] = basis.to_evidence_dict()
+                    except OSError, TypeError, ValueError:
+                        continue
+                    key = ArtifactKey.episode_storyboard(grid.episode, resource_id)
+                    manifest_entries[key] = ArtifactManifestEntry(artifact_path=cell_rel, basis_digest=basis.digest)
+                    version_metadata_by_resource[resource_id][IMAGE_ARTIFACT_BASIS_FIELD] = basis.to_evidence_dict()
 
             split_at = datetime.now(UTC).isoformat()
             initial_grid = grid.to_dict()
             committed_grid_box: list[GridGeneration] = []
 
             def _register() -> None:
-                if source_key is not None and source_status is not None:
-                    try:
-                        source_unchanged = material_file_digest(grid_image_file) == composite_digest
-                    except OSError:
-                        source_unchanged = False
-                    if expected_sha256 is not None and not source_unchanged:
-                        raise GridImageChangedError(f"grid {grid.id} changed while being split")
-                    references_unchanged = (
-                        source_status is not ArtifactStatus.CURRENT
-                        or references is None
-                        or visual_references_match_snapshot(references)
-                    )
-                    latest = ArtifactCurrencyResolver(project_path).compare(
-                        source_key,
-                        artifact_path=grid_image_path,
-                    )
-                    if (
-                        not source_unchanged
-                        or not references_unchanged
-                        or not latest.usable
-                        or latest.status is not source_status
-                    ):
-                        raise GridImageNotReadyError(f"grid {grid.id} changed while being split")
-                expected_entries = (
-                    {source_key: source_entry} if source_key is not None and source_entry is not None else {}
+                try:
+                    source_unchanged = material_file_digest(grid_image_file) == composite_digest
+                except OSError:
+                    source_unchanged = False
+                if expected_sha256 is not None and not source_unchanged:
+                    raise GridImageChangedError(f"grid {grid.id} changed while being split")
+                references_unchanged = (
+                    source_status is not ArtifactStatus.CURRENT
+                    or references is None
+                    or visual_references_match_snapshot(references)
                 )
+                latest = ArtifactCurrencyResolver(project_path).compare(
+                    source_key,
+                    artifact_path=grid_image_path,
+                )
+                if (
+                    not source_unchanged
+                    or not references_unchanged
+                    or not latest.usable
+                    or latest.status is not source_status
+                ):
+                    raise GridImageNotReadyError(f"grid {grid.id} changed while being split")
                 register = register_entries or register_artifact_entries_atomically
                 register(
                     project_path,
                     entries=manifest_entries,
-                    expected_entries=expected_entries,
+                    expected_entries={source_key: source_entry},
                 )
 
             def _commit_grid() -> None:

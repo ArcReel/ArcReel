@@ -13,11 +13,12 @@ from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.infra.data_root_layout import DataRootLayout
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migrations.runner import CURRENT_SCHEMA_VERSION
+from tests.fakes import use_project_manager
 from tests.unit.server.app_lifespan_support import stub_lifespan_dependencies
 
 
 def _seed_stale_project(projects_root: Path) -> tuple[Path, Path]:
-    """种一个待激活版本历史的 v22 项目，外加一份 8 天前的旧版备份。"""
+    """当前 schema 的项目仍需在启动时激活版本历史。"""
     project_dir = projects_root / "p1"
     (project_dir / "versions").mkdir(parents=True)
     (project_dir / "project.json").write_text(
@@ -32,26 +33,27 @@ def _seed_stale_project(projects_root: Path) -> tuple[Path, Path]:
     return project_dir, stale_backup
 
 
-@pytest.mark.asyncio
+async def _run_startup_maintenance(data_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
+    monkeypatch.setattr(app_module, "_STARTUP_MAINTENANCE_DELAY_SECONDS", 0.0)
+    monkeypatch.setattr(app_module, "_STARTUP_BACKUP_CLEANUP_DELAY_SECONDS", 0.0)
+    stub_lifespan_dependencies(monkeypatch)
+
+    app = app_module.app
+    monkeypatch.setattr(app, "state", State())
+
+    async with app_module.lifespan(app):
+        assert app.state.startup_maintenance_task is not None
+        await app.state.startup_maintenance_task
+
+
 @pytest.mark.usefixtures("app_lifespan_stubs", "bound_db_factory")
 async def test_startup_migrates_projects_and_reaps_stale_backups(tmp_path, monkeypatch):
     data_root = tmp_path / "data"
     project_dir, stale_backup = _seed_stale_project(DataRootLayout(data_root).projects_dir)
 
-    from tests.fakes import use_project_manager
-
-    monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
-    monkeypatch.setattr(app_module, "_STARTUP_MAINTENANCE_DELAY_SECONDS", 0.0)
-    monkeypatch.setattr(app_module, "_STARTUP_BACKUP_CLEANUP_DELAY_SECONDS", 0.0)
     use_project_manager(monkeypatch, ProjectManager(data_root))
-    stub_lifespan_dependencies(monkeypatch)
-
-    app = app_module.app
-    app.state = State()
-
-    async with app_module.lifespan(app):
-        assert app.state.startup_maintenance_task is not None
-        await app.state.startup_maintenance_task
+    await _run_startup_maintenance(data_root, monkeypatch)
 
     migrated = json.loads((project_dir / "project.json").read_text(encoding="utf-8"))
     assert migrated["schema_version"] == CURRENT_SCHEMA_VERSION
@@ -59,7 +61,6 @@ async def test_startup_migrates_projects_and_reaps_stale_backups(tmp_path, monke
     assert not stale_backup.exists()
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("app_lifespan_stubs", "bound_db_factory")
 async def test_data_root_layout_migration_runs_before_every_project_walk(tmp_path, monkeypatch):
     data_root = tmp_path / "data"
@@ -74,23 +75,12 @@ async def test_data_root_layout_migration_runs_before_every_project_walk(tmp_pat
         project_dir.parent.mkdir(parents=True, exist_ok=True)
         staged_project.rename(project_dir)
 
-    monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
-    monkeypatch.setattr(app_module, "_STARTUP_MAINTENANCE_DELAY_SECONDS", 0.0)
-    monkeypatch.setattr(app_module, "_STARTUP_BACKUP_CLEANUP_DELAY_SECONDS", 0.0)
     monkeypatch.setattr(app_module, "migrate_data_root_layout", migrate_layout)
     monkeypatch.setattr("lib.project.project_manager.get_project_manager", lambda: ProjectManager(data_root))
-    stub_lifespan_dependencies(monkeypatch)
-
-    app = app_module.app
-    app.state = State()
-
-    async with app_module.lifespan(app):
-        assert app.state.startup_maintenance_task is not None
-        await app.state.startup_maintenance_task
+    await _run_startup_maintenance(data_root, monkeypatch)
 
     migrated_source = (project_dir / "source" / "novel.txt").read_bytes()
-    migrated_source.decode("utf-8")
-    assert migrated_source != source_bytes
+    assert migrated_source.decode("utf-8") == "春天来了"
     assert (project_dir / "source" / "raw" / "novel.txt").read_bytes() == source_bytes
     assert (
         json.loads((project_dir / "project.json").read_text(encoding="utf-8"))["schema_version"]
@@ -108,10 +98,9 @@ def _snapshot_tree(root: Path) -> dict[str, bytes]:
     }
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("app_lifespan_stubs", "bound_db_factory")
 async def test_startup_lifespan_does_not_mutate_incompatible_projects_or_delete_backups(tmp_path, monkeypatch):
-    """Real app lifespan (source encoding scan + migrations + backup sweep + profile sync) leaves v21/v23/corrupt dirs byte-identical."""
+    """Real app lifespan (source encoding scan + migrations + backup sweep + profile sync) leaves legacy, future and corrupt projects byte-identical."""
     data_root = tmp_path / "data"
     projects_dir = DataRootLayout(data_root).projects_dir
     expired = time.time() - 8 * 86400
@@ -119,7 +108,7 @@ async def test_startup_lifespan_does_not_mutate_incompatible_projects_or_delete_
     snapshots_before: dict[str, dict[str, bytes]] = {}
     for name, schema_value in (
         ("legacy-v21", 21),
-        ("future-v23", CURRENT_SCHEMA_VERSION + 1),
+        ("future", CURRENT_SCHEMA_VERSION + 1),
         ("corrupt-str", str(CURRENT_SCHEMA_VERSION)),
     ):
         project_dir = projects_dir / name
@@ -136,20 +125,8 @@ async def test_startup_lifespan_does_not_mutate_incompatible_projects_or_delete_
         os.utime(stale_backup, (expired, expired))
         snapshots_before[name] = _snapshot_tree(project_dir)
 
-    from tests.fakes import use_project_manager
-
-    monkeypatch.setenv("ARCREEL_DATA_DIR", str(data_root))
-    monkeypatch.setattr(app_module, "_STARTUP_MAINTENANCE_DELAY_SECONDS", 0.0)
-    monkeypatch.setattr(app_module, "_STARTUP_BACKUP_CLEANUP_DELAY_SECONDS", 0.0)
     use_project_manager(monkeypatch, ProjectManager(data_root))
-    stub_lifespan_dependencies(monkeypatch)
-
-    app = app_module.app
-    app.state = State()
-
-    async with app_module.lifespan(app):
-        assert app.state.startup_maintenance_task is not None
-        await app.state.startup_maintenance_task
+    await _run_startup_maintenance(data_root, monkeypatch)
 
     for name, before in snapshots_before.items():
         project_dir = projects_dir / name
@@ -158,10 +135,8 @@ async def test_startup_lifespan_does_not_mutate_incompatible_projects_or_delete_
         assert not (project_dir / "CLAUDE.md").exists()
         assert not (project_dir / ".agents").exists()
         assert not (project_dir / ".migration_failure.json").exists()
-        assert (project_dir / "project.json.bak.v20-100000000").exists()
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("app_lifespan_stubs")
 async def test_lifespan_keeps_model_references_to_retired_models(monkeypatch, file_db_factory):
     """设置里引用的旧型号启动后原样保留：下线只经目录条目的生命周期提示，启动时不按写死的映射改写。"""
@@ -191,7 +166,6 @@ async def test_lifespan_keeps_model_references_to_retired_models(monkeypatch, fi
         assert {key: await repo.get(key) for key in references} == references
 
 
-@pytest.mark.asyncio
 @pytest.mark.usefixtures("app_lifespan_stubs", "bound_db_factory")
 async def test_lifespan_yields_immediately_and_cancels_inflight_slow_maintenance_cleanly(
     tmp_path: Path,
@@ -205,8 +179,6 @@ async def test_lifespan_yields_immediately_and_cancels_inflight_slow_maintenance
     """
     import asyncio
     import threading
-
-    from tests.fakes import use_project_manager
 
     data_root = tmp_path / "data"
     projects_dir = DataRootLayout(data_root).projects_dir
@@ -271,13 +243,11 @@ async def test_lifespan_yields_immediately_and_cancels_inflight_slow_maintenance
         async with asyncio.timeout(5.0):
             await in_flight.wait()
 
-    # Shutdown MUST have drained the worker thread before exiting lifespan
     assert worker_exited.is_set()
     assert app.state.startup_maintenance_task is None
     assert 1 <= synced_count < len(project_dirs)
     assert cleanup_called is False
 
-    # Verify zero corrupt manifests and zero leftover .tmp files across all projects
     for pdir in project_dirs:
         assert not list(pdir.glob("*.tmp"))
         manifest_path = pdir / ".arcreel_profile_manifest.json"

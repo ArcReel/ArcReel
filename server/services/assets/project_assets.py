@@ -342,6 +342,15 @@ async def delete_asset(
 ) -> ToolOutcome[DeleteAssetResult]:
     value = request.value
     spec = ASSET_SPECS[value.asset_type]
+
+    def missing_asset() -> ToolOutcome[DeleteAssetResult]:
+        return tool_problem(
+            f"{spec.label_zh}「{value.name}」不存在；请先调用 get_project_context 核对资产名",
+            code="asset_not_found",
+            action="get_project_context",
+            params={"asset_type": value.asset_type, "name": value.name},
+        )
+
     try:
         if value.derivative_name is not None:
             if value.dry_run:
@@ -391,12 +400,7 @@ async def delete_asset(
                     session_factory=services.sessions,
                 )
             except KeyError:
-                return tool_problem(
-                    f"{spec.label_zh}「{value.name}」不存在；请先调用 get_project_context 核对资产名",
-                    code="asset_not_found",
-                    action="get_project_context",
-                    params={"asset_type": value.asset_type, "name": value.name},
-                )
+                return missing_asset()
             except NotFoundError:
                 return tool_problem(
                     f"{spec.label_zh}衍生「{value.name}/{value.derivative_name}」不存在；请先调用 get_asset_sheet_status 核对衍生名",
@@ -429,12 +433,7 @@ async def delete_asset(
                     value.name,
                 )
             except KeyError:
-                return tool_problem(
-                    f"{spec.label_zh}「{value.name}」不存在；请先调用 get_project_context 核对资产名",
-                    code="asset_not_found",
-                    action="get_project_context",
-                    params={"asset_type": value.asset_type, "name": value.name},
-                )
+                return missing_asset()
             except ProjectAssetNameConflictError as exc:
                 return tool_problem(str(exc), code="asset_name_conflict")
             return ToolOutcome(
@@ -457,12 +456,7 @@ async def delete_asset(
 
         canonical_name = await asyncio.to_thread(_canonical_name)
         if canonical_name is None:
-            return tool_problem(
-                f"{spec.label_zh}「{value.name}」不存在；请先调用 get_project_context 核对资产名",
-                code="asset_not_found",
-                action="get_project_context",
-                params={"asset_type": value.asset_type, "name": value.name},
-            )
+            return missing_asset()
         try:
             with project_change_source("worker"):
                 await delete_project_asset(

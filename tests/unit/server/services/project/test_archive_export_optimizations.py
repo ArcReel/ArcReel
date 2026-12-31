@@ -29,14 +29,8 @@ def _create_media_project(pm: ProjectManager, name: str = "demo") -> Path:
     pm.save_project(name, project)
 
     root = pm.get_project_path(name)
-    (root / "characters").mkdir(parents=True, exist_ok=True)
     (root / "characters" / "Hero.png").write_bytes(os.urandom(4096))
-    (root / "source").mkdir(parents=True, exist_ok=True)
     (root / "source" / "story.txt").write_text("hello story " * 200, encoding="utf-8")
-    (root / "storyboards").mkdir(parents=True, exist_ok=True)
-    (root / "videos").mkdir(parents=True, exist_ok=True)
-    (root / "audio").mkdir(parents=True, exist_ok=True)
-    (root / "scripts").mkdir(parents=True, exist_ok=True)
 
     for ep in (1, 2, 3):
         seg_id = f"E{ep}S01"
@@ -106,9 +100,23 @@ def test_export_stores_compressed_media_deflates_text_and_round_trips(tmp_path: 
         archive_path.unlink(missing_ok=True)
 
 
+@pytest.fixture
+def binary_reads(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    reads: list[Path] = []
+    original_open = Path.open
+
+    def track_open(path, mode="r", *args, **kwargs):
+        if mode == "rb":
+            reads.append(path)
+        return original_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", track_open)
+    return reads
+
+
 @pytest.mark.parametrize("windows_fstat", [False, True], ids=["native", "windows-whole-seconds"])
 def test_capture_stable_visible_tree_avoids_redundant_second_hash_pass(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, windows_fstat: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, windows_fstat: bool, binary_reads: list[Path]
 ) -> None:
     pm = ProjectManager(tmp_path / "projects")
     root = _create_media_project(pm)
@@ -119,16 +127,7 @@ def test_capture_stable_visible_tree_avoids_redundant_second_hash_pass(
 
     service = ProjectArchiveService(pm)
     story = root / "source/story.txt"
-    reads = 0
-    original_open = Path.open
-
-    def count_reads(path, mode="r", *args, **kwargs):
-        nonlocal reads
-        if path == story and mode == "rb":
-            reads += 1
-        return original_open(path, mode, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "open", count_reads)
+    binary_reads.clear()
     if windows_fstat:
 
         def whole_second_fstat(fd: int) -> os.stat_result:
@@ -149,7 +148,7 @@ def test_capture_stable_visible_tree_avoids_redundant_second_hash_pass(
     with bind_file_digest_cache():
         snapshot_dir = tmp_path / "snap"
         service._capture_stable_visible_tree(root, snapshot_dir, scope="full")
-    assert reads == 1
+    assert binary_reads.count(story) == 1
 
 
 def test_snapshot_retries_same_size_rewrite_with_restored_mtime(tmp_path: Path, monkeypatch) -> None:
@@ -185,7 +184,7 @@ def test_current_scope_keeps_source_named_by_malformed_history(tmp_path: Path) -
     assert (tmp_path / "snap/source/story.txt").read_bytes() == b"story"
 
 
-def test_current_scope_skips_unneeded_historical_versions_before_copy(tmp_path: Path) -> None:
+def test_current_scope_skips_unneeded_historical_versions_before_copy(tmp_path: Path, binary_reads: list[Path]) -> None:
     pm = ProjectManager(tmp_path / "projects")
     root = _create_media_project(pm)
     vm = VersionManager(root)
@@ -202,12 +201,15 @@ def test_current_scope_skips_unneeded_historical_versions_before_copy(tmp_path: 
 
     service = ProjectArchiveService(pm)
     snap_current = tmp_path / "snap_current"
+    binary_reads.clear()
     service._capture_stable_visible_tree(root, snap_current, scope="current")
+    assert root / v1_rel not in binary_reads
     assert not (snap_current / v1_rel).exists()
     assert (snap_current / v2_rel).is_file()
 
     snap_full = tmp_path / "snap_full"
     service._capture_stable_visible_tree(root, snap_full, scope="full")
+    assert root / v1_rel in binary_reads
     assert (snap_full / v1_rel).is_file()
     assert (snap_full / v2_rel).is_file()
 
@@ -241,6 +243,8 @@ def test_repair_project_tree_builds_basename_index_lazily(tmp_path: Path, monkey
     diagnostics = service._repair_project_tree(root)
     assert calls == 1
     assert any(item.code == "script_file_repaired" for item in diagnostics.auto_fixed)
+    repaired = json.loads((root / "project.json").read_text(encoding="utf-8"))
+    assert repaired["episodes"][0]["script_file"] == "nested/episode_1.json"
 
 
 def test_validate_project_tree_builds_reference_catalog_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

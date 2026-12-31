@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 import server.app as app_module
-from tests.unit.server.app_lifespan_support import stub_lifespan_dependencies
+from tests.unit.server.app_lifespan_support import _noop_async, stub_lifespan_dependencies
 
 
 class _EmptyResult:
@@ -27,10 +27,6 @@ class _EmptySession:
 @asynccontextmanager
 async def _noop_session():
     yield _EmptySession()
-
-
-async def _noop_async(*_args, **_kwargs):
-    return None
 
 
 def _stub_unit_lifespan(monkeypatch):
@@ -157,7 +153,6 @@ async def test_desktop_starts_before_first_media_probe(monkeypatch, tmp_path):
 
 @pytest.mark.asyncio
 async def test_run_cancellable_thread_propagates_contextvars_and_bound_project_manager(tmp_path):
-    """Regression test: _run_cancellable_thread preserves caller ContextVars (e.g. bind_project_manager)."""
     import contextvars
     import threading
 

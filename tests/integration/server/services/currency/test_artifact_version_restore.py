@@ -1,4 +1,3 @@
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -36,7 +35,7 @@ def _descriptor(seed: str, *, kind: str = "narration-delivery/tts-audio") -> Art
     )
 
 
-def _project(tmp_path: Path) -> tuple[ProjectManager, Path]:
+def _project(tmp_path: Path, *, narration_audio: str = "audio/segment_E1S01.wav") -> tuple[ProjectManager, Path]:
     pm = ProjectManager(tmp_path)
     pm.create_project("demo")
     pm.create_project_metadata("demo", "Demo", "Anime", "narration")
@@ -51,7 +50,7 @@ def _project(tmp_path: Path) -> tuple[ProjectManager, Path]:
                     "segment_id": "E1S01",
                     "novel_text": "旁白",
                     "generated_assets": {
-                        "narration_audio": "audio/segment_E1S01.wav",
+                        "narration_audio": narration_audio,
                         "status": "pending",
                     },
                 }
@@ -92,8 +91,22 @@ def _add_audio_version(
     return vm.add_version("audio", "E1S01", content.decode(), source_file=current, **metadata)
 
 
+def _restore_audio(pm: ProjectManager, vm: VersionManager, version: int):
+    return restore_typed_media_version(
+        project_manager=pm,
+        project_name="demo",
+        project_path=vm.project_path,
+        versions=vm,
+        resource_type="audio",
+        resource_id="E1S01",
+        version=version,
+        current_file=vm.project_path / "audio/segment_E1S01.wav",
+        artifact_path="audio/segment_E1S01.wav",
+    )
+
+
 def test_typed_audio_restore_selects_media_script_pointer_and_manifest_together(tmp_path):
-    pm, project_path = _project(tmp_path)
+    pm, project_path = _project(tmp_path, narration_audio="audio/other.wav")
     vm = VersionManager(project_path)
     current = project_path / "audio" / "segment_E1S01.wav"
     old_basis = _descriptor("old")
@@ -107,17 +120,7 @@ def test_typed_audio_restore_selects_media_script_pointer_and_manifest_together(
         basis=current_basis,
     )
 
-    result = restore_typed_media_version(
-        project_manager=pm,
-        project_name="demo",
-        project_path=project_path,
-        versions=vm,
-        resource_type="audio",
-        resource_id="E1S01",
-        version=old_version,
-        current_file=current,
-        artifact_path="audio/segment_E1S01.wav",
-    )
+    result = _restore_audio(pm, vm, old_version)
 
     assert result["restored_version"] == old_version
     assert current.read_bytes() == b"old"
@@ -139,17 +142,7 @@ def test_typed_audio_restore_accepts_legacy_project_without_episode_index(tmp_pa
     _add_audio_version(vm, current, content=b"current", basis=_descriptor("current"))
     pm.update_project("demo", lambda project: project.pop("episodes", None))
 
-    result = restore_typed_media_version(
-        project_manager=pm,
-        project_name="demo",
-        project_path=project_path,
-        versions=vm,
-        resource_type="audio",
-        resource_id="E1S01",
-        version=old_version,
-        current_file=current,
-        artifact_path="audio/segment_E1S01.wav",
-    )
+    result = _restore_audio(pm, vm, old_version)
 
     assert result["restored_version"] == old_version
     assert current.read_bytes() == b"old"
@@ -179,17 +172,7 @@ def test_restore_registration_failure_rolls_back_media_pointer_and_script(tmp_pa
     )
 
     with pytest.raises(RuntimeError, match="injected manifest failure"):
-        restore_typed_media_version(
-            project_manager=pm,
-            project_name="demo",
-            project_path=project_path,
-            versions=vm,
-            resource_type="audio",
-            resource_id="E1S01",
-            version=old_version,
-            current_file=current,
-            artifact_path="audio/segment_E1S01.wav",
-        )
+        _restore_audio(pm, vm, old_version)
 
     assert current.read_bytes() == b"current"
     assert vm.get_current_version("audio", "E1S01") == current_version
@@ -206,17 +189,7 @@ def test_legacy_audio_restore_without_typed_basis_is_rejected_without_mutation(t
     current_version = _add_audio_version(vm, current, content=b"current", basis=current_basis)
 
     with pytest.raises(ValueError, match="typed artifact metadata"):
-        restore_typed_media_version(
-            project_manager=pm,
-            project_name="demo",
-            project_path=project_path,
-            versions=vm,
-            resource_type="audio",
-            resource_id="E1S01",
-            version=legacy_version,
-            current_file=current,
-            artifact_path="audio/segment_E1S01.wav",
-        )
+        _restore_audio(pm, vm, legacy_version)
 
     assert current.read_bytes() == b"current"
     assert vm.get_current_version("audio", "E1S01") == current_version
@@ -244,17 +217,7 @@ def test_audio_restore_rejects_damaged_frozen_record(tmp_path, corrupt):
     current_version = _add_audio_version(vm, current, content=b"current", basis=_descriptor("current"))
 
     with pytest.raises(ValueError, match="typed artifact metadata"):
-        restore_typed_media_version(
-            project_manager=pm,
-            project_name="demo",
-            project_path=project_path,
-            versions=vm,
-            resource_type="audio",
-            resource_id="E1S01",
-            version=invalid_version,
-            current_file=current,
-            artifact_path="audio/segment_E1S01.wav",
-        )
+        _restore_audio(pm, vm, invalid_version)
 
     assert current.read_bytes() == b"current"
     assert vm.get_current_version("audio", "E1S01") == current_version
@@ -450,9 +413,6 @@ def test_video_restore_rejects_currency_duration_outside_frozen_tiers_without_mu
     manager, project_path = _seed_tts_raised_video_project(tmp_path, raised_duration_seconds=8)
     store = VersionManager(project_path).sqlite
     metadata = store.resources([("videos", "E1S1")])
-    selected = metadata["videos"]["E1S1"]["versions"][0]
-    facts = VideoArtifactCurrencyFacts.from_dict(selected["artifact_video_currency"])
-    selected["artifact_video_currency"] = replace(facts, duration_tiers=(4, 8, 12)).to_dict()
     metadata["videos"]["E1S1"]["versions"][0][VIDEO_CURRENCY_DURATION_FIELD] = invalid_duration
     store.save(metadata)
     current = project_path / "videos" / "scene_E1S1.mp4"

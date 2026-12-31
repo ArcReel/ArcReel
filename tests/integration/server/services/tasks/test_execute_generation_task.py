@@ -1,5 +1,3 @@
-"""Tests for execute_generation_task."""
-
 import asyncio
 
 import pytest
@@ -61,6 +59,8 @@ class TestGenerationTasks:
         """成功事件发出失败不回撤已写入的产物：普通异常在通知边界内记录后任务照常返回，
         BaseException 穿透通知边界照常上抛；两种情况下产物、版本与清单登记都保持有效。"""
         pm, project_path = seed_real_task_project(tmp_path)
+        storyboard = project_path / "storyboards/scene_E1S01.png"
+        storyboard.write_bytes(b"previous")
         fake_generator = FakeGenerator(project_path)
         emit_attempts: list[str] = []
 
@@ -88,7 +88,7 @@ class TestGenerationTasks:
                 await generation_tasks.execute_generation_task(task)
 
         assert emit_attempts == ["demo"]
-        assert (project_path / "storyboards" / "scene_E1S01.png").read_bytes() == b"png"
+        assert storyboard.read_bytes() == b"png"
         assert fake_generator.get_current_version("storyboards", "E1S01") == 1
         persisted_script = pm.load_script("demo", "episode_1.json")
         assert persisted_script["segments"][0]["generated_assets"]["storyboard_image"] == "storyboards/scene_E1S01.png"

@@ -17,6 +17,7 @@ from lib.artifacts.generation_input import (
     project_input_observation,
 )
 from lib.backends.image_errors import ImageCapabilityError
+from lib.generation.spec import resolve_target_settings
 from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD
 from server.services.admission.prompt_preview import UNAVAILABLE_INVALID, RenderedPrompt, reference_image_limit
 from server.services.admission.reference_admission import input_refusal_error
@@ -77,8 +78,11 @@ async def render_asset_prompt(
     if (refused := generation_input.refusal) is not None:
         refusal = input_refusal_error(refused)
         return RenderedPrompt(unavailable=refusal.key, unavailable_params=dict(refusal.params))
+    target = project[ASSET_SPECS[asset_type].bucket_key][asset_key]
+    if derivative_key is not None:
+        target = target[DERIVATIVES_FIELD][derivative_key]
     max_reference_images, model = (
-        await reference_image_limit(project_name, dict(project), project_path)
+        await reference_image_limit(project_name, resolve_target_settings(dict(project), target), project_path)
         if generation_input.references
         else (None, "")
     )

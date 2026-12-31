@@ -207,26 +207,26 @@ def _project_file_if_present(project_dir: Path, rel_path: str) -> Path | None:
     except ValueError, FileNotFoundError:
         return None
     candidate = project_dir / rel_path
-    return candidate if candidate.exists() and candidate.is_file() else None
+    return candidate if candidate.is_file() else None
 
 
-def _selected_content(project_dir: Path, resource_type: str, resource_id: str) -> tuple[str, str] | None:
+def _selected_content_id(project_dir: Path, resource_type: str, resource_id: str) -> str | None:
     record = VersionManager(project_dir).get_current_record(resource_type, resource_id)
     if record:
         content_version_id, digest = record.get(CONTENT_VERSION_ID), record.get(CONTENT_DIGEST)
         if isinstance(content_version_id, str) and isinstance(digest, str):
-            return content_version_id, digest
+            return content_version_id
     return None
 
 
 @dataclass(frozen=True)
 class _Source:
     path: Path | None
-    content: tuple[str, str] | None
+    content_version_id: str | None
 
 
 def _locate_sources(
-    source_project_dir: Path | None,
+    source_project_dir: Path,
     resource_type: str,
     resource_key: str,
     resource: dict[str, Any],
@@ -235,11 +235,11 @@ def _locate_sources(
     bucket_key = BUCKET_KEY[resource_type]
 
     def _source(rel: object, version_type: str, version_id: str) -> _Source:
-        if source_project_dir is None or not isinstance(rel, str):
+        if not isinstance(rel, str):
             return _Source(None, None)
         path = _project_file_if_present(source_project_dir, rel)
-        content = _selected_content(source_project_dir, version_type, version_id) if path is not None else None
-        return _Source(path, content)
+        content_id = _selected_content_id(source_project_dir, version_type, version_id) if path is not None else None
+        return _Source(path, content_id)
 
     sheet = _source(resource.get(sheet_key) or "", bucket_key, resource_key)
 
@@ -268,19 +268,11 @@ def _locate_sources(
 
     audio_rel = resource.get("reference_audio") or "" if resource_type == "character" else ""
     source_audio_path: Path | None = None
-    if audio_rel and source_project_dir is not None:
-        try:
-            ProjectManager._safe_subpath(source_project_dir, audio_rel)
-            candidate = source_project_dir / audio_rel
-            audio_refs_dir = source_project_dir / "characters" / "refs_audio"
-            if (
-                candidate.exists()
-                and candidate.is_file()
-                and os.path.realpath(candidate.parent) == os.path.realpath(audio_refs_dir)
-            ):
-                source_audio_path = candidate
-        except ValueError, FileNotFoundError:
-            source_audio_path = None
+    if audio_rel:
+        candidate = _project_file_if_present(source_project_dir, audio_rel)
+        audio_refs_dir = source_project_dir / "characters" / "refs_audio"
+        if candidate is not None and os.path.realpath(candidate.parent) == os.path.realpath(audio_refs_dir):
+            source_audio_path = candidate
     return sheet, derivative_sources, source_audio_path
 
 
@@ -290,15 +282,14 @@ async def _copy_into_global_pool(
     asset_type: str,
     default_ext: str,
     *,
-    written: list[str] | None = None,
+    written: list[str],
 ) -> str:
     ext = source.suffix.lower() or default_ext
 
     def _copy() -> str:
         target = project_manager.get_global_assets_root() / asset_type / f"{uuid.uuid4().hex}{ext}"
         rel_path = target.relative_to(project_manager.data_root).as_posix()
-        if written is not None:
-            written.append(rel_path)
+        written.append(rel_path)
         shutil.copyfile(source, target)
         return rel_path
 
@@ -334,10 +325,10 @@ async def _copy_links(
     """仅复制本地数据库已有的可用关联记录，不调用供应商接口或上传素材。"""
     holder, saved = image
     target = _link_holder(saved, holder, resource_type, resource_id)
-    if source.content is None or target is None:
+    if source.content_version_id is None or target is None:
         return
     await copy_usable_links(
-        session, source_project=project_name, source_content_version_id=source.content[0], target=target
+        session, source_project=project_name, source_content_version_id=source.content_version_id, target=target
     )
 
 
@@ -840,9 +831,7 @@ async def apply_global_assets_to_project_service(
                 failed.append({"id": a.id, "reason": missing_reason})
                 continue
 
-            target_sheet: str | None = None
             copy_src: Path | None = None
-            copy_dst: Path | None = None
             if a.image_path:
                 staged_src = staged_files[a.image_path]
                 ext = staged_src.suffix.lower() or ".png"
@@ -852,13 +841,9 @@ async def apply_global_assets_to_project_service(
                 except ValueError:
                     failed.append({"id": a.id, "reason": "invalid_name"})
                     continue
-                target_sheet = rel_sheet
                 copy_src = staged_src
-                copy_dst = project_dir / rel_sheet
 
-            target_audio: str | None = None
             copy_audio_src: Path | None = None
-            copy_audio_dst: Path | None = None
             if a.type == "character" and a.audio_path:
                 staged_audio_src = staged_files[a.audio_path]
                 audio_ext = staged_audio_src.suffix.lower() or ".wav"
@@ -868,9 +853,7 @@ async def apply_global_assets_to_project_service(
                 except ValueError:
                     failed.append({"id": a.id, "reason": "invalid_name"})
                     continue
-                target_audio = rel_audio
                 copy_audio_src = staged_audio_src
-                copy_audio_dst = project_dir / rel_audio
 
             derivative_plans: list[dict[str, Any]] = []
             if ASSET_SPECS[a.type].supports_derivatives:
@@ -892,18 +875,10 @@ async def apply_global_assets_to_project_service(
                     "requested_name": requested_name,
                     "bucket_key": bucket_key,
                     "sheet_key": sheet_key,
-                    "desired_name": desired_name,
-                    "target_sheet": target_sheet,
                     "copy_src": copy_src,
-                    "copy_dst": copy_dst,
-                    "target_audio": target_audio,
                     "copy_audio_src": copy_audio_src,
-                    "copy_audio_dst": copy_audio_dst,
                     "derivatives": derivative_plans,
-                    "derivative_sheet_names": [],
-                    "installed_sheets": [],
                     "image": GlobalImage.of(a),
-                    "link_targets": [],
                 }
             )
 
@@ -955,32 +930,29 @@ async def apply_global_assets_to_project_service(
                 plan["derivative_sheet_names"] = []
                 plan["installed_sheets"] = []
                 plan["link_targets"] = []
+                target_sheet = target_audio = None
                 if plan["copy_src"] is not None:
                     extension = plan["copy_src"].suffix.lower() or ".png"
-                    plan["target_sheet"] = f"{bk}/{name_}{extension}"
-                    plan["copy_dst"] = project_dir / plan["target_sheet"]
-                    file_copies.append((plan["copy_src"], plan["copy_dst"]))
+                    target_sheet = f"{bk}/{name_}{extension}"
+                    file_copies.append((plan["copy_src"], project_dir / target_sheet))
                 if plan["copy_audio_src"] is not None:
                     extension = plan["copy_audio_src"].suffix.lower() or ".wav"
-                    plan["target_audio"] = f"characters/refs_audio/{name_}{extension}"
-                    plan["copy_audio_dst"] = project_dir / plan["target_audio"]
-                    file_copies.append((plan["copy_audio_src"], plan["copy_audio_dst"]))
+                    target_audio = f"characters/refs_audio/{name_}{extension}"
+                    file_copies.append((plan["copy_audio_src"], project_dir / target_audio))
 
-                ts = plan["target_sheet"]
-                ta = plan["target_audio"]
                 payload: dict[str, Any] = {"description": a_.description or ""}
                 if a_.type == "character":
                     payload["voice_style"] = a_.voice_style or ""
-                    if ta:
-                        payload["reference_audio"] = ta
+                    if target_audio:
+                        payload["reference_audio"] = target_audio
                         payload["voice_updated_at"] = datetime.now(UTC).isoformat()
-                if ts:
-                    payload[sk] = ts
+                if target_sheet:
+                    payload[sk] = target_sheet
                 if bk not in data or not isinstance(data.get(bk), dict):
                     data[bk] = {}
                 key = existing.name if existing is not None and existing.asset_type == a_.type else name_
-                if ts:
-                    plan["installed_sheets"].append(_applied_sheet_version(bk, key, project_dir / ts))
+                if target_sheet:
+                    plan["installed_sheets"].append(_applied_sheet_version(bk, key, project_dir / target_sheet))
                     plan["link_targets"].append((bk, key, plan["image"]))
                 if ASSET_SPECS[a_.type].supports_derivatives:
                     previous = data[bk].get(key)

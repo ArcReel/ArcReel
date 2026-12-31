@@ -2,8 +2,8 @@
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Generator
-from contextlib import contextmanager
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Generator
+from contextlib import asynccontextmanager, contextmanager
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -163,6 +163,8 @@ class ImageRequest(BaseModel):
     @classmethod
     def validate_total_image_size(cls, value: object) -> object:
         images = value.get("images", []) if isinstance(value, dict) else []
+        if not isinstance(images, (list, tuple)):
+            return value  # 由字段校验报告类型错误
         total_chars = sum(
             len(image.get("data", ""))
             for image in images
@@ -249,6 +251,14 @@ def _session_errors(
         if action == "branch":
             raise
         raise UnprocessableError("agent_cross_engine_switch_unsupported") from exc
+    except (InvalidPermissionModeError, InvalidAgentReasoningEffortError, UnsupportedAgentReasoningEffortError) as exc:
+        if action not in ("config", "send"):
+            raise
+        if isinstance(exc, InvalidPermissionModeError):
+            raise UnprocessableError("agent_permission_mode_invalid", value=exc.value) from exc
+        if isinstance(exc, InvalidAgentReasoningEffortError):
+            raise UnprocessableError("reasoning_effort_invalid", value=exc.value) from exc
+        raise_unsupported_agent_effort(exc)
     except PermissionModeUnsupportedError as exc:
         if action not in ("config", "send", "branch"):
             raise
@@ -351,14 +361,8 @@ async def send_message(
                 kwargs["permission_mode_provided"] = True
                 kwargs["permission_mode"] = req.permission_mode
             return await service.send_or_create(project_name, req.content, **kwargs)
-    except InvalidPermissionModeError as exc:
-        raise UnprocessableError("agent_permission_mode_invalid", value=exc.value) from exc
     except InvalidAgentSelectionError as exc:
         raise UnprocessableError("request_invalid") from exc
-    except InvalidAgentReasoningEffortError as exc:
-        raise UnprocessableError("reasoning_effort_invalid", value=exc.value) from exc
-    except UnsupportedAgentReasoningEffortError as exc:
-        raise_unsupported_agent_effort(exc)
     except UnrecordedMessageError as exc:
         raise ConflictError("message_accepted_but_unrecorded") from exc
     except TimeoutError as exc:
@@ -402,14 +406,8 @@ async def update_session_config(
                 permission_mode=req.permission_mode,
                 locale=get_locale(request),
             )
-    except InvalidPermissionModeError as exc:
-        raise UnprocessableError("agent_permission_mode_invalid", value=exc.value) from exc
     except InvalidAgentSelectionError as exc:
         raise BadRequestError("request_invalid") from exc
-    except InvalidAgentReasoningEffortError as exc:
-        raise UnprocessableError("reasoning_effort_invalid", value=exc.value) from exc
-    except UnsupportedAgentReasoningEffortError as exc:
-        raise_unsupported_agent_effort(exc)
     except SessionTranscriptTransferError as exc:
         raise ConflictError("agent_session_history_transfer_unavailable") from exc
     except SessionConfigSwitchError as exc:
@@ -489,7 +487,6 @@ async def branch_from_summary(
 @router.get("/sessions")
 async def list_sessions(
     project_name: str,
-    _t: Translator,
     status: Literal["idle", "running", "completed", "error", "interrupted"] | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
@@ -525,6 +522,20 @@ async def delete_session(project_name: str, session_id: str, _t: Translator):
     return {"success": True}
 
 
+@asynccontextmanager
+async def _owned_session(
+    project_name: str, session_id: str, _t: Translator
+) -> AsyncGenerator[tuple[AssistantService, SessionMeta]]:
+    try:
+        service = get_assistant_service()
+        meta = await _validate_session_ownership(service, session_id, project_name, _t)
+        yield service, meta
+    except CapabilityUnsupportedError as exc:
+        raise _capability_unsupported(exc) from exc
+    except FileNotFoundError as exc:
+        raise NotFoundError("session_not_found", session_id=session_id) from exc
+
+
 @router.get("/sessions/{session_id}/entries")
 async def list_entries(
     project_name: str,
@@ -532,14 +543,8 @@ async def list_entries(
     _t: Translator,
     after: int = Query(default=-1, ge=-1),
 ):
-    try:
-        service = get_assistant_service()
-        meta = await _validate_session_ownership(service, session_id, project_name, _t)
+    async with _owned_session(project_name, session_id, _t) as (service, meta):
         return await service.list_session_entries(session_id, meta=meta, after_seq=after)
-    except CapabilityUnsupportedError as exc:
-        raise _capability_unsupported(exc) from exc
-    except FileNotFoundError as exc:
-        raise NotFoundError("session_not_found", session_id=session_id) from exc
 
 
 @router.get("/sessions/{session_id}/entries/stream", response_class=EventSourceResponse)
@@ -590,13 +595,8 @@ async def cancel_delegated_task(
 @router.post("/sessions/{session_id}/interrupt")
 async def interrupt_session(project_name: str, session_id: str, _t: Translator):
     try:
-        service = get_assistant_service()
-        meta = await _validate_session_ownership(service, session_id, project_name, _t)
-        return await service.interrupt_session(session_id, meta=meta)
-    except CapabilityUnsupportedError as exc:
-        raise _capability_unsupported(exc) from exc
-    except FileNotFoundError as exc:
-        raise NotFoundError("session_not_found", session_id=session_id) from exc
+        async with _owned_session(project_name, session_id, _t) as (service, meta):
+            return await service.interrupt_session(session_id, meta=meta)
     except ValueError as exc:
         logger.warning("会话中断请求非法: %s", exc)
         raise BadRequestError("request_invalid") from exc
@@ -624,7 +624,7 @@ class QueuedMessageChange(ImageRequest):
 async def change_queued_message(
     project_name: str, session_id: str, message_id: str, body: QueuedMessageChange, _t: Translator
 ):
-    if body.text is None and (body.position is None or body.attachments):
+    if body.text is None and (body.position is None or body.attachments or body.images):
         raise BadRequestError("request_invalid")
     return await _act_on_queued_message(
         project_name,
@@ -680,18 +680,13 @@ async def answer_question(
     if not req.answers:
         raise HTTPException(status_code=400, detail=_t("answers_required"))
     try:
-        service = get_assistant_service()
-        meta = await _validate_session_ownership(service, session_id, project_name, _t)
-        return await service.answer_user_question(
-            session_id=session_id,
-            question_id=question_id,
-            answers=req.answers,
-            meta=meta,
-        )
-    except CapabilityUnsupportedError as exc:
-        raise _capability_unsupported(exc) from exc
-    except FileNotFoundError as exc:
-        raise NotFoundError("session_not_found", session_id=session_id) from exc
+        async with _owned_session(project_name, session_id, _t) as (service, meta):
+            return await service.answer_user_question(
+                session_id=session_id,
+                question_id=question_id,
+                answers=req.answers,
+                meta=meta,
+            )
     except ValueError as exc:
         logger.warning("会话回答请求非法: %s", exc)
         raise BadRequestError("session_question_unavailable") from exc
@@ -706,24 +701,19 @@ async def respond_approval(
     _t: Translator,
 ):
     try:
-        service = get_assistant_service()
-        meta = await _validate_session_ownership(service, session_id, project_name, _t)
-        return await service.respond_approval(
-            session_id=session_id,
-            approval_id=approval_id,
-            resolution=ApprovalResolution(decision=req.decision, feedback=req.feedback),
-            meta=meta,
-        )
-    except CapabilityUnsupportedError as exc:
-        raise _capability_unsupported(exc) from exc
-    except FileNotFoundError as exc:
-        raise NotFoundError("session_not_found", session_id=session_id) from exc
+        async with _owned_session(project_name, session_id, _t) as (service, meta):
+            return await service.respond_approval(
+                session_id=session_id,
+                approval_id=approval_id,
+                resolution=ApprovalResolution(decision=req.decision, feedback=req.feedback),
+                meta=meta,
+            )
     except ValueError as exc:
         raise BadRequestError("request_invalid") from exc
 
 
 @router.get("/skills")
-async def list_skills(project_name: str, _t: Translator, agent_id: int | None = None, fresh: bool = False):
+async def list_skills(project_name: str, agent_id: int | None = None, fresh: bool = False):
     try:
         skills = await get_assistant_service().list_available_skills(project_name, agent_id=agent_id, fresh=fresh)
         return {"skills": skills}

@@ -186,8 +186,7 @@ def check_asset_image_limit(
             project, asset_type=asset_type, name=name, observation=project_input_observation(project_path)
         )
         visuals = [ref.visual for ref in assembled.references]
-    if maximum is not None:
-        require_reference_image_limit(visuals, maximum, model=model)
+    require_reference_image_limit(visuals, maximum, model=model)
     return len(visuals)
 
 

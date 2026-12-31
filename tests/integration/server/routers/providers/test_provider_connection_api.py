@@ -4,36 +4,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from lib.backends import connectivity
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.config.service import ConfigService
-from lib.db import get_async_session
 from lib.db.repositories.credential_repository import CredentialRepository
-from server.http.error_handlers import register_error_handlers
-from server.http.i18n import get_translator
-from server.routers.providers import providers
-from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
-from tests.factories import make_translator
 from tests.fakes import captured_vertex_credentials
 from tests.http_capture import capture_http, only_request
-
-
-def _client(db_factory, *, locale: str = "zh") -> TestClient:
-    app = FastAPI()
-    register_error_handlers(app)
-
-    async def _override_session():
-        async with db_factory() as session:
-            yield session
-
-    app.dependency_overrides[get_async_session] = _override_session
-    app.dependency_overrides[get_translator] = lambda: make_translator(locale)
-    override_auth(app)
-    app.include_router(providers.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return TestClient(app)
+from tests.integration.server.routers.providers.client_support import builtin_provider_client
 
 
 async def test_list_get_and_patch_provider_config_contracts(db_factory):
@@ -41,7 +19,7 @@ async def test_list_get_and_patch_provider_config_contracts(db_factory):
         await CredentialRepository(session).create(provider="gemini-aistudio", name="Primary", api_key="AIza-test")
         await session.commit()
 
-    with _client(db_factory) as client:
+    with builtin_provider_client(db_factory) as client:
         listed = client.get("/api/v1/providers")
         assert listed.status_code == 200
         by_id = {p["id"]: p for p in listed.json()["providers"]}
@@ -71,6 +49,9 @@ async def test_list_get_and_patch_provider_config_contracts(db_factory):
         assert vertex_cfg["secret_field_groups"] == []
 
         assert client.patch("/api/v1/providers/gemini-aistudio/config", json={"image_rpm": "12"}).status_code == 204
+        async with db_factory() as session:
+            saved = await ConfigService(session).get_provider_config("gemini-aistudio")
+        assert saved["image_rpm"] == "12"
         assert client.patch("/api/v1/providers/gemini-aistudio/config", json={"image_rpm": None}).status_code == 204
 
     async with db_factory() as session:
@@ -78,21 +59,32 @@ async def test_list_get_and_patch_provider_config_contracts(db_factory):
     assert "image_rpm" not in cfg
 
 
-@pytest.mark.parametrize("bad_value", ["", "3.7", "abc", "-1", "0"])
-def test_patch_max_workers_validation_and_locales(db_factory, bad_value: str):
-    with _client(db_factory) as client:
-        resp = client.patch("/api/v1/providers/dashscope/config", json={"video_max_workers": bad_value})
+@pytest.mark.parametrize(
+    ("locale", "bad_value", "expected"),
+    [
+        *(("zh", value, f"Video Max Workers 必须是正整数，收到：{value}") for value in ("", "3.7", "abc", "-1", "0")),
+        ("en", "abc", "Video Max Workers must be a positive integer, got: abc"),
+        ("vi", "abc", "Video Max Workers phải là số nguyên dương, đã nhận: abc"),
+        ("ru", "abc", "Video Max Workers должно быть положительным целым числом, получено: abc"),
+    ],
+)
+def test_patch_max_workers_validation_and_locales(db_factory, locale: str, bad_value: str, expected: str):
+    with builtin_provider_client(db_factory) as client:
+        resp = client.patch(
+            "/api/v1/providers/dashscope/config",
+            json={"video_max_workers": bad_value},
+            headers={"Accept-Language": locale},
+        )
     assert resp.status_code == 422
-    assert resp.json()["detail"] != "max_workers_must_be_positive_integer"
+    assert resp.json()["detail"] == expected
 
-    for locale in ("zh", "en", "vi"):
-        with _client(db_factory, locale=locale) as client:
-            r = client.patch("/api/v1/providers/dashscope/config", json={"video_max_workers": "abc"})
-        assert r.status_code == 422
-        assert "abc" in r.json()["detail"]
 
-    with _client(db_factory) as client:
+async def test_patch_audio_max_workers(db_factory):
+    with builtin_provider_client(db_factory) as client:
         assert client.patch("/api/v1/providers/dashscope/config", json={"audio_max_workers": "3"}).status_code == 204
+    async with db_factory() as session:
+        saved = await ConfigService(session).get_provider_config("dashscope")
+    assert saved["audio_max_workers"] == "3"
 
 
 def test_every_registered_preset_provider_has_connectivity_probe():
@@ -146,7 +138,7 @@ async def test_builtin_http_connectivity_probes_return_unified_diagnostics(
         await CredentialRepository(session).create(provider=provider_id, name="Main", api_key="sk-route-key")
         await session.commit()
 
-    with capture_http(assert_all_called=True) as http, _client(db_factory) as client:
+    with capture_http(assert_all_called=True) as http, builtin_provider_client(db_factory) as client:
         route = http.get(expected_url).respond(status_code=status_code, json=response_json)
         resp = client.post(f"/api/v1/providers/{provider_id}/test")
 
@@ -162,7 +154,7 @@ async def test_builtin_http_connectivity_probes_return_unified_diagnostics(
 async def test_connectivity_probe_error_paths_specific_credential_and_redaction(
     db_factory, tmp_path: Path, monkeypatch
 ):
-    with _client(db_factory) as client:
+    with builtin_provider_client(db_factory) as client:
         assert client.post("/api/v1/providers/nonexistent/test").status_code == 404
         assert client.post("/api/v1/providers/openai/test?credential_id=999").status_code == 404
         no_cred = client.post("/api/v1/providers/gemini-aistudio/test").json()
@@ -189,7 +181,7 @@ async def test_connectivity_probe_error_paths_specific_credential_and_redaction(
         await session.commit()
         cred_b_id = cred_b.id
 
-    with capture_http(assert_all_called=True) as http, _client(db_factory) as client:
+    with capture_http(assert_all_called=True) as http, builtin_provider_client(db_factory) as client:
         route_b = http.get("https://b.example.invalid/v1/models").respond(json={"object": "list", "data": []})
         resp_b = client.post(f"/api/v1/providers/openai/test?credential_id={cred_b_id}")
         assert only_request(route_b).headers["authorization"] == "Bearer sk-inactive-B"
@@ -241,7 +233,7 @@ async def test_gemini_aistudio_and_vertex_first_page_only_and_grok_isolation(db_
     with (
         captured_vertex_credentials() as load_vertex,
         capture_http(assert_all_called=True) as http,
-        _client(db_factory) as client,
+        builtin_provider_client(db_factory) as client,
     ):
         load_vertex.return_value = _FakeCredentials()
         ai_route = http.get("https://generativelanguage.googleapis.com/v1beta/models").respond(
@@ -266,7 +258,10 @@ async def test_unsupported_connectivity_probe_returns_structured_response(db_fac
         await CredentialRepository(session).create(provider="gemini-aistudio", name="AI", api_key="AIza-test")
         await session.commit()
 
-    with patch.dict(connectivity.BUILTIN_CONNECTIVITY_PROBES, clear=True), _client(db_factory) as client:
+    with (
+        patch.dict(connectivity.BUILTIN_CONNECTIVITY_PROBES, clear=True),
+        builtin_provider_client(db_factory) as client,
+    ):
         body = client.post("/api/v1/providers/gemini-aistudio/test").json()
     assert body["success"] is False
     assert body["operation"] is None

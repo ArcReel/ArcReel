@@ -60,6 +60,7 @@ from server.http.auth import reject_embedded_agent
 from server.http.dependencies import get_config_service
 from server.http.i18n import Locale, Translator
 from server.routers._validators import validate_backend_value
+from server.routers.projects.schemas import SpeechRateOverride
 from server.services.auxiliary_text import TextTarget, auxiliary_targets
 from server.services.decision_service import resolve_decision
 from server.services.model_candidates import ModelCandidate, enumerate_candidates
@@ -117,11 +118,13 @@ def _parse_version(raw: str) -> Version | None:
 
 
 def _build_latest_release_payload(data: dict[str, Any]) -> dict[str, str]:
-    raw_version = str(data.get("name") or data.get("tag_name") or "").strip()
+    tag = str(data.get("tag_name") or "")
+    name = str(data.get("name") or "")
+    raw_version = tag if _parse_version(tag) is not None else name.strip() or tag
     return {
-        "version": raw_version.removeprefix("v"),
-        "tag_name": str(data.get("tag_name") or ""),
-        "name": str(data.get("name") or ""),
+        "version": raw_version.strip().removeprefix("v"),
+        "tag_name": tag,
+        "name": name,
         "body": str(data.get("body") or ""),
         "html_url": str(data.get("html_url") or ""),
         "published_at": str(data.get("published_at") or ""),
@@ -377,7 +380,7 @@ class SystemConfigPatchRequest(BaseModel):
     default_decision_backend: str | None = None
     narration_voice: str | None = None
     narration_direction: str | None = None
-    narration_speed: float | None = None
+    narration_speed: SpeechRateOverride = None
     market_github_proxy_prefix: str | None = None
     video_generate_audio: bool | None = None
     video_poll_timeout_seconds: int | None = None
@@ -412,14 +415,7 @@ async def get_system_config(
     narration_speed = ConfigService.parse_narration_speed(all_s.get("narration_speed", ""))
 
     settings: dict[str, Any] = {
-        "default_video_backend": all_s.get("default_video_backend", ""),
-        "default_video_backend_i2v": all_s.get("default_video_backend_i2v", ""),
-        "default_video_backend_r2v": all_s.get("default_video_backend_r2v", ""),
-        "default_image_backend": all_s.get("default_image_backend", ""),
-        "default_image_backend_t2i": all_s.get("default_image_backend_t2i", ""),
-        "default_image_backend_i2i": all_s.get("default_image_backend_i2i", ""),
-        "default_audio_backend": all_s.get("default_audio_backend", ""),
-        "default_decision_backend": all_s.get("default_decision_backend", ""),
+        **{key: all_s.get(key, "") for key in GLOBAL_MODEL_SETTING_KEYS},
         "narration_voice": all_s.get("narration_voice", "") if all_s.get("default_audio_backend") else "",
         "narration_direction": (all_s.get("narration_direction") or None)
         if all_s.get("default_audio_backend")
@@ -724,6 +720,13 @@ async def audition_tts(body: TtsAuditionRequest) -> Response:
     return Response(data, media_type=media_type, headers={"Cache-Control": "no-store"})
 
 
+def _parse_text_backend(backend: str) -> tuple[str, str]:
+    cleaned = backend.strip()
+    validate_backend_value(cleaned, "text_model")
+    provider_id, model_id = cleaned.split("/", 1)
+    return provider_id, model_id
+
+
 class TextModelCapabilitiesResponse(BaseModel):
     provider_id: str
     model_id: str
@@ -739,9 +742,7 @@ async def get_text_model_capabilities(
     session: AsyncSession = Depends(get_async_session),
 ) -> TextModelCapabilitiesResponse:
     """所选文本模型（``provider/model``）的调用端点协议边界与生效推理强度能力快照。"""
-    cleaned = backend.strip()
-    validate_backend_value(cleaned, "text_model")
-    provider_id, model_id = cleaned.split("/", 1)
+    provider_id, model_id = _parse_text_backend(backend)
     resolver = ConfigResolver(async_session_factory, _bound_session=session)
     try:
         caps = await inspect_text_model_capabilities(resolver, ProviderModel(provider_id, model_id))
@@ -787,9 +788,7 @@ async def run_text_model_connection_test(
     session: AsyncSession = Depends(get_async_session),
 ) -> TextModelTestResponse:
     """以所选文本模型、调用端点与推理强度发起一次真实短文本试跑（绝不修改已保存配置）。"""
-    cleaned = body.backend.strip()
-    validate_backend_value(cleaned, "text_model")
-    provider_id, model_id = cleaned.split("/", 1)
+    provider_id, model_id = _parse_text_backend(body.backend)
     try:
         normalized = normalize_probe_reasoning_effort(body.reasoning_effort)
     except ValueError as exc:

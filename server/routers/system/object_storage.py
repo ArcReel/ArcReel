@@ -45,6 +45,7 @@ from lib.material.convergence import (
     inspect_relocation_plan,
     probe_relocation_lock,
     run_relocation,
+    same_endpoint,
 )
 from lib.material.external_image_supply import (
     SupplyMode,
@@ -189,7 +190,7 @@ class ObjectStorageTestResponse(BaseModel):
 class WorkCacheCleanupRequest(BaseModel):
     """只清理闲置超过 ``min_idle_seconds`` 的工作文件；缺省为 0，正在使用的文件始终保留。"""
 
-    min_idle_seconds: NonNegativeInt = 0
+    min_idle_seconds: NonNegativeInt = Field(default=0, le=timedelta.max // timedelta(seconds=1))
 
 
 class WorkCacheCleanupResponse(BaseModel):
@@ -202,15 +203,6 @@ async def _ensure_connection_unused(session: AsyncSession, conn: ObjectStorageCo
     count = await holding_object_count(session, conn.id)
     if count:
         raise ConflictError("object_storage_connection_in_use", count=count)
-
-
-def _same_endpoint(existing_endpoint: str, raw_endpoint: str, normalized_endpoint: str) -> bool:
-    if existing_endpoint == raw_endpoint:
-        return True
-    try:
-        return normalize_endpoint_url(existing_endpoint) == normalized_endpoint
-    except ObjectStorageError:
-        return False
 
 
 def _to_response(conn: ObjectStorageConnection, *, in_use_object_count: int = 0) -> ObjectStorageConnectionResponse:
@@ -255,11 +247,7 @@ class UnrecoverableItemResponse(BaseModel):
     size: int
 
 
-class RelocationProgressResponse(BaseModel):
-    running: bool = False
-    phase: RelocationPhase = "idle"
-    mode: RelocationMode | None = None
-    delete_remote_objects: bool = True
+class _RelocationCounts(BaseModel):
     total_objects: int = 0
     completed_objects: int = 0
     downloaded_objects: int = 0
@@ -268,6 +256,13 @@ class RelocationProgressResponse(BaseModel):
     promoted_references: int = 0
     conflicts_preserved: int = 0
     failed_objects: int = 0
+
+
+class RelocationProgressResponse(_RelocationCounts):
+    running: bool = False
+    phase: RelocationPhase = "idle"
+    mode: RelocationMode | None = None
+    delete_remote_objects: bool = True
     last_error_kind: str | None = None
     last_error_message: str | None = None
     unreachable: bool = False
@@ -306,21 +301,13 @@ class RunRelocationRequest(BaseModel):
     target: RelocationTargetRequest | None = None
 
 
-class RunRelocationResponse(BaseModel):
+class RunRelocationResponse(_RelocationCounts):
     status: str
     mode: RelocationMode
     delete_remote_objects: bool
     connection: ObjectStorageConnectionResponse | None = None
     new_image_target: NewContentTarget
     cleanup_failures: dict[str, int] = Field(default_factory=dict)
-    total_objects: int = 0
-    completed_objects: int = 0
-    downloaded_objects: int = 0
-    reused_local_objects: int = 0
-    total_references: int = 0
-    promoted_references: int = 0
-    conflicts_preserved: int = 0
-    failed_objects: int = 0
     error_kind: str | None = None
     error_message: str | None = None
     error_detail: str | None = None
@@ -522,8 +509,10 @@ async def _save_connection(
             next_endpoint = normalized_endpoint
             needs_review = False
         else:
-            same_endpoint = _same_endpoint(existing.endpoint, body.endpoint, normalized_endpoint)
-            target_changed = (not same_endpoint) or (existing.bucket != body.bucket)
+            target_changed = (
+                not same_endpoint(existing.endpoint, body.endpoint, normalized_endpoint)
+                or existing.bucket != body.bucket
+            )
             if target_changed:
                 if existing.relocating:
                     raise ObjectStorageRelocatingError()
@@ -642,13 +631,7 @@ async def cancel_connection_relocation(
 ) -> ObjectStorageConnectionEnvelope:
     """取消未完成的收敛回本地流程，保留已转正的本地文件并恢复旧连接正常使用。"""
     await cancel_relocation(_default_session_factory(), body.expected_connection_id if body else None)
-    conn = await ObjectStorageConnectionRepository(session).get()
-    in_use = await holding_object_count(session, conn.id) if conn else 0
-    return ObjectStorageConnectionEnvelope(
-        connection=_to_response(conn, in_use_object_count=in_use) if conn else None,
-        new_image_target=await new_content_target(session),
-        pending_ingest_tasks=await pending_ingest_count(session, conn.id) if conn else 0,
-    )
+    return await get_connection(session)
 
 
 @router.post("/connection/relocation/force-disconnect", response_model=ForceDisconnectResponse)
@@ -695,22 +678,21 @@ def _probe_step_message_key(step: ProbeStepResult) -> str:
     return _TEST_FAILURE_KEYS[step.error_kind]
 
 
+def _probe_diagnostic(result: ProbeStepResult | PublicBaseUrlProbeResult) -> dict[str, Any] | None:
+    if result.error_code or result.status_code is not None or result.error_message:
+        return {"code": result.error_code, "status": result.status_code, "message": result.error_message}
+    return None
+
+
 def _probe_step_response(step: ProbeStepResult, _t: Translator) -> ObjectStorageProbeStepResponse:
     if step.status != "failed":
         return ObjectStorageProbeStepResponse(step=step.step, status=step.status)
-    diagnostic: dict[str, Any] | None = None
-    if step.error_code or step.status_code is not None or step.error_message:
-        diagnostic = {
-            "code": step.error_code,
-            "status": step.status_code,
-            "message": step.error_message,
-        }
     return ObjectStorageProbeStepResponse(
         step=step.step,
         status=step.status,
         error_kind=step.error_kind,
         message=_t(_probe_step_message_key(step)),
-        diagnostic=diagnostic,
+        diagnostic=_probe_diagnostic(step),
     )
 
 
@@ -808,13 +790,6 @@ def _public_base_url_probe_response(result: PublicBaseUrlProbeResult, _t: Transl
             self_check_only=True,
             message=_t("public_base_url_probe_self_check_passed"),
         )
-    diagnostic: dict[str, Any] | None = None
-    if result.error_code or result.status_code is not None or result.error_message:
-        diagnostic = {
-            "code": result.error_code,
-            "status": result.status_code,
-            "message": result.error_message,
-        }
     key = _PUBLIC_BASE_URL_PROBE_ERROR_KEYS.get(result.error_kind or "network", "public_base_url_probe_unreachable")
     return PublicBaseUrlTestResponse(
         success=False,
@@ -822,7 +797,7 @@ def _public_base_url_probe_response(result: PublicBaseUrlProbeResult, _t: Transl
         self_check_only=True,
         error_kind=result.error_kind,
         message=_t(key),
-        diagnostic=diagnostic,
+        diagnostic=_probe_diagnostic(result),
     )
 
 

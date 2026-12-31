@@ -59,6 +59,7 @@ from lib.agent.protocols import (
     resolve_engine_for_direct_connection,
 )
 from lib.agent.session_config import (
+    AgentModelCapability,
     AgentOption,
     AgentSessionConfig,
     InvalidAgentReasoningEffortError,
@@ -662,6 +663,13 @@ async def _response(session: AsyncSession, registry: DriverRegistry, agent_id: i
     return _agent_response(next(o for o in await _options(session, registry) if o.agent.id == agent_id))
 
 
+async def _commit_agent(session: AsyncSession, registry: DriverRegistry, agent_id: int) -> AgentResponse:
+    result = await _response(session, registry, agent_id)
+    await session.commit()
+    telemetry.configuration_changed()
+    return result
+
+
 async def _provider_fields(
     session: AsyncSession, registry: DriverRegistry, body: AgentModels, existing: Agent | None = None
 ):
@@ -799,10 +807,7 @@ async def create_agent(
     if body.is_default is True or (body.is_default is None and await repo.get_default() is None):
         await repo.set_default(conn.id)
         await clear_agent_session_model_defaults(session)
-    result = await _response(session, registry, conn.id)
-    await session.commit()
-    telemetry.configuration_changed()
-    return result
+    return await _commit_agent(session, registry, conn.id)
 
 
 @router.patch("/agents/{agent_id}", response_model=AgentResponse, dependencies=[Depends(reject_embedded_agent)])
@@ -824,15 +829,12 @@ async def update_agent(
     if "display_name" in fields and not (body.display_name or "").strip():
         raise UnprocessableError("request_invalid")
     if existing.provider_id:
-        if fields.keys() <= {"display_name"} and body.display_name and body.display_name.strip():
-            fields = {"display_name": body.display_name.strip()}
+        if fields.keys() == {"display_name"}:
+            fields["display_name"] = fields["display_name"].strip()
         else:
             fields = await _provider_fields(session, registry, body, existing)
         await repo.update(agent_id, **fields)
-        result = await _response(session, registry, agent_id)
-        await session.commit()
-        telemetry.configuration_changed()
-        return result
+        return await _commit_agent(session, registry, agent_id)
     if body.provider_id is not None or body.wire_protocol:
         raise UnprocessableError("request_invalid")
     # Direct sessions resume through this Agent's account and native thread.
@@ -851,17 +853,13 @@ async def update_agent(
         )
         if existing.source_kind == "local_acp" and not fields["cli_path"]:
             raise HTTPException(status_code=422, detail=_t("acp_command_required"))
-    for required in ("display_name", "billing_mode"):
-        if fields.get(required) is None:
-            fields.pop(required, None)
+    if fields.get("billing_mode") is None:
+        fields.pop("billing_mode", None)
 
     conn = await repo.update(agent_id, **fields)
     if conn is None:
         raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
-    result = await _response(session, registry, agent_id)
-    await session.commit()
-    telemetry.configuration_changed()
-    return result
+    return await _commit_agent(session, registry, agent_id)
 
 
 @router.post("/agents/{agent_id}/clone", status_code=201, dependencies=[Depends(reject_embedded_agent)])
@@ -895,10 +893,7 @@ async def clone_agent(
         )
     }
     copy = await repo.create(display_name=f"{original.display_name} ({i})", **fields)
-    result = await _response(session, registry, copy.id)
-    await session.commit()
-    telemetry.configuration_changed()
-    return result
+    return await _commit_agent(session, registry, copy.id)
 
 
 @router.delete("/agents/{agent_id}", status_code=204, dependencies=[Depends(reject_embedded_agent)])
@@ -1110,17 +1105,7 @@ async def get_all_account_limits(
         except Exception:
             logger.debug("获取账号额度窗口失败 agent_id=%s", conn.id, exc_info=True)
             windows = []
-        accounts.append(
-            ConnectionLimitsEntry(
-                agent_id=conn.id,
-                display_name=conn.display_name,
-                engine_kind=conn.engine_kind,
-                account_ref=conn.account_ref,
-                account_label=conn.account_label,
-                plan_tier=conn.plan_tier,
-                windows=windows,
-            )
-        )
+        accounts.append(_limits_entry(conn, windows))
     return AccountLimitsResponse(accounts=accounts)
 
 
@@ -1138,6 +1123,10 @@ async def get_connection_limits(
     if conn is None:
         raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
     windows = await _connection_account_limits(conn, registry, cli_paths)
+    return _limits_entry(conn, windows)
+
+
+def _limits_entry(conn: Agent, windows: list[AccountLimitWindow]) -> ConnectionLimitsEntry:
     return ConnectionLimitsEntry(
         agent_id=conn.id,
         display_name=conn.display_name,
@@ -1183,6 +1172,18 @@ async def get_agent_session_defaults(
     session: AsyncSession = Depends(get_async_session),
 ) -> AgentSessionDefaultsResponse:
     config, cap, conn = await resolve_agent_session_defaults(session, enabled_drivers=registry.engine_kinds)
+    return _session_defaults_response(registry, config, cap, conn)
+
+
+def _session_defaults_response(
+    registry: DriverRegistry,
+    config: AgentSessionConfig,
+    cap: AgentModelCapability,
+    conn: Agent | None,
+    *,
+    reasoning_effort_reset: bool = False,
+    reasoning_effort_reset_from: ReasoningEffort | None = None,
+) -> AgentSessionDefaultsResponse:
     engine_kind = config.engine_kind or (conn.engine_kind if conn is not None else "claude_code")
     driver = registry.get(engine_kind)
     capabilities = driver.capabilities if driver is not None else None
@@ -1205,6 +1206,8 @@ async def get_agent_session_defaults(
         reasoning_efforts_known=cap.reasoning_efforts_known,
         allowed_reasoning_efforts=list(cap.allowed_reasoning_efforts),
         hide_reasoning_effort=cap.hide_reasoning_effort,
+        reasoning_effort_reset=reasoning_effort_reset,
+        reasoning_effort_reset_from=reasoning_effort_reset_from,
     )
 
 
@@ -1252,34 +1255,11 @@ async def update_agent_session_defaults(
         save_reasoning_effort="reasoning_effort" in body.model_fields_set or resolved.reasoning_effort_reset,
     )
     await session.commit()
-    engine_kind = resolved.config.engine_kind or (
-        resolved.connection.engine_kind if resolved.connection is not None else "claude_code"
-    )
-    driver = registry.get(engine_kind)
-    capabilities = driver.capabilities if driver is not None else None
-    mode = (
-        capabilities.display_permission_mode(resolved.config.permission_mode)
-        if capabilities
-        else resolved.config.permission_mode
-    )
-    return AgentSessionDefaultsResponse(
-        source_kind=resolved.config.source_kind,
-        agent_id=resolved.config.agent_id,
-        provider_id=resolved.config.provider_id,
-        credential_type=resolved.config.credential_type,
-        credential_id=resolved.config.credential_id,
-        wire_protocol=resolved.config.wire_protocol,
-        model=resolved.config.model,
-        reasoning_effort=resolved.config.reasoning_effort,
-        permission_mode=mode,
-        permission_fallback_reason=capabilities.fallback_reason(resolved.config.permission_mode, mode)
-        if capabilities
-        else permission_fallback_reason(resolved.config.permission_mode, mode),
-        engine_kind=engine_kind,
-        capabilities=capabilities,
-        reasoning_efforts_known=resolved.capability.reasoning_efforts_known,
-        allowed_reasoning_efforts=list(resolved.capability.allowed_reasoning_efforts),
-        hide_reasoning_effort=resolved.capability.hide_reasoning_effort,
+    return _session_defaults_response(
+        registry,
+        resolved.config,
+        resolved.capability,
+        resolved.connection,
         reasoning_effort_reset=resolved.reasoning_effort_reset,
         reasoning_effort_reset_from=resolved.reasoning_effort_reset_from,
     )

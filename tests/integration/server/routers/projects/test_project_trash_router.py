@@ -2,10 +2,13 @@
 
 import hashlib
 import json
+import os
+import secrets
 import unicodedata
 from datetime import timedelta
 
 import pytest
+import time_machine
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
@@ -77,13 +80,27 @@ def _records(trash_client) -> list[dict]:
     return response.json()["records"]
 
 
-def test_deleting_a_referenced_file_is_rejected(trash_client, trash_project_dir):
+@pytest.mark.parametrize("script_file", ["scripts/episode_1.json", "episode_1.json"])
+def test_deleting_a_referenced_file_is_rejected(trash_client, trash_project_dir, script_file):
+    metadata = trash_project_dir / "project.json"
+    project = json.loads(metadata.read_bytes())
+    project["episodes"][0]["script_file"] = script_file
+    metadata.write_text(json.dumps(project), encoding="utf-8")
     for path in ("storyboards/scene_E1S01.png", "project.json", "scripts/episode_1.json", "source/extra.txt"):
         response = trash_client.delete(FILES, params={"path": path})
         assert response.status_code == 409, path
 
     assert (trash_project_dir / "storyboards/scene_E1S01.png").read_bytes() == b"in-use"
     assert _records(trash_client) == []
+
+
+def test_a_product_brand_does_not_own_a_file_with_the_same_name(trash_client, trash_project_dir):
+    metadata = trash_project_dir / "project.json"
+    project = json.loads(metadata.read_bytes())
+    project["products"] = {"bag": {"brand": "notes.txt", "reference_images": ["storyboards/scene_E1S02.png"]}}
+    metadata.write_text(json.dumps(project), encoding="utf-8")
+    assert trash_client.delete(FILES, params={"path": "storyboards/scene_E1S02.png"}).status_code == 409
+    assert trash_client.delete(FILES, params={"path": "notes.txt"}).status_code == 200
 
 
 def test_deleting_an_unreferenced_file_creates_one_record(trash_client, trash_project_dir):
@@ -272,6 +289,50 @@ def test_failed_multi_file_restore_rolls_back_history_and_current_registration(t
     assert len(project_trash.restore(trash_project_dir, record.id).restored) == 2
 
 
+@time_machine.travel("2026-10-15T12:00:00Z", tick=False)
+def test_record_id_collision_preserves_both_files(trash_project_dir, monkeypatch):
+    monkeypatch.setattr(secrets, "token_hex", lambda size: "abcd1234")
+    with project_metadata_lock(trash_project_dir):
+        first = project_trash.record_deletion(trash_project_dir, {"kind": "file"}, ["notes.txt"])
+        with pytest.raises(FileExistsError):
+            project_trash.record_deletion(trash_project_dir, {"kind": "file"}, ["storyboards/scene_E1S02.png"])
+    assert project_trash.list_records(trash_project_dir) == [first]
+    project_trash.restore(trash_project_dir, first.id)
+    assert (trash_project_dir / "notes.txt").read_text() == "agent notes"
+    assert (trash_project_dir / "storyboards/scene_E1S02.png").read_bytes() == b"leftover"
+
+
+def test_empty_reports_a_failed_removal(trash_project_dir, monkeypatch):
+    assert project_trash.empty(trash_project_dir) == 0
+    with project_metadata_lock(trash_project_dir):
+        record = project_trash.record_deletion(trash_project_dir, {"kind": "file"}, ["notes.txt"])
+
+    unlink = os.unlink
+
+    def deny(path, *args, **kwargs):
+        if str(path).endswith("notes.txt"):
+            raise PermissionError(path)
+        return unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", deny)
+    with pytest.raises(PermissionError):
+        project_trash.empty(trash_project_dir)
+    assert (project_trash.trash_dir(trash_project_dir) / record.id / "files/notes.txt").is_file()
+
+
+def test_records_without_timezone_do_not_block_listing_or_expiration(trash_project_dir):
+    with project_metadata_lock(trash_project_dir):
+        first = project_trash.record_deletion(trash_project_dir, {"kind": "file"}, ["notes.txt"])
+        second = project_trash.record_deletion(trash_project_dir, {"kind": "file"}, ["storyboards/scene_E1S02.png"])
+    path = project_trash.trash_dir(trash_project_dir) / first.id / "record.json"
+    data = json.loads(path.read_bytes())
+    data["deleted_at"] = "2020-01-01T00:00:00"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert project_trash.list_records(trash_project_dir) == [second]
+    assert project_trash.purge_expired(trash_project_dir, now=second.deleted_at + project_trash.RETENTION) == 1
+    assert path.is_file()
+
+
 def test_purge_and_empty_remove_records(trash_client):
     trash_client.delete(FILES, params={"path": "notes.txt"})
     trash_client.delete(FILES, params={"path": "storyboards/scene_E1S02.png"})
@@ -353,9 +414,9 @@ def test_history_version_moves_to_trash_and_restores_into_version_history(trash_
     assert current.read_bytes() == b"in-use v2"
 
 
-async def test_overwrite_holds_evicted_version_until_purge(trash_client, trash_project_dir, db_engine, monkeypatch):
-    from sqlalchemy.ext.asyncio import async_sessionmaker
-
+async def test_overwrite_holds_evicted_version_until_purge(
+    trash_client, trash_project_dir, bound_db_factory, monkeypatch
+):
     from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
     from lib.material import formal_objects
     from lib.material.storage import ObjectLocator
@@ -369,12 +430,11 @@ async def test_overwrite_holds_evicted_version_until_purge(trash_client, trash_p
     versions.add_version("storyboards", "E1S01", "old", source_file=root / image)
     history = versions.resource_records([("storyboards", "E1S01")])
     version = history["storyboards"]["E1S01"]["versions"][0]
-    from tests.fakes import bind_session_factory, use_object_storage_sdk
-    from tests.integration.server.routers.projects.test_remote_material_storage import CONNECTION, MemoryBucket
+    from tests.fakes import use_object_storage_sdk
+    from tests.integration.server.routers.projects.test_remote_material_storage import CONNECTION
+    from tests.integration.server.routers.remote_storage_support import MemoryBucket
 
-    factory = async_sessionmaker(db_engine, expire_on_commit=False)
-    bind_session_factory(monkeypatch, factory)
-    async with factory() as session:
+    async with bound_db_factory() as session:
         connection = await ObjectStorageConnectionRepository(session).save(kind="s3", **CONNECTION)
         await session.commit()
     locator = ObjectLocator(connection_id=connection.id, bucket=connection.bucket, key="original")

@@ -1,6 +1,5 @@
 """项目归档导出与导入的数据模型、诊断载体与公共辅助。"""
 
-import logging
 import zipfile
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
@@ -78,8 +77,6 @@ def provider_asset_link_archive_on(
     """给工作线程里的导出与导入用的关联读写：投回 ``bridge`` 的事件循环执行，只能在工作线程里使用。"""
     return _LinkArchiveOnLoop(bridge, session_factory)
 
-
-logger = logging.getLogger(__name__)
 
 ARCHIVE_MANIFEST_NAME = "arcreel-export.json"
 ARCHIVED_LINKS_KEY = "provider_asset_links"

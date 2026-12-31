@@ -15,6 +15,7 @@ from contextlib import AsyncExitStack, ExitStack
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Literal
+from urllib.parse import quote
 
 logger = logging.getLogger(__name__)
 
@@ -502,6 +503,7 @@ async def upload_file(
             role=role,
             project_name=project_name,
             file=file,
+            original_filename=original_filename,
             on_conflict=on_conflict,
             source_kind=source_kind,
             _t=_t,
@@ -562,7 +564,7 @@ async def upload_file(
                     validate_image_bytes(content)
                 except ValueError as exc:
                     raise HTTPException(status_code=400, detail=_t("invalid_image_file")) from exc
-                normalized_ext = normalize_media_extension(ext or ".png")
+                normalized_ext = normalize_media_extension(ext)
 
             if upload_type in _UNVERSIONED_IMAGE_UPLOAD_TYPES:
                 ensure_project_media_store(project_dir)
@@ -775,12 +777,12 @@ async def _handle_source_upload(
     *,
     project_name: str,
     file: UploadFile,
+    original_filename: str,
     on_conflict: OnConflict,
     role: SourceUploadRole,
     source_kind: SourceKind | None,
     _t: Translator,
 ):
-    original_filename = _require_filename(file, _t)
     manager = get_project_manager()
 
     def _sync():
@@ -835,12 +837,15 @@ async def list_project_files(project_name: str, _t: Translator):
                 "output": [],
             }
 
+            project_segment = quote(project_name, safe="")
             for subdir, file_list in files.items():
                 subdir_path = project_dir / subdir
                 if not subdir_path.exists():
                     continue
                 raw_by_stem: dict[str, str] = {}
+                url_prefix = f"/api/v1/files/{project_segment}/{subdir}"
                 if subdir == "source":
+                    url_prefix = f"/api/v1/projects/{project_segment}/source"
                     raw_dir = subdir_path / "raw"
                     if raw_dir.exists():
                         for raw_f in sorted(raw_dir.iterdir()):
@@ -851,10 +856,10 @@ async def list_project_files(project_name: str, _t: Translator):
                         entry = {
                             "name": f.name,
                             "size": f.stat().st_size,
-                            "url": f"/api/v1/files/{project_name}/{subdir}/{f.name}",
+                            "url": f"{url_prefix}/{quote(f.name, safe='')}",
                         }
                         if subdir == "source":
-                            entry["raw_filename"] = raw_by_stem.get(Path(f.name).stem)
+                            entry["raw_filename"] = raw_by_stem.get(f.stem)
                         file_list.append(entry)
 
             return {"files": files}
@@ -878,7 +883,7 @@ async def get_source_file(project_name: str, filename: str, _t: Translator):
             except PathTraversalError as exc:
                 raise HTTPException(status_code=403, detail=_t("forbidden_access")) from exc
 
-            if not source_path.exists():
+            if not source_path.is_file():
                 raise HTTPException(status_code=404, detail=_t("file_not_found", path=filename))
 
             return source_path.read_text(encoding="utf-8")
@@ -899,10 +904,10 @@ async def upload_style_image(
     original_filename = _require_filename(file, _t)
 
     ext = Path(original_filename).suffix.lower()
-    if ext not in [".png", ".jpg", ".jpeg", ".webp"]:
+    if ext not in _IMAGE_EXTS:
         raise HTTPException(
             status_code=400,
-            detail=_t("unsupported_image_type", ext=ext, allowed=".png, .jpg, .jpeg, .webp"),
+            detail=_t("unsupported_image_type", ext=ext, allowed=", ".join(_IMAGE_EXTS)),
         )
 
     content = await file.read()

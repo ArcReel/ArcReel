@@ -1,4 +1,4 @@
-"""全模态保存态单模型连接测试路由与试跑集成测试（文本、图片、视频、音频与不支持兜底）。"""
+"""已保存模型的连接测试路由、请求与试跑账本（文本和决策模型）。"""
 
 import json
 from collections.abc import Generator
@@ -10,153 +10,99 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.billing.ledger import Ledger
 from lib.catalog import query as catalog
 from lib.catalog.user_entries import new_entry
 from lib.config.resolver import ConfigResolver
 from lib.custom_provider import make_provider_id
-from lib.custom_provider.endpoint_test import TrialRunManager
 from lib.db import get_async_session
 from lib.db.models.api_call import ApiCall
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.i18n import _
 from server.http.error_handlers import register_error_handlers
-from server.routers.providers import custom_endpoints, provider_models
-from server.routers.providers.endpoint_tests import get_config_resolver, get_model_test_ledger, get_trial_run_manager
+from server.routers.providers import provider_models
+from server.routers.providers.endpoint_tests import get_config_resolver, get_model_test_ledger
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import bind_session_factory, bounded_poll_clock
 from tests.http_capture import capture_http, only_request, request_json
 
 
-def _openai_chat_sse(
-    content: str = "OK",
-    *,
-    reasoning_content: str | None = None,
-    finish_reason: str = "stop",
-    prompt_tokens: int = 8,
-    completion_tokens: int = 2,
-) -> str:
-    delta: dict[str, Any] = {}
-    if reasoning_content is not None:
-        delta["reasoning_content"] = reasoning_content
-    if content:
-        delta["content"] = content
+def _openai_chat_sse(content: str) -> str:
     chunks = [
         {
             "id": "chatcmpl-1",
             "object": "chat.completion.chunk",
-            "choices": [{"index": 0, "delta": delta, "finish_reason": None}],
+            "choices": [{"index": 0, "delta": {"content": content}, "finish_reason": None}],
         },
         {
             "id": "chatcmpl-1",
             "object": "chat.completion.chunk",
-            "choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}],
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
             "usage": {
-                "prompt_tokens": prompt_tokens,
-                "completion_tokens": completion_tokens,
-                "total_tokens": prompt_tokens + completion_tokens,
+                "prompt_tokens": 8,
+                "completion_tokens": 2,
+                "total_tokens": 10,
             },
         },
     ]
     return "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
 
 
-def _openai_responses_sse(
-    *,
-    text: str = "OK",
-    status: str = "completed",
-    incomplete_reason: str | None = None,
-    input_tokens: int = 9,
-    output_tokens: int = 3,
-) -> str:
+def _openai_responses_sse(text: str) -> str:
     events: list[tuple[str, dict[str, Any]]] = [
         ("response.created", {"type": "response.created", "response": {"id": "resp-1", "status": "in_progress"}}),
+        ("response.output_text.delta", {"type": "response.output_text.delta", "delta": text}),
     ]
-    if text:
-        events.append(("response.output_text.delta", {"type": "response.output_text.delta", "delta": text}))
     final_response: dict[str, Any] = {
         "id": "resp-1",
         "object": "response",
         "created_at": 1700000000,
         "model": "gpt-5.4",
-        "status": status,
-        "output": (
-            [
-                {
-                    "id": "msg-1",
-                    "type": "message",
-                    "role": "assistant",
-                    "status": "completed",
-                    "content": [{"type": "output_text", "text": text, "annotations": []}],
-                }
-            ]
-            if text
-            else []
-        ),
+        "status": "completed",
+        "output": [
+            {
+                "id": "msg-1",
+                "type": "message",
+                "role": "assistant",
+                "status": "completed",
+                "content": [{"type": "output_text", "text": text, "annotations": []}],
+            }
+        ],
         "usage": {
-            "input_tokens": input_tokens,
+            "input_tokens": 9,
             "input_tokens_details": {"cached_tokens": 0},
-            "output_tokens": output_tokens,
-            "output_tokens_details": {"reasoning_tokens": output_tokens if not text else 0},
-            "total_tokens": input_tokens + output_tokens,
+            "output_tokens": 3,
+            "output_tokens_details": {"reasoning_tokens": 0},
+            "total_tokens": 12,
         },
         "parallel_tool_calls": False,
         "tool_choice": "none",
         "tools": [],
     }
-    if incomplete_reason is not None:
-        final_response["incomplete_details"] = {"reason": incomplete_reason}
-    event_name = f"response.{status}"
-    events.append((event_name, {"type": event_name, "response": final_response}))
+    events.append(("response.completed", {"type": "response.completed", "response": final_response}))
     return "".join(f"event: {name}\ndata: {json.dumps(payload)}\n\n" for name, payload in events)
-
-
-async def _fixed_timeout() -> int:
-    return 60
-
-
-@pytest.fixture
-def file_db_engine(file_db_factory: async_sessionmaker[AsyncSession]) -> AsyncEngine:
-    return file_db_factory.kw["bind"]
-
-
-@pytest.fixture
-def model_test_session_factory(file_db_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
-    return async_sessionmaker(file_db_engine, expire_on_commit=False)
-
-
-@pytest.fixture
-def model_test_trial_runs(tmp_path, model_test_session_factory: async_sessionmaker[AsyncSession]) -> TrialRunManager:
-    return TrialRunManager(
-        root=tmp_path / "trial_runs",
-        ledger=Ledger(session_factory=model_test_session_factory),
-        read_poll_timeout=_fixed_timeout,
-    )
 
 
 @pytest.fixture
 def model_test_client(
-    model_test_session_factory: async_sessionmaker[AsyncSession],
-    model_test_trial_runs: TrialRunManager,
+    file_db_factory: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> Generator[TestClient]:
-    bind_session_factory(monkeypatch, model_test_session_factory)
+    bind_session_factory(monkeypatch, file_db_factory)
     app = FastAPI()
 
     async def _override_session():
-        async with model_test_session_factory() as db_session:
+        async with file_db_factory() as db_session:
             yield db_session
 
     app.dependency_overrides[get_async_session] = _override_session
-    app.dependency_overrides[get_model_test_ledger] = lambda: Ledger(session_factory=model_test_session_factory)
-    app.dependency_overrides[get_trial_run_manager] = lambda: model_test_trial_runs
-    app.dependency_overrides[get_config_resolver] = lambda: ConfigResolver(model_test_session_factory)
+    app.dependency_overrides[get_model_test_ledger] = lambda: Ledger(session_factory=file_db_factory)
+    app.dependency_overrides[get_config_resolver] = lambda: ConfigResolver(file_db_factory)
     override_auth(app)
     app.include_router(provider_models.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    app.include_router(custom_endpoints.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     register_error_handlers(app)
     with TestClient(app) as test_client:
         yield test_client
@@ -221,7 +167,7 @@ async def _seed_builtin_credential(
 )
 async def test_decision_probe_reports_custom_model_unavailability(
     model_test_client: TestClient,
-    model_test_session_factory: async_sessionmaker[AsyncSession],
+    file_db_factory: async_sessionmaker[AsyncSession],
     discontinued: bool,
     base_url: str,
     error_code: str,
@@ -230,7 +176,7 @@ async def test_decision_probe_reports_custom_model_unavailability(
     entry = new_entry(maker="sample", name="inspector", media_type="decision")
     catalog.install_user_entries([replace(entry, discontinued=discontinued)], [entry.key])
     pid = await _seed_custom_provider(
-        model_test_session_factory,
+        file_db_factory,
         base_url=base_url,
         models=[
             {
@@ -248,14 +194,14 @@ async def test_decision_probe_reports_custom_model_unavailability(
     assert result["media_type"] == "decision"
     assert result["latency_ms"] is None
     assert (result["error_code"], result["message"]) == (error_code, _(message_key))
-    assert await _list_api_calls(model_test_session_factory) == []
+    assert await _list_api_calls(file_db_factory) == []
 
 
 async def test_decision_probe_without_binary_support(
-    model_test_client: TestClient, model_test_session_factory: async_sessionmaker[AsyncSession]
+    model_test_client: TestClient, file_db_factory: async_sessionmaker[AsyncSession]
 ):
     pid = await _seed_custom_provider(
-        model_test_session_factory,
+        file_db_factory,
         models=[
             {
                 "model_id": "judge",
@@ -269,15 +215,15 @@ async def test_decision_probe_without_binary_support(
     assert response.status_code == 200
     assert response.json()["success"] is False
     assert response.json()["error_code"] == "unsupported"
-    assert await _list_api_calls(model_test_session_factory) == []
+    assert await _list_api_calls(file_db_factory) == []
 
 
 @pytest.mark.parametrize("valid", [True, False])
 async def test_decision_endpoint_test_sends_one_question_and_records_trial(
-    model_test_client: TestClient, model_test_session_factory: async_sessionmaker[AsyncSession], valid: bool
+    model_test_client: TestClient, file_db_factory: async_sessionmaker[AsyncSession], valid: bool
 ):
     pid = await _seed_custom_provider(
-        model_test_session_factory,
+        file_db_factory,
         models=[
             {
                 "model_id": "judge",
@@ -288,7 +234,7 @@ async def test_decision_endpoint_test_sends_one_question_and_records_trial(
         ],
     )
     await _seed_custom_provider(
-        model_test_session_factory,
+        file_db_factory,
         name="Broken",
         base_url="https://[",
         models=[
@@ -312,16 +258,16 @@ async def test_decision_endpoint_test_sends_one_question_and_records_trial(
     assert list(body["questions"]) == ["ok"]
     assert body["questions"]["ok"]["type"] == "noul"
     assert "assets" not in body
-    (call,) = await _list_api_calls(model_test_session_factory)
+    (call,) = await _list_api_calls(file_db_factory)
     assert (call.call_type, call.purpose, call.provider) == ("decision", "endpoint_trial", pid)
     assert call.status == ("success" if valid else "failed")
 
 
 class TestTextModelConnectionTest:
     async def test_builtin_openai_responses_text_probe_uses_min_budget_and_records_ledger(
-        self, model_test_client: TestClient, model_test_session_factory: async_sessionmaker[AsyncSession]
+        self, model_test_client: TestClient, file_db_factory: async_sessionmaker[AsyncSession]
     ) -> None:
-        await _seed_builtin_credential(model_test_session_factory, "openai", api_key="sk-openai-live-secret")
+        await _seed_builtin_credential(file_db_factory, "openai", api_key="sk-openai-live-secret")
         with capture_http() as router:
             route = router.post("https://api.openai.com/v1/responses").mock(
                 return_value=httpx2.Response(
@@ -349,7 +295,7 @@ class TestTextModelConnectionTest:
         assert sent["model"] == "gpt-5.4"
         assert sent["max_output_tokens"] == 16
 
-        calls = await _list_api_calls(model_test_session_factory)
+        calls = await _list_api_calls(file_db_factory)
         assert len(calls) == 1
         assert calls[0].call_type == "text"
         assert calls[0].provider == "openai"
@@ -360,12 +306,12 @@ class TestTextModelConnectionTest:
     async def test_custom_openai_text_probe_without_api_key_isolates_host_env(
         self,
         model_test_client: TestClient,
-        model_test_session_factory: async_sessionmaker[AsyncSession],
+        file_db_factory: async_sessionmaker[AsyncSession],
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         monkeypatch.setenv("OPENAI_API_KEY", "sk-host-secret-should-not-leak")
         provider_id = await _seed_custom_provider(
-            model_test_session_factory,
+            file_db_factory,
             name="Local Ollama",
             base_url="https://local-ollama.test/v1",
             api_key="",
@@ -400,10 +346,10 @@ class TestTextModelConnectionTest:
         assert "authorization" not in {k.lower() for k in req.headers}
 
     async def test_error_codes_and_redaction_match_connectivity_contract(
-        self, model_test_client: TestClient, model_test_session_factory: async_sessionmaker[AsyncSession]
+        self, model_test_client: TestClient, file_db_factory: async_sessionmaker[AsyncSession]
     ) -> None:
         pid = await _seed_custom_provider(
-            model_test_session_factory,
+            file_db_factory,
             models=[
                 {"model_id": "gpt-test", "display_name": "GPT Test", "endpoint": "openai-chat", "is_enabled": True},
             ],

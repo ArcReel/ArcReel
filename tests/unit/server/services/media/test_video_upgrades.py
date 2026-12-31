@@ -17,6 +17,7 @@ from lib.artifacts.video_draft import (
     build_draft_stage_metadata,
     build_upgraded_stage_metadata,
     credential_fingerprint,
+    format_iso_utc,
 )
 from lib.project.project_manager import ProjectManager
 from server.agent_toolset.declaration import ToolRisk
@@ -27,7 +28,7 @@ from server.services.media.generation import GenerationRequest, estimate_generat
 from server.services.runtime import CallerContext, ProjectScope, ToolRequest
 
 
-def _make_project(tmp_path: Path) -> tuple[ProjectManager, Path]:
+def _make_project(tmp_path: Path) -> ProjectManager:
     pm = ProjectManager(data_root=tmp_path)
     project_path = tmp_path / "projects" / "demo"
     (project_path / "scripts").mkdir(parents=True)
@@ -46,56 +47,35 @@ def _make_project(tmp_path: Path) -> tuple[ProjectManager, Path]:
     vm = VersionManager(project_path)
     now = datetime.now(UTC)
 
-    # E1S01: valid draft v1
-    v_file_1 = project_path / "videos" / "E1S01.mp4"
-    v_file_1.write_bytes(b"draft-1")
-    valid_stage = build_draft_stage_metadata(
-        draft_output=ProviderDraftOutput(
-            provider_draft_id="d-valid",
-            draft_resolution="480p",
-            expires_at=(now + timedelta(days=10)).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
-            expires_at_source="provider",
-        ),
-        provider_id="kling",
-        endpoint_key="kling-video-model-path",
-        provider_model_id="kling-4.5-preview",
-        backend_model_id="kling-4.5-preview",
-        submitted_base_url="https://api-beijing.klingai.com",
-        cred_fingerprint=credential_fingerprint("sk-1"),
-        duration_seconds=5,
-        aspect_ratio="9:16",
-        generate_audio=True,
-    )
-    vm.add_version("videos", "E1S01", "p1", v_file_1, **{VIDEO_STAGE_METADATA_KEY: valid_stage.model_dump(mode="json")})
+    def add_draft(scene: int, draft_id: str, expires_at: datetime) -> Path:
+        unit_id = f"E1S{scene:02d}"
+        video = project_path / "videos" / f"{unit_id}.mp4"
+        video.write_bytes(f"draft-{scene}".encode())
+        stage = build_draft_stage_metadata(
+            draft_output=ProviderDraftOutput(
+                provider_draft_id=draft_id,
+                draft_resolution="480p",
+                expires_at=format_iso_utc(expires_at),
+                expires_at_source="provider",
+            ),
+            provider_id="kling",
+            endpoint_key="kling-video-model-path",
+            provider_model_id="kling-4.5-preview",
+            backend_model_id="kling-4.5-preview",
+            submitted_base_url="https://api-beijing.klingai.com",
+            cred_fingerprint=credential_fingerprint("sk-1"),
+            duration_seconds=5,
+            aspect_ratio="9:16",
+            generate_audio=True,
+        )
+        vm.add_version(
+            "videos", unit_id, f"p{scene}", video, **{VIDEO_STAGE_METADATA_KEY: stage.model_dump(mode="json")}
+        )
+        return video
 
-    # E1S02: expired draft v1
-    v_file_2 = project_path / "videos" / "E1S02.mp4"
-    v_file_2.write_bytes(b"draft-2")
-    expired_stage = build_draft_stage_metadata(
-        draft_output=ProviderDraftOutput(
-            provider_draft_id="d-expired",
-            draft_resolution="480p",
-            expires_at=(now - timedelta(hours=1)).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
-            expires_at_source="provider",
-        ),
-        provider_id="kling",
-        endpoint_key="kling-video-model-path",
-        provider_model_id="kling-4.5-preview",
-        backend_model_id="kling-4.5-preview",
-        submitted_base_url="https://api-beijing.klingai.com",
-        cred_fingerprint=credential_fingerprint("sk-1"),
-        duration_seconds=5,
-        aspect_ratio="9:16",
-        generate_audio=True,
-    )
-    vm.add_version(
-        "videos", "E1S02", "p2", v_file_2, **{VIDEO_STAGE_METADATA_KEY: expired_stage.model_dump(mode="json")}
-    )
-
-    # E1S03: already final upgraded from v1
-    v_file_3 = project_path / "videos" / "E1S03.mp4"
-    v_file_3.write_bytes(b"draft-3")
-    vm.add_version("videos", "E1S03", "p3", v_file_3, **{VIDEO_STAGE_METADATA_KEY: valid_stage.model_dump(mode="json")})
+    add_draft(1, "d-valid", now + timedelta(days=10))
+    add_draft(2, "d-expired", now - timedelta(hours=1))
+    v_file_3 = add_draft(3, "d-valid", now + timedelta(days=10))
     v_file_3.write_bytes(b"final-3")
     hd_stage = build_upgraded_stage_metadata(
         source_version=1,
@@ -105,7 +85,7 @@ def _make_project(tmp_path: Path) -> tuple[ProjectManager, Path]:
     )
     vm.add_version("videos", "E1S03", "p3", v_file_3, **{VIDEO_STAGE_METADATA_KEY: hd_stage.model_dump(mode="json")})
 
-    return pm, project_path
+    return pm
 
 
 def test_generation_request_draft_and_video_upgrades_validation() -> None:
@@ -133,7 +113,7 @@ def test_generation_request_draft_and_video_upgrades_validation() -> None:
 
 
 def test_episode_shot_status_exposes_draft_role_and_status(tmp_path: Path) -> None:
-    pm, _ = _make_project(tmp_path)
+    pm = _make_project(tmp_path)
     status = episode_shot_status(pm, "demo", 1)
     assert status is not None
     shots = status["shots"]
@@ -148,7 +128,7 @@ def test_episode_shot_status_exposes_draft_role_and_status(tmp_path: Path) -> No
 
 @pytest.mark.asyncio
 async def test_video_upgrades_mixed_batch_estimate_and_submit(tmp_path: Path) -> None:
-    pm, _ = _make_project(tmp_path)
+    pm = _make_project(tmp_path)
     binding = DraftUpgradeBinding(
         provider_id="kling",
         endpoint_key="kling-video-model-path",
@@ -163,6 +143,13 @@ async def test_video_upgrades_mixed_batch_estimate_and_submit(tmp_path: Path) ->
     fake_services: Any = SimpleNamespace(projects=pm, sessions=None, queue=None, capabilities=None)
     scope = ProjectScope(project_name="demo", data_root=tmp_path)
     caller = CallerContext(source="webui", user_id="default")
+
+    async def estimate(**options: object):
+        args = GenerationRequest.model_validate({"target": "video_upgrades", "episode_id": 1, **options})
+        outcome = await estimate_generation(ToolRequest(args), scope, caller, fake_services)
+        assert outcome.problem is None
+        assert isinstance(outcome.value, dict)
+        return outcome.value
 
     with (
         patch("server.services.media.video_upgrades.resolve_draft_binding_for_ref", AsyncMock(return_value=binding)),
@@ -179,63 +166,25 @@ async def test_video_upgrades_mixed_batch_estimate_and_submit(tmp_path: Path) ->
             ),
         ),
     ):
-        outcome = await estimate_generation(
-            ToolRequest(GenerationRequest.model_validate({"target": "video_upgrades", "episode_id": 1})),
-            scope,
-            caller,
-            fake_services,
-        )
-        assert outcome.problem is None
-        assert isinstance(outcome.value, dict)
-        assert [t["unit_id"] for t in outcome.value["targets"]] == ["E1S01"]
-        assert outcome.value["estimated_cost"] == {"CNY": 7.5}
-        assert outcome.value["unpriced_count"] == 0
-        skipped_by_unit = {s["unit_id"]: s["reason"] for s in outcome.value["skipped"]}
+        batch = await estimate()
+        assert [t["unit_id"] for t in batch["targets"]] == ["E1S01"]
+        assert batch["estimated_cost"] == {"CNY": 7.5}
+        assert batch["unpriced_count"] == 0
+        skipped_by_unit = {s["unit_id"]: s["reason"] for s in batch["skipped"]}
         assert skipped_by_unit == {
             "E1S02": "draft_expired",
             "E1S03": "already_final",
             "E1S04": "no_video",
         }
 
-        # Explicit source_version pointing to E1S03 v1 (already upgraded): skipped unless force=True
-        outcome_reused = await estimate_generation(
-            ToolRequest(
-                GenerationRequest.model_validate(
-                    {
-                        "target": "video_upgrades",
-                        "episode_id": 1,
-                        "unit_ids": ["E1S03"],
-                        "source_versions": {"E1S03": 1},
-                    }
-                )
-            ),
-            scope,
-            caller,
-            fake_services,
-        )
-        assert isinstance(outcome_reused.value, dict)
-        assert outcome_reused.value["targets"] == []
-        assert outcome_reused.value["skipped"] == [{"unit_id": "E1S03", "reason": "already_upgraded"}]
+        source = {"unit_ids": ["E1S03"], "source_versions": {"E1S03": 1}}
+        reused = await estimate(**source)
+        assert reused["targets"] == []
+        assert reused["skipped"] == [{"unit_id": "E1S03", "reason": "already_upgraded"}]
 
-        outcome_forced = await estimate_generation(
-            ToolRequest(
-                GenerationRequest.model_validate(
-                    {
-                        "target": "video_upgrades",
-                        "episode_id": 1,
-                        "unit_ids": ["E1S03"],
-                        "source_versions": {"E1S03": 1},
-                        "force": True,
-                    }
-                )
-            ),
-            scope,
-            caller,
-            fake_services,
-        )
-        assert isinstance(outcome_forced.value, dict)
-        assert [t["unit_id"] for t in outcome_forced.value["targets"]] == ["E1S03"]
-        assert outcome_forced.value["targets"][0]["kind"] == "redo"
+        forced = await estimate(**source, force=True)
+        assert [t["unit_id"] for t in forced["targets"]] == ["E1S03"]
+        assert forced["targets"][0]["kind"] == "redo"
 
     # Unpriced quote keeps unpriced_count=1 and estimated_cost=None (never 0)
     with (
@@ -254,17 +203,9 @@ async def test_video_upgrades_mixed_batch_estimate_and_submit(tmp_path: Path) ->
             ),
         ),
     ):
-        unpriced_out = await estimate_generation(
-            ToolRequest(
-                GenerationRequest.model_validate({"target": "video_upgrades", "episode_id": 1, "unit_ids": ["E1S01"]})
-            ),
-            scope,
-            caller,
-            fake_services,
-        )
-        assert isinstance(unpriced_out.value, dict)
-        assert unpriced_out.value["estimated_cost"] is None
-        assert unpriced_out.value["unpriced_count"] == 1
+        unpriced = await estimate(unit_ids=["E1S01"])
+        assert unpriced["estimated_cost"] is None
+        assert unpriced["unpriced_count"] == 1
 
     # Submit forwards exact draft_upgrade TaskSpec into submit_media_generation
     fake_batch = SimpleNamespace(batch_id="batch-up-1")

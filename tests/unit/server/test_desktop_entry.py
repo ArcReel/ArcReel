@@ -56,6 +56,18 @@ async def test_lifespan_passes_without_headers():
     app.assert_awaited_once_with({"type": "lifespan"}, receive, send)
 
 
+async def _assert_guard_rejects(scope: Scope, detail: str):
+    app, send = AsyncMock(), AsyncMock()
+    await entry.LoopbackHostGuardMiddleware(app)(scope, AsyncMock(), send)
+    app.assert_not_called()
+    start, body = [call.args[0] for call in send.await_args_list]
+    prefix = "websocket.http.response" if scope["type"] == "websocket" else "http.response"
+    assert start["type"] == f"{prefix}.start"
+    assert start["status"] == 403
+    assert body["type"] == f"{prefix}.body"
+    assert json.loads(body["body"]) == {"detail": detail}
+
+
 @pytest.mark.parametrize("kind", ["http", "websocket"])
 @pytest.mark.parametrize(
     "hosts",
@@ -71,18 +83,12 @@ async def test_lifespan_passes_without_headers():
     ],
 )
 async def test_invalid_hosts_are_denied_before_routing(kind, hosts):
-    app, send = AsyncMock(), AsyncMock()
     scope: Scope = {
         "type": kind,
         "headers": [(b"host", host) for host in hosts],
         "extensions": {"websocket.http.response": {}},
     }
-    await entry.LoopbackHostGuardMiddleware(app)(scope, AsyncMock(), send)
-    app.assert_not_called()
-    start, body = [call.args[0] for call in send.await_args_list]
-    assert start["status"] == 403
-    assert start["type"] == ("websocket.http.response.start" if kind == "websocket" else "http.response.start")
-    assert json.loads(body["body"]) == {"detail": "Invalid Host header"}
+    await _assert_guard_rejects(scope, "Invalid Host header")
 
 
 @pytest.mark.parametrize(
@@ -95,13 +101,8 @@ async def test_invalid_hosts_are_denied_before_routing(kind, hosts):
     ],
 )
 async def test_cross_site_mutating_requests_are_denied(headers):
-    app, send = AsyncMock(), AsyncMock()
     scope: Scope = {"type": "http", "method": "POST", "headers": headers}
-    await entry.LoopbackHostGuardMiddleware(app)(scope, AsyncMock(), send)
-    app.assert_not_called()
-    start, body = [call.args[0] for call in send.await_args_list]
-    assert start["status"] == 403
-    assert json.loads(body["body"]) == {"detail": "Cross-site request rejected"}
+    await _assert_guard_rejects(scope, "Cross-site request rejected")
 
 
 @pytest.mark.parametrize(
@@ -122,17 +123,12 @@ async def test_local_and_cli_mutating_requests_pass(headers):
 
 
 async def test_cross_site_websocket_origin_is_denied():
-    app, send = AsyncMock(), AsyncMock()
     scope: Scope = {
         "type": "websocket",
         "headers": [(b"host", b"127.0.0.1:12410"), (b"origin", b"https://evil.example")],
         "extensions": {"websocket.http.response": {}},
     }
-    await entry.LoopbackHostGuardMiddleware(app)(scope, AsyncMock(), send)
-    app.assert_not_called()
-    start, body = [call.args[0] for call in send.await_args_list]
-    assert start["status"] == 403
-    assert json.loads(body["body"]) == {"detail": "Cross-site request rejected"}
+    await _assert_guard_rejects(scope, "Cross-site request rejected")
 
 
 @pytest.mark.parametrize("early", [True, False])
@@ -154,3 +150,22 @@ async def test_watchdog_handles_closed_pipe_before_or_after_loop_attachment(monk
     assert server.should_exit
     timer.assert_called_once_with(3.0, entry._hard_exit)
     timer.return_value.start.assert_called_once_with()
+
+
+@pytest.mark.parametrize("terminated", [0, 1])
+def test_windows_watchdog_exits_if_job_termination_fails(monkeypatch, terminated):
+    import ctypes
+
+    windows = Mock()
+    windows.name = "nt"
+    kernel = Mock()
+    kernel.TerminateJobObject.return_value = terminated
+    monkeypatch.setattr(entry, "os", windows)
+    monkeypatch.setattr(entry, "_WINDOWS_JOB_HANDLE", 42)
+    monkeypatch.setattr(ctypes, "WinDLL", Mock(return_value=kernel), raising=False)
+    entry._hard_exit()
+    kernel.TerminateJobObject.assert_called_once()
+    if terminated:
+        windows._exit.assert_not_called()
+    else:
+        windows._exit.assert_called_once_with(0)

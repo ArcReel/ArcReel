@@ -1,8 +1,5 @@
-"""Tests for projects_script_edit_endpoints."""
-
 import json
 import unicodedata
-from copy import deepcopy
 
 import pytest
 
@@ -256,7 +253,7 @@ class TestProjectsRouter:
         self, tmp_path, monkeypatch
     ):
         pm = ProjectManager(tmp_path)
-        original_prompt = deepcopy(_VISUAL["video_prompt"])
+        original_prompt = _VISUAL["video_prompt"]
         create_real_project(pm, "ready", characters={"Alice": {"description": "a"}})
         _write_raw_script(
             pm,

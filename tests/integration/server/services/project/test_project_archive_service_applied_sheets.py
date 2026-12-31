@@ -1,7 +1,4 @@
-"""从资产库应用的资产图与衍生资产图：迁移补录与各种归档导入得出与源项目相同的时效结论。
-
-归档导入的校验要求资产描述非空，描述为空的本体只出现在补录用例里。
-"""
+"""从资产库应用的资产图与衍生资产图：迁移补录与各种归档导入得出与源项目相同的时效结论。"""
 
 import json
 import shutil
@@ -26,7 +23,7 @@ from tests.integration.server.asset_library_support import (
     store_character_with_derivatives,
 )
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
-from tests.integration.server.services.project.archive_support import rewrite_archive_manifest
+from tests.integration.server.services.project.archive_support import round_trip_sheets
 
 _ALL_CURRENT = LIBRARY_SHEETS_ALL_CURRENT
 
@@ -88,16 +85,9 @@ def test_backfill_claims_applied_sheets_by_the_image(library_client, owner_descr
 @pytest.mark.parametrize("owner_description", ["", "白衣少年"])
 def test_archive_import_reaches_the_source_conclusion(library_client, tmp_path, scope, envelope, owner_description):
     client, pm = library_client
-    project_dir = _applied_project(client, pm, owner_description=owner_description)
-    service = ProjectArchiveService(pm)
-    archive_path, _ = service.export_project("demo", scope=scope)
-    if not envelope:
-        stripped = tmp_path / "stripped.zip"
-        rewrite_archive_manifest(archive_path, stripped, lambda envelope: envelope.pop("artifact_manifest"))
-        archive_path = stripped
-    shutil.rmtree(project_dir)
+    _applied_project(client, pm, owner_description=owner_description)
 
-    service.import_project_archive(archive_path, uploaded_filename="demo.zip")
+    round_trip_sheets(pm, tmp_path, scope=scope, envelope=envelope)
 
     assert pm.load_project("demo")["characters"]["王"]["description"] == owner_description
     assert _statuses(pm) == _ALL_CURRENT

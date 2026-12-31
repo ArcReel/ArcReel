@@ -1,7 +1,3 @@
-"""Shared service runtime contracts: script filename validation, migration-safe batch reads,
-cancellation-shielded sync transactions, and host-independence checks.
-"""
-
 import asyncio
 import threading
 

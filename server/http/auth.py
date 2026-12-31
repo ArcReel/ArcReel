@@ -253,7 +253,7 @@ def check_credentials(username: str, password: str) -> bool:
         return True
     expected_username = os.environ.get("AUTH_USERNAME", "admin")
     pw_hash = _get_password_hash()
-    username_ok = secrets.compare_digest(username, expected_username)
+    username_ok = secrets.compare_digest(username.encode("utf-8"), expected_username.encode("utf-8"))
     password_ok = _password_hash.verify(password, pw_hash)
     return username_ok and password_ok
 

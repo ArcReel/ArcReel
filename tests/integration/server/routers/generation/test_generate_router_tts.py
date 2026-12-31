@@ -7,17 +7,21 @@ from typing import Any
 import pytest
 from httpx2 import ASGITransport, AsyncClient
 
-from lib.artifacts.artifact_activation import forget_current_resource_artifact
-from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestEntry, ProjectArtifactManifestAdapter
+from lib.artifacts.artifact_activation import ArtifactCurrencyResolver, forget_current_resource_artifact
+from lib.artifacts.artifact_manifest import ArtifactBasisDescriptor, ArtifactKey, ArtifactStatus
+from lib.artifacts.version_manager import VersionManager
 from lib.i18n import _ as i18n_message
 from lib.project.project_manager import ProjectManager
+from lib.script.script_editor import resolve_items
+from lib.speech.narration_delivery import build_narration_audio_basis, canonical_narration_text
+from lib.speech.speech_composition import admit_script_unit
 from server.routers.generation import storyboard_batches
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import activate_project_manifest, wav_bytes
 from tests.integration.server.routers.generation.app_support import build_generation_app
 
 
-def _default_segments(*, s2_has_audio: bool = True, all_have_audio: bool = False) -> list[dict[str, Any]]:
+def _default_segments(*, all_have_audio: bool = False) -> list[dict[str, Any]]:
     return [
         {
             "segment_id": "E1S01",
@@ -33,14 +37,12 @@ def _default_segments(*, s2_has_audio: bool = True, all_have_audio: bool = False
             "novel_text": "他抬头望向远方的灯火。",
             "characters_in_segment": [],
             "video_prompt": None,
-            "generated_assets": {"narration_audio": "audio/segment_E1S02.wav"}
-            if (s2_has_audio or all_have_audio)
-            else {},
+            "generated_assets": {"narration_audio": "audio/segment_E1S02.wav"},
         },
         {
             "segment_id": "E1S03",
             "duration_seconds": 4,
-            "novel_text": "",
+            "novel_text": "山下已是灯火通明。" if all_have_audio else "",
             "characters_in_segment": [],
             "video_prompt": None,
             "generated_assets": {"narration_audio": "audio/segment_E1S03.wav"} if all_have_audio else {},
@@ -51,35 +53,29 @@ def _default_segments(*, s2_has_audio: bool = True, all_have_audio: bool = False
 def _seed_tts_project(
     tmp_path: Path,
     *,
-    name: str = "demo",
     content_mode: str = "narration",
     generation_mode: str = "storyboard",
-    narration_delivery: str = "use_tts",
-    audio_backend: str | None = "dashscope/qwen3-tts-flash",
-    narration_voice: str | None = "Cherry",
     episodes: list[dict[str, Any]] | None = None,
     script_file: str = "episode_1.json",
     script_payload: dict[str, Any] | None = None,
-    audio_files: tuple[str, ...] = ("audio/segment_E1S02.wav",),
 ) -> tuple[ProjectManager, Path]:
     pm = ProjectManager(tmp_path)
-    pm.create_project(name, content_mode=content_mode)
-    narration: dict[str, Any] = {"narration_delivery": narration_delivery}
-    if audio_backend is not None:
-        narration["audio_backend"] = audio_backend
-    if narration_voice is not None:
-        narration["narration_voice"] = narration_voice
+    pm.create_project("demo", content_mode=content_mode)
     pm.create_project_metadata(
-        name,
+        "demo",
         title="Demo",
         style="Anime",
         content_mode=content_mode,
         extras={"generation_mode": generation_mode},
-        narration=narration,
+        narration={
+            "narration_delivery": "use_tts",
+            "audio_backend": "dashscope/qwen3-tts-flash",
+            "narration_voice": "Cherry",
+        },
     )
-    project_dir = pm.get_project_path(name)
+    project_dir = pm.get_project_path("demo")
     ep_list = [{"episode": 1, "script_file": f"scripts/{script_file}"}] if episodes is None else episodes
-    pm.update_project(name, lambda p: p.update(episodes=ep_list))
+    pm.update_project("demo", lambda p: p.update(episodes=ep_list))
     payload = (
         script_payload
         if script_payload is not None
@@ -87,25 +83,33 @@ def _seed_tts_project(
     )
     (project_dir / "scripts").mkdir(parents=True, exist_ok=True)
     (project_dir / "scripts" / script_file).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    for rel in audio_files:
-        target = project_dir / rel
+    items, id_field, kind = resolve_items(payload)
+    versions = VersionManager(project_dir)
+    for item in items:
+        audio_path = item["generated_assets"].get("narration_audio")
+        if not audio_path:
+            continue
+        target = project_dir / audio_path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(wav_bytes(1.0, tone_hz=330))
+        preparation = admit_script_unit(kind, item).preparation
+        basis = build_narration_audio_basis(preparation)
+        versions.add_version(
+            "audio",
+            item[id_field],
+            canonical_narration_text(preparation),
+            source_file=target,
+            artifact_episode=payload["episode"],
+            execution_script_file=script_file,
+            artifact_audio_basis=ArtifactBasisDescriptor.from_basis(basis).to_dict(),
+            tts_basis_digest=basis.digest,
+            tts_actual_duration_seconds=1.0,
+            tts_provider_id="dashscope",
+            tts_model_id="qwen3-tts-flash",
+            tts_voice="Cherry",
+            tts_speed=None,
+        )
     activate_project_manifest(project_dir)
-    adapter = ProjectArtifactManifestAdapter(project_dir)
-    ep_num = ep_list[0]["episode"] if ep_list else 1
-    for container in ("segments", "shots", "scenes", "video_units"):
-        for item in payload.get(container) or []:
-            audio_path = (item.get("generated_assets") or {}).get("narration_audio")
-            rid = item.get("segment_id") or item.get("unit_id") or item.get("scene_id") or item.get("shot_id")
-            if audio_path and rid:
-                adapter.put_entry(
-                    ArtifactKey.episode_audio(ep_num, rid),
-                    ArtifactManifestEntry(
-                        artifact_path=audio_path,
-                        basis_digest="sha256-v1:" + "a" * 64,
-                    ),
-                )
     return pm, project_dir
 
 
@@ -116,9 +120,8 @@ async def test_selected_narration_estimate_and_submission(tmp_path, monkeypatch,
     pm, _ = _seed_tts_project(
         tmp_path, script_payload={"episode": 1, "content_mode": "narration", "segments": segments}
     )
-    app, queue = build_generation_app(monkeypatch, pm, db_factory)
+    app, _ = build_generation_app(monkeypatch, pm, db_factory)
     app.include_router(storyboard_batches.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    monkeypatch.setattr(storyboard_batches, "get_generation_queue", lambda: queue)
     request = {
         "scope": "batch",
         "action": "narration_audio",
@@ -148,7 +151,6 @@ class TestGenerateTtsSingle:
         pm, _dir = _seed_tts_project(tmp_path)
         app, queue = build_generation_app(monkeypatch, pm, db_factory)
 
-        # Seed a real running video task for E1S02
         vid = await queue.enqueue_task(
             project_name="demo",
             task_type="video",
@@ -180,13 +182,11 @@ class TestGenerateTtsSingle:
             assert stored1["source"] == "webui"
             assert stored1["provider_id"] == "dashscope"
 
-            # Re-requesting E1S01 hits real SQLite dedup
             dup = await client.post("/api/v1/projects/demo/generate/tts/E1S01", json={"script_file": "episode_1.json"})
             assert dup.status_code == 200, dup.text
             assert dup.json()["deduped"] is True
             assert dup.json()["task_id"] == b1["task_id"]
 
-            # Regenerating E1S02 succeeds despite existing audio and running video task
             r2 = await client.post("/api/v1/projects/demo/generate/tts/E1S02", json={"script_file": "episode_1.json"})
             assert r2.status_code == 200, r2.text
             b2 = r2.json()
@@ -251,7 +251,6 @@ class TestGenerateTtsSingle:
             content_mode="drama",
             generation_mode="reference_video",
             script_payload=script,
-            audio_files=(),
         )
         app, queue = build_generation_app(monkeypatch, pm, db_factory)
 
@@ -306,7 +305,6 @@ class TestGenerateTtsBatch:
                 "audio",
             )
 
-            # Second call hits existing queued E1S01 -> deduped=True
             all_hit = await client.post("/api/v1/projects/demo/generate/tts", json={"script_file": "episode_1.json"})
             assert all_hit.status_code == 200, all_hit.text
             assert all_hit.json()["task_ids"] == [tid1]
@@ -340,18 +338,26 @@ class TestGenerateTtsBatch:
         pm, project_dir = _seed_tts_project(tmp_path)
         app, queue = build_generation_app(monkeypatch, pm, db_factory)
 
-        # Mutate E1S02 novel_text so its registered audio becomes STALE -> still skipped by batch
+        key = ArtifactKey.episode_audio(1, "E1S02")
+        audio_path = "audio/segment_E1S02.wav"
+        assert (
+            ArtifactCurrencyResolver(project_dir).compare(key, artifact_path=audio_path).status
+            is ArtifactStatus.CURRENT
+        )
         script_path = project_dir / "scripts" / "episode_1.json"
         script = json.loads(script_path.read_text(encoding="utf-8"))
         script["segments"][1]["novel_text"] = "他抬头望向新改的灯火。"
         script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
+
+        assert (
+            ArtifactCurrencyResolver(project_dir).compare(key, artifact_path=audio_path).status is ArtifactStatus.STALE
+        )
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             stale_resp = await client.post("/api/v1/projects/demo/generate/tts", json={"script_file": "episode_1.json"})
             assert stale_resp.status_code == 200, stale_resp.text
             assert list(stale_resp.json()["task_ids_by_segment"].keys()) == ["E1S01"]
 
-            # Now forget E1S02 manifest claim -> metadata still points to wav, but manifest lacks claim -> reselected!
             forget_current_resource_artifact(
                 project_dir, resource_type="audio", resource_id="E1S02", script_file="episode_1.json"
             )
@@ -371,7 +377,6 @@ class TestGenerateTtsBatch:
             episodes=[{"episode": 2, "script_file": "scripts/episode_2.json"}],
             script_file="episode_2.json",
             script_payload=script,
-            audio_files=("audio/segment_E1S02.wav",),
         )
         app, queue = build_generation_app(monkeypatch, pm, db_factory)
 
@@ -403,7 +408,6 @@ class TestGenerateTtsBatch:
             content_mode="drama",
             generation_mode="reference_video",
             script_payload=script,
-            audio_files=("audio/segment_E1U3.wav",),
         )
         app, queue = build_generation_app(monkeypatch, pm, db_factory)
 
@@ -422,7 +426,6 @@ class TestGenerateTtsBatch:
                 "content_mode": "narration",
                 "segments": _default_segments(all_have_audio=True),
             },
-            audio_files=("audio/segment_E1S01.wav", "audio/segment_E1S02.wav", "audio/segment_E1S03.wav"),
         )
         app, queue = build_generation_app(monkeypatch, pm, db_factory)
 
@@ -441,13 +444,11 @@ class TestGenerateTtsBatch:
             assert post_prod.status_code == 400
             assert post_prod.json()["detail"] == i18n_message("narration_delivery_post_production")
 
-            # Missing audio_backend snapshot rejected
             pm.update_project("demo", lambda p: (p.update(narration_delivery="use_tts"), p.pop("audio_backend", None)))
             no_model = await client.post("/api/v1/projects/demo/generate/tts", json={"script_file": "episode_1.json"})
             assert no_model.status_code == 400
             assert no_model.json()["detail"] == i18n_message("narration_tts_model_required")
 
-            # Unbound script rejected
             pm.update_project("demo", lambda p: p.update(episodes=[], audio_backend="dashscope/qwen3-tts-flash"))
             unbound = await client.post("/api/v1/projects/demo/generate/tts", json={"script_file": "episode_1.json"})
             assert unbound.status_code == 400

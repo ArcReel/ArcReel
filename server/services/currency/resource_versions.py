@@ -23,7 +23,6 @@ from sqlalchemy.orm import aliased
 
 from lib.artifacts.artifact_version_provenance import is_typed_media_resource
 from lib.artifacts.version_manager import MediaEvaluationRecord, VersionManager
-from lib.db.base import DEFAULT_USER_ID
 from lib.db.models.task import PENDING_EVALUATIONS, Task
 from lib.i18n import DEFAULT_LOCALE
 from lib.i18n import _ as translate
@@ -90,22 +89,7 @@ class ListResourceVersionsRequest(BaseModel):
     )
 
 
-class RestoreResourceVersionRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    resource_type: VersionedResourceType = Field(
-        description=(
-            "资源类型：video / character / scene / prop / product / "
-            "character_derivative / scene_derivative / storyboard / grid / narration_audio"
-        )
-    )
-    resource_id: str = Field(
-        min_length=1,
-        description=(
-            "资源 ID：video/storyboard/narration_audio 为分镜或单元 ID（如 E1S01、E1U1）；"
-            "character/scene/prop/product 为资产名；character_derivative / scene_derivative 为「本体名/衍生名」；grid 为 grid_id"
-        ),
-    )
+class RestoreResourceVersionRequest(ListResourceVersionsRequest):
     version: StrictInt = Field(
         ge=1, description="要设为 current 的目标版本号（从 1 起，可先由 list_resource_versions 查看）"
     )
@@ -309,29 +293,6 @@ def _api_restore_problem(
     return tool_problem(detail, code=exc.key, action=action, params=params)
 
 
-async def _list_video_versions(
-    resource_id: str,
-    scope: ProjectScope,
-    services: Services,
-) -> ToolOutcome[ResourceVersionListResult]:
-    def _load() -> str | None:
-        project = services.projects.load_project(scope.project_name)
-        if resource_id not in project_video_unit_ids(services.projects, scope.project_name, project):
-            return None
-        return "reference_videos" if is_reference_video_project(project) else "videos"
-
-    storage_type = await asyncio.to_thread(_load)
-    if storage_type is None:
-        return _resource_not_found_problem(
-            "video",
-            resource_id,
-            label="视频单元",
-            hint="请先调用 get_episode_script 核对本集视频单元 ID",
-            action="check_episode_script",
-        )
-    return await _list_versions(scope, services, "video", storage_type, resource_id)
-
-
 async def _restore_version(
     scope: ProjectScope,
     services: Services,
@@ -341,7 +302,7 @@ async def _restore_version(
     storage_type: str,
     resource_id: str,
     version: int,
-    user_id: str = DEFAULT_USER_ID,
+    user_id: str,
 ) -> ToolOutcome[ResourceVersionRestoreResult]:
     """资源适配器先定位规范 ID，再按存储类型执行恢复并统一返回版本信息。"""
     try:
@@ -389,21 +350,18 @@ async def _restore_version(
     )
 
 
-async def _restore_video_version(
-    resource_id: str,
-    version: int,
-    scope: ProjectScope,
-    services: Services,
-    _user_id: str,
-) -> ToolOutcome[ResourceVersionRestoreResult]:
-    def _locate() -> tuple[bool, str, VersionManager]:
-        project = services.projects.load_project(scope.project_name)
-        exists = resource_id in project_video_unit_ids(services.projects, scope.project_name, project)
-        storage_type = "reference_videos" if is_reference_video_project(project) else "videos"
-        return exists, storage_type, VersionManager(services.projects.get_project_path(scope.project_name))
+@dataclass(frozen=True, slots=True)
+class _VersionTarget:
+    storage_type: str
+    resource_id: str
 
-    exists, storage_type, versions = await asyncio.to_thread(_locate)
-    if not exists:
+
+type _Location = _VersionTarget | ToolOutcome[Any]
+
+
+def _video_target(projects: ProjectManager, name: str, resource_id: str) -> _Location:
+    project = projects.load_project(name)
+    if resource_id not in project_video_unit_ids(projects, name, project):
         return _resource_not_found_problem(
             "video",
             resource_id,
@@ -411,355 +369,138 @@ async def _restore_video_version(
             hint="请先调用 get_episode_script 核对本集视频单元 ID",
             action="check_episode_script",
         )
-
-    return await _restore_version(
-        scope,
-        services,
-        versions,
-        resource_type="video",
-        storage_type=storage_type,
-        resource_id=resource_id,
-        version=version,
-    )
+    return _VersionTarget("reference_videos" if is_reference_video_project(project) else "videos", resource_id)
 
 
-def _make_asset_adapter(asset_type: str) -> ResourceVersionAdapter:
+def _asset_target(asset_type: str, projects: ProjectManager, name: str, resource_id: str) -> _Location:
     spec = ASSET_SPECS[asset_type]
+    project = projects.load_project(name)
+    canonical_id = resolve_asset_key(project.get(spec.bucket_key), resource_id)
+    if canonical_id is None:
+        return _resource_not_found_problem(
+            asset_type,
+            resource_id,
+            label=spec.label_zh,
+            hint="请先调用 get_project_context 核对资产名称",
+            action="get_project_context",
+        )
+    return _VersionTarget(spec.bucket_key, canonical_id)
 
+
+def _derivative_target(asset_type: str, projects: ProjectManager, name: str, resource_id: str) -> _Location:
+    kind = derivative_task_type(asset_type)
+    try:
+        owner_name, derivative_name = split_derivative_artifact_id(resource_id)
+    except ValueError as exc:
+        return tool_problem(
+            f"{kind} 的 resource_id 须为「本体名/衍生名」: {exc}",
+            code="invalid_request",
+            params={"resource_type": kind, "resource_id": resource_id},
+        )
+    project = projects.load_project(name)
+    try:
+        target = resolve_derivative_target(project, asset_type, owner_name, derivative_name)
+    except KeyError, NotFoundError:
+        return _resource_not_found_problem(
+            kind,
+            resource_id,
+            label="资产衍生",
+            hint="请先调用 get_asset_sheet_status 核对本体与衍生名",
+            action="get_asset_sheet_status",
+        )
+    return _VersionTarget(derivative_resource_type(asset_type), target.artifact_id)
+
+
+def _storyboard_target(projects: ProjectManager, name: str, resource_id: str) -> _Location:
+    if is_reference_video_project(projects.load_project(name)) or resource_id not in _script_item_ids(projects, name):
+        return _resource_not_found_problem(
+            "storyboard",
+            resource_id,
+            label="分镜图",
+            hint="请先调用 get_episode_script 核对分镜 ID（参考生视频项目无分镜图）",
+            action="check_episode_script",
+        )
+    return _VersionTarget("storyboards", resource_id)
+
+
+def _grid_target(projects: ProjectManager, name: str, resource_id: str) -> _Location:
+    try:
+        grid = GridManager(projects.get_project_path(name)).get(resource_id)
+    except json.JSONDecodeError:
+        raise
+    except ValueError as exc:
+        return tool_problem(str(exc), code="invalid_request")
+    if grid is None:
+        return _resource_not_found_problem(
+            "grid",
+            resource_id,
+            label="多宫格联合图",
+            hint="请先调用 list_grids 核对项目的 grid_id",
+            action="list_grids",
+        )
+    return _VersionTarget("grids", resource_id)
+
+
+def _narration_target(projects: ProjectManager, name: str, resource_id: str) -> _Location:
+    if resource_id not in _script_item_ids(projects, name):
+        return _resource_not_found_problem(
+            "narration_audio",
+            resource_id,
+            label="旁白配音",
+            hint="请先调用 get_episode_script 核对本集分镜/单元 ID",
+            action="check_episode_script",
+        )
+    return _VersionTarget("audio", resource_id)
+
+
+def _version_adapter(
+    resource_type: str, locate: Callable[[ProjectManager, str, str], _Location]
+) -> ResourceVersionAdapter:
     async def _list(
-        resource_id: str,
-        scope: ProjectScope,
-        services: Services,
+        resource_id: str, scope: ProjectScope, services: Services
     ) -> ToolOutcome[ResourceVersionListResult]:
-        def _load() -> str | None:
-            project = services.projects.load_project(scope.project_name)
-            return resolve_asset_key(project.get(spec.bucket_key), resource_id)
-
-        canonical_id = await asyncio.to_thread(_load)
-        if canonical_id is None:
-            return _resource_not_found_problem(
-                asset_type,
-                resource_id,
-                label=spec.label_zh,
-                hint="请先调用 get_project_context 核对资产名称",
-                action="get_project_context",
-            )
-        return await _list_versions(scope, services, asset_type, spec.bucket_key, canonical_id)
+        target = await asyncio.to_thread(locate, services.projects, scope.project_name, resource_id)
+        if isinstance(target, ToolOutcome):
+            return target
+        return await _list_versions(scope, services, resource_type, target.storage_type, target.resource_id)
 
     async def _restore(
-        resource_id: str,
-        version: int,
-        scope: ProjectScope,
-        services: Services,
-        _user_id: str,
+        resource_id: str, version: int, scope: ProjectScope, services: Services, user_id: str
     ) -> ToolOutcome[ResourceVersionRestoreResult]:
-        def _locate() -> tuple[str | None, VersionManager]:
-            project = services.projects.load_project(scope.project_name)
-            asset_key = resolve_asset_key(project.get(spec.bucket_key), resource_id)
-            return asset_key, VersionManager(services.projects.get_project_path(scope.project_name))
+        def _prepare() -> tuple[_VersionTarget, VersionManager] | ToolOutcome[Any]:
+            target = locate(services.projects, scope.project_name, resource_id)
+            if isinstance(target, ToolOutcome):
+                return target
+            return target, VersionManager(services.projects.get_project_path(scope.project_name))
 
-        canonical_id, versions = await asyncio.to_thread(_locate)
-        if canonical_id is None:
-            return _resource_not_found_problem(
-                asset_type,
-                resource_id,
-                label=spec.label_zh,
-                hint="请先调用 get_project_context 核对资产名称",
-                action="get_project_context",
-            )
+        prepared = await asyncio.to_thread(_prepare)
+        if isinstance(prepared, ToolOutcome):
+            return prepared
+        target, versions = prepared
         return await _restore_version(
             scope,
             services,
             versions,
-            resource_type=asset_type,
-            storage_type=spec.bucket_key,
-            resource_id=canonical_id,
+            resource_type=resource_type,
+            storage_type=target.storage_type,
+            resource_id=target.resource_id,
             version=version,
+            user_id=user_id,
         )
 
     return ResourceVersionAdapter(list_versions=_list, restore_version=_restore)
 
 
-async def _list_derivative_versions(
-    asset_type: str,
-    resource_id: str,
-    scope: ProjectScope,
-    services: Services,
-) -> ToolOutcome[ResourceVersionListResult]:
-    try:
-        owner_name, derivative_name = split_derivative_artifact_id(resource_id)
-    except ValueError as exc:
-        return tool_problem(
-            f"{derivative_task_type(asset_type)} 的 resource_id 须为「本体名/衍生名」: {exc}",
-            code="invalid_request",
-            params={"resource_type": derivative_task_type(asset_type), "resource_id": resource_id},
-        )
-
-    def _load() -> str | None:
-        project = services.projects.load_project(scope.project_name)
-        try:
-            target = resolve_derivative_target(project, asset_type, owner_name, derivative_name)
-        except KeyError, NotFoundError:
-            return None
-        return target.artifact_id
-
-    canonical_id = await asyncio.to_thread(_load)
-    if canonical_id is None:
-        return _resource_not_found_problem(
-            derivative_task_type(asset_type),
-            resource_id,
-            label="资产衍生",
-            hint="请先调用 get_asset_sheet_status 核对本体与衍生名",
-            action="get_asset_sheet_status",
-        )
-    return await _list_versions(
-        scope, services, derivative_task_type(asset_type), derivative_resource_type(asset_type), canonical_id
-    )
-
-
-async def _restore_derivative_version(
-    asset_type: str,
-    resource_id: str,
-    version: int,
-    scope: ProjectScope,
-    services: Services,
-    _user_id: str,
-) -> ToolOutcome[ResourceVersionRestoreResult]:
-    try:
-        owner_name, derivative_name = split_derivative_artifact_id(resource_id)
-    except ValueError as exc:
-        return tool_problem(
-            f"{derivative_task_type(asset_type)} 的 resource_id 须为「本体名/衍生名」: {exc}",
-            code="invalid_request",
-            params={"resource_type": derivative_task_type(asset_type), "resource_id": resource_id},
-        )
-
-    def _locate() -> tuple[str | None, VersionManager]:
-        project = services.projects.load_project(scope.project_name)
-        try:
-            target = resolve_derivative_target(project, asset_type, owner_name, derivative_name)
-        except KeyError, NotFoundError:
-            return None, VersionManager(services.projects.get_project_path(scope.project_name))
-        canonical_id = target.artifact_id
-        return canonical_id, VersionManager(services.projects.get_project_path(scope.project_name))
-
-    canonical_id, versions = await asyncio.to_thread(_locate)
-    if canonical_id is None:
-        return _resource_not_found_problem(
-            derivative_task_type(asset_type),
-            resource_id,
-            label="资产衍生",
-            hint="请先调用 get_asset_sheet_status 核对本体与衍生名",
-            action="get_asset_sheet_status",
-        )
-    return await _restore_version(
-        scope,
-        services,
-        versions,
-        resource_type=derivative_task_type(asset_type),
-        storage_type=derivative_resource_type(asset_type),
-        resource_id=canonical_id,
-        version=version,
-    )
-
-
-async def _list_storyboard_versions(
-    resource_id: str,
-    scope: ProjectScope,
-    services: Services,
-) -> ToolOutcome[ResourceVersionListResult]:
-    def _load() -> bool:
-        project = services.projects.load_project(scope.project_name)
-        if is_reference_video_project(project):
-            return False
-        return resource_id in _script_item_ids(services.projects, scope.project_name)
-
-    exists = await asyncio.to_thread(_load)
-    if not exists:
-        return _resource_not_found_problem(
-            "storyboard",
-            resource_id,
-            label="分镜图",
-            hint="请先调用 get_episode_script 核对分镜 ID（参考生视频项目无分镜图）",
-            action="check_episode_script",
-        )
-    return await _list_versions(scope, services, "storyboard", "storyboards", resource_id)
-
-
-async def _restore_storyboard_version(
-    resource_id: str,
-    version: int,
-    scope: ProjectScope,
-    services: Services,
-    _user_id: str,
-) -> ToolOutcome[ResourceVersionRestoreResult]:
-    def _locate() -> tuple[bool, VersionManager]:
-        project = services.projects.load_project(scope.project_name)
-        exists = (not is_reference_video_project(project)) and (
-            resource_id in _script_item_ids(services.projects, scope.project_name)
-        )
-        return exists, VersionManager(services.projects.get_project_path(scope.project_name))
-
-    exists, versions = await asyncio.to_thread(_locate)
-    if not exists:
-        return _resource_not_found_problem(
-            "storyboard",
-            resource_id,
-            label="分镜图",
-            hint="请先调用 get_episode_script 核对分镜 ID（参考生视频项目无分镜图）",
-            action="check_episode_script",
-        )
-    return await _restore_version(
-        scope,
-        services,
-        versions,
-        resource_type="storyboard",
-        storage_type="storyboards",
-        resource_id=resource_id,
-        version=version,
-    )
-
-
-async def _list_grid_versions(
-    resource_id: str,
-    scope: ProjectScope,
-    services: Services,
-) -> ToolOutcome[ResourceVersionListResult]:
-    def _load() -> bool:
-        project_path = services.projects.get_project_path(scope.project_name)
-        return GridManager(project_path).get(resource_id) is not None
-
-    try:
-        exists = await asyncio.to_thread(_load)
-    except ValueError as exc:
-        if isinstance(exc, json.JSONDecodeError):
-            raise
-        return tool_problem(str(exc), code="invalid_request")
-    if not exists:
-        return _resource_not_found_problem(
-            "grid",
-            resource_id,
-            label="多宫格联合图",
-            hint="请先调用 list_grids 核对项目的 grid_id",
-            action="list_grids",
-        )
-    return await _list_versions(scope, services, "grid", "grids", resource_id)
-
-
-async def _restore_grid_version(
-    resource_id: str,
-    version: int,
-    scope: ProjectScope,
-    services: Services,
-    user_id: str,
-) -> ToolOutcome[ResourceVersionRestoreResult]:
-    def _locate() -> tuple[bool, VersionManager]:
-        project_path = services.projects.get_project_path(scope.project_name)
-        exists = GridManager(project_path).get(resource_id) is not None
-        return exists, VersionManager(project_path)
-
-    try:
-        exists, versions = await asyncio.to_thread(_locate)
-    except ValueError as exc:
-        if isinstance(exc, json.JSONDecodeError):
-            raise
-        return tool_problem(str(exc), code="invalid_request")
-    if not exists:
-        return _resource_not_found_problem(
-            "grid",
-            resource_id,
-            label="多宫格联合图",
-            hint="请先调用 list_grids 核对项目的 grid_id",
-            action="list_grids",
-        )
-    return await _restore_version(
-        scope,
-        services,
-        versions,
-        resource_type="grid",
-        storage_type="grids",
-        resource_id=resource_id,
-        version=version,
-        user_id=user_id,
-    )
-
-
-async def _list_narration_audio_versions(
-    resource_id: str,
-    scope: ProjectScope,
-    services: Services,
-) -> ToolOutcome[ResourceVersionListResult]:
-    def _load() -> bool:
-        return resource_id in _script_item_ids(services.projects, scope.project_name)
-
-    exists = await asyncio.to_thread(_load)
-    if not exists:
-        return _resource_not_found_problem(
-            "narration_audio",
-            resource_id,
-            label="旁白配音",
-            hint="请先调用 get_episode_script 核对本集分镜/单元 ID",
-            action="check_episode_script",
-        )
-    return await _list_versions(scope, services, "narration_audio", "audio", resource_id)
-
-
-async def _restore_narration_audio_version(
-    resource_id: str,
-    version: int,
-    scope: ProjectScope,
-    services: Services,
-    _user_id: str,
-) -> ToolOutcome[ResourceVersionRestoreResult]:
-    def _locate() -> tuple[bool, VersionManager]:
-        exists = resource_id in _script_item_ids(services.projects, scope.project_name)
-        return exists, VersionManager(services.projects.get_project_path(scope.project_name))
-
-    exists, versions = await asyncio.to_thread(_locate)
-    if not exists:
-        return _resource_not_found_problem(
-            "narration_audio",
-            resource_id,
-            label="旁白配音",
-            hint="请先调用 get_episode_script 核对本集分镜/单元 ID",
-            action="check_episode_script",
-        )
-    return await _restore_version(
-        scope,
-        services,
-        versions,
-        resource_type="narration_audio",
-        storage_type="audio",
-        resource_id=resource_id,
-        version=version,
-    )
-
-
 RESOURCE_VERSION_ADAPTERS: dict[str, ResourceVersionAdapter] = {
-    "video": ResourceVersionAdapter(
-        list_versions=_list_video_versions,
-        restore_version=_restore_video_version,
-    ),
-    **{asset_type: _make_asset_adapter(asset_type) for asset_type in _ASSET_TYPES},
+    "video": _version_adapter("video", _video_target),
+    **{t: _version_adapter(t, partial(_asset_target, t)) for t in _ASSET_TYPES},
     **{
-        derivative_task_type(t): ResourceVersionAdapter(
-            list_versions=partial(_list_derivative_versions, t),
-            restore_version=partial(_restore_derivative_version, t),
-        )
+        derivative_task_type(t): _version_adapter(derivative_task_type(t), partial(_derivative_target, t))
         for t in DERIVATIVE_ASSET_TYPES
     },
-    "storyboard": ResourceVersionAdapter(
-        list_versions=_list_storyboard_versions,
-        restore_version=_restore_storyboard_version,
-    ),
-    "grid": ResourceVersionAdapter(
-        list_versions=_list_grid_versions,
-        restore_version=_restore_grid_version,
-    ),
-    "narration_audio": ResourceVersionAdapter(
-        list_versions=_list_narration_audio_versions,
-        restore_version=_restore_narration_audio_version,
-    ),
+    "storyboard": _version_adapter("storyboard", _storyboard_target),
+    "grid": _version_adapter("grid", _grid_target),
+    "narration_audio": _version_adapter("narration_audio", _narration_target),
 }
 
 

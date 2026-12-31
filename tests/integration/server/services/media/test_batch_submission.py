@@ -31,16 +31,8 @@ async def _enqueue_without_wait(**kwargs):
     return [], failures
 
 
-@pytest.mark.parametrize("source", ["mcp", "embedded"])
-async def test_repeated_host_submission_reuses_the_paid_task(
-    session_factory,
-    tmp_path: Path,
-    source: Literal["mcp", "embedded"],
-) -> None:
-    queue = GenerationQueue(session_factory=session_factory)
-    assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="test-worker", ttl_seconds=60)
-    services = Services(projects=ProjectManager(tmp_path), capabilities=_Capabilities(), queue=queue)
-    spec = TaskSpec(
+def _storyboard_spec(source: str) -> TaskSpec:
+    return TaskSpec(
         task_type="storyboard",
         media_type="image",
         resource_id="E1S01",
@@ -48,22 +40,42 @@ async def test_repeated_host_submission_reuses_the_paid_task(
         source=source,
         unit_id="E1S01",
     )
+
+
+@pytest.mark.parametrize(
+    ("caller", "reuse_batch"),
+    [
+        pytest.param(CallerContext(user_id="default", source="mcp"), True, id="mcp"),
+        pytest.param(CallerContext(user_id="default", source="session_mcp", session_id="s1"), False, id="session_mcp"),
+        pytest.param(
+            CallerContext(user_id="default", source="session_mcp", batch_waiter=_enqueue_without_wait),
+            False,
+            id="waiter",
+        ),
+    ],
+)
+async def test_repeated_host_submission_reuses_the_paid_task(
+    session_factory, tmp_path: Path, caller: CallerContext, reuse_batch: bool
+) -> None:
+    queue = GenerationQueue(session_factory=session_factory)
+    assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="test-worker", ttl_seconds=60)
+    services = Services(projects=ProjectManager(tmp_path), capabilities=_Capabilities(), queue=queue)
     kwargs = {
         "scope": ProjectScope(project_name="demo", data_root=tmp_path),
-        "caller": CallerContext(user_id="default", source=source, batch_waiter=_enqueue_without_wait),
+        "caller": caller,
         "services": services,
         "operation": "generate_storyboards",
         "preflight": GenerationResultBuilder("generate_storyboards", GenerationSelectionMode.EXPLICIT).build(),
         "pending_ids": ["E1S01"],
-        "specs": [spec],
+        "specs": [_storyboard_spec(caller.source)],
     }
 
     first = await submit_media_generation(**kwargs)
     second = await submit_media_generation(**kwargs)
 
-    assert len((await queue.list_tasks(project_name="demo"))["items"]) == 1
-    assert first.batch.batch_id != second.batch.batch_id
-    assert first.batch.members[0].task_id == second.batch.members[0].task_id
+    (task,) = (await queue.list_tasks(project_name="demo"))["items"]
+    assert (first.batch.batch_id == second.batch.batch_id) is reuse_batch
+    assert first.batch.members[0].task_id == second.batch.members[0].task_id == task["task_id"]
     assert second.batch.members[0].deduped is True
 
 
@@ -74,14 +86,6 @@ async def test_embedded_submission_keeps_non_default_user_on_batch_and_task(sess
     queue = GenerationQueue(session_factory=session_factory)
     assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="test-worker", ttl_seconds=60)
     services = Services(projects=ProjectManager(tmp_path), capabilities=_Capabilities(), queue=queue)
-    spec = TaskSpec(
-        task_type="storyboard",
-        media_type="image",
-        resource_id="E1S01",
-        script_file="episode_01.json",
-        source="session_mcp",
-        unit_id="E1S01",
-    )
 
     submission = await submit_media_generation(
         scope=ProjectScope(project_name="demo", data_root=tmp_path),
@@ -90,7 +94,7 @@ async def test_embedded_submission_keeps_non_default_user_on_batch_and_task(sess
         operation="generate_storyboards",
         preflight=GenerationResultBuilder("generate_storyboards", GenerationSelectionMode.EXPLICIT).build(),
         pending_ids=["E1S01"],
-        specs=[spec],
+        specs=[_storyboard_spec("session_mcp")],
     )
 
     task_id = submission.batch.members[0].task_id
@@ -148,14 +152,6 @@ async def test_media_submission_cancellation_only_cleans_a_fresh_batch(
         batch_unit_id="E1S01" if cancel_state == "membership" else "old",
     )
     services = Services(projects=ProjectManager(tmp_path), capabilities=_Capabilities(), queue=queue)
-    spec = TaskSpec(
-        task_type="storyboard",
-        media_type="image",
-        resource_id="E1S01",
-        script_file="episode_01.json",
-        source="mcp",
-        unit_id="E1S01",
-    )
 
     submission = asyncio.create_task(
         submit_media_generation(
@@ -169,7 +165,7 @@ async def test_media_submission_cancellation_only_cleans_a_fresh_batch(
             operation="generate_storyboards",
             preflight=GenerationResultBuilder("generate_storyboards", GenerationSelectionMode.EXPLICIT).build(),
             pending_ids=["E1S01"],
-            specs=[spec],
+            specs=[_storyboard_spec(source)],
         )
     )
     await reached_cancel_seam.wait()
@@ -180,7 +176,7 @@ async def test_media_submission_cancellation_only_cleans_a_fresh_batch(
     async with session_factory() as session:
         batch_ids = set((await session.scalars(select(GenerationBatch.batch_id))).all())
     if cancel_state != "fresh":
-        submitted_batch_id = (batch_ids - {historical_batch_id}).pop()
+        (submitted_batch_id,) = batch_ids - {historical_batch_id}
         submitted = await GenerationQueue.get_generation_batch(queue, project_name="demo", batch_id=submitted_batch_id)
         assert [member.unit_id for member in submitted.members] == ["E1S01"]
         assert submitted.members[0].deduped is (cancel_state == "membership")

@@ -211,7 +211,8 @@ class PresentationReadModelService:
             script=script,
             resource_type=resource_type,
             resource_id=resource_id,
-            selected=selected_video,
+            record=selected_video.record,
+            basis=selected_video.target.basis,
         )
         provider_audio_enabled = (
             True
@@ -222,6 +223,7 @@ class PresentationReadModelService:
             raise PresentationUnavailableError("video version does not record its provider-audio setting")
         video_media = await self._materialize_media(
             selected_video,
+            basis=selected_video.target.basis,
             currency=video_currency,
             video=True,
             content_digest=video_content_digest,
@@ -244,7 +246,7 @@ class PresentationReadModelService:
                 raise PresentationUnavailableError("video and narration audio belong to different episodes")
             audio_currency = self._audio_currency(
                 preparation=admission.preparation,
-                selected=selected_audio,
+                basis=selected_audio.target.basis,
             )
             audio_content_digest = await asyncio.to_thread(
                 self._require_current_manifest_selection,
@@ -255,6 +257,7 @@ class PresentationReadModelService:
             )
             audio_media = await self._materialize_media(
                 selected_audio,
+                basis=selected_audio.target.basis,
                 currency=audio_currency,
                 video=False,
                 content_digest=audio_content_digest,
@@ -574,11 +577,10 @@ class PresentationReadModelService:
         script: dict[str, Any],
         resource_type: str,
         resource_id: str,
-        selected: _SelectedVersion,
+        record: Mapping[str, Any],
+        basis: ArtifactBasisDescriptor,
     ) -> MediaCurrency:
-        if selected.target is None:
-            raise PresentationUnavailableError("video currency requires typed presentation provenance")
-        if is_uploaded_video_version(resource_type, selected.record):
+        if is_uploaded_video_version(resource_type, record):
             return "current"
         current = build_current_video_artifact_basis(
             project_path=project_path,
@@ -586,31 +588,28 @@ class PresentationReadModelService:
             script=script,
             resource_type=resource_type,
             resource_id=resource_id,
-            version_metadata=selected.record,
+            version_metadata=record,
         )
-        return "current" if current == selected.target.basis else "stale"
+        return "current" if current == basis else "stale"
 
     @staticmethod
     def _audio_currency(
         *,
         preparation: Any,
-        selected: _SelectedVersion,
+        basis: ArtifactBasisDescriptor,
     ) -> MediaCurrency:
-        if selected.target is None:
-            raise PresentationUnavailableError("audio currency requires typed presentation provenance")
         expected = ArtifactBasisDescriptor.from_basis(build_narration_audio_basis(preparation))
-        return "current" if expected == selected.target.basis else "stale"
+        return "current" if expected == basis else "stale"
 
     async def _materialize_media(
         self,
         selected: _SelectedVersion,
         *,
+        basis: ArtifactBasisDescriptor,
         currency: MediaCurrency,
         video: bool,
         content_digest: str | None,
     ) -> PresentationMedia:
-        if selected.target is None:
-            raise PresentationUnavailableError("verified presentation media requires typed provenance")
         metadata = version_media(selected.record)
         measured = (metadata.video_us if video else metadata.audio_us) if metadata else None
         duration = (
@@ -623,7 +622,7 @@ class PresentationReadModelService:
         try:
             observed_digest = content_digest or await asyncio.to_thread(self._content_digest, selected.path)
             evidence = SelectedMediaEvidence(
-                basis=selected.target.basis,
+                basis=basis,
                 content_digest=observed_digest,
                 actual_duration_seconds=round(duration * 1_000_000) / 1_000_000,
             )

@@ -362,20 +362,23 @@ async def test_candidate_group_rejection_and_delete_blocks_sibling_auto_select(t
     staged_b.write_bytes(image_bytes(2))
     queued_at = datetime.now(UTC).isoformat()
 
-    token = claimed_media_task.set(
-        {"candidate_group_id": "grp-1", "candidate_index": 0, "batch_id": "b1", "queued_at": queued_at}
-    )
-    try:
-        commit_a = vm.commit_staged_paid_version(
-            resource_type="storyboards",
-            resource_id="E1S01",
-            prompt="p",
-            staged_file=staged_a,
-            current_file=current,
-            select_current=True,
+    def commit_candidate(index, staged):
+        token = claimed_media_task.set(
+            {"candidate_group_id": "grp-1", "candidate_index": index, "batch_id": "b1", "queued_at": queued_at}
         )
-    finally:
-        claimed_media_task.reset(token)
+        try:
+            return vm.commit_staged_paid_version(
+                resource_type="storyboards",
+                resource_id="E1S01",
+                prompt="p",
+                staged_file=staged,
+                current_file=current,
+                select_current=True,
+            )
+        finally:
+            claimed_media_task.reset(token)
+
+    commit_a = commit_candidate(0, staged_a)
     assert commit_a.selected is True
     assert (
         vm.reject_current_version("storyboards", "E1S01", rejected_version=commit_a.version, current_file=current)
@@ -384,20 +387,7 @@ async def test_candidate_group_rejection_and_delete_blocks_sibling_auto_select(t
     snap_a = vm.get_versions("storyboards", "E1S01")["versions"][0]["file"]
     vm.delete_history_version(snap_a)
 
-    token = claimed_media_task.set(
-        {"candidate_group_id": "grp-1", "candidate_index": 1, "batch_id": "b1", "queued_at": queued_at}
-    )
-    try:
-        commit_b = vm.commit_staged_paid_version(
-            resource_type="storyboards",
-            resource_id="E1S01",
-            prompt="p",
-            staged_file=staged_b,
-            current_file=current,
-            select_current=True,
-        )
-    finally:
-        claimed_media_task.reset(token)
+    commit_b = commit_candidate(1, staged_b)
     assert commit_b.selected is False
     assert vm.get_versions("storyboards", "E1S01")["current_version"] == 0
 
@@ -407,7 +397,6 @@ async def test_active_free_task_blocks_unreferenced_material_delete_and_restore_
 ):
     from lib.db.models.task import Task
     from lib.db.repositories.project_records import restore_project_records, retire_project_records
-    from lib.generation.generation_queue import GenerationQueue
     from lib.generation.spec import GenerationSpec, ReferenceInput
     from lib.infra.api_errors import ConflictError
     from lib.material.materials import create_project_material_from_bytes, delete_project_material

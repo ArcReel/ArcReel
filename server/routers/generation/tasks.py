@@ -3,7 +3,7 @@
 """
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 
 from fastapi import APIRouter, Query, Request
@@ -165,25 +165,31 @@ async def lookup_tasks(body: TaskLookupRequest, user: CurrentUser, _t: Translato
     }
 
 
-async def _check_global_owner(task_id: str, user: CurrentUserInfo) -> None:
+async def _load_accessible_task(task_id: str, user: CurrentUserInfo) -> dict[str, Any] | None:
     task = await get_generation_queue().get_task(task_id)
     if task and task.get("scope_kind") == "global":
         if user.sub == EMBEDDED_AGENT_SUB:
             raise ApiError("creator_only_operation", status_code=403)
         if task["user_id"] != user.id:
             raise NotFoundError("task_not_found", id=task_id)
+    return task
+
+
+async def _cancel_request(
+    task_id: str, user: CurrentUserInfo, operation: Callable[[str], Awaitable[dict[str, Any]]]
+) -> dict[str, Any]:
+    await _load_accessible_task(task_id, user)
+    try:
+        return await operation(task_id)
+    except TaskNotCancellableError as exc:
+        raise ConflictError("task_running_not_cancellable", id=task_id) from exc
+    except ValueError as exc:
+        raise BadRequestError("task_not_found", id=task_id) from exc
 
 
 @router.get("/tasks/{task_id}/cancel-preview")
 async def cancel_preview(task_id: str, user: CurrentUser, _t: Translator, names: DisplayNamesCatalog):
-    queue = get_generation_queue()
-    await _check_global_owner(task_id, user)
-    try:
-        preview = await queue.get_cancel_preview(task_id)
-    except TaskNotCancellableError as e:
-        raise ConflictError("task_running_not_cancellable", id=task_id) from e
-    except ValueError as e:
-        raise BadRequestError("task_not_found", id=task_id) from e
+    preview = await _cancel_request(task_id, user, get_generation_queue().get_cancel_preview)
     [task, *cascaded] = await _with_resource_refs(
         [localize_task(task, _t, names) for task in [preview["task"], *preview["cascaded"]]], _t
     )
@@ -192,14 +198,7 @@ async def cancel_preview(task_id: str, user: CurrentUser, _t: Translator, names:
 
 @router.post("/tasks/{task_id}/cancel")
 async def cancel_task(task_id: str, user: CurrentUser, _t: Translator, names: DisplayNamesCatalog):
-    queue = get_generation_queue()
-    await _check_global_owner(task_id, user)
-    try:
-        result = await queue.cancel_task(task_id)
-    except TaskNotCancellableError as e:
-        raise ConflictError("task_running_not_cancellable", id=task_id) from e
-    except ValueError as e:
-        raise BadRequestError("task_not_found", id=task_id) from e
+    result = await _cancel_request(task_id, user, get_generation_queue().cancel_task)
     for key in ("cancelled", "skipped_terminal"):
         result[key] = await _with_resource_refs([localize_task(task, _t, names) for task in result.get(key, [])], _t)
     return result
@@ -210,7 +209,7 @@ async def retry_artifact_download(
     task_id: str, user: CurrentUser, request: Request, _t: Translator, names: DisplayNamesCatalog
 ):
     worker = getattr(request.app.state, "generation_worker", None)
-    await _check_global_owner(task_id, user)
+    await _load_accessible_task(task_id, user)
     if worker is None:
         raise BadRequestError("task_retry_download_unavailable", id=task_id)
     try:
@@ -243,14 +242,8 @@ async def get_task(
     _t: Translator,
     names: DisplayNamesCatalog,
 ):
-    queue = get_generation_queue()
-    task = await queue.get_task(task_id)
+    task = await _load_accessible_task(task_id, user)
     if not task:
         raise NotFoundError("task_not_found", id=task_id)
-    if task.get("scope_kind") == "global":
-        if user.sub == EMBEDDED_AGENT_SUB:
-            raise ApiError("creator_only_operation", status_code=403)
-        if task["user_id"] != user.id:
-            raise NotFoundError("task_not_found", id=task_id)
     [localized] = await _with_resource_refs([localize_task(task, _t, names)], _t)
     return {"task": localized}

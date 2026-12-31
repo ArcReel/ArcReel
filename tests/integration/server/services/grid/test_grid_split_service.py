@@ -333,7 +333,6 @@ def test_grid_file_owner_comes_from_the_grid_record_without_a_manifest(project_w
 async def test_split_skips_missing_scenes_and_requires_registered_grid_image(
     project_with_script, grid_with_image, caplog
 ):
-    # Missing grid image raises GridImageNotReadyError
     grid_img = project_with_script / "grids" / f"{grid_with_image.id}.png"
     original_bytes = grid_img.read_bytes()
     grid_img.unlink()
@@ -341,7 +340,6 @@ async def test_split_skips_missing_scenes_and_requires_registered_grid_image(
         await apply_grid_split("test-project", grid_with_image)
     grid_img.write_bytes(original_bytes)
 
-    # Unregistered grid raises without touching storyboards or script
     script_file = project_with_script / "scripts" / "episode_1.json"
     script_before = script_file.read_bytes()
     with pytest.raises(GridImageNotReadyError, match="registered"):
@@ -426,7 +424,6 @@ async def test_split_rolls_back_sidecars_on_manifest_failure_and_mid_flight_clai
 
     # Source claim deleted just before batch registration rolls back via ArtifactManifestError
     source_key = ArtifactKey.episode_grid(1, grid_with_image.id)
-    from lib.artifacts.artifact_registration import register_artifact_entries_atomically
 
     def _revoke_then_register(project_path, *, entries, expected_entries):
         assert ProjectArtifactManifestAdapter(project_path).delete_entry(source_key)

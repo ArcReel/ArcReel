@@ -13,7 +13,7 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from arcreel_catalog_core import parse_catalog
 from lib.billing.ledger import Ledger
@@ -39,38 +39,27 @@ COMFYUI_CREDENTIALS = {"base_url": "https://comfy.test", "api_key": ""}
 
 
 @pytest.fixture
-def file_db_engine(file_db_factory: async_sessionmaker[AsyncSession]) -> AsyncEngine:
-    """本文件各夹具共用的文件库 engine，每个连接独立。
-
-    ``TestClient`` 在响应体发完即返回，请求依赖的 session 收尾与后台 trial run 的落账并发写库；
-    独立连接让两边的事务互不连带。
-    """
-    return file_db_factory.kw["bind"]
-
-
-@pytest.fixture
-def trial_runs(tmp_path, file_db_engine) -> TrialRunManager:
-    """隔离到 tmp_path 与文件库的登记处，经依赖覆盖注入。"""
+def trial_runs(tmp_path, file_db_factory) -> TrialRunManager:
+    """文件库的独立连接隔离请求会话收尾与后台试跑落账的并发事务。"""
     return TrialRunManager(
         root=tmp_path / "trial_runs",
-        ledger=Ledger(session_factory=async_sessionmaker(file_db_engine, expire_on_commit=False)),
+        ledger=Ledger(session_factory=file_db_factory),
         read_poll_timeout=_fixed_timeout,
     )
 
 
 @pytest.fixture
-def endpoint_tests_app(file_db_engine, trial_runs: TrialRunManager, monkeypatch: pytest.MonkeyPatch) -> FastAPI:
-    session_factory = async_sessionmaker(file_db_engine, expire_on_commit=False)
-    bind_session_factory(monkeypatch, session_factory)
+def endpoint_tests_app(file_db_factory, trial_runs: TrialRunManager, monkeypatch: pytest.MonkeyPatch) -> FastAPI:
+    bind_session_factory(monkeypatch, file_db_factory)
     app = FastAPI()
 
     async def _override_session():
-        async with session_factory() as db_session:
+        async with file_db_factory() as db_session:
             yield db_session
 
     app.dependency_overrides[get_async_session] = _override_session
     app.dependency_overrides[get_trial_run_manager] = lambda: trial_runs
-    app.dependency_overrides[get_config_resolver] = lambda: ConfigResolver(session_factory)
+    app.dependency_overrides[get_config_resolver] = lambda: ConfigResolver(file_db_factory)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="test", sub="test", role="admin")
     app.include_router(custom_endpoints.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     register_error_handlers(app)
@@ -102,9 +91,7 @@ def _mock_successful_run(router) -> None:
 def _comfyui_image_definition() -> dict[str, Any]:
     """一份图像 ComfyUI 端点定义：图像端点没有帧率与负向入口这两个语义键。"""
     definition = comfyui_endpoint_definition(media_type="image")
-    definition["bindings"] = {
-        key: value for key, value in definition["bindings"].items() if key not in ("fps", "negative_prompt")
-    }
+    del definition["bindings"]["negative_prompt"]
     return definition
 
 
@@ -335,8 +322,14 @@ class TestTrialRuns:
         assert artifact.status_code == 200
         assert artifact.content == b"video"
 
-    def test_requires_credentials(self, client: TestClient, trial_runs: TrialRunManager):
-        resp = _post(client, "trial-runs", {"definition": custom_endpoint_definition(), "parameters": PARAMETERS})
+    @pytest.mark.parametrize("fields", [{}, {"credentials": {**INLINE_CREDENTIALS, "api_key": ""}}])
+    def test_requires_credentials(self, client: TestClient, trial_runs: TrialRunManager, fields):
+        with capture_http():
+            resp = _post(
+                client,
+                "trial-runs",
+                {"definition": custom_endpoint_definition(), "parameters": PARAMETERS, **fields},
+            )
 
         assert resp.status_code == 400
 
@@ -359,38 +352,30 @@ class TestTrialRuns:
 
         assert resp.status_code == 400
 
-    def test_supplying_both_definition_and_model_ref_is_rejected(
-        self, client: TestClient, trial_runs: TrialRunManager, stored_model_row: dict[str, Any]
-    ):
+    async def test_supplying_both_definition_and_model_ref_is_rejected(self, client: TestClient, file_db_factory):
         """两种目标形态并存时不静默取其一——付费请求不能打到调用方没选中的目标上。"""
+        model_ref = await _store_video_model(file_db_factory, enabled=True)
         resp = _post(
             client,
             "trial-runs",
             {
                 "definition": custom_endpoint_definition(),
                 "credentials": INLINE_CREDENTIALS,
-                "model_ref": {
-                    "provider_id": stored_model_row["provider_id"],
-                    "model_id": stored_model_row["model_id"],
-                },
+                "model_ref": model_ref,
                 "parameters": PARAMETERS,
             },
         )
 
         assert resp.status_code == 400
 
-    def test_a_model_ref_to_a_disabled_model_is_rejected(
-        self, client: TestClient, trial_runs: TrialRunManager, stored_disabled_model_row: dict[str, Any]
-    ):
+    async def test_a_model_ref_to_a_disabled_model_is_rejected(self, client: TestClient, file_db_factory):
         """只查存在不够：禁用行会让装配层回退默认模型，付费测试打到并计费给另一个模型。"""
+        model_ref = await _store_video_model(file_db_factory, enabled=False)
         resp = _post(
             client,
             "trial-runs",
             {
-                "model_ref": {
-                    "provider_id": stored_disabled_model_row["provider_id"],
-                    "model_id": stored_disabled_model_row["model_id"],
-                },
+                "model_ref": model_ref,
                 "parameters": PARAMETERS,
             },
         )
@@ -451,11 +436,9 @@ def _trial_with_audio(
     return client.get(f"/api/v1/custom-endpoints/trial-runs/{run_id}").json()
 
 
-@pytest.fixture
-async def stored_model_row(file_db_engine) -> dict[str, Any]:
+async def _store_video_model(file_db_factory: async_sessionmaker[AsyncSession], *, enabled: bool) -> dict[str, Any]:
     """一条挂着自定义调用端点的视频模型行，供 ``model_ref`` 用例引用。"""
-    session_factory = async_sessionmaker(file_db_engine, expire_on_commit=False)
-    async with session_factory() as session:
+    async with file_db_factory() as session:
         endpoint = await CustomEndpointRepository(session).create(
             definition=custom_endpoint_definition(),
             kind="declarative",
@@ -473,8 +456,8 @@ async def stored_model_row(file_db_engine) -> dict[str, Any]:
                     "model_id": "video-x",
                     "display_name": "video-x",
                     "endpoint": make_endpoint_key(endpoint.id),
-                    "is_enabled": True,
-                    "is_default": True,
+                    "is_enabled": enabled,
+                    "is_default": enabled,
                 }
             ],
         )
@@ -483,10 +466,9 @@ async def stored_model_row(file_db_engine) -> dict[str, Any]:
 
 
 @pytest.fixture
-async def stored_provider_without_api_key(file_db_engine) -> dict[str, Any]:
+async def stored_provider_without_api_key(file_db_factory) -> dict[str, Any]:
     """一条没存 api_key 的供应商行，供「凭证读库缺字段」用例引用。"""
-    session_factory = async_sessionmaker(file_db_engine, expire_on_commit=False)
-    async with session_factory() as session:
+    async with file_db_factory() as session:
         provider = await CustomProviderRepository(session).create_provider(
             display_name="中转站",
             discovery_format="openai",
@@ -499,41 +481,9 @@ async def stored_provider_without_api_key(file_db_engine) -> dict[str, Any]:
 
 
 @pytest.fixture
-async def stored_disabled_model_row(file_db_engine) -> dict[str, Any]:
-    """一条已禁用的视频模型行，供拒绝用例引用。"""
-    session_factory = async_sessionmaker(file_db_engine, expire_on_commit=False)
-    async with session_factory() as session:
-        endpoint = await CustomEndpointRepository(session).create(
-            definition=custom_endpoint_definition(),
-            kind="declarative",
-            schema_version="1.0.0",
-            media_type="video",
-            display_name="示例端点",
-        )
-        provider = await CustomProviderRepository(session).create_provider(
-            display_name="中转站",
-            discovery_format="openai",
-            base_url="https://relay.test",
-            api_key="sk-secret-key-1234",
-            models=[
-                {
-                    "model_id": "video-x",
-                    "display_name": "video-x",
-                    "endpoint": make_endpoint_key(endpoint.id),
-                    "is_enabled": False,
-                    "is_default": False,
-                }
-            ],
-        )
-        await session.commit()
-        return {"provider_id": make_provider_id(provider.id), "model_id": "video-x"}
-
-
-@pytest.fixture
-async def stored_provider(file_db_engine) -> dict[str, Any]:
+async def stored_provider(file_db_factory) -> dict[str, Any]:
     """一条自定义供应商行，供「凭证读库」用例引用。"""
-    session_factory = async_sessionmaker(file_db_engine, expire_on_commit=False)
-    async with session_factory() as session:
+    async with file_db_factory() as session:
         provider = await CustomProviderRepository(session).create_provider(
             display_name="中转站",
             discovery_format="openai",

@@ -93,10 +93,6 @@ def _gate_problem(exc: ApiError) -> ToolOutcome[Any]:
     return tool_problem(translate(exc.key, DEFAULT_LOCALE, **exc.params), code=exc.key)
 
 
-def _scene_artifact_key(episode: int, scene_id: str) -> ArtifactKey:
-    return ArtifactKey.episode_storyboard(episode, scene_id)
-
-
 def _fail_scenes(
     builder: GenerationResultBuilder,
     scene_ids: Iterable[str],
@@ -118,7 +114,7 @@ def _fail_scenes(
 
     for scene_id in scene_ids:
         artifact_path = (artifact_paths or {}).get(scene_id)
-        artifact_key = _scene_artifact_key(episode, scene_id)
+        artifact_key = ArtifactKey.episode_storyboard(episode, scene_id)
         artifact_status, _blocker = observe_artifact_status(
             resolver=resolver, key=artifact_key, artifact_path=artifact_path
         )
@@ -206,7 +202,7 @@ def _commit_submission(
         grid_id = submission.grid.id
         report_ids = submission.report_ids
         for scene_id in report_ids:
-            prior_artifact_key = _scene_artifact_key(episode, scene_id)
+            prior_artifact_key = ArtifactKey.episode_storyboard(episode, scene_id)
             prior_artifact_path = plan.storyboard_paths.get(scene_id)
             prior_artifact_status, _blocker = observe_artifact_status(
                 resolver=resolver,

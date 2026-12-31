@@ -403,6 +403,7 @@ async def _resolve_grid_capabilities(
             "max_cell_count": max_cell_count(allow_large_grid=allowed),
         }
         if episode is not None and script_file:
+            large_i2i = await resolve_large_grid_allowed(project, bucket="i2i")
             limit = await reference_image_limit(project_name, project, path)
 
             def _assemble() -> list[dict[str, Any]]:
@@ -414,7 +415,7 @@ async def _resolve_grid_capabilities(
                 inputs: list[dict[str, Any]] = []
                 for group in group_shots_by_scene(items):
                     for chunk, _layout in plan_auto_grid_chunks(
-                        project, script, path, group, maximum=limit[0], large_t2i=allowed, large_i2i=allowed
+                        project, script, path, group, maximum=limit[0], large_t2i=allowed, large_i2i=large_i2i
                     ):
                         ids = [str(item[field]) for item in chunk]
                         try:
@@ -453,40 +454,25 @@ async def _resolve_audio_capabilities(
         TTS_DIRECTION_FIELD: project.get(TTS_DIRECTION_FIELD),
         TTS_BACKEND_FIELD: project.get(TTS_BACKEND_FIELD),
     }
+    unconfigured = {
+        "configured": False,
+        "provider_id": None,
+        "model": None,
+        "capabilities": [],
+        "voices": [],
+        **base,
+    }
     try:
         target = await AudioRuntime(services.capabilities).resolve(project)
         backend = await assemble_audio(target.spec)
         profile = backend.audio_capabilities()
         voices, voices_unavailable = await voice_options(backend, profile)
     except ModelNotInCatalogError as exc:
-        return {
-            "configured": False,
-            "provider_id": None,
-            "model": None,
-            "capabilities": [],
-            "voices": [],
-            "problem": model_not_in_catalog_problem(exc).model_dump(),
-            **base,
-        }
+        return {**unconfigured, "problem": model_not_in_catalog_problem(exc).model_dump()}
     except NoAvailableProviderError, ValueError:
-        return {
-            "configured": False,
-            "provider_id": None,
-            "model": None,
-            "capabilities": [],
-            "voices": [],
-            **base,
-        }
+        return unconfigured
     except Exception as exc:
-        return {
-            "configured": False,
-            "provider_id": None,
-            "model": None,
-            "capabilities": [],
-            "voices": [],
-            "problem": {"code": "capabilities_unresolved", "detail": str(exc)},
-            **base,
-        }
+        return {**unconfigured, "problem": {"code": "capabilities_unresolved", "detail": str(exc)}}
     return {
         "configured": True,
         "provider_id": target.provider_id,

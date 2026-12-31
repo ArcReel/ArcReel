@@ -71,29 +71,33 @@ def seed_file(base, root, filename, content):
     (directory / filename).write_bytes(content)
 
 
+def _empty_listing(directory):
+    return {
+        "path": str(directory),
+        "index": {
+            "exists": False,
+            "filename": INDEX_FILENAME,
+            "line_count": 0,
+            "byte_size": 0,
+            "over_limit": False,
+        },
+        "log": {
+            "exists": False,
+            "filename": WIKI_LOG_FILENAME,
+            "line_count": 0,
+            "byte_size": 0,
+            "modified_at": None,
+        },
+        "files": [],
+    }
+
+
 class TestListing:
     def test_missing_directory_lists_as_empty(self, client, base, demo_data_root):
         response = client.get(base)
 
         assert response.status_code == 200
-        assert response.json() == {
-            "path": str(memory_dir(base, demo_data_root)),
-            "index": {
-                "exists": False,
-                "filename": INDEX_FILENAME,
-                "line_count": 0,
-                "byte_size": 0,
-                "over_limit": False,
-            },
-            "log": {
-                "exists": False,
-                "filename": WIKI_LOG_FILENAME,
-                "line_count": 0,
-                "byte_size": 0,
-                "modified_at": None,
-            },
-            "files": [],
-        }
+        assert response.json() == _empty_listing(memory_dir(base, demo_data_root))
 
     def test_lists_entries_with_frontmatter_and_index_stats(self, client, base, demo_data_root):
         directory = memory_dir(base, demo_data_root)
@@ -162,9 +166,12 @@ class TestLegacyFiles:
         assert response.json()["detail"] == zh_errors.MESSAGES["memory_invalid_filename"].format(filename=decoded)
 
     def test_traversal_never_writes_outside_the_memory_directory(self, client, base, demo_data_root):
+        directory = memory_dir(base, demo_data_root)
+        directory.mkdir(parents=True)
         response = client.put(f"{base}/files/..%2F..%2Fescape.md", content=b"leak")
 
         assert response.status_code in {400, 404}
+        assert not (directory.parent.parent / "escape.md").exists()
         assert not (demo_data_root / "escape.md").exists()
         assert not (demo_data_root.parent / "escape.md").exists()
 
@@ -191,24 +198,7 @@ class TestClear:
         directory = memory_dir(base, demo_data_root)
         assert directory.is_dir()
         assert list(directory.iterdir()) == []
-        assert client.get(base).json() == {
-            "path": str(directory),
-            "index": {
-                "exists": False,
-                "filename": INDEX_FILENAME,
-                "line_count": 0,
-                "byte_size": 0,
-                "over_limit": False,
-            },
-            "log": {
-                "exists": False,
-                "filename": WIKI_LOG_FILENAME,
-                "line_count": 0,
-                "byte_size": 0,
-                "modified_at": None,
-            },
-            "files": [],
-        }
+        assert client.get(base).json() == _empty_listing(directory)
 
 
 class TestProjectScoping:
@@ -228,10 +218,16 @@ class TestProjectScoping:
 
         assert client.get(PROJECT_BASE).status_code == 200
         assert client.get(f"{PROJECT_BASE}/files/tone.md").status_code == 200
-        assert client.put(f"{PROJECT_BASE}/files/tone.md", content=b"next").status_code == 409
-        assert client.delete(f"{PROJECT_BASE}/files/tone.md").status_code == 409
-        assert client.post(f"{PROJECT_BASE}/clear").status_code == 409
-        assert client.post(f"{PROJECT_BASE}/facts", json={"text": "body", "kind": "fact"}).status_code == 409
+        for response in (
+            client.put(f"{PROJECT_BASE}/files/tone.md", content=b"next"),
+            client.delete(f"{PROJECT_BASE}/files/tone.md"),
+            client.post(f"{PROJECT_BASE}/clear"),
+            client.post(f"{PROJECT_BASE}/facts", json={"text": "body", "kind": "fact"}),
+        ):
+            assert response.status_code == 409
+            assert response.json()["detail"] == zh_errors.MESSAGES["project_migration_failed"].format(
+                name="demo", reason="broken chain"
+            )
         assert client.post(f"{USER_BASE}/facts", json={"text": "body", "kind": "fact"}).status_code == 200
 
 

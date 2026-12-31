@@ -6,6 +6,7 @@ import sys
 from contextlib import asynccontextmanager
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import FastAPI
@@ -26,6 +27,7 @@ from lib.episode.episode_source_commands import (
 )
 from lib.i18n.zh import assets as zh_assets
 from lib.i18n.zh import errors as zh_errors
+from lib.infra.image_utils import IMAGE_FILE_EXTENSIONS
 from lib.project import project_trash
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.project.project_summary import ProjectSummaryService
@@ -40,15 +42,9 @@ from tests.fakes import (
     use_project_manager,
     use_upload_claim_registration,
 )
+from tests.integration.server.routers.upload_support import upload_image_bytes
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
-
-
-def _img_bytes(fmt="JPEG", color=(255, 0, 0)):
-    image = Image.new("RGB", (8, 8), color)
-    buf = BytesIO()
-    image.save(buf, format=fmt)
-    return buf.getvalue()
 
 
 async def _finish_extractions():
@@ -82,7 +78,9 @@ def _client(monkeypatch, tmp_path):
 
 class TestFilesRouter:
     def test_source_and_file_endpoints(self, tmp_path, monkeypatch):
-        client, _ = _client(monkeypatch, tmp_path)
+        client, pm = _client(monkeypatch, tmp_path)
+        sheet = upload_image_bytes("PNG")
+        (pm.get_project_path("demo") / "characters" / "Alice#1.png").write_bytes(sheet)
 
         with client:
             upload = client.post(
@@ -96,6 +94,9 @@ class TestFilesRouter:
             listed = client.get("/api/v1/projects/demo/files")
             assert listed.status_code == 200
             assert any(item["name"] == "chapter.txt" for item in listed.json()["files"]["source"])
+
+            [character] = listed.json()["files"]["characters"]
+            assert client.get(character["url"]).content == sheet
 
             served = client.get("/api/v1/files/demo/source/chapter.txt")
             assert served.status_code == 404
@@ -140,7 +141,6 @@ class TestFilesRouter:
         from lib.project.project_migration_failure import MIGRATION_FAILURE_CODE, record_migration_failure
 
         client, pm = _client(monkeypatch, tmp_path)
-        use_project_manager(monkeypatch, pm)
         source_dir = pm.get_project_path("demo") / "source"
         (source_dir / "novel.txt").write_text("旧整本源文", encoding="utf-8")
         record_migration_failure(
@@ -187,7 +187,7 @@ class TestFilesRouter:
         with client:
             first = client.post(
                 "/api/v1/projects/demo/upload/character?name=Alice",
-                files={"file": ("alice.png", _img_bytes("PNG"), "image/png")},
+                files={"file": ("alice.png", upload_image_bytes("PNG"), "image/png")},
             )
             assert first.status_code == 200, first.text
 
@@ -214,7 +214,7 @@ class TestFilesRouter:
             use_upload_claim_registration(monkeypatch, _fail)
             failed = client.post(
                 "/api/v1/projects/demo/upload/character?name=Alice",
-                files={"file": ("replacement.png", _img_bytes("PNG", (0, 0, 255)), "image/png")},
+                files={"file": ("replacement.png", upload_image_bytes("PNG", color=(0, 0, 255)), "image/png")},
             )
 
             assert failed.status_code == 500
@@ -225,8 +225,8 @@ class TestFilesRouter:
         name = "Late Arrival"
         project_dir = pm.get_project_path("demo")
         relative_path = f"characters/{name}.png"
-        generated = _img_bytes("PNG", (10, 20, 30))
-        uploaded = _img_bytes("PNG", (40, 50, 60))
+        generated = upload_image_bytes("PNG", color=(10, 20, 30))
+        uploaded = upload_image_bytes("PNG", color=(40, 50, 60))
         real_install = pm.install_asset_sheet_bytes
         delegated = False
 
@@ -348,11 +348,7 @@ class TestFilesRouter:
         """替换参考音频且新旧扩展名不同（wav -> mp3）时旧文件移入回收站并激活新文件。"""
         client, pm = _client(monkeypatch, tmp_path)
 
-        async def _fake_duration(content, suffix):
-            return 3.0
-
-        monkeypatch.setattr(files, "probe_audio_duration_seconds", _fake_duration)
-
+        monkeypatch.setattr(files, "probe_audio_duration_seconds", AsyncMock(return_value=3.0))
         with client:
             for name in ("v1.wav", "v2.mp3"):
                 response = client.post(
@@ -400,11 +396,6 @@ class TestFilesRouter:
         protected = outsider if stale_path.startswith("..") else pm.get_project_path("demo") / "project.json"
         pm.update_character_reference_audio("demo", "Alice", stale_path)
 
-        async def _fake_duration(content, suffix):
-            return 3.0
-
-        monkeypatch.setattr(files, "probe_audio_duration_seconds", _fake_duration)
-
         with client:
             deleted = client.delete("/api/v1/projects/demo/characters/Alice/reference-audio")
             assert deleted.status_code == 200
@@ -414,21 +405,19 @@ class TestFilesRouter:
             pm.update_character_reference_audio("demo", "Alice", stale_path)
             replaced = client.post(
                 "/api/v1/projects/demo/upload/character_audio_ref?name=Alice",
-                files={"file": ("v2.mp3", b"fake-mp3-bytes", "audio/mpeg")},
+                files={"file": ("v2.wav", wav_bytes(3), "audio/wav")},
             )
             assert replaced.status_code == 200
             assert protected.exists()
             assert (
-                pm.load_project("demo")["characters"]["Alice"]["reference_audio"] == "characters/refs_audio/Alice.mp3"
+                pm.load_project("demo")["characters"]["Alice"]["reference_audio"] == "characters/refs_audio/Alice.wav"
             )
 
     def test_product_ref_upload_preserves_original_bytes(self, tmp_path, monkeypatch):
         """商品原图是保真验收锚点：保存管线保留原件字节，不做阈值压缩/重编码。"""
         client, pm = _client(monkeypatch, tmp_path)
 
-        import os as _os
-
-        image = Image.frombytes("RGB", (1200, 1200), _os.urandom(1200 * 1200 * 3))
+        image = Image.frombytes("RGB", (1200, 1200), os.urandom(1200 * 1200 * 3))
         buf = BytesIO()
         image.save(buf, format="PNG")
         original = buf.getvalue()
@@ -454,7 +443,7 @@ class TestFilesRouter:
         client, pm = _client(monkeypatch, tmp_path)
         with client:
             paths = []
-            payloads = [_img_bytes("JPEG", (255, 0, 0)), _img_bytes("JPEG", (0, 255, 0))]
+            payloads = [upload_image_bytes("JPEG", color=(255, 0, 0)), upload_image_bytes("JPEG", color=(0, 255, 0))]
             for fname, raw in zip(("front.jpg", "back.jpg"), payloads, strict=True):
                 resp = client.post(
                     "/api/v1/projects/demo/upload/product_ref?name=保温杯",
@@ -484,7 +473,7 @@ class TestFilesRouter:
         with client:
             upload_style = client.post(
                 "/api/v1/projects/demo/style-image",
-                files={"file": ("style.jpg", _img_bytes("JPEG"), "image/jpeg")},
+                files={"file": ("style.jpg", upload_image_bytes("JPEG"), "image/jpeg")},
             )
             assert upload_style.status_code == 200
             assert upload_style.json()["style_description"] == ""
@@ -496,9 +485,12 @@ class TestFilesRouter:
 
             bad_style_ext = client.post(
                 "/api/v1/projects/demo/style-image",
-                files={"file": ("style.gif", b"gif", "image/gif")},
+                files={"file": ("style.gif", upload_image_bytes("GIF"), "image/gif")},
             )
             assert bad_style_ext.status_code == 400
+            assert bad_style_ext.json()["detail"] == zh_errors.MESSAGES["unsupported_image_type"].format(
+                ext=".gif", allowed=", ".join(IMAGE_FILE_EXTENSIONS)
+            )
 
     def test_upload_rejects_unsafe_name_for_every_type(self, tmp_path, monkeypatch):
         """name 会被拼进落盘路径：含分隔符 / .. / 控制字符的名字在所有上传类型下都应被 400 拒绝。"""
@@ -532,7 +524,7 @@ class TestFilesRouter:
             "bgm": ("m.wav", wav_bytes(3), "audio/wav"),
             "source": ("novel.txt", b"chapter one", "text/plain"),
         }
-        default_payload = ("x.jpg", _img_bytes("JPEG"), "image/jpeg")
+        default_payload = ("x.jpg", upload_image_bytes("JPEG"), "image/jpeg")
 
         with client:
             for upload_type in files.UPLOAD_SPECS:
@@ -594,7 +586,6 @@ class TestFilesRouter:
             assert resp.json()["detail"] == zh_errors.MESSAGES["upload_too_large"].format(max_mb=1)
 
     def test_cache_control_immutable_with_version_param(self, tmp_path, monkeypatch):
-        """带 ?v= 参数时应返回 immutable 缓存头"""
         client, pm = _client(monkeypatch, tmp_path)
         project_path = pm.get_project_path("demo")
         (project_path / "storyboards").mkdir(exist_ok=True)
@@ -645,12 +636,7 @@ class TestFilesRouter:
 
     def test_global_asset_symlink_escape_returns_403(self, tmp_path, monkeypatch):
         """在 global_assets/character/ 里放一个指向外部文件的 symlink,应被 resolve-relative 检查拦截为 403。"""
-        import os
-        import sys
-
         if sys.platform == "win32":
-            import pytest
-
             pytest.skip("symlinks require admin on Windows")
 
         client, pm = _client(monkeypatch, tmp_path)
@@ -834,6 +820,7 @@ class TestServeProjectFileThumbnails:
 
         with client:
             resp = client.get("/api/v1/files/demo/storyboards/a.png?w=320")
+            assert replaced
             current = client.get("/api/v1/files/demo/storyboards/a.png")
 
         assert resp.status_code == 200
@@ -874,7 +861,8 @@ class TestSourceMultiFormatUpload:
                 False,
             )
 
-            gbk = _upload_source(client, "demo", "old.txt", ("第一章\n" * 30).encode("gbk"))
+            original = "第一章\n" * 30
+            gbk = _upload_source(client, "demo", "old.txt", original.encode("gbk"))
             assert gbk.status_code == 200, gbk.text
             assert gbk.json()["normalized"] is True
             assert gbk.json()["used_encoding"]
@@ -883,8 +871,16 @@ class TestSourceMultiFormatUpload:
 
             source = client.get("/api/v1/projects/demo/files").json()["files"]["source"]
             by_name = {entry["name"]: entry for entry in source}
+            assert client.get(by_name["novel.txt"]["url"]).text == "纯 UTF-8"
             assert by_name["novel.txt"]["raw_filename"] is None
+            assert client.get(by_name["old.txt"]["url"]).content == original.encode("utf-8")
             assert by_name["old.txt"]["raw_filename"] == "old.txt"
+
+    def test_source_directory_is_not_a_file(self, tmp_path, monkeypatch):
+        client, pm = _client(monkeypatch, tmp_path)
+        (pm.get_project_path("demo") / "source" / "raw").mkdir(exist_ok=True)
+        with client:
+            assert client.get("/api/v1/projects/demo/source/raw").status_code == 404
 
     def test_replacing_a_source_file_moves_the_old_file_and_raw_to_trash(self, tmp_path, monkeypatch):
         client, pm = _client(monkeypatch, tmp_path)
@@ -974,7 +970,9 @@ def test_story_and_style_generate_in_place(tmp_path, monkeypatch, background):
         if background:
             monkeypatch.setattr(auxiliary_text.AuxiliaryTextService, "generate", generate)
         assert client.post(base + "/upload/source", files={"file": ("novel.txt", "秋雨", "text/plain")}).is_success
-        assert client.post(base + "/style-image", files={"file": ("style.jpg", _img_bytes(), "image/jpeg")}).is_success
+        assert client.post(
+            base + "/style-image", files={"file": ("style.jpg", upload_image_bytes("JPEG"), "image/jpeg")}
+        ).is_success
         if not background:
             client.portal.call(_finish_extractions)
             response = client.post(base + "/overview/generate")
@@ -1002,7 +1000,9 @@ def test_background_extraction_preserves_concurrent_edits(tmp_path, monkeypatch)
 
     with client:
         assert client.post("/api/v1/projects/demo/upload/source", files={"file": ("a.txt", "秋雨")}).is_success
-        assert client.post("/api/v1/projects/demo/style-image", files={"file": ("style.jpg", _img_bytes())}).is_success
+        assert client.post(
+            "/api/v1/projects/demo/style-image", files={"file": ("style.jpg", upload_image_bytes("JPEG"))}
+        ).is_success
     project = pm.load_project("demo")
     assert project["overview"] == {"synopsis": "夜归", "theme": "手写主题"}
     assert project["style_description"] == "手写画风"
@@ -1021,7 +1021,9 @@ def test_settings_upload_and_description_preview_leave_manual_text_intact(tmp_pa
     with client:
         for description in ("", "手写画风"):
             pm.update_project("demo", lambda p, text=description: p.update(style_description=text))
-            upload = client.post(base + "?auto_describe=false", files={"file": ("style.jpg", _img_bytes())})
+            upload = client.post(
+                base + "?auto_describe=false", files={"file": ("style.jpg", upload_image_bytes("JPEG"))}
+            )
             assert upload.json()["style_description"] == description
             client.portal.call(_finish_extractions)
             assert not calls

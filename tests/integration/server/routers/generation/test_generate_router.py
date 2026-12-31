@@ -17,7 +17,7 @@ from lib.project.project_manager import ProjectManager
 from server.routers.generation import generate
 from tests.factories import make_display_names
 from tests.fakes import use_image_admission_context
-from tests.integration.server.routers.generation.app_support import build_generation_app
+from tests.integration.server.routers.generation.app_support import assert_mixed_speech_rejected, build_generation_app
 from tests.integration.server.services.tasks.generation_tasks_support import FakeGenerator, fake_resolve_ctx
 from tests.speech_contract_cases import SPEECH_CONTRACT_CASES, SpeechContractCase
 
@@ -151,15 +151,13 @@ def _build_app(
     pm: ProjectManager,
     db_factory,
     *,
-    queue: GenerationQueue | None = None,
-    user_id: str = "default",
     bypass_video_prechecks: bool = True,
 ) -> tuple[FastAPI, GenerationQueue]:
     if bypass_video_prechecks:
         monkeypatch.setattr(generate, "require_video_bucket_capability", _noop_bucket_precheck)
         monkeypatch.setattr(generate, "require_audio_switch_supported", _noop_bucket_precheck)
 
-    return build_generation_app(monkeypatch, pm, db_factory, queue=queue, user_id=user_id)
+    return build_generation_app(monkeypatch, pm, db_factory)
 
 
 class TestGenerateRouter:
@@ -390,7 +388,7 @@ class TestGenerateRouter:
                 "/api/v1/projects/demo/generate/video/E1S01",
                 json={
                     "script_file": "episode_1.json",
-                    "prompt": "阿离回头",
+                    "prompt": '回头 <say who="阿离">快走。</say>',
                 },
             )
 
@@ -415,16 +413,7 @@ class TestGenerateRouter:
                 json={"script_file": "episode_1.json", "prompt": "奔跑"},
             )
 
-        assert response.status_code == 409
-        detail = response.json()["detail"]
-        problem = detail["problems"][0]
-        assert detail["allowed"] is False
-        assert detail["unit_id"] == "E1S01"
-        assert problem["code"] == "mixed_speech"
-        assert [tuple(location["path"]) for location in problem["locations"]] == list(case.expected_locations)
-        assert [location["line"] for location in problem["locations"]] == list(case.expected_lines)
-        assert problem["reason"] == "character_and_narrator_mixed"
-        assert problem["action"] == "replan_unit"
+        assert_mixed_speech_rejected(response, case)
         assert (await queue.list_tasks(project_name="demo"))["items"] == []
 
     async def test_video_precheck_errors_and_grid_first_frame(self, tmp_path, monkeypatch, db_factory):
@@ -564,7 +553,6 @@ class TestGenerateRouter:
                 )
             ).status_code == 404
 
-            # Bad / empty prompts
             assert (
                 await client.post(
                     "/api/v1/projects/demo/generate/storyboard/E1S02",
@@ -584,7 +572,6 @@ class TestGenerateRouter:
                 )
             ).status_code == 400
 
-            # Unbound script rejected for both storyboard and video
             pm.update_project("demo", lambda p: p.update(episodes=[]))
             for endpoint in ("storyboard", "video"):
                 resp = await client.post(
@@ -594,7 +581,6 @@ class TestGenerateRouter:
                 assert resp.status_code == 400
                 assert resp.json()["detail"] == i18n_message("invalid_script_file", name="「未命名集」的剧本")
 
-            # Rebind, then corrupt script segments -> 400
             pm.update_project(
                 "demo", lambda p: p.update(episodes=[{"episode": 1, "script_file": "scripts/episode_1.json"}])
             )
@@ -608,7 +594,6 @@ class TestGenerateRouter:
             )
             assert dirty.status_code == 400, dirty.text
 
-            # Delete script file -> 404 without leaking path
             script_path.unlink()
             missing_script = await client.post(
                 "/api/v1/projects/demo/generate/video/E1S01",
@@ -618,7 +603,6 @@ class TestGenerateRouter:
             assert str(script_path) not in missing_script.text
             assert "/Users" not in missing_script.text
 
-            # Missing assets -> 404
             pm.update_project("demo", lambda p: p.update(characters={}, scenes={}, props={}, products={}))
             for route in ("character/Alice", "scene/祠堂", "prop/玉佩", "product/保温杯"):
                 assert (await client.post(f"/api/v1/projects/demo/generate/{route}")).status_code == 404

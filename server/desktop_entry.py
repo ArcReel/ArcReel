@@ -169,8 +169,8 @@ def _hard_exit() -> None:
 
             kernel = ctypes.WinDLL("kernel32", use_last_error=True)
             kernel.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
-            kernel.TerminateJobObject(wintypes.HANDLE(_WINDOWS_JOB_HANDLE), 1)
-            return
+            if kernel.TerminateJobObject(wintypes.HANDLE(_WINDOWS_JOB_HANDLE), 1):
+                return
     os._exit(0)
 
 

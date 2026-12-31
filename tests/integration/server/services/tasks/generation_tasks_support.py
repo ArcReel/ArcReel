@@ -283,13 +283,15 @@ def _script_rel_path(script_file: str) -> str:
     return normalized if normalized.startswith("scripts/") else f"scripts/{normalized}"
 
 
+def _mutate_json(path: Path, mutate: Callable[[dict], None]) -> dict:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    mutate(data)
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return data
+
+
 def mutate_project_json(project_path: Path, mutate: Callable[[dict], None]) -> dict:
-    """Read, mutate, and persist ``project.json`` on disk."""
-    path = project_path / "project.json"
-    project = json.loads(path.read_text(encoding="utf-8"))
-    mutate(project)
-    path.write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
-    return project
+    return _mutate_json(project_path / "project.json", mutate)
 
 
 def mutate_script_json(
@@ -297,12 +299,7 @@ def mutate_script_json(
     mutate: Callable[[dict], None],
     script_file: str = "scripts/episode_1.json",
 ) -> dict:
-    """Read, mutate, and persist an episode script JSON on disk."""
-    path = project_path / _script_rel_path(script_file)
-    script = json.loads(path.read_text(encoding="utf-8"))
-    mutate(script)
-    path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
-    return script
+    return _mutate_json(project_path / _script_rel_path(script_file), mutate)
 
 
 def register_stale_visual_claim(project_path: Path, key: ArtifactKey, artifact_path: str) -> None:
@@ -313,7 +310,7 @@ def register_stale_visual_claim(project_path: Path, key: ArtifactKey, artifact_p
     )
 
 
-def _register_episode_script_artifact(project_path: Path, script_file: str = "episode_1.json") -> None:
+def register_episode_script_artifact(project_path: Path, script_file: str = "episode_1.json") -> None:
     """Register episode 1's bound script in the Manifest — the only ledger of generated artifacts."""
     ArtifactManifest(ProjectArtifactManifestAdapter(project_path)).register(
         ArtifactKey.episode_script(1),
@@ -368,7 +365,7 @@ def seed_real_task_project(
     script_path.write_text(json.dumps(script_data, ensure_ascii=False), encoding="utf-8")
 
     if register_script:
-        _register_episode_script_artifact(project_path, script_file)
+        register_episode_script_artifact(project_path, script_file)
     if register_sheets:
         register_asset_sheet_claims(project_path)
     return pm, project_path

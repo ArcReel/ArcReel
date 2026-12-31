@@ -19,7 +19,6 @@ def test_collect_masks_db_password(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     with bind_app_data_dir(tmp_path):
         text = diag_mod.collect_diagnostics()
     db_line = next(line for line in text.splitlines() if line.startswith("Database URL:"))
-    assert "supersecretpassword" not in db_line
     # 精确匹配脱敏后的 URL：避免 substring 检查导致 CodeQL 误报 URL sanitization 不完整。
     assert db_line == "Database URL: postgresql+asyncpg://••••:••@db.example.com:5432/arcreel"
 
@@ -34,8 +33,6 @@ def test_collect_masks_db_query_secrets(monkeypatch: pytest.MonkeyPatch, tmp_pat
     with bind_app_data_dir(tmp_path):
         text = diag_mod.collect_diagnostics()
     db_line = next(line for line in text.splitlines() if line.startswith("Database URL:"))
-    assert "topsecret" not in db_line
-    assert "abc123" not in db_line
     assert (
         db_line
         == "Database URL: postgresql://host.example.com/arcreel?sslmode=require&password=%E2%80%A2%E2%80%A2&token=%E2%80%A2%E2%80%A2"
@@ -72,5 +69,13 @@ def test_collect_preserves_four_slash_sqlite_url_when_masking_query(
         text = diag_mod.collect_diagnostics()
     db_line = next(line for line in text.splitlines() if line.startswith("Database URL:"))
 
-    assert "secret123" not in db_line
     assert db_line == "Database URL: sqlite+aiosqlite:////var/lib/arcreel/arcreel.db?mode=ro&token=%E2%80%A2%E2%80%A2"
+
+
+def test_collect_omits_malformed_database_credentials(monkeypatch, tmp_path, caplog):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://arc:supersecret@host:invalidport/database")
+    with bind_app_data_dir(tmp_path), caplog.at_level("DEBUG", logger=diag_mod.__name__):
+        text = diag_mod.collect_diagnostics()
+    assert "Database URL: <unavailable" in text
+    assert "supersecret" not in text
+    assert "invalidport" not in caplog.text

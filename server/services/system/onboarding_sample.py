@@ -40,12 +40,28 @@ class _SampleCopy:
     title: str
     episode_title: str
     timeline_name: str
-    source_text: str
     character_name: str
     character_desc: str
     scene_name: str
     scene_desc: str
-    shots: tuple[dict[str, Any], ...]
+    shots: tuple[dict[str, str], ...]
+
+    @property
+    def source_text(self) -> str:
+        return "\n\n".join(shot["source_text"] for shot in self.shots)
+
+    def script_scenes(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "scene_id": f"E1S{index:02d}",
+                "duration_seconds": duration,
+                "characters_in_scene": [self.character_name],
+                "scenes": [self.scene_name],
+                "props": [],
+                **shot,
+            }
+            for index, (duration, shot) in enumerate(zip((4, 5, 5), self.shots, strict=True), start=1)
+        ]
 
 
 def _normalize_locale(locale: str | None) -> str:
@@ -65,44 +81,24 @@ def _sample_copy(locale: str) -> _SampleCopy:
             title="雨夜站台（示例）",
             episode_title="末班车前",
             timeline_name="主时间线",
-            source_text=(
-                "霓虹在湿漉漉的站台地面拖出细长倒影。林晚站在检票口旁，手里攥着一张已经泛白的车票。\n\n"
-                "广播响起，末班列车还有三分钟进站。她抬头看向雨幕尽头，轻声自语：「这次，我不会再迟到了。」\n\n"
-                "远处的轨道亮起两束暖白车灯，雨丝在光束中化作银线，列车缓缓停靠在站台边缘。"
-            ),
             character_name=character,
             character_desc="二十四岁年轻女性，短黑发配深青色风衣，眼神沉静坚定，手握旧车票。",
             scene_name=scene,
             scene_desc="深夜细雨中的老式城郊站台，暖黄站灯与青色霓虹交错，湿润石板映出倒影。",
             shots=(
                 {
-                    "scene_id": "E1S01",
-                    "duration_seconds": 4,
-                    "characters_in_scene": [character],
-                    "scenes": [scene],
-                    "props": [],
                     "scene_description": "中景，林晚站在雨夜站台灯下，低头凝视掌心旧车票。",
                     "source_text": "霓虹在湿漉漉的站台地面拖出细长倒影。林晚站在检票口旁，手里攥着一张已经泛白的车票。",
                     "image_prompt": "动画电影质感，雨夜老式站台，短黑发穿深青风衣的年轻女性林晚低头看车票，湿润地面映出暖灯与青色霓虹",
                     "video_prompt": f'细雨轻轻斜落，镜头缓慢推近林晚手中的车票，站台暖灯在雨雾中微微闪烁 <say who="{character}">车票还在，时间也刚好。</say>',
                 },
                 {
-                    "scene_id": "E1S02",
-                    "duration_seconds": 5,
-                    "characters_in_scene": [character],
-                    "scenes": [scene],
-                    "props": [],
                     "scene_description": "近景特写，林晚抬眼望向轨道尽头，雨丝掠过侧脸，神色坚定。",
                     "source_text": "广播响起，末班列车还有三分钟进站。她抬头看向雨幕尽头，轻声自语：「这次，我不会再迟到了。」",
                     "image_prompt": "近景动画特写，林晚抬头望向雨幕深处，眼神清澈坚定，背景虚化的站台灯火与青色霓虹光斑",
                     "video_prompt": f'林晚缓缓抬起头，微风吹动发梢 <say who="{character}">这次，我不会再迟到了。</say> 远方灯光逐渐点亮她的瞳孔',
                 },
                 {
-                    "scene_id": "E1S03",
-                    "duration_seconds": 5,
-                    "characters_in_scene": [character],
-                    "scenes": [scene],
-                    "props": [],
                     "scene_description": "广角远景，末班列车顶灯刺破雨幕驶入站台，林晚迈步迎向车门。",
                     "source_text": "远处的轨道亮起两束暖白车灯，雨丝在光束中化作银线，列车缓缓停靠在站台边缘。",
                     "image_prompt": "电影感广角构图，雨夜站台尽头暖白列车头灯照亮银色雨丝，林晚站在站台边缘准备登车",
@@ -117,44 +113,24 @@ def _sample_copy(locale: str) -> _SampleCopy:
             title="Ночная платформа (пример)",
             episode_title="Перед последним поездом",
             timeline_name="Основной монтаж",
-            source_text=(
-                "Неоновый свет тянется по мокрому камню платформы. Линь Вань держит в ладони потёртый билет.\n\n"
-                "Объявление сообщает, что последний поезд прибудет через три минуты. Она смотрит в дождь: «На этот раз я не опоздаю.»\n\n"
-                "Вдали вспыхивают тёплые фары поезда, и состав плавно останавливается у края платформы."
-            ),
             character_name=character,
             character_desc="Молодая женщина с короткими тёмными волосами в тёмно-бирюзовом плаще, спокойный решительный взгляд.",
             scene_name=scene,
             scene_desc="Старая пригородная платформа под ночным дождём с тёплыми фонарями и отражениями на мокром камне.",
             shots=(
                 {
-                    "scene_id": "E1S01",
-                    "duration_seconds": 4,
-                    "characters_in_scene": [character],
-                    "scenes": [scene],
-                    "props": [],
                     "scene_description": "Средний план: Линь Вань под фонарём смотрит на старый билет.",
                     "source_text": "Неоновый свет тянется по мокрому камню платформы. Линь Вань держит в ладони потёртый билет.",
                     "image_prompt": "Кинематографичное аниме, дождливая ночная платформа, молодая женщина в бирюзовом плаще смотрит на билет",
                     "video_prompt": f'Камера мягко приближается к билету в руках под мелким дождём и тёплым светом фонарей <say who="{character}">Билет при мне, и времени как раз хватает.</say>',
                 },
                 {
-                    "scene_id": "E1S02",
-                    "duration_seconds": 5,
-                    "characters_in_scene": [character],
-                    "scenes": [scene],
-                    "props": [],
                     "scene_description": "Крупный план: Линь Вань поднимает взгляд к рельсам сквозь дождь.",
                     "source_text": "Объявление сообщает, что последний поезд прибудет через три минуты. Она смотрит в дождь: «На этот раз я не опоздаю.»",
                     "image_prompt": "Крупный план в стиле аниме, Линь Вань смотрит в дождь с твёрдым взглядом, мягкое боке фонарей",
                     "video_prompt": f'Линь Вань поднимает глаза, ветер колышет волосы <say who="{character}">На этот раз я не опоздаю.</say> Вдалеке загораются фары поезда',
                 },
                 {
-                    "scene_id": "E1S03",
-                    "duration_seconds": 5,
-                    "characters_in_scene": [character],
-                    "scenes": [scene],
-                    "props": [],
                     "scene_description": "Общий план: тёплые фары последнего поезда прорезают дождь у края платформы.",
                     "source_text": "Вдали вспыхивают тёплые фары поезда, и состав плавно останавливается у края платформы.",
                     "image_prompt": "Широкий кинематографичный кадр, поезд с тёплыми фарами прибывает на дождливую ночную платформу",
@@ -169,44 +145,24 @@ def _sample_copy(locale: str) -> _SampleCopy:
             title="Sân ga đêm mưa (mẫu)",
             episode_title="Trước chuyến tàu cuối",
             timeline_name="Bản dựng chính",
-            source_text=(
-                "Ánh đèn neon trải dài trên nền đá ướt của sân ga. Lâm Vãn nắm chặt tấm vé cũ trong tay.\n\n"
-                "Loa thông báo chuyến tàu cuối sẽ vào ga sau ba phút. Cô ngước nhìn màn mưa: «Lần này mình sẽ không trễ nữa.»\n\n"
-                "Hai luồng đèn pha ấm áp rọi qua làn mưa bạc khi đoàn tàu từ từ dừng lại bên mép sân ga."
-            ),
             character_name=character,
             character_desc="Cô gái trẻ tóc ngắn đen, mặc áo khoác xanh cổ vịt trầm, ánh mắt điềm tĩnh và kiên định.",
             scene_name=scene,
             scene_desc="Sân ga ngoại ô cổ dưới cơn mưa đêm, đèn vàng ấm hòa cùng ánh neon phản chiếu trên mặt đá ướt.",
             shots=(
                 {
-                    "scene_id": "E1S01",
-                    "duration_seconds": 4,
-                    "characters_in_scene": [character],
-                    "scenes": [scene],
-                    "props": [],
                     "scene_description": "Trung cảnh: Lâm Vãn đứng dưới đèn sân ga, cúi nhìn tấm vé cũ.",
                     "source_text": "Ánh đèn neon trải dài trên nền đá ướt của sân ga. Lâm Vãn nắm chặt tấm vé cũ trong tay.",
                     "image_prompt": "Phong cách anime điện ảnh, sân ga đêm mưa, cô gái mặc áo khoác xanh đậm nhìn tấm vé dưới đèn vàng",
                     "video_prompt": f'Mưa nhẹ rơi chéo, máy quay tiến chậm vào tấm vé trên tay Lâm Vãn dưới ánh đèn sân ga <say who="{character}">Tấm vé vẫn còn, vừa kịp giờ.</say>',
                 },
                 {
-                    "scene_id": "E1S02",
-                    "duration_seconds": 5,
-                    "characters_in_scene": [character],
-                    "scenes": [scene],
-                    "props": [],
                     "scene_description": "Cận cảnh: Lâm Vãn ngước mắt nhìn về phía đường ray qua làn mưa.",
                     "source_text": "Loa thông báo chuyến tàu cuối sẽ vào ga sau ba phút. Cô ngước nhìn màn mưa: «Lần này mình sẽ không trễ nữa.»",
                     "image_prompt": "Cận cảnh anime điện ảnh, Lâm Vãn ngước nhìn màn mưa với ánh mắt kiên định, ánh đèn ga mờ ảo phía sau",
                     "video_prompt": f'Lâm Vãn chậm rãi ngẩng đầu, gió khẽ lay tóc <say who="{character}">Lần này mình sẽ không trễ nữa.</say> Ánh đèn tàu từ xa rọi sáng đôi mắt',
                 },
                 {
-                    "scene_id": "E1S03",
-                    "duration_seconds": 5,
-                    "characters_in_scene": [character],
-                    "scenes": [scene],
-                    "props": [],
                     "scene_description": "Toàn cảnh: chuyến tàu cuối tiến vào sân ga trong ánh đèn pha ấm.",
                     "source_text": "Hai luồng đèn pha ấm áp rọi qua làn mưa bạc khi đoàn tàu từ từ dừng lại bên mép sân ga.",
                     "image_prompt": "Góc rộng điện ảnh, đèn pha tàu ấm áp chiếu sáng làn mưa bạc khi tàu tiến vào sân ga đêm",
@@ -220,44 +176,24 @@ def _sample_copy(locale: str) -> _SampleCopy:
         title="Rainy Platform (Sample)",
         episode_title="Before the Last Train",
         timeline_name="Main cut",
-        source_text=(
-            "Neon light stretches across the wet stone platform. Lin Wan holds a faded paper ticket by the gate.\n\n"
-            'An announcement calls the last train in three minutes. She looks down the tracks: "This time, I will not be late."\n\n'
-            "Twin warm headlights pierce the rain as the midnight train glides smoothly to a stop."
-        ),
         character_name=character,
         character_desc="Young woman in her mid-twenties with short dark hair and a deep teal coat, calm resolute gaze.",
         scene_name=scene,
         scene_desc="Quiet suburban train platform at midnight in light rain, warm station lamps reflecting on wet stone.",
         shots=(
             {
-                "scene_id": "E1S01",
-                "duration_seconds": 4,
-                "characters_in_scene": [character],
-                "scenes": [scene],
-                "props": [],
                 "scene_description": "Medium shot: Lin Wan stands under a warm station lamp looking down at her ticket.",
                 "source_text": "Neon light stretches across the wet stone platform. Lin Wan holds a faded paper ticket by the gate.",
                 "image_prompt": "Cinematic anime style, rainy midnight train platform, young woman in deep teal coat looking at a paper ticket under warm station lights",
                 "video_prompt": f'Gentle rain falls diagonally while the camera slowly pushes in on the ticket in Lin Wan\'s hand <say who="{character}">The ticket is still here, right on time.</say>',
             },
             {
-                "scene_id": "E1S02",
-                "duration_seconds": 5,
-                "characters_in_scene": [character],
-                "scenes": [scene],
-                "props": [],
                 "scene_description": "Close-up: Lin Wan lifts her gaze toward the tracks through drifting rain.",
                 "source_text": 'An announcement calls the last train in three minutes. She looks down the tracks: "This time, I will not be late."',
                 "image_prompt": "Cinematic anime close-up of Lin Wan looking into the rain with quiet resolve, soft station light bokeh behind her",
                 "video_prompt": f'Lin Wan raises her eyes as a cool breeze moves her hair <say who="{character}">This time, I will not be late.</say> Distant headlights brighten her gaze',
             },
             {
-                "scene_id": "E1S03",
-                "duration_seconds": 5,
-                "characters_in_scene": [character],
-                "scenes": [scene],
-                "props": [],
                 "scene_description": "Wide establishing shot: the midnight train glides into the rain-lit platform.",
                 "source_text": "Twin warm headlights pierce the rain as the midnight train glides smoothly to a stop.",
                 "image_prompt": "Wide cinematic anime shot, twin warm train headlights illuminating silver rain streaks as the train enters a quiet station",
@@ -357,7 +293,7 @@ async def ensure_onboarding_sample_project(
                     {
                         "episode": 1,
                         "title": copy.episode_title,
-                        "scenes": [dict(shot) for shot in copy.shots],
+                        "scenes": copy.script_scenes(),
                     },
                     project=project,
                     episode=1,

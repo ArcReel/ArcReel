@@ -272,6 +272,13 @@ async def _invalidate_backend_cache() -> None:
     invalidate_backend_cache()
 
 
+async def _commit_endpoint(session: AsyncSession, row: CustomEndpoint) -> CustomEndpointResponse:
+    await session.commit()
+    await _invalidate_backend_cache()
+    await session.refresh(row)
+    return endpoint_response(row, await endpoint_installation(session, row.id))
+
+
 @router.post("", status_code=201)
 async def create_endpoint(
     body: DefinitionBody,
@@ -295,10 +302,7 @@ async def create_endpoint(
         media_type=mirror.media_type,
         display_name=mirror.display_name,
     )
-    await session.commit()
-    await _invalidate_backend_cache()
-    await session.refresh(row)
-    return endpoint_response(row, await endpoint_installation(session, row.id))
+    return await _commit_endpoint(session, row)
 
 
 @router.get("")
@@ -392,10 +396,7 @@ async def update_endpoint(
             )
             .values(image_input_mode=None)
         )
-    await session.commit()
-    await _invalidate_backend_cache()
-    await session.refresh(row)
-    return endpoint_response(row, await endpoint_installation(session, row.id))
+    return await _commit_endpoint(session, row)
 
 
 async def _check_kind_change_keeps_attachments(

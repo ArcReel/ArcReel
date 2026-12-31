@@ -1,7 +1,4 @@
-"""Tests for execute_reference_video_task."""
-
 import asyncio
-import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, ClassVar
@@ -44,6 +41,7 @@ from tests.integration.server.services.tasks.generation_tasks_support import (
     mutate_script_json,
 )
 from tests.integration.server.services.tasks.reference_video_tasks_support import (
+    cancel_during_staging,
     register_asset_sheet,
     seed_real_ref_project,
 )
@@ -430,6 +428,7 @@ async def test_execute_reference_video_task_sends_reference_audio_in_prompt_orde
             "demo", "E1U1", {"script_file": "episode_1.json"}, user_id="u1", task_id="task-audio-evidence"
         )
 
+    assert list(frozen_speech_paths) == ["李四", "张三"]
     assert list(frozen_speech_paths.values()) == submitted_audio_paths
     assert all(
         ".arcreel/tasks/task-audio-evidence/provider_media/" in path.as_posix() for path in submitted_audio_paths
@@ -620,7 +619,6 @@ async def test_execute_reference_video_task_rechecks_sheet_right_before_submit(
     _pm, proj_dir = _setup_real_project(tmp_path, monkeypatch)
     task_id = f"task-race-{mutation}"
     await _seed_running_ref_tasks(task_id)
-    provider_submissions: list[str] = []
 
     async def _race_before_submit(**kwargs):
         if mutation == "delete_claim":
@@ -632,7 +630,6 @@ async def test_execute_reference_video_task_rechecks_sheet_right_before_submit(
         else:
             await asyncio.to_thread((proj_dir / "characters" / "张三.png").write_bytes, b"replacement-sheet")
         await kwargs["before_submit"]()
-        provider_submissions.append("submitted")
         raise AssertionError("provider submission must remain unreachable")
 
     generator = _RefVideoGenerator(proj_dir, on_generate=_race_before_submit)
@@ -643,7 +640,6 @@ async def test_execute_reference_video_task_rechecks_sheet_right_before_submit(
             "demo", "E1U1", {"script_file": "scripts/episode_1.json"}, user_id="u1", task_id=task_id
         )
 
-    assert provider_submissions == []
     assert (await _load_ref_checkpoint(task_id))[0] is None
 
 
@@ -668,13 +664,11 @@ async def test_execute_reference_video_task_freezes_duration_and_identity_at_sub
     mutate_script_json(proj_dir, lambda s: s["video_units"][0].__setitem__("duration_seconds", unit_duration))
     task_id = f"task-freeze-{unit_duration}"
     await _seed_running_ref_tasks(task_id)
-    events: list[str] = []
 
     async def _gen_checking_order(**kwargs):
         assert (await _load_ref_checkpoint(task_id))[0] is None
         await kwargs["before_submit"]()
         assert (await _load_ref_checkpoint(task_id))[0] is not None
-        events.extend(["checkpoint", "provider_submit"])
         out = proj_dir / "reference_videos" / "E1U1.mp4"
         await write_backend_output(out, b"\x00")
         return out, 1, None, None
@@ -703,7 +697,7 @@ async def test_execute_reference_video_task_freezes_duration_and_identity_at_sub
     assert checkpoint.generation_type == "r2v"
     assert checkpoint.duration_seconds == expected_duration
     assert payload == {"script_file": "scripts/episode_1.json"}
-    assert events == ["checkpoint", "provider_submit"]
+    assert [call["task_id"] for call in generator.calls] == [task_id]
 
 
 async def test_execute_reference_video_task_stages_actual_request_and_cleans_up_on_cancel_or_error(
@@ -715,7 +709,6 @@ async def test_execute_reference_video_task_stages_actual_request_and_cleans_up_
     tts_audio.parent.mkdir()
     tts_audio.write_bytes(b"narration-is-not-a-provider-input")
 
-    events: list[str] = []
     submitted: dict[str, Any] = {}
     submitted_visual_bases: dict[str, str] = {}
 
@@ -735,7 +728,6 @@ async def test_execute_reference_video_task_stages_actual_request_and_cleans_up_
         submitted_visual_bases[staged_task_ids.pop()] = kwargs["visual_basis_digest"]
         submitted["checkpoint_metadata"] = await kwargs["before_submit"]()
         assert (await _load_ref_checkpoint(kwargs["task_id"]))[0] is not None
-        events.extend(["checkpoint", "provider_submit"])
         out = proj_dir / "reference_videos" / "E1U1.mp4"
         await write_backend_output(out, b"paid-video")
         return out, 1, None, None
@@ -747,7 +739,6 @@ async def test_execute_reference_video_task_stages_actual_request_and_cleans_up_
     await rvt.execute_reference_video_task(
         "demo", "E1U1", {}, script_file="scripts/episode_1.json", user_id="u1", task_id="task-baseline"
     )
-    events.clear()
 
     result = await rvt.execute_reference_video_task(
         "demo",
@@ -764,7 +755,7 @@ async def test_execute_reference_video_task_stages_actual_request_and_cleans_up_
         stage_media_for_task=_edit_source_before_staging,
     )
 
-    assert events == ["checkpoint", "provider_submit"]
+    assert [call["task_id"] for call in generator.calls] == ["task-baseline", "task-submit"]
     assert result["resource_id"] == "E1U1"
     assert submitted_visual_bases["task-submit"] != submitted_visual_bases["task-baseline"]
     raw_submit, provider_submit = await _load_ref_checkpoint("task-submit")
@@ -803,35 +794,13 @@ async def test_execute_reference_video_task_stages_actual_request_and_cleans_up_
         )
     assert not (proj_dir / ".arcreel" / "tasks" / "task-cancel" / "provider_media").exists()
 
-    # Cancel mid-staging cleans up staged media.
-    real_stage_provider_media = rvt.stage_provider_media
-    staging_started = threading.Event()
-    release_staging = threading.Event()
-    staging_finished = threading.Event()
-
-    def _delayed_stage(*args, **kwargs):
-        try:
-            staged = real_stage_provider_media(*args, **kwargs)
-            staging_started.set()
-            release_staging.wait(timeout=5)
-            return staged
-        finally:
-            staging_finished.set()
-
-    monkeypatch.setattr(rvt, "stage_provider_media", _delayed_stage)
-    staging_task = asyncio.create_task(
+    await cancel_during_staging(
+        monkeypatch,
         rvt.execute_reference_video_task(
             "demo", "E1U1", {}, script_file="scripts/episode_1.json", user_id="u1", task_id="task-cancel-during-staging"
-        )
+        ),
     )
-    assert await asyncio.to_thread(staging_started.wait, 5)
-    staging_task.cancel()
-    release_staging.set()
-    with pytest.raises(asyncio.CancelledError):
-        await asyncio.wait_for(staging_task, timeout=5)
-    assert await asyncio.to_thread(staging_finished.wait, 5)
     assert not (proj_dir / ".arcreel" / "tasks" / "task-cancel-during-staging" / "provider_media").exists()
-    monkeypatch.setattr(rvt, "stage_provider_media", real_stage_provider_media)
 
     # Checkpoint construction failure aborts before provider submit and cleans up staged media.
     async def _invoke_rejected_checkpoint(**kwargs):

@@ -50,11 +50,6 @@ def _project_with_derivative_product_and_previous(tmp_path):
     return pm, project_path
 
 
-def _patch(monkeypatch, pm, generator):
-    use_project_manager(monkeypatch, pm)
-    use_generation_context(monkeypatch, fake_resolve_ctx(generator))
-
-
 async def test_every_gap_is_reported_before_the_provider_is_resolved(tmp_path, monkeypatch):
     pm, project_path = _project_with_derivative_product_and_previous(tmp_path)
     mutate_script_json(project_path, lambda s: s["shots"][1].__setitem__("characters_in_shot", ["Alice/劲装", "Bob"]))
@@ -62,7 +57,7 @@ async def test_every_gap_is_reported_before_the_provider_is_resolved(tmp_path, m
     (project_path / DERIVATIVE_SHEET).unlink()
     lane_requests: list[dict] = []
     generator = FakeGenerator(project_path)
-    _patch(monkeypatch, pm, generator)
+    use_project_manager(monkeypatch, pm)
     use_generation_context(monkeypatch, fake_resolve_ctx(generator, seen_lane_requests=lane_requests))
 
     with pytest.raises(BadRequestError) as refused:

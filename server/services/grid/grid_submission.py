@@ -735,10 +735,7 @@ class _Planner:
         *,
         missing_only: bool,
     ) -> None:
-        if not report_ids:
-            self._append(index, chunk, layout, report_ids, GridChunkAction.SKIPPED)
-            return
-        scene_ids = tuple(self._id(item) for item in chunk)
+        scene_ids = report_ids
         for record in self._in_flight:
             if tuple(record.scene_ids) == scene_ids:
                 self._append(index, chunk, layout, report_ids, GridChunkAction.IN_FLIGHT, record)

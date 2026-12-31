@@ -12,6 +12,7 @@ from lib.db import get_async_session
 from lib.db.models.task import Task
 from lib.project.project_manager import ProjectManager
 from server.http.auth import CurrentUserInfo, get_current_user
+from server.routers.projects import projects
 from server.routers.system import onboarding
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import use_project_manager
@@ -33,6 +34,7 @@ def _make_app(session_factory) -> FastAPI:
 @pytest_asyncio.fixture
 async def onboarding_client(db_factory):
     app = _make_app(db_factory)
+    app.include_router(projects.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -49,7 +51,6 @@ async def unauth_client(db_factory, monkeypatch):
         yield client
 
 
-@pytest.mark.asyncio
 async def test_onboarding_status_mark_seen_idempotent_and_isolated_persistence(onboarding_client, db_factory) -> None:
     async with db_factory() as session:
         before = await ConfigService(session).get_all_settings()
@@ -74,13 +75,11 @@ async def test_onboarding_status_mark_seen_idempotent_and_isolated_persistence(o
     assert {k: v for k, v in after.items() if k != onboarding.ONBOARDING_SEEN_KEY} == before
 
 
-@pytest.mark.asyncio
 async def test_onboarding_routes_reject_unauthenticated(unauth_client) -> None:
     assert (await unauth_client.get("/api/v1/onboarding/status")).status_code == 401
     assert (await unauth_client.post("/api/v1/onboarding/seen")).status_code == 401
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("kwargs", "expected_action"),
     [
@@ -89,26 +88,15 @@ async def test_onboarding_routes_reject_unauthenticated(unauth_client) -> None:
         ({"json": {"action": "skipped"}}, "skipped"),
     ],
 )
-async def test_onboarding_seen_records_exit_action_once(onboarding_client, kwargs, expected_action) -> None:
-    from lib.telemetry.client import telemetry
-
-    telemetry._enabled = True
-    telemetry._queue.clear()
-    try:
-        resp = await onboarding_client.post("/api/v1/onboarding/seen", **kwargs)
-        assert resp.status_code == 200
-        assert (
-            await onboarding_client.post("/api/v1/onboarding/seen", json={"action": "completed"})
-        ).status_code == 200
-        assert [e["properties"]["exit_action"] for e in telemetry._queue if e["event"] == "onboarding_closed"] == [
-            expected_action
-        ]
-    finally:
-        telemetry._queue.clear()
-        telemetry._enabled = False
+async def test_onboarding_seen_records_exit_action_once(
+    onboarding_client, telemetry_events, kwargs, expected_action
+) -> None:
+    resp = await onboarding_client.post("/api/v1/onboarding/seen", **kwargs)
+    assert resp.status_code == 200
+    assert (await onboarding_client.post("/api/v1/onboarding/seen", json={"action": "completed"})).status_code == 200
+    assert [event["exit_action"] for event in telemetry_events("onboarding_closed")] == [expected_action]
 
 
-@pytest.mark.asyncio
 async def test_new_onboarding_routes_reject_unauthenticated(unauth_client) -> None:
     assert (await unauth_client.get("/api/v1/onboarding/progress")).status_code == 401
     assert (await unauth_client.post("/api/v1/onboarding/event", json={"event": "exposed"})).status_code == 401
@@ -116,7 +104,6 @@ async def test_new_onboarding_routes_reject_unauthenticated(unauth_client) -> No
     assert (await unauth_client.post("/api/v1/external-link/event")).status_code == 401
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "body",
     [
@@ -131,33 +118,27 @@ async def test_onboarding_event_rejects_invalid_payloads(onboarding_client, body
     assert (await onboarding_client.post("/api/v1/onboarding/event", json=body)).status_code == 422
 
 
-@pytest.mark.asyncio
+@pytest.mark.usefixtures("telemetry_events")
 async def test_onboarding_event_records_exposure_and_milestones_once(onboarding_client) -> None:
     from lib.telemetry.client import telemetry
 
-    telemetry._enabled = True
-    telemetry._queue.clear()
-    try:
-        for body in [
-            {"event": "exposed"},
-            {"event": "exposed"},
-            {"event": "step_started", "step": "provider"},
-            {"event": "step_started", "step": "provider"},
-            {"event": "step_completed", "step": "provider"},
-            {"event": "step_completed", "step": "provider"},
-            {"event": "step_completed", "step": "agent"},
-        ]:
-            assert (await onboarding_client.post("/api/v1/onboarding/event", json=body)).status_code == 204
-        assert [(e["event"], e["properties"].get("step")) for e in telemetry._queue] == [
-            ("onboarding_exposed", None),
-            ("onboarding_step_started", "provider"),
-            ("onboarding_step_started", "provider"),
-            ("onboarding_step_completed", "provider"),
-            ("onboarding_step_completed", "agent"),
-        ]
-    finally:
-        telemetry._queue.clear()
-        telemetry._enabled = False
+    for body in [
+        {"event": "exposed"},
+        {"event": "exposed"},
+        {"event": "step_started", "step": "provider"},
+        {"event": "step_started", "step": "provider"},
+        {"event": "step_completed", "step": "provider"},
+        {"event": "step_completed", "step": "provider"},
+        {"event": "step_completed", "step": "agent"},
+    ]:
+        assert (await onboarding_client.post("/api/v1/onboarding/event", json=body)).status_code == 204
+    assert [(e["event"], e["properties"].get("step")) for e in telemetry._queue] == [
+        ("onboarding_exposed", None),
+        ("onboarding_step_started", "provider"),
+        ("onboarding_step_started", "provider"),
+        ("onboarding_step_completed", "provider"),
+        ("onboarding_step_completed", "agent"),
+    ]
 
 
 @pytest.fixture
@@ -167,45 +148,38 @@ def project_manager(tmp_path, monkeypatch, bound_db_factory):
     return pm
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("locale", ["zh", "en", "ru", "vi"])
+@pytest.mark.usefixtures("telemetry_events")
 async def test_sample_project_seeds_valid_editable_project_and_preserves_edits(
     onboarding_client, project_manager, locale
 ) -> None:
     from lib.telemetry.client import telemetry
 
-    telemetry._enabled = True
-    telemetry._queue.clear()
-    try:
-        first = await onboarding_client.post("/api/v1/onboarding/sample-project", json={"locale": locale})
-        assert first.status_code == 200, first.text
-        name = first.json()["name"]
-        assert first.json()["created"] is True
-        project = project_manager.load_project(name)
-        assert project["content_mode"] == "drama"
-        assert project["is_onboarding_sample"] is True
-        script_file = project["episodes"][0]["script_file"].removeprefix("scripts/")
-        script = project_manager.load_script(name, script_file)
-        assert len(script["scenes"]) == 3
-        assert all(scene["generated_assets"]["storyboard_image"] for scene in script["scenes"])
+    first = await onboarding_client.post("/api/v1/onboarding/sample-project", json={"locale": locale})
+    assert first.status_code == 200, first.text
+    name = first.json()["name"]
+    assert first.json()["created"] is True
+    project = project_manager.load_project(name)
+    assert project["content_mode"] == "drama"
+    assert project["is_onboarding_sample"] is True
+    script_file = project["episodes"][0]["script_file"].removeprefix("scripts/")
+    script = project_manager.load_script(name, script_file)
+    assert len(script["scenes"]) == 3
+    assert all(scene["generated_assets"]["storyboard_image"] for scene in script["scenes"])
 
-        assert "<say " in script["scenes"][0]["video_prompt"]
-        speaker = next(iter(project["characters"]))
-        script["scenes"][0]["video_prompt"] = f'慢推镜头 <say who="{speaker}">Edited sample line</say>'
-        project_manager.save_script(name, script, script_file)
+    assert "<say " in script["scenes"][0]["video_prompt"]
+    speaker = next(iter(project["characters"]))
+    script["scenes"][0]["video_prompt"] = f'慢推镜头 <say who="{speaker}">Edited sample line</say>'
+    project_manager.save_script(name, script, script_file)
 
-        again = await onboarding_client.post("/api/v1/onboarding/sample-project", json={"locale": locale})
-        assert again.json() == {"name": name, "created": False}
-        assert project_manager.list_projects() == [name]
-        reloaded = project_manager.load_script(name, script_file)
-        assert reloaded["scenes"][0]["video_prompt"] == f'慢推镜头 <say who="{speaker}">Edited sample line</say>'
-        assert [e["event"] for e in telemetry._queue] == ["onboarding_sample_opened", "onboarding_sample_opened"]
-    finally:
-        telemetry._queue.clear()
-        telemetry._enabled = False
+    again = await onboarding_client.post("/api/v1/onboarding/sample-project", json={"locale": locale})
+    assert again.json() == {"name": name, "created": False}
+    assert project_manager.list_projects() == [name]
+    reloaded = project_manager.load_script(name, script_file)
+    assert reloaded["scenes"][0]["video_prompt"] == f'慢推镜头 <say who="{speaker}">Edited sample line</say>'
+    assert [e["event"] for e in telemetry._queue] == ["onboarding_sample_opened", "onboarding_sample_opened"]
 
 
-@pytest.mark.asyncio
 async def test_sample_project_name_collision_and_delete_recreate_stay_isolated(
     onboarding_client, project_manager
 ) -> None:
@@ -223,8 +197,18 @@ async def test_sample_project_name_collision_and_delete_recreate_stay_isolated(
         "first_creation": False,
     }
 
+    deleted = await onboarding_client.delete("/api/v1/projects/arcreel-sample-2")
+    assert deleted.status_code == 200, deleted.text
+    assert project_manager.list_projects() == ["arcreel-sample"]
+    after_delete = await onboarding_client.get("/api/v1/onboarding/progress")
+    assert after_delete.json() == {**progress.json(), "sample_project": None}
 
-@pytest.mark.asyncio
+    recreated = await onboarding_client.post("/api/v1/onboarding/sample-project", json={"locale": "zh"})
+    assert recreated.status_code == 200, recreated.text
+    assert recreated.json() == created.json()
+    assert (await onboarding_client.get("/api/v1/onboarding/progress")).json() == progress.json()
+
+
 async def test_progress_excludes_sample_and_counts_qualifying_creative_action(
     onboarding_client, project_manager, db_factory
 ) -> None:
@@ -291,13 +275,10 @@ def _task(task_id: str, project_name: str, *, task_type: str = "storyboard") -> 
         ("tenant.workers.dev", "paas:workers.dev"),
     ],
 )
-async def test_external_links_report_only_normalized_destinations(onboarding_client, monkeypatch, host, expected):
-    from collections import deque
-
+@pytest.mark.usefixtures("telemetry_events")
+async def test_external_links_report_only_normalized_destinations(onboarding_client, host, expected):
     from lib.telemetry.client import telemetry
 
-    monkeypatch.setattr(telemetry, "_enabled", True)
-    monkeypatch.setattr(telemetry, "_queue", deque())
     body = {"category": "docs", "target_host": host, "surface": "onboarding"}
     assert (await onboarding_client.post("/api/v1/external-link/event", json=body)).status_code == 204
     [event] = telemetry._queue
@@ -323,28 +304,23 @@ async def test_external_links_report_only_normalized_destinations(onboarding_cli
         {"target_host": "sk-0123456789abcdef.org"},
     ],
 )
-async def test_external_link_payload_rejects_private_data(onboarding_client, invalid, monkeypatch):
-    from collections import deque
-
+@pytest.mark.usefixtures("telemetry_events")
+async def test_external_link_payload_rejects_private_data(onboarding_client, invalid):
     from lib.telemetry.client import telemetry
 
-    monkeypatch.setattr(telemetry, "_enabled", True)
-    monkeypatch.setattr(telemetry, "_queue", deque())
     body = {"category": "provider_site", "target_host": "example.org", "surface": "settings", **invalid}
     assert (await onboarding_client.post("/api/v1/external-link/event", json=body)).status_code == 422
     assert not telemetry._queue
 
 
 @pytest.mark.parametrize("override", [{"DO_NOT_TRACK": "1"}, {"ARCREEL_OFFICIAL_SERVICE_URL": ""}])
+@pytest.mark.usefixtures("telemetry_events")
 async def test_disabled_telemetry_drops_funnel_events(onboarding_client, monkeypatch, override):
-    from collections import deque
-
     from lib.telemetry.client import telemetry
     from lib.telemetry.config import is_telemetry_enabled
     from lib.telemetry.project_events import record_project_event
 
     monkeypatch.setattr(telemetry, "_enabled", is_telemetry_enabled({"ARCREEL_TELEMETRY_FORCE": "1", **override}))
-    monkeypatch.setattr(telemetry, "_queue", deque())
     body = {"category": "community", "target_host": "github.com", "surface": "settings"}
     assert (await onboarding_client.post("/api/v1/external-link/event", json=body)).status_code == 204
     await record_project_event("timeline_created", "demo", source="mcp", creation_method="copy")

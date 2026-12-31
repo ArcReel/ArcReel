@@ -83,7 +83,7 @@ from lib.market.official_service import get_official_service_gateway
 from lib.material.maintenance import start_material_maintenance
 from lib.project.project_migrations import cleanup_stale_backups, run_project_migrations
 from lib.project.project_schema import project_dir_has_supported_schema
-from lib.script.source_loader.migration import migrate_project_source_encoding, migrate_project_source_encoding_once
+from lib.script.source_loader.migration import migrate_project_source_encoding_once
 from lib.telemetry.client import telemetry
 from server.http.auth import ensure_auth_password, ensure_token_secret, get_current_user, warn_if_auth_disabled
 from server.http.cors_config import resolve_cors_policy
@@ -94,6 +94,7 @@ from server.http.dependencies import (
     require_valid_project_name,
 )
 from server.http.error_handlers import register_error_handlers
+from server.http.negotiation import accepts_gzip
 from server.http.shutdown import ShutdownController
 from server.mcp.remote_mcp import mount_remote_mcp, notify_tools_changed, remote_mcp_host
 from server.mcp.session_mcp import SessionMCPLoopbackServer, session_mcp_host, session_mcp_registry
@@ -246,8 +247,6 @@ class _StartupMaintenance:
                     stop_event=self._stop_event,
                     pass_stop_event=False,
                 )
-            except asyncio.CancelledError:
-                raise
             except Exception:
                 logger.warning("后台 ffmpeg 自检失败（非致命）", exc_info=True)
 
@@ -264,8 +263,6 @@ class _StartupMaintenance:
                 )
                 if not self._stop_event.is_set():
                     _log_profile_sync_outcome(stats)
-            except asyncio.CancelledError:
-                raise
             except Exception:
                 logger.warning("后台 agent_runtime profile 物化失败（非致命）", exc_info=True)
 
@@ -280,8 +277,6 @@ class _StartupMaintenance:
                     7,
                     stop_event=self._stop_event,
                 )
-            except asyncio.CancelledError:
-                raise
             except Exception:
                 logger.warning("后台清理过期迁移备份失败（非致命）", exc_info=True)
 
@@ -299,29 +294,21 @@ class _StartupMaintenance:
         self._task = None
 
 
-async def _migrate_source_encoding_on_startup(
-    projects_dir: Path,
-    *,
-    migrate_source_encoding: Callable[[Path], Any] | None = None,
-) -> dict[str, dict]:
+async def _migrate_source_encoding_on_startup(projects_dir: Path) -> dict[str, dict]:
     """对每个项目执行幂等编码迁移。失败被捕获并写日志，不阻塞启动。"""
     summary: dict[str, dict] = {}
-    migrate = migrate_source_encoding or migrate_project_source_encoding
     if not projects_dir.exists():  # noqa: ASYNC240 -- 启动期一次性存在性检查，本地元数据
         return summary
 
     for project_dir in list_project_dirs(projects_dir):
         if not project_dir_has_supported_schema(project_dir):
             continue
-        summary[project_dir.name] = await asyncio.to_thread(
-            migrate_project_source_encoding_once, project_dir, migrate=migrate
-        )
+        summary[project_dir.name] = await asyncio.to_thread(migrate_project_source_encoding_once, project_dir)
     return summary
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-    """应用生命周期管理"""
     shutdown = ShutdownController()
     app.state.shutdown_controller = shutdown
     reads = RequestCoalescer(asyncio.get_running_loop())
@@ -508,7 +495,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
         assistant.assistant_service.session_manager.set_activity_listener(None)
         from server.agent_runtime.cli_manager import cleanup_windows_pi, get_cli_lifecycle_manager
 
-        results = []
+        errors: list[BaseException] = []
         for stop in (
             worker.stop,
             assistant.assistant_service.shutdown,
@@ -519,7 +506,7 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
             try:
                 await stop()
             except BaseException as exc:
-                results.append(exc)
+                errors.append(exc)
         assistant.assistant_service.wakeup_coordinator.post_evaluation = None
         register_active_generation_worker(None)
 
@@ -528,7 +515,6 @@ async def _running_app(app: FastAPI, shutdown: ShutdownController) -> AsyncGener
 
         shutdown_prepared_exports()
         await shutdown_trial_runs()
-        errors = [result for result in results if isinstance(result, BaseException)]
         if sys.platform == "win32" and not errors:
             await cleanup_windows_pi(layout, async_session_factory)
         await telemetry.stop()
@@ -946,7 +932,7 @@ class ResponseCompressionMiddleware:
             await self.app(scope, receive, send)
             return
         responder: ASGIApp
-        if "gzip" in Headers(scope=scope).get("accept-encoding", ""):
+        if accepts_gzip(Headers(scope=scope).getlist("accept-encoding")):
             responder = GZipResponder(self.app, minimum_size=500, compresslevel=6)
         else:
             responder = IdentityResponder(self.app, minimum_size=500)

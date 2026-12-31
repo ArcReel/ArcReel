@@ -9,13 +9,6 @@ from fastapi import HTTPException
 import server.http.auth as auth_module
 
 
-@pytest.fixture(autouse=True)
-def isolated_auth_env():
-    """Bind a fresh auth runtime per test so env tweaks take effect cleanly."""
-    with auth_module.bind_auth_runtime():
-        yield
-
-
 class TestIsAuthEnabled:
     """``is_auth_enabled()`` 解析 AUTH_ENABLED env 值。"""
 
@@ -68,7 +61,6 @@ class TestEnsureAuthPasswordKillSwitch:
         env.pop("AUTH_PASSWORD", None)
         with patch.dict(os.environ, env, clear=True):
             result = auth_module.ensure_auth_password(env_path=str(env_file))
-        assert result != ""
         assert len(result) == 16
 
 
@@ -110,8 +102,6 @@ class TestVerifyDownloadTokenKillSwitch:
 
 
 class TestGetCurrentUserKillSwitch:
-    """这些 dep 函数是 async；用 asyncio.run 直接调用。"""
-
     @pytest.mark.asyncio
     async def test_disabled_returns_anonymous_admin_without_token(self):
         with patch.dict(os.environ, {"AUTH_ENABLED": "false"}):

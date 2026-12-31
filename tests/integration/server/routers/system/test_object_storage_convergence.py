@@ -7,7 +7,6 @@
 import asyncio
 import errno
 import hashlib
-import io
 import json
 import os
 from collections.abc import Generator, Sequence
@@ -16,11 +15,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from botocore.exceptions import EndpointConnectionError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.artifacts.version_manager import VersionManager
 from lib.asset_library import ingest
@@ -67,11 +65,7 @@ from server.routers.projects import file_view, files, project_trash, versions
 from server.routers.system import object_storage
 from server.services.project import project_retirement
 from tests.auth_deps import AUTH_DEPENDENCIES
-from tests.fakes import (
-    bind_session_factory,
-    s3_client_error,
-    use_object_storage_sdk,
-)
+from tests.integration.s3_support import MemoryS3, use_memory_s3
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 from tests.integration.server.routers.storage_support import storage_projects
 
@@ -97,81 +91,20 @@ NEW_CONN = {
 }
 
 
-class MemoryS3:
-    """多桶内存 S3 替身，支持按桶/操作/key 注入故障并记录调用轨迹。"""
-
-    def __init__(self) -> None:
-        self.objects: dict[tuple[str, str], bytes] = {}
-        self.calls: list[tuple[str, str, str]] = []
-        self.fail_ops: set[str] = set()
-        self.denied_get_keys: set[str] = set()
-        self.fail_get_keys: set[str] = set()
-        self.unreachable_buckets: set[str] = set()
-        self.unreachable_get_keys: set[str] = set()
-
-    def _record(self, op: str, bucket: str, key: str) -> None:
-        self.calls.append((op, bucket, key))
-        if bucket in self.unreachable_buckets or (op == "get" and key in self.unreachable_get_keys):
-            raise EndpointConnectionError(endpoint_url=f"https://{bucket}.unreachable.invalid")
-        if op in self.fail_ops or (op == "get" and key in self.fail_get_keys):
-            raise s3_client_error(503, "ServiceUnavailable", f"injected {op} failure")
-
-    def head_bucket(self, *, Bucket: str):
-        self._record("head_bucket", Bucket, "")
-        return {}
-
-    def put_object(self, *, Bucket: str, Key: str, Body: bytes, ContentType: str | None = None):
-        self._record("put", Bucket, Key)
-        self.objects[(Bucket, Key)] = Body
-        return {"ETag": '"etag"'}
-
-    def head_object(self, *, Bucket: str, Key: str):
-        self._record("head", Bucket, Key)
-        if (Bucket, Key) not in self.objects:
-            raise s3_client_error(404, "NoSuchKey")
-        return {"ContentLength": len(self.objects[(Bucket, Key)]), "ETag": '"etag"', "ContentType": None}
-
-    def get_object(self, *, Bucket: str, Key: str):
-        self._record("get", Bucket, Key)
-        if Key in self.denied_get_keys:
-            raise s3_client_error(403, "AccessDenied")
-        if (Bucket, Key) not in self.objects:
-            raise s3_client_error(404, "NoSuchKey")
-        return {"Body": io.BytesIO(self.objects[(Bucket, Key)])}
-
-    def delete_object(self, *, Bucket: str, Key: str):
-        self._record("delete", Bucket, Key)
-        self.objects.pop((Bucket, Key), None)
-        return {}
-
-    def generate_presigned_url(self, client_method: str, *, Params: dict[str, Any], ExpiresIn: int) -> str:
-        self._record("presign", Params["Bucket"], Params["Key"])
-        return f"https://{Params['Bucket']}.example/{Params['Key']}?expires={ExpiresIn}"
-
-
 @pytest.fixture
-def s3(monkeypatch) -> MemoryS3:
-    memory = MemoryS3()
-    use_object_storage_sdk(monkeypatch, lambda _config: memory)
-    return memory
-
-
-@pytest.fixture
-def convergence_sessions(db_engine: AsyncEngine, monkeypatch) -> async_sessionmaker[AsyncSession]:
-    factory = async_sessionmaker(db_engine, expire_on_commit=False)
-    bind_session_factory(monkeypatch, factory)
-    return factory
+def s3(monkeypatch: pytest.MonkeyPatch) -> MemoryS3:
+    return use_memory_s3(monkeypatch, store_content_type=False, record_presign_method=False)
 
 
 convergence_pm = pytest.fixture(storage_projects)
 
 
 @pytest.fixture
-def convergence_api(convergence_sessions, convergence_pm) -> Generator[TestClient]:
+def convergence_api(bound_db_factory, convergence_pm) -> Generator[TestClient]:
     app = FastAPI()
 
     async def _session():
-        async with convergence_sessions() as session:
+        async with bound_db_factory() as session:
             yield session
 
     app.dependency_overrides[get_async_session] = _session
@@ -196,15 +129,7 @@ def convergence_api(convergence_sessions, convergence_pm) -> Generator[TestClien
 
 async def _enable_remote(sessions: async_sessionmaker[AsyncSession]) -> int:
     async with sessions() as session:
-        conn = await ObjectStorageConnectionRepository(session).save(
-            kind="s3",
-            region=OLD_CONN["region"],
-            endpoint=OLD_CONN["endpoint"],
-            bucket=OLD_CONN["bucket"],
-            addressing_style="virtual",
-            access_key_id=OLD_CONN["access_key_id"],
-            secret_access_key=OLD_CONN["secret_access_key"],
-        )
+        conn = await ObjectStorageConnectionRepository(session).save(**OLD_CONN)
         await SystemSettingRepository(session).set(MATERIAL_STORAGE_TARGET_SETTING, "object_storage")
         await session.commit()
         return conn.id
@@ -228,20 +153,17 @@ def _cleanup_cache(api: TestClient) -> dict[str, int]:
 def _character_versions(pm: ProjectManager, project_name: str = "demo", name: str = "Alice") -> list[dict[str, Any]]:
     project_dir = pm.get_project_path(project_name)
     manager = VersionManager(project_dir)
-    if manager.sqlite.is_enabled():
-        return manager.resource_records([("characters", name)])["characters"][name]["versions"]
-    data = json.loads(manager.versions_file.read_text(encoding="utf-8"))
-    return data["characters"][name]["versions"]
+    return manager.resource_records([("characters", name)])["characters"][name]["versions"]
 
 
 async def test_multi_holder_convergence_switch_localizes_active_trash_tombstone_and_global_derivatives(
     convergence_api: TestClient,
-    convergence_sessions: async_sessionmaker[AsyncSession],
+    bound_db_factory: async_sessionmaker[AsyncSession],
     convergence_pm: ProjectManager,
     s3: MemoryS3,
 ):
     """同一正式对象及独立对象跨活跃项目、三类回收站、同名重建前的物理墓碑与全局资产+衍生图，全部收敛回本地并原子切换新桶。"""
-    api, sessions, pm = convergence_api, convergence_sessions, convergence_pm
+    api, sessions, pm = convergence_api, bound_db_factory, convergence_pm
     old_conn_id = await _enable_remote(sessions)
 
     shared_bytes = solid_png_bytes((20, 120, 220), size=(64, 64))
@@ -252,7 +174,8 @@ async def test_multi_holder_convergence_switch_localizes_active_trash_tombstone_
 
     _upload_character(api, trash_ver_bytes, "demo", "Alice")
     _upload_character(api, shared_bytes, "demo", "Alice")
-    v1_file = _character_versions(pm, "demo", "Alice")[0]["file"]
+    first, latest = _character_versions(pm, "demo", "Alice")
+    v1_file = first["file"]
     del_ver = api.delete("/api/v1/projects/demo/file-view", params={"path": v1_file})
     assert del_ver.status_code == 200, del_ver.text
 
@@ -393,7 +316,10 @@ async def test_multi_holder_convergence_switch_localizes_active_trash_tombstone_
 
     _cleanup_cache(api)
     assert (demo_dir / "characters" / "Alice.png").read_bytes() == shared_bytes
-    assert all("storage" not in v for v in _character_versions(pm, "demo", "Alice"))
+    [retained] = _character_versions(pm, "demo", "Alice")
+    assert retained["version"] == latest["version"]
+    assert retained["file"] == latest["file"]
+    assert "storage" not in retained
     assert api.get("/api/v1/files/demo/characters/Alice.png").content == shared_bytes
 
     assert (tombstone_dir / "characters" / "Alice.png").read_bytes() == shared_bytes
@@ -422,12 +348,12 @@ async def test_multi_holder_convergence_switch_localizes_active_trash_tombstone_
 
 async def test_interrupted_convergence_blocks_writes_allows_key_rotation_and_supports_retry_and_cancel(
     convergence_api: TestClient,
-    convergence_sessions: async_sessionmaker[AsyncSession],
+    bound_db_factory: async_sessionmaker[AsyncSession],
     convergence_pm: ProjectManager,
     s3: MemoryS3,
 ):
     """中途下载失败不破坏旧连接与已完成转正文件；收敛期间阻断新写与新签名但允许同桶轮换密钥，支持重试完成或取消。"""
-    api, sessions, pm = convergence_api, convergence_sessions, convergence_pm
+    api, sessions, pm = convergence_api, bound_db_factory, convergence_pm
     conn_id = await _enable_remote(sessions)
     img_a = solid_png_bytes((11, 22, 33), size=(64, 64))
     img_b = solid_png_bytes((44, 55, 66), size=(64, 64))
@@ -569,6 +495,10 @@ async def test_interrupted_convergence_blocks_writes_allows_key_rotation_and_sup
     cancelled = api.post("/api/v1/object-storage/connection/relocation/cancel")
     assert cancelled.status_code == 200, cancelled.text
     assert cancelled.json()["connection"]["relocating"] is False
+    progress = api.get("/api/v1/object-storage/connection/relocation-status").json()
+    assert progress["phase"] == "idle"
+    assert progress["failed_objects"] == progress["total_objects"] == 0
+    assert progress["delete_remote_objects"] is True
     assert "storage" not in _character_versions(pm, "demo", "Alice")[0]
 
     s3.fail_get_keys.clear()
@@ -585,12 +515,12 @@ async def test_interrupted_convergence_blocks_writes_allows_key_rotation_and_sup
 
 async def test_delete_remote_false_issues_zero_remote_deletes_under_concurrent_maintenance_and_cache_cleanup(
     convergence_api: TestClient,
-    convergence_sessions: async_sessionmaker[AsyncSession],
+    bound_db_factory: async_sessionmaker[AsyncSession],
     convergence_pm: ProjectManager,
     s3: MemoryS3,
 ):
     """选择保留旧桶文件（delete_remote=false）时，收敛全程与并发回收/扫盘/缓存清理对旧桶发起零次 DELETE。"""
-    api, sessions, pm = convergence_api, convergence_sessions, convergence_pm
+    api, sessions, pm = convergence_api, bound_db_factory, convergence_pm
     conn_id = await _enable_remote(sessions)
     img_a = solid_png_bytes((10, 80, 140), size=(64, 64))
     img_b = solid_png_bytes((140, 80, 10), size=(64, 64))
@@ -696,12 +626,12 @@ async def test_delete_remote_false_issues_zero_remote_deletes_under_concurrent_m
 
 async def test_external_overwrite_conflict_is_preserved_and_disk_full_retries_cleanly(
     convergence_api: TestClient,
-    convergence_sessions: async_sessionmaker[AsyncSession],
+    bound_db_factory: async_sessionmaker[AsyncSession],
     convergence_pm: ProjectManager,
     s3: MemoryS3,
 ):
     """当前选中本地文件被外部改写时保留冲突文件不覆盖，同时版本快照落盘转正；磁盘满报错可重试。"""
-    api, sessions, pm = convergence_api, convergence_sessions, convergence_pm
+    api, sessions, pm = convergence_api, bound_db_factory, convergence_pm
     conn_id = await _enable_remote(sessions)
     original_bytes = solid_png_bytes((70, 170, 70), size=(64, 64))
     _upload_character(api, original_bytes, "demo", "Alice")
@@ -793,12 +723,12 @@ async def test_external_overwrite_conflict_is_preserved_and_disk_full_retries_cl
 
 async def test_relay_only_switch_keeps_local_target_and_corrupted_trash_blocks_relocation(
     convergence_api: TestClient,
-    convergence_sessions: async_sessionmaker[AsyncSession],
+    bound_db_factory: async_sessionmaker[AsyncSession],
     convergence_pm: ProjectManager,
     s3: MemoryS3,
 ):
     """纯中转切桶保持新增图片保存位置为本地；删除连接固定切回本地；损坏回收站记录明确阻断收敛。"""
-    api, sessions, pm = convergence_api, convergence_sessions, convergence_pm
+    api, sessions, pm = convergence_api, bound_db_factory, convergence_pm
     assert api.put("/api/v1/object-storage/connection", json=OLD_CONN).status_code == 200
     assert api.get("/api/v1/object-storage/connection").json()["new_image_target"] == "local"
     plan_url = "/api/v1/object-storage/connection/relocation-plan"
@@ -885,12 +815,12 @@ async def test_relay_only_switch_keeps_local_target_and_corrupted_trash_blocks_r
 
 async def test_force_disconnect_salvages_valid_local_copies_across_holders_and_reports_unrecoverable(
     convergence_api: TestClient,
-    convergence_sessions: async_sessionmaker[AsyncSession],
+    bound_db_factory: async_sessionmaker[AsyncSession],
     convergence_pm: ProjectManager,
     s3: MemoryS3,
 ):
     """旧桶永久失联时，强制断开按 SHA-256 跨持有方抢救所有尚存有效本地副本为永久本地文件，列出并保留无法拉回项。"""
-    api, sessions, pm = convergence_api, convergence_sessions, convergence_pm
+    api, sessions, pm = convergence_api, bound_db_factory, convergence_pm
     conn_id = await _enable_remote(sessions)
     salvageable_bytes = solid_png_bytes((30, 180, 180), size=(64, 64))
     unrecoverable_bytes = solid_png_bytes((190, 60, 60), size=(64, 64))
@@ -999,10 +929,8 @@ async def test_force_disconnect_salvages_valid_local_copies_across_holders_and_r
     assert api.get("/api/v1/files/demo/characters/Bob.png").status_code == 409
 
 
-async def test_cleanup_preserves_files_during_relocation_startup(
-    convergence_api, convergence_sessions, convergence_pm, s3
-):
-    conn_id = await _enable_remote(convergence_sessions)
+async def test_cleanup_preserves_files_during_relocation_startup(convergence_api, bound_db_factory, convergence_pm, s3):
+    conn_id = await _enable_remote(bound_db_factory)
     data = solid_png_bytes((3, 7, 11))
     _upload_character(convergence_api, data, "demo", "Alice")
     target = convergence_pm.get_project_path("demo") / "characters/Alice.png"
@@ -1017,9 +945,9 @@ async def test_cleanup_preserves_files_during_relocation_startup(
 
 @pytest.mark.parametrize("denied_between_failures", [False, True])
 async def test_relocation_continues_after_nonconsecutive_network_errors(
-    convergence_api, convergence_sessions, s3, denied_between_failures
+    convergence_api, bound_db_factory, s3, denied_between_failures
 ):
-    conn_id = await _enable_remote(convergence_sessions)
+    conn_id = await _enable_remote(bound_db_factory)
     for index in range(6):
         _upload_character(convergence_api, solid_png_bytes((index, 20, 30)), "demo", "Alice")
     _cleanup_cache(convergence_api)
@@ -1041,18 +969,22 @@ async def test_relocation_continues_after_nonconsecutive_network_errors(
 
 @pytest.mark.parametrize("force", [False, True])
 async def test_relocation_uses_second_copy_if_first_disappears(
-    convergence_api, convergence_sessions, convergence_pm, s3, monkeypatch, force
+    convergence_api, bound_db_factory, convergence_pm, s3, monkeypatch, force
 ):
-    conn_id = await _enable_remote(convergence_sessions)
+    conn_id = await _enable_remote(bound_db_factory)
     data = solid_png_bytes((1, 7, 3))
     _upload_character(convergence_api, data, "demo", "Alice")
     project_dir = convergence_pm.get_project_path("demo")
     snapshot = project_dir / _character_versions(convergence_pm, "demo", "Alice")[0]["file"]
     read_bytes = Path.read_bytes
 
+    evicted = False
+
     def evict_before_read(path):
+        nonlocal evicted
         if path == snapshot:
             path.unlink()
+            evicted = True
         return read_bytes(path)
 
     base = "/api/v1/object-storage/connection/relocation"
@@ -1073,16 +1005,17 @@ async def test_relocation_uses_second_copy_if_first_disappears(
             )
             assert response.json()["status"] == "completed"
             assert response.json()["reused_local_objects"] == 1
+    assert evicted
     assert snapshot.read_bytes() == data
     assert all(op != "get" for op, _, _ in s3.calls)
 
 
 @pytest.mark.parametrize("record_persisted", [False, True])
 async def test_trash_manifest_retry_after_record_write(
-    convergence_api, convergence_sessions, convergence_pm, s3, monkeypatch, record_persisted
+    convergence_api, bound_db_factory, convergence_pm, s3, monkeypatch, record_persisted
 ):
     api, pm = convergence_api, convergence_pm
-    conn_id = await _enable_remote(convergence_sessions)
+    conn_id = await _enable_remote(bound_db_factory)
     data = solid_png_bytes((10, 20, 30))
     _upload_character(api, data, "demo", "Alice")
     _cleanup_cache(api)
@@ -1124,15 +1057,15 @@ async def test_trash_manifest_retry_after_record_write(
 
 
 async def test_force_disconnect_rescans_projects_retired_during_salvage(
-    convergence_api, convergence_sessions, convergence_pm, s3, monkeypatch
+    convergence_api, bound_db_factory, convergence_pm, s3, monkeypatch
 ):
-    conn_id = await _enable_remote(convergence_sessions)
+    conn_id = await _enable_remote(bound_db_factory)
     _upload_character(convergence_api, solid_png_bytes((3, 2, 1)), "demo", "Alice")
     project_dir = convergence_pm.get_project_path("demo")
     layout = DataRootLayout(convergence_pm.data_root)
 
     async def retire() -> None:
-        async with project_retirement.retiring_project(convergence_sessions, project_dir) as tombstone_id:
+        async with project_retirement.retiring_project(bound_db_factory, project_dir) as tombstone_id:
             await asyncio.to_thread(deleted_projects.move_in, layout, project_dir, tombstone_id)
 
     read_bytes = Path.read_bytes
@@ -1158,9 +1091,9 @@ async def test_force_disconnect_rescans_projects_retired_during_salvage(
 
 
 async def test_force_disconnect_blocks_db_reference_missed_during_project_restore(
-    convergence_api, convergence_sessions, convergence_pm, s3, monkeypatch
+    convergence_api, bound_db_factory, convergence_pm, s3, monkeypatch
 ):
-    conn_id = await _enable_remote(convergence_sessions)
+    conn_id = await _enable_remote(bound_db_factory)
     data = solid_png_bytes((4, 3, 2))
     _upload_character(convergence_api, data, "demo", "Alice")
     _upload_character(convergence_api, data, "other", "Alice")
@@ -1174,13 +1107,13 @@ async def test_force_disconnect_blocks_db_reference_missed_during_project_restor
     layout = DataRootLayout(convergence_pm.data_root)
 
     async def retire() -> str:
-        async with project_retirement.retiring_project(convergence_sessions, project_dir) as tombstone:
+        async with project_retirement.retiring_project(bound_db_factory, project_dir) as tombstone:
             await asyncio.to_thread(deleted_projects.move_in, layout, project_dir, tombstone)
         return tombstone
 
     async def restore(tombstone: str) -> None:
         restored = await asyncio.to_thread(deleted_projects.move_out, layout, tombstone)
-        await project_retirement.restore_retired_project(convergence_sessions, tombstone, restored)
+        await project_retirement.restore_retired_project(bound_db_factory, tombstone, restored)
 
     iterdir = Path.iterdir
     restores = []
@@ -1213,9 +1146,9 @@ async def test_force_disconnect_blocks_db_reference_missed_during_project_restor
     assert connection["relocating"] is False
 
 
-async def test_force_disconnect_blocks_in_flight_uploads(convergence_api, convergence_sessions):
-    conn_id = await _enable_remote(convergence_sessions)
-    async with convergence_sessions() as session:
+async def test_force_disconnect_blocks_in_flight_uploads(convergence_api, bound_db_factory):
+    conn_id = await _enable_remote(bound_db_factory)
+    async with bound_db_factory() as session:
         session.add(
             FormalObject(
                 connection_id=conn_id,
@@ -1249,9 +1182,9 @@ async def test_force_disconnect_blocks_in_flight_uploads(convergence_api, conver
 
 
 async def test_invalid_trash_snapshot_blocks_scan_and_purged_record_stays_absent(
-    convergence_api, convergence_sessions, convergence_pm, s3, tmp_path
+    convergence_api, bound_db_factory, convergence_pm, s3, tmp_path
 ):
-    conn_id = await _enable_remote(convergence_sessions)
+    conn_id = await _enable_remote(bound_db_factory)
     data = solid_png_bytes((10, 20, 30))
     _upload_character(convergence_api, data, "demo", "Alice")
     _cleanup_cache(convergence_api)
@@ -1270,8 +1203,8 @@ async def test_invalid_trash_snapshot_blocks_scan_and_purged_record_stays_absent
     assert not record_dir.exists()
 
 
-async def test_object_access_denied_continues_downloading_other_keys(convergence_api, convergence_sessions, s3):
-    conn_id = await _enable_remote(convergence_sessions)
+async def test_object_access_denied_continues_downloading_other_keys(convergence_api, bound_db_factory, s3):
+    conn_id = await _enable_remote(bound_db_factory)
     for index in range(3):
         _upload_character(convergence_api, solid_png_bytes((index, 20, 30)))
     _cleanup_cache(convergence_api)
@@ -1288,11 +1221,11 @@ async def test_object_access_denied_continues_downloading_other_keys(convergence
 
 @pytest.mark.parametrize(("field", "length"), [("region", 65), ("bucket", 256)])
 async def test_oversized_target_preserves_old_objects(
-    convergence_api, convergence_sessions, convergence_pm, s3, field, length
+    convergence_api, bound_db_factory, convergence_pm, s3, field, length
 ):
-    conn_id = await _enable_remote(convergence_sessions)
+    conn_id = await _enable_remote(bound_db_factory)
     key = "arcreel-relay/old.png"
-    async with convergence_sessions() as session:
+    async with bound_db_factory() as session:
         session.add(
             RelayObject(connection_id=conn_id, endpoint=OLD_CONN["endpoint"], bucket=OLD_BUCKET, object_key=key)
         )
@@ -1308,7 +1241,7 @@ async def test_oversized_target_preserves_old_objects(
     with pytest.raises(UnprocessableError):
         await run_relocation(
             DataRootLayout(convergence_pm.data_root),
-            convergence_sessions,
+            bound_db_factory,
             mode="switch",
             target=RelocationTargetConfig(**target),
         )
@@ -1318,9 +1251,9 @@ async def test_oversized_target_preserves_old_objects(
 
 
 async def test_force_disconnect_reconciles_promoted_project_on_disk_full(
-    convergence_api, convergence_sessions, convergence_pm, s3, monkeypatch
+    convergence_api, bound_db_factory, convergence_pm, s3, monkeypatch
 ):
-    conn_id = await _enable_remote(convergence_sessions)
+    conn_id = await _enable_remote(bound_db_factory)
     data = solid_png_bytes((31, 22, 13))
     for project in ("demo", "other"):
         _upload_character(convergence_api, data, project)
@@ -1339,19 +1272,19 @@ async def test_force_disconnect_reconciles_promoted_project_on_disk_full(
     with monkeypatch.context() as patch:
         patch.setattr(Path, "mkdir", disk_full)
         with pytest.raises(OSError, match="No space left"):
-            await force_disconnect_connection(layout, convergence_sessions, acknowledged_unrecoverable_keys=[])
-    async with convergence_sessions() as session:
+            await force_disconnect_connection(layout, bound_db_factory, acknowledged_unrecoverable_keys=[])
+    async with bound_db_factory() as session:
         refs = await session.scalars(
             select(FormalObjectRef.holder_id).where(FormalObjectRef.state.in_(("active", "trashed")))
         )
         assert set(refs) == {second.holder_key}
     assert first.holder_key != second.holder_key
-    result = await force_disconnect_connection(layout, convergence_sessions, acknowledged_unrecoverable_keys=[])
+    result = await force_disconnect_connection(layout, bound_db_factory, acknowledged_unrecoverable_keys=[])
     assert result.salvaged_references == 1
 
 
-async def test_episode_snapshot_promotes_only_owned_grid(convergence_api, convergence_sessions, convergence_pm, s3):
-    conn_id = await _enable_remote(convergence_sessions)
+async def test_episode_snapshot_promotes_only_owned_grid(convergence_api, bound_db_factory, convergence_pm, s3):
+    conn_id = await _enable_remote(bound_db_factory)
     data = solid_png_bytes((10, 20, 30))
     _upload_character(convergence_api, data)
     _cleanup_cache(convergence_api)
@@ -1392,9 +1325,9 @@ async def test_episode_snapshot_promotes_only_owned_grid(convergence_api, conver
 
 
 async def test_force_disconnect_reuses_promoted_copy_and_reconciles_interrupted_promotion(
-    convergence_api, convergence_sessions, convergence_pm, s3
+    convergence_api, bound_db_factory, convergence_pm, s3
 ):
-    conn_id = await _enable_remote(convergence_sessions)
+    conn_id = await _enable_remote(bound_db_factory)
     data = solid_png_bytes((10, 21, 32))
     for project in ("demo", "other"):
         _upload_character(convergence_api, data, project)
@@ -1404,14 +1337,14 @@ async def test_force_disconnect_reuses_promoted_copy_and_reconciles_interrupted_
     first, second = await holder.enumerate_remote_items(conn_id, OLD_BUCKET)
     assert (await holder.promote_item(first, data)).promoted
     assert not any(path.exists() for path in second.local_paths)
-    async with convergence_sessions() as session:
+    async with bound_db_factory() as session:
         refs = await session.scalars(select(FormalObjectRef.holder_id).where(FormalObjectRef.state == "active"))
         assert set(refs) == {first.holder_key, second.holder_key}
 
-    plan = await inspect_relocation_plan(layout, convergence_sessions)
+    plan = await inspect_relocation_plan(layout, bound_db_factory)
     assert not plan.unrecoverable_items
     assert plan.reusable_local_object_count == 1
-    result = await force_disconnect_connection(layout, convergence_sessions, acknowledged_unrecoverable_keys=[])
+    result = await force_disconnect_connection(layout, bound_db_factory, acknowledged_unrecoverable_keys=[])
     assert not result.unrecoverable_items
     assert result.salvaged_references == 1
     assert all(path.read_bytes() == data for path in second.local_paths)
@@ -1419,9 +1352,9 @@ async def test_force_disconnect_reuses_promoted_copy_and_reconciles_interrupted_
 
 
 async def test_plan_skips_project_moved_before_permanent_candidate_lock(
-    convergence_api, convergence_sessions, convergence_pm, s3, tmp_path, monkeypatch
+    convergence_api, bound_db_factory, convergence_pm, s3, tmp_path, monkeypatch
 ):
-    await _enable_remote(convergence_sessions)
+    await _enable_remote(bound_db_factory)
     _upload_character(convergence_api, solid_png_bytes((1, 2, 3)))
     _cleanup_cache(convergence_api)
     layout = DataRootLayout(convergence_pm.data_root)
@@ -1438,16 +1371,16 @@ async def test_plan_skips_project_moved_before_permanent_candidate_lock(
         return targets
 
     monkeypatch.setattr(remote_holders, "list_project_dirs", move_after_listing)
-    plan = await inspect_relocation_plan(layout, convergence_sessions)
+    plan = await inspect_relocation_plan(layout, bound_db_factory)
     assert not directory.exists()
     assert plan.download_object_count == 1
 
 
 @pytest.mark.parametrize("switch_connection", [False, True])
 async def test_plan_rechecks_connection_after_holder_scan(
-    convergence_api, convergence_sessions, convergence_pm, switch_connection
+    convergence_api, bound_db_factory, convergence_pm, switch_connection
 ):
-    old_id = await _enable_remote(convergence_sessions)
+    old_id = await _enable_remote(bound_db_factory)
     layout = DataRootLayout(convergence_pm.data_root)
 
     class PausedHolder(remote_holders.ActiveProjectsHolder):
@@ -1478,7 +1411,7 @@ async def test_plan_rechecks_connection_after_holder_scan(
 
     async with asyncio.timeout(10):
         try:
-            old_plan = asyncio.create_task(inspect_relocation_plan(layout, convergence_sessions, extra_holders=[scan]))
+            old_plan = asyncio.create_task(inspect_relocation_plan(layout, bound_db_factory, extra_holders=[scan]))
             tasks.append(old_plan)
             await wait_for_scan(scan, old_plan)
             new_id = old_id
@@ -1491,7 +1424,7 @@ async def test_plan_rechecks_connection_after_holder_scan(
                 assert new_id != old_id
             relocation = asyncio.create_task(
                 run_relocation(
-                    layout, convergence_sessions, mode="delete", delete_remote_objects=False, extra_holders=[run]
+                    layout, bound_db_factory, mode="delete", delete_remote_objects=False, extra_holders=[run]
                 )
             )
             tasks.append(relocation)
@@ -1500,7 +1433,7 @@ async def test_plan_rechecks_connection_after_holder_scan(
             if switch_connection:
                 with pytest.raises(ConflictError, match="object_storage_connection_changed"):
                     await old_plan
-                plan = await inspect_relocation_plan(layout, convergence_sessions)
+                plan = await inspect_relocation_plan(layout, bound_db_factory)
             else:
                 plan = await old_plan
             assert plan.connection_id == plan.progress.connection_id == new_id
@@ -1517,7 +1450,7 @@ async def test_plan_rechecks_connection_after_holder_scan(
 
 
 async def test_owned_material_relocation_preserves_active_trashed_and_global_copies(
-    convergence_api, convergence_sessions, convergence_pm, s3
+    convergence_api, bound_db_factory, convergence_pm, s3
 ):
     from lib.material.global_materials import (
         adopt_global_to_project,
@@ -1527,7 +1460,7 @@ async def test_owned_material_relocation_preserves_active_trashed_and_global_cop
     from lib.material.materials import delete_project_material, get_project_material, restore_project_material
 
     pm = convergence_pm
-    conn_id = await _enable_remote(convergence_sessions)
+    conn_id = await _enable_remote(bound_db_factory)
     root = pm.get_project_path("demo")
     content = solid_png_bytes((30, 70, 100))
     item = await create_global_material_from_bytes(pm.data_root, content, "frame.png")

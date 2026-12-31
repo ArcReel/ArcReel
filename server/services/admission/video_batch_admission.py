@@ -443,12 +443,6 @@ def reference_unit_task_spec(unit: object, script_file: str) -> TaskSpec:
     return spec
 
 
-_SPEECH_ACTIONS: dict[str, GenerationAction] = {
-    "replan_unit": GenerationAction.REPLAN_UNIT,
-    "assign_speaker": GenerationAction.FIX_INPUT,
-    "fix_input": GenerationAction.FIX_INPUT,
-}
-
 _PROBLEM_ACTIONS: dict[str, GenerationAction] = {
     "replan_unit": GenerationAction.REPLAN_UNIT,
     "confirm_request_duration": GenerationAction.CONFIRM_REQUEST_DURATION,
@@ -483,12 +477,11 @@ def _facts_failure_problem(failure: VideoRequestFactsFailure, unit_id: str) -> G
 
 def _generation_problem(problem: ProjectionProblem, *, unit_id: str) -> GenerationProblem:
     payload = problem.to_payload(unit_id=unit_id)
-    params = payload.get("params")
     return GenerationProblem(
         code=problem.code,
         detail=str(payload.get("reason") or problem.code),
         action=generation_action_for(payload.get("action")),
-        params=params if isinstance(params, dict) else {},
+        params=cast(dict[str, object], payload["params"]),
     )
 
 
@@ -500,7 +493,7 @@ def speech_admission_problems(admission: SpeechAdmission) -> tuple[GenerationPro
         GenerationProblem(
             code=problem.code.value,
             detail=problem.reason.value,
-            action=_SPEECH_ACTIONS.get(problem.action.value, GenerationAction.FIX_INPUT),
+            action=generation_action_for(problem.action.value),
             params={"unit_id": admission.unit_id, "speech_admission": payload},
         )
         for problem in admission.problems
@@ -941,10 +934,10 @@ def storyboard_video_prompt(
 async def resolve_voice_context(project: dict[str, Any], content_mode: str) -> dict[str, Any] | None:
     """供 Voice_Profiles 注入的角色资产（``None`` 表示不注入）。
 
-    非 drama 不注入；drama 按无声判据排除（C 类模型不产音、或本集关闭了音频，两条路径同口径）。
+    drama 和 ad 按无声判据排除（C 类模型不产音、或本集关闭了音频，两条路径同口径）。
     台词不受影响、照常下发。
     """
-    if content_mode != "drama":
+    if content_mode not in ("drama", "ad"):
         return None
     if await resolve_project_is_silent(project):
         return None
@@ -1032,7 +1025,7 @@ def build_storyboard_video_specs(
         try:
             require_script_unit_admitted(skeleton_kind, item)
         except SpeechAdmissionError as exc:
-            refused.append(speech_admission_ticket(str(item_id), exc))
+            refused.append(speech_admission_ticket(item_id, exc))
             continue
 
         try:
@@ -1040,7 +1033,7 @@ def build_storyboard_video_specs(
                 project_path=project_dir,
                 project=project,
                 episode=episode,
-                resource_id=str(item_id),
+                resource_id=item_id,
                 item=item,
                 resolver=resolver,
             )
@@ -1048,7 +1041,7 @@ def build_storyboard_video_specs(
             advice = "，请先调用 submit_generation 生成分镜图" if isinstance(exc, StoryboardImageUnavailable) else ""
             refused.append(
                 refused_ticket(
-                    str(item_id),
+                    item_id,
                     code=GenerationProblemCode.UNIT_INPUT_UNUSABLE,
                     detail=f"{item_type} {item_id} 的视频输入不可用: {exc}{advice}",
                     action=GenerationAction.GENERATE_DEPENDENCY,
@@ -1061,7 +1054,7 @@ def build_storyboard_video_specs(
         except Exception as exc:
             refused.append(
                 refused_ticket(
-                    str(item_id),
+                    item_id,
                     code=GenerationProblemCode.UNIT_REQUEST_INVALID,
                     detail=f"{item_type} {item_id} 的 video_prompt 无效: {exc}",
                     action=GenerationAction.FIX_INPUT,
@@ -1086,7 +1079,7 @@ def build_storyboard_video_specs(
         except ValueError as exc:
             refused.append(
                 refused_ticket(
-                    str(item_id),
+                    item_id,
                     code=GenerationProblemCode.UNIT_REQUEST_INVALID,
                     detail=f"{item_type} {item_id} 无法构造入队请求: {exc}",
                     action=GenerationAction.FIX_INPUT,

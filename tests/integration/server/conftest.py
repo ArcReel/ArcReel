@@ -66,8 +66,7 @@ def _atomic_write_text(path: Path, text: str) -> None:
 
 
 class FakePM:
-    def __init__(self, project_name: str, project_dir: Path):
-        self._project_name = project_name
+    def __init__(self, project_dir: Path):
         self._project_dir = project_dir
         self.project_payload: dict[str, Any] = {
             "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
@@ -280,7 +279,7 @@ def fake_ctx(tmp_path: Path, concurrent_session_factory, monkeypatch: pytest.Mon
     return ToolHarness(
         project_name="demo",
         data_root=tmp_path,
-        pm=FakePM("demo", project_dir),
+        pm=FakePM(project_dir),
         queue=queue,
         config_resolver=fake_caps_resolver(),
     )

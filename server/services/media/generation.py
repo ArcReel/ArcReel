@@ -200,6 +200,14 @@ class GenerationRequest(BaseModel):
         default=None, description="按镜头 ID 指定本次采用的跨档申请秒数，取自 estimate_generation 的同名字段。"
     )
 
+    def _checked_unit_ids(self) -> list[str]:
+        ids = self.unit_ids or []
+        if any(not key.strip() for key in ids):
+            raise ValueError("empty unit ID")
+        if self.scope == "single" and len(ids) != 1:
+            raise ValueError("single requires exactly one unit ID")
+        return ids
+
     @model_validator(mode="after")
     def validate_scope(self) -> Self:
         if self.episode_id and self.script_file:
@@ -233,11 +241,7 @@ class GenerationRequest(BaseModel):
                 )
             if self.count != 1:
                 raise ValueError("video_upgrades supports count=1 only")
-            ids = self.unit_ids or []
-            if any(not key.strip() for key in ids):
-                raise ValueError("empty unit ID")
-            if self.scope == "single" and len(ids) != 1:
-                raise ValueError("single requires exactly one unit ID")
+            self._checked_unit_ids()
             return self
         if self.action not in ("video", "free_video") and (self.duration_seconds or self.generate_audio is not None):
             raise ValueError("duration and generate_audio require video")
@@ -290,11 +294,7 @@ class GenerationRequest(BaseModel):
             return self
         if self.action == "narration_audio" and (self.edits or self.resource_type):
             raise ValueError("unexpected edits")
-        ids = self.unit_ids or []
-        if any(not key.strip() for key in ids):
-            raise ValueError("empty unit ID")
-        if self.scope == "single" and len(ids) != 1:
-            raise ValueError("single requires exactly one unit ID")
+        ids = self._checked_unit_ids()
         if self.scope == "export":
             if self.action != "video" or not self.timeline_id or self.force or self.episode_id is not None:
                 raise ValueError("export requires a timeline and fills its missing videos")
@@ -390,9 +390,8 @@ async def _grids(
         calls: list[ImageCall] = []
         groups = []
         skipped = [estimate_skip(row.unit_id, "reuse") for row in plan.skipped]
-        refused = plan.refused
         for chunk in plan.chunks:
-            if chunk.action is GridChunkAction.GENERATE and not refused:
+            if chunk.action is GridChunkAction.GENERATE:
                 model = chunk.scenes[0].get("image_model")
                 lane: ImageLane = "i2i" if chunk.reference_count or args.references else "t2i"
                 calls.append(
@@ -457,7 +456,6 @@ async def _images(
         dependencies = plan.dependencies
         from lib.generation.spec import asset_settings
 
-        views = {}
         problems = {}
         lane_problems = {}
         asset_limits: dict[tuple[str | None, str | None], tuple[int | None, str]] = {}

@@ -7,7 +7,8 @@
 import asyncio
 import logging
 import tempfile
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Generator
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
@@ -148,6 +149,14 @@ def edit_timeline_api_error(exc: EditTimelineError) -> ApiError:
     )
 
 
+@contextmanager
+def _timeline_errors() -> Generator[None]:
+    try:
+        yield
+    except EditTimelineError as exc:
+        raise edit_timeline_api_error(exc) from exc
+
+
 _FINAL_CUT_STATUS: dict[str, int] = {
     "final_cut_narration_unavailable": 422,
     "final_cut_blocked": 409,
@@ -245,10 +254,8 @@ async def list_edit_timelines(
     service: EditTimelineServiceDep,
     episode: int | None = Query(None, ge=1),
 ) -> EditTimelineListResponse:
-    try:
+    with _timeline_errors():
         return EditTimelineListResponse(timelines=await service.list_timelines(project_name, episode=episode))
-    except EditTimelineError as exc:
-        raise edit_timeline_api_error(exc) from exc
 
 
 @router.post("/projects/{project_name}/episodes/{episode}/edit-timelines", status_code=201)
@@ -260,20 +267,17 @@ async def create_edit_timeline(
     user: CurrentUser,
 ) -> EditTimelineReadout:
     """按本集正式脚本新建，允许片段暂缺视频。"""
-    try:
-        with project_change_source("webui"):
-            result = await service.create_from_script(
-                project_name,
-                episode=episode,
-                name=body.name,
-                author=RevisionAuthor(kind="creator", user_id=user.id),
-                source="webui",
-            )
-            if telemetry.enabled:
-                await asyncio.to_thread(_record_retained_picks, project_name, result)
-            return result
-    except EditTimelineError as exc:
-        raise edit_timeline_api_error(exc) from exc
+    with _timeline_errors(), project_change_source("webui"):
+        result = await service.create_from_script(
+            project_name,
+            episode=episode,
+            name=body.name,
+            author=RevisionAuthor(kind="creator", user_id=user.id),
+            source="webui",
+        )
+        if telemetry.enabled:
+            await asyncio.to_thread(_record_retained_picks, project_name, result)
+        return result
 
 
 def _record_retained_picks(project_name: str, timeline: EditTimelineReadout) -> None:
@@ -313,10 +317,8 @@ async def read_episode_edit_overview(
     read_overview: EpisodeEditOverviewDep,
 ) -> EpisodeEditOverview:
     """一集的剪辑概况：剪辑时间线条数、最近修改那条的问题数，以及成片已落后的几条。"""
-    try:
+    with _timeline_errors():
         return await read_overview(project_name, episode)
-    except EditTimelineError as exc:
-        raise edit_timeline_api_error(exc) from exc
 
 
 @router.get("/projects/{project_name}/edit-timelines/{timeline_id}")
@@ -326,10 +328,8 @@ async def read_edit_timeline(
     service: EditTimelineServiceDep,
     revision: int | None = Query(None, ge=1),
 ) -> EditTimelineReadout:
-    try:
+    with _timeline_errors():
         return await service.read(project_name, timeline_id, revision=revision)
-    except EditTimelineError as exc:
-        raise edit_timeline_api_error(exc) from exc
 
 
 @router.post("/projects/{project_name}/edit-timelines/{timeline_id}/copy", status_code=201)
@@ -341,18 +341,15 @@ async def copy_edit_timeline(
     user: CurrentUser,
 ) -> EditTimelineReadout:
     """把指定修订（缺省为最新修订）复制成同一集的新剪辑时间线，返回新时间线的第一个修订。"""
-    try:
-        with project_change_source("webui"):
-            return await service.copy(
-                project_name,
-                timeline_id,
-                name=body.name,
-                revision=body.revision,
-                author=RevisionAuthor(kind="creator", user_id=user.id),
-                source="webui",
-            )
-    except EditTimelineError as exc:
-        raise edit_timeline_api_error(exc) from exc
+    with _timeline_errors(), project_change_source("webui"):
+        return await service.copy(
+            project_name,
+            timeline_id,
+            name=body.name,
+            revision=body.revision,
+            author=RevisionAuthor(kind="creator", user_id=user.id),
+            source="webui",
+        )
 
 
 @router.patch("/projects/{project_name}/edit-timelines/{timeline_id}")
@@ -363,11 +360,8 @@ async def rename_edit_timeline(
     service: EditTimelineServiceDep,
 ) -> TimelineSummary:
     """改显示名：不产生修订，成片与剪映草稿不因此过期。"""
-    try:
-        with project_change_source("webui"):
-            return await service.rename(project_name, timeline_id, name=body.name)
-    except EditTimelineError as exc:
-        raise edit_timeline_api_error(exc) from exc
+    with _timeline_errors(), project_change_source("webui"):
+        return await service.rename(project_name, timeline_id, name=body.name)
 
 
 @router.get("/projects/{project_name}/edit-timelines/{timeline_id}/revisions")
@@ -376,10 +370,8 @@ async def list_edit_timeline_revisions(
     timeline_id: str,
     service: EditTimelineServiceDep,
 ) -> RevisionHistory:
-    try:
+    with _timeline_errors():
         return await service.list_revisions(project_name, timeline_id)
-    except EditTimelineError as exc:
-        raise edit_timeline_api_error(exc) from exc
 
 
 @router.post("/projects/{project_name}/edit-timelines/{timeline_id}/edit")
@@ -390,11 +382,8 @@ async def edit_timeline(
     service: EditTimelineServiceDep,
     user: CurrentUser,
 ) -> EditTimelineWriteResult:
-    try:
-        with project_change_source("webui"):
-            return await body.apply(service, project_name, timeline_id, RevisionAuthor(kind="creator", user_id=user.id))
-    except EditTimelineError as exc:
-        raise edit_timeline_api_error(exc) from exc
+    with _timeline_errors(), project_change_source("webui"):
+        return await body.apply(service, project_name, timeline_id, RevisionAuthor(kind="creator", user_id=user.id))
 
 
 @router.post("/projects/{project_name}/edit-timelines/{timeline_id}/restore")
@@ -406,7 +395,7 @@ async def restore_edit_timeline_revision(
     user: CurrentUser,
 ) -> EditTimelineWriteResult:
     """回滚：以旧修订的内容追加一个新修订，历史不改写。"""
-    try:
+    with _timeline_errors():
         with project_change_source("webui"):
             result = await service.restore(
                 project_name,
@@ -417,8 +406,6 @@ async def restore_edit_timeline_revision(
             )
         await record_rework("timeline_restore", project_name, timeline_id, source="webui")
         return result
-    except EditTimelineError as exc:
-        raise edit_timeline_api_error(exc) from exc
 
 
 @router.delete("/projects/{project_name}/edit-timelines/{timeline_id}", status_code=204)
@@ -436,11 +423,8 @@ async def delete_edit_timeline(
         )
         if active:
             raise ApiError("edit_timeline_render_in_progress", status_code=409, task_id=active[0]["task_id"])
-    try:
-        with project_change_source("webui"):
-            await service.delete(project_name, timeline_id)
-    except EditTimelineError as exc:
-        raise edit_timeline_api_error(exc) from exc
+    with _timeline_errors(), project_change_source("webui"):
+        await service.delete(project_name, timeline_id)
     return Response(status_code=204)
 
 
@@ -451,10 +435,8 @@ async def read_edit_timeline_preview_media(
     service: TimelinePreviewServiceDep,
     revision: int | None = None,
 ) -> TimelinePreviewMedia:
-    try:
+    with _timeline_errors():
         return await service.media(project_name, timeline_id, revision=revision)
-    except EditTimelineError as exc:
-        raise edit_timeline_api_error(exc) from exc
 
 
 @router.post("/projects/{project_name}/edit-timelines/{timeline_id}/final-cut", status_code=202)
@@ -501,10 +483,8 @@ async def read_final_cut(
     subtitles: SubtitleMode | None = Query(None, description="字幕方式；省略时为烧入字幕"),
 ) -> FinalCutStatusResponse:
     """成片现状；stale 的成片仍可下载，``download_url`` 只在文件存在时给出。"""
-    try:
+    with _timeline_errors():
         status = await service.status(project_name, timeline_id, narration=narration, subtitles=subtitles)
-    except EditTimelineError as exc:
-        raise edit_timeline_api_error(exc) from exc
     download_url = (
         final_cut_download_url(project_name, status.artifact_path, status.version)
         if status.version is not None
@@ -525,7 +505,7 @@ def create_render_token(
     }
 
 
-def _download_directory() -> Iterator[Path]:
+def _download_directory() -> Generator[Path]:
     # 请求结束（含发送中断）后再释放快照。
     with tempfile.TemporaryDirectory(prefix="arcreel-render-") as directory:
         yield Path(directory)
@@ -545,7 +525,7 @@ async def download_final_cut(
 ) -> FileResponse:
     file = CutDownload(kind="final_cut", version=version, narration=narration, subtitles=subtitles)
     await _check_download_token(download_token, project_name, timeline_id, file, _t)
-    try:
+    with _timeline_errors():
         result = await run_sync_transaction(
             service.snapshot,
             project_name,
@@ -554,8 +534,6 @@ async def download_final_cut(
             variant=FinalCutVariant(narration, subtitles),
             version=version,
         )
-    except EditTimelineError as exc:
-        raise edit_timeline_api_error(exc) from exc
     if result is None:
         raise HTTPException(status_code=404)
     path, filename = result
@@ -635,10 +613,8 @@ async def read_jianying_draft(
     narration: DraftNarration | None = Query(None, description="旁白版本；省略时按项目取默认版本"),
 ) -> JianyingDraftStatus:
     """剪映草稿现状：current、stale（已落后于剪辑时间线，仍可下载）或 missing（还没导出过）。"""
-    try:
+    with _timeline_errors():
         return await service.status(project_name, timeline_id, narration=narration)
-    except EditTimelineError as exc:
-        raise edit_timeline_api_error(exc) from exc
 
 
 def _draft_root(value: str, _t: Translator) -> str:
@@ -678,21 +654,20 @@ async def download_jianying_draft(
         )
     locale = await _check_download_token(download_token, project_name, timeline_id, file, _t)
     root = _draft_root(draft_path, _t)
-    try:
-        package, name = await service.package_download(
-            project_name,
-            timeline_id,
-            narration=narration,
-            directory=directory,
-            version=version,
-            draft_root=root,
-            jianying_version=jianying_version,
-            translate=partial(_, locale=locale) if locale else _t,
-        )
-    except EditTimelineError as exc:
-        raise edit_timeline_api_error(exc) from exc
-    except JianyingDraftError as exc:
-        raise jianying_draft_api_error(exc) from exc
+    with _timeline_errors():
+        try:
+            package, name = await service.package_download(
+                project_name,
+                timeline_id,
+                narration=narration,
+                directory=directory,
+                version=version,
+                draft_root=root,
+                jianying_version=jianying_version,
+                translate=partial(_, locale=locale) if locale else _t,
+            )
+        except JianyingDraftError as exc:
+            raise jianying_draft_api_error(exc) from exc
     await record_project_event(
         "delivery_completed", project_name, kind="jianying_draft", step="downloaded", source="webui", ok=True
     )
@@ -721,10 +696,8 @@ async def _check_download_token(
 async def _storyboards(
     project_name: str, timeline_id: str, kind: StoryboardFormat, revision: int | None = None
 ) -> StoryboardExport:
-    try:
+    with _timeline_errors():
         return await prepare_export(get_project_manager(), project_name, timeline_id, revision, kind)
-    except EditTimelineError as exc:
-        raise edit_timeline_api_error(exc) from exc
 
 
 @router.get("/projects/{project_name}/edit-timelines/{timeline_id}/storyboards/{kind}")

@@ -10,39 +10,28 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
-from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from tests.factories import comfyui_endpoint_definition, custom_endpoint_definition
 from tests.http_capture import capture_http, only_request
+from tests.integration.server.routers.providers.support import store_endpoint
 
 _COMFY_URL = "http://comfy.test:8188"
 _SYSTEM_STATS = f"{_COMFY_URL}/system_stats"
 
 
-async def _store_endpoint(session_factory, definition: dict[str, Any]) -> str:
-    """把一份定义落库并返回它的端点键。镜像列取自定义本身，与保存路由同源。"""
-    async with session_factory() as session:
-        row = await CustomEndpointRepository(session).create(
-            definition=definition,
-            kind=str(definition["kind"]),
-            schema_version=str(definition["schema_version"]),
-            media_type=str(definition.get("media_type", "video")),
-            display_name=str(definition["meta"]["name"]),
-        )
-        await session.commit()
-        return f"ce-{row.id}"
-
-
-def _create_provider(client: TestClient, **overrides: Any) -> dict[str, Any]:
-    body: dict[str, Any] = {
+def _provider_body(**overrides: Any) -> dict[str, Any]:
+    return {
         "display_name": "我的 ComfyUI",
         "discovery_format": "comfyui",
         "base_url": _COMFY_URL,
         "api_key": "",
         "models": [],
+        **overrides,
     }
-    body.update(overrides)
-    resp = client.post("/api/v1/custom-providers", json=body)
+
+
+def _create_provider(client: TestClient, **overrides: Any) -> dict[str, Any]:
+    resp = client.post("/api/v1/custom-providers", json=_provider_body(**overrides))
     assert resp.status_code == 201, resp.text
     return resp.json()
 
@@ -163,7 +152,7 @@ class TestComfyuiEndpointAttachment:
     async def test_a_comfyui_endpoint_cannot_hang_on_another_protocol(
         self, provider_client, custom_providers_app_session_factory
     ):
-        key = await _store_endpoint(custom_providers_app_session_factory, comfyui_endpoint_definition())
+        key = await store_endpoint(custom_providers_app_session_factory, comfyui_endpoint_definition())
         resp = provider_client.post(
             "/api/v1/custom-providers",
             json={
@@ -180,16 +169,10 @@ class TestComfyuiEndpointAttachment:
     async def test_a_comfyui_provider_cannot_hang_a_declarative_endpoint(
         self, provider_client, custom_providers_app_session_factory
     ):
-        key = await _store_endpoint(custom_providers_app_session_factory, custom_endpoint_definition())
+        key = await store_endpoint(custom_providers_app_session_factory, custom_endpoint_definition())
         resp = provider_client.post(
             "/api/v1/custom-providers",
-            json={
-                "display_name": "我的 ComfyUI",
-                "discovery_format": "comfyui",
-                "base_url": _COMFY_URL,
-                "api_key": "",
-                "models": [_model(key)],
-            },
+            json=_provider_body(models=[_model(key)]),
         )
         assert resp.status_code == 422
         assert key in resp.json()["detail"]
@@ -198,13 +181,7 @@ class TestComfyuiEndpointAttachment:
         """内置端点的 kind 是 ``python``，同样不是 ComfyUI 端点。"""
         resp = provider_client.post(
             "/api/v1/custom-providers",
-            json={
-                "display_name": "我的 ComfyUI",
-                "discovery_format": "comfyui",
-                "base_url": _COMFY_URL,
-                "api_key": "",
-                "models": [_model("openai-chat")],
-            },
+            json=_provider_body(models=[_model("openai-chat")]),
         )
         assert resp.status_code == 422
 
@@ -212,8 +189,8 @@ class TestComfyuiEndpointAttachment:
         self, provider_client, custom_providers_app_session_factory
     ):
         """协议读库里那一行而非请求体（PUT 不接受改协议），换端点同样要重判。"""
-        comfyui_key = await _store_endpoint(custom_providers_app_session_factory, comfyui_endpoint_definition())
-        declarative_key = await _store_endpoint(custom_providers_app_session_factory, custom_endpoint_definition())
+        comfyui_key = await store_endpoint(custom_providers_app_session_factory, comfyui_endpoint_definition())
+        declarative_key = await store_endpoint(custom_providers_app_session_factory, custom_endpoint_definition())
         provider = _create_provider(provider_client, models=[_model(comfyui_key)])
         resp = provider_client.put(
             f"/api/v1/custom-providers/{provider['id']}",
@@ -242,16 +219,10 @@ class TestComfyuiCapabilityOverrides:
         后面，用户读到的是「endpoint 不支持尾帧」，会去找一个开得起尾帧的 ComfyUI 端点——而该协
         议根本没有覆盖这回事。两种取值都断言，顺序一旦回退就红。
         """
-        key = await _store_endpoint(custom_providers_app_session_factory, comfyui_endpoint_definition())
+        key = await store_endpoint(custom_providers_app_session_factory, comfyui_endpoint_definition())
         resp = provider_client.post(
             "/api/v1/custom-providers",
-            json={
-                "display_name": "我的 ComfyUI",
-                "discovery_format": "comfyui",
-                "base_url": _COMFY_URL,
-                "api_key": "",
-                "models": [_model(key, capability_overrides=override)],
-            },
+            json=_provider_body(models=[_model(key, capability_overrides=override)]),
         )
         assert resp.status_code == 422
         detail = resp.json()["detail"]
@@ -262,7 +233,7 @@ class TestComfyuiCapabilityOverrides:
         self, provider_client, custom_providers_app_session_factory
     ):
         """整表保存与建档走同一条判定顺序，不该只有建档路径给得出专用文案。"""
-        key = await _store_endpoint(custom_providers_app_session_factory, comfyui_endpoint_definition())
+        key = await store_endpoint(custom_providers_app_session_factory, comfyui_endpoint_definition())
         provider = _create_provider(provider_client, models=[_model(key)])
         resp = provider_client.put(
             f"/api/v1/custom-providers/{provider['id']}",
@@ -280,11 +251,9 @@ class TestComfyuiCapabilityOverrides:
 
     async def test_a_stored_override_is_ignored_on_read(self, provider_client, custom_providers_app_session_factory):
         """写入侧拦不住手工改库；回显侧一并忽略，界面才不会显示一条执行层不认的覆盖。"""
-        key = await _store_endpoint(custom_providers_app_session_factory, comfyui_endpoint_definition())
+        key = await store_endpoint(custom_providers_app_session_factory, comfyui_endpoint_definition())
         provider = _create_provider(provider_client, models=[_model(key)])
         async with custom_providers_app_session_factory() as session:
-            from lib.db.repositories.custom_provider_repo import CustomProviderRepository
-
             rows = await CustomProviderRepository(session).list_models(provider["id"])
             rows[0].capability_overrides = {"last_frame": True}
             await session.commit()
@@ -309,19 +278,13 @@ class TestComfyuiDurationsOverrideApi:
     def _create(client: TestClient, key: str, overrides: dict[str, Any]):
         return client.post(
             "/api/v1/custom-providers",
-            json={
-                "display_name": "我的 ComfyUI",
-                "discovery_format": "comfyui",
-                "base_url": _COMFY_URL,
-                "api_key": "",
-                "models": [_model(key, capability_overrides=overrides)],
-            },
+            json=_provider_body(models=[_model(key, capability_overrides=overrides)]),
         )
 
     async def test_a_video_row_accepts_and_echoes_its_durations(
         self, provider_client, custom_providers_app_session_factory
     ):
-        key = await _store_endpoint(custom_providers_app_session_factory, _with_frames())
+        key = await store_endpoint(custom_providers_app_session_factory, _with_frames())
 
         resp = self._create(provider_client, key, {"durations": [5, 10]})
 
@@ -332,7 +295,7 @@ class TestComfyuiDurationsOverrideApi:
     async def test_durations_with_another_dimension_is_refused(
         self, provider_client, custom_providers_app_session_factory
     ):
-        key = await _store_endpoint(custom_providers_app_session_factory, _with_frames())
+        key = await store_endpoint(custom_providers_app_session_factory, _with_frames())
 
         resp = self._create(provider_client, key, {"durations": [5, 10], "last_frame": True})
 
@@ -340,7 +303,7 @@ class TestComfyuiDurationsOverrideApi:
         assert "节点绑定" in resp.json()["detail"]
 
     async def test_an_image_row_refuses_durations(self, provider_client, custom_providers_app_session_factory):
-        key = await _store_endpoint(
+        key = await store_endpoint(
             custom_providers_app_session_factory, comfyui_endpoint_definition(media_type="image")
         )
 
@@ -349,7 +312,7 @@ class TestComfyuiDurationsOverrideApi:
         assert resp.status_code == 422
 
     async def test_invalid_durations_are_refused(self, provider_client, custom_providers_app_session_factory):
-        key = await _store_endpoint(custom_providers_app_session_factory, _with_frames())
+        key = await store_endpoint(custom_providers_app_session_factory, _with_frames())
 
         resp = self._create(provider_client, key, {"durations": [0, 5]})
 
@@ -358,7 +321,7 @@ class TestComfyuiDurationsOverrideApi:
     async def test_workflow_fixed_duration_rejects_duration_override(
         self, provider_client, custom_providers_app_session_factory
     ):
-        key = await _store_endpoint(custom_providers_app_session_factory, comfyui_endpoint_definition())
+        key = await store_endpoint(custom_providers_app_session_factory, comfyui_endpoint_definition())
         resp = self._create(provider_client, key, {"durations": [5]})
         assert resp.status_code == 422
         assert "durations" in resp.json()["detail"]
@@ -366,8 +329,8 @@ class TestComfyuiDurationsOverrideApi:
     async def test_switch_to_fixed_workflow_cleans_echoed_legacy_durations(
         self, provider_client, custom_providers_app_session_factory
     ):
-        old = await _store_endpoint(custom_providers_app_session_factory, _with_frames())
-        fixed = await _store_endpoint(custom_providers_app_session_factory, comfyui_endpoint_definition())
+        old = await store_endpoint(custom_providers_app_session_factory, _with_frames())
+        fixed = await store_endpoint(custom_providers_app_session_factory, comfyui_endpoint_definition())
         pid = _create_provider(provider_client, models=[_model(old)])["id"]
         async with custom_providers_app_session_factory() as session:
             (row,) = await CustomProviderRepository(session).list_models(pid)

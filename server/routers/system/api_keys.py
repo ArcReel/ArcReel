@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 
 from lib.db import async_session_factory
 from lib.db.repositories.api_key_repository import ApiKeyRepository
+from lib.infra.api_errors import UnprocessableError
 from server.http.auth import (
     API_KEY_PREFIX,
     CurrentUser,
@@ -40,10 +41,6 @@ def _generate_api_key() -> str:
     """生成格式为 arc-<32位随机字符> 的 API Key。"""
     random_part = secrets.token_hex(16)
     return f"{API_KEY_PREFIX}{random_part}"
-
-
-def _default_expires_at() -> datetime:
-    return datetime.now(UTC) + timedelta(days=API_KEY_DEFAULT_EXPIRY_DAYS)
 
 
 class CreateApiKeyRequest(BaseModel):
@@ -81,12 +78,11 @@ async def create_api_key(
     key_hash = hash_api_key(key)
     key_prefix = key[:8]
 
-    if body.expires_days == 0:
-        expires_at: datetime | None = None
-    elif body.expires_days is not None:
-        expires_at = datetime.now(UTC) + timedelta(days=body.expires_days)
-    else:
-        expires_at = _default_expires_at()
+    days = body.expires_days if body.expires_days is not None else API_KEY_DEFAULT_EXPIRY_DAYS
+    try:
+        expires_at = datetime.now(UTC) + timedelta(days=days) if days else None
+    except OverflowError as exc:
+        raise UnprocessableError("request_invalid") from exc
 
     try:
         async with async_session_factory() as session, session.begin():

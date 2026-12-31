@@ -57,12 +57,13 @@ from server.routers.generation import end_frames, shot_uploads
 from server.routers.projects import file_view, files, project_trash, projects
 from server.routers.system import object_storage
 from tests.auth_deps import AUTH_DEPENDENCIES
+from tests.factories import solid_image_bytes
 from tests.fakes import (
     bind_session_factory,
-    s3_client_error,
     use_object_storage_sdk,
     use_project_manager,
 )
+from tests.integration.s3_support import MemoryS3
 
 OLD_BUCKET = "unversioned-old-bucket"
 OLD_CONN = {
@@ -76,53 +77,14 @@ OLD_CONN = {
 }
 
 
-class _MemoryS3:
-    def __init__(self) -> None:
-        self.objects: dict[tuple[str, str], bytes] = {}
-        self.content_types: dict[tuple[str, str], str | None] = {}
-        self.calls: list[tuple[str, str, str]] = []
-
-    def _record(self, op: str, bucket: str, key: str) -> None:
-        self.calls.append((op, bucket, key))
-
-    def put_object(self, *, Bucket: str, Key: str, Body: bytes, ContentType: str | None = None):
-        self._record("put", Bucket, Key)
-        self.objects[(Bucket, Key)] = Body
-        self.content_types[(Bucket, Key)] = ContentType
-        return {"ETag": "etag"}
-
-    def head_object(self, *, Bucket: str, Key: str):
-        self._record("head", Bucket, Key)
-        if (Bucket, Key) not in self.objects:
-            raise s3_client_error(404, "NoSuchKey")
-        return {
-            "ContentLength": len(self.objects[(Bucket, Key)]),
-            "ETag": "etag",
-            "ContentType": self.content_types.get((Bucket, Key)),
-        }
-
-    def get_object(self, *, Bucket: str, Key: str):
-        self._record("get", Bucket, Key)
-        if (Bucket, Key) not in self.objects:
-            raise s3_client_error(404, "NoSuchKey")
-        return {"Body": io.BytesIO(self.objects[(Bucket, Key)])}
-
-    def delete_object(self, *, Bucket: str, Key: str):
-        self._record("delete", Bucket, Key)
-        self.objects.pop((Bucket, Key), None)
-        return {}
+class _MemoryS3(MemoryS3):
+    etag = "etag"
 
     def get_calls(self, key: str | None = None) -> list[tuple[str, str, str]]:
         return [call for call in self.calls if call[0] == "get" and (key is None or call[2] == key)]
 
     def put_calls(self, key: str | None = None) -> list[tuple[str, str, str]]:
         return [call for call in self.calls if call[0] == "put" and (key is None or call[2] == key)]
-
-
-def _img_bytes(fmt: str, color: tuple[int, int, int], size: tuple[int, int] = (8, 8)) -> bytes:
-    buf = io.BytesIO()
-    Image.new("RGB", size, color).save(buf, format=fmt)
-    return buf.getvalue()
 
 
 def _seed_episode_script(pm: ProjectManager, project_name: str) -> None:
@@ -159,9 +121,6 @@ class _Env:
         self.bucket = bucket
         self.session_factory = session_factory
 
-    def run(self, coro: Any) -> Any:
-        return asyncio.run(coro)
-
     def enable_object_storage(self) -> int:
         resp = self.client.put("/api/v1/object-storage/connection", json=OLD_CONN)
         assert resp.status_code == 200, resp.text
@@ -174,7 +133,7 @@ class _Env:
         return conn_id
 
     def evict_all_cache(self) -> int:
-        res = self.run(
+        res = asyncio.run(
             cleanup_work_cache(
                 self.pm.projects_dir,
                 min_idle=timedelta(seconds=-60),
@@ -188,7 +147,7 @@ class _Env:
             async with self.session_factory() as session:
                 return list((await session.execute(select(FormalObjectRef))).scalars())
 
-        return self.run(_load())
+        return asyncio.run(_load())
 
 
 @pytest.fixture
@@ -267,7 +226,7 @@ def test_four_unversioned_media_types_full_remote_lifecycle(
 ) -> None:
     """四类无版本图片参数化闭环：正式提交结算保留 → 清缓存 → 校验/状态/文件视图零 GET → 预览/下载/生成按需 GET。"""
     media_env.enable_object_storage()
-    payload = _img_bytes(pil_format, color)
+    payload = solid_image_bytes(pil_format, color)
 
     if kind == "end_frame_upload":
         resp = media_env.client.post(
@@ -332,10 +291,8 @@ def test_four_unversioned_media_types_full_remote_lifecycle(
     assert locator.stored.key.endswith(expected_ext)
     assert (OLD_BUCKET, locator.stored.key) in media_env.bucket.objects
 
-    collected = media_env.run(
-        retain_formal_objects(media_env.pm.projects_dir, session_factory=media_env.session_factory)
-    )
-    swept = media_env.run(sweep_formal_objects(session_factory=media_env.session_factory))
+    collected = asyncio.run(retain_formal_objects(media_env.pm.projects_dir, session_factory=media_env.session_factory))
+    swept = asyncio.run(sweep_formal_objects(session_factory=media_env.session_factory))
     assert collected == 0
     assert swept == 0
     assert (OLD_BUCKET, locator.stored.key) in media_env.bucket.objects
@@ -402,7 +359,7 @@ def test_four_unversioned_media_types_full_remote_lifecycle(
         assert media_env.evict_all_cache() >= 1
         assert not (media_env.project_dir / rel).exists()
         stage_gets_before = len(media_env.bucket.get_calls())
-        staged = media_env.run(
+        staged = asyncio.run(
             stage_provider_media_for_task(
                 media_env.project_dir,
                 "task-ef-1",
@@ -424,12 +381,12 @@ def test_four_unversioned_media_types_full_remote_lifecycle(
         assert staged[0].content_version_id == locator.content_id
 
         mat_dir = media_env.project_dir.parent / "_mat_end_frame"
-        materialized = media_env.run(
+        materialized = asyncio.run(
             materialize_frozen_image(staged[0].to_frozen_image_descriptor(media_env.project_dir), mat_dir)
         )
         assert len(media_env.bucket.get_calls(locator.stored.key)) == preview_gets_before + 3
         assert materialized.read_bytes() == expected_bytes
-        media_env.run(cleanup_staged_provider_media_async(media_env.project_dir, "task-ef-1"))
+        asyncio.run(cleanup_staged_provider_media_async(media_env.project_dir, "task-ef-1"))
 
 
 @pytest.mark.parametrize("recreate_before_install", [False, True])
@@ -442,7 +399,7 @@ def test_image_preview_during_project_deletion(
     client = media_env.client
     uploaded = client.post(
         "/api/v1/projects/demo/upload/character_ref?name=Alice",
-        files={"file": ("alice.png", _img_bytes("PNG", (20, 30, 40)), "image/png")},
+        files={"file": ("alice.png", solid_image_bytes("PNG", (20, 30, 40)), "image/png")},
     )
     assert uploaded.status_code == 200
     rel = uploaded.json()["path"]
@@ -547,7 +504,7 @@ def test_patch_removes_only_displaced_character_and_product_originals(media_env:
     def upload(target: str, color: tuple[int, int, int]) -> str:
         response = media_env.client.post(
             f"/api/v1/projects/demo/upload/{target}",
-            files={"file": ("ref.png", _img_bytes("PNG", color), "image/png")},
+            files={"file": ("ref.png", solid_image_bytes("PNG", color), "image/png")},
         )
         assert response.status_code == 200, response.text
         return response.json()["path"]
@@ -586,7 +543,7 @@ def test_product_ref_sequence_does_not_collide_after_cache_eviction(media_env: _
         ("b.jpeg", "JPEG", (0, 10, 0)),
         ("c.webp", "WEBP", (0, 0, 10)),
     ):
-        raw = _img_bytes(fmt, color)
+        raw = solid_image_bytes(fmt, color)
         resp = media_env.client.post(
             "/api/v1/projects/demo/upload/product_ref?name=Mug",
             files={"file": (filename, raw, f"image/{fmt.lower()}")},
@@ -607,7 +564,7 @@ def test_product_ref_sequence_does_not_collide_after_cache_eviction(media_env: _
         ("d.png", "PNG", (20, 20, 0), "products/refs/Mug_4.png"),
         ("e.jpg", "JPEG", (0, 20, 20), "products/refs/Mug_5.jpg"),
     ):
-        raw = _img_bytes(fmt, color)
+        raw = solid_image_bytes(fmt, color)
         resp = media_env.client.post(
             "/api/v1/projects/demo/upload/product_ref?name=Mug",
             files={"file": (filename, raw, f"image/{fmt.lower()}")},
@@ -627,9 +584,9 @@ def test_product_ref_sequence_does_not_collide_after_cache_eviction(media_env: _
 def test_asset_rename_relocates_evicted_remote_reference_images_without_network_io(media_env: _Env) -> None:
     """重命名角色与商品资产时，缓存已清理的远端原图零下载、零重复上传同步迁移定位，且检测远端目标碰撞。"""
     media_env.enable_object_storage()
-    char_bytes = _img_bytes("PNG", (99, 10, 10))
-    prod_png = _img_bytes("PNG", (10, 99, 10))
-    prod_jpg = _img_bytes("JPEG", (10, 10, 99))
+    char_bytes = solid_image_bytes("PNG", (99, 10, 10))
+    prod_png = solid_image_bytes("PNG", (10, 99, 10))
+    prod_jpg = solid_image_bytes("JPEG", (10, 10, 99))
 
     assert (
         media_env.client.post(
@@ -712,7 +669,7 @@ def test_asset_rename_relocates_evicted_remote_reference_images_without_network_
     assert (
         media_env.client.post(
             "/api/v1/projects/demo/upload/character_ref?name=Clara",
-            files={"file": ("clara.png", _img_bytes("PNG", (55, 66, 77)), "image/png")},
+            files={"file": ("clara.png", solid_image_bytes("PNG", (55, 66, 77)), "image/png")},
         ).status_code
         == 200
     )
@@ -731,7 +688,7 @@ def test_asset_rename_relocates_evicted_remote_reference_images_without_network_
 def test_evicted_remote_end_frame_trash_restore_and_empty_releases_object(media_env: _Env) -> None:
     """无本地缓存时删除远端尾帧正常进回收站、恢复零下载且可读、清空回收站后自动释放远端对象。"""
     media_env.enable_object_storage()
-    raw = _img_bytes("PNG", (240, 120, 30))
+    raw = solid_image_bytes("PNG", (240, 120, 30))
     resp = media_env.client.post(
         "/api/v1/projects/demo/shots/E1S01/end-frame/upload?script_file=episode_1.json",
         files={"file": ("ef.png", raw, "image/png")},
@@ -759,9 +716,7 @@ def test_evicted_remote_end_frame_trash_restore_and_empty_releases_object(media_
     assert len(record["media_locators"]) == 1
     assert record["media_locators"][0]["content_version_id"] == locator.content_id
 
-    assert (
-        media_env.run(retain_formal_objects(media_env.pm.projects_dir, session_factory=media_env.session_factory)) == 0
-    )
+    assert asyncio.run(retain_formal_objects(media_env.pm.projects_dir, session_factory=media_env.session_factory)) == 0
     assert (OLD_BUCKET, obj_key) in media_env.bucket.objects
     assert any(
         ref.content_version_id == locator.content_id and ref.state == REF_TRASHED for ref in media_env.formal_refs()
@@ -789,8 +744,8 @@ def test_evicted_remote_end_frame_trash_restore_and_empty_releases_object(media_
 def test_whole_asset_delete_restore_and_purge_preserves_and_releases_evicted_remote_originals(media_env: _Env) -> None:
     """整资产删除（含清缓存的远端角色原图与多张商品原图）进回收站保留引用，恢复后可读，清空回收站释放远端对象。"""
     media_env.enable_object_storage()
-    char_bytes = _img_bytes("PNG", (55, 66, 77))
-    prod_bytes = _img_bytes("WEBP", (88, 99, 111))
+    char_bytes = solid_image_bytes("PNG", (55, 66, 77))
+    prod_bytes = solid_image_bytes("WEBP", (88, 99, 111))
 
     assert (
         media_env.client.post(
@@ -820,9 +775,7 @@ def test_whole_asset_delete_restore_and_purge_preserves_and_releases_evicted_rem
     assert get_unversioned_media_locator(media_env.project_dir, "characters/refs/Alice.png") is None
     assert get_unversioned_media_locator(media_env.project_dir, "products/refs/Mug_1.webp") is None
 
-    assert (
-        media_env.run(retain_formal_objects(media_env.pm.projects_dir, session_factory=media_env.session_factory)) == 0
-    )
+    assert asyncio.run(retain_formal_objects(media_env.pm.projects_dir, session_factory=media_env.session_factory)) == 0
     assert (OLD_BUCKET, char_loc.stored.key) in media_env.bucket.objects
     assert (OLD_BUCKET, prod_loc.stored.key) in media_env.bucket.objects
 
@@ -844,7 +797,8 @@ def test_whole_asset_delete_restore_and_purge_preserves_and_releases_evicted_rem
 def test_template_selection_replaces_uploaded_style(media_env: _Env) -> None:
     media_env.enable_object_storage()
     response = media_env.client.post(
-        "/api/v1/projects/demo/style-image", files={"file": ("style.png", _img_bytes("PNG", (1, 2, 3)), "image/png")}
+        "/api/v1/projects/demo/style-image",
+        files={"file": ("style.png", solid_image_bytes("PNG", (1, 2, 3)), "image/png")},
     )
     assert response.status_code == 200
     template_id = list_template_ids()[0]
@@ -857,8 +811,8 @@ def test_template_selection_replaces_uploaded_style(media_env: _Env) -> None:
 
 def test_clearing_or_replacing_character_ref_pointing_to_sheet_preserves_active_sheet(media_env: _Env) -> None:
     """角色 reference_image 指向当前正式角色图时，清除或重新上传原图绝不删除仍在使用的角色图。"""
-    sheet_bytes = _img_bytes("PNG", (30, 140, 210))
-    ref_bytes = _img_bytes("PNG", (210, 140, 30))
+    sheet_bytes = solid_image_bytes("PNG", (30, 140, 210))
+    ref_bytes = solid_image_bytes("PNG", (210, 140, 30))
 
     sheet_upload = media_env.client.post(
         "/api/v1/projects/demo/upload/character?name=Alice",
@@ -898,7 +852,7 @@ def test_degraded_trash_restore_preserves_evicted_remote_media_when_snapshot_mig
 ) -> None:
     """结构快照迁移在写回 staged media_locator 前失败降级时，仍保留并恢复缓存已清的远端无版本图片。"""
     media_env.enable_object_storage()
-    ef_bytes = _img_bytes("PNG", (90, 200, 120))
+    ef_bytes = solid_image_bytes("PNG", (90, 200, 120))
     assert (
         media_env.client.post(
             "/api/v1/projects/demo/shots/E1S01/end-frame/upload?script_file=episode_1.json",
@@ -957,7 +911,7 @@ def test_brand_new_project_rolls_back_media_locator_on_compound_write_failure(tm
     assert not history_db.exists()
 
     ensure_project_media_store(project_dir)
-    img = _img_bytes("PNG", (50, 120, 220))
+    img = solid_image_bytes("PNG", (50, 120, 220))
     rel = "products/refs/Mug_1.png"
 
     def _failing_compound_write() -> None:
@@ -977,7 +931,7 @@ def test_brand_new_project_rolls_back_media_locator_on_compound_write_failure(tm
 
 
 def test_style_cleanup_failure_preserves_registered_image(media_env: _Env, monkeypatch: pytest.MonkeyPatch) -> None:
-    png = _img_bytes("PNG", (1, 2, 3))
+    png = solid_image_bytes("PNG", (1, 2, 3))
     response = media_env.client.post(
         "/api/v1/projects/demo/style-image", files={"file": ("style.png", png, "image/png")}
     )
@@ -1030,7 +984,7 @@ def _before_end_frame_project_lock(
 def test_failed_end_frame_replacement_preserves_promoted_file(media_env: _Env, monkeypatch: pytest.MonkeyPatch) -> None:
     connection_id = media_env.enable_object_storage()
     url = "/api/v1/projects/demo/shots/E1S01/end-frame/upload?script_file=episode_1.json"
-    png = _img_bytes("PNG", (1, 2, 3))
+    png = solid_image_bytes("PNG", (1, 2, 3))
     response = media_env.client.post(url, files={"file": ("old.png", png, "image/png")})
     assert response.status_code == 200
     rel = response.json()["end_frame_image"]
@@ -1038,7 +992,7 @@ def test_failed_end_frame_replacement_preserves_promoted_file(media_env: _Env, m
     assert media_env.evict_all_cache() == 1
     assert not target.exists()
     holder = ActiveProjectsHolder(media_env.pm.layout)
-    (item,) = media_env.run(holder.enumerate_remote_items(connection_id, OLD_BUCKET))
+    (item,) = asyncio.run(holder.enumerate_remote_items(connection_id, OLD_BUCKET))
 
     attempted = []
 
@@ -1049,11 +1003,11 @@ def test_failed_end_frame_replacement_preserves_promoted_file(media_env: _Env, m
     manager = ProjectManager(media_env.pm.layout.root, script_writer=fail_write)
 
     def promote() -> None:
-        assert media_env.run(holder.promote_item(item, png)).promoted
+        assert asyncio.run(holder.promote_item(item, png)).promoted
 
     _before_end_frame_project_lock(monkeypatch, media_env.project_dir, promote)
     use_project_manager(monkeypatch, manager)
-    failed = media_env.client.post(url, files={"file": ("new.png", _img_bytes("PNG", (4, 5, 6)), "image/png")})
+    failed = media_env.client.post(url, files={"file": ("new.png", solid_image_bytes("PNG", (4, 5, 6)), "image/png")})
     assert failed.status_code == 500
     assert attempted == [media_env.project_dir / "scripts/episode_1.json"]
     locator = get_unversioned_media_locator(media_env.project_dir, rel)
@@ -1066,7 +1020,7 @@ def test_failed_end_frame_replacement_preserves_promoted_file(media_env: _Env, m
 @pytest.mark.parametrize("evict", [False, True])
 def test_trash_original_promotion_retry_counts_file_once(media_env: _Env, monkeypatch, evict: bool) -> None:
     conn = media_env.enable_object_storage()
-    payload = _img_bytes("PNG", (1, 2, 3))
+    payload = solid_image_bytes("PNG", (1, 2, 3))
     client = media_env.client
     upload = client.post("/api/v1/projects/demo/upload/product_ref?name=Mug", files={"file": ("ref.png", payload)})
     assert upload.is_success
@@ -1075,7 +1029,7 @@ def test_trash_original_promotion_retry_counts_file_once(media_env: _Env, monkey
     assert client.delete("/api/v1/projects/demo/products/Mug").is_success
     (entry,) = client.get("/api/v1/projects/demo/trash").json()["records"]
     holder = ActiveProjectsHolder(media_env.pm.layout)
-    (item,) = media_env.run(holder.enumerate_remote_items(conn, OLD_BUCKET))
+    (item,) = asyncio.run(holder.enumerate_remote_items(conn, OLD_BUCKET))
     (target,) = item.local_paths
     assert target.is_file() != evict
     replace = os.replace
@@ -1088,20 +1042,20 @@ def test_trash_original_promotion_retry_counts_file_once(media_env: _Env, monkey
     with monkeypatch.context() as patch:
         patch.setattr(os, "replace", fail_record_write)
         with pytest.raises(OSError, match="failed record update"):
-            media_env.run(holder.promote_item(item, payload))
+            asyncio.run(holder.promote_item(item, payload))
     assert target.read_bytes() == payload
-    assert media_env.run(holder.promote_item(item, payload)).promoted
+    assert asyncio.run(holder.promote_item(item, payload)).promoted
     (after,) = client.get("/api/v1/projects/demo/trash").json()["records"]
     assert after["size"] == entry["size"] + (len(payload) if evict else 0)
-    assert not media_env.run(holder.enumerate_remote_items(conn, OLD_BUCKET))
+    assert not asyncio.run(holder.enumerate_remote_items(conn, OLD_BUCKET))
 
 
 def test_work_file_digest_waits_for_locator_move(media_env: _Env, monkeypatch) -> None:
     media_env.enable_object_storage()
     rel = "products/refs/Mug_1.png"
-    data = _img_bytes("PNG", (1, 2, 3))
+    data = solid_image_bytes("PNG", (1, 2, 3))
     root = media_env.project_dir
-    media_env.run(save_unversioned_media("demo", root, rel, data))
+    asyncio.run(save_unversioned_media("demo", root, rel, data))
     reached_lock = Event()
     acquire = portalocker.Lock.acquire
 
@@ -1137,7 +1091,7 @@ def test_product_original_hint_follows_journal_settlement(media_env: _Env) -> No
     db_path = SQLiteHistory(root).path
     events = []
     unregister = register_project_change_listener(lambda *args: events.append(args))
-    payload = _img_bytes("PNG", (1, 2, 3))
+    payload = solid_image_bytes("PNG", (1, 2, 3))
     url = "/api/v1/projects/demo/upload/product_ref?name=Mug"
     try:
         with closing(sqlite3.connect(db_path)) as db:
@@ -1169,7 +1123,8 @@ def test_describe_evicted_style_image(media_env: _Env, monkeypatch):
 
     media_env.enable_object_storage()
     response = media_env.client.post(
-        "/api/v1/projects/demo/style-image", files={"file": ("style.png", _img_bytes("PNG", (1, 2, 3)), "image/png")}
+        "/api/v1/projects/demo/style-image",
+        files={"file": ("style.png", solid_image_bytes("PNG", (1, 2, 3)), "image/png")},
     )
     assert response.status_code == 200
     path = media_env.project_dir / response.json()["style_image"]

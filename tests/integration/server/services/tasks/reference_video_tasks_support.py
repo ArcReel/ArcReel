@@ -1,7 +1,11 @@
 """server.services.tasks.reference_video_tasks 测试共享的替身与 helper。"""
 
+import asyncio
 import json
+import threading
 from pathlib import Path
+
+import pytest
 
 _TINY_PNG = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x04\x00\x00\x00\x04"
@@ -10,7 +14,11 @@ _TINY_PNG = (
 )
 
 
-def write_project(tmp_path: Path, *, register_script: bool = True, project_dir: Path | None = None) -> Path:
+def seed_real_ref_project(tmp_path: Path, *, register_script: bool = True):
+    from lib.project.project_manager import ProjectManager
+
+    pm = ProjectManager(tmp_path)
+    proj_dir = pm.projects_dir / "demo"
     project = {
         "title": "T",
         "content_mode": "narration",
@@ -51,7 +59,6 @@ def write_project(tmp_path: Path, *, register_script: bool = True, project_dir: 
             },
         ],
     }
-    proj_dir = project_dir if project_dir is not None else tmp_path / "demo"
     proj_dir.mkdir(parents=True, exist_ok=True)
     (proj_dir / "project.json").write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
     (proj_dir / "scripts").mkdir(exist_ok=True)
@@ -61,15 +68,6 @@ def write_project(tmp_path: Path, *, register_script: bool = True, project_dir: 
     (proj_dir / "scenes").mkdir(exist_ok=True)
     (proj_dir / "scenes" / "酒馆.png").write_bytes(_TINY_PNG)
     _activate_project_manifest(proj_dir, register_script=register_script)
-    return proj_dir
-
-
-def seed_real_ref_project(tmp_path: Path, *, register_script: bool = True):
-    """Seed a real on-disk reference_video project backed by ``ProjectManager(tmp_path)``."""
-    from lib.project.project_manager import ProjectManager
-
-    pm = ProjectManager(tmp_path)
-    proj_dir = write_project(tmp_path, register_script=register_script, project_dir=pm.projects_dir / "demo")
     return pm, proj_dir
 
 
@@ -93,20 +91,47 @@ def register_asset_sheet(proj_dir: Path, asset_type: str, name: str, relative_pa
 def _activate_project_manifest(proj_dir: Path, *, register_script: bool = True) -> None:
     """Activate the fixture at current schema version and optionally register the episode script."""
 
-    from lib.artifacts.artifact_manifest import (
-        ArtifactBasis,
-        ArtifactKey,
-        ArtifactManifest,
-        ProjectArtifactManifestAdapter,
-    )
+    from lib.artifacts.artifact_manifest import ArtifactKey, ProjectArtifactManifestAdapter
     from tests.factories import activate_project_manifest
+    from tests.integration.server.services.tasks.generation_tasks_support import register_episode_script_artifact
 
     activate_project_manifest(proj_dir)
     if register_script:
-        ArtifactManifest(ProjectArtifactManifestAdapter(proj_dir)).register(
-            ArtifactKey.episode_script(1),
-            artifact_path="scripts/episode_1.json",
-            basis=ArtifactBasis.build("test/episode-script", kind_version=1, inputs={}),
-        )
+        register_episode_script_artifact(proj_dir)
     else:
         ProjectArtifactManifestAdapter(proj_dir).delete_entry(ArtifactKey.episode_script(1))
+
+
+async def cancel_during_staging(monkeypatch: pytest.MonkeyPatch, operation, *, twice: bool = False) -> None:
+    from server.services.tasks import reference_video_tasks as rvt
+
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+    stage = rvt.stage_provider_media
+
+    def delayed_stage(*args, **kwargs):
+        try:
+            staged = stage(*args, **kwargs)
+            started.set()
+            release.wait(timeout=5)
+            return staged
+        finally:
+            finished.set()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rvt, "stage_provider_media", delayed_stage)
+        task = asyncio.create_task(operation)
+        try:
+            assert await asyncio.to_thread(started.wait, 5)
+            assert not finished.is_set()
+            assert task.cancel()
+            if twice:
+                await asyncio.sleep(0)
+                assert task.cancel()
+        finally:
+            release.set()
+
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=5)
+        assert finished.is_set()

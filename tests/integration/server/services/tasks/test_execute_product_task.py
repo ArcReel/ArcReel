@@ -24,7 +24,7 @@ class TestGenerationTasks:
     async def test_unreadable_original_is_refused_before_any_provider_call(self, tmp_path, monkeypatch, unreadable):
         """声明了却读不到的原图（缺失、越出项目目录、是目录）在提交供应商前拒绝，不静默少图。"""
         pm, project_path = seed_real_task_project(tmp_path)
-        (tmp_path / "outside.jpg").write_bytes(b"jpg")
+        (project_path.parent / "outside.jpg").write_bytes(b"jpg")
         mutate_project_json(
             project_path,
             lambda p: p["products"]["保温杯"].__setitem__(

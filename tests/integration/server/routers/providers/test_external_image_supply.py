@@ -15,7 +15,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.asset_library import ingest
 from lib.backends.external_image_inputs import external_image_url_session
@@ -46,9 +46,10 @@ from server.routers.projects import files
 from server.routers.providers import external_image_relay
 from server.routers.system import object_storage
 from tests.auth_deps import AUTH_DEPENDENCIES
-from tests.fakes import bind_session_factory, s3_client_error, use_object_storage_sdk, use_project_manager
+from tests.fakes import s3_client_error, use_object_storage_sdk, use_project_manager
 from tests.http_capture import capture_http
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
+from tests.integration.server.routers.remote_storage_support import upload
 
 BUCKET = "supply-bucket"
 S3_CONN = {
@@ -132,13 +133,6 @@ def _build_test_app(sessions: async_sessionmaker[AsyncSession], *, authenticated
 
 
 @pytest.fixture
-def supply_sessions(db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> async_sessionmaker[AsyncSession]:
-    sessions = async_sessionmaker(db_engine, expire_on_commit=False)
-    bind_session_factory(monkeypatch, sessions)
-    return sessions
-
-
-@pytest.fixture
 def supply_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ProjectManager:
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path))
     pm = ProjectManager(tmp_path / "projects")
@@ -157,8 +151,8 @@ def supply_bucket(monkeypatch: pytest.MonkeyPatch) -> _MemoryBucket:
 
 
 @pytest.fixture
-def supply_app(supply_sessions, supply_project, supply_bucket) -> FastAPI:
-    return _build_test_app(supply_sessions, authenticated=True)
+def supply_app(bound_db_factory, supply_project, supply_bucket) -> FastAPI:
+    return _build_test_app(bound_db_factory, authenticated=True)
 
 
 @pytest.fixture
@@ -212,22 +206,9 @@ class _FakeVolcControl:
         raise AssertionError(f"unexpected action {action}")
 
 
-async def test_supply_priority_formal_object_zero_get_put_and_no_silent_fallback(
-    supply_api, supply_sessions, supply_project, supply_bucket
-):
-    """对象存储优先：正式对象直签做到 GET=0, PUT=0；故障或收敛时明确报错，绝不静默降级至公网回源。"""
-    api, sessions, project, bucket = supply_api, supply_sessions, supply_project, supply_bucket
-    async with sessions() as session:
-        with pytest.raises(ExternalImageSupplyUnavailableError):
-            await ensure_external_image_supply_ready(session)
-
-    assert api.put(
-        "/api/v1/object-storage/public-base-url", json={"public_base_url": "https://pub.example.com"}
-    ).is_success
-    assert api.put("/api/v1/object-storage/connection", json=S3_CONN).is_success
-    assert api.put("/api/v1/object-storage/new-image-target", json={"target": "object_storage"}).is_success
-
-    image_bytes = solid_png_bytes((20, 120, 220), size=(64, 64))
+async def _store_formal_png(
+    sessions: async_sessionmaker[AsyncSession], bucket: _MemoryBucket, image_bytes: bytes
+) -> tuple[str, ObjectLocator]:
     digest = hashlib.sha256(image_bytes).hexdigest()
     async with sessions() as session:
         conn = await ObjectStorageConnectionRepository(session).get()
@@ -246,7 +227,26 @@ async def test_supply_priority_formal_object_zero_get_put_and_no_silent_fallback
             )
         )
         await session.commit()
-        locator = ObjectLocator(conn.id, conn.bucket, formal_key)
+        return digest, ObjectLocator(conn.id, conn.bucket, formal_key)
+
+
+async def test_supply_priority_formal_object_zero_get_put_and_no_silent_fallback(
+    supply_api, bound_db_factory, supply_project, supply_bucket
+):
+    """对象存储优先：正式对象直签做到 GET=0, PUT=0；故障或收敛时明确报错，绝不静默降级至公网回源。"""
+    api, sessions, project, bucket = supply_api, bound_db_factory, supply_project, supply_bucket
+    async with sessions() as session:
+        with pytest.raises(ExternalImageSupplyUnavailableError):
+            await ensure_external_image_supply_ready(session)
+
+    assert api.put(
+        "/api/v1/object-storage/public-base-url", json={"public_base_url": "https://pub.example.com"}
+    ).is_success
+    assert api.put("/api/v1/object-storage/connection", json=S3_CONN).is_success
+    assert api.put("/api/v1/object-storage/new-image-target", json={"target": "object_storage"}).is_success
+
+    image_bytes = solid_png_bytes((20, 120, 220), size=(64, 64))
+    digest, locator = await _store_formal_png(sessions, bucket, image_bytes)
 
     bucket.calls.clear()
     load_called = False
@@ -307,14 +307,14 @@ async def test_supply_priority_formal_object_zero_get_put_and_no_silent_fallback
 
 @pytest.mark.parametrize(("ext", "mime"), [(".mp3", "audio/mpeg"), (".wav", "audio/wav"), (".m4a", "audio/mp4")])
 async def test_reference_audio_url_preserves_bytes_and_mime_on_both_relays(
-    tmp_path, supply_api, supply_sessions, supply_project, supply_bucket, ext, mime
+    tmp_path, supply_api, bound_db_factory, supply_project, supply_bucket, ext, mime
 ):
     audio = tmp_path / f"voice{ext}"
     audio.write_bytes(b"reference audio")
     assert supply_api.put(
         "/api/v1/object-storage/public-base-url", json={"public_base_url": "https://relay.example.com"}
     ).is_success
-    async with external_image_url_session(session_factory=supply_sessions, data_root=supply_project.data_root) as urls:
+    async with external_image_url_session(session_factory=bound_db_factory, data_root=supply_project.data_root) as urls:
         public = urlsplit(await urls.issue_url(audio))
         assert public.scheme == "https"
         assert public.hostname == "relay.example.com"
@@ -326,7 +326,7 @@ async def test_reference_audio_url_preserves_bytes_and_mime_on_both_relays(
         assert supply_api.get(f"{public.path[:-4]}.png?{public.query}").status_code == 403
 
     assert supply_api.put("/api/v1/object-storage/connection", json=S3_CONN).is_success
-    async with external_image_url_session(session_factory=supply_sessions, data_root=supply_project.data_root) as urls:
+    async with external_image_url_session(session_factory=bound_db_factory, data_root=supply_project.data_root) as urls:
         signed = urlsplit(await urls.issue_url(audio))
         assert signed.scheme == "https"
         assert "X-Amz-Signature" in signed.query
@@ -337,10 +337,10 @@ async def test_reference_audio_url_preserves_bytes_and_mime_on_both_relays(
 
 
 async def test_public_relay_security_boundary_auth_disabled_restart_and_project_deletion(
-    supply_api, supply_sessions, supply_project, monkeypatch
+    supply_api, bound_db_factory, supply_project, monkeypatch
 ):
     """公网回源独立安全边界：AUTH_ENABLED=false 仍强制校验 token、跨重启与整项目删除存活、篡改/过期/未配置拒绝。"""
-    api, sessions, project = supply_api, supply_sessions, supply_project
+    api, sessions, project = supply_api, bound_db_factory, supply_project
     monkeypatch.setenv("AUTH_ENABLED", "false")
     assert api.put(
         "/api/v1/object-storage/public-base-url", json={"public_base_url": "https://relay.example.com"}
@@ -497,11 +497,41 @@ async def test_public_base_url_validation_and_reachability_probe(supply_api, sup
         assert mismatch.error_kind == "mismatch"
 
 
+async def test_public_relay_retries_cleanup_after_symlink_is_removed(supply_api, bound_db_factory, supply_project):
+    assert supply_api.put(
+        "/api/v1/object-storage/public-base-url", json={"public_base_url": "https://pub.example.com"}
+    ).is_success
+    root = supply_project.data_root
+    t0 = utc_now()
+    data = solid_png_bytes((11, 22, 33))
+    issued = await issue_external_image_url(
+        bound_db_factory,
+        source=FrozenImageSource(content_digest=hashlib.sha256(data).hexdigest(), file_ext=".png", inline_bytes=data),
+        holder_kind="task",
+        holder_id="retry",
+        data_root=root,
+        now=t0,
+    )
+    directory = DataRootLayout(root).external_image_relay_dir
+    moved = directory.rename(directory.with_name("moved"))
+    directory.symlink_to(moved, target_is_directory=True)
+    due = t0 + timedelta(hours=26)
+    stats = await sweep_external_image_leases(bound_db_factory, data_root=root, now=due)
+    assert stats.public_relays_deleted == 0
+    directory.unlink()
+    moved.rename(directory)
+    file = directory / f"{issued.lease_id}.png"
+    assert file.read_bytes() == data
+    stats = await sweep_external_image_leases(bound_db_factory, data_root=root, now=due + timedelta(minutes=5))
+    assert stats.public_relays_deleted == 1
+    assert not file.exists()
+
+
 async def test_generalized_lease_cleanup_for_task_and_trial_run_and_pre_delete_recheck(
-    supply_api, supply_sessions, supply_project, supply_bucket
+    supply_api, bound_db_factory, supply_project, supply_bucket
 ):
     """泛化租约清理（按时间参数驱动不 sleep）：确定拒绝/终态满 1h 清理，结果不明/孤儿保留至过期后 1h，删除前复核。"""
-    api, sessions, project, bucket = supply_api, supply_sessions, supply_project, supply_bucket
+    api, sessions, project, bucket = supply_api, bound_db_factory, supply_project, supply_bucket
     assert api.put(
         "/api/v1/object-storage/public-base-url", json={"public_base_url": "https://pub.example.com"}
     ).is_success
@@ -574,26 +604,7 @@ async def test_generalized_lease_cleanup_for_task_and_trial_run_and_pre_delete_r
 
     assert api.put("/api/v1/object-storage/connection", json=S3_CONN).is_success
     formal_bytes = solid_png_bytes((200, 200, 10), size=(32, 32))
-    formal_digest = hashlib.sha256(formal_bytes).hexdigest()
-    async with sessions() as session:
-        conn = await ObjectStorageConnectionRepository(session).get()
-        assert conn is not None
-        fkey = f"arcreel-materials/sha256/{formal_digest[:2]}/{formal_digest}.png"
-        bucket.objects[(BUCKET, fkey)] = formal_bytes
-        session.add(
-            FormalObject(
-                connection_id=conn.id,
-                endpoint=conn.endpoint,
-                bucket=conn.bucket,
-                object_key=fkey,
-                content_digest=formal_digest,
-                size=len(formal_bytes),
-                state="stored",
-            )
-        )
-        await session.commit()
-        locator = ObjectLocator(conn.id, conn.bucket, fkey)
-        conn_id = conn.id
+    formal_digest, locator = await _store_formal_png(sessions, bucket, formal_bytes)
 
     l_formal_a = await issue_external_image_url(
         sessions,
@@ -612,7 +623,7 @@ async def test_generalized_lease_cleanup_for_task_and_trial_run_and_pre_delete_r
         now=t0,
     )
     async with sessions() as session:
-        assert await holding_object_count(session, conn_id) == 0
+        assert await holding_object_count(session, locator.connection_id) == 0
 
     await mark_lease_outcome(
         sessions, lease_ids=[l_formal_a.lease_id], outcome="settled", now=t0 + timedelta(minutes=1)
@@ -622,22 +633,20 @@ async def test_generalized_lease_cleanup_for_task_and_trial_run_and_pre_delete_r
     )
     assert stats_partial.formal_refs_released == 1
     assert stats_partial.formal_objects_deleted == 0
-    assert (BUCKET, fkey) in bucket.objects
+    assert (BUCKET, locator.key) in bucket.objects
 
     await mark_lease_outcome(sessions, lease_ids=[l_formal_b.lease_id], outcome="settled", now=t0 + timedelta(hours=1))
     stats_final = await sweep_external_image_leases(sessions, data_root=project.data_root, now=t0 + timedelta(hours=2))
     assert stats_final.formal_refs_released == 1
     assert stats_final.formal_objects_deleted == 1
-    assert (BUCKET, fkey) not in bucket.objects
+    assert (BUCKET, locator.key) not in bucket.objects
 
 
 async def test_asset_library_ingest_via_public_relay_and_storage_disposal_does_not_harm_public_leases(
-    supply_api, supply_sessions, supply_project, supply_bucket, monkeypatch
+    supply_api, bound_db_factory, supply_project
 ):
     """免对象存储经公网回源完成火山素材库入库闭环；对象存储处置仅计数并清理旧桶租约，绝不误伤公网回源租约。"""
-    api, sessions, project = supply_api, supply_sessions, supply_project
-    _ = supply_bucket
-    bind_session_factory(monkeypatch, sessions)
+    api, sessions, project = supply_api, bound_db_factory, supply_project
     account_id = await _add_account(sessions)
     image_a = solid_png_bytes((220, 40, 40), size=(64, 64))
     image_b = solid_png_bytes((40, 40, 220), size=(64, 64))
@@ -732,10 +741,10 @@ async def test_asset_library_ingest_via_public_relay_and_storage_disposal_does_n
 
 
 async def test_public_relay_rejects_non_ascii_token_and_ping_challenge_without_500(
-    supply_api, supply_sessions, supply_project
+    supply_api, bound_db_factory, supply_project
 ):
     """非 ASCII token 与 ping challenge 必须统一返回 403 / 404，绝不触发 500。"""
-    api, sessions, project = supply_api, supply_sessions, supply_project
+    api, sessions, project = supply_api, bound_db_factory, supply_project
     assert api.put(
         "/api/v1/object-storage/public-base-url", json={"public_base_url": "https://pub.example.com"}
     ).is_success
@@ -793,15 +802,15 @@ async def test_public_base_url_probe_rejects_spoofed_challenge_echo_and_compress
 
 
 async def test_frozen_image_source_does_not_drift_when_project_remote_version_changes(
-    supply_api, supply_sessions, supply_project, supply_bucket, tmp_path
+    supply_api, bound_db_factory, supply_project, supply_bucket, tmp_path
 ):
-    """冻结后若原项目图被新远端版本替换，签发 URL 仍必须提供冻结时的旧字节而非新版本。"""
+    """同摘要时可直签原图；原图换版后，冻结来源必须仍提供旧字节。"""
     from lib.backends.input_limits import reference_image_sources
     from lib.config.repository import SystemSettingRepository
     from lib.material.external_image_supply import resolve_frozen_image_source_for_path
     from lib.material.formal_objects import MATERIAL_STORAGE_TARGET_SETTING
 
-    api, sessions, project = supply_api, supply_sessions, supply_project
+    api, sessions, project = supply_api, bound_db_factory, supply_project
     assert api.put("/api/v1/object-storage/connection", json=S3_CONN).is_success
     async with sessions() as session:
         await SystemSettingRepository(session).set(MATERIAL_STORAGE_TARGET_SETTING, "object_storage")
@@ -811,24 +820,23 @@ async def test_frozen_image_source_does_not_drift_when_project_remote_version_ch
     image_v2 = solid_png_bytes((200, 100, 50), size=(32, 32))
     v1_sha = hashlib.sha256(image_v1).hexdigest()
 
-    assert (
-        api.post(
-            "/api/v1/projects/demo/upload/character?name=Alice",
-            files={"file": ("v1.png", image_v1, "image/png")},
-        ).status_code
-        == 200
-    )
-    orig_path = project.get_project_path("demo") / "assets" / "characters" / "Alice" / "character_sheet.png"
+    first = upload(api, image_v1)
+    assert first.status_code == 200, first.text
+    orig_path = project.get_project_path("demo") / first.json()["path"]
     frozen_copy = tmp_path / "0000-character_sheet.png"
     frozen_copy.write_bytes(image_v1)
+    with reference_image_sources({frozen_copy: orig_path}):
+        matching = await resolve_frozen_image_source_for_path(frozen_copy, session_factory=sessions)
+    assert matching.formal_locator is not None
+    assert matching.content_digest == v1_sha
 
-    assert (
-        api.post(
-            "/api/v1/projects/demo/upload/character?name=Alice",
-            files={"file": ("v2.png", image_v2, "image/png")},
-        ).status_code
-        == 200
-    )
+    second = upload(api, image_v2)
+    assert second.status_code == 200, second.text
+    assert second.json()["path"] == first.json()["path"]
+    current = await resolve_frozen_image_source_for_path(orig_path, session_factory=sessions)
+    assert current.formal_locator is not None
+    assert current.content_digest == hashlib.sha256(image_v2).hexdigest()
+    assert supply_bucket.objects[(BUCKET, current.formal_locator.key)] == image_v2
 
     with reference_image_sources({frozen_copy: orig_path}):
         source = await resolve_frozen_image_source_for_path(frozen_copy, session_factory=sessions)
@@ -846,10 +854,10 @@ async def test_frozen_image_source_does_not_drift_when_project_remote_version_ch
     [("CreateAsset", True, "uncertain"), ("CreateAsset", False, "failed"), ("ListAssetGroups", False, "failed")],
 )
 async def test_ingest_persists_error_before_lease_write(
-    supply_api, supply_sessions, supply_project, monkeypatch, action, unknown, expected
+    supply_api, bound_db_factory, supply_project, monkeypatch, action, unknown, expected
 ):
     api = supply_api
-    account = await _add_account(supply_sessions)
+    account = await _add_account(bound_db_factory)
     assert api.put(
         "/api/v1/object-storage/public-base-url", json={"public_base_url": "https://pub.example.com"}
     ).is_success
@@ -873,20 +881,20 @@ async def test_ingest_persists_error_before_lease_write(
     observed = []
 
     async def fail_write(*args, **kwargs):
-        async with supply_sessions() as session:
+        async with bound_db_factory() as session:
             observed.append((await session.get(ProviderAssetLink, job.json()["id"])).state)
         raise RuntimeError("fixture write failure")
 
     monkeypatch.setattr(ingest, "mark_lease_outcome", fail_write)
     with capture_http() as router:
         router.post(VOLC_HOST).mock(side_effect=respond)
-        await ingest.run_once(supply_sessions, data_root=supply_project.data_root)
+        await ingest.run_once(bound_db_factory, data_root=supply_project.data_root)
     assert observed == [expected]
-    async with supply_sessions() as session:
+    async with bound_db_factory() as session:
         assert (await session.get(ProviderAssetLink, job.json()["id"])).state == expected
 
 
-async def test_public_relay_cannot_reactivate_cleaned_lease(supply_api, supply_sessions, supply_project, monkeypatch):
+async def test_public_relay_cannot_reactivate_cleaned_lease(supply_api, bound_db_factory, supply_project, monkeypatch):
     import asyncio
     import os
     import threading
@@ -910,7 +918,7 @@ async def test_public_relay_cannot_reactivate_cleaned_lease(supply_api, supply_s
     t0 = utc_now()
     issue_task = asyncio.create_task(
         issue_external_image_url(
-            supply_sessions,
+            bound_db_factory,
             source=FrozenImageSource(
                 content_digest=hashlib.sha256(data).hexdigest(), file_ext=".png", inline_bytes=data
             ),
@@ -923,7 +931,7 @@ async def test_public_relay_cannot_reactivate_cleaned_lease(supply_api, supply_s
     try:
         assert await asyncio.to_thread(write_started.wait, 5)
         swept = await sweep_external_image_leases(
-            supply_sessions,
+            bound_db_factory,
             now=t0 + timedelta(hours=1),
             data_root=supply_project.data_root,
         )
@@ -933,13 +941,13 @@ async def test_public_relay_cannot_reactivate_cleaned_lease(supply_api, supply_s
     with pytest.raises(ExternalImageSupplyUnavailableError):
         await issue_task
     assert not list(relay_dir.iterdir())
-    async with supply_sessions() as session:
+    async with bound_db_factory() as session:
         assert (await session.scalars(select(ExternalImageLease.state))).one() == "cleaned"
 
 
 @pytest.mark.parametrize("use_s3", [False, True])
 async def test_lease_ttl_starts_at_signing(
-    supply_api, supply_sessions, supply_project, supply_bucket, monkeypatch, use_s3
+    supply_api, bound_db_factory, supply_project, supply_bucket, monkeypatch, use_s3
 ):
     from lib.material import external_image_supply as supply
 
@@ -956,7 +964,7 @@ async def test_lease_ttl_starts_at_signing(
     data = b"fixture"
     ttl = timedelta(hours=1)
     issued = await issue_external_image_url(
-        supply_sessions,
+        bound_db_factory,
         source=FrozenImageSource(content_digest=hashlib.sha256(data).hexdigest(), file_ext=".png", inline_bytes=data),
         holder_kind="task",
         holder_id="slow",
@@ -964,7 +972,7 @@ async def test_lease_ttl_starts_at_signing(
         ttl=ttl,
     )
     assert issued.expires_at == signed_at + ttl
-    async with supply_sessions() as session:
+    async with bound_db_factory() as session:
         lease = (await session.scalars(select(ExternalImageLease))).one()
         assert lease.signed_at == signed_at.replace(tzinfo=None)
         assert lease.expires_at == (signed_at + ttl).replace(tzinfo=None)

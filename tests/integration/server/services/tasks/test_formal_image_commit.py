@@ -1,5 +1,3 @@
-"""Tests for formal_image_commit."""
-
 import asyncio
 import json
 import threading
@@ -28,11 +26,45 @@ from tests.integration.server.services.tasks.generation_tasks_support import (
     mutate_project_json,
     mutate_script_json,
     register_stale_visual_claim,
+    seed_current_storyboard,
     seed_real_task_project,
     skip_artifact_registration,
 )
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
+
+
+def _seed_character_project(tmp_path):
+    from lib.project.project_manager import ProjectManager
+
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo", "Anime", "narration")
+    pm.add_character("demo", "Alice", "queued definition")
+    project_path = pm.get_project_path("demo")
+    current = project_path / "characters" / "Alice.png"
+    current.parent.mkdir(parents=True, exist_ok=True)
+    return pm, project_path, current
+
+
+def _capture_basis_after_edit(monkeypatch, pm, project_path, edit):
+    captured: list[ArtifactBasis] = []
+
+    class _EditingGenerator(FakeGenerator):
+        async def generate_image_async(self, **kwargs):
+            # The edit lands after the prompt freezes but before formal commit.
+            await asyncio.to_thread(edit)
+            return await super().generate_image_async(**kwargs)
+
+    def _register(*_args, **kwargs):
+        captured.append(kwargs["basis"])
+        return True
+
+    generator = _EditingGenerator(project_path)
+    use_project_manager(monkeypatch, pm)
+    use_generation_context(monkeypatch, fake_resolve_ctx(generator))
+    monkeypatch.setattr(formal_image_commit, "register_task_current_resource_artifact", _register)
+    return generator, captured
 
 
 class TestGenerationTasks:
@@ -68,7 +100,9 @@ class TestGenerationTasks:
         else:
             await second
             script = pm.load_script("demo", "episode_1.json")
-            for item in script["segments"][:2]:
+            segments = script["segments"][:2]
+            assert [item["segment_id"] for item in segments] == ["E1S01", "E1S02"]
+            for item in segments:
                 resource_id = item["segment_id"]
                 entry = manifest.get_entry(ArtifactKey.episode_storyboard(1, resource_id))
                 assert entry is not None
@@ -192,15 +226,7 @@ class TestGenerationTasks:
                 )
             assert fake_generator.image_calls == []
         else:
-            mutate_script_json(
-                project_path,
-                lambda s: s["segments"][0].__setitem__(
-                    "generated_assets", {"storyboard_image": "storyboards/scene_E1S01.png"}
-                ),
-            )
-            register_stale_visual_claim(
-                project_path, ArtifactKey.episode_storyboard(1, "E1S01"), "storyboards/scene_E1S01.png"
-            )
+            seed_current_storyboard(project_path)
             with pytest.raises(ValueError, match="episode script is not registered"):
                 await generation_tasks.execute_video_task(
                     "demo",
@@ -350,12 +376,10 @@ class TestGenerationTasks:
 
     async def test_legacy_storyboard_rejects_sheet_replaced_after_reference_freeze(self, tmp_path, monkeypatch):
         pm, project_path = seed_real_task_project(tmp_path, register_sheets=True)
-        provider_submissions: list[str] = []
 
         class _SubmittingGenerator(FakeGenerator):
             async def generate_image_async(self, **kwargs):
                 await kwargs["before_submit"]()
-                provider_submissions.append("submitted")
                 return await super().generate_image_async(**kwargs)
 
         fake_generator = _SubmittingGenerator(project_path)
@@ -372,7 +396,6 @@ class TestGenerationTasks:
                 {"script_file": "episode_1.json", "prompt": "direct prompt"},
             )
 
-        assert provider_submissions == []
         assert fake_generator.image_calls == []
 
     async def test_storyboard_provider_reads_the_same_reference_bytes_as_its_basis(self, tmp_path, monkeypatch):
@@ -484,28 +507,14 @@ class TestGenerationTasks:
         from lib.artifacts.visual_artifact_provenance import build_storyboard_image_visual_basis
 
         pm, project_path = seed_real_task_project(tmp_path)
-        fake_generator = FakeGenerator(project_path)
-        captured: list[ArtifactBasis] = []
-        original_generate = fake_generator.generate_image_async
-
-        async def _generate(**kwargs):
-            # Mutate disk AFTER prompt freeze and BEFORE commit_formal_output runs.
-            await asyncio.to_thread(
-                mutate_script_json,
-                project_path,
-                lambda s: s["segments"][0].__setitem__("image_prompt", "latest persisted prompt"),
-            )
-            return await original_generate(**kwargs)
-
-        fake_generator.generate_image_async = _generate
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator))
-
-        def _register(*_args, **kwargs):
-            captured.append(kwargs["basis"])
-            return True
-
-        monkeypatch.setattr(formal_image_commit, "register_task_current_resource_artifact", _register)
+        fake_generator, captured = _capture_basis_after_edit(
+            monkeypatch,
+            pm,
+            project_path,
+            lambda: mutate_script_json(
+                project_path, lambda s: s["segments"][0].update(image_prompt="latest persisted prompt")
+            ),
+        )
 
         await generation_tasks.execute_storyboard_task(
             "demo",
@@ -542,28 +551,14 @@ class TestGenerationTasks:
         from lib.artifacts.visual_artifact_provenance import VisualReference, build_asset_sheet_visual_basis
 
         pm, project_path = seed_real_task_project(tmp_path)
-        fake_generator = FakeGenerator(project_path)
-        captured: list[ArtifactBasis] = []
-        original_generate = fake_generator.generate_image_async
-
-        async def _generate(**kwargs):
-            # Mutate disk AFTER prompt freeze and BEFORE commit_formal_output runs.
-            await asyncio.to_thread(
-                mutate_project_json,
-                project_path,
-                lambda p: p["characters"]["Alice"].__setitem__("description", "latest definition"),
-            )
-            return await original_generate(**kwargs)
-
-        fake_generator.generate_image_async = _generate
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator))
-
-        def _register(*_args, **kwargs):
-            captured.append(kwargs["basis"])
-            return True
-
-        monkeypatch.setattr(formal_image_commit, "register_task_current_resource_artifact", _register)
+        _generator, captured = _capture_basis_after_edit(
+            monkeypatch,
+            pm,
+            project_path,
+            lambda: mutate_project_json(
+                project_path, lambda p: p["characters"]["Alice"].update(description="latest definition")
+            ),
+        )
 
         await generation_tasks.execute_asset_sheet_task("character", "demo", "Alice", {}, task_id="character-task")
 
@@ -601,15 +596,8 @@ class TestGenerationTasks:
         from lib.artifacts.version_manager import VersionManager
         from lib.artifacts.visual_artifact_provenance import build_asset_sheet_visual_basis
         from lib.generation.media_generator import task_image_staging_path
-        from lib.project.project_manager import ProjectManager
 
-        pm = ProjectManager(tmp_path / "projects")
-        pm.create_project("demo")
-        pm.create_project_metadata("demo", "Demo", "Anime", "narration")
-        pm.add_character("demo", "Alice", "queued definition")
-        project_path = pm.get_project_path("demo")
-        current = project_path / "characters" / "Alice.png"
-        current.parent.mkdir(parents=True, exist_ok=True)
+        pm, project_path, current = _seed_character_project(tmp_path)
         version_manager = VersionManager(project_path)
 
         class _Generator:
@@ -647,15 +635,8 @@ class TestGenerationTasks:
     async def test_asset_generation_registration_failure_never_exposes_uncommitted_image(self, tmp_path, monkeypatch):
         from lib.artifacts.version_manager import VersionManager
         from lib.generation.media_generator import task_image_staging_path
-        from lib.project.project_manager import ProjectManager
 
-        pm = ProjectManager(tmp_path / "projects")
-        pm.create_project("demo")
-        pm.create_project_metadata("demo", "Demo", "Anime", "narration")
-        pm.add_character("demo", "Alice", "queued definition")
-        project_path = pm.get_project_path("demo")
-        current = project_path / "characters" / "Alice.png"
-        current.parent.mkdir(parents=True, exist_ok=True)
+        pm, project_path, current = _seed_character_project(tmp_path)
         current.write_bytes(b"old-sheet")
         versions = VersionManager(project_path)
         old_version = versions.add_version("characters", "Alice", "old", source_file=current)

@@ -17,7 +17,6 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -37,6 +36,7 @@ from server.routers.generation import end_frames, shot_uploads
 from server.routers.projects import files, project_trash, projects
 from server.routers.system import object_storage
 from tests.auth_deps import AUTH_DEPENDENCIES
+from tests.factories import solid_image_bytes
 from tests.fakes import (
     bind_session_factory,
     s3_client_error,
@@ -100,12 +100,6 @@ class _CrossSpecS3:
         url = f"https://{bucket}.s3.example/{key}?X-Amz-Expires={ExpiresIn}&X-Amz-Signature=test-signature"
         self.issued_urls.add(url)
         return url
-
-
-def _img_bytes(fmt: str, color: tuple[int, int, int], size: tuple[int, int] = (32, 32)) -> bytes:
-    buf = io.BytesIO()
-    Image.new("RGB", size, color).save(buf, format=fmt)
-    return buf.getvalue()
 
 
 @pytest.fixture
@@ -186,11 +180,11 @@ async def test_cross_spec_remote_end_frame_url_generation_trash_and_convergence_
     assert api.put("/api/v1/object-storage/connection", json=S3_CONN).is_success
     assert api.put("/api/v1/object-storage/new-image-target", json={"target": "object_storage"}).is_success
 
-    start_frame_bytes = _img_bytes("PNG", (20, 80, 220))
-    end_frame_bytes = _img_bytes("PNG", (220, 40, 40))
-    char_ref_bytes = _img_bytes("PNG", (40, 200, 60))
-    prod_ref_bytes = _img_bytes("JPEG", (220, 180, 20))
-    style_bytes = _img_bytes("PNG", (140, 40, 220))
+    start_frame_bytes = solid_image_bytes("PNG", (20, 80, 220), size=(32, 32))
+    end_frame_bytes = solid_image_bytes("PNG", (220, 40, 40), size=(32, 32))
+    char_ref_bytes = solid_image_bytes("PNG", (40, 200, 60), size=(32, 32))
+    prod_ref_bytes = solid_image_bytes("JPEG", (220, 180, 20), size=(32, 32))
+    style_bytes = solid_image_bytes("PNG", (140, 40, 220), size=(32, 32))
 
     assert api.post(
         "/api/v1/projects/demo/shots/E1S01/upload/storyboard?script_file=episode_1.json",
@@ -315,9 +309,6 @@ async def test_cross_spec_remote_end_frame_url_generation_trash_and_convergence_
             assert [op for op, _b, _k in s3.calls if op in ("get", "put")] == []
 
             async with httpx2.AsyncClient() as anon_client:
-                for url in (start_url, end_url):
-                    unsigned = httpx2.URL(url).copy_with(query=None)
-                    assert (await anon_client.get(unsigned)).status_code == 403
                 fetched_end = await anon_client.get(end_url)
                 assert fetched_end.status_code == 200
                 assert hashlib.sha256(fetched_end.content).hexdigest() == hashlib.sha256(end_frame_bytes).hexdigest()

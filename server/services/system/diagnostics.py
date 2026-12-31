@@ -109,9 +109,9 @@ def _db_url() -> str:
             ):
                 rebuilt = f"{parsed.scheme}://{rebuilt[len(parsed.scheme) + 1 :]}"
         return rebuilt
-    except ValueError as exc:
-        logging.getLogger(__name__).debug("masking database URL failed: %s", exc)
-        return raw
+    except ValueError:
+        # URL 解析异常本身也可能包含输入片段。
+        return _UNAVAILABLE.format(exc="invalid database URL")
 
 
 def _log_level() -> str:

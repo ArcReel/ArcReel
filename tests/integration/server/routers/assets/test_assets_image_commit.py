@@ -13,7 +13,7 @@ from lib.db.models.object_storage import FormalObject, FormalObjectRef
 from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
 from lib.material.formal_objects import MATERIAL_STORAGE_TARGET_SETTING
 from server.routers.assets import assets
-from tests.fakes import bind_session_factory, use_object_storage_sdk
+from tests.fakes import use_object_storage_sdk
 
 
 @pytest.mark.parametrize(
@@ -34,7 +34,6 @@ async def test_asset_image_compensation_stops_at_commit(assets_env, db_engine, d
         delete_object=lambda *, Key, **kw: objects.pop(Key, None),
     )
     use_object_storage_sdk(monkeypatch, lambda config: sdk)
-    bind_session_factory(monkeypatch, db_factory)
     async with db_factory() as session:
         await ObjectStorageConnectionRepository(session).save(
             kind="s3",
@@ -104,7 +103,13 @@ async def test_asset_image_compensation_stops_at_commit(assets_env, db_engine, d
         refs = list((await session.execute(select(FormalObjectRef))).scalars())
         obj = (await session.execute(select(FormalObject))).scalar_one()
     if failure == "before_commit":
-        assert asset is None or asset.image_path is None
+        if entry == "replace":
+            assert asset is not None
+            assert asset.id == asset_id
+            assert asset.image_path is None
+            assert asset.image_storage is None
+        else:
+            assert asset is None
         assert not objects
         assert not refs
         assert obj.state == "deleted"

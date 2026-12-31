@@ -6,7 +6,6 @@
 """
 
 import asyncio
-import logging
 from collections.abc import Callable
 from typing import Any
 
@@ -18,8 +17,6 @@ from lib.project.asset_types import DERIVATIVES_FIELD, AssetSpec, resolve_asset_
 from lib.project.project_manager import ProjectManager
 from server.http.i18n import Translator
 from server.services.project.asset_identity import derivative_status_view
-
-logger = logging.getLogger(__name__)
 
 
 def register_derivative_status_routes(

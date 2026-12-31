@@ -1,6 +1,5 @@
 """原文导入和按需生成故事设定。"""
 
-import logging
 from pathlib import Path
 from typing import Any, Literal
 
@@ -20,8 +19,6 @@ from lib.episode.source_kinds import SourceKind
 from lib.episode.source_trash import trash_source_file
 from lib.project.project_manager import ProjectManager
 from lib.script.source_loader import OnConflict, SourceLoader
-
-logger = logging.getLogger(__name__)
 
 SourceUploadRole = Literal["whole_source", "episode"]
 

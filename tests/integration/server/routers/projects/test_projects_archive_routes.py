@@ -234,25 +234,37 @@ class TestProjectArchiveRoutes:
                     client.request(method, f"/api/v1/projects/demo/{route}", params={"download_token": token})
                 assert key.encode() in str(exc.value)
 
-    def test_import_route_returns_structured_validation_errors(self, tmp_path, monkeypatch):
-        pm = ProjectManager(tmp_path / "projects")
-        client = _client(monkeypatch, pm)
-        archive_path = tmp_path / "broken.zip"
-
-        with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+    @pytest.mark.parametrize(
+        ("headers", "detail", "error"),
+        [
+            ({}, "导入包校验失败", "ZIP 中未找到 project.json"),
+            (
+                {"Accept-Language": "en-US,en;q=0.9"},
+                "Import package validation failed",
+                "No project.json found in the ZIP",
+            ),
+        ],
+    )
+    def test_import_validation_errors_follow_request_locale(self, tmp_path, monkeypatch, headers, detail, error):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("demo/source/chapter.txt", "source")
 
-        with client:
+        with _client(monkeypatch, ProjectManager(tmp_path / "projects")) as client:
             response = client.post(
                 "/api/v1/projects/import",
                 data={"conflict_policy": "rename"},
-                files={"file": ("broken.zip", archive_path.read_bytes(), "application/zip")},
+                files={"file": ("broken.zip", data.getvalue(), "application/zip")},
+                headers=headers,
             )
 
         assert response.status_code == 400
-        assert response.json()["detail"] == "导入包校验失败"
-        assert any("project.json" in error for error in response.json()["errors"])
-        assert "diagnostics" in response.json()
+        payload = response.json()
+        assert payload["detail"] == detail
+        assert "diagnostics" in payload
+        assert payload["errors"] == [error]
+        if "Accept-Language" in headers:
+            assert not _has_cjk(payload)
 
     def test_import_route_returns_conflict_payload_for_secondary_confirmation(
         self,
@@ -334,32 +346,6 @@ def _has_cjk(payload: object) -> bool:
     return bool(re.search(r"[一-鿿]", json.dumps(payload, ensure_ascii=False)))
 
 
-class TestProjectArchiveDiagnosticsLocalization:
-    """归档导入/导出诊断按 Accept-Language 渲染（结构化消息在 router 边界成文）。"""
-
-    def test_import_failure_payload_uses_request_locale(self, tmp_path, monkeypatch):
-        pm = ProjectManager(tmp_path / "projects")
-        client = _client(monkeypatch, pm)
-        archive_path = tmp_path / "broken.zip"
-
-        with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("demo/source/chapter.txt", "source")
-
-        with client:
-            response = client.post(
-                "/api/v1/projects/import",
-                data={"conflict_policy": "rename"},
-                files={"file": ("broken.zip", archive_path.read_bytes(), "application/zip")},
-                headers={"Accept-Language": "en-US,en;q=0.9"},
-            )
-
-        assert response.status_code == 400
-        payload = response.json()
-        assert payload["detail"] == "Import package validation failed"
-        assert payload["errors"] == ["No project.json found in the ZIP"]
-        assert not _has_cjk(payload)
-
-
 async def test_export_cancelled_while_packing_leaves_no_archive(tmp_path, monkeypatch):
     """打包进行中被取消：等线程打包完再传播取消，调用方按登记回收 zip。"""
     started = threading.Event()
@@ -439,7 +425,6 @@ class TestPreparedExportReuseAndCleanup:
                 params={"download_token": tok.json()["download_token"], "scope": "full"},
             )
             assert dl.status_code == 200
-            # Reused the prepared ZIP: export_project_with_diagnostics still called only ONCE.
             assert export_calls == ["full"]
             assert len(store) == 0
             assert not created_zips[0].exists()
@@ -506,7 +491,7 @@ class TestPreparedExportReuseAndCleanup:
 
         project = {"project_name": "demo", "project_identity": (1, 2, None), "scope": "full"}
 
-        # 1. TTL expiry timer unlinks without requiring another request.
+        # TTL expiry timer unlinks without requiring another request.
         import time
 
         store.put("tok-exp", **project, archive_path=z_exp, download_name="a.zip", ttl_seconds=0.05)
@@ -517,7 +502,7 @@ class TestPreparedExportReuseAndCleanup:
         assert not z_exp.exists()
         assert len(store) == 0
 
-        # 2. LRU eviction unlinks oldest file when capacity exceeded.
+        # LRU eviction unlinks oldest file when capacity exceeded.
         store.put("tok-1", **project, archive_path=z1, download_name="1.zip")
         store.put("tok-2", **project, archive_path=z2, download_name="2.zip")
         store.put("tok-3", **project, archive_path=z3, download_name="3.zip")
@@ -525,7 +510,6 @@ class TestPreparedExportReuseAndCleanup:
         assert z2.exists()
         assert z3.exists()
 
-        # 3. Shutdown cleans all remaining temp archives.
         shutdown_prepared_exports()
         assert not z2.exists()
         assert not z3.exists()

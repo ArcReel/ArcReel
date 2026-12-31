@@ -29,7 +29,7 @@ from lib.speech.speech_artifact_provenance import (
     build_video_duration_basis,
     build_video_speech_basis,
 )
-from lib.speech.speech_composition import admit_script_unit
+from lib.speech.speech_composition import SpeechPreparation, admit_script_unit
 from server.services.presentation.presentation_bundle import PresentationBundleService
 from server.services.presentation.presentation_read_model import (
     PresentationReadModelService,
@@ -37,11 +37,53 @@ from server.services.presentation.presentation_read_model import (
 )
 from tests.factories import make_test_video, make_test_video_with_audio_tail, run_bundled_ffmpeg, wav_bytes
 from tests.fakes import use_private_tempdir
+from tests.integration.server.services.presentation.timeline_render_support import write_json
 
 
-def _write_json(path: Path, value: object) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+def _register_narrator_video(project_path: Path, item: dict, *, request_digest: str) -> SpeechPreparation:
+    segment_id = item["segment_id"]
+    assets = item["generated_assets"]
+    preparation = admit_script_unit("segments", item).preparation
+    visual = build_storyboard_video_artifact_visual_basis(
+        resource_id=segment_id,
+        visual_prompt=item["video_prompt"],
+        storyboard_image=project_path / assets["storyboard_image"],
+        end_frame_image=None,
+        aspect_ratio="9:16",
+    )
+    speech = build_video_speech_basis(preparation)
+    duration = build_video_duration_basis(8)
+    currency = VideoArtifactCurrencyFacts(
+        episode=1,
+        request_duration_seconds=8,
+        visual_basis=visual,
+        speech_basis=speech,
+        duration_basis=duration,
+        video_basis=compose_video_artifact_basis(visual=visual, speech=speech, duration=duration),
+        voice_style_speakers=(),
+        duration_tiers=(4, 8, 12),
+        reference_image_limit=None,
+        parent_version=0,
+    )
+    VersionManager(project_path).add_version(
+        "videos",
+        segment_id,
+        "video",
+        source_file=project_path / assets["video_clip"],
+        execution_checkpoint_schema_version=3,
+        execution_script_file="episode_1.json",
+        execution_duration_seconds=8,
+        execution_request_digest=request_digest,
+        execution_provider_media=[],
+        execution_generate_audio=True,
+        artifact_video_currency=currency.to_dict(),
+    )
+    ArtifactManifest(ProjectArtifactManifestAdapter(project_path)).register(
+        ArtifactKey.episode_video(1, segment_id),
+        artifact_path=assets["video_clip"],
+        basis=currency.video_basis,
+    )
+    return preparation
 
 
 def _setup_narrator_project(
@@ -49,7 +91,7 @@ def _setup_narrator_project(
     *,
     video_bytes: bytes = b"provider-video-v1",
     audio_bytes: bytes = b"tts-audio-v1",
-) -> tuple[ProjectManager, Path, TtsSynthesisSettings]:
+) -> tuple[ProjectManager, Path]:
     projects_root = tmp_path / "projects"
     project_path = projects_root / "demo"
     for subdir in ("scripts", "storyboards", "videos", "audio"):
@@ -77,8 +119,8 @@ def _setup_narrator_project(
         },
     }
     script = {"episode": 1, "content_mode": "narration", "segments": [item]}
-    _write_json(project_path / "project.json", project)
-    _write_json(project_path / "scripts" / "episode_1.json", script)
+    write_json(project_path / "project.json", project)
+    write_json(project_path / "scripts" / "episode_1.json", script)
     storyboard = project_path / "storyboards" / "scene_E1S01.png"
     storyboard.write_bytes(b"storyboard")
     video = project_path / "videos" / "scene_E1S01.mp4"
@@ -86,51 +128,10 @@ def _setup_narrator_project(
     audio = project_path / "audio" / "segment_E1S01.wav"
     audio.write_bytes(audio_bytes)
 
-    preparation = admit_script_unit("segments", item).preparation
-    visual = build_storyboard_video_artifact_visual_basis(
-        resource_id="E1S01",
-        visual_prompt=item["video_prompt"],
-        storyboard_image=storyboard,
-        end_frame_image=None,
-        aspect_ratio="9:16",
-    )
-    speech = build_video_speech_basis(preparation)
-    duration = build_video_duration_basis(8)
-    currency = VideoArtifactCurrencyFacts(
-        episode=1,
-        request_duration_seconds=8,
-        visual_basis=visual,
-        speech_basis=speech,
-        duration_basis=duration,
-        video_basis=compose_video_artifact_basis(visual=visual, speech=speech, duration=duration),
-        voice_style_speakers=(),
-        duration_tiers=(4, 8, 12),
-        reference_image_limit=None,
-        parent_version=0,
-    )
-    versions = VersionManager(project_path)
-    versions.add_version(
-        "videos",
-        "E1S01",
-        "video",
-        source_file=video,
-        execution_checkpoint_schema_version=3,
-        execution_script_file="episode_1.json",
-        execution_duration_seconds=8,
-        execution_request_digest="d" * 64,
-        execution_provider_media=[],
-        execution_generate_audio=True,
-        artifact_video_currency=currency.to_dict(),
-    )
-    ArtifactManifest(ProjectArtifactManifestAdapter(project_path)).register(
-        ArtifactKey.episode_video(1, "E1S01"),
-        artifact_path="videos/scene_E1S01.mp4",
-        basis=currency.video_basis,
-    )
-
+    preparation = _register_narrator_video(project_path, item, request_digest="d" * 64)
     settings = TtsSynthesisSettings("openai", "tts-1", "alloy", 1.0)
     audio_basis = build_narration_audio_basis(preparation)
-    versions.add_version(
+    VersionManager(project_path).add_version(
         "audio",
         "E1S01",
         canonical_narration_text(preparation),
@@ -150,7 +151,7 @@ def _setup_narrator_project(
         artifact_path="audio/segment_E1S01.wav",
         basis=audio_basis,
     )
-    return ProjectManager(tmp_path), project_path, settings
+    return ProjectManager(tmp_path), project_path
 
 
 def _add_second_narrator_video(project_path: Path) -> None:
@@ -166,63 +167,25 @@ def _add_second_narrator_video(project_path: Path) -> None:
         },
     }
     script["segments"].append(second_item)
-    _write_json(script_path, script)
+    write_json(script_path, script)
     storyboard = project_path / "storyboards" / "scene_E1S02.png"
     storyboard.write_bytes(b"storyboard-2")
     video = project_path / "videos" / "scene_E1S02.mp4"
     video.write_bytes(b"provider-video-v2")
 
-    preparation = admit_script_unit("segments", second_item).preparation
-    visual = build_storyboard_video_artifact_visual_basis(
-        resource_id="E1S02",
-        visual_prompt=second_item["video_prompt"],
-        storyboard_image=storyboard,
-        end_frame_image=None,
-        aspect_ratio="9:16",
-    )
-    speech = build_video_speech_basis(preparation)
-    duration = build_video_duration_basis(8)
-    currency = VideoArtifactCurrencyFacts(
-        episode=1,
-        request_duration_seconds=8,
-        visual_basis=visual,
-        speech_basis=speech,
-        duration_basis=duration,
-        video_basis=compose_video_artifact_basis(visual=visual, speech=speech, duration=duration),
-        voice_style_speakers=(),
-        duration_tiers=(4, 8, 12),
-        reference_image_limit=None,
-        parent_version=0,
-    )
-    VersionManager(project_path).add_version(
-        "videos",
-        "E1S02",
-        "video",
-        source_file=video,
-        execution_checkpoint_schema_version=3,
-        execution_script_file="episode_1.json",
-        execution_duration_seconds=8,
-        execution_request_digest="e" * 64,
-        execution_provider_media=[],
-        execution_generate_audio=True,
-        artifact_video_currency=currency.to_dict(),
-    )
-    ArtifactManifest(ProjectArtifactManifestAdapter(project_path)).register(
-        ArtifactKey.episode_video(1, "E1S02"),
-        artifact_path="videos/scene_E1S02.mp4",
-        basis=currency.video_basis,
-    )
+    _register_narrator_video(project_path, second_item, request_digest="e" * 64)
+
+
+async def _narrator_duration(path: Path) -> float | None:
+    return 4.5 if path.suffix == ".wav" else 6.25
 
 
 async def test_current_tts_presentation_materializes_manifest_and_actual_media_boundaries(tmp_path: Path) -> None:
-    pm, project_path, _settings = _setup_narrator_project(tmp_path)
-
-    async def probe(path: Path) -> float | None:
-        return 4.5 if path.suffix == ".wav" else 6.25
+    pm, project_path = _setup_narrator_project(tmp_path)
 
     service = PresentationReadModelService(
         pm,
-        duration_probe=probe,
+        duration_probe=_narrator_duration,
     )
 
     result = await service.materialize_unit(
@@ -247,16 +210,13 @@ async def test_current_tts_presentation_materializes_manifest_and_actual_media_b
 
 @pytest.mark.parametrize("uploaded", [False, True])
 async def test_history_read_does_not_replace_current_presentation_or_manifest(tmp_path: Path, uploaded: bool) -> None:
-    pm, project_path, _settings = _setup_narrator_project(tmp_path)
+    pm, project_path = _setup_narrator_project(tmp_path)
     if uploaded:
         _mark_e1s01_manual_upload(project_path)
 
-    async def probe(path: Path) -> float | None:
-        return 4.5 if path.suffix == ".wav" else 6.25
-
     service = PresentationReadModelService(
         pm,
-        duration_probe=probe,
+        duration_probe=_narrator_duration,
     )
     current = await service.materialize_unit(
         project_name="demo",
@@ -316,7 +276,7 @@ async def test_history_read_does_not_replace_current_presentation_or_manifest(tm
 
 
 async def test_episode_materialization_skips_units_with_only_paid_history(tmp_path: Path) -> None:
-    pm, project_path, _settings = _setup_narrator_project(tmp_path)
+    pm, project_path = _setup_narrator_project(tmp_path)
     script_path = project_path / "scripts" / "episode_1.json"
     script = json.loads(script_path.read_text(encoding="utf-8"))
     history_only_item = {
@@ -325,7 +285,7 @@ async def test_episode_materialization_skips_units_with_only_paid_history(tmp_pa
         "generated_assets": {"video_clip": "videos/scene_E1S02.mp4"},
     }
     script["segments"].append(history_only_item)
-    _write_json(script_path, script)
+    write_json(script_path, script)
 
     staged = project_path / "late-paid-result.mp4"
     staged.write_bytes(b"paid-history-only")
@@ -359,7 +319,7 @@ async def test_episode_materialization_skips_units_with_only_paid_history(tmp_pa
 
 
 async def test_episode_materialization_restarts_as_one_snapshot_after_script_edit(tmp_path: Path) -> None:
-    pm, project_path, _settings = _setup_narrator_project(tmp_path)
+    pm, project_path = _setup_narrator_project(tmp_path)
     _add_second_narrator_video(project_path)
 
     video_probes = 0
@@ -401,14 +361,11 @@ async def test_episode_materialization_restarts_as_one_snapshot_after_script_edi
 
 
 async def test_editable_bundle_contains_exact_selected_media_model_and_subtitles(tmp_path: Path) -> None:
-    pm, project_path, _settings = _setup_narrator_project(tmp_path)
-
-    async def probe(path: Path) -> float | None:
-        return 4.5 if path.suffix == ".wav" else 6.25
+    pm, project_path = _setup_narrator_project(tmp_path)
 
     read_model = PresentationReadModelService(
         pm,
-        duration_probe=probe,
+        duration_probe=_narrator_duration,
     )
     service = PresentationBundleService(pm, presentation_reader=read_model)
     video_before = (project_path / "videos" / "scene_E1S01.mp4").read_bytes()
@@ -446,14 +403,11 @@ async def test_editable_bundle_contains_exact_selected_media_model_and_subtitles
 async def test_cancelling_a_bundle_export_settles_the_packaging_and_removes_its_temp_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pm, _project_path, _settings = _setup_narrator_project(tmp_path)
-
-    async def probe(path: Path) -> float | None:
-        return 4.5 if path.suffix == ".wav" else 6.25
+    pm, _project_path = _setup_narrator_project(tmp_path)
 
     read_model = PresentationReadModelService(
         pm,
-        duration_probe=probe,
+        duration_probe=_narrator_duration,
     )
     temp_root = use_private_tempdir(monkeypatch, tmp_path / "tmp")
     packaging, release, closed = threading.Event(), threading.Event(), threading.Event()
@@ -513,7 +467,7 @@ async def test_real_media_presents_without_system_ffmpeg_or_ffprobe(
         make_test_video_with_audio_tail(source_video, video_duration_sec=1, audio_duration_sec=1.5)
     else:
         make_test_video(source_video, duration_sec=6, fps=5)
-    pm, _project_path, _settings = _setup_narrator_project(
+    pm, _project_path = _setup_narrator_project(
         tmp_path, video_bytes=source_video.read_bytes(), audio_bytes=wav_bytes(audio_microseconds / 1_000_000)
     )
     empty_bin = tmp_path / "empty-bin"
@@ -538,7 +492,7 @@ async def test_real_media_presents_without_system_ffmpeg_or_ffprobe(
 
 
 async def test_tts_longer_than_its_video_is_presented_whole_for_preview_and_bundle(tmp_path: Path) -> None:
-    pm, project_path, _settings = _setup_narrator_project(tmp_path)
+    pm, project_path = _setup_narrator_project(tmp_path)
 
     async def probe(path: Path) -> float | None:
         return 7.0 if path.suffix == ".wav" else 6.25
@@ -573,16 +527,22 @@ async def test_tts_longer_than_its_video_is_presented_whole_for_preview_and_bund
     assert packaged["narration_audio"]["duration_microseconds"] == 7_000_000
 
 
-def _mark_e1s01_manual_upload(project_path: Path) -> None:
+def _strip_video_provenance(project_path: Path, *, manual_upload: bool = False) -> None:
     versions_path = project_path / "versions" / "versions.json"
     versions_value = json.loads(versions_path.read_text(encoding="utf-8"))
-    record = versions_value["videos"]["E1S01"]["versions"][0]
-    versions_value["videos"]["E1S01"]["versions"][0] = {
+    records = versions_value["videos"]["E1S01"]["versions"]
+    records[0] = {
         key: value
-        for key, value in record.items()
+        for key, value in records[0].items()
         if key in {"version", "file", "prompt", "created_at", "_previous_current_version"}
-    } | {"source": "manual_upload"}
-    _write_json(versions_path, versions_value)
+    }
+    if manual_upload:
+        records[0]["source"] = "manual_upload"
+    write_json(versions_path, versions_value)
+
+
+def _mark_e1s01_manual_upload(project_path: Path) -> None:
+    _strip_video_provenance(project_path, manual_upload=True)
     path = "videos/scene_E1S01.mp4"
     ArtifactManifest(ProjectArtifactManifestAdapter(project_path)).register(
         ArtifactKey.episode_video(1, "E1S01"),
@@ -596,17 +556,17 @@ def _add_planned_episode_without_script(project_path: Path) -> None:
     project = json.loads(project_file.read_text(encoding="utf-8"))
     planned = {"episode": 2, "script_file": "scripts/episode_2.json"}
     project["episodes"].append(planned)
-    _write_json(project_file, project)
+    write_json(project_file, project)
     assert not (project_path / "scripts" / "episode_2.json").exists()
 
 
 async def test_uploaded_video_with_conflicting_record_digest_is_rejected(tmp_path: Path) -> None:
-    pm, project_path, _ = _setup_narrator_project(tmp_path)
+    pm, project_path = _setup_narrator_project(tmp_path)
     _mark_e1s01_manual_upload(project_path)
     versions_file = VersionManager(project_path).versions_file
     versions = json.loads(versions_file.read_text())
     versions["videos"]["E1S01"]["versions"][0]["content_digest"] = "0" * 64
-    _write_json(versions_file, versions)
+    write_json(versions_file, versions)
     with pytest.raises(PresentationUnavailableError, match="digest"):
         await PresentationReadModelService(pm).materialize_unit(
             project_name="demo",
@@ -617,11 +577,11 @@ async def test_uploaded_video_with_conflicting_record_digest_is_rejected(tmp_pat
 
 
 async def test_duplicate_uploaded_unit_is_rejected_for_single_and_episode_requests(tmp_path: Path) -> None:
-    pm, project_path, _ = _setup_narrator_project(tmp_path)
+    pm, project_path = _setup_narrator_project(tmp_path)
     _mark_e1s01_manual_upload(project_path)
     _add_planned_episode_without_script(project_path)
     script = pm.load_script("demo", "episode_1.json")
-    _write_json(project_path / "scripts" / "episode_2.json", dict(script, episode=2))
+    write_json(project_path / "scripts" / "episode_2.json", dict(script, episode=2))
     reader = PresentationReadModelService(pm)
     with pytest.raises(PresentationUnavailableError, match="one owning episode"):
         await reader.materialize_unit(
@@ -632,16 +592,8 @@ async def test_duplicate_uploaded_unit_is_rejected_for_single_and_episode_reques
 
 
 async def test_generated_video_without_typed_provenance_fails_closed(tmp_path: Path) -> None:
-    pm, project_path, _settings = _setup_narrator_project(tmp_path)
-    versions_path = project_path / "versions" / "versions.json"
-    versions_value = json.loads(versions_path.read_text(encoding="utf-8"))
-    record = versions_value["videos"]["E1S01"]["versions"][0]
-    versions_value["videos"]["E1S01"]["versions"][0] = {
-        key: value
-        for key, value in record.items()
-        if key in {"version", "file", "prompt", "created_at", "_previous_current_version"}
-    }
-    _write_json(versions_path, versions_value)
+    pm, project_path = _setup_narrator_project(tmp_path)
+    _strip_video_provenance(project_path)
 
     read_model = PresentationReadModelService(
         pm,
@@ -657,7 +609,7 @@ async def test_generated_video_without_typed_provenance_fails_closed(tmp_path: P
 
 
 async def test_current_presentation_reselects_when_version_changes_during_media_probe(tmp_path: Path) -> None:
-    pm, project_path, _settings = _setup_narrator_project(tmp_path)
+    pm, project_path = _setup_narrator_project(tmp_path)
     versions = VersionManager(project_path)
     switched = False
 
@@ -718,12 +670,9 @@ async def test_materialize_unit_rolls_back_presentation_when_replace_succeeds_th
 
     import lib.infra.json_io as json_io_mod
 
-    pm, project_path, _settings = _setup_narrator_project(tmp_path)
+    pm, project_path = _setup_narrator_project(tmp_path)
 
-    async def probe(path: Path) -> float | None:
-        return 4.5 if path.suffix == ".wav" else 6.25
-
-    service = PresentationReadModelService(pm, duration_probe=probe)
+    service = PresentationReadModelService(pm, duration_probe=_narrator_duration)
     first = await service.materialize_unit(
         project_name="demo",
         resource_type="videos",

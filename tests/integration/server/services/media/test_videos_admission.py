@@ -339,7 +339,7 @@ def _select_remote_and_evict(root: Path, unit_id: str, *, seconds: float | None 
 
 @pytest.mark.parametrize("phase", ["sources", "enqueue", "remote", "mixed_wait"])
 async def test_export_does_not_enqueue_a_resolved_gap(fake_ctx, monkeypatch, phase):
-    from lib.edit_timeline import service
+    from lib.edit_timeline import sources
     from lib.edit_timeline.operations import DeleteClip
     from lib.project.project_manager import ProjectManager
 
@@ -355,7 +355,7 @@ async def test_export_does_not_enqueue_a_resolved_gap(fake_ctx, monkeypatch, pha
     timelines = EditTimelineService(fake_ctx.pm)
     author = RevisionAuthor(kind="creator", user_id="default")
     view = await timelines.create_from_script("demo", episode=1, name="初剪", author=author)
-    owner, method = (service, "load_episode_sources") if phase == "sources" else (fake_ctx.queue, "enqueue_task")
+    owner, method = (sources, "load_episode_sources") if phase == "sources" else (fake_ctx.queue, "enqueue_task")
     original = getattr(owner, method)
     project_path = fake_ctx.project_path
     if phase == "mixed_wait":

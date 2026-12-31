@@ -815,10 +815,6 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
             )
             yield current_path, relative_dir, visible_files
 
-    def _copy_visible_tree(self, source_dir: Path, target_dir: Path) -> tuple[tuple[str, str], ...]:
-        copied, _, _ = self._copy_visible_tree_with_stats(source_dir, target_dir)
-        return copied
-
     def _copy_visible_tree_with_stats(
         self,
         source_dir: Path,
@@ -841,7 +837,6 @@ class ProjectArchiveExporter(ProjectArchiveImportRepairer):
             for filename in filenames:
                 source_path = current_path / filename
                 destination_path = destination_dir / filename
-                destination_path.parent.mkdir(parents=True, exist_ok=True)
                 before_stat = source_path.stat()
                 with source_path.open("rb") as source, destination_path.open("wb") as destination:
                     opened_stat = os.fstat(source.fileno())

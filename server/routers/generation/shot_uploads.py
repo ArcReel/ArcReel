@@ -28,8 +28,8 @@ from lib.script.script_editor import ScriptEditError
 from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items
 from server.http.error_handlers import script_edit_detail
 from server.http.i18n import Translator
+from server.routers.generation._image_upload import read_image_upload
 from server.services.currency.upload_finalize import (
-    UploadTooLargeError,
     UploadValidationError,
     commit_manual_storyboard_upload,
     finalize_shot_video_upload,
@@ -82,9 +82,7 @@ async def upload_shot_media(
 
         with project_change_source("webui"):
             if kind == "storyboard":
-                content = await file.read(max_bytes + 1)
-                if len(content) > max_bytes:
-                    raise UploadTooLargeError(max_bytes)
+                content = await read_image_upload(file, max_bytes)
                 try:
                     png_bytes = await asyncio.to_thread(normalize_storyboard_upload, content)
                 except ValueError as exc:

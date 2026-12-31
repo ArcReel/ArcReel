@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from lib.custom_provider.capabilities import synthesize_video_capabilities
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+from tests.integration.server.routers.providers.support import seed_provider_with_raw_models
 
 VIDEO_ENDPOINT = "openai-video"
 VIDEO_MODEL = "relay-sora"
@@ -35,21 +36,6 @@ def _create_provider(provider_client: TestClient, models: list[dict]) -> int:
     resp = _post_provider(provider_client, models)
     assert resp.status_code == 201, resp.text
     return resp.json()["id"]
-
-
-async def _seed_provider_with_raw_models(custom_providers_app_session_factory, models: list[dict]) -> int:
-    """绕过 API 直接落库：模拟手工改库产生的、界面无从产生的覆盖字典。"""
-    async with custom_providers_app_session_factory() as db_session:
-        repo = CustomProviderRepository(db_session)
-        provider = await repo.create_provider(
-            display_name="Relay",
-            discovery_format="openai",
-            base_url="https://relay.test/v1",
-            api_key="sk-relay",
-            models=models,
-        )
-        await db_session.commit()
-        return provider.id
 
 
 def _video_model(**overrides) -> dict:
@@ -88,18 +74,9 @@ class TestModelListExposesCapabilities:
         endpoint 不 end_image_capable）：写入侧挡不住这条已落库的数据，回显前须过滤，
         不能让界面呈现"覆盖已生效"而执行层其实静默忽略——原样回显还会让下次普通保存被
         写入校验拒为 422，堵住与该覆盖无关的编辑。"""
-        pid = await _seed_provider_with_raw_models(
+        pid = await seed_provider_with_raw_models(
             custom_providers_app_session_factory,
-            [
-                {
-                    "model_id": VIDEO_MODEL,
-                    "display_name": "Sora 2",
-                    "endpoint": VIDEO_ENDPOINT,
-                    "is_enabled": True,
-                    "is_default": True,
-                    "capability_overrides": {"last_frame": True},
-                }
-            ],
+            [_video_model(capability_overrides={"last_frame": True})],
         )
 
         models = provider_client.get(f"/api/v1/custom-providers/{pid}").json()["models"]
@@ -114,7 +91,7 @@ class TestModelListExposesCapabilities:
         音色输入；客户端把它随一次与音频无关的编辑原样回传，会撞上写入侧的同一条不变式，
         把整次保存拒成 422。
         """
-        pid = await _seed_provider_with_raw_models(
+        pid = await seed_provider_with_raw_models(
             custom_providers_app_session_factory,
             [
                 {
@@ -138,18 +115,9 @@ class TestModelListExposesCapabilities:
         synthesize_video_capabilities 按容错设计忽略它，响应边界须同样容错，不能把原值
         直接塞进只接受 dict | None 的 ModelResponse 触发 Pydantic 校验错误，让整个列表/详情
         请求 500——用户也就无法进入设置页清理这条坏值。"""
-        pid = await _seed_provider_with_raw_models(
+        pid = await seed_provider_with_raw_models(
             custom_providers_app_session_factory,
-            [
-                {
-                    "model_id": VIDEO_MODEL,
-                    "display_name": "Sora 2",
-                    "endpoint": VIDEO_ENDPOINT,
-                    "is_enabled": True,
-                    "is_default": True,
-                    "capability_overrides": "last_frame",
-                }
-            ],
+            [_video_model(capability_overrides="last_frame")],
         )
 
         resp = provider_client.get(f"/api/v1/custom-providers/{pid}")
@@ -161,7 +129,7 @@ class TestModelListExposesCapabilities:
     ):
         """endpoint 已从注册表下线（升级移除）时，get_endpoint_spec 会抛 ValueError；响应边界
         过滤 last_frame 覆盖时须容错这条查表失败，不能让存量脏配置把列表/详情请求也炸成 500。"""
-        pid = await _seed_provider_with_raw_models(
+        pid = await seed_provider_with_raw_models(
             custom_providers_app_session_factory,
             [
                 {
@@ -185,18 +153,9 @@ class TestModelListExposesCapabilities:
         """DB 遗留的白名单外键（如 reference_audio_per_image，语义合法但未开放给用户覆盖）不该在回显中
         原样带出：否则界面呈现"覆盖已生效"，而写入侧一保存这条键就会被剔除——GET 与 PUT
         的键集合必须一致，调用方不该额外知道"回显可能含脏键但写回会被剔除"这条隐藏知识。"""
-        pid = await _seed_provider_with_raw_models(
+        pid = await seed_provider_with_raw_models(
             custom_providers_app_session_factory,
-            [
-                {
-                    "model_id": VIDEO_MODEL,
-                    "display_name": "Sora 2",
-                    "endpoint": VIDEO_ENDPOINT,
-                    "is_enabled": True,
-                    "is_default": True,
-                    "capability_overrides": {"reference_audio_per_image": True},
-                }
-            ],
+            [_video_model(capability_overrides={"reference_audio_per_image": True})],
         )
 
         models = provider_client.get(f"/api/v1/custom-providers/{pid}").json()["models"]
@@ -207,7 +166,7 @@ class TestModelListExposesCapabilities:
     ):
         """混合了白名单内外键的存量行：白名单内键（last_frame）回显不变，白名单外键
         （reference_audio_per_image）被剔除，回显集合与写入落库集合一致。"""
-        pid = await _seed_provider_with_raw_models(
+        pid = await seed_provider_with_raw_models(
             custom_providers_app_session_factory,
             [
                 {
@@ -230,8 +189,14 @@ class TestSaveValidatesOpenOverrides:
 
     @pytest.mark.parametrize("bad_value", ["true", 1, 0, None, [], {}])
     def test_wrong_value_type_rejected_on_create(self, provider_client: TestClient, bad_value):
-        resp = _post_provider(provider_client, [_video_model(capability_overrides={"last_frame": bad_value})])
+        model = _video_model(
+            endpoint=LAST_FRAME_ENDPOINT, model_id=LAST_FRAME_MODEL, capability_overrides={"last_frame": bad_value}
+        )
+        resp = _post_provider(provider_client, [model])
         assert resp.status_code == 422
+        detail = resp.json()["detail"]
+        assert "last_frame" in detail
+        assert "bool" in detail
 
     def test_last_frame_rejected_on_endpoint_without_end_image_support(self, provider_client: TestClient):
         """openai-video 的 delegate 不下传 end_image：开启覆盖只会让 UI 宣称支持、执行层仍静默丢帧。"""
@@ -424,7 +389,7 @@ def test_custom_model_catalog_exposes_effective_audio_for_settings(provider_clie
 
 
 async def test_legacy_silent_model_survives_full_replacement(provider_client, custom_providers_app_session_factory):
-    pid = await _seed_provider_with_raw_models(
+    pid = await seed_provider_with_raw_models(
         custom_providers_app_session_factory,
         [_video_model(endpoint="newapi-video", capability_overrides={"audio_track": "always_off"})],
     )
@@ -477,7 +442,7 @@ def test_batch_save_rejects_invalid_video_overrides_atomically(provider_client, 
 async def test_endpoint_change_drops_carried_legacy_controllable_audio(
     provider_client, custom_providers_app_session_factory
 ):
-    pid = await _seed_provider_with_raw_models(
+    pid = await seed_provider_with_raw_models(
         custom_providers_app_session_factory,
         [_video_model(endpoint="newapi-video", capability_overrides={"audio_track": "controllable", "durations": [5]})],
     )
@@ -559,7 +524,7 @@ def test_openai_decisions_rejects_unsupported_input_overrides(provider_client: T
 async def test_openai_decisions_filters_legacy_and_carried_unsupported_inputs(
     provider_client: TestClient, custom_providers_app_session_factory
 ):
-    pid = await _seed_provider_with_raw_models(
+    pid = await seed_provider_with_raw_models(
         custom_providers_app_session_factory,
         [
             {
@@ -575,7 +540,7 @@ async def test_openai_decisions_filters_legacy_and_carried_unsupported_inputs(
     listed = provider_client.get(f"/api/v1/custom-providers/{pid}").json()["models"]
     assert listed[0]["capability_overrides"] == {"max_questions_per_request": 5}
 
-    switched_pid = await _seed_provider_with_raw_models(
+    switched_pid = await seed_provider_with_raw_models(
         custom_providers_app_session_factory,
         [
             {

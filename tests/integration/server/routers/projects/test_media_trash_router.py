@@ -99,7 +99,7 @@ def test_a_superseded_grid_comes_back_with_its_version_history_and_claim(media_t
     image.write_bytes(b"grid-image")
     versions = VersionManager(project_dir)
     versions.add_version("grids", grid.id, "prompt", source_file=image)
-    history = versions.get_versions("grids", grid.id)["versions"]
+    [snapshot] = versions.get_versions("grids", grid.id)["versions"]
     key = ArtifactKey.episode_grid(1, grid.id)
     claim = ArtifactManifestEntry(f"grids/{grid.id}.png", f"sha256-v1:{'a' * 64}")
     ProjectArtifactManifestAdapter(project_dir).put_entry(key, claim)
@@ -114,8 +114,9 @@ def test_a_superseded_grid_comes_back_with_its_version_history_and_claim(media_t
     assert result["degraded"] is False
     assert grids.get(grid.id) is not None
     assert image.read_bytes() == b"grid-image"
-    assert [v["file"] for v in versions.get_versions("grids", grid.id)["versions"]] == [v["file"] for v in history]
-    assert all((project_dir / v["file"]).is_file() for v in history)
+    [restored] = versions.get_versions("grids", grid.id)["versions"]
+    assert restored["file"] == snapshot["file"]
+    assert (project_dir / restored["file"]).read_bytes() == b"grid-image"
     assert ProjectArtifactManifestAdapter(project_dir).get_entry(key) == claim
 
 

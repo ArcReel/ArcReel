@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import time_machine
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -21,6 +22,7 @@ from server.routers.projects import project_trash as trash_router
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.factories import export_exchange_history
 from tests.fakes import use_project_manager
+from tests.integration.server.derivative_sheet_support import read_project_json as _project
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
@@ -47,7 +49,6 @@ def asset_dir(asset_pm: ProjectManager) -> Path:
 @pytest.fixture
 def asset_client(asset_pm: ProjectManager, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     use_project_manager(monkeypatch, asset_pm)
-    monkeypatch.setattr(scenes, "get_project_manager", lambda: asset_pm)
     app = FastAPI()
     for module in (characters, scenes, trash_router, asset_sheets, files, derivative_uploads, versions):
         app.include_router(module.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
@@ -73,10 +74,6 @@ def _with_sheet(asset_pm: ProjectManager, asset_dir: Path, name: str, content: b
     asset_pm.update_asset_entry(
         "character", "demo", name, lambda entry: entry.update(character_sheet=f"characters/{name}.png")
     )
-
-
-def _project(asset_dir: Path) -> dict:
-    return json.loads((asset_dir / "project.json").read_text(encoding="utf-8"))
 
 
 def _only_record(asset_client: TestClient) -> dict:
@@ -299,6 +296,29 @@ def test_restoring_a_deleted_asset_before_its_late_generation_keeps_the_original
     assert asset_client.get(TRASH).json()["records"] == []
 
 
+def test_restore_reserves_room_for_suffix_on_a_long_name(asset_client, asset_dir):
+    name = "x" * 252
+    _create(asset_client, name, "原角色")
+    assert asset_client.delete(f"{CHARACTERS}/{name}").status_code == 200
+    record_id = _only_record(asset_client)["id"]
+    _create(asset_client, name, "新角色")
+    restored = asset_client.post(f"{TRASH}/{record_id}/restore")
+    assert restored.status_code == 200, restored.text
+    bucket = _project(asset_dir)["characters"]
+    assert bucket[name]["description"] == "新角色"
+    assert bucket["x" * 251 + " (1)"]["description"] == "原角色"
+
+
+def test_deleting_a_legacy_kelvin_sign_by_its_ascii_name(asset_pm, asset_dir):
+    project = _project(asset_dir)
+    project["characters"] = {"K": {"description": "旧角色"}}
+    (asset_dir / "project.json").write_text(json.dumps(project), encoding="utf-8")
+    asset_pm.delete_asset("demo", "characters", "K")
+    assert not _project(asset_dir)["characters"]
+    [record] = project_trash.list_records(asset_dir)
+    assert record.object["name"] == "K"
+
+
 def test_recreating_a_deleted_name_points_at_the_trash_and_restore_takes_a_suffix(asset_client, asset_pm, asset_dir):
     _create(asset_client, "阿岚")
     _with_sheet(asset_pm, asset_dir, "阿岚", b"old")
@@ -342,12 +362,7 @@ def test_a_name_taken_by_another_asset_type_or_leftover_history_also_takes_a_suf
 
 def test_deleting_a_derivative_is_one_record_and_restores_onto_its_owner(asset_client, asset_pm, asset_dir):
     _create(asset_client, "阿岚")
-    added = asset_client.post(f"{CHARACTERS}/阿岚/derivatives", json={"name": "战甲", "description": "穿战甲"})
-    assert added.status_code == 200, added.text
-    sheet = asset_dir / "characters/derivatives/阿岚/战甲.png"
-    sheet.parent.mkdir(parents=True)
-    sheet.write_bytes(b"armor")
-    VersionManager(asset_dir).add_version("character_derivatives", "阿岚/战甲", "p", source_file=sheet)
+    sheet = _with_derivative_sheet(asset_client, asset_dir)
 
     assert asset_client.delete(f"{CHARACTERS}/阿岚/derivatives/战甲").status_code == 200
     record = _only_record(asset_client)
@@ -364,7 +379,8 @@ def test_deleting_a_derivative_is_one_record_and_restores_onto_its_owner(asset_c
 
 
 def _with_derivative_sheet(asset_client, asset_dir) -> Path:
-    asset_client.post(f"{CHARACTERS}/阿岚/derivatives", json={"name": "战甲", "description": "穿战甲"})
+    added = asset_client.post(f"{CHARACTERS}/阿岚/derivatives", json={"name": "战甲", "description": "穿战甲"})
+    assert added.status_code == 200, added.text
     sheet = asset_dir / "characters/derivatives/阿岚/战甲.png"
     sheet.parent.mkdir(parents=True)
     sheet.write_bytes(b"armor")
@@ -488,23 +504,39 @@ def test_a_suffixed_restore_lands_even_when_the_snapshot_already_held_the_suffix
     assert len(VersionManager(asset_dir).get_versions("characters", landed)["versions"]) == 2
 
 
-def test_a_suffixed_restore_lands_when_the_snapshot_holds_only_leftover_history_of_the_suffixed_name(
-    asset_client, asset_pm, asset_dir
-):
+@time_machine.travel("2026-12-01T00:00:00Z", tick=False)
+def test_restore_skips_suffix_with_same_second_orphan_snapshot(asset_client, asset_pm, asset_dir):
     _create(asset_client, "Alice", "old")
     _with_sheet(asset_pm, asset_dir, "Alice", b"old")
     leftover = asset_dir / "characters" / "leftover.png"
     leftover.write_bytes(b"x")
-    VersionManager(asset_dir).add_version("characters", "Alice (1)", "p", source_file=leftover)
+    versions = VersionManager(asset_dir)
+    versions.add_version("characters", "Alice (1)", "p", source_file=leftover)
+    orphan = asset_dir / versions.get_versions("characters", "Alice (1)")["versions"][0]["file"]
     leftover.unlink()
     asset_client.delete(f"{CHARACTERS}/Alice")
     record = _record_of(asset_client, name="Alice")["id"]
-    VersionManager(asset_dir).detach_resources([("characters", "Alice (1)")])
+    versions.detach_resources([("characters", "Alice (1)")])
     _create(asset_client, "Alice", "new")
+
+    _with_sheet(asset_pm, asset_dir, "Alice", b"new")
+    current = versions.get_versions("characters", "Alice")
 
     restored = asset_client.post(f"{TRASH}/{record}/restore")
 
     assert restored.status_code == 200, restored.text
+    assert restored.json()["degraded"] is False
+    assert orphan.read_bytes() == b"x"
+    assert restored.json()["object"]["name"] == "Alice (2)"
+    characters = _project(asset_dir)["characters"]
+    assert characters["Alice"]["description"] == "new"
+    assert (asset_dir / characters["Alice"]["character_sheet"]).read_bytes() == b"new"
+    assert versions.get_versions("characters", "Alice") == current
+    assert characters["Alice (2)"]["description"] == "old"
+    assert (asset_dir / characters["Alice (2)"]["character_sheet"]).read_bytes() == b"old"
+    history = versions.get_versions("characters", "Alice (2)")
+    assert history["current_version"] == 2
+    assert [(asset_dir / version["file"]).read_bytes() for version in history["versions"]] == [b"old-v1", b"old"]
 
 
 def _deleted_with_sheet(asset_client, asset_pm, asset_dir) -> str:

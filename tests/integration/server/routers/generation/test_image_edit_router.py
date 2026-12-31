@@ -232,25 +232,24 @@ class TestEditImageValidation:
         assert resp.status_code == expected_status, resp.text
         assert (await queue.list_tasks(project_name="demo"))["items"] == []
 
-    async def test_missing_sheet_pointer_or_disk_file_rejects_with_zero_tasks(self, tmp_path, monkeypatch, db_factory):
+    @pytest.mark.parametrize("missing", ["pointer", "file"])
+    async def test_missing_sheet_pointer_or_disk_file_rejects_with_zero_tasks(
+        self, tmp_path, monkeypatch, db_factory, missing
+    ):
         pm, project_path = _prepare_project(tmp_path)
         app, queue = _build_app(monkeypatch, pm, db_factory)
 
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        if missing == "file":
             (project_path / "characters" / "Alice.png").unlink()
-            missing_file = await client.post(
-                "/api/v1/projects/demo/edit/image",
-                json={"resource_type": "character", "resource_id": "Alice", "instruction": "x"},
-            )
-            assert missing_file.status_code == 400
-
+        else:
             pm.update_project("demo", lambda p: p["characters"]["Alice"].update(character_sheet=""))
-            empty_pointer = await client.post(
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(
                 "/api/v1/projects/demo/edit/image",
                 json={"resource_type": "character", "resource_id": "Alice", "instruction": "x"},
             )
-            assert empty_pointer.status_code == 400
-
+        assert response.status_code == 400
         assert (await queue.list_tasks(project_name="demo"))["items"] == []
 
     async def test_i2i_unavailable_and_retired_catalog_model_reject_with_zero_tasks(

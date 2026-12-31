@@ -29,16 +29,21 @@ def task_queue(db_factory, monkeypatch) -> GenerationQueue:
     return queue
 
 
-async def test_cancel_preview_and_cancel_queued_and_missing(task_queue: GenerationQueue):
+async def _enqueue_video(task_queue: GenerationQueue, resource_id: str, parent_id: str | None = None) -> str:
     enqueued = await task_queue.enqueue_task(
         project_name="demo",
         task_type="video",
         media_type="video",
-        resource_id="E1S01",
+        resource_id=resource_id,
         payload={},
         script_file="episode_01.json",
+        dependency_task_id=parent_id,
     )
-    tid = enqueued["task_id"]
+    return enqueued["task_id"]
+
+
+async def test_cancel_preview_and_cancel_queued_and_missing(task_queue: GenerationQueue):
+    tid = await _enqueue_video(task_queue, "E1S01")
 
     async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=_make_app()), base_url="http://test") as client:
         assert (await client.get("/api/v1/tasks/missing/cancel-preview")).status_code == 400
@@ -66,33 +71,19 @@ async def test_cancel_preview_and_cancel_queued_and_missing(task_queue: Generati
 async def test_running_task_returns_409_in_request_locale_and_keeps_dependents_queued(
     task_queue: GenerationQueue, locale: str, method: str, path: str
 ):
-    parent = await task_queue.enqueue_task(
-        project_name="demo",
-        task_type="video",
-        media_type="video",
-        resource_id="E1S01",
-        payload={},
-        script_file="episode_01.json",
-    )
+    parent_id = await _enqueue_video(task_queue, "E1S01")
     claimed = await task_queue.claim_next_task(media_type="video")
     assert claimed is not None
-    child = await task_queue.enqueue_task(
-        project_name="demo",
-        task_type="video",
-        media_type="video",
-        resource_id="E1S02",
-        payload={},
-        script_file="episode_01.json",
-        dependency_task_id=parent["task_id"],
-    )
+    assert claimed["task_id"] == parent_id
+    child_id = await _enqueue_video(task_queue, "E1S02", parent_id)
 
     async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=_make_app()), base_url="http://test") as client:
-        resp = await client.request(method, path.format(id=parent["task_id"]), headers={"Accept-Language": locale})
+        resp = await client.request(method, path.format(id=parent_id), headers={"Accept-Language": locale})
 
     assert resp.status_code == 409
-    assert resp.json()["detail"] == MESSAGES[locale]["task_running_not_cancellable"].format(id=parent["task_id"])
-    parent_row = await task_queue.get_task(parent["task_id"])
-    child_row = await task_queue.get_task(child["task_id"])
+    assert resp.json()["detail"] == MESSAGES[locale]["task_running_not_cancellable"].format(id=parent_id)
+    parent_row = await task_queue.get_task(parent_id)
+    child_row = await task_queue.get_task(child_id)
     assert parent_row is not None
     assert parent_row["status"] == "running"
     assert child_row is not None
@@ -100,15 +91,7 @@ async def test_running_task_returns_409_in_request_locale_and_keeps_dependents_q
 
 
 async def test_cancel_all_preview_and_cancel_all_queued(task_queue: GenerationQueue):
-    for rid in ("E1S01", "E1S02"):
-        await task_queue.enqueue_task(
-            project_name="demo",
-            task_type="video",
-            media_type="video",
-            resource_id=rid,
-            payload={},
-            script_file="episode_01.json",
-        )
+    task_ids = [await _enqueue_video(task_queue, rid) for rid in ("E1S01", "E1S02")]
 
     async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=_make_app()), base_url="http://test") as client:
         empty_preview = await client.get("/api/v1/projects/empty-project/tasks/cancel-all-preview")
@@ -121,3 +104,8 @@ async def test_cancel_all_preview_and_cancel_all_queued(task_queue: GenerationQu
         assert cancelled.status_code == 200
         assert cancelled.json()["cancelled_count"] == 2
         assert cancelled.json()["skipped_running_count"] == 0
+
+    for task_id in task_ids:
+        row = await task_queue.get_task(task_id)
+        assert row is not None
+        assert row["status"] == "cancelled"

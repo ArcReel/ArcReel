@@ -16,8 +16,8 @@ from lib.generation.video_request_facts import (
 )
 from lib.video_runtime.builtin import builtin_video_metered_usage
 from lib.video_runtime.resolution import read_video_request_facts
-from server.services.admission.cost_estimation import quote_video_request
-from tests.catalog_support import install_catalog, with_entry_changes
+from server.services.admission.cost_estimation import estimate_image_batch_cost, quote_video_request
+from tests.catalog_support import install_catalog, with_entry_changes, with_entry_facts
 from tests.factories import make_video_request_facts
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
@@ -76,6 +76,8 @@ class TestVideoQuote:
             resolver=ConfigResolver(db_factory),
         )
         assert isinstance(executed, VideoRequestFacts)
+        if resolution is not None:
+            assert executed.resolution == resolution
         quote = await quote_video_request(
             VideoRequestCostFacts(executed, duration, "9:16", has_first_frame=generation_mode == "storyboard"),
             db_factory,
@@ -183,43 +185,45 @@ class TestVideoQuote:
         assert (quote.amount, quote.currency, quote.unpriced_reason) == (None, None, "no_usage_estimate")
 
 
+_QUALITY_TOKEN_BASES = {"low": 16, "medium": 48, "high": 96}
+
+
+async def _estimate_two_openai_images(db_factory):
+    project = {
+        "title": "T",
+        "content_mode": "narration",
+        "image_provider_t2i": "openai/gpt-image-2",
+        "model_settings": {"openai/gpt-image-2": {"resolution": "1K"}},
+    }
+
+    return await estimate_image_batch_cost(
+        project, ["t2i", "t2i"], aspect_ratio="1:1", resolver=ConfigResolver(db_factory), session_factory=db_factory
+    )
+
+
 class TestImageBatchEstimate:
     """整批图片预估与结算同一个目录查询与计算器：用量由调用通道按请求事实推出。"""
 
     async def test_openai_output_tokens_estimated_from_size_and_quality(self, db_factory, monkeypatch):
-        from lib.catalog import query
-        from server.services.admission.cost_estimation import estimate_image_batch_cost
-        from tests.catalog_support import install_catalog, with_entry_facts
-
-        bases = {"low": 16, "medium": 48, "high": 96}
         install_catalog(
-            monkeypatch, with_entry_facts(query.factory_snapshot(), "openai", "gpt-image-2", output_token_bases=bases)
+            monkeypatch,
+            with_entry_facts(
+                catalog.factory_snapshot(), "openai", "gpt-image-2", output_token_bases=_QUALITY_TOKEN_BASES
+            ),
         )
 
-        project = {
-            "title": "T",
-            "content_mode": "narration",
-            "image_provider_t2i": "openai/gpt-image-2",
-            "model_settings": {"openai/gpt-image-2": {"resolution": "1K"}},
-        }
-
-        estimated = await estimate_image_batch_cost(
-            project, ["t2i", "t2i"], aspect_ratio="1:1", resolver=ConfigResolver(db_factory), session_factory=db_factory
-        )
+        estimated = await _estimate_two_openai_images(db_factory)
 
         assert estimated.total == {"USD": pytest.approx(2 * 1756 * 30 / 1_000_000)}
         assert estimated.unpriced_count == 0
 
     async def test_openai_scaled_output_tokens_flow_into_the_batch_estimate(self, db_factory, monkeypatch):
         from arcreel_catalog_core import ScaledOutputTokenBase
-        from lib.catalog import query
-        from server.services.admission.cost_estimation import estimate_image_batch_cost
-        from tests.catalog_support import install_catalog, with_entry_facts
 
         install_catalog(
             monkeypatch,
             with_entry_facts(
-                query.factory_snapshot(),
+                catalog.factory_snapshot(),
                 "openai",
                 "gpt-image-2",
                 output_token_bases={"high": 48, "xhigh": 64, "max": 96},
@@ -229,52 +233,29 @@ class TestImageBatchEstimate:
                 },
             ),
         )
-        project = {
-            "title": "T",
-            "content_mode": "narration",
-            "image_provider_t2i": "openai/gpt-image-2",
-            "model_settings": {"openai/gpt-image-2": {"resolution": "1K"}},
-        }
-
-        estimated = await estimate_image_batch_cost(
-            project, ["t2i", "t2i"], aspect_ratio="1:1", resolver=ConfigResolver(db_factory), session_factory=db_factory
-        )
+        estimated = await _estimate_two_openai_images(db_factory)
 
         assert estimated.total == {"USD": pytest.approx(2 * 1449 * 30 / 1_000_000)}
         assert estimated.unpriced_count == 0
 
     async def test_openai_quality_without_any_base_stays_unpriced(self, db_factory, monkeypatch):
         """旧实例看到的 2.6 条目只有 high/xhigh/max 基数：1K（medium）记为未定价，不按 0 估。"""
-        from lib.catalog import query
-        from server.services.admission.cost_estimation import estimate_image_batch_cost
-        from tests.catalog_support import install_catalog, with_entry_facts
 
         install_catalog(
             monkeypatch,
             with_entry_facts(
-                query.factory_snapshot(),
+                catalog.factory_snapshot(),
                 "openai",
                 "gpt-image-2",
                 output_token_bases={"high": 48, "xhigh": 64, "max": 96},
             ),
         )
-        project = {
-            "title": "T",
-            "content_mode": "narration",
-            "image_provider_t2i": "openai/gpt-image-2",
-            "model_settings": {"openai/gpt-image-2": {"resolution": "1K"}},
-        }
-
-        estimated = await estimate_image_batch_cost(
-            project, ["t2i", "t2i"], aspect_ratio="1:1", resolver=ConfigResolver(db_factory), session_factory=db_factory
-        )
+        estimated = await _estimate_two_openai_images(db_factory)
 
         assert estimated.total == {}
         assert estimated.unpriced_count == 2
 
     async def test_unknown_reference_count_is_unpriced_when_references_are_billed(self, db_factory):
-        from server.services.admission.cost_estimation import estimate_image_batch_cost
-
         project = {
             "title": "T",
             "content_mode": "narration",
@@ -295,7 +276,6 @@ class TestImageBatchEstimate:
 
     async def test_batch_totals_the_priced_images_and_counts_the_unpriced_ones(self, db_factory):
         """一批里文生图能定价、图生图算不出价：合计只含文生图，图生图的张数列入未定价。"""
-        from server.services.admission.cost_estimation import estimate_image_batch_cost
 
         project = {
             "title": "T",
@@ -320,7 +300,6 @@ class TestImageBatchEstimate:
         self, db_factory, monkeypatch
     ):
         from lib.video_runtime.image_resolution import ImageRuntime
-        from server.services.admission.cost_estimation import estimate_image_batch_cost
         from tests.fakes import use_image_read_identity
 
         real = ImageRuntime.read_identity
@@ -349,8 +328,6 @@ class TestImageBatchEstimate:
         assert estimated.unpriced_count == 2
 
     async def test_empty_batch_has_nothing_to_price(self, db_factory):
-        from server.services.admission.cost_estimation import estimate_image_batch_cost
-
         estimated = await estimate_image_batch_cost(
             {"title": "T"}, [], aspect_ratio="9:16", resolver=ConfigResolver(db_factory), session_factory=db_factory
         )
@@ -358,15 +335,10 @@ class TestImageBatchEstimate:
         assert (estimated.total, estimated.unpriced_count) == ({}, 0)
 
 
-_QUALITY_TOKEN_BASES = {"low": 16, "medium": 48, "high": 96}
-
-
 class TestSelectedImageQuality:
     """预估与执行取同一个生效的画质：项目存了画质、模型有画质选项时按它估输出 token（ADR 0015）。"""
 
     def _install(self, monkeypatch, *, qualities: tuple[str, ...]) -> None:
-        from tests.catalog_support import with_entry_facts
-
         install_catalog(
             monkeypatch,
             with_entry_facts(
@@ -394,8 +366,6 @@ class TestSelectedImageQuality:
     async def test_batch_estimate_uses_the_effective_quality(
         self, db_factory, monkeypatch, resolution, quality, qualities, tokens
     ):
-        from server.services.admission.cost_estimation import estimate_image_batch_cost
-
         self._install(monkeypatch, qualities=qualities)
         settings: dict[str, str] = {"resolution": resolution}
         if quality is not None:
@@ -418,7 +388,6 @@ class TestSelectedImageQuality:
     async def test_custom_provider_estimate_follows_the_endpoint_channel_fact(self, db_factory, monkeypatch, endpoint):
         """自定义供应商按模型行的端点求有效画质可选值：OpenAI Images 端点按存值估，OpenRouter 端点忽略存值。"""
         from lib.db.repositories.custom_provider_repo import CustomProviderRepository
-        from server.services.admission.cost_estimation import estimate_image_batch_cost
 
         self._install(monkeypatch, qualities=("low", "medium", "high"))
         async with db_factory() as session:
@@ -451,8 +420,6 @@ class TestSelectedImageQuality:
             assert (selected.total, selected.unpriced_count) == (unselected.total, unselected.unpriced_count)
 
     async def test_case_differing_quality_is_sent_but_has_no_output_estimate(self, db_factory, monkeypatch):
-        from server.services.admission.cost_estimation import estimate_image_batch_cost
-
         self._install(monkeypatch, qualities=("low", "medium", "high"))
         project = {
             "title": "T",

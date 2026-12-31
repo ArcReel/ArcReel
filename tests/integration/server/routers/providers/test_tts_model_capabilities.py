@@ -14,8 +14,6 @@ from tests.http_capture import capture_http
 
 @pytest.fixture
 async def tts_config_client(db_factory, monkeypatch: pytest.MonkeyPatch):
-    from tests.fakes import bind_session_factory
-
     bind_session_factory(monkeypatch, db_factory)
     app = FastAPI()
     register_error_handlers(app)
@@ -47,6 +45,23 @@ async def test_legacy_text_defaults_are_ignored_and_not_rewritten(db_factory, tt
         assert legacy.items() <= (await ConfigService(session).get_all_settings()).items()
 
 
+async def _create_tts_provider(db_factory, endpoint: str, *models: str) -> str:
+    async with db_factory() as session:
+        provider = CustomProvider(
+            display_name="TTS", discovery_format="openai", base_url="https://tts.test", api_key="test"
+        )
+        session.add(provider)
+        await session.flush()
+        for model in models:
+            session.add(
+                CustomProviderModel(
+                    provider_id=provider.id, model_id=model, display_name=model, endpoint=endpoint, is_enabled=True
+                )
+            )
+        await session.commit()
+        return provider.provider_id
+
+
 @pytest.mark.parametrize(
     ("endpoint", "model", "supports_speed", "first_voice"),
     [
@@ -67,19 +82,8 @@ async def test_legacy_text_defaults_are_ignored_and_not_rewritten(db_factory, tt
 async def test_voices_follow_model_endpoint_and_request_locale(
     db_factory, tts_config_client, endpoint, model, supports_speed, first_voice
 ):
-    async with db_factory() as session:
-        provider = CustomProvider(
-            display_name="TTS", discovery_format="openai", base_url="https://tts.test", api_key="test"
-        )
-        session.add(provider)
-        await session.flush()
-        session.add(
-            CustomProviderModel(
-                provider_id=provider.id, model_id=model, display_name=model, endpoint=endpoint, is_enabled=True
-            )
-        )
-        await session.commit()
-        backend = f"{provider.provider_id}/{model}"
+    provider_id = await _create_tts_provider(db_factory, endpoint, model)
+    backend = f"{provider_id}/{model}"
 
     with capture_http():
         response = await tts_config_client.get(
@@ -103,20 +107,7 @@ async def test_voices_follow_model_endpoint_and_request_locale(
 async def test_same_endpoint_unknown_model_lists_no_voices(
     db_factory, tts_config_client, endpoint, known_model, unknown_model, known_voice
 ):
-    async with db_factory() as session:
-        provider = CustomProvider(
-            display_name="TTS", discovery_format="openai", base_url="https://tts.test", api_key="test"
-        )
-        session.add(provider)
-        await session.flush()
-        for model in (known_model, unknown_model):
-            session.add(
-                CustomProviderModel(
-                    provider_id=provider.id, model_id=model, display_name=model, endpoint=endpoint, is_enabled=True
-                )
-            )
-        await session.commit()
-        provider_id = provider.provider_id
+    provider_id = await _create_tts_provider(db_factory, endpoint, known_model, unknown_model)
 
     with capture_http():
         known, unknown = [
@@ -130,11 +121,10 @@ async def test_same_endpoint_unknown_model_lists_no_voices(
     assert unknown.json() == {**known.json(), "voices": []}
 
 
-async def test_discovered_model_requires_voice_before_pinning_the_group(db_factory, tts_config_client, monkeypatch):
+async def test_discovered_model_requires_voice_before_pinning_the_group(db_factory, tts_config_client):
     from lib.config.recommended_models import FROZEN_SETTING_KEY
     from lib.config.service import ConfigService
 
-    bind_session_factory(monkeypatch, db_factory)
     async with db_factory() as session:
         provider = CustomProvider(
             display_name="Relay", discovery_format="openai", base_url="https://relay.test", api_key=""
@@ -184,6 +174,7 @@ async def test_atomic_audio_group_transitions(tts_config_client):
     ).status_code == 200
     for invalid in (
         {"narration_voice": "unknown"},
+        {"narration_speed": True},
         {"default_audio_backend": "minimax/speech-2.8-hd", "narration_speed": 2.1},
         {"default_audio_backend": "custom-8/missing", "narration_voice": "alloy"},
         {"default_audio_backend": None, "narration_voice": "Zephyr"},
@@ -323,7 +314,7 @@ async def test_dynamic_voices_refresh_and_audition_cleanup(db_factory, tts_confi
         assert res.json()["supports_paralinguistic_tags"]
         assert res.json()["voices_unavailable"] is (count == 2)
         assert res.json()["voices"] == ([] if count == 2 else [{"id": str(count), "label": "Personal"}])
-    for status in (200, 502):
+    for count, status in enumerate((200, 502), start=1):
         res = await tts_config_client.post(
             "/api/v1/system/tts-audition",
             json={
@@ -335,6 +326,7 @@ async def test_dynamic_voices_refresh_and_audition_cleanup(db_factory, tts_confi
             },
         )
         assert res.status_code == status, res.text
+        assert len(requests) == count
         if status == 200:
             assert res.headers["content-type"] == "audio/mpeg"
         assert requests[-1].direction == "warmly"

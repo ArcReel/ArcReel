@@ -24,6 +24,8 @@ from tests.factories import read_version_history
 from tests.fakes import use_project_manager
 from tests.integration.server.asset_library_support import (
     character_sheet_statuses,
+    store_character_sheets,
+    store_project_character,
 )
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 
@@ -62,28 +64,13 @@ def test_overwrite_onto_an_nfd_key_records_the_history_under_the_existing_key(li
     client, pm = library
     owner_nfc, owner_nfd = unicodedata.normalize("NFC", "Café"), unicodedata.normalize("NFD", "Café")
     derivative_nfc, derivative_nfd = unicodedata.normalize("NFC", "Robé"), unicodedata.normalize("NFD", "Robé")
-    pm.create_project("source")
-    pm.create_project_metadata("source", "Source", "Anime", "narration")
-    pm.add_character("source", owner_nfc, "白衣少年")
-    pm.install_asset_sheet_bytes(
-        "character", "source", owner_nfc, f"characters/{owner_nfc}.png", solid_png_bytes((30, 30, 30))
+    stored = store_character_sheets(
+        client,
+        pm,
+        owner=owner_nfc,
+        owner_sheet=solid_png_bytes((30, 30, 30)),
+        derivatives={derivative_nfc: ("黑甲", solid_png_bytes((120, 0, 0)))},
     )
-    relative = derivative_sheet_relative_path("character", owner_nfc, derivative_nfc)
-    (pm.get_project_path("source") / relative).parent.mkdir(parents=True, exist_ok=True)
-    (pm.get_project_path("source") / relative).write_bytes(solid_png_bytes((120, 0, 0)))
-    pm.update_asset_entry(
-        "character",
-        "source",
-        owner_nfc,
-        lambda entry: entry.__setitem__(
-            DERIVATIVES_FIELD, {derivative_nfc: {"description": "黑甲", "character_sheet": relative}}
-        ),
-    )
-    stored = client.post(
-        "/api/v1/assets/from-project",
-        json={"project_name": "source", "resource_type": "character", "resource_id": owner_nfc},
-    )
-    assert stored.status_code == 200, stored.text
 
     def _seed_nfd(project: dict) -> None:
         project["characters"][owner_nfd] = {
@@ -93,7 +80,7 @@ def test_overwrite_onto_an_nfd_key_records_the_history_under_the_existing_key(li
 
     pm.update_project("demo", _seed_nfd)
 
-    _apply(client, stored.json()["asset"]["id"], policy="overwrite")
+    _apply(client, stored["id"], policy="overwrite")
 
     history = read_version_history(pm.get_project_path("demo"))
     assert list(history["characters"]) == [owner_nfd]
@@ -108,26 +95,8 @@ def test_overwrite_onto_an_nfd_key_records_the_history_under_the_existing_key(li
 
 def test_overwrite_folds_a_case_only_derivative_into_the_existing_one(library):
     client, pm = library
-    pm.create_project("source")
-    pm.create_project_metadata("source", "Source", "Anime", "narration")
-    pm.add_character("source", "王", "白衣少年")
     library_sheet = solid_png_bytes((0, 0, 160))
-    relative = derivative_sheet_relative_path("character", "王", "Coat")
-    (pm.get_project_path("source") / relative).parent.mkdir(parents=True, exist_ok=True)
-    (pm.get_project_path("source") / relative).write_bytes(library_sheet)
-    pm.update_asset_entry(
-        "character",
-        "source",
-        "王",
-        lambda entry: entry.__setitem__(
-            DERIVATIVES_FIELD, {"Coat": {"description": "新大衣", "character_sheet": relative}}
-        ),
-    )
-    stored = client.post(
-        "/api/v1/assets/from-project",
-        json={"project_name": "source", "resource_type": "character", "resource_id": "王"},
-    )
-    assert stored.status_code == 200, stored.text
+    stored = store_character_sheets(client, pm, derivatives={"Coat": ("新大衣", library_sheet)})
     pm.add_character("demo", "王", "项目里的")
     pm.update_asset_entry(
         "character",
@@ -136,7 +105,7 @@ def test_overwrite_folds_a_case_only_derivative_into_the_existing_one(library):
         lambda entry: entry.__setitem__(DERIVATIVES_FIELD, {"coat": {"description": "旧大衣", "character_sheet": ""}}),
     )
 
-    _apply(client, stored.json()["asset"]["id"], policy="overwrite")
+    _apply(client, stored["id"], policy="overwrite")
 
     project_dir = pm.get_project_path("demo")
     existing = derivative_sheet_relative_path("character", "王", "coat")
@@ -158,24 +127,17 @@ def test_overwrite_folds_a_case_only_derivative_into_the_existing_one(library):
 
 def test_case_only_derivatives_from_the_library_land_as_one(library):
     client, pm = library
-    pm.create_project("source")
-    pm.create_project_metadata("source", "Source", "Anime", "narration")
-    pm.add_character("source", "王", "白衣少年")
-    table = {}
-    for name, description, color in (("Coat", "蓝大衣", (0, 0, 160)), ("coat", "绿大衣", (0, 160, 0))):
-        relative = derivative_sheet_relative_path("character", "王", name)
-        (pm.get_project_path("source") / relative).parent.mkdir(parents=True, exist_ok=True)
-        (pm.get_project_path("source") / relative).write_bytes(solid_png_bytes(color))
-        table[name] = {"description": description, "character_sheet": relative}
-    pm.update_asset_entry("character", "source", "王", lambda entry: entry.__setitem__(DERIVATIVES_FIELD, table))
-    stored = client.post(
-        "/api/v1/assets/from-project",
-        json={"project_name": "source", "resource_type": "character", "resource_id": "王"},
+    stored = store_character_sheets(
+        client,
+        pm,
+        derivatives={
+            "Coat": ("蓝大衣", solid_png_bytes((0, 0, 160))),
+            "coat": ("绿大衣", solid_png_bytes((0, 160, 0))),
+        },
     )
-    assert stored.status_code == 200, stored.text
-    assert sorted(item["name"] for item in stored.json()["asset"]["derivatives"]) == ["Coat", "coat"]
+    assert sorted(item["name"] for item in stored["derivatives"]) == ["Coat", "coat"]
 
-    _apply(client, stored.json()["asset"]["id"])
+    _apply(client, stored["id"])
 
     project_dir = pm.get_project_path("demo")
     landed = derivative_sheet_relative_path("character", "王", "Coat")
@@ -214,13 +176,8 @@ def test_an_uploaded_derivative_sheet_round_trips_through_the_library_as_finishe
             original_filename="armor.png",
         )
     )
-    response = client.post(
-        "/api/v1/assets/from-project",
-        json={"project_name": "source", "resource_type": "character", "resource_id": "王"},
-    )
-    assert response.status_code == 200, response.text
-
-    _apply(client, response.json()["asset"]["id"])
+    stored = store_project_character(client, "source", "王")
+    _apply(client, stored["id"])
 
     project_dir = pm.get_project_path("demo")
     assert (project_dir / target.sheet_path).read_bytes() == uploaded
