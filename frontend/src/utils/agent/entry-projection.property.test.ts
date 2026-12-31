@@ -53,12 +53,12 @@ const streamArbitrary = fc.array(event, { minLength: 1, maxLength: maxSteps, siz
   );
 });
 
-it("matches full timeline replay after every appended event", { timeout: propertyTimeout }, () => {
-  fc.assert(fc.property(streamArbitrary, (stream) => {
+it("matches full timeline replay after every appended event", { timeout: propertyTimeout }, async () => {
+  await fc.assert(fc.property(streamArbitrary, (stream) => {
     const projector = createTimelineProjector();
     for (let length = 1; length <= stream.length; length++) {
       const prefix = stream.slice(0, length);
       expect(projector.project(prefix)).toEqual(projectEntriesToTurns(prefix));
     }
-  }), propertyParameters("src/utils/entry-projection.property.test.ts"));
+  }), propertyParameters("src/utils/agent/entry-projection.property.test.ts"));
 });

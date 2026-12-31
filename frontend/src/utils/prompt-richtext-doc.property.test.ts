@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { Fragment, type Node as PMNode } from "@tiptap/pm/model";
 import {
   collectDocMentions,
@@ -53,8 +53,8 @@ const spokenLineArb = fc
   .filter((s) => hasSpokenText(s));
 
 describe("prompt-richtext-doc TipTap schema & serialization properties", () => {
-  it("round-trips arbitrary plain text with XML special chars and literal <say> substrings (parseMentions=false)", () => {
-    fc.assert(
+  it("round-trips arbitrary plain text with XML special chars and literal <say> substrings (parseMentions=false)", async () => {
+    await fc.assert(
       fc.property(fc.array(plainWithSpecialXmlArb, { minLength: 1, maxLength: 4 }), (lines) => {
         const paragraphs = lines.map((line) =>
           promptRichTextSchema.nodes.paragraph.create(
@@ -71,14 +71,14 @@ describe("prompt-richtext-doc TipTap schema & serialization properties", () => {
     );
   });
 
-  it("round-trips mixed mention pills, plain text with XML specials, and <say> marks without semantic drift", () => {
+  it("round-trips mixed mention pills, plain text with XML specials, and <say> marks without semantic drift", async () => {
     const inlinePieceArb = fc.oneof(
       plainWithSpecialXmlArb.map((text) => ({ kind: "plain" as const, text })),
       assetNameArb.map((name) => ({ kind: "mention" as const, name })),
       fc.record({ kind: fc.constant("say" as const), who: assetNameArb, text: spokenLineArb }),
     );
 
-    fc.assert(
+    await fc.assert(
       fc.property(fc.array(fc.array(inlinePieceArb, { minLength: 1, maxLength: 6 }), { minLength: 1, maxLength: 3 }), (rows) => {
         const paragraphs = rows.map((pieces) => {
           const nodes: PMNode[] = [];
