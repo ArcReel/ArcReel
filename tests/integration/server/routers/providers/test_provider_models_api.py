@@ -1168,6 +1168,45 @@ def test_first_decision_model_requires_a_declared_endpoint(models_client: TestCl
     assert resp.status_code == 422
 
 
+def test_openai_builtin_decision_clamps_and_rejects_unsupported_inputs(models_client: TestClient) -> None:
+    created = models_client.post(
+        "/api/v1/providers/openai/models",
+        json={"model_id": "judge-img", "media_type": "decision"},
+    )
+    assert created.status_code == 201, created.text
+    url = "/api/v1/providers/openai/models/judge-img"
+    detail = models_client.get(url).json()
+    assert detail["endpoint"] == "openai-decisions"
+    for key in ("video_input", "audio_input", "document_input"):
+        assert key not in detail["capabilities"]["editable"]
+        assert detail["capabilities"]["effective"][key] is False
+    assert "image_input" in detail["capabilities"]["editable"]
+
+    for key in ("video_input", "audio_input", "document_input"):
+        rejected = models_client.patch(url, json={"capability_overrides": {key: True}})
+        assert rejected.status_code == 422
+
+    bound = models_client.patch(
+        url,
+        json={
+            "new_entry": {
+                "maker": "openai",
+                "name": "judge-img-entry",
+                "media_type": "decision",
+                "facts": {"image_input": True, "video_input": True, "audio_input": True, "document_input": True},
+            },
+            "capability_overrides": {"max_questions_per_request": 12},
+        },
+    )
+    assert bound.status_code == 200, bound.text
+    caps = bound.json()["capabilities"]
+    for key in ("video_input", "audio_input", "document_input"):
+        assert key not in caps["editable"]
+        assert caps["base"][key] is False
+        assert caps["effective"][key] is False
+    assert caps["effective"]["max_questions_per_request"] == 12
+
+
 def test_add_and_list_priced_decision_model(models_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     from arcreel_catalog_core import CatalogEntry, DecisionFacts, Meter, PriceRow, PriceTable
     from tests.catalog_support import catalog_of

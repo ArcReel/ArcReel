@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, ClassVar
 
 from lib.backends.providers import OPENAI_DECISION_FACTS
 from lib.config.url_utils import OFFICIAL_OPENAI_BASE_URL, ensure_openai_base_url
@@ -10,6 +10,7 @@ class OpenAIDecisionBackend(DecisionBackend):
     default_provider = "openai"
     path = "/decisions"
     default_facts = OPENAI_DECISION_FACTS
+    supported_inputs: ClassVar[frozenset[str]] = frozenset({"image"})
 
     async def destination(self) -> tuple[str, dict[str, str]]:
         url = (ensure_openai_base_url(self.base_url) or OFFICIAL_OPENAI_BASE_URL) + self.path
@@ -18,7 +19,7 @@ class OpenAIDecisionBackend(DecisionBackend):
     def payload(self, request: DecisionRequest) -> dict[str, Any]:
         images = {}
         for slot in request.media_slots:
-            if slot.kind != "image":
+            if slot.kind not in self.supported_inputs:
                 raise ValueError("OpenAI Decisions requires image inputs")
             image = {"type": "input_image", "image_url": f"data:{slot.mime_type};base64,{slot.encoded()}"}
             if request.resolution:

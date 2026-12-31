@@ -207,3 +207,105 @@ async def test_prepared_request_is_not_sent_to_reconfigured_provider(db_factory:
         assert not route.called
         assert await service.decide(request, expected_target=current)
         assert route.call_count == 1
+
+
+async def test_decision_service_automatic_requires_score_question_support(
+    db_factory: async_sessionmaker[AsyncSession],
+):
+    async with db_factory() as session:
+        provider = await CustomProviderRepository(session).create_provider(
+            "Relay",
+            "openai",
+            "https://relay.test/v1",
+            "test-key",
+            [
+                {
+                    "model_id": "binary-only-av",
+                    "display_name": "Binary AV",
+                    "endpoint": "systemone",
+                    "capability_overrides": {
+                        "image_input": True,
+                        "video_input": True,
+                        "audio_input": True,
+                        "question_kinds": ["binary", "choice"],
+                    },
+                },
+                {
+                    "model_id": "image-scorer",
+                    "display_name": "Image Scorer",
+                    "endpoint": "systemone",
+                    "capability_overrides": {"image_input": True, "question_kinds": ["score"]},
+                },
+            ],
+        )
+        pid = provider.provider_id
+        await session.commit()
+
+    service = DecisionService(db_factory)
+    selection = await service.current_selection()
+    assert selection.status == "ready"
+    assert selection.automatic
+    assert selection.automatic.model_id == "image-scorer"
+    assert selection.target == selection.automatic
+
+    async with db_factory() as session:
+        await ConfigService(session).set_setting("default_decision_backend", f"{pid}/binary-only-av")
+        await session.commit()
+    service.invalidate()
+    pinned = await service.current_selection()
+    assert pinned.status == "ready"
+    assert pinned.target
+    assert pinned.target.model_id == "binary-only-av"
+    assert pinned.automatic
+    assert pinned.automatic.model_id == "image-scorer"
+
+    async with db_factory() as session:
+        await ConfigService(session).set_setting("default_decision_backend", "")
+        model = await CustomProviderRepository(session).get_model_by_ids(provider.id, "image-scorer")
+        assert model is not None
+        model.is_enabled = False
+        await session.commit()
+    service.invalidate()
+    unavailable = await service.current_selection()
+    assert unavailable.status == "unavailable"
+    assert unavailable.automatic is None
+    assert unavailable.target is None
+
+
+async def test_builtin_openai_decision_runtime_clamps_entry_capabilities(
+    db_factory: async_sessionmaker[AsyncSession],
+):
+    from lib.catalog.user_entries import new_entry
+
+    entry = new_entry(
+        maker="sample",
+        name="oa-omni",
+        media_type="decision",
+        facts={"image_input": True, "video_input": True, "audio_input": True, "document_input": True},
+    )
+    with catalog.bind_catalog_runtime():
+        catalog.install_user_entries([entry], [entry.key])
+        catalog.install_user_added_models(
+            [
+                catalog.UserAddedModel(
+                    "openai",
+                    "oa-judge",
+                    "decision",
+                    endpoint="openai-decisions",
+                    entry_binding="sample/oa-omni",
+                )
+            ]
+        )
+        async with db_factory() as session:
+            await CredentialRepository(session).create(
+                "openai", "key", api_key="key", base_url="https://example.test/v1"
+            )
+            await session.commit()
+        service = DecisionService(db_factory)
+        target = await service.current_target()
+        assert target is not None
+        assert target.endpoint == "openai-decisions"
+        assert target.capabilities.image_input is True
+        assert target.capabilities.video_input is False
+        assert target.capabilities.audio_input is False
+        assert target.capabilities.document_input is False

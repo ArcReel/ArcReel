@@ -532,3 +532,75 @@ def test_rejects_unrepresentable_duration_overrides(provider_client, overrides):
     response = _post_provider(provider_client, [_video_model(endpoint="newapi-video", capability_overrides=overrides)])
     assert response.status_code == 422
     assert next(iter(overrides)) in response.json()["detail"]
+
+
+@pytest.mark.parametrize("key", ["video_input", "audio_input", "document_input"])
+def test_openai_decisions_rejects_unsupported_input_overrides(provider_client: TestClient, key: str):
+    response = _post_provider(
+        provider_client,
+        [
+            {
+                "model_id": "judge-oa",
+                "display_name": "Judge OA",
+                "endpoint": "openai-decisions",
+                "is_default": True,
+                "is_enabled": True,
+                "capability_overrides": {key: True},
+            }
+        ],
+    )
+    assert response.status_code == 422
+    assert key in response.json()["detail"]
+
+
+async def test_openai_decisions_filters_legacy_and_carried_unsupported_inputs(
+    provider_client: TestClient, custom_providers_app_session_factory
+):
+    pid = await _seed_provider_with_raw_models(
+        custom_providers_app_session_factory,
+        [
+            {
+                "model_id": "judge-legacy",
+                "display_name": "Judge Legacy",
+                "endpoint": "openai-decisions",
+                "is_enabled": True,
+                "is_default": True,
+                "capability_overrides": {"video_input": True, "max_questions_per_request": 5},
+            }
+        ],
+    )
+    listed = provider_client.get(f"/api/v1/custom-providers/{pid}").json()["models"]
+    assert listed[0]["capability_overrides"] == {"max_questions_per_request": 5}
+
+    switched_pid = await _seed_provider_with_raw_models(
+        custom_providers_app_session_factory,
+        [
+            {
+                "model_id": "judge-switch",
+                "display_name": "Judge Switch",
+                "endpoint": "gemini-decisions",
+                "is_enabled": True,
+                "is_default": True,
+                "capability_overrides": {"video_input": True, "audio_input": True, "max_questions_per_request": 8},
+            }
+        ],
+    )
+    saved = provider_client.put(
+        f"/api/v1/custom-providers/{switched_pid}",
+        json={
+            "display_name": "Relay",
+            "base_url": "https://relay.test/v1",
+            "models": [
+                {
+                    "model_id": "judge-switch",
+                    "display_name": "Judge Switch",
+                    "endpoint": "openai-decisions",
+                    "is_enabled": True,
+                    "is_default": True,
+                    "capability_overrides": {"video_input": True, "audio_input": True, "max_questions_per_request": 8},
+                }
+            ],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["models"][0]["capability_overrides"] == {"max_questions_per_request": 8}
