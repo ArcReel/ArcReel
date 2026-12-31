@@ -60,8 +60,8 @@ describe("endpoint-catalog-store", () => {
     vi.restoreAllMocks();
   });
 
-  it("fetch populates endpoints + derives maps", async () => {
-    vi.spyOn(API, "listEndpointCatalog").mockResolvedValue({ endpoints: FIXTURE });
+  it("fetch populates endpoint maps and reuses the initialized catalog", async () => {
+    const list = vi.spyOn(API, "listEndpointCatalog").mockResolvedValue({ endpoints: FIXTURE });
 
     await useEndpointCatalogStore.getState().fetch();
 
@@ -75,40 +75,20 @@ describe("endpoint-catalog-store", () => {
       "openai-images-generations": "image",
       "openai-images-edits": "image",
     });
-  });
-
-  it("derives endpointToImageCapabilities from catalog", async () => {
-    vi.spyOn(API, "listEndpointCatalog").mockResolvedValue({ endpoints: FIXTURE });
-
+    expect(s.endpointToImageCapabilities).toEqual({
+      "openai-images": ["text_to_image", "image_to_image"],
+      "openai-images-generations": ["text_to_image"],
+      "openai-images-edits": ["image_to_image"],
+    });
+    expect(s.endpointToEndImageCapable).toEqual({
+      "openai-chat": false,
+      "newapi-video": true,
+      "openai-images": false,
+      "openai-images-generations": false,
+      "openai-images-edits": false,
+    });
     await useEndpointCatalogStore.getState().fetch();
-
-    const map = useEndpointCatalogStore.getState().endpointToImageCapabilities;
-    expect(map["openai-images"]).toEqual(["text_to_image", "image_to_image"]);
-    expect(map["openai-images-generations"]).toEqual(["text_to_image"]);
-    expect(map["openai-images-edits"]).toEqual(["image_to_image"]);
-    expect(map["openai-chat"]).toBeUndefined();
-    expect(map["newapi-video"]).toBeUndefined();
-  });
-
-  it("derives endpointToEndImageCapable for every endpoint", async () => {
-    vi.spyOn(API, "listEndpointCatalog").mockResolvedValue({ endpoints: FIXTURE });
-
-    await useEndpointCatalogStore.getState().fetch();
-
-    const map = useEndpointCatalogStore.getState().endpointToEndImageCapable;
-    expect(map["newapi-video"]).toBe(true);
-    expect(map["openai-chat"]).toBe(false);
-    expect(map["openai-images"]).toBe(false);
-    expect(Object.keys(map)).toHaveLength(FIXTURE.length);
-  });
-
-  it("fetch short-circuits after initialized", async () => {
-    const spy = vi.spyOn(API, "listEndpointCatalog").mockResolvedValue({ endpoints: FIXTURE });
-
-    await useEndpointCatalogStore.getState().fetch();
-    await useEndpointCatalogStore.getState().fetch();
-
-    expect(spy).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledTimes(1);
   });
 
   it("shares ordinary reads but waits for a catalog read started after each write", async () => {

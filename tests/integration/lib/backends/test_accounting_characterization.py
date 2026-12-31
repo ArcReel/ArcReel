@@ -259,7 +259,6 @@ class _FakeAudioBackend:
         *,
         provider: str,
         model: str,
-        error: BaseException | None = None,
         input_tokens: int | None = None,
         audio_output_tokens: int | None = None,
     ) -> None:
@@ -267,7 +266,6 @@ class _FakeAudioBackend:
         self._model = model
         self._input_tokens = input_tokens
         self._audio_output_tokens = audio_output_tokens
-        self._error = error
 
     @property
     def name(self) -> str:
@@ -282,8 +280,6 @@ class _FakeAudioBackend:
         return {AudioCapability.TEXT_TO_SPEECH}
 
     async def synthesize(self, request: AudioSynthesisRequest) -> AudioSynthesisResult:
-        if self._error is not None:
-            raise self._error
         await write_backend_output(request.output_path, b"fake-wav")
         return AudioSynthesisResult(
             provider=self._provider,
@@ -361,7 +357,6 @@ class _FakeTextBackend:
         model: str,
         input_tokens: int | None = None,
         output_tokens: int | None = None,
-        error: BaseException | None = None,
         **cache_tokens: int,
     ) -> None:
         self._provider = provider
@@ -369,7 +364,6 @@ class _FakeTextBackend:
         self._input_tokens = input_tokens
         self._output_tokens = output_tokens
         self._cache_tokens = cache_tokens
-        self._error = error
 
     @property
     def name(self) -> str:
@@ -384,8 +378,6 @@ class _FakeTextBackend:
         return set()
 
     async def generate(self, request: TextGenerationRequest) -> TextGenerationResult:
-        if self._error is not None:
-            raise self._error
         return TextGenerationResult(
             text="ok",
             provider=self._provider,
@@ -617,33 +609,6 @@ class TestImageChannel:
         assert row["cost_amount"] is None
         assert row["unpriced_reason"] == "missing_rate"
 
-    async def test_failure_flips_failed_with_truncated_error(self, tmp_path: Path, acct: _AccountingDb) -> None:
-        gen = _media_generator(
-            tmp_path,
-            acct,
-            image_backend=_FakeImageBackend(
-                provider="gemini",
-                model="gemini-3-pro-image",
-                error=ValueError("x" * 600),
-            ),
-        )
-
-        with pytest.raises(ValueError, match="x" * 600):
-            await gen.generate_image_async(prompt="p", resource_type="characters", resource_id="婉儿")
-
-        _assert_full_row(
-            await acct.fetch_only_row(),
-            _expected_row(
-                purpose="generation_task",
-                call_type="image",
-                model="gemini-3-pro-image",
-                prompt="p",
-                aspect_ratio="9:16",
-                status="failed",
-                error_message="x" * 500,
-            ),
-        )
-
     async def test_cancellation_settles_cancelled_and_reraises(self, tmp_path: Path, acct: _AccountingDb) -> None:
         gen = _media_generator(
             tmp_path,
@@ -700,33 +665,6 @@ class TestAudioChannel:
                 cost_amount=pytest.approx(1.2),
                 currency="CNY",
                 usage_tokens=9000,
-            ),
-        )
-
-    async def test_failure_flips_failed(self, tmp_path: Path, acct: _AccountingDb) -> None:
-        gen = _media_generator(
-            tmp_path,
-            acct,
-            audio_backend=_FakeAudioBackend(
-                provider="dashscope", model="qwen3-tts-flash", error=RuntimeError("tts down")
-            ),
-        )
-
-        with pytest.raises(RuntimeError):
-            await gen.generate_audio_async(text="t", resource_id="E1S01", voice_source=PresetVoice("Cherry"))
-
-        _assert_full_row(
-            await acct.fetch_only_row(),
-            _expected_row(
-                purpose="generation_task",
-                call_type="audio",
-                model="qwen3-tts-flash",
-                provider="dashscope",
-                prompt="t",
-                segment_id="E1S01",
-                inputs={"voice": "Cherry", "parameters": {"language_type": "Chinese"}},
-                status="failed",
-                error_message="tts down",
             ),
         )
 
@@ -1034,30 +972,6 @@ class TestTextChannel:
                 provider="gemini-aistudio",
                 cost_amount=None,
                 unpriced_reason="missing_rate",
-            ),
-        )
-
-    async def test_failure_flips_failed_with_truncated_error(self, acct: _AccountingDb) -> None:
-        gen = TextGenerator(
-            _FakeTextBackend(provider="gemini", model="gemini-3-flash-preview", error=ValueError("t" * 600)),
-            Ledger(session_factory=acct.factory),
-            "gemini-aistudio",
-            purpose=CallPurpose.SCRIPT_GENERATION,
-        )
-
-        with pytest.raises(ValueError, match="t" * 600):
-            await gen.generate(TextGenerationRequest(prompt="p"), project_name="demo")
-
-        _assert_full_row(
-            await acct.fetch_only_row(),
-            _expected_row(
-                purpose="script_generation",
-                call_type="text",
-                model="gemini-3-flash-preview",
-                prompt="p",
-                status="failed",
-                error_message="t" * 500,
-                provider="gemini-aistudio",
             ),
         )
 

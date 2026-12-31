@@ -420,13 +420,8 @@ async def test_fetch_failure_and_tampered_object_give_explicit_errors(api, sessi
     assert not list(formal.parent.glob(".*fetch"))
 
 
-@pytest.mark.parametrize("target", ["local", "object_storage"])
-async def test_storage_contract_failed_commit_keeps_previous_version(
-    api, sessions, project, bucket, monkeypatch, target
-):
-    """本地与远端共用的契约：内容可按摘要取回；正式提交失败不发布新版本，旧版本内容不变。"""
-    if target == "object_storage":
-        await _remote(sessions)
+async def test_local_failed_commit_keeps_previous_version(api, project, monkeypatch):
+    """正式提交失败不会覆盖本地的旧版本。"""
     image_a = solid_png_bytes((200, 100, 0), size=(64, 64))
     assert _upload(api, image_a).status_code == 200
     before = _durable_state(project)
@@ -445,7 +440,7 @@ async def test_storage_contract_failed_commit_keeps_previous_version(
     content_version = VersionManager(project_dir).find_content_version("characters", record["content_version_id"])
     assert content_version is not None
     assert (await ensure_content_version_file(project_dir, content_version)).read_bytes() == image_a
-    assert (content_version.stored is not None) == (target == "object_storage")
+    assert content_version.stored is None
 
 
 async def test_upload_confirmed_while_another_project_retakes_the_same_object_stays_stored(
@@ -599,7 +594,9 @@ async def test_commit_failure_deletes_only_new_unreferenced_objects_and_retries(
     await _remote(sessions)
     shared = solid_png_bytes((40, 80, 120), size=(64, 64))
     assert _upload(api, shared, project_name="other").status_code == 200
-    assert _upload(api, solid_png_bytes((1, 1, 1), size=(64, 64))).status_code == 200
+    original = solid_png_bytes((1, 1, 1), size=(64, 64))
+    assert _upload(api, original).status_code == 200
+    before = _durable_state(project)
 
     def _fail(*_args, **_kwargs):
         raise RuntimeError("injected manifest failure")
@@ -614,6 +611,7 @@ async def test_commit_failure_deletes_only_new_unreferenced_objects_and_retries(
     bucket.fail.add("delete")
     fresh = solid_png_bytes((210, 30, 90), size=(64, 64))
     assert _upload(api, fresh).status_code == 500
+    assert _durable_state(project) == before
     fresh_row = next(row for row in await _objects(sessions) if row.content_digest == hashlib.sha256(fresh).hexdigest())
     assert fresh_row.state == "orphaned"
     assert fresh_row.last_error == "provider:ServiceUnavailable"
@@ -627,6 +625,14 @@ async def test_commit_failure_deletes_only_new_unreferenced_objects_and_retries(
     assert states[fresh_row.object_key] == "deleted"
     assert states[shared_key] == "stored"
     assert all(ref.state == "active" for ref in await _refs(sessions))
+
+    _cleanup(api)
+    project_dir = project.get_project_path("demo")
+    [record] = _history(project)["versions"]
+    content_version = VersionManager(project_dir).find_content_version("characters", record["content_version_id"])
+    assert content_version is not None
+    assert content_version.stored is not None
+    assert (await ensure_content_version_file(project_dir, content_version)).read_bytes() == original
 
 
 async def test_interrupted_commit_is_settled_on_startup(sessions, project, bucket):

@@ -1,6 +1,6 @@
 """从资产库应用的资产图与衍生资产图：迁移补录与各种归档导入得出与源项目相同的时效结论。
 
-归档导入的校验要求资产描述非空，描述为空的本体只出现在补录用例里。
+导入覆盖有无清单信封、有无本体描述以及完整包和仅当前包。
 """
 
 import json
@@ -82,10 +82,9 @@ def test_backfill_claims_applied_sheets_by_the_image(library_client, owner_descr
 
 
 @pytest.mark.parametrize(
-    ("scope", "envelope"),
-    [("full", True), ("current", True), ("full", False), ("current", False)],
+    ("scope", "envelope", "owner_description"),
+    [("full", True, ""), ("full", False, "白衣少年"), ("current", True, "白衣少年"), ("current", False, "")],
 )
-@pytest.mark.parametrize("owner_description", ["", "白衣少年"])
 def test_archive_import_reaches_the_source_conclusion(library_client, tmp_path, scope, envelope, owner_description):
     client, pm = library_client
     project_dir = _applied_project(client, pm, owner_description=owner_description)

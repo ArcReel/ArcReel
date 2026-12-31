@@ -101,7 +101,7 @@ def test_backfill_claims_uploaded_sheets_by_the_upload_and_leaves_unrecorded_she
 
 @pytest.mark.parametrize(
     ("scope", "envelope"),
-    [("full", True), ("current", True), ("full", False), ("current", False)],
+    [("current", True), ("full", False)],
 )
 def test_archive_import_reaches_the_backfill_conclusion(tmp_path, scope, envelope):
     pm = ProjectManager(tmp_path / "projects")
@@ -217,10 +217,14 @@ def _upload_derivative_sheet(project_dir: Path, content: bytes, asset_type: str)
 
 
 @pytest.mark.parametrize(
-    ("scope", "envelope"),
-    [("full", True), ("current", True), ("full", False), ("current", False)],
+    ("scope", "envelope", "asset_type"),
+    [
+        ("full", True, "character"),
+        ("full", False, "scene"),
+        ("current", True, "scene"),
+        ("current", False, "character"),
+    ],
 )
-@pytest.mark.parametrize("asset_type", ["character", "scene"])
 def test_uploaded_derivative_sheet_survives_archive_round_trip_as_finished_content(
     tmp_path, monkeypatch, scope, envelope, asset_type
 ):

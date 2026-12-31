@@ -10,28 +10,15 @@ from lib.backends import vidu_shared
 from tests.http_capture import HttpMockRoute, capture_http, only_request
 
 
-class TestResolveViduApiKey:
-    def test_explicit_key_wins(self, monkeypatch: pytest.MonkeyPatch):
-        monkeypatch.setenv("VIDU_API_KEY", "from-env")
-        assert vidu_shared.resolve_vidu_api_key("explicit") == "explicit"
-
-    def test_env_no_longer_falls_back(self, monkeypatch: pytest.MonkeyPatch):
-        """spec §5.4：删除 env fallback——即使 VIDU_API_KEY 在环境中，缺失参数仍 raise。"""
-        monkeypatch.setenv("VIDU_API_KEY", "from-env")
-        with pytest.raises(ValueError, match="Vidu API Key"):
-            vidu_shared.resolve_vidu_api_key(None)
-
-    def test_missing_key_without_env(self, monkeypatch: pytest.MonkeyPatch):
-        monkeypatch.delenv("VIDU_API_KEY", raising=False)
-        with pytest.raises(ValueError, match="Vidu API Key"):
-            vidu_shared.resolve_vidu_api_key(None)
-
-
 class TestViduConnectionTestKeyResolution:
     """连接测试 config 缺失 api_key 时必须在 resolve 阶段直接 raise（不应发起 HTTP 请求）。"""
 
-    def test_missing_config_key_raises_before_http(self, monkeypatch: pytest.MonkeyPatch):
-        monkeypatch.setenv("VIDU_API_KEY", "from-env")
+    @pytest.mark.parametrize("env_key", [None, "from-env"])
+    def test_missing_config_key_raises_before_http(self, monkeypatch: pytest.MonkeyPatch, env_key: str | None):
+        if env_key is None:
+            monkeypatch.delenv("VIDU_API_KEY", raising=False)
+        else:
+            monkeypatch.setenv("VIDU_API_KEY", env_key)
 
         with capture_http() as router:
             with pytest.raises(ValueError, match="Vidu API Key"):
@@ -53,20 +40,14 @@ def _probe_route(*, status_code: int, body: str = "") -> Generator[HttpMockRoute
 class TestViduConnectionTestUrl:
     """验证连接测试用数字 task id（Vidu 服务端把 id 当 int 解析，非数字会 400 CODEC）。"""
 
-    def test_url_uses_numeric_bogus_id(self):
+    def test_numeric_404_means_explicit_credentials_are_accepted(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setenv("VIDU_API_KEY", "from-env")
         with _probe_route(status_code=404) as route:
-            vidu_shared.probe_vidu_connection({"api_key": "vda_test"})
+            assert vidu_shared.probe_vidu_connection({"api_key": "vda_test"}) is None
 
         request = only_request(route)
         assert request.url.path.endswith("/tasks/0/creations")
         assert request.headers["authorization"] == "Token vda_test"
-
-    def test_404_is_success(self):
-        """404 = task 不存在但认证通过，白名单放行：不抛错，且探针请求确实发出去了。"""
-        with _probe_route(status_code=404) as route:
-            assert vidu_shared.probe_vidu_connection({"api_key": "vda_test"}) is None
-
-        assert route.call_count == 1
 
     def test_401_is_invalid_credential(self):
         with _probe_route(status_code=401), pytest.raises(RuntimeError, match="凭证无效"):

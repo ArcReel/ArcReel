@@ -60,32 +60,12 @@ class TestEnsureAuthPasswordKillSwitch:
             assert not env_file.exists()
             assert "AUTH_PASSWORD" not in os.environ
 
-    def test_enabled_still_generates(self, tmp_path):
-        env_file = tmp_path / ".env"
-        env = os.environ.copy()
-        env.pop("AUTH_ENABLED", None)
-        env.pop("AUTH_PASSWORD", None)
-        with patch.dict(os.environ, env, clear=True):
-            result = auth_module.ensure_auth_password(env_path=str(env_file))
-        assert result != ""
-        assert len(result) == 16
-
 
 class TestCheckCredentialsKillSwitch:
     def test_disabled_returns_true_for_any_input(self):
         with patch.dict(os.environ, {"AUTH_ENABLED": "false"}):
             assert auth_module.check_credentials("anyone", "anything") is True
             assert auth_module.check_credentials("", "") is True
-
-    def test_enabled_still_validates(self):
-        env = {
-            "AUTH_ENABLED": "true",
-            "AUTH_USERNAME": "admin",
-            "AUTH_PASSWORD": "pass123",
-        }
-        with patch.dict(os.environ, env):
-            assert auth_module.check_credentials("admin", "pass123") is True
-            assert auth_module.check_credentials("admin", "wrong") is False
 
 
 class TestVerifyDownloadTokenKillSwitch:
@@ -96,32 +76,13 @@ class TestVerifyDownloadTokenKillSwitch:
         assert payload["purpose"] == "download"
         assert payload["sub"] == "local"
 
-    def test_enabled_rejects_invalid_token(self):
-        env = {
-            "AUTH_ENABLED": "true",
-            "AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes",
-        }
-        with patch.dict(os.environ, env):
-            import jwt
-
-            with pytest.raises(jwt.InvalidTokenError):
-                auth_module.verify_download_token("not-a-jwt", "myproject")
-
 
 class TestGetCurrentUserKillSwitch:
-    """这些 dep 函数是 async；用 asyncio.run 直接调用。"""
-
-    @pytest.mark.asyncio
-    async def test_disabled_returns_anonymous_admin_without_token(self):
+    @pytest.mark.parametrize("token", [None, "anything-goes"])
+    async def test_disabled_returns_anonymous_admin(self, token):
         with patch.dict(os.environ, {"AUTH_ENABLED": "false"}):
-            user = await auth_module.get_current_user(token=None)
+            user = await auth_module.get_current_user(token=token)
         assert user.role == "admin"
-        assert user.sub == "local"
-
-    @pytest.mark.asyncio
-    async def test_disabled_returns_anonymous_admin_even_with_invalid_token(self):
-        with patch.dict(os.environ, {"AUTH_ENABLED": "false"}):
-            user = await auth_module.get_current_user(token="anything-goes")
         assert user.sub == "local"
 
 

@@ -208,10 +208,9 @@ async def test_unprovable_old_audio_claims_still_fail_export(materialized_projec
         assert _PRESENTATION.encode() in str(exc.value)
 
 
-@pytest.mark.parametrize("scope", ["current", "full"])
 @pytest.mark.parametrize("switch_to_generated", [False, True])
 async def test_uploaded_presentation_claims_round_trip_with_their_selected_snapshots(
-    materialized_project, monkeypatch: pytest.MonkeyPatch, scope: str, switch_to_generated: bool
+    materialized_project, monkeypatch: pytest.MonkeyPatch, switch_to_generated: bool
 ) -> None:
     pm, project_path, _ = materialized_project
     await _upload_e1s01_video(pm, project_path, monkeypatch)
@@ -221,9 +220,10 @@ async def test_uploaded_presentation_claims_round_trip_with_their_selected_snaps
     if switch_to_generated:
         await _restore_e1s01_video(pm, project_path, 1)
     service = ProjectArchiveService(pm)
-    archive, _ = service.export_project("demo", scope=scope)
-    shutil.rmtree(project_path)
-    service.import_project_archive(archive, uploaded_filename="demo.zip")
-    entries = ProjectArtifactManifestAdapter(project_path).snapshot_entries()
-    for key in (_SUBTITLE, _PRESENTATION):
-        assert (key in entries) == (scope == "full" or not switch_to_generated)
+    archives = {scope: service.export_project("demo", scope=scope)[0] for scope in ("current", "full")}
+    for scope, archive in archives.items():
+        shutil.rmtree(project_path)
+        service.import_project_archive(archive, uploaded_filename="demo.zip")
+        entries = ProjectArtifactManifestAdapter(project_path).snapshot_entries()
+        for key in (_SUBTITLE, _PRESENTATION):
+            assert (key in entries) == (scope == "full" or not switch_to_generated), (scope, key)

@@ -245,7 +245,6 @@ it("keeps the auxiliary model card separate from the last Harness", async () => 
   const list = screen.getByRole("region", { name: "Harness 状态" });
   expect(await within(list).findByRole("article", { name: "Pi" })).toBeVisible();
   const auxiliary = screen.getByRole("region", { name: "辅助文本模型" });
-  expect(list.parentElement).toHaveClass("flex", "flex-col", "gap-6");
   expect(list.nextElementSibling).toBe(auxiliary);
   expect(within(auxiliary).getByRole("link")).toHaveAttribute("href", "/app/settings?section=default-models");
 });

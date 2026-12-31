@@ -918,33 +918,31 @@ async def test_selected_provider_assets_reach_request_and_checkpoint_without_cha
     assert asset.visual_basis_digest == plain.visual_basis_digest
 
 
-@pytest.mark.parametrize("unusable_from_call", [1, 2], ids=["at-projection", "after-staging"])
-async def test_unusable_provider_asset_link_fails_before_submission(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unusable_from_call: int
+async def test_provider_asset_link_changed_after_staging_blocks_submission(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """适用关联尚在入库：投影或暂存复核任一处拦截均不提交、不留暂存与检查点，并给出中文提示。"""
+    """投影后关联变更：暂存复核拦截，不提交、不留暂存与检查点，并给出中文提示。"""
     _pm, proj_dir = _setup_real_project(tmp_path, monkeypatch, thumb=False)
     await _seed_running_ref_tasks("task-wait")
     pending = ProviderAssetLink(id=7, state="processing", selected=True)
-    expected_error = ReferenceProjectionBlockedError if unusable_from_call == 1 else ProviderAssetLinkUnavailableError
     calls = 0
 
     async def _choose(sources):
         nonlocal calls
         calls += 1
-        if calls >= unusable_from_call:
+        if calls >= 2:
             raise ProviderAssetLinkUnavailableError(pending, index=1, name="张三")
         return (None,) * len(sources)
 
     generator = _RefVideoGenerator(proj_dir, on_choose_assets=_choose)
     _wire_context(monkeypatch, generator)
 
-    with pytest.raises(expected_error) as excinfo:
+    with pytest.raises(ProviderAssetLinkUnavailableError) as excinfo:
         await rvt.execute_reference_video_task(
             "demo", "E1U1", {}, script_file="scripts/episode_1.json", user_id="u1", task_id="task-wait"
         )
 
-    assert calls == unusable_from_call
+    assert calls == 2
     assert excinfo.value.code == "provider_asset_link_processing"
     assert generator.calls == []
     assert (await _load_ref_checkpoint("task-wait"))[0] is None

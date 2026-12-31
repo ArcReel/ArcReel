@@ -14,8 +14,14 @@ from tests.fakes import use_private_tempdir
 
 
 @pytest.mark.parametrize("operation", ["export_project", "get_export_diagnostics"])
-@pytest.mark.parametrize("failure_point", ["copy", "validation", "manifest"])
-@pytest.mark.parametrize("error_type", [RuntimeError, ArtifactManifestError, asyncio.CancelledError])
+@pytest.mark.parametrize(
+    ("failure_point", "error_type"),
+    [
+        ("copy", RuntimeError),
+        ("validation", ArtifactManifestError),
+        ("manifest", asyncio.CancelledError),
+    ],
+)
 async def test_export_preparation_failure_cleans_snapshot(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -234,10 +234,10 @@ elif "--login" in sys.argv:
     print("https://accounts.google.com/o/oauth2/auth?state=s1", flush=True)
     sys.stdin.readline()
 else:
-    time.sleep(0.15)
     for line in sys.stdin:
         msg = json.loads(line)
         if msg["method"] == "initialize":
+            time.sleep(0.15)
             resp = {{"jsonrpc": "2.0", "id": msg["id"], "result": {{"agentInfo": {{"name": "Antigravity", "version": "1.6.2"}}}}}}
         else:
             resp = {{"jsonrpc": "2.0", "id": msg["id"], "result": {{"sessionId": "s-1", "accountEmail": "slow@example.com"}}}}

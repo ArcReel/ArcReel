@@ -59,20 +59,6 @@ def spy_session_client(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     return created
 
 
-async def test_same_config_reuses_single_sdk_client_across_20_operations(spy_session_client: list[Any]):
-    cfg = _config()
-    sdks = []
-    for i in range(20):
-        client = ObjectStorageClient(cfg)
-        url = await client.presign_get(f"images/{i}.png", expires_seconds=300)
-        assert "X-Amz-Signature=" in url
-        sdks.append(client._client())
-
-    assert len(spy_session_client) == 1
-    assert all(sdk is spy_session_client[0] for sdk in sdks)
-    assert spy_session_client[0]._client_config.max_pool_connections == 32
-
-
 def test_distinct_configs_receive_distinct_sdk_clients(spy_session_client: list[Any]):
     base = _config()
     variants = [
@@ -180,6 +166,10 @@ async def test_concurrent_access_is_thread_safe_and_creates_once(
 
     results = await asyncio.gather(*(_one_get(i) for i in range(20)))
     assert results == [b"payload"] * 20
+
+    url = await ObjectStorageClient(cfg).presign_get("images/0.png", expires_seconds=300)
+    assert "X-Amz-Signature=" in url
+    assert spy_session_client[0]._client_config.max_pool_connections == 32
     assert len(spy_session_client) == 1
 
 

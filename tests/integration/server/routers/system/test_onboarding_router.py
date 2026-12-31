@@ -78,6 +78,10 @@ async def test_onboarding_status_mark_seen_idempotent_and_isolated_persistence(o
 async def test_onboarding_routes_reject_unauthenticated(unauth_client) -> None:
     assert (await unauth_client.get("/api/v1/onboarding/status")).status_code == 401
     assert (await unauth_client.post("/api/v1/onboarding/seen")).status_code == 401
+    assert (await unauth_client.get("/api/v1/onboarding/progress")).status_code == 401
+    assert (await unauth_client.post("/api/v1/onboarding/event", json={"event": "exposed"})).status_code == 401
+    assert (await unauth_client.post("/api/v1/onboarding/sample-project")).status_code == 401
+    assert (await unauth_client.post("/api/v1/external-link/event")).status_code == 401
 
 
 @pytest.mark.asyncio
@@ -106,14 +110,6 @@ async def test_onboarding_seen_records_exit_action_once(onboarding_client, kwarg
     finally:
         telemetry._queue.clear()
         telemetry._enabled = False
-
-
-@pytest.mark.asyncio
-async def test_new_onboarding_routes_reject_unauthenticated(unauth_client) -> None:
-    assert (await unauth_client.get("/api/v1/onboarding/progress")).status_code == 401
-    assert (await unauth_client.post("/api/v1/onboarding/event", json={"event": "exposed"})).status_code == 401
-    assert (await unauth_client.post("/api/v1/onboarding/sample-project")).status_code == 401
-    assert (await unauth_client.post("/api/v1/external-link/event")).status_code == 401
 
 
 @pytest.mark.asyncio

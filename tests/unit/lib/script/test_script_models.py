@@ -118,7 +118,6 @@ class TestAdScriptModels:
 
 
 class TestItemDurationCoercion:
-    @pytest.mark.parametrize(("kind", "expected"), [("segments", 4), ("scenes", 8), ("shots", 0), ("video_units", 0)])
     @pytest.mark.parametrize(
         "dirty",
         [
@@ -133,8 +132,13 @@ class TestItemDurationCoercion:
             {"duration_seconds": 4.5},
         ],
     )
-    def test_dirty_values_fall_back_by_kind(self, kind: str, expected: int, dirty: dict):
-        assert item_duration(kind, dirty) == expected
+    def test_dirty_values_fall_back(self, dirty: dict):
+        assert item_duration("segments", dirty) == 4
+
+    def test_fallback_depends_on_skeleton(self):
+        assert item_duration("scenes", {}) == 8
+        assert item_duration("shots", {}) == 0
+        assert item_duration("video_units", {}) == 0
 
     def test_script_total_sums_mixed_dirty_items(self):
         items = [

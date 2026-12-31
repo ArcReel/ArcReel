@@ -97,12 +97,13 @@ def test_every_resource_type_has_a_current_export_retention():
     assert set(CURRENT_EXPORT_VERSION_RETENTION) == set(RESOURCE_TYPES)
 
 
-@pytest.mark.parametrize("resource_type", RESOURCE_TYPES)
-def test_current_package_packs_exactly_the_snapshots_its_version_records_name(tmp_path, resource_type):
+def test_current_package_packs_exactly_the_snapshots_its_version_records_name(tmp_path):
     pm = ProjectManager(tmp_path / "projects")
-    project_dir = _project(pm, with_product_sheet=resource_type == "products")
-    resource_id = _resource_id(resource_type)
-    exported_content = _generate_versions(project_dir, resource_type, resource_id, 3)[-1]
+    project_dir = _project(pm, with_product_sheet=True)
+    exported = {}
+    for resource_type in RESOURCE_TYPES:
+        resource_id = _resource_id(resource_type)
+        exported[resource_type, resource_id] = _generate_versions(project_dir, resource_type, resource_id, 3)[-1]
     service = ProjectArchiveService(pm)
 
     archive_path, _ = service.export_project("demo", scope="current")
@@ -115,9 +116,13 @@ def test_current_package_packs_exactly_the_snapshots_its_version_records_name(tm
     service.import_project_archive(archive_path, uploaded_filename="demo.zip")
 
     imported_dir = pm.get_project_path("demo")
-    assert (imported_dir / resource_relative_path(resource_type, resource_id)).read_bytes() == exported_content
-    history = VersionManager(imported_dir).get_versions(resource_type, resource_id)
-    assert all((imported_dir / record["file"]).is_file() for record in history["versions"])
+    versions = VersionManager(imported_dir)
+    for (resource_type, resource_id), content in exported.items():
+        current = imported_dir / resource_relative_path(resource_type, resource_id)
+        assert current.read_bytes() == content, resource_type
+        history = versions.get_versions(resource_type, resource_id)
+        for record in history["versions"]:
+            assert (imported_dir / record["file"]).is_file(), record["file"]
 
 
 def test_current_package_keeps_selected_storyboard_upload_but_drops_generated_history(tmp_path):

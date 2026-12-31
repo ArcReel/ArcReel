@@ -178,14 +178,18 @@ it("用当前集脚本和镜号提交分镜图片编辑，提示词未保存或�
   expect(trigger).toBeDisabled();
 });
 
+const scoredVideo = {
+  resource_type: "videos", version: 2, score: 64, confidence: 1, auto_selected: false,
+} as const;
+
 function staleStoryboard(inlineId?: string) {
   useProjectsStore.setState({ currentProjectName: target.project });
   vi.mocked(API.estimateGeneration).mockResolvedValue({
     targets: [{ unit_id: target.id }], skipped: [], estimated_cost: { USD: 1 }, unpriced_count: 0,
   });
   const retryStatus = vi.fn();
-  inspector({ ...withPreview, retryStatus, shots: [{ ...withPreview.shots[0], status: {
-    storyboard_status: "stale", video_status: "current", storyboard_version_count: 1, video_version_count: 1,
+  inspector({ ...withPreview, retryStatus, shots: [{ ...withPreview.shots[0], flags: [scoredVideo], status: {
+    storyboard_status: "stale", video_status: "current", storyboard_version_count: 1, video_version_count: 2,
     kept_from_older_prompt: false, storyboard_stale_diff: {
       previous_text: "原提示词", current_text: "旧画面", reasons: ["prompt_changed"], snapshot: "a.png", keep_token: "seen",
     },
@@ -216,6 +220,7 @@ it("only blocks storyboard writes for edits that affect the storyboard", async (
   staleStoryboard();
   expect(screen.getByRole("button", { name: /重新生成视频/ })).toBeDisabled();
   expect(screen.getByText("需先更新或保留分镜图")).toBeVisible();
+  expect(screen.queryByText("视频 64分")).not.toBeInTheDocument();
   const board = within(screen.getByRole("region", { name: "分镜图" }));
   const keep = board.getByRole("button", { name: "沿用旧图" });
   const editTrigger = board.getByRole("button", { name: "图片编辑" });
@@ -615,15 +620,9 @@ function evaluatedVideo(): EpisodeScriptRead {
       storyboard_status: "stale", video_status: "current", storyboard_version_count: 1, video_version_count: 2,
       kept_from_older_prompt: false, storyboard_stale_diff: null,
     },
-    flags: [{ resource_type: "videos", version: 2, score: 64, confidence: 1, auto_selected: false }],
+    flags: [scoredVideo],
   }] };
 }
-
-it("分镜图过期时禁用视频重生成，评分提示留在预览区", () => {
-  inspector(evaluatedVideo());
-  expect(screen.getByRole("button", { name: /重新生成视频/ })).toBeDisabled();
-  expect(screen.queryByText("视频 64分")).not.toBeInTheDocument();
-});
 
 it("分镜图过期时，行内编辑器显示分镜评分，视频可用后仍能看到视频评分", () => {
   const script = evaluatedVideo();

@@ -1,17 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BRAND, getDocsPageUrl, getDocsUrl } from "@/branding";
+import { getDocsUrl } from "@/branding";
 
 describe("branding docs URL", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.resetModules();
-  });
-
-  it("defaults BRAND.docsUrl to https://docs.arc-reel.com", async () => {
-    vi.stubEnv("VITE_BRAND_DOCS_URL", undefined);
-    vi.resetModules();
-    const { BRAND } = await import("@/branding");
-    expect(BRAND.docsUrl).toBe("https://docs.arc-reel.com");
   });
 
   it.each(["zh", "zh-CN", "zh-Hans", "ZH-tw", "zh_CN"])(
@@ -35,16 +28,12 @@ describe("branding docs URL", () => {
     expect(getDocsUrl("en", "///")).toBe("https://docs.arc-reel.com/en/");
   });
 
-  it("appends a docs page path under the locale root", () => {
-    expect(getDocsPageUrl("zh", "/guide/faq#default-login")).toBe(
-      `${BRAND.docsUrl}/guide/faq#default-login`,
-    );
-    expect(getDocsPageUrl("vi", "guide/faq#default-login")).toBe(
-      `${BRAND.docsUrl}/en/guide/faq#default-login`,
-    );
-  });
+  it("uses the canonical host for absent or blank VITE_BRAND_DOCS_URL and supports a configured host", async () => {
+    vi.stubEnv("VITE_BRAND_DOCS_URL", undefined);
+    vi.resetModules();
+    const { BRAND } = await import("@/branding");
+    expect(BRAND.docsUrl).toBe("https://docs.arc-reel.com");
 
-  it("supports VITE_BRAND_DOCS_URL override and falls back when empty", async () => {
     vi.stubEnv("VITE_BRAND_DOCS_URL", "https://custom.docs.example/");
     vi.resetModules();
     const customMod = await import("@/branding");
@@ -55,6 +44,10 @@ describe("branding docs URL", () => {
       "https://custom.docs.example/guide/faq#default-login",
     );
     expect(customMod.getDocsPageUrl("en", "guide/faq#default-login")).toBe(
+      "https://custom.docs.example/en/guide/faq#default-login",
+    );
+
+    expect(customMod.getDocsPageUrl("vi", "guide/faq#default-login")).toBe(
       "https://custom.docs.example/en/guide/faq#default-login",
     );
 

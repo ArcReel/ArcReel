@@ -6,7 +6,6 @@ import {
   readPaths,
   renameKey,
   sectionOfIssuePath,
-  slugFromName,
   writePaths,
 } from "./endpoint-definition-draft";
 
@@ -17,19 +16,13 @@ describe("readPaths / writePaths", () => {
     expect(readPaths(undefined)).toEqual([]);
   });
 
-  it("keeps accept when writing back to the full object form", () => {
+  it("keeps the original path spec shape and accept setting when writing", () => {
     expect(writePaths({ paths: ["$.a"], accept: "scalar" }, ["$.b"])).toEqual({
       paths: ["$.b"],
       accept: "scalar",
     });
-  });
-
-  it("stays in shorthand form when the original had no accept", () => {
     expect(writePaths(["$.a"], ["$.b"])).toEqual(["$.b"]);
     expect(writePaths(undefined, ["$.b"])).toEqual(["$.b"]);
-  });
-
-  it("writes an empty list rather than dropping the field", () => {
     expect(writePaths(["$.a"], [])).toEqual([]);
   });
 
@@ -67,7 +60,7 @@ describe("renameKey", () => {
 });
 
 describe("newEndpointDefinition", () => {
-  it("prefills the method and an identity status mapping", () => {
+  it("prefills a renderable draft with a method, status mapping, and empty extraction paths", () => {
     const definition = newEndpointDefinition("Ada");
     expect(definition.meta.author).toBe("Ada");
     expect(definition.submit.method).toBe("POST");
@@ -77,10 +70,7 @@ describe("newEndpointDefinition", () => {
       succeeded: "succeeded",
       failed: "failed",
     });
-  });
-
-  it("leaves capabilities and extraction paths for the author to fill in", () => {
-    const definition = newEndpointDefinition("Ada");
+    expect(isRenderableDefinition(definition)).toBe(true);
     expect(definition.capabilities).toBeUndefined();
     expect(readPaths(definition.submit.extract.task_id)).toEqual([]);
     expect(readPaths(definition.poll.extract.status)).toEqual([]);
@@ -88,10 +78,6 @@ describe("newEndpointDefinition", () => {
 });
 
 describe("isRenderableDefinition", () => {
-  it("accepts a freshly prefilled definition", () => {
-    expect(isRenderableDefinition(newEndpointDefinition("Ada"))).toBe(true);
-  });
-
   it("rejects syntactically valid JSON that misses a dereferenced container", () => {
     expect(isRenderableDefinition({})).toBe(false);
     expect(isRenderableDefinition(null)).toBe(false);
@@ -117,17 +103,6 @@ describe("isRenderableDefinition", () => {
   });
 });
 
-describe("slugFromName", () => {
-  it("strips accents instead of folding combining marks into hyphens", () => {
-    expect(slugFromName("Résumé Vidéo")).toBe("resume-video");
-    expect(slugFromName("Tạo video nhanh")).toBe("tao-video-nhanh");
-  });
-
-  it("is empty when nothing ASCII remains", () => {
-    expect(slugFromName("可灵视频")).toBe("");
-  });
-});
-
 describe("definitionFileName", () => {
   function named(name: string) {
     const definition = newEndpointDefinition("Ada");
@@ -141,7 +116,8 @@ describe("definitionFileName", () => {
   });
 
   it("strips accents and drops other non-ASCII characters", () => {
-    expect(definitionFileName(named("Vidéo Nhanh"))).toBe("video-nhanh.json");
+    expect(definitionFileName(named("Résumé Vidéo"))).toBe("resume-video.json");
+    expect(definitionFileName(named("Tạo video nhanh"))).toBe("tao-video-nhanh.json");
     expect(definitionFileName(named("可灵 Kling 视频"))).toBe("kling.json");
   });
 

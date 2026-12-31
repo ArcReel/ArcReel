@@ -7,14 +7,12 @@ import pytest
 from lib.agent.agent_memory_paths import is_valid_memory_user_id, project_memory_dir
 
 
-def test_project_memory_dir_is_arcreel_memory_under_project() -> None:
-    project_dir = Path("/nonexistent/data/projects/demo")
-    assert project_memory_dir(project_dir) == project_dir / ".arcreel" / "memory"
-
-
-def test_derivation_does_no_io(tmp_path: Path) -> None:
-    """派生不建目录、不要求目录存在。"""
-    assert not project_memory_dir(tmp_path / "demo").exists()
+def test_project_memory_dir_derives_the_path_without_creating_it(tmp_path: Path) -> None:
+    project_dir = tmp_path / "demo"
+    memory_dir = project_memory_dir(project_dir)
+    assert memory_dir == project_dir / ".arcreel" / "memory"
+    assert not project_dir.exists()
+    assert not memory_dir.exists()
 
 
 @pytest.mark.parametrize("user_id", ["", ".", "..", "../other", "a/b", "a\\b", "\x00", "a\x00b", "C:", "iss:sub"])

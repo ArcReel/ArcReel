@@ -92,12 +92,9 @@ async def _disable_only_model_with_pending_call(session_factory, provider_id: st
 
 
 async def test_ce_orphan_resumes_end_to_end_without_resubmitting(chain_project: Path, session_factory):
-    """happy path：ce- 行经 resolve 构出真 backend，续跑只 poll+download、不重新提交。
-
-    任务行落了历史提交域名（``submitted_base_url``），而供应商行当前域名已不同：
-    续跑必须按历史域名轮询（域名回放），提交后改 base_url 不能让付费任务失联。
-    """
-    rows = await _seed_custom_video_rows(session_factory)
+    """按冻结域名和路径覆盖轮询已付费任务；再次恢复时复用已提交的版本。"""
+    overrides = {"poll": "/v2/fetch/{{ task_id }}"}
+    rows = await _seed_custom_video_rows(session_factory, path_overrides=overrides)
     await _seed_running_video_task(
         session_factory,
         task_id="T-ce-resume",
@@ -105,7 +102,7 @@ async def test_ce_orphan_resumes_end_to_end_without_resubmitting(chain_project: 
         checkpoint_json=_storyboard_checkpoint_json(
             "T-ce-resume",
             provider_id=rows["provider_id"],
-            endpoint_guard=rows["endpoint_keys"][0],
+            endpoint_guard=endpoint_guard(rows["endpoint_keys"][0], overrides),
         ),
         submitted_base_url="https://old-relay.test",
     )
@@ -113,8 +110,8 @@ async def test_ce_orphan_resumes_end_to_end_without_resubmitting(chain_project: 
     call_id = await _disable_only_model_with_pending_call(session_factory, rows["provider_id"], "T-ce-resume")
     with capture_http() as router:
         submit = router.post("https://relay.test/v1/video/create")
-        poll_current = router.get("https://relay.test/v1/video/fetch/job-old")
-        poll = router.get("https://old-relay.test/v1/video/fetch/job-old").mock(
+        poll_current = router.get("https://relay.test/v2/fetch/job-old")
+        poll = router.get("https://old-relay.test/v2/fetch/job-old").mock(
             return_value=httpx2.Response(
                 200,
                 json={"status": "completed", "video_url": "https://old-relay.test/files/job-old.mp4"},
@@ -158,31 +155,31 @@ async def test_ce_orphan_resumes_end_to_end_without_resubmitting(chain_project: 
     assert [path.read_bytes() for path in paid_files] == [b"resumed"]
 
 
-async def test_ce_orphan_fails_before_any_http_when_endpoint_rebound(chain_project: Path, session_factory):
-    """endpoint guard：模型行改挂另一端点键后，续跑在发出任何 HTTP 请求前失败。"""
-    rows = await _seed_custom_video_rows(session_factory, endpoint_count=2, model_endpoint_index=1)
+@pytest.mark.parametrize("change", ["rebound-endpoint", "changed-poll-path"])
+async def test_ce_orphan_rejects_a_changed_protocol_before_http(chain_project: Path, session_factory, change):
+    if change == "rebound-endpoint":
+        rows = await _seed_custom_video_rows(session_factory, endpoint_count=2, model_endpoint_index=1)
+        frozen_endpoint = rows["endpoint_keys"][0]
+    else:
+        rows = await _seed_custom_video_rows(session_factory, path_overrides={"poll": "/v2/fetch/{{ task_id }}"})
+        frozen_endpoint = endpoint_guard(rows["endpoint_keys"][0], {"poll": "/v1/video/fetch/{{ task_id }}"})
+
+    task_id = "T-ce-changed"
     await _seed_running_video_task(
         session_factory,
-        task_id="T-ce-rebound",
+        task_id=task_id,
         provider_id=rows["provider_id"],
         checkpoint_json=_storyboard_checkpoint_json(
-            "T-ce-rebound",
-            provider_id=rows["provider_id"],
-            endpoint_guard=rows["endpoint_keys"][0],
+            task_id, provider_id=rows["provider_id"], endpoint_guard=frozen_endpoint
         ),
     )
+    call_id = await _disable_only_model_with_pending_call(session_factory, rows["provider_id"], task_id)
 
-    call_id = await _disable_only_model_with_pending_call(session_factory, rows["provider_id"], "T-ce-rebound")
     with capture_http() as router:
-        submit = router.post("https://relay.test/v1/video/create")
-        poll = router.get("https://relay.test/v1/video/fetch/job-old")
-
         await _run_orphan_recovery(session_factory)
 
-    assert submit.call_count == 0
-    assert poll.call_count == 0
-
-    row = await _load_task_row(session_factory, "T-ce-rebound")
+    assert not router.calls
+    row = await _load_task_row(session_factory, task_id)
     assert row.status == "failed"
     assert row.error_message is not None
     assert "resume_endpoint_changed" in row.error_message
@@ -245,68 +242,6 @@ async def test_disabled_custom_video_model_settles_rejected_poll_credentials(cha
         assert call is not None
         assert (call.status, call.cost_amount) == ("failed", 0)
         assert "401" in (call.error_message or "")
-
-
-async def test_ce_orphan_fails_without_resubmitting_when_path_overrides_changed(chain_project: Path, session_factory):
-    """路径覆盖随协议冻结：提交后改了请求地址，续跑与改绑端点同样失败，且不重新提交。"""
-    rows = await _seed_custom_video_rows(session_factory, path_overrides={"poll": "/v2/fetch/{{ task_id }}"})
-    endpoint_key = rows["endpoint_keys"][0]
-    await _seed_running_video_task(
-        session_factory,
-        task_id="T-ce-paths",
-        provider_id=rows["provider_id"],
-        checkpoint_json=_storyboard_checkpoint_json(
-            "T-ce-paths",
-            provider_id=rows["provider_id"],
-            endpoint_guard=endpoint_guard(endpoint_key, {"poll": "/v1/video/fetch/{{ task_id }}"}),
-        ),
-    )
-
-    with capture_http() as router:
-        submit = router.post("https://relay.test/v1/video/create")
-        poll_submitted = router.get("https://relay.test/v1/video/fetch/job-old")
-        poll_current = router.get("https://relay.test/v2/fetch/job-old")
-
-        await _run_orphan_recovery(session_factory)
-
-    assert submit.call_count == 0
-    assert poll_submitted.call_count == 0
-    assert poll_current.call_count == 0
-    row = await _load_task_row(session_factory, "T-ce-paths")
-    assert row.status == "failed"
-    assert row.error_message is not None
-    assert "resume_endpoint_changed" in row.error_message
-
-
-async def test_ce_orphan_resumes_through_unchanged_path_overrides(chain_project: Path, session_factory):
-    """覆盖未改：续跑通过协议比对，并按覆盖后的轮询地址取件。"""
-    overrides = {"poll": "/v2/fetch/{{ task_id }}"}
-    rows = await _seed_custom_video_rows(session_factory, path_overrides=overrides)
-    await _seed_running_video_task(
-        session_factory,
-        task_id="T-ce-paths-kept",
-        provider_id=rows["provider_id"],
-        checkpoint_json=_storyboard_checkpoint_json(
-            "T-ce-paths-kept",
-            provider_id=rows["provider_id"],
-            endpoint_guard=endpoint_guard(rows["endpoint_keys"][0], overrides),
-        ),
-    )
-
-    with capture_http() as router:
-        submit = router.post("https://relay.test/v1/video/create")
-        poll = router.get("https://relay.test/v2/fetch/job-old").mock(
-            return_value=httpx2.Response(
-                200, json={"status": "completed", "video_url": "https://relay.test/files/job-old.mp4"}
-            )
-        )
-        router.get("https://relay.test/files/job-old.mp4").mock(return_value=httpx2.Response(200, content=b"resumed"))
-
-        await _run_orphan_recovery(session_factory)
-
-    assert submit.call_count == 0
-    assert poll.call_count == 1
-    assert (await _load_task_row(session_factory, "T-ce-paths-kept")).status == "succeeded"
 
 
 RETIRED_MODEL = "agnes-video-v2.0"

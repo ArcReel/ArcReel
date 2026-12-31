@@ -32,14 +32,15 @@ def test_absolute_arcreel_data_dir(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    target = tmp_path / "custom-data"
+    target = tmp_path / "custom-data" / "nested"
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(target))
     monkeypatch.delenv("AI_ANIME_PROJECTS", raising=False)
     app_data_dir_fn = _import_fresh()
 
+    assert not target.exists()
     result = app_data_dir_fn()
     assert result == target.resolve()
-    assert result.exists()
+    assert result.is_dir()
 
 
 def test_relative_arcreel_data_dir_resolved_against_project_root(
@@ -102,21 +103,6 @@ def test_empty_env_value_falls_through_to_default(
 
     result = app_data_dir_fn()
     assert result == (PROJECT_ROOT / "projects").resolve()
-
-
-def test_directory_is_created_on_first_call(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    target = tmp_path / "not-yet-created" / "nested" / "dir"
-    monkeypatch.setenv("ARCREEL_DATA_DIR", str(target))
-    monkeypatch.delenv("AI_ANIME_PROJECTS", raising=False)
-    app_data_dir_fn = _import_fresh()
-
-    assert not target.exists()
-    result = app_data_dir_fn()
-    assert result.exists()
-    assert result.is_dir()
 
 
 def test_result_is_cached_within_single_call_sequence(

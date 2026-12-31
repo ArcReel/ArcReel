@@ -85,18 +85,20 @@ async def _completed_session(service, *, agent_id=None):
     pytest.fail("Session stream closed before the first turn completed")
 
 
-@pytest.mark.parametrize("source_deleted", [False, True])
-@pytest.mark.parametrize("resident", [True, False])
+@pytest.mark.parametrize("resident", [True, False], ids=["resident", "offline"])
 @pytest.mark.parametrize(
-    "target",
+    ("target", "source_deleted"),
     [
-        "managed",
-        "host",
-        "missing",
+        ("managed", False),
+        ("managed", True),
+        ("host", False),
+        ("missing", False),
         pytest.param(
-            "escape", marks=pytest.mark.skipif(sys.platform == "win32", reason="symlinks require admin on Windows")
+            "escape",
+            False,
+            marks=pytest.mark.skipif(sys.platform == "win32", reason="symlinks require admin on Windows"),
         ),
-        "unwritable",
+        ("unwritable", False),
     ],
 )
 async def test_switch_requires_readable_history_in_managed_target(

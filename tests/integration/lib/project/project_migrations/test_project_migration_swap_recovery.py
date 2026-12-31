@@ -87,29 +87,14 @@ def test_swap_dir_names_round_trip_project_names_containing_dots() -> None:
     assert rollback_project_name(".my.show.v6-" + "b" * 32) is None
 
 
-def test_runtime_staging_dir_name_is_parsable_by_cleanup(tmp_projects: Path) -> None:
-    """命名端建出的 staging 目录必须能被清理端反解，否则崩溃遗留的整树副本永远回收不掉。"""
-    _write_project(tmp_projects, "demo", {"schema_version": CURRENT_SCHEMA_VERSION, "name": "demo"})
-    staging = new_staging_dir(tmp_projects / "demo")
-    rollback = new_rollback_dir(tmp_projects / "demo")
-
-    staging_suffix = staging.name.rpartition(".v6-")[2]
-    assert staging_project_name(staging.name) == "demo"
-    assert len(staging_suffix) == len(rollback.name.rpartition("rollback-")[2])
-
-    _age(staging, _EIGHT_DAYS)
-    cleanup_stale_backups(tmp_projects, max_age_days=7)
-
-    assert not staging.exists()
-
-
 def test_cleanup_removes_stale_swap_dirs_of_completed_migrations(tmp_projects: Path) -> None:
     _write_project(tmp_projects, "demo", {"schema_version": CURRENT_SCHEMA_VERSION, "name": "demo"})
-    stale_rollback = _swap_dir(tmp_projects, "demo", rollback=True)
+    stale_rollback = new_rollback_dir(tmp_projects / "demo")
     stale_rollback.mkdir()
     (stale_rollback / "payload.bin").write_bytes(b"x")
-    stale_staging = _swap_dir(tmp_projects, "demo", rollback=False)
-    stale_staging.mkdir()
+    stale_staging = new_staging_dir(tmp_projects / "demo")
+    assert staging_project_name(stale_staging.name) == "demo"
+    assert len(stale_staging.name.rpartition(".v6-")[2]) == len(stale_rollback.name.rpartition("rollback-")[2])
     fresh_rollback = _swap_dir(tmp_projects, "demo", rollback=True)
     fresh_rollback.mkdir()
     _age(stale_rollback, _EIGHT_DAYS)

@@ -155,9 +155,24 @@ _LOCAL_ONLY = {
 }
 
 
-def test_local_only_instance_has_no_connection(storage_api: TestClient):
+def test_connection_lifecycle_validates_endpoint_and_kind(storage_api: TestClient):
     assert storage_api.get("/api/v1/object-storage/connection").json() == _LOCAL_ONLY
     assert storage_api.post("/api/v1/object-storage/connection/test").status_code == 404
+
+    assert storage_api.put("/api/v1/object-storage/connection", json=_BODY).status_code == 200
+    bad_kind = storage_api.put("/api/v1/object-storage/connection", json={**_BODY, "kind": "tos"})
+    assert bad_kind.status_code == 422
+
+    bad_endpoint = storage_api.put(
+        "/api/v1/object-storage/connection",
+        json={**_BODY, "endpoint": "ftp://invalid.example.com"},
+        headers={"Accept-Language": "zh"},
+    )
+    assert bad_endpoint.status_code == 422
+    assert "配置无效" in bad_endpoint.json()["detail"]
+
+    assert storage_api.delete("/api/v1/object-storage/connection").status_code == 200
+    assert storage_api.get("/api/v1/object-storage/connection").json() == _LOCAL_ONLY
 
 
 async def test_save_masks_secrets_rotates_in_place_and_allocates_new_id_on_target_change(
@@ -166,7 +181,11 @@ async def test_save_masks_secrets_rotates_in_place_and_allocates_new_id_on_targe
     without_keys = {k: v for k, v in _BODY.items() if k not in ("access_key_id", "secret_access_key")}
     assert storage_api.put("/api/v1/object-storage/connection", json=without_keys).status_code == 422
 
-    saved = storage_api.put("/api/v1/object-storage/connection", json=_BODY).json()
+    url = "/api/v1/object-storage/connection"
+    created = storage_api.put(url, json=_BODY)
+    assert created.status_code == 200
+    saved = created.json()
+    assert saved["endpoint"] == _BODY["endpoint"]
     assert saved["kind"] == "s3"
     assert saved["addressing_style"] == "virtual"
     assert saved["access_key_id_masked"] == f"{AK[:4]}…{AK[-4:]}"
@@ -177,6 +196,17 @@ async def test_save_masks_secrets_rotates_in_place_and_allocates_new_id_on_targe
         first_conn = await ObjectStorageConnectionRepository(session).get()
         assert first_conn is not None
         first_id = first_conn.id
+
+    null_keys = {**_BODY, "access_key_id": None, "secret_access_key": None}
+
+    changed = storage_api.put(url, json={**null_keys, "bucket": "another-bucket"}, headers={"Accept-Language": "zh"})
+    assert changed.status_code == 422
+    assert "更换桶或 Endpoint" in changed.json()["detail"]
+
+    same = storage_api.put(url, json=null_keys)
+    assert same.status_code == 200
+    for field in ("access_key_id_masked", "secret_access_key_masked"):
+        assert same.json()[field] == saved[field]
 
     without_style = {key: value for key, value in without_keys.items() if key != "addressing_style"}
     rotated = storage_api.put(
@@ -270,39 +300,6 @@ async def test_save_masks_secrets_rotates_in_place_and_allocates_new_id_on_targe
     probe_key = s3.calls[1][1]["Key"]
     assert probe_key.startswith(PROBE_PREFIX)
     assert s3.calls[4][1]["Key"] == probe_key
-
-
-def test_null_credentials_only_reuse_keys_for_the_saved_target(storage_api: TestClient):
-    url = "/api/v1/object-storage/connection"
-    saved = storage_api.put(url, json=_BODY)
-    assert saved.status_code == 200
-    null_keys = {**_BODY, "access_key_id": None, "secret_access_key": None}
-
-    changed = storage_api.put(url, json={**null_keys, "bucket": "another-bucket"}, headers={"Accept-Language": "zh"})
-    assert changed.status_code == 422
-    assert "更换桶或 Endpoint" in changed.json()["detail"]
-
-    same = storage_api.put(url, json=null_keys)
-    assert same.status_code == 200
-    for field in ("access_key_id_masked", "secret_access_key_masked"):
-        assert same.json()[field] == saved.json()[field]
-
-
-def test_accepts_tos_s3_endpoint_and_rejects_legacy_tos_kind_or_bad_endpoint(storage_api: TestClient):
-    ok = storage_api.put("/api/v1/object-storage/connection", json=_BODY)
-    assert ok.status_code == 200
-    assert ok.json()["endpoint"] == "https://tos-s3-cn-beijing.volces.com"
-
-    bad_kind = storage_api.put("/api/v1/object-storage/connection", json={**_BODY, "kind": "tos"})
-    assert bad_kind.status_code == 422
-
-    bad_endpoint = storage_api.put(
-        "/api/v1/object-storage/connection",
-        json={**_BODY, "endpoint": "ftp://invalid.example.com"},
-        headers={"Accept-Language": "zh"},
-    )
-    assert bad_endpoint.status_code == 422
-    assert "配置无效" in bad_endpoint.json()["detail"]
 
 
 @pytest.mark.parametrize(
@@ -507,12 +504,6 @@ async def test_connection_test_delete_failure_reports_residual_and_keeps_endpoin
     assert passed["success"] is True
     assert passed["residual_object_key"] is None
     assert storage_api.get("/api/v1/object-storage/connection").json()["connection"]["needs_endpoint_review"] is False
-
-
-def test_delete_returns_instance_to_local_only(storage_api: TestClient):
-    storage_api.put("/api/v1/object-storage/connection", json=_BODY)
-    assert storage_api.delete("/api/v1/object-storage/connection").status_code == 200
-    assert storage_api.get("/api/v1/object-storage/connection").json() == _LOCAL_ONLY
 
 
 @pytest.mark.parametrize("cleanup_status", [None, 404, 403])

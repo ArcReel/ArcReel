@@ -424,18 +424,6 @@ describe("离开拦截", () => {
       expect(note()).toHaveValue("原始备注，补充");
     });
 
-    it("放弃修改后前往后退的目标", async () => {
-      const user = userEvent.setup();
-      renderInBrowser();
-      await user.type(note(), "，补充");
-
-      await goBack();
-      await user.click(within(await leaveDialog()).getByRole("button", { name: "放弃修改" }));
-
-      expect(await screen.findByText("别处的页面")).toBeInTheDocument();
-      expect(window.location.pathname).toBe("/elsewhere");
-    });
-
     it("保存在途时把字段改回原值再后退：不放行，等保存落定后再询问", async () => {
       const user = userEvent.setup();
       const saving = createDeferred<string | void>();
@@ -471,6 +459,7 @@ describe("离开拦截", () => {
       await goBack();
       await user.click(within(await leaveDialog()).getByRole("button", { name: "放弃修改" }));
       expect(await screen.findByText("别处的页面")).toBeInTheDocument();
+      expect(window.location.pathname).toBe("/elsewhere");
 
       await act(() => window.history.back());
       await waitFor(() => expect(window.location.pathname).toBe("/start"));

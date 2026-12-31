@@ -81,32 +81,6 @@ def _client(monkeypatch, tmp_path):
 
 
 class TestFilesRouter:
-    def test_source_and_file_endpoints(self, tmp_path, monkeypatch):
-        client, _ = _client(monkeypatch, tmp_path)
-
-        with client:
-            upload = client.post(
-                "/api/v1/projects/demo/upload/source",
-                files={"file": ("chapter.txt", "hello", "text/plain")},
-            )
-            assert upload.status_code == 200
-            path = upload.json()["path"]
-            assert path == "source/chapter.txt"
-
-            listed = client.get("/api/v1/projects/demo/files")
-            assert listed.status_code == 200
-            assert any(item["name"] == "chapter.txt" for item in listed.json()["files"]["source"])
-
-            served = client.get("/api/v1/files/demo/source/chapter.txt")
-            assert served.status_code == 404
-
-            get_source = client.get("/api/v1/projects/demo/source/chapter.txt")
-            assert get_source.status_code == 200
-            assert get_source.text == "hello"
-
-            missing = client.get("/api/v1/projects/demo/source/missing.txt")
-            assert missing.status_code == 404
-
     def test_episode_role_upload_registers_an_own_source_episode_at_the_end(self, tmp_path, monkeypatch):
         client, pm = _client(monkeypatch, tmp_path)
         pm.update_project(
@@ -422,52 +396,37 @@ class TestFilesRouter:
                 pm.load_project("demo")["characters"]["Alice"]["reference_audio"] == "characters/refs_audio/Alice.mp3"
             )
 
-    def test_product_ref_upload_preserves_original_bytes(self, tmp_path, monkeypatch):
-        """商品原图是保真验收锚点：保存管线保留原件字节，不做阈值压缩/重编码。"""
+    def test_product_ref_uploads_accumulate_and_preserve_original_bytes(self, tmp_path, monkeypatch):
         client, pm = _client(monkeypatch, tmp_path)
-
-        import os as _os
-
-        image = Image.frombytes("RGB", (1200, 1200), _os.urandom(1200 * 1200 * 3))
+        image = Image.frombytes("RGB", (1200, 1200), os.urandom(1200 * 1200 * 3))
         buf = BytesIO()
         image.save(buf, format="PNG")
         original = buf.getvalue()
         assert len(original) > 2 * 1024 * 1024
 
-        with client:
-            resp = client.post(
-                "/api/v1/projects/demo/upload/product_ref?name=保温杯",
-                files={"file": ("photo.png", original, "image/png")},
-            )
-            assert resp.status_code == 200
-            path = resp.json()["path"]
-            assert path.startswith("products/refs/")
-            assert path.endswith(".png")
-
-            saved = pm.get_project_path("demo") / path
-            assert saved.read_bytes() == original
-
-            project = pm.load_project("demo")
-            assert project["products"]["保温杯"]["reference_images"] == [path]
-
-    def test_product_ref_multiple_uploads_accumulate(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
+        uploads = [
+            ("front.jpg", _img_bytes("JPEG", (255, 0, 0)), "image/jpeg"),
+            ("back.jpg", _img_bytes("JPEG", (0, 255, 0)), "image/jpeg"),
+            ("photo.png", original, "image/png"),
+        ]
         with client:
             paths = []
-            payloads = [_img_bytes("JPEG", (255, 0, 0)), _img_bytes("JPEG", (0, 255, 0))]
-            for fname, raw in zip(("front.jpg", "back.jpg"), payloads, strict=True):
+            for filename, raw, mime in uploads:
                 resp = client.post(
                     "/api/v1/projects/demo/upload/product_ref?name=保温杯",
-                    files={"file": (fname, raw, "image/jpeg")},
+                    files={"file": (filename, raw, mime)},
                 )
                 assert resp.status_code == 200
-                paths.append(resp.json()["path"])
+                path = resp.json()["path"]
+                assert path.startswith("products/refs/")
+                assert path.endswith(Path(filename).suffix)
+                paths.append(path)
 
-            assert len(set(paths)) == 2
+            assert len(set(paths)) == len(uploads)
             project = pm.load_project("demo")
             assert project["products"]["保温杯"]["reference_images"] == paths
             project_dir = pm.get_project_path("demo")
-            for p, raw in zip(paths, payloads, strict=True):
+            for p, (_, raw, _) in zip(paths, uploads, strict=True):
                 assert (project_dir / p).read_bytes() == raw
                 served = client.get(f"/api/v1/files/demo/{p}")
                 assert served.status_code == 200
@@ -593,19 +552,6 @@ class TestFilesRouter:
             assert resp.status_code == 400
             assert resp.json()["detail"] == zh_errors.MESSAGES["upload_too_large"].format(max_mb=1)
 
-    def test_cache_control_immutable_with_version_param(self, tmp_path, monkeypatch):
-        """带 ?v= 参数时应返回 immutable 缓存头"""
-        client, pm = _client(monkeypatch, tmp_path)
-        project_path = pm.get_project_path("demo")
-        (project_path / "storyboards").mkdir(exist_ok=True)
-        (project_path / "storyboards" / "test.png").write_bytes(b"img")
-
-        with client:
-            resp = client.get("/api/v1/files/demo/storyboards/test.png?v=1710288000")
-            assert resp.status_code == 200
-            assert "immutable" in resp.headers.get("cache-control", "")
-            assert "max-age=31536000" in resp.headers.get("cache-control", "")
-
     def test_revalidate_without_version(self, tmp_path, monkeypatch):
         """无 ?v= 参数且非 versions 路径时要求每次再验证；ETag 命中回 304，文件变更后回新内容"""
         client, pm = _client(monkeypatch, tmp_path)
@@ -631,7 +577,7 @@ class TestFilesRouter:
             assert changed.status_code == 200
             assert changed.content == b"img-v2"
 
-    def test_range_request_still_partial(self, tmp_path, monkeypatch):
+    def test_versioned_media_is_immutable_and_supports_range_requests(self, tmp_path, monkeypatch):
         """视频拖动依赖的 Range 请求仍返回 206"""
         client, pm = _client(monkeypatch, tmp_path)
         project_path = pm.get_project_path("demo")
@@ -639,6 +585,11 @@ class TestFilesRouter:
         (project_path / "videos" / "clip.mp4").write_bytes(b"0123456789")
 
         with client:
+            versioned = client.get("/api/v1/files/demo/videos/clip.mp4?v=1")
+            assert versioned.status_code == 200
+            assert "immutable" in versioned.headers["cache-control"]
+            assert "max-age=31536000" in versioned.headers["cache-control"]
+
             resp = client.get("/api/v1/files/demo/videos/clip.mp4?v=1", headers={"Range": "bytes=2-5"})
             assert resp.status_code == 206
             assert resp.content == b"2345"
@@ -863,11 +814,12 @@ def _upload_source(client, project_name: str, filename: str, content: bytes, on_
 
 
 class TestSourceMultiFormatUpload:
-    def test_upload_source_utf8_and_gbk_normalization_and_listing(self, tmp_path, monkeypatch):
+    def test_upload_source_utf8_and_gbk_normalization_listing_and_read(self, tmp_path, monkeypatch):
         client, _ = _client(monkeypatch, tmp_path)
         with client:
             utf8 = _upload_source(client, "demo", "novel.txt", "纯 UTF-8".encode())
             assert utf8.status_code == 200, utf8.text
+            assert utf8.json()["path"] == "source/novel.txt"
             assert (utf8.json()["normalized"], utf8.json()["used_encoding"], utf8.json()["original_kept"]) == (
                 True,
                 "utf-8",
@@ -881,10 +833,17 @@ class TestSourceMultiFormatUpload:
             assert gbk.json()["used_encoding"].lower() != "utf-8"
             assert gbk.json()["original_kept"] is True
 
-            source = client.get("/api/v1/projects/demo/files").json()["files"]["source"]
+            listed = client.get("/api/v1/projects/demo/files")
+            assert listed.status_code == 200
+            source = listed.json()["files"]["source"]
             by_name = {entry["name"]: entry for entry in source}
             assert by_name["novel.txt"]["raw_filename"] is None
             assert by_name["old.txt"]["raw_filename"] == "old.txt"
+
+            source_response = client.get("/api/v1/projects/demo/source/novel.txt")
+            assert source_response.status_code == 200
+            assert source_response.text == "纯 UTF-8"
+            assert client.get("/api/v1/projects/demo/source/missing.txt").status_code == 404
 
     def test_replacing_a_source_file_moves_the_old_file_and_raw_to_trash(self, tmp_path, monkeypatch):
         client, pm = _client(monkeypatch, tmp_path)

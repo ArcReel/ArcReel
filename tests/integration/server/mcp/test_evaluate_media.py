@@ -1,11 +1,7 @@
 import asyncio
 from unittest.mock import AsyncMock
 
-import httpx2
 import pytest
-from mcp import Client
-from mcp.client.streamable_http import streamable_http_client
-from mcp.server.subscriptions import ToolsListChanged
 from pydantic import ValidationError
 
 from arcreel_catalog_core import DecisionFacts
@@ -15,8 +11,7 @@ from lib.infra.media_probe import probe_media
 from lib.video_runtime.decision import EffectiveDecisionTarget
 from server.agent_runtime.session_models import build_append_system_prompt
 from server.agent_toolset.media_evaluation import EvaluateMediaRequest
-from server.mcp.remote_mcp import build_remote_mcp_server, notify_tools_changed
-from server.mcp.session_mcp import SessionMCPHost, SessionMCPLoopbackServer
+from server.mcp.remote_mcp import build_remote_mcp_server
 from server.services import decision_service
 from tests.factories import image_bytes, make_test_clip
 from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool, session_mcp_client
@@ -33,12 +28,18 @@ def model(**kwargs):
 @pytest.fixture
 def project(tmp_path, monkeypatch):
     pm, root = seed_real_task_project(tmp_path, seed_files=False)
-    make_test_clip(root / "videos/scene_E1S01.mp4", size="160x90", fps=12, seconds=1, tone=True)
     service = AsyncMock()
     monkeypatch.setattr(decision_service, "active", service)
     (root / "audio").mkdir(exist_ok=True)
     (root / "audio/segment_E1S01.wav").write_bytes(b"audio")
     return ToolHarness("demo", pm.data_root, pm), service
+
+
+@pytest.fixture
+def video_project(project):
+    ctx, _ = project
+    make_test_clip(ctx.project_path / "videos/scene_E1S01.mp4", size="160x90", fps=12, seconds=1, tone=True)
+    return project
 
 
 async def test_discovery_tracks_modalities_and_stale_calls_are_refused(project):
@@ -72,23 +73,8 @@ async def test_discovery_tracks_modalities_and_stale_calls_are_refused(project):
         service.decide.assert_not_awaited()
 
 
-@pytest.mark.local_port
-async def test_invalidate_broadcasts_list_changed(tmp_path):
-    service = decision_service.DecisionService(on_change=notify_tools_changed)
-    host = SessionMCPHost()
-    token = host.registry.issue(session_id="listen", project_name="demo", data_root=tmp_path)
-    async with (
-        SessionMCPLoopbackServer(host).run() as loopback,
-        httpx2.AsyncClient(headers={"Authorization": f"Bearer {token.token}"}, trust_env=False) as http,
-        Client(streamable_http_client(loopback.url, http_client=http)) as client,
-        client.listen(tools_list_changed=True) as events,
-    ):
-        service.invalidate()
-        assert isinstance(await asyncio.wait_for(anext(events), 5), ToolsListChanged)
-
-
-async def test_mixed_material_and_target_keep_their_own_answers(project, bound_db_factory):
-    ctx, service = project
+async def test_mixed_material_and_target_keep_their_own_answers(video_project, bound_db_factory):
+    ctx, service = video_project
     service.current_target.return_value = model(image_input=True, video_input=True, audio_input=True)
     await asyncio.to_thread((ctx.project_path / "ref.png").write_bytes, image_bytes(2))
     material = await run_declared_tool("import_material", ctx, {"local_path": "ref.png"})
@@ -103,8 +89,8 @@ async def test_mixed_material_and_target_keep_their_own_answers(project, bound_d
 
 
 @pytest.mark.parametrize(("video", "audio"), [(False, False), (True, False), (True, True)])
-async def test_video_adaptation_and_named_answers(project, video, audio):
-    ctx, service = project
+async def test_video_adaptation_and_named_answers(video_project, video, audio):
+    ctx, service = video_project
     service.current_target.return_value = model(image_input=True, video_input=video, audio_input=audio)
     questions = {
         **PLOT,

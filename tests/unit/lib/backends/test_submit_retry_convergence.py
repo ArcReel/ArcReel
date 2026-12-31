@@ -96,29 +96,21 @@ class TestDirectHttpSubmitCounts:
                     ),
                 ]
             )
-            router.get("https://cdn.test/a.png").mock(return_value=httpx2.Response(200, content=image_bytes()))
+            download = router.get("https://cdn.test/a.png").mock(
+                side_effect=[httpx2.Response(503), httpx2.Response(200, content=image_bytes())]
+            )
             result = await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
         assert route.call_count == 2
-        assert clock.sleeps == [11.0]
+        assert download.call_count == 2
+        assert clock.sleeps[0] == 11.0
+        assert len(clock.sleeps) == 2
         assert result.image_path.is_file()
 
-    @pytest.mark.parametrize("status", _RETRYABLE_STATUSES)
-    async def test_ark_image_retryable_status_sends_three_attempts(self, tmp_path: Path, status: int):
+    async def test_ark_image_rejection_sends_single_attempt(self, tmp_path: Path):
         backend = ArkImageBackend(api_key="ark-k", base_url="https://ark.test/api/v3")
         with capture_http() as router, bounded_poll_clock():
             route = router.post("https://ark.test/api/v3/images/generations").mock(
-                return_value=httpx2.Response(status, json={"error": {"message": "transient"}})
-            )
-            with pytest.raises(httpx2.HTTPStatusError):
-                await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
-        assert route.call_count == 3
-
-    @pytest.mark.parametrize("status", _NON_RETRYABLE_STATUSES)
-    async def test_ark_image_non_retryable_4xx_sends_single_attempt(self, tmp_path: Path, status: int):
-        backend = ArkImageBackend(api_key="ark-k", base_url="https://ark.test/api/v3")
-        with capture_http() as router, bounded_poll_clock():
-            route = router.post("https://ark.test/api/v3/images/generations").mock(
-                return_value=httpx2.Response(status, json={"error": {"message": "rejected"}})
+                return_value=httpx2.Response(400, json={"error": {"message": "rejected"}})
             )
             with pytest.raises(ProviderRejectedError):
                 await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
@@ -128,16 +120,22 @@ class TestDirectHttpSubmitCounts:
 class TestSdkSubmitCountsWithoutStacking:
     """真实 SDK 客户端入口：关闭 SDK 内建重试后仅在共享提交层重试至多 3 次，禁止嵌套放大。"""
 
-    @pytest.mark.parametrize("status", _RETRYABLE_STATUSES)
-    async def test_openai_image_retryable_status_sends_three_attempts(self, tmp_path: Path, status: int):
+    @pytest.mark.parametrize(
+        ("status", "attempts"),
+        [
+            *((status, 3) for status in _RETRYABLE_STATUSES),
+            *((status, 1) for status in _NON_RETRYABLE_STATUSES),
+        ],
+    )
+    async def test_openai_image_submit_attempts(self, tmp_path: Path, status: int, attempts: int):
         backend = OpenAIImageBackend(api_key="sk-test", base_url="https://openai.test/v1")
         with capture_http() as router, bounded_poll_clock():
             route = router.post("https://openai.test/v1/images/generations").mock(
-                return_value=httpx2.Response(status, json={"error": {"message": "transient"}})
+                return_value=httpx2.Response(status, json={"error": {"message": "upstream error"}})
             )
             with pytest.raises(OpenAIAPIStatusError):
                 await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
-        assert route.call_count == 3
+        assert route.call_count == attempts
 
     async def test_openai_image_timeout_sends_three_attempts(self, tmp_path: Path):
         backend = OpenAIImageBackend(api_key="sk-test", base_url="https://openai.test/v1")
@@ -148,17 +146,6 @@ class TestSdkSubmitCountsWithoutStacking:
             with pytest.raises(OpenAIAPITimeoutError):
                 await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
         assert route.call_count == 3
-
-    @pytest.mark.parametrize("status", _NON_RETRYABLE_STATUSES)
-    async def test_openai_image_non_retryable_4xx_sends_single_attempt(self, tmp_path: Path, status: int):
-        backend = OpenAIImageBackend(api_key="sk-test", base_url="https://openai.test/v1")
-        with capture_http() as router, bounded_poll_clock():
-            route = router.post("https://openai.test/v1/images/generations").mock(
-                return_value=httpx2.Response(status, json={"error": {"message": "rejected"}})
-            )
-            with pytest.raises(OpenAIAPIStatusError):
-                await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
-        assert route.call_count == 1
 
     async def test_openai_image_respects_retry_after(self, tmp_path: Path):
         backend = OpenAIImageBackend(api_key="sk-test", base_url="https://openai.test/v1")
@@ -175,8 +162,14 @@ class TestSdkSubmitCountsWithoutStacking:
         assert route.call_count == 2
         assert clock.sleeps == [7.0]
 
-    @pytest.mark.parametrize("status", _RETRYABLE_STATUSES)
-    async def test_gemini_image_retryable_status_sends_three_attempts(self, tmp_path: Path, status: int):
+    @pytest.mark.parametrize(
+        ("status", "attempts"),
+        [
+            *((status, 3) for status in _RETRYABLE_STATUSES),
+            *((status, 1) for status in _NON_RETRYABLE_STATUSES),
+        ],
+    )
+    async def test_gemini_image_submit_attempts(self, tmp_path: Path, status: int, attempts: int):
         backend = GeminiImageBackend(
             backend_type="aistudio",
             api_key="gem-k",
@@ -188,37 +181,24 @@ class TestSdkSubmitCountsWithoutStacking:
         url = "https://gemini.test/v1beta/models/gemini-3.1-flash-image:generateContent"
         with capture_http() as router, bounded_poll_clock():
             route = router.post(url).mock(
-                return_value=httpx2.Response(status, json={"error": {"code": status, "message": "transient"}})
+                return_value=httpx2.Response(status, json={"error": {"code": status, "message": "upstream error"}})
             )
             with pytest.raises(genai_errors.APIError):
                 await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
-        assert route.call_count == 3
+        assert route.call_count == attempts
 
-    @pytest.mark.parametrize("status", _NON_RETRYABLE_STATUSES)
-    async def test_gemini_image_non_retryable_4xx_sends_single_attempt(self, tmp_path: Path, status: int):
-        backend = GeminiImageBackend(
-            backend_type="aistudio",
-            api_key="gem-k",
-            base_url="https://gemini.test",
-            image_model="gemini-3.1-flash-image",
-            rate_limiter=RateLimiter(request_gap=0),
-            transport_layer=PathPrefixRewrite("/", "/"),
-        )
-        url = "https://gemini.test/v1beta/models/gemini-3.1-flash-image:generateContent"
-        with capture_http() as router, bounded_poll_clock():
-            route = router.post(url).mock(
-                return_value=httpx2.Response(status, json={"error": {"code": status, "message": "rejected"}})
-            )
-            with pytest.raises(genai_errors.APIError):
-                await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
-        assert route.call_count == 1
-
-    @pytest.mark.parametrize("status", [429, 502, 503])
-    async def test_openai_audio_retryable_status_sends_three_attempts(self, tmp_path: Path, status: int):
+    @pytest.mark.parametrize(
+        ("status", "attempts"),
+        [
+            *((status, 3) for status in (429, 502, 503)),
+            *((status, 1) for status in _NON_RETRYABLE_STATUSES),
+        ],
+    )
+    async def test_openai_audio_submit_attempts(self, tmp_path: Path, status: int, attempts: int):
         backend = OpenAIAudioBackend(api_key="sk-test", model="tts-1", base_url="https://openai.test/v1")
         with capture_http() as router, bounded_poll_clock():
             route = router.post("https://openai.test/v1/audio/speech").mock(
-                return_value=httpx2.Response(status, json={"error": {"message": "transient"}})
+                return_value=httpx2.Response(status, json={"error": {"message": "upstream error"}})
             )
             with pytest.raises(OpenAIAPIStatusError):
                 await backend.synthesize(
@@ -226,22 +206,7 @@ class TestSdkSubmitCountsWithoutStacking:
                         text="hello", output_path=tmp_path / "out.mp3", voice_source=PresetVoice("alloy")
                     )
                 )
-        assert route.call_count == 3
-
-    @pytest.mark.parametrize("status", _NON_RETRYABLE_STATUSES)
-    async def test_openai_audio_non_retryable_4xx_sends_single_attempt(self, tmp_path: Path, status: int):
-        backend = OpenAIAudioBackend(api_key="sk-test", model="tts-1", base_url="https://openai.test/v1")
-        with capture_http() as router, bounded_poll_clock():
-            route = router.post("https://openai.test/v1/audio/speech").mock(
-                return_value=httpx2.Response(status, json={"error": {"message": "rejected"}})
-            )
-            with pytest.raises(OpenAIAPIStatusError):
-                await backend.synthesize(
-                    AudioSynthesisRequest(
-                        text="hello", output_path=tmp_path / "out.mp3", voice_source=PresetVoice("alloy")
-                    )
-                )
-        assert route.call_count == 1
+        assert route.call_count == attempts
 
 
 class TestRetrievalFailureNeverResubmits:
@@ -252,25 +217,8 @@ class TestRetrievalFailureNeverResubmits:
         [httpx2.ReadTimeout("download timeout"), httpx2.Response(503, text="cdn error")],
         ids=["timeout", "5xx"],
     )
-    async def test_dashscope_image_download_failure_never_resubmits(self, tmp_path: Path, download_failure):
+    async def test_dashscope_image_download_exhaustion_never_resubmits(self, tmp_path: Path, download_failure):
         backend = DashScopeImageBackend(api_key="ds-k", base_url="https://dashscope.test/api/v1")
-        with capture_http() as router, bounded_poll_clock():
-            submit = router.post("https://dashscope.test/api/v1/services/aigc/multimodal-generation/generation").mock(
-                return_value=httpx2.Response(
-                    200,
-                    json={
-                        "output": {"choices": [{"message": {"content": [{"image": "https://cdn.ds.test/out.png"}]}}]}
-                    },
-                )
-            )
-            dl = router.get("https://cdn.ds.test/out.png").mock(
-                side_effect=[download_failure, httpx2.Response(200, content=image_bytes())]
-            )
-            result = await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "ds.png"))
-        assert submit.call_count == 1
-        assert dl.call_count == 2
-        assert result.image_path.is_file()
-
         with capture_http() as router, bounded_poll_clock():
             submit_exhaust = router.post(
                 "https://dashscope.test/api/v1/services/aigc/multimodal-generation/generation"

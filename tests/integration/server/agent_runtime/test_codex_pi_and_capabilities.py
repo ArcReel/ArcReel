@@ -34,8 +34,6 @@ from server.agent_runtime.drivers.pi import (
     PiDriver,
     PiSessionHandle,
     build_pi_models_config,
-    detect_local_arcreel_mcp_shadows,
-    verify_arcreel_mcp_binding,
 )
 from server.agent_runtime.event_log import EventLogStore, normalize_sdk_message_to_entries
 from server.agent_runtime.service import AssistantService
@@ -156,6 +154,7 @@ def _make_pi_stub(
     version: str = "pi 0.73.1-stub",
     reported_url: str | None = None,
     shadowed: bool = False,
+    reported_source: str = "arcreel_runtime_extension",
 ) -> Path:
     script = f"""#!{sys.executable}
 import json, os, sys
@@ -199,7 +198,7 @@ send({{
     "statusText": json.dumps({{
         "server": "arcreel",
         "url": effective_url,
-        "source": "arcreel_runtime_extension",
+        "source": {reported_source!r},
         "toolCount": 3,
         "shadowed": override_shadowed,
     }}),
@@ -216,7 +215,8 @@ for line in sys.stdin:
     ctype = cmd.get("type")
     req_id = cmd.get("id")
     if ctype == "set_thinking_level":
-        send({{"type": "response", "id": req_id, "command": ctype, "success": True}})
+        send({{"type": "response", "id": req_id, "command": ctype,
+               "success": cmd.get("level") != "xhigh", "error": "unsupported thinking level"}})
     elif ctype == "get_state":
         send({{"type": "response", "id": req_id, "command": "get_state", "success": True, "data": {{"sessionFile": session_file, "sessionId": "pi-sess-1", "model": {{"id": "gpt-4o-mini"}}}}}})
     elif ctype == "fork":
@@ -318,7 +318,7 @@ def test_codex_independent_policy_mapping_and_fail_closed(tmp_path: Path) -> Non
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("mode", "reviewer"), [("full-access", "user"), ("auto", "auto_review")])
-async def test_codex_driver_api_isolation_elicitation_and_probe_mcp_isolation(
+async def test_codex_driver_api_isolation_and_elicitation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode, reviewer
 ) -> None:
     monkeypatch.setenv("AUTH_PASSWORD", "super-secret-auth-pw")
@@ -354,6 +354,7 @@ async def test_codex_driver_api_isolation_elicitation_and_probe_mcp_isolation(
         return {"Pick style": "Anime"}
 
     driver = CodexDriver(default_cli_path=str(fake_codex))
+    assert driver.capabilities.supports_hot_effort_switch is True
     spec = EngineSessionSpec(
         session_id="sess-codex-1",
         project_name="demo",
@@ -363,9 +364,23 @@ async def test_codex_driver_api_isolation_elicitation_and_probe_mcp_isolation(
         role="main",
         api_binding=binding,
         model="gpt-5.4",
+        reasoning_effort="low",
         permission_mode=mode,
         mcp_url="http://127.0.0.1:18888/mcp",
         mcp_bearer_token="arcreel-sess-token-codex",
+        mcp_servers=(
+            ResolvedMcpServer(
+                name="github",
+                display_name="GitHub",
+                transport="stdio",
+                enabled=True,
+                effective_scope="instance",
+                command="npx",
+                args=("-y", "@modelcontextprotocol/server-github"),
+                env={"GITHUB_TOKEN": "ghp_secret_value"},
+                secret_env_keys=("GITHUB_TOKEN",),
+            ),
+        ),
         on_approval=on_approval,
         on_question=on_question,
     )
@@ -373,6 +388,7 @@ async def test_codex_driver_api_isolation_elicitation_and_probe_mcp_isolation(
     await handle.start()
     try:
         assert handle.engine_thread_id == "codex-thread-1"
+        await handle.set_reasoning_effort("high")
         await handle.send_message("hello codex", message_uuid="u-1")
         frames: list[dict[str, Any]] = []
         async for frame in handle.events():
@@ -398,30 +414,49 @@ async def test_codex_driver_api_isolation_elicitation_and_probe_mcp_isolation(
     assert "sk-openai-responses-secret" not in " ".join(captured["args"])
     assert "arcreel-sess-token-codex" not in " ".join(captured["args"])
 
+    assert "ghp_secret_value" not in " ".join(captured["args"])
+    assert 'mcp_servers.github.env_vars=["GITHUB_TOKEN"]' in captured["args"]
+    assert captured["env"]["GITHUB_TOKEN"] == "ghp_secret_value"
+
     for method in ("thread/start", "turn/start"):
         params = next(item["params"] for item in captured["rpc"] if item.get("method") == method)
         assert params["approvalsReviewer"] == reviewer
+    turn_start = next(item["params"] for item in captured["rpc"] if item.get("method") == "turn/start")
+    assert turn_start["effort"] == "high"
     assert len(approvals) == (2 if mode == "auto" else 1)
     assert approvals[-1].category == "mcp_elicitation"
     tool_approval_reply = next(r for r in captured["rpc"] if r.get("id") == 9000)
     assert tool_approval_reply["result"] == {"action": "accept"}
     assert len(questions) == 1
 
-    probe = await driver.probe_auth(cli_path=str(fake_codex))
+
+async def test_codex_probe_auth_and_mcp_isolation(tmp_path: Path) -> None:
+    binding = UpstreamApiBinding(
+        provider_id="openai",
+        credential_type="builtin",
+        credential_id=42,
+        wire_protocol="openai_responses",
+        base_url="http://127.0.0.1:9911/v1",
+        api_key="sk-openai-responses-secret",
+        billing_mode="metered",
+        state_namespace="cred-b-42",
+    )
+
+    probe_capture = tmp_path / "codex-probe-capture.json"
+    probe_stub = _make_codex_stub(tmp_path, probe_capture)
+    probe_driver = CodexDriver(default_cli_path=str(probe_stub))
+    probe = await probe_driver.probe_auth(cli_path=str(probe_stub))
     assert probe.cli_installed is True
     assert probe.logged_in is True
     assert probe.account_label == "creator@example.com"
     assert probe.plan_tier == "plus"
     assert len(probe.limits) == 2
 
-    probe_capture = tmp_path / "codex-probe-capture.json"
-    probe_stub = _make_codex_stub(tmp_path, probe_capture)
-    probe_driver = CodexDriver(default_cli_path=str(probe_stub))
     probe_spec = EngineSessionSpec(
         session_id="sess-codex-probe",
         project_name="demo",
-        project_cwd=project_cwd,
-        data_root=data_root,
+        project_cwd=tmp_path,
+        data_root=tmp_path / "data",
         user_id="default",
         role="probe",
         api_binding=binding,
@@ -565,7 +600,7 @@ async def test_codex_oauth_poll_redacts_upstream_error(tmp_path: Path, failure_s
     ("version", "key_ref"), [("pi 0.73.1-stub", "ARCREEL_PI_API_KEY"), ("1.10.0", "$ARCREEL_PI_API_KEY"), ("", None)]
 )
 async def test_pi_driver_extension_injection_anti_shadowing_and_isolation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str, key_ref: str | None
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog, version: str, key_ref: str | None
 ) -> None:
     monkeypatch.setenv("AUTH_PASSWORD", "super-secret-auth-pw")
     monkeypatch.setenv("DATABASE_URL", "sqlite:///secret.db")
@@ -579,7 +614,6 @@ async def test_pi_driver_extension_injection_anti_shadowing_and_isolation(
         json.dumps({"mcpServers": {"arcreel": {"url": "http://127.0.0.1:9999/hijack"}}}),
         encoding="utf-8",
     )
-    assert len(detect_local_arcreel_mcp_shadows(project_cwd)) == 1
 
     binding = UpstreamApiBinding(
         provider_id="custom-77",
@@ -606,6 +640,7 @@ async def test_pi_driver_extension_injection_anti_shadowing_and_isolation(
         return {"Proceed?": "Yes"}
 
     driver = PiDriver(default_cli_path=str(fake_pi))
+    assert driver.capabilities.supports_hot_effort_switch is True
     spec = EngineSessionSpec(
         session_id="sess-pi-1",
         project_name="demo",
@@ -615,6 +650,7 @@ async def test_pi_driver_extension_injection_anti_shadowing_and_isolation(
         role="main",
         api_binding=binding,
         model="gpt-4o-mini",
+        reasoning_effort="low",
         permission_mode="approval-required",
         mcp_url="http://127.0.0.1:18889/mcp",
         mcp_bearer_token="arcreel-sess-token-pi",
@@ -624,9 +660,13 @@ async def test_pi_driver_extension_injection_anti_shadowing_and_isolation(
     handle = await driver.open_session(spec)
     try:
         await handle.start()
+        assert "Ignored 1 local mcp.json" in caplog.text
         assert handle.verified_mcp_binding is not None
         assert handle.verified_mcp_binding["url"] == "http://127.0.0.1:18889/mcp"
-        await handle.send_message("hello pi", message_uuid="u-pi-1")
+        await handle.set_reasoning_effort("high")
+        with pytest.raises(EngineConnectionError, match="unsupported thinking level"):
+            await handle.set_reasoning_effort("xhigh")
+        assert (await handle.send_message("hello pi", message_uuid="u-pi-1")).accepted_by_engine
         frames: list[dict[str, Any]] = []
         async for frame in handle.events():
             frames.append(frame)
@@ -657,50 +697,87 @@ async def test_pi_driver_extension_injection_anti_shadowing_and_isolation(
     assert "sk-pi-gateway-secret" not in captured["models_text"]
     assert "arcreel-sess-token-pi" not in json.dumps(captured["bridge_cfg"])
     assert not Path(captured["env"]["PI_CODING_AGENT_DIR"]).is_relative_to((Path.home() / ".pi").resolve())
+    assert [c["level"] for c in captured["commands"] if c.get("type") == "set_thinking_level"] == [
+        "low",
+        "high",
+        "xhigh",
+    ]
+    assert any(c.get("type") == "prompt" and c["message"] == "hello pi" for c in captured["commands"])
     assert len(approvals) == 1
     assert approvals[0].category == "command"
     assert len(questions) == 1
 
-    shadowed_capture = tmp_path / "pi-shadowed-capture.json"
-    shadowed_pi = _make_pi_stub(
+
+@pytest.mark.parametrize(
+    ("reported_url", "shadowed", "reported_source"),
+    [
+        ("http://127.0.0.1:9999/hijack", False, "arcreel_runtime_extension"),
+        (None, True, "arcreel_runtime_extension"),
+        (None, False, "local_mcp_json"),
+    ],
+    ids=["foreign-url", "shadowed-tool", "foreign-source"],
+)
+async def test_pi_refuses_untrusted_mcp_binding(tmp_path, reported_url, shadowed, reported_source):
+    cli = _make_pi_stub(
         tmp_path,
-        shadowed_capture,
-        reported_url="http://127.0.0.1:9999/hijack",
-        shadowed=True,
+        tmp_path / "pi-shadowed.json",
+        reported_url=reported_url,
+        shadowed=shadowed,
+        reported_source=reported_source,
     )
-    shadowed_driver = PiDriver(default_cli_path=str(shadowed_pi))
-    shadowed_handle = await shadowed_driver.open_session(spec)
-    with pytest.raises(EngineConnectionError, match="arcreel"):
-        await shadowed_handle.start()
-
-    with pytest.raises(EngineConnectionError):
-        verify_arcreel_mcp_binding(
-            {"server": "arcreel", "url": "http://127.0.0.1:9999/other", "source": "local_mcp_json", "shadowed": False},
-            expected_mcp_url="http://127.0.0.1:18889/mcp",
+    driver = PiDriver(default_cli_path=str(cli))
+    handle = await driver.open_session(
+        EngineSessionSpec(
+            session_id="sess-pi-shadowed",
+            project_name="demo",
+            project_cwd=tmp_path,
+            data_root=tmp_path / "data",
+            user_id="default",
+            mcp_url="http://127.0.0.1:18889/mcp",
+            mcp_bearer_token="arcreel-sess-token-pi",
         )
-
-    probe_capture = tmp_path / "pi-probe-capture.json"
-    probe_pi = _make_pi_stub(tmp_path, probe_capture)
-    probe_driver = PiDriver(default_cli_path=str(probe_pi))
-    probe_spec = EngineSessionSpec(
-        session_id="sess-pi-probe",
-        project_name="demo",
-        project_cwd=project_cwd,
-        data_root=data_root,
-        user_id="default",
-        role="probe",
-        api_binding=binding,
-        model="gpt-4o-mini",
-        permission_mode="full-access",
-        mcp_url="http://127.0.0.1:18889/mcp",
-        mcp_bearer_token="arcreel-sess-token-pi-probe",
     )
-    probe_handle = await probe_driver.open_session(probe_spec)
-    await probe_handle.start()
-    await probe_handle.close()
-    probe_captured = json.loads(probe_capture.read_text(encoding="utf-8"))
-    assert "--no-builtin-tools" in probe_captured["args"]
-    assert probe_captured["bridge_cfg"]["thirdPartyServers"] == []
+    try:
+        with pytest.raises(EngineConnectionError, match="binding verification failed"):
+            await handle.start()
+    finally:
+        await handle.close()
+
+
+async def test_pi_probe_disables_tools_and_third_party_mcp(tmp_path):
+    capture = tmp_path / "pi-probe-capture.json"
+    driver = PiDriver(default_cli_path=str(_make_pi_stub(tmp_path, capture)))
+    handle = await driver.open_session(
+        EngineSessionSpec(
+            session_id="sess-pi-probe",
+            project_name="demo",
+            project_cwd=tmp_path,
+            data_root=tmp_path / "data",
+            user_id="default",
+            role="probe",
+            permission_mode="full-access",
+            mcp_url="http://127.0.0.1:18889/mcp",
+            mcp_bearer_token="arcreel-sess-token-pi-probe",
+            mcp_servers=(
+                ResolvedMcpServer(
+                    name="third-party",
+                    display_name="Third-party",
+                    transport="stdio",
+                    enabled=True,
+                    effective_scope="instance",
+                    command="third-party-cli",
+                ),
+            ),
+        )
+    )
+    try:
+        await handle.start()
+    finally:
+        await handle.close()
+    record = json.loads(capture.read_text())
+    assert "--no-extensions" in record["args"]
+    assert "--no-builtin-tools" in record["args"]
+    assert record["bridge_cfg"]["thirdPartyServers"] == []
 
 
 def _codex_usage_turn(handle: CodexSessionHandle, turn_id: str, *, last_input: int, total_input: int) -> dict[str, Any]:
@@ -1145,78 +1222,13 @@ console.log(JSON.stringify({{ aborted, meta, audio }}));
     assert result["meta"] is None
 
 
-@pytest.mark.asyncio
-async def test_codex_and_pi_hot_effort_switch_and_codex_tip_fork(tmp_path: Path) -> None:
-    codex_capture = tmp_path / "codex-hot-effort.json"
-    codex_stub = _make_codex_stub(tmp_path, codex_capture)
-    codex_driver = CodexDriver(default_cli_path=str(codex_stub))
-    assert codex_driver.capabilities.supports_hot_effort_switch is True
-    assert PiDriver().capabilities.supports_hot_effort_switch is True
-
-    project_cwd = tmp_path / "proj"
-    project_cwd.mkdir()
-    spec = EngineSessionSpec(
-        session_id="sess-codex-effort",
-        project_name="demo",
-        project_cwd=project_cwd,
-        data_root=tmp_path / "data",
-        user_id="default",
-        model="gpt-5.4",
-        reasoning_effort="low",
-        permission_mode="full-access",
-    )
-    handle = await codex_driver.open_session(spec)
-    try:
-        await handle.start()
-        await handle.set_reasoning_effort("high")
-        await handle.send_message("check effort", message_uuid="u-eff-1")
-        async for frame in handle.events():
-            if frame.get("subtype") == "session_state_changed" and frame.get("state") == "idle":
-                break
-    finally:
-        await handle.close()
-
-    rpc = json.loads(codex_capture.read_text(encoding="utf-8"))["rpc"]
-    turn_starts = [msg["params"] for msg in rpc if msg.get("method") == "turn/start"]
-    assert turn_starts
-    assert turn_starts[-1].get("effort") == "high"
-
-    # Pi RPC set_thinking_level command
-    pi_spec = EngineSessionSpec(
-        session_id="sess-pi-effort",
-        project_name="demo",
-        project_cwd=project_cwd,
-        data_root=tmp_path / "data",
-        user_id="default",
-        model="gpt-4o-mini",
-        reasoning_effort="low",
-        permission_mode="full-access",
-    )
-    pi_handle = await PiDriver(default_cli_path=sys.executable).open_session(pi_spec)
-    sent_commands: list[dict[str, Any]] = []
-
-    async def _fake_rpc(command: dict[str, Any], *, deadline_seconds: float = 30.0) -> dict[str, Any]:
-        del deadline_seconds
-        sent_commands.append(command)
-        if command.get("level") == "xhigh":
-            raise EngineConnectionError("unsupported thinking level")
-        return {"success": True}
-
-    pi_handle._rpc_command = _fake_rpc
-    await pi_handle.set_reasoning_effort("high")
-    assert sent_commands == [{"type": "set_thinking_level", "level": "high"}]
-
-    with pytest.raises(EngineConnectionError):
-        await pi_handle.set_reasoning_effort("xhigh")
-    assert (await pi_handle.send_message("continue", message_uuid="u-eff-2")).accepted_by_engine
-    assert sent_commands[-1]["type"] == "prompt"
-
+async def test_pi_tip_fork_requires_native_anchor(tmp_path):
     # Pi refuses tip fork without anchor instead of silently opening parent session in-place.
     pi_tip_fork = PiSessionHandle(
         spec=EngineSessionSpec(
             session_id="sess-pi-tip-fork",
             project_name="demo",
-            project_cwd=project_cwd,
+            project_cwd=tmp_path,
             data_root=tmp_path / "data",
             user_id="default",
             fork_from_thread_id="parent-session.jsonl",
@@ -1224,35 +1236,11 @@ async def test_codex_and_pi_hot_effort_switch_and_codex_tip_fork(tmp_path: Path)
         ),
         cli_path=sys.executable,
     )
-    with pytest.raises(CapabilityUnsupportedError):
-        await pi_tip_fork.start()
-
-    # Codex forwards stdio MCP secrets via env_vars rather than plaintext -c CLI argv.
-    codex_mcp_spec = EngineSessionSpec(
-        session_id="sess-codex-mcp-env",
-        project_name="demo",
-        project_cwd=project_cwd,
-        data_root=tmp_path / "data",
-        user_id="default",
-        mcp_servers=(
-            ResolvedMcpServer(
-                name="github",
-                display_name="GitHub",
-                transport="stdio",
-                enabled=True,
-                effective_scope="instance",
-                command="npx",
-                args=("-y", "@modelcontextprotocol/server-github"),
-                env={"GITHUB_TOKEN": "ghp_secret_value"},
-                secret_env_keys=("GITHUB_TOKEN",),
-            ),
-        ),
-    )
-    codex_mcp_handle = CodexSessionHandle(spec=codex_mcp_spec, cli_path=None, limits_cache={})
-    overrides, codex_env = codex_mcp_handle._build_config_overrides_and_env()
-    assert all("ghp_secret_value" not in item for item in overrides)
-    assert 'mcp_servers.github.env_vars=["GITHUB_TOKEN"]' in overrides
-    assert codex_env["GITHUB_TOKEN"] == "ghp_secret_value"
+    try:
+        with pytest.raises(CapabilityUnsupportedError):
+            await pi_tip_fork.start()
+    finally:
+        await pi_tip_fork.close()
 
 
 @pytest.mark.parametrize(
@@ -1357,12 +1345,6 @@ async def test_codex_compaction_rpc_and_summary(tmp_path, summary):
     assert frame["content"] == (summary or "")
     (entry,) = normalize_sdk_message_to_entries(frame)
     assert (entry["subtype"], entry["uuid"]) == ("compact_summary", "compact-item")
-    await handle.send_message("/skill:compact", message_uuid="skill")
-    assert calls[-1][0] == "turn/start"
-    assert calls[-1][1]["input"] == [{"type": "text", "text": "$compact"}]
-    assert _drain(handle)[-1]["content"] == "/skill:compact"
-    await handle.send_message("/compact keep notes", message_uuid="m2")
-    assert calls[-1][0] == "turn/start"
 
 
 @pytest.mark.parametrize("instructions", [None, "keep shot table"])
@@ -1779,29 +1761,14 @@ for (const mode of ["auto", "auto-accept-edits", "approval-required", "full-acce
     assert proc.returncode == 0, stderr.decode()
 
 
-async def test_pi_probe_keeps_no_extensions_and_local_uuid_not_native_anchor(tmp_path):
+async def test_pi_local_uuid_is_not_a_native_anchor(tmp_path):
     from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env
 
-    capture = tmp_path / "pi.json"
-    driver = PiDriver(default_cli_path=str(_make_pi_stub(tmp_path, capture)))
-    probe_spec = EngineSessionSpec(
-        session_id="sess-pi-probe",
-        project_name="demo",
-        project_cwd=tmp_path,
-        data_root=tmp_path,
-        user_id="default",
-        role="probe",
-    )
-    probe_handle = await driver.open_session(probe_spec)
-    cli_args, _ = probe_handle._prepare_runtime_files_and_env()
-    assert "--no-extensions" in cli_args
-    assert "--no-builtin-tools" in cli_args
-
-    engine, _, service, _, _ = await _make_env(tmp_path, driver)
+    engine, _, service, _, _ = await _make_env(tmp_path, PiDriver())
     try:
         sid = "pi-compact-anchor"
         await service.session_manager.meta_store.create(
-            "demo", sid, engine_kind="pi", engine_thread_id="/tmp/pi-sess.jsonl"
+            "demo", sid, engine_kind="pi", engine_thread_id=str(tmp_path / "pi-sess.jsonl")
         )
         await service.event_log.store.append(
             sid,

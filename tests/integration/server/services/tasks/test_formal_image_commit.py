@@ -24,6 +24,7 @@ from tests.integration.server.services.grid.test_grid_split_service import proje
 from tests.integration.server.services.grid.test_grid_split_service import split_storyboards as split_storyboards
 from tests.integration.server.services.tasks.generation_tasks_support import (
     FakeGenerator,
+    SheetGenerator,
     fake_resolve_ctx,
     mutate_project_json,
     mutate_script_json,
@@ -542,9 +543,9 @@ class TestGenerationTasks:
         from lib.artifacts.visual_artifact_provenance import VisualReference, build_asset_sheet_visual_basis
 
         pm, project_path = seed_real_task_project(tmp_path)
-        fake_generator = FakeGenerator(project_path)
+        generator = SheetGenerator(project_path, b"generated-sheet")
         captured: list[ArtifactBasis] = []
-        original_generate = fake_generator.generate_image_async
+        original_generate = generator.generate_image_async
 
         async def _generate(**kwargs):
             # Mutate disk AFTER prompt freeze and BEFORE commit_formal_output runs.
@@ -555,9 +556,9 @@ class TestGenerationTasks:
             )
             return await original_generate(**kwargs)
 
-        fake_generator.generate_image_async = _generate
+        generator.generate_image_async = _generate
         use_project_manager(monkeypatch, pm)
-        use_generation_context(monkeypatch, fake_resolve_ctx(fake_generator))
+        use_generation_context(monkeypatch, fake_resolve_ctx(generator))
 
         def _register(*_args, **kwargs):
             captured.append(kwargs["basis"])
@@ -565,7 +566,9 @@ class TestGenerationTasks:
 
         monkeypatch.setattr(formal_image_commit, "register_task_current_resource_artifact", _register)
 
-        await generation_tasks.execute_asset_sheet_task("character", "demo", "Alice", {}, task_id="character-task")
+        result = await generation_tasks.execute_asset_sheet_task(
+            "character", "demo", "Alice", {}, task_id="character-task"
+        )
 
         references = (
             VisualReference(
@@ -596,51 +599,10 @@ class TestGenerationTasks:
         )
         assert captured == [expected]
         assert captured[0].digest != latest.digest
-
-    async def test_formal_image_version_records_complete_frozen_basis_evidence(self, tmp_path, monkeypatch):
-        from lib.artifacts.version_manager import VersionManager
-        from lib.artifacts.visual_artifact_provenance import build_asset_sheet_visual_basis
-        from lib.generation.media_generator import task_image_staging_path
-        from lib.project.project_manager import ProjectManager
-
-        pm = ProjectManager(tmp_path / "projects")
-        pm.create_project("demo")
-        pm.create_project_metadata("demo", "Demo", "Anime", "narration")
-        pm.add_character("demo", "Alice", "queued definition")
-        project_path = pm.get_project_path("demo")
-        current = project_path / "characters" / "Alice.png"
-        current.parent.mkdir(parents=True, exist_ok=True)
-        version_manager = VersionManager(project_path)
-
-        class _Generator:
-            versions = version_manager
-
-            async def generate_image_async(self, **kwargs):
-                staged = task_image_staging_path(current, kwargs["task_id"] or "inline-test")
-                version = await stage_and_commit(
-                    kwargs["commit_formal_output"], staged, current, b"generated-sheet", {"aspect_ratio": "16:9"}
-                )
-                return current, version
-
-        use_project_manager(monkeypatch, pm)
-        use_generation_context(monkeypatch, fake_resolve_ctx(_Generator()))
-        skip_artifact_registration(monkeypatch)
-
-        result = await generation_tasks.execute_asset_sheet_task("character", "demo", "Alice", {})
-
         record = next(
             item
-            for item in version_manager.get_versions("characters", "Alice")["versions"]
+            for item in generator.versions.get_versions("characters", "Alice")["versions"]
             if item["version"] == result["version"]
-        )
-        project = pm.load_project("demo")
-        expected = build_asset_sheet_visual_basis(
-            asset_type="character",
-            asset_id="Alice",
-            description="queued definition",
-            style=str(project.get("style") or ""),
-            style_description=str(project.get("style_description") or ""),
-            aspect_ratio="16:9",
         )
         assert ArtifactBasis.from_evidence_dict(record["artifact_image_basis"]) == expected
 

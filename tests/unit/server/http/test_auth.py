@@ -92,16 +92,6 @@ class TestTokenSecretPersistence:
 
 
 class TestCreateAndVerifyToken:
-    def test_create_and_verify_token(self):
-        """创建后验证往返一致"""
-        with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
-            token = auth_module.create_token("admin")
-            payload = auth_module.verify_token(token)
-            assert payload is not None
-            assert payload["sub"] == "admin"
-            assert "iat" in payload
-            assert "exp" in payload
-
     def test_create_token_accepts_a_shorter_expiry(self):
         """内嵌 Agent 可签发短时效会话 JWT，不改变网页登录默认时效。"""
         with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
@@ -109,13 +99,8 @@ class TestCreateAndVerifyToken:
             payload = auth_module.verify_token(token)
 
         assert payload is not None
+        assert payload["sub"] == "embedded-agent"
         assert payload["exp"] - payload["iat"] == 900
-
-    def test_verify_token_invalid(self):
-        """无效 token 返回 None"""
-        with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
-            result = auth_module.verify_token("this-is-not-a-valid-jwt")
-            assert result is None
 
     def test_verify_token_expired(self):
         """过期 token 返回 None"""
@@ -151,18 +136,6 @@ class TestEnsureAuthPassword:
             result = auth_module.ensure_auth_password()
             assert result == "existing-pwd"
 
-    def test_auto_generate_when_empty(self, tmp_path):
-        """AUTH_PASSWORD 为空时自动生成密码并写入 os.environ"""
-        env = os.environ.copy()
-        env.pop("AUTH_PASSWORD", None)
-        env_file = tmp_path / ".env"
-        env_file.write_text("SOME_VAR=value\n")
-        with patch.dict(os.environ, env, clear=True):
-            result = auth_module.ensure_auth_password(env_path=str(env_file))
-            assert len(result) == 16
-            assert result.isalnum()
-            assert os.environ["AUTH_PASSWORD"] == result
-
     def test_writeback_replace_existing_line(self, tmp_path):
         """回写 .env 文件：替换已有 AUTH_PASSWORD= 行"""
         env_file = tmp_path / ".env"
@@ -176,27 +149,32 @@ class TestEnsureAuthPassword:
             assert "SOME_VAR=hello" in content
             assert "OTHER=world" in content
 
-    def test_writeback_append_when_no_line(self, tmp_path):
-        """回写 .env 文件：追加，原文件无 AUTH_PASSWORD 行"""
+    @pytest.mark.parametrize("existing", ["SOME_VAR=hello\n", None])
+    def test_persist_generated_password(self, tmp_path, monkeypatch, existing):
         env_file = tmp_path / ".env"
-        env_file.write_text("SOME_VAR=hello\n")
-        env = os.environ.copy()
-        env.pop("AUTH_PASSWORD", None)
-        with patch.dict(os.environ, env, clear=True):
-            password = auth_module.ensure_auth_password(env_path=str(env_file))
-            content = env_file.read_text()
-            assert f"AUTH_PASSWORD={password}" in content
-            assert "SOME_VAR=hello" in content
+        if existing is not None:
+            env_file.write_text(existing, encoding="utf-8")
+        monkeypatch.delenv("AUTH_ENABLED", raising=False)
+        monkeypatch.delenv("AUTH_PASSWORD", raising=False)
 
-    def test_env_file_not_exist_no_error(self, tmp_path):
-        """.env 文件不存在时不抛异常，并创建新文件"""
+        password = auth_module.ensure_auth_password(env_path=str(env_file))
+
+        assert len(password) == 16
+        assert password.isalnum()
+        assert os.environ["AUTH_PASSWORD"] == password
+        assert env_file.read_text(encoding="utf-8") == f"{existing or ''}AUTH_PASSWORD={password}\n"
+
+    def test_unwritable_env_file_keeps_process_password(self, tmp_path, monkeypatch, caplog):
         env_file = tmp_path / "nonexistent" / ".env"
-        env = os.environ.copy()
-        env.pop("AUTH_PASSWORD", None)
-        with patch.dict(os.environ, env, clear=True):
-            password = auth_module.ensure_auth_password(env_path=str(env_file))
-            assert len(password) == 16
-            assert password.isalnum()
+        monkeypatch.delenv("AUTH_PASSWORD", raising=False)
+
+        password = auth_module.ensure_auth_password(env_path=str(env_file))
+
+        assert len(password) == 16
+        assert password.isalnum()
+        assert os.environ["AUTH_PASSWORD"] == password
+        assert not env_file.exists()
+        assert "自动生成的 AUTH_PASSWORD 未落盘" in caplog.text
 
     def test_env_file_non_utf8_does_not_block_startup(self, tmp_path):
         """历史 .env 用 cp936 / ANSI 等本地编码时，``read_text(encoding="utf-8")``

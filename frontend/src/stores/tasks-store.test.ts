@@ -55,17 +55,12 @@ describe("selectLatestTaskByResource", () => {
       makeTask({ task_id: "old", resource_id: "unit-1", status: "failed", updated_at: "2026-07-16T00:00:00Z" }),
       makeTask({ task_id: "new", resource_id: "unit-1", status: "running", updated_at: "2026-07-16T01:00:00Z" }),
     ];
-    const latest = selectLatestTaskByResource(tasks);
-    expect(latest.get("unit-1")?.task_id).toBe("new");
-    expect(latest.get("unit-1")?.status).toBe("running");
-  });
-
-  it("does not let a stale later-in-array row overwrite a newer one", () => {
-    const tasks = [
-      makeTask({ task_id: "new", resource_id: "unit-1", updated_at: "2026-07-16T02:00:00Z" }),
-      makeTask({ task_id: "old", resource_id: "unit-1", updated_at: "2026-07-16T00:00:00Z" }),
-    ];
-    expect(selectLatestTaskByResource(tasks).get("unit-1")?.task_id).toBe("new");
+    for (const rows of [tasks, [...tasks].reverse()]) {
+      expect(selectLatestTaskByResource(rows).get("unit-1")).toMatchObject({
+        task_id: "new",
+        status: "running",
+      });
+    }
   });
 
   it("filters by projectName and taskType", () => {

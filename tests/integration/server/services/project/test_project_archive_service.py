@@ -333,28 +333,14 @@ class TestProjectArchiveService:
             assert "demo/.hidden/secret.txt" not in names
 
     @pytest.mark.parametrize("scope", ["full", "current"])
-    async def test_edit_timelines_round_trip_through_archive(self, tmp_path, scope):
-        """剪辑时间线是正式内容：随归档导出，导入后原样可读。"""
+    async def test_edit_timeline_and_uploaded_bgm_round_trip_through_archive(self, tmp_path, scope):
+        """剪辑时间线和项目 BGM 在两种归档范围内均可完整往返。"""
         pm = ProjectManager(tmp_path / "projects")
         _create_project(pm)
         timelines = EditTimelineService(pm)
         created = await timelines.create_from_script(
             "demo", episode=1, name="完整版", author=RevisionAuthor(kind="creator")
         )
-        service = ProjectArchiveService(pm)
-
-        archive_path, _ = service.export_project("demo", scope=scope)
-        shutil.rmtree(pm.get_project_path("demo"))
-        service.import_project_archive(archive_path, uploaded_filename="demo.zip")
-
-        imported = await timelines.read("demo", created.timeline.id)
-        assert imported == created
-
-    @pytest.mark.parametrize("scope", ["full", "current"])
-    async def test_uploaded_bgm_round_trips_through_archive_with_a_current_claim(self, tmp_path, scope):
-        """BGM 是按字节登记的项目级产物：文件、登记与产物清单条目都随归档往返，导入后仍是 current。"""
-        pm = ProjectManager(tmp_path / "projects")
-        _create_project(pm)
         track = await BgmLibraryService(pm).upload("demo", filename="主题曲.wav", content=wav_bytes(1.0, tone_hz=330))
         service = ProjectArchiveService(pm)
 
@@ -364,6 +350,7 @@ class TestProjectArchiveService:
         shutil.rmtree(pm.get_project_path("demo"))
         service.import_project_archive(archive_path, uploaded_filename="demo.zip")
 
+        assert await timelines.read("demo", created.timeline.id) == created
         assert await BgmLibraryService(pm).list("demo") == (track,)
         project_dir = pm.get_project_path("demo")
         resolver = ArtifactCurrencyResolver(project_dir)
@@ -514,42 +501,7 @@ class TestProjectArchiveService:
             for member in source.infolist():
                 target.writestr(member, rewrite(member.filename, source.read(member)))
 
-    def test_official_round_trip_preserves_a_stale_asset_claim(self, tmp_path):
-        pm = ProjectManager(tmp_path / "projects")
-        project_dir = _create_project(pm)
-        project = pm.load_project("demo")
-        project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION
-        _write_json(project_dir / "project.json", project)
-        activate_project_manifest(project_dir)
-
-        key = ArtifactKey.asset_sheet("character", "Hero")
-        before = ProjectArtifactManifestAdapter(project_dir).get_entry(key)
-        assert before is not None
-        project = pm.load_project("demo")
-        project["characters"]["Hero"]["description"] = "Changed after generation"
-        _write_json(project_dir / "project.json", project)
-        assert (
-            ArtifactCurrencyResolver(project_dir).compare(key, artifact_path="characters/Hero.png").status
-            is ArtifactStatus.STALE
-        )
-
-        archive_path, _ = ProjectArchiveService(pm).export_project("demo")
-        with zipfile.ZipFile(archive_path) as archive:
-            archive_manifest = json.loads(archive.read(f"demo/{ARCHIVE_MANIFEST_NAME}"))
-            assert archive_manifest["artifact_manifest"]["entries"][key.encode()]["basis_digest"] == before.basis_digest
-            assert not any(name.endswith(f"/{MANIFEST_FILENAME}") for name in archive.namelist())
-        shutil.rmtree(project_dir)
-
-        ProjectArchiveService(pm).import_project_archive(archive_path, uploaded_filename="demo.zip")
-
-        imported_dir = pm.get_project_path("demo")
-        assert ProjectArtifactManifestAdapter(imported_dir).get_entry(key) == before
-        assert (
-            ArtifactCurrencyResolver(imported_dir).compare(key, artifact_path="characters/Hero.png").status
-            is ArtifactStatus.STALE
-        )
-
-    def test_official_round_trip_preserves_a_stale_script_claim(self, tmp_path):
+    def test_official_round_trip_preserves_stale_asset_and_script_claims(self, tmp_path):
         pm = ProjectManager(tmp_path / "projects")
         project_dir = _create_project(pm)
         project = pm.load_project("demo")
@@ -558,41 +510,50 @@ class TestProjectArchiveService:
         _write_text(project_dir / "source" / "episode_1.txt", "原文")
         activate_project_manifest(project_dir)
 
-        key = ArtifactKey.episode_script(1)
-        before = ProjectArtifactManifestAdapter(project_dir).get_entry(key)
-        assert before is not None
-        assert ProjectArtifactManifestAdapter(project_dir).get_entry(key) == before
+        asset_key = ArtifactKey.asset_sheet("character", "Hero")
+        script_key = ArtifactKey.episode_script(1)
+        manifest = ProjectArtifactManifestAdapter(project_dir)
+        asset_claim = manifest.get_entry(asset_key)
+        script_claim = manifest.get_entry(script_key)
+        assert asset_claim is not None
+        assert script_claim is not None
         assert (
-            ArtifactCurrencyResolver(project_dir).compare(key, artifact_path="scripts/episode_1.json").status
+            ArtifactCurrencyResolver(project_dir).compare(script_key, artifact_path="scripts/episode_1.json").status
             is ArtifactStatus.CURRENT
         )
+
         project = pm.load_project("demo")
+        project["characters"]["Hero"]["description"] = "Changed after generation"
+        _write_json(project_dir / "project.json", project)
+        resolver = ArtifactCurrencyResolver(project_dir)
+        assert resolver.compare(asset_key, artifact_path="characters/Hero.png").status is ArtifactStatus.STALE
+
         project["overview"] = {"synopsis": "改写后的项目概述"}
         _write_json(project_dir / "project.json", project)
-        assert (
-            ArtifactCurrencyResolver(project_dir).compare(key, artifact_path="scripts/episode_1.json").status
-            is ArtifactStatus.STALE
-        )
-        archive_path, _ = ProjectArchiveService(pm).export_project("demo")
+        resolver = ArtifactCurrencyResolver(project_dir)
+        assert resolver.compare(script_key, artifact_path="scripts/episode_1.json").status is ArtifactStatus.STALE
+
+        service = ProjectArchiveService(pm)
+        archive_path, _ = service.export_project("demo")
         with zipfile.ZipFile(archive_path) as archive:
-            archive_manifest = json.loads(archive.read(f"demo/{ARCHIVE_MANIFEST_NAME}"))
-            entry = archive_manifest["artifact_manifest"]["entries"][key.encode()]
-            content_digest = hashlib.sha256(archive.read(f"demo/{before.artifact_path}")).hexdigest()
-            assert entry == {
-                "artifact_path": before.artifact_path,
-                "basis_digest": before.basis_digest,
+            entries = json.loads(archive.read(f"demo/{ARCHIVE_MANIFEST_NAME}"))["artifact_manifest"]["entries"]
+            assert entries[asset_key.encode()]["basis_digest"] == asset_claim.basis_digest
+            content_digest = hashlib.sha256(archive.read(f"demo/{script_claim.artifact_path}")).hexdigest()
+            assert entries[script_key.encode()] == {
+                "artifact_path": script_claim.artifact_path,
+                "basis_digest": script_claim.basis_digest,
                 "content_digest": content_digest,
             }
+            assert not any(name.endswith(f"/{MANIFEST_FILENAME}") for name in archive.namelist())
         shutil.rmtree(project_dir)
-
-        ProjectArchiveService(pm).import_project_archive(archive_path, uploaded_filename="demo.zip")
+        service.import_project_archive(archive_path, uploaded_filename="demo.zip")
 
         imported_dir = pm.get_project_path("demo")
-        assert ProjectArtifactManifestAdapter(imported_dir).get_entry(key) == before
-        assert (
-            ArtifactCurrencyResolver(imported_dir).compare(key, artifact_path="scripts/episode_1.json").status
-            is ArtifactStatus.STALE
-        )
+        manifest = ProjectArtifactManifestAdapter(imported_dir)
+        resolver = ArtifactCurrencyResolver(imported_dir)
+        for key, claim in ((asset_key, asset_claim), (script_key, script_claim)):
+            assert manifest.get_entry(key) == claim, key
+            assert resolver.compare(key, artifact_path=claim.artifact_path).status is ArtifactStatus.STALE, key
 
     def test_export_waits_for_a_formal_commit_before_snapshotting(self, tmp_path, monkeypatch):
         import server.services.project.archive.export_pipeline as export_pipeline_module
@@ -1066,17 +1027,21 @@ class TestProjectArchiveService:
         assert memory.read_text(encoding="utf-8") == "index"
         assert not list(pm.projects_dir.glob(".import-*"))
 
-    def test_import_repairs_legacy_narration_payload(self, tmp_path):
+    def test_import_repairs_legacy_narration_and_localizes_diagnostics(self, tmp_path):
         pm = ProjectManager(tmp_path / "projects")
         project_dir = _create_project(pm)
         service = ProjectArchiveService(pm)
         archive_path = tmp_path / "legacy.zip"
         _stage_legacy_narration_archive(pm, project_dir, archive_path)
 
+        def translate_en(key: str, **kwargs: object) -> str:
+            return _(key, locale="en", **kwargs)
+
         result = service.import_project_archive(
             archive_path,
             confirm_report=True,
             uploaded_filename="legacy.zip",
+            translate=translate_en,
         )
 
         imported_project = pm.load_project(result.project_name)
@@ -1091,6 +1056,10 @@ class TestProjectArchiveService:
         assert "clues_in_segment" not in imported_script["segments"][0]
         assert imported_script["segments"][0]["generated_assets"]["video_clip"] == "videos/scene_E1S01_1.mp4"
         assert result.diagnostics["auto_fixed"]
+        rendered = json.dumps(result.diagnostics, ensure_ascii=False)
+        assert "The novel.source_file field is deprecated and was removed" in rendered
+        rendered += json.dumps([warning.render(translate_en) for warning in result.warnings], ensure_ascii=False)
+        assert not re.search(r"[一-鿿]", rendered)
 
     def test_a_current_schema_archive_with_an_unreadable_record_asks_for_confirmation(self, tmp_path):
         """导入激活没能登记的条目也进报告，不分归档的 schema 版本：确认前项目不出现，确认后照常导入。"""
@@ -1256,34 +1225,6 @@ class TestExportScope:
             vid_versions = versions_content["videos"]["E1S01"]["versions"]
             assert len(vid_versions) == 1
             assert vid_versions[0]["version"] == 2
-
-
-class TestArchiveDiagnosticsLocalization:
-    """结构化诊断在传入 translator 时按目标语言成文（成功导入路径含 auto_fixed 家族）。"""
-
-    @staticmethod
-    def _en(key: str, **kwargs: object) -> str:
-        return _(key, locale="en", **kwargs)
-
-    def test_import_success_diagnostics_render_in_target_language(self, tmp_path):
-        pm = ProjectManager(tmp_path / "projects")
-        project_dir = _create_project(pm)
-        service = ProjectArchiveService(pm)
-        archive_path = tmp_path / "legacy.zip"
-        _stage_legacy_narration_archive(pm, project_dir, archive_path)
-
-        result = service.import_project_archive(
-            archive_path,
-            confirm_report=True,
-            uploaded_filename="legacy.zip",
-            translate=self._en,
-        )
-
-        assert result.diagnostics["auto_fixed"]
-        rendered = json.dumps(result.diagnostics, ensure_ascii=False) + json.dumps(
-            [warning.render(self._en) for warning in result.warnings], ensure_ascii=False
-        )
-        assert not re.search(r"[一-鿿]", rendered)
 
 
 def test_claims_the_migration_chain_rekeys_keep_their_archived_content_digests(tmp_path):

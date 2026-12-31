@@ -69,51 +69,6 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     renderedTurnUuids.length = 0;
   });
 
-  it("causes 0 committed MessageRow re-renders during 30 streaming text_delta chunks", async () => {
-    await import("streamdown");
-    useAssistantStore.getState().setEntries(makeConversationEntries(40));
-
-    const view = render(<AgentMessageList />);
-    await act(async () => {
-      await Promise.resolve();
-    });
-
-    // Initial mount rendered all 81 committed turns.
-    expect(renderedTurnUuids).toHaveLength(81);
-    renderedTurnUuids.length = 0;
-
-    act(() => useAssistantStore.getState().setSending(true));
-    let rev = 1;
-    act(() => {
-      useAssistantStore.getState().applyDelta({
-        message_id: "draft-live",
-        delta_type: "block_start",
-        block_index: 0,
-        rev: rev++,
-        block: { type: "text", text: "" },
-      });
-    });
-
-    for (let i = 0; i < 30; i += 1) {
-      act(() => {
-        useAssistantStore.getState().applyDelta({
-          message_id: "draft-live",
-          delta_type: "text_delta",
-          block_index: 0,
-          rev: rev++,
-          text: `片段${i} `,
-        });
-      });
-    }
-
-    // Every single render during streaming belonged ONLY to the draft row — 0 committed MessageRows re-rendered!
-    const committedRerenders = renderedTurnUuids.filter((uuid) => uuid !== "draft-draft-live");
-    expect(committedRerenders).toEqual([]);
-    expect(renderedTurnUuids.length).toBeGreaterThanOrEqual(30);
-    expect(view.container).toHaveTextContent("片段29");
-    view.unmount();
-  });
-
   it("keeps expanded work steps open when the next user message arrives", () => {
     const store = useAssistantStore.getState();
     store.setEntries([
@@ -331,13 +286,16 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
   it("does not re-render StudioAgentPanel or committed MessageRows during streaming deltas", async () => {
     await import("streamdown");
     useAssistantStore.getState().setCurrentSessionId("s-1");
-    useAssistantStore.getState().setEntries(makeConversationEntries(10));
+    useAssistantStore.getState().setEntries(makeConversationEntries(40));
 
     const view = renderAgentPanel();
     await act(async () => {
       await Promise.resolve();
     });
 
+    expect(headerRenders).toBeGreaterThan(0);
+    expect(new Set(renderedTurnUuids).size).toBe(81);
+    act(() => useAssistantStore.getState().setSending(true));
     headerRenders = 0;
     renderedTurnUuids.length = 0;
 
@@ -352,6 +310,7 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
       });
     });
     for (let i = 0; i < 30; i += 1) {
+      const renderedBeforeChunk = renderedTurnUuids.length;
       act(() => {
         useAssistantStore.getState().applyDelta({
           message_id: "draft-panel",
@@ -361,6 +320,7 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
           text: `t${i} `,
         });
       });
+      expect(renderedTurnUuids.slice(renderedBeforeChunk)).toContain("draft-draft-panel");
     }
 
     expect(headerRenders).toBe(0);
