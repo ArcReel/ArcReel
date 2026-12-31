@@ -18,6 +18,7 @@ import { audioPlacements } from "./audio-sync";
 import { EditTimelineMenu } from "./EditTimelineMenu";
 import { EditTracks } from "./EditTracks";
 import { useEditSession, type EditView } from "./edit-session";
+import { PLAYBACK_RATES, type PlaybackRate } from "./playback-rate";
 import { subtitleLayout } from "./subtitle-layout";
 import { formatClock } from "./timeline-format";
 import { buildSubtitleIndex, findActiveSubtitle, findClipIndex } from "./timeline-search";
@@ -433,19 +434,33 @@ function ClipSkipButton({
   );
 }
 
+const speedOptions = PLAYBACK_RATES.map(value => ({ value, label: `${value}x` }));
+
 function Transport({ player }: { player: PreviewPlayer }) {
   const { t } = useTranslation("dashboard");
   return (
-    <div className="@container flex shrink-0 flex-wrap items-center gap-1 border-t px-2 py-1.5 max-md:justify-center max-md:py-1 max-md:[&_button]:size-[44px]">
+    <div className="@container flex shrink-0 flex-wrap items-center gap-1 border-t px-2 py-1.5 max-md:justify-center max-md:py-1 max-md:[&_button:not([role=combobox])]:size-[44px]">
       <ClipSkipButton player={player} direction={-1} />
       <Button size="icon-sm" onClick={player.toggle} disabled={!player.clips.length} aria-label={player.playing ? t("edit_view_pause") : t("edit_view_play")}>
         {player.playing ? <Pause aria-hidden /> : <Play aria-hidden />}
       </Button>
       <ClipSkipButton player={player} direction={1} />
-      <span className="mx-1 font-mono text-xs text-subtle-foreground tabular-nums">
+      <span className="mx-1 font-mono text-xs text-subtle-foreground tabular-nums @max-[360px]:flex @max-[360px]:flex-col @max-[360px]:items-end">
         <PlaybackClock player={player} />{" "}
         <span className="text-muted-foreground">/ {formatClock(player.duration)}</span>
       </span>
+      <Select<PlaybackRate> items={speedOptions} value={player.playbackRate}
+        onValueChange={rate => { if (rate !== null) player.setPlaybackRate(rate); }}>
+        <SelectTrigger size="sm" aria-label={t("edit_view_playback_speed")} title={t("edit_view_playback_speed")}
+          className="w-[72px] gap-1 px-1.5 text-xs tabular-nums max-md:min-h-[44px]">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {speedOptions.map(({ value, label }) => (
+            <SelectItem key={value} value={value} className="tabular-nums max-md:min-h-[44px]">{label}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
       {player.blocked ? <span role="status" className="text-xs text-warn">{t("edit_view_playback_blocked")}</span> : null}
     </div>
   );

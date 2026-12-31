@@ -22,6 +22,8 @@ The timeline contains **Video**, **Narration**, **Subtitles**, and one or more *
 - **Source volume, hold, and transitions.** Select a shot clip on the **Video** track, then use the right **Inspector** to drag the **Volume** slider (`0%` to `100%`) or click **Mute** for the shot's original audio (voiceover shots default to `30%`, and other shots default to `100%`). Set end **Hold** duration and the **Transition** to the next clip in the same panel. Selectable transitions for new cuts are **Hard cut**, **Dissolve**, **Fade through black**, and **Fade through white**.
 - **Fix missing clips and edit shots.** Click the missing-video badge in the toolbar to jump to gaps. If a swapped video is shorter than the clip's out point, the issue list shows the shortfall so you can choose a longer version or trim the out point. Click **Edit prompt** to revise and regenerate the shot. Every clip using that shot receives the new version.
 
+Use the speed menu next to the preview timecode to choose 0.5x, 0.75x, 1x, 1.25x, 1.5x, or 2x. Try 2x to review an episode and switch to 0.5x to check a cut. Your browser remembers the speed when you switch episodes or timelines or reload the page. Changing the preview speed creates no revision and leaves the timing of exported videos and Jianying drafts unchanged.
+
 ### Check the source video and cut points {#trim-ending}
 
 Select a shot clip on the timeline. The top of the inspector shows the source video version and its [media evaluation](./assets-and-storyboard.md#media-evaluation) score when available, such as **92/100**. A version chosen automatically carries the **Auto-picked** badge. The score covers the entire source video and stays the same when you trim a clip.

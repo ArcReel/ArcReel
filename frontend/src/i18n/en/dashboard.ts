@@ -4035,6 +4035,7 @@ export default {
   'edit_view_bgm_upload': 'Upload BGM',
   'edit_view_bgm_upload_failed': 'BGM upload failed: {{message}}',
   'edit_view_buffering': 'Buffering…',
+  'edit_view_playback_speed': 'Playback speed',
   'edit_view_playback_blocked': 'The browser blocked autoplay. Click Play to continue.',
   'edit_view_field_transition': 'Transition',
   'edit_view_field_hold': 'Hold',

@@ -1,6 +1,7 @@
 import { Profiler } from "react";
+import userEvent from "@testing-library/user-event";
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { stubMediaElementPlayback } from "@/test/media-element";
 import type {
@@ -13,10 +14,6 @@ import { EditStageBody } from "./EditStage";
 import { EditTracks } from "./EditTracks";
 import { EditSessionProvider, useEditSession } from "./edit-session";
 import { usePreviewPlayer } from "./usePreviewPlayer";
-
-afterEach(() => {
-  vi.restoreAllMocks();
-});
 
 function setupMediaPlaybackStubs(readyState = 4) {
   const { play, pause } = stubMediaElementPlayback();
@@ -190,6 +187,59 @@ function mockTimelineApi(fixture: ReturnType<typeof buildTimelineFixture>) {
 }
 
 describe("EditStage 60fps playback isolation", () => {
+  it("switches preview speed in place during playback and while paused without editing the timeline", async () => {
+    setupMediaPlaybackStubs();
+    const raf = createManualRaf();
+    const user = userEvent.setup();
+    const fixture = buildTimelineFixture();
+    mockTimelineApi(fixture);
+    const editTimeline = vi.spyOn(API, "editTimeline");
+    const location = { project: "demo", episode: 1, stage: "edit", review: { time: "1.5" } };
+    const context = { location, go: vi.fn() } as unknown as StudioContextValue;
+    const { unmount } = render(
+      <StudioContext.Provider value={context}>
+        <EditSessionProvider episode={1}><EditStageBody /></EditSessionProvider>
+      </StudioContext.Provider>,
+    );
+    const preview = await screen.findByTestId("edit-preview");
+    const speed = screen.getByRole("combobox", { name: "播放速度" });
+    const clock = screen.getByTestId("edit-playback-clock");
+    expect(speed).toHaveTextContent("1x");
+    expect(clock).toHaveTextContent("00:01.5");
+    fireEvent.keyDown(speed, { key: "ArrowDown" });
+    expect((await screen.findAllByRole("option")).map(option => option.textContent)).toEqual([
+      "0.5x", "0.75x", "1x", "1.25x", "1.5x", "2x",
+    ]);
+    await user.click(screen.getByRole("option", { name: "2x" }));
+    expect(speed).toHaveTextContent("2x");
+    raf.tick(500);
+    expect(clock).toHaveTextContent("00:01.5");
+    fireEvent.click(screen.getByRole("button", { name: "播放" }));
+    raf.tick(500);
+    expect(clock).toHaveTextContent("00:02.5");
+    const video = preview.querySelector<HTMLVideoElement>('video[src*="shot_1"]')!;
+    expect(video.paused).toBe(false);
+    fireEvent.keyDown(speed, { key: "ArrowDown" });
+    await user.click(await screen.findByRole("option", { name: "0.5x" }));
+    expect(video.paused).toBe(false);
+    expect(video.playbackRate).toBe(0.5);
+    expect(clock).toHaveTextContent("00:02.5");
+    raf.tick(2000);
+    expect(clock).toHaveTextContent("00:03.5");
+    expect(screen.getByTestId("edit-player-subtitle")).toHaveTextContent("字幕-2");
+    raf.tick();
+    expect(preview.querySelector<HTMLVideoElement>('video[src*="shot_2"]')!.playbackRate).toBe(0.5);
+    fireEvent.click(screen.getByRole("button", { name: "暂停" }));
+    fireEvent.click(screen.getByRole("button", { name: "下一片段" }));
+    expect(clock).toHaveTextContent("00:06.0");
+    expect(preview.querySelector<HTMLVideoElement>('video[src*="shot_3"]')!.playbackRate).toBe(0.5);
+    fireEvent.click(screen.getByRole("button", { name: "上一片段" }));
+    expect(clock).toHaveTextContent("00:03.0");
+    expect(editTimeline).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("edit-draft")).not.toBeInTheDocument();
+    unmount();
+  });
+
   it("moves playhead and clock accurately across playback, pause/resume, scrubbing, and zoom", async () => {
     setupMediaPlaybackStubs();
     const raf = createManualRaf();
@@ -252,6 +302,10 @@ describe("EditStage 60fps playback isolation", () => {
     });
     expect(parsePlayheadX(playhead)).toBeCloseTo(144, 1);
 
+    const user = userEvent.setup();
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "播放速度" }), { key: "ArrowDown" });
+    await user.click(await screen.findByRole("option", { name: "1.5x" }));
+
     // Scrub via ruler to x = 288px => 288 / 96 = 3.0s
     const ruler = screen.getByTestId("edit-ruler");
     const canvas = ruler.closest<HTMLElement>("[style*='--tracks-w']")!;
@@ -269,6 +323,7 @@ describe("EditStage 60fps playback isolation", () => {
   });
 
   it.each([false, true])("waits for the active mobile frame before showing subtitles (image=%s)", async (allImages) => {
+    localStorage.setItem("arcreel.edit.playbackRate", "1.5");
     setupMediaPlaybackStubs(0);
     createManualRaf();
     const fixture = buildTimelineFixture({ clipCount: 2, allImages });
@@ -281,6 +336,7 @@ describe("EditStage 60fps playback isolation", () => {
       </StudioContext.Provider>,
     );
     const preview = await screen.findByTestId("edit-preview");
+    expect(screen.getByRole("combobox", { name: "播放速度" })).toHaveTextContent("1.5x");
     expect(screen.queryByTestId("edit-player-subtitle")).not.toBeInTheDocument();
     const load = (id: number) => {
       const media = preview.querySelector(`[src*="shot_${id}."]`)!;
@@ -499,6 +555,35 @@ describe("EditStage 60fps playback isolation", () => {
     expect(playerRef!.getTime()).toBeCloseTo(4.2, 1);
   });
 
+  it.each([
+    [2, 4],
+    [0.5, 1],
+  ] as const)("advances at %sx through video, missing tails, holds and gaps, stopping at the original end", (rate, elapsed) => {
+    setupMediaPlaybackStubs();
+    const raf = createManualRaf();
+    const { media } = buildTimelineFixture({ clipCount: 1, clipDuration: 12 });
+    Object.assign(media.schedule.clips[0], { source_duration_us: 6e6, missing_us: 2e6, hold_us: 2e6 });
+    const { result } = renderHook(() => usePreviewPlayer(media, (c) => c.video_path, [], () => null));
+    const stage = document.createElement("div");
+    result.current.attachStage(stage);
+    act(() => {
+      result.current.setPlaybackRate(rate);
+      result.current.seek(0);
+      result.current.play();
+    });
+    raf.tick(2000);
+    expect(result.current.t).toBeCloseTo(elapsed);
+    expect(stage.querySelector("video")!.playbackRate).toBe(rate);
+    for (const at of [4, 6, 8]) {
+      act(() => result.current.seek(at));
+      raf.tick(500);
+      expect(result.current.t).toBeCloseTo(at + elapsed / 4);
+    }
+    raf.tick(10000);
+    expect(result.current.t).toBe(12);
+    expect(result.current.playing).toBe(false);
+  });
+
   it.each(["load", "error"])("holds a 200ms image after a seek until %s", (event) => {
     const raf = createManualRaf();
     const { media } = buildTimelineFixture({ clipCount: 10, clipDuration: 0.2, allImages: true });
@@ -506,6 +591,7 @@ describe("EditStage 60fps playback isolation", () => {
     const stage = document.createElement("div");
     result.current.attachStage(stage);
     act(() => {
+      result.current.setPlaybackRate(2);
       result.current.seek(1);
       result.current.play();
     });
@@ -517,7 +603,7 @@ describe("EditStage 60fps playback isolation", () => {
     image.dispatchEvent(new Event(event));
     raf.tick(50);
     expect(result.current.buffering).toBe(false);
-    expect(result.current.t).toBeCloseTo(1.05);
+    expect(result.current.t).toBeCloseTo(1.1);
   });
 
   it("bounds async image preloads and cancels stale requests on seek", async () => {

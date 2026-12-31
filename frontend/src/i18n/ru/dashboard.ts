@@ -4091,6 +4091,7 @@ export default {
   'edit_view_bgm_upload': 'Загрузить BGM',
   'edit_view_bgm_upload_failed': 'Не удалось загрузить BGM: {{message}}',
   'edit_view_buffering': 'Буферизация…',
+  'edit_view_playback_speed': 'Скорость воспроизведения',
   'edit_view_playback_blocked': 'Браузер заблокировал автовоспроизведение. Нажмите «Воспроизвести», чтобы продолжить.',
   'edit_view_field_transition': 'Переход',
   'edit_view_field_hold': 'Стоп-кадр',
