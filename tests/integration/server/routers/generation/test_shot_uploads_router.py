@@ -1,6 +1,7 @@
 """分镜级分镜图/视频上传路由 + 参考单元视频上传端点测试。"""
 
 import asyncio
+import shutil
 from io import BytesIO
 from pathlib import Path
 
@@ -40,8 +41,9 @@ async def _fake_thumbnail(video_path: Path, thumbnail_path: Path):
     return thumbnail_path
 
 
-def _seed_shot_project(tmp_path) -> ProjectManager:
-    pm = ProjectManager(tmp_path / "projects")
+@pytest.fixture(scope="module")
+def shot_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    pm = ProjectManager(tmp_path_factory.mktemp("shot-upload"))
     pm.create_project("demo")
     pm.create_project_metadata("demo", "Demo", "Anime", "narration")
     pm.save_script(
@@ -72,11 +74,17 @@ def _seed_shot_project(tmp_path) -> ProjectManager:
         "episode_1.json",
         validate=False,
     )
-    return pm
+    return pm.data_root
 
 
-def _client(monkeypatch, tmp_path):
-    pm = _seed_shot_project(tmp_path)
+@pytest.fixture
+def shot_project(tmp_path: Path, shot_template: Path) -> ProjectManager:
+    return ProjectManager(shutil.copytree(shot_template, tmp_path / "projects"))
+
+
+@pytest.fixture
+def shot_client(monkeypatch, shot_project):
+    pm = shot_project
     use_project_manager(monkeypatch, pm)
 
     app = FastAPI()
@@ -95,8 +103,8 @@ def _upload(client, kind: str, filename: str, content: bytes, shot_id="E1S01", s
 
 
 class TestShotStoryboardUpload:
-    def test_registration_failure_restores_storyboard_bytes_version_and_metadata(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
+    def test_registration_failure_restores_storyboard_bytes_version_and_metadata(self, monkeypatch, shot_client):
+        client, pm = shot_client
         project_path = pm.get_project_path("demo")
         target = project_path / "storyboards" / "scene_E1S01.png"
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -121,8 +129,8 @@ class TestShotStoryboardUpload:
         assert store.snapshot() == {}
         assert (manifest_path.read_bytes() if manifest_path.exists() else None) == before_manifest
 
-    def test_upload_updates_metadata_versions_and_fingerprints(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
+    def test_upload_updates_metadata_versions_and_fingerprints(self, shot_client):
+        client, pm = shot_client
         with client:
             resp = _upload(client, "storyboard", "board.jpg", _img_bytes("JPEG"))
             assert resp.status_code == 200, resp.text
@@ -147,8 +155,8 @@ class TestShotStoryboardUpload:
         assert info["versions"][0]["prompt"] == ""
         assert info["versions"][0]["original_filename"] == "board.jpg"
 
-    def test_restoring_a_manual_upload_preserves_its_manifest_claim(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
+    def test_restoring_a_manual_upload_preserves_its_manifest_claim(self, shot_client):
+        client, pm = shot_client
         with client:
             first = _upload(client, "storyboard", "first.png", _img_bytes("PNG"))
             second = _upload(client, "storyboard", "second.png", _img_bytes("PNG", size=(16, 16)))
@@ -167,9 +175,9 @@ class TestShotStoryboardUpload:
         )
         assert comparison.status is ArtifactStatus.CURRENT
 
-    def test_upload_backfills_untracked_existing_file(self, tmp_path, monkeypatch):
+    def test_upload_backfills_untracked_existing_file(self, shot_client):
         """磁盘已有旧分镜但无版本记录：上传前补登旧文件，旧字节不丢失。"""
-        client, pm = _client(monkeypatch, tmp_path)
+        client, pm = shot_client
         project_path = pm.get_project_path("demo")
         old = project_path / "storyboards" / "scene_E1S01.png"
         old.parent.mkdir(parents=True, exist_ok=True)
@@ -199,27 +207,27 @@ class TestShotStoryboardUpload:
         assert basis.kind == UPLOADED_STORYBOARD_BASIS_KIND
         assert resolver.compare(key, artifact_path="storyboards/scene_E1S01.png").status is ArtifactStatus.CURRENT
 
-    def test_invalid_image_rejected(self, tmp_path, monkeypatch):
-        client, _ = _client(monkeypatch, tmp_path)
+    def test_invalid_image_rejected(self, shot_client):
+        client, _ = shot_client
         with client:
             resp = _upload(client, "storyboard", "bad.png", b"not-an-image")
             assert resp.status_code == 400
 
-    def test_bad_extension_rejected(self, tmp_path, monkeypatch):
-        client, _ = _client(monkeypatch, tmp_path)
+    def test_bad_extension_rejected(self, shot_client):
+        client, _ = shot_client
         with client:
             resp = _upload(client, "storyboard", "anim.gif", _img_bytes("PNG"))
             assert resp.status_code == 400
 
-    def test_unknown_shot_404(self, tmp_path, monkeypatch):
-        client, _ = _client(monkeypatch, tmp_path)
+    def test_unknown_shot_404(self, shot_client):
+        client, _ = shot_client
         with client:
             resp = _upload(client, "storyboard", "x.png", _img_bytes("PNG"), shot_id="E9S99")
             assert resp.status_code == 404
 
-    def test_reference_script_guarded_404(self, tmp_path, monkeypatch):
+    def test_reference_script_guarded_404(self, shot_client):
         """reference_video 剧本无分镜概念，分镜图/视频自主上传路由一律 404。"""
-        client, pm = _client(monkeypatch, tmp_path)
+        client, pm = shot_client
         pm.save_script(
             "demo",
             {
@@ -238,15 +246,15 @@ class TestShotStoryboardUpload:
             )
             assert resp.status_code == 404
 
-    def test_missing_script_404_does_not_leak_server_path(self, tmp_path, monkeypatch):
-        client, _ = _client(monkeypatch, tmp_path)
+    def test_missing_script_404_does_not_leak_server_path(self, tmp_path, shot_client):
+        client, _ = shot_client
         with client:
             resp = _upload(client, "storyboard", "x.png", _img_bytes("PNG"), script_file="nope.json")
             assert resp.status_code == 404
             assert str(tmp_path) not in resp.json()["detail"]
 
-    def test_missing_project_404_reports_project_not_found(self, tmp_path, monkeypatch):
-        client, _ = _client(monkeypatch, tmp_path)
+    def test_missing_project_404_reports_project_not_found(self, shot_client):
+        client, _ = shot_client
         with client:
             resp = client.post(
                 "/api/v1/projects/nope/shots/E1S01/upload/storyboard?script_file=episode_1.json",
@@ -255,9 +263,9 @@ class TestShotStoryboardUpload:
             assert resp.status_code == 404
             assert resp.json()["detail"] == zh_errors.MESSAGES["project_not_found"].format(name="nope")
 
-    async def test_cancelled_while_staging_leaves_no_staged_file(self, tmp_path, monkeypatch):
+    async def test_cancelled_while_staging_leaves_no_staged_file(self, shot_project, monkeypatch):
         """暂存写盘进行中被取消：等线程写完再传播取消，调用方按登记回收暂存文件。"""
-        pm = _seed_shot_project(tmp_path)
+        pm = shot_project
         use_project_manager(monkeypatch, pm)
         storyboards_dir = pm.get_project_path("demo") / "storyboards"
         storyboards_dir.mkdir(parents=True, exist_ok=True)
@@ -279,8 +287,8 @@ class TestShotStoryboardUpload:
 
 
 class TestShotVideoUpload:
-    def test_claim_registration_failure_restores_every_formal_video_file(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
+    def test_claim_registration_failure_restores_every_formal_video_file(self, monkeypatch, shot_client):
+        client, pm = shot_client
         project_path = pm.get_project_path("demo")
         video = project_path / "videos" / "scene_E1S01.mp4"
         video.parent.mkdir(parents=True, exist_ok=True)
@@ -330,8 +338,8 @@ class TestShotVideoUpload:
         assert not list(video.parent.glob(".*.tmp*"))
         assert not list(thumbnail.parent.glob(".*.tmp*"))
 
-    def test_upload_finalizes_and_clears_stale_video_uri(self, tmp_path, monkeypatch):
-        client, pm = _client(monkeypatch, tmp_path)
+    def test_upload_finalizes_and_clears_stale_video_uri(self, monkeypatch, shot_client):
+        client, pm = shot_client
         pm.update_scene_asset("demo", "episode_1.json", "E1S01", "video_uri", "https://stale-provider-uri")
 
         monkeypatch.setattr(upload_finalize, "extract_video_thumbnail", _fake_thumbnail)
@@ -355,8 +363,8 @@ class TestShotVideoUpload:
         info = vm.get_versions("videos", "E1S01")
         assert info["versions"][0]["source"] == "manual_upload"
 
-    def test_unsupported_video_extensions_are_rejected(self, tmp_path, monkeypatch):
-        client, _ = _client(monkeypatch, tmp_path)
+    def test_unsupported_video_extensions_are_rejected(self, shot_client):
+        client, _ = shot_client
         # WebM cannot be stored as a canonical MP4 usable in Safari or Jianying.
         with client:
             for ext in (".avi", ".webm"):
@@ -366,8 +374,8 @@ class TestShotVideoUpload:
                     ext=ext, allowed=".mp4, .mov, .m4v"
                 )
 
-    def test_oversized_upload_413(self, tmp_path, monkeypatch):
-        client, _ = _client(monkeypatch, tmp_path)
+    def test_oversized_upload_413(self, monkeypatch, shot_client):
+        client, _ = shot_client
         monkeypatch.setattr(upload_finalize, "UPLOAD_VIDEO_MAX_BYTES", 32)
         with client:
             resp = _upload(client, "video", "clip.mp4", b"\x00" * 64)
@@ -411,8 +419,9 @@ class TestSaveUploadedVideoStream:
         assert set(target.parent.iterdir()) == {target, first, second}
 
 
-def _seed_reference_project(tmp_path) -> ProjectManager:
-    pm = ProjectManager(tmp_path / "projects")
+@pytest.fixture(scope="module")
+def reference_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    pm = ProjectManager(tmp_path_factory.mktemp("reference-upload"))
     pm.create_project("demo")
     pm.create_project_metadata("demo", "Demo", "Anime", "narration")
     project = pm.load_project("demo")
@@ -443,11 +452,12 @@ def _seed_reference_project(tmp_path) -> ProjectManager:
         "episode_1.json",
         validate=False,
     )
-    return pm
+    return pm.data_root
 
 
-def _ref_client(monkeypatch, tmp_path):
-    pm = _seed_reference_project(tmp_path)
+@pytest.fixture
+def reference_client(monkeypatch, tmp_path: Path, reference_template: Path):
+    pm = ProjectManager(shutil.copytree(reference_template, tmp_path / "projects"))
     use_project_manager(monkeypatch, pm)
 
     monkeypatch.setattr(upload_finalize, "extract_video_thumbnail", _fake_thumbnail)
@@ -467,8 +477,8 @@ def _upload_unit(client, unit_id="E1U1", filename="clip.mp4", content=b"\x00" * 
 
 
 class TestReferenceUnitVideoUpload:
-    def test_claim_registration_failure_restores_every_formal_video_file(self, tmp_path, monkeypatch):
-        client, pm = _ref_client(monkeypatch, tmp_path)
+    def test_claim_registration_failure_restores_every_formal_video_file(self, monkeypatch, reference_client):
+        client, pm = reference_client
         project_path = pm.get_project_path("demo")
         video = project_path / "reference_videos" / "E1U1.mp4"
         video.parent.mkdir(parents=True, exist_ok=True)
@@ -514,8 +524,8 @@ class TestReferenceUnitVideoUpload:
         assert not list(video.parent.glob(".*.tmp*"))
         assert not list(thumbnail.parent.glob(".*.tmp*"))
 
-    def test_upload_finalizes_unit(self, tmp_path, monkeypatch):
-        client, pm = _ref_client(monkeypatch, tmp_path)
+    def test_upload_finalizes_unit(self, reference_client):
+        client, pm = reference_client
         with client:
             resp = _upload_unit(client)
             assert resp.status_code == 200, resp.text
@@ -535,14 +545,14 @@ class TestReferenceUnitVideoUpload:
         assert info["current_version"] == 1
         assert info["versions"][0]["source"] == "manual_upload"
 
-    def test_unit_not_found_404(self, tmp_path, monkeypatch):
-        client, _ = _ref_client(monkeypatch, tmp_path)
+    def test_unit_not_found_404(self, reference_client):
+        client, _ = reference_client
         with client:
             resp = _upload_unit(client, unit_id="E1U9")
             assert resp.status_code == 404
 
-    def test_non_reference_mode_409(self, tmp_path, monkeypatch):
-        client, pm = _ref_client(monkeypatch, tmp_path)
+    def test_non_reference_mode_409(self, reference_client):
+        client, pm = reference_client
         project = pm.load_project("demo")
         project["generation_mode"] = "storyboard"
         pm.save_project("demo", project)
@@ -550,19 +560,19 @@ class TestReferenceUnitVideoUpload:
             resp = _upload_unit(client)
             assert resp.status_code == 409
 
-    def test_bad_extension_rejected(self, tmp_path, monkeypatch):
-        client, _ = _ref_client(monkeypatch, tmp_path)
+    def test_bad_extension_rejected(self, reference_client):
+        client, _ = reference_client
         with client:
             resp = _upload_unit(client, filename="clip.avi")
             assert resp.status_code == 400
 
-    def test_missing_project_404(self, tmp_path, monkeypatch):
+    def test_missing_project_404(self, reference_client):
         """项目不存在 → 404，不退化成 500。
 
         _load_episode_script 抛出的 NotFoundError 不是 HTTPException 子类，
         端点的 except 阶梯必须同时放行 ApiError，否则被兜底分支吞成 500。
         """
-        client, _ = _ref_client(monkeypatch, tmp_path)
+        client, _ = reference_client
         with client:
             resp = client.post(
                 "/api/v1/projects/nope/reference-videos/episodes/1/units/E1U1/upload-video",
@@ -571,9 +581,9 @@ class TestReferenceUnitVideoUpload:
             assert resp.status_code == 404
             assert resp.json()["detail"] == zh_errors.MESSAGES["project_not_found"].format(name="nope")
 
-    def test_stale_script_binding_404(self, tmp_path, monkeypatch):
+    def test_stale_script_binding_404(self, reference_client):
         """project.json 指向的剧本文件已丢失（stale 绑定）→ 404 而非 500。"""
-        client, pm = _ref_client(monkeypatch, tmp_path)
+        client, pm = reference_client
         project = pm.load_project("demo")
         project["episodes"][0]["script_file"] = "scripts/gone.json"
         pm.save_project("demo", project)

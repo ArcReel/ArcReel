@@ -8,13 +8,10 @@ import unicodedata
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import httpx2
 import pytest
 from fastapi import FastAPI
-from hypothesis import example, given
-from hypothesis import strategies as st
 
 from lib.artifacts.artifact_activation import register_current_resource_artifact
 from lib.artifacts.artifact_currency import resolve_current_artifact_target
@@ -40,10 +37,6 @@ BASE = f"/api/v1/projects/{PROJECT}/generation"
 
 @pytest.fixture
 def board_projects(tmp_path: Path) -> ProjectManager:
-    return _create_projects(tmp_path)
-
-
-def _create_projects(tmp_path: Path) -> ProjectManager:
     manager = ProjectManager(tmp_path / "projects")
     manager.create_project(PROJECT)
     manager.create_project_metadata(PROJECT, "Demo", content_mode="narration")
@@ -161,30 +154,21 @@ async def test_storyboard_preview_lists_targets_skips_and_cost_without_queueing(
     assert all(m["task"]["batch_id"] == batch["batch_id"] for m in batch["members"][:2])
 
 
-@asynccontextmanager
-async def _storyboard_example(example_database):
-    with TemporaryDirectory() as directory, pytest.MonkeyPatch.context() as patch:
-        root = Path(directory)
-        projects = _create_projects(root)
-        async with example_database(root / "queue.sqlite3") as sessions:
-            queue = await _create_queue(sessions, projects)
-            async with _open_board_client(sessions, projects, queue, patch) as client:
-                yield client, projects, queue
-
-
 @pytest.mark.invariant
-@given(first_blocked=st.booleans(), explicit_t2i=st.booleans(), segment_break=st.booleans())
-@example(first_blocked=True, explicit_t2i=False, segment_break=False)
-@example(first_blocked=True, explicit_t2i=True, segment_break=False)
+@pytest.mark.parametrize("first_blocked", [False, True], ids=["admitted", "blocked"])
+@pytest.mark.parametrize("explicit_t2i", [False, True], ids=["default", "explicit"])
+@pytest.mark.parametrize("segment_break", [False, True], ids=["continuous", "break"])
 async def test_storyboard_tasks_are_independent_of_predecessor_admission(
-    example_database, first_blocked, explicit_t2i, segment_break
+    board_projects, file_db_factory, monkeypatch, first_blocked, explicit_t2i, segment_break
 ):
     from lib.config.resolver import ConfigResolver
     from server.agent_toolset.declaration import invoke_declaration
     from server.agent_toolset.media_generation import SUBMIT_GENERATION
     from server.services.runtime import CallerContext, ProjectScope, Services
 
-    async with _storyboard_example(example_database) as (client, projects, queue):
+    projects = board_projects
+    queue = await _create_queue(file_db_factory, projects)
+    async with _open_board_client(file_db_factory, projects, queue, monkeypatch) as client:
         project = projects.load_project(PROJECT)
         first = _segment("E1S05", image_model=project["image_provider_i2i"] if first_blocked else None)
         second = _segment(

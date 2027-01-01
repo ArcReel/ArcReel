@@ -2,6 +2,7 @@
 
 import errno
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -31,14 +32,19 @@ CHARACTERS = "/api/v1/projects/demo/characters"
 TRASH = "/api/v1/projects/demo/trash"
 
 
-@pytest.fixture(params=["json", "sqlite"])
-def asset_pm(tmp_path: Path, request) -> ProjectManager:
-    manager = ProjectManager(tmp_path / "data")
+@pytest.fixture(scope="module", params=["json", "sqlite"])
+def asset_template(tmp_path_factory: pytest.TempPathFactory, request) -> Path:
+    manager = ProjectManager(tmp_path_factory.mktemp("asset-trash"))
     manager.create_project("demo")
     manager.create_project_metadata("demo", "Demo", "Anime", "narration")
     if request.param == "json":
         export_exchange_history(manager.get_project_path("demo"))
-    return manager
+    return manager.data_root
+
+
+@pytest.fixture
+def asset_pm(tmp_path: Path, asset_template: Path) -> ProjectManager:
+    return ProjectManager(shutil.copytree(asset_template, tmp_path / "data"))
 
 
 @pytest.fixture

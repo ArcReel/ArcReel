@@ -8,7 +8,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock
@@ -17,8 +16,6 @@ import portalocker
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from hypothesis import example, given
-from hypothesis import strategies as st
 from sqlalchemy import event, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
@@ -493,51 +490,53 @@ async def _reject_rename_commit(session: AsyncSession) -> None:
 
 
 @pytest.mark.invariant
-@given(builtin=st.booleans(), commit=st.booleans(), blocked=st.sampled_from([None, "first", "second"]))
-@example(builtin=True, commit=True, blocked="second")
-@example(builtin=False, commit=False, blocked="second")
-async def test_model_rename_matches_provider_after_journal_recovery(example_database, builtin, commit, blocked):
-    with TemporaryDirectory() as directory, bind_project_manager(ProjectManager(directory)):
-        async with example_database(Path(directory) / "runtime.db") as sessions:
-            with _open_models_client(sessions) as client:
-                provider = "ark" if builtin else await _create_relay(sessions)
-                _add_user_model(client, provider, "old", "video")
-                old = f"{provider}/old"
-                _seed_model_references(old)
-                pm = get_project_manager()
-                original = {name: pm.load_script(name, "episode_1.json") for name in ("first", "second")}
-                async with sessions() as session:
-                    await ConfigService(session).set_setting("default_video_backend", old)
-                    await session.commit()
-                    if not commit:
-                        await _reject_rename_commit(session)
+@pytest.mark.parametrize("builtin", [True, False], ids=["builtin", "custom"])
+@pytest.mark.parametrize("commit", [True, False], ids=["commit", "rollback"])
+@pytest.mark.parametrize("blocked", [None, "first", "second"], ids=["clean", "block-first", "block-second"])
+async def test_model_rename_matches_provider_after_journal_recovery(
+    tmp_path, file_db_factory, builtin, commit, blocked
+):
+    directory = tmp_path / "data"
+    sessions = file_db_factory
+    with bind_project_manager(ProjectManager(directory)), _open_models_client(sessions) as client:
+        provider = "ark" if builtin else await _create_relay(sessions)
+        _add_user_model(client, provider, "old", "video")
+        old = f"{provider}/old"
+        _seed_model_references(old)
+        pm = get_project_manager()
+        original = {name: pm.load_script(name, "episode_1.json") for name in ("first", "second")}
+        async with sessions() as session:
+            await ConfigService(session).set_setting("default_video_backend", old)
+            await session.commit()
+            if not commit:
+                await _reject_rename_commit(session)
 
-                url = f"/api/v1/providers/{provider}/models/old"
-                with _block_journal_cleanup(sessions.kw["bind"], pm.get_project_path(blocked) if blocked else None):
-                    if commit:
-                        assert client.patch(url, json={"model_id": "new"}).status_code == 200
-                    else:
-                        with pytest.raises((IntegrityError, PermissionError), match=r"FOREIGN KEY|journal unavailable"):
-                            client.patch(url, json={"model_id": "new"})
+        url = f"/api/v1/providers/{provider}/models/old"
+        with _block_journal_cleanup(sessions.kw["bind"], pm.get_project_path(blocked) if blocked else None):
+            if commit:
+                assert client.patch(url, json={"model_id": "new"}).status_code == 200
+            else:
+                with pytest.raises((IntegrityError, PermissionError), match=r"FOREIGN KEY|journal unavailable"):
+                    client.patch(url, json={"model_id": "new"})
 
-                expected = "new" if commit else "old"
-                assert _models(client, provider).keys() & {"old", "new"} == {expected}
-                ref = f"{provider}/{expected}"
-                async with sessions() as session:
-                    assert await ConfigService(session).get_setting("default_video_backend", "") == ref
+        expected = "new" if commit else "old"
+        assert _models(client, provider).keys() & {"old", "new"} == {expected}
+        ref = f"{provider}/{expected}"
+        async with sessions() as session:
+            assert await ConfigService(session).get_setting("default_video_backend", "") == ref
 
-                reopened = ProjectManager(directory)
-                for name, before in original.items():
-                    reopened.update_project(name, lambda data: data.update(title="续写"))
-                    project = reopened.load_project(name)
-                    assert (project["title"], project["video_backend"]) == ("续写", ref)
-                    assert project["model_settings"] == {ref: {"resolution": "720p"}}
-                    script = reopened.load_script(name, "episode_1.json")
-                    assert script["segments"][0]["video_model"] == ref
-                    store = RevisionStore(reopened.get_project_path(name), "script", "1")
-                    assert [r.number for r in store.history()] == ([1, 2] if commit else [1])
-                    assert store.read(1).content == before
-                    assert store.read(2 if commit else 1).content == script
+        reopened = ProjectManager(directory)
+        for name, before in original.items():
+            reopened.update_project(name, lambda data: data.update(title="续写"))
+            project = reopened.load_project(name)
+            assert (project["title"], project["video_backend"]) == ("续写", ref)
+            assert project["model_settings"] == {ref: {"resolution": "720p"}}
+            script = reopened.load_script(name, "episode_1.json")
+            assert script["segments"][0]["video_model"] == ref
+            store = RevisionStore(reopened.get_project_path(name), "script", "1")
+            assert [r.number for r in store.history()] == ([1, 2] if commit else [1])
+            assert store.read(1).content == before
+            assert store.read(2 if commit else 1).content == script
 
 
 @pytest.mark.parametrize("builtin", [True, False])
