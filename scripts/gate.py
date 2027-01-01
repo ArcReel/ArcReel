@@ -118,9 +118,6 @@ BACKEND_TRIGGERS = (
     "uv.lock",
     ".python-version",
     ".gitignore",
-    "frontend/src/i18n/*/dashboard.ts",
-    "frontend/src/i18n/*/events.ts",
-    "frontend/src/types/workflow.ts",
     "frontend/src/data/example-templates/*",
     "frontend/src/test/contracts/*",
 )
@@ -298,6 +295,7 @@ FRONTEND_SOURCES = ("frontend/src/*.ts", "frontend/src/*.tsx")
 FRONTEND_LINT = (*FRONTEND_SOURCES, "frontend/e2e/*.ts", "frontend/e2e/*.mjs")
 FRONTEND_SHARED = (
     "frontend/src/i18n/*",
+    "frontend/src/types/workflow.ts",
     "frontend/src/branding.*",
     "frontend/src/test/*",
     "frontend/src/__mocks__/*",
@@ -843,6 +841,7 @@ def run_domains(
 ) -> int:
     started = time.monotonic()
     ran = []
+    complete = complete.copy()
     cache_dir = _cache_dir()
     cache = cache and not os.environ.get("CI")
     # 定向测试也可能因零命中升级为全量，等所有域的静态检查通过后再选测。
@@ -857,14 +856,19 @@ def run_domains(
             if not steps:
                 print("[gate] 快检跳过 e2e-live", flush=True)
                 continue
+        elif name in FULL_SUITES and name not in complete:
+            steps = _quick_static_steps(name, paths, root)
+            suite = FULL_SUITES[name]
+            if (*steps, suite) == DOMAINS[name] and select_tests(name, paths, root) == [suite]:
+                steps = DOMAINS[name]
+        # 快检可能实际执行完整域。按执行步骤复用，定向选测和部分静态检查仍只记快检。
+        if steps == DOMAINS[name]:
+            complete.add(name)
         ran.append(name)
         keys = _domain_fingerprint(name, root, full=name in complete, paths=paths) if cache else None
         if keys and (key := _cached_pass(cache_dir, keys)):
             print(f"[gate] {name} 输入未变，复用已通过结果（{key[:12]}）", flush=True)
             continue
-        quick = name in FULL_SUITES and name not in complete
-        if quick:
-            steps = _quick_static_steps(name, paths, root)
         checks[name] = []
         deferred = []
         for step in steps:

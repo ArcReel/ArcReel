@@ -214,7 +214,7 @@ jobs:
           suite: backend-${{ matrix.suite }}
 
   postgres-compat:
-    name: postgres-compat (${{ matrix.postgres }})
+    name: postgres-compat (${{ matrix.postgres }}, ${{ matrix.suite }})
     needs: changes
     if: needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
@@ -223,6 +223,8 @@ jobs:
       fail-fast: false
       matrix:
         postgres: ${{ fromJSON(needs.changes.outputs.full == 'true' && '[16,17,18,19]' || '[16]') }}
+        # 普通 PR 给迁移和其余方言测试各自独立的数据库。全版本巡检仍每个版本跑一套。
+        suite: ${{ fromJSON(needs.changes.outputs.full == 'true' && '["all"]' || '["migrations","application"]') }}
     services:
       postgres:
         image: postgres:${{ matrix.postgres }}
@@ -238,6 +240,7 @@ jobs:
         ports:
           - 5432:5432
     env:
+      PG_SUITE: ${{ matrix.suite }}
       DATABASE_URL: postgresql+asyncpg://arcreel:arcreel@localhost:5432/arcreel_test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -257,18 +260,29 @@ jobs:
         run: |
           set -e
           uv run alembic upgrade head
-          uv run alembic upgrade head
-          uv run alembic downgrade base
-          uv run alembic upgrade head
+          if [[ "$PG_SUITE" != application ]]; then
+            uv run alembic upgrade head
+            uv run alembic downgrade base
+            uv run alembic upgrade head
+          fi
 
       - name: Run dialect-sensitive tests against Postgres
-        run: uv run python -m pytest -v -m "uses_db and not sqlite_only" -n 4 --dist loadfile --max-worker-restart=0 --junitxml="$RUNNER_TEMP/junit.xml"
+        run: |
+          migrations=tests/integration/lib/db/migrations
+          case "$PG_SUITE" in
+            migrations) args=("$migrations") ;;
+            application) args=("--ignore=$migrations") ;;
+            all) args=() ;;
+            *) exit 1 ;;
+          esac
+          uv run python -m pytest -v -m "uses_db and not sqlite_only" "${args[@]}" \
+            -n 4 --dist loadfile --max-worker-restart=0 --junitxml="$RUNNER_TEMP/junit.xml"
 
       - uses: ./.github/actions/test-timings
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         continue-on-error: true
         with:
-          suite: postgres-${{ matrix.postgres }}
+          suite: postgres-${{ matrix.postgres }}-${{ matrix.suite }}
 
   frontend-static:
     needs: changes

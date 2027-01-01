@@ -91,7 +91,8 @@ def evidence() -> dict[str, Any]:
         "changes",
         "backend-static",
         *(f"Backend tests ({suite})" for suite in ci_reuse.SUITES),
-        "postgres-compat (16)",
+        "postgres-compat (16, migrations)",
+        "postgres-compat (16, application)",
         "e2e-live",
         "website-checks",
         "ci-required",
@@ -163,7 +164,19 @@ def test_latest_non_cancelled_attempt(evidence: dict[str, Any], conclusion: str,
 
 
 @pytest.mark.parametrize(
-    "case", ["direct", "stacked", "advanced", "tree", "marker", "skipped-job", "skipped-step", "missing-page"]
+    "case",
+    [
+        "direct",
+        "stacked",
+        "advanced",
+        "tree",
+        "marker",
+        "skipped-job",
+        "skipped-step",
+        "missing-page",
+        "missing-pg-migrations",
+        "missing-pg-application",
+    ],
 )
 def test_reject_incomplete_or_mismatched_evidence(evidence: dict[str, Any], case: str) -> None:
     tested = evidence[f"git/commits/{_CHECKOUT}"]
@@ -184,6 +197,10 @@ def test_reject_incomplete_or_mismatched_evidence(evidence: dict[str, Any], case
             jobs["e2e-live"]["conclusion"] = "skipped"
         case "skipped-step":
             jobs["backend-static"]["steps"][1]["conclusion"] = "skipped"
+        case "missing-pg-migrations" | "missing-pg-application":
+            suite = case.removeprefix("missing-pg-")
+            page["jobs"].remove(jobs[f"postgres-compat (16, {suite})"])
+            page["total_count"] -= 1
         case "missing-page":
             page["total_count"] += 1
     assert _verify(evidence, "lib/foo.py") is None

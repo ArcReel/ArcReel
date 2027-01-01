@@ -55,10 +55,7 @@ def test_triggers_only_name_known_domains() -> None:
             "packages/arcreel-catalog-core/src/x.py",
             ["backend", "catalog-core", "e2e-live"],
         ),
-        (
-            "frontend/src/i18n/zh/dashboard.ts",
-            ["backend", "frontend", "e2e-live"],
-        ),
+        ("frontend/src/i18n/zh/dashboard.ts", ["frontend", "e2e-live"]),
         ("frontend/e2e/live/backend.py", ["frontend", "e2e-live"]),
         ("frontend/src/a.tsx", ["frontend", "e2e-live"]),
         (
@@ -91,9 +88,15 @@ def test_select_domains_merges_paths() -> None:
 
 
 def test_shared_request_contract_triggers_backend_in_ci_and_locally() -> None:
-    path = "frontend/src/test/contracts/reference-unit-add-requests.json"
-    assert "backend" in select_domains([path])
-    assert any(fnmatchcase(path, pattern) for pattern in _ci_filters()["backend"])
+    patterns = _ci_filters()["backend"]
+    for path, shared in [
+        ("frontend/src/test/contracts/comfyui-artifact-suffixes.json", True),
+        ("frontend/src/data/example-templates/example.json", True),
+        ("frontend/src/i18n/en/dashboard.ts", False),
+        ("frontend/src/types/workflow.ts", False),
+    ]:
+        assert ("backend" in select_domains([path])) == shared
+        assert any(fnmatchcase(path, pattern) for pattern in patterns) == shared
 
 
 @pytest.mark.parametrize(
@@ -189,7 +192,7 @@ def test_missing_node_modules_reports_install_command(domain, tmp_path, capsys, 
         ("scripts/entry.py", {"backend"}),
         ("agent_runtime_profile/tools/entry.py", {"backend"}),
         ("lib/pkg/__init__.py", {"backend"}),
-        ("frontend/src/types/workflow.ts", {"backend", "frontend"}),
+        ("frontend/src/types/workflow.ts", {"frontend"}),
         ("frontend/src/test/contracts/example.json", {"backend", "frontend"}),
         ("frontend/src/test/setup.ts", {"frontend"}),
         ("frontend/pnpm-lock.yaml", {"frontend"}),
@@ -398,7 +401,7 @@ def test_cold_warm_and_deleted_python_source(tmp_path):
         ("docs/guide.md", True),
         ("frontend/src/App.tsx", True),
         ("frontend/package.json", False),
-        ("frontend/src/i18n/zh/dashboard.ts", False),
+        ("frontend/src/i18n/zh/dashboard.ts", True),
         ("frontend/src/test/contracts/request.json", False),
         ("tests/fixtures/data.json", False),
         ("unknown/input", False),
@@ -776,6 +779,7 @@ def gate_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for path in (
         "server/app.py",
         "frontend/src/types/workflow.ts",
+        "frontend/src/test/contracts/example.json",
         "frontend/src/theme.ts",
         "frontend/pnpm-lock.yaml",
         "scripts/gate.py",
@@ -970,7 +974,8 @@ def test_cache_isolates_domains_except_shared_contract(gate_repo, gate_steps):
     for path, expected in [
         ("server/app.py", ["backend"]),
         ("frontend/src/theme.ts", ["frontend"]),
-        ("frontend/src/types/workflow.ts", domains),
+        ("frontend/src/types/workflow.ts", ["frontend"]),
+        ("frontend/src/test/contracts/example.json", domains),
     ]:
         (gate_repo / path).write_bytes(b"changed")
         gate_steps.clear()
@@ -978,20 +983,39 @@ def test_cache_isolates_domains_except_shared_contract(gate_repo, gate_steps):
         assert {step for step in gate_steps if step.heavy} == {gate.FULL_SUITES[name] for name in expected}
 
 
-def test_quick_pass_depends_on_changed_paths_and_only_full_covers_both_modes(gate_repo, gate_steps):
-    paths = ["frontend/pnpm-lock.yaml"]
+def test_quick_pass_depends_on_changed_paths_and_only_full_covers_both_modes(gate_repo, gate_steps, monkeypatch):
+    def selected(step, root):
+        gate_steps.append(step)
+        return 0, True
+
+    monkeypatch.setattr(gate, "_run_selected", selected)
+    paths = ["frontend/src/theme.ts"]
+    (gate_repo / "frontend/src/theme.test.ts").write_bytes(b"test")
     assert gate.run_domains(["frontend"], paths, set(), gate_repo) == 0
     gate_steps.clear()
     assert gate.run_domains(["frontend"], [*paths, "server/app.py"], set(), gate_repo) == 0
     assert not gate_steps
-    assert gate.run_domains(["frontend"], ["frontend/src/types/workflow.ts"], set(), gate_repo) == 0
-    assert gate.FRONTEND_SUITE in gate_steps
+    assert gate.run_domains(["frontend"], ["frontend/src/theme.test.ts"], set(), gate_repo) == 0
+    assert any("src/theme.test.ts" in step.argv and "vitest" in step.argv for step in gate_steps)
     gate_steps.clear()
     assert gate.run_domains(["frontend"], paths, {"frontend"}, gate_repo) == 0
     assert gate_steps == list(DOMAINS["frontend"])
     gate_steps.clear()
-    assert gate.run_domains(["frontend"], ["frontend/src/theme.ts"], set(), gate_repo) == 0
+    assert gate.run_domains(["frontend"], ["frontend/src/types/workflow.ts"], set(), gate_repo) == 0
     assert not gate_steps
+
+
+def test_shared_edit_reuses_full_checks_but_still_runs_live_before_push(gate_repo, gate_steps):
+    paths = ["server/app.py", "frontend/pnpm-lock.yaml", "desktop/package.json"]
+    (gate_repo / "desktop").mkdir()
+    (gate_repo / "desktop/package.json").write_text("{}")
+    domains = gate.select_domains(paths)
+    assert gate.run_domains(domains, paths, set(), gate_repo) == 0
+    assert [step for step in gate_steps if step.heavy] == [gate.BACKEND_SUITE, gate.FRONTEND_SUITE]
+    assert DOMAINS["desktop"][-1] in gate_steps
+    gate_steps.clear()
+    assert gate.run_domains(domains, paths, set(domains), gate_repo) == 0
+    assert gate_steps == list(DOMAINS["e2e-live"])
 
 
 @pytest.mark.parametrize("bypass", ["--no-cache", "CI"])
