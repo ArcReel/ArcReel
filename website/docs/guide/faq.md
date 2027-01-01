@@ -81,6 +81,10 @@ docker compose up -d --force-recreate
 
 如果「设置 → 供应商与模型 → 默认模型 → 默认决策模型」显示暂无可用模型，请在供应商列表筛选「决策」或打开支持决策通道的内置供应商（Google · AI Studio、Google · Vertex AI、OpenAI、阿里百炼、Agnes）或兼容自定义供应商，点击「添加模型」完成添加并核对输入能力（如有调整再点击「保存」）。完整选型对比与配置步骤见[默认决策模型](./providers.md#decision-model)。
 
+### 每次都要输入 `/` 才能使用创作技能吗？ {#agent-skills-triggering}
+
+不用。Agent 可以根据你的需求自动选择匹配的技能。如果安装了多套风格技能，可以在「项目设置 → 技能」中关闭这部作品用不到的风格。详见[技能自动发现与多风格共存](./agent-engines.md#skill-triggering-and-styles)。
+
 ## 创作流程、任务与恢复 {#workflow-tasks-recovery}
 
 ### 创作类型和生成方式创建后能改吗？ {#change-mode-or-route}

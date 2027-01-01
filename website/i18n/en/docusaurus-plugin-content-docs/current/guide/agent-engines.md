@@ -121,10 +121,18 @@ ArcReel ships with 6 built-in creative skills covering the workflow from scripti
 
 The public mirror [`ArcReel/skills`](https://github.com/ArcReel/skills) distributes all 6 built-in skills plus `setup-arcreel-skills` for external hosts, for 7 skills in total.
 
+### Automatic skill discovery and multiple styles {#skill-triggering-and-styles}
+
+Describe what you need in chat. The Agent can use the names and descriptions of enabled skills to find matches and load their instructions as needed. To choose a skill manually, type `/` in the chat box to open the menu.
+
+You can enable several style skills at once. Give each skill a distinct `name` and specify when to use it in the `description`. For example, one skill might use ink wash for flashbacks and another might use a realistic style for everyday scenes. With both enabled, you can say “Storyboard this flashback in ink wash.”
+
 ### Scope, creation, and sync {#skill-management}
 
-- **Precedence.** When skills share a name, enabled project skills override global skills, which override built-in skills. Skills disabled globally cannot be enabled per project. Manage global skills in **Settings → Agent → Skills** and project skills in **Project Settings → Skills**.
-- **Create and invoke.** Click **New skill**, fill in `name`, `description`, and optional `icon` in `SKILL.md` frontmatter, and write instructions below. Save, then type `/` in chat to inspect and invoke it.
+- **Project skills.** Install skills for a single project under **Project settings → Skills**. You can also turn off global skills here without affecting other projects.
+- **Global skills.** Install skills shared across projects under **Settings → Agent → Skills**. Turning off a version globally disables it for all projects. Individual projects cannot turn that version back on.
+- **Precedence.** When skills share a name, only one enabled version applies. ArcReel uses the project version first, then the global version, then the built-in version.
+- **Create a skill.** Click **New skill**, fill in `name`, `description`, and optionally `icon` in the `SKILL.md` frontmatter, and write the instructions below.
 - **Import, duplicate, and export.** **Import skill** searches skills.sh, fetches a GitHub repository (such as `owner/repo@v1`), or loads `.zip` and `.skill` archives. Packages with `scripts/` can run code, so install only trusted sources. You can duplicate a skill, copy a project skill to global scope, export a ZIP (with plaintext secret checks), or install and share via [Market](./market.md#browse-entries).
 - **CLI sync and backups.** Running `npx skills` in a project directory syncs `skills-lock.json` and `.agents/skills/` when you open the skills list or export a backup. Project backups include project skills and toggles, excluding global skills and unmanaged directories placed manually in `.agents/skills/`.
 

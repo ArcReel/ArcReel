@@ -81,6 +81,10 @@ Decision models call dedicated decision endpoints (**Gemini Decisions**, **Verte
 
 If **Settings → Providers & Models → Default models → Default decision model** shows no available model, filter providers by **Decision** or open a supported built-in provider (Google: AI Studio, Google: Vertex AI, OpenAI, Alibaba Model Studio, or Agnes) or a compatible custom provider, click **Add model**, and verify its input capabilities (click **Save** if you make changes). See [Default decision model](./providers.md#decision-model) for capability comparisons and setup steps.
 
+### Do I need to type `/` every time I use a creative skill? {#agent-skills-triggering}
+
+No. The Agent can automatically select skills that match your request. If you have several style skills installed, turn off the ones you don't need for this project under **Project settings → Skills**. See [Automatic skill discovery and multiple styles](./agent-engines.md#skill-triggering-and-styles).
+
 ## Workflow, tasks, and recovery {#workflow-tasks-recovery}
 
 ### Can I change content mode or generation mode after creating a project? {#change-mode-or-route}
