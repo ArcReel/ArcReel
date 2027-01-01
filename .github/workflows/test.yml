@@ -223,8 +223,8 @@ jobs:
       fail-fast: false
       matrix:
         postgres: ${{ fromJSON(needs.changes.outputs.full == 'true' && '[16,17,18,19]' || '[16]') }}
-        # 普通 PR 给迁移和其余方言测试各自独立的数据库。全版本巡检仍每个版本跑一套。
-        suite: ${{ fromJSON(needs.changes.outputs.full == 'true' && '["all"]' || '["migrations","application"]') }}
+        # 普通 PR 按领域层和其余代码分库并行，避免建表开销集中在同一组。全版本巡检仍每个版本跑一套。
+        suite: ${{ fromJSON(needs.changes.outputs.full == 'true' && '["all"]' || '["lib","application"]') }}
     services:
       postgres:
         image: postgres:${{ matrix.postgres }}
@@ -268,10 +268,10 @@ jobs:
 
       - name: Run dialect-sensitive tests against Postgres
         run: |
-          migrations=tests/integration/lib/db/migrations
+          lib_tests=tests/integration/lib
           case "$PG_SUITE" in
-            migrations) args=("$migrations") ;;
-            application) args=("--ignore=$migrations") ;;
+            lib) args=("$lib_tests") ;;
+            application) args=("--ignore=$lib_tests") ;;
             all) args=() ;;
             *) exit 1 ;;
           esac

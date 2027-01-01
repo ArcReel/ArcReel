@@ -51,7 +51,7 @@ def required_jobs(domains: dict[str, str]) -> set[str]:
     display_names = {
         "backend-tests": [f"Backend tests ({suite})" for suite in SUITES],
         "e2e-live": ["e2e-live (1/2)", "e2e-live (2/2)"],
-        "postgres-compat": ["postgres-compat (16, migrations)", "postgres-compat (16, application)"],
+        "postgres-compat": ["postgres-compat (16, lib)", "postgres-compat (16, application)"],
     }
     names = {"ci-required"}
     for job in required_job_ids(domains):
