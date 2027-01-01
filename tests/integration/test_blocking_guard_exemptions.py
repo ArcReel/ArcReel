@@ -32,6 +32,12 @@ async def test_offloaded_read(tmp_path):
 
 def _make_session_dir(root: Path, exemptions: dict[str, str]) -> Path:
     write_probe(root, samples=_SAMPLES, tests=_PROBE, exemptions=exemptions)
+    # 这个临时项目只读写文本文件，无需为每个独立 pytest 会话加载产物清单和版本管理器。
+    # 只替换子进程内的项目锁注册，真实文件拦截和豁免结算照常运行。锁规则由 test_blocking_guard 覆盖。
+    (root / "conftest.py").write_text(
+        "from tests import blocking_guard\nblocking_guard._lock_rules = lambda restore: []\n",
+        encoding="utf-8",
+    )
     return root
 
 
