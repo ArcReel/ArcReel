@@ -262,7 +262,7 @@ def ensure_auth_password(env_path: str | None = None) -> str:
     """确保 AUTH_PASSWORD 已设置
 
     如果 AUTH_PASSWORD 环境变量为空，自动生成密码，写入环境变量，
-    回写到 .env 文件，并用 logger.warning 输出到控制台。
+    回写到 .env 文件。日志只提示密码位置。
 
     ``AUTH_ENABLED=false`` 时整个步骤跳过（不生成、不回写）。
 
@@ -284,42 +284,33 @@ def ensure_auth_password(env_path: str | None = None) -> str:
     if env_path is None:
         env_path = str(PROJECT_ROOT / ".env")
 
-    env_file = Path(env_path)
-    persisted = False
     try:
-        if env_file.exists():
+        # Docker 可能单独挂载 .env，必须原地更新并保留 inode。
+        fd = os.open(env_path, os.O_RDWR | os.O_CREAT, 0o600)
+        with os.fdopen(fd, "r+", encoding="utf-8") as env_file:
             try:
-                lines = env_file.read_text(encoding="utf-8").splitlines()
+                lines = env_file.read().splitlines()
             except UnicodeDecodeError:
-                # 历史 .env 可能用 cp936 / ANSI 等本地编码（早期 Windows 用户写过中文注释/值）；
-                # 不强制覆写以免丢失用户内容，仅 log 并跳过自动回写。
-                # 进程内 password 已 set 到 os.environ，本次启动仍可用，只是不持久化。
                 logger.warning(
                     "无法以 UTF-8 解码 %s，跳过 AUTH_PASSWORD 自动回写；"
                     "请将该文件转存为 UTF-8 后重启以持久化生成的密码",
                     env_path,
                 )
                 return password
-            new_lines = []
-            found = False
-            for line in lines:
-                if not found and line.strip().startswith("AUTH_PASSWORD="):
-                    new_lines.append(f"AUTH_PASSWORD={password}")
-                    found = True
-                else:
-                    new_lines.append(line)
-            if not found:
-                new_lines.append(f"AUTH_PASSWORD={password}")
-            new_content = "\n".join(new_lines) + "\n"
-            # 使用原地写入（truncate + write）保留 inode，兼容 Docker bind mount
-            with open(env_file, "r+", encoding="utf-8") as f:
-                f.seek(0)
-                f.write(new_content)
-                f.truncate()
-            persisted = True
-        else:
-            env_file.write_text(f"AUTH_PASSWORD={password}\n", encoding="utf-8")
-            persisted = True
+
+            entry = f"AUTH_PASSWORD={password}"
+            for index, line in enumerate(lines):
+                if line.strip().startswith("AUTH_PASSWORD="):
+                    lines[index] = entry
+                    break
+            else:
+                lines.append(entry)
+
+            if os.name == "posix" and os.fstat(fd).st_mode & 0o077:
+                os.fchmod(fd, 0o600)
+            env_file.seek(0)
+            env_file.write("\n".join(lines) + "\n")
+            env_file.truncate()
     except OSError:
         logger.warning(
             "无法写入 .env 文件 %s，自动生成的 AUTH_PASSWORD 未落盘；"
@@ -327,7 +318,7 @@ def ensure_auth_password(env_path: str | None = None) -> str:
             env_path,
         )
 
-    if persisted:
+    else:
         logger.warning("已自动生成认证密码，请查看 .env 文件中的 AUTH_PASSWORD 字段")
     return password
 

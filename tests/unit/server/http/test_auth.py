@@ -162,11 +162,14 @@ class TestEnsureAuthPassword:
         env_file = tmp_path / ".env"
         if initial is not None:
             env_file.write_text(initial, encoding="utf-8")
+            env_file.chmod(0o644)
         password = auth_module.ensure_auth_password(env_path=str(env_file))
         assert len(password) == 16
         assert password.isalnum()
         assert os.environ["AUTH_PASSWORD"] == password
         assert env_file.read_text(encoding="utf-8") == expected.format(password)
+        if os.name == "posix":
+            assert env_file.stat().st_mode & 0o777 == 0o600
 
     def test_missing_parent_does_not_block_startup(self, tmp_path):
         env_file = tmp_path / "nonexistent" / ".env"
