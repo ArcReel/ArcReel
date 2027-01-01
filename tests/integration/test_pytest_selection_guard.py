@@ -1,10 +1,7 @@
-"""定向测试选择含不存在的路径时，根 conftest 在收集前报用法错误。
+"""无效选择应在启动 worker 之前就返回退出码 4，并指出具体的错误选择器。
 
-不带 -n 时 pytest 自带「file or directory not found」；xdist 下 controller 只汇总 worker
-结果，缺失路径与同批真实文件一起被丢，只剩「no tests ran」与退出码 5。两种模式都要
-以退出码 4 与明确的错误行终止，真实文件也不得被静默跑过。``--pyargs`` 下位置参数按
-模块名判定，存在的模块照常收集，缺失的模块、``consider_namespace_packages`` 关闭时的
-namespace package，以及 ``::`` 之前为空的选择（如 ``::test_x``）同样在收集前报错。
+即使 xdist 能将 worker 的用法错误传回控制进程，等到启动后报错仍会重复加载整个项目。
+用实际根配置验证入口和启动时机，其余组合单独加载选择插件验证 pytest 参数语义。
 """
 
 import os
@@ -24,18 +21,15 @@ _NAMESPACE_PKG = "arcreel_guard_ns_pkg"
 _USAGE_ERROR_EXIT = 4
 
 
-def _run_pytest(*args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+def _run_pytest(
+    *args: str, env: dict[str, str] | None = None, root_config: bool = False
+) -> subprocess.CompletedProcess[str]:
     # 子进程只加载根配置声明与普通、xdist 两种选择模式需要的插件。
     child_env = os.environ.copy()
     child_env.update(env or {})
     child_env.pop("PYTEST_ADDOPTS", None)
     child_env.pop("PYTEST_PLUGINS", None)
-    # 保留根配置的收集正例和 xdist 缺失路径反例。其余选择只需真实解析器、xdist 和选择插件。
-    plugins = (
-        []
-        if "--collect-only" in args or ("-n" in args and _MISSING in args)
-        else ["--noconftest", "-p", "tests.pytest_selection"]
-    )
+    plugins = [] if root_config else ["--noconftest", "-p", "tests.pytest_selection"]
     return subprocess.run(
         [
             sys.executable,
@@ -63,7 +57,7 @@ def _run_pytest(*args: str, env: dict[str, str] | None = None) -> subprocess.Com
 
 
 def test_pyargs_existing_module_is_collected():
-    completed = _run_pytest("--pyargs", _EXISTING_MODULE, "--collect-only")
+    completed = _run_pytest("--pyargs", _EXISTING_MODULE, "--collect-only", root_config=True)
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
     assert f"{_EXISTING}::test_video_backend_contract_first_import_stays_light" in completed.stdout.splitlines()
@@ -84,8 +78,24 @@ def _assert_rejected(completed: subprocess.CompletedProcess[str], selector: str)
         (("--pyargs", _EXISTING_MODULE), _MISSING_MODULE),
     ],
 )
-def test_invalid_selection_fails_before_collection(dist_args: tuple[str, ...], args: tuple[str, ...], selector: str):
-    _assert_rejected(_run_pytest(*dist_args, *args, selector), selector)
+def test_invalid_selection_fails_before_collection(
+    dist_args: tuple[str, ...], args: tuple[str, ...], selector: str, tmp_path
+):
+    if dist_args and selector == _MISSING:
+        probe = tmp_path / "worker_probe.py"
+        probe.write_text(
+            "from pathlib import Path\n"
+            "def pytest_xdist_setupnodes():\n"
+            "    Path(__file__).with_suffix('.started').touch()\n",
+            encoding="utf-8",
+        )
+        completed = _run_pytest(
+            "-p", "worker_probe", *dist_args, *args, selector, env={"PYTHONPATH": str(tmp_path)}, root_config=True
+        )
+        _assert_rejected(completed, selector)
+        assert not probe.with_suffix(".started").exists()
+    else:
+        _assert_rejected(_run_pytest(*dist_args, *args, selector), selector)
 
 
 @pytest.mark.parametrize("dist_args", [(), ("-n", "2", "--dist", "loadfile")], ids=["plain", "xdist"])

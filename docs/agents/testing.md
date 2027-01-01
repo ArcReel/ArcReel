@@ -29,6 +29,8 @@
 
 测试只断言框架默认值、类型已经排除的输入、内部调用次数或废弃界面仍未出现时，先查清它曾保护的行为。权限拒绝、重复扣费、敏感数据外泄等负向契约必须保留。差分测试要有独立预期或真实的另一条实现路径，两个入口共用的错误需要金样本或业务断言来发现。
 
+同一功能跨层时，可把不需要外部状态的输入组合放进单元测试。例如[参考视频请求投影](../../tests/unit/lib/script/reference_video/test_reference_unit_request_projection.py)用内存中的模型能力和资产状态判断时长、计费及失败原因，[资产集成测试](../../tests/integration/lib/script/reference_video/test_reference_unit_request_projection.py)只在需要真实文件、清单认领与读侧一致性时创建项目。对所有路由都必须满足的约束，保留每个方法和路径的真实请求。只有在预期请求都应在写入前被拒绝时，才考虑在单条测试中串行复用隔离客户端和数据库。
+
 ## 反馈时间与每月审查
 
 用同一台机器、同一组改动路径和相同的缓存状态比较。分别记录开发快检、推送前完整闸门和 PR 全部工作流的等待时间。把冷启动、排队与缓存命中分列，完整闸门计入构建和申请锁的时间。普通改动的热启动目标为定向测试 P90 不超过 15 秒、快检 P90 不超过 30 秒。PR 首次运行的等待目标为 P50 不超过 5 分钟、P90 不超过 8 分钟。超过目标时优先查最后结束的工作流、最慢作业和排队时间。
@@ -71,7 +73,8 @@
 ## Worktree 与测试数据
 
 - 新 worktree 在根目录执行 `uv sync`，在 `frontend/` 和 `website/` 各自执行 `pnpm install --frozen-lockfile`。新建 worktree 不会整拷 `projects/` 数据目录；自动化测试与 `scripts/local_instance.py` 均使用独立临时数据目录。若需在独立 worktree 中手工调试真实项目，先停止正在写入原目录的后端实例，复制一份独占的数据目录副本并通过 `ARCREEL_DATA_DIR` 指定，不可让多个实例直接共用主检出的默认数据根，以免共用 SQLite 文件并引发启动迁移冲突。
-- `scripts/gate.py --changed` 在本地缺少 `.testmondata` 时优先复用当前 `merge-base` 的种子。未命中时，沿第一父提交链从近到远查找最近的种子（含 `merge-base` 在内最多 64 个提交）。找不到种子或无法读取 Git 历史时，回退到冷启动全量采集。
+- `scripts/gate.py --changed` 在本地缺少 `.testmondata` 时优先复用当前 `merge-base` 的种子。未命中时，沿第一父提交链从近到远查找最近的种子（含 `merge-base` 在内最多 64 个提交）。找不到种子时，普通 `lib/` 和 `server/` Python 模块先按下述规则选测。
+- 本地没有索引和可复用种子时，若每个改动模块都被测试文件在顶层直接导入，快检合并运行这些文件和显式改动的测试。它不建立部分索引，不能覆盖间接依赖、动态导入和子进程。改动这些边界时应额外点名消费方用例。任何模块没有直接测试、测试文件扫描失败或不适合发布种子时，仍全量采集。共享输入、删除文件与未知路径沿用完整检查。推送前必须执行 `--changed --full`，CI 不采用直接导入选测。
 - 共享目录默认为 `~/.cache/arcreel/testmon-seeds/`，可用 `ARCREEL_TESTMON_SEED_DIR` 覆盖。普通 Python 源码触发的冷启动全量采集通过后，门禁通过 SQLite 在线备份和原子替换按 `merge-base` 发布种子，保留最近 8 份。随同修改文档或普通前端源码不影响发布。`--full`、共享边界或配置与数据文件改动不发布种子。
 - 根 [conftest](../../tests/conftest.py) 设置 `PYTHON_DOTENV_DISABLED=1`，测试环境无需空 `.env`。涉及 `local_port` 的用例需在允许绑定本地回环端口的环境运行。
 - 进入真实应用 lifespan 的测试（包括以 `with TestClient(app)` 启动应用的 fixture）可显式依赖 `app_lifespan_stubs`，将官方目录同步、素材入库、远端素材维护和会话 MCP 回环替换为空任务。
