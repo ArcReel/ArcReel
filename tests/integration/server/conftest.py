@@ -6,14 +6,11 @@ import re
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from lib.generation.generation_queue import GenerationQueue
 from lib.project.project_change_hints import register_project_change_batch_listener
 from lib.project.project_manager import ProjectManager
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
@@ -25,13 +22,12 @@ from lib.script.item_ids import (
     raise_item_id_high_water,
 )
 from lib.script.script_skeleton import SKELETONS
-from server.http.auth import CurrentUserInfo, get_current_user
-from server.http.error_handlers import register_error_handlers
-from server.routers.assets import assets
-from server.routers.system import usage
-from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import bind_session_factory
-from tests.integration.server.agent_tool_support import CLAIMED_BASIS_DIGEST, ToolHarness, fake_caps_resolver
+
+if TYPE_CHECKING:
+    from fastapi import APIRouter, FastAPI
+
+    from tests.integration.server.agent_tool_support import ToolHarness
 
 
 @pytest.fixture
@@ -63,6 +59,9 @@ def _atomic_write_text(path: Path, text: str) -> None:
         if tmp_path is not None:
             with contextlib.suppress(OSError):
                 tmp_path.unlink()
+
+
+_CLAIMED_BASIS_DIGEST = "sha256-v1:" + "a" * 64
 
 
 class FakePM:
@@ -202,7 +201,7 @@ class FakePM:
                 continue
             manifest.register_entry_transactionally(
                 key,
-                ArtifactManifestEntry(artifact_path=artifact_path, basis_digest=CLAIMED_BASIS_DIGEST),
+                ArtifactManifestEntry(artifact_path=artifact_path, basis_digest=_CLAIMED_BASIS_DIGEST),
             )
 
     def load_project(self, _name: str) -> dict[str, Any]:
@@ -235,37 +234,51 @@ class FakePM:
         return issued
 
 
+def _router_app(router: APIRouter) -> FastAPI:
+    from fastapi import FastAPI
+
+    from server.http.error_handlers import register_error_handlers
+    from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
+
+    app = FastAPI()
+    register_error_handlers(app)
+    override_auth(app)
+    app.include_router(router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    return app
+
+
 @pytest.fixture
 def assets_env(db_factory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """全局资产库路由的测试客户端（``client``）与指向 ``tmp_path/projects`` 的 ``ProjectManager``（``pm``）。"""
 
+    from fastapi.testclient import TestClient
+
+    from server.routers.assets import assets
+
     pm = ProjectManager(tmp_path / "projects")
     bind_session_factory(monkeypatch, db_factory)
     monkeypatch.setattr(assets, "get_project_manager", lambda: pm)
-    app = FastAPI()
-    register_error_handlers(app)
-    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-    app.include_router(assets.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return {"client": TestClient(app), "pm": pm}
+    return {"client": TestClient(_router_app(assets.router)), "pm": pm}
 
 
 @pytest.fixture
 def usage_app(monkeypatch: pytest.MonkeyPatch) -> Callable[[async_sessionmaker[AsyncSession]], FastAPI]:
     """使用记录路由的应用工厂：路由按传入的 session factory 读库，以管理员身份免鉴权。"""
 
+    from server.routers.system import usage
+
     def build(session_factory: async_sessionmaker[AsyncSession]) -> FastAPI:
         bind_session_factory(monkeypatch, session_factory)
-        app = FastAPI()
-        register_error_handlers(app)
-        app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-        app.include_router(usage.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-        return app
+        return _router_app(usage.router)
 
     return build
 
 
 @pytest.fixture
 def fake_ctx(tmp_path: Path, concurrent_session_factory, monkeypatch: pytest.MonkeyPatch) -> ToolHarness:
+    from lib.generation.generation_queue import GenerationQueue
+    from tests.integration.server.agent_tool_support import ToolHarness, fake_caps_resolver
+
     bind_session_factory(monkeypatch, concurrent_session_factory)
     project_dir = tmp_path / "projects" / "demo"
     project_dir.mkdir(parents=True)
@@ -296,6 +309,7 @@ def active_episode_tasks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any
 
     from lib.db.base import Base, utc_now
     from lib.db.models.task import Task
+    from lib.generation.generation_queue import GenerationQueue
     from server.routers.episodes import episode_management
 
     db_path = tmp_path / "active_episode_tasks.sqlite3"

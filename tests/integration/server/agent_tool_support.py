@@ -5,11 +5,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from typing import Any, Literal, overload
-
-import httpx2
-from mcp.client import Client
-from mcp.client.streamable_http import streamable_http_client
+from typing import TYPE_CHECKING, Any, Literal, overload
 
 from lib.config.resolver import ConfigResolver
 from lib.db import async_session_factory
@@ -20,16 +16,8 @@ from lib.generation.generation_result import (
     GenerationBatchResult,
 )
 from lib.project.project_manager import ProjectManager
-from server.agent_runtime.authorization import SessionPermissions
 from server.agent_runtime.driver import ApprovalRequest, ApprovalResolution
 from server.agent_toolset.declaration import AgentToolDeclaration, ToolDeclaration, invoke_declaration
-from server.agent_toolset.toolset import AGENT_TOOLSET
-from server.mcp.session_mcp import (
-    SESSION_MCP_PATH,
-    SessionMCPHost,
-    SessionMCPTokenGrant,
-    SessionMCPTokenRegistry,
-)
 from server.services.runtime import (
     BatchWaiter,
     CallerContext,
@@ -39,6 +27,12 @@ from server.services.runtime import (
 )
 from tests.factories import make_video_request_facts
 from tests.fakes import FakeConfigResolver
+
+if TYPE_CHECKING:
+    from mcp.client import Client
+
+    from server.agent_runtime.authorization import SessionPermissions
+    from server.mcp.session_mcp import SessionMCPTokenGrant
 
 
 def read_generation_result(out: dict[str, Any] | ToolOutcome[Any]) -> GenerationBatchResult:
@@ -131,6 +125,8 @@ async def run_declared_tool(
     """
 
     if isinstance(declaration, str):
+        from server.agent_toolset.toolset import AGENT_TOOLSET
+
         found = next(item for item in AGENT_TOOLSET if item.name == declaration)
         assert isinstance(found, ToolDeclaration), f"{declaration} 不作用于项目"
         declaration = found
@@ -156,9 +152,6 @@ async def run_generate_videos(
         {"episode_id": target.get("episode_id", 1), "target": "videos", "unit_ids": target.get("ids"), **arguments},
         batch_waiter=batch_waiter,
     )
-
-
-CLAIMED_BASIS_DIGEST = "sha256-v1:" + "a" * 64
 
 
 def fake_reference_projection(slot_for=None):
@@ -256,6 +249,12 @@ async def session_mcp_client(
     services_factory: Callable[[SessionMCPTokenGrant], Services] | None = None,
 ) -> AsyncGenerator[Client]:
     """Open an authenticated in-process MCP client against the real ``SessionMCPHost``."""
+    import httpx2
+    from mcp.client import Client
+    from mcp.client.streamable_http import streamable_http_client
+
+    from server.mcp.session_mcp import SESSION_MCP_PATH, SessionMCPHost, SessionMCPTokenRegistry
+
     registry = SessionMCPTokenRegistry()
     host_kwargs: dict[str, Any] = {"registry": registry, "services_factory": services_factory}
     if declarations is not None:
