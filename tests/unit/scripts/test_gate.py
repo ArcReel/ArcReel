@@ -656,6 +656,52 @@ def test_package_source_uses_testmon_but_shared_files_run_full_suite(tmp_path):
     assert gate.select_tests("backend", [source, shared], tmp_path) == [gate.BACKEND_SUITE]
 
 
+def test_local_catalog_quick_check_keeps_edited_tests_and_full_gate(commands, monkeypatch):
+    monkeypatch.delenv("CI", raising=False)
+    paths = ["lib/i18n/en/errors.py", "lib/i18n/zh/errors.py", "tests/unit/lib/i18n/test_capability_failure_codes.py"]
+    assert gate.run_domains(["backend"], paths, set(), cache=False) == 0
+    assert (*gate.BACKEND_TYPECHECK.argv, *paths) in commands
+    (selected,) = [cmd for cmd in commands if cmd[: len(gate.PYTEST)] == gate.PYTEST]
+    assert "tests/unit/lib/i18n/test_definition_message_keys.py" in selected
+    assert selected.count(paths[-1]) == 1
+    assert "tests/integration/server/http/test_i18n.py" in selected
+    commands.clear()
+    assert gate.run_domains(["backend"], paths, {"backend"}, cache=False) == 0
+    assert gate.BACKEND_SUITE.argv in commands
+    assert gate.BACKEND_TYPECHECK.argv in commands
+    monkeypatch.setenv("CI", "true")
+    assert gate.select_tests("backend", paths) == [gate.BACKEND_SUITE]
+
+
+def test_catalog_change_preserves_source_selection_and_shared_fallback(tmp_path, monkeypatch):
+    monkeypatch.delenv("CI", raising=False)
+    table = "lib/i18n/en/errors.py"
+    ordinary = "server/ordinary.py"
+    for path in (table, ordinary, *gate.CATALOG_TESTS):
+        file = tmp_path / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.touch()
+    (tmp_path / table).write_text('MESSAGES = {"key": "hello"}')
+    paths = [table, ordinary]
+    (cold,) = gate.select_tests("backend", paths, tmp_path)
+    assert cold.heavy
+    assert not cold.publish_testmon_seed
+    (tmp_path / ".testmondata").touch()
+    indexed, explicit = gate.select_tests("backend", paths, tmp_path)
+    assert indexed.testmon_sources == (ordinary,)
+    assert "tests/unit/lib/i18n/test_definition_message_keys.py" in explicit.argv
+    for extra in ("lib/i18n/__init__.py", "lib/i18n/en/new.py", "lib/db/session.py"):
+        file = tmp_path / extra
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text('MESSAGES = {"key": "hello"}')
+        assert gate.select_tests("backend", [*paths, extra], tmp_path) == [gate.BACKEND_SUITE]
+    for source in ("MESSAGES = load()", "MESSAGES = {}\nimport sys", "MESSAGES = {"):
+        (tmp_path / table).write_text(source)
+        assert gate.select_tests("backend", paths, tmp_path) == [gate.BACKEND_SUITE]
+    (tmp_path / table).unlink()
+    assert gate.select_tests("backend", paths, tmp_path) == [gate.BACKEND_SUITE]
+
+
 def test_quick_typecheck_covers_changed_sources_and_tests(commands):
     paths = ["lib/infra/content_digest.py", "tests/unit/scripts/test_gate.py"]
     assert gate.run_domains(["backend"], paths, set()) == 0

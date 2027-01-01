@@ -11,11 +11,13 @@ ARCREEL_TESTMON_SEED_DIR 可覆盖增量测试种子缓存目录。
 """
 
 import argparse
+import ast
 import contextlib
 import fnmatch
 import hashlib
 import math
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -310,6 +312,54 @@ def _only_live_specs(paths: list[str], root: Path) -> bool:
     )
 
 
+CATALOG_TESTS = (
+    "tests/unit/lib/i18n/test_definition_message_keys.py",
+    "tests/unit/lib/i18n/test_capability_failure_codes.py",
+    "tests/unit/lib/generation/test_task_failure.py",
+    "tests/integration/server/http/test_i18n.py",
+)
+
+
+def _is_message_table(path: str, root: Path) -> bool:
+    """本地快检只识别已登记的纯消息表，允许文档字符串和复用的常量文案。"""
+    if os.environ.get("CI") or not re.fullmatch(
+        r"lib/i18n/(en|zh|vi|ru)/(assets|errors|events|providers|system|templates|validation)\.py", path
+    ):
+        return False
+    if not all((root / test).is_file() for test in CATALOG_TESTS):
+        return False
+    try:
+        body = ast.parse((root / path).read_bytes()).body
+    except OSError, SyntaxError, ValueError:
+        return False
+    constants: set[str] = set()
+    for statement in body:
+        match statement:
+            case ast.Expr(value=ast.Constant(value=str())):
+                continue
+            case ast.Assign(targets=[ast.Name(id=name)], value=ast.Constant(value=str())) if name.startswith("_"):
+                constants.add(name)
+            case ast.Assign(targets=[ast.Name(id="MESSAGES")], value=ast.Dict() as table):
+                break
+            case ast.AnnAssign(target=ast.Name(id="MESSAGES"), annotation=annotation, value=ast.Dict() as table) if (
+                ast.unparse(annotation) == "dict[str, str]"
+            ):
+                break
+            case _:
+                return False
+    else:
+        return False
+    return (
+        statement is body[-1]
+        and all(isinstance(key, ast.Constant) and isinstance(key.value, str) for key in table.keys)
+        and all(
+            (isinstance(value, ast.Constant) and isinstance(value.value, str))
+            or (isinstance(value, ast.Name) and value.id in constants)
+            for value in table.values
+        )
+    )
+
+
 def _is_backend_seed_safe_path(path: str, root: Path) -> bool:
     if _unknown(path):
         return False
@@ -345,6 +395,9 @@ def select_tests(name: str, paths: list[str], root: Path = ROOT) -> list[Step]:
                 has_package_tests = True  # 子包域已单独运行 pytest。
             elif _matches(path, BACKEND_TESTS):
                 tests.append(path)
+            elif _is_message_table(path, root):
+                tests.extend(CATALOG_TESTS)
+                all_backend_eligible = False
             elif _matches(path, BACKEND_SOURCES) and not _matches(path, BACKEND_SHARED):
                 sources.append(path)
             else:
@@ -368,7 +421,7 @@ def select_tests(name: str, paths: list[str], root: Path = ROOT) -> list[Step]:
         if sources:
             steps.append(Step((*PYTEST, "--testmon"), junit_runner="pytest", testmon_sources=tuple(sources)))
         if tests:
-            steps.append(Step((*PYTEST, *tests), junit_runner="pytest"))
+            steps.append(Step((*PYTEST, *dict.fromkeys(tests)), junit_runner="pytest"))
     else:
         vitest = ("pnpm", "exec", "vitest")
         if sources:
@@ -614,7 +667,7 @@ def _quick_static_steps(name: str, paths: list[str], root: Path) -> tuple[Step, 
     if not changed:
         return steps
     if name == "backend":
-        if not all(_is_backend_seed_safe_path(p, root) for p in changed):
+        if not all(_is_backend_seed_safe_path(p, root) or _is_message_table(p, root) for p in changed):
             return steps
         scoped = Step((*BACKEND_TYPECHECK.argv, *changed))
         return tuple(scoped if step == BACKEND_TYPECHECK else step for step in steps)
