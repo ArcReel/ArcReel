@@ -11,6 +11,7 @@ ARCREEL_TESTMON_SEED_DIR 可覆盖增量测试种子缓存目录。
 """
 
 import argparse
+import ast
 import contextlib
 import fnmatch
 import hashlib
@@ -363,6 +364,7 @@ def select_tests(name: str, paths: list[str], root: Path = ROOT) -> list[Step]:
                     suite,
                     argv=(*suite.argv, "--testmon", "--testmon-noselect", "--blocking-guard-expect-all-exemptions"),
                     publish_testmon_seed=all_backend_eligible,
+                    testmon_sources=tuple(sources),
                 )
             ]
         if sources:
@@ -571,6 +573,36 @@ def _run_selected(step: Step, root: Path = ROOT) -> tuple[int, bool]:
         return 0, ran_tests
 
 
+def _direct_backend_tests(root: Path, sources: tuple[str, ...], paths: list[str]) -> list[str]:
+    """没有 testmon 索引时只做首轮反馈。每个普通模块都要能找到直接导入它的测试。"""
+    if not sources or any(not path.startswith(("lib/", "server/")) for path in sources):
+        return []
+    modules = {path.removesuffix(".py").replace("/", ".") for path in sources}
+    stems = {Path(path).stem.encode() for path in sources}
+    missing = modules.copy()
+    selected = {path for path in paths if _matches(path, BACKEND_TESTS) and path.startswith("tests/")}
+    try:
+        for file in (root / "tests").rglob("*.py"):
+            if not (file.name.startswith("test_") or file.name.endswith("_test.py")):
+                continue
+            source = file.read_bytes()
+            if not any(stem in source for stem in stems):
+                continue
+            for node in ast.parse(source, filename=str(file)).body:
+                if isinstance(node, ast.Import):
+                    imports = {alias.name for alias in node.names}
+                elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                    imports = {node.module, *(f"{node.module}.{alias.name}" for alias in node.names)}
+                else:
+                    continue
+                if matched := modules & imports:
+                    missing.difference_update(matched)
+                    selected.add(file.relative_to(root).as_posix())
+    except OSError, SyntaxError:
+        return []
+    return [] if missing else sorted(selected)
+
+
 def _run_quick_tests(
     name: str,
     paths: list[str],
@@ -583,12 +615,15 @@ def _run_quick_tests(
 ) -> int:
     effective_seed_dir = TESTMON_SEED_DIR if seed_dir is None else seed_dir
     steps = select_tests(name, paths, root)
-    if (
-        name == "backend"
-        and any("--testmon-noselect" in step.argv for step in steps)
-        and _restore_testmon_seed(root, merge_base, effective_seed_dir)
-    ):
-        steps = select_tests(name, paths, root)
+    if name == "backend" and len(steps) == 1 and "--testmon-noselect" in steps[0].argv:
+        cold = steps[0]
+        if _restore_testmon_seed(root, merge_base, effective_seed_dir):
+            steps = select_tests(name, paths, root)
+        elif cold.publish_testmon_seed and not os.environ.get("CI"):
+            direct = _direct_backend_tests(root, cold.testmon_sources, paths)
+            if direct:
+                print("[gate] 无增量索引，快检直接导入改动模块的测试及已改测试，推送前仍需 --full", flush=True)
+                steps = [Step((*PYTEST, *direct), junit_runner="pytest")]
     for step in steps:
         if step.heavy:
             code = _execute(step, root, lock_path=lock_path, lock_timeout=lock_timeout)

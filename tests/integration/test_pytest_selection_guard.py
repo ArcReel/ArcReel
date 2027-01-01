@@ -30,6 +30,12 @@ def _run_pytest(*args: str, env: dict[str, str] | None = None) -> subprocess.Com
     child_env.update(env or {})
     child_env.pop("PYTEST_ADDOPTS", None)
     child_env.pop("PYTEST_PLUGINS", None)
+    # 保留根配置的收集正例和 xdist 缺失路径反例。其余选择只需真实解析器、xdist 和选择插件。
+    plugins = (
+        []
+        if "--collect-only" in args or ("-n" in args and _MISSING in args)
+        else ["--noconftest", "-p", "tests.pytest_selection"]
+    )
     return subprocess.run(
         [
             sys.executable,
@@ -45,6 +51,7 @@ def _run_pytest(*args: str, env: dict[str, str] | None = None) -> subprocess.Com
             "xdist.plugin",
             "-p",
             "no:cacheprovider",
+            *plugins,
             *args,
         ],
         cwd=_REPO_ROOT,

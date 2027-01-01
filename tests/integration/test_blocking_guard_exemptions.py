@@ -65,10 +65,16 @@ def test_expect_all_exemptions_option_reports_untriggered_exemptions_on_selected
     tmp_path: Path, selection: tuple[str, ...]
 ):
     stale = "lib/blocking_samples.py::never_called"
-    root = _make_session_dir(tmp_path / "session", {stale: "样本：从未触发的豁免"})
+    exemptions = {stale: "样本：从未触发的豁免"}
+    if selection == ("tests",):
+        exemptions["lib/blocking_samples.py::exempted_read"] = "目录选择也会运行真实的阻塞样本"
+    root = _make_session_dir(tmp_path / "session", exemptions)
 
     run = run_probe(root, "--blocking-guard-expect-all-exemptions", *selection)
 
+    assert "PASSED tests/test_probe.py::test_offloaded_read" in run.stdout, run.stdout
+    if selection == ("tests",):
+        assert "PASSED tests/test_probe.py::test_exempted_read" in run.stdout, run.stdout
     assert run.returncode == pytest.ExitCode.TESTS_FAILED, run.stdout
     assert f"永久豁免未触发，请从 {EXEMPTIONS} 删除：{stale}" in run.stdout
 

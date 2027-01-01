@@ -379,6 +379,40 @@ def test_frontend_source_and_changed_test_both_run_at_limited_concurrency(comman
     assert any(argv[:6] == ("pnpm", "exec", "vitest", "run", "--maxWorkers=1", "src/api.test.ts") for argv in commands)
 
 
+def test_cold_backend_checks_direct_consumers_and_edits_before_collecting_a_seed(tmp_path, monkeypatch, commands):
+    monkeypatch.delenv("CI", raising=False)
+    sources = ["lib/episode/timing.py", "server/clock.py"]
+    edited = "tests/unit/test_edited.py"
+    consumers = {
+        "tests/unit/test_time.py": "from lib.episode.timing import duration",
+        "tests/integration/test_view.py": "from server import clock as c",
+        "tests/integration/test_other.py": "import server.clock as clock",
+        "tests/unit/test_decoy.py": "if False:\n    import server.clock",
+        edited: "pass",
+    }
+    for path in [*sources, *consumers]:
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(consumers.get(path, "pass"))
+
+    def run():
+        commands.clear()
+        assert gate.run_domains(["backend"], [*sources, edited], set(), tmp_path, cache=False) == 0
+        return [cmd for cmd in commands if "pytest" in cmd]
+
+    (direct,) = run()
+    assert {arg for arg in direct if arg.endswith(".py")} == set(consumers) - {"tests/unit/test_decoy.py"}
+    assert "--testmon" not in direct
+    # 只要一项源码没有直接覆盖，不能拿不相关的改动测试充当证据。
+    sources.append("server/uncovered.py")
+    (tmp_path / sources[-1]).touch()
+    (cold,) = run()
+    assert "--testmon-noselect" in cold
+    (tmp_path / ".testmondata").touch()
+    warm, explicit = run()
+    assert "--testmon" in warm
+    assert edited in explicit
+
+
 def test_cold_warm_and_deleted_python_source(tmp_path):
     source = tmp_path / "server" / "ordinary.py"
     source.parent.mkdir()
