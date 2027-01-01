@@ -44,7 +44,7 @@ def test_saved_report_counts_events_and_keeps_retry_latency_separate(
     runs = [
         run(1, "00:00", "00:30"),
         run(2, "00:02", "01:20", workflow="codeql"),
-        run(3, "00:01", "02:00", workflow="desktop-smoke"),
+        run(3, "00:01", "02:00", workflow="desktop-smoke", conclusion="failure"),
         run(4, "00:50", "01:30"),
         run(5, "00:50", "01:20", workflow="codeql"),
         run(6, "03:00", "03:40", head="to-cancel", conclusion="cancelled"),
@@ -64,6 +64,9 @@ def test_saved_report_counts_events_and_keeps_retry_latency_separate(
             "completed_at": row["updated_at"],
             "conclusion": row["conclusion"],
         }
+        if row["id"] == 3:
+            # A renamed desktop step stays separate even if its label matches the Tests workflow.
+            job["steps"] = [{"name": "Run tests", "conclusion": "failure"}]
         (tmp_path / f"jobs-{row['id']}.json").write_text(
             json.dumps({"jobs": [job], "total_count": 1}), encoding="utf-8"
         )
@@ -100,6 +103,7 @@ def test_saved_report_counts_events_and_keeps_retry_latency_separate(
     assert "Tests workflow only: 1/4 completed, non-cancelled runs had an observed recovery" in output
     assert "1/1 recovered Tests runs with a test-step failure had the same job and step pass" in output
     assert "Run tests</code> | Test step | 1 |" in output
+    assert "Desktop packaged smoke / checks / Run tests</code> | Desktop (mixed) | 1 |" in output
     assert "same PR workflow run: 0." in output
 
 

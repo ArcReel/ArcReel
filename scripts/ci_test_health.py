@@ -27,14 +27,7 @@ TEST_STEPS = {
     "Run single-worker viewport contracts",
     "Run dialect-sensitive tests against Postgres",
 }
-DESKTOP_SMOKE_STEPS = {
-    "Bundle the runtime and check frontend types and the desktop shell",
-    "Package ArcReel and check Windows Pi installation, updates and cancellation",
-    "Smoke-test the Windows installer and verify the relocated runtime",
-    "Check Windows Pi installation, updates and cancellation",
-    "Run pnpm --dir desktop smoke:packaged --dmg",
-    "Run pnpm --dir desktop smoke:packaged --installer",
-}
+DESKTOP_WORKFLOW = ".github/workflows/desktop-smoke.yml"
 TEST_WORKFLOW = ".github/workflows/test.yml"
 ARTIFACT_NAME = re.compile(r"test-timings-(?P<suite>[\w-]+)-attempt-(?P<attempt>[1-9][0-9]*)")
 ARTIFACT_LIMIT = 8 * 1024 * 1024
@@ -445,12 +438,13 @@ def report_jobs(source: Source, runs: list[Record], slow: list[list[Record]]) ->
             f"and {sum(jobs.get(run['id']) is not None for run in reruns)}/{len(reruns)} rerun runs.",
             "Each count is a failed step occurrence in the latest failed attempts or earlier attempts of reruns.",
             "A failing test step can reflect infrastructure, setup, or a test assertion.",
+            "Desktop (mixed) covers the entire desktop smoke workflow, including setup and packaging.",
             "",
             "| Workflow / job / step | Kind | Occurrences | Example |",
             "| --- | --- | ---: | --- |",
         ]
     )
-    failed_steps: dict[tuple[str, str, str], list[tuple[Record, Record]]] = defaultdict(list)
+    failed_steps: dict[tuple[str, str, str, str], list[tuple[Record, Record]]] = defaultdict(list)
     for run in selected.values():
         for job in jobs[run["id"]] or []:
             if job["conclusion"] not in FAILURES or (
@@ -459,15 +453,15 @@ def report_jobs(source: Source, runs: list[Record], slow: list[list[Record]]) ->
                 continue
             steps = [step["name"] for step in job.get("steps") or [] if step["conclusion"] in FAILURES]
             for step in steps or ["(step unavailable)"]:
-                failed_steps[run["name"], job["name"], step].append((run, job))
+                failed_steps[run["path"], run["name"], job["name"], step].append((run, job))
     for key, occurrences in sorted(failed_steps.items(), key=lambda item: (-len(item[1]), item[0]))[:DETAIL_LIMIT]:
         run, job = occurrences[0]
         kind = "Other / unknown"
-        if key[-1] in TEST_STEPS:
-            kind = "Test step"
-        elif key[-1] in DESKTOP_SMOKE_STEPS:
+        if run["path"] == DESKTOP_WORKFLOW:
             kind = "Desktop (mixed)"
-        lines.append(f"| {label(' / '.join(key))} | {kind} | {len(occurrences)} | {link(source.repo, run, job)} |")
+        elif run["path"] == TEST_WORKFLOW and key[-1] in TEST_STEPS:
+            kind = "Test step"
+        lines.append(f"| {label(' / '.join(key[1:]))} | {kind} | {len(occurrences)} | {link(source.repo, run, job)} |")
     lines.extend(
         ["", "A same-run recovery is a workflow signal. See the JUnit evidence below for individual cases.", ""]
     )
