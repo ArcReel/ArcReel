@@ -218,8 +218,12 @@ test("manually added video model keeps its duration range through reload and re-
   await manual.getByLabel("模型厂商").fill("live");
   await manual.getByLabel("模型名称", { exact: true }).fill(name);
   await manual.getByRole("button", { name: "视频", exact: true }).click();
-  await manual.getByLabel("「可选时长」的值").fill("2-45");
+  // 按模型名预填会替换输入框，等建议值显示后再覆盖它。
+  const manualDurations = manual.getByLabel("「可选时长」的值");
+  await expect(manualDurations).toHaveValue(/\d/);
+  await manualDurations.fill("2-45");
   await manual.getByLabel("「分辨率」的值").fill("720p");
+  await expect(manualDurations).toHaveValue("2-45");
   const confirm = manual.getByRole("button", { name: "确定" });
   await expect(confirm).toBeEnabled();
   await confirm.click();
