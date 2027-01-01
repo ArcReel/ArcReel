@@ -52,7 +52,7 @@
 
 本地运行 `pnpm e2e:live` 时，Playwright 在启动 worker 前构建一次前端。本地有至少 8 个可用逻辑核时使用 5 个 worker，其他本地环境、PR 和 Nightly 使用 3 个 worker，可通过 `E2E_WORKERS` 调整。单独设置 `E2E_PORT` 时改用单 worker 并固定普通后端端口，多个 worker 或认证后端始终自动分配端口。本地失败时保留 DOM 快照、网络记录和失败截图，省去逐帧截图和源码归档。排查交互时可传入 `--trace=on` 录制完整过程。CI 保留完整失败追踪。
 
-`gate.py e2e-live` 先构建一次 `frontend/dist` 再以 `E2E_PREBUILT=1` 复用。PR 和 Nightly 在 `e2e-live` 作业内构建并复用同一份产物。
+`gate.py e2e-live` 先构建一次 `frontend/dist` 再以 `E2E_PREBUILT=1` 复用。PR 的 `e2e-live` 按用例分为两组并行，每个作业独立构建一次并复用产物。Nightly 和本地仍在一个作业内运行全部实机测试。
 
 桌面端实机测试在构建前端后执行 `pnpm --dir desktop build` 和 `pnpm --dir desktop e2e`。8 核及以上的 macOS 默认按文件并行运行三个进程。其他环境、录像（`ARCREEL_DESKTOP_RECORD=1`）和原生窗口截图（`ARCREEL_DESKTOP_NATIVE_SCREENSHOTS=1`）保持串行。需要单进程调试时可加 `--workers=1`。桌面冒烟为 7-Zip 设置 1 级压缩，保留安装包、增量更新索引和安装后的检查。发布工作流仍使用默认压缩等级。
 

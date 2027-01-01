@@ -339,7 +339,12 @@ jobs:
           suite: frontend
 
   e2e-live:
+    name: e2e-live (${{ matrix.shard }}/2)
     needs: changes
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -372,17 +377,18 @@ jobs:
         shell: bash
         env:
           E2E_PREBUILT: "1"
+          SHARD: ${{ matrix.shard }}
           PLAYWRIGHT_JUNIT_OUTPUT_NAME: ${{ runner.temp }}/junit.xml
           PLAYWRIGHT_HTML_OPEN: never
         run: |
           set -o pipefail
-          node node_modules/@playwright/test/cli.js test --project=live --reporter=list,html,junit --global-timeout=180000 2>&1 | tee "$RUNNER_TEMP/e2e-live.log"
+          node node_modules/@playwright/test/cli.js test --project=live --shard="$SHARD/2" --reporter=list,html,junit --global-timeout=180000 2>&1 | tee "$RUNNER_TEMP/e2e-live.log"
 
       - name: Upload live diagnostics
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-live-diagnostics
+          name: e2e-live-diagnostics-${{ matrix.shard }}
           path: |
             ${{ runner.temp }}/e2e-live.log
             frontend/test-results/
@@ -393,7 +399,7 @@ jobs:
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         continue-on-error: true
         with:
-          suite: e2e-live
+          suite: e2e-live-${{ matrix.shard }}
 
   website-checks:
     needs: changes

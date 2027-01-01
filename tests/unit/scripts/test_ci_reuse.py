@@ -93,7 +93,8 @@ def evidence() -> dict[str, Any]:
         *(f"Backend tests ({suite})" for suite in ci_reuse.SUITES),
         "postgres-compat (16, migrations)",
         "postgres-compat (16, application)",
-        "e2e-live",
+        "e2e-live (1/2)",
+        "e2e-live (2/2)",
         "website-checks",
         "ci-required",
     ):
@@ -194,7 +195,7 @@ def test_reject_incomplete_or_mismatched_evidence(evidence: dict[str, Any], case
         case "marker":
             jobs["changes"]["steps"][1]["name"] = "Checkout"
         case "skipped-job":
-            jobs["e2e-live"]["conclusion"] = "skipped"
+            jobs["e2e-live (2/2)"]["conclusion"] = "skipped"
         case "skipped-step":
             jobs["backend-static"]["steps"][1]["conclusion"] = "skipped"
         case "missing-pg-migrations" | "missing-pg-application":
