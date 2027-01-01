@@ -38,6 +38,20 @@ _WIDTH, _HEIGHT = 1080, 1920
 _SAMPLE_RATE = 8000
 
 
+@pytest.fixture(scope="module")
+def render_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    _, path = setup_project(tmp_path_factory.mktemp("render-template"))
+    return path
+
+
+@pytest.fixture
+def render_project(tmp_path: Path, render_template: Path) -> tuple[ProjectManager, Path]:
+    """只复用初始素材和版本清单，每个测试独立创建时间线、修改版本并真实渲染。"""
+    project_path = tmp_path / "projects" / "demo"
+    shutil.copytree(render_template, project_path)
+    return ProjectManager(tmp_path), project_path
+
+
 def _service(pm: ProjectManager) -> FinalCutService:
     return FinalCutService(pm, unit_materials=TimelineUnitMaterials(pm))
 
@@ -55,20 +69,25 @@ def _bright_pixels(path: Path, at: float) -> tuple[int, int]:
     frame = _decode(path, "-ss", f"{at}", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray")
     assert len(frame) == _WIDTH * _HEIGHT
     half = _WIDTH * _HEIGHT // 2
-    return sum(value > 200 for value in frame[:half]), sum(value > 200 for value in frame[half:])
+    # 按原阈值滤掉暗像素，避免在 Python 中逐个遍历两百万个采样点。
+    dark = bytes(range(201))
+    return len(frame[:half].translate(None, dark)), len(frame[half:].translate(None, dark))
 
 
-def _peak(path: Path, start: float, end: float) -> int:
+def _audio(path: Path) -> array[int]:
+    return array("h", _decode(path, "-vn", "-ac", "1", "-ar", str(_SAMPLE_RATE), "-f", "s16le"))
+
+
+def _peak(samples: array[int], start: float, end: float) -> int:
     """音频在 ``[start, end)`` 秒内的峰值（16 位采样）。"""
-    samples = array("h", _decode(path, "-vn", "-ac", "1", "-ar", str(_SAMPLE_RATE), "-f", "s16le"))
     window = samples[round(start * _SAMPLE_RATE) : round(end * _SAMPLE_RATE)]
     return max((abs(sample) for sample in window), default=0)
 
 
 async def test_burned_and_clean_final_cuts_are_separate_artifacts_and_only_one_shows_subtitles(
-    tmp_path: Path,
+    render_project: tuple[ProjectManager, Path],
 ) -> None:
-    pm, project_path = setup_project(tmp_path)
+    pm, project_path = render_project
     timeline_id = await edited_timeline(pm)
     preview = await TimelinePreviewService(pm).media("demo", timeline_id)
     assert [(c.clip_id, c.start_us, c.source_in_us) for c in preview.schedule.clips] == [
@@ -159,9 +178,9 @@ async def test_subtitle_staging_reports_the_filesystem_failure_and_discards_the_
 
 
 async def test_narrated_final_cut_mixes_each_narration_from_its_carrying_clip_and_cuts_it_at_the_end(
-    tmp_path: Path,
+    render_project: tuple[ProjectManager, Path],
 ) -> None:
-    pm, project_path = setup_project(tmp_path)
+    pm, project_path = render_project
     mark_uploaded_video(project_path, "E1S02")
     timeline_id = await edited_timeline(pm)
     service = _service(pm)
@@ -173,15 +192,17 @@ async def test_narrated_final_cut_mixes_each_narration_from_its_carrying_clip_an
         ("narration_overrun", "timeline_end")
     ]
     assert narrated.acceptance.audio_duration == narrated.acceptance.expected_duration == 3.0
-    narrated_path = project_path / narrated.artifact_path
-    assert _peak(narrated_path, 0.1, 1.1) > 3000
-    assert _peak(narrated_path, 1.27, 1.43) < 300
-    assert _peak(narrated_path, 1.6, 2.9) > 3000
-    assert _peak(project_path / silent.artifact_path, 0.0, 3.0) < 300
+    samples = _audio(project_path / narrated.artifact_path)
+    assert _peak(samples, 0.1, 1.1) > 3000
+    assert _peak(samples, 1.27, 1.43) < 300
+    assert _peak(samples, 1.6, 2.9) > 3000
+    assert _peak(_audio(project_path / silent.artifact_path), 0.0, 3.0) < 300
 
 
-async def test_a_corrupted_narration_snapshot_names_the_unit_and_version(tmp_path: Path) -> None:
-    pm, project_path = setup_project(tmp_path)
+async def test_a_corrupted_narration_snapshot_names_the_unit_and_version(
+    render_project: tuple[ProjectManager, Path],
+) -> None:
+    pm, project_path = render_project
     timeline_id = await edited_timeline(pm)
     versions = VersionManager(project_path)
     unit_id = sorted(json.loads(versions.versions_file.read_text(encoding="utf-8"))["audio"])[0]
@@ -197,8 +218,10 @@ async def test_a_corrupted_narration_snapshot_names_the_unit_and_version(tmp_pat
 
 
 @pytest.mark.parametrize("edit", ["script", "narration"])
-async def test_upload_material_edits_age_both_narrated_exports(tmp_path: Path, edit: str) -> None:
-    pm, project_path = setup_project(tmp_path)
+async def test_upload_material_edits_age_both_narrated_exports(
+    render_project: tuple[ProjectManager, Path], edit: str
+) -> None:
+    pm, project_path = render_project
     mark_uploaded_video(project_path, "E1S02")
     timeline_id = await edited_timeline(pm)
     cuts = _service(pm)
@@ -217,8 +240,8 @@ async def test_upload_material_edits_age_both_narrated_exports(tmp_path: Path, e
 
 
 @pytest.mark.parametrize("entry", ["read", "preview", "render", "draft"])
-async def test_local_sqlite_media_without_measurements(tmp_path: Path, entry: str) -> None:
-    pm, root = setup_project(tmp_path)
+async def test_local_sqlite_media_without_measurements(render_project: tuple[ProjectManager, Path], entry: str) -> None:
+    pm, root = render_project
     timeline_id = await edited_timeline(pm)
     versions = VersionManager(root)
     history = json.loads(versions.versions_file.read_text())

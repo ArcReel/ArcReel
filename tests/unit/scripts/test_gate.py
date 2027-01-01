@@ -379,7 +379,7 @@ def test_frontend_source_and_changed_test_both_run_at_limited_concurrency(comman
     assert any(argv[:6] == ("pnpm", "exec", "vitest", "run", "--maxWorkers=1", "src/api.test.ts") for argv in commands)
 
 
-def test_cold_backend_checks_direct_consumers_and_edits_before_collecting_a_seed(tmp_path, monkeypatch, commands):
+def test_cold_backend_needs_a_test_for_each_changed_module_or_its_caller(tmp_path, monkeypatch, commands):
     monkeypatch.delenv("CI", raising=False)
     sources = ["lib/episode/timing.py", "server/clock.py"]
     edited = "tests/unit/test_edited.py"
@@ -402,15 +402,52 @@ def test_cold_backend_checks_direct_consumers_and_edits_before_collecting_a_seed
     (direct,) = run()
     assert {arg for arg in direct if arg.endswith(".py")} == set(consumers) - {"tests/unit/test_decoy.py"}
     assert "--testmon" not in direct
-    # 只要一项源码没有直接覆盖，不能拿不相关的改动测试充当证据。
+    # 只要一项源码找不到测试，不能拿不相关的改动测试充当证据。
     sources.append("server/uncovered.py")
     (tmp_path / sources[-1]).touch()
     (cold,) = run()
     assert "--testmon-noselect" in cold
+    # 经应用入口才调用的逻辑也能找到对应的集成测试。没有入口测试时仍需要完整采集。
+    (tmp_path / "server/api.py").write_text("from server import uncovered")
+    assert "--testmon-noselect" in run()[0]
+    (tmp_path / "tests/integration/test_api.py").write_text("from server.api import submit")
+    (via_api,) = run()
+    assert {arg for arg in via_api if arg.endswith(".py")} == (set(consumers) - {"tests/unit/test_decoy.py"}) | {
+        "tests/integration/test_api.py"
+    }
+
+
+def test_warm_backend_keeps_edited_files_separate_and_propagates_failure(tmp_path, monkeypatch, commands):
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setattr(os, "process_cpu_count", lambda: 8)
     (tmp_path / ".testmondata").touch()
-    warm, explicit = run()
+    sources = ["server/clock.py"]
+    edited = "tests/unit/test_clock.py"
+    for path in [*sources, edited]:
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).touch()
+
+    def run():
+        commands.clear()
+        assert gate.run_domains(["backend"], [*sources, edited], set(), tmp_path, cache=False) == 0
+        return [cmd for cmd in commands if "pytest" in cmd]
+
+    warm, explicit = sorted(run(), key=lambda cmd: "--testmon" not in cmd)
     assert "--testmon" in warm
+    assert f"--ignore={edited}" in warm
     assert edited in explicit
+
+    def selected(step, root):
+        return (0, f"--ignore={edited}" not in step.argv)
+
+    # 只有改动文件能覆盖源码时，恢复完整索引选择后再判断是否需要整套回退。
+    with monkeypatch.context() as patch:
+        patch.setattr(gate, "_run_selected", selected)
+        assert not run()
+
+    # 索引没有命中时，不能让回退全量覆盖另一组的失败。
+    monkeypatch.setattr(gate, "_run_selected", lambda step, root: (1, True) if edited in step.argv else (0, False))
+    assert gate.run_domains(["backend"], [*sources, edited], set(), tmp_path, cache=False) == 1
 
 
 def test_cold_warm_and_deleted_python_source(tmp_path):

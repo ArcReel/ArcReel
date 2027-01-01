@@ -573,34 +573,74 @@ def _run_selected(step: Step, root: Path = ROOT) -> tuple[int, bool]:
         return 0, ran_tests
 
 
-def _direct_backend_tests(root: Path, sources: tuple[str, ...], paths: list[str]) -> list[str]:
-    """没有 testmon 索引时只做首轮反馈。每个普通模块都要能找到直接导入它的测试。"""
+def _importers(root: Path, modules: set[str], files: Iterable[Path]) -> dict[str, set[str]]:
+    """只读顶层绝对导入。按模块末段过滤后再解析，避免执行仓库代码。"""
+    targets: dict[str, set[str]] = {module: set() for module in modules}
+    stems = {name.rsplit(".", 1)[-1].encode() for name in modules}
+    for file in files:
+        source = file.read_bytes()
+        if not any(stem in source for stem in stems):
+            continue
+        for node in ast.parse(source, filename=str(file)).body:
+            if isinstance(node, ast.Import):
+                imports = {alias.name for alias in node.names}
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                imports = {node.module, *(f"{node.module}.{alias.name}" for alias in node.names)}
+            else:
+                continue
+            for module in modules & imports:
+                targets[module].add(file.relative_to(root).as_posix())
+    return targets
+
+
+def _cold_backend_tests(root: Path, sources: tuple[str, ...], paths: list[str]) -> list[str]:
+    """优先找直接测试。没有直接测试的模块只追到它的下一层调用方。"""
     if not sources or any(not path.startswith(("lib/", "server/")) for path in sources):
         return []
-    modules = {path.removesuffix(".py").replace("/", ".") for path in sources}
-    stems = {Path(path).stem.encode() for path in sources}
-    missing = modules.copy()
+
+    def module(path: str) -> str:
+        return path.removesuffix(".py").replace("/", ".")
+
     selected = {path for path in paths if _matches(path, BACKEND_TESTS) and path.startswith("tests/")}
     try:
-        for file in (root / "tests").rglob("*.py"):
-            if not (file.name.startswith("test_") or file.name.endswith("_test.py")):
-                continue
-            source = file.read_bytes()
-            if not any(stem in source for stem in stems):
-                continue
-            for node in ast.parse(source, filename=str(file)).body:
-                if isinstance(node, ast.Import):
-                    imports = {alias.name for alias in node.names}
-                elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-                    imports = {node.module, *(f"{node.module}.{alias.name}" for alias in node.names)}
-                else:
-                    continue
-                if matched := modules & imports:
-                    missing.difference_update(matched)
-                    selected.add(file.relative_to(root).as_posix())
+        tests = [p for p in (root / "tests").rglob("*.py") if p.name.startswith("test_") or p.name.endswith("_test.py")]
+        direct = _importers(root, {module(path) for path in sources}, tests)
+        selected.update(*direct.values())
+        missing = {name for name, hits in direct.items() if not hits}
+        if missing:
+            callers = _importers(root, missing, (f for pkg in ("lib", "server") for f in (root / pkg).rglob("*.py")))
+            consumers = _importers(root, {module(p) for group in callers.values() for p in group}, tests)
+            for group in callers.values():
+                if not any(consumers[module(p)] for p in group):
+                    return []
+            selected.update(*consumers.values())
     except OSError, SyntaxError:
         return []
-    return [] if missing else sorted(selected)
+    return sorted(selected)
+
+
+def _run_backend_pair(indexed: Step, edited: Step, root: Path) -> tuple[int, bool]:
+    """改过的测试整文件运行，其他受影响的测试由 testmon 选择。只有后者写索引。"""
+    excluded = (f"--ignore={path}" for path in edited.argv[len(PYTEST) :])
+    related = replace(
+        indexed, argv=(*indexed.argv, "-n", "4", "--dist", "loadfile", "--max-worker-restart=0", *excluded)
+    )
+    started = time.monotonic()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        future = pool.submit(_run_selected, related, root)
+        explicit = _run_selected(edited, root)
+        affected = future.result()
+    print(f"[gate] 并行选测用时 {time.monotonic() - started:.2f}s", flush=True)
+    # 一组零命中时不能让回退全量掩盖另一组的失败。
+    for code, _ in (explicit, affected):
+        if code not in {0, _PYTEST_NO_TESTS_COLLECTED}:
+            return code, False
+    if not explicit[1]:
+        return _PYTEST_NO_TESTS_COLLECTED, False
+    if not affected[1]:
+        # 唯一受影响的用例可能恰好在排除的文件里。让原命令辨别，再沿用原有的零命中处理。
+        return _run_selected(indexed, root)
+    return affected
 
 
 def _run_quick_tests(
@@ -620,17 +660,25 @@ def _run_quick_tests(
         if _restore_testmon_seed(root, merge_base, effective_seed_dir):
             steps = select_tests(name, paths, root)
         elif cold.publish_testmon_seed and not os.environ.get("CI"):
-            direct = _direct_backend_tests(root, cold.testmon_sources, paths)
-            if direct:
-                print("[gate] 无增量索引，快检直接导入改动模块的测试及已改测试，推送前仍需 --full", flush=True)
-                steps = [Step((*PYTEST, *direct), junit_runner="pytest")]
-    for step in steps:
-        if step.heavy:
-            code = _execute(step, root, lock_path=lock_path, lock_timeout=lock_timeout)
-            if code == 0 and step.publish_testmon_seed:
-                _publish_testmon_seed(root, merge_base, effective_seed_dir)
-            return code
-        code, ran_tests = _run_selected(step, root)
+            selected = _cold_backend_tests(root, cold.testmon_sources, paths)
+            if selected:
+                print("[gate] 无增量索引，按顶层导入选测并运行已改测试，推送前仍需 --full", flush=True)
+                command = BACKEND_SUITE.argv if len(selected) >= 8 else PYTEST
+                steps = [Step((*command, *selected), junit_runner="pytest")]
+    if len(steps) == 1 and steps[0].heavy:
+        step = steps[0]
+        code = _execute(step, root, lock_path=lock_path, lock_timeout=lock_timeout)
+        if code == 0 and step.publish_testmon_seed:
+            _publish_testmon_seed(root, merge_base, effective_seed_dir)
+        return code
+
+    results: Iterable[tuple[Step, tuple[int, bool]]]
+    if name == "backend" and len(steps) == 2 and not os.environ.get("CI") and (os.process_cpu_count() or 1) >= 8:
+        indexed, edited = steps
+        results = [(indexed, _run_backend_pair(indexed, edited, root))]
+    else:
+        results = ((step, _run_selected(step, root)) for step in steps)
+    for step, (code, ran_tests) in results:
         if code == 0 and ran_tests:
             continue
         if code == 0 and step.testmon_sources and _testmon_covers_current_sources(step.testmon_sources, root):
