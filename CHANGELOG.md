@@ -1,5 +1,37 @@
 # Changelog
 
+## [1.3.0](https://github.com/ArcReel/ArcReel/compare/v1.2.0...v1.3.0) (2027-01-01)
+
+
+### ✨ 新功能
+
+* **agent:** lift over-restrictions across drivers and expose bundled ffmpeg ([#4782](https://github.com/ArcReel/ArcReel/issues/4782)) ([58197af](https://github.com/ArcReel/ArcReel/commit/58197af78ea9bfd1bfa63d0c4b52bbc747a0099d))
+* **agent:** refactor delegate_task for cross-engine orchestration ([#4783](https://github.com/ArcReel/ArcReel/issues/4783)) ([c58d19b](https://github.com/ArcReel/ArcReel/commit/c58d19b0e87a5425931d3c25503a8a4a3208895c))
+* **agent:** support staged audio and video multimodal attachments ([#4786](https://github.com/ArcReel/ArcReel/issues/4786)) ([e3b6129](https://github.com/ArcReel/ArcReel/commit/e3b6129c31c46448f7f3cd45be27a16e60f792b4))
+* **assets:** support scene variants, unified asset inspector, and hierarchical mention picker ([#4781](https://github.com/ArcReel/ArcReel/issues/4781)) ([84fc731](https://github.com/ArcReel/ArcReel/commit/84fc73108a76da000deef84f87cf600f0da51e08))
+* **audio:** add BreezeBlue TTS provider with dynamic voices, voice design, and voice cloning ([#4802](https://github.com/ArcReel/ArcReel/issues/4802)) ([0a87a55](https://github.com/ArcReel/ArcReel/commit/0a87a55ce99c9d46efefec6c87c921681f9b9d35))
+* **audio:** unify voice sources, add dynamic voices, audition, and subtitle tag stripping ([#4799](https://github.com/ArcReel/ArcReel/issues/4799)) ([26ec8f7](https://github.com/ArcReel/ArcReel/commit/26ec8f75a2b9883b938108bfdadf955668476dc8))
+* **backends:** support draft capture and upgrade for Kling 4.5, DashScope Kling V4.5, and Ark Seedance 2.5 ([#4789](https://github.com/ArcReel/ArcReel/issues/4789)) ([e088c3f](https://github.com/ArcReel/ArcReel/commit/e088c3ffce78912fb8a5ba5060f00db9795fdcfd))
+* **capabilities:** declare video frame and reference audio mutual exclusions ([#4798](https://github.com/ArcReel/ArcReel/issues/4798)) ([e55dec9](https://github.com/ArcReel/ArcReel/commit/e55dec95727bc5aa51ab41c682af52533a35c3b0))
+* **edit:** add preview playback speed control with saved preference ([#4807](https://github.com/ArcReel/ArcReel/issues/4807)) ([24a7372](https://github.com/ArcReel/ArcReel/commit/24a73728dc17e5c9ce764b7e959a197a26fd0fdd))
+* **frontend:** add draft badges, expiry hints, single-shot and batch draft-to-HD UI, and user docs ([#4791](https://github.com/ArcReel/ArcReel/issues/4791)) ([bf75f2d](https://github.com/ArcReel/ArcReel/commit/bf75f2db9ade1aaee0ca3786143d3c03368c8ecb))
+* **media:** decouple inspect_media signals, wire cache, and cap defaults ([#4780](https://github.com/ArcReel/ArcReel/issues/4780)) ([3c4ce6f](https://github.com/ArcReel/ArcReel/commit/3c4ce6f8a0d1164bfb2a9e03bd2472029b97d0ea))
+* **storyboard:** bind character reference audio by model capability and polish voice fallback UX ([#4801](https://github.com/ArcReel/ArcReel/issues/4801)) ([ede039a](https://github.com/ArcReel/ArcReel/commit/ede039ac4c72f682b906231c32c11af589cd6d16))
+* **studio:** prefill Agent authoring shortcuts in the composer before sending ([#4808](https://github.com/ArcReel/ArcReel/issues/4808)) ([881eb3b](https://github.com/ArcReel/ArcReel/commit/881eb3b25d515dfdad2a5e6df8d6f9f63ece8a87))
+* **studio:** redesign Agent live timeline rendering and dock quiet plan strip ([#4815](https://github.com/ArcReel/ArcReel/issues/4815)) ([569ba20](https://github.com/ArcReel/ArcReel/commit/569ba20162714f2565802cc161fe69409bd144e1))
+* **studio:** show delegated target model, cancel control, and subagent boundary ([#4784](https://github.com/ArcReel/ArcReel/issues/4784)) ([52a62e8](https://github.com/ArcReel/ArcReel/commit/52a62e837c25d0a59c1cc64150211047560aff28))
+* **video:** add unified draft-to-HD lifecycle, ADR 0030, API, and MCP tools ([#4788](https://github.com/ArcReel/ArcReel/issues/4788)) ([15b3768](https://github.com/ArcReel/ArcReel/commit/15b3768bc9e097494f0ff28491c1c624efd93d15))
+
+
+### 🐛 Bug 修复
+
+* **audio:** skip qwen-audio-tts-next prefill, settle DashScope characters, and pick endpoints inline ([#4800](https://github.com/ArcReel/ArcReel/issues/4800)) ([3a44835](https://github.com/ArcReel/ArcReel/commit/3a448358d730826177de973925211f3238eafbfb))
+* **decision:** align provider filter, endpoint input bounds, and automatic scoring selection ([#4796](https://github.com/ArcReel/ArcReel/issues/4796)) ([f6ba3e9](https://github.com/ArcReel/ArcReel/commit/f6ba3e905276de6ca7dac612b182231c93104a14))
+* **deps:** 修复构建依赖安全告警并适配 fast-check 5 ([#4797](https://github.com/ArcReel/ArcReel/issues/4797)) ([f23fb0a](https://github.com/ArcReel/ArcReel/commit/f23fb0afd6dae791006878893fc7df3466d96960))
+* **studio:** fix ShotInspector banner gap and EpisodeSourceView floating bar layout ([#4814](https://github.com/ArcReel/ArcReel/issues/4814)) ([4b39fb8](https://github.com/ArcReel/ArcReel/commit/4b39fb8b4bc603897d5b9618221f1b181504ac4a))
+* **versions:** re-extract video thumbnail when restoring historical versions ([#4806](https://github.com/ArcReel/ArcReel/issues/4806)) ([ae796c3](https://github.com/ArcReel/ArcReel/commit/ae796c3f975ca10154ba05657854f35be9624394)), refs [#4804](https://github.com/ArcReel/ArcReel/issues/4804)
+* 修复用量重复统计、回收站文件冲突和分集操作失败时的草稿丢失 ([#4816](https://github.com/ArcReel/ArcReel/issues/4816)) ([8562eeb](https://github.com/ArcReel/ArcReel/commit/8562eeb92387a9166c5ed1a5f5ccda95bf327c9e))
+
 ## [1.2.0](https://github.com/ArcReel/ArcReel/compare/v1.1.0...v1.2.0) (2026-12-29)
 
 

@@ -212,7 +212,7 @@ wheels = [
 
 [[package]]
 name = "arcreel"
-version = "1.2.0"
+version = "1.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "aiosqlite" },
@@ -367,7 +367,7 @@ dev = [
 [[package]]
 name = "arcreel-catalog-data"
 version = "0.1.0"
-source = { git = "https://github.com/ArcReel/arcreel-catalog?branch=main#3ea31f46fed1da2a42bd1e8d4db65dd8baacd657" }
+source = { git = "https://github.com/ArcReel/arcreel-catalog?branch=main#1d8de99532fe2ec7d2f3d54f31e55dba5821bb5f" }
 
 [[package]]
 name = "arcreel-market-core"
