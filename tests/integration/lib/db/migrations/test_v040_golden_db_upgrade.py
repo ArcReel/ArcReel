@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async
 from sqlalchemy.pool import NullPool
 
 from lib.billing.usage_summary import aggregate_usage
-from lib.db import bind_runtime_database, init_db
+from lib.db import bind_runtime_database, init_db, upgrade_source
 from lib.db.repositories.usage_repo import UsageFilters, UsageRepository
 from tests.integration.lib.db.migrations.migration_support import check_alembic_cli
 from tests.integration.lib.db.migrations.schema_parity import assert_strict_orm_parity
@@ -141,6 +141,12 @@ async def _assert_post_upgrade_contracts(
     async with engine.connect() as conn:
         versions = [str(r[0]) for r in (await conn.execute(text("SELECT version_num FROM alembic_version"))).all()]
         assert versions == [expected_head]
+
+        # 两份发行快照都已记录首次安装来源。升级和重跑不能把它改成升级前的版本号。
+        source = await conn.scalar(
+            text("SELECT value FROM system_setting WHERE key = :key"), {"key": upgrade_source.SOURCE_SETTING_KEY}
+        )
+        assert upgrade_source.parse(source) == upgrade_source.Source(known=True, revision=None)
 
         tables = set(await conn.run_sync(lambda c: sa_inspect(c).get_table_names()))
         assert {"agents", "agent_wakeup_deliveries", "mcp_servers"} <= tables

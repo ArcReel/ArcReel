@@ -11,15 +11,12 @@ import asyncio
 import os
 import subprocess
 import sys
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from alembic.config import Config
-from sqlalchemy import Engine, event, make_url, text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import NullPool
+from sqlalchemy import Engine, event, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from alembic import command
 from lib.config import pre_upgrade_recommendations
@@ -27,6 +24,8 @@ from lib.config.repository import SystemSettingRepository
 from lib.db import init_db, upgrade_source
 from lib.db.repositories.credential_repository import CredentialRepository
 from tests.fakes import bind_session_factory
+from tests.integration.lib.db.migrations.migration_support import isolated_database
+from tests.integration.lib.db.migrations.snapshot_cache import make_alembic_config
 
 pytestmark = pytest.mark.uses_db
 
@@ -45,26 +44,11 @@ class _Database:
 @pytest.fixture
 async def database(tmp_path, monkeypatch):
     """本用例独占的空库，迁移入口（命令行、``init_db``）与用例读写的都是它。"""
-    configured = os.environ.get("DATABASE_URL", "")
-    admin = None
-    name = f"upgrade_source_{uuid.uuid4().hex[:12]}"
-    if configured.startswith("postgresql"):
-        admin = create_async_engine(configured, isolation_level="AUTOCOMMIT", poolclass=NullPool)
-        async with admin.connect() as conn:
-            await conn.execute(text(f'CREATE DATABASE "{name}"'))
-        url = make_url(configured).set(database=name).render_as_string(hide_password=False)
-    else:
-        url = f"sqlite+aiosqlite:///{tmp_path / 'upgrade.db'}"
-    monkeypatch.setenv("DATABASE_URL", url)
-    engine = create_async_engine(url, poolclass=NullPool)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
-    bind_session_factory(monkeypatch, sessions, engine=engine)
-    yield _Database(sessions, postgres=admin is not None)
-    await engine.dispose()
-    if admin is not None:
-        async with admin.connect() as conn:
-            await conn.execute(text(f'DROP DATABASE "{name}" WITH (FORCE)'))
-        await admin.dispose()
+    async with isolated_database(tmp_path / "upgrade.db", prefix="upgrade_source_") as (url, engine):
+        monkeypatch.setenv("DATABASE_URL", url)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        bind_session_factory(monkeypatch, sessions, engine=engine)
+        yield _Database(sessions, postgres=engine.dialect.name == "postgresql")
 
 
 def _cli(*args: str) -> subprocess.CompletedProcess[str]:
@@ -81,9 +65,7 @@ async def _cli_upgrade() -> None:
 
 async def _v040_instance(db: _Database) -> None:
     """停在 v0.40.0 基线（``e9a1c3f4d812``）的存量实例：清除首次建库来源记录以模拟真实存量库升级。"""
-    cfg = Config()
-    cfg.set_main_option("script_location", str(_ROOT / "alembic"))
-    await asyncio.to_thread(command.upgrade, cfg, V040_BASELINE_REVISION)
+    await asyncio.to_thread(command.upgrade, make_alembic_config(), V040_BASELINE_REVISION)
     async with db.sessions() as session:
         await session.execute(
             text("DELETE FROM system_setting WHERE key = :key"), {"key": upgrade_source.SOURCE_SETTING_KEY}
@@ -153,7 +135,9 @@ async def test_migrating_before_the_first_start_keeps_the_pre_upgrade_revision(e
 
     assert await _source(database) == upgrade_source.Source(known=True, revision=V040_BASELINE_REVISION)
     await init_db()
-    await _cli_upgrade()
+    assert await _source(database) == upgrade_source.Source(known=True, revision=V040_BASELINE_REVISION)
+    # 首次命令行启动覆盖配置发现；重跑只需再次执行真实的 Alembic 迁移入口。
+    await asyncio.to_thread(command.upgrade, make_alembic_config(), "head")
     assert await _source(database) == upgrade_source.Source(known=True, revision=V040_BASELINE_REVISION)
 
 
