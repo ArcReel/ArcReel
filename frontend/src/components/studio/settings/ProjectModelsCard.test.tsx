@@ -61,6 +61,20 @@ const EMPTY_GLOBALS = {
 };
 
 describe("ProjectModelsCard", () => {
+  it("shares the resolution field when both reference video routes use one model", () => {
+    const props = {
+      providers: PROVIDERS, candidates: CANDIDATES, usesReferenceImages: true,
+      capabilities: projectModelCapabilities(null, null, "", true),
+      i2vError: null, options: { videoBackends: CANDIDATES.video.default, imageBackends: [], providerNames: {} },
+      globalDefaults: EMPTY_GLOBALS, onChange: vi.fn(),
+    };
+    const value = { ...EMPTY_VALUE, videoBackend: "ark/seedance", videoResolutions: {} };
+    const { rerender } = render(<ProjectModelsCard {...props} value={value} />);
+    expect(screen.getAllByRole("combobox", { name: /分辨率/ })).toHaveLength(1);
+    rerender(<ProjectModelsCard {...props} value={{ ...value, videoProviderI2V: "gemini/veo-3" }} />);
+    expect(screen.getAllByRole("combobox", { name: /分辨率/ })).toHaveLength(2);
+  });
+
   it("offers only supported custom durations and respects model-controlled audio", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();

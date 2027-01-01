@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -71,7 +72,6 @@ def test_parse_official_acp_registry_payload_handles_npx_uvx_and_binary() -> Non
     assert entries["native-bin-acp"].distribution_kind == "binary"
 
 
-@pytest.mark.asyncio
 async def test_fetch_acp_registry_caches_and_falls_back_on_error(tmp_path: Path) -> None:
     calls = 0
 
@@ -103,9 +103,8 @@ async def test_fetch_acp_registry_caches_and_falls_back_on_error(tmp_path: Path)
                 }
             )
 
-    class _FailingClient:
-        async def get(self, _url: str) -> Any:
-            raise OSError("offline")
+    offline = AsyncMock()
+    offline.get.side_effect = OSError("offline")
 
     entries, source = await fetch_acp_registry_entries(
         data_root=tmp_path,
@@ -121,8 +120,9 @@ async def test_fetch_acp_registry_caches_and_falls_back_on_error(tmp_path: Path)
     # Second call uses fresh disk cache without hitting HTTP client.
     cached_entries, cached_source = await fetch_acp_registry_entries(
         data_root=tmp_path,
-        http_client=_FailingClient(),
+        http_client=offline,
     )
+    offline.get.assert_not_called()
     assert cached_source == "cache"
     assert any(e.entry_id == "goose-acp" for e in cached_entries)
 
@@ -130,8 +130,9 @@ async def test_fetch_acp_registry_caches_and_falls_back_on_error(tmp_path: Path)
     stale_entries, stale_source = await fetch_acp_registry_entries(
         data_root=tmp_path,
         force_refresh=True,
-        http_client=_FailingClient(),
+        http_client=offline,
     )
+    offline.get.assert_awaited_once()
     assert stale_source == "cache"
     assert any(e.entry_id == "goose-acp" for e in stale_entries)
 
@@ -139,7 +140,7 @@ async def test_fetch_acp_registry_caches_and_falls_back_on_error(tmp_path: Path)
     builtin_entries, builtin_source = await fetch_acp_registry_entries(
         data_root=tmp_path / "empty",
         force_refresh=True,
-        http_client=_FailingClient(),
+        http_client=offline,
     )
     assert builtin_source == "builtin"
     assert any(e.entry_id == ANTIGRAVITY_PRESET_ID for e in builtin_entries)
@@ -151,7 +152,7 @@ async def test_fetch_acp_registry_caches_and_falls_back_on_error(tmp_path: Path)
     cache_file.write_text("[]", encoding="utf-8")
     corrupt_entries, corrupt_source = await fetch_acp_registry_entries(
         data_root=corrupt_root,
-        http_client=_FailingClient(),
+        http_client=offline,
     )
     assert corrupt_source == "builtin"
     assert any(e.entry_id == ANTIGRAVITY_PRESET_ID for e in corrupt_entries)
@@ -203,3 +204,23 @@ def test_official_registry_reconciles_builtin_aliases_without_duplicates() -> No
     resolved_ag = get_acp_registry_entry("antigravity-acp")
     assert resolved_ag is not None
     assert resolved_ag.entry_id == ANTIGRAVITY_PRESET_ID
+
+
+async def test_registry_source_change_ignores_fresh_and_offline_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lib.agent.acp_registry import ACP_REGISTRY_URL_ENV, save_cached_acp_registry
+
+    save_cached_acp_registry(
+        {"agents": [{"id": "old", "name": "Old", "distribution": {"npx": {"package": "old"}}}]},
+        data_root=tmp_path,
+        source_url="https://old.invalid",
+    )
+    monkeypatch.setenv(ACP_REGISTRY_URL_ENV, "https://new.invalid")
+    offline = AsyncMock()
+    offline.get.side_effect = OSError("offline")
+    entries, source = await fetch_acp_registry_entries(data_root=tmp_path, http_client=offline)
+    offline.get.assert_awaited_once_with("https://new.invalid")
+    assert source == "builtin"
+    assert all(entry.entry_id != "old" for entry in entries)
+    assert get_acp_registry_entry("old", data_root=tmp_path, load_from_disk=True) is None

@@ -32,8 +32,8 @@ GENERATION_URL = "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal
 RESULT_URL = "https://dashscope.example/out.png"
 
 
-def write_two_tone_png(path: Path, *, left: tuple[int, int, int], right: tuple[int, int, int]) -> bytes:
-    """写一张左右双色 PNG 并返回它的字节。"""
+def write_two_tone_png(path: Path, *, left: tuple[int, int, int], right: tuple[int, int, int]) -> None:
+    """写一张左右双色 PNG。"""
     width, height = OWNER_SHEET_SIZE
     image = Image.new("RGB", OWNER_SHEET_SIZE, left)
     for x in range(width // 2, width):
@@ -41,7 +41,6 @@ def write_two_tone_png(path: Path, *, left: tuple[int, int, int], right: tuple[i
             image.putpixel((x, y), right)
     path.parent.mkdir(parents=True, exist_ok=True)
     image.save(path, format="PNG")
-    return path.read_bytes()
 
 
 def solid_png_bytes(rgb: tuple[int, int, int], size: tuple[int, int] = (32, 32)) -> bytes:
@@ -99,12 +98,12 @@ def read_project_json(project_path: Path) -> dict[str, Any]:
     return json.loads((project_path / "project.json").read_text(encoding="utf-8"))
 
 
-def build_generator(project_path: Path, backend: Any, *, provider_id: str = "dashscope") -> MediaGenerator:
+def build_generator(project_path: Path, backend: Any) -> MediaGenerator:
     """真 ``MediaGenerator``（真版本管理器 + 真图像后端），账本换成不落库的替身。"""
     generator = MediaGenerator(
         project_path,
         image_backend=backend,
-        image_provider_id=provider_id,
+        image_provider_id="dashscope",
         config_resolver=FakeConfigResolver(),
     )
     generator.ledger = FakeLedger()

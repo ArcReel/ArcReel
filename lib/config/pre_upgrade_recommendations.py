@@ -258,7 +258,7 @@ async def _disabled(session: AsyncSession) -> set[Key]:
     }
 
 
-async def _ready(session: AsyncSession) -> tuple[str, ...]:
+async def ready_builtin_providers(session: AsyncSession) -> tuple[str, ...]:
     """有生效凭证的内置供应商，按注册顺序（旧版本自动挑选的优先级）。"""
     statuses = await ConfigService(session).get_all_providers_status(include_models=False)
     ready = {status.name for status in statuses if status.status == "ready"}
@@ -343,11 +343,6 @@ def _release_default(
     return model
 
 
-def _current_default(provider_id: str, media_type: str) -> str | None:
-    """此刻的推荐模型（当前目录、当前应用版本，已叠上用户副本，去掉下线的）。"""
-    return catalog.default_model(provider_id, media_type)
-
-
 def _auto_pick(default_of: DefaultOf, ready: tuple[str, ...], media_type: str) -> AutoPick:
     """旧版本的自动挑选：按注册顺序取第一个有生效凭证、有可用默认的内置供应商，都没有就落到自定义默认这一层。"""
     for provider_id in ready:
@@ -398,7 +393,9 @@ def _unknown(ready: tuple[str, ...]) -> RecommendationTable:
 
 async def current_recommendations(session: AsyncSession) -> RecommendationTable:
     """此刻的推荐模型（当前目录、当前应用版本，去掉下线与停用的），没有还原不了的项。"""
-    return _table([_with_disabled(_current_default, await _disabled(session))], await _ready(session))
+    return _table(
+        [_with_disabled(catalog.default_model, await _disabled(session))], await ready_builtin_providers(session)
+    )
 
 
 async def _load_source(session: AsyncSession) -> upgrade_source.Source:
@@ -411,12 +408,12 @@ async def compute(session: AsyncSession) -> RecommendationTable:
     全新的库算此刻的推荐；升级前的库没有记录、revision 对不上已知发布版、或存着的同步数据没能读入时全部还原不了。
     """
     source = await _load_source(session)
-    ready = await _ready(session)
     if not source.known:
         logger.warning("没有升级前的库 revision 记录，升级前的推荐模型还原不了")
-        return _unknown(ready)
+        return _unknown(await ready_builtin_providers(session))
     if source.revision is None:
         return await current_recommendations(session)
+    ready = await ready_builtin_providers(session)
     releases = _RELEASES_BY_REVISION.get(source.revision)
     if releases is None:
         logger.warning("升级前的库 revision %r 对不上已知的发布版，升级前的推荐模型还原不了", source.revision)
@@ -470,4 +467,5 @@ __all__ = [
     "compute",
     "current_recommendations",
     "load",
+    "ready_builtin_providers",
 ]

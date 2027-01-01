@@ -24,7 +24,7 @@ def _storyboard_orphan(task_id: str, *, provider_id: str = "ark", job_id: str = 
     return {**storyboard_resume_task(task_id, provider_id=provider_id, job_id=job_id), "status": "running"}
 
 
-async def test_expired_resume_preserves_http_status_without_job_details(worker_db, staged_project, monkeypatch):
+async def test_expired_resume_preserves_http_status_without_job_details(bound_db_factory, staged_project, monkeypatch):
     from collections import deque
 
     import httpx2
@@ -35,7 +35,7 @@ async def test_expired_resume_preserves_http_status_without_job_details(worker_d
     monkeypatch.setattr(telemetry, "_enabled", True)
     monkeypatch.setattr(telemetry, "_queue", deque())
     task = _storyboard_orphan("orphan", job_id="private_job")
-    await seed_running_task(worker_db, "orphan", provider_job_id=task["provider_job_id"])
+    await seed_running_task(bound_db_factory, "orphan", provider_job_id=task["provider_job_id"])
 
     async def resume(_task, *, job_id):
         request = httpx2.Request("GET", "https://example.test/private_job")
@@ -44,7 +44,7 @@ async def test_expired_resume_preserves_http_status_without_job_details(worker_d
         )
         raise ResumeExpiredError(job_id=job_id, provider="ark") from cause
 
-    worker = GenerationWorker(queue=db_queue(worker_db), executor=stub_executors.execute, resume_executor=resume)
+    worker = GenerationWorker(queue=db_queue(bound_db_factory), executor=stub_executors.execute, resume_executor=resume)
     await worker._resume.run(task)
 
     [props] = [e["properties"] for e in telemetry._queue if e["event"] == "task_finished"]
@@ -60,7 +60,7 @@ class TestRestartRecovery:
     """重启自愈：孤儿分流（ADR 0011）与后台续跑派发。"""
 
     @pytest.mark.asyncio
-    async def test_handle_orphan_discard_paths_zero_rows_leave_task_untouched(self, worker_db, staged_project):
+    async def test_handle_orphan_discard_paths_zero_rows_leave_task_untouched(self, bound_db_factory, staged_project):
         """丢弃路径的 mark_failed 命中 0 行（扫描后行已离开 running）：任务保持原状，不被改判为 cancelled。"""
         from lib.backends.providers import PROVIDER_GROK
         from lib.generation.generation_queue import GenerationQueue
@@ -84,22 +84,22 @@ class TestRestartRecovery:
                 return stale_snapshot
 
         await seed_running_task(
-            worker_db, "img-raced", task_type="storyboard", media_type="image", status="queued", started_at=None
+            bound_db_factory, "img-raced", task_type="storyboard", media_type="image", status="queued", started_at=None
         )
-        await seed_running_task(worker_db, "grok-raced", status="queued", started_at=None)
+        await seed_running_task(bound_db_factory, "grok-raced", status="queued", started_at=None)
 
         worker = GenerationWorker(
-            queue=_StaleScanQueue(session_factory=worker_db),
+            queue=_StaleScanQueue(session_factory=bound_db_factory),
             executor=stub_executors.execute,
             resume_executor=stub_executors.execute_resume,
         )
         await worker._recovery.handle_orphans()
 
-        assert await task_status(worker_db, "img-raced") == "queued"
-        assert await task_status(worker_db, "grok-raced") == "queued"
+        assert await task_status(bound_db_factory, "img-raced") == "queued"
+        assert await task_status(bound_db_factory, "grok-raced") == "queued"
 
     @pytest.mark.asyncio
-    @pytest.mark.usefixtures("worker_db")
+    @pytest.mark.usefixtures("bound_db_factory")
     async def test_handle_orphan_dispatcher_respects_pool_capacity(self, monkeypatch, staged_project):
         """后台 dispatcher 受 video 容量约束分批 promote 进 INFLIGHT，
         任一时刻 inflight 占用 ≤ cap（pending 不消耗 sem，不计入此上限）。"""
@@ -140,7 +140,7 @@ class TestRestartRecovery:
         assert len(queue.succeeded) == 4
 
     @pytest.mark.asyncio
-    @pytest.mark.usefixtures("worker_db")
+    @pytest.mark.usefixtures("bound_db_factory")
     async def test_handle_orphan_dispatcher_exits_on_stop_event(self, monkeypatch, staged_project):
         """`_stop_event` 触发时 dispatcher 干净退出，不再 dispatch 剩余 orphan。"""
         queue = FakeWorkerQueue()
@@ -170,12 +170,8 @@ class TestRestartRecovery:
         assert dispatched_count == 1
         worker._stop_event.set()
         block_gate.set()
-        for _ in range(50):
-            await asyncio.sleep(0)
-            if dispatched_count == 1 and not any(
-                t.get_name() == "orphan-dispatcher" and not t.done() for t in asyncio.all_tasks()
-            ):
-                break
+        async with asyncio.timeout(5):
+            await worker._recovery.wait_dispatchers()
         assert dispatched_count == 1, f"stop_event 后不应再 dispatch，实际 dispatched={dispatched_count}"
 
 
@@ -310,15 +306,19 @@ async def test_accepted_retry_survives_disconnect_and_shutdown_with_another_disp
             call_id, status="failed", settlement=SettlementInput(cost_amount=0), error_message="download failed"
         )
         await session.commit()
+
+    async def assert_retry_unchanged() -> None:
+        assert await task_status(worker_db, "retry") == "failed"
+        async with worker_db() as session:
+            call = await session.get(ApiCall, call_id)
+            assert call is not None
+            assert (call.status, call.error_message) == ("failed", "download failed")
+
     stopped = GenerationWorker(queue=queue, executor=stub_executors.execute, resume_executor=resume)
     stopped.stop_admission()
     with pytest.raises(WorkerStoppingError):
         await stopped.retry_artifact_download("retry")
-    assert await task_status(worker_db, "retry") == "failed"
-    async with worker_db() as session:
-        call = await session.get(ApiCall, call_id)
-        assert call is not None
-        assert (call.status, call.error_message) == ("failed", "download failed")
+    await assert_retry_unchanged()
 
     pre_stop_entered = asyncio.Event()
     pre_stop_release = asyncio.Event()
@@ -339,11 +339,7 @@ async def test_accepted_retry_survives_disconnect_and_shutdown_with_another_disp
         with pytest.raises(WorkerStoppingError):
             await asyncio.wait_for(mid_req, timeout=3)
         await asyncio.wait_for(stopping_mid_await.stop(), timeout=3)
-    assert await task_status(worker_db, "retry") == "failed"
-    async with worker_db() as session:
-        call = await session.get(ApiCall, call_id)
-        assert call is not None
-        assert (call.status, call.error_message) == ("failed", "download failed")
+    await assert_retry_unchanged()
     worker = GenerationWorker(
         queue=queue,
         capacity=capacity_table({"ark": {"video": 0}}),
@@ -376,7 +372,7 @@ async def test_accepted_retry_survives_disconnect_and_shutdown_with_another_disp
     assert await task_status(worker_db, "old") == "succeeded"
 
 
-async def test_retry_of_failure_waits_for_old_resume_to_settle(staged_project, worker_db, monkeypatch):
+async def test_retry_of_failure_waits_for_old_resume_to_settle(staged_project, bound_db_factory, monkeypatch):
     failed = asyncio.Event()
     settling = asyncio.Event()
     release_settlement = asyncio.Event()
@@ -434,7 +430,7 @@ async def test_retry_of_failure_waits_for_old_resume_to_settle(staged_project, w
     assert queue.succeeded == [("finishing", {"job_id": "job-1"})]
 
 
-async def test_rejected_retry_does_not_leave_orphan_without_an_executor(staged_project, worker_db):
+async def test_rejected_retry_does_not_leave_orphan_without_an_executor(staged_project, bound_db_factory):
     eligibility = asyncio.Event()
     release_eligibility = asyncio.Event()
     scanned = asyncio.Event()
@@ -475,7 +471,7 @@ async def test_rejected_retry_does_not_leave_orphan_without_an_executor(staged_p
     assert [task_id for task_id, _ in queue.succeeded] == ["orphan"]
 
 
-async def test_retry_reopens_call_only_after_interrupted_call_settlement(staged_project, worker_db, monkeypatch):
+async def test_retry_reopens_call_only_after_interrupted_call_settlement(staged_project, bound_db_factory, monkeypatch):
     settling = asyncio.Event()
     release_settlement = asyncio.Event()
     retry_ready = asyncio.Event()
@@ -523,7 +519,7 @@ async def test_retry_reopens_call_only_after_interrupted_call_settlement(staged_
     assert [task_id for task_id, _ in queue.succeeded] == ["retry"]
 
 
-async def test_failed_recheck_waits_for_next_scan(staged_project, worker_db):
+async def test_failed_recheck_waits_for_next_scan(staged_project, bound_db_factory):
     rechecked = asyncio.Event()
     completed = asyncio.Event()
     polls = []
@@ -558,7 +554,7 @@ async def test_failed_recheck_waits_for_next_scan(staged_project, worker_db):
 
 
 @pytest.mark.parametrize("task_type", ["video", "storyboard"])
-async def test_unresumable_task_settles_pending_call(worker_db, staged_project, task_type):
+async def test_unresumable_task_settles_pending_call(bound_db_factory, staged_project, task_type):
     from lib.db.repositories.usage_repo import UsageRepository
 
     task = _storyboard_orphan("broken")
@@ -567,18 +563,52 @@ async def test_unresumable_task_settles_pending_call(worker_db, staged_project, 
         execution_checkpoint_json=None,
         provider_job_id=None if task_type == "storyboard" else "job",
     )
-    await seed_running_task(worker_db, "broken", task_type=task_type, provider_job_id=task["provider_job_id"])
-    async with worker_db() as session:
+    await seed_running_task(bound_db_factory, "broken", task_type=task_type, provider_job_id=task["provider_job_id"])
+    async with bound_db_factory() as session:
         call_id = await UsageRepository(session).start_call(
             project_name="demo", call_type="video", model="m", provider="ark", task_id="broken"
         )
         await session.commit()
     worker = GenerationWorker(
-        queue=db_queue(worker_db), executor=stub_executors.execute, resume_executor=stub_executors.execute_resume
+        queue=db_queue(bound_db_factory), executor=stub_executors.execute, resume_executor=stub_executors.execute_resume
     )
     await worker._resume.run(task)
-    assert await task_status(worker_db, "broken") == "failed"
-    async with worker_db() as session:
+    assert await task_status(bound_db_factory, "broken") == "failed"
+    async with bound_db_factory() as session:
         call = await session.get(ApiCall, call_id)
         assert call is not None
         assert call.status == "failed"
+
+
+@pytest.mark.usefixtures("bound_db_factory", "staged_project")
+async def test_separate_download_retries_share_provider_capacity():
+    class Queue(FakeWorkerQueue):
+        async def retry_artifact_download(self, task_id):
+            return _storyboard_orphan(task_id, job_id=task_id)
+
+    entered = asyncio.Queue()
+    finish = asyncio.Event()
+
+    async def resume(task, *, job_id):
+        entered.put_nowait(job_id)
+        await finish.wait()
+        return {"job_id": job_id}
+
+    queue = Queue()
+    worker = GenerationWorker(
+        queue=queue,
+        capacity=capacity_table({"ark": {"video": 1}}),
+        executor=stub_executors.execute,
+        resume_executor=resume,
+    )
+    async with asyncio.timeout(5):
+        try:
+            await worker.retry_artifact_download("first")
+            assert await entered.get() == "first"
+            await worker.retry_artifact_download("second")
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(entered.get(), timeout=0.2)
+        finally:
+            finish.set()
+            await worker.stop()
+    assert [tid for tid, _ in queue.succeeded] == ["first", "second"]

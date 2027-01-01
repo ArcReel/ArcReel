@@ -110,7 +110,7 @@ class TestOpenAIImageBackend:
         refs = []
         for index in range(20):
             ref_path = tmp_path / f"ref{index}.png"
-            ref_path.write_bytes(image_bytes())
+            ref_path.write_bytes(image_bytes(index))
             refs.append(ReferenceImage(path=str(ref_path)))
 
         output_path = tmp_path / "output.png"
@@ -134,7 +134,9 @@ class TestOpenAIImageBackend:
 
         assert result.image_path == output_path
         assert output_path.read_bytes() == b"image_data"
-        assert len(request_form_files(only_request(edit_route))) == 20
+        assert request_form_files(only_request(edit_route)) == [
+            ("image[]", f"ref{i}.png", "image/png", image_bytes(i)) for i in range(20)
+        ]
 
     async def test_text_to_image_url_fallback_without_leaking_auth_header(self, tmp_path: Path):
         """网关只返回 url 时走下载分支，且不向外部 CDN 透传 OpenAI Authorization 头。"""

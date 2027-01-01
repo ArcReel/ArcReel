@@ -21,11 +21,6 @@ def _simulate_restart() -> None:
 class TestTokenSecretPersistence:
     """未设置 AUTH_TOKEN_SECRET 时签名密钥落在数据目录，重启后沿用。"""
 
-    @pytest.fixture(autouse=True)
-    def _fresh_auth_runtime(self):
-        with auth_module.bind_auth_runtime():
-            yield
-
     @pytest.mark.parametrize("unset", ["missing", "empty"])
     def test_token_survives_restart_without_configured_secret(self, monkeypatch, unset):
         if unset == "missing":
@@ -93,7 +88,6 @@ class TestTokenSecretPersistence:
 
 class TestCreateAndVerifyToken:
     def test_create_and_verify_token(self):
-        """创建后验证往返一致"""
         with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
             token = auth_module.create_token("admin")
             payload = auth_module.verify_token(token)
@@ -112,13 +106,11 @@ class TestCreateAndVerifyToken:
         assert payload["exp"] - payload["iat"] == 900
 
     def test_verify_token_invalid(self):
-        """无效 token 返回 None"""
         with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
             result = auth_module.verify_token("this-is-not-a-valid-jwt")
             assert result is None
 
     def test_verify_token_expired(self):
-        """过期 token 返回 None"""
         import jwt
 
         secret = "test-secret-key-that-is-at-least-32-bytes"
@@ -145,58 +137,46 @@ class TestCreateAndVerifyToken:
 
 
 class TestEnsureAuthPassword:
-    def test_existing_password_returned(self):
-        """AUTH_PASSWORD 已存在时直接返回现有密码"""
-        with patch.dict(os.environ, {"AUTH_PASSWORD": "existing-pwd"}):
-            result = auth_module.ensure_auth_password()
-            assert result == "existing-pwd"
+    @pytest.fixture(autouse=True)
+    def _auth_environment(self):
+        with patch.dict(os.environ, AUTH_ENABLED="true"):
+            os.environ.pop("AUTH_PASSWORD", None)
+            yield
 
-    def test_auto_generate_when_empty(self, tmp_path):
-        """AUTH_PASSWORD 为空时自动生成密码并写入 os.environ"""
-        env = os.environ.copy()
-        env.pop("AUTH_PASSWORD", None)
+    def test_existing_password_returned(self, tmp_path):
+        os.environ["AUTH_PASSWORD"] = "existing-pwd"
         env_file = tmp_path / ".env"
-        env_file.write_text("SOME_VAR=value\n")
-        with patch.dict(os.environ, env, clear=True):
-            result = auth_module.ensure_auth_password(env_path=str(env_file))
-            assert len(result) == 16
-            assert result.isalnum()
-            assert os.environ["AUTH_PASSWORD"] == result
+        assert auth_module.ensure_auth_password(env_path=str(env_file)) == "existing-pwd"
+        assert not env_file.exists()
 
-    def test_writeback_replace_existing_line(self, tmp_path):
-        """回写 .env 文件：替换已有 AUTH_PASSWORD= 行"""
+    @pytest.mark.parametrize(
+        ("initial", "expected"),
+        [
+            ("SOME_VAR=hello\nAUTH_PASSWORD=\nOTHER=world\n", "SOME_VAR=hello\nAUTH_PASSWORD={}\nOTHER=world\n"),
+            ("SOME_VAR=hello\n", "SOME_VAR=hello\nAUTH_PASSWORD={}\n"),
+            (None, "AUTH_PASSWORD={}\n"),
+        ],
+        ids=["replace", "append", "create"],
+    )
+    def test_generated_password_is_persisted(self, tmp_path, initial, expected):
         env_file = tmp_path / ".env"
-        env_file.write_text("SOME_VAR=hello\nAUTH_PASSWORD=\nOTHER=world\n")
-        env = os.environ.copy()
-        env.pop("AUTH_PASSWORD", None)
-        with patch.dict(os.environ, env, clear=True):
-            password = auth_module.ensure_auth_password(env_path=str(env_file))
-            content = env_file.read_text()
-            assert f"AUTH_PASSWORD={password}" in content
-            assert "SOME_VAR=hello" in content
-            assert "OTHER=world" in content
+        if initial is not None:
+            env_file.write_text(initial, encoding="utf-8")
+            env_file.chmod(0o644)
+        password = auth_module.ensure_auth_password(env_path=str(env_file))
+        assert len(password) == 16
+        assert password.isalnum()
+        assert os.environ["AUTH_PASSWORD"] == password
+        assert env_file.read_text(encoding="utf-8") == expected.format(password)
+        if os.name == "posix":
+            assert env_file.stat().st_mode & 0o777 == 0o600
 
-    def test_writeback_append_when_no_line(self, tmp_path):
-        """回写 .env 文件：追加，原文件无 AUTH_PASSWORD 行"""
-        env_file = tmp_path / ".env"
-        env_file.write_text("SOME_VAR=hello\n")
-        env = os.environ.copy()
-        env.pop("AUTH_PASSWORD", None)
-        with patch.dict(os.environ, env, clear=True):
-            password = auth_module.ensure_auth_password(env_path=str(env_file))
-            content = env_file.read_text()
-            assert f"AUTH_PASSWORD={password}" in content
-            assert "SOME_VAR=hello" in content
-
-    def test_env_file_not_exist_no_error(self, tmp_path):
-        """.env 文件不存在时不抛异常，并创建新文件"""
+    def test_missing_parent_does_not_block_startup(self, tmp_path):
         env_file = tmp_path / "nonexistent" / ".env"
-        env = os.environ.copy()
-        env.pop("AUTH_PASSWORD", None)
-        with patch.dict(os.environ, env, clear=True):
-            password = auth_module.ensure_auth_password(env_path=str(env_file))
-            assert len(password) == 16
-            assert password.isalnum()
+        password = auth_module.ensure_auth_password(env_path=str(env_file))
+        assert len(password) == 16
+        assert password.isalnum()
+        assert os.environ["AUTH_PASSWORD"] == password
 
     def test_env_file_non_utf8_does_not_block_startup(self, tmp_path):
         """历史 .env 用 cp936 / ANSI 等本地编码时，``read_text(encoding="utf-8")``
@@ -205,13 +185,11 @@ class TestEnsureAuthPassword:
         """
         env_file = tmp_path / ".env"
         env_file.write_bytes("# 注释\nAUTH_PASSWORD=old\n".encode("cp936"))
-        env = os.environ.copy()
-        env.pop("AUTH_PASSWORD", None)
-        with patch.dict(os.environ, env, clear=True):
-            password = auth_module.ensure_auth_password(env_path=str(env_file))
-            assert len(password) == 16
-            assert password.isalnum()
-            assert env_file.read_bytes() == "# 注释\nAUTH_PASSWORD=old\n".encode("cp936")
+        password = auth_module.ensure_auth_password(env_path=str(env_file))
+        assert len(password) == 16
+        assert password.isalnum()
+        assert os.environ["AUTH_PASSWORD"] == password
+        assert env_file.read_bytes() == "# 注释\nAUTH_PASSWORD=old\n".encode("cp936")
 
 
 class TestPasswordAcrossRestarts:
@@ -222,6 +200,8 @@ class TestPasswordAcrossRestarts:
 
         _simulate_restart()
         monkeypatch.delenv("PYTHON_DOTENV_DISABLED", raising=False)
+        monkeypatch.setenv("AUTH_ENABLED", "true")
+        monkeypatch.setenv("AUTH_USERNAME", "")
         monkeypatch.setenv("AUTH_PASSWORD", "")
         load_env_file(env_file)
         return auth_module.ensure_auth_password(env_path=str(env_file))
@@ -250,7 +230,6 @@ class TestPasswordAcrossRestarts:
 
 class TestDownloadToken:
     def test_create_and_verify_download_token(self):
-        """签发并验证下载 token"""
         with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
             token = auth_module.create_download_token("admin", "my-project")
             payload = auth_module.verify_download_token(token, "my-project")
@@ -259,16 +238,12 @@ class TestDownloadToken:
             assert payload["purpose"] == "download"
 
     def test_verify_download_token_wrong_project(self):
-        """项目不匹配应抛出 ValueError"""
         with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
             token = auth_module.create_download_token("admin", "project-a")
-            import pytest
-
             with pytest.raises(ValueError, match="project 不匹配"):
                 auth_module.verify_download_token(token, "project-b")
 
     def test_verify_download_token_expired(self):
-        """过期 token 应抛出 ExpiredSignatureError"""
         import jwt
 
         secret = "test-secret-key-that-is-at-least-32-bytes"
@@ -285,7 +260,6 @@ class TestDownloadToken:
                 auth_module.verify_download_token(expired_token, "demo")
 
     def test_verify_download_token_wrong_purpose(self):
-        """purpose 不匹配应抛出 ValueError"""
         import jwt
 
         secret = "test-secret-key-that-is-at-least-32-bytes"

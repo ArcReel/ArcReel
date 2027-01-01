@@ -1,7 +1,6 @@
 """DashScopeViduImageBackend 契约测试：文生图/参考生图/编辑、外部 URL 传图、输入规格校验、重试边界与计价。"""
 
 import json
-from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -10,13 +9,7 @@ import httpx2
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
-from PIL import Image
 
-from lib.backends.external_image_inputs import (
-    ExternalImageHolderKind,
-    ExternalImageLeaseOutcome,
-    external_image_lease_context,
-)
 from lib.backends.image_backends.base import (
     ImageCapabilityError,
     ImageGenerationRequest,
@@ -30,70 +23,22 @@ from lib.generation.task_failure import render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.i18n import _ as translate_key
 from lib.i18n.display_names import DisplayNames
-from lib.material.frozen_images import FrozenImageDescriptor, frozen_image_descriptors
-from lib.material.storage import ObjectLocator
+from lib.material.frozen_images import frozen_image_descriptors
 from tests.fakes import bounded_poll_clock
 from tests.http_capture import capture_http
+from tests.integration.lib.backends.image_supply import (
+    FakeSupplyAdapter,
+    make_image,
+    remote_descriptor,
+    use_fake_url_supply,
+)
 
 MAAS_HOST = "https://ws-4199.cn-beijing.maas.aliyuncs.com"
 SUBMIT_URL = f"{MAAS_HOST}/api/v1/services/aigc/image-generation/generation"
 IMAGE_DOWNLOAD_URL = "https://cdn.example.invalid/vidu-out.png"
 
 
-class _FakeSupplyAdapter:
-    def __init__(self, *, base_url: str = "https://signed.example.invalid/media") -> None:
-        self.base_url = base_url
-        self.issued_paths: list[Path] = []
-        self.outcomes: list[tuple[tuple[str, ...], ExternalImageLeaseOutcome]] = []
-
-    async def ensure_ready(self, session_factory: Any) -> None:
-        return None
-
-    async def issue_url_for_path(
-        self,
-        session_factory: Any,
-        *,
-        path: Path,
-        holder_kind: ExternalImageHolderKind,
-        holder_id: str,
-        data_root: Path | None,
-    ) -> tuple[str, str]:
-        self.issued_paths.append(path)
-        idx = len(self.issued_paths)
-        return f"{self.base_url}/{idx}-{path.name}?sig=ok", f"vidu-lease-{idx}"
-
-    async def mark_outcome(
-        self,
-        session_factory: Any,
-        *,
-        lease_ids: Sequence[str],
-        outcome: ExternalImageLeaseOutcome,
-    ) -> None:
-        self.outcomes.append((tuple(lease_ids), outcome))
-
-
-@pytest.fixture
-def fake_url_supply(monkeypatch: pytest.MonkeyPatch) -> Iterator[_FakeSupplyAdapter]:
-    adapter = _FakeSupplyAdapter()
-    monkeypatch.setattr("lib.backends.external_image_inputs._supply_adapter", adapter)
-    with external_image_lease_context(holder_kind="task", holder_id="task-vidu", session_factory=object()):
-        yield adapter
-
-
-def _remote_descriptor(path: Path, size: int) -> FrozenImageDescriptor:
-    return FrozenImageDescriptor(
-        handle_path=path,
-        source_path=path,
-        content_digest="a" * 64,
-        extension=".png",
-        size_bytes=size,
-        formal_locator=ObjectLocator(connection_id=1, bucket="media", key="image.png"),
-    )
-
-
-def _make_image(path: Path, *, size: tuple[int, int] = (64, 64), fmt: str = "PNG") -> Path:
-    Image.new("RGB", size, (180, 90, 50)).save(path, format=fmt)
-    return path
+fake_url_supply = pytest.fixture(use_fake_url_supply)
 
 
 def _submit_resp(task_id: str = "vidu-task-1") -> httpx2.Response:
@@ -108,15 +53,12 @@ def _poll_resp(status: str = "SUCCEEDED", *, sr: str | None = "2K", image_count:
         if sr is not None:
             usage["SR"] = sr
         payload["usage"] = usage
-    elif status == "FAILED":
-        payload["output"]["code"] = "InvalidParameter"
-        payload["output"]["message"] = "upstream rejected"
     return httpx2.Response(200, json=payload)
 
 
 class TestViduRequestsAndUrlSupply:
     async def test_t2i_submits_async_request_omits_seed_on_result_and_skips_url_supply(
-        self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
+        self, tmp_path: Path, fake_url_supply: FakeSupplyAdapter
     ):
         backend = DashScopeViduImageBackend(
             api_key="sk-test",
@@ -164,9 +106,9 @@ class TestViduRequestsAndUrlSupply:
         assert result.usage.dimensions == {"resolution": "2K"}
 
     async def test_reference_to_image_and_edit_up_to_14_references_use_http_urls_by_default(
-        self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
+        self, tmp_path: Path, fake_url_supply: FakeSupplyAdapter
     ):
-        refs = [_make_image(tmp_path / f"ref-{i}.png") for i in range(14)]
+        refs = [make_image(tmp_path / f"ref-{i}.png") for i in range(14)]
         backend = DashScopeViduImageBackend(
             api_key="sk-test",
             model="vidu/viduq3.1-fast_reference2image",
@@ -195,23 +137,21 @@ class TestViduRequestsAndUrlSupply:
         content = body["input"]["messages"][0]["content"]
         assert content[0] == {"text": "Combine all 14 references"}
         image_parts = [part["image"] for part in content[1:]]
-        assert len(image_parts) == 14
-        for uri in image_parts:
-            assert urlparse(uri).scheme in {"http", "https"}
-            assert not uri.startswith("data:")
+        assert image_parts == [
+            f"{fake_url_supply.base_url}/{idx}-{ref.name}?sig=ok" for idx, ref in enumerate(refs, start=1)
+        ]
         assert fake_url_supply.issued_paths == refs
-        assert len(fake_url_supply.outcomes) == 1
-        assert fake_url_supply.outcomes[0][1] == "settled"
+        assert fake_url_supply.outcomes == [(tuple(f"lease-{i}" for i in range(1, 15)), "settled")]
         assert result.usage is not None
         assert result.usage.quantities == {"output_images": 1, "input_images": 14}
         assert result.usage.dimensions == {"resolution": "4K"}
 
     @pytest.mark.parametrize("backend_cls", [DashScopeViduImageBackend, DashScopeViduI25ImageBackend])
     async def test_remote_formal_object_references_skip_local_disk_read(
-        self, backend_cls, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
+        self, backend_cls, tmp_path: Path, fake_url_supply: FakeSupplyAdapter
     ):
         remote_ref = tmp_path / "remote.handle"
-        descriptor = _remote_descriptor(remote_ref, 50 * 1024 * 1024)
+        descriptor = remote_descriptor(remote_ref, 50 * 1024 * 1024)
         backend = backend_cls(api_key="sk-test", wan3_base_url=MAAS_HOST)
 
         with frozen_image_descriptors({remote_ref: descriptor}), capture_http() as router, bounded_poll_clock():
@@ -234,11 +174,11 @@ class TestViduRequestsAndUrlSupply:
 
     @pytest.mark.parametrize("backend_cls", [DashScopeViduImageBackend, DashScopeViduI25ImageBackend])
     async def test_rejects_oversized_frozen_input_before_url_issue(
-        self, backend_cls, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
+        self, backend_cls, tmp_path: Path, fake_url_supply: FakeSupplyAdapter
     ):
         remote = tmp_path / "remote.png"
-        local = _make_image(tmp_path / "local.png")
-        descriptor = _remote_descriptor(remote, 50 * 1024 * 1024)
+        local = make_image(tmp_path / "local.png")
+        descriptor = remote_descriptor(remote, 50 * 1024 * 1024)
         backend = backend_cls(api_key="sk-test", wan3_base_url=MAAS_HOST)
         with frozen_image_descriptors({remote: descriptor}), capture_http() as router:
             with pytest.raises(ImageCapabilityError) as error:
@@ -257,73 +197,40 @@ class TestViduRequestsAndUrlSupply:
 
 class TestViduValidationAndSpecs:
     async def test_rejects_excess_references_format_aspect_ratio_and_total_size_before_issuing_url(
-        self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
+        self, tmp_path: Path, fake_url_supply: FakeSupplyAdapter
     ):
         backend = DashScopeViduImageBackend(api_key="sk-test", model="vidu/viduq3.1-fast_reference2image")
 
-        refs_15 = [_make_image(tmp_path / f"r-{i}.png") for i in range(15)]
-        with pytest.raises(ImageCapabilityError) as exc_count:
-            await backend.generate(
-                ImageGenerationRequest(
-                    prompt="p",
-                    output_path=tmp_path / "o.png",
-                    reference_images=[ReferenceImage(path=str(p)) for p in refs_15],
-                    aspect_ratio="1:1",
+        async def assert_rejected(paths: list[Path], code: str) -> None:
+            with pytest.raises(ImageCapabilityError) as exc:
+                await backend.generate(
+                    ImageGenerationRequest(
+                        prompt="p",
+                        output_path=tmp_path / "o.png",
+                        reference_images=[ReferenceImage(path=str(p)) for p in paths],
+                        aspect_ratio="1:1",
+                    )
                 )
-            )
-        assert exc_count.value.code == "image_reference_images_exceeded"
+            assert exc.value.code == code
 
-        bmp = _make_image(tmp_path / "bad.bmp", fmt="BMP")
-        with pytest.raises(ImageCapabilityError) as exc_fmt:
-            await backend.generate(
-                ImageGenerationRequest(
-                    prompt="p",
-                    output_path=tmp_path / "o.png",
-                    reference_images=[ReferenceImage(path=str(bmp))],
-                    aspect_ratio="1:1",
-                )
-            )
-        assert exc_fmt.value.code == "image_reference_image_format_unsupported"
+        refs_15 = [make_image(tmp_path / f"r-{i}.png") for i in range(15)]
+        await assert_rejected(refs_15, "image_reference_images_exceeded")
+
+        bmp = make_image(tmp_path / "bad.bmp", fmt="BMP")
+        await assert_rejected([bmp], "image_reference_image_format_unsupported")
 
         remote_bmp = tmp_path / "remote-bad.bmp"
-        with pytest.raises(ImageCapabilityError) as exc_remote_fmt:
-            await backend.generate(
-                ImageGenerationRequest(
-                    prompt="p",
-                    output_path=tmp_path / "o.png",
-                    reference_images=[ReferenceImage(path=str(remote_bmp))],
-                    aspect_ratio="1:1",
-                )
-            )
-        assert exc_remote_fmt.value.code == "image_reference_image_format_unsupported"
+        await assert_rejected([remote_bmp], "image_reference_image_format_unsupported")
 
-        extreme_wide = _make_image(tmp_path / "wide.png", size=(401, 100))
-        with pytest.raises(ImageCapabilityError) as exc_ar:
-            await backend.generate(
-                ImageGenerationRequest(
-                    prompt="p",
-                    output_path=tmp_path / "o.png",
-                    reference_images=[ReferenceImage(path=str(extreme_wide))],
-                    aspect_ratio="1:1",
-                )
-            )
-        assert exc_ar.value.code == "image_reference_image_aspect_ratio_out_of_range"
+        extreme_wide = make_image(tmp_path / "wide.png", size=(401, 100))
+        await assert_rejected([extreme_wide], "image_reference_image_aspect_ratio_out_of_range")
 
-        big1 = _make_image(tmp_path / "big1.png", size=(16, 16))
-        big2 = _make_image(tmp_path / "big2.png", size=(16, 16))
+        big1 = make_image(tmp_path / "big1.png", size=(16, 16))
+        big2 = make_image(tmp_path / "big2.png", size=(16, 16))
         for p in (big1, big2):
             with p.open("ab") as fh:
                 fh.write(b"\x00" * (26 * 1024 * 1024))
-        with pytest.raises(ImageCapabilityError) as exc_total:
-            await backend.generate(
-                ImageGenerationRequest(
-                    prompt="p",
-                    output_path=tmp_path / "o.png",
-                    reference_images=[ReferenceImage(path=str(big1)), ReferenceImage(path=str(big2))],
-                    aspect_ratio="1:1",
-                )
-            )
-        assert exc_total.value.code == "image_reference_images_total_size_exceeded"
+        await assert_rejected([big1, big2], "image_reference_images_total_size_exceeded")
 
         with pytest.raises(ImageCapabilityError) as exc_out_ar:
             await backend.generate(
@@ -377,9 +284,9 @@ class TestViduFailureRetryAndPricing:
 
     @pytest.mark.parametrize("backend_cls", [DashScopeViduImageBackend, DashScopeViduI25ImageBackend])
     async def test_read_timeout_retries_and_download_retry_does_not_resubmit(
-        self, backend_cls, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
+        self, backend_cls, tmp_path: Path, fake_url_supply: FakeSupplyAdapter
     ):
-        ref = _make_image(tmp_path / "ref.png")
+        ref = make_image(tmp_path / "ref.png")
         backend = backend_cls(api_key="sk-test", wan3_base_url=MAAS_HOST)
 
         with capture_http() as router, bounded_poll_clock():
@@ -394,7 +301,7 @@ class TestViduFailureRetryAndPricing:
                     )
                 )
         assert timeout_route.call_count == 3
-        assert fake_url_supply.outcomes[-1] == (("vidu-lease-1",), "ambiguous")
+        assert fake_url_supply.outcomes[-1] == (("lease-1",), "ambiguous")
 
         with capture_http() as router, bounded_poll_clock():
             submit_route = router.post(SUBMIT_URL).mock(return_value=_submit_resp("vidu-dl"))
@@ -413,18 +320,18 @@ class TestViduFailureRetryAndPricing:
         assert submit_route.call_count == 1
         assert dl_route.call_count == 2
         assert result.image_path.read_bytes() == b"recovered"
-        assert fake_url_supply.outcomes[-1] == (("vidu-lease-2",), "settled")
+        assert fake_url_supply.outcomes[-1] == (("lease-2",), "settled")
 
 
 @pytest.mark.parametrize("custom", [False, True])
 @pytest.mark.parametrize(("resolution", "sent"), [("2K", "2k"), ("4K", "4k"), ("8K", "8k"), (None, "2k")])
 async def test_kling_single_image_contract(
-    tmp_path: Path, fake_url_supply: _FakeSupplyAdapter, resolution, sent, custom: bool
+    tmp_path: Path, fake_url_supply: FakeSupplyAdapter, resolution, sent, custom: bool
 ):
     from lib.backends.image_backends.registry import create_backend
     from lib.custom_provider.endpoints import ProviderConnectionSnapshot, get_endpoint_spec
 
-    refs = [_make_image(tmp_path / f"kling-ref-{i}.png", size=(300, 300)) for i in range(2)]
+    refs = [make_image(tmp_path / f"kling-ref-{i}.png", size=(300, 300)) for i in range(2)]
     backend = (
         get_endpoint_spec("dashscope-kling-image").build_backend(
             ProviderConnectionSnapshot(None, "relay-test", MAAS_HOST, "sk-test"), "relay-kling"
@@ -521,12 +428,12 @@ async def test_kling_single_image_contract(
     ],
 )
 async def test_kling_rejects_invalid_inputs_before_paid_submission(
-    tmp_path: Path, fake_url_supply: _FakeSupplyAdapter, case: str, code: str
+    tmp_path: Path, fake_url_supply: FakeSupplyAdapter, case: str, code: str
 ):
     from lib.backends.image_backends.dashscope import DashScopeKlingImageBackend
 
     path = tmp_path / "ref.png"
-    _make_image(
+    make_image(
         path,
         fmt="WEBP" if case == "format" else "PNG",
         size=(299, 300) if case == "small" else (900, 300) if case == "ratio" else (300, 300),
@@ -534,7 +441,7 @@ async def test_kling_rejects_invalid_inputs_before_paid_submission(
     if case == "heic":
         path = Path(__file__).parents[4] / "fixtures/provider_contracts/320x240.heic"
     refs = [ReferenceImage(path=str(path))] * (11 if case == "count" else 1)
-    descriptor = _remote_descriptor(tmp_path / "remote.handle", 30 * 1024 * 1024 + 1)
+    descriptor = remote_descriptor(tmp_path / "remote.handle", 30 * 1024 * 1024 + 1)
     if case == "bytes":
         refs = [ReferenceImage(path=str(descriptor.handle_path))]
     backend = DashScopeKlingImageBackend(api_key="k", wan3_base_url=MAAS_HOST)
@@ -651,9 +558,7 @@ async def test_i25_sends_only_pixel_size_for_project_ratio(tmp_path: Path, ratio
 
 
 @pytest.mark.parametrize(("custom", "seed"), [(False, 0), (True, 2_147_483_647)])
-async def test_i25_url_references_and_raw_token_usage(
-    tmp_path: Path, fake_url_supply: _FakeSupplyAdapter, custom, seed
-):
+async def test_i25_url_references_and_raw_token_usage(tmp_path: Path, fake_url_supply: FakeSupplyAdapter, custom, seed):
     from lib.backends.image_backends.registry import create_backend
     from lib.custom_provider.endpoints import ProviderConnectionSnapshot, get_endpoint_spec
 
@@ -668,8 +573,8 @@ async def test_i25_url_references_and_raw_token_usage(
             endpoint, api_key="sk-test", model=model, base_url="https://unused.invalid", wan3_base_url=MAAS_HOST
         )
     )
-    paths = [_make_image(tmp_path / f"ref-{i}.png", size=(400, 100)) for i in range(14)]
-    paths += [_make_image(tmp_path / "a.jpg", fmt="JPEG"), _make_image(tmp_path / "b.webp", fmt="WEBP")]
+    paths = [make_image(tmp_path / f"ref-{i}.png", size=(400, 100)) for i in range(14)]
+    paths += [make_image(tmp_path / "a.jpg", fmt="JPEG"), make_image(tmp_path / "b.webp", fmt="WEBP")]
     prompt = "画" * 32_000
     response = _poll_resp().json()
     response["usage"] = {
@@ -791,10 +696,8 @@ async def test_i25_does_not_invent_token_details(tmp_path: Path, usage, meters, 
         ("url", "image_reference_images_unreadable"),
     ],
 )
-async def test_i25_rejects_invalid_inputs_before_submit(
-    tmp_path: Path, fake_url_supply: _FakeSupplyAdapter, case, code
-):
-    path = _make_image(
+async def test_i25_rejects_invalid_inputs_before_submit(tmp_path: Path, fake_url_supply: FakeSupplyAdapter, case, code):
+    path = make_image(
         tmp_path / "ref.png", size=(401, 100) if case == "ratio" else (64, 64), fmt="BMP" if case == "format" else "PNG"
     )
     if case == "url":

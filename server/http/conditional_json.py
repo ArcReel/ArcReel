@@ -82,7 +82,7 @@ def json_etag_response(
     raw_body = encode_json_bytes(payload) if body is None else body
     resolved_etag = compute_json_etag(raw_body) if etag is None else etag
     headers = _conditional_headers(resolved_etag, vary)
-    if etag_matches(request, resolved_etag):
+    if etag is None and etag_matches(request, resolved_etag):
         return Response(status_code=304, headers=headers)
     return Response(content=raw_body, media_type="application/json", headers=headers)
 

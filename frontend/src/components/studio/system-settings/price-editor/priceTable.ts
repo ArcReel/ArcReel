@@ -115,7 +115,7 @@ export function withRow(meter: PriceMeter): PriceMeter {
   const when: PriceRow["when"] = { ...last?.when };
   const taken = (candidate: PriceRow["when"]) => meter.rows.some((row) => sameCondition(row.when, candidate));
   for (const dim of [...meter.dims].reverse()) {
-    if (!isKnownDimension(dim) || !taken(when)) continue;
+    if (!isKnownDimension(dim)) continue;
     const values = enumerableValues(dim);
     if (values) {
       const free = values.find((value) => !taken({ ...when, [dim]: value }));

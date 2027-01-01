@@ -1,5 +1,6 @@
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useProjectsStore } from "@/stores/projects-store";
 import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
@@ -39,6 +40,7 @@ function makeConversationEntries(pairCount: number): TimelineEntry[] {
 describe("AgentMessageList streaming isolation and delegated observer", () => {
   beforeEach(() => {
     useAssistantStore.setState(useAssistantStore.getInitialState(), true);
+    useProjectsStore.setState(useProjectsStore.getInitialState(), true);
   });
 
   it("shows thinking before the first delta, then follows the live tool through completion", () => {
@@ -255,7 +257,7 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     await waitFor(() => expect(hydrated).toHaveFocus());
   });
 
-  function renderAgentPanel() {
+  function renderAgentPanel(openFocus = vi.fn()) {
     const studioCtx: StudioContextValue = {
       location: {
         project: "demo",
@@ -278,7 +280,7 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
         inspectorDrawerOpen: false,
       }),
       go: vi.fn(),
-      openFocus: vi.fn(),
+      openFocus,
       openNotification: vi.fn(),
       canReturn: false,
       returnToOrigin: vi.fn(),
@@ -312,6 +314,13 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
   }
 
   it("keeps an open edit receipt below the same group when the plan and tool change", () => {
+    useProjectsStore.setState({
+      currentProjectName: "demo",
+      currentProjectData: { title: "Demo", content_mode: "drama", style: "", characters: {}, episodes: [
+        { episode: 8, title: "开篇", script_file: "opening.json" },
+        { episode: 1, title: "后续", script_file: "episode.json" },
+      ] },
+    });
     const patch = {
       success: true, episode: 1, script: "episode.json", revision: 2, before_revision: 1, affected_ids: ["E1S1"],
       preview: { shot_id: "E1S1", before: "旧稿", after: "新稿" },
@@ -329,8 +338,12 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
       ] },
       { seq: 2, type: "tool_result", tool_use_id: "edit", content: JSON.stringify({ script_patch: patch }) },
     ]);
-    const view = renderAgentPanel();
-    expect(view.getByRole("button", { name: /定位 E1S1/ })).toBeEnabled();
+    const openFocus = vi.fn();
+    const view = renderAgentPanel(openFocus);
+    const locate = view.getByRole("button", { name: /定位 E1S1/ });
+    expect(locate).toHaveTextContent("第 2 集 · 镜头 E1S1");
+    fireEvent.click(locate);
+    expect(openFocus).toHaveBeenCalledWith({ kind: "shot", episode_id: 1, shot_id: "E1S1" });
     expect(view.getByRole("button", { name: "撤销" })).toBeEnabled();
     expect(view.container).not.toHaveTextContent("新稿");
     fireEvent.click(view.getByRole("button", { name: "对比" }));
@@ -338,7 +351,6 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     expect(view.container).toHaveTextContent("旧稿");
 
     const planButton = view.getByRole("button", { name: /计划.*正在改稿/ });
-    const locate = view.getByRole("button", { name: /定位 E1S1/ });
     act(() => store.setDraftSnapshot({ message_id: "generate", content: [
       plan("准备生成"), { type: "tool_use", id: "gen", name: "mcp__arcreel__submit_generation" },
     ] }, 1));

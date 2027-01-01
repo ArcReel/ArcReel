@@ -1,34 +1,26 @@
 """清单文件与数据文件：哈希与数据集版本对上才读入。"""
 
 import json
+import sys
 
 import pytest
 from catalog_factories import DATASET_VERSION, catalog
 
-from arcreel_catalog_core import CatalogFormatError, check_catalog_files, load_catalog, make_manifest
+from arcreel_catalog_core import CatalogFormatError, check_catalog_files, load_catalog, make_manifest, parse_manifest
 
 
-def _files(data: dict | None = None) -> tuple[bytes, bytes]:
-    content = json.dumps(data or catalog(), ensure_ascii=False).encode("utf-8")
+def _files() -> tuple[bytes, bytes]:
+    content = json.dumps(catalog(), ensure_ascii=False).encode("utf-8")
     return json.dumps(make_manifest(content)).encode("utf-8"), content
 
 
-def test_matching_pair_loads():
+def test_matching_pair_loads_with_declared_endpoints():
     manifest, content = _files()
 
     assert check_catalog_files(manifest, content) == []
-    assert load_catalog(manifest, content).dataset_version == DATASET_VERSION
-
-
-def test_endpoint_declarations_survive_publishing():
-    """供应商模型写成发布文件再读回，端点声明保持原样。"""
-    data = catalog()
-    data["builtin_providers"]["kling"]["models"][0]["endpoint"] = "kling-video-audio"
-    manifest, content = _files(data)
-
-    providers = load_catalog(manifest, content).builtin_providers
-
-    assert check_catalog_files(manifest, content) == []
+    data = load_catalog(manifest, content)
+    assert data.dataset_version == DATASET_VERSION
+    providers = data.builtin_providers
     assert [model.endpoint for model in providers["kling"].models] == ["kling-video-audio", "kling-image"]
     assert providers["gemini-aistudio"].models[0].endpoint == "gemini-generate"
 
@@ -52,6 +44,29 @@ def test_manifest_version_differing_from_data_file_is_rejected():
         load_catalog(json.dumps(edited).encode(), content)
 
     assert [issue.code for issue in excinfo.value.issues] == ["dataset_version_mismatch"]
+
+
+def test_manifest_integer_exceeding_json_decoder_limit_is_rejected():
+    limit = sys.int_info.str_digits_check_threshold
+    content = b'{"extra":' + b"9" * (limit + 1) + b"}"
+    original = sys.get_int_max_str_digits()
+    try:
+        sys.set_int_max_str_digits(limit)
+        with pytest.raises(CatalogFormatError) as excinfo:
+            parse_manifest(content)
+    finally:
+        sys.set_int_max_str_digits(original)
+
+    assert ("manifest.json", "invalid_json") in [(issue.path, issue.code) for issue in excinfo.value.issues]
+
+
+def test_null_entries_cannot_be_published_as_an_empty_catalog():
+    content = json.dumps({"dataset_version": DATASET_VERSION, "entries": None}).encode()
+
+    with pytest.raises(CatalogFormatError) as excinfo:
+        make_manifest(content)
+
+    assert [(issue.path, issue.code) for issue in excinfo.value.issues] == [("entries", "not_array")]
 
 
 def test_data_file_that_is_not_json_is_rejected():

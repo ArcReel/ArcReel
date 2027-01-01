@@ -26,6 +26,17 @@ const ABOUT_DATE_OPTS: Intl.DateTimeFormatOptions = {
   minute: "2-digit",
 };
 
+function useMountedRef() {
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  return mountedRef;
+}
+
 export function AboutSettingsView() {
   const { t, i18n } = useTranslation(["dashboard", "common", "onboarding"]);
   const desktop = getDesktopHost();
@@ -34,15 +45,8 @@ export function AboutSettingsView() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const mountedRef = useRef(true);
+  const mountedRef = useMountedRef();
   const versionLabelId = useId();
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
 
   const fetchVersion = useCallback(async () => {
     setError(null);
@@ -60,7 +64,7 @@ export function AboutSettingsView() {
         setRefreshing(false);
       }
     }
-  }, [t]);
+  }, [t, mountedRef]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- mount 后异步拉取版本，回调内回写状态
@@ -220,14 +224,7 @@ function DiagnosticsRow() {
   const [saved, setSaved] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-
+  const mountedRef = useMountedRef();
   const download = async () => {
     setDownloading(true);
     setDownloadError(null);

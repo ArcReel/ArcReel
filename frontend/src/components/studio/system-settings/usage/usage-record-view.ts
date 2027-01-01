@@ -5,6 +5,7 @@ import type {
   TaskMediaType,
   UsageRecord,
   UsageRecordStatus,
+  UsageScopeKind,
 } from "@/types";
 import { parseIsoTimestamp } from "@/utils/date-format";
 
@@ -12,7 +13,8 @@ export interface UsageRecordView {
   key: string;
   recordId: number | null;
   taskId: string | null;
-  projectName: string;
+  projectName: string | null;
+  scopeKind: UsageScopeKind;
   projectTitle: string | null;
   mediaType: CallType;
   provider: string | null;
@@ -37,7 +39,8 @@ export function usageRecordToView(record: UsageRecord): UsageRecordView {
     key: `record:${record.id}`,
     recordId: record.id,
     taskId: record.task_id,
-    projectName: record.project_name ?? "",
+    projectName: record.project_name,
+    scopeKind: record.scope_kind ?? (record.purpose === "endpoint_trial" ? "endpoint_trial" : "project"),
     projectTitle: record.project_title ?? null,
     mediaType: record.media_type,
     provider: record.provider,
@@ -104,6 +107,7 @@ export function taskToUsageRecordView(task: TaskItem): UsageRecordView | null {
     recordId: null,
     taskId: task.task_id,
     projectName: task.project_name,
+    scopeKind: task.scope_kind ?? "project",
     projectTitle: null,
     mediaType: task.media_type,
     provider: task.provider_id,

@@ -31,7 +31,7 @@ from lib.jianying_draft.errors import JianyingDraftError
 from lib.jianying_draft.placement import DraftPlacement
 from lib.material.materials import find_bgm_material
 from server.services.presentation.timeline_jianying_draft import TimelineJianyingDraftService
-from tests.factories import wav_bytes
+from tests.factories import run_bundled_ffmpeg, wav_bytes
 from tests.integration.server.services.presentation.timeline_render_support import (
     CREATOR,
     _install_narration,
@@ -380,6 +380,7 @@ async def test_bgm_track_maps_placement_trim_gain_volume_and_fades_and_cuts_at_t
     track = await BgmLibraryService(pm).upload("demo", filename="主题曲.wav", content=wav_bytes(2.0, tone_hz=330))
     timeline_id = await edited_timeline(pm)
     revision = EditTimelineStore(pm, "demo").find(timeline_id).latest.number
+    material_id = find_bgm_material(project_path, track.id).id
     await EditTimelineService(pm).edit(
         "demo",
         timeline_id,
@@ -389,7 +390,7 @@ async def test_bgm_track_maps_placement_trim_gain_volume_and_fades_and_cuts_at_t
             AddAudio(
                 op="add_audio",
                 role="music",
-                material_id=find_bgm_material(pm.get_project_path("demo"), track.id).id,
+                material_id=material_id,
                 start=0,
                 trim=TrimSpec(source_in=0.2, source_out=1.2),
                 volume=0.5,
@@ -399,7 +400,7 @@ async def test_bgm_track_maps_placement_trim_gain_volume_and_fades_and_cuts_at_t
             AddAudio(
                 op="add_audio",
                 role="music",
-                material_id=find_bgm_material(pm.get_project_path("demo"), track.id).id,
+                material_id=material_id,
                 start=1.5,
                 fade_in=0.5,
             ),
@@ -451,7 +452,20 @@ async def test_downloaded_draft_carries_home_card_duration_and_opening_frame(
     tmp_path: Path, jianying_version: Literal["5", "6"]
 ) -> None:
     """剪映首页在草稿打开前只读 ``tm_duration`` 与同目录的 ``draft_cover.jpg``。"""
-    pm, _ = setup_project(tmp_path)
+    first_video = tmp_path / "opening.mp4"
+    # 仅第一段裁剪入点（0.5 秒）那一帧为红色，源片首帧、出点和第二段都是黑色。
+    run_bundled_ffmpeg(
+        "-f",
+        "lavfi",
+        "-i",
+        "color=black:size=64x64:duration=2:rate=10",
+        "-vf",
+        "drawbox=color=red:t=fill:enable='eq(n,5)'",
+        "-c:v",
+        "libx264",
+        str(first_video),
+    )
+    pm, _ = setup_project(tmp_path, first_video=first_video)
     timeline_id = await edited_timeline(pm)
     service = TimelineJianyingDraftService(pm)
     await service.render("demo", timeline_id, narration="with_narration")
@@ -469,3 +483,4 @@ async def test_downloaded_draft_carries_home_card_duration_and_opening_frame(
         assert json.loads(archive.read(f"{name}/draft_meta_info.json"))["tm_duration"] == 3_000_000
         with archive.open(f"{name}/draft_cover.jpg") as file, Image.open(file) as cover:
             assert cover.format == "JPEG"
+            assert cover.convert("RGB").resize((1, 1)).getpixel((0, 0)) == pytest.approx((255, 0, 0), abs=10)

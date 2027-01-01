@@ -11,7 +11,6 @@
 两者都与登记写入同属一次提交。
 """
 
-import logging
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -40,9 +39,8 @@ from lib.project.asset_types import (
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import ProjectManager
 from server.http.i18n import Translator
+from server.routers.assets._asset_errors import rename_collision_error
 from server.services.assets.asset_sheets import keep_edited_sheets
-
-logger = logging.getLogger(__name__)
 
 
 class _DerivativeCreateRequest(BaseModel):
@@ -150,14 +148,8 @@ def register_derivative_routes(
             raise UnprocessableError("asset_derivative_already_exists", name=exc.name) from exc
         except _DerivativeMissing as exc:
             raise NotFoundError("asset_derivative_not_found", name=exc.name) from exc
-        except AssetRenameFileCollisionError as exc:
-            raise HTTPException(
-                status_code=409, detail=_t("asset_rename_file_conflict", filename=exc.destination.name)
-            ) from exc
-        except AssetRenameHistoryCollisionError as exc:
-            raise HTTPException(
-                status_code=409, detail=_t("asset_rename_history_conflict", name=exc.resource_id)
-            ) from exc
+        except (AssetRenameFileCollisionError, AssetRenameHistoryCollisionError) as exc:
+            raise rename_collision_error(exc, _t) from exc
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=_t(not_found_key, name=entry_name)) from exc
         except FileNotFoundError as exc:

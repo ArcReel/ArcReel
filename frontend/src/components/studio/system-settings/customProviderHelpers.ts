@@ -146,28 +146,27 @@ export function mergeDiscoveredModels<T extends MergeRow>(
 }
 
 
+function withOverride<K extends "last_frame" | "durations">(
+  prev: CapabilityOverrides | null,
+  key: K,
+  next: CapabilityOverrides[K],
+): CapabilityOverrides | null {
+  const merged: CapabilityOverrides = { ...prev };
+  if (next === undefined) delete merged[key];
+  else merged[key] = next;
+  return Object.keys(merged).length ? merged : null;
+}
+
 export function withLastFrameOverride(
   prev: CapabilityOverrides | null,
   next: boolean | undefined,
 ): CapabilityOverrides | null {
-  const merged: CapabilityOverrides = { ...(prev ?? {}) };
-  if (next === undefined) {
-    delete merged.last_frame;
-  } else {
-    merged.last_frame = next;
-  }
-  return Object.keys(merged).length > 0 ? merged : null;
+  return withOverride(prev, "last_frame", next);
 }
 
 export function withDurationsOverride(
   prev: CapabilityOverrides | null,
   durations: number[] | undefined,
 ): CapabilityOverrides | null {
-  const merged: CapabilityOverrides = { ...(prev ?? {}) };
-  if (durations === undefined) {
-    delete merged.durations;
-  } else {
-    merged.durations = durations;
-  }
-  return Object.keys(merged).length > 0 ? merged : null;
+  return withOverride(prev, "durations", durations);
 }

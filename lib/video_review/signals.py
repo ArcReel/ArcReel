@@ -27,7 +27,7 @@ from lib.infra.subprocess_deadline import SubprocessDeadlineExceeded, run_with_d
 
 logger = logging.getLogger(__name__)
 
-SIGNALS_SCHEMA = 4
+SIGNALS_SCHEMA = 5
 
 BLACK_MIN_SECONDS = 0.1
 FREEZE_MIN_SECONDS = 0.5
@@ -140,10 +140,6 @@ def _without(spans: Sequence[TimeSpan], covered: Sequence[TimeSpan]) -> list[Tim
     return remaining
 
 
-def _rounded(value: float) -> float:
-    return round(value, 3)
-
-
 def _parse_signals(log: str, duration: float) -> VideoSignals:
     black: list[TimeSpan] = []
     freeze: list[TimeSpan] = []
@@ -169,11 +165,11 @@ def _parse_signals(log: str, duration: float) -> VideoSignals:
         freeze.append(TimeSpan(freeze_start, duration))
     freeze = _without(freeze, black)
     return VideoSignals(
-        duration_seconds=_rounded(duration),
+        duration_seconds=duration,
         audio_state="absent" if not has_audio else "silent" if silent else "sound",
-        black=tuple(TimeSpan(_rounded(span.start), _rounded(span.end)) for span in black),
-        freeze=tuple(TimeSpan(_rounded(span.start), _rounded(span.end)) for span in freeze),
-        cuts=tuple(sorted({_rounded(cut) for cut in cuts if cut > _TIME_EPSILON})),
+        black=tuple(black),
+        freeze=tuple(freeze),
+        cuts=tuple(sorted({cut for cut in cuts if cut > _TIME_EPSILON})),
     )
 
 

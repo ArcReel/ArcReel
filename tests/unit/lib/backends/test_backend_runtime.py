@@ -1,6 +1,4 @@
-import itertools
 import logging
-from collections.abc import Iterator
 from pathlib import Path
 from time import process_time
 
@@ -31,26 +29,8 @@ from lib.backends.backend_runtime import (
 )
 from lib.backends.http_status_errors import ProviderRejectedError
 from lib.generation import generation_queue
-from tests.fakes import bounded_poll_clock
+from tests.fakes import ManualClock, bounded_poll_clock
 from tests.http_capture import capture_http, only_request, request_json
-
-
-class _FakeClock:
-    """轮询时钟替身：sleep 只记不等，monotonic 按给定序列或固定步长推进。
-
-    不传 times 时表按 step 无限推进——终态判定失灵的回归会在若干轮内撞上 max_wait 抛
-    TimeoutError，而不是以近乎为零的真实耗时空转成挂起。
-    """
-
-    def __init__(self, times: list[float] | None = None, *, step: float = 1.0) -> None:
-        self._times: Iterator[float] = iter(times) if times is not None else itertools.count(0.0, step)
-        self.sleeps: list[float] = []
-
-    def monotonic(self) -> float:
-        return next(self._times)
-
-    async def sleep(self, delay: float) -> None:
-        self.sleeps.append(delay)
 
 
 @pytest.mark.parametrize("marker", ["a" * 20_000, "a_" * 8_000], ids=["letters", "separated"])
@@ -119,7 +99,7 @@ class TestSubmitPost:
             return resp
 
         with pytest.raises(ProviderRejectedError) as excinfo:
-            await submit_post(_post, provider="v2", backoff_seconds=(0, 0), clock=_FakeClock())
+            await submit_post(_post, provider="v2", backoff_seconds=(0, 0), clock=ManualClock())
 
         assert attempts == 1
         assert excinfo.value.provider_reason == "InvalidParameter: prompt violates the content policy"
@@ -134,7 +114,7 @@ class TestSubmitPost:
             return resp
 
         with pytest.raises(httpx2.HTTPStatusError) as excinfo:
-            await submit_post(_post, provider="v2", backoff_seconds=(0, 0), clock=_FakeClock())
+            await submit_post(_post, provider="v2", backoff_seconds=(0, 0), clock=ManualClock())
 
         assert type(excinfo.value) is httpx2.HTTPStatusError
         assert str(excinfo.value) == "503 response for https://x/v2"
@@ -147,7 +127,7 @@ class TestSubmitPost:
             return resp
 
         with pytest.raises(httpx2.HTTPStatusError) as excinfo:
-            await submit_post(_post, provider="v2", backoff_seconds=(0, 0), clock=_FakeClock())
+            await submit_post(_post, provider="v2", backoff_seconds=(0, 0), clock=ManualClock())
 
         assert str(excinfo.value) == "502 response for https://x/v2"
 
@@ -163,7 +143,7 @@ class TestSubmitPost:
             return resp
 
         with pytest.raises(ProviderRejectedError) as excinfo:
-            await submit_post(_post, provider="v2", backoff_seconds=(0, 0), clock=_FakeClock())
+            await submit_post(_post, provider="v2", backoff_seconds=(0, 0), clock=ManualClock())
 
         assert excinfo.value.provider_reason is None
         assert excinfo.value.response.status_code == status
@@ -188,7 +168,7 @@ class TestSubmitPost:
             caplog.at_level(logging.WARNING, logger="lib.backends.backend_runtime"),
             pytest.raises(httpx2.HTTPStatusError),
         ):
-            await submit_post(_post, provider="v2", backoff_seconds=(0, 0), clock=_FakeClock())
+            await submit_post(_post, provider="v2", backoff_seconds=(0, 0), clock=ManualClock())
 
         logged = " ".join(record.getMessage() for record in caplog.records)
         assert "Incorrect API key provided" in logged
@@ -450,10 +430,29 @@ class TestDownloadVideoDestination:
 
     async def test_resumable_download_keeps_size_limit_terminal(self, tmp_path: Path):
         with capture_http() as router:
-            router.get("https://cdn.test/a.mp4").mock(
+            download = router.get("https://cdn.test/a.mp4").mock(
                 return_value=httpx2.Response(200, headers={"Content-Length": str(VIDEO_ARTIFACT_MAX_BYTES + 1)})
             )
             with pytest.raises(ArtifactTooLargeError):
                 await download_resumable_video("https://cdn.test/a.mp4", tmp_path / "out.mp4", label="test")
 
+        assert download.call_count == 1
         assert not (tmp_path / "out.mp4").exists()
+
+
+async def test_poll_does_not_start_a_request_at_deadline():
+    from lib.backends.backend_runtime import poll_with_retry
+    from lib.backends.http_status_errors import PollTimeoutError
+
+    clock = ManualClock()
+    starts = []
+
+    async def poll():
+        starts.append(clock.now)
+        return len(starts) > 1
+
+    with pytest.raises(PollTimeoutError):
+        await poll_with_retry(
+            poll_fn=poll, is_done=bool, is_failed=lambda _: None, max_wait=1, poll_interval=5, clock=clock
+        )
+    assert starts == [0]

@@ -132,7 +132,11 @@ async def test_speed_maps_to_the_documented_speech_rate(tmp_path: Path, speed, r
         [ScriptedReply(chunks=_lines(_audio(_PCM), _END))], _request(tmp_path, speed=speed)
     )
     assert error is None
-    assert json.loads(server.requests[0].body)["req_params"]["audio_params"].get("speech_rate") == rate
+    audio_params = json.loads(server.requests[0].body)["req_params"]["audio_params"]
+    if speed is None:
+        assert "speech_rate" not in audio_params
+    else:
+        assert audio_params["speech_rate"] == rate
 
 
 @pytest.mark.parametrize("speed", [0.49, 2.01])

@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { useProjectsStore } from "@/stores/projects-store";
 import type { LibraryItem, MaterialImpact, MaterialRecord, MaterialTarget } from "@/types/materials";
 import { errMsg } from "@/utils/async";
+import { episodeDisplayName } from "@/utils/episode-display";
 import { identity, kindOf, rows, textFor } from "../script/content";
 import { StudioSelect } from "../shared/StudioSelect";
 import { Input } from "@/components/ui/input";
@@ -19,11 +20,12 @@ export type Action =
 
 function Impact({ impact }: { impact: MaterialImpact }) {
   const { t } = useTranslation("dashboard");
-  const episodes = useProjectsStore((s) => s.currentProjectData?.episodes);
+  const episodes = useProjectsStore((s) => s.currentProjectData?.episodes) ?? [];
+  const episodeLabel = (id: number) => episodeDisplayName(episodes, id, t, true);
   const active = new Set(impact.active_usages.map(({ file }) => {
     if (file === "project.json") return t("studio_project_settings");
-    const episode = episodes?.find((e) => e.script_file === file || "scripts/" + e.script_file === file);
-    return episode ? t("studio_episode_number", { episode: episode.episode }) : t("studio_stage_script");
+    const episode = episodes.find((e) => e.script_file === file || "scripts/" + e.script_file === file);
+    return episode ? episodeLabel(episode.episode) : t("studio_stage_script");
   }));
   const running = impact.active_tasks.filter((task) => task.status === "running").length;
   if (impact.active_tasks.length) {
@@ -40,7 +42,7 @@ function Impact({ impact }: { impact: MaterialImpact }) {
           {entries
             .map(
               (row) =>
-                [row.name, t("studio_episode_number", { episode: row.episode }), "v" + row.revision]
+                [row.name, episodeLabel(row.episode), "v" + row.revision]
                   .filter(Boolean)
                   .join(" · "),
             )
@@ -76,6 +78,10 @@ export function MaterialActions({
   const [kind, select] = useState<MaterialTarget["target_kind"]>("asset_sheet");
   const [episode, setEpisode] = useState(data?.episodes[0]?.episode);
   const [target, pick] = useState("");
+  function chooseTarget(value: string) {
+    warn("");
+    pick(value);
+  }
   const [audioAt, position] = useState(0);
   const file = data?.episodes.find((e) => e.episode === episode)?.script_file;
   const shots = action.kind === "apply" && (kind === "storyboard" || kind === "end_frame");
@@ -207,8 +213,9 @@ export function MaterialActions({
               className="w-full rounded-xl"
               label={t("mat_apply")}
               value={kind}
+              disabled={busy}
               onChange={(v) => {
-                pick("");
+                chooseTarget("");
                 select(v as typeof kind);
               }}
               options={["asset_sheet", "storyboard", "end_frame", "style_reference"].map((value) => ({
@@ -222,13 +229,17 @@ export function MaterialActions({
               className="w-full rounded-xl"
               label={t("mat_episode")}
               value={String(episode ?? "")}
+              disabled={busy}
               onChange={(v) => {
                 setEpisode(Number(v));
-                pick("");
+                chooseTarget("");
                 load(undefined);
               }}
               options={
-                data?.episodes.map((e) => ({ value: String(e.episode), label: e.episode + " · " + e.title })) ?? []
+                data?.episodes.map((e) => ({
+                  value: String(e.episode),
+                  label: episodeDisplayName(data.episodes, e.episode, t, true),
+                })) ?? []
               }
             />
           )}
@@ -237,7 +248,8 @@ export function MaterialActions({
               className="w-full rounded-xl"
               label={t("mat_select")}
               value={target}
-              onChange={pick}
+              disabled={busy}
+              onChange={chooseTarget}
               options={[
                 { value: "", label: options?.length === 0 ? t("mat_empty") : t("mat_select") },
                 ...(options ?? []).map((v) => ({ value: v.id, label: v.label })),

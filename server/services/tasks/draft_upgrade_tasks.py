@@ -111,8 +111,7 @@ async def execute_draft_upgrade_task(
     poll_timeout_seconds: int = DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
     """执行一次视频样片转高清正片任务，独立于常规文生/图生视频管线。"""
-    from server.services.tasks.generation_tasks import ensure_dispatch_provider, finalize_video_task
-    from server.services.tasks.reference_video_tasks import finalize_reference_video_unit
+    from server.services.tasks.generation_tasks import ensure_dispatch_provider, finalize_selected_video
 
     resolved_script = script_file or (
         payload.get("script_file") if isinstance(payload.get("script_file"), str) else None
@@ -298,23 +297,13 @@ async def execute_draft_upgrade_task(
             ) from exc
 
         async def _finalize() -> dict[str, Any]:
-            if resource_type == "reference_videos":
-                return await finalize_reference_video_unit(
-                    project_name=project_name,
-                    script_file=resolved_script,
-                    project_path=project_path,
-                    resource_id=resource_id,
-                    output_path=output_path,
-                    version=version,
-                    video_uri=video_uri,
-                    versions=generator.versions,
-                    warnings=warnings,
-                )
-            return await finalize_video_task(
+            return await finalize_selected_video(
+                resource_type=resource_type,
                 project_name=project_name,
                 script_file=resolved_script,
                 project_path=project_path,
                 resource_id=resource_id,
+                output_path=output_path,
                 version=version,
                 video_uri=video_uri,
                 generator=generator,

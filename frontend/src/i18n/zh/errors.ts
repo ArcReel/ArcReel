@@ -133,4 +133,5 @@ export default {
   'draft_base_url_mismatch': '该样片提交时的服务地址已变更，无法直接转正片，请重新生成。',
   'draft_credential_mismatch': '当前生效凭证与生成该样片时的账号不一致，无法直接转正片，请切回原凭证或重新生成。',
   'draft_resolution_unsupported': '当前模型不支持升级到所选高清分辨率。',
+  'image_reference_images_insufficient': '模型 {{model}} 至少需要 {{minimum}} 张参考图，本次只提供了 {{count}} 张。',
 } satisfies Record<keyof typeof enErrors, string>;

@@ -84,6 +84,21 @@ def _priced_by_output_tokens(
     return entry
 
 
+def test_checks_use_original_positions_after_skipping_unknown_media():
+    data = catalog()
+    _priced_by_output_tokens(data)
+    data["entries"][1]["successor"] = "missing/model"
+    data["entries"].insert(0, dict(text_entry(), media_type="future"))
+    data["entries"].append(text_entry())
+
+    assert _codes(data) == [
+        ("entries[0].media_type", "unknown_media_type"),
+        ("entries[5]", "duplicate_entry"),
+        ("entries[2].successor", "unknown_successor"),
+        ("entries[3].facts", "missing_output_token_rules"),
+    ]
+
+
 def test_image_priced_by_output_tokens_without_estimation_rules_is_rejected():
     """挂在 openai-images 上按输出图片 token 计价、却没有收录估算规则的图片条目，调用前估不出费用。"""
     data = catalog()

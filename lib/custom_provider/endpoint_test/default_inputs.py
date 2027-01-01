@@ -147,10 +147,6 @@ def build_default_trial_inputs(
                 has_refs = True
 
         candidate_resolutions: list[str | None] = list(sorted_resolutions) if sorted_resolutions else [resolution]
-        chosen_resolution: str | None = resolution
-        chosen_duration: int | None = None
-        chosen_video_caps = None
-        saw_supported_durations = False
         for candidate_res in candidate_resolutions:
             final_conditions = video_request_conditions(
                 resolution=candidate_res,
@@ -168,11 +164,8 @@ def build_default_trial_inputs(
                 else []
             )
             if not supported_durations:
-                chosen_resolution = candidate_res
-                chosen_duration = 5
-                chosen_video_caps = video_caps
+                duration = 5
                 break
-            saw_supported_durations = True
             allowed = apply_duration_constraints(
                 supported_durations,
                 DurationConstraints(**request_snapshot.effective.get("duration_constraints", {})),
@@ -181,25 +174,16 @@ def build_default_trial_inputs(
                 uses_end_frame=has_end,
             )
             if allowed:
-                chosen_resolution = candidate_res
-                chosen_duration = min(allowed)
-                chosen_video_caps = video_caps
+                duration = min(allowed)
                 break
+        else:
+            raise BadRequestError("model_test_unsupported_no_backend").with_diagnostic({"error_code": "unsupported"})
 
-        if chosen_duration is None or chosen_video_caps is None:
-            if saw_supported_durations:
-                raise BadRequestError("model_test_unsupported_no_backend").with_diagnostic(
-                    {"error_code": "unsupported"}
-                )
-            chosen_duration = 5
-            chosen_video_caps = base_caps
-
-        resolution = chosen_resolution
-        duration = chosen_duration
+        resolution = candidate_res
         audio_track = (
-            chosen_video_caps.reference_route_audio_track
-            if has_refs and chosen_video_caps.reference_route_audio_track is not None
-            else chosen_video_caps.audio_track
+            video_caps.reference_route_audio_track
+            if has_refs and video_caps.reference_route_audio_track is not None
+            else video_caps.audio_track
         )
         generate_audio = audio_track == VideoAudioMode.ALWAYS_ON
     else:

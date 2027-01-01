@@ -104,7 +104,7 @@ export function SourcePaperReader({ text, paragraphs, onSelect, focusShot, passa
       <input ref={search} type="search" className="min-w-0 flex-1 bg-transparent text-sm max-md:text-base outline-none placeholder:text-muted-foreground" placeholder={t("source_find")} aria-label={t("source_find")}
         value={query} onChange={e => { setQuery(e.target.value); setIndex(0); }}
         onKeyDown={e => { if (count && e.key === "Enter") move(e.shiftKey ? -1 : 1); }}/>
-      {query && <><output className="shrink-0 text-xs tabular-nums">{query && `${count ? current + 1 : 0} / ${count}`}</output>
+      {query && <><output className="shrink-0 text-xs tabular-nums">{`${count ? current + 1 : 0} / ${count}`}</output>
       <Button size="icon-xs" variant="ghost" className="max-md:size-10" aria-label={t("source_previous")} disabled={!count} onClick={() => move(-1)}><ChevronUp /></Button>
       <Button size="icon-xs" variant="ghost" className="max-md:size-10" aria-label={t("source_next")} disabled={!count} onClick={() => move(1)}><ChevronDown /></Button></>}
       {tools}

@@ -94,9 +94,7 @@ export function parsePermissionMode(raw: unknown): PermissionMode {
 
 export function sessionMetaToConfig(meta: Record<string, unknown>): AgentSessionConfig {
   const known = Boolean(meta.reasoning_efforts_known);
-  const allowed = Array.isArray(meta.allowed_reasoning_efforts)
-    ? parseAllowedEfforts(meta.allowed_reasoning_efforts)
-    : [...ALL_REASONING_EFFORTS];
+  const allowed = parseAllowedEfforts(meta.allowed_reasoning_efforts);
   return {
     source_kind: meta.source_kind === "provider" || meta.source_kind === "direct" ? meta.source_kind : undefined,
     engine_kind: typeof meta.engine_kind === "string" ? meta.engine_kind : undefined,
@@ -340,16 +338,19 @@ function isEstimateRequest(value: unknown): value is GenerationEstimateRequest {
   if (!isRecord(value)) return false;
   const {
     scope, action, episode_id: episode, unit_ids: ids, timeline_id: timeline, revision, force, asset_type: asset,
+    draft, source_versions: versions,
     storyboard_method: method, confirmed_request_duration_seconds: duration, confirmed_request_durations: durations, ...extra
   } = value;
   const options = new Set(["target", "count", "model", "resolution", "aspect_ratio", "duration_seconds", "generate_audio",
     "extra_ref_material_ids", "reference_inputs", "client_request_id", "prompt", "resource_type", "edits", "script_file"]);
   if (extra.count !== undefined && (!isPositiveInteger(extra.count) || extra.count > 8)) return false;
   if (Object.keys(extra).some((key) => !options.has(key)) || (force !== undefined && typeof force !== "boolean")) return false;
+  if (draft !== undefined && (typeof draft !== "boolean" || (draft && action !== "video"))) return false;
+  if (versions !== undefined && (action !== "video_upgrade" || !isRecord(versions) || !Object.values(versions).every(isPositiveInteger))) return false;
   if (episode !== undefined && !isPositiveInteger(episode)) return false;
   if (ids !== undefined) {
     if (!Array.isArray(ids) || !ids.length || !ids.every((id) => typeof id === "string" && id.trim())) return false;
-  } else if (force && action !== "image_edits") return false;
+  } else if (force && action !== "image_edits" && action !== "video_upgrade") return false;
 
   if (method !== undefined) {
     if (action !== "storyboard" || (method !== "single" && method !== "grid")) return false;
@@ -367,9 +368,14 @@ function isEstimateRequest(value: unknown): value is GenerationEstimateRequest {
       && (revision === undefined || isPositiveInteger(revision));
   }
   if (timeline !== undefined || revision !== undefined || (scope !== "batch" && scope !== "single")) return false;
+  if (action === "free_image" || action === "free_video") {
+    return !episode && !ids && typeof extra.prompt === "string" && !!extra.prompt.trim();
+  }
+  if (action === "image_edits") {
+    return !ids && typeof extra.resource_type === "string" && Array.isArray(extra.edits) && extra.edits.length > 0;
+  }
   if (scope === "single" && ids?.length !== 1) return false;
-  if (action === "free_image" || action === "free_video") return typeof extra.prompt === "string" && !!extra.prompt;
-  if (action === "image_edits") return Array.isArray(extra.edits) && extra.edits.length > 0;
+  if (action === "video_upgrade") return episode !== undefined && (extra.count === undefined || extra.count === 1);
   if (action === "narration_audio") return episode !== undefined || typeof extra.script_file === "string";
   return action === "asset" || ((action === "storyboard" || action === "video") && episode !== undefined);
 }
@@ -405,10 +411,13 @@ export interface ConfigRevisionTracker {
 }
 
 export function createConfigRevisionTracker(): ConfigRevisionTracker {
+  const retiredEpochs = new Set<string>();
   let applied: { epoch: string | null; revision: number } = { epoch: null, revision: 0 };
   return {
     accept(epoch, revision) {
       if (epoch !== null && applied.epoch !== null && epoch !== applied.epoch) {
+        if (retiredEpochs.has(epoch)) return false;
+        retiredEpochs.add(applied.epoch);
         applied = { epoch, revision };
         return true;
       }
@@ -417,6 +426,7 @@ export function createConfigRevisionTracker(): ConfigRevisionTracker {
       return true;
     },
     reset() {
+      retiredEpochs.clear();
       applied = { epoch: null, revision: 0 };
     },
   };

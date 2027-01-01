@@ -55,6 +55,12 @@ from server.services.admission.reference_admission import prompt_pending_problem
 STORYBOARD_BATCH_OPERATION = "generate_storyboards"
 
 
+@dataclass(frozen=True, slots=True)
+class _ExtraReference:
+    logical_id: str | None
+    logical_type: str = "material"
+
+
 class StoryboardBatchEpisodeNotFound(LookupError):
     """集范围指向的集不在分集账本里，或这一集还没有正式脚本。"""
 
@@ -102,7 +108,7 @@ def load_episode_storyboard_script(
     except FileNotFoundError as exc:
         raise StoryboardBatchEpisodeNotFound(episode_id) from exc
     ensure_route_skeleton(script, resolve_content_mode(script, project), project.get("generation_mode"))
-    episode = resolve_artifact_episode(project=project, script=script, script_filename=script_file) or episode_id
+    episode = resolve_artifact_episode(project=project, script=script, script_filename=script_file)
     return EpisodeStoryboardScript(
         project=project,
         project_path=projects.get_project_path(project_name),
@@ -239,15 +245,11 @@ async def plan_storyboard_image_batch(
                             project_name, resolve_target_settings(project, item), project_path
                         )
                     maximum, name = limits[model]
-                    require_reference_image_limit(visuals, maximum, model=name)
-                    if maximum is not None and len(visuals) + len(extra) > maximum:
-                        raise ImageCapabilityError(
-                            "image_reference_images_exceeded",
-                            model=name,
-                            count=len(visuals) + len(extra),
-                            limit=maximum,
-                            names=", ".join(ref.get("material_id") or ref.get("locator", "") for ref in extra),
-                        )
+                    require_reference_image_limit(
+                        [*visuals, *(_ExtraReference(ref.get("material_id") or ref.get("locator")) for ref in extra)],
+                        maximum,
+                        model=name,
+                    )
                 if (model, lane) not in problems:
                     problems[model, lane] = await image_lane_problem(
                         resolve_target_settings(project, item), lane, capabilities

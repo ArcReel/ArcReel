@@ -19,7 +19,7 @@ export function definitionMediaType(definition: EndpointDefinition): EndpointMed
 export type EndpointArtifactKey = "video_url" | "image_url" | "image_b64";
 
 export interface MediaTypeFormProfile {
-  inputSources: EndpointInputSource[];
+  inputSources: [EndpointInputSource, ...EndpointInputSource[]];
   artifactKeys: EndpointArtifactKey[];
   generationVariables: { name: string; descKey: string }[];
 }
@@ -157,14 +157,10 @@ export function renameKey<T>(
   to: string,
   value: T,
 ): Record<string, T> {
-  if (from !== to && to in record) return record;
-  const next: Record<string, T> = {};
-  for (const [k, v] of Object.entries(record)) {
-    if (k === from) next[to] = value;
-    else next[k] = v;
-  }
-  if (!(from in record)) next[to] = value;
-  return next;
+  if (from !== to && Object.hasOwn(record, to)) return record;
+  return Object.fromEntries(Object.entries(record).map(([key, item]) =>
+    key === from ? [to, value] : [key, item],
+  ));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -175,14 +171,43 @@ export function isDeclarativeDefinition(value: AnyEndpointDefinition): value is 
   return value.kind === "declarative";
 }
 
+function isOptionalString(value: unknown) {
+  return value === undefined || typeof value === "string";
+}
+
+function isRenderablePathSpec(spec: unknown): boolean {
+  const paths = isRecord(spec) ? spec.paths : spec;
+  return Array.isArray(paths) && paths.every((item) =>
+    typeof item === "string" || (isRecord(item) && typeof item.path === "string"),
+  );
+}
+
+function isRenderableRequest(value: unknown): boolean {
+  if (!isRecord(value) || !isRecord(value.extract)) return false;
+  if (!isOptionalString(value.url) || !isOptionalString(value.method)) return false;
+  return Object.entries(value.extract).every(([key, spec]) =>
+    key === "usage"
+      ? isRecord(spec) && Object.values(spec).every(isRenderablePathSpec)
+      : isRenderablePathSpec(spec),
+  );
+}
+
+// 只检查表单会直接读取的结构，缺少的字段仍可在表单中填写。
 export function isRenderableDefinition(value: unknown): value is EndpointDefinition {
+  if (!isRecord(value) || !isRecord(value.meta)) return false;
+  const { media_type, meta, inputs, auth, status_map } = value;
   return (
-    isRecord(value) &&
-    isRecord(value.meta) &&
-    isRecord(value.submit) &&
-    isRecord(value.submit.extract) &&
-    isRecord(value.poll) &&
-    isRecord(value.poll.extract)
+    (media_type === undefined || media_type === "image" || media_type === "video") &&
+    [meta.name, meta.author, meta.version].every(isOptionalString) &&
+    (inputs === undefined || (isRecord(inputs) && Object.values(inputs).every((spec) =>
+      isRecord(spec) && isOptionalString(spec.source) && isOptionalString(spec.encoding),
+    ))) &&
+    (auth === undefined || (isRecord(auth) && (auth.headers === undefined ||
+      (isRecord(auth.headers) && Object.values(auth.headers).every(isOptionalString))))) &&
+    (status_map === undefined || (isRecord(status_map) && Object.values(status_map).every(isOptionalString))) &&
+    isRenderableRequest(value.submit) &&
+    isRenderableRequest(value.poll) &&
+    (value.result === undefined || isRenderableRequest(value.result))
   );
 }
 

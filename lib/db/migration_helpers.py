@@ -14,6 +14,16 @@ from sqlalchemy.engine import Connection
 from alembic import op
 
 
+def ensure_sqlite_ddl_transaction(bind: Connection) -> None:
+    """Start an explicit SQLite transaction before DDL so failed upgrades roll back columns and data together."""
+    if bind.dialect.name != "sqlite":
+        return
+    raw = getattr(bind.connection, "dbapi_connection", None)
+    inner = getattr(raw, "_connection", None)
+    if raw is not None and not getattr(raw, "in_transaction", False) and not getattr(inner, "in_transaction", False):
+        bind.exec_driver_sql("BEGIN")
+
+
 def _index_ddl(bind: Connection, table_name: str) -> dict[str, str]:
     """读 sqlite_master 里该表的索引原始 DDL。
 

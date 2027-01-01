@@ -18,6 +18,7 @@ import tempfile
 from collections.abc import AsyncGenerator, Iterable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
@@ -29,7 +30,6 @@ from lib.infra.async_thread import run_sync_transaction
 from lib.infra.content_digest import sha256_file
 from lib.infra.json_io import atomic_write_bytes
 from lib.infra.path_safety import safe_join
-from lib.infra.project_write_journal import track_write
 from lib.material.formal_objects import NewContentTarget, formal_commit, reconcile_and_collect
 from lib.material.storage import (
     CONTENT_DIGEST,
@@ -307,8 +307,6 @@ def commit_unversioned_media_file(
             if data is not None:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 atomic_write_bytes(target, data)
-            else:
-                track_write(target)
             if _displaced_media_projects.get() is not None:
                 _record_displaced_media(root, store.get_media_locator(normalized_rel))
             return store.put_media_locator(
@@ -362,22 +360,13 @@ async def save_unversioned_media(
 ) -> MediaLocator:
     """异步高层正式提交入口：按实例设置提交无版本媒体并自动完成正式提交结算。"""
     async with formal_commit(project_name, session_factory=session_factory, target=target):
-        if isinstance(source, bytes):
-            return await run_sync_transaction(
-                commit_unversioned_media_bytes,
-                project_path,
-                relative_path,
-                source,
-                extension=extension,
-                content_id=content_id,
-                retain_stored=retain_stored,
-                retain_digest=retain_digest,
-            )
+        commit = (
+            partial(commit_unversioned_media_bytes, project_path, relative_path, source)
+            if isinstance(source, bytes)
+            else partial(commit_unversioned_media_file, project_path, relative_path, source)
+        )
         return await run_sync_transaction(
-            commit_unversioned_media_file,
-            project_path,
-            relative_path,
-            source,
+            commit,
             extension=extension,
             content_id=content_id,
             retain_stored=retain_stored,

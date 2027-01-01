@@ -24,17 +24,22 @@ from lib.artifacts.generation_input import (
     storyboard_image_input,
 )
 from lib.backends.image_errors import ImageCapabilityError
+from lib.generation.spec import resolve_target_settings
+from lib.generation.video_request_facts import VideoRequestFacts
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.project_manager import ProjectManager, get_project_manager, is_reference_video_project
 from lib.prompts.prompt_utils import render_storyboard_video_prompt
 from lib.script.reference_video.request_projection import project_reference_unit_request
+from lib.script.reference_video.voice_settings import VoiceRenderSettings
 from lib.script.script_editor import resolve_items
 from lib.script.script_models import resolve_content_mode
 from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items
 from server.services.admission.image_references import reference_image_limit
 from server.services.admission.reference_admission import input_refusal_error
 from server.services.admission.reference_prompt_preview import reference_prompt_preview_facts
-from server.services.admission.video_batch_admission import resolve_voice_context
+from server.services.admission.storyboard_voice import storyboard_voice_inputs
+from server.services.admission.video_batch_admission import storyboard_video_request_facts
+from server.services.tasks.video_caps import project_video_caps
 
 logger = logging.getLogger(__name__)
 
@@ -80,11 +85,24 @@ def _unavailable_before_rendering(prompt: object) -> str | None:
     return None
 
 
-def _render(prompt: object, render: Any) -> RenderedPrompt:
+def _render_storyboard_video(
+    project: dict[str, Any],
+    project_path: Path,
+    content_mode: str,
+    prompt: object,
+    settings: VoiceRenderSettings,
+) -> RenderedPrompt:
     if (reason := _unavailable_before_rendering(prompt)) is not None:
         return RenderedPrompt(unavailable=reason)
     try:
-        return RenderedPrompt(text=render(prompt))
+        characters, inputs, warnings = storyboard_voice_inputs(project, project_path, content_mode, prompt, settings)
+        text = render_storyboard_video_prompt(
+            prompt,
+            content_mode=content_mode,
+            voice_characters=characters,
+            audio_speakers=tuple(entry.logical_name for entry in inputs),
+        )
+        return RenderedPrompt(text=text, warnings=tuple(warnings))
     except ValueError, TypeError, KeyError:
         return RenderedPrompt(unavailable=UNAVAILABLE_INVALID)
 
@@ -156,7 +174,16 @@ async def preview_item_prompts(
             storyboard_image=RenderedPrompt(unavailable="storyboard_script_required"),
             video=await _render_reference_unit_video(project, script, item, project_path),
         )
-    voice_characters = await resolve_voice_context(project, content_mode)
+    target = resolve_target_settings(project, item)
+    voice_settings = VoiceRenderSettings()
+    if content_mode in ("drama", "ad") and project.get("characters"):
+        base, end = await storyboard_video_request_facts(target, None, has_end_frame=bool(item.get("end_frame_image")))
+        facts = end or base
+        voice_settings = (
+            VoiceRenderSettings.from_request_facts(facts)
+            if isinstance(facts, VideoRequestFacts)
+            else VoiceRenderSettings.from_caps(await project_video_caps(target, degraded_to="忽略参考音频"))
+        )
 
     def _assemble() -> StoryboardImageInput:
         resolve_usable_episode_script_input(
@@ -192,7 +219,7 @@ async def preview_item_prompts(
             else:
                 generation_input = assembled
     limit = (
-        await reference_image_limit(project_name, project, project_path)
+        await reference_image_limit(project_name, target, project_path)
         if generation_input is not None and generation_input.references
         else (None, "")
     )
@@ -219,14 +246,7 @@ async def preview_item_prompts(
                 reference_count=len(generation_input.references),
                 max_reference_images=limit[0],
             )
-        video = _render(
-            item.get("video_prompt"),
-            lambda prompt: render_storyboard_video_prompt(
-                prompt,
-                content_mode=content_mode,
-                voice_characters=voice_characters,
-            ),
-        )
+        video = _render_storyboard_video(project, project_path, content_mode, item.get("video_prompt"), voice_settings)
         return ItemPromptPreview(
             item_id=item_id,
             content_mode=content_mode,

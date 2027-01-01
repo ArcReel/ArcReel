@@ -323,7 +323,7 @@ async function timeline(page) {
 async function agentStream(page) {
   const project = await fixture(page.request);
   const session = { id: "probe", title: "分镜检查", project_name: project, status: "running" };
-  await page.route("**/assistant/sessions/probe", route => route.fulfill({ json: { session } }));
+  await page.route("**/assistant/sessions/probe", route => route.fulfill({ json: session }));
   await page.addInitScript(() => {
     const fetchOriginal = window.fetch;
     window.fetch = (url, options) => {

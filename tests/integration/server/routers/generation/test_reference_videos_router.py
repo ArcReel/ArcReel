@@ -20,6 +20,7 @@ from tests.fakes import (
     use_project_manager,
     use_reference_projection,
 )
+from tests.integration.server.routers.generation.app_support import assert_mixed_speech_rejected
 from tests.speech_contract_cases import SPEECH_CONTRACT_CASES, SpeechContractCase
 
 
@@ -27,8 +28,10 @@ def _list_tasks(client: TestClient) -> list[dict[str, Any]]:
     return asyncio.run(client.queue.list_tasks(project_name="demo"))["items"]
 
 
-def _get_task(client: TestClient, task_id: str) -> dict[str, Any] | None:
-    return asyncio.run(client.queue.get_task(task_id))
+def _get_task(client: TestClient, task_id: str) -> dict[str, Any]:
+    task = asyncio.run(client.queue.get_task(task_id))
+    assert task is not None, task_id
+    return task
 
 
 @pytest.fixture
@@ -87,7 +90,6 @@ def reference_videos_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bou
     asyncio.run(queue.acquire_or_renew_worker_lease(name="default", owner_id="test-worker", ttl_seconds=60.0))
     use_project_manager(monkeypatch, custom_pm)
     use_generation_queue(monkeypatch, queue)
-    monkeypatch.setattr("lib.generation.generation_queue_client.get_generation_queue", lambda: queue)
     use_reference_projection(monkeypatch, _projection_with_durations([3, 6, 9]))
 
     app = FastAPI()
@@ -177,7 +179,6 @@ def test_generate_unit_enqueues_task(reference_videos_client: TestClient):
     tasks = _list_tasks(reference_videos_client)
     assert len(tasks) == 1
     task = _get_task(reference_videos_client, body["task_id"])
-    assert task is not None
     assert task["task_type"] == "reference_video"
     assert task["media_type"] == "video"
     assert task["resource_id"] == uid
@@ -208,7 +209,6 @@ def test_generate_unit_requires_and_persists_explicit_duration_confirmation(
     tasks = _list_tasks(reference_videos_client)
     assert len(tasks) == 1
     task = _get_task(reference_videos_client, body["task_id"])
-    assert task is not None
     assert task["payload"] == {
         "script_file": "episode_1.json",
         "reference_request_options": {"confirmed_request_duration_seconds": 4},
@@ -237,16 +237,7 @@ def test_three_reference_route_web_video_entries_share_structured_speech_admissi
 
     response = reference_videos_client.post("/api/v1/projects/demo/reference-videos/episodes/1/units/E1U1/generate")
 
-    assert response.status_code == 409
-    detail = response.json()["detail"]
-    problem = detail["problems"][0]
-    assert detail["allowed"] is False
-    assert detail["unit_id"] == "E1U1"
-    assert problem["code"] == "mixed_speech"
-    assert [tuple(location["path"]) for location in problem["locations"]] == list(case.expected_locations)
-    assert [location["line"] for location in problem["locations"]] == list(case.expected_lines)
-    assert problem["reason"] == "character_and_narrator_mixed"
-    assert problem["action"] == "replan_unit"
+    assert_mixed_speech_rejected(response, case)
     assert _list_tasks(reference_videos_client) == []
 
 
@@ -335,14 +326,18 @@ def test_generate_unit_bucket_capability_error_returns_400(
     assert _list_tasks(reference_videos_client) == []
 
 
+def _write_unit(tmp_path: Path, text: str, *, unit_id: str = "E1U1") -> None:
+    script_path = tmp_path / "projects" / "demo" / "scripts" / "episode_1.json"
+    script = json.loads(script_path.read_text(encoding="utf-8"))
+    script["video_units"] = [{"unit_id": unit_id, "text": text, "duration_seconds": 3}]
+    script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
+
+
 def test_generate_unit_degenerate_precheck_uses_i2v_bucket(
     reference_videos_client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     """无参考图退化 unit 的入队预检按降级后的 i2v 桶过解析闸，与执行侧分流同口径。"""
-    script_path = tmp_path / "projects" / "demo" / "scripts" / "episode_1.json"
-    script = json.loads(script_path.read_text(encoding="utf-8"))
-    script["video_units"] = [{"unit_id": "E1U1", "text": "空镜头", "duration_seconds": 3}]
-    script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
+    _write_unit(tmp_path, "空镜头")
 
     checked: list[str] = []
     base_project = _projection_with_durations([3, 6, 9])
@@ -366,10 +361,7 @@ def test_generate_unit_degenerate_precheck_uses_i2v_bucket(
 def test_generate_unit_rejects_text_only_request_for_image_only_model(
     reference_videos_client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    script_path = tmp_path / "projects" / "demo" / "scripts" / "episode_1.json"
-    script = json.loads(script_path.read_text(encoding="utf-8"))
-    script["video_units"] = [{"unit_id": "E1U1", "text": "空镜头", "duration_seconds": 3}]
-    script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
+    _write_unit(tmp_path, "空镜头")
 
     use_reference_projection(monkeypatch, fake_reference_request_projector(durations=(3, 6, 9), text_to_video=False))
 
@@ -382,10 +374,7 @@ def test_generate_unit_rejects_text_only_request_for_image_only_model(
 
 def test_generate_unit_rejects_blank_prompt(reference_videos_client: TestClient, tmp_path: Path):
     """正文全空白的 unit 在入队时被守卫点拒绝（400），不漏到执行层失败。"""
-    script_path = tmp_path / "projects" / "demo" / "scripts" / "episode_1.json"
-    script = json.loads(script_path.read_text(encoding="utf-8"))
-    script["video_units"] = [{"unit_id": "E1U1", "text": "  ", "duration_seconds": 3}]
-    script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
+    _write_unit(tmp_path, "  ")
 
     resp = reference_videos_client.post("/api/v1/projects/demo/reference-videos/episodes/1/units/E1U1/generate")
     assert resp.status_code == 400, resp.text
@@ -609,9 +598,7 @@ def test_generate_batch_creates_the_whole_task_set_in_one_admission(
     assert [item["unit_id"] for item in body["units"]] == [first, second]
     assert all(item["admitted"] for item in body["units"])
 
-    tasks = [_get_task(reference_videos_client, tid) for tid in body["task_ids"]]
-    assert all(task is not None for task in tasks)
-    persisted = [task for task in tasks if task is not None]
+    persisted = [_get_task(reference_videos_client, tid) for tid in body["task_ids"]]
     assert len(_list_tasks(reference_videos_client)) == 2
     assert body["task_ids_by_unit"] == {task["resource_id"]: task["task_id"] for task in persisted}
     assert [task["resource_id"] for task in persisted] == [first, second]
@@ -661,7 +648,11 @@ def test_generate_batch_after_an_interruption_only_queues_what_never_reached_the
         interrupted = reference_videos_client.post(BATCH_ENDPOINT, json={}).json()
     assert [entry["unit_id"] for entry in interrupted["enqueue_failures"]] == [second]
     first_task_id = interrupted["task_ids"][0]
-    asyncio.run(reference_videos_client.queue.mark_task_succeeded(first_task_id, result={"ok": True}))
+    queue = reference_videos_client.queue
+    claimed = asyncio.run(queue.claim_next_task("video"))
+    assert claimed is not None
+    assert claimed["task_id"] == first_task_id
+    assert asyncio.run(queue.mark_task_succeeded(first_task_id, result={"ok": True})) == 1
     _record_finished_clip(first)
 
     _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
@@ -674,7 +665,6 @@ def test_generate_batch_after_an_interruption_only_queues_what_never_reached_the
     assert [item["unit_id"] for item in body["units"]] == [second]
     assert len(body["task_ids"]) == 1
     second_task = _get_task(reference_videos_client, body["task_ids"][0])
-    assert second_task is not None
     assert second_task["resource_id"] == second
     assert body["enqueue_failures"] == []
 
@@ -709,8 +699,7 @@ def test_generate_batch_aggregates_the_confirmation_by_tier_then_enqueues_on_con
     accepted_body = accepted.json()
     assert accepted_body["decision"] == "admitted"
     assert accepted_body["deduped"] is False
-    tasks = [_get_task(reference_videos_client, tid) for tid in accepted_body["task_ids"]]
-    persisted = [task for task in tasks if task is not None]
+    persisted = [_get_task(reference_videos_client, tid) for tid in accepted_body["task_ids"]]
     assert [task["resource_id"] for task in persisted] == [first, second]
     options = cast(dict[str, Any], persisted[0]["payload"])["reference_request_options"]
     assert options == {"confirmed_request_duration_seconds": 4}
@@ -817,8 +806,6 @@ def test_generate_batch_repeating_an_admitted_request_reports_dedup(
 def test_generate_batch_regenerates_a_unit_whose_recorded_clip_is_gone(
     reference_videos_client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """旧 schema 项目里剧本仍登记着成片路径、文件却已被删：该 unit 判为缺失重新入队。"""
-
     first = _seed_unit(reference_videos_client)
     second = _seed_second_unit(reference_videos_client)
     _patch_batch_admission(monkeypatch, durations=[3, 6, 9])
@@ -924,10 +911,7 @@ def test_generate_batch_reports_malformed_units_instead_of_shrinking_the_batch(
 
 def test_generate_unit_rejects_a_path_like_unit_id(reference_videos_client: TestClient, tmp_path: Path):
     """unit_id 带路径分隔符时当场拒绝（400），不漏到执行层拼产物路径时才失败。"""
-    script_path = tmp_path / "projects" / "demo" / "scripts" / "episode_1.json"
-    script = json.loads(script_path.read_text(encoding="utf-8"))
-    script["video_units"] = [{"unit_id": "a\\b", "text": "镜头平移", "duration_seconds": 3}]
-    script_path.write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
+    _write_unit(tmp_path, "镜头平移", unit_id="a\\b")
 
     resp = reference_videos_client.post("/api/v1/projects/demo/reference-videos/episodes/1/units/a%5Cb/generate")
     assert resp.status_code == 400, resp.text

@@ -71,4 +71,3 @@ async def test_patch_episode_meta_maps_missing_and_invalid_scripts_to_domain_pro
     )
     assert non_json.problem is not None
     assert non_json.problem.code in {"invalid_input", "file_not_found"}
-    assert non_json.problem.code != "internal_error"

@@ -42,7 +42,7 @@ export function TargetLabel({ record, focusable = true }: { record: UsageRecordV
         <EpisodeItemRefView
           item={{ ...item, excerpt: "" }}
           kind={item.kind}
-          projectName={record.projectName}
+          projectName={record.projectName ?? undefined}
           className="shrink-0"
         />
       )}
@@ -170,7 +170,7 @@ export function RecordRow({
       </td>
       {showProject && (
         <td className="px-2 py-2">
-          <TruncatedText text={projectLabel?.(record) ?? record.projectName} />
+          <TruncatedText text={projectLabel?.(record) ?? record.projectName ?? "—"} />
         </td>
       )}
       <td className="px-2 py-2">

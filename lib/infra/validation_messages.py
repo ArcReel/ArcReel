@@ -51,12 +51,9 @@ class ValidationResult:
         warnings = self.warnings
         if self.valid:
             msg = "验证通过"
-            if warnings:
-                msg += f"\n警告 ({len(warnings)}):\n" + "\n".join(f"  - {warning}" for warning in warnings)
-            return msg
-
-        msg = f"验证失败 ({len(errors)} 个错误)"
-        msg += "\n错误:\n" + "\n".join(f"  - {error}" for error in errors)
+        else:
+            msg = f"验证失败 ({len(errors)} 个错误)"
+            msg += "\n错误:\n" + "\n".join(f"  - {error}" for error in errors)
         if warnings:
             msg += f"\n警告 ({len(warnings)}):\n" + "\n".join(f"  - {warning}" for warning in warnings)
         return msg

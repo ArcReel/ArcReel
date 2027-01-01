@@ -169,10 +169,12 @@ async def test_cancellation_preserves_partial_usage():
             return_value=httpx2.Response(200, stream=Partial(), headers={"content-type": "text/event-stream"})
         )
         task = asyncio.create_task(backend.generate(TextGenerationRequest("q", on_usage=observed.append)))
-        await waiting.wait()
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        try:
+            await asyncio.wait_for(waiting.wait(), timeout=5)
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
     assert route.call_count == 1
     assert observed == [TOKENS]
 

@@ -1,5 +1,6 @@
 """HappyWan 官方协议：经 HTTP 边界验证映射、计量与提交前拒绝。"""
 
+import base64
 import json
 import wave
 from pathlib import Path
@@ -179,15 +180,27 @@ async def test_reference_audio_combined_duration_is_rejected_before_submit(tmp_p
 @pytest.mark.parametrize("mode", ["frames", "last_frame", "references", "audio_only"])
 async def test_media_mapping_preserves_roles_and_order(tmp_path: Path, mode: str):
     first, last = _FIXTURES / "320x240.heic", _FIXTURES / "1024x740.heif"
-    ref = tmp_path / "ref.png"
-    Image.new("RGB", (240, 240), (20, 50, 80)).save(ref)
-    audio = _wav(tmp_path / "voice.wav")
-    fields = {
-        "frames": {"start_image": first, "end_image": last},
-        "last_frame": {"end_image": last},
-        "references": {"reference_images": [ref] * 50, "reference_audio_files": [audio] * 10},
-        "audio_only": {"reference_audio_files": [audio]},
-    }[mode]
+    fields: dict
+    if mode == "references":
+        ref = tmp_path / "ref.png"
+        Image.new("RGB", (240, 240), (20, 50, 80)).save(ref)
+        other = tmp_path / "other.png"
+        Image.new("RGB", (240, 240), (80, 50, 20)).save(other)
+        images = [ref] * 49 + [other]
+        clips = [_wav(tmp_path / "voice.wav")] * 9 + [_wav(tmp_path / "other.wav", seconds=3)]
+        fields = {"reference_images": images, "reference_audio_files": clips}
+        expected = [("reference_image", "image/png", image) for image in images]
+        expected.extend(("reference_audio", "audio/wav", clip) for clip in clips)
+    elif mode == "frames":
+        fields = {"start_image": first, "end_image": last}
+        expected = [("first_frame", "image/heic", first), ("last_frame", "image/heif", last)]
+    elif mode == "last_frame":
+        fields = {"end_image": last}
+        expected = [("last_frame", "image/heif", last)]
+    else:
+        audio = _wav(tmp_path / "voice.wav")
+        fields = {"reference_audio_files": [audio]}
+        expected = [("reference_audio", "audio/wav", audio)]
     backend = DASHSCOPE_VIDEO_BACKENDS["dashscope-happywan-video"](
         api_key="sk",
         model="happywan-prime",
@@ -217,18 +230,10 @@ async def test_media_mapping_preserves_roles_and_order(tmp_path: Path, mode: str
             )
         )
     body = request_json(only_request(submit))
-    expected_roles = {
-        "frames": ["first_frame", "last_frame"],
-        "last_frame": ["last_frame"],
-        "references": ["reference_image"] * 50 + ["reference_audio"] * 10,
-        "audio_only": ["reference_audio"],
-    }[mode]
-    assert [item["type"] for item in body["input"]["media"]] == expected_roles
-    assert all(item["url"].startswith("data:") for item in body["input"]["media"])
-    if mode == "frames":
-        first_frame, last_frame = body["input"]["media"]
-        assert first_frame["url"].startswith("data:image/heic;base64,")
-        assert last_frame["url"].startswith("data:image/heif;base64,")
+    assert body["input"]["media"] == [
+        {"type": role, "url": f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode()}
+        for role, mime, path in expected
+    ]
     assert body["parameters"]["ratio"] == ("adaptive" if mode in {"frames", "last_frame"} else "4:3")
     assert body["parameters"]["reference_task_type"] == ("auto" if mode in {"frames", "last_frame"} else "reference")
     assert body["parameters"]["duration"] == 2
@@ -297,7 +302,11 @@ async def test_resume_uses_request_fallback_for_invalid_output_seconds_without_r
         )
         router.get(_VIDEO).respond(200, content=b"resumed")
         result = await backend.resume_video("existing", request)
-        assert all(call.request.method == "GET" for call in router.calls)
+        assert [(call.request.method, str(call.request.url)) for call in router.calls] == [
+            ("GET", f"{_BASE}/tasks/existing"),
+            ("GET", _VIDEO),
+        ]
+    assert request.output_path.read_bytes() == b"resumed"
     assert result.duration_seconds == 7
     assert backend_cls.metered_usage("happywan", request, result).quantities["output_seconds"] == 7
 

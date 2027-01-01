@@ -24,11 +24,13 @@ import {
   unpricedReasonKey,
   usageProjectLabel,
 } from "./usage-record-format";
+import { inputTokenBreakdown } from "./usage-summary-values";
 
 interface UsageSessionsCardProps {
   filters: UsageRecordsFilters;
   summary: UsageSummary | null;
   sessions: UsageAgentSession[];
+  refreshRevision: number;
   loading: boolean;
   failed?: boolean;
   total: number;
@@ -38,6 +40,12 @@ interface UsageSessionsCardProps {
 }
 
 const DASH = "—";
+
+function toggleMember<T>(current: ReadonlySet<T>, id: T) {
+  const next = new Set(current);
+  if (!next.delete(id)) next.add(id);
+  return next;
+}
 
 function HintedText({ hint, children }: { hint: string; children: ReactNode }) {
   return (
@@ -52,6 +60,7 @@ export function UsageSessionsCard({
   filters,
   summary,
   sessions,
+  refreshRevision,
   loading,
   failed = false,
   total,
@@ -70,11 +79,7 @@ export function UsageSessionsCard({
   const empty = sessions.length === 0 && !loading;
 
   const toggle = (sessionId: string) =>
-    setExpanded((current) => {
-      const next = new Set(current);
-      if (!next.delete(sessionId)) next.add(sessionId);
-      return next;
-    });
+    setExpanded((current) => toggleMember(current, sessionId));
 
   const sessionTitle = (session: UsageAgentSession) =>
     session.session_deleted ? t("usage_session_deleted") : session.title || t("usage_session_untitled");
@@ -187,7 +192,7 @@ export function UsageSessionsCard({
                       <tr id={detailId} className="bg-muted/20">
                         <td colSpan={columns} className="px-3 pb-3">
                           <SessionDetail
-                            key={session.last_started_at}
+                            key={`${session.last_started_at}:${refreshRevision}`}
                             sessionId={session.session_id}
                             title={title}
                           />
@@ -245,11 +250,7 @@ function SessionDetail({ sessionId, title }: { sessionId: string; title: string 
 
   const show = (value: number | null) => (value === null ? DASH : formatCount(value, i18n.language));
   const toggleRow = (id: number) =>
-    setOpenRows((current) => {
-      const next = new Set(current);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
+    setOpenRows((current) => toggleMember(current, id));
 
   return (
     <table
@@ -300,15 +301,7 @@ function SessionDetail({ sessionId, title }: { sessionId: string; title: string 
       </thead>
       <tbody>
         {state.items.map((record) => {
-          const {
-            input_tokens: input,
-            cache_read_tokens: cacheRead,
-            cache_write_5m_tokens: write5m,
-            cache_write_1h_tokens: write1h,
-          } = record;
-          const hasWrite = write5m !== null || write1h !== null;
-          const uncachedInput =
-            input === null ? null : Math.max(0, input - (cacheRead ?? 0) - (write5m ?? 0) - (write1h ?? 0));
+          const { uncachedInput, cacheRead, cacheWrite, write5m, write1h } = inputTokenBreakdown(record);
           const open = openRows.has(record.id);
           return (
             <Fragment key={record.id}>
@@ -325,7 +318,7 @@ function SessionDetail({ sessionId, title }: { sessionId: string; title: string 
                 <td className="num px-2 py-1.5 text-right">{show(uncachedInput)}</td>
                 <td className="num px-2 py-1.5 text-right">{show(cacheRead)}</td>
                 <td className="num px-2 py-1.5 text-right">
-                  {hasWrite ? formatCount((write5m ?? 0) + (write1h ?? 0), i18n.language) : DASH}
+                  {show(cacheWrite)}
                 </td>
                 <td className="num px-2 py-1.5 text-right">{show(record.output_tokens)}</td>
                 <td className="num px-2 py-1.5 text-right wrap-anywhere">

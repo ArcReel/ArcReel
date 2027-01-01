@@ -14,7 +14,6 @@ function renderModels(source: "oauth" | "provider") {
     archived_readonly: false, capabilities: null, reasoning_efforts_known: false,
     allowed_reasoning_efforts: [], hide_reasoning_effort: false,
   };
-  vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue(config);
   vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({
     direct_model_labels: { sonnet: "Claude Sonnet 5.5" },
     direct_model_efforts: source === "oauth" ? { sonnet: ["low", "high", "max"] } : {},

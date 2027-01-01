@@ -235,10 +235,9 @@ async def test_session_manager_and_general_delegation_respect_mcp_registry_bound
         meta_store=meta_store,
         session_factory=session_factory,
     )
-    emitted: list[dict[str, Any]] = []
 
     async def _emit(entry: dict[str, Any]) -> None:
-        emitted.append(entry)
+        pass
 
     outcome = await runner.run_delegated_session(
         DelegatedSessionSpec(
@@ -686,3 +685,25 @@ async def test_cli_jobs_start_poll_cancel_and_conflict(session_factory, tmp_path
         cancelled = await client.delete(f"{base}/codex/jobs/{job['id']}")
         assert cancelled.json()["phase"] == "cancelled"
         assert (await client.get(f"{base}/codex/job")).json()["phase"] == "cancelled"
+
+
+async def test_overwrite_import_reports_only_persisted_same_name_server(session_factory, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    (tmp_path / ".claude.json").write_text(json.dumps({"mcpServers": {"docs": {"command": "first"}}}))
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".codex/config.toml").write_text('[mcp_servers.docs]\ncommand="last"\n')
+    transport = httpx2.ASGITransport(app=_build_test_app(session_factory))
+    async with httpx2.AsyncClient(transport=transport, base_url="http://test") as client:
+        items = [{"source_cli": source, "name": "docs"} for source in ("claude_code", "codex")]
+        imported = await client.post("/api/v1/mcp-servers/import", json={"items": items, "overwrite": True})
+        persisted = await client.get("/api/v1/mcp-servers")
+    assert imported.status_code == 200
+    assert persisted.status_code == 200
+    [server] = persisted.json()["servers"]
+    [reported] = imported.json()["imported"]
+    assert reported["id"] == server["id"]
+    assert reported["name"] == server["name"] == "docs"
+    assert reported["source"] == server["source"] == "imported:codex"
+    assert reported["command"] == server["command"] == "last"
+    assert imported.json()["skipped"] == ["docs"]

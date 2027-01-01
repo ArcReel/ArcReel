@@ -11,8 +11,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from pydantic import ValidationError
-
 from lib.artifacts.formal_write import formal_write_transaction
 from lib.edit_timeline.errors import EditTimelineError
 from lib.edit_timeline.model import (
@@ -127,7 +125,7 @@ def _parse_document(
             if isinstance(content, dict):
                 upgrade_content(material_root or path.parents[2], content)
         document = EditTimelineDocument.model_validate(raw)
-    except (OSError, ValueError, ValidationError, KeyError, AttributeError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, AttributeError, TypeError) as exc:
         raise EditTimelineError("timeline_invalid", f"剪辑时间线文件无法解析：{path.name}", file=path.name) from exc
     if document.id != path.stem:
         raise EditTimelineError("timeline_invalid", f"剪辑时间线文件与其 ID 不一致：{path.name}", file=path.name)

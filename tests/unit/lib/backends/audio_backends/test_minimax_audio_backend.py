@@ -129,3 +129,14 @@ async def test_custom_endpoint_routes_to_relay_and_bills_provider(tmp_path: Path
     assert request_json(only_request(route))["audio_setting"]["format"] == "mp3"
     assert result.provider == "custom-7"
     assert backend.name == "custom-7"
+
+
+async def test_whitespace_audio_does_not_write_empty_file(tmp_path: Path):
+    out = tmp_path / "voice.wav"
+    with capture_http() as router:
+        router.post(_T2A_URL).respond(json={"data": {"audio": " \t\n"}})
+        with pytest.raises(RuntimeError, match=r"data\.audio"):
+            await MiniMaxAudioBackend(api_key="sk").synthesize(
+                AudioSynthesisRequest(text="x", output_path=out, voice_source=PresetVoice("female-shaonv"))
+            )
+    assert not out.exists()

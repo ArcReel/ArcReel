@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.artifacts.version_manager import VersionManager
 from lib.asset_library.bindings import AssetLibraryScope, resolve_bound_scope
-from lib.asset_library.links import UPLOADABLE_RESOURCE_TYPES, asset_uri, is_usable, selected_link
+from lib.asset_library.links import UPLOADABLE_RESOURCE_TYPES, asset_uri, selected_link
 from lib.backends.provider_assets import REFERENCE_IMAGE_ROLE, inference_credential, provider_asset_roles
 from lib.db.engine import AsyncSessionFactory
 from lib.db.models.asset_library import ProviderAssetLink
@@ -196,7 +196,7 @@ async def choose_in_scope(
                 choices.append(None)
                 continue
             uri = asset_uri(link)
-            if not is_usable(link) or uri is None:
+            if uri is None:
                 raise ProviderAssetLinkUnavailableError(link, index=position + 1, name=source.name)
             choices.append(ReferenceAssetChoice(asset_uri=uri, content_version_id=content_version_id, link_id=link.id))
     return tuple(choices)

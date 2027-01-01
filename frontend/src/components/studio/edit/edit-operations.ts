@@ -7,22 +7,21 @@ export function roundMs(seconds: number): number {
   return Math.round(seconds * 1000) / 1000;
 }
 
-/** 片段可以在 at 处分割：可播放、有确定区间，且两侧都留得下最短画面。 */
+/** 和服务端一致，先把实际提交的切点取到毫秒，再按原始微秒边界检查两侧时长。 */
+function splitPoint(clip: EditClip, at: number): number | null {
+  if (!clip.trim || clip.status !== "ready") return null;
+  const { source_in, source_out } = clip.trim;
+  const cut = roundMs(source_in + (at - clip.start));
+  const cutUs = Math.round(cut * 1e6);
+  const minUs = MIN_PICTURE * 1e6;
+  return cutUs - Math.round(source_in * 1e6) >= minUs && Math.round(source_out * 1e6) - cutUs >= minUs ? cut : null;
+}
+
 export function canSplit(clip: EditClip, at: number): boolean {
-  if (!clip.trim || clip.status !== "ready") return false;
-  const offset = at - clip.start;
-  return offset >= MIN_PICTURE && offset <= clip.trim.source_out - clip.trim.source_in - MIN_PICTURE;
+  return splitPoint(clip, at) !== null;
 }
 
-/** 将时间线上的播放位置换算为源素材切点，由服务端一次分割并继承字幕、定格和转场。 */
 export function splitOperations(clip: EditClip, at: number): TimelineOperation[] {
-  if (!clip.trim || !canSplit(clip, at)) return [];
-  return [{ op: "split", clip: clip.id, source_at: roundMs(clip.trim.source_in + (at - clip.start)) }];
-}
-
-/** 片段在当前素材上可用的出点上限：素材实际长度；视频过短时拖动出点即收回到这里。 */
-export function sourceLimit(clip: EditClip): number | null {
-  if (!clip.trim) return null;
-  if (clip.media_type === "image") return 60;
-  return clip.source_duration ?? clip.trim.source_out;
+  const point = splitPoint(clip, at);
+  return point === null ? [] : [{ op: "split", clip: clip.id, source_at: point }];
 }

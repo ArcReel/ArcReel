@@ -163,15 +163,76 @@ describe("ComfyuiEndpointDetail", () => {
     expect(create.mock.calls[0][0]).toMatchObject({ bindings: { duration: [duration, extra], frames: [] } });
   });
 
+  const preview = {
+    submit: { method: "POST", url: "/prompt", headers: {}, body: {} },
+    poll: { method: "GET", url: "/history", headers: {}, body: null },
+    result: null,
+  };
+
+  it("drops the uploaded file when a reference binding is removed and added back", async () => {
+    const send = vi.spyOn(API, "previewEndpointRequest").mockResolvedValue({ ...preview, conversions: null });
+    const image = { node: "401", input: "image", class_type: "LoadImage" };
+    renderDetail({
+      definition: definition({ workflow: { ...WORKFLOW, "401": { class_type: "LoadImage", inputs: { image: "" } } } }),
+      inference: inference({ bindings: { prompt: picked(PROMPT), output: picked(OUTPUT), reference_images: picked(image) } }),
+    });
+    const file = new File(["test"], "image.png", { type: "image/png" });
+    await userEvent.upload(screen.getByLabelText(/参考图/), file);
+    const submit = screen.getByRole("button", { name: "渲染 /prompt 请求体" });
+    await userEvent.click(submit);
+    expect(send).toHaveBeenCalledWith(expect.anything(), { assets: { reference_images: [file] } });
+    await userEvent.click(within(row("reference_images")).getByRole("button"));
+    const binding = screen.getByRole("checkbox");
+    await userEvent.click(binding);
+    expect(screen.queryByLabelText(/参考图/)).not.toBeInTheDocument();
+    await userEvent.click(binding);
+    expect(screen.getByLabelText(/参考图/)).toBeVisible();
+    await userEvent.click(submit);
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ credentials: { base_url: "", api_key: "" } }), { assets: {} });
+  });
+
+  it("keeps the original video preview and resets resolution for the next image request", async () => {
+    const send = vi.spyOn(API, "previewEndpointRequest").mockResolvedValue({
+      ...preview,
+      conversions: {
+        workflow_sha256: "test", aspect_ratio: "9:16", resolution: "720p", duration_seconds: 5,
+        width: 720, height: 1280, duration: null, frames: 120, seed: 123, negative_prompt: "", dropped_nodes: [],
+      },
+    });
+    const pixels = { node: "50", class_type: "WanImageToVideo" };
+    const seed = { node: "51", input: "seed", class_type: "KSampler" };
+    const bindings = {
+      prompt: picked(PROMPT), output: picked(OUTPUT),
+      width: picked({ ...pixels, input: "width" }), height: picked({ ...pixels, input: "height" }),
+    };
+    vi.spyOn(API, "inferComfyuiBindings").mockResolvedValue(inference({
+      media_type: "image", bindings: { ...bindings, seed: picked({ ...seed, policy: "keep" }) },
+    }));
+    renderDetail({
+      definition: definition({ workflow: { ...WORKFLOW, "51": { class_type: "KSampler", inputs: { seed: 0 } } } }),
+      inference: inference({ bindings: {
+        ...bindings, frames: picked({ ...pixels, input: "length" }), seed: picked({ ...seed, policy: "random" }),
+      } }),
+    });
+    await userEvent.click(screen.getByLabelText("分辨率"));
+    await userEvent.click(await screen.findByRole("option", { name: "720p" }));
+    const submit = screen.getByRole("button", { name: "渲染 /prompt 请求体" });
+    await userEvent.click(submit);
+    expect(send.mock.calls[0][0].parameters.resolution).toBe("720p");
+    await userEvent.click(screen.getByRole("button", { name: "图片" }));
+    expect(screen.getByText("120 帧")).toBeVisible();
+    expect(screen.getByText("random")).toBeVisible();
+    await userEvent.click(submit);
+    expect(send.mock.calls[1][0]).toMatchObject({ definition: { media_type: "image" }, parameters: { resolution: null } });
+  });
+
   it.each([
     { duration: 5, frames: null, label: "时长", written: "5 秒" },
     { duration: null, frames: 81, label: "帧数", written: "81 帧" },
     { duration: null, frames: null, label: "帧数", written: "未驱动这份 workflow，保留它自己的值" },
   ])("previews the requested seconds and the written value $written", async ({ duration, frames, label, written }) => {
     vi.spyOn(API, "previewEndpointRequest").mockResolvedValue({
-      submit: { method: "POST", url: "/prompt", headers: {}, body: {} },
-      poll: { method: "GET", url: "/history", headers: {}, body: null },
-      result: null,
+      ...preview,
       conversions: {
         workflow_sha256: "abc", aspect_ratio: "16:9", resolution: null, width: null, height: null,
         duration_seconds: 5, duration, frames, seed: null, negative_prompt: "", dropped_nodes: [],

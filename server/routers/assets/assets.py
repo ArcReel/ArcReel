@@ -39,7 +39,7 @@ from lib.project.asset_types import (
 )
 from lib.project.project_manager import get_project_manager
 from server.http.i18n import Translator
-from server.routers.assets._asset_router_factory import localize_project_asset_name_conflict
+from server.routers.assets._asset_errors import localize_project_asset_name_conflict
 from server.services.assets.global_library import (
     GlobalAssetConflictError,
     GlobalAssetInvalidError,
@@ -120,7 +120,6 @@ async def _discard(writer: GlobalImageWriter) -> None:
 
 @router.get("")
 async def list_assets(
-    _t: Translator,
     type: str | None = None,
     q: str | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 100,

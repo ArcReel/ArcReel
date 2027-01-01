@@ -125,35 +125,23 @@ class DraftAccumulator:
                 return None
             delta_type = delta.get("type")
 
-            if delta_type == "text_delta":
-                chunk = delta.get("text")
-                if not isinstance(chunk, str) or chunk == "":
+            if delta_type in ("text_delta", "thinking_delta"):
+                field, cache = (
+                    ("text", self._text_chunks) if delta_type == "text_delta" else ("thinking", self._thinking_chunks)
+                )
+                chunk = delta.get(field)
+                if not isinstance(chunk, str) or not chunk:
                     return None
                 index = self._resolve_index(event)
-                block = self._ensure_block(index, "text")
-                block["type"] = "text"
-                chunks = self._text_chunks.get(index)
+                block = self._ensure_block(index, field)
+                block["type"] = field
+                chunks = cache.get(index)
                 if chunks is None:
-                    existing = block.get("text", "")
+                    existing = block.get(field, "")
                     chunks = [existing] if isinstance(existing, str) and existing else []
-                    self._text_chunks[index] = chunks
+                    cache[index] = chunks
                 chunks.append(chunk)
-                return self._delta_payload("text_delta", index, {"text": chunk})
-
-            if delta_type == "thinking_delta":
-                chunk = delta.get("thinking")
-                if not isinstance(chunk, str) or chunk == "":
-                    return None
-                index = self._resolve_index(event)
-                block = self._ensure_block(index, "thinking")
-                block["type"] = "thinking"
-                chunks = self._thinking_chunks.get(index)
-                if chunks is None:
-                    existing = block.get("thinking", "")
-                    chunks = [existing] if isinstance(existing, str) and existing else []
-                    self._thinking_chunks[index] = chunks
-                chunks.append(chunk)
-                return self._delta_payload("thinking_delta", index, {"thinking": chunk})
+                return self._delta_payload(delta_type, index, {field: chunk})
 
             if delta_type == "input_json_delta":
                 chunk = delta.get("partial_json")
@@ -178,9 +166,7 @@ class DraftAccumulator:
         """权威条目落库后按同 message_id 精确清除对应 draft。"""
         if not message_id or message_id != self._message_id:
             return False
-        self._reset_blocks()
-        self._message_id = None
-        self._parent_tool_use_id = None
+        self.clear()
         return True
 
     def clear(self) -> None:
@@ -322,9 +308,7 @@ class SessionEntryPipeline:
             await self._append_normalized(session_id, entries)
             self.draft.clear()
             if str(msg_dict.get("session_status") or "") == "interrupted":
-                appended = await self._append_interrupt_deduped(session_id, build_interrupt_entry())
-                for entry in appended:
-                    self._broadcast({"type": "log_entry", "session_id": session_id, "entry": entry})
+                await self._append_normalized(session_id, [build_interrupt_entry()])
             self._broadcast({"type": "log_turn_complete", "session_id": session_id})
             return
 
@@ -339,8 +323,6 @@ class SessionEntryPipeline:
         )
         if msg_type == "assistant" and msg_dict.get("error") is not None:
             self.draft.clear_for_message(msg_dict.get("message_id"))
-        if not entries:
-            return
         await self._append_normalized(session_id, entries)
 
     async def _record_user_message_link(self, session_id: str, msg_dict: dict[str, Any]) -> None:
@@ -363,9 +345,9 @@ class SessionEntryPipeline:
                 entry_uuid,
             )
 
-    async def _append_normalized(self, session_id: str, entries: list[dict[str, Any]]) -> None:
+    async def _append_normalized(self, session_id: str, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if not entries:
-            return
+            return []
         for entry in entries:
             if entry.get("type") == "system" and entry.get("subtype") == ENTRY_SUBTYPE_AGENT_TURN_FAILURE:
                 failure = entry.get("failure")
@@ -380,6 +362,7 @@ class SessionEntryPipeline:
         for entry in appended:
             if entry.get("type") == ENTRY_TYPE_ASSISTANT and self.draft.clear_for_message(entry.get("message_id")):
                 break
+        return appended
 
     async def append_user_entry(self, entry: dict[str, Any], *, client_key: str | None = None) -> bool:
         """排队消息被 Agent 接纳：写入用户条目并广播，条目排在此前已产生的输出之后。
@@ -409,10 +392,7 @@ class SessionEntryPipeline:
         session_id = self._session_id_provider()
         if not session_id:
             return []
-        appended = await self._append_interrupt_deduped(session_id, build_interrupt_entry())
-        for entry in appended:
-            self._broadcast({"type": "log_entry", "session_id": session_id, "entry": entry})
-        return appended
+        return await self._append_normalized(session_id, [build_interrupt_entry()])
 
     async def _append_interrupt_deduped(self, session_id: str, entry: dict[str, Any]) -> list[dict[str, Any]]:
         async with self._interrupt_lock:

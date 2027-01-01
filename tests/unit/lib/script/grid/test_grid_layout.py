@@ -16,23 +16,14 @@ from lib.script.grid.prompt_builder import build_grid_prompt
 
 
 class TestCalculateGridLayout:
-    def test_4_scenes_horizontal(self):
-        layout = calculate_grid_layout(4, "16:9")
+    @pytest.mark.parametrize("aspect_ratio", ["16:9", "9:16"])
+    def test_4_scenes(self, aspect_ratio: str):
+        layout = calculate_grid_layout(4, aspect_ratio)
         assert layout is not None
         assert layout.grid_size == "grid_4"
         assert layout.rows == 2
         assert layout.cols == 2
-        assert layout.grid_aspect_ratio == "16:9"
-        assert layout.cell_count == 4
-        assert layout.placeholder_count == 0
-
-    def test_4_scenes_vertical(self):
-        layout = calculate_grid_layout(4, "9:16")
-        assert layout is not None
-        assert layout.grid_size == "grid_4"
-        assert layout.rows == 2
-        assert layout.cols == 2
-        assert layout.grid_aspect_ratio == "9:16"
+        assert layout.grid_aspect_ratio == aspect_ratio
         assert layout.cell_count == 4
         assert layout.placeholder_count == 0
 
@@ -229,7 +220,6 @@ class TestBuildFrameChain:
 
     def test_remaining_cells_become_placeholders(self):
         chain = build_frame_chain(["S1", "S2", "S3", "S4", "S5"], rows=3, cols=3)
-        assert len(chain) == 9
         assert [c.frame_type for c in chain[5:]] == ["placeholder"] * 4
 
     def test_row_col_assignment(self):

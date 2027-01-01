@@ -40,7 +40,8 @@ async def test_media_wire_formats(tmp_path, kind, mime):
     write = AsyncMock()
     handle._write_json_line = write
     await handle.send_message(content, message_uuid="one")
-    assert write.call_args.args[0]["message"]["content"] == [image, {"type": "text", "text": text}]
+    write.assert_awaited_once()
+    assert write.await_args.args[0]["message"]["content"] == [image, {"type": "text", "text": text}]
     link, notice = await asyncio.to_thread(_content_to_acp_blocks, [block], project_cwd=tmp_path)
     assert link["type"] == "resource_link"
     assert link["uri"] == path.as_uri()

@@ -1,7 +1,6 @@
 """项目管理路由入口：项目 CRUD、已删除项目与子路由聚合。"""
 
 import asyncio
-import json
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
@@ -117,7 +116,7 @@ async def list_projects(
                         continue
                     try:
                         preloaded_scripts[script_file] = manager.load_script(name, script_file)
-                    except (FileNotFoundError, OSError, json.JSONDecodeError, ValueError) as load_err:
+                    except (OSError, ValueError) as load_err:
                         logger.debug(
                             "list_projects 预加载剧本失败 project=%s script=%s err=%s",
                             name,
@@ -265,7 +264,7 @@ async def create_project(
                         default_duration=req.default_duration,
                         episode_target_duration=episode_target_duration,
                         style_template_id=req.style_template_id,
-                        extras=extras or None,
+                        extras=extras,
                         target_duration=req.target_duration,
                         brief=req.brief,
                         narration=narration_fields,

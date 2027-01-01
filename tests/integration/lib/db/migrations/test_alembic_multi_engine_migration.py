@@ -247,11 +247,12 @@ class LegacySession:
                 (key or self.project_key, subpath, seq, msg["uuid"], msg["type"], json.dumps(msg)),
             )
 
-    def local(self, *messages: dict, subagent: str | None = None, key: str | None = None) -> None:
+    def local(self, *messages: dict, key: str | None = None) -> Path:
         directory = self.config_dir / "projects" / (key or self.project_key)
-        path = directory / "sid" / "subagents" / f"agent-{subagent}.jsonl" if subagent else directory / "sid.jsonl"
+        path = directory / "sid.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("\n".join(json.dumps(msg) for msg in messages) + "\n", encoding="utf-8")
+        return path
 
     def summary(self, data: dict, key: str | None = None, sid: str = "sid") -> None:
         self.db.execute(
@@ -398,7 +399,7 @@ def test_upgrade_preserves_conflicting_mirror_content_even_when_current_key_is_k
             (key, mtime, json.dumps({"summary": draft})),
         )
     assert legacy_session.upgrade() == MIGRATION_STATUS_FAILED
-    assert len(legacy_session.retained()) == 2
+    assert legacy_session.retained() == [_message("turn", "Current"), _message("turn", "Obsolete")]
     assert legacy_session.events() == []
 
 
@@ -479,11 +480,7 @@ def test_upgrade_reconciles_single_mirror_and_relocated_jsonl(
 def test_upgrade_retains_transcript_if_current_key_has_only_a_summary(legacy_session: LegacySession) -> None:
     source = _message("turn", "Recover this conversation")
     legacy_session.mirror(source, key="previous")
-    legacy_session.db.execute(
-        "INSERT INTO agent_session_summaries (project_key, session_id, mtime_ms, data, user_id, created_at, updated_at) "
-        "VALUES (?, 'sid', 1, ?, 'default', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-        (legacy_session.project_key, json.dumps({"summary": "Current title"})),
-    )
+    legacy_session.summary({"summary": "Current title"})
     assert legacy_session.upgrade() == MIGRATION_STATUS_FAILED
     assert legacy_session.retained() == [source]
 
@@ -609,13 +606,21 @@ def test_upgrade_retains_all_sources_for_unarchived_visible_branch(
     reply = _message("reply", "Active reply", "assistant", parentUuid="prompt")
     other = _message("other", "Alternate reply", "assistant", parentUuid="prompt")
     legacy_session.mirror(prompt, reply)
-    legacy_session.local(prompt, reply)
+    local = legacy_session.local(prompt, reply)
     legacy_session.summary({"firstPrompt": "Draft"})
+    branch = [prompt, other, reply]
+    old_local = None
     if additional_source == "mirror":
-        legacy_session.mirror(prompt, other, reply, key="old")
+        legacy_session.mirror(*branch, key="old")
     else:
-        legacy_session.local(prompt, other, reply, key="old")
+        old_local = legacy_session.local(*branch, key="old")
     assert legacy_session.upgrade() == MIGRATION_STATUS_FAILED
-    assert len(legacy_session.retained()) == (5 if additional_source == "mirror" else 2)
-    assert legacy_session.db.execute("SELECT COUNT(*) FROM agent_session_summaries").fetchone() == (1,)
+    expected = [prompt, reply] if old_local else [prompt, reply, *branch]
+    assert legacy_session.retained() == expected
+    assert [json.loads(line) for line in local.read_text().splitlines()] == [prompt, reply]
+    if old_local is not None:
+        assert [json.loads(line) for line in old_local.read_text().splitlines()] == branch
+    [(key, summary)] = legacy_session.db.execute("SELECT project_key, data FROM agent_session_summaries")
+    assert key == legacy_session.project_key
+    assert json.loads(summary) == {"firstPrompt": "Draft"}
     assert legacy_session.events() == []

@@ -196,6 +196,8 @@ it.each([
   ["OperationalError: unable to open database file", "db_open_failed"],
   ["DatabaseError: SQLITE_NOTADB", "db_corrupt"],
   ["OperationalError: database is locked", "db_locked"],
+  ["OperationalError: database schema is locked: main", "db_locked"],
+  ["OperationalError: SQLITE_LOCKED", "db_locked"],
   [
     "UnsupportedDatabaseUpgradeError: Unsupported database Alembic revision",
     "unsupported_db_upgrade",
@@ -235,8 +237,17 @@ it.each([
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
     expect(samples).toMatchObject([
-      { outcome: "failed", stage: "migrating", failure_cause: cause },
+      {
+        outcome: "failed",
+        stage: "migrating",
+        failure_cause: cause,
+        retry_count: cause === "db_locked" || cause === "stall_timeout" ? 1 : 0,
+      },
     ]);
+    if (cause === "db_locked")
+      expect(machine.snapshot.conclusion?.en).toContain("in use");
+    if (cause === "db_corrupt")
+      expect(machine.snapshot.conclusion?.en).toContain("Back up");
     expect(JSON.stringify(samples)).not.toMatch(/private|SQL|Error:/);
   },
 );

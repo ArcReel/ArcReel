@@ -783,7 +783,8 @@ class GenerationQueue:
         has_references = False
         settings = None
         if dedupe_extractor is _media_request_facts:
-            try:
+            # 缺少前序产物时仍能排队；执行前按实际输入重新准入。
+            with suppress(KeyError, ValueError, FileNotFoundError):
                 basis, has_references = await asyncio.to_thread(
                     request_input,
                     self._project_manager,
@@ -793,9 +794,6 @@ class GenerationQueue:
                     script_file,
                     payload or {},
                 )
-            except KeyError, ValueError, FileNotFoundError:
-                # 缺少前序产物时仍能排队；执行前按实际输入重新准入。
-                basis = None
         # 准入时的供应商只提示调度。入队能解析时，去重用同一次解析的供应商和模型。
         advisory_provider_id = provider_id
         model = None
@@ -1033,7 +1031,6 @@ class GenerationQueue:
     ) -> None:
         """Flip ``submission_state`` to ``submitted`` with bounded retry on transient DB errors."""
         attempts = 3
-        updated = False
         try:
             for attempt in range(attempts):
                 try:
@@ -1043,15 +1040,16 @@ class GenerationQueue:
                             batch_id=batch_id,
                             user_id=user_id,
                         )
-                    break
                 except Exception:
                     if attempt == attempts - 1:
                         raise
                     await asyncio.sleep(0.05 * (attempt + 1))
+                else:
+                    if not updated:
+                        raise GenerationBatchNotFound(f"batch '{batch_id}' does not belong to project '{project_name}'")
+                    break
         finally:
             self._active_submitting_batches.discard(batch_id)
-        if not updated:
-            raise GenerationBatchNotFound(f"batch '{batch_id}' does not belong to project '{project_name}'")
         _notify_batch_listeners(
             self._batch_listeners,
             BatchLifecycleEvent(

@@ -1,11 +1,8 @@
 """Integration test for draft generation -> HD upgrade -> independent metering -> expiry invalidation."""
 
-import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-
-import pytest
 
 from arcreel_market_core.video_backend_contract import (
     ProviderDraftOutput,
@@ -18,7 +15,6 @@ from arcreel_market_core.video_backend_contract import (
 from lib.artifacts.version_manager import VersionManager
 from lib.artifacts.video_draft import (
     VIDEO_STAGE_METADATA_KEY,
-    DraftExpiredError,
     DraftUpgradeBinding,
     credential_fingerprint,
     evaluate_draft_eligibility,
@@ -27,6 +23,7 @@ from lib.artifacts.video_draft import (
 )
 from lib.billing.metering import Usage
 from lib.generation.media_generator import MediaGenerator
+from tests.fakes import write_backend_output
 
 
 class _StubDraftVideoBackend:
@@ -34,8 +31,7 @@ class _StubDraftVideoBackend:
     model = "kling-4.5-preview"
     _base_url = "https://api-beijing.klingai.com"
 
-    def __init__(self, *, expire_on_upgrade: bool = False) -> None:
-        self.expire_on_upgrade = expire_on_upgrade
+    def __init__(self) -> None:
         self.generate_calls: list[VideoGenerationRequest] = []
         self.upgrade_calls: list[VideoDraftUpgradeRequest] = []
 
@@ -89,12 +85,7 @@ class _StubDraftVideoBackend:
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
         self.generate_calls.append(request)
-
-        def _write() -> None:
-            request.output_path.parent.mkdir(parents=True, exist_ok=True)
-            request.output_path.write_bytes(b"fake-480p-draft-mp4")
-
-        await asyncio.to_thread(_write)
+        await write_backend_output(request.output_path, b"fake-480p-draft-mp4")
         expires_at = (datetime.now(UTC) + timedelta(days=14)).replace(microsecond=0).isoformat().replace("+00:00", "Z")
         return VideoGenerationResult(
             video_path=request.output_path,
@@ -116,14 +107,7 @@ class _StubDraftVideoBackend:
 
     async def upgrade_draft(self, request: VideoDraftUpgradeRequest) -> VideoGenerationResult:
         self.upgrade_calls.append(request)
-        if self.expire_on_upgrade:
-            raise DraftExpiredError("draft expired upstream")
-
-        def _write() -> None:
-            request.output_path.parent.mkdir(parents=True, exist_ok=True)
-            request.output_path.write_bytes(b"fake-1080p-hd-mp4")
-
-        await asyncio.to_thread(_write)
+        await write_backend_output(request.output_path, b"fake-1080p-hd-mp4")
         return VideoGenerationResult(
             video_path=request.output_path,
             provider=self.name,
@@ -172,7 +156,6 @@ class _RecordingLedger:
         return None
 
 
-@pytest.mark.asyncio
 async def test_draft_generation_then_hd_upgrade_creates_two_versions_and_two_calls(tmp_path: Path) -> None:
     project_path = tmp_path / "proj"
     (project_path / "videos").mkdir(parents=True)
@@ -243,7 +226,6 @@ async def test_draft_generation_then_hd_upgrade_creates_two_versions_and_two_cal
     assert backend.upgrade_calls[0].provider_draft_id == "provider-draft-out-1"
     assert backend.upgrade_calls[0].target_resolution == "1080p"
 
-    # Both versions exist; v1 remains draft and v2 links back to v1
     all_records = vm.get_versions("videos", "E1S01")["versions"]
     by_ver = {r["version"]: r for r in all_records}
     assert parse_video_stage(by_ver[1]).role == "draft"
@@ -252,7 +234,6 @@ async def test_draft_generation_then_hd_upgrade_creates_two_versions_and_two_cal
     assert final_stage.upgraded_from is not None
     assert final_stage.upgraded_from.source_version == 1
 
-    # Independent ApiCalls recorded separately with distinct video_stage dimensions
     assert len(ledger.calls) == 2
     assert ledger.calls[0]["status"] == "succeeded"
     assert ledger.calls[0]["usage"].dimensions["video_stage"] == "draft"

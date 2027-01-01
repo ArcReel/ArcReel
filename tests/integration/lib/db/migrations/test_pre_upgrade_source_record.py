@@ -215,6 +215,7 @@ def test_offline_migrations_are_refused():
     result = _cli("upgrade", "head", "--sql")
 
     assert result.returncode != 0
+    assert "离线模式（--sql）不受支持" in result.stderr
     assert "alembic_version" not in result.stdout
 
 

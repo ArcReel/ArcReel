@@ -11,7 +11,7 @@ export function redact(text: string, home: string) {
       /(authorization["']?\s*[:=]\s*["']?(?:bearer\s+)?|(?:token|api[_-]?key|password|secret)["']?\s*[:=]\s*["']?)[^\s"',&}]+/gi,
       "$1[redacted]",
     )
-    .replace(/\b(?:sk-|arc_)[\w-]{12,}/g, "[redacted]");
+    .replace(/\b(?:sk-|arc[-_])[\w-]{12,}/g, "[redacted]");
 }
 
 async function logTail(path: string) {

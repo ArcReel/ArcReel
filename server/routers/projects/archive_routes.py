@@ -390,6 +390,14 @@ async def duplicate_project(name: str, _t: Translator, archive_service: ArchiveS
         raise HTTPException(status_code=exc.status_code, detail=exc.detail.render(_t)) from exc
 
 
+def _export_scope(scope: str, _t: Translator) -> str:
+    if scope == "current_only":
+        scope = "current"
+    if scope not in ("full", "current"):
+        raise HTTPException(status_code=422, detail=_t("scope_invalid"))
+    return scope
+
+
 @router.post("/projects/{name}/export/token")
 async def create_export_token(
     name: str,
@@ -399,10 +407,7 @@ async def create_export_token(
     scope: str = Query("full"),
 ):
     """签发短时效下载 token，用于浏览器原生下载认证。"""
-    if scope == "current_only":
-        scope = "current"
-    if scope not in ("full", "current"):
-        raise HTTPException(status_code=422, detail=_t("scope_invalid"))
+    scope = _export_scope(scope, _t)
 
     archive_paths: list[Path] = []
 
@@ -452,10 +457,7 @@ async def export_project_archive(
     scope: str = Query("full"),
 ):
     """将项目导出为 ZIP。需要 download_token 认证（通过 POST /export/token 获取）。"""
-    if scope == "current_only":
-        scope = "current"
-    if scope not in ("full", "current"):
-        raise HTTPException(status_code=422, detail=_t("scope_invalid"))
+    scope = _export_scope(scope, _t)
 
     import jwt as pyjwt
 

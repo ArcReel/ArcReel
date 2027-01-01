@@ -118,8 +118,7 @@ BACKEND_TRIGGERS = (
     "frontend/src/data/example-templates/*",
     "frontend/src/test/contracts/*",
 )
-CI_WORKFLOW_PROMOTE = (".github/*", ".gitignore")
-DOCKER_ONLY_PATHS = ("Dockerfile", ".dockerignore", "public/*")
+DOCKER_ONLY_PATHS = ("Dockerfile", ".dockerignore", "public/*", "LICENSE", "NOTICE", "LICENSES/*")
 
 TRIGGERS: dict[str, tuple[str, ...]] = {
     "backend": (*BACKEND_TRIGGERS, "evals/*"),
@@ -163,7 +162,7 @@ def select_domains(paths: Iterable[str]) -> list[str]:
     }
     if not any(path.startswith("desktop/") and not _matches(path, ("desktop/scripts/*.py",)) for path in changed):
         hit.discard("desktop")
-    if any(_matches(path, CI_WORKFLOW_PROMOTE) for path in changed):
+    if "workflows" in hit or ".gitignore" in changed:
         hit.update(("backend", "frontend", "website"))
     if any(_unknown(path) for path in changed):
         hit.update(("backend", "frontend"))
@@ -183,15 +182,7 @@ def _vcs(root: Path, *args: str) -> str:
     return os.fsdecode(completed.stdout or b"")
 
 
-def resolve_merge_base(base: str, root: Path = ROOT) -> str | None:
-    try:
-        sha = _vcs(root, "merge-base", base, "HEAD").strip()
-    except subprocess.CalledProcessError, OSError:
-        return None
-    return sha or None
-
-
-def changed_paths(base: str, root: Path = ROOT) -> list[str]:
+def changes(base: str, root: Path = ROOT) -> tuple[str, list[str]]:
     """相对 base 与 HEAD 公共祖先的全部改动：已提交、未提交与未跟踪的都算。
 
     关掉重命名识别，移动的文件新旧路径都列出来：旧路径所在域可能因此少了文件而失败。
@@ -200,7 +191,7 @@ def changed_paths(base: str, root: Path = ROOT) -> list[str]:
     merge_base = _vcs(root, "merge-base", base, "HEAD").strip()
     tracked = _vcs(root, "diff", "--name-only", "--no-renames", "-z", merge_base).split("\0")
     untracked = _vcs(root, "ls-files", "--others", "--exclude-standard", "-z").split("\0")
-    return sorted({*tracked, *untracked} - {""})
+    return merge_base, sorted({*tracked, *untracked} - {""})
 
 
 def _holder_note(lock_path: Path = LOCK_PATH) -> str:
@@ -570,7 +561,7 @@ def _run_selected(step: Step, root: Path = ROOT) -> tuple[int, bool]:
         code = _run(replace(step, argv=(*step.argv, *options)), root)
         if code:
             return code, False
-        ran_tests = report.is_file() and ET.parse(report).find(".//testcase") is not None
+        ran_tests = report.is_file() and any(case.find("skipped") is None for case in ET.parse(report).iter("testcase"))
         return 0, ran_tests
 
 
@@ -858,10 +849,9 @@ def main(argv: list[str] | None = None) -> int:
         args.changed = "origin/main"
     if args.changed is not None:
         try:
-            paths = changed_paths(args.changed)
+            merge_base, paths = changes(args.changed)
         except subprocess.CalledProcessError as error:
             parser.error(f"读取相对 {args.changed} 的改动失败：{os.fsdecode(error.stderr).strip()}")
-        merge_base = resolve_merge_base(args.changed)
         picked = select_domains(paths)
         print(f"[gate] 相对 {args.changed} 改动 {len(paths)} 个文件，命中域：{' '.join(picked) or '无'}", flush=True)
         selected.update(picked)

@@ -134,17 +134,14 @@ class TestSessionList:
         assert b["models"] == ["glm-5", "deepseek-chat"]
 
     def test_cursor_pagination_walks_every_session_once(self, agent_client):
-        seen: list[str] = []
-        cursor = None
-        for _ in range(4):
-            params = {"limit": 3, **({"cursor": cursor} if cursor else {})}
-            page = agent_client.get("/api/v1/usage/sessions", params=params).json()
-            seen.extend(item["session_id"] for item in page["items"])
-            cursor = page["next_cursor"]
-            if cursor is None:
-                break
+        url = "/api/v1/usage/sessions"
+        first = agent_client.get(url, params={"limit": 3}).json()
+        assert [item["session_id"] for item in first["items"]] == ["sess-old", "sess-gone", "sess-b"]
+        assert first["next_cursor"]
 
-        assert seen == ["sess-old", "sess-gone", "sess-b", "sess-a"]
+        last = agent_client.get(url, params={"limit": 3, "cursor": first["next_cursor"]}).json()
+        assert [item["session_id"] for item in last["items"]] == ["sess-a"]
+        assert last["next_cursor"] is None
 
     async def test_empty_ties_null_project_and_past_end_cursor(self, db_factory):
         """Consolidated list_agent_sessions handles empty DB, identical timestamp ties, project_name=None, and page>1."""

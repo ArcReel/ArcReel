@@ -144,6 +144,7 @@ export function buildCommitProjectPatch(
   },
 ): Partial<ProjectsState> {
   const { name, data, scripts, fingerprints, scope, projectChanged, scriptGeneration, previewAssets } = params;
+  const nextFingerprints = fingerprints ?? (projectChanged ? {} : state.assetFingerprints);
   const nextScripts =
     scripts !== undefined
       ? scripts
@@ -168,7 +169,7 @@ export function buildCommitProjectPatch(
       previewAssets: nextPreviewAssets,
       currentScripts: nextScripts,
       activeEpisodeScript: nextActiveScript,
-      assetFingerprints: fingerprints ?? state.assetFingerprints,
+      assetFingerprints: nextFingerprints,
       hasLoadedAnyProject: state.hasLoadedAnyProject || name !== null,
     };
   }
@@ -209,7 +210,7 @@ export function buildCommitProjectPatch(
     projectWideRevisions: nextProjectWideRevisions,
     episodeRevisions: nextEpisodeRevisions,
     assetRevisions: nextAssetRevisions,
-    assetFingerprints: fingerprints ?? state.assetFingerprints,
-    hasLoadedAnyProject: state.hasLoadedAnyProject || name !== null,
+    assetFingerprints: nextFingerprints,
+    hasLoadedAnyProject: true,
   };
 }

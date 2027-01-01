@@ -209,7 +209,7 @@ def audio_capability_pair_is_coherent(*, mode: object, count: int | None) -> boo
     （``lib/custom_provider/capabilities.py``）与声明式定义的保存期校验器
     （``arcreel_market_core/endpoint_definition/validator.py``）。
     """
-    return mode in {ReferenceAudioMode.NONE, ReferenceAudioMode.NONE.value} or count is None or count > 0
+    return mode == ReferenceAudioMode.NONE or count is None or count > 0
 
 
 VideoRoute = Literal["i2v", "r2v"]

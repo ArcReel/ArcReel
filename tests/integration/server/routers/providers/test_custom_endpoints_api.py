@@ -81,14 +81,6 @@ async def attach_model(db_engine):
     return _attach
 
 
-def _comfyui_image_definition() -> dict:
-    """一份产图的 ComfyUI 定义：视频专属的语义键摘干净，否则媒体类型白名单先拦下它。"""
-    definition = comfyui_endpoint_definition(media_type="image")
-    for key in ("start_image", "end_image", "frames", "fps"):
-        definition["bindings"].pop(key, None)
-    return definition
-
-
 def _create(client: TestClient, definition: dict[str, Any]) -> dict[str, Any]:
     resp = client.post("/api/v1/custom-endpoints", json=definition)
     assert resp.status_code == 201, resp.text
@@ -341,7 +333,7 @@ class TestImportRouting:
         self, endpoints_client: TestClient, attach_model
     ):
         """模型行不自带媒体类型，归哪一路由端点决定：原地改判会把它们整批挪到另一路去。"""
-        created = _create(endpoints_client, _comfyui_image_definition())
+        created = _create(endpoints_client, comfyui_endpoint_definition(media_type="image"))
         await attach_model(created["key"], discovery_format="comfyui")
 
         resp = endpoints_client.put(f"/api/v1/custom-endpoints/{created['id']}", json=comfyui_endpoint_definition())
@@ -352,7 +344,7 @@ class TestImportRouting:
         assert endpoints_client.get(f"/api/v1/custom-endpoints/{created['id']}").json()["media_type"] == "image"
 
     def test_changing_the_media_type_is_allowed_while_nothing_references_it(self, endpoints_client: TestClient):
-        created = _create(endpoints_client, _comfyui_image_definition())
+        created = _create(endpoints_client, comfyui_endpoint_definition(media_type="image"))
 
         resp = endpoints_client.put(f"/api/v1/custom-endpoints/{created['id']}", json=comfyui_endpoint_definition())
 

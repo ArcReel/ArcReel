@@ -271,12 +271,18 @@ async def test_remote_schema_diagnostics_are_translated(client_factory: ClientFa
     ]
 
 
+async def _create_open_submission(client: httpx2.AsyncClient) -> int:
+    endpoint_id = await _create_endpoint(client)
+    with capture_http(assert_all_called=True) as remote:
+        remote.post(SUBMISSIONS_URL).respond(201, json=_status_body())
+        response = await client.post("/market/submissions", json={"endpoint_id": endpoint_id, "slug": "acme-video"})
+    assert response.status_code == 200, response.text
+    return endpoint_id
+
+
 async def test_status_refresh_lands_in_local_response(client_factory: ClientFactory):
     async with client_factory() as client:
-        endpoint_id = await _create_endpoint(client)
-        with capture_http(assert_all_called=True) as remote:
-            remote.post(SUBMISSIONS_URL).respond(201, json=_status_body())
-            await client.post("/market/submissions", json={"endpoint_id": endpoint_id, "slug": "acme-video"})
+        endpoint_id = await _create_open_submission(client)
         with capture_http(assert_all_called=True) as remote:
             status = remote.get(f"{SUBMISSIONS_URL}/{TOKEN}").respond(200, json=_status_body("merged"))
             merged = await client.get("/market/submissions")
@@ -309,10 +315,7 @@ async def test_unreachable_official_service_keeps_last_status(client_factory: Cl
 
 async def test_status_for_another_submission_is_not_recorded(client_factory: ClientFactory):
     async with client_factory() as client:
-        endpoint_id = await _create_endpoint(client)
-        with capture_http(assert_all_called=True) as remote:
-            remote.post(SUBMISSIONS_URL).respond(201, json=_status_body())
-            await client.post("/market/submissions", json={"endpoint_id": endpoint_id, "slug": "acme-video"})
+        await _create_open_submission(client)
         with capture_http(assert_all_called=True) as remote:
             other = {**_status_body("merged", slug="other"), "token": "c" * 32}
             remote.get(f"{SUBMISSIONS_URL}/{TOKEN}").respond(200, json=other)
@@ -349,31 +352,30 @@ async def test_literal_credentials_block_sharing_without_outbound(client_factory
             }
         }
     )
+    diagnostics = await _rejected_credential_diagnostics(client_factory, definition)
+    assert [d["code"] for d in diagnostics] == ["val_ce_auth_literal_credential"]
+
+
+async def _rejected_credential_diagnostics(
+    client_factory: ClientFactory, definition: dict[str, Any]
+) -> list[dict[str, Any]]:
     async with client_factory() as client:
         saved = await client.post("/custom-endpoints", json=definition)
         assert saved.status_code == 201, saved.text
         body = {"endpoint_id": saved.json()["id"], "slug": "acme"}
         with capture_http(assert_all_called=True) as remote:
             checked = await client.post("/market/submissions/check", json=body)
-            assert [d["code"] for d in checked.json()["diagnostics"]] == ["val_ce_auth_literal_credential"]
             submitted = await client.post("/market/submissions", json=body)
             assert not remote.calls
+    assert checked.status_code == 200
     assert submitted.status_code == 422
-    assert submitted.json()["diagnostic"]["diagnostics"] == checked.json()["diagnostics"]
+    diagnostics = checked.json()["diagnostics"]
+    assert submitted.json()["diagnostic"]["diagnostics"] == diagnostics
+    return diagnostics
 
 
 async def _checked_credential_paths(client_factory: ClientFactory, definition: dict[str, Any]) -> list[str]:
-    """保存定义后预检并提交，确认两者都不出站、提交被拒；返回凭证诊断的定位路径。"""
-    async with client_factory() as client:
-        saved = await client.post("/custom-endpoints", json=definition)
-        assert saved.status_code == 201, saved.text
-        body = {"endpoint_id": saved.json()["id"], "slug": "acme"}
-        with capture_http(assert_all_called=True) as remote:
-            checked = await client.post("/market/submissions/check", json=body)
-            submitted = await client.post("/market/submissions", json=body)
-            assert not remote.calls
-    assert submitted.status_code == 422
-    diagnostics = checked.json()["diagnostics"]
+    diagnostics = await _rejected_credential_diagnostics(client_factory, definition)
     assert {d["code"] for d in diagnostics} == {"market_submission_literal_credential"}
     return [d["path"] for d in diagnostics]
 
@@ -494,10 +496,7 @@ async def test_status_refresh_does_not_overwrite_a_newer_submission(concurrent_c
         return httpx2.Response(200, json=_status_body("closed"))
 
     async with concurrent_client_factory() as client:
-        endpoint_id = await _create_endpoint(client)
-        with capture_http(assert_all_called=True) as remote:
-            remote.post(SUBMISSIONS_URL).respond(201, json=_status_body())
-            await client.post("/market/submissions", json={"endpoint_id": endpoint_id, "slug": "acme-video"})
+        endpoint_id = await _create_open_submission(client)
         with capture_http(assert_all_called=True) as remote:
             remote.get(f"{SUBMISSIONS_URL}/{TOKEN}").mock(side_effect=old_status)
             remote.post(SUBMISSIONS_URL).respond(201, json={**_status_body(), "token": new_token})

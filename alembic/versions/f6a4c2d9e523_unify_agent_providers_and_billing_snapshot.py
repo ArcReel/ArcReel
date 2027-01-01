@@ -35,6 +35,7 @@ import sqlalchemy as sa
 
 from alembic import op
 from lib.config.registry import resolve_builtin_protocol_base_url
+from lib.db.migration_helpers import ensure_sqlite_ddl_transaction
 
 logger = logging.getLogger(__name__)
 
@@ -563,16 +564,6 @@ def _rebuild_agent_connections_sqlite(bind: sa.Connection, pre_delete_hw: int) -
         )
 
 
-def _ensure_sqlite_ddl_transaction(bind: sa.Connection) -> None:
-    """Start an explicit SQLite transaction before DDL so failed upgrades roll back columns and data together."""
-    if bind.dialect.name != "sqlite":
-        return
-    raw = getattr(bind.connection, "dbapi_connection", None)
-    inner = getattr(raw, "_connection", None)
-    if raw is not None and not getattr(raw, "in_transaction", False) and not getattr(inner, "in_transaction", False):
-        bind.exec_driver_sql("BEGIN")
-
-
 def _effective_builtin_multiplier(bind: sa.Connection, provider_id: str) -> float:
     raw = bind.scalar(
         sa.text("SELECT value FROM provider_config WHERE provider = :provider AND key = 'price_multiplier'"),
@@ -615,7 +606,7 @@ def upgrade() -> None:
 
     if bind.dialect.name == "postgresql":
         _normalize_postgres_utc_columns(bind)
-    _ensure_sqlite_ddl_transaction(bind)
+    ensure_sqlite_ddl_transaction(bind)
 
     op.add_column(
         "agent_sessions",
@@ -825,7 +816,7 @@ def upgrade() -> None:
     chosen_default_target: _MigratedTarget | None = None
     if effective_default_conn_id is not None and effective_default_conn_id in migrated:
         chosen_default_target = migrated[effective_default_conn_id]
-    elif effective_default_conn_id is None and migrated_active_id is not None and migrated_active_id in migrated:
+    elif effective_default_conn_id is None and migrated_active_id is not None:
         chosen_default_target = migrated[migrated_active_id]
 
     if chosen_default_target is not None:

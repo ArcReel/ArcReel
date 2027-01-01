@@ -1,5 +1,3 @@
-"""Tests for execute_video_task."""
-
 import asyncio
 import threading
 from collections.abc import Mapping
@@ -19,6 +17,7 @@ from lib.generation.video_request_facts import (
     VideoRequestFactsError,
     VideoRequestFactsFailure,
 )
+from server.services.admission.prompt_preview import preview_item_prompts
 from server.services.tasks import generation_tasks
 from tests.fakes import use_generation_context, use_generation_queue, use_project_manager, use_video_thumbnail_extractor
 from tests.integration.server.services.tasks.generation_tasks_support import (
@@ -73,7 +72,62 @@ _BASE_PAYLOAD = {
 }
 
 
+def _seed_active_ad_storyboard(tmp_path: Path):
+    from lib.artifacts.artifact_activation import activate_artifact_target_state
+
+    pm, project_path = seed_ad_task_project(tmp_path, with_sheet=False)
+    mutate_project_json(project_path, lambda p: p.__setitem__("target_duration", 30))
+
+    def _set_shot(script: dict) -> None:
+        item = script["shots"][0]
+        item["video_prompt"] = "跑"
+        item["generated_assets"] = {"storyboard_image": "storyboards/scene_E1S01.png"}
+
+    mutate_script_json(project_path, _set_shot)
+    assert activate_artifact_target_state(project_path, bump_schema=False) is True
+    return pm, project_path
+
+
+def _replace_storyboard(project_path: Path) -> None:
+    (project_path / "storyboards" / "scene_E1S01.png").write_bytes(b"replacement")
+    register_stale_visual_claim(
+        project_path,
+        ArtifactKey.episode_storyboard(1, "E1S01"),
+        "storyboards/scene_E1S01.png",
+    )
+
+
 class TestGenerationTasks:
+    async def test_finalize_video_replaces_stale_uri_and_thumbnail(self, monkeypatch, tmp_path):
+        pm, root = seed_real_task_project(tmp_path)
+        thumbnail = root / "thumbnails/scene_E1S01.jpg"
+        thumbnail.parent.mkdir(exist_ok=True)
+        thumbnail.write_bytes(b"old")
+        mutate_script_json(
+            root,
+            lambda s: s["segments"][0].update(
+                generated_assets={"video_uri": "old-uri", "video_thumbnail": "thumbnails/scene_E1S01.jpg"}
+            ),
+        )
+        use_project_manager(monkeypatch, pm)
+        use_video_thumbnail_extractor(monkeypatch, AsyncMock(return_value=False))
+
+        await generation_tasks.finalize_video_task(
+            project_name="demo",
+            script_file="episode_1.json",
+            project_path=root,
+            resource_id="E1S01",
+            version=2,
+            video_uri=None,
+            generator=FakeGenerator(),
+        )
+
+        assets = pm.load_script("demo", "episode_1.json")["segments"][0]["generated_assets"]
+        assert assets["video_clip"] == "videos/scene_E1S01.mp4"
+        assert assets.get("video_uri") is None
+        assert assets.get("video_thumbnail") is None
+        assert not thumbnail.exists()
+
     async def test_finalize_video_completes_when_cancelled_during_script_write(self, monkeypatch, tmp_path):
         """取消落在视频落账段的剧本回写上：写完照常走完收尾并交回结果，取消不再传给选中补偿。"""
         pm, project_path = seed_real_task_project(tmp_path)
@@ -83,13 +137,13 @@ class TestGenerationTasks:
         lock_held = threading.Event()
         entered_update = threading.Event()
         release_lock = threading.Event()
-        orig_update_scene_asset = pm.update_scene_asset
+        orig_update_scene_asset = pm.batch_update_scene_assets
 
         def _signaling_update_scene_asset(*args, **kwargs):
             entered_update.set()
             return orig_update_scene_asset(*args, **kwargs)
 
-        monkeypatch.setattr(pm, "update_scene_asset", _signaling_update_scene_asset)
+        monkeypatch.setattr(pm, "batch_update_scene_assets", _signaling_update_scene_asset)
 
         def _hold_script_lock() -> None:
             with pm.locked_script("demo", "episode_1.json", validate=False):
@@ -215,6 +269,7 @@ class TestGenerationTasks:
         (project_path / "storyboards/scene_E1S01.png").write_bytes(image_bytes())
         seed_current_storyboard(project_path)
         use_project_manager(monkeypatch, pm)
+        preview = await preview_item_prompts("demo", "episode_1.json", "E1S01", projects=pm)
         queue = GenerationQueue(session_factory=bound_db_factory, project_manager=pm)
         use_generation_queue(monkeypatch, queue)
         await queue.enqueue_task(
@@ -252,6 +307,7 @@ class TestGenerationTasks:
         raw, _ = await _load_video_checkpoint(bound_db_factory, task["task_id"])
         assert raw is not None
         checkpoint = StoryboardSubmissionCheckpoint.from_json(raw)
+        assert preview.video.text == checkpoint.prompt
         assert checkpoint.artifact_currency is not None
         speech = checkpoint.artifact_currency.speech_basis.to_evidence_dict()["inputs"]
         assert isinstance(speech, dict)
@@ -442,14 +498,11 @@ class TestGenerationTasks:
 
         mutate_script_json(project_path, _set_prompt)
         key = ArtifactKey.episode_storyboard(1, "E1S01")
-        provider_submissions: list[str] = []
 
         class _SubmittingGenerator(FakeGenerator):
             async def generate_video_async(self, **kwargs):
-                # Mutate claim inside generator right BEFORE before_submit runs.
                 await asyncio.to_thread(lambda: ProjectArtifactManifestAdapter(project_path).delete_entry(key))
                 await kwargs["before_submit"]()
-                provider_submissions.append("submitted")
                 raise AssertionError("provider submission must remain unreachable")
 
         fake_generator = _SubmittingGenerator()
@@ -465,7 +518,6 @@ class TestGenerationTasks:
                 task_id="task-storyboard-claim-race",
             )
 
-        assert provider_submissions == []
         persisted, _ = await _load_video_checkpoint(bound_db_factory, "task-storyboard-claim-race")
         assert persisted is None
         assert not (project_path / ".arcreel" / "tasks" / "task-storyboard-claim-race" / "provider_media").exists()
@@ -478,19 +530,7 @@ class TestGenerationTasks:
         bound_db_factory,
         replacement,
     ):
-        from lib.artifacts.artifact_activation import activate_artifact_target_state
-
-        pm, project_path = seed_ad_task_project(tmp_path, with_sheet=False)
-        mutate_project_json(project_path, lambda p: p.__setitem__("target_duration", 30))
-
-        def _set_shot(script: dict) -> None:
-            item = script["shots"][0]
-            item["video_prompt"] = "跑"
-            item["generated_assets"] = {"storyboard_image": "storyboards/scene_E1S01.png"}
-
-        mutate_script_json(project_path, _set_shot)
-        assert activate_artifact_target_state(project_path, bump_schema=False) is True
-        provider_submissions: list[str] = []
+        pm, project_path = _seed_active_ad_storyboard(tmp_path)
 
         def _replace_and_reactivate() -> None:
             if replacement == "binding":
@@ -500,19 +540,12 @@ class TestGenerationTasks:
                     lambda s: s["shots"][0]["generated_assets"].update(storyboard_image="storyboards/other.png"),
                 )
                 return
-            (project_path / "storyboards" / "scene_E1S01.png").write_bytes(b"replacement")
-            register_stale_visual_claim(
-                project_path,
-                ArtifactKey.episode_storyboard(1, "E1S01"),
-                "storyboards/scene_E1S01.png",
-            )
+            _replace_storyboard(project_path)
 
         class _SubmittingGenerator(FakeGenerator):
             async def generate_video_async(self, **kwargs):
-                # Mutate bytes inside generator right BEFORE before_submit runs.
                 await asyncio.to_thread(_replace_and_reactivate)
                 await kwargs["before_submit"]()
-                provider_submissions.append("submitted")
                 raise AssertionError("provider submission must remain unreachable")
 
         fake_generator = _SubmittingGenerator()
@@ -528,7 +561,6 @@ class TestGenerationTasks:
                 task_id="task-legacy-storyboard-race",
             )
 
-        assert provider_submissions == []
         persisted, _ = await _load_video_checkpoint(bound_db_factory, "task-legacy-storyboard-race")
         assert persisted is None
         assert not (project_path / ".arcreel" / "tasks" / "task-legacy-storyboard-race" / "provider_media").exists()
@@ -539,39 +571,18 @@ class TestGenerationTasks:
         tmp_path,
         bound_db_factory,
     ):
-        from lib.artifacts.artifact_activation import activate_artifact_target_state
-
-        pm, project_path = seed_ad_task_project(tmp_path, with_sheet=False)
-        mutate_project_json(project_path, lambda p: p.__setitem__("target_duration", 30))
-
-        def _set_shot(script: dict) -> None:
-            item = script["shots"][0]
-            item["video_prompt"] = "跑"
-            item["generated_assets"] = {"storyboard_image": "storyboards/scene_E1S01.png"}
-
-        mutate_script_json(project_path, _set_shot)
-        assert activate_artifact_target_state(project_path, bump_schema=False) is True
-        provider_submissions: list[str] = []
-
-        def _replace_and_reactivate() -> None:
-            (project_path / "storyboards" / "scene_E1S01.png").write_bytes(b"replacement")
-            register_stale_visual_claim(
-                project_path,
-                ArtifactKey.episode_storyboard(1, "E1S01"),
-                "storyboards/scene_E1S01.png",
-            )
+        pm, project_path = _seed_active_ad_storyboard(tmp_path)
 
         original_stage = generation_tasks.stage_provider_media_for_task
 
         async def _stage_then_replace(project_dir, task_id, inputs):
             staged = await original_stage(project_dir, task_id, inputs)
-            await asyncio.to_thread(_replace_and_reactivate)
+            await asyncio.to_thread(_replace_storyboard, project_path)
             return staged
 
         class _SubmittingGenerator(FakeGenerator):
             async def generate_video_async(self, **kwargs):
                 await kwargs["before_submit"]()
-                provider_submissions.append("submitted")
                 raise AssertionError("provider submission must remain unreachable")
 
         fake_generator = _SubmittingGenerator()
@@ -588,7 +599,6 @@ class TestGenerationTasks:
                 task_id="task-staging-binding-race",
             )
 
-        assert provider_submissions == []
         persisted, _ = await _load_video_checkpoint(bound_db_factory, "task-staging-binding-race")
         assert persisted is None
         assert not (project_path / ".arcreel" / "tasks" / "task-staging-binding-race" / "provider_media").exists()

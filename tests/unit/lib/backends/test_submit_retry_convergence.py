@@ -175,8 +175,14 @@ class TestSdkSubmitCountsWithoutStacking:
         assert route.call_count == 2
         assert clock.sleeps == [7.0]
 
-    @pytest.mark.parametrize("status", _RETRYABLE_STATUSES)
-    async def test_gemini_image_retryable_status_sends_three_attempts(self, tmp_path: Path, status: int):
+    @pytest.mark.parametrize(
+        ("status", "message", "attempts"),
+        [
+            *((status, "transient", 3) for status in _RETRYABLE_STATUSES),
+            *((status, "rejected", 1) for status in _NON_RETRYABLE_STATUSES),
+        ],
+    )
+    async def test_gemini_image_attempts_by_status(self, tmp_path: Path, status: int, message: str, attempts: int):
         backend = GeminiImageBackend(
             backend_type="aistudio",
             api_key="gem-k",
@@ -188,30 +194,11 @@ class TestSdkSubmitCountsWithoutStacking:
         url = "https://gemini.test/v1beta/models/gemini-3.1-flash-image:generateContent"
         with capture_http() as router, bounded_poll_clock():
             route = router.post(url).mock(
-                return_value=httpx2.Response(status, json={"error": {"code": status, "message": "transient"}})
+                return_value=httpx2.Response(status, json={"error": {"code": status, "message": message}})
             )
             with pytest.raises(genai_errors.APIError):
                 await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
-        assert route.call_count == 3
-
-    @pytest.mark.parametrize("status", _NON_RETRYABLE_STATUSES)
-    async def test_gemini_image_non_retryable_4xx_sends_single_attempt(self, tmp_path: Path, status: int):
-        backend = GeminiImageBackend(
-            backend_type="aistudio",
-            api_key="gem-k",
-            base_url="https://gemini.test",
-            image_model="gemini-3.1-flash-image",
-            rate_limiter=RateLimiter(request_gap=0),
-            transport_layer=PathPrefixRewrite("/", "/"),
-        )
-        url = "https://gemini.test/v1beta/models/gemini-3.1-flash-image:generateContent"
-        with capture_http() as router, bounded_poll_clock():
-            route = router.post(url).mock(
-                return_value=httpx2.Response(status, json={"error": {"code": status, "message": "rejected"}})
-            )
-            with pytest.raises(genai_errors.APIError):
-                await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))
-        assert route.call_count == 1
+        assert route.call_count == attempts
 
     @pytest.mark.parametrize("status", [429, 502, 503])
     async def test_openai_audio_retryable_status_sends_three_attempts(self, tmp_path: Path, status: int):

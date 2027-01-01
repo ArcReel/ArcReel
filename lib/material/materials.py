@@ -10,7 +10,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, Self
 
-from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from lib.artifacts.formal_write import formal_write_transaction, project_metadata_lock
@@ -22,7 +21,7 @@ from lib.infra.async_thread import EventLoopBridge, run_sync_transaction
 from lib.infra.content_digest import sha256_file
 from lib.infra.data_root_layout import GLOBAL_MATERIALS_DIRNAME
 from lib.infra.ffmpeg import ffmpeg_executable
-from lib.infra.image_utils import IMAGE_FORMAT_SUFFIXES, MAX_UPLOAD_PIXELS
+from lib.infra.image_utils import IMAGE_FORMAT_SUFFIXES, inspect_image
 from lib.infra.json_io import atomic_write_json, load_json
 from lib.infra.media_probe import probe_media
 from lib.infra.path_safety import safe_join
@@ -165,21 +164,23 @@ class MaterialIndex(BaseModel):
         return self
 
 
-def read_index(root: Path) -> list[MaterialRecord]:
+def _index_path(root: Path) -> Path:
     path = safe_join(root, INDEX)
     if path != root.resolve() / INDEX:
         raise ValueError("invalid material index path")
+    return path
+
+
+def read_index(root: Path) -> list[MaterialRecord]:
+    path = _index_path(root)
     if not path.exists():
         return []
     return MaterialIndex.model_validate(load_json(path)).items
 
 
 def write_index(root: Path, items: list[MaterialRecord]) -> None:
-    path = safe_join(root, INDEX)
-    if path != root.resolve() / INDEX:
-        raise ValueError("invalid material index path")
+    path = _index_path(root)
     path.parent.mkdir(exist_ok=True)
-    track_write(path)
     atomic_write_json(path, MaterialIndex(items=items).model_dump(mode="json"))
 
 
@@ -295,16 +296,11 @@ def _inspect(path: Path, kind: MediaType) -> dict[str, Any]:
         raise FileNotFoundError(path.name)
     facts: dict[str, Any] = {"size_bytes": path.stat().st_size, "content_digest": sha256_file(path)}
     if kind == "image":
-        try:
-            with Image.open(path) as im:
-                if im.width * im.height > MAX_UPLOAD_PIXELS or path.suffix.lower() not in IMAGE_FORMAT_SUFFIXES.get(
-                    im.format or "", ()
-                ):
-                    raise ValueError("unsupported image")
-                facts.update(width=im.width, height=im.height)
-                im.verify()
-        except (OSError, Image.DecompressionBombError) as exc:
-            raise ValueError("invalid image") from exc
+        with path.open("rb") as stream:
+            image_format, (width, height) = inspect_image(stream, formats=IMAGE_FORMAT_SUFFIXES)
+        if path.suffix.lower() not in IMAGE_FORMAT_SUFFIXES[image_format]:
+            raise ValueError("unsupported image")
+        facts.update(width=width, height=height)
     return facts
 
 

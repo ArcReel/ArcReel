@@ -71,13 +71,14 @@ async def test_write_fails_while_finished_task_left_its_write_open(
 
     async def write_and_hand_back_open_session() -> AsyncSession:
         session = db_factory()
-        await _insert(session, "a")
+        await session.execute(text("-- probe\n/* open */ INSERT INTO probe VALUES ('a')"))
         return session
 
     left_open = await asyncio.create_task(write_and_hand_back_open_session())
     try:
-        with pytest.raises(SharedMemoryDbConcurrentWrite, match="`file_db_factory`"):
-            async with db_factory() as session:
+        async with db_factory() as session:
+            await session.execute(text("/* INSERT */ SELECT v FROM probe"))
+            with pytest.raises(SharedMemoryDbConcurrentWrite, match="`file_db_factory`"):
                 await _insert(session, "b")
     finally:
         await left_open.close()

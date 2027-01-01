@@ -195,9 +195,8 @@ async def test_new_turn_during_idle_settle_suppresses_stale_terminal_status(tmp_
         await engine.dispose()
 
 
-@pytest.mark.asyncio
-async def test_summary_branch_retry_with_same_client_key_replays_accepted_session(tmp_path: Path) -> None:
-    """摘要分支按 client_key 去重：重试（含进程内映射丢失后）重放已受理的分支，不再建第二个会话。"""
+@pytest.fixture
+async def summary_origin(tmp_path: Path):
     pi = FakeEngineDriver(
         engine_kind="pi",
         capabilities=EngineCapabilities(engine_kind="pi", supports_cold_resume=True, supports_native_fork=False),
@@ -239,24 +238,31 @@ async def test_summary_branch_retry_with_same_client_key_replays_accepted_sessio
         )
         origin_id = res["session_id"]
         await _wait_idle(service, origin_id)
-        opened_before = len(pi.opened_specs)
-
-        first = await service.branch_session_from_summary("demo", origin_id, content="go on", client_key="ck-branch")
-        retry = await service.branch_session_from_summary("demo", origin_id, content="go on", client_key="ck-branch")
-        service._new_session_client_keys.clear()
-        recovered = await service.branch_session_from_summary(
-            "demo", origin_id, content="go on", client_key="ck-branch"
-        )
-
-        assert first["session_id"] != origin_id
-        assert retry["session_id"] == first["session_id"]
-        assert recovered["session_id"] == first["session_id"]
-        assert retry["branch_mode"] == recovered["branch_mode"] == "summary"
-        assert retry["origin_session_id"] == origin_id
-        assert len(pi.opened_specs) == opened_before + 1
+        yield service, pi, origin_id
     finally:
         await service.shutdown()
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_summary_branch_retry_with_same_client_key_replays_accepted_session(summary_origin) -> None:
+    service, pi, origin_id = summary_origin
+    opened_before = len(pi.opened_specs)
+
+    first, retry = await asyncio.gather(
+        *(
+            service.branch_session_from_summary("demo", origin_id, content="go on", client_key="ck-branch")
+            for _ in range(2)
+        )
+    )
+    recovered = await service.branch_session_from_summary("demo", origin_id, content="retry", client_key="ck-branch")
+
+    assert first["session_id"] != origin_id
+    assert retry["session_id"] == first["session_id"]
+    assert recovered["session_id"] == first["session_id"]
+    assert retry["branch_mode"] == recovered["branch_mode"] == "summary"
+    assert retry["origin_session_id"] == origin_id
+    assert len(pi.opened_specs) == opened_before + 1
 
 
 def _text_of(content: object) -> str:
@@ -268,98 +274,51 @@ def _text_of(content: object) -> str:
 
 @pytest.mark.asyncio
 async def test_summary_branch_keeps_last_text_entries_localizes_and_rejects_unknown_anchor(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    summary_origin, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """摘要取最后 20 条有文字的消息（工具噪声不挤占窗口），系统文字按 locale 输出；锚点不存在时不建会话。"""
-    pi = FakeEngineDriver(
-        engine_kind="pi",
-        capabilities=EngineCapabilities(engine_kind="pi", supports_cold_resume=True, supports_native_fork=False),
-        current_account_ref=None,
+    service, pi, origin_id = summary_origin
+    crafted: list[dict[str, object]] = [
+        {"uuid": f"u{i}", "type": "user", "content": [{"type": "text", "text": f"msg-{i}"}]} for i in range(25)
+    ]
+    crafted += [
+        {"uuid": f"t{i}", "type": "assistant", "content": [{"type": "tool_use", "id": f"x{i}"}]} for i in range(30)
+    ]
+    audio_path = ".arcreel/attachments/" + "a" * 32 + "/media.wav"
+    video_path = ".arcreel/attachments/" + "b" * 32 + "/media.mp4"
+    crafted[24] = {
+        "type": "user",
+        "content": [
+            {"type": "text", "text": "msg-24 " + "x" * 390},
+            {"type": "audio", "relative_path": audio_path, "media_type": "audio/wav", "size_bytes": 5},
+            {"type": "video", "relative_path": video_path, "media_type": "video/mp4", "size_bytes": 8},
+        ],
+    }
+    crafted.append({"uuid": "anchor", "type": "user", "content": [{"type": "text", "text": "after-anchor"}]})
+
+    async def fake_entries(_session_id: str) -> list[dict[str, object]]:
+        return crafted
+
+    monkeypatch.setattr(service.event_log, "list_entries", fake_entries)
+    opened_before = len(pi.opened_specs)
+
+    with pytest.raises(RewriteAnchorError):
+        await service.branch_session_from_summary("demo", origin_id, content="", anchor_entry_uuid="missing")
+    assert len(pi.opened_specs) == opened_before
+
+    await service.branch_session_from_summary("demo", origin_id, content="", anchor_entry_uuid="anchor", locale="en")
+    sent = _text_of(pi.handles[-1].sent_messages[0]["content"])
+    assert "msg-4\n" not in sent
+    assert "- User: msg-5" in sent
+    assert "- User: msg-24" in sent
+    assert (
+        f'Attached audio file: {{"relative_path": "{audio_path}", "media_type": "audio/wav", "size_bytes": 5}}' in sent
     )
-    engine, factory, service, _queue, _data_root = await _make_env(tmp_path, pi)
-    service.session_manager.drivers.register(pi)
-    try:
-        from lib.db.repositories.custom_provider_repo import CustomProviderRepository
-
-        async with factory() as db:
-            cp = await CustomProviderRepository(db).create_provider(
-                display_name="Chat Gateway",
-                discovery_format="openai",
-                base_url="https://gateway.example/v1",
-                api_key="sk-chat",
-                models=[
-                    {
-                        "model_id": "gpt-4o-mini",
-                        "display_name": "GPT-4o Mini",
-                        "endpoint": "openai-chat",
-                        "is_default": True,
-                        "is_enabled": True,
-                    }
-                ],
-            )
-            gateway = await AgentRepository(db).create(
-                display_name="Gateway", source_kind="provider", provider_id=cp.provider_id, engine_kind="pi"
-            )
-            await db.commit()
-        res = await service.send_or_create(
-            "demo",
-            "start",
-            agent_id_provided=True,
-            agent_id=gateway.id,
-            model_provided=True,
-            model="gpt-4o-mini",
-        )
-        origin_id = res["session_id"]
-        await _wait_idle(service, origin_id)
-
-        crafted: list[dict[str, object]] = [
-            {"uuid": f"u{i}", "type": "user", "content": [{"type": "text", "text": f"msg-{i}"}]} for i in range(25)
-        ]
-        crafted += [
-            {"uuid": f"t{i}", "type": "assistant", "content": [{"type": "tool_use", "id": f"x{i}"}]} for i in range(30)
-        ]
-        audio_path = ".arcreel/attachments/" + "a" * 32 + "/media.wav"
-        video_path = ".arcreel/attachments/" + "b" * 32 + "/media.mp4"
-        crafted[24] = {
-            "type": "user",
-            "content": [
-                {"type": "text", "text": "msg-24 " + "x" * 390},
-                {"type": "audio", "relative_path": audio_path, "media_type": "audio/wav", "size_bytes": 5},
-                {"type": "video", "relative_path": video_path, "media_type": "video/mp4", "size_bytes": 8},
-            ],
-        }
-        crafted.append({"uuid": "anchor", "type": "user", "content": [{"type": "text", "text": "after-anchor"}]})
-
-        async def fake_entries(_session_id: str) -> list[dict[str, object]]:
-            return crafted
-
-        monkeypatch.setattr(service.event_log, "list_entries", fake_entries)
-        opened_before = len(pi.opened_specs)
-
-        with pytest.raises(RewriteAnchorError):
-            await service.branch_session_from_summary("demo", origin_id, content="", anchor_entry_uuid="missing")
-        assert len(pi.opened_specs) == opened_before
-
-        await service.branch_session_from_summary(
-            "demo", origin_id, content="", anchor_entry_uuid="anchor", locale="en"
-        )
-        sent = _text_of(pi.handles[-1].sent_messages[0]["content"])
-        assert "msg-4\n" not in sent
-        assert "- User: msg-5" in sent
-        assert "- User: msg-24" in sent
-        assert (
-            f'Attached audio file: {{"relative_path": "{audio_path}", "media_type": "audio/wav", "size_bytes": 5}}'
-            in sent
-        )
-        assert (
-            f'Attached video file: {{"relative_path": "{video_path}", "media_type": "video/mp4", "size_bytes": 8}}'
-            in sent
-        )
-        assert "after-anchor" not in sent
-        assert "Continue from this summary." in sent
-    finally:
-        await service.shutdown()
-        await engine.dispose()
+    assert (
+        f'Attached video file: {{"relative_path": "{video_path}", "media_type": "video/mp4", "size_bytes": 8}}' in sent
+    )
+    assert "after-anchor" not in sent
+    assert "Continue from this summary." in sent
 
 
 async def test_resume_rejects_connection_whose_engine_changed_after_binding(tmp_path: Path) -> None:

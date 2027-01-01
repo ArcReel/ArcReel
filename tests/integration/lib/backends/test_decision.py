@@ -38,6 +38,11 @@ SLOTS = tuple(DecisionMediaSlot(f"img_{i}", "image", bytes([i]), "image/png") fo
 REQUEST = DecisionRequest((), "Inspect", {"q": BinaryQuestion("Is it sharp?")})
 
 
+async def _only_call(db_factory: async_sessionmaker) -> ApiCall:
+    async with db_factory() as session:
+        return (await session.scalars(select(ApiCall))).one()
+
+
 @pytest.mark.parametrize("vertex", [True, False])
 async def test_decision_safety(vertex: bool, db_factory: async_sessionmaker, monkeypatch: pytest.MonkeyPatch):
     if vertex:
@@ -130,8 +135,7 @@ async def test_openai_decision_cache_and_ledger(db_factory: async_sessionmaker):
     questions = json.loads(route.calls.last.request.content)["questions"]
     assert questions[0]["instructions"][1]["image_url"] == "data:image/png;base64,AA=="
     assert questions[1]["instructions"] == "Color?"
-    async with db_factory() as session:
-        row = (await session.scalars(select(ApiCall))).one()
+    row = await _only_call(db_factory)
     assert (row.call_type, row.purpose, row.status) == ("decision", "media_evaluation", "success")
     assert (row.input_tokens, row.cache_read_tokens, row.output_tokens) == (100, 40, 0)
 
@@ -182,8 +186,7 @@ async def test_systemone_decision_chunks(limit: str, db_factory: async_sessionma
         assert result.answers == {"q": BinaryAnswer(0.5)}
         assert set().union(*(c["assets"] for c in calls)) == {s.slot_id for s in SLOTS}
     assert result.usage.input_tokens == 22
-    async with db_factory() as session:
-        row = (await session.scalars(select(ApiCall))).one()
+    row = await _only_call(db_factory)
     assert (row.input_tokens, row.output_tokens) == (22, 0)
 
 
@@ -194,8 +197,7 @@ async def test_decision_malformed_is_not_a_safety_block(status: int, db_factory:
         backend = GeminiDecisionBackend(model="judge", api_key="key", base_url=BASE)
         with pytest.raises(httpx2.HTTPStatusError if status == 400 else InvalidProviderResponseError):
             await backend.decide(REQUEST, ledger=Ledger(session_factory=db_factory))
-    async with db_factory() as session:
-        row = (await session.scalars(select(ApiCall))).one()
+    row = await _only_call(db_factory)
     assert row.status == "failed"
 
 
@@ -226,8 +228,7 @@ async def test_decision_bills_invalid_answer(db_factory: async_sessionmaker, pri
         router.route().respond(200, json={"usage": {"input_tokens": 120}, "answers": {}})
         with pytest.raises(InvalidProviderResponseError):
             await priced_systemone.decide(REQUEST, ledger=Ledger(session_factory=db_factory))
-    async with db_factory() as session:
-        row = (await session.scalars(select(ApiCall))).one()
+    row = await _only_call(db_factory)
     assert row.status == "failed"
     assert row.input_tokens == 120
     assert row.cost_amount == pytest.approx(0.010120)
@@ -264,8 +265,7 @@ async def test_systemone_decision_bills_completed_batches(
                 await decision
         else:
             await decision
-    async with db_factory() as session:
-        row = (await session.scalars(select(ApiCall))).one()
+    row = await _only_call(db_factory)
     assert row.status == (failure or "success")
     assert row.task_id is None
     assert row.inputs == {"evaluation_task_id": "saved-id"}

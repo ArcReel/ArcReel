@@ -1,22 +1,12 @@
-"""生成 worker 集成测试共用的 fixture。"""
+"""生成 worker 集成测试共用的 fixture。
+
+需验证回队及容量读取的用例使用根目录的 bound_db_factory，让队列使用的会话工厂
+和 CapacityTable.from_db 读取的运行期默认工厂指向同一个内存库。
+"""
 
 from pathlib import Path
 
 import pytest
-
-from tests.fakes import bind_session_factory
-
-
-@pytest.fixture
-async def worker_db(db_factory, monkeypatch):
-    """把 worker 直接触达的全局 session factory 换成内存库。
-
-    ``_requeue_single_task`` 与 ``CapacityTable.from_db`` 绕开注入的 queue 协作者、
-    直接经运行期 ``safe_session_factory`` 落库；绑到内存库后这两条路径真的执行，
-    断言因而能落在行状态上。
-    """
-    bind_session_factory(monkeypatch, db_factory)
-    return db_factory
 
 
 @pytest.fixture

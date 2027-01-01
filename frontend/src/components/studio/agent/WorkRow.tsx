@@ -158,3 +158,11 @@ export function WorkDetail({ label, text, error = false }: { label: string; text
     </div>
   );
 }
+
+export function WorkDetails({ input, output, error }: { input: string; output: string; error: boolean }) {
+  const { t } = useTranslation("dashboard");
+  return <>
+    {input && <WorkDetail label={t("tool_call_input_label")} text={input} />}
+    {output && <WorkDetail label={t("tool_call_result_label")} text={output} error={error} />}
+  </>;
+}

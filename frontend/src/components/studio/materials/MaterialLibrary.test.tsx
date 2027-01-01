@@ -6,6 +6,7 @@ import { API } from "@/api";
 import { materialsApi, materialUrl } from "@/api/materials";
 import { useAuthStore } from "@/stores/auth-store";
 import { useAppStore } from "@/stores/app-store";
+import { useProjectsStore } from "@/stores/projects-store";
 import { useTasksStore } from "@/stores/tasks-store";
 import { makeTask } from "@/test/factories";
 import { seedTasks } from "@/test/task-state";
@@ -86,9 +87,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   useTasksStore.setState(useTasksStore.getInitialState(), true);
-  vi.useRealTimers();
+  useProjectsStore.setState(useProjectsStore.getInitialState(), true);
   vi.restoreAllMocks();
-  localStorage.clear();
 });
 
 it("keeps the mobile composer collapsed until opened and restores the draft when attaching references", async () => {
@@ -181,7 +181,7 @@ it("invalidates picker gallery cache after deleting a material in the library", 
   vi.spyOn(materialsApi, "remove").mockResolvedValueOnce(undefined);
   const user = userEvent.setup();
 
-  const picker = render(<Gallery picker>{(_item, _items, card) => card}</Gallery>);
+  const picker = render(<Gallery picker>{(_item, card) => card}</Gallery>);
   await screen.findByText("月色");
   picker.unmount();
 
@@ -193,7 +193,7 @@ it("invalidates picker gallery cache after deleting a material in the library", 
   await screen.findByText("上传素材，或在下方生成图片和视频");
   library.unmount();
 
-  render(<Gallery picker>{(_item, _items, card) => card}</Gallery>);
+  render(<Gallery picker>{(_item, card) => card}</Gallery>);
   expect(screen.queryByText("月色")).not.toBeInTheDocument();
   await act(async () => pickerRefresh.resolve(page<MaterialRecord>()));
   expect(await screen.findByText("暂无匹配内容")).toBeVisible();
@@ -247,7 +247,7 @@ it("reuses decoded thumbnails and replaces a failed load with a visible fallback
 });
 
 it("shows only active free generations for this scope and media filter, including in an empty library", async () => {
-  const global = { project_name: "", scope_kind: "global" as const };
+  const global = { project_name: null, scope_kind: "global" as const };
   seedTasks([
     makeTask({
       ...global,
@@ -284,6 +284,24 @@ it("shows only active free generations for this scope and media filter, includin
   fireEvent.click(screen.getByRole("button", { name: "项目已有" }));
   expect(await screen.findByText("Shot3")).toBeVisible();
   expect(gallery()).not.toHaveTextContent("项目图");
+});
+
+it("only shows pending generations under compatible source and favorite filters", async () => {
+  const user = userEvent.setup();
+  seedTasks([makeTask({ project_name: "demo", task_type: "free_image", payload: { prompt: "日落" } })]);
+  vi.mocked(materialsApi.list).mockResolvedValue(page<MaterialRecord>());
+  render(<MaterialLibrary projectName="demo" />);
+  expect(await screen.findByText("日落")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "筛选与排序" }));
+  const source = screen.getByRole("combobox", { name: "全部来源" });
+  await user.click(source);
+  await user.click(await screen.findByRole("option", { name: "上传" }));
+  expect(await screen.findByText("暂无匹配内容")).toBeVisible();
+  await user.click(source);
+  await user.click(await screen.findByRole("option", { name: "生成" }));
+  expect(await screen.findByText("日落")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "只看收藏" }));
+  expect(await screen.findByText("暂无匹配内容")).toBeVisible();
 });
 
 it("holds the generating tile until a concurrent materials refresh delivers the result", async () => {
@@ -337,15 +355,49 @@ it("keeps read-only sources out of deletion and saves the selected version", asy
   expect(save).toHaveBeenCalledWith("demo", source);
 });
 
+function reorderedProject() {
+  useProjectsStore.setState({
+    currentProjectName: "demo",
+    currentProjectData: {
+      title: "Demo", style: "", content_mode: "drama", characters: {},
+      episodes: [
+        { episode: 8, title: "开场", script_file: "script.json" },
+        { episode: 4, title: "尾声", script_file: "ending.json" },
+      ],
+    },
+  });
+}
+
+it("lists timelines by stable ID and drops the previous episode's load error on change", async () => {
+  reorderedProject();
+  const user = userEvent.setup();
+  const timelines = vi.spyOn(API, "listEditTimelines")
+    .mockRejectedValueOnce(new Error("加载失败"))
+    .mockResolvedValue({ timelines: [] });
+  render(<MaterialLibrary projectName="demo" />);
+  await user.click(await screen.findByRole("button", { name: /更多操作 · 月色/ }));
+  await user.click(await screen.findByRole("button", { name: "添加到剪辑" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(await dialog.findByRole("alert")).toHaveTextContent("加载失败");
+  expect(timelines).toHaveBeenCalledWith("demo", 8, expect.anything());
+  await user.click(dialog.getByRole("combobox", { name: "分集" }));
+  await user.click(await screen.findByRole("option", { name: /尾声/ }));
+  expect(timelines).toHaveBeenLastCalledWith("demo", 4, expect.anything());
+  expect(await dialog.findByText("暂无匹配内容")).toBeVisible();
+  expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
+  expect(dialog.getByRole("combobox", { name: "分集" })).toHaveTextContent("第 2 集 · 尾声");
+});
+
 it("filters owned items by prompt and reports timeline impact before trashing", async () => {
+  reorderedProject();
   const user = userEvent.setup();
   const remove = vi.spyOn(materialsApi, "remove").mockResolvedValue({});
   vi.spyOn(materialsApi, "impact").mockResolvedValue({
     material_id: photo.id,
-    active_usages: [{ file: "script.json", path: "/image" }],
+    active_usages: [{ file: "script.json", path: "/image" }, { file: "unknown.json", path: "/image" }],
     active_tasks: [{ task_id: "internal-task-id", status: "running" }],
     current_timelines: [],
-    historical_revisions: [{ episode: 1, timeline_id: "t", name: "初剪", revision: 7, paths: ["/clips"] }],
+    historical_revisions: [{ episode: 4, timeline_id: "t", name: "初剪", revision: 7, paths: ["/clips"] }],
   });
   render(<MaterialLibrary projectName="demo" />);
   await user.type(screen.getByRole("searchbox"), "月光");
@@ -355,8 +407,8 @@ it("filters owned items by prompt and reports timeline impact before trashing", 
   await user.click(await screen.findByRole("button", { name: /更多操作 · 月色/ }));
   await user.click(screen.getByRole("button", { name: "删除" }));
   const dialog = within(await screen.findByRole("dialog", { name: "删除" }));
-  expect(await dialog.findByText(/初剪.*v7/)).toBeVisible();
-  expect(dialog.getByText(/正在使用.*脚本.*进行中 1/)).toBeVisible();
+  expect(await dialog.findByText(/初剪.*v7/)).toHaveTextContent("第 2 集 · 尾声");
+  expect(dialog.getByText(/正在使用.*脚本.*进行中 1/)).toHaveTextContent("第 1 集 · 开场");
   expect(dialog.queryByText(/script.json|internal-task-id/)).not.toBeInTheDocument();
   expect(remove).not.toHaveBeenCalled();
   await user.click(dialog.getByRole("button", { name: "确认" }));
@@ -460,6 +512,13 @@ it("refreshes global candidates, compares siblings and restores the draft after 
   expect(dialog.getByText("自动优选")).toBeVisible();
   expect(dialog.getByText("96分")).toBeVisible();
   expect(dialog.getByText("41分")).toBeVisible();
+  vi.mocked(materialsApi.list).mockResolvedValue(page(
+    { ...first, generation_params: { ...first.generation_params, evaluation: { ...evaluation, score: 98 } } },
+    { ...sibling, generation_params: { ...sibling.generation_params, evaluation: { ...evaluation, score: 45 } } },
+  ));
+  act(() => { window.dispatchEvent(new Event("global-materials-change")); });
+  expect(await dialog.findByText("98分")).toBeVisible();
+  expect(dialog.getByText("45分")).toBeVisible();
   const wipePreview = viewer.querySelector(`img[src="${materialUrl(undefined, sibling, 640)}"]`);
   expect(wipePreview).toBeInTheDocument();
   fireEvent.load(viewer.querySelector(`img[src="${materialUrl(undefined, sibling)}"]`)!);
@@ -530,7 +589,10 @@ it("resolves renamed references from later pages of a historical draft without c
         model: "p/new",
         aspect_ratio: "16:9",
         count: 1,
-        reference_inputs: [{ kind: "material", role: "reference_image", material_id: photo.id, label: "旧名称" }],
+        reference_inputs: [
+          { kind: "material", role: "reference_image", material_id: photo.id, label: "旧名称" },
+          { kind: "project_path", role: "reference_image", locator: "characters/A#1.png", label: "角色" },
+        ],
       },
     },
   });
@@ -540,6 +602,8 @@ it("resolves renamed references from later pages of a historical draft without c
   });
   render(<MaterialLibrary projectName="demo" />);
   const chip = screen.getByRole("button", { name: /参考图 · 旧名称/ });
+  const asset = screen.getByRole("button", { name: /参考图 · 角色/ });
+  expect(within(asset).getByRole("presentation")).toHaveAttribute("src", expect.stringContaining("characters/A%231.png?w=160"));
   expect(await within(chip).findByRole("presentation")).toHaveAttribute(
     "src",
     expect.stringContaining("moon.png?w=160"),
@@ -548,7 +612,10 @@ it("resolves renamed references from later pages of a historical draft without c
     expect(materialsApi.estimate).toHaveBeenCalledWith(
       "demo",
       expect.objectContaining({
-        reference_inputs: [expect.objectContaining({ material_id: photo.id })],
+        reference_inputs: [
+          expect.objectContaining({ material_id: photo.id }),
+          expect.objectContaining({ locator: "characters/A#1.png" }),
+        ],
       }),
     ),
   );

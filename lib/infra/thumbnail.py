@@ -147,7 +147,7 @@ async def _probe_frame_count(
     except SubprocessDeadlineExceeded:
         logger.warning("解码计帧超时: %s", video_path)
         return None
-    except FileNotFoundError, OSError:
+    except OSError:
         return None
 
     if result.returncode != 0:
@@ -210,6 +210,8 @@ async def _extract_frame_at_index(
             "-nostdin",
             "-y",
             *local_file_input(video_path),
+            "-map",
+            "0:v:0",
             "-vf",
             f"select='eq(n\\,{frame_index})'",
             "-fps_mode",

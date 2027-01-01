@@ -20,7 +20,7 @@ from lib.backends.providers import video_audio_always_billed
 from lib.backends.resume_guard import builtin_endpoint_guard, resume_guard_accepts
 from lib.capabilities.kernel import CapabilitySnapshot, bucket_fit
 from lib.catalog import query as catalog
-from lib.catalog.errors import ModelDiscontinuedError, ModelNotInCatalogError
+from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.resolver import (
     ConfigResolver,
     ProviderModel,
@@ -49,7 +49,7 @@ from lib.generation.video_request_facts import (
 )
 from lib.video_runtime.assembly import BuiltinVideoSpec, CustomVideoSpec, VideoAssemblySpec
 from lib.video_runtime.builtin import declarative_definition
-from lib.video_runtime.custom_models import automatic_model_spec, resolve_model_row
+from lib.video_runtime.custom_models import automatic_model_spec, resolve_model_row, unique_default_spec
 
 
 @dataclass(frozen=True)
@@ -342,16 +342,11 @@ async def _custom_spec(
     if spec:
         return spec
     if fallback:
-        candidates = []
-        for row in await repo.list_default_models(db_id, "video"):
-            try:
-                candidate = await _row_spec(session, provider_id, row)
-            except ModelDiscontinuedError:
-                continue
-            if candidate:
-                candidates.append(candidate)
-        if len(candidates) == 1:
-            return candidates[0]
+        default = await unique_default_spec(
+            session, provider_id, await repo.list_default_models(db_id, "video"), _row_spec
+        )
+        if default is not None:
+            return default
     if bucket:
         raise video_bucket_reference_unavailable(bucket, provider_id, selected.model_id)
     raise ValueError(f"custom model not found: {provider_id}/{selected.model_id}")

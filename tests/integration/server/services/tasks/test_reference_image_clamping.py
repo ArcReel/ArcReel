@@ -1,11 +1,7 @@
 """分镜图按实际图像通道检查全部参考图，验证拒绝点、请求内容和产物依据。"""
 
-import base64
-import io
-
 import httpx2
 import pytest
-from PIL import Image
 
 from lib.artifacts.artifact_manifest import ArtifactKey, ProjectArtifactManifestAdapter
 from lib.backends.image_errors import ImageCapabilityError
@@ -110,15 +106,9 @@ class TestOpenRouterCatalogLimit:
                 }
             ]
         }
-        buffer = io.BytesIO()
-        Image.new("RGB", (8, 8), "red").save(buffer, format="PNG")
-        image_b64 = base64.b64encode(buffer.getvalue()).decode("ascii")
-
         with capture_http() as router:
             models = router.get(f"{self.BASE_URL}/images/models").mock(return_value=httpx2.Response(200, json=catalog))
-            route = router.post(f"{self.BASE_URL}/images").mock(
-                return_value=httpx2.Response(200, json={"data": [{"b64_json": image_b64}]})
-            )
+            route = router.post(f"{self.BASE_URL}/images").mock(return_value=httpx2.Response(500))
             with pytest.raises(ImageCapabilityError) as caught:
                 await generation_tasks.execute_storyboard_task("demo", ITEM_ID, STORYBOARD_PAYLOAD)
             assert caught.value.params["limit"] == 3

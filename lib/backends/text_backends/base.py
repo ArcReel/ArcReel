@@ -363,16 +363,14 @@ def resolve_schema(schema: dict | type[BaseModel]) -> dict:
                 if ref_name in visited_refs:
                     raise ValueError(f"检测到 schema 中的循环引用: {ref_name}")
                 resolved = _inline(defs[ref_name], visited_refs | {ref_name})
-                extra = {k: v for k, v in obj.items() if k != "$ref"}
+                extra = {k: _inline(v, visited_refs) for k, v in obj.items() if k != "$ref"}
                 return {**resolved, **extra} if extra else resolved
             return {k: _inline(v, visited_refs) for k, v in obj.items()}
         if isinstance(obj, list):
             return [_inline(item, visited_refs) for item in obj]
         return obj
 
-    result: dict = _inline(schema_dict)
-    result.pop("$defs", None)
-    return result
+    return _inline({k: v for k, v in schema_dict.items() if k != "$defs"})
 
 
 def is_valid_json(text: str) -> bool:

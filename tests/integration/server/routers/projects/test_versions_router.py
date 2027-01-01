@@ -331,6 +331,7 @@ def test_storyboard_cross_episode_sync_orphan_and_transient_sibling_io(tmp_path,
         sync_resp = client.post("/api/v1/projects/demo/versions/storyboards/E1S01/restore/1")
         monkeypatch.setattr(builtins, "open", real_open)
 
+    assert ep2_reads > 0, "restore did not encounter the injected sibling I/O error"
     assert sync_resp.status_code == 200
     assert pm.load_script("demo", "episode_1.json")["segments"][0]["generated_assets"]["storyboard_image"] == (
         "storyboards/scene_E1S01.png"

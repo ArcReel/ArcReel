@@ -274,7 +274,7 @@ class UrlImageInputMixin:
 
 
 class ExternalImageUrlSession:
-    """单次内置通道提交的外部图片 URL 签发与租约收尾会话。
+    """单次提交的外部图片 URL 签发与租约收尾会话。
 
     用法：
     1. 在实际发送付费请求前（推迟签发）调用 :meth:`issue_url` 为走 URL 的槽位签发限时链接；
@@ -327,11 +327,7 @@ class ExternalImageUrlSession:
         adapter = require_external_image_supply_adapter()
         if not self._ready_checked:
             active_ctx = active_external_image_lease_context()
-            self._resolved_factory = (
-                self._session_factory_override
-                or (active_ctx.session_factory if active_ctx is not None else None)
-                or default_external_image_session_factory()
-            )
+            self._resolved_factory = resolve_external_image_session_factory(self._session_factory_override)
             self._resolved_data_root = self._data_root_override or (
                 active_ctx.data_root if active_ctx is not None else None
             )
@@ -402,7 +398,7 @@ async def external_image_url_session(
     session_factory: AsyncSessionFactory | None = None,
     data_root: Path | None = None,
 ) -> AsyncGenerator[ExternalImageUrlSession]:
-    """为单次内置调用通道提交建立外部图片 URL 租约会话。"""
+    """为单次提交建立外部图片 URL 租约会话。"""
     session = ExternalImageUrlSession(
         task_id=task_id,
         session_factory=session_factory,

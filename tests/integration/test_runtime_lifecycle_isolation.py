@@ -347,8 +347,6 @@ async def test_catalog_reload_ordering_is_isolated_per_runtime_scope(
             return user_entries.UserEntries([edited_a], frozenset())
         if tag == "b-fast":
             return user_entries.UserEntries([edited_b], frozenset())
-        if tag == "a-newer":
-            return user_entries.UserEntries([newer_a], frozenset())
         raise AssertionError(f"unexpected tag {tag!r}")
 
     monkeypatch.setattr(user_entries, "load_user_entries", _fake_load_entries)

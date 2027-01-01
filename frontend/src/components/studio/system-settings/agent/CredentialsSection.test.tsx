@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
+import { createDeferred } from "@/test/deferred";
 import { API } from "@/api";
 import { ProviderSection } from "@/components/studio/system-settings/ProviderSection";
 import { useHarnessStatusStore } from "@/stores/harness-status-store";
@@ -224,7 +225,8 @@ it("混合接口优先覆盖全部模型的 Pi，切换 Harness 时说明可用�
     ],
   };
   const agent: Agent = { ...first, wire_protocol: "anthropic", eligible_models: ["claude"] };
-  const update = vi.spyOn(API, "updateAgent").mockResolvedValue(agent);
+  const pending = createDeferred<Agent>();
+  const update = vi.spyOn(API, "updateAgent").mockReturnValue(pending.promise);
   vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [] });
   vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue(defaults);
   vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [agent], provider_groups: [group] });
@@ -253,6 +255,10 @@ it("混合接口优先覆盖全部模型的 Pi，切换 Harness 时说明可用�
   expect(screen.getByRole("button", { name: /GPT.*OpenAI Responses/ })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "保存" }));
   expect(update).toHaveBeenCalledWith(agent.id, { engine_kind: "pi", wire_protocol: null });
+  expect(screen.getByLabelText("显示名")).toBeDisabled();
+  expect(screen.getByRole("button", { name: "全部模型" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /GPT.*OpenAI Responses/ })).toBeDisabled();
+  await act(async () => pending.resolve(agent));
 });
 
 it("原模型已停用时仍可仅改名，保留模型和协议", async () => {

@@ -1,29 +1,9 @@
 """Real-SQLite integration tests for provider credential CRUD endpoints."""
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from lib.config.recommended_models import FROZEN_SETTING_KEY
 from lib.config.service import ConfigService
-from lib.db import get_async_session
 from lib.db.repositories.credential_repository import CredentialRepository
-from server.http.error_handlers import register_error_handlers
-from server.routers.providers import providers
-from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
-
-
-def _client(db_factory) -> TestClient:
-    app = FastAPI()
-    register_error_handlers(app)
-
-    async def _override_session():
-        async with db_factory() as session:
-            yield session
-
-    app.dependency_overrides[get_async_session] = _override_session
-    override_auth(app)
-    app.include_router(providers.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return TestClient(app)
+from tests.integration.server.routers.providers.client_support import builtin_provider_client
 
 
 async def test_credential_crud_masking_activation_and_recommendation_seeding(db_factory):
@@ -31,7 +11,7 @@ async def test_credential_crud_masking_activation_and_recommendation_seeding(db_
         await ConfigService(session).set_setting(FROZEN_SETTING_KEY, "[]")
         await session.commit()
 
-    with _client(db_factory) as client:
+    with builtin_provider_client(db_factory) as client:
         assert client.get("/api/v1/providers/nonexistent/credentials").status_code == 404
         assert client.post("/api/v1/providers/gemini-aistudio/credentials", json={"api_key": "k"}).status_code == 422
 
@@ -86,7 +66,7 @@ async def test_kling_credential_group_switching_rotation_and_whitespace_persiste
             assert row is not None
             return row.api_key, row.access_key, row.secret_key
 
-    with _client(db_factory) as client:
+    with builtin_provider_client(db_factory) as client:
         # 1. Dual-secret POST strips surrounding whitespace before persisting to SQLite.
         created = client.post(
             "/api/v1/providers/kling/credentials",
@@ -161,7 +141,7 @@ def test_credential_events_ignore_labels_and_unchanged_secrets(db_factory, monke
 
     monkeypatch.setattr(telemetry, "_enabled", True)
     monkeypatch.setattr(telemetry, "_queue", deque())
-    with _client(db_factory) as client:
+    with builtin_provider_client(db_factory) as client:
         path = "/api/v1/providers/openai/credentials"
         body = {"name": "private_label", "api_key": "private_key", "base_url": "https://relay.example.org/v1"}
         created = client.post(path, json=body)

@@ -3,33 +3,26 @@
 观测走执行器的 adapter，配内存清单 adapter；参考图是临时目录里的真实小图。
 """
 
+import hashlib
 import unicodedata
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
-from PIL import Image
 
-from lib.artifacts.artifact_manifest import (
-    ArtifactBasis,
-    ArtifactInputClaim,
-    ArtifactKey,
-    ArtifactManifestEntry,
-    InMemoryArtifactManifestAdapter,
-)
+from lib.artifacts.artifact_manifest import ArtifactInputClaim, ArtifactKey
 from lib.artifacts.generation_input import (
     GridReferences,
     InputGap,
     InputRefused,
-    ManifestInputObservation,
     StoryboardImageInput,
     grid_references,
     storyboard_image_input,
 )
+from tests.unit.lib.artifacts.generation_input_support import GenerationImages, bind_claims
 
 TARGET = "E1S02"
-_REGISTERED_BASIS = ArtifactBasis.build("test/registered", kind_version=1, inputs={}).digest
 
 _SHEETS: dict[ArtifactKey, str] = {
     ArtifactKey.asset_sheet("character", "张三"): "characters/张三.png",
@@ -99,33 +92,11 @@ def _script(**target_fields: Any) -> dict[str, Any]:
     }
 
 
-class _Fixture:
-    """项目目录里的真实小图 + 内存清单：每个用例在其上做一处改动。"""
-
+class _Fixture(GenerationImages):
     def __init__(self, root: Path) -> None:
-        self.root = root
+        super().__init__(root, _SHEETS, _ORIGINALS)
         self.project = _project()
         self.script = _script()
-        self.files: set[str] = set()
-        self.registered: dict[ArtifactKey, str] = dict(_SHEETS)
-        for index, path in enumerate([*_SHEETS.values(), *_ORIGINALS]):
-            self.write_image(path, shade=index)
-
-    def write_image(self, relative: str, *, shade: int = 0) -> None:
-        target = self.root / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        Image.new("RGB", (2, 2), (shade * 20 % 256, 64, 128)).save(target, format="PNG")
-        self.files.add(relative)
-
-    def remove_file(self, relative: str) -> None:
-        (self.root / relative).unlink()
-        self.files.discard(relative)
-
-    def observation(self) -> ManifestInputObservation:
-        adapter = InMemoryArtifactManifestAdapter(artifacts=set(self.files))
-        for key, path in self.registered.items():
-            adapter.put_entry(key, ArtifactManifestEntry(artifact_path=path, basis_digest=_REGISTERED_BASIS))
-        return ManifestInputObservation(self.root, adapter)
 
     def assemble(self, resource_id: str = TARGET) -> StoryboardImageInput:
         return storyboard_image_input(
@@ -152,17 +123,6 @@ def _identities(generation_input: StoryboardImageInput) -> list[tuple[str, str |
     ]
 
 
-def _identity_binder(
-    claims: Sequence[ArtifactInputClaim], content_digests: Mapping[str, str]
-) -> tuple[ArtifactInputClaim, ...]:
-    return tuple(
-        ArtifactInputClaim(
-            key=claim.key, artifact_path=claim.artifact_path, content_digest=content_digests[claim.artifact_path]
-        )
-        for claim in claims
-    )
-
-
 class TestAssemblyOrder:
     def test_products_then_sheets_by_field_only(self, tmp_path):
         fixture = _Fixture(tmp_path)
@@ -181,19 +141,22 @@ class TestAssemblyOrder:
 
     def test_references_are_deduplicated_by_path_keeping_the_first_occurrence(self, tmp_path):
         fixture = _Fixture(tmp_path)
-        nfd = unicodedata.normalize("NFD", "张三")
-        fixture.project["products"]["杯刷"]["reference_images"] = ["products/refs/保温杯_1.jpg"]
-        fixture.target().update(
-            characters_in_shot=["张三", nfd],
-            products_in_shot=["保温杯", unicodedata.normalize("NFD", "保温杯"), "杯刷"],
+        name = "José"
+        nfd = unicodedata.normalize("NFD", name)
+        assert nfd != name
+        fixture.project["characters"][name] = fixture.project["characters"].pop("张三")
+        fixture.registered[ArtifactKey.asset_sheet("character", name)] = fixture.registered.pop(
+            ArtifactKey.asset_sheet("character", "张三")
         )
+        fixture.project["products"]["杯刷"]["reference_images"] = ["products/refs/保温杯_1.jpg"]
+        fixture.target().update(characters_in_shot=[nfd, name], products_in_shot=["保温杯", "保温杯", "杯刷"])
 
         generation_input = _admitted(fixture)
 
         assert [(ref.visual.logical_id, ref.artifact_path) for ref in generation_input.references] == [
             ("保温杯", "products/保温杯.png"),
             ("保温杯", "products/refs/保温杯_1.jpg"),
-            ("张三", "characters/张三.png"),
+            (name, "characters/张三.png"),
             ("祠堂", "scenes/祠堂.png"),
             ("玉佩", "props/玉佩.png"),
         ]
@@ -308,17 +271,26 @@ class TestFreeze:
         fixture = _Fixture(tmp_path)
         generation_input = _admitted(fixture)
 
-        with generation_input.freeze(max_reference_images=None, model="m", bind_claims=_identity_binder) as frozen:
-            frozen_digests = [visual.content_digest for visual in frozen.references.visual_references]
-            claimed = {claim.artifact_path: claim.content_digest for claim in frozen.claims}
-
-        claimable = [ref for ref in generation_input.references if ref.claim is not None]
-        assert [claim.key for claim in frozen.claims] == [ref.claim.key for ref in claimable if ref.claim]
-        assert claimed == {
-            ref.artifact_path: digest
-            for ref, digest in zip(generation_input.references, frozen_digests, strict=True)
-            if ref.claim is not None
-        }
+        with generation_input.freeze(max_reference_images=None, model="m", bind_claims=bind_claims) as frozen:
+            keys = [
+                ArtifactKey.asset_sheet("product", "保温杯"),
+                ArtifactKey.asset_sheet("character", "张三/劲装"),
+                ArtifactKey.asset_sheet("scene", "祠堂"),
+                ArtifactKey.asset_sheet("prop", "玉佩"),
+            ]
+            frozen_digests = {
+                ref.artifact_path: visual.content_digest
+                for ref, visual in zip(generation_input.references, frozen.references.visual_references, strict=True)
+            }
+            for claim, key in zip(frozen.claims, keys, strict=True):
+                path = _SHEETS[key]
+                assert claim.key == key
+                assert claim.artifact_path == path
+                assert (
+                    claim.content_digest
+                    == frozen_digests[path]
+                    == hashlib.sha256((tmp_path / path).read_bytes()).hexdigest()
+                )
 
     def test_preview_and_execution_reject_excess_explicit_inputs(self, tmp_path):
         from lib.backends.image_errors import ImageCapabilityError
@@ -327,7 +299,7 @@ class TestFreeze:
         with pytest.raises(ImageCapabilityError) as preview:
             generation_input.render(max_reference_images=4, model="m")
         with pytest.raises(ImageCapabilityError) as execution:
-            generation_input.freeze(max_reference_images=4, model="m", bind_claims=_identity_binder)
+            generation_input.freeze(max_reference_images=4, model="m", bind_claims=bind_claims)
         assert preview.value.code == execution.value.code == "image_reference_images_exceeded"
         assert preview.value.params == execution.value.params
         assert preview.value.params == {

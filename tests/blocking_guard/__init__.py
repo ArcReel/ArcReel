@@ -37,6 +37,7 @@ asyncpg 建连时解析连接参数、coverage 记录覆盖数据时等待自身
 文件系统整体换成替身的路由，阻塞照样漏网；给这类路由补用例时让替身保留真实 I/O 的那一步。
 """
 
+import glob
 import inspect
 import logging
 import os
@@ -398,13 +399,20 @@ def _executes_tests(config: pytest.Config) -> bool:
 def _selects_whole_suite(config: pytest.Config) -> bool:
     """命令行是否选中了整个 testpaths 且没有任何筛选。"""
     root = config.rootpath.resolve()
-    targets = {root, *((root / p).resolve() for p in config.getini("testpaths"))}
+    selected: set[Path] = set()
     for arg in config.args:
         if "::" in arg:
             return False
         path = Path(arg)
-        resolved = (path if path.is_absolute() else config.invocation_params.dir / path).resolve()
-        if resolved not in targets:
+        selected.add((config.invocation_params.dir / path).resolve())
+    # pytest 默认把 testpaths 的 glob 展开成实际路径。只选其中一个目录仍是局部运行。
+    if root not in selected:
+        targets = {
+            (root / match).resolve()
+            for pattern in config.getini("testpaths")
+            for match in glob.iglob(pattern, root_dir=root, recursive=True)
+        }
+        if not targets or not targets.issubset(selected):
             return False
     # --ignore/--ignore-glob 在收集期跳过路径，既不改 config.args，也不经过 pytest_deselected。
     filters = ("keyword", "markexpr", "lf", "stepwise", "testmon", "deselect", "ignore", "ignore_glob")

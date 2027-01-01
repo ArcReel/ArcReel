@@ -1,9 +1,11 @@
 """SourceLoader：编排各 extractor，处理冲突、raw 备份与原子写入。"""
 
 import shutil
+import tempfile
 from pathlib import Path
 from typing import Literal
 
+from lib.artifacts.formal_write import formal_write_transaction
 from lib.infra.path_safety import safe_join
 
 from .base import ExtractedText, FormatExtractor, NormalizeResult
@@ -60,6 +62,7 @@ class SourceLoader:
         suggested_stem 从 stem_1, stem_2, ... 递增到不冲突为止。
         """
         stem = Path(original_filename).stem
+        ext = Path(original_filename).suffix.lower()
         normalized = safe_join(dst_dir, f"{stem}.txt")
         raw = safe_join(dst_dir, "raw", original_filename)
 
@@ -70,7 +73,7 @@ class SourceLoader:
         while idx < _MAX_CONFLICT_ITER:
             candidate_stem = f"{stem}_{idx}"
             candidate_norm = safe_join(dst_dir, f"{candidate_stem}.txt")
-            candidate_raw = safe_join(dst_dir, "raw", f"{candidate_stem}{Path(original_filename).suffix}")
+            candidate_raw = safe_join(dst_dir, "raw", f"{candidate_stem}{ext}")
             if not candidate_norm.exists() and not candidate_raw.exists():
                 return True, candidate_stem
             idx += 1
@@ -78,6 +81,17 @@ class SourceLoader:
             existing=f"{stem}.txt",
             suggested_name=f"{stem}_{_MAX_CONFLICT_ITER}",
         )
+
+    @classmethod
+    def _validate_upload(cls, src: Path, original_filename: str | None, max_bytes: int) -> tuple[str, str]:
+        original_filename = original_filename or src.name
+        ext = Path(original_filename).suffix.lower()
+        if ext not in cls.SUPPORTED_EXTS:
+            raise UnsupportedFormatError(ext=ext)
+        size = src.stat().st_size
+        if size > max_bytes:
+            raise FileSizeExceededError(filename=original_filename, size_bytes=size, limit_bytes=max_bytes)
+        return original_filename, ext
 
     @classmethod
     def extract(
@@ -91,13 +105,7 @@ class SourceLoader:
 
         供逐集原文登记使用：文本写到集文件，不按原文件名落到 ``source/``，也不保留原始格式备份。
         """
-        original_filename = original_filename or src.name
-        ext = Path(original_filename).suffix.lower()
-        if ext not in cls.SUPPORTED_EXTS:
-            raise UnsupportedFormatError(ext=ext)
-        size = src.stat().st_size
-        if size > max_bytes:
-            raise FileSizeExceededError(filename=original_filename, size_bytes=size, limit_bytes=max_bytes)
+        _, ext = cls._validate_upload(src, original_filename, max_bytes)
         return _EXTRACTORS[ext]().extract(src)
 
     @classmethod
@@ -129,21 +137,11 @@ class SourceLoader:
             SourceDecodeError: 文本解码失败（HTTP 422）。
             CorruptFileError: DOCX/EPUB/PDF 损坏或为扫描件（HTTP 422）。
 
-        原子性：normalized .txt 写入后，raw 备份若失败（磁盘满 / IO 异常）会在此函数
-        内部回滚 normalized_path 并让原异常向上冒泡；调用方无需额外清理。
+        原子性：先暂存完整正文和原件，再依次发布原件和正文；正文替换失败时还原原件。
 
         并发：非线程/进程安全。多进程 uvicorn worker 下调用方需保证 dst_dir 互斥。
         """
-        original_filename = original_filename or src.name
-        ext = Path(original_filename).suffix.lower()
-
-        if ext not in cls.SUPPORTED_EXTS:
-            raise UnsupportedFormatError(ext=ext)
-
-        size = src.stat().st_size
-        if size > max_bytes:
-            raise FileSizeExceededError(filename=original_filename, size_bytes=size, limit_bytes=max_bytes)
-
+        original_filename, ext = cls._validate_upload(src, original_filename, max_bytes)
         has_conflict, suggested_stem = cls.detect_conflict(original_filename, dst_dir)
         target_stem = Path(original_filename).stem
         effective_filename = original_filename
@@ -158,19 +156,21 @@ class SourceLoader:
         normalized_path = safe_join(dst_dir, f"{target_stem}.txt")
         normalized_path.parent.mkdir(parents=True, exist_ok=True)
 
-        normalized_path.write_text(extracted.text, encoding="utf-8")
-
-        try:
-            raw_path = cls._maybe_backup_raw(
-                src=src,
-                ext=ext,
-                extracted=extracted,
-                dst_dir=dst_dir,
-                effective_filename=effective_filename,
-            )
-        except Exception:
-            normalized_path.unlink(missing_ok=True)
-            raise
+        raw_path = None
+        with tempfile.TemporaryDirectory(dir=normalized_path.parent, prefix=".upload-") as staging:
+            normalized = Path(staging) / "normalized"
+            normalized.write_text(extracted.text, encoding="utf-8")
+            if ext in {".txt", ".md"} and extracted.used_encoding == "utf-8":
+                normalized.replace(normalized_path)
+            else:
+                raw_dir = safe_join(dst_dir, "raw")
+                raw_dir.mkdir(parents=True, exist_ok=True)
+                raw_path = safe_join(raw_dir, effective_filename)
+                raw = Path(staging) / "raw"
+                shutil.copyfile(src, raw)
+                with formal_write_transaction(raw_path):
+                    raw.replace(raw_path)
+                    normalized.replace(normalized_path)
 
         return NormalizeResult(
             normalized_path=normalized_path,
@@ -179,20 +179,3 @@ class SourceLoader:
             chapter_count=extracted.chapter_count,
             original_filename=effective_filename,
         )
-
-    @staticmethod
-    def _maybe_backup_raw(
-        *,
-        src: Path,
-        ext: str,
-        extracted: ExtractedText,
-        dst_dir: Path,
-        effective_filename: str,
-    ) -> Path | None:
-        if ext in {".txt", ".md"} and extracted.used_encoding == "utf-8":
-            return None
-        raw_dir = safe_join(dst_dir, "raw")
-        raw_dir.mkdir(parents=True, exist_ok=True)
-        raw_path = safe_join(raw_dir, effective_filename)
-        shutil.copyfile(src, raw_path)
-        return raw_path

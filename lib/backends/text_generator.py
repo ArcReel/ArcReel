@@ -4,7 +4,6 @@
 调用方无需关心记账细节。
 """
 
-import logging
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -22,8 +21,6 @@ from lib.db.base import DEFAULT_USER_ID
 
 if TYPE_CHECKING:
     from lib.backends.text_backends.base import TextBackend
-
-logger = logging.getLogger(__name__)
 
 
 def effective_max_output_tokens(registered: int | None) -> int | None:

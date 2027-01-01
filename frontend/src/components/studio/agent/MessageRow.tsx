@@ -16,14 +16,12 @@ import { TextBlock } from "./TextBlock";
 import { ChatMedia } from "./ChatMedia";
 import { turnImageAttachments, turnMediaAttachments, turnPlainText } from "./model/utils";
 
-
-
 interface MessageRowProps {
   turn: Turn;
   editable?: boolean;
   editing?: boolean;
   submitting?: boolean;
-  onStartEdit?: (turnUuid: string, text: string) => void;
+  onStartEdit?: (turnUuid: string) => void;
   onCancelEdit?: () => void;
   onSubmitEdit?: (turnUuid: string, text: string, files: MessageAttachment[]) => void;
 }
@@ -56,12 +54,12 @@ export const MessageRow = memo(function MessageRow({
   return (
     <UserMessage
       turn={turn}
-      onStartEdit={editable && turnUuid ? (text) => onStartEdit?.(turnUuid, text) : undefined}
+      onStartEdit={editable && turnUuid ? () => onStartEdit?.(turnUuid) : undefined}
     />
   );
 });
 
-function UserMessage({ turn, onStartEdit }: { turn: Turn; onStartEdit?: (text: string) => void }) {
+function UserMessage({ turn, onStartEdit }: { turn: Turn; onStartEdit?: () => void }) {
   const { t } = useTranslation("dashboard");
   const blocks = turn.content ?? [];
   const text = turnPlainText(turn);
@@ -107,7 +105,7 @@ function UserMessage({ turn, onStartEdit }: { turn: Turn; onStartEdit?: (text: s
                       variant="ghost"
                       size="icon-xs"
                       aria-label={t("message_edit")}
-                      onClick={() => onStartEdit(text)}
+                      onClick={onStartEdit}
                     />
                   }
                 >

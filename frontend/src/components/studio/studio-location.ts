@@ -145,7 +145,7 @@ export function parseStudioLocation(pathname: string, search: string): StudioLoc
 
 /** 生成绝对地址；parseStudioLocation(buildStudioPath(x)) 还原为同一位置。 */
 export function buildStudioPath(location: StudioLocation): string {
-  const root = `${ROUTE_APP_STUDIO}/${encodeURIComponent(location.project)}`;
+  const root = studioProjectPath(location.project);
   const query = new URLSearchParams();
   let path = root;
   if (location.view === "settings") {
@@ -211,7 +211,7 @@ export function resolveStudioFocus(
   });
   switch (target.kind) {
     case "episode":
-      return { ...switchEpisode(current, target.episode_id), selection: null };
+      return switchEpisode(current, target.episode_id);
     case "shot":
       return at(target.episode_id, "shots", { kind: "shot", shot_id: target.shot_id });
     case "asset":

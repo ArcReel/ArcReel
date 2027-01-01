@@ -430,7 +430,7 @@ _EVENT = (
     r"(?:笑|大笑|轻笑|笑声|叹气|叹息|停顿|咳嗽|清嗓|喘气|吸气|抽泣|"
     r"laugh|laughter|sigh|chuckle|gasp|cough|giggle|sob|pause|sniff|yawn|breath|inhale|exhale|clears throat)"
 )
-_EVENT_TAG = re.compile(rf"\[ *{_EVENT} *\]|\( *{_EVENT} *\)|（ *{_EVENT} *）|【 *{_EVENT} *】", re.IGNORECASE)
+_EVENT_TAGS = re.compile(rf"(?:\[ *{_EVENT} *\]|\( *{_EVENT} *\)|（ *{_EVENT} *）|【 *{_EVENT} *】)+", re.IGNORECASE)
 
 
 def strip_paralinguistic_tags(text: str) -> str:
@@ -440,7 +440,7 @@ def strip_paralinguistic_tags(text: str) -> str:
         before, after = text[match.start() - 1 : match.start()], text[match.end() : match.end() + 1]
         return " " if before.isascii() and before.isalnum() and after.isascii() and after.isalnum() else ""
 
-    cleaned, count = _EVENT_TAG.subn(separator, text)
+    cleaned, count = _EVENT_TAGS.subn(separator, text)
     if not count:
         return text
     cleaned = re.sub(r"[ \t]+(?=[,.;:!?，。！？、；：]|\n)", "", cleaned)

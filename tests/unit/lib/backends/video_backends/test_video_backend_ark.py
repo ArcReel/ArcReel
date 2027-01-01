@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from base64 import b64encode
 
 import httpx2
 import pytest
@@ -111,10 +112,10 @@ class TestArkGenerate:
         create_kwargs = request_json(only_request(submit))
         content_arg = create_kwargs["content"]
         image_items = [c for c in content_arg if c["type"] == "image_url"]
-        assert len(image_items) == 2
-        assert image_items[0]["role"] == "first_frame"
-        assert image_items[1]["role"] == "last_frame"
-        assert "position" not in image_items[1]["image_url"]
+        assert [(item["role"], item["image_url"]) for item in image_items] == [
+            ("first_frame", {"url": "data:image/png;base64," + b64encode(first.read_bytes()).decode()}),
+            ("last_frame", {"url": "data:image/png;base64," + b64encode(last.read_bytes()).decode()}),
+        ]
 
     async def test_reference_images_role(self, ark_backend, tmp_path, router):
         """参考图：每张 reference_images 必须带 role=reference_image（Ark 多图触发条件）。"""
@@ -171,7 +172,6 @@ class TestArkGenerate:
         assert not submit.called
 
     async def test_text_to_video(self, ark_backend, tmp_path, router):
-        """文生视频：无 start_image。"""
         output = tmp_path / "out.mp4"
 
         submit = ark_video_routes(
@@ -199,7 +199,6 @@ class TestArkRetryBehavior:
     """测试任务创建与轮询的重试分离行为。"""
 
     async def test_poll_transient_error_retries_without_recreating_task(self, ark_backend, tmp_path, router):
-        """轮询阶段瞬态错误应重试轮询，而不是重新创建任务。"""
         output = tmp_path / "out.mp4"
 
         submit = router.post(_TASKS).respond(200, json={"id": "cgt-retry-test"})
@@ -259,7 +258,6 @@ class TestArkRetryBehavior:
         assert download.call_count == 2
 
     async def test_poll_non_retryable_error_propagates(self, ark_backend, tmp_path, router):
-        """轮询阶段不可重试的错误应直接抛出。"""
         output = tmp_path / "out.mp4"
 
         submit = router.post(_TASKS).respond(200, json={"id": "cgt-no-retry"})
@@ -382,6 +380,8 @@ class TestArkResumeExpiryClassification:
                 {"error": {"code": "InvalidParameter", "message": "reference image not found in storage"}},
                 httpx2.HTTPStatusError,
             ),
+            (401, {"error": {"message": "API key expired"}}, httpx2.HTTPStatusError),
+            (200, {"status": "failed", "error": "input URL expired"}, RuntimeError),
             (200, {"status": "failed", "error": "content_moderation_rejected"}, RuntimeError),
         ],
     )
@@ -399,11 +399,13 @@ class TestArkResumeExpiryClassification:
 class TestArkSubmitRetryBoundary:
     """Ark 视频创建提交边界：验证实际出站 POST 次数。"""
 
-    @pytest.mark.parametrize("status", [502, 504])
-    async def test_gateway_status_retries_single_layer_budget_without_sdk_stacking(self, tmp_path, status: int):
+    @pytest.mark.parametrize(("status", "message"), [(502, "bad gateway"), (503, "unavailable"), (504, "bad gateway")])
+    async def test_retryable_submit_exhausts_single_layer_budget_without_sdk_stacking(
+        self, tmp_path, status: int, message: str
+    ):
         with capture_http() as router, bounded_poll_clock():
             create = router.post(f"{_RELAY_A}/contents/generations/tasks").mock(
-                return_value=httpx2.Response(status, text="bad gateway")
+                return_value=httpx2.Response(status, text=message)
             )
 
             with pytest.raises(httpx2.HTTPStatusError):
@@ -466,19 +468,6 @@ class TestArkSubmitRetryBoundary:
         assert create.call_count == 2
         assert result.task_id == "cgt-ok"
         assert (tmp_path / "o.mp4").read_bytes() == b"mp4"
-
-    async def test_retryable_submit_exhausts_single_layer_budget_without_sdk_stacking(self, tmp_path):
-        with capture_http() as router, bounded_poll_clock():
-            create = router.post(f"{_RELAY_A}/contents/generations/tasks").mock(
-                return_value=httpx2.Response(503, text="unavailable")
-            )
-
-            with pytest.raises(httpx2.HTTPStatusError):
-                await Seedance1VideoBackend(api_key="k", model=_SEEDANCE_1_5_PRO, base_url=_RELAY_A).generate(
-                    VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4")
-                )
-
-        assert create.call_count == 3
 
     @pytest.mark.parametrize("status", [400, 401, 403, 404, 422])
     async def test_deterministic_4xx_sends_single_post(self, tmp_path, status: int):
@@ -578,10 +567,9 @@ class TestArkReferenceAudio:
 
         content = request_json(only_request(submit))["content"]
         audio_items = [c for c in content if c["type"] == "audio_url"]
-        assert len(audio_items) == 2
         assert [c["role"] for c in audio_items] == ["reference_audio", "reference_audio"]
-        assert audio_items[0]["audio_url"]["url"].startswith("data:audio/mp3;base64,")
-        assert audio_items[1]["audio_url"]["url"].startswith("data:audio/wav;base64,")
+        assert audio_items[0]["audio_url"]["url"] == "data:audio/mp3;base64," + b64encode(b"id3-first").decode()
+        assert audio_items[1]["audio_url"]["url"] == "data:audio/wav;base64," + b64encode(b"riff-second").decode()
 
     async def test_no_audio_entries_when_request_has_none(self, tmp_path, router):
         ark_backend = self._seedance_2_backend()

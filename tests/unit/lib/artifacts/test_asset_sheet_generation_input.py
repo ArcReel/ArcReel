@@ -3,32 +3,25 @@
 观测走执行器的 adapter，配内存清单 adapter；参考图是临时目录里的真实小图。
 """
 
+import hashlib
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
-from PIL import Image
 
-from lib.artifacts.artifact_manifest import (
-    ArtifactBasis,
-    ArtifactInputClaim,
-    ArtifactKey,
-    ArtifactManifestEntry,
-    InMemoryArtifactManifestAdapter,
-)
+from lib.artifacts.artifact_manifest import ArtifactInputClaim, ArtifactKey
 from lib.artifacts.generation_input import (
     AssetSheetInput,
     DerivativeSheetInput,
     InputGap,
-    ManifestInputObservation,
     asset_sheet_input,
     derivative_sheet_input,
 )
 from lib.backends.image_errors import ImageCapabilityError
+from tests.unit.lib.artifacts.generation_input_support import GenerationImages, bind_claims
 
-_REGISTERED_BASIS = ArtifactBasis.build("test/registered", kind_version=1, inputs={}).digest
 _OWNER_SHEET = "characters/张三.png"
 _ORIGINALS = (
     "characters/refs/张三.png",
@@ -61,30 +54,10 @@ def _project() -> dict[str, Any]:
     }
 
 
-class _Fixture:
+class _Fixture(GenerationImages):
     def __init__(self, root: Path) -> None:
-        self.root = root
+        super().__init__(root, {ArtifactKey.asset_sheet("character", "张三"): _OWNER_SHEET}, _ORIGINALS)
         self.project = _project()
-        self.files: set[str] = set()
-        self.registered: dict[ArtifactKey, str] = {ArtifactKey.asset_sheet("character", "张三"): _OWNER_SHEET}
-        for index, path in enumerate([_OWNER_SHEET, *_ORIGINALS]):
-            self.write_image(path, shade=index)
-
-    def write_image(self, relative: str, *, shade: int = 0) -> None:
-        target = self.root / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        Image.new("RGB", (2, 2), (shade * 20 % 256, 64, 128)).save(target, format="PNG")
-        self.files.add(relative)
-
-    def remove_file(self, relative: str) -> None:
-        (self.root / relative).unlink()
-        self.files.discard(relative)
-
-    def observation(self) -> ManifestInputObservation:
-        adapter = InMemoryArtifactManifestAdapter(artifacts=set(self.files))
-        for key, path in self.registered.items():
-            adapter.put_entry(key, ArtifactManifestEntry(artifact_path=path, basis_digest=_REGISTERED_BASIS))
-        return ManifestInputObservation(self.root, adapter)
 
     def sheet(self, asset_type: str, name: str) -> AssetSheetInput:
         return asset_sheet_input(self.project, asset_type=asset_type, name=name, observation=self.observation())
@@ -97,17 +70,6 @@ class _Fixture:
 
 def _references(generation_input: AssetSheetInput | DerivativeSheetInput) -> list[tuple[str, str, str | None]]:
     return [(ref.artifact_path, ref.visual.role, ref.visual.kind) for ref in generation_input.references]
-
-
-def _identity_binder(
-    claims: Sequence[ArtifactInputClaim], content_digests: Mapping[str, str]
-) -> tuple[ArtifactInputClaim, ...]:
-    return tuple(
-        ArtifactInputClaim(
-            key=claim.key, artifact_path=claim.artifact_path, content_digest=content_digests[claim.artifact_path]
-        )
-        for claim in claims
-    )
 
 
 class TestAssetSheetReferences:
@@ -267,7 +229,7 @@ class TestFreeze:
         assert not result.gaps
 
         with pytest.raises(ImageCapabilityError) as exc:
-            result.freeze(max_reference_images=1, model="m", bind_claims=_identity_binder)
+            result.freeze(max_reference_images=1, model="m", bind_claims=bind_claims)
         assert exc.value.code == "image_reference_images_exceeded"
         assert exc.value.params["count"] == len(result.references)
 
@@ -275,7 +237,7 @@ class TestFreeze:
         result = _Fixture(tmp_path).derivative()
         assert not result.gaps
 
-        with result.freeze(max_reference_images=None, model="m", bind_claims=_identity_binder) as frozen:
+        with result.freeze(max_reference_images=None, model="m", bind_claims=bind_claims) as frozen:
             assert frozen.basis == result.expected_basis()
             [claim] = frozen.claims
-            assert claim.content_digest is not None
+            assert claim.content_digest == hashlib.sha256((tmp_path / _OWNER_SHEET).read_bytes()).hexdigest()

@@ -1,4 +1,6 @@
 import asyncio
+from collections import deque
+from contextlib import contextmanager
 from uuid import UUID, uuid4
 
 import httpx2
@@ -6,7 +8,7 @@ import pytest
 
 from lib.market.official_service import EntryRef, OfficialServiceGateway
 from lib.telemetry import client
-from lib.telemetry.client import TelemetryClient, UsageAggregator
+from lib.telemetry.client import McpToolAggregator, TelemetryClient, UsageAggregator, telemetry
 from lib.telemetry.config import is_telemetry_enabled
 from lib.telemetry.normalize import anon_ref
 from tests.http_capture import capture_http, request_json
@@ -93,9 +95,14 @@ def test_usage_windows_separate_currencies_and_sum_costs(monkeypatch):
     assert not usage.drain(force=True)
 
 
-async def test_wire_batches_drop_failures_and_flush_remaining_events(db_factory, monkeypatch):
+@pytest.fixture
+def reporting_enabled(monkeypatch):
+    monkeypatch.delenv("DO_NOT_TRACK", raising=False)
     monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
     monkeypatch.setenv("ARCREEL_OFFICIAL_SERVICE_URL", "https://official.test/")
+
+
+async def test_wire_batches_drop_failures_and_flush_remaining_events(db_factory, monkeypatch, reporting_enabled):
     gateway = OfficialServiceGateway(db_factory)
     started = asyncio.Event()
 
@@ -153,17 +160,16 @@ async def test_passive_install_opt_out_preserves_seed_and_active_backfill(db_fac
             assert await gateway.get_or_create_instance_id() == seed
 
 
-async def test_committed_queue_and_usage_events_exclude_private_inputs(bound_db_factory, generation_queue, monkeypatch):
+async def test_committed_queue_and_usage_events_exclude_private_inputs(
+    bound_db_factory, generation_queue, monkeypatch, reporting_enabled
+):
     from lib.backends.providers import CallStatus
     from lib.db.base import DEFAULT_USER_ID
     from lib.db.models.credential import ProviderCredential
     from lib.db.repositories.usage_repo import SettlementInput, UsageRepository
     from lib.generation.spec import GenerationSpec
-    from lib.telemetry.client import telemetry
     from server.telemetry_snapshot import instance_snapshot
 
-    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
-    monkeypatch.setenv("ARCREEL_OFFICIAL_SERVICE_URL", "https://official.test")
     async with bound_db_factory() as session:
         session.add(
             ProviderCredential(
@@ -229,9 +235,7 @@ async def test_committed_queue_and_usage_events_exclude_private_inputs(bound_db_
             assert rollup["input_tokens"] == 10
 
 
-async def test_runtime_backoff_drains_expired_usage_window_without_spinning(db_factory, monkeypatch):
-    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
-    monkeypatch.setenv("ARCREEL_OFFICIAL_SERVICE_URL", "https://official.test")
+async def test_runtime_backoff_drains_expired_usage_window_without_spinning(db_factory, monkeypatch, reporting_enabled):
     gateway = OfficialServiceGateway(db_factory)
     attempts = 0
     ready = asyncio.Event()
@@ -291,7 +295,9 @@ async def test_runtime_backoff_drains_expired_usage_window_without_spinning(db_f
             assert "usage_rollup" in delivered
 
 
-async def test_agent_usage_under_expire_on_commit_and_market_slug_isolation(bound_db_factory, monkeypatch):
+async def test_agent_usage_under_expire_on_commit_and_market_slug_isolation(
+    bound_db_factory, monkeypatch, reporting_enabled
+):
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
     from lib.agent.pricing import AgentPricing
@@ -306,11 +312,8 @@ async def test_agent_usage_under_expire_on_commit_and_market_slug_isolation(boun
     from lib.db.repositories.usage_repo import AgentModelCall, SettlementInput, UsageRepository
     from lib.i18n.display_names import agent_provider_id
     from lib.market.installations import definition_digest
-    from lib.telemetry.client import telemetry
     from server.telemetry_snapshot import instance_snapshot
 
-    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
-    monkeypatch.setenv("ARCREEL_OFFICIAL_SERVICE_URL", "https://official.test")
     strict_factory = async_sessionmaker(bound_db_factory.kw["bind"], expire_on_commit=True)
 
     definition = {"version": 1, "kind": "http"}
@@ -377,76 +380,41 @@ async def test_agent_usage_under_expire_on_commit_and_market_slug_isolation(boun
                 assert telemetry.endpoints[(make_provider_id(cp_id), "flux-1")] == ("custom", "flux-pro", False)
                 assert telemetry.endpoints[(make_provider_id(cp_id), "corp-1")] == ("custom", None, None)
 
-                usage = (Usage(token_usage(input_tokens=1000, output_tokens=500)),)
                 async with strict_factory() as session:
                     repo = UsageRepository(session)
-                    # 1. USD metered Agent turn (previously triggered MissingGreenlet on null() api_equivalent_cost)
-                    await repo.record_agent_turn(
-                        project_name="secret_proj",
-                        prompt="secret_prompt",
-                        user_id=DEFAULT_USER_ID,
-                        provider="anthropic",
-                        pricing=AgentPricing(
-                            source_kind="builtin",
-                            provider_id="anthropic",
-                            entry_binding="anthropic/claude-opus-4-6",
-                            billing_mode="metered",
-                        ),
-                        status=CallStatus.SUCCESS,
-                        calls=[
-                            AgentModelCall(
-                                model="claude-opus-4-6[1m]",
-                                requests=usage,
-                                input_tokens=1000,
-                                output_tokens=500,
-                                cache_read_tokens=0,
-                                cache_write_5m_tokens=0,
-                                cache_write_1h_tokens=0,
-                            )
-                        ],
+                    # Metered turns used to trigger MissingGreenlet on null() api_equivalent_cost.
+                    builtin = AgentPricing(
+                        source_kind="builtin",
+                        provider_id="anthropic",
+                        entry_binding="anthropic/claude-opus-4-6",
                         billing_mode="metered",
                     )
-                    # 2. USD subscription Agent turn on OAuth agent + unpriced org/model
-                    await repo.record_agent_turn(
-                        project_name="secret_proj",
-                        prompt="secret_prompt",
-                        user_id=DEFAULT_USER_ID,
-                        provider=agent_provider_id(agent_id),
-                        pricing=AgentPricing(source_kind="direct", billing_mode="subscription"),
-                        status=CallStatus.SUCCESS,
-                        calls=[
-                            AgentModelCall(
-                                model="claude-opus-4-6",
-                                requests=usage,
-                                input_tokens=1000,
-                                output_tokens=500,
-                                cache_read_tokens=0,
-                                cache_write_5m_tokens=0,
-                                cache_write_1h_tokens=0,
-                            )
-                        ],
-                        billing_mode="subscription",
-                    )
-                    await repo.record_agent_turn(
-                        project_name="secret_proj",
-                        prompt="secret_prompt",
-                        user_id=DEFAULT_USER_ID,
-                        provider=make_provider_id(cp_id),
-                        pricing=AgentPricing(source_kind="custom", billing_mode="metered"),
-                        status=CallStatus.SUCCESS,
-                        calls=[
-                            AgentModelCall(
-                                model="alice/my-finetune",
-                                requests=usage,
-                                input_tokens=200,
-                                output_tokens=100,
-                                cache_read_tokens=0,
-                                cache_write_5m_tokens=0,
-                                cache_write_1h_tokens=0,
-                            )
-                        ],
-                        billing_mode="metered",
-                    )
+                    subscription = AgentPricing(source_kind="direct", billing_mode="subscription")
+                    custom = AgentPricing(source_kind="custom", billing_mode="metered")
+                    for provider, pricing, model, inputs, outputs in (
+                        ("anthropic", builtin, "claude-opus-4-6[1m]", 1000, 500),
+                        (agent_provider_id(agent_id), subscription, "claude-opus-4-6", 1000, 500),
+                        (make_provider_id(cp_id), custom, "alice/my-finetune", 200, 100),
+                    ):
+                        call = AgentModelCall(
+                            model=model,
+                            requests=(Usage(token_usage(input_tokens=inputs, output_tokens=outputs)),),
+                            input_tokens=inputs,
+                            output_tokens=outputs,
+                            cache_read_tokens=0,
+                            cache_write_5m_tokens=0,
+                            cache_write_1h_tokens=0,
+                        )
+                        await repo.record_agent_turn(
+                            project_name="secret_proj",
+                            prompt="secret_prompt",
+                            user_id=DEFAULT_USER_ID,
+                            provider=provider,
+                            pricing=pricing,
+                            status=CallStatus.SUCCESS,
+                            calls=[call],
+                            billing_mode=pricing.billing_mode,
+                        )
                     call_id = await repo.start_call(
                         project_name="secret_proj",
                         call_type="video",
@@ -459,7 +427,7 @@ async def test_agent_usage_under_expire_on_commit_and_market_slug_isolation(boun
                         status=CallStatus.SUCCESS,
                         settlement=SettlementInput(cost_amount=6.5, currency="CNY"),
                     )
-                    # 3. Unpriced relay media: only the physical dimensions can value these calls
+                    # Unpriced relay media: only the physical dimensions can value these calls
                     for finish, status, purpose, resolution, requested_audio, billed_audio, billed_seconds in (
                         ("finish", CallStatus.SUCCESS, CallPurpose.GENERATION_TASK, "1080p", False, True, 7),
                         ("resume", CallStatus.SUCCESS, CallPurpose.GENERATION_TASK, "1080p", True, None, 8),
@@ -532,6 +500,7 @@ async def test_agent_usage_under_expire_on_commit_and_market_slug_isolation(boun
             assert sub["api_equivalent_cost"] > 0
 
             unpriced = rollups[("relay-hub.ai", "my-finetune", "metered")]
+            assert (unpriced["input_tokens"], unpriced["output_tokens"]) == (200, 100)
             assert unpriced["currency"] is None
             assert unpriced["cost_amount"] is None
             assert unpriced["unpriced_reason"] == "no_entry"
@@ -567,18 +536,24 @@ async def test_agent_usage_under_expire_on_commit_and_market_slug_isolation(boun
             }
 
 
-async def test_agent_turn_captures_assistant_error_and_buckets_acp_tool_titles(monkeypatch):
+@contextmanager
+def _capture_telemetry():
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(telemetry, "_enabled", True)
+        patch.setattr(telemetry, "_queue", deque())
+        patch.setattr(telemetry, "_mcp", McpToolAggregator())
+        patch.setattr(telemetry, "_usage", UsageAggregator())
+        yield
+
+
+async def test_agent_turn_captures_assistant_error_and_buckets_acp_tool_titles():
     from types import SimpleNamespace
 
-    from lib.telemetry.client import telemetry
     from server.agent_runtime.driver import EngineCapabilities
     from server.agent_runtime.session_event_loop import SessionEventLoop
     from server.agent_runtime.session_models import ManagedSession
 
-    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
-    telemetry._enabled = True
-    telemetry._queue.clear()
-    try:
+    with _capture_telemetry():
         handle = SimpleNamespace(capabilities=EngineCapabilities(engine_kind="acp", supports_context_usage=False))
         managed = ManagedSession(session_id="s1", handle=handle, engine_kind="acp", project_name="secret_proj")
 
@@ -656,16 +631,12 @@ async def test_agent_turn_captures_assistant_error_and_buckets_acp_tool_titles(m
         ]
         assert "SecretCustomerProject" not in str(turn_event)
         assert "alice" not in str(turn_event)
-    finally:
-        telemetry._queue.clear()
-        telemetry._enabled = False
 
 
-async def test_remote_mcp_tool_rolls_up_outcomes_and_error_codes(tmp_path, monkeypatch):
+async def test_remote_mcp_tool_rolls_up_outcomes_and_error_codes(tmp_path):
     from pydantic import BaseModel
 
     from lib.project.project_manager import ProjectManager
-    from lib.telemetry.client import telemetry
     from server.agent_toolset.declaration import READ_CHECK, ToolDeclaration, ToolRisk
     from server.agent_toolset.remote import remote_tool
     from server.agent_toolset.toolset import AGENT_TOOLSET
@@ -699,11 +670,7 @@ async def test_remote_mcp_tool_rolls_up_outcomes_and_error_codes(tmp_path, monke
     t_script = remote_tool(by_name["get_episode_script"], projects=projects, services=services, caller=caller)
     t_soft = remote_tool(soft_fail_decl, projects=projects, services=services, caller=caller)
 
-    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
-    telemetry._enabled = True
-    telemetry._queue.clear()
-    telemetry._mcp.drain(force=True)
-    try:
+    with _capture_telemetry():
         res1 = await t_list.run({})
         res2 = await t_list.run({})
         res3 = await t_script.run({"project": "missing_project", "episode": 1})
@@ -718,20 +685,15 @@ async def test_remote_mcp_tool_rolls_up_outcomes_and_error_codes(tmp_path, monke
         assert by_key[("mcp", "unknown", "list_projects", True, None)]["call_count"] == 2
         assert by_key[("mcp", "unknown", "get_episode_script", False, "invalid_project")]["call_count"] == 1
         assert by_key[("mcp", "unknown", "patch_episode_script", False, "tool_error")]["call_count"] == 1
-    finally:
-        telemetry._queue.clear()
-        telemetry._mcp.drain(force=True)
-        telemetry._enabled = False
 
 
-async def test_remote_mcp_middleware_captures_client_host_unknown_tools_and_project_created(tmp_path, monkeypatch):
+async def test_remote_mcp_middleware_captures_client_host_unknown_tools_and_project_created(tmp_path):
     from fastapi import FastAPI
     from mcp import Client
     from mcp.client.streamable_http import streamable_http_client
     from mcp.types import Implementation
 
     from lib.project.project_manager import ProjectManager
-    from lib.telemetry.client import telemetry
     from server.mcp.remote_mcp import ArcApiKeyVerifier, build_remote_mcp_server, mount_remote_mcp, remote_mcp_app
     from server.services.runtime import Services
     from tests.fakes import FakeConfigResolver
@@ -750,11 +712,7 @@ async def test_remote_mcp_middleware_captures_client_host_unknown_tools_and_proj
     app = FastAPI()
     mount_remote_mcp(app, remote_mcp_app(server))
 
-    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
-    telemetry._enabled = True
-    telemetry._queue.clear()
-    telemetry._mcp.drain(force=True)
-    try:
+    with _capture_telemetry():
         async with server.session_manager.run():
             # 1) Legacy 2025-03-26 handshake + stateless tool calls + unknown tool + create_project
             legacy_headers = {
@@ -850,13 +808,9 @@ async def test_remote_mcp_middleware_captures_client_host_unknown_tools_and_proj
         assert created_events[0]["source"] == "mcp"
         assert created_events[0]["content_type"] == "narration"
         assert "mcp-demo" not in str(created_events[0])
-    finally:
-        telemetry._queue.clear()
-        telemetry._mcp.drain(force=True)
-        telemetry._enabled = False
 
 
-async def test_transport_error_fallback_populates_telemetry_without_mutating_db(db_factory, monkeypatch):
+async def test_transport_error_fallback_populates_telemetry_without_mutating_db(db_factory):
     from sqlalchemy import select
 
     from lib.backends.providers import CallPurpose
@@ -864,16 +818,11 @@ async def test_transport_error_fallback_populates_telemetry_without_mutating_db(
     from lib.db.models.api_call import ApiCall
     from lib.generation.failure_facts import observe_failure
     from lib.generation.usage_events import failed_task_hint, record_task
-    from lib.telemetry.client import telemetry
 
     req = httpx2.Request("POST", "https://relay.example.com/v1")
     http_502 = httpx2.HTTPStatusError("bad gateway", request=req, response=httpx2.Response(502, request=req))
 
-    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
-    telemetry._enabled = True
-    telemetry._queue.clear()
-    telemetry._usage.drain(force=True)
-    try:
+    with _capture_telemetry():
         ledger = Ledger(session_factory=db_factory, publish_change=lambda *_args: None)
         with pytest.raises(httpx2.HTTPStatusError):
             async with ledger.record(
@@ -894,30 +843,19 @@ async def test_transport_error_fallback_populates_telemetry_without_mutating_db(
         assert usage_rollups[0]["error_code"] == "http_5xx"
 
         with failed_task_hint.set(("t-1", observe_failure(http_502))):
-            record_task(
-                {
-                    "task_id": "t-1",
-                    "project_name": "demo",
-                    "task_type": "video",
-                    "media_type": "video",
-                    "source": "webui",
-                    "status": "failed",
-                    "provider_id": "openai",
-                    "error_message": "raw error text",
-                }
-            )
-            record_task(
-                {
-                    "task_id": "t-1",
-                    "project_name": "demo",
-                    "task_type": "video",
-                    "media_type": "video",
-                    "source": "webui",
-                    "status": "failed",
-                    "provider_id": "openai",
-                    "error_message": "[provider_rejected] {}",
-                }
-            )
+            for message in ("raw error text", "[provider_rejected] {}"):
+                record_task(
+                    {
+                        "task_id": "t-1",
+                        "project_name": "demo",
+                        "task_type": "video",
+                        "media_type": "video",
+                        "source": "webui",
+                        "status": "failed",
+                        "provider_id": "openai",
+                        "error_message": message,
+                    }
+                )
             record_task({"task_id": "t-2", "status": "failed", "error_message": "[cascade_blocked_dependency]"})
         task_events = [e["properties"] for e in telemetry._queue if e["event"] == "task_finished"]
         assert [(e["failure_code"], e["http_status"], e["failure_stage"]) for e in task_events] == [
@@ -925,19 +863,14 @@ async def test_transport_error_fallback_populates_telemetry_without_mutating_db(
             ("provider_rejected", 502, "submit"),
             ("cascade_blocked_dependency", None, "unknown"),
         ]
-    finally:
-        telemetry._queue.clear()
-        telemetry._usage.drain(force=True)
-        telemetry._enabled = False
 
 
-async def test_session_mcp_records_tool_rollups_with_engine_and_error_codes(tmp_path, monkeypatch):
+async def test_session_mcp_records_tool_rollups_with_engine_and_error_codes(tmp_path):
     from types import SimpleNamespace
 
     from mcp import types
 
     from lib.project.project_manager import ProjectManager
-    from lib.telemetry.client import telemetry
     from server.mcp.session_mcp import (
         _CURRENT_SESSION_GRANT,
         SessionMCPTokenRegistry,
@@ -960,13 +893,8 @@ async def test_session_mcp_records_tool_rollups_with_engine_and_error_codes(tmp_
     assert entry is not None
     call_handler = entry.handler
 
-    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
-    telemetry._enabled = True
-    telemetry._queue.clear()
-    telemetry._mcp.drain(force=True)
-    ctx_token = _CURRENT_SESSION_GRANT.set(issued.grant)
-    req_ctx = SimpleNamespace(meta=None)
-    try:
+    with _capture_telemetry(), _CURRENT_SESSION_GRANT.set(issued.grant):
+        req_ctx = SimpleNamespace(meta=None)
         ok_res = await call_handler(req_ctx, types.CallToolRequestParams(name="get_project_context", arguments={}))
         missing_res = await call_handler(
             req_ctx, types.CallToolRequestParams(name="get_episode_script", arguments={"script": "episode_99.json"})
@@ -988,18 +916,12 @@ async def test_session_mcp_records_tool_rollups_with_engine_and_error_codes(tmp_
         assert ("session_mcp", "claude-code", "get_episode_script", False, "invalid_request") in by_key
         assert ("session_mcp", "claude-code", "__unknown__", False, "tool_not_found") in by_key
         assert "secret_custom_tool" not in str(rollups)
-    finally:
-        _CURRENT_SESSION_GRANT.reset(ctx_token)
-        telemetry._queue.clear()
-        telemetry._mcp.drain(force=True)
-        telemetry._enabled = False
 
 
 async def test_agent_turn_records_error_stage_and_allowlisted_skills(monkeypatch, timeline_project):
     from types import SimpleNamespace
 
     from lib.project.project_manager import bind_project_manager
-    from lib.telemetry.client import telemetry
     from server.agent_runtime.driver import EngineCapabilities
     from server.agent_runtime.session_event_loop import SessionEventLoop
     from server.agent_runtime.session_models import ManagedSession
@@ -1030,10 +952,7 @@ async def test_agent_turn_records_error_stage_and_allowlisted_skills(monkeypatch
     )
     loop = SessionEventLoop(host)
 
-    monkeypatch.setenv("ARCREEL_TELEMETRY_FORCE", "1")
-    telemetry._enabled = True
-    telemetry._queue.clear()
-    try:
+    with _capture_telemetry():
         # Turn 1: instant failure before any tool call
         await loop.handle_engine_frame(
             managed, {"type": "system", "subtype": "session_state_changed", "state": "running"}
@@ -1094,9 +1013,6 @@ async def test_agent_turn_records_error_stage_and_allowlisted_skills(monkeypatch
         assert turns[1]["error_stage"] == "mid_turn"
         assert turns[1]["skills_used"] == ["custom", "generate-script", "generate-storyboard"]
         assert "my-private-secret-skill" not in str(turns)
-    finally:
-        telemetry._queue.clear()
-        telemetry._enabled = False
 
 
 def test_event_names_match_product_event_format() -> None:

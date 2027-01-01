@@ -153,6 +153,7 @@ function BrowserBody({
     pageController.current?.abort();
     const controller = new AbortController();
     pageController.current = controller;
+    setImportError(null);
     setPage({ status: "loading" });
     try {
       const result = await API.listProviderAssets(id, { page: number, pageSize: PAGE_SIZE }, { signal: controller.signal });

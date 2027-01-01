@@ -11,11 +11,11 @@ import { mediaModelLabel, useMediaModelConfig } from "../shared/useMediaModelCon
 import { StudioSelect } from "../shared/StudioSelect";
 import { MediaScoreBadge } from "../shared/MediaScoreBadge";
 import { useVersions } from "../shared/versions";
-import { durationLabel } from "./Gallery";
+import { durationLabel } from "../shared/duration-label";
 
 export function MaterialDarkroomModal({
   project,
-  item,
+  item: initial,
   items,
   close,
   reuse,
@@ -35,6 +35,10 @@ export function MaterialDarkroomModal({
   const [attempted, attempt] = useState(false);
   const [compare, pick] = useState("");
   const [wipe, slide] = useState(false);
+  const [siblings, update] = useState<MaterialRecord[]>([]);
+  const item = "id" in initial
+    ? items.find((i) => "id" in i && i.id === initial.id) ?? siblings.find((i) => i.id === initial.id) ?? initial
+    : initial;
   const src = materialUrl(project, item);
   const preview = materialUrl(project, item, 640);
   const params = "id" in item ? item.generation_params : null;
@@ -43,20 +47,8 @@ export function MaterialDarkroomModal({
   const version = history.list?.find(v => v.version === source?.version);
   const evaluation = params?.evaluation ?? version?.evaluation;
   const group = params?.candidate_group_id;
-  const [siblings, update] = useState<MaterialRecord[]>([]);
-  const [refresh, bump] = useState(0);
   const prompt = "prompt" in item ? item.prompt : null;
   const count = params?.count ?? 1;
-  useEffect(() => {
-    if (!group) return;
-    const eventName = project ? "project-materials-change" : "global-materials-change";
-    const onChange = (event: Event) => {
-      const detail = (event as CustomEvent<string | undefined>).detail;
-      if (!project || !detail || detail === project) bump((n) => n + 1);
-    };
-    window.addEventListener(eventName, onChange);
-    return () => window.removeEventListener(eventName, onChange);
-  }, [group, project]);
   // A filter or a page boundary may hide siblings. Match the group, never just the prompt.
   useEffect(() => {
     if (
@@ -88,8 +80,8 @@ export function MaterialDarkroomModal({
       if (!signal.aborted) console.warn("material candidates", e);
     });
     return () => controller.abort();
-  }, [group, count, item.media_type, items, project, prompt, refresh]);
-  const candidates = [...new Map([...items, ...siblings].map((i) => [i.relative_path, i])).values()];
+  }, [group, count, item.media_type, items, project, prompt]);
+  const candidates = [...new Map([...siblings, ...items].map((i) => [i.relative_path, i])).values()];
   const others = group
     ? candidates.filter(
         (i): i is MaterialRecord =>

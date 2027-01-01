@@ -105,33 +105,19 @@ def test_rename_and_delete_dry_run_against_real_scripts(tmp_path, monkeypatch):
             {_NAME_NFD: {"description": "existing", "character_sheet": "", "voice_style": "", "reference_image": ""}}
         ),
     )
-    pm.save_script(
-        "demo",
-        {
-            "episode": 1,
-            "title": "第1集",
-            "content_mode": "narration",
-            "video_units": [
-                {"unit_id": "E1U1", "text": "@[Bob] 推门，@[Bob] 回头", "duration_seconds": 8},
-            ],
-        },
-        "episode_1.json",
-    )
-    pm.save_script(
-        "demo",
-        {
-            "episode": 4,
-            "title": "第4集",
-            "content_mode": "narration",
-            "video_units": [
-                {"unit_id": "E4U1", "text": "@[Bob] 离开", "duration_seconds": 8},
-            ],
-        },
-        "episode_4.json",
-    )
+    for episode, text in ((1, "@[Bob] 推门，@[Bob] 回头"), (4, "@[Bob] 离开")):
+        pm.save_script(
+            "demo",
+            {
+                "episode": episode,
+                "title": f"第{episode}集",
+                "content_mode": "narration",
+                "video_units": [{"unit_id": f"E{episode}U1", "text": text, "duration_seconds": 8}],
+            },
+            f"episode_{episode}.json",
+        )
 
     with _client(monkeypatch, pm, characters.router) as client:
-        # Delete dry_run returns per-episode references and preserves asset
         del_dry = client.delete("/api/v1/projects/demo/characters/Bob", params={"dry_run": "true"})
         assert del_dry.status_code == 200, del_dry.text
         assert del_dry.json() == {
@@ -143,7 +129,6 @@ def test_rename_and_delete_dry_run_against_real_scripts(tmp_path, monkeypatch):
         }
         assert "Bob" in pm.load_project("demo")["characters"]
 
-        # Rename dry_run previews without writing
         ren_dry = client.post(
             "/api/v1/projects/demo/characters/Bob/rename",
             json={"new_name": "Alice", "dry_run": True},
@@ -154,7 +139,6 @@ def test_rename_and_delete_dry_run_against_real_scripts(tmp_path, monkeypatch):
         assert ren_dry.json()["references"] == 3
         assert "Bob" in pm.load_project("demo")["characters"]
 
-        # Error mappings: missing (404), NFC/NFD conflict (409), illegal name (400)
         assert (
             client.post("/api/v1/projects/demo/characters/Ghost/rename", json={"new_name": "Alice"}).status_code == 404
         )
@@ -165,7 +149,6 @@ def test_rename_and_delete_dry_run_against_real_scripts(tmp_path, monkeypatch):
             client.post("/api/v1/projects/demo/characters/Bob/rename", json={"new_name": "bad/name"}).status_code == 400
         )
 
-        # Execute rename cascades to project.json and both episode scripts
         ren_exec = client.post(
             "/api/v1/projects/demo/characters/Bob/rename",
             json={"new_name": "Alice"},

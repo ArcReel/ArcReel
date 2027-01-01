@@ -24,7 +24,7 @@ from lib.custom_provider.path_overrides import PathOverrides, effective_path_ove
 from lib.db.models.custom_provider import CustomProviderModel
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.video_runtime.builtin import build_builtin_audio
-from lib.video_runtime.custom_models import automatic_model_spec, resolve_model_row
+from lib.video_runtime.custom_models import automatic_model_spec, resolve_model_row, unique_default_spec
 
 
 @dataclass(frozen=True)
@@ -147,16 +147,11 @@ async def _custom_audio_spec(
         return spec
     if not allow_default_fallback:
         raise ValueError(f"custom audio model not found or disabled: {provider_id}/{selected.model_id}")
-    candidates: list[CustomAudioSpec] = []
-    for default_row in await repo.list_default_models(db_id, "audio"):
-        try:
-            candidate = await _row_audio_spec(session, provider_id, default_row)
-        except ModelDiscontinuedError:
-            continue
-        if candidate is not None:
-            candidates.append(candidate)
-    if len(candidates) == 1:
-        return candidates[0]
+    default = await unique_default_spec(
+        session, provider_id, await repo.list_default_models(db_id, "audio"), _row_audio_spec
+    )
+    if default is not None:
+        return default
     raise ValueError(f"custom model not found: {provider_id}/{selected.model_id}")
 
 

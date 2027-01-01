@@ -1,12 +1,10 @@
-"""Async repository for API Key management."""
-
 from datetime import datetime
 from typing import Any
 
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import select, update
 
-from lib.db.base import DEFAULT_USER_ID, utc_now
+from lib.db.base import DEFAULT_USER_ID, as_utc, utc_now
 from lib.db.models.api_key import ApiKey
 from lib.db.repositories.base import BaseRepository, rowcount
 
@@ -14,7 +12,7 @@ from lib.db.repositories.base import BaseRepository, rowcount
 def _to_iso(dt: datetime | None) -> str | None:
     if dt is None:
         return None
-    return dt.isoformat().replace("+00:00", "Z")
+    return as_utc(dt).isoformat().replace("+00:00", "Z")
 
 
 def _row_to_dict(row: ApiKey) -> dict[str, Any]:
@@ -38,7 +36,6 @@ class ApiKeyRepository(BaseRepository):
         expires_at: datetime | None = None,
         user_id: str = DEFAULT_USER_ID,
     ) -> dict[str, Any]:
-        """Create a new API key record."""
         row = ApiKey(
             name=name,
             key_hash=key_hash,
@@ -95,5 +92,4 @@ class ApiKeyRepository(BaseRepository):
         return rowcount(result) > 0
 
     async def touch_last_used(self, key_hash: str) -> None:
-        """Update last_used_at for the given key hash."""
         await self.session.execute(update(ApiKey).where(ApiKey.key_hash == key_hash).values(last_used_at=utc_now()))

@@ -29,7 +29,6 @@ export interface TaskCancellation {
   cancelling: boolean;
   failed: boolean;
   failureDetail: string | null;
-  cancellingTaskIds: ReadonlySet<string>;
   requestSingle: (taskId: string) => Promise<void>;
   requestAll: (projectName: string) => Promise<void>;
   confirm: () => Promise<void>;
@@ -63,7 +62,6 @@ export function useTaskCancellation(
     setSession((current) => idleSession(current.gen + 1));
   }
   const { gen, request, cancelling, failed, failureDetail } = session;
-  const [cancellingTaskIds, setCancellingTaskIds] = useState<ReadonlySet<string>>(new Set());
   const previewAbort = useRef<AbortController | null>(null);
 
   const updateSession = useCallback((forGen: number, patch: Partial<Omit<ConfirmSession, "gen">>) => {
@@ -135,10 +133,6 @@ export function useTaskCancellation(
   const confirm = useCallback(async () => {
     if (!request) return;
     updateSession(gen, { cancelling: true, failed: false, failureDetail: null });
-    if (request.kind === "single") {
-      const taskId = request.taskId;
-      setCancellingTaskIds((prev) => new Set(prev).add(taskId));
-    }
     try {
       try {
         if (request.kind === "single") await useTasksStore.getState().cancelTask(request.taskId);
@@ -153,14 +147,6 @@ export function useTaskCancellation(
       updateSession(gen, { request: null });
       await onCancelled?.();
     } finally {
-      if (request.kind === "single") {
-        const taskId = request.taskId;
-        setCancellingTaskIds((prev) => {
-          const next = new Set(prev);
-          next.delete(taskId);
-          return next;
-        });
-      }
       updateSession(gen, { cancelling: false });
     }
   }, [request, gen, updateSession, onCancelled]);
@@ -174,7 +160,6 @@ export function useTaskCancellation(
     cancelling,
     failed,
     failureDetail,
-    cancellingTaskIds,
     requestSingle,
     requestAll,
     confirm,

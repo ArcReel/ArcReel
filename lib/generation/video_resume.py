@@ -44,6 +44,18 @@ class ResumeExecutor(Protocol):
     def __call__(self, task: dict[str, Any], *, job_id: str) -> Awaitable[dict[str, Any]]: ...
 
 
+def video_resume_failure(state: VideoResumeState) -> tuple[str, str]:
+    """不可续跑检查点的任务失败信封与调用结算原因。"""
+    if state is VideoResumeState.NO_CHECKPOINT_NO_JOB:
+        code = "restart_lost_no_job_id"
+    elif state is VideoResumeState.CHECKPOINT_WITHOUT_JOB:
+        code = "restart_lost_checkpoint_no_job_id"
+    else:
+        detail = "missing, malformed, or mismatched video submission checkpoint"
+        return encode_failure("execution_identity_unrecoverable", detail=detail), detail
+    return encode_failure(code), code
+
+
 def _task_may_hold_remote_freeze_refs(task: dict[str, Any]) -> bool:
     task_id = task.get("task_id")
     if isinstance(task_id, str) and task_id and has_live_freeze_references(format_freeze_holder_key(task_id)):
@@ -168,20 +180,9 @@ class VideoResumeRunner:
         if task_type in ("video", "reference_video", "free_video"):
             state, checkpoint = classify_video_resume_state(task)
             if state is not VideoResumeState.READY:
-                code = (
-                    "restart_lost_checkpoint_no_job_id"
-                    if state is VideoResumeState.CHECKPOINT_WITHOUT_JOB
-                    else "restart_lost_no_job_id"
-                    if state is VideoResumeState.NO_CHECKPOINT_NO_JOB
-                    else "execution_identity_unrecoverable"
-                )
-                params = (
-                    {"detail": "missing, malformed, or mismatched video submission checkpoint"}
-                    if (code == "execution_identity_unrecoverable")
-                    else {}
-                )
-                await run_noninterruptible_async(self._writes.failed(task_id, encode_failure(code, **params)))
-                await run_noninterruptible_async(self.settle_unresumable_call(task, failure=params.get("detail", code)))
+                failure, detail = video_resume_failure(state)
+                await run_noninterruptible_async(self._writes.failed(task_id, failure))
+                await run_noninterruptible_async(self.settle_unresumable_call(task, failure=detail))
                 await cleanup_video_staging(task)
                 return
 

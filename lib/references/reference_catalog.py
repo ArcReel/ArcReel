@@ -35,8 +35,8 @@ def split_derivative_reference(name: str) -> tuple[str, str]:
     :class:`ReferenceCatalog` 回答。分隔符在两侧的名字里都非法，故首个分隔符即切点，
     多写一个（``甲/乙/丙``）切出的衍生名含非法字符、必然查不到，与写错名字同一出路。
     """
-    base, separator, derivative = name.partition(DERIVATIVE_SEPARATOR)
-    return (base, derivative) if separator else (name, "")
+    base, _, derivative = name.partition(DERIVATIVE_SEPARATOR)
+    return base, derivative
 
 
 def derivative_reference(base_name: str, derivative_name: str) -> str:
@@ -59,7 +59,7 @@ def renamed_reference(name: str, old_name: str, new_name: str) -> str | None:
     if key == target:
         return new_name
     base, derivative = split_derivative_reference(key)
-    if derivative and base == target and not split_derivative_reference(target)[1]:
+    if derivative and base == target:
         return derivative_reference(new_name, derivative)
     return None
 

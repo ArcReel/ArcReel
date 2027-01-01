@@ -281,15 +281,17 @@ class VideoArtifactCommitter:
                     ) from rollback_failures[0]
                 raise
 
-        def _reject(_script_path: Path) -> None:
-            restored = self._versions.reject_current_version(
+        def _reject_current() -> bool:
+            return self._versions.reject_current_version(
                 self._resource_type,
                 self._resource_id,
                 rejected_version=outcome.version,
                 current_file=current_file,
                 on_reject=_restore_manifest_and_thumbnail,
             )
-            if not restored:
+
+        def _reject(_script_path: Path) -> None:
+            if not _reject_current():
                 raise _SelectionChanged("video version selection changed before compensation")
 
         admission_guard = (
@@ -323,15 +325,8 @@ class VideoArtifactCommitter:
                             else:
                                 assets.pop(field, None)
             except _ScriptBindingChanged:
-                restored = self._versions.reject_current_version(
-                    self._resource_type,
-                    self._resource_id,
-                    rejected_version=outcome.version,
-                    current_file=current_file,
-                    on_reject=_restore_manifest_and_thumbnail,
-                )
                 return (
-                    restored
+                    _reject_current()
                     or self._versions.get_current_version(self._resource_type, self._resource_id) != outcome.version
                 )
             except _SelectionChanged:

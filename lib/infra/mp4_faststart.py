@@ -54,7 +54,7 @@ class Mp4Layout:
 
 
 def _read_box_header(handle: BinaryIO, offset: int, file_size: int) -> tuple[bytes, int] | None:
-    """读取 ``offset`` 处的 box 头，返回 (类型, box 总长)；头不完整或长度非法返回 None。"""
+    """读取 ``offset`` 处的 box 头，返回 (类型, box 总长)；成功时游标位于载荷起点，头不完整或长度非法返回 None。"""
     handle.seek(offset)
     header = handle.read(_BOX_HEADER_BYTES)
     if len(header) < _BOX_HEADER_BYTES:
@@ -77,12 +77,6 @@ def _read_box_header(handle: BinaryIO, offset: int, file_size: int) -> tuple[byt
     return box_type, size
 
 
-def _read_major_brand(handle: BinaryIO, offset: int) -> bytes | None:
-    handle.seek(offset + _BOX_HEADER_BYTES)
-    brand = handle.read(4)
-    return brand if len(brand) == 4 else None
-
-
 def read_mp4_layout(path: Path) -> Mp4Layout | None:
     """解析顶层 box，判断 moov 是否在 mdat 之前。
 
@@ -102,8 +96,10 @@ def read_mp4_layout(path: Path) -> Mp4Layout | None:
             if parsed is None:
                 return None
             box_type, size = parsed
-            if index == 0 and box_type == b"ftyp" and size >= _BOX_HEADER_BYTES + 4:
-                major_brand = _read_major_brand(handle, offset)
+            if index == 0 and box_type == b"ftyp":
+                if handle.tell() + 4 > offset + size:
+                    return None
+                major_brand = handle.read(4)
             elif box_type == b"moov" and moov_index is None:
                 moov_index = index
             elif box_type == b"mdat" and mdat_index is None:

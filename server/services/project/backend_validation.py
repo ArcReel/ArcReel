@@ -21,9 +21,9 @@ def validate_backend_value(value: str, field_name: str) -> None:
         BadRequestError: 格式不合法、provider 不在注册表中、为 legacy 名、或 media_type 不匹配。
             字段名只进诊断信息，不进面向使用者的摘要。
     """
-    if "/" not in value:
+    provider_id, _, model_id = value.partition("/")
+    if not model_id.strip():
         raise BadRequestError("invalid_backend_format").with_diagnostic(f"field: {field_name}")
-    provider_id, model_id = value.split("/", 1)
     if provider_id not in PROVIDER_REGISTRY and not provider_id.startswith("custom-"):
         raise BadRequestError("unknown_provider", value=provider_id).with_diagnostic(f"field: {field_name}")
     expected_media_type = MODEL_SETTING_MEDIA_TYPES.get(field_name)

@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 from server.services.project.coalesce import RequestCoalescer
 
 
@@ -34,7 +36,8 @@ async def test_cancelled_client_and_failed_round_leave_fresh_waiter_and_retry():
     waiter = asyncio.create_task(reads.run("plan", compute))
     kept = asyncio.create_task(reads.run("plan", compute))
     abandoned.cancel()
-    await asyncio.gather(abandoned, return_exceptions=True)
+    with pytest.raises(asyncio.CancelledError):
+        await abandoned
     version = 2
     release.set()
     assert await asyncio.gather(waiter, kept) == [2, 2]

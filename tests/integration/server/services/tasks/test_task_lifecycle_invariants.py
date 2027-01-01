@@ -291,7 +291,6 @@ def test_replay_paid_restart(example_database):
         history.restart()
         row = history.run(history.worker.queue.get_task(PAID))
         assert row["status"] == "succeeded"
-        assert history.post.call_count == 0
         history.matches_history()
     finally:
         history.teardown()

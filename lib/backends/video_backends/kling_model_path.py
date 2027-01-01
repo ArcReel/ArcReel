@@ -37,8 +37,6 @@ from lib.backends.backend_runtime import (
     ProviderJobIdPersistenceMixin,
     download_resumable_video,
     read_video_images,
-    recording_poll,
-    resume_expiry_gate,
 )
 from lib.backends.external_image_inputs import (
     ExternalImageUrlSession,
@@ -61,6 +59,7 @@ from lib.backends.kling_shared import (
 )
 from lib.backends.providers import PROVIDER_KLING
 from lib.backends.transport_layer import TransportLayer
+from lib.backends.video_backends.drafts import upgrade_poll_request
 from lib.backends.video_backends.metering import video_upgrade_usage, video_usage
 from lib.backends.video_backends.name_family import EntryBoundCapabilities, capability_names
 from lib.backends.video_capabilities import (
@@ -114,9 +113,13 @@ def _has_image(value: object) -> bool:
     return value is not None
 
 
-def _resolve_resolution(model: str, requested: str | None, *, entry: CatalogEntry | EllipsisType | None = ...) -> str:
-    if resolution := (requested or "").strip():
+def _resolve_resolution(
+    model: str, request: VideoGenerationRequest, *, entry: CatalogEntry | EllipsisType | None
+) -> str:
+    if resolution := (request.resolution or "").strip():
         return resolution.lower()
+    if request.draft:
+        return _KLING_45_DRAFT_PROTOCOL.draft_resolutions[0]
     resolved_entry = catalog.find_entry(model, media_type="video") if isinstance(entry, EllipsisType) else entry
     facts = entry_video_facts(resolved_entry)
     supported = [value.strip().lower() for value in facts.resolutions if value.strip()]
@@ -227,11 +230,7 @@ class KlingModelPathVideoBackend(
         分辨率取实际下发的 ``settings.resolution``，成片固定有声；结算的输出秒数取
         ``usage.output_duration``，缺失时取下发的时长。
         """
-        resolved = (
-            "480p"
-            if request.draft and not (request.resolution or "").strip()
-            else _resolve_resolution(model, request.resolution, entry=entry)
-        )
+        resolved = _resolve_resolution(model, request, entry=entry)
         return video_usage(
             request,
             result,
@@ -284,11 +283,7 @@ class KlingModelPathVideoBackend(
         ):
             raise VideoCapabilityError("video_audio_switch_not_supported", provider=self.name, model=self._model)
 
-        resolved_res = (
-            "480p"
-            if request.draft and not (request.resolution or "").strip()
-            else _resolve_resolution(self._model, request.resolution, entry=self._request_entry(self._model))
-        )
+        resolved_res = _resolve_resolution(self._model, request, entry=self._request_entry(self._model))
         settings: dict = {
             "resolution": resolved_res,
             "duration": int(request.duration_seconds),
@@ -387,7 +382,7 @@ class KlingModelPathVideoBackend(
                 await self._persist_provider_job_id(
                     request, encode_job_id(task_id), provider=PROVIDER_KLING, endpoint=self._base_url
                 )
-                return await self._poll_and_build(client, task_id, request)
+                return await self._poll_and_build(client, task_id, request, url_session=url_session)
 
     async def upgrade_draft(self, request: VideoDraftUpgradeRequest) -> VideoGenerationResult:
         """调用 Kling 4.5 ``POST /draft-to-video/{model}`` 将 480p 样片转为 1080p 正片。"""
@@ -408,23 +403,7 @@ class KlingModelPathVideoBackend(
             "settings": {"resolution": target_res},
         }
         logger.info("调用 Kling 样片转正片 API path=%s resolution=%s", path, target_res)
-        poll_request = VideoGenerationRequest(
-            prompt="",
-            output_path=request.output_path,
-            aspect_ratio=request.aspect_ratio,
-            duration_seconds=request.duration_seconds,
-            resolution=target_res,
-            generate_audio=request.generate_audio,
-            poll_timeout_seconds=request.poll_timeout_seconds,
-            project_name=request.project_name,
-            task_id=request.task_id,
-            on_provider_resubmit_unsafe=request.on_provider_resubmit_unsafe,
-            on_provider_response=request.on_provider_response,
-            execution_endpoint=request.execution_endpoint,
-            submitted_base_url=request.submitted_base_url,
-            service_tier=request.service_tier,
-            billed_audio=True,
-        )
+        poll_request = upgrade_poll_request(request, target_res, billed_audio=True)
         async with artifact_http_client(timeout=self._http_timeout, transport_layer=self._transport_layer) as client:
             try:
                 task_id = await self._submit_task(client, path, payload, poll_request)
@@ -461,27 +440,25 @@ class KlingModelPathVideoBackend(
         request: VideoGenerationRequest,
         *,
         resume_job_id: str | None = None,
+        url_session: ExternalImageUrlSession | None = None,
         capture_draft: bool = True,
     ) -> VideoGenerationResult:
         base_url = (request.submitted_base_url or self._base_url).rstrip("/")
-        gated_poll = resume_expiry_gate(
-            recording_poll(lambda: self._query_task(client, task_id, base_url=base_url), request),
-            resume_job_id=resume_job_id,
-            provider=PROVIDER_KLING,
-        )
-        final = await self._poll_until_terminal(gated_poll, max_wait=request.poll_timeout_seconds)
 
+        final = await self._poll_until_terminal(
+            lambda: self._query_task(client, task_id, base_url=base_url),
+            request=request,
+            resume_job_id=resume_job_id,
+            url_session=url_session,
+            max_wait=request.poll_timeout_seconds,
+        )
         download_url = extract_kling_model_path_video_url(final)
         await download_resumable_video(download_url, request.output_path, label="Kling")
         logger.info("Kling 视频下载完成: %s", request.output_path)
 
         billed_seconds = kling_model_path_output_duration(final)
         entry = self._request_entry(self._model)
-        resolved_res = (
-            "480p"
-            if request.draft and not (request.resolution or "").strip()
-            else _resolve_resolution(self._model, request.resolution, entry=entry)
-        )
+        resolved_res = _resolve_resolution(self._model, request, entry=entry)
         draft_output = (
             extract_kling_model_path_draft_output(final, resolution=resolved_res)
             if capture_draft

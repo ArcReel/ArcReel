@@ -186,7 +186,7 @@ class TestCappedBody:
 
     async def test_rejects_declared_content_length_over_limit(self, tmp_path: Path):
         output = tmp_path / "a.mp4"
-        response = httpx2.Response(200, headers={"Content-Length": "101"}, content=b"x" * 101)
+        response = httpx2.Response(200, headers={"Content-Length": "101"}, content=b"x")
         with pytest.raises(ArtifactTooLargeError):
             await self._stream_to(response, output, max_bytes=100)
         assert not output.exists()

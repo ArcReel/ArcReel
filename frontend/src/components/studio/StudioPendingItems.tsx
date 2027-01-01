@@ -1,3 +1,4 @@
+import { episodePosition } from "@/utils/episode-display";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown } from "lucide-react";
@@ -15,8 +16,9 @@ function PendingRow({ item, close }: { item: PendingItem; close?: () => void }) 
   const { t } = useTranslation("dashboard");
   const { openFocus } = useStudio();
   const { target } = item;
+  const episodes = useStudioProject()?.episodes ?? [];
   const subject = target.kind === "asset" ? target.asset_id
-    : "episode_id" in target ? t("studio_episode_number", { episode: target.episode_id }) : "";
+    : "episode_id" in target ? t("studio_episode_number", { episode: episodePosition(episodes, target.episode_id) ?? target.episode_id }) : "";
   return (
     <button
       type="button"

@@ -23,7 +23,8 @@ import { useShotOrder } from "./ShotFilmstripDock";
 import { TargetCatalog, useVideoOutput } from "../shared/TargetOverrideControls";
 import { MediaSpecControl, ShotCountSelect, type MediaSpecProps } from "./MediaSpecControl";
 import { Button } from "@/components/ui/button";
-import { RichPromptEditor } from "./RichPromptEditor";
+import { safeLocalStorageGet, safeLocalStorageSet } from "@/utils/storage";
+import { RichPromptEditor, type RichPromptEditorProps } from "./RichPromptEditor";
 import { ShotReferencePromptEditor } from "./ShotReferencePromptEditor";
 import {
   buildMentionLookup,
@@ -71,19 +72,7 @@ import { ShotStaleBanner } from "./ShotStaleBanner";
 const VIDEO_DRAFT_MODE_STORAGE_KEY = "arcreel.video_draft_mode";
 
 function readVideoDraftMode(): "final" | "draft" {
-  try {
-    return window.localStorage.getItem(VIDEO_DRAFT_MODE_STORAGE_KEY) === "draft" ? "draft" : "final";
-  } catch {
-    return "final";
-  }
-}
-
-function writeVideoDraftMode(mode: "final" | "draft"): void {
-  try {
-    window.localStorage.setItem(VIDEO_DRAFT_MODE_STORAGE_KEY, mode);
-  } catch {
-    // ignore storage errors in private mode
-  }
+  return safeLocalStorageGet(VIDEO_DRAFT_MODE_STORAGE_KEY) === "draft" ? "draft" : "final";
 }
 
 function useCurrentShot(inlineId?: string) {
@@ -383,7 +372,8 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
                     <div className="grid gap-2">
                       <span className="text-sm font-medium">{t("script_video_prompt")}</span>
                       <RichPromptEditor value={value.video_prompt ?? ""} onChange={(next) => patch({ video_prompt: next || null })}
-                        lookup={lookup} characterOptions={characterOptions} enableMentions={false} projectName={target.project}
+                        lookup={lookup} characterOptions={characterOptions} enableMentions={false}
+                        enableSpeech={read.kind !== "segments"} projectName={target.project}
                         placeholder={t("script_video_prompt")} ariaLabel={t("script_video_prompt")} disabled={readOnly || pending} compact />
                     </div>
                   )}
@@ -404,7 +394,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
             {narration}
           </div>
         ) : (
-          <StoryboardFields key={shotDraftKey(target)} file={target.file} narration={narration}
+          <StoryboardFields key={shotDraftKey(target)} file={target.file} narration={narration} lookup={lookup} characterOptions={characterOptions}
             {...fields}
             {...modelMeta}
             shot={shot}
@@ -452,8 +442,8 @@ type ModelProps = {
 };
 
 function StoryboardFields({
-  file, narration, kind, value, patch, disabled, caps, shot, dirty, storyboardDirty, videoReady, statusFailed, onRefreshStatus, ...modelMeta
-}: EditorProps & ModelProps & {
+  file, narration, lookup, characterOptions, kind, value, patch, disabled, caps, shot, dirty, storyboardDirty, videoReady, statusFailed, onRefreshStatus, ...modelMeta
+}: EditorProps & ModelProps & Pick<RichPromptEditorProps, "lookup" | "characterOptions"> & {
   file: string;
   narration: ReactNode;
   storyboardDirty: boolean;
@@ -472,15 +462,6 @@ function StoryboardFields({
   const defaultImage = extraIds.length
     ? defaultMediaModel("image", modelMeta.project, modelMeta.settings, false, true) : modelMeta.defaultImage;
   const dock = { ...modelMeta, defaultImage, value, patch, shot, disabled, videoReady, caps };
-  const lookup = useMemo(() => buildMentionLookup(modelMeta.project), [modelMeta.project]);
-  const characterOptions = useMemo(
-    () =>
-      Object.entries(modelMeta.project?.characters ?? {}).map(([name, asset]) => ({
-        name,
-        imagePath: asset.character_sheet ?? null,
-      })),
-    [modelMeta.project?.characters],
-  );
   const bodyText = value[body] ?? "";
   const hasInlineDialogue = promptHasCharacterSpeech(value.video_prompt);
   const hasSceneVoiceover = hasSpokenText(value.voiceover ?? "");
@@ -775,7 +756,7 @@ function VideoCard({ children, inline, file, kind, speech, ...dock }: DockProps 
     setUpgradeSelected(next === "upgrade");
     if (next !== "upgrade") {
       setPreference(next);
-      writeVideoDraftMode(next);
+      safeLocalStorageSet(VIDEO_DRAFT_MODE_STORAGE_KEY, next);
     }
   };
   const output = useVideoOutput({

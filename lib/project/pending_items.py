@@ -39,7 +39,7 @@ class PendingItemsReader(ProjectSummaryService):
         timelines = EditTimelineStore(self.pm, name)
         items: list[PendingItem] = []
         with resolver.batch_inspect():
-            for asset_type, sheets in self._asset_sheets(path, project, [], resolver).items():
+            for asset_type, sheets in self._asset_sheets(project, [], resolver).items():
                 items.extend(
                     PendingItem(
                         stage="assets",

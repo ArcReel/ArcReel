@@ -37,14 +37,10 @@ export interface OptimisticHandle {
   rollback: () => void;
 }
 
-type Target =
-  | { kind: "resource"; resourceKind: ResourceKind; resourceId: string }
-  | { kind: "script"; scriptFile: string };
-
 type Mark = {
   projectName: string;
-  taskType: string;
-  target: Target;
+  resourceKind: ResourceKind;
+  resourceId: string;
 } & (
   | { phase: "inflight" }
   | { phase: "awaiting_server"; pendingIds: string[]; conflict: boolean }
@@ -52,7 +48,7 @@ type Mark = {
 
 interface Lease {
   retainCount: number;
-  projectName: string;
+  projectName: string | null;
   status: "pending" | "resolved" | "missing";
 }
 
@@ -80,11 +76,10 @@ interface TasksState extends TaskRows {
   refreshScope: TasksRefreshScope | null;
   setRefreshScope: (scope: TasksRefreshScope | null) => void;
   refreshTasks: () => Promise<void>;
-  retainTask: (projectName: string, taskId: string) => () => void;
+  retainTask: (projectName: string | null, taskId: string) => () => void;
   cancelTask: (id: string) => Promise<void>;
   retryDownload: (id: string) => Promise<void>;
-  beginOptimisticActive: (project: string, kind: ResourceKind, id: string, taskType: string) => OptimisticHandle;
-  beginOptimisticActiveForScriptFile: (project: string, taskType: string, file: string) => OptimisticHandle;
+  beginOptimisticActive: (project: string, kind: ResourceKind, id: string) => OptimisticHandle;
 }
 
 export const defaultTaskStats: TaskStats = {
@@ -129,40 +124,19 @@ function taskVisibilityPhase(status: TaskStatus): "active" | TaskStatus {
   return isActiveStatus(status) ? "active" : status;
 }
 
-function assetMatchesReferenced(resourceId: string, referencedAssets: ReadonlySet<string>): boolean {
-  if (referencedAssets.has(resourceId)) return true;
-  const owner = resourceId.split("/", 1)[0];
-  return owner !== resourceId && referencedAssets.has(owner);
-}
-
 export function selectWorkflowEpisodeTaskSignal(
   s: TaskRows,
   projectName: string,
   episode: number | null,
-  options?: {
-    referencedAssets?: ReadonlySet<string> | null;
-    scriptFile?: string | null;
-  },
 ): string {
   const seen = new Set<string>();
   const parts: string[] = [];
-  const referencedAssets = options?.referencedAssets ?? null;
-  const targetScriptFile = options?.scriptFile ? stripScriptsPrefix(options.scriptFile) : null;
   for (const task of [...selectRecentTasks(s), ...selectActiveTasks(s)]) {
     if (task.project_name !== projectName || seen.has(task.task_id)) continue;
     seen.add(task.task_id);
-    if (episode !== null) {
-      const kind = taskResourceKind(task);
-      if (ASSET_TASK_KINDS.has(kind)) {
-        if (referencedAssets && !assetMatchesReferenced(task.resource_id, referencedAssets)) continue;
-      } else {
-        const taskEp = taskEpisodeNumber(task);
-        const matchesScript =
-          targetScriptFile !== null &&
-          task.script_file !== null &&
-          stripScriptsPrefix(task.script_file) === targetScriptFile;
-        if (!matchesScript && taskEp !== null && taskEp !== episode) continue;
-      }
+    if (episode !== null && !ASSET_TASK_KINDS.has(taskResourceKind(task))) {
+      const taskEp = taskEpisodeNumber(task);
+      if (taskEp !== null && taskEp !== episode) continue;
     }
     parts.push(`${task.task_id}:${taskVisibilityPhase(task.status)}`);
   }
@@ -390,7 +364,7 @@ export const useTasksStore = create<TasksState>((set, get) => {
   async function lookupPending(projectName: string | null, seenRows: TaskItem[], epoch: number) {
     const seen = new Set(seenRows.map((row) => row.task_id));
     const ids = new Set<string>();
-    const inScope = (project: string) => projectName === null || project === projectName;
+    const inScope = (project: string | null) => projectName === null || project === projectName;
     const { tracked, optimisticMarks } = get();
     for (const [id, lease] of tracked) {
       if (lease.status === "pending" && inScope(lease.projectName) && !seen.has(id)) ids.add(id);
@@ -503,9 +477,9 @@ export const useTasksStore = create<TasksState>((set, get) => {
     return flight;
   }
 
-  function begin(projectName: string, taskType: string, target: Target): OptimisticHandle {
+  function beginOptimisticActive(projectName: string, resourceKind: ResourceKind, resourceId: string): OptimisticHandle {
     const key = ++markSeq;
-    const mark: Mark = { projectName, taskType, target, phase: "inflight" };
+    const mark: Mark = { projectName, resourceKind, resourceId, phase: "inflight" };
     set({ optimisticMarks: new Map(get().optimisticMarks).set(key, mark) });
     function settle(ids: string[], receipt?: "conflict") {
       if (get().optimisticMarks.get(key) !== mark) return;
@@ -566,10 +540,7 @@ export const useTasksStore = create<TasksState>((set, get) => {
       const { task } = await API.retryTaskDownload(id);
       if (epoch === generation) applyRows([task]);
     },
-    beginOptimisticActive: (project, resourceKind, resourceId, type) =>
-      begin(project, type, { kind: "resource", resourceKind, resourceId }),
-    beginOptimisticActiveForScriptFile: (project, type, file) =>
-      begin(project, type, { kind: "script", scriptFile: stripScriptsPrefix(file) }),
+    beginOptimisticActive,
   };
 });
 
@@ -578,7 +549,7 @@ export function isActiveStatus(status: TaskStatus): boolean {
 }
 
 export function selectNeedsFastPolling(s: TasksState): boolean {
-  const inScope = (project: string) => s.refreshScope && (!s.refreshScope.projectName || s.refreshScope.projectName === project);
+  const inScope = (project: string | null) => s.refreshScope && (!s.refreshScope.projectName || s.refreshScope.projectName === project);
   return !s.connected || s.stats.running + s.stats.queued > 0 || s.activeTaskIds.size > 0 ||
     [...s.tracked.values()].some((lease) => lease.status === "pending" && inScope(lease.projectName)) ||
     [...s.optimisticMarks.values()].some((mark) => inScope(mark.projectName));
@@ -614,33 +585,14 @@ export function selectActiveResourceIds(
   const ids = new Set(selectActiveTasks(s).filter((row) =>
     row.project_name === projectName && taskResourceKind(row) === taskType,
   ).map((row) => row.resource_id));
-  for (const { target, projectName: project } of s.optimisticMarks.values()) {
-    if (project === projectName && target.kind === "resource" && target.resourceKind === taskType) ids.add(target.resourceId);
+  for (const mark of s.optimisticMarks.values()) {
+    if (mark.projectName === projectName && mark.resourceKind === taskType) ids.add(mark.resourceId);
   }
   return ids;
 }
 
 export function isResourceBusy(kind: ResourceKind, projectName: string, resourceId: string): boolean {
   return selectActiveResourceIds(useTasksStore.getState(), kind, projectName).has(resourceId);
-}
-
-export function selectHasActiveTaskForScriptFile(
-  s: TaskRows, taskType: string, scriptFile: string, projectName: string,
-): boolean {
-  const normalized = stripScriptsPrefix(scriptFile);
-  return selectActiveTasks(s).some((row) => row.project_name === projectName && row.task_type === taskType &&
-    row.script_file && stripScriptsPrefix(row.script_file) === normalized) ||
-    [...s.optimisticMarks.values()].some((mark) => mark.projectName === projectName && mark.taskType === taskType &&
-      mark.target.kind === "script" && mark.target.scriptFile === normalized);
-}
-
-export function isScriptFileBusy(
-  taskType: string,
-  scriptFile: string | undefined | null,
-  projectName: string | undefined | null,
-): boolean {
-  if (!scriptFile || !projectName) return false;
-  return selectHasActiveTaskForScriptFile(useTasksStore.getState(), taskType, scriptFile, projectName);
 }
 
 const EMPTY_ACTIVE_IDS: Set<string> = new Set();

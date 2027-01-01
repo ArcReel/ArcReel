@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.sse import ServerSentEvent
 
 from server.agent_runtime.driver import DriverRegistry
-from server.agent_runtime.event_log import EventLogService, EventLogStore
+from server.agent_runtime.event_log import EventLogStore
 from server.agent_runtime.models import Heartbeat, LiveMessage, SessionState, SubscriptionReady, turn_outcome
 from server.agent_runtime.service import AssistantService
 from server.agent_runtime.session_store import SessionMetaStore
@@ -86,7 +86,6 @@ async def entry_service(bound_db_factory, tmp_path):
     await meta_store.update_status(SESSION_ID, "running")
 
     service = AssistantService(project_root=tmp_path, meta_store=meta_store, event_log_store=store)
-    service.event_log = EventLogService(store)
     return service, store
 
 

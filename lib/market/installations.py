@@ -4,8 +4,6 @@
 条目已从索引移除一律为 ``unavailable``。本地修改轴只比对当前定义摘要与安装摘要。两轴互不影响。
 """
 
-import hashlib
-import json
 from collections.abc import Mapping
 from enum import StrEnum
 from typing import Any, NamedTuple
@@ -24,6 +22,7 @@ from lib.db.models.market_installation import MarketInstallation
 from lib.db.models.market_source import MarketSource
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.infra.api_errors import ConflictError, NotFoundError
+from lib.infra.content_digest import canonical_json_digest
 
 from .entries import snapshot_entries
 
@@ -41,9 +40,7 @@ class InstallationStatus(NamedTuple):
 
 def definition_digest(definition: Mapping[str, Any]) -> str:
     """安装记录与本地修改判定共用的摘要：键排序、紧凑分隔符、不转义 Unicode 的 UTF-8 JSON。"""
-    return hashlib.sha256(
-        json.dumps(definition, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
-    ).hexdigest()
+    return canonical_json_digest(definition, allow_nan=False)
 
 
 def available_entries(source: MarketSource | None) -> dict[str, MarketIndexEntry]:

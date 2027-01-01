@@ -22,13 +22,16 @@ from lib.db.base import Base
 from lib.db.models.api_call import ApiCall
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
-from lib.db.repositories.usage_repo import AgentModelCall, SettlementInput, UsageRepository
+from lib.db.repositories.usage_repo import SettlementInput, UsageRepository
 from lib.generation.batch_admission import BatchAdmission
+from lib.generation.video_request_facts import VideoRequestCostFacts, VideoRequestFacts
 from server.services.admission.cost_estimation import (
     VideoPriceSource,
+    quote_video_request,
     quote_video_request_from_price,
     resolve_provider_billing_mode,
 )
+from tests.integration.lib.billing.factories import agent_call
 
 
 async def _make_db(tmp_path: Path):
@@ -196,48 +199,21 @@ async def test_dual_plane_start_call_snapshot_and_summary_across_media_and_agent
             )
             await ledger.settle_interrupted_calls(taskless_started_before=datetime.now(UTC) + timedelta(minutes=1))
 
-            await ledger.record_agent_turn(
-                project_name="demo",
-                session_id="sess-1",
-                prompt="hello",
-                user_id="default",
-                provider="ark-agent-plan",
-                pricing=source.pricing,
-                status=CallStatus.SUCCESS,
-                billing_mode="subscription",
-                calls=[
-                    AgentModelCall(
-                        model="doubao-seed-evolving",
-                        requests=(Usage(quantities=token_usage(input_tokens=500, output_tokens=200)),),
-                        input_tokens=500,
-                        output_tokens=200,
-                        cache_read_tokens=0,
-                        cache_write_5m_tokens=0,
-                        cache_write_1h_tokens=0,
-                    )
-                ],
-            )
-            await ledger.record_agent_turn(
-                project_name="demo",
-                session_id="sess-1-cancelled",
-                prompt="stop",
-                user_id="default",
-                provider="ark-agent-plan",
-                pricing=source.pricing,
-                status=CallStatus.CANCELLED,
-                billing_mode="subscription",
-                calls=[
-                    AgentModelCall(
-                        model="doubao-seed-evolving",
-                        requests=(Usage(quantities=token_usage(input_tokens=300, output_tokens=100)),),
-                        input_tokens=300,
-                        output_tokens=100,
-                        cache_read_tokens=0,
-                        cache_write_5m_tokens=0,
-                        cache_write_1h_tokens=0,
-                    )
-                ],
-            )
+            for session_id, prompt, status, inputs, outputs in (
+                ("sess-1", "hello", CallStatus.SUCCESS, 500, 200),
+                ("sess-1-cancelled", "stop", CallStatus.CANCELLED, 300, 100),
+            ):
+                await ledger.record_agent_turn(
+                    project_name="demo",
+                    session_id=session_id,
+                    prompt=prompt,
+                    user_id="default",
+                    provider="ark-agent-plan",
+                    pricing=source.pricing,
+                    status=status,
+                    billing_mode="subscription",
+                    calls=[agent_call("doubao-seed-evolving", input_tokens=inputs, output_tokens=outputs)],
+                )
             await db.commit()
 
             by_id = {row.id: row for row in (await db.execute(select(ApiCall))).scalars().all()}
@@ -289,42 +265,12 @@ async def test_dual_plane_start_call_snapshot_and_summary_across_media_and_agent
         await engine.dispose()
 
 
-async def test_video_quote_and_batch_admission_recognize_subscription_plane(session_factory) -> None:
-    from lib.custom_provider.metering import CustomPriceSource
-    from lib.db.repositories.custom_provider_repo import CustomModelPricing
-    from lib.generation.batch_admission import DURATION_CONFIRMATION_CODE, UnitAdmissionTicket
-    from lib.generation.generation_result import (
-        GenerationAction,
-        GenerationProblem,
-        GenerationSelectionMode,
-    )
-    from lib.generation.video_request_facts import VideoRequestCostFacts, VideoRequestFacts
-    from server.services.admission.video_quote import quote_sheet
-
-    async with session_factory() as db:
-        cp = await CustomProviderRepository(db).create_provider(
-            display_name="Plan",
-            discovery_format="openai",
-            base_url="https://relay.example",
-            api_key="fixture",
-            billing_mode="subscription",
-            models=[
-                {
-                    "model_id": "sora-2-pro",
-                    "display_name": "Video",
-                    "endpoint": "openai-video",
-                    "is_default": True,
-                    "is_enabled": True,
-                    "entry_binding": "openai/sora-2-pro",
-                }
-            ],
-        )
-        await db.commit()
+def _video_facts(provider_id: str, model_id: str) -> VideoRequestCostFacts:
     req_facts = VideoRequestFacts(
         route="storyboard",
         generation_type="i2v",
-        provider_id=f"custom-{cp.id}",
-        model_id="sora-2-pro",
+        provider_id=provider_id,
+        model_id=model_id,
         resolution="720p",
         supported_durations=(4, 8),
         allowed_durations=(4, 8),
@@ -341,18 +287,45 @@ async def test_video_quote_and_batch_admission_recognize_subscription_plane(sess
         max_reference_audio_count=None,
         reference_audio_per_image=False,
     )
-    facts = VideoRequestCostFacts(
+    return VideoRequestCostFacts(
         request_facts=req_facts,
         duration_seconds=4,
         aspect_ratio="16:9",
         has_first_frame=True,
     )
-    sub_source = VideoPriceSource(
-        custom=CustomPriceSource(CustomModelPricing(entry_binding="openai/sora-2-pro")),
-        provider_multiplier=1.0,
-        billing_mode="subscription",
+
+
+async def test_video_quote_and_batch_admission_recognize_subscription_plane(session_factory) -> None:
+    from lib.generation.batch_admission import DURATION_CONFIRMATION_CODE, UnitAdmissionTicket
+    from lib.generation.generation_result import (
+        GenerationAction,
+        GenerationProblem,
+        GenerationSelectionMode,
     )
-    quote = quote_video_request_from_price(facts, sub_source)
+    from server.services.admission.video_quote import quote_sheet
+
+    async with session_factory() as db:
+        cp = await CustomProviderRepository(db).create_provider(
+            display_name="Plan",
+            discovery_format="openai",
+            base_url="https://relay.example",
+            api_key="fixture",
+            billing_mode="subscription",
+            models=[
+                {
+                    "model_id": "plan-video-alias",
+                    "display_name": "Video",
+                    "endpoint": "openai-video",
+                    "is_default": True,
+                    "is_enabled": True,
+                    "entry_binding": "openai/sora-2-pro",
+                }
+            ],
+        )
+        await db.commit()
+    facts = _video_facts(f"custom-{cp.id}", "plan-video-alias")
+    quote = await quote_video_request(facts, session_factory)
+    assert quote is not None
     assert quote.billing_mode == "subscription"
     assert quote.amount is None
     assert quote.unpriced_reason is None
@@ -463,7 +436,6 @@ async def test_official_anthropic_submodel_fallback_uses_reported_model_pricing(
         assert runtime_source.pricing.entry_binding_for("claude-haiku-4-5-20251001") is None
 
         repo = UsageRepository(db)
-        usage = (Usage(quantities=token_usage(input_tokens=1_000_000, output_tokens=0)),)
         ids = await repo.record_agent_turn(
             project_name="demo",
             session_id="sess-submodel",
@@ -472,26 +444,7 @@ async def test_official_anthropic_submodel_fallback_uses_reported_model_pricing(
             provider="anthropic",
             pricing=runtime_source.pricing,
             status=CallStatus.SUCCESS,
-            calls=[
-                AgentModelCall(
-                    model="claude-sonnet-4-6",
-                    requests=usage,
-                    input_tokens=1_000_000,
-                    output_tokens=0,
-                    cache_read_tokens=0,
-                    cache_write_5m_tokens=0,
-                    cache_write_1h_tokens=0,
-                ),
-                AgentModelCall(
-                    model="claude-haiku-4-5-20251001",
-                    requests=usage,
-                    input_tokens=1_000_000,
-                    output_tokens=0,
-                    cache_read_tokens=0,
-                    cache_write_5m_tokens=0,
-                    cache_write_1h_tokens=0,
-                ),
-            ],
+            calls=[agent_call("claude-sonnet-4-6"), agent_call("claude-haiku-4-5-20251001")],
             billing_mode=billing_mode,
         )
         sonnet_row = await db.get(ApiCall, ids[0])
@@ -547,7 +500,6 @@ async def test_primary_model_catalog_alias_keeps_frozen_binding_and_multiplier(s
         )
 
         repo = UsageRepository(db)
-        usage = (Usage(quantities=token_usage(input_tokens=1_000_000, output_tokens=0)),)
         ids = await repo.record_agent_turn(
             project_name="demo",
             session_id="sess-alias",
@@ -556,17 +508,7 @@ async def test_primary_model_catalog_alias_keeps_frozen_binding_and_multiplier(s
             provider=f"custom-{cp.id}",
             pricing=runtime_source.pricing,
             status=CallStatus.SUCCESS,
-            calls=[
-                AgentModelCall(
-                    model="claude-haiku-4-5-20251001",
-                    requests=usage,
-                    input_tokens=1_000_000,
-                    output_tokens=0,
-                    cache_read_tokens=0,
-                    cache_write_5m_tokens=0,
-                    cache_write_1h_tokens=0,
-                )
-            ],
+            calls=[agent_call("claude-haiku-4-5-20251001")],
             billing_mode="metered",
         )
         row = await db.get(ApiCall, ids[0])
@@ -602,8 +544,6 @@ def test_agent_pricing_separates_model_name_alias_identity_from_explicit_entry_b
 
 @pytest.mark.parametrize("model_multiplier", [2.5, 0.0])
 def test_builtin_subscription_video_quote_excludes_model_multiplier(model_multiplier):
-    from lib.generation.video_request_facts import VideoRequestCostFacts, VideoRequestFacts
-
     model = catalog.UserAddedModel(
         "openai",
         "sub-video-alias",
@@ -614,33 +554,7 @@ def test_builtin_subscription_video_quote_excludes_model_multiplier(model_multip
     )
     catalog.install_user_added_models([model])
     try:
-        req_facts = VideoRequestFacts(
-            route="storyboard",
-            generation_type="i2v",
-            provider_id="openai",
-            model_id=model.model_id,
-            resolution="720p",
-            supported_durations=(4, 8),
-            allowed_durations=(4, 8),
-            excluded_durations=(),
-            duration_endpoint_fixed=False,
-            requested_generate_audio=False,
-            generate_audio=False,
-            has_audio_track=False,
-            audio_switch_controllable=False,
-            max_reference_images=None,
-            text_to_video=True,
-            first_frame=True,
-            voice_consistency="none",
-            max_reference_audio_count=None,
-            reference_audio_per_image=False,
-        )
-        facts = VideoRequestCostFacts(
-            request_facts=req_facts,
-            duration_seconds=4,
-            aspect_ratio="16:9",
-            has_first_frame=True,
-        )
+        facts = _video_facts("openai", model.model_id)
         baseline = quote_video_request_from_price(
             facts, VideoPriceSource(custom=None, provider_multiplier=1.0, billing_mode="metered")
         )

@@ -86,7 +86,7 @@ export function ProviderSection() {
     <DetailPane><ProviderDetailSkeleton /></DetailPane>
   ) : creating ? (
     <CustomProviderForm
-      key={JSON.stringify([active, endpoint, baseUrl, sponsor?.id])}
+      key={JSON.stringify([active, endpoint, baseUrl, sponsorId])}
       initialBaseUrl={baseUrl}
       initialEndpoint={endpoint}
       sponsor={sponsor}

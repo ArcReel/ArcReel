@@ -25,7 +25,7 @@ async def _fixed_projection(_task) -> str:
     return "test"
 
 
-async def test_failed_task_does_not_attribute_provider_error_to_blocked_dependents(worker_db, monkeypatch):
+async def test_failed_task_does_not_attribute_provider_error_to_blocked_dependents(bound_db_factory, monkeypatch):
     from collections import deque
 
     from lib.custom_provider.comfyui.artifacts import terminal_failure
@@ -33,8 +33,8 @@ async def test_failed_task_does_not_attribute_provider_error_to_blocked_dependen
 
     monkeypatch.setattr(telemetry, "_enabled", True)
     monkeypatch.setattr(telemetry, "_queue", deque())
-    await seed_running_task(worker_db, "first", provider_id="custom-1", provider_job_id="private-job")
-    await seed_running_task(worker_db, "next", status="queued", resource_id="E1S02", dependency_task_id="first")
+    await seed_running_task(bound_db_factory, "first", provider_id="custom-1", provider_job_id="private-job")
+    await seed_running_task(bound_db_factory, "next", status="queued", resource_id="E1S02", dependency_task_id="first")
 
     async def execute(_task, *, claimed_provider_id):
         error = {
@@ -46,7 +46,7 @@ async def test_failed_task_does_not_attribute_provider_error_to_blocked_dependen
         assert failure
         raise failure
 
-    queue = db_queue(worker_db)
+    queue = db_queue(bound_db_factory)
     worker = GenerationWorker(queue=queue, executor=execute, resume_executor=stub_executors.execute_resume)
     await worker._process_task(
         {"task_id": "first", "task_type": "video", "project_name": "demo"}, claimed_provider_id="custom-1"
@@ -68,13 +68,13 @@ async def test_failed_task_does_not_attribute_provider_error_to_blocked_dependen
     assert "cannot allocate" not in str(events)
 
 
-@pytest.mark.usefixtures("worker_db")
+@pytest.mark.usefixtures("bound_db_factory")
 class TestGenerationWorker:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("failed_rows", [1, 0])
     @pytest.mark.parametrize("requeue_write_failed", [False, True])
     async def test_process_reference_task_closes_terminal_state_when_provider_requeue_fails(
-        self, monkeypatch, worker_db, failed_rows: int, requeue_write_failed: bool
+        self, monkeypatch, bound_db_factory, failed_rows: int, requeue_write_failed: bool
     ):
         from lib.generation.generation_queue import DispatchProviderChanged
 
@@ -277,7 +277,6 @@ class TestGenerationWorker:
             def __init__(self):
                 super().__init__()
                 self.renewals = 0
-                self.claims = 0
                 self.claimed_after_error = asyncio.Event()
 
             async def acquire_or_renew_worker_lease(self, name, owner_id, ttl_seconds):
@@ -287,7 +286,6 @@ class TestGenerationWorker:
                 return True
 
             async def claim_next_task(self, media_type, **_kwargs):
-                self.claims += 1
                 if self.renewals > 2:
                     self.claimed_after_error.set()
                 return
@@ -461,7 +459,7 @@ class TestClaimByRecordedProvider:
         )
 
     async def test_grid_without_recorded_provider_uses_member_model_for_first_claim(
-        self, monkeypatch, tmp_path, worker_db
+        self, monkeypatch, tmp_path, bound_db_factory
     ):
         segments = [{"segment_id": sid, "image_model": "openai/gpt-image-2"} for sid in ("E1S01", "E1S02")]
         use_worker_project(
@@ -471,7 +469,7 @@ class TestClaimByRecordedProvider:
             scripts={"episode_1.json": {"segments": segments}},
         )
         await seed_running_task(
-            worker_db,
+            bound_db_factory,
             "grid",
             task_type="grid",
             media_type="image",
@@ -483,7 +481,7 @@ class TestClaimByRecordedProvider:
         )
         execution = _GatedExecution()
         worker = GenerationWorker(
-            queue=db_queue(worker_db),
+            queue=db_queue(bound_db_factory),
             capacity=capacity_table(),
             lanes=("image",),
             executor=execution,
@@ -494,22 +492,22 @@ class TestClaimByRecordedProvider:
 
     @pytest.mark.parametrize(("media_type", "task_type"), _MEDIA_TASKS)
     async def test_provider_edited_while_queued_is_requeued_by_execution_entry_then_runs_on_new_slot(
-        self, monkeypatch, worker_db, media_type: str, task_type: str
+        self, monkeypatch, bound_db_factory, media_type: str, task_type: str
     ):
         """项目改了供应商：认领仍占记录的槽，执行入口发现漂移后改记录并原位回队，下一周期走新槽。"""
         execution = _GatedExecution(drift_to="grok")
         monkeypatch.setattr(stub_executors, "generation", execution)
         projection = _CountingProjection("grok")
         worker = self._worker(
-            db_queue(worker_db), projection, {"ark": {media_type: 1}, "grok": {media_type: 1}}, media_type
+            db_queue(bound_db_factory), projection, {"ark": {media_type: 1}, "grok": {media_type: 1}}, media_type
         )
         await _seed_queued(
-            worker_db, "task-edited", media_type=media_type, task_type=task_type, provider_id="ark", order=1
+            bound_db_factory, "task-edited", media_type=media_type, task_type=task_type, provider_id="ark", order=1
         )
         await _seed_queued(
-            worker_db, "task-later", media_type=media_type, task_type=task_type, provider_id="grok", order=2
+            bound_db_factory, "task-later", media_type=media_type, task_type=task_type, provider_id="grok", order=2
         )
-        queued_at = (await _task_row(worker_db, "task-edited"))["queued_at"]
+        queued_at = (await _task_row(bound_db_factory, "task-edited"))["queued_at"]
         occupier = asyncio.get_running_loop().create_future()
         worker._slots.register("grok", media_type, "running", occupier)
 
@@ -519,7 +517,7 @@ class TestClaimByRecordedProvider:
             occupier.cancel()
         await worker._drain_finished_tasks()
 
-        assert await _task_row(worker_db, "task-edited") == {
+        assert await _task_row(bound_db_factory, "task-edited") == {
             "status": "queued",
             "provider_id": "grok",
             "queued_at": queued_at,
@@ -529,11 +527,11 @@ class TestClaimByRecordedProvider:
 
         assert execution.calls == [("task-edited", "ark"), ("task-edited", "grok")]
         assert projection.calls == []
-        assert (await _task_row(worker_db, "task-edited"))["status"] == "succeeded"
-        assert (await _task_row(worker_db, "task-later"))["status"] == "queued"
+        assert (await _task_row(bound_db_factory, "task-edited"))["status"] == "succeeded"
+        assert (await _task_row(bound_db_factory, "task-later"))["status"] == "queued"
 
 
-@pytest.mark.usefixtures("worker_db")
+@pytest.mark.usefixtures("bound_db_factory")
 @pytest.mark.asyncio
 async def test_orphan_rescan_threshold_across_lease_loss_durations(monkeypatch):
     """Worker rescans orphans on startup and only after re-acquiring a lease lost for > 3x TTL."""
@@ -744,7 +742,7 @@ async def test_requeue_with_lost_commit_response_cannot_be_claimed_while_older_o
 
 
 @pytest.mark.parametrize("outcome", ["succeeded", "failed", "exhausted"])
-async def test_terminal_write_retries_keep_claim_until_recovery(worker_db, outcome):
+async def test_terminal_write_retries_keep_claim_until_recovery(bound_db_factory, outcome):
     from lib.generation.generation_queue import GenerationQueue
 
     backoff_entered = asyncio.Event()
@@ -773,9 +771,11 @@ async def test_terminal_write_retries_keep_claim_until_recovery(worker_db, outco
             raise ValueError("invalid output")
         return {"ok": True}
 
-    await _seed_queued(worker_db, "write", task_type="storyboard", media_type="image", provider_id="ark", order=0)
+    await _seed_queued(
+        bound_db_factory, "write", task_type="storyboard", media_type="image", provider_id="ark", order=0
+    )
     worker = GenerationWorker(
-        queue=Queue(session_factory=worker_db),
+        queue=Queue(session_factory=bound_db_factory),
         executor=execute,
         resume_executor=stub_executors.execute_resume,
         lanes=("image",),
@@ -785,21 +785,21 @@ async def test_terminal_write_retries_keep_claim_until_recovery(worker_db, outco
         await worker._claim_tasks()
         await backoff_entered.wait()
         await worker._recovery.handle_orphans()
-        assert await task_status(worker_db, "write") == "running"
+        assert await task_status(bound_db_factory, "write") == "running"
         writes_allowed = True
         release.set()
         await worker._wait_inflight_completion()
         if outcome == "exhausted":
-            assert await task_status(worker_db, "write") == "running"
+            assert await task_status(bound_db_factory, "write") == "running"
             await worker._recovery.handle_orphans()
-        assert await task_status(worker_db, "write") == ("succeeded" if outcome == "succeeded" else "failed")
+        assert await task_status(bound_db_factory, "write") == ("succeeded" if outcome == "succeeded" else "failed")
     assert executions == ["write"]
 
 
 @pytest.mark.parametrize(
     ("fault", "expected"), [("transient", "queued"), ("exhausted", "failed"), ("already_failed", "failed")]
 )
-async def test_pool_full_requeue_recovers_without_submission(worker_db, fault, expected):
+async def test_pool_full_requeue_recovers_without_submission(bound_db_factory, fault, expected):
     from lib.generation.generation_queue import GenerationQueue
 
     allow_write = False
@@ -811,11 +811,11 @@ async def test_pool_full_requeue_recovers_without_submission(worker_db, fault, e
             def open_session():
                 if not allow_write:
                     raise TimeoutError("database busy")
-                return worker_db()
+                return bound_db_factory()
 
             return open_session
 
-    queue = Queue(session_factory=worker_db)
+    queue = Queue(session_factory=bound_db_factory)
 
     async def backoff(_delay):
         nonlocal allow_write
@@ -836,18 +836,18 @@ async def test_pool_full_requeue_recovers_without_submission(worker_db, fault, e
         capacity=capacity_table({"test": {"image": 1}}),
         write_backoff=backoff,
     )
-    await _seed_queued(worker_db, "full", task_type="storyboard", media_type="image", provider_id=None, order=0)
+    await _seed_queued(bound_db_factory, "full", task_type="storyboard", media_type="image", provider_id=None, order=0)
     occupied = asyncio.get_running_loop().create_future()
     worker._slots.register("test", "image", "in-progress", occupied)
     try:
         if fault == "exhausted":
             with pytest.raises(TimeoutError):
                 await worker._claim_tasks()
-            assert await task_status(worker_db, "full") == "running"
+            assert await task_status(bound_db_factory, "full") == "running"
             await worker._recovery.handle_orphans()
         else:
             await worker._claim_tasks()
     finally:
         occupied.set_result(None)
-    assert await task_status(worker_db, "full") == expected
+    assert await task_status(bound_db_factory, "full") == expected
     assert submitted == []

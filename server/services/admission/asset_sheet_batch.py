@@ -154,9 +154,7 @@ def _clean_description(entry: object) -> str | None:
     return description.strip() if isinstance(description, str) and description.strip() else None
 
 
-def _declares_originals(entry: object, asset_type: str) -> bool:
-    if not isinstance(entry, Mapping):
-        return False
+def _declares_originals(entry: Mapping[str, Any], asset_type: str) -> bool:
     for field_name in ASSET_SPECS[asset_type].original_image_fields:
         value = entry.get(field_name)
         if (isinstance(value, str) and value) or (isinstance(value, list) and any(value)):

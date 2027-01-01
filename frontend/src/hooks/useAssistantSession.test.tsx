@@ -17,12 +17,7 @@ import { makeEntriesResponse, makeSession, mockIdleSession, userEntry } from "@/
 import { createDeferred } from "@/test/deferred";
 import { FakeSseStream } from "@/test/fakeSseStream";
 import { useAssistantSession } from "./useAssistantSession";
-
-async function openSession() {
-  const hook = renderHook(() => useAssistantSession("demo"));
-  await act(async () => { await hook.result.current.switchSession("session-1"); });
-  return hook;
-}
+import { openSession, setupAssistantSession } from "./assistant-session-test-utils";
 
 function makePendingQuestion(questionId = "q-1"): PendingQuestion {
   return {
@@ -60,14 +55,7 @@ describe("useAssistantSession", () => {
   }
 
   beforeEach(() => {
-    useAssistantStore.setState(useAssistantStore.getInitialState(), true);
-    FakeSseStream.reset();
-    localStorage.clear();
-    vi.restoreAllMocks();
-    openStreamSpy = vi
-      .spyOn(API, "openAssistantEntriesStream")
-      .mockImplementation((options) => new FakeSseStream(options.onEvent));
-    vi.spyOn(API, "listAssistantSkills").mockResolvedValue({ skills: [] });
+    openStreamSpy = setupAssistantSession();
     vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue({
       agent_id: null,
       model: null,
@@ -650,6 +638,27 @@ describe("useAssistantSession", () => {
   });
 
   describe("questions", () => {
+    it("preserves the next question and its pending answer across a delayed previous receipt", async () => {
+      mockIdleSession();
+      const first = createDeferred<Awaited<ReturnType<typeof API.answerAssistantQuestion>>>();
+      const second = createDeferred<Awaited<ReturnType<typeof API.answerAssistantQuestion>>>();
+      vi.spyOn(API, "answerAssistantQuestion").mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+      const { result } = await openSession();
+      const stream = FakeSseStream.instances[0];
+      act(() => stream.emit("question", makePendingQuestion("q-1")));
+      const oldAnswer = result.current.answerQuestion("q-1", {});
+      act(() => stream.emit("question", makePendingQuestion("q-2")));
+      const currentAnswer = result.current.answerQuestion("q-2", {});
+      first.resolve({ success: true });
+      await oldAnswer;
+      expect(useAssistantStore.getState().pendingQuestion?.question_id).toBe("q-2");
+      expect(useAssistantStore.getState().answeringQuestion).toBe(true);
+      second.resolve({ success: true });
+      await currentAnswer;
+      expect(useAssistantStore.getState().pendingQuestion).toBeNull();
+      expect(useAssistantStore.getState().answeringQuestion).toBe(false);
+    });
+
     it("receives question events, submits answers, surfaces failure, and ignores stale answer completions", async () => {
       mockIdleSession();
       const answerSpy = vi
@@ -748,9 +757,15 @@ describe("useAssistantSession", () => {
       expect(useAssistantStore.getState().skills.map((s) => s.name)).toEqual(["b-skill"]);
       expect(FakeSseStream.instances).toHaveLength(1);
 
-      // Leaving project resets loading state
+      const delayed = createDeferred<Awaited<ReturnType<typeof API.getAssistantSession>>>();
+      vi.mocked(API.getAssistantSession).mockReturnValueOnce(delayed.promise);
+      const switching = result.current.switchSession("session-c");
+      await waitFor(() => expect(useAssistantStore.getState().messagesLoading).toBe(true));
       rerender({ projectName: null });
       expect(useAssistantStore.getState().messagesLoading).toBe(false);
+      delayed.resolve({ session: makeSession("session-c", "running") });
+      await switching;
+      expect(FakeSseStream.instances).toHaveLength(1);
     });
 
     it("surfaces failed session switch and allows retrying the same session", async () => {
@@ -819,6 +834,7 @@ describe("useAssistantSession", () => {
       await act(async () => {
         expect(await result.current.rewriteMessage("u-0", "改写后")).toBe(true);
       });
+      expect(rewriteSpy.mock.calls[0][5]).toMatch(/\S/);
       expect(rewriteSpy.mock.calls[1][5]).toBe(rewriteSpy.mock.calls[0][5]);
       expect(useAssistantStore.getState().currentSessionId).toBe("session-2");
       expect(useAssistantStore.getState().sessions.map((s) => s.id)).toEqual(["session-2", "session-1", "session-3"]);

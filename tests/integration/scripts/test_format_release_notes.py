@@ -97,7 +97,6 @@ def test_keeps_short_patch_release_expanded_without_highlights() -> None:
     formatted = format_release_body(raw, tag="v1.0.1", repo="ArcReel/ArcReel", assets=_SAMPLE_ASSETS)
 
     assert "<details>" not in formatted
-    assert "### 桌面版下载（Beta）" in formatted
     assert formatted.index("### 桌面版下载（Beta）") < formatted.index("### 🐛 Bug 修复")
 
 
@@ -243,27 +242,26 @@ def test_publish_release_notes_preserves_downloads_and_collapsed_changes() -> No
         "* **性能与流畅度：** 优化了大项目启动、预览和导出速度，并支持预览 `<details>` 标签。",
     ]
 
+    def apply_highlights(body: str, version: str, block: list[str], assets) -> str:
+        tag = f"v{version}"
+        updated = release_notes.with_release_block(
+            body, version, block, tag=tag, repo="ArcReel/ArcReel", assets=assets, root=_REPO_ROOT
+        )
+        release_notes.verify_release_body(
+            updated,
+            version,
+            block,
+            tag=tag,
+            repo="ArcReel/ArcReel",
+            assets=assets,
+            where=f"GitHub Release {tag}",
+            root=_REPO_ROOT,
+        )
+        return updated
+
     # 1) release-please 刚发版（已折叠，尚无桌面安装包）后写入亮点
     after_release_please = format_release_body(raw_release, tag="v1.1.0", repo="ArcReel/ArcReel", assets=())
-    with_highlights_no_assets = release_notes.with_release_block(
-        after_release_please,
-        "1.1.0",
-        block_v1,
-        tag="v1.1.0",
-        repo="ArcReel/ArcReel",
-        assets=(),
-        root=_REPO_ROOT,
-    )
-    release_notes.verify_release_body(
-        with_highlights_no_assets,
-        "1.1.0",
-        block_v1,
-        tag="v1.1.0",
-        repo="ArcReel/ArcReel",
-        assets=(),
-        where="GitHub Release v1.1.0",
-        root=_REPO_ROOT,
-    )
+    with_highlights_no_assets = apply_highlights(after_release_please, "1.1.0", block_v1, ())
     assert with_highlights_no_assets.count(CHANGES_START) == 1
     assert with_highlights_no_assets.count(CHANGES_END) == 1
     assert with_highlights_no_assets.count("<details>") == 1
@@ -284,25 +282,7 @@ def test_publish_release_notes_preserves_downloads_and_collapsed_changes() -> No
     assert after_desktop.count("</details>") == 1
 
     # 3) 已有桌面下载表和亮点时再次替换亮点（含行内 `<details>` 示例）：保留下载表与折叠块，亮点原位更新
-    replaced = release_notes.with_release_block(
-        after_desktop,
-        "1.1.0",
-        block_v2,
-        tag="v1.1.0",
-        repo="ArcReel/ArcReel",
-        assets=_SAMPLE_ASSETS,
-        root=_REPO_ROOT,
-    )
-    release_notes.verify_release_body(
-        replaced,
-        "1.1.0",
-        block_v2,
-        tag="v1.1.0",
-        repo="ArcReel/ArcReel",
-        assets=_SAMPLE_ASSETS,
-        where="GitHub Release v1.1.0",
-        root=_REPO_ROOT,
-    )
+    replaced = apply_highlights(after_desktop, "1.1.0", block_v2, _SAMPLE_ASSETS)
     assert replaced.index("### 桌面版下载（Beta）") < replaced.index("### 🌟 版本亮点")
     assert replaced.index("### 🌟 版本亮点") < replaced.index(CHANGES_START)
     assert "支持预览 `<details>` 标签。" in replaced
@@ -348,26 +328,61 @@ def test_publish_release_notes_preserves_downloads_and_collapsed_changes() -> No
     short_formatted = format_release_body(short_raw, tag="v1.1.1", repo="ArcReel/ArcReel", assets=_SAMPLE_ASSETS)
     assert "> 本版为热修复版本。" in short_formatted
     assert short_formatted.index(CHANGES_END) < short_formatted.index("## 已知问题")
-    short_with_highlights = release_notes.with_release_block(
-        short_formatted,
-        "1.1.1",
-        block_v2,
-        tag="v1.1.1",
-        repo="ArcReel/ArcReel",
-        assets=_SAMPLE_ASSETS,
-        root=_REPO_ROOT,
-    )
-    release_notes.verify_release_body(
-        short_with_highlights,
-        "1.1.1",
-        block_v2,
-        tag="v1.1.1",
-        repo="ArcReel/ArcReel",
-        assets=_SAMPLE_ASSETS,
-        where="GitHub Release v1.1.1",
-        root=_REPO_ROOT,
-    )
-    assert "> 本版为热修复版本。" in short_with_highlights
+    short_with_highlights = apply_highlights(short_formatted, "1.1.1", block_v2, _SAMPLE_ASSETS)
     assert short_with_highlights.index("> 本版为热修复版本。") < short_with_highlights.index("### 🌟 版本亮点")
     assert short_with_highlights.index(CHANGES_END) < short_with_highlights.index("## 已知问题")
     assert short_with_highlights.count(DOWNLOADS_START) == 1
+
+
+def test_local_release_body_can_fetch_remote_downloads(tmp_path, monkeypatch, capsys):
+    from scripts import format_release_notes
+
+    source = tmp_path / "notes.md"
+    source.write_text("## [1.0.0]\n\n* local change\n", encoding="utf-8")
+    monkeypatch.setattr(format_release_notes, "_gh_release_view", lambda tag, repo: ("remote body", _SAMPLE_ASSETS))
+    assert main(["--repo", "ArcReel/ArcReel", "--tag", "v1.0.0", "--input-file", str(source), "--fetch-assets"]) == 0
+    output = capsys.readouterr().out
+    assert "local change" in output
+    assert "remote body" not in output
+    assert _SAMPLE_ASSETS[0].download_url in output
+
+
+def test_release_worktree_uses_the_revision_of_the_read_changelog(tmp_path, monkeypatch):
+    import shutil
+    from argparse import Namespace
+
+    notes = _load_publish_release_notes()
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "scripts").mkdir()
+    shutil.copy(_REPO_ROOT / "scripts/format_release_notes.py", tmp_path / "scripts")
+    block = tmp_path / "highlights.md"
+    block.write_text("### 🌟 版本亮点\n\n* 新功能\n", encoding="utf-8")
+    changelog = "## [1.0.0]\n\n### Features\n\n* change\n"
+    path = tmp_path / "CHANGELOG.md"
+    path.write_text(changelog, encoding="utf-8")
+
+    notes.run("git", "init", "-q", "-b", "main")
+    notes.run("git", "config", "user.name", "test")
+    notes.run("git", "config", "user.email", "test@example.com")
+    notes.run("git", "config", "commit.gpgsign", "false")
+    notes.run("git", "remote", "add", "origin", ".")
+    notes.run("git", "add", "CHANGELOG.md")
+    notes.run("git", "commit", "-qm", "base")
+    original = notes.run("git", "rev-parse", "HEAD")
+
+    def fetch_release(tag, root):
+        path.write_text(changelog + "* concurrent change\n", encoding="utf-8")
+        notes.run("git", "commit", "-aqm", "concurrent change")
+        notes.run("git", "fetch", "origin", "main")
+        return changelog, []
+
+    def inspect_candidate(worktree):
+        assert notes.run("git", "rev-parse", "HEAD^", cwd=worktree) == original
+        assert "* 新功能" in (worktree / "CHANGELOG.md").read_text(encoding="utf-8")
+        raise SystemExit("stop before push")
+
+    monkeypatch.setattr(notes, "origin_repo", lambda: "ArcReel/ArcReel")
+    monkeypatch.setattr(notes, "fetch_release", fetch_release)
+    monkeypatch.setattr(notes, "push_main", inspect_candidate)
+    with pytest.raises(SystemExit, match="stop before push"):
+        notes.cmd_apply(Namespace(version="1.0.0", block=block, dry_run=False))

@@ -1,4 +1,5 @@
 import contextlib
+import shutil
 import sqlite3
 import subprocess
 from array import array
@@ -7,7 +8,7 @@ from pathlib import Path
 import pytest
 from testmon.db import DATA_VERSION, DEPS_ARRAY_TYPE, SCHEMA  # deptry: ignore[DEP004]
 
-from scripts.gate import changed_paths, resolve_merge_base, run_domains
+from scripts.gate import changes, run_domains
 
 
 def _vcs(root: Path, *args: str) -> None:
@@ -29,24 +30,20 @@ def _init_repo(root: Path) -> None:
     _vcs(root, "commit", "-q", "-m", "base")
 
 
-def _write_wal_testmondata(db_path: Path, marker: str) -> None:
-    con = sqlite3.connect(db_path)
-    try:
-        con.execute("PRAGMA journal_mode=WAL")
-        con.execute("PRAGMA wal_autocheckpoint=0")
-        con.executescript(SCHEMA)
-        con.execute(f"PRAGMA user_version = {DATA_VERSION}")
-        con.execute("INSERT INTO environment (id) VALUES (1)")
-        con.execute("INSERT INTO file VALUES (1, 1, 'server/ordinary.py', 'base-checkpointed')")
-        con.execute("INSERT INTO fp VALUES (1, 1, X'', 0)")
-        deps = array(DEPS_ARRAY_TYPE, [1]).tobytes()
-        con.execute("INSERT INTO test VALUES (1, 1, '::test_ok', 0, 0, 0, ?)", (deps,))
-        con.commit()
-        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        con.execute("UPDATE file SET fsha = ? WHERE id = 1", (marker,))
-        con.commit()
-    finally:
-        con.close()
+def _write_wal_testmondata(con: sqlite3.Connection, marker: str) -> None:
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("PRAGMA wal_autocheckpoint=0")
+    con.executescript(SCHEMA)
+    con.execute(f"PRAGMA user_version = {DATA_VERSION}")
+    con.execute("INSERT INTO environment (id) VALUES (1)")
+    con.execute("INSERT INTO file VALUES (1, 1, 'server/ordinary.py', 'base-checkpointed')")
+    con.execute("INSERT INTO fp VALUES (1, 1, X'', 0)")
+    deps = array(DEPS_ARRAY_TYPE, [1]).tobytes()
+    con.execute("INSERT INTO test VALUES (1, 1, '::test_ok', 0, 0, 0, ?)", (deps,))
+    con.commit()
+    con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    con.execute("UPDATE file SET fsha = ? WHERE id = 1", (marker,))
+    con.commit()
 
 
 def _read_markers(db_path: Path) -> list[tuple[str, str]]:
@@ -56,7 +53,7 @@ def _read_markers(db_path: Path) -> list[tuple[str, str]]:
 
 
 def test_new_worktree_inherits_exact_or_ancestor_seed_and_skips_cold_start(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
 ) -> None:
     monkeypatch.setenv("ARCREEL_GATE_CACHE_DIR", str(tmp_path / "passes"))
     repo = tmp_path / "repo"
@@ -70,22 +67,17 @@ def test_new_worktree_inherits_exact_or_ancestor_seed_and_skips_cold_start(
     (wt1 / "server" / "ordinary.py").write_text("VALUE = 10\n", encoding="utf-8")
     (wt2 / "server" / "ordinary.py").write_text("VALUE = 20\n", encoding="utf-8")
 
-    mb1 = resolve_merge_base("main", root=wt1)
-    mb2 = resolve_merge_base("main", root=wt2)
-    assert mb1 is not None
+    mb1, paths1 = changes("main", root=wt1)
+    mb2, paths2 = changes("main", root=wt2)
     assert mb1 == mb2
-    paths1 = changed_paths("main", root=wt1)
-    paths2 = changed_paths("main", root=wt2)
 
     (repo / "server" / "ordinary.py").write_text("VALUE = 99\n", encoding="utf-8")
     _vcs(repo, "commit", "-aqm", "advance main")
     wt3 = tmp_path / "wt3"
     _vcs(repo, "worktree", "add", "-q", "-b", "topic-3", str(wt3), "main")
     (wt3 / "server" / "ordinary.py").write_text("VALUE = 30\n", encoding="utf-8")
-    mb3 = resolve_merge_base("main", root=wt3)
-    assert mb3 is not None
+    mb3, paths3 = changes("main", root=wt3)
     assert mb3 != mb1
-    paths3 = changed_paths("main", root=wt3)
 
     seed_dir = tmp_path / "seeds"
     calls: list[tuple[tuple[str, ...], Path]] = []
@@ -100,9 +92,14 @@ def test_new_worktree_inherits_exact_or_ancestor_seed_and_skips_cold_start(
         if "--testmon-noselect" in argv:
             env = kwargs.get("env")
             assert isinstance(env, dict)
-            _write_wal_testmondata(
-                Path(env["TESTMON_DATAFILE"]), f"seed-from-{Path(env['TESTMON_DATAFILE']).parent.name}"
-            )
+            db_path = Path(env["TESTMON_DATAFILE"])
+            con = sqlite3.connect(db_path)
+            request.addfinalizer(con.close)
+            _write_wal_testmondata(con, f"seed-from-{db_path.parent.name}")
+            # 保持写连接存活到种子发布后，单独复制主文件应读不到 WAL 中的新记录。
+            main_only = tmp_path / "main-only.db"
+            shutil.copyfile(db_path, main_only)
+            assert _read_markers(main_only) == [("server/ordinary.py", "base-checkpointed")]
         for arg in argv:
             if arg.startswith("--junitxml="):
                 Path(arg.split("=", 1)[1]).write_text(
@@ -121,22 +118,17 @@ def test_new_worktree_inherits_exact_or_ancestor_seed_and_skips_cold_start(
     assert any("--testmon-noselect" in argv for argv, _ in calls)
     assert all(cwd == wt1 for _, cwd in calls)
 
-    calls.clear()
-    lock2 = tmp_path / "lock2"
-    assert run_domains(["backend"], paths2, set(), root=wt2, merge_base=mb2, seed_dir=seed_dir, lock_path=lock2) == 0
-    assert not any("--testmon-noselect" in argv for argv, _ in calls)
-    assert any("--testmon" in argv for argv, _ in calls)
-    assert all(cwd == wt2 for _, cwd in calls)
-    assert not lock2.exists()
-    assert _read_markers(wt2 / ".testmondata") == [
-        ("server/ordinary.py", "seed-from-wt1"),
-    ]
-
-    calls.clear()
-    lock3 = tmp_path / "lock3"
-    assert run_domains(["backend"], paths3, set(), root=wt3, merge_base=mb3, seed_dir=seed_dir, lock_path=lock3) == 0
-    assert not any("--testmon-noselect" in argv for argv, _ in calls)
-    assert any("--testmon" in argv for argv, _ in calls)
-    assert all(cwd == wt3 for _, cwd in calls)
-    assert not lock3.exists()
-    assert _read_markers(wt3 / ".testmondata") == [("server/ordinary.py", "seed-from-wt1")]
+    for root, paths, merge_base, lock in (
+        (wt2, paths2, mb2, tmp_path / "lock2"),
+        (wt3, paths3, mb3, tmp_path / "lock3"),
+    ):
+        calls.clear()
+        assert (
+            run_domains(["backend"], paths, set(), root=root, merge_base=merge_base, seed_dir=seed_dir, lock_path=lock)
+            == 0
+        )
+        assert not any("--testmon-noselect" in argv for argv, _ in calls)
+        assert any("--testmon" in argv for argv, _ in calls)
+        assert all(cwd == root for _, cwd in calls)
+        assert not lock.exists()
+        assert _read_markers(root / ".testmondata") == [("server/ordinary.py", "seed-from-wt1")]

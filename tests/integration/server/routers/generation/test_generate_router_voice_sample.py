@@ -17,6 +17,7 @@ from lib.i18n.zh import errors as zh_errors
 from lib.project.project_manager import ProjectManager
 from lib.project.resource_paths import resource_relative_path
 from server.routers.generation import generate
+from tests.factories import wav_bytes
 from tests.fakes import use_audio_read_identity
 from tests.integration.server.routers.generation.app_support import build_generation_app
 
@@ -192,6 +193,28 @@ class TestConfirmCharacterVoiceSample:
         assert not old_audio_path.exists()
         assert pm.load_project("demo")["characters"]["艾莉"]["reference_audio"] == "characters/refs_audio/艾莉.wav"
 
+    async def test_confirm_legacy_decomposed_character_key(self, tmp_path, monkeypatch, db_factory):
+        pm, project_path = _seed_project(tmp_path, "Café")
+        legacy = "Cafe\u0301"
+
+        def use_legacy_key(project):
+            characters = project["characters"]
+            characters[legacy] = characters.pop("Café")
+
+        pm.update_project("demo", use_legacy_key)
+        app, queue = _build_app(monkeypatch, pm, db_factory)
+        rel = _write_sample(project_path, legacy)
+        tid = await _seed_voice_sample_task(queue, resource_id=legacy, result={"file_path": rel})
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(
+                "/api/v1/projects/demo/characters/Café/voice-sample/confirm", json={"task_id": tid}
+            )
+
+        assert response.status_code == 200, response.text
+        characters = pm.load_project("demo")["characters"]
+        assert characters.keys() == {legacy}
+        assert (project_path / characters[legacy]["reference_audio"]).read_bytes() == b"fake-wav"
+
     async def test_confirm_waits_for_video_selection_before_replacing_reference_audio(
         self, tmp_path, monkeypatch, file_db_factory
     ):
@@ -255,7 +278,6 @@ class TestConfirmCharacterVoiceSample:
 
         tid_other = await _seed_voice_sample_task(queue, resource_id="另一个", result={"file_path": other_rel})
         tid_running = await _seed_voice_sample_task(queue, resource_id="艾莉", status="running")
-        # Claim/complete fresh tasks by using separate resource or cancelling running after test
         before = pm.load_project("demo")
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -307,17 +329,6 @@ class TestConfirmCharacterVoiceSample:
         assert not refs_dir.exists() or not any(refs_dir.iterdir())
 
 
-def _wav(seconds: int) -> bytes:
-    import io
-    import wave
-
-    data = io.BytesIO()
-    with wave.open(data, "wb") as writer:
-        writer.setparams((1, 2, 16000, 0, "NONE", "NONE"))
-        writer.writeframes(bytes(32000 * seconds))
-    return data.getvalue()
-
-
 @pytest.mark.parametrize("mode", ["design", "reference", "preset"])
 async def test_breezeblue_character_sample_through_confirmation(mode, tmp_path, monkeypatch, db_factory):
     import base64
@@ -348,7 +359,7 @@ async def test_breezeblue_character_sample_through_confirmation(mode, tmp_path, 
         await config.set_provider_config("breezeblue", "api_key", "test")
         await config.set_provider_config("breezeblue", "base_url", "https://relay.example.com")
         await session.commit()
-    sample = _wav(4)
+    sample = wav_bytes(4, sample_rate=16000)
     endpoint = "/api/v1/projects/demo/characters/小蓝/voice-sample"
     upstream = "https://relay.example.com/v1"
     with capture_http() as http, generation_context.bind_backend_cache():
@@ -365,7 +376,7 @@ async def test_breezeblue_character_sample_through_confirmation(mode, tmp_path, 
                 response = await client.post(
                     endpoint,
                     data={"voice_source_kind": mode},
-                    files={"reference_audio": ("ref.wav", _wav(3), "audio/wav")},
+                    files={"reference_audio": ("ref.wav", wav_bytes(3, sample_rate=16000), "audio/wav")},
                 )
             elif mode == "design":
                 route = http.post(f"{upstream}/voice-previews/design").respond(
@@ -388,7 +399,7 @@ async def test_breezeblue_character_sample_through_confirmation(mode, tmp_path, 
             if mode == "design":
                 assert request_json(sent)["voice_description"] == "温柔低沉"
             elif mode == "reference":
-                assert _wav(3) in sent.content
+                assert wav_bytes(3, sample_rate=16000) in sent.content
                 assert not (path / task["payload"]["reference_audio_path"]).exists()
             else:
                 assert request_json(sent)["instructions"] == "温柔"
@@ -403,12 +414,12 @@ async def test_clone_rejects_short_upload_and_escaped_project_path(tmp_path, mon
     pm, path = _seed_project(tmp_path)
     app, queue = _build_app(monkeypatch, pm, db_factory)
     endpoint = "/api/v1/projects/demo/characters/艾莉/voice-sample"
-    (path.parent / "secret.wav").write_bytes(_wav(4))
+    (path.parent / "secret.wav").write_bytes(wav_bytes(4, sample_rate=16000))
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         short = await client.post(
             endpoint,
             data={"voice_source_kind": "reference"},
-            files={"reference_audio": ("ref.wav", _wav(2), "audio/wav")},
+            files={"reference_audio": ("ref.wav", wav_bytes(2, sample_rate=16000), "audio/wav")},
         )
         escaped = await client.post(
             endpoint, json={"voice_source_kind": "reference", "reference_audio_path": "../secret.wav"}
@@ -428,7 +439,7 @@ async def test_mcp_clone_snapshots_project_file_and_releases_it_on_cancel(tmp_pa
     pm, directory = _seed_project(tmp_path)
     _, queue = _build_app(monkeypatch, pm, db_factory)
     original = directory / "voice.wav"
-    original.write_bytes(_wav(3))
+    original.write_bytes(wav_bytes(3, sample_rate=16000))
     outcome = await generate_character_voice_sample(
         ToolRequest(
             GenerateCharacterVoiceSampleRequest(

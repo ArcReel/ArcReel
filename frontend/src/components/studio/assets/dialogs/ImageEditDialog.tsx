@@ -30,7 +30,7 @@ interface ImageEditTarget {
   busy?: boolean;
 }
 
-function isImageEditBusy({ projectName, resourceType, resourceId }: ImageEditTarget) {
+function isImageEditBusy(projectName: string, resourceType: ImageEditResourceKind, resourceId: string) {
   if (resourceType === "storyboard") return isResourceBusy("storyboard", projectName, resourceId);
   if (resourceType === "character_derivative" || resourceType === "scene_derivative") {
     return isAssetBusy("derivative_image", resourceType === "scene_derivative" ? "scene" : "character", projectName, resourceId);
@@ -58,7 +58,7 @@ export function ImageEditDialog({
   const handleSubmit = async () => {
     const trimmed = instruction.trim();
     if (!trimmed || submitting || disabled) return;
-    if (isImageEditBusy({ projectName, resourceType, resourceId, hasImage })) {
+    if (isImageEditBusy(projectName, resourceType, resourceId)) {
       useAppStore.getState().pushToast(t("image_edit_resource_busy"), "error");
       return;
     }
@@ -98,6 +98,7 @@ export function ImageEditDialog({
             <Label htmlFor={fieldId}>{t("image_edit_instruction_label")}</Label>
             <Textarea
               id={fieldId}
+              disabled={submitting}
               value={instruction}
               onChange={(e) => setInstruction(e.target.value)}
               onKeyDown={(e) => {

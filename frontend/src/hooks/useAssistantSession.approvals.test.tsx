@@ -10,15 +10,11 @@ import { useProjectsStore } from "@/stores/projects-store";
 import { mockIdleSession } from "@/test/assistant-session";
 import { createDeferred } from "@/test/deferred";
 import { FakeSseStream } from "@/test/fakeSseStream";
+import { setupAssistantSession } from "./assistant-session-test-utils";
 
 beforeEach(() => {
-  useAssistantStore.setState(useAssistantStore.getInitialState(), true);
-  FakeSseStream.reset();
-  localStorage.clear();
-  vi.restoreAllMocks();
+  setupAssistantSession();
   vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [], provider_groups: [] });
-  vi.spyOn(API, "openAssistantEntriesStream").mockImplementation((options) => new FakeSseStream(options.onEvent));
-  vi.spyOn(API, "listAssistantSkills").mockResolvedValue({ skills: [] });
 });
 
 function Conversation() {

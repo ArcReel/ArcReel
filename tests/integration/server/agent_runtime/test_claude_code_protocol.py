@@ -64,6 +64,8 @@ async def test_process_exit_settles_observed_usage_and_reopens_thread(cli_runtim
                 assert item.message["subtype"] == "engine_error"
                 assert "17" in item.message["error"]
                 break
+        else:
+            pytest.fail("Message stream ended before the runtime error event")
     meta = await manager.meta_store.get(sid)
     assert meta.status == "error"
     async with db_factory() as db:
@@ -266,6 +268,8 @@ async def test_interrupt_rejection_preserves_engine_failure(cli_runtime) -> None
             if isinstance(item, LiveMessage) and item.message.get("type") == "runtime_status":
                 assert item.message["status"] == "error"
                 break
+        else:
+            pytest.fail("Message stream ended before the runtime error event")
 
 
 async def test_ambiguous_drain_failure_keeps_same_key(cli_runtime):

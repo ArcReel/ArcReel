@@ -3,12 +3,15 @@ import userEvent from "@testing-library/user-event";
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { API } from "@/api";
-import { stubMediaElementPlayback } from "@/test/media-element";
+import * as refresh from "@/actions/refreshAfterWrite";
+import { splitOperations } from "./edit-operations";
+import { stubPreviewPlayback } from "./playback-test-support";
 import type {
   EditTimelinePreviewMedia,
   EditTimelineReadout,
   EditTimelineSummary,
 } from "@/types/edit-timeline";
+import { parseStudioLocation } from "../studio-location";
 import { StudioContext, type StudioContextValue } from "../studio-context";
 import { EditStageBody } from "./EditStage";
 import { EditTracks } from "./EditTracks";
@@ -16,19 +19,8 @@ import { EditSessionProvider, useEditSession } from "./edit-session";
 import { usePreviewPlayer } from "./usePreviewPlayer";
 
 function setupMediaPlaybackStubs(readyState = 4) {
-  const { play, pause } = stubMediaElementPlayback();
-  const playingEls = new WeakSet<HTMLMediaElement>();
-  play.mockImplementation(async function (this: HTMLMediaElement) {
-    playingEls.add(this);
-  });
-  pause.mockImplementation(function (this: HTMLMediaElement) {
-    playingEls.delete(this);
-  });
-  vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockImplementation(function (this: HTMLMediaElement) {
-    return !playingEls.has(this);
-  });
+  stubPreviewPlayback();
   vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(readyState);
-  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
 }
 
 function createManualRaf() {
@@ -37,7 +29,7 @@ function createManualRaf() {
   let now = 1000;
 
   vi.spyOn(performance, "now").mockImplementation(() => now);
-  const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
     const id = ++nextId;
     pending.set(id, cb);
     return id;
@@ -47,7 +39,6 @@ function createManualRaf() {
   });
 
   return {
-    rafSpy,
     pendingCount: () => pending.size,
     tick: (ms = 16.67) => {
       now += ms;
@@ -168,7 +159,7 @@ function buildTimelineFixture({
       audio_clips: [],
     },
   };
-  return { timeline, readout, media };
+  return { timeline, readout, media, clipSearch: `?tl=${timeline.id}&clip=c1` };
 }
 
 function parsePlayheadX(el: HTMLElement): number {
@@ -186,6 +177,69 @@ function mockTimelineApi(fixture: ReturnType<typeof buildTimelineFixture>) {
   vi.spyOn(HTMLElement.prototype, "offsetLeft", "get").mockReturnValue(96);
 }
 
+function setupRuler(width: number) {
+  const ruler = screen.getByTestId("edit-ruler");
+  const canvas = ruler.closest<HTMLElement>("[style*='--tracks-w']")!;
+  canvas.setPointerCapture = vi.fn();
+  vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+    left: 0, top: 0, right: width, bottom: 300, width, height: 300, x: 0, y: 0, toJSON: () => {},
+  });
+  return { ruler, canvas };
+}
+
+function renderEditor(search = "", { body = <EditStageBody />, mobile = false } = {}) {
+  const location = parseStudioLocation("/app/studio/demo/episodes/1/edit", search)!;
+  const go: StudioContextValue["go"] = vi.fn();
+  const context = { location, go, layout: { mode: mobile ? "mobile" : "columns" } } as StudioContextValue;
+  const view = render(
+    <StudioContext.Provider value={context}>
+      <EditSessionProvider episode={1}>{body}</EditSessionProvider>
+    </StudioContext.Provider>,
+  );
+  return { ...view, go, location };
+}
+
+it("按实际提交的毫秒切点判定分割边界，保留素材微秒精度", () => {
+  const clip = buildTimelineFixture({ clipCount: 1, clipDuration: 1 }).readout.clips[0];
+  clip.start = 0.4;
+  expect(splitOperations(clip, 0.5)).toEqual([{ op: "split", clip: "c1", source_at: 0.1 }]);
+  clip.trim = { source_in: 0.0001, source_out: 1.0001, basis_version: 1 };
+  expect(splitOperations(clip, 0.5002)).toEqual([]);
+  expect(splitOperations(clip, 1.3002)).toEqual([{ op: "split", clip: "c1", source_at: 0.9 }]);
+});
+
+it("从空列表创建成功后即使工作台刷新失败也会补齐时间线地址", async () => {
+  setupMediaPlaybackStubs();
+  const fixture = buildTimelineFixture();
+  mockTimelineApi(fixture);
+  vi.mocked(API.listEditTimelines).mockResolvedValueOnce({ timelines: [] });
+  vi.spyOn(API, "createEditTimeline").mockResolvedValue(fixture.readout);
+  vi.spyOn(refresh, "refreshAfterWrite").mockResolvedValueOnce("failed");
+  const { go, location } = renderEditor();
+  fireEvent.click(await screen.findByRole("button", { name: "按脚本建立剪辑时间线" }));
+  await screen.findByTestId("edit-tracks");
+  expect(go).toHaveBeenCalledExactlyOnceWith({
+    ...location, selection: { kind: "timeline", timeline_id: fixture.timeline.id },
+  }, { replace: true });
+});
+
+it("取消创建后重新打开弹窗不再显示上次失败", async () => {
+  setupMediaPlaybackStubs();
+  const fixture = buildTimelineFixture();
+  mockTimelineApi(fixture);
+  vi.spyOn(API, "createEditTimeline").mockRejectedValue(new Error("创建失败"));
+  renderEditor(fixture.clipSearch);
+  await screen.findByTestId("edit-tracks");
+  const open = screen.getByRole("button", { name: "新建剪辑时间线" });
+  fireEvent.click(open);
+  fireEvent.click(await screen.findByRole("button", { name: "新建" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("创建失败");
+  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  fireEvent.click(open);
+  await screen.findByRole("dialog");
+  expect(screen.queryByText("创建失败")).not.toBeInTheDocument();
+});
+
 describe("EditStage 60fps playback isolation", () => {
   it("switches preview speed in place during playback and while paused without editing the timeline", async () => {
     setupMediaPlaybackStubs();
@@ -194,13 +248,7 @@ describe("EditStage 60fps playback isolation", () => {
     const fixture = buildTimelineFixture();
     mockTimelineApi(fixture);
     const editTimeline = vi.spyOn(API, "editTimeline");
-    const location = { project: "demo", episode: 1, stage: "edit", review: { time: "1.5" } };
-    const context = { location, go: vi.fn() } as unknown as StudioContextValue;
-    const { unmount } = render(
-      <StudioContext.Provider value={context}>
-        <EditSessionProvider episode={1}><EditStageBody /></EditSessionProvider>
-      </StudioContext.Provider>,
-    );
+    const { unmount } = renderEditor("?t=1.5");
     const preview = await screen.findByTestId("edit-preview");
     const speed = screen.getByRole("combobox", { name: "播放速度" });
     const clock = screen.getByTestId("edit-playback-clock");
@@ -246,19 +294,7 @@ describe("EditStage 60fps playback isolation", () => {
     const fixture = buildTimelineFixture({ clipCount: 3, clipDuration: 3 });
     mockTimelineApi(fixture);
 
-    const location = {
-      project: "demo",
-      episode: 1,
-      stage: "edit" as const,
-      selection: { kind: "clip" as const, timeline_id: fixture.timeline.id, clip_id: "c1" },
-    };
-    render(
-      <StudioContext.Provider value={{ location, go: vi.fn() } as unknown as StudioContextValue}>
-        <EditSessionProvider episode={1}>
-          <EditStageBody />
-        </EditSessionProvider>
-      </StudioContext.Provider>,
-    );
+    renderEditor(fixture.clipSearch);
 
     await screen.findByTestId("edit-tracks");
     const playhead = screen.getByTestId("edit-playhead");
@@ -280,7 +316,6 @@ describe("EditStage 60fps playback isolation", () => {
     expect(parsePlayheadX(playhead)).toBeCloseTo(48, 1);
     expect(clock).toHaveTextContent("00:01.0");
 
-    // Pause freezes playhead
     act(() => {
       fireEvent.click(screen.getByRole("button", { name: /^(暂停|Pause)$/i }));
     });
@@ -288,7 +323,6 @@ describe("EditStage 60fps playback isolation", () => {
     raf.tick(500);
     expect(parsePlayheadX(playhead)).toBeCloseTo(48, 1);
 
-    // Resume continues from 1.0s
     act(() => {
       fireEvent.click(screen.getByRole("button", { name: /^(播放|Play)$/i }));
     });
@@ -307,12 +341,7 @@ describe("EditStage 60fps playback isolation", () => {
     await user.click(await screen.findByRole("option", { name: "1.5x" }));
 
     // Scrub via ruler to x = 288px => 288 / 96 = 3.0s
-    const ruler = screen.getByTestId("edit-ruler");
-    const canvas = ruler.closest<HTMLElement>("[style*='--tracks-w']")!;
-    canvas.setPointerCapture = vi.fn();
-    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
-      left: 0, top: 0, right: 1200, bottom: 300, width: 1200, height: 300, x: 0, y: 0, toJSON: () => {},
-    });
+    const { ruler, canvas } = setupRuler(1200);
     act(() => {
       fireEvent.pointerDown(ruler, { pointerId: 1, button: 0, clientX: 288 });
       fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 384 });
@@ -328,13 +357,7 @@ describe("EditStage 60fps playback isolation", () => {
     createManualRaf();
     const fixture = buildTimelineFixture({ clipCount: 2, allImages });
     mockTimelineApi(fixture);
-    const location = { project: "demo", episode: 1, stage: "edit" };
-    const context = { location, go: vi.fn(), layout: { mode: "mobile" } } as unknown as StudioContextValue;
-    render(
-      <StudioContext.Provider value={context}>
-        <EditSessionProvider episode={1}><EditStageBody /></EditSessionProvider>
-      </StudioContext.Provider>,
-    );
+    renderEditor("", { mobile: true });
     const preview = await screen.findByTestId("edit-preview");
     expect(screen.getByRole("combobox", { name: "播放速度" })).toHaveTextContent("1.5x");
     expect(screen.queryByTestId("edit-player-subtitle")).not.toBeInTheDocument();
@@ -371,31 +394,13 @@ describe("EditStage 60fps playback isolation", () => {
     });
     mockTimelineApi(fixture);
 
-    const location = {
-      project: "demo",
-      episode: 1,
-      stage: "edit" as const,
-      selection: { kind: "clip" as const, timeline_id: fixture.timeline.id, clip_id: "c1" },
-    };
-    render(
-      <StudioContext.Provider value={{ location, go: vi.fn() } as unknown as StudioContextValue}>
-        <EditSessionProvider episode={1}>
-          <EditStageBody />
-        </EditSessionProvider>
-      </StudioContext.Provider>,
-    );
-
+    renderEditor(fixture.clipSearch);
     await screen.findByTestId("edit-tracks");
     const zoomInput = screen.getByTestId("edit-zoom");
     act(() => {
       fireEvent.change(zoomInput, { target: { value: "2" } }); // 48 px/s
     });
-    const ruler = screen.getByTestId("edit-ruler");
-    const canvas = ruler.closest<HTMLElement>("[style*='--tracks-w']")!;
-    canvas.setPointerCapture = vi.fn();
-    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
-      left: 0, top: 0, right: 1200, bottom: 300, width: 1200, height: 300, x: 0, y: 0, toJSON: () => {},
-    });
+    const { ruler, canvas } = setupRuler(1200);
 
     const scrubTo = (sec: number) => {
       act(() => {
@@ -430,19 +435,7 @@ describe("EditStage 60fps playback isolation", () => {
       deleted_clip_ids: [],
     });
 
-    const location = {
-      project: "demo",
-      episode: 1,
-      stage: "edit" as const,
-      selection: { kind: "clip" as const, timeline_id: fixture.timeline.id, clip_id: "c1" },
-    };
-    render(
-      <StudioContext.Provider value={{ location, go: vi.fn() } as unknown as StudioContextValue}>
-        <EditSessionProvider episode={1}>
-          <EditStageBody />
-        </EditSessionProvider>
-      </StudioContext.Provider>,
-    );
+    renderEditor(fixture.clipSearch);
 
     await screen.findByTestId("edit-tracks");
     const splitBtn = screen.getByRole("button", { name: /\(S\)$/ });
@@ -472,12 +465,7 @@ describe("EditStage 60fps playback isolation", () => {
     act(() => {
       fireEvent.change(zoomInput, { target: { value: "2" } }); // 48 px/s
     });
-    const ruler = screen.getByTestId("edit-ruler");
-    const canvas = ruler.closest<HTMLElement>("[style*='--tracks-w']")!;
-    canvas.setPointerCapture = vi.fn();
-    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
-      left: 0, top: 0, right: 1200, bottom: 300, width: 1200, height: 300, x: 0, y: 0, toJSON: () => {},
-    });
+    const { ruler, canvas } = setupRuler(1200);
     act(() => {
       fireEvent.pointerDown(ruler, { pointerId: 1, button: 0, clientX: 48 });
       fireEvent.lostPointerCapture(canvas, { pointerId: 1 });
@@ -516,19 +504,7 @@ describe("EditStage 60fps playback isolation", () => {
       );
     }
 
-    const location = {
-      project: "demo",
-      episode: 1,
-      stage: "edit" as const,
-      selection: { kind: "clip" as const, timeline_id: fixture.timeline.id, clip_id: "c1" },
-    };
-    render(
-      <StudioContext.Provider value={{ location, go: vi.fn() } as unknown as StudioContextValue}>
-        <EditSessionProvider episode={1}>
-          <TracksHarness />
-        </EditSessionProvider>
-      </StudioContext.Provider>,
-    );
+    renderEditor(fixture.clipSearch, { body: <TracksHarness /> });
 
     await screen.findByTestId("edit-tracks");
     act(() => {
@@ -572,15 +548,15 @@ describe("EditStage 60fps playback isolation", () => {
       result.current.play();
     });
     raf.tick(2000);
-    expect(result.current.t).toBeCloseTo(elapsed);
+    expect(result.current.getTime()).toBeCloseTo(elapsed);
     expect(stage.querySelector("video")!.playbackRate).toBe(rate);
     for (const at of [4, 6, 8]) {
       act(() => result.current.seek(at));
       raf.tick(500);
-      expect(result.current.t).toBeCloseTo(at + elapsed / 4);
+      expect(result.current.getTime()).toBeCloseTo(at + elapsed / 4);
     }
     raf.tick(10000);
-    expect(result.current.t).toBe(12);
+    expect(result.current.getTime()).toBe(12);
     expect(result.current.playing).toBe(false);
   });
 
@@ -598,12 +574,12 @@ describe("EditStage 60fps playback isolation", () => {
 
     raf.tick(500);
     expect(result.current.buffering).toBe(true);
-    expect(result.current.t).toBe(1);
+    expect(result.current.getTime()).toBe(1);
     const image = stage.querySelector<HTMLImageElement>('[src="images/shot_6.png"]')!;
     image.dispatchEvent(new Event(event));
     raf.tick(50);
     expect(result.current.buffering).toBe(false);
-    expect(result.current.t).toBeCloseTo(1.1);
+    expect(result.current.getTime()).toBeCloseTo(1.1);
   });
 
   it("bounds async image preloads and cancels stale requests on seek", async () => {
@@ -634,19 +610,7 @@ describe("EditStage 60fps playback isolation", () => {
     globalThis.Image = TrackedImage;
 
     try {
-      const location = {
-        project: "demo",
-        episode: 1,
-        stage: "edit" as const,
-        selection: { kind: "clip" as const, timeline_id: fixture.timeline.id, clip_id: "c1" },
-      };
-      render(
-        <StudioContext.Provider value={{ location, go: vi.fn() } as unknown as StudioContextValue}>
-          <EditSessionProvider episode={1}>
-            <EditStageBody />
-          </EditSessionProvider>
-        </StudioContext.Provider>,
-      );
+      renderEditor(fixture.clipSearch);
 
       await screen.findByTestId("edit-tracks");
       // The active image and its lookahead should stay bounded on long timelines.
@@ -676,19 +640,7 @@ describe("EditStage 60fps playback isolation", () => {
     const fixture = buildTimelineFixture({ clipCount: 2, clipDuration: 2, missingFirstMedia: true });
     mockTimelineApi(fixture);
 
-    const location = {
-      project: "demo",
-      episode: 1,
-      stage: "edit" as const,
-      selection: { kind: "clip" as const, timeline_id: fixture.timeline.id, clip_id: "c1" },
-    };
-    const { unmount } = render(
-      <StudioContext.Provider value={{ location, go: vi.fn() } as unknown as StudioContextValue}>
-        <EditSessionProvider episode={1}>
-          <EditStageBody />
-        </EditSessionProvider>
-      </StudioContext.Provider>,
-    );
+    const { unmount } = renderEditor(fixture.clipSearch);
 
     await screen.findByTestId("edit-tracks");
     // Clip 1 has missing media -> displays stage gap overlay without crashing
@@ -722,19 +674,7 @@ describe("EditStage 60fps playback isolation", () => {
     const fixture = buildTimelineFixture({ clipCount: 2, clipDuration: 15 });
     mockTimelineApi(fixture);
 
-    const location = {
-      project: "demo",
-      episode: 1,
-      stage: "edit" as const,
-      selection: { kind: "clip" as const, timeline_id: fixture.timeline.id, clip_id: "c1" },
-    };
-    render(
-      <StudioContext.Provider value={{ location, go: vi.fn() } as unknown as StudioContextValue}>
-        <EditSessionProvider episode={1}>
-          <EditStageBody />
-        </EditSessionProvider>
-      </StudioContext.Provider>,
-    );
+    renderEditor(fixture.clipSearch);
 
     const scroller = await screen.findByTestId("edit-tracks");
     const zoomInput = screen.getByTestId("edit-zoom");
@@ -749,12 +689,7 @@ describe("EditStage 60fps playback isolation", () => {
     });
     raf.tick(100);
 
-    const ruler = screen.getByTestId("edit-ruler");
-    const canvas = ruler.closest<HTMLElement>("[style*='--tracks-w']")!;
-    canvas.setPointerCapture = vi.fn();
-    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
-      left: 0, top: 0, right: 5760, bottom: 300, width: 5760, height: 300, x: 0, y: 0, toJSON: () => {},
-    });
+    const { ruler, canvas } = setupRuler(5760);
 
     // Click inside rightmost 10px edge (x = 1100 > visible - 10 = 1094) while playing
     act(() => {
@@ -774,19 +709,7 @@ describe("EditStage 60fps playback isolation", () => {
     const fixture = buildTimelineFixture({ clipCount: 2, clipDuration: 15 });
     mockTimelineApi(fixture);
 
-    const location = {
-      project: "demo",
-      episode: 1,
-      stage: "edit" as const,
-      selection: { kind: "clip" as const, timeline_id: fixture.timeline.id, clip_id: "c1" },
-    };
-    const { container } = render(
-      <StudioContext.Provider value={{ location, go: vi.fn() } as unknown as StudioContextValue}>
-        <EditSessionProvider episode={1}>
-          <EditStageBody />
-        </EditSessionProvider>
-      </StudioContext.Provider>,
-    );
+    const { container } = renderEditor(fixture.clipSearch);
 
     const scroller = await screen.findByTestId("edit-tracks");
     const zoomInput = screen.getByTestId("edit-zoom");
@@ -796,12 +719,7 @@ describe("EditStage 60fps playback isolation", () => {
     });
 
     // Start playing and advance to t = 5s (x = 960px), with scrollLeft = 500 so c1.start (0px) is off-screen left
-    const ruler = screen.getByTestId("edit-ruler");
-    const canvas = ruler.closest<HTMLElement>("[style*='--tracks-w']")!;
-    canvas.setPointerCapture = vi.fn();
-    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
-      left: 0, top: 0, right: 5760, bottom: 300, width: 5760, height: 300, x: 0, y: 0, toJSON: () => {},
-    });
+    const { ruler, canvas } = setupRuler(5760);
     act(() => {
       fireEvent.pointerDown(ruler, { pointerId: 1, button: 0, clientX: 960 });
       fireEvent.lostPointerCapture(canvas, { pointerId: 1 });

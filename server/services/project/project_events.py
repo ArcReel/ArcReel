@@ -570,7 +570,7 @@ class ProjectEventService:
 
     def _sweep_uncovered_changes(
         self,
-        previous: ProjectSnapshot | None,
+        previous: ProjectSnapshot,
         snapshot: ProjectSnapshot,
         covered: list[_ExplicitBatch],
     ) -> list[dict[str, Any]]:
@@ -583,8 +583,6 @@ class ProjectEventService:
         在途和延迟批次按身份合并覆盖字段。任一方没有字段时仍按整条去重。
         若产物已落盘但 emit 晚于本次读盘返回，该身份尚未在册，仍可能重复一次。
         """
-        if previous is None:
-            return []
         fields_by_identity: dict[tuple[Any, Any, Any], set[str] | None] = {}
         for _, explicit in covered:
             for change in explicit:
@@ -641,6 +639,13 @@ class ProjectEventService:
             channel.script_cache = new_cache
         return build_snapshot_from_projections(project, script_projections)
 
+    def _snapshot_for_stamp(
+        self, project_name: str, stamp: ProjectInputStamp, channel: _ProjectChannel | None
+    ) -> ProjectSnapshot:
+        if self._uses_default_reader:
+            return self._build_incremental_snapshot(project_name, stamp, channel)
+        return build_snapshot(self._read_state(project_name))
+
     def _rebuild_snapshot(
         self, project_name: str, channel: _ProjectChannel | None = None
     ) -> tuple[ProjectInputStamp, ProjectSnapshot]:
@@ -650,9 +655,7 @@ class ProjectEventService:
         不会把更新的盘面误记成旧标识下的快照。
         """
         stamp = project_input_stamp(self.pm, project_name)
-        if self._uses_default_reader:
-            return stamp, self._build_incremental_snapshot(project_name, stamp, channel)
-        return stamp, build_snapshot(self._read_state(project_name))
+        return stamp, self._snapshot_for_stamp(project_name, stamp, channel)
 
     def _poll_snapshot(
         self,
@@ -664,9 +667,7 @@ class ProjectEventService:
         stamp = project_input_stamp(self.pm, project_name)
         if stamp == known_stamp:
             return stamp, None
-        if self._uses_default_reader:
-            return stamp, self._build_incremental_snapshot(project_name, stamp, channel)
-        return stamp, build_snapshot(self._read_state(project_name))
+        return stamp, self._snapshot_for_stamp(project_name, stamp, channel)
 
     def _project_directory_gone(self, project_name: str) -> bool:
         """判定项目目录当前是否确已不存在（``get_project_path`` 语义）。
@@ -717,46 +718,41 @@ class ProjectEventService:
 
     async def _watch_project(self, project_name: str, channel: _ProjectChannel) -> None:
         forced = True
-        try:
-            while channel.sse.has_subscribers:
-                try:
-                    async with channel.rebuild_lock:
-                        if not channel.sse.has_subscribers:
-                            return
-                        known_stamp = None if forced or channel.snapshot is None else channel.input_stamp
-                        covered_sources = channel.pending_sources
-                        channel.pending_sources = set()
-                        try:
-                            stamp, snapshot = await asyncio.to_thread(
-                                self._poll_snapshot, project_name, known_stamp, channel
-                            )
-                        except BaseException:
-                            channel.pending_sources |= covered_sources
-                            raise
-                        if snapshot is not None:
-                            await self._apply_scan_result(project_name, channel, stamp, snapshot, covered_sources)
-                except asyncio.CancelledError:
-                    raise
-                except FileNotFoundError:
-                    if await self._handle_scan_file_not_found(
-                        project_name, channel, log_message="项目事件扫描失败 project=%s"
-                    ):
+        while channel.sse.has_subscribers:
+            try:
+                async with channel.rebuild_lock:
+                    if not channel.sse.has_subscribers:
                         return
-                except Exception:
-                    logger.exception("项目事件扫描失败 project=%s", project_name)
-                finally:
-                    channel.ready_event.set()
+                    known_stamp = None if forced or channel.snapshot is None else channel.input_stamp
+                    covered_sources = channel.pending_sources
+                    channel.pending_sources = set()
+                    try:
+                        stamp, snapshot = await asyncio.to_thread(
+                            self._poll_snapshot, project_name, known_stamp, channel
+                        )
+                    except BaseException:
+                        channel.pending_sources |= covered_sources
+                        raise
+                    if snapshot is not None:
+                        await self._apply_scan_result(project_name, channel, stamp, snapshot, covered_sources)
+            except FileNotFoundError:
+                if await self._handle_scan_file_not_found(
+                    project_name, channel, log_message="项目事件扫描失败 project=%s"
+                ):
+                    return
+            except Exception:
+                logger.exception("项目事件扫描失败 project=%s", project_name)
+            finally:
+                channel.ready_event.set()
 
-                try:
-                    await asyncio.wait_for(channel.scan_now.wait(), timeout=self.poll_interval)
-                except TimeoutError:
-                    forced = channel.scan_now.is_set()
-                else:
-                    forced = True
-                finally:
-                    channel.scan_now.clear()
-        except asyncio.CancelledError:
-            raise
+            try:
+                await asyncio.wait_for(channel.scan_now.wait(), timeout=self.poll_interval)
+            except TimeoutError:
+                forced = channel.scan_now.is_set()
+            else:
+                forced = True
+            finally:
+                channel.scan_now.clear()
 
     async def _apply_scan_result(
         self,

@@ -9,6 +9,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from lib.i18n.en import errors as en_errors
 from lib.telemetry.client import telemetry
 from server.http.error_handlers import register_error_handlers
 from server.routers.projects import presentations
@@ -88,9 +89,10 @@ def test_preview_maps_unavailable_selection_to_localized_422() -> None:
     reader = _ReadModel(PresentationUnavailableError("secret/internal/path"))
     client = _client(reader=reader)
 
-    response = client.get("/api/v1/projects/demo/presentations/videos/E1S01")
+    response = client.get("/api/v1/projects/demo/presentations/videos/E1S01", headers={"Accept-Language": "en"})
 
     assert response.status_code == 422
+    assert response.json()["detail"] == en_errors.MESSAGES["presentation_unavailable"]
     assert "secret/internal/path" not in response.text
 
 
@@ -100,6 +102,7 @@ def test_bundle_returns_zip_and_forwards_same_selection(tmp_path: Path, telemetr
     path = bundle_dir / "presentation.zip"
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("presentation.json", json.dumps({"unit_id": "E1S01"}))
+    expected = path.read_bytes()
     bundle = _Bundle(path)
     client = _client(bundle=bundle)
 
@@ -110,6 +113,7 @@ def test_bundle_returns_zip_and_forwards_same_selection(tmp_path: Path, telemetr
 
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/zip"
+    assert response.content == expected
     [delivery] = telemetry_events("delivery_completed")
     assert (delivery["source"], delivery["step"]) == ("webui", "downloaded")
     assert bundle.calls == [

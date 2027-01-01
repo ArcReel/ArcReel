@@ -14,7 +14,6 @@ SSE fanout，两处的语义差异全部经参数表达：
 """
 
 import asyncio
-import contextlib
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
@@ -40,12 +39,8 @@ _END_OF_STREAM = object()
 def _end_stream(queue: asyncio.Queue) -> None:
     """清空 *queue* 并注入结束信号，让消费循环终止而非永久阻塞。"""
     while not queue.empty():
-        try:
-            queue.get_nowait()
-        except asyncio.QueueEmpty:
-            break
-    with contextlib.suppress(asyncio.QueueFull):
-        queue.put_nowait(_END_OF_STREAM)
+        queue.get_nowait()
+    queue.put_nowait(_END_OF_STREAM)
 
 
 class EvictNonCriticalAndSignal:
@@ -85,10 +80,7 @@ class EvictNonCriticalAndSignal:
         temp: list[Any] = []
         evicted = False
         while not queue.empty():
-            try:
-                msg = queue.get_nowait()
-            except asyncio.QueueEmpty:
-                break
+            msg = queue.get_nowait()
             if not evicted and not self._is_critical(msg):
                 evicted = True
                 continue

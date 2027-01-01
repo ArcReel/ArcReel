@@ -1,5 +1,6 @@
 import { createReadStream, readFileSync } from "node:fs";
 import { expect, test } from "./live-fixture.ts";
+import { expectProjectCharacter } from "./project-character.ts";
 import { post } from "./request.ts";
 
 const API = "/api/v1";
@@ -74,18 +75,9 @@ test("global asset library CRUD persists across reload, applies to a project, an
   await page.reload();
   await expect(page.getByRole("button", { name: assetName, exact: true })).toBeVisible();
 
-  const projectResp = await request.get(`${API}/projects/${targetProject}`);
-  await expect(projectResp).toBeOK();
-  expect(await projectResp.json()).toMatchObject({
-    project: {
-      characters: {
-        [assetName]: {
-          description: updatedDescription,
-          character_sheet: expect.stringMatching(/^characters\//),
-        },
-      },
-    },
-  });
+  const verifyProjectCopy = () =>
+    expectProjectCharacter(request, targetProject, targetTitle, assetName, updatedDescription, readFileSync(PNG));
+  await verifyProjectCopy();
 
   // 4. Delete the global asset from /app/assets and confirm reload removes it while project copy stays intact.
   await page.goto("/app/assets");
@@ -99,30 +91,16 @@ test("global asset library CRUD persists across reload, applies to a project, an
   await deleteDialog.getByRole("button", { name: "删除", exact: true }).click();
   expect((await deleteReply).ok()).toBe(true);
 
-  await page.reload();
-  await expect(page.getByRole("button", { name: assetName, exact: true })).toHaveCount(0);
-
-  const projectAfterDelete = await request.get(`${API}/projects/${targetProject}`);
-  await expect(projectAfterDelete).toBeOK();
-  const projectAfterDeleteBody = (await projectAfterDelete.json()) as {
-    project: { characters: Record<string, { description: string; character_sheet: string }> };
-  };
-  expect(projectAfterDeleteBody).toMatchObject({
-    project: {
-      characters: {
-        [assetName]: {
-          description: updatedDescription,
-          character_sheet: expect.stringMatching(/^characters\//),
-        },
-      },
-    },
-  });
-  const sheetPath = projectAfterDeleteBody.project.characters[assetName].character_sheet;
-  const sheetResp = await request.get(
-    `${API}/files/${encodeURIComponent(targetProject)}/${sheetPath.split("/").map(encodeURIComponent).join("/")}`,
+  const assetsReply = page.waitForResponse(
+    (resp) => resp.request().method() === "GET" && new URL(resp.url()).pathname === `${API}/assets`,
   );
-  await expect(sheetResp).toBeOK();
-  expect(Buffer.from(await sheetResp.body()).equals(readFileSync(PNG))).toBe(true);
+  await page.reload();
+  const assets = await assetsReply;
+  expect(assets.ok()).toBe(true);
+  const { items } = await assets.json() as { items: { id: string }[] };
+  expect(items.map((item) => item.id)).not.toContain(asset.id);
+  await expect(page.getByRole("button", { name: assetName, exact: true })).toHaveCount(0);
+  await verifyProjectCopy();
 });
 
 test("global material upload uses a thumbnail and keeps the generation draft through preview", async ({
@@ -140,6 +118,8 @@ test("global material upload uses a thumbnail and keeps the generation draft thr
   await expect
     .poll(() => card.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth))
     .toBeGreaterThan(0);
+  const original = new URL(await card.locator("img").evaluate((img: HTMLImageElement) => img.src));
+  original.searchParams.delete("w");
   await gallery.getByRole("article").filter({ hasText: "sunrise" }).getByRole("button", { name: "用作参考" }).click();
   const prompt = page.getByRole("textbox", { name: "描述想生成的画面" });
   await prompt.fill("云海日出");
@@ -147,7 +127,10 @@ test("global material upload uses a thumbnail and keeps the generation draft thr
   const preview = page.getByRole("dialog", { name: "sunrise" });
   await expect(preview).toBeVisible();
   await expect(preview.locator("img")).toHaveCount(1);
-  await expect(preview.locator("img")).not.toHaveAttribute("src", /\?w=/);
+  await expect(preview.locator("img")).toHaveJSProperty("src", original.href);
+  await expect
+    .poll(() => preview.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBeGreaterThan(0);
   await page.keyboard.press("Escape");
   await expect(prompt).toHaveValue("云海日出");
   await expect(page.getByRole("button", { name: /参考图 · sunrise/ })).toBeVisible();

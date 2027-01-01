@@ -1,5 +1,3 @@
-"""Tests for projects_crud_and_batch_edit."""
-
 import json
 import os
 from datetime import UTC, datetime
@@ -21,7 +19,7 @@ from tests.integration.server.routers.projects_router_support import (
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
-def _narration_script_payload(note: str | None = None) -> dict:
+def _narration_script_payload() -> dict:
     seg: dict = {
         "segment_id": "E1S01",
         "duration_seconds": 4,
@@ -33,8 +31,6 @@ def _narration_script_payload(note: str | None = None) -> dict:
         "video_prompt": "转身",
         "generated_assets": {},
     }
-    if note is not None:
-        seg["note"] = note
     return {
         "episode": 1,
         "title": "第一集",
@@ -106,7 +102,6 @@ class TestProjectsRouter:
             assert listed.status_code == 200
             names = {p["name"] for p in listed.json()["projects"]}
             assert names == {"ready", "broken", "remove-me", "exists"}
-            assert "empty" not in names
             broken = next(p for p in listed.json()["projects"] if p["name"] == "broken")
             assert broken["status"] == {}
             assert "error" not in broken
@@ -259,6 +254,8 @@ class TestProjectsRouter:
         [
             ({"style_template_id": "no_such_template"}, 400),
             ({"image_provider_i2i": "no-slash"}, 400),
+            ({"image_provider_t2i": "openai/"}, 400),
+            ({"image_provider_t2i": "custom-example/  "}, 400),
             ({"episode_target_duration": 5}, 422),
         ],
     )
@@ -447,18 +444,10 @@ class TestProjectsRouter:
         ({}, "manual"),
     ],
 )
-def test_create_project_reports_source_type(tmp_path, monkeypatch, extra, expected):
-    from lib.telemetry.client import telemetry
-
-    telemetry._enabled = True
-    telemetry._queue.clear()
-    try:
-        with build_projects_client(monkeypatch, ProjectManager(tmp_path)) as client:
-            body = {"title": "起点", "content_mode": "drama", "generation_mode": "storyboard", **extra}
-            assert client.post("/api/v1/projects", json=body).status_code == 200
-        created = [e["properties"] for e in telemetry._queue if e["event"] == "project_created"]
-        assert [p["source_type"] for p in created] == [expected]
-        assert created[0]["is_sample"] is False
-    finally:
-        telemetry._queue.clear()
-        telemetry._enabled = False
+def test_create_project_reports_source_type(tmp_path, monkeypatch, telemetry_events, extra, expected):
+    with build_projects_client(monkeypatch, ProjectManager(tmp_path)) as client:
+        body = {"title": "起点", "content_mode": "drama", "generation_mode": "storyboard", **extra}
+        assert client.post("/api/v1/projects", json=body).status_code == 200
+    [created] = telemetry_events("project_created")
+    assert created["source_type"] == expected
+    assert created["is_sample"] is False

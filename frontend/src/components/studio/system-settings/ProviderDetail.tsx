@@ -1,6 +1,6 @@
 import { cn } from "cn";
-import { MEDIA_COLOR } from "./providerModelDisplay";
-import { ProviderDetailSkeleton } from "../shared/StudioSkeleton";
+import { MEDIA_COLOR, MEDIA_LABEL_KEY } from "./providerModelDisplay";
+import { ProviderDetailFallback } from "./ProviderDetailFallback";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -18,20 +18,12 @@ import { PartialSaveError, useEditUnit } from "@/components/shared/edit-unit/use
 import { FieldHint } from "@/components/studio/system-settings/CustomProviderFieldRow";
 import { ProviderModelList } from "@/components/studio/system-settings/ProviderModelList";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import type { ProviderConfigDetail, ProviderField, ProviderMultiplierInfo } from "@/types";
 import { parseMultiplier } from "@/utils/providers/multiplier";
 
 const MEDIA_TYPE_ORDER = ["image", "video", "text", "audio", "decision"];
-const MEDIA_TYPE_LABEL_KEY: Record<string, string> = {
-  image: "media_type_image",
-  video: "media_type_video",
-  text: "media_type_text",
-  audio: "media_type_audio",
-  decision: "media_type_decision",
-};
 
 function mediaTypeRank(kind: string): number {
   const idx = MEDIA_TYPE_ORDER.indexOf(kind);
@@ -109,7 +101,7 @@ function ProviderDetailHeader({ providerId, detail }: { providerId: string; deta
             {mediaTypes.map((kind) => (
               <span key={kind} className="inline-flex items-center gap-1.5">
                 <span aria-hidden className={cn("size-1.5 rounded-full", MEDIA_COLOR[kind as keyof typeof MEDIA_COLOR])} />
-                {MEDIA_TYPE_LABEL_KEY[kind] ? t(MEDIA_TYPE_LABEL_KEY[kind]) : kind}
+                {Object.hasOwn(MEDIA_LABEL_KEY, kind) ? t(MEDIA_LABEL_KEY[kind as keyof typeof MEDIA_LABEL_KEY]) : kind}
               </span>
             ))}
           </span>
@@ -268,33 +260,16 @@ export function ProviderDetail({ providerId, initialModelId, onSaved }: Props) {
   );
   const unit = useEditUnit({ source, save });
 
-  if (loadError) {
+  if (loadError || !detail || !multiplier) {
     return (
-      <DetailPane>
-        <div role="alert" className="flex flex-col items-start gap-3 p-6">
-          <p className="text-sm font-medium text-warn">{t("common:load_failed")}</p>
-          <p className="text-sm text-subtle-foreground">{loadError}</p>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setDetailError(null);
-              setMultiplierError(null);
-              setReloadKey((k) => k + 1);
-            }}
-          >
-            {t("common:retry")}
-          </Button>
-        </div>
-      </DetailPane>
-    );
-  }
-
-  if (!detail || !multiplier) {
-    return (
-      <DetailPane>
-        <ProviderDetailSkeleton />
-      </DetailPane>
+      <ProviderDetailFallback
+        error={loadError}
+        onRetry={() => {
+          setDetailError(null);
+          setMultiplierError(null);
+          setReloadKey((k) => k + 1);
+        }}
+      />
     );
   }
 

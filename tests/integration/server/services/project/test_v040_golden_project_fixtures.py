@@ -182,9 +182,7 @@ def _assert_complete_project_state(
         for record in records:
             rel_file = str(record["file"])
             assert rel_file in expected_versions, f"Unexpected version path {rel_file}"
-            actual_bytes = (project_dir / rel_file).read_bytes()
-            assert actual_bytes == expected_versions[rel_file]
-            seen_version_files[rel_file] = actual_bytes
+            seen_version_files[rel_file] = (project_dir / rel_file).read_bytes()
     assert seen_version_files == expected_versions
 
     audio_history = versions.get_versions("audio", "E1S1")

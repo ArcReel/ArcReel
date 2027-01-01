@@ -38,14 +38,34 @@ async def _seed_session(
     return sid, u1, u2
 
 
-@pytest.mark.asyncio
-async def test_branch_copies_prefix_and_marks_parent_superseded(db_factory) -> None:
+@pytest.fixture
+async def seeded_branch(db_factory):
     meta_store = SessionMetaStore(session_factory=db_factory)
     log_store = EventLogStore(session_factory=db_factory)
     event_log = EventLogService(log_store)
     branch_service = SessionBranchService(meta_store=meta_store, event_log=event_log)
 
-    sid, _u1, u2 = await _seed_session(meta_store, log_store)
+    sid, u1, u2 = await _seed_session(meta_store, log_store)
+    return meta_store, event_log, branch_service, sid, u1, u2
+
+
+async def test_rewrite_rejects_typed_and_nested_entries(seeded_branch):
+    _, event_log, branch_service, sid, first, _ = seeded_branch
+    entries = [
+        {"type": "user", "subtype": "question_answer", "uuid": "u-ans-tr0"},
+        {"type": "system", "subtype": "interrupted", "uuid": "i1"},
+        {"type": "user", "uuid": "sub-u1", "parent_tool_use_id": "tu-agent"},
+    ]
+    await event_log.store.append(sid, entries)
+    await branch_service.validate_rewrite_anchor(sid, first)
+    for entry in entries:
+        with pytest.raises(BranchAnchorError, match=entry["uuid"]):
+            await branch_service.validate_rewrite_anchor(sid, entry["uuid"])
+
+
+@pytest.mark.asyncio
+async def test_branch_copies_prefix_and_marks_parent_superseded(seeded_branch) -> None:
+    meta_store, event_log, branch_service, sid, _u1, u2 = seeded_branch
     branched = await branch_service.branch(sid, u2)
 
     assert branched.session_id != sid
@@ -68,32 +88,22 @@ async def test_branch_copies_prefix_and_marks_parent_superseded(db_factory) -> N
 
 
 @pytest.mark.asyncio
-async def test_branch_before_first_user_creates_empty_prefix(db_factory) -> None:
-    meta_store = SessionMetaStore(session_factory=db_factory)
-    log_store = EventLogStore(session_factory=db_factory)
-    event_log = EventLogService(log_store)
-    branch_service = SessionBranchService(meta_store=meta_store, event_log=event_log)
-
-    sid, u1, _u2 = await _seed_session(meta_store, log_store)
+async def test_branch_before_first_user_creates_empty_prefix(seeded_branch) -> None:
+    _meta_store, event_log, branch_service, sid, u1, _u2 = seeded_branch
     branched = await branch_service.branch(sid, u1)
     assert branched.resumable is False
     assert await event_log.list_entries(branched.session_id) == []
 
 
 @pytest.mark.asyncio
-async def test_branch_refuses_non_user_or_archived_or_superseded(db_factory) -> None:
-    meta_store = SessionMetaStore(session_factory=db_factory)
-    log_store = EventLogStore(session_factory=db_factory)
-    event_log = EventLogService(log_store)
-    branch_service = SessionBranchService(meta_store=meta_store, event_log=event_log)
-
-    sid, _u1, u2 = await _seed_session(meta_store, log_store)
+async def test_branch_refuses_non_user_or_archived_or_superseded(seeded_branch) -> None:
+    meta_store, event_log, branch_service, sid, _u1, u2 = seeded_branch
     with pytest.raises(BranchAnchorError):
         await branch_service.branch(sid, "asst-1")
 
     archived_id = str(uuid4())
     await meta_store.create(PROJECT_NAME, archived_id, engine_kind="legacy_sdk", archived_readonly=True)
-    await log_store.append(
+    await event_log.store.append(
         archived_id, [{"type": "user", "uuid": "u-arch", "content": [{"type": "text", "text": "x"}]}]
     )
     with pytest.raises(SessionBranchError, match="archived"):

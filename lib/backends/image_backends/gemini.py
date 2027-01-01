@@ -8,7 +8,6 @@ from typing import ClassVar
 from PIL import Image
 
 from lib.backends.backend_runtime import read_reference_images, submit_sdk
-from lib.backends.external_image_inputs import UrlImageInputMixin
 from lib.backends.gemini_shared import (
     GEMINI_DEFAULT_IMAGE_MODEL,
     GEMINI_TRANSPORT_ERRORS,
@@ -23,6 +22,7 @@ from lib.backends.image_backends.base import (
     ImageGenerationResult,
     ImageOutputMissingError,
     ImageRequestFacts,
+    StaticImageBackend,
     per_image_usage,
 )
 from lib.backends.providers import PROVIDER_GEMINI
@@ -38,7 +38,7 @@ DEFAULT_IMAGE_MODEL = GEMINI_DEFAULT_IMAGE_MODEL
 _GEMINI_IMAGE_MIME_TYPES = frozenset({"image/png", "image/jpeg", "image/webp", "image/heic", "image/heif"})
 
 
-class GeminiImageBackend(UrlImageInputMixin):
+class GeminiImageBackend(StaticImageBackend):
     """Gemini 图片生成后端，支持 AI Studio 和 Vertex AI（内联图片字节，不支持外部图片 URL）。"""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
@@ -77,13 +77,6 @@ class GeminiImageBackend(UrlImageInputMixin):
     @property
     def model(self) -> str:
         return self._image_model
-
-    @property
-    def capabilities(self) -> set[ImageCapability]:
-        return set(self.CHANNEL_CAPABILITIES)
-
-    async def reference_image_limit(self) -> int | None:
-        return self.CHANNEL_REFERENCE_LIMIT
 
     @staticmethod
     def _usage(image_size: str | None) -> Usage:

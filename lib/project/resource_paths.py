@@ -104,10 +104,6 @@ def resource_of_path(rel: str) -> tuple[str, str] | None:
         if not (rel.startswith(head) and rel.endswith(pattern.extension)):
             continue
         resource_id = rel[len(head) : len(rel) - len(pattern.extension)]
-        if (
-            resource_id
-            and resource_id.count("/") == pattern.id_segments - 1
-            and resource_relative_path(resource_type, resource_id) == rel
-        ):
+        if resource_id and resource_id.count("/") == pattern.id_segments - 1:
             return resource_type, resource_id
     return None

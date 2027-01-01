@@ -1,3 +1,5 @@
+from copy import deepcopy
+
 import pytest
 
 from server.agent_runtime.slash_commands import is_non_steerable_command, parse_compact_command, translate_skill_command
@@ -36,19 +38,21 @@ def test_skill_without_arguments(engine):
 
 @pytest.mark.parametrize("content", ["notes /skill:compact", "/skill:", "/skill:nested/name", [{"type": "image"}]])
 def test_only_leading_skill_triggers_are_translated(content):
-    assert translate_skill_command(content, engine_kind="codex") == content
+    assert translate_skill_command(deepcopy(content), engine_kind="codex") == content
 
 
 def test_skill_wire_preserves_images_later_blocks_and_original_input():
     image = {"type": "image", "source": {"data": "AA=="}}
     later = {"type": "text", "text": "/skill:another"}
     prompt = [image, {"type": "text", "text": "/skill:demo-v1.2_A notes", "id": "1"}, later]
+    original = deepcopy(prompt)
     assert translate_skill_command(prompt, engine_kind="codex") == [
-        image,
+        original[0],
         {"type": "text", "text": "$demo-v1.2_A notes", "id": "1"},
-        later,
+        original[2],
     ]
-    assert prompt[1]["text"] == "/skill:demo-v1.2_A notes"
-    assert translate_skill_command(prompt, engine_kind="pi") == prompt
+    assert prompt == original
+    assert translate_skill_command(prompt, engine_kind="pi") == original
+    assert prompt == original
     plain = [{"type": "text", "text": "notes"}, later]
-    assert translate_skill_command(plain, engine_kind="codex") == plain
+    assert translate_skill_command(deepcopy(plain), engine_kind="codex") == plain

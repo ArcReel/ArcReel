@@ -85,7 +85,7 @@ export function ModelBatchBar({ visible, selected, disabled, onSelect, onApply, 
             </ul>
           </AlertDialogBody>
           <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => setConfirming(false)}>{t("common:cancel")}</AlertDialogCancel>
+            <AlertDialogCancel>{t("common:cancel")}</AlertDialogCancel>
             <AlertDialogAction variant="destructive" disabled={disabled || !deletable.length} onClick={() => {
               setConfirming(false);
               onApply("delete", deletable);

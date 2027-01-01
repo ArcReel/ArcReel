@@ -9,6 +9,7 @@ Web ``PATCH /api/v1/projects/{name}`` 与 Agent ``patch_project(settings=...)`` 
 import logging
 import math
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -260,15 +261,14 @@ def apply_project_settings_patch_sync(
     """在项目写锁内校验并应用一组项目设置变更，同时处理风格参考图清理与分集绑定同步。"""
     project_dir = manager.get_project_path(project_name)
     fields = set(patch.keys())
-    style_mutated = (
-        ("style_template_id" in fields) or (patch.get("style") is not None) or bool(patch.get("clear_style_image"))
-    )
-    cleared_style_images: list[str] = []
+    clear_image = patch.get("style_template_id") is not None or bool(patch.get("clear_style_image"))
+    cleared_style_image: str | None = None
     removed_remote_style = False
     diagnostics: dict[str, tuple[str, Any]] = {}
     resolver = capabilities or ConfigResolver(async_session_factory)
 
     def _mutate(project: dict[str, Any]) -> None:
+        nonlocal cleared_style_image
         is_ad = project.get("content_mode") == "ad"
         previous = {key: project[key] for key in fields if key in project}
 
@@ -391,19 +391,14 @@ def apply_project_settings_patch_sync(
             else:
                 if not is_known_template(template_id):
                     raise BadRequestError("unknown_style_template", template_id=template_id)
-                old_style = project.get("style_image")
-                if isinstance(old_style, str) and old_style:
-                    cleared_style_images.append(old_style)
                 project["style_template_id"] = template_id
                 project["style"] = resolve_template_prompt(template_id)
-                project.pop("style_image", None)
                 project.pop("style_description", None)
 
-        if patch.get("clear_style_image"):
-            old_style = project.get("style_image")
+        if clear_image:
+            old_style = project.pop("style_image", None)
             if isinstance(old_style, str) and old_style:
-                cleared_style_images.append(old_style)
-            project.pop("style_image", None)
+                cleared_style_image = old_style
 
         if "model_settings" in fields:
             if patch["model_settings"] is None:
@@ -416,7 +411,7 @@ def apply_project_settings_patch_sync(
 
         for key in fields:
             if key == "clear_style_image":
-                diagnostics[key] = ("clear", None) if cleared_style_images else ("noop", None)
+                diagnostics[key] = ("clear", None) if cleared_style_image else ("noop", None)
                 continue
             saved = project.get(key)
             if key in previous and key not in project:
@@ -428,26 +423,13 @@ def apply_project_settings_patch_sync(
 
     def _cleanup_style(_project_file: Path) -> None:
         nonlocal removed_remote_style
-        if (
-            patch.get("style") is None
-            and not patch.get("clear_style_image")
-            and diagnostics.get("style_template_id") == ("noop", None)
-        ):
-            return
-        for old_rel in dict.fromkeys(cleared_style_images):
-            if is_style_reference_path(old_rel):
-                removed = remove_unversioned_media(project_dir, old_rel, remove_local_file=True)
-                if removed is not None and removed.stored is not None:
-                    removed_remote_style = True
+        if is_style_reference_path(cleared_style_image):
+            removed = remove_unversioned_media(project_dir, cleared_style_image, remove_local_file=True)
+            removed_remote_style = removed is not None and removed.stored is not None
 
-    if change_source is not None:
-        with project_change_source(change_source):
-            project = manager.update_project_reconciling_episode_bindings(
-                project_name, _mutate, on_commit=_cleanup_style if style_mutated else None
-            )
-    else:
+    with project_change_source(change_source) if change_source is not None else nullcontext():
         project = manager.update_project_reconciling_episode_bindings(
-            project_name, _mutate, on_commit=_cleanup_style if style_mutated else None
+            project_name, _mutate, on_commit=_cleanup_style if clear_image else None
         )
     return ProjectSettingsPatchResult(
         project=project,
@@ -467,17 +449,15 @@ async def patch_project_settings(
     change_source: ProjectChangeSource | None = None,
 ) -> ProjectSettingsPatchResult:
     """异步执行共享项目设置事务写入，并在移除旧远端风格参考图后回收零引用对象。"""
-    bridge = EventLoopBridge.capture()
     result = await run_sync_transaction(
-        lambda: apply_project_settings_patch_sync(
-            manager=manager,
-            project_name=project_name,
-            patch=patch,
-            bridge=bridge,
-            capabilities=capabilities,
-            episodes_patch=episodes_patch,
-            change_source=change_source,
-        )
+        apply_project_settings_patch_sync,
+        manager=manager,
+        project_name=project_name,
+        patch=patch,
+        bridge=EventLoopBridge.capture(),
+        capabilities=capabilities,
+        episodes_patch=episodes_patch,
+        change_source=change_source,
     )
     if result.removed_remote_style:
         try:

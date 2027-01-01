@@ -152,6 +152,12 @@ async def test_install_record_responses_and_uninstall_cascade(
     assert (await install_client.get(BASE)).json()["entry"]["installation"] is None
 
 
+async def _assert_no_installation(session_factory: async_sessionmaker[AsyncSession]) -> None:
+    async with session_factory() as session:
+        assert await session.scalar(select(func.count()).select_from(CustomEndpoint)) == 0
+        assert await session.scalar(select(func.count()).select_from(MarketInstallation)) == 0
+
+
 @pytest.mark.parametrize("failure", ["mismatch", "version", "invalid"])
 async def test_rejected_install_leaves_no_endpoint_or_record(
     install_client: httpx2.AsyncClient, session_factory: async_sessionmaker[AsyncSession], failure: str
@@ -163,15 +169,7 @@ async def test_rejected_install_leaves_no_endpoint_or_record(
         detail = "索引与定义不一致，无法安装"
     elif failure == "version":
         definition["meta"]["min_app_version"] = "99.0.0"
-        async with session_factory() as session:
-            source = await session.get(MarketSource, 1)
-            assert source is not None
-            assert source.cached_index is not None
-            source.cached_index = {
-                **source.cached_index,
-                "entries": [{**source.cached_index["entries"][0], "min_app_version": "99.0.0"}],
-            }
-            await session.commit()
+        await _set_index_entry(session_factory, 1, min_app_version="99.0.0")
         detail = "此条目需要应用版本 ≥ 99.0.0"
     else:
         del definition["submit"]
@@ -180,9 +178,7 @@ async def test_rejected_install_leaves_no_endpoint_or_record(
         response = await install_client.post(f"{BASE}/install", json=_install_body(definition))
     assert response.status_code == 422
     assert response.json()["detail"] == detail
-    async with session_factory() as session:
-        assert await session.scalar(select(func.count()).select_from(CustomEndpoint)) == 0
-        assert await session.scalar(select(func.count()).select_from(MarketInstallation)) == 0
+    await _assert_no_installation(session_factory)
 
 
 async def test_install_rejects_definition_changed_after_review(
@@ -200,9 +196,7 @@ async def test_install_rejects_definition_changed_after_review(
     assert preview["definition_digest"] == definition_digest(reviewed)
     assert response.status_code == 409
     assert response.json()["detail"] == "市场条目的定义在你核对后已变化，请重新打开确认页核对后再安装"
-    async with session_factory() as session:
-        assert await session.scalar(select(func.count()).select_from(CustomEndpoint)) == 0
-        assert await session.scalar(select(func.count()).select_from(MarketInstallation)) == 0
+    await _assert_no_installation(session_factory)
 
 
 async def test_duplicate_install_and_cross_source_overwrite_conflict(
@@ -261,15 +255,7 @@ async def test_overwrite_preserves_key_references_and_update_refreshes_record(
         modified = (await install_client.get(f"/custom-endpoints/{local['id']}")).json()["installation"]
         assert (modified["state"], modified["modified"]) == ("current", True)
         definition["meta"]["version"] = "0.2.0"
-        async with session_factory() as session:
-            source = await session.get(MarketSource, 1)
-            assert source is not None
-            assert source.cached_index is not None
-            source.cached_index = {
-                **source.cached_index,
-                "entries": [{**source.cached_index["entries"][0], "version": "0.2.0"}],
-            }
-            await session.commit()
+        await _set_index_entry(session_factory, 1, version="0.2.0")
         remote.get(URL).respond(json=definition)
         updated = await install_client.post(f"{BASE}/install", json=_install_body(definition, local["id"]))
         assert updated.status_code == 200, updated.text
@@ -399,9 +385,7 @@ async def test_install_rejects_entry_moved_by_refresh_during_definition_fetch(
         response = await install_client.post(f"{BASE}/install", json=_install_body(definition))
     assert response.status_code == 409
     assert response.json()["detail"] == "市场源在读取定义期间已刷新，请重试"
-    async with session_factory() as session:
-        assert await session.scalar(select(func.count()).select_from(CustomEndpoint)) == 0
-        assert await session.scalar(select(func.count()).select_from(MarketInstallation)) == 0
+    await _assert_no_installation(session_factory)
 
 
 async def test_installation_states_follow_index_version_source_availability_and_local_edits(

@@ -1,6 +1,5 @@
 import json
 import unicodedata
-from copy import deepcopy
 from pathlib import Path
 from typing import Literal
 
@@ -76,41 +75,26 @@ def test_asset_sheet_visual_basis_uses_canonical_asset_identity(tmp_path: Path) 
     nfc_name = unicodedata.normalize("NFC", "Hiếu")
     nfd_name = unicodedata.normalize("NFD", nfc_name)
 
-    first = build_asset_sheet_visual_basis(
-        asset_type="character",
-        asset_id=nfc_name,
-        description="主角",
-        style="",
-        style_description="",
-        aspect_ratio="16:9",
-        references=(
-            VisualReference(
-                path=reference,
-                role="source",
-                logical_type="character",
-                logical_id=nfc_name,
+    def build(name: str) -> ArtifactBasis:
+        return build_asset_sheet_visual_basis(
+            asset_type="character",
+            asset_id=name,
+            description="主角",
+            style="",
+            style_description="",
+            aspect_ratio="16:9",
+            references=(
+                VisualReference(
+                    path=reference,
+                    role="source",
+                    logical_type="character",
+                    logical_id=name,
+                ),
             ),
-        ),
-    )
-    same = build_asset_sheet_visual_basis(
-        asset_type="character",
-        asset_id=nfd_name,
-        description="主角",
-        style="",
-        style_description="",
-        aspect_ratio="16:9",
-        references=(
-            VisualReference(
-                path=reference,
-                role="source",
-                logical_type="character",
-                logical_id=nfd_name,
-            ),
-        ),
-    )
+        )
 
     assert nfc_name != nfd_name
-    assert same.digest == first.digest
+    assert build(nfd_name).digest == build(nfc_name).digest
 
 
 def test_storyboard_image_basis_projects_content_canvas_and_actual_references(tmp_path: Path) -> None:
@@ -485,12 +469,6 @@ def test_video_components_compare_through_one_manifest_entry(tmp_path: Path) -> 
     paid_version.parent.mkdir(parents=True)
     video_path.write_bytes(b"selected-video")
     paid_version.write_bytes(b"paid-version")
-    generated_assets = {
-        "video_clip": "videos/scene_E1S01.mp4",
-        "video_uri": "provider://paid-job",
-        "versions": ["versions/videos/E1S01/1.mp4"],
-    }
-    untouched_assets = deepcopy(generated_assets)
     key = ArtifactKey.episode_video(1, "E1S01")
     manifest = ArtifactManifest(ProjectArtifactManifestAdapter(project_path))
     visual = ArtifactBasis.build("test/video-visual", kind_version=1, inputs={"frame": "v1"})
@@ -524,7 +502,6 @@ def test_video_components_compare_through_one_manifest_entry(tmp_path: Path) -> 
         comparison = manifest.compare(key, artifact_path="videos/scene_E1S01.mp4", basis=changed)
         assert comparison.status is ArtifactStatus.STALE
         assert comparison.usable
-    assert generated_assets == untouched_assets
     assert video_path.read_bytes() == b"selected-video"
     assert paid_version.read_bytes() == b"paid-version"
     assert ProjectArtifactManifestAdapter(project_path).get_entry(ArtifactKey.episode_audio(1, "E1S01")) is None

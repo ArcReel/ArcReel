@@ -241,7 +241,6 @@ def capture_http(*, assert_all_called: bool = False) -> Generator[HttpMockRouter
 
 
 def request_json(request: httpx2.Request) -> Any:
-    """请求体按 JSON 解码。"""
     return json.loads(request.content)
 
 

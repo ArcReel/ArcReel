@@ -50,17 +50,23 @@ export function AddCredentialModal(props: Props | PickerProps) {
   const { t } = useTranslation("dashboard");
   const confirmLeave = useConfirmLeave();
   const [submitting, setSubmitting] = useState(false);
-  const saved = useRef(false);
+  const exited = useRef(false);
   const picking = !("onSubmit" in props);
+  useEffect(() => {
+    if (props.open && !picking) exited.current = false;
+  }, [props.open, picking]);
+  // 本地放弃会依次触发离开回调和表单的 discard，外部导航只触发 discard。
+  const discard = () => {
+    if (picking || exited.current) return;
+    exited.current = true;
+    (props.onCancel ?? props.onClose)();
+  };
   const cancel = () => {
     if (picking) {
       if (!props.busy) props.onClose();
     } else if (!submitting) {
-      saved.current = false;
-      confirmLeave(() => {
-        // 保存并离开会在提交成功后继续执行此回调，退出动画期间保留详情。
-        if (!saved.current) (props.onCancel ?? props.onClose)();
-      }, { scope: "direct-agent" });
+      exited.current = false;
+      confirmLeave(discard, { scope: "direct-agent" });
     }
   };
 
@@ -74,9 +80,9 @@ export function AddCredentialModal(props: Props | PickerProps) {
         {/* 预设详情沿用当前弹窗，返回时保留已加载的列表和搜索词。 */}
         <div hidden={!picking} className={picking ? "contents" : undefined}>{props.children}</div>
         {!picking && <DirectAgentForm {...props} onSaved={() => {
-          saved.current = true;
+          exited.current = true;
           props.onClose();
-        }} cancel={cancel} submitting={submitting} setSubmitting={setSubmitting} />}
+        }} discard={discard} cancel={cancel} submitting={submitting} setSubmitting={setSubmitting} />}
       </DialogContent>
     </Dialog>
   );
@@ -91,10 +97,11 @@ function DirectAgentForm({
   onClose,
   onCancel,
   onSaved,
+  discard,
   cancel,
   submitting,
   setSubmitting,
-}: Props & { onSaved: () => void; cancel: () => void; submitting: boolean; setSubmitting: (value: boolean) => void }) {
+}: Props & { onSaved: () => void; discard: () => void; cancel: () => void; submitting: boolean; setSubmitting: (value: boolean) => void }) {
   const { t } = useTranslation("dashboard");
   const form = useCredentialForm(initial);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -170,6 +177,7 @@ function DirectAgentForm({
   useEffect(
     () => () => {
       loginOperation.current += 1;
+      setBusyLoginOperation(null);
       probeController.current?.abort();
     },
     [open],
@@ -286,20 +294,13 @@ function DirectAgentForm({
       if (isLocalAcp) {
         await onSubmit({
           ...req,
-          source_kind: "local_acp",
-          engine_kind: "acp",
           preset_id: initial?.preset_id || ACP_CUSTOM_PRESET_ID,
-          cli_path: form.cliPath.trim(),
-          cli_args: form.cliArgs,
         });
       } else {
         await onSubmit({
           ...req,
-          source_kind: "oauth",
           engine_kind: activeOAuthEngine,
           preset_id: isAntigravity ? ANTIGRAVITY_PRESET_ID : undefined,
-          cli_path: undefined,
-          cli_args: undefined,
           account_ref: account?.account_ref,
           account_label: account?.account_label,
           plan_tier: account?.plan_tier,
@@ -332,7 +333,7 @@ function DirectAgentForm({
     dirty: open && (changed || !!oauthCallbackInput || !!completedLogin),
     saving: submitting,
     save: submitDisabled ? null : handleSubmit,
-    discard: onCancel ?? onClose,
+    discard,
   });
 
   return (

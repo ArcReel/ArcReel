@@ -5,6 +5,8 @@ import os
 import subprocess
 import sys
 import threading
+from collections.abc import Generator
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -23,22 +25,47 @@ SCRIPT = (
 )
 
 
+@contextmanager
+def _serve(handler: type[BaseHTTPRequestHandler]) -> Generator[ThreadingHTTPServer]:
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def _validate(definition: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), "validate", str(definition)],
+        cwd=definition.parent,
+        env=env,
+        text=True,
+        capture_output=True,
+    )
+
+
 @pytest.mark.local_port
 def test_cli_completes_the_definition_test_and_save_flow(tmp_path: Path) -> None:
     requests: list[tuple[str, str, str | None, object]] = []
+
+    responses = {
+        ("POST", "/api/v1/custom-endpoints/validate"): {"errors": [], "warnings": [], "duplicates": []},
+        ("POST", "/api/v1/custom-endpoints/check-response"): {"stage": "submit", "extracted": {"task_id": "t1"}},
+        ("POST", "/api/v1/custom-endpoints/preview-request"): {"submit": {"method": "POST"}},
+        ("POST", "/api/v1/custom-endpoints/trial-runs"): {"id": "run-1", "status": "running"},
+        ("GET", "/api/v1/custom-endpoints/trial-runs/run-1"): {"id": "run-1", "status": "succeeded"},
+        ("POST", "/api/v1/custom-endpoints"): {"id": 7, "key": "ce-7"},
+    }
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
             size = int(self.headers.get("content-length", "0"))
             body = json.loads(self.rfile.read(size))
             requests.append(("POST", self.path, self.headers.get("authorization"), body))
-            payload = {
-                "/api/v1/custom-endpoints/validate": {"errors": [], "warnings": [], "duplicates": []},
-                "/api/v1/custom-endpoints/check-response": {"stage": "submit", "extracted": {"task_id": "t1"}},
-                "/api/v1/custom-endpoints/preview-request": {"submit": {"method": "POST"}},
-                "/api/v1/custom-endpoints/trial-runs": {"id": "run-1", "status": "running"},
-                "/api/v1/custom-endpoints": {"id": 7, "key": "ce-7"},
-            }[self.path]
+            payload = responses[self.command, self.path]
             encoded = json.dumps(payload).encode()
             self.send_response(
                 201 if self.path.endswith("trial-runs") or self.path.endswith("custom-endpoints") else 200
@@ -50,7 +77,7 @@ def test_cli_completes_the_definition_test_and_save_flow(tmp_path: Path) -> None
 
         def do_GET(self) -> None:
             requests.append(("GET", self.path, self.headers.get("authorization"), None))
-            encoded = json.dumps({"id": "run-1", "status": "succeeded"}).encode()
+            encoded = json.dumps(responses[self.command, self.path]).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(encoded)))
@@ -60,10 +87,7 @@ def test_cli_completes_the_definition_test_and_save_flow(tmp_path: Path) -> None
         def log_message(self, format: str, *args: object) -> None:
             del format, args
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
+    with _serve(Handler) as server:
         definition = tmp_path / "definition.json"
         parameters = tmp_path / "parameters.json"
         credentials = tmp_path / "credentials.json"
@@ -112,7 +136,7 @@ def test_cli_completes_the_definition_test_and_save_flow(tmp_path: Path) -> None
             ["trial-status", "run-1"],
             ["save", str(definition)],
         ]
-        for args in commands:
+        for args, expected in zip(commands, responses.values(), strict=True):
             result = subprocess.run(
                 [sys.executable, str(SCRIPT), *args],
                 cwd=tmp_path,
@@ -122,20 +146,9 @@ def test_cli_completes_the_definition_test_and_save_flow(tmp_path: Path) -> None
                 timeout=10,
             )
             assert result.returncode == 0, result.stderr
-            assert json.loads(result.stdout)
-    finally:
-        server.shutdown()
-        thread.join()
-        server.server_close()
+            assert json.loads(result.stdout) == expected, args
 
-    assert [path for _method, path, _auth, _body in requests] == [
-        "/api/v1/custom-endpoints/validate",
-        "/api/v1/custom-endpoints/check-response",
-        "/api/v1/custom-endpoints/preview-request",
-        "/api/v1/custom-endpoints/trial-runs",
-        "/api/v1/custom-endpoints/trial-runs/run-1",
-        "/api/v1/custom-endpoints",
-    ]
+    assert [(method, path) for method, path, _auth, _body in requests] == list(responses)
     assert all(auth == "Bearer arc-or-session-token" for _method, _path, auth, _body in requests)
     assert requests[1][3] == {
         "definition": {"kind": "declarative"},
@@ -150,13 +163,7 @@ def test_cli_requires_persistent_settings_outside_embedded_agent(tmp_path: Path)
     definition.write_text("{}", encoding="utf-8")
     env = {key: value for key, value in os.environ.items() if not key.startswith("ARCREEL_")}
 
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "validate", str(definition)],
-        cwd=tmp_path,
-        env=env,
-        text=True,
-        capture_output=True,
-    )
+    result = _validate(definition, env)
 
     assert result.returncode != 0
     assert ".arcreel/settings.json" in result.stderr
@@ -171,13 +178,7 @@ def test_cli_reports_invalid_settings_encoding_without_traceback(tmp_path: Path)
     (settings_dir / "settings.json").write_bytes(b"\xff")
     env = {key: value for key, value in os.environ.items() if not key.startswith("ARCREEL_")}
 
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "validate", str(definition)],
-        cwd=tmp_path,
-        env=env,
-        text=True,
-        capture_output=True,
-    )
+    result = _validate(definition, env)
 
     assert result.returncode != 0
     assert "Cannot read ArcReel settings" in result.stderr
@@ -198,6 +199,9 @@ def test_cli_reports_invalid_settings_encoding_without_traceback(tmp_path: Path)
         ("settings", "http://127.0.0.1:99999/mcp", "arc-test", "Invalid ArcReel URL"),
         ("settings", "https://exa\nmple.com/mcp", "arc-test", "must not contain whitespace"),
         ("settings", "https://localhost/路径/mcp", "arc-test", "contain only printable ASCII"),
+        ("settings", "https://mcp", "arc-test", "must end with /mcp"),
+        ("settings", "https://example.com/mcp?", "arc-test", "omit query and fragment"),
+        ("settings", "https://example.com/mcp#", "arc-test", "omit query and fragment"),
         ("settings", "https://example.com/mcp?redirect=/mcp", "arc-test", "omit query and fragment"),
         ("settings", "https://example.com/mcp#route=/mcp", "arc-test", "omit query and fragment"),
         ("settings", "https://example.com/mcp", "arc-secret\nrest", "contain only printable ASCII"),
@@ -223,13 +227,7 @@ def test_cli_rejects_unsafe_connection_before_request(
             encoding="utf-8",
         )
         expected_source = ".arcreel/settings.json"
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "validate", str(definition)],
-        cwd=tmp_path,
-        env=env,
-        text=True,
-        capture_output=True,
-    )
+    result = _validate(definition, env)
 
     assert result.returncode != 0
     assert error in result.stderr
@@ -278,10 +276,7 @@ def test_cli_sends_endpoint_assets_with_the_shared_multipart_field_names(tmp_pat
         def log_message(self, format: str, *args: object) -> None:
             del format, args
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
+    with _serve(Handler) as server:
         definition = tmp_path / "definition.json"
         parameters = tmp_path / "parameters.json"
         definition.write_text('{"kind":"declarative"}', encoding="utf-8")
@@ -324,10 +319,6 @@ def test_cli_sends_endpoint_assets_with_the_shared_multipart_field_names(tmp_pat
             capture_output=True,
             timeout=10,
         )
-    finally:
-        server.shutdown()
-        thread.join()
-        server.server_close()
 
     assert result.returncode == 0, result.stderr
     content_type, body = received[0]
@@ -360,10 +351,7 @@ def test_cli_reports_non_json_response_without_traceback(tmp_path: Path, body: b
         def log_message(self, format: str, *args: object) -> None:
             del format, args
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
+    with _serve(Handler) as server:
         definition = tmp_path / "definition.json"
         definition.write_text('{"kind":"declarative"}', encoding="utf-8")
         env = {
@@ -378,10 +366,6 @@ def test_cli_reports_non_json_response_without_traceback(tmp_path: Path, body: b
             capture_output=True,
             timeout=10,
         )
-    finally:
-        server.shutdown()
-        thread.join()
-        server.server_close()
 
     assert result.returncode != 0
     assert "non-JSON" in result.stderr

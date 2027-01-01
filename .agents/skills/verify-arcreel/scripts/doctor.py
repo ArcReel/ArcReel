@@ -8,11 +8,10 @@
 不修改数据库、不写登录日志；全部检查通过返回 0，任一检查失败返回 1。
 """
 
-from __future__ import annotations
-
 import argparse
 import json
 import re
+import shutil
 import subprocess
 import sys
 import urllib.error
@@ -26,7 +25,7 @@ if str(REPO_ROOT) not in sys.path:
 
 import psutil
 
-from scripts.local_instance import instance_status, owned_process  # noqa: E402
+from scripts.local_instance import instance_status, owned_process
 
 FRONTEND_INPUTS = (
     "frontend/src",
@@ -34,16 +33,18 @@ FRONTEND_INPUTS = (
     "frontend/index.html",
     "frontend/package.json",
     "frontend/pnpm-lock.yaml",
-    "frontend/vite.config.ts",
-    "frontend/vite.config.mts",
+    "frontend/vite.config.*",
     "frontend/tsconfig.json",
 )
 SCRIPT_SRC_RE = re.compile(r'<script[^>]+src="(/assets/[^"]+\.js)"')
 
 
 def git_head_short(root: Path) -> str | None:
+    git = shutil.which("git")
+    if not git:
+        return None
     completed = subprocess.run(
-        ("git", "rev-parse", "--short", "HEAD"),
+        (git, "rev-parse", "--short", "HEAD"),
         cwd=root,
         capture_output=True,
         text=True,
@@ -60,10 +61,7 @@ def check_dist_fresh(root: Path) -> dict[str, Any]:
     dist_mtime = dist_index.stat().st_mtime
     newest_mtime = 0.0
     newest_path: str | None = None
-    for rel in FRONTEND_INPUTS:
-        candidate = root / rel
-        if not candidate.exists():
-            continue
+    for candidate in (path for pattern in FRONTEND_INPUTS for path in root.glob(pattern)):
         paths = [candidate] if candidate.is_file() else [p for p in candidate.rglob("*") if p.is_file()]
         for item in paths:
             mtime = item.stat().st_mtime
@@ -90,7 +88,7 @@ def http_get(url: str, timeout: float = 3.0) -> tuple[int | None, str, str, str 
             return status, content_type, body, None
     except urllib.error.HTTPError as exc:
         return int(exc.code), "", "", str(exc)
-    except (OSError, urllib.error.URLError) as exc:
+    except OSError as exc:
         return None, "", "", str(exc)
 
 
@@ -120,7 +118,9 @@ def check_auth_status(base_url: str, expected_enabled: bool) -> dict[str, Any]:
         payload = json.loads(body)
     except ValueError as exc:
         return {"ok": False, "error": f"invalid json: {exc}"}
-    actual = bool(payload.get("enabled"))
+    if not isinstance(payload, dict) or not isinstance(payload.get("enabled"), bool):
+        return {"ok": False, "error": "expected an object with a boolean enabled field"}
+    actual = payload["enabled"]
     return {
         "ok": actual == expected_enabled,
         "expected_enabled": expected_enabled,
@@ -151,8 +151,7 @@ def run_doctor(
     state_file: Path | None,
 ) -> tuple[bool, dict[str, Any]]:
     status = instance_status(data_dir=data_dir, state_file=state_file)
-    base_url = str(status["base_url"])
-    expected_auth = bool(status.get("auth_enabled"))
+    base_url = status["base_url"]
 
     worktree = check_worktree_matches(status, repo_root)
     checks: dict[str, dict[str, Any]] = {
@@ -169,7 +168,7 @@ def run_doctor(
 
     if checks["process_alive"]["ok"] and checks["health_ok"]["ok"]:
         checks["spa_served"] = check_spa_served(base_url)
-        checks["auth_status_matches"] = check_auth_status(base_url, expected_auth)
+        checks["auth_status_matches"] = check_auth_status(base_url, status["auth_enabled"])
     else:
         checks["spa_served"] = {"ok": False, "reason": "skipped because instance is not healthy"}
         checks["auth_status_matches"] = {"ok": False, "reason": "skipped because instance is not healthy"}
@@ -197,7 +196,9 @@ def main(argv: list[str] | None = None) -> int:
     target.add_argument("--state-file", type=Path, help="local_instance.py start 输出的 state_file")
     args = parser.parse_args(argv)
     try:
-        ok, report = run_doctor(args.repo_root.expanduser().resolve(), data_dir=args.data_dir, state_file=args.state_file)
+        ok, report = run_doctor(
+            args.repo_root.expanduser().resolve(), data_dir=args.data_dir, state_file=args.state_file
+        )
     except (FileNotFoundError, RuntimeError, ValueError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False, indent=2))
         return 1

@@ -20,7 +20,6 @@ from lib.backends.builtin_endpoints import builtin_model_endpoint
 from lib.backends.voice_sources import PresetVoice
 from lib.billing.ledger import Ledger
 from lib.catalog import query
-from lib.db.repositories.usage_repo import UsageRepository
 from lib.generation.media_generator import MediaGenerator
 from lib.generation.task_failure import render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
@@ -30,6 +29,7 @@ from server.services.tasks.generation_tasks import voice_sample_resource_id
 from tests.catalog_support import catalog_of, install_catalog
 from tests.factories import make_display_names
 from tests.fakes import write_generation_targets
+from tests.integration.lib.generation.usage_support import only_record
 from tests.loopback_http import ScriptedReply, loopback_server
 
 pytestmark = pytest.mark.local_port
@@ -109,14 +109,14 @@ async def _generator(tmp_path, session_factory, server, transport_layer=None) ->
     return generator
 
 
-async def _only_record(session_factory) -> dict:
-    async with session_factory() as session:
-        repository = UsageRepository(session)
-        page = await repository.list_records()
-        assert page["total"] == 1
-        record = await repository.get_record(page["items"][0]["id"])
-    assert record is not None
-    return record
+async def _synthesize(generator: MediaGenerator, resource_id: str, target: tuple[str, str] | None):
+    return await generator.generate_audio_async(
+        text="你好世界",
+        resource_id=resource_id,
+        voice_source=PresetVoice("zh_female_vv_uranus_bigtts"),
+        task_id=_TASK_ID,
+        target_resource=target,
+    )
 
 
 @pytest.mark.parametrize(("resource_id", "target"), _TARGETS)
@@ -126,19 +126,13 @@ async def test_successful_synthesis_becomes_a_version_and_records_billed_charact
     assert builtin_model_endpoint("ark-agent-plan", "audio", _MODEL) == "ark-agent-plan-tts"
     async with loopback_server([ScriptedReply(chunks=_SUCCESS)]) as server:
         generator = await _generator(tmp_path, session_factory, server)
-        output, version = await generator.generate_audio_async(
-            text="你好世界",
-            resource_id=resource_id,
-            voice_source=PresetVoice("zh_female_vv_uranus_bigtts"),
-            task_id=_TASK_ID,
-            target_resource=target,
-        )
+        output, version = await _synthesize(generator, resource_id, target)
 
     assert len(server.requests) == 1
     assert version == 1
     with wave.open(io.BytesIO(await asyncio.to_thread(output.read_bytes))) as wav:
         assert wav.readframes(wav.getnframes()) == _PCM
-    record = await _only_record(session_factory)
+    record = await only_record(session_factory)
     assert (record["status"], record["provider"], record["model"]) == ("success", "ark-agent-plan", _MODEL)
     assert record["usage_tokens"] == 7
     assert record["billing_mode"] == "subscription"
@@ -193,19 +187,13 @@ async def test_incomplete_stream_records_a_failed_call_and_keeps_no_version(
     async with loopback_server([reply] * expected_requests + [ScriptedReply(chunks=_SUCCESS)]) as server:
         generator = await _generator(tmp_path, session_factory, server)
         with pytest.raises(ApiError) as caught:
-            await generator.generate_audio_async(
-                text="你好世界",
-                resource_id=resource_id,
-                voice_source=PresetVoice("zh_female_vv_uranus_bigtts"),
-                task_id=_TASK_ID,
-                target_resource=target,
-            )
+            await _synthesize(generator, resource_id, target)
 
     assert caught.value.key == key
     assert len(server.requests) == expected_requests
     assert await asyncio.to_thread(lambda: sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*.wav"))) == []
     assert not await asyncio.to_thread((tmp_path / "versions").exists)
-    record = await _only_record(session_factory)
+    record = await only_record(session_factory)
     record_code = "rate_limited" if reply.status == 429 else key
     assert (record["status"], record["error_code"]) == ("failed", record_code)
     assert "private upstream" not in json.dumps(record) + caplog.text
@@ -236,13 +224,7 @@ async def test_unreachable_service_fails_with_a_localized_reason_and_keeps_no_ve
     layer = _ConnectTimeoutLayer() if connect_timeout else closed.redirect()
     generator = await _generator(tmp_path, session_factory, closed, transport_layer=layer)
     with pytest.raises(ApiError) as caught:
-        await generator.generate_audio_async(
-            text="你好世界",
-            resource_id=resource_id,
-            voice_source=PresetVoice("zh_female_vv_uranus_bigtts"),
-            task_id=_TASK_ID,
-            target_resource=target,
-        )
+        await _synthesize(generator, resource_id, target)
 
     stored = encode_task_failure_message(caught.value)
     assert stored == "[ark_agent_plan_tts_unreachable]"
@@ -252,7 +234,7 @@ async def test_unreachable_service_fails_with_a_localized_reason_and_keeps_no_ve
         assert not text.startswith("[")
     assert await asyncio.to_thread(lambda: sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*.wav"))) == []
     assert not await asyncio.to_thread((tmp_path / "versions").exists)
-    record = await _only_record(session_factory)
+    record = await only_record(session_factory)
     assert (record["status"], record["error_code"]) == ("failed", record_code)
     if record_code == "ark_agent_plan_tts_unreachable":
         assert record["error_params"] == {}

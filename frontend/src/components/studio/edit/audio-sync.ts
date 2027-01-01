@@ -1,11 +1,9 @@
-
 import type { EditTimelinePreviewMedia } from "@/types/edit-timeline";
 import type { PlaybackRate } from "./playback-rate";
 
-/** 预览里一段要出声的音频：旁白或 音频，时间为秒，按服务端时间安排换算。 */
+/** 预览里一段要出声的音频：旁白或素材，时间为秒，按服务端时间安排换算。 */
 export interface AudioPlacement {
   id: string;
-  kind: "narration" | "audio";
   sourceId: string;
   start: number;
   end: number;
@@ -13,7 +11,6 @@ export interface AudioPlacement {
   volume: number;
   fadeIn: number;
   fadeOut: number;
-  name?: string | null;
 }
 
 export const DRIFT_DEADBAND = 0.03;
@@ -22,7 +19,6 @@ export const MAX_RATE_NUDGE = 0.1;
 const NUDGE_GAIN = 1;
 export const AUDIO_LOOKAHEAD = 2;
 export const AUDIO_PRELOAD_AHEAD = 10;
-export const STALL_GRACE_MS = 150;
 
 const HAVE_FUTURE_DATA = 3;
 
@@ -104,31 +100,17 @@ export function mediaWaiting(media: MediaReadiness): boolean {
   return !media.errored && !media.ended && (media.seeking || media.readyState < HAVE_FUTURE_DATA);
 }
 
-export interface StallState {
-  since: number | null;
-  stalled: boolean;
-}
-
-export function trackStall(since: number | null, waiting: boolean, now: number): StallState {
-  if (!waiting) return { since: null, stalled: false };
-  const start = since ?? now;
-  return { since: start, stalled: now - start >= STALL_GRACE_MS };
-}
-
-/** 服务端时间安排里的旁白与 音频，换算成按秒同步的出声段。 */
-export function audioPlacements(
-  media: EditTimelinePreviewMedia | null,
-  audioNames?: ReadonlyMap<string, string | null>,
-): AudioPlacement[] {
+/** 按服务端时间安排把旁白和音轨换算成以秒为单位的出声段。 */
+export function audioPlacements(media: EditTimelinePreviewMedia | null): AudioPlacement[] {
   if (!media) return [];
   return [
     ...media.schedule.narrations.map((item) => ({
-      id: `narration-${item.clip_id}`, kind: "narration" as const, sourceId: item.audio_path,
+      id: `narration-${item.clip_id}`, sourceId: item.audio_path,
       start: item.start_us / 1e6, end: (item.start_us + item.duration_us) / 1e6,
       sourceIn: 0, volume: 1, fadeIn: 0, fadeOut: 0,
     })),
     ...media.schedule.audio_clips.map((item) => ({
-      id: `audio-${item.clip_id}`, kind: "audio" as const, sourceId: item.audio_path, name: audioNames?.get(item.clip_id),
+      id: `audio-${item.clip_id}`, sourceId: item.audio_path,
       start: item.start_us / 1e6, end: (item.start_us + item.duration_us) / 1e6,
       sourceIn: item.source_in_us / 1e6, volume: item.volume,
       fadeIn: item.fade_in_us / 1e6, fadeOut: item.fade_out_us / 1e6,

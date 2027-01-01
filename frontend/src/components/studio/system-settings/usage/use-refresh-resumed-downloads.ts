@@ -13,8 +13,7 @@ function isDownloadFailure(record: UsageRecord): record is UsageRecord & { task_
 export function useRefreshResumedDownloads(
   records: readonly UsageRecord[],
   refresh: () => Promise<void>,
-  localRetries?: ReadonlySet<string>,
-): readonly number[] {
+): void {
   const scope = useTasksStore((state) => state.refreshScope);
   const failedTasks = useTasksStore(useShallow(() => new Map(
     records.filter(isDownloadFailure).map(({ task_id, project_name }) => [task_id, project_name]),
@@ -32,7 +31,6 @@ export function useRefreshResumedDownloads(
       records
         .filter(isDownloadFailure)
         .filter(({ task_id }) => {
-          if (localRetries?.has(task_id)) return false;
           const task = state.rowsById.get(task_id);
           return task?.status === "succeeded" ||
             (task?.status === "running" && state.activeTaskIds.has(task_id));
@@ -45,5 +43,4 @@ export function useRefreshResumedDownloads(
   useEffect(() => {
     if (resumedRecordIds.length > 0) void refresh();
   }, [resumedRecordIds, refresh]);
-  return resumedRecordIds;
 }

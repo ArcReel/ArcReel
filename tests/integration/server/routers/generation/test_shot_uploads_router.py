@@ -1,7 +1,6 @@
 """分镜级分镜图/视频上传路由 + 参考单元视频上传端点测试。"""
 
 import asyncio
-import threading
 from io import BytesIO
 from pathlib import Path
 
@@ -24,6 +23,8 @@ from server.services.currency import upload_finalize
 from server.services.tasks import formal_image_commit, reference_video_tasks
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import use_project_manager, use_upload_claim_registration
+from tests.integration.server.routers.upload_support import cancel_while_staging
+from tests.integration.server.routers.upload_support import upload_image_bytes as _img_bytes
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -34,11 +35,9 @@ def _write_thumbnail(thumbnail_path: Path, content: bytes) -> None:
     thumbnail_path.write_bytes(content)
 
 
-def _img_bytes(fmt="JPEG", size=(8, 8)):
-    image = Image.new("RGB", size, (255, 0, 0))
-    buf = BytesIO()
-    image.save(buf, format=fmt)
-    return buf.getvalue()
+async def _fake_thumbnail(video_path: Path, thumbnail_path: Path):
+    await asyncio.to_thread(_write_thumbnail, thumbnail_path, b"jpg")
+    return thumbnail_path
 
 
 def _seed_shot_project(tmp_path) -> ProjectManager:
@@ -159,7 +158,10 @@ class TestShotStoryboardUpload:
             restored = client.post("/api/v1/projects/demo/versions/storyboards/E1S01/restore/1")
             assert restored.status_code == 200, restored.text
 
-        comparison = ArtifactCurrencyResolver(pm.get_project_path("demo")).compare(
+        project = pm.get_project_path("demo")
+        with Image.open(project / "storyboards/scene_E1S01.png") as image:
+            assert image.size == (8, 8)
+        comparison = ArtifactCurrencyResolver(project).compare(
             ArtifactKey.episode_storyboard(1, "E1S01"),
             artifact_path="storyboards/scene_E1S01.png",
         )
@@ -171,7 +173,8 @@ class TestShotStoryboardUpload:
         project_path = pm.get_project_path("demo")
         old = project_path / "storyboards" / "scene_E1S01.png"
         old.parent.mkdir(parents=True, exist_ok=True)
-        old.write_bytes(_img_bytes("PNG"))
+        original = _img_bytes("PNG")
+        old.write_bytes(original)
         with pm.locked_script("demo", "episode_1.json", validate=False) as script:
             script["segments"][0]["generated_assets"].update(
                 storyboard_image="storyboards/scene_E1S01.png", grid_id="previous-grid", grid_cell_index=1
@@ -187,6 +190,7 @@ class TestShotStoryboardUpload:
         assert info["current_version"] == 2
         assert len(info["versions"]) == 2
         assert info["versions"][0].get("source") is None
+        assert (project_path / info["versions"][0]["file"]).read_bytes() == original
         assert info["versions"][1]["source"] == "manual_upload"
         resolver = ArtifactCurrencyResolver(project_path)
         key = ArtifactKey.episode_storyboard(1, "E1S01")
@@ -204,7 +208,7 @@ class TestShotStoryboardUpload:
     def test_bad_extension_rejected(self, tmp_path, monkeypatch):
         client, _ = _client(monkeypatch, tmp_path)
         with client:
-            resp = _upload(client, "storyboard", "anim.gif", b"gif")
+            resp = _upload(client, "storyboard", "anim.gif", _img_bytes("PNG"))
             assert resp.status_code == 400
 
     def test_unknown_shot_404(self, tmp_path, monkeypatch):
@@ -257,22 +261,10 @@ class TestShotStoryboardUpload:
         use_project_manager(monkeypatch, pm)
         storyboards_dir = pm.get_project_path("demo") / "storyboards"
         storyboards_dir.mkdir(parents=True, exist_ok=True)
-        started = threading.Event()
-        release = threading.Event()
-        staged = threading.Event()
-        original_stage = shot_uploads.stage_uploaded_bytes
-
-        def _stage(*args, **kwargs):
-            started.set()
-            release.wait(5)
-            try:
-                return original_stage(*args, **kwargs)
-            finally:
-                staged.set()
-
-        monkeypatch.setattr(shot_uploads, "stage_uploaded_bytes", _stage)
         content = _img_bytes("PNG")
-        task = asyncio.create_task(
+        await cancel_while_staging(
+            monkeypatch,
+            shot_uploads,
             shot_uploads.upload_shot_media(
                 project_name="demo",
                 shot_id="E1S01",
@@ -280,17 +272,8 @@ class TestShotStoryboardUpload:
                 script_file="episode_1.json",
                 _t=lambda key, **_kwargs: key,
                 file=UploadFile(file=BytesIO(content), filename="board.png", size=len(content)),
-            )
+            ),
         )
-        try:
-            assert await asyncio.to_thread(started.wait, 5)
-            task.cancel()
-            await asyncio.sleep(0)
-        finally:
-            release.set()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        assert await asyncio.to_thread(staged.wait, 5)
 
         assert list(storyboards_dir.iterdir()) == []
 
@@ -351,10 +334,6 @@ class TestShotVideoUpload:
         client, pm = _client(monkeypatch, tmp_path)
         pm.update_scene_asset("demo", "episode_1.json", "E1S01", "video_uri", "https://stale-provider-uri")
 
-        async def _fake_thumbnail(video_path: Path, thumbnail_path: Path):
-            await asyncio.to_thread(_write_thumbnail, thumbnail_path, b"jpg")
-            return thumbnail_path
-
         monkeypatch.setattr(upload_finalize, "extract_video_thumbnail", _fake_thumbnail)
 
         with client:
@@ -405,9 +384,21 @@ class TestSaveUploadedVideoStream:
         assert not target.exists()
         assert list(target.parent.iterdir()) == []
 
-    def test_writes_via_tmp_then_replace(self, tmp_path):
+    def test_writes_via_tmp_then_replace(self, tmp_path, monkeypatch):
         target = tmp_path / "videos" / "scene_X.mp4"
+        target.parent.mkdir()
+        target.write_bytes(b"old")
+        replace = Path.replace
+        replacements = []
+
+        def observe_replace(source, destination):
+            if destination == target:
+                replacements.append((source.parent, source.read_bytes(), target.read_bytes()))
+            return replace(source, destination)
+
+        monkeypatch.setattr(Path, "replace", observe_replace)
         asyncio.run(upload_finalize.save_uploaded_video_stream(BytesIO(b"abc"), target, max_bytes=16))
+        assert replacements == [(target.parent, b"abc", b"old")]
         assert target.read_bytes() == b"abc"
         assert list(target.parent.iterdir()) == [target]
 
@@ -455,10 +446,6 @@ def _seed_reference_project(tmp_path) -> ProjectManager:
 def _ref_client(monkeypatch, tmp_path):
     pm = _seed_reference_project(tmp_path)
     use_project_manager(monkeypatch, pm)
-
-    async def _fake_thumbnail(video_path: Path, thumbnail_path: Path):
-        await asyncio.to_thread(_write_thumbnail, thumbnail_path, b"jpg")
-        return thumbnail_path
 
     monkeypatch.setattr(upload_finalize, "extract_video_thumbnail", _fake_thumbnail)
 

@@ -105,17 +105,20 @@ describe("AddCredentialModal", () => {
   it("账号尚未确认时，填写显示名后也不能通过离开提示保存", async () => {
     const user = userEvent.setup();
     vi.spyOn(API, "probeAgentOAuth").mockImplementation(() => new Promise(() => {}));
+    const close = vi.fn();
     render(
       <LeaveGuardProvider>
-        <AddCredentialModal open onSubmit={vi.fn()} onClose={vi.fn()} />
+        <AddCredentialModal open onSubmit={vi.fn()} onClose={close} />
       </LeaveGuardProvider>,
     );
 
     await user.type(screen.getByLabelText("显示名"), "Draft");
     expect(screen.getByRole("button", { name: "添加" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "取消" }));
-    expect(await screen.findByRole("button", { name: "放弃修改" })).toBeVisible();
+    const discard = await screen.findByRole("button", { name: "放弃修改" });
     expect(screen.queryByRole("button", { name: "保存并离开" })).not.toBeInTheDocument();
+    await user.click(discard);
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it("获取授权链接后，迟到的已登录探测结果不会遮住正在进行的授权", async () => {

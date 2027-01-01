@@ -669,5 +669,5 @@ async def project_reference_unit_request(
         unit=unit,
         resolved_assets=resolved_assets,
         catalog=expansion.catalog if expansion else None,
-        options=options or ReferenceRequestOptions(),
+        options=options,
     )

@@ -1,5 +1,6 @@
 """DashScopeVideoBackend 契约测试（capture_http() 传输层拦截，公开边界验证）。"""
 
+import base64
 from pathlib import Path
 from typing import Any
 
@@ -76,9 +77,9 @@ async def _submit_payload(
     return req, request_json(req)
 
 
-def _ref(tmp_path: Path, name: str) -> Path:
+def _ref(tmp_path: Path, name: str, *, shade: int = 0) -> Path:
     p = tmp_path / name
-    p.write_bytes(image_bytes())
+    p.write_bytes(image_bytes(shade))
     return p
 
 
@@ -316,9 +317,11 @@ class TestWan27ReferenceVoice:
                 reference_audio_files=[_audio(tmp_path, "a.mp3")],
             ),
         )
-        refs = [m for m in one_voice["input"]["media"] if m["type"] == "reference_image"]
-        assert "reference_voice" in refs[0]
-        assert all("reference_voice" not in r for r in refs[1:])
+        assert [(m["type"], "reference_voice" in m) for m in one_voice["input"]["media"]] == [
+            ("reference_image", True),
+            ("reference_image", False),
+            ("reference_image", False),
+        ]
 
         _, no_voice = await _submit_payload(
             self._backend(),
@@ -328,7 +331,10 @@ class TestWan27ReferenceVoice:
                 reference_images=self._refs(tmp_path, 2),
             ),
         )
-        assert all("reference_voice" not in r for r in no_voice["input"]["media"])
+        assert [(m["type"], "reference_voice" in m) for m in no_voice["input"]["media"]] == [
+            ("reference_image", False),
+            ("reference_image", False),
+        ]
 
     @pytest.mark.parametrize(
         ("ref_count", "audio_names", "targets", "expected_code"),
@@ -434,10 +440,13 @@ class TestWan3:
                 prompt="p",
                 output_path=tmp_path / "o.mp4",
                 start_image=_ref(tmp_path, "s.png"),
-                end_image=_ref(tmp_path, "e.png"),
+                end_image=_ref(tmp_path, "e.png", shade=1),
             ),
         )
-        assert [m["type"] for m in payload["input"]["media"]] == ["first_frame", "last_frame"]
+        assert payload["input"]["media"] == [
+            {"type": "first_frame", "url": "data:image/png;base64," + base64.b64encode(image_bytes()).decode()},
+            {"type": "last_frame", "url": "data:image/png;base64," + base64.b64encode(image_bytes(1)).decode()},
+        ]
         assert "ratio" not in payload["parameters"]
 
     async def test_reference_audio_is_standalone_media_item(self, tmp_path: Path):

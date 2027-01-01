@@ -156,14 +156,16 @@ function StudioProject({
       if (stage && target.kind === "episode") next.stage = stage;
       const nextHref = buildStudioPath(next);
       const store = useStudioStore.getState();
-      store.setPendingShotHref(target.kind === "shot" ? nextHref : null);
-      if (nextHref === href) return;
-      const follow = () => {
+      const shotHref = target.kind === "shot" ? nextHref : null;
+      if (nextHref === href) {
+        store.setPendingShotHref(shotHref);
+        return;
+      }
+      confirmLeave(() => {
+        store.setPendingShotHref(shotHref);
         store.pushReturnPoint(href);
         go(next);
-      };
-      if (target.kind === "asset") confirmLeave(follow);
-      else follow();
+      }, { to: nextHref });
     },
     [confirmLeave, go, href, location, mobile],
   );
@@ -227,8 +229,12 @@ function StudioProject({
   const agentReady = useConfigStatusStore((s) => s.isEmbeddedAgentConfigured);
   const sessionOpen = location.session !== null;
   useEffect(() => {
+    if (sessionOpen) {
+      takeFreshProject(project);
+      return;
+    }
     if (!projectData || !agentKnown || rootRedirect) return;
-    if (sessionOpen || !agentReady || projectData.episodes.some((episode) => (episode.item_count ?? 0) > 0)) return;
+    if (!agentReady || projectData.episodes.some((episode) => (episode.item_count ?? 0) > 0)) return;
     if (!takeFreshProject(project)) return;
     openSession(NEW_SESSION);
   }, [agentKnown, agentReady, openSession, project, projectData, rootRedirect, sessionOpen]);

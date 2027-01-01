@@ -17,7 +17,8 @@ import { errMsg } from "@/utils/async";
 import { useStudio } from "../studio-context";
 import { buildStudioPath } from "../studio-location";
 import { useEpisodeScript } from "../shots/episode-shots";
-import { useEditSession } from "./edit-session";
+import { useEditSession, type EditSession } from "./edit-session";
+import { useTimelineMaterials } from "./useTimelineMaterials";
 import { formatSeconds, timecode } from "./timeline-format";
 
 /**
@@ -47,14 +48,18 @@ function useInsertPoint(): string | null {
   return view.readout.clips.at(-1)?.id ?? null;
 }
 
+function insertDisabled(session: EditSession) {
+  return !session.view || session.readOnly || session.saving || !!session.draft || !!session.subtitleInput || !!session.numericInput;
+}
+
 function ShotList({ narrow, sheet }: { narrow: boolean; sheet: boolean }) {
   const { t } = useTranslation("dashboard");
   const session = useEditSession();
   const { shots } = useEpisodeScript();
-  const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
+  const fingerprints = useProjectsStore((s) => s.assetFingerprints);
   const after = useInsertPoint();
   const used = useMemo(() => new Set(session.view?.readout.clips.map((clip) => clip.unit_id)), [session.view]);
-  const disabled = !session.view || session.readOnly || session.saving || !!session.draft || !!session.subtitleInput || !!session.numericInput;
+  const disabled = insertDisabled(session);
   const insert = (unitId: string) =>
     void session.commit(t("edit_summary_insert", { unit: unitId }), [{ op: "insert", unit_id: unitId, after }]);
   if (!shots.length) return narrow ? null : <p className="text-xs text-muted-foreground">{t("edit_bin_no_shots")}</p>;
@@ -63,7 +68,7 @@ function ShotList({ narrow, sheet }: { narrow: boolean; sheet: boolean }) {
       {narrow ? null : <h3 className="mb-1 text-xs font-medium text-muted-foreground">{t("edit_bin_shots")}</h3>}
       <ul className={narrow ? "grid gap-2" : "grid grid-cols-2 gap-2"}>
         {shots.map((shot) => {
-          const thumb = shot.thumbnail ? API.getFileUrl(session.project, shot.thumbnail, fingerprint(shot.thumbnail), { width: sheet ? 320 : 160 }) : null;
+          const thumb = shot.thumbnail ? API.getFileUrl(session.project, shot.thumbnail, fingerprints[shot.thumbnail] ?? null, { width: sheet ? 320 : 160 }) : null;
           const label = t("edit_bin_insert", { unit: shot.id });
           return (
             <li key={shot.id} title={shot.excerpt} draggable={!sheet && !disabled}
@@ -108,20 +113,11 @@ function MaterialLibrary({ narrow, visible, show }: { narrow: boolean; visible: 
   const musicTarget = useHistoryState<{ openMusicAt?: string } | null>()?.openMusicAt;
   const href = buildStudioPath(location);
   const returning = musicTarget === href;
-  const [tracks, setTracks] = useState<TimelineMaterial[] | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
-  const [reload, setReload] = useState(0);
-  useEffect(() => {
-    const onChange = (event: Event) => {
-      const detail = (event as CustomEvent<string | undefined>).detail;
-      if (!detail || detail === session.project) setReload((n) => n + 1);
-    };
-    window.addEventListener("project-materials-change", onChange);
-    return () => window.removeEventListener("project-materials-change", onChange);
-  }, [session.project]);
+  const { items: tracks, error: loadError } = useTimelineMaterials(session.project, !returning && (visible || open));
   if (playing && !(narrow ? open : visible)) setPlaying(undefined);
   // 离开拦截放行后，由目标地址的素材库消费这一次请求。后退、刷新不会再次打开。
   if (returning && open !== narrow) setOpen(narrow);
@@ -135,19 +131,8 @@ function MaterialLibrary({ narrow, visible, show }: { narrow: boolean; visible: 
     const player = audio.current;
     return () => { if (player && !player.paused) player.pause(); };
   }, [visible, open, narrow]);
-  useEffect(() => {
-    if (returning || !(visible || open)) return;
-    const controller = new AbortController();
-    API.listTimelineMaterials(session.project, controller.signal).then(
-      setTracks,
-      (error: unknown) => {
-        if (!controller.signal.aborted) setMessage(errMsg(error));
-      },
-    );
-    return () => controller.abort();
-  }, [session.project, reload, returning, visible, open]);
   const duration = session.view?.readout.duration ?? 0;
-  const disabled = !session.view || session.readOnly || session.saving || !!session.draft || !!session.subtitleInput || !!session.numericInput;
+  const disabled = insertDisabled(session);
   const place = (track: TimelineMaterial) => {
     const at = Math.min(session.playhead(), Math.max(duration - 0.001, 0));
     void session.commit(t("edit_summary_insert", { unit: track.name }), [track.media_type === "audio"
@@ -176,7 +161,6 @@ function MaterialLibrary({ narrow, visible, show }: { narrow: boolean; visible: 
     try {
       const result = await API.uploadTimelineMaterial(session.project, file);
       const refreshed = await refreshAfterWrite(session.project, t, { scope: { episodes: [session.episode] } });
-      setReload((n) => n + 1);
       window.dispatchEvent(new CustomEvent("project-materials-change", { detail: session.project }));
       if (refreshed === "success") report(t("edit_material_uploaded", { name: result.name }), "success");
       else if (!input.current) report(t("common:write_refresh_failed"), "warning");
@@ -207,6 +191,7 @@ function MaterialLibrary({ narrow, visible, show }: { narrow: boolean; visible: 
           }}
         />
       </div>
+      {loadError ? <p role="status" className="mb-1 wrap-anywhere text-xs text-muted-foreground">{loadError}</p> : null}
       {message ? <p role="status" className="mb-1 wrap-anywhere text-xs text-muted-foreground">{message}</p> : null}
       {tracks?.length === 0 ? <p className="text-xs text-muted-foreground">{t("edit_no_materials")}</p> : null}
       {/* eslint-disable-next-line jsx-a11y/media-has-caption -- 仅用于试听用户上传的背景音乐，没有字幕轨。 */}

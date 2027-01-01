@@ -8,7 +8,7 @@ import { ConfigStore } from "./config-store";
 import { ActivityMonitor, type Notice } from "./activity-monitor";
 import { DesktopUpdater } from "./updater";
 import { detectJianyingDraftDir, installJianyingDraft } from "./jianying";
-import { diagnosticsBundle } from "./diagnostics";
+import { diagnosticsBundle, redact } from "./diagnostics";
 import {
   app,
   BrowserWindow,
@@ -722,7 +722,10 @@ function registerIPC() {
     }
   });
   const approvedDraftRoots = new Map<string, Set<string>>();
-  const draftApprovals = (key = remote?.id ?? "local") => {
+  // Editing a saved connection keeps its id, even across different deployments.
+  const draftTarget = () =>
+    remote ? remote.id + ":" + remote.baseUrl : "local";
+  const draftApprovals = (key = draftTarget()) => {
     let roots = approvedDraftRoots.get(key);
     if (!roots) approvedDraftRoots.set(key, (roots = new Set<string>()));
     return roots;
@@ -739,7 +742,7 @@ function registerIPC() {
   });
   handle("installJianyingDraft", async (params) => {
     if (!isAbsolute(params.draftRootDir)) throw Error("Invalid draft request");
-    const targetKey = remote?.id ?? "local";
+    const targetKey = draftTarget();
     const origin = currentOrigin();
     const root = resolve(params.draftRootDir);
     const approvals = draftApprovals(targetKey);
@@ -767,7 +770,7 @@ function registerIPC() {
         });
         if (answer.response !== 1)
           throw Error("Unapproved draft root directory");
-        if ((remote?.id ?? "local") !== targetKey || currentOrigin() !== origin)
+        if (draftTarget() !== targetKey || currentOrigin() !== origin)
           throw Error("Workspace changed");
         approvals.add(root);
       }
@@ -817,13 +820,15 @@ function registerIPC() {
     writeFileSync(themePath, preference);
   });
   handle("directory", async (opts) => {
+    const targetKey = draftTarget();
     const answer = await dialog.showOpenDialog(win, {
       title: opts?.title,
       defaultPath: opts?.defaultPath,
       properties: ["openDirectory", "createDirectory"],
     });
     const picked = answer.canceled ? null : (answer.filePaths[0] ?? null);
-    if (picked) draftApprovals().add(resolve(picked));
+    if (targetKey !== draftTarget()) throw Error("Workspace changed");
+    if (picked) draftApprovals(targetKey).add(resolve(picked));
     return picked;
   });
   handle("reveal", async (path) => {
@@ -923,7 +928,10 @@ function registerIPC() {
   );
   handle(
     "copy",
-    async () => clipboard.writeText(JSON.stringify(machine.snapshot, null, 2)),
+    async () =>
+      clipboard.writeText(
+        redact(JSON.stringify(machine.snapshot, null, 2), app.getPath("home")),
+      ),
     "status",
   );
 }

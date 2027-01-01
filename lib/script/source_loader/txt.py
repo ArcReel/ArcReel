@@ -10,6 +10,7 @@ import logging
 from pathlib import Path
 
 import charset_normalizer
+from charset_normalizer.constant import TOO_SMALL_SEQUENCE
 
 from .base import ExtractedText
 from .errors import SourceDecodeError
@@ -36,7 +37,25 @@ def decode_txt(raw: bytes) -> tuple[str, str]:
     except UnicodeDecodeError:
         pass
 
-    best = charset_normalizer.from_bytes(raw).best()
+    matches = charset_normalizer.from_bytes(raw)
+    best = matches.best()
+    # 短文缺少语言特征时，CP949 与 GB18030 可能完全同分。仅当后者消除了
+    # 汉字中混入的韩文音节时才改选，纯韩文、Big5 和有检测优势的结果保持原判。
+    if (
+        len(raw) < TOO_SMALL_SEQUENCE
+        and best is not None
+        and best.encoding == "cp949"
+        and best.coherence == best.chaos == 0
+    ):
+        for candidate in matches:
+            if (
+                candidate.encoding == "gb18030"
+                and candidate.coherence == candidate.chaos == 0
+                and "CJK Unified Ideographs" in candidate.alphabets
+                and set(best.alphabets) == {*candidate.alphabets, "Hangul Syllables"}
+            ):
+                best = candidate
+                break
     detected_enc: str | None = None
     if best is not None and best.chaos < 0.5 and best.encoding:
         detected_enc = best.encoding

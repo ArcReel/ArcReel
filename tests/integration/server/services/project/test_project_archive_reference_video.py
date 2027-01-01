@@ -14,20 +14,10 @@ from pathlib import Path
 from lib.project.project_manager import ProjectManager
 from server.services.project.project_archive import ProjectArchiveService
 from tests.factories import export_exchange_history as use_legacy_history
+from tests.integration.server.services.project.archive_support import write_bytes as _write_bytes
+from tests.integration.server.services.project.archive_support import write_json as _write_json
 
 REMOTE_VIDEO_URI = "https://cdn.example.com/v/E1U1.mp4"
-
-_DEFAULT_ASSETS = object()
-
-
-def _write_bytes(path: Path, content: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(content)
-
-
-def _write_json(path: Path, payload: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def _make_manual_zip(project_dir: Path, zip_path: Path) -> None:
@@ -44,29 +34,26 @@ def _make_manual_zip(project_dir: Path, zip_path: Path) -> None:
 
 def _build_unit(
     *,
-    video_clip: str | None,
-    generated_assets: dict | object | None = _DEFAULT_ASSETS,
+    generated_assets: dict | None = None,
     text: str = "镜头一",
 ) -> dict:
-    if generated_assets is _DEFAULT_ASSETS:
+    if generated_assets is None:
         generated_assets = {
             "storyboard_image": None,
             "storyboard_last_image": None,
-            "video_clip": video_clip,
+            "video_clip": "reference_videos/E1U1.mp4",
             "video_thumbnail": "reference_videos/thumbnails/E1U1.jpg",
             "video_uri": REMOTE_VIDEO_URI,
             "grid_id": None,
             "grid_cell_index": None,
             "status": "completed",
         }
-    unit: dict = {
+    return {
         "unit_id": "E1U1",
         "text": text,
         "duration_seconds": 4,
+        "generated_assets": generated_assets,
     }
-    if generated_assets is not None:
-        unit["generated_assets"] = generated_assets
-    return unit
 
 
 def _build_reference_episode(unit: dict) -> dict:
@@ -113,7 +100,7 @@ def _create_reference_video_project(
         _write_bytes(project_dir / "reference_videos" / "thumbnails" / "E1U1.jpg", b"jpg")
 
     if unit is None:
-        unit = _build_unit(video_clip="reference_videos/E1U1.mp4")
+        unit = _build_unit()
     _write_json(project_dir / "scripts" / "episode_1.json", _build_reference_episode(unit))
     return project_dir
 
@@ -142,7 +129,6 @@ class TestProjectArchiveReferenceVideo:
     def test_import_restores_video_clip_from_version(self, tmp_path):
         pm = ProjectManager(tmp_path / "projects")
         unit = _build_unit(
-            video_clip="versions/reference_videos/E1U1_v9.mp4",
             generated_assets={
                 "storyboard_image": None,
                 "video_clip": "versions/reference_videos/E1U1_v9.mp4",
@@ -196,7 +182,6 @@ class TestProjectArchiveReferenceVideo:
 
         pm = ProjectManager(tmp_path / "projects")
         unit = _build_unit(
-            video_clip="reference_videos/E1U1.mp4",
             text=f'@[{name_nfc}] 走进门。\n<say who="{name_nfc}">我回来了。</say>',
         )
         project_dir = _create_reference_video_project(pm, unit=unit)

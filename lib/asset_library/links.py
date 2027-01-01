@@ -173,6 +173,46 @@ def _submit_name(resource_id: str) -> str:
     return f"{label}-{token}" if label else token
 
 
+async def _new_selected_link(
+    session: AsyncSession,
+    project_name: str,
+    content_version: ContentVersion,
+    account: AssetLibraryAccount,
+    *,
+    origin: Literal["upload", "import"],
+    state: LinkState,
+) -> ProviderAssetLink:
+    holder = LinkHolder.of(project_name, content_version)
+    if holder is None:
+        raise UnprocessableError("provider_asset_upload_no_image")
+    scope = account_scope(account)
+    existing = await selected_link(
+        session, project_name=project_name, content_version_id=holder.content_version_id, scope=scope
+    )
+    if existing is not None:
+        raise ConflictError("provider_asset_link_exists").with_diagnostic(
+            {"link_id": existing.id, "state": existing.state}
+        )
+    return ProviderAssetLink(
+        project_name=holder.project_name,
+        content_version_id=holder.content_version_id,
+        content_digest=holder.content_digest,
+        resource_type=holder.resource_type,
+        resource_id=holder.resource_id,
+        version=holder.version,
+        locator_path=holder.locator_path,
+        account_id=scope.account_id,
+        account_identity=scope.account_identity,
+        site=scope.site,
+        region=scope.region,
+        provider_project_name=scope.project_name,
+        origin=origin,
+        state=state,
+        selected=True,
+        check_attempts=0,
+    )
+
+
 async def request_upload(
     session: AsyncSession,
     *,
@@ -199,38 +239,11 @@ async def request_upload(
         if supply.blocked_reason == "object_storage_relocating":
             raise ObjectStorageRelocatingError()
         raise UnprocessableError("provider_asset_upload_needs_object_storage")
-    content_version = target.content_version
-    if content_version.id is None or content_version.digest is None:
-        raise UnprocessableError("provider_asset_upload_no_image")
-    scope = account_scope(account)
-    existing = await selected_link(
-        session, project_name=project_name, content_version_id=content_version.id, scope=scope
+    link = await _new_selected_link(
+        session, project_name, target.content_version, account, origin="upload", state="pending"
     )
-    if existing is not None:
-        raise ConflictError("provider_asset_link_exists").with_diagnostic(
-            {"link_id": existing.id, "state": existing.state}
-        )
-    material = content_version.material
-    link = ProviderAssetLink(
-        project_name=project_name,
-        content_version_id=content_version.id,
-        content_digest=content_version.digest,
-        resource_type=material.resource_type,
-        resource_id=material.resource_id,
-        version=content_version.version,
-        locator_path=content_version.locator.path,
-        origin="upload",
-        account_id=scope.account_id,
-        account_identity=scope.account_identity,
-        site=scope.site,
-        region=scope.region,
-        provider_project_name=scope.project_name,
-        state="pending",
-        submit_name=_submit_name(material.resource_id),
-        selected=True,
-        next_check_at=now or utc_now(),
-        check_attempts=0,
-    )
+    link.submit_name = _submit_name(link.resource_id)
+    link.next_check_at = now or utc_now()
     await _insert_selected(session, link)
     return link
 
@@ -271,41 +284,11 @@ async def record_imported_link(
         raise UnprocessableError("provider_asset_import_not_image")
     if asset.status != "active":
         raise UnprocessableError("provider_asset_import_not_active")
-    if content_version.id is None or content_version.digest is None:
-        raise UnprocessableError("provider_asset_upload_no_image")
-    scope = account_scope(account)
-    existing = await selected_link(
-        session, project_name=project_name, content_version_id=content_version.id, scope=scope
-    )
-    if existing is not None:
-        raise ConflictError("provider_asset_link_exists").with_diagnostic(
-            {"link_id": existing.id, "state": existing.state}
-        )
-    settled = now or utc_now()
-    material = content_version.material
-    link = ProviderAssetLink(
-        project_name=project_name,
-        content_version_id=content_version.id,
-        content_digest=content_version.digest,
-        resource_type=material.resource_type,
-        resource_id=material.resource_id,
-        version=content_version.version,
-        locator_path=content_version.locator.path,
-        origin="import",
-        account_id=scope.account_id,
-        account_identity=scope.account_identity,
-        site=scope.site,
-        region=scope.region,
-        provider_project_name=scope.project_name,
-        state="active",
-        provider_asset_id=asset.id,
-        provider_group_id=asset.group_id or None,
-        submit_name=(asset.name or asset.id)[:_NAME_LIMIT],
-        selected=True,
-        settled_at=settled,
-        next_check_at=None,
-        check_attempts=0,
-    )
+    link = await _new_selected_link(session, project_name, content_version, account, origin="import", state="active")
+    link.provider_asset_id = asset.id
+    link.provider_group_id = asset.group_id or None
+    link.submit_name = (asset.name or asset.id)[:_NAME_LIMIT]
+    link.settled_at = now or utc_now()
     await _insert_selected(session, link)
     return link
 

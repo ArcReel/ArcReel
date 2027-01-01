@@ -178,7 +178,7 @@ async def fetch_index(
     except MarketPayloadTooLargeError as exc:
         raise MarketFetchError(SourceStatus.INVALID_INDEX, str(exc)) from exc
     if response.status_code == 304:
-        if etag is None:
+        if not etag:
             raise MarketFetchError(SourceStatus.UNREACHABLE, "HTTP 304 without If-None-Match")
         return FetchedIndex(not_modified=True, etag=etag)
 

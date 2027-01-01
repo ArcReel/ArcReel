@@ -238,6 +238,15 @@ class SessionQueueOps:
             )
             if not created:
                 return {"entry": authoritative}
+
+            async def record_send(*, confirmed: bool) -> None:
+                managed.sent_message_entries[cli_uuid] = str(entry["uuid"])
+                managed.channel.broadcast({"type": "log_entry", "session_id": session_id, "entry": authoritative})
+                if confirmed:
+                    managed.last_user_prompt = content_text(content)
+                managed.enter_running()
+                await self._host.persist_status(session_id, "running")
+
             try:
                 await self._send_turn(managed, content, cli_uuid, episode_id)
             except EngineInputNotSentError:
@@ -245,16 +254,9 @@ class SessionQueueOps:
                 raise
             except BaseException:
                 # The write may have reached the engine. Keep live subscribers in sync with the retained log entry.
-                managed.sent_message_entries[cli_uuid] = str(entry["uuid"])
-                managed.channel.broadcast({"type": "log_entry", "session_id": session_id, "entry": authoritative})
-                managed.enter_running()
-                await self._host.persist_status(session_id, "running")
+                await record_send(confirmed=False)
                 raise
-            managed.sent_message_entries[cli_uuid] = str(entry["uuid"])
-            managed.channel.broadcast({"type": "log_entry", "session_id": session_id, "entry": authoritative})
-            managed.last_user_prompt = content_text(content)
-            managed.enter_running()
-            await self._host.persist_status(session_id, "running")
+            await record_send(confirmed=True)
             return {"entry": authoritative}
 
     async def send_wakeup_message(

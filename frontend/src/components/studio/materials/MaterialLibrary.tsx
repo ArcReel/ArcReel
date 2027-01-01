@@ -27,14 +27,13 @@ export function MaterialLibrary({ projectName: project, leading }: { projectName
       if (sources) return [];
       return selectActiveTasks(state).filter(
         (task) =>
-          (project ? task.project_name === project : task.scope_kind === "global" || !task.project_name) &&
-          (task.task_type === "free_image" || task.task_type === "free_video") &&
-          (task.status === "queued" || task.status === "running"),
+          task.project_name === (project ?? null) &&
+          (task.task_type === "free_image" || task.task_type === "free_video"),
       );
     }),
   );
   const [revision, bump] = useState(0);
-  const [preview, view] = useState<{ item: LibraryItem; items: LibraryItem[] }>();
+  const [preview, view] = useState<LibraryItem>();
   const [action, ask] = useState<Action>();
   const [selected, choose] = useState<MaterialRecord[]>();
   const [menu, open] = useState("");
@@ -142,8 +141,21 @@ export function MaterialLibrary({ projectName: project, leading }: { projectName
         toolbar={tools}
         selection={selection}
         onUpload={sources ? undefined : upload}
+        renderPreview={(items) => preview && (
+          <MaterialDarkroomModal
+            project={project}
+            item={preview}
+            items={items}
+            close={() => {
+              composer.cancelReuse();
+              view(undefined);
+            }}
+            error={composer.error}
+            reuse={(item) => composer.repeat(item, true)}
+          />
+        )}
       >
-        {(item, items, card) => {
+        {(item, card) => {
           const owned = "id" in item ? item : null;
           const picked = selected?.some((i) => i.id === owned?.id);
           const image = item.media_type === "image";
@@ -169,7 +181,7 @@ export function MaterialLibrary({ projectName: project, leading }: { projectName
                 onClick={() =>
                   selected && owned
                     ? choose(picked ? selected.filter((i) => i.id !== owned.id) : [...selected, owned])
-                    : view({ item, items })
+                    : view(item)
                 }
               >
                 {card}
@@ -247,18 +259,6 @@ export function MaterialLibrary({ projectName: project, leading }: { projectName
         }}
       </Gallery>
       <MaterialComposer composer={composer} />
-      {preview && (
-        <MaterialDarkroomModal
-          project={project}
-          {...preview}
-          close={() => {
-            composer.cancelReuse();
-            view(undefined);
-          }}
-          error={composer.error}
-          reuse={(item) => composer.repeat(item, true)}
-        />
-      )}
       {action && <MaterialActions project={project} action={action} close={() => ask(undefined)} done={done} />}
     </section>
   );

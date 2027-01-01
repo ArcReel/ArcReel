@@ -1,5 +1,6 @@
 import json
 
+import pytest
 from pydantic import BaseModel
 
 from lib.infra.logging_utils import format_kwargs_for_log, sanitize_diagnostic_payload
@@ -194,11 +195,7 @@ def test_short_secret_redacted_to_dots():
 def test_long_list_truncated():
     out = format_kwargs_for_log({"messages": list(range(20))})
     parsed = json.loads(out)
-    msgs = parsed["messages"]
-    assert msgs[:5] == [0, 1, 2, 3, 4]
-    assert isinstance(msgs[5], str)
-    assert msgs[5] == "<omitted:13>"
-    assert msgs[-2:] == [18, 19]
+    assert parsed["messages"] == [0, 1, 2, 3, 4, "<omitted:13>", 18, 19]
 
 
 def test_short_list_kept_as_is():
@@ -271,32 +268,19 @@ def test_formatter_swallows_internal_errors():
     assert parsed == {"x": "Boom()"}
 
 
-def test_fallback_returns_fixed_placeholder_not_raw_repr():
-    """_to_safe 抛错时必须返回固定占位符，不能回退到 repr(payload)，
-    否则会把未脱敏的原始对象内容（含敏感字段字面量）重新带回日志。"""
-
-    class Disaster:
-        def __repr__(self) -> str:
-            raise RuntimeError("repr exploded")
-
-    out = format_kwargs_for_log(Disaster())
-    assert out == "<unserializable>"
+class _BrokenRepr:
+    def __repr__(self) -> str:
+        raise RuntimeError("repr exploded")
 
 
-def test_fallback_does_not_leak_sensitive_via_repr():
-    """同一 payload 里既有敏感字面量、又有序列化会炸的对象：走兜底也不能把 api_key 带出来。
-
-    炸点由真实对象触发（``__repr__`` 抛错），不替换脱敏函数——兜底一旦改回 repr(payload)，
-    整个 payload 连同未脱敏的 api_key 会一起进日志。
-    """
-
-    class Disaster:
-        def __repr__(self) -> str:
-            raise RuntimeError("repr exploded")
-
-    out = format_kwargs_for_log({"api_key": "sk-real-secret-1234", "detail": Disaster()})
-    assert "sk-real-secret-1234" not in out
-    assert out == "<unserializable>"
+@pytest.mark.parametrize(
+    "payload",
+    [_BrokenRepr(), {"api_key": "sk-real-secret-1234", "detail": _BrokenRepr()}],
+    ids=["object", "nested-with-secret"],
+)
+def test_fallback_returns_fixed_placeholder_not_raw_repr(payload):
+    """回退到原始 payload 可能把未脱敏的密钥带回日志。"""
+    assert format_kwargs_for_log(payload) == "<unserializable>"
 
 
 def test_sensitive_key_with_numeric_value_masked():

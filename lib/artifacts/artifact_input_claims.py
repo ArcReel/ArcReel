@@ -308,7 +308,7 @@ def assert_current_artifact_input_claims_usable(
         try:
             raw = (project_path / "project.json").read_bytes()
             project = json.loads(raw.decode("utf-8"))
-        except (OSError, UnicodeDecodeError, ValueError) as exc:
+        except (OSError, ValueError) as exc:
             raise ValueError("project.json is not valid UTF-8 JSON") from exc
         if not isinstance(project, Mapping):
             raise ValueError("project.json must contain an object")

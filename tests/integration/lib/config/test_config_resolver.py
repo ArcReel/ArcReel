@@ -5,8 +5,11 @@ from lib.config.recommended_models import FROZEN_SETTING_KEY
 from lib.config.resolver import (
     ConfigResolver,
     VideoBucketCapabilityError,
+    reference_limits_from_config,
 )
 from lib.config.service import (
+    DEFAULT_REFERENCE_SINGLE_MAX_BYTES,
+    DEFAULT_REFERENCE_TOTAL_MAX_BYTES,
     ConfigService,
 )
 from lib.generation.spec import resolve_target_settings
@@ -14,11 +17,14 @@ from lib.video_runtime.image_resolution import ImageRuntime
 from lib.video_runtime.resolution import VideoRuntime
 
 
-class TestSessionReuse:
-    """验证 session() 上下文管理器的 session 复用行为。"""
+def test_reference_limits_default_for_unparseable_digits():
+    assert reference_limits_from_config(
+        {"reference_total_max_bytes": "²", "reference_single_max_bytes": "9" * 5000}
+    ) == (DEFAULT_REFERENCE_TOTAL_MAX_BYTES, DEFAULT_REFERENCE_SINGLE_MAX_BYTES)
 
+
+class TestSessionReuse:
     async def test_session_context_manager_reuses_single_session(self, db_factory):
-        """resolver.session() 下多次调用只创建 1 个 session。"""
         call_count = 0
         real_call = db_factory.__call__
 
@@ -29,7 +35,6 @@ class TestSessionReuse:
 
         resolver = ConfigResolver(counting_factory)
 
-        call_count = 0
         await resolver.video_generate_audio()
         await resolver.narration_defaults()
         assert call_count == 2, f"不使用 session() 应创建 2 个 session，实际 {call_count}"
@@ -133,6 +138,40 @@ class TestLayeredBackendSkeleton:
         assert exc.value.params == {"provider": provider.provider_id, "model": "chosen"}
 
 
+async def _add_pinned_provider(db_factory, *, enabled: bool) -> str:
+    from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+
+    models = [
+        {
+            "model_id": "pinned-model",
+            "display_name": "Pinned",
+            "endpoint": "openai-video",
+            "is_enabled": enabled,
+            "is_default": enabled,
+        }
+    ]
+    if not enabled:
+        models.append(
+            {
+                "model_id": "other-model",
+                "display_name": "Other",
+                "endpoint": "openai-video",
+                "is_enabled": True,
+                "is_default": True,
+            }
+        )
+    async with db_factory() as session:
+        provider = await CustomProviderRepository(session).create_provider(
+            display_name="Custom Pinned",
+            discovery_format="openai",
+            base_url="https://example.com",
+            api_key="xxx",
+            models=models,
+        )
+        await session.commit()
+        return provider.provider_id
+
+
 class TestPayloadPinnedVideoModel:
     """入队锁进 payload 任务类型桶键的执行身份：优先级最高，且不承诺桶的调用方（resume）也读得到。"""
 
@@ -195,29 +234,7 @@ class TestPayloadPinnedVideoModel:
 
     async def test_custom_provider_pin_survives_resume_resolution(self, db_factory):
         """自定义供应商的视频任务中断续跑：沿用 checkpoint 回放的 model，不回落项目配置换模型。"""
-        from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
-
-        async with db_factory() as session:
-            provider = CustomProvider(
-                display_name="Custom Pinned",
-                discovery_format="openai",
-                base_url="https://example.com",
-                api_key="xxx",
-            )
-            session.add(provider)
-            await session.flush()
-            session.add(
-                CustomProviderModel(
-                    provider_id=provider.id,
-                    model_id="pinned-model",
-                    display_name="Pinned",
-                    endpoint="openai-video",
-                    is_enabled=True,
-                    is_default=True,
-                )
-            )
-            await session.commit()
-            provider_id = f"custom-{provider.id}"
+        provider_id = await _add_pinned_provider(db_factory, enabled=True)
 
         read = await VideoRuntime(ConfigResolver(db_factory)).read_bucket(
             {"video_backend": "grok/grok-imagine-video"},
@@ -228,39 +245,7 @@ class TestPayloadPinnedVideoModel:
 
     async def test_disabled_pinned_custom_model_raises_instead_of_switching(self, db_factory):
         """checkpoint 锁定的自定义 model 在 resume 前被禁用：报错，不收敛到默认 model。"""
-        from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
-
-        async with db_factory() as session:
-            provider = CustomProvider(
-                display_name="Custom Pinned",
-                discovery_format="openai",
-                base_url="https://example.com",
-                api_key="xxx",
-            )
-            session.add(provider)
-            await session.flush()
-            session.add_all(
-                [
-                    CustomProviderModel(
-                        provider_id=provider.id,
-                        model_id="pinned-model",
-                        display_name="Pinned",
-                        endpoint="openai-video",
-                        is_enabled=False,
-                        is_default=False,
-                    ),
-                    CustomProviderModel(
-                        provider_id=provider.id,
-                        model_id="other-model",
-                        display_name="Other",
-                        endpoint="openai-video",
-                        is_enabled=True,
-                        is_default=True,
-                    ),
-                ]
-            )
-            await session.commit()
-            provider_id = f"custom-{provider.id}"
+        provider_id = await _add_pinned_provider(db_factory, enabled=False)
 
         with pytest.raises(VideoBucketCapabilityError) as excinfo:
             await VideoRuntime(ConfigResolver(db_factory)).read_bucket(

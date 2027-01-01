@@ -24,7 +24,9 @@ it("explains why a busy project asset could not be overwritten and leaves the di
   const user = userEvent.setup();
   const onClose = vi.fn();
   vi.spyOn(API, "listProjects").mockResolvedValue({
-    projects: [{ name: "demo", title: "Demo", style: "", thumbnail: null, status: {}, last_activity_at: null }],
+    projects: ["Demo", "Other"].map((title) => ({
+      name: title.toLowerCase(), title, style: "", thumbnail: null, status: {}, last_activity_at: null,
+    })),
   });
   const apply = vi.spyOn(API, "applyAssetsToProject").mockResolvedValue({
     succeeded: [],
@@ -51,4 +53,11 @@ it("explains why a busy project asset could not be overwritten and leaves the di
   );
   expect(within(dialog).getByRole("button", { name: "应用" })).toBeEnabled();
   expect(onClose).not.toHaveBeenCalled();
+  await user.click(target);
+  await user.click(await screen.findByRole("option", { name: "Other" }));
+  expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+  await user.click(within(dialog).getByRole("button", { name: "应用" }));
+  expect(await within(dialog).findByRole("alert")).toBeVisible();
+  await user.click(within(dialog).getByRole("radio", { name: /以新名称加入/ }));
+  expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
 });

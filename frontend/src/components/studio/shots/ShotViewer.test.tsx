@@ -56,7 +56,8 @@ it("opens comparison directly, moves the on-image divider without navigating and
 
 it("compares video versions when opened from the video pane of a side-by-side stage", async () => {
   const id = "E1S08";
-  const context = { location: { project: "probe", episode: 1, selection: { kind: "shot", shot_id: id } } } as StudioContextValue;
+  const go: StudioContextValue["go"] = vi.fn();
+  const context = { go, location: { project: "probe", episode: 1, selection: { kind: "shot", shot_id: id } } } as StudioContextValue;
   const shot = shotFacts({ segment_id: id, generated_assets: { storyboard_image: "image.png", video_clip: "clip.mp4" } }, "segments");
   useStudioStore.getState().setViewState(shotsViewKey(1), {
     viewing: true, viewerMode: "video", preview: "compare", filter: "all", query: "",
@@ -70,7 +71,7 @@ it("compares video versions when opened from the video pane of a side-by-side st
     })),
   });
   const { unmount } = render(<StudioContext.Provider value={context}>
-    <ShotViewer read={{ shots: [shot], kind: "segments", file: "episode_1.json", revision: 1, status: "ready" }}
+    <ShotViewer read={{ shots: [shot, { ...shot, id: "E1S09" }], kind: "segments", file: "episode_1.json", revision: 1, status: "ready" }}
       previewRef={{ current: null }} onClose={vi.fn()} />
   </StudioContext.Provider>);
   fireEvent.click(await screen.findByRole("button", { name: "对比" }));
@@ -78,6 +79,13 @@ it("compares video versions when opened from the video pane of a side-by-side st
   expect(screen.getByText("90分")).toBeVisible();
   expect(screen.getByText("60分")).toBeVisible();
   expect(screen.getByText("自动优选")).toBeVisible();
+  const dialog = screen.getByRole("dialog");
+  fireEvent.keyDown(dialog, { key: "+" });
+  const stage = dialog.querySelector("[data-viewer-shot]")!;
+  const finger = { pointerType: "touch", pointerId: 1, isPrimary: true, clientY: 120 };
+  fireEvent.pointerDown(stage, { ...finger, clientX: 240 });
+  fireEvent.pointerUp(stage, { ...finger, clientX: 60 });
+  expect(go).toHaveBeenCalledWith(expect.objectContaining({ selection: { kind: "shot", shot_id: "E1S09" } }));
   unmount();
 });
 
@@ -121,10 +129,13 @@ it("pinches around the moving midpoint, then pans without switching shots until 
   const shots = ["A", "B"].map(segment_id => shotFacts({ segment_id, generated_assets: { storyboard_image: "a.png" } }, "segments"));
   useStudioStore.getState().setViewState(shotsViewKey(1), { viewing: true, viewerMode: "image", preview: "image", query: "", filter: "all" });
   vi.spyOn(API, "getVersions").mockResolvedValue({ current_version: 0, resource_type: "storyboards", resource_id: "A", versions: [] });
-  render(<StudioContext.Provider value={context}>
-    <ShotViewer read={{ shots, kind: "segments", file: "episode_1.json", revision: 1, status: "ready" }}
+  const viewer = (open: boolean, id: string) => <StudioContext.Provider value={{
+    ...context, location: { ...context.location, selection: { kind: "shot", shot_id: id } },
+  }}>
+    <ShotViewer open={open} read={{ shots, kind: "segments", file: "episode_1.json", revision: 1, status: "ready" }}
       previewRef={{ current: null }} onClose={vi.fn()} />
-  </StudioContext.Provider>);
+  </StudioContext.Provider>;
+  const view = render(viewer(true, "A"));
   const pane = (await screen.findByRole("dialog")).querySelector<HTMLElement>("[data-pan]")!;
   pane.setPointerCapture = vi.fn();
   pane.getBoundingClientRect = () => new DOMRect(0, 0, 400, 400);
@@ -146,4 +157,9 @@ it("pinches around the moving midpoint, then pans without switching shots until 
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "0" });
   swipe();
   expect(go).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ selection: { kind: "shot", shot_id: "B" } }));
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "+" });
+  expect(screen.getByText("125%")).toBeVisible();
+  view.rerender(viewer(false, "A"));
+  view.rerender(viewer(true, "B"));
+  expect(await screen.findByText("100%")).toBeVisible();
 });

@@ -101,3 +101,16 @@ def test_blank_start_refuses_an_unknown_episode(tmp_path: Path) -> None:
         start_blank_script(pm, "demo", 9)
 
     assert excinfo.value.code == "episode_not_found"
+
+
+@pytest.mark.parametrize("content", [b'{"episode":', b"{}"])
+def test_blank_start_preserves_damaged_bound_file(tmp_path: Path, content: bytes) -> None:
+    pm, project_path = _project(tmp_path, "drama")
+    script = project_path / "scripts" / "episode_1.json"
+    script.write_bytes(content)
+
+    with pytest.raises(BlankScriptError) as excinfo:
+        start_blank_script(pm, "demo", 1)
+
+    assert excinfo.value.code == "formal_script_exists"
+    assert script.read_bytes() == content

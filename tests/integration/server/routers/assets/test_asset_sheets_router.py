@@ -3,7 +3,6 @@
 预览与提交使用真实项目、产物清单、队列与供应商配置；费用按测试数据库中的各通道单价计算。
 """
 
-from collections import deque
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -12,8 +11,6 @@ import pytest
 from fastapi import FastAPI
 
 from lib.artifacts.artifact_manifest import MANIFEST_FILENAME
-from lib.custom_provider import make_provider_id
-from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.generation.generation_queue import GenerationQueue
 from lib.project.project_manager import ProjectManager
 from lib.telemetry.client import telemetry
@@ -23,6 +20,7 @@ from server.routers.generation import storyboard_batches
 from server.routers.projects import versions as version_routes
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.fakes import bind_session_factory, use_generation_queue, use_project_manager
+from tests.integration.server.routers.generation.app_support import configure_image_provider
 
 PROJECT = "demo"
 
@@ -42,39 +40,7 @@ async def sheet_client(
     queue = GenerationQueue(session_factory=session_factory, project_manager=sheet_projects)
     await queue.acquire_or_renew_worker_lease(name="default", owner_id="worker-a", ttl_seconds=60)
 
-    async with session_factory() as session:
-        provider = await CustomProviderRepository(session).create_provider(
-            display_name="Images",
-            discovery_format="openai",
-            base_url="https://api.example.com",
-            api_key="test",
-            models=[
-                {
-                    "model_id": "text-image",
-                    "display_name": "Text image",
-                    "endpoint": "openai-images-generations",
-                    "entry_binding": "alibaba/wan2.7-image",
-                },
-                {
-                    "model_id": "edit-image",
-                    "display_name": "Edit image",
-                    "endpoint": "openai-images-edits",
-                    "entry_binding": "alibaba/wan2.7-image",
-                    "multiplier": 2.0,
-                },
-            ],
-        )
-        provider_id = make_provider_id(provider.id)
-        await session.commit()
-    sheet_projects.update_project(
-        PROJECT,
-        lambda project: project.update(
-            {
-                "image_provider_t2i": f"{provider_id}/text-image",
-                "image_provider_i2i": f"{provider_id}/edit-image",
-            }
-        ),
-    )
+    await configure_image_provider(session_factory, sheet_projects, PROJECT)
 
     use_project_manager(monkeypatch, sheet_projects)
     use_generation_queue(monkeypatch, queue)
@@ -219,10 +185,9 @@ async def test_episode_sheet_selection_prices_each_call_and_never_adds_unchecked
     assert rows["character/Alice"]["shots"] == ["E1U9", "E1U2"]
     assert rows["character/Alice/战损"]["depends_on"] == "character/Alice"
     assert rows["character/Alice/战损"]["shots"] == ["E1U9"]
-    assert preview["estimated_cost"] == {
-        currency: sum(row["estimated_cost"][currency] for row in rows.values())
-        for currency in rows["character/Bob"]["estimated_cost"]
-    }
+    for row in rows.values():
+        assert row["estimated_cost"]["CNY"] > 0
+    assert preview["estimated_cost"] == {"CNY": sum(row["estimated_cost"]["CNY"] for row in rows.values())}
     body["unit_ids"] = ["character/Bob", "character/Alice/战损"]
     batch = (await sheet_client.post(f"{url}/submit", json=body)).json()["generation_batch"]
     assert {m["unit_id"]: m["receipt"] for m in batch["members"]} == {
@@ -238,7 +203,9 @@ async def test_episode_sheet_selection_prices_each_call_and_never_adds_unchecked
     }
 
 
-async def test_keep_acknowledges_full_basis_for_selected_version(sheet_client, sheet_projects, tmp_path, monkeypatch):
+async def test_keep_acknowledges_full_basis_for_selected_version(
+    sheet_client, sheet_projects, tmp_path, telemetry_events
+):
     from lib.artifacts.version_manager import VersionManager
     from server.services.tasks.formal_image_commit import asset_sheet_formal_image_callback
 
@@ -275,8 +242,7 @@ async def test_keep_acknowledges_full_basis_for_selected_version(sheet_client, s
     assert style["keep_token"]
     pm.update_project(PROJECT, lambda p: p["characters"]["Alice"].update(description="红裙"))
     body = {"unit_id": "character/Alice", "keep_token": (await status())["keep_token"]}
-    monkeypatch.setattr(telemetry, "_enabled", True)
-    monkeypatch.setattr(telemetry, "_queue", deque())
+    telemetry._queue.clear()
     pm.update_project(PROJECT, lambda p: p["characters"]["Alice"].update(description="蓝裙"))
     assert (await sheet_client.post(f"{url}/keep", json=body)).status_code == 409
     changed = await status()
@@ -289,7 +255,7 @@ async def test_keep_acknowledges_full_basis_for_selected_version(sheet_client, s
     assert not telemetry._queue
     (root / path).write_bytes(b"image one")
     assert (await sheet_client.post(f"{url}/keep", json=body)).status_code == 200
-    assert [e["properties"] for e in telemetry._queue if e["event"] == "rework_performed"] == [
+    assert telemetry_events("rework_performed") == [
         {
             "action": "basis_keep",
             "is_sample": False,

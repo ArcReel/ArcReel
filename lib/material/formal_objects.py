@@ -36,16 +36,17 @@ import uuid
 from collections.abc import AsyncGenerator, Callable, Collection, Generator, Iterable
 from contextlib import AbstractContextManager, ExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal, cast
+from weakref import WeakValueDictionary
 
-from sqlalchemy import case, exists, func, select
+from sqlalchemy import ColumnElement, case, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.config.repository import SystemSettingRepository
 from lib.db.base import utc_now
-from lib.db.engine import AsyncSessionFactory
+from lib.db.engine import AsyncSessionFactory, async_session_factory
 from lib.db.models.object_storage import FormalObject, FormalObjectRef, ObjectStorageConnection
 from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
 from lib.db.repositories.project_records import parse_deleted_project_name, purge_retired_project_records
@@ -62,6 +63,7 @@ from lib.material.storage import (
     normalize_media_extension,
     use_new_content_storage,
 )
+from lib.object_storage.cleanup import aware, retry_delay
 from lib.object_storage.client import IMAGE_CONTENT_TYPES, ObjectStorageClient, ObjectStorageError
 from lib.object_storage.connection import config_from_connection
 from lib.project.resource_paths import resource_extension
@@ -119,10 +121,6 @@ def relocation_key():
         (FormalObjectRef.holder_kind == "global_material", "global-material:" + FormalObjectRef.holder_id),
         else_=FormalObjectRef.holder_id,
     )
-
-
-_RETRY_BASE = timedelta(minutes=5)
-_RETRY_CAP = timedelta(hours=6)
 
 
 class RemoteSaveFailedError(BadGatewayError):
@@ -197,17 +195,7 @@ async def set_new_content_target(session: AsyncSession, target: NewContentTarget
     await SystemSettingRepository(session).set(MATERIAL_STORAGE_TARGET_SETTING, target)
 
 
-def _default_session_factory() -> AsyncSessionFactory:
-    from lib.db import async_session_factory
-
-    return async_session_factory
-
-
-def _retry_delay(attempts: int) -> timedelta:
-    return min(_RETRY_BASE * (2 ** min(max(attempts - 1, 0), 16)), _RETRY_CAP)
-
-
-_KEY_LOCKS: dict[tuple[int, str], asyncio.Lock] = {}
+_KEY_LOCKS: WeakValueDictionary[tuple[int, str], asyncio.Lock] = WeakValueDictionary()
 _LIVE_ATTEMPTS: set[str] = set()
 _LIVE_FREEZE_REFS: set[tuple[str, str]] = set()
 _CONNECTION_LOCKS: dict[int, asyncio.Lock] = {}
@@ -625,7 +613,7 @@ async def _delete_orphan(
     except ObjectStorageError as exc:
         if exc.kind != "not_found":
             row.last_error = f"{exc.kind}:{exc.code}"[:128]
-            row.next_attempt_at = now + _retry_delay(row.delete_attempts)
+            row.next_attempt_at = now + retry_delay(row.delete_attempts)
             logger.info("正式素材对象删除失败，稍后重试 object=%s reason=%s", row.id, row.last_error)
             return False
     row.state = "deleted"
@@ -639,7 +627,7 @@ async def sweep_formal_objects(
     session_factory: AsyncSessionFactory | None = None, *, now: datetime | None = None
 ) -> int:
     """重试删除到期的待删除对象，返回本轮删除的数量。删除前再次确认没有任何引用，有引用时恢复为已保存。"""
-    session_factory = session_factory or _default_session_factory()
+    session_factory = session_factory or async_session_factory
     now = now or utc_now()
     async with session_factory() as session:
         stmt = select(FormalObject.id, FormalObject.object_key, FormalObject.next_attempt_at).where(
@@ -648,7 +636,7 @@ async def sweep_formal_objects(
         candidates = [
             (object_id, key)
             for object_id, key, next_at in (await session.execute(stmt)).all()
-            if next_at is None or _aware(next_at) <= now
+            if next_at is None or aware(next_at) <= now
         ]
     deleted = 0
     for object_id, key in candidates:
@@ -666,10 +654,6 @@ async def sweep_formal_objects(
     return deleted
 
 
-def _aware(value: datetime) -> datetime:
-    return value if value.tzinfo else value.replace(tzinfo=UTC)
-
-
 async def recover_formal_commits(
     session_factory: AsyncSessionFactory | None = None,
     *,
@@ -681,7 +665,7 @@ async def recover_formal_commits(
     补做在后台进行，应用这时已经接受请求：``running``（缺省为本进程进行中的提交）不是中断的提交，跳过，
     由它们自己结束时结算。
     """
-    session_factory = session_factory or _default_session_factory()
+    session_factory = session_factory or async_session_factory
     project_path_of = project_path_of or _default_project_path
     async with session_factory() as session:
         rows = (
@@ -883,7 +867,7 @@ async def reconcile_project_references(
     from lib.artifacts.version_manager import VersionManager
     from lib.project.project_migration_failure import assert_project_dir_schema_compatible
 
-    session_factory = session_factory or _default_session_factory()
+    session_factory = session_factory or async_session_factory
     bridge = EventLoopBridge.capture()
     project_path = Path(project_path)
 
@@ -971,7 +955,7 @@ async def collect_unreferenced_objects(
     仍有任何引用（含进行中提交的占用）的对象保留；删除失败记下原因，由 :func:`sweep_formal_objects` 退避重试；
     上传未确认的对象归它的正式提交补偿，这里不碰。
     """
-    session_factory = session_factory or _default_session_factory()
+    session_factory = session_factory or async_session_factory
     return await _collect_unreferenced(session_factory, object_ids, frozenset({"stored"}), None)
 
 
@@ -998,7 +982,7 @@ async def add_reference(
 
     供跨项目复用同一对象的操作在写入目标版本记录前调用：对象有了引用才不会被补偿删除或回收。
     """
-    session_factory = session_factory or _default_session_factory()
+    session_factory = session_factory or async_session_factory
     async with connection_change_lock(), object_key_lock(locator.key), session_factory() as session:
         row = await _object_row(session, locator.connection_id, locator.bucket, locator.key)
         if row is None or row.state not in {"stored", "orphaned"}:
@@ -1022,7 +1006,7 @@ async def remove_reference(
     session_factory: AsyncSessionFactory | None = None,
 ) -> int:
     """撤下引用方 ``holder`` 的内容版本对 ``locator`` 的 ``active`` 引用，并回收因此失去全部引用的对象；返回删除的数量。"""
-    session_factory = session_factory or _default_session_factory()
+    session_factory = session_factory or async_session_factory
     async with session_factory() as session:
         row = await _object_row(session, locator.connection_id, locator.bucket, locator.key)
         if row is None:
@@ -1067,7 +1051,7 @@ async def acquire_freeze_reference(
     """
     if not holder_key.startswith(TASK_HOLDER_PREFIX):
         raise ValueError(f"freeze protection holder must start with {TASK_HOLDER_PREFIX!r}: {holder_key!r}")
-    session_factory = session_factory or _default_session_factory()
+    session_factory = session_factory or async_session_factory
     ref_id = f"{FREEZE_REF_PREFIX}{uuid.uuid4().hex}"
     live_key = (holder_key, ref_id)
     _LIVE_FREEZE_REFS.add(live_key)
@@ -1130,7 +1114,7 @@ async def release_task_freeze_references(
     if not holder_key.startswith(TASK_HOLDER_PREFIX):
         raise ValueError(f"freeze protection holder must start with {TASK_HOLDER_PREFIX!r}: {holder_key!r}")
     try:
-        session_factory = session_factory or _default_session_factory()
+        session_factory = session_factory or async_session_factory
         released_objects: set[int] = set()
         async with session_factory() as session:
             refs = list(
@@ -1163,7 +1147,7 @@ async def recover_stale_freeze_references(
     active: Collection[tuple[str, str]] | None = None,
 ) -> int:
     """回收不属于当前存活进程的遗留执行冻结保护引用（单进程部署，与 ``recover_formal_commits`` 同口径）。"""
-    session_factory = session_factory or _default_session_factory()
+    session_factory = session_factory or async_session_factory
     released_objects: set[int] = set()
     async with session_factory() as session:
         refs = list(
@@ -1200,7 +1184,7 @@ async def release_holder(holder: ObjectHolder, session_factory: AsyncSessionFact
 
     进行中提交的占用不撤，由该提交结算。
     """
-    session_factory = session_factory or _default_session_factory()
+    session_factory = session_factory or async_session_factory
     released = await _replace_holder_uses(
         session_factory, holder, {}, _HELD_STATES, purge_retired_project=holder.kind == "deleted_project"
     )
@@ -1301,7 +1285,7 @@ async def retain_formal_objects(
     from lib.project.project_schema import project_dir_has_supported_schema
     from lib.project.project_trash import RETENTION
 
-    session_factory = session_factory or _default_session_factory()
+    session_factory = session_factory or async_session_factory
     released = await reconcile_global_references(session_factory)
     deleted = await collect_unreferenced_objects(released, session_factory)
     for project_dir in await asyncio.to_thread(list_project_dirs, Path(projects_dir)):
@@ -1334,38 +1318,31 @@ async def retain_formal_objects(
     return deleted
 
 
-async def in_flight_upload_count(session: AsyncSession, connection_id: int) -> int:
-    """连接上尚未结算的上传或待结算提交占用数量。"""
-    pending_ref = exists().where(
-        FormalObjectRef.object_id == FormalObject.id,
-        FormalObjectRef.state == REF_PENDING,
-    )
+async def _count_held_objects(session: AsyncSession, connection_id: int, ref_filter: ColumnElement[bool]) -> int:
+    matching_ref = exists().where(FormalObjectRef.object_id == FormalObject.id, ref_filter)
     stmt = (
         select(func.count())
         .select_from(FormalObject)
         .where(
             FormalObject.connection_id == connection_id,
-            (FormalObject.state == "uploading") | ((FormalObject.state != "deleted") & pending_ref),
+            (FormalObject.state == "uploading") | ((FormalObject.state != "deleted") & matching_ref),
         )
     )
     return int((await session.execute(stmt)).scalar_one())
+
+
+async def in_flight_upload_count(session: AsyncSession, connection_id: int) -> int:
+    """连接上尚未结算的上传或待结算提交占用数量。"""
+    return await _count_held_objects(session, connection_id, FormalObjectRef.state == REF_PENDING)
 
 
 async def holding_object_count(session: AsyncSession, connection_id: int) -> int:
     """上传未确认，或尚未删除且有非外部取图引用的对象继续保护连接；调用方持有连接锁。"""
-    protected_ref = exists().where(
-        FormalObjectRef.object_id == FormalObject.id,
+    return await _count_held_objects(
+        session,
+        connection_id,
         (FormalObjectRef.holder_kind != "task") | (FormalObjectRef.state == REF_PENDING),
     )
-    stmt = (
-        select(func.count())
-        .select_from(FormalObject)
-        .where(
-            FormalObject.connection_id == connection_id,
-            (FormalObject.state == "uploading") | ((FormalObject.state != "deleted") & protected_ref),
-        )
-    )
-    return int((await session.execute(stmt)).scalar_one())
 
 
 async def stored_object_keys(session: AsyncSession, locators: Iterable[ObjectLocator]) -> set[ObjectLocator]:
@@ -1389,7 +1366,7 @@ async def formal_object_sizes(
     stmt = select(FormalObject.connection_id, FormalObject.bucket, FormalObject.object_key, FormalObject.size).where(
         FormalObject.object_key.in_({loc.key for loc in wanted})
     )
-    async with (session_factory or _default_session_factory())() as session:
+    async with (session_factory or async_session_factory)() as session:
         rows = (await session.execute(stmt)).all()
     sizes = {ObjectLocator(cid, bucket, key): size for cid, bucket, key, size in rows}
     return {locator: sizes[locator] for locator in wanted if locator in sizes}
@@ -1401,7 +1378,7 @@ async def _open_formal_commit(
     session_factory: AsyncSessionFactory | None,
     target: NewContentTarget | None,
 ) -> ObjectContentStorage | None:
-    session_factory = session_factory or _default_session_factory()
+    session_factory = session_factory or async_session_factory
     async with session_factory() as session:
         resolved = target or await new_content_target(session)
         connection = await ObjectStorageConnectionRepository(session).get() if resolved == "object_storage" else None

@@ -151,10 +151,5 @@ def admit_storyboard_items(catalog: ReferenceCatalog, items: Iterable[object]) -
     宫格图按分段成图、一次请求覆盖多条分镜：逐条报出后用户要提交多次才看全，合并成一份
     清单才是一次就能改完的修复指引。
     """
-    unregistered: list[str] = []
-    without_sheet: list[tuple[str, str]] = []
-    for item in items:
-        admission = admit_storyboard_item(catalog, item)
-        unregistered.extend(name for name in admission.unregistered if name not in unregistered)
-        without_sheet.extend(entry for entry in admission.without_sheet if entry not in without_sheet)
-    return ReferenceAdmission(unregistered=tuple(unregistered), without_sheet=tuple(without_sheet))
+    references = (ref for item in items if isinstance(item, Mapping) for ref in _item_reference_names(item))
+    return admit_references(catalog, references=references)

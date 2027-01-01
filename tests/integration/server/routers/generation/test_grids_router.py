@@ -2,9 +2,9 @@
 
 import asyncio
 import json
-import threading
 import traceback
 from collections import deque
+from functools import partial
 from io import BytesIO
 from pathlib import Path
 
@@ -33,6 +33,7 @@ from server.services.project.project_events import ProjectChange
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import image_bytes
 from tests.fakes import use_project_manager
+from tests.integration.server.routers.upload_support import cancel_while_staging, upload_image_bytes
 
 
 def _narration_script(count: int = 4) -> dict:
@@ -57,16 +58,7 @@ def _narration_script(count: int = 4) -> dict:
     }
 
 
-def _png_bytes(size=(64, 64), color=(1, 2, 3)) -> bytes:
-    buf = BytesIO()
-    Image.new("RGB", size, color).save(buf, format="PNG")
-    return buf.getvalue()
-
-
-def _jpeg_bytes(size=(64, 64), color=(9, 9, 9)) -> bytes:
-    buf = BytesIO()
-    Image.new("RGB", size, color).save(buf, format="JPEG")
-    return buf.getvalue()
+_png_bytes = partial(upload_image_bytes, "PNG", size=(64, 64), color=(1, 2, 3))
 
 
 def _setup_grid_env(
@@ -82,7 +74,6 @@ def _setup_grid_env(
     style_description: str = "赛璐璐平涂，高对比描边",
     characters: dict | None = None,
     script: dict | None = None,
-    bind_episode: bool = True,
     episodes: list[dict] | None = None,
     include_versions: bool = False,
     include_estimates: bool = False,
@@ -103,12 +94,7 @@ def _setup_grid_env(
     meta = pm.load_project(project_name)
     if characters is not None:
         meta["characters"] = characters
-    if episodes is not None:
-        meta["episodes"] = episodes
-    elif bind_episode:
-        meta["episodes"] = [{"episode": 1, "script_file": "episode_1.json"}]
-    else:
-        meta["episodes"] = []
+    meta["episodes"] = episodes if episodes is not None else [{"episode": 1, "script_file": "episode_1.json"}]
     pm.save_project(project_name, meta)
 
     queue = GenerationQueue(session_factory=bound_db_factory, project_manager=pm)
@@ -136,8 +122,10 @@ def _list_tasks(queue: GenerationQueue) -> list[dict]:
     return asyncio.run(queue.list_tasks())["items"]
 
 
-def _get_task(queue: GenerationQueue, task_id: str) -> dict | None:
-    return asyncio.run(queue.get_task(task_id))
+def _get_task(queue: GenerationQueue, task_id: str) -> dict:
+    task = asyncio.run(queue.get_task(task_id))
+    assert task is not None, task_id
+    return task
 
 
 def _enqueue_active_grid_task(queue: GenerationQueue, project_name: str, grid_id: str) -> dict:
@@ -411,9 +399,8 @@ def _generate_with_gate(monkeypatch, tmp_path, bound_db_factory, *, scene_count:
     body = resp.json()
     assert body["deduped"] is False
     tasks = [_get_task(queue, task_id) for task_id in body["task_ids"]]
-    assert all(task is not None for task in tasks)
     assert len(_list_tasks(queue)) == len(body["grid_ids"]) == len(body["task_ids"])
-    return body, [task for task in tasks if task is not None]
+    return body, tasks
 
 
 @pytest.mark.parametrize("scene_count", [5, 6, 10, 17, 30])
@@ -476,8 +463,10 @@ def test_generate_grid_refuses_a_batch_overlapping_another_in_flight_grid(monkey
     assert _list_tasks(queue) == before_tasks
 
 
-def _setup_grid_with_character(monkeypatch, tmp_path, bound_db_factory, *, image_model=None, **extra_patches):
-    script = _narration_script()
+def _setup_grid_with_character(
+    monkeypatch, tmp_path, bound_db_factory, *, image_model=None, scene_count=4, **extra_patches
+):
+    script = _narration_script(scene_count)
     for item in script["segments"]:
         item["characters_in_segment"] = ["小林"]
         if image_model:
@@ -494,6 +483,22 @@ def _setup_grid_with_character(monkeypatch, tmp_path, bound_db_factory, *, image
     (project_path / "characters" / "lin.png").write_bytes(image_bytes())
     assert register_current_resource_artifact(project_path, resource_type="characters", resource_id="小林")
     return pm, project_path, queue, client
+
+
+@pytest.mark.parametrize(("large_i2i", "expected_sizes"), [(False, [9, 1]), (True, [10])])
+def test_grid_capability_uses_image_to_image_capacity_with_references(
+    monkeypatch, tmp_path, bound_db_factory, large_i2i, expected_sizes
+):
+    async def gate(_project, *, bucket="t2i"):
+        return large_i2i if bucket == "i2i" else not large_i2i
+
+    _, _, _, client = _setup_grid_with_character(
+        monkeypatch, tmp_path, bound_db_factory, scene_count=10, resolve_large_grid_allowed=gate
+    )
+    with client:
+        response = client.get("/api/v1/projects/demo/grid-capability?episode=1&script_file=episode_1.json")
+    assert response.status_code == 200, response.text
+    assert [len(chunk["scene_ids"]) for chunk in response.json()["reference_inputs"]] == expected_sizes
 
 
 @pytest.mark.parametrize("limit", [0, 1])
@@ -653,7 +658,6 @@ def test_regenerate_grid_success_and_orphan_replacement(monkeypatch, tmp_path, b
     assert body["success"] is True
     assert body["deduped"] is False
     task = _get_task(queue, body["task_id"])
-    assert task is not None
     assert task["resource_id"] == failed.id
 
     saved = GridManager(project_path).get(failed.id)
@@ -665,7 +669,6 @@ def test_regenerate_grid_success_and_orphan_replacement(monkeypatch, tmp_path, b
     assert orphan_regen.status_code == 200, orphan_regen.text
     assert split_after_regen.status_code == 409, split_after_regen.text
     orphan_task = _get_task(queue, orphan_regen.json()["task_id"])
-    assert orphan_task is not None
     assert orphan_task["resource_id"] == orphan.id
 
 
@@ -686,7 +689,7 @@ def test_upload_grid_image_normalizes_versions_and_refreshes_aspect_ratio(monkey
     with client:
         resp = client.post(
             f"/api/v1/projects/demo/grids/{grid.id}/upload",
-            files={"file": ("photo.jpg", _jpeg_bytes(), "image/jpeg")},
+            files={"file": ("photo.jpg", upload_image_bytes("JPEG", size=(64, 64), color=(9, 9, 9)), "image/jpeg")},
         )
 
     assert resp.status_code == 200, resp.text
@@ -736,6 +739,8 @@ def test_restoring_an_uploaded_grid_version_preserves_its_manifest_claim(monkeyp
         restored = client.post(f"/api/v1/projects/demo/versions/grids/{grid.id}/restore/{uploaded[0]['version']}")
         assert restored.status_code == 200, restored.text
 
+    with Image.open(project_path / "grids" / f"{grid.id}.png") as restored_image:
+        assert restored_image.getpixel((0, 0)) == (10, 20, 30)
     comparison = ArtifactCurrencyResolver(project_path).compare(
         ArtifactKey.episode_grid(1, grid.id),
         artifact_path=f"grids/{grid.id}.png",
@@ -819,39 +824,18 @@ async def test_upload_grid_image_cancelled_while_staging_leaves_no_staged_file(m
     grid = _create_grid(project_path)
     grids_dir = project_path / "grids"
     before = set(grids_dir.iterdir())
-    started = threading.Event()
-    release = threading.Event()
-    staged = threading.Event()
-    original_stage = grids.stage_uploaded_bytes
-
-    def _stage(*args, **kwargs):
-        started.set()
-        release.wait(5)
-        try:
-            return original_stage(*args, **kwargs)
-        finally:
-            staged.set()
-
-    monkeypatch.setattr(grids, "stage_uploaded_bytes", _stage)
     content = _png_bytes()
-    task = asyncio.create_task(
+    await cancel_while_staging(
+        monkeypatch,
+        grids,
         grids.upload_grid_image(
             project_name="demo",
             grid_id=grid.id,
             user=CurrentUserInfo(id="default", sub="testuser", role="admin"),
             _t=lambda key, **_kwargs: key,
             file=UploadFile(file=BytesIO(content), filename="photo.png", size=len(content)),
-        )
+        ),
     )
-    try:
-        assert await asyncio.to_thread(started.wait, 5)
-        task.cancel()
-        await asyncio.sleep(0)
-    finally:
-        release.set()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    assert await asyncio.to_thread(staged.wait, 5)
 
     assert set(grids_dir.iterdir()) == before
 
@@ -1009,7 +993,7 @@ def test_grid_scene_transitions_apply_only_to_automatic_groups(monkeypatch, tmp_
         response = client.post("/api/v1/projects/demo/generate/grid/1", json=payload)
     assert response.status_code == 200, response.text
     tasks = [_get_task(queue, task_id) for task_id in response.json()["task_ids"]]
-    assert [task["payload"]["scene_ids"] for task in tasks if task] == ([ids] if explicit else groups)
+    assert [task["payload"]["scene_ids"] for task in tasks] == ([ids] if explicit else groups)
 
 
 def test_discard_refuses_a_replaced_composite_until_reviewed_again(monkeypatch, tmp_path, bound_db_factory):
@@ -1108,3 +1092,9 @@ async def test_split_grids_tool_writes_all_members(monkeypatch, tmp_path, bound_
     ctx = ToolHarness("demo", tmp_path, pm, queue=queue)
     result = await run_declared_tool("split_grids", ctx, {"grid_ids": [grid.id]})
     assert result.value["results"][0]["updated_scene_ids"] == grid.scene_ids
+    segments = pm.load_script("demo", "episode_1.json")["segments"]
+    paths = {item["segment_id"]: item["generated_assets"]["storyboard_image"] for item in segments}
+    assert paths == {scene_id: f"storyboards/scene_{scene_id}.png" for scene_id in grid.scene_ids}
+    for path in paths.values():
+        with Image.open(project / path) as image:
+            image.verify()

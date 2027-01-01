@@ -356,3 +356,36 @@ async def test_genuine_schema_rejection_with_reasoning_effort_still_falls_back()
     assert "text" in native
     assert fallback["reasoning"] == {"effort": "high"}
     assert "text" not in fallback
+
+
+async def test_schema_inlines_refs_inside_ref_siblings():
+    schema = {
+        "$defs": {"A": {"type": "object"}, "B": {"type": "string"}},
+        "$ref": "#/$defs/A",
+        "properties": {"x": {"$ref": "#/$defs/B"}},
+    }
+    with capture_http() as router:
+        route = router.post(_RESPONSES_URL).mock(return_value=_response('{"x":"y"}'))
+        await _backend().generate(TextGenerationRequest(prompt="hi", response_schema=schema))
+    sent = request_json(only_request(route))["text"]["format"]["schema"]
+    assert sent == {"type": "object", "properties": {"x": {"type": "string"}}}
+
+
+async def test_completion_without_usage_keeps_progress_usage_once():
+    billed = []
+    with capture_http() as router:
+        router.post(_RESPONSES_URL).mock(
+            return_value=_sse(
+                {
+                    "type": "response.in_progress",
+                    "response": {
+                        "usage": {"input_tokens": 7, "output_tokens": 2, "input_tokens_details": {"cached_tokens": 3}}
+                    },
+                },
+                {"type": "response.output_text.delta", "delta": "hi"},
+                {"type": "response.completed", "response": {"status": "completed", "output": [], "usage": None}},
+            )
+        )
+        result = await _backend().generate(TextGenerationRequest(prompt="hi", on_usage=billed.append))
+    assert [(u.input_tokens, u.output_tokens, u.cache_read_tokens) for u in billed] == [(7, 2, 3)]
+    assert result.request_tokens() == billed

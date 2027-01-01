@@ -23,10 +23,8 @@ from lib.agent.cli_lifecycle import (
 from lib.agent.permissions import (
     PermissionMode,
     classify_tool_approval_category,
-    resolve_effective_permission_mode,
 )
 from lib.agent.pricing import UpstreamApiBinding
-from lib.agent.protocols import validate_state_namespace
 from lib.catalog import query as catalog
 from lib.infra.async_thread import run_sync_transaction
 from lib.mcp_registry.models import RESERVED_MCP_SERVER_NAMES
@@ -50,7 +48,11 @@ from server.agent_runtime.driver import (
 from server.agent_runtime.drivers.base import (
     SubprocessSessionHandleBase,
     cancel_and_drain_tasks,
+    cli_token_count,
     fail_pending_futures,
+    has_unresolved_http_config,
+    iter_json_object_lines,
+    managed_state_dir,
     probe_cli_version,
     shutdown_subprocess,
 )
@@ -134,17 +136,6 @@ def _normalize_pi_base_url(raw: str, protocol: str | None) -> str:
     elif proto in {"openai_chat", "openai_responses"} and not urlsplit(cleaned).path:
         return f"{cleaned}/v1"
     return cleaned
-
-
-def _pi_state_root(api_binding: UpstreamApiBinding | None, data_root: Path) -> Path:
-    if api_binding is not None:
-        safe_ns = validate_state_namespace(api_binding.state_namespace)
-        expected = data_root.resolve() / "runtime" / "pi-api-state" / safe_ns
-    else:
-        expected = data_root.resolve() / "runtime" / "pi-state" / "default"
-    if expected.resolve() != expected or expected.is_relative_to((Path.home() / ".pi").resolve()):
-        raise ValueError("The Pi state directory is outside managed storage")
-    return expected
 
 
 def build_pi_models_config(
@@ -287,18 +278,13 @@ def _split_content_for_pi(content: str | list[dict[str, Any]]) -> tuple[str, lis
 def _normalize_pi_usage(usage: Mapping[str, Any] | None) -> dict[str, int] | None:
     if not isinstance(usage, Mapping):
         return None
-    inp = int(usage.get("input") or 0)
-    out = int(usage.get("output") or 0)
-    cache_read = int(usage.get("cacheRead") or 0)
-    cache_write = int(usage.get("cacheWrite") or 0)
-    if inp == 0 and out == 0 and cache_read == 0 and cache_write == 0:
-        return None
-    return {
-        "input_tokens": max(inp, 0),
-        "cache_read_input_tokens": max(cache_read, 0),
-        "cache_creation_input_tokens": max(cache_write, 0),
-        "output_tokens": max(out, 0),
+    counts = {
+        "input_tokens": cli_token_count(usage.get("input"), allow_string=True) or 0,
+        "cache_read_input_tokens": cli_token_count(usage.get("cacheRead"), allow_string=True) or 0,
+        "cache_creation_input_tokens": cli_token_count(usage.get("cacheWrite"), allow_string=True) or 0,
+        "output_tokens": cli_token_count(usage.get("output"), allow_string=True) or 0,
     }
+    return counts if any(counts.values()) else None
 
 
 def _normalize_pi_assistant_content(raw_content: Any) -> list[dict[str, Any]]:
@@ -360,8 +346,6 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         self._process: asyncio.subprocess.Process | None = None
         self._temp_dir: Path | None = None
         self._agent_dir: Path | None = None
-        self._sessions_dir: Path | None = None
-        self._bridge_config_path: Path | None = None
         self._stdout_task: asyncio.Task[None] | None = None
         self._stderr_task: asyncio.Task[None] | None = None
         self._ui_tasks: dict[str, asyncio.Task[None]] = {}
@@ -385,11 +369,8 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         self._last_error_message: str | None = None
         self._mcp_binding_event = asyncio.Event()
         self._verified_mcp_binding: dict[str, Any] | None = None
-        self._effective_permission_mode: PermissionMode = resolve_effective_permission_mode(
+        self._effective_permission_mode: PermissionMode = PI_CAPABILITIES.resolve_permission_mode(
             "approval-required" if spec.role == "probe" else spec.permission_mode,
-            engine_kind="pi",
-            supported_modes=PI_CAPABILITIES.supported_permission_modes,
-            enforces_approval_required=PI_CAPABILITIES.enforces_approval_required,
         )
 
     @property
@@ -408,12 +389,24 @@ class PiSessionHandle(SubprocessSessionHandleBase):
     def verified_mcp_binding(self) -> dict[str, Any] | None:
         return self._verified_mcp_binding
 
+    def _write_models(self, agent_dir: Path, binding: UpstreamApiBinding, model: str | None) -> None:
+        config = build_pi_models_config(
+            protocol=binding.wire_protocol,
+            provider_id=binding.provider_id,
+            explicit_key_ref=self._explicit_key_ref,
+            base_url=binding.base_url,
+            model_ids=[model] if model else [],
+            entry_binding=self._spec.pricing.entry_binding,
+        )
+        (agent_dir / "models.json").write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+
     def _prepare_runtime_files_and_env(self) -> tuple[list[str], dict[str, str]]:
         api_binding = self._spec.api_binding
-        state_root = _pi_state_root(api_binding, self._spec.data_root)
+        state_root = managed_state_dir(
+            self._spec.data_root, engine="Pi", namespace=api_binding.state_namespace if api_binding else None
+        )
         sessions_dir = state_root / "sessions"
         sessions_dir.mkdir(parents=True, exist_ok=True)
-        self._sessions_dir = sessions_dir
 
         tmp_dir = Path(tempfile.mkdtemp(prefix="arcreel-pi-session-"))
         self._temp_dir = tmp_dir
@@ -431,19 +424,9 @@ class PiSessionHandle(SubprocessSessionHandleBase):
             api_key = api_binding.api_key.strip()
             if api_key:
                 extra_env[_PI_API_KEY_ENV_VAR] = api_key
-            model_ids = [m for m in (self._current_model,) if m and m.strip()]
-            models_cfg = build_pi_models_config(
-                protocol=api_binding.wire_protocol,
-                provider_id=api_binding.provider_id,
-                explicit_key_ref=self._explicit_key_ref,
-                base_url=api_binding.base_url,
-                model_ids=model_ids,
-                entry_binding=self._spec.pricing.entry_binding,
-            )
-            models_path = agent_dir / "models.json"
-            models_path.write_text(json.dumps(models_cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+            self._write_models(agent_dir, api_binding, self._current_model)
             with contextlib.suppress(OSError):
-                os.chmod(models_path, 0o600)
+                os.chmod(agent_dir / "models.json", 0o600)
 
         third_party: list[dict[str, Any]] = []
         if self._spec.mcp_url and self._spec.mcp_bearer_token:
@@ -470,8 +453,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
                         }
                     )
                 elif srv.transport == "http" and srv.url:
-                    if any("${" in value for value in (srv.url, *srv.headers, *srv.headers.values())):
-                        logger.warning("Skipping MCP server %s with unresolved HTTP configuration", srv.name)
+                    if has_unresolved_http_config(srv, logger):
                         continue
                     header_env_vars: dict[str, str] = {}
                     for number, (h_name, h_val) in enumerate(srv.headers.items()):
@@ -499,7 +481,6 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         bridge_cfg_path.write_text(json.dumps(bridge_cfg, ensure_ascii=False), encoding="utf-8")
         with contextlib.suppress(OSError):
             os.chmod(bridge_cfg_path, 0o600)
-        self._bridge_config_path = bridge_cfg_path
         extra_env["ARCREEL_PI_BRIDGE_CONFIG_PATH"] = str(bridge_cfg_path)
 
         env = build_agent_cli_env()
@@ -534,13 +515,6 @@ class PiSessionHandle(SubprocessSessionHandleBase):
             cli_args.extend(["--session", self._spec.resume_thread_id])
 
         return cli_args, env
-
-    async def start(self) -> None:
-        try:
-            await self._start()
-        except BaseException:
-            await self.close()
-            raise
 
     async def _start(self) -> None:
         if self._spec.fork_from_thread_id and not self._spec.fork_anchor_uuid:
@@ -601,7 +575,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
 
         if self._spec.mcp_url:
             if not self._mcp_binding_event.is_set():
-                with contextlib.suppress(EngineError, OSError, TimeoutError):
+                with contextlib.suppress(EngineError, OSError):
                     await self._rpc_command({"type": "prompt", "message": "/arcreel-verify-mcp"}, deadline_seconds=5.0)
             try:
                 async with asyncio.timeout(_STARTUP_VERIFY_TIMEOUT_S):
@@ -657,21 +631,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
             self._event_queue.put_nowait(None)
             return
         try:
-            while True:
-                raw = await proc.stdout.readline()
-                if not raw:
-                    break
-                line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
-                if not line or not line.startswith("{"):
-                    continue
-                try:
-                    frame = json.loads(line)
-                except json.JSONDecodeError:
-                    logger.warning("Skipping invalid JSON line from Pi RPC")
-                    continue
-                if not isinstance(frame, dict):
-                    continue
-
+            async for frame in iter_json_object_lines(proc.stdout, logger=logger, label="Pi RPC"):
                 ftype = frame.get("type")
                 if ftype == "response":
                     req_id = frame.get("id")
@@ -689,30 +649,24 @@ class PiSessionHandle(SubprocessSessionHandleBase):
                     continue
 
                 self._handle_pi_event(frame)
-        except asyncio.CancelledError:
-            raise
         except Exception as exc:
-            self._fail_pending_rpc(exc)
+            fail_pending_futures(self._pending_rpc, exc)
             self._event_queue.put_nowait(exc)
         finally:
             rc = await proc.wait()
             if (compact_task := self._compact_task) is not None and not self._closed:
                 # Deliver the result and idle before EOF detaches the resident.
                 if self._compact_interrupted:
-                    self._fail_pending_rpc(EngineConnectionError("Pi compaction interrupted"))
+                    fail_pending_futures(self._pending_rpc, EngineConnectionError("Pi compaction interrupted"))
                 else:
-                    self._fail_pending_rpc(
-                        EngineProcessError(f"Pi CLI exited with code {rc} during compaction", exit_code=rc)
+                    fail_pending_futures(
+                        self._pending_rpc,
+                        EngineProcessError(f"Pi CLI exited with code {rc} during compaction", exit_code=rc),
                     )
                 await asyncio.wait([compact_task], timeout=2.0)
-            elif rc not in (0, None) and not self._closed:
-                err = EngineProcessError(f"Pi CLI exited with code {rc}", exit_code=rc)
-                self._fail_pending_rpc(err)
-                self._event_queue.put_nowait(err)
-            self._event_queue.put_nowait(None)
-
-    def _fail_pending_rpc(self, exc: BaseException) -> None:
-        fail_pending_futures(self._pending_rpc, exc)
+                self._event_queue.put_nowait(None)
+            else:
+                self._finish_stdout(self._pending_rpc, rc, label="Pi CLI")
 
     def _forget_ui_task(self, req_id: str, _task: asyncio.Task[None]) -> None:
         self._ui_tasks.pop(req_id, None)
@@ -795,12 +749,19 @@ class PiSessionHandle(SubprocessSessionHandleBase):
                 await self._write_json_line({"type": "extension_ui_response", "id": req_id, "confirmed": False})
                 return
             await self._write_json_line({"type": "extension_ui_response", "id": req_id, "cancelled": True})
-        except asyncio.CancelledError:
-            raise
         except Exception:
             logger.warning("pi extension_ui handler failed req_id=%s", req_id, exc_info=True)
-            with contextlib.suppress(EngineError, OSError, RuntimeError):
+            with contextlib.suppress(OSError, RuntimeError):
                 await self._write_json_line({"type": "extension_ui_response", "id": req_id, "cancelled": True})
+
+    def _start_stream_message(self) -> None:
+        self._current_stream_msg_id = f"pi-msg-{uuid.uuid4().hex[:10]}"
+        self._event_queue.put_nowait(
+            {
+                "type": "stream_event",
+                "event": {"type": "message_start", "message": {"id": self._current_stream_msg_id}},
+            }
+        )
 
     def _handle_pi_event(self, frame: dict[str, Any]) -> None:
         etype = frame.get("type")
@@ -826,14 +787,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
                 self._settle_dequeued_input(msg)
                 return
             if isinstance(msg, Mapping) and msg.get("role") == "assistant":
-                msg_id = f"pi-msg-{uuid.uuid4().hex[:10]}"
-                self._current_stream_msg_id = msg_id
-                self._event_queue.put_nowait(
-                    {
-                        "type": "stream_event",
-                        "event": {"type": "message_start", "message": {"id": msg_id}},
-                    }
-                )
+                self._start_stream_message()
             return
 
         if etype == "message_update":
@@ -841,59 +795,13 @@ class PiSessionHandle(SubprocessSessionHandleBase):
             if not isinstance(ame, Mapping):
                 return
             if self._current_stream_msg_id is None:
-                self._current_stream_msg_id = f"pi-msg-{uuid.uuid4().hex[:10]}"
-                self._event_queue.put_nowait(
-                    {
-                        "type": "stream_event",
-                        "event": {"type": "message_start", "message": {"id": self._current_stream_msg_id}},
-                    }
-                )
+                self._start_stream_message()
             sub = ame.get("type")
             idx = ame.get("contentIndex", 0)
-            if sub == "text_start":
-                self._event_queue.put_nowait(
-                    {
-                        "type": "stream_event",
-                        "event": {
-                            "type": "content_block_start",
-                            "index": idx,
-                            "content_block": {"type": "text", "text": ""},
-                        },
-                    }
-                )
-            elif sub == "text_delta" and isinstance(ame.get("delta"), str):
-                self._event_queue.put_nowait(
-                    {
-                        "type": "stream_event",
-                        "event": {
-                            "type": "content_block_delta",
-                            "index": idx,
-                            "delta": {"type": "text_delta", "text": ame["delta"]},
-                        },
-                    }
-                )
-            elif sub == "thinking_start":
-                self._event_queue.put_nowait(
-                    {
-                        "type": "stream_event",
-                        "event": {
-                            "type": "content_block_start",
-                            "index": idx,
-                            "content_block": {"type": "thinking", "thinking": ""},
-                        },
-                    }
-                )
-            elif sub == "thinking_delta" and isinstance(ame.get("delta"), str):
-                self._event_queue.put_nowait(
-                    {
-                        "type": "stream_event",
-                        "event": {
-                            "type": "content_block_delta",
-                            "index": idx,
-                            "delta": {"type": "thinking_delta", "thinking": ame["delta"]},
-                        },
-                    }
-                )
+            if sub in ("text_start", "thinking_start"):
+                self._emit_content_block_start(idx, "text" if sub == "text_start" else "thinking")
+            elif sub in ("text_delta", "thinking_delta") and isinstance(ame.get("delta"), str):
+                self._emit_content_block_delta(idx, "text" if sub == "text_delta" else "thinking", ame["delta"])
             return
 
         if etype == "message_end":
@@ -966,7 +874,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
             if inputs := frame.pop("_fork_inputs", None):
                 try:
                     response = await self._rpc_command({"type": "get_fork_messages"}, deadline_seconds=3.0)
-                except EngineError, OSError, TimeoutError:
+                except EngineError, OSError:
                     logger.debug("Pi fork messages unavailable", exc_info=True)
                 else:
                     data = response.get("data")
@@ -1051,7 +959,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
                     "stop_reason": "stop",
                 }
             )
-        except (EngineError, OSError, TimeoutError, RuntimeError) as exc:
+        except (OSError, RuntimeError) as exc:
             if self._compact_interrupted:
                 emit(
                     {
@@ -1098,7 +1006,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         self._event_queue.put_nowait({"type": "command_lifecycle", "command_uuid": message_uuid, "state": "started"})
 
     async def _abort_compact(self) -> None:
-        with contextlib.suppress(EngineError, OSError, TimeoutError, RuntimeError):
+        with contextlib.suppress(OSError, RuntimeError):
             await self._rpc_command({"type": "abort"}, deadline_seconds=1.0)
 
     async def interrupt(self) -> None:
@@ -1129,20 +1037,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
             return
         api_binding = self._spec.api_binding
         if api_binding is not None and self._agent_dir:
-            models_cfg = build_pi_models_config(
-                protocol=api_binding.wire_protocol,
-                provider_id=api_binding.provider_id,
-                explicit_key_ref=self._explicit_key_ref,
-                base_url=api_binding.base_url,
-                model_ids=[cleaned],
-                entry_binding=self._spec.pricing.entry_binding,
-            )
-            models_path = self._agent_dir / "models.json"
-            await run_sync_transaction(
-                models_path.write_text,
-                json.dumps(models_cfg, ensure_ascii=False, indent=2),
-                "utf-8",
-            )
+            await run_sync_transaction(self._write_models, self._agent_dir, api_binding, cleaned)
         provider = _PI_CUSTOM_PROVIDER_ID if api_binding is not None else ""
         if provider:
             await self._rpc_command({"type": "set_model", "provider": provider, "modelId": cleaned})
@@ -1157,11 +1052,8 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         self._active_reasoning_effort = effort
 
     async def set_permission_mode(self, mode: PermissionMode) -> None:
-        effective = resolve_effective_permission_mode(
+        effective = PI_CAPABILITIES.resolve_permission_mode(
             "approval-required" if self._spec.role == "probe" else mode,
-            engine_kind="pi",
-            supported_modes=PI_CAPABILITIES.supported_permission_modes,
-            enforces_approval_required=PI_CAPABILITIES.enforces_approval_required,
         )
         await self._rpc_command({"type": "prompt", "message": f"/arcreel-set-permission {effective}"})
         self._effective_permission_mode = effective
@@ -1199,7 +1091,7 @@ class PiSessionHandle(SubprocessSessionHandleBase):
                     await shutdown_subprocess(self._process, terminate_grace=2.0)
                     await cancel_and_drain_tasks((self._stdout_task, self._stderr_task))
             finally:
-                self._fail_pending_rpc(EngineConnectionError("Pi session closed"))
+                fail_pending_futures(self._pending_rpc, EngineConnectionError("Pi session closed"))
                 self._event_queue.put_nowait(None)
                 await run_sync_transaction(self._cleanup_temp_dir)
 

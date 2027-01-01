@@ -9,7 +9,6 @@ from collections.abc import Generator
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from lib.asset_library.bindings import resolve_bound_scope
 from lib.db import get_async_session
@@ -18,7 +17,6 @@ from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from server.http.error_handlers import register_error_handlers
 from server.routers.assets import asset_library
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
-from tests.fakes import bind_session_factory
 from tests.http_capture import capture_http, only_request, request_json
 
 AK = "TEST-CONTROL-PLANE-AK-0001"
@@ -27,17 +25,11 @@ VOLC_HOST = "https://ark.cn-beijing.volcengineapi.com/"
 
 
 @pytest.fixture
-def asset_library_sessions(db_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
-    return async_sessionmaker(db_engine, expire_on_commit=False)
-
-
-@pytest.fixture
-def asset_api(asset_library_sessions, monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient]:
-    bind_session_factory(monkeypatch, asset_library_sessions)
+def asset_api(bound_db_factory) -> Generator[TestClient]:
     app = FastAPI()
 
     async def _session():
-        async with asset_library_sessions() as session:
+        async with bound_db_factory() as session:
             yield session
 
     app.dependency_overrides[get_async_session] = _session
@@ -82,8 +74,8 @@ class TestAccounts:
 
 
 class TestBindings:
-    async def _seed_credentials(self, asset_library_sessions) -> tuple[int, int]:
-        async with asset_library_sessions() as session:
+    async def _seed_credentials(self, bound_db_factory) -> tuple[int, int]:
+        async with bound_db_factory() as session:
             ark = await CredentialRepository(session).create(
                 provider="ark", name="Ark 主 Key", api_key="ark-key-0001-abcdef"
             )
@@ -97,9 +89,9 @@ class TestBindings:
             return ark.id, custom.id
 
     async def test_binding_requires_reconfirmation_after_credential_change(
-        self, asset_api: TestClient, asset_library_sessions
+        self, asset_api: TestClient, bound_db_factory
     ):
-        ark_id, custom_id = await self._seed_credentials(asset_library_sessions)
+        ark_id, custom_id = await self._seed_credentials(bound_db_factory)
         account = _create_account(asset_api)
 
         listed = asset_api.get("/api/v1/asset-library/bindings").json()["credentials"]
@@ -113,7 +105,7 @@ class TestBindings:
         resp = asset_api.put(f"/api/v1/asset-library/bindings/builtin/{ark_id}", json={"account_id": account["id"]})
         assert resp.json() == {"account_id": account["id"], "status": "confirmed"}
 
-        async with asset_library_sessions() as session:
+        async with bound_db_factory() as session:
             scope = await resolve_bound_scope(
                 session,
                 credential_type="builtin",
@@ -143,7 +135,7 @@ class TestBindings:
             if c["credential_id"] == ark_id and c["credential_type"] == "builtin"
         )
         assert binding["binding"] == {"account_id": account["id"], "status": "needs_confirmation"}
-        async with asset_library_sessions() as session:
+        async with bound_db_factory() as session:
             assert (
                 await resolve_bound_scope(
                     session,
@@ -157,7 +149,7 @@ class TestBindings:
             )
 
         asset_api.put(f"/api/v1/asset-library/bindings/builtin/{ark_id}", json={"account_id": account["id"]})
-        async with asset_library_sessions() as session:
+        async with bound_db_factory() as session:
             assert (
                 await resolve_bound_scope(
                     session,
@@ -170,8 +162,8 @@ class TestBindings:
                 is not None
             )
 
-    async def test_changing_account_scope_requires_reconfirmation(self, asset_api: TestClient, asset_library_sessions):
-        _, custom_id = await self._seed_credentials(asset_library_sessions)
+    async def test_changing_account_scope_requires_reconfirmation(self, asset_api: TestClient, bound_db_factory):
+        _, custom_id = await self._seed_credentials(bound_db_factory)
         account = _create_account(asset_api)
         asset_api.put(f"/api/v1/asset-library/bindings/custom/{custom_id}", json={"account_id": account["id"]})
 

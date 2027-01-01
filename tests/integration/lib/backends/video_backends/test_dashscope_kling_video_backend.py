@@ -144,7 +144,10 @@ async def test_custom_alias_uses_only_signed_media(
         **({"prompt": prompt} if prompt else {}),
         "media": [{"type": role, "url": url} for role, url in zip(roles, urls, strict=True)],
     }
-    assert body["parameters"].get("aspect_ratio") == ("16:9" if send_ratio else None)
+    if send_ratio:
+        assert body["parameters"]["aspect_ratio"] == "16:9"
+    else:
+        assert "aspect_ratio" not in body["parameters"]
     assert [call.kwargs["path"] for call in supply.issue_url_for_path.await_args_list] == paths
     assert supply.mark_outcome.await_args.kwargs["outcome"] == "settled"
     usage = DASHSCOPE_VIDEO_BACKENDS[endpoint].metered_usage("alias", request, result)

@@ -20,7 +20,7 @@ import tempfile
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from contextlib import AsyncExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import IO, Literal
 from weakref import WeakValueDictionary
 
@@ -138,24 +138,7 @@ class RelocationProgress:
     unreachable: bool = False
 
     def snapshot(self) -> RelocationProgress:
-        return RelocationProgress(
-            connection_id=self.connection_id,
-            running=self.running,
-            phase=self.phase,
-            mode=self.mode,
-            delete_remote_objects=self.delete_remote_objects,
-            total_objects=self.total_objects,
-            completed_objects=self.completed_objects,
-            downloaded_objects=self.downloaded_objects,
-            reused_local_objects=self.reused_local_objects,
-            total_references=self.total_references,
-            promoted_references=self.promoted_references,
-            conflicts_preserved=self.conflicts_preserved,
-            failed_objects=self.failed_objects,
-            last_error_kind=self.last_error_kind,
-            last_error_message=self.last_error_message,
-            unreachable=self.unreachable,
-        )
+        return replace(self)
 
 
 @dataclass(frozen=True, slots=True)
@@ -235,11 +218,17 @@ def _progress() -> RelocationProgress:
     return state
 
 
+def _reset_progress() -> RelocationProgress:
+    progress = RelocationProgress()
+    _PROGRESS_BY_LOOP[id(asyncio.get_running_loop())] = progress
+    return progress
+
+
 def get_relocation_progress() -> RelocationProgress:
     return _progress().snapshot()
 
 
-def _same_endpoint(existing_endpoint: str, raw_endpoint: str, normalized_endpoint: str) -> bool:
+def same_endpoint(existing_endpoint: str, raw_endpoint: str, normalized_endpoint: str) -> bool:
     if existing_endpoint == raw_endpoint:
         return True
     try:
@@ -261,8 +250,9 @@ def _validate_switch_target(
         normalized_endpoint = normalize_endpoint_url(target.endpoint)
     except ObjectStorageError as exc:
         raise UnprocessableError("object_storage_invalid_config") from exc
-    same_endpoint = _same_endpoint(existing.endpoint, target.endpoint, normalized_endpoint)
-    target_changed = (not same_endpoint) or (existing.bucket != target.bucket)
+    target_changed = (
+        not same_endpoint(existing.endpoint, target.endpoint, normalized_endpoint) or existing.bucket != target.bucket
+    )
     if not target_changed and (existing.kind, existing.region) == (target.kind, target.region):
         raise UnprocessableError("object_storage_relocation_target_unchanged")
     if target_changed and (not target.access_key_id or not target.secret_access_key):
@@ -282,6 +272,15 @@ async def _enumerate_all(
         items = await holder.enumerate_remote_items(connection_id, bucket, strict_trash=strict_trash)
         collected.extend((holder, item) for item in items)
     return collected
+
+
+def _group_by_object(
+    pairs: Sequence[tuple[RemoteContentHolder, RemoteContentItem]],
+) -> dict[tuple[ObjectLocator, str], list[tuple[RemoteContentHolder, RemoteContentItem]]]:
+    groups: dict[tuple[ObjectLocator, str], list[tuple[RemoteContentHolder, RemoteContentItem]]] = defaultdict(list)
+    for holder, item in pairs:
+        groups[(item.locator, item.digest)].append((holder, item))
+    return groups
 
 
 def _build_unrecoverable(
@@ -415,7 +414,6 @@ async def run_relocation(
         raise ConflictError("object_storage_relocation_in_progress")
 
     async with lock, AsyncExitStack() as relocation:
-        progress = _progress()
         async with probe_relocation_lock(), connection_change_lock(), session_factory() as session:
             repo = ObjectStorageConnectionRepository(session)
             existing = await repo.get()
@@ -445,22 +443,42 @@ async def run_relocation(
             in_flight = await in_flight_upload_count(session, conn_id)
             current_target = await new_content_target(session)
 
+        progress = _reset_progress()
         progress.connection_id = conn_id
         progress.running = True
         progress.phase = "scanning"
         progress.mode = mode
         progress.delete_remote_objects = delete_remote_objects
-        progress.total_objects = 0
-        progress.completed_objects = 0
-        progress.downloaded_objects = 0
-        progress.reused_local_objects = 0
-        progress.total_references = 0
-        progress.promoted_references = 0
-        progress.conflicts_preserved = 0
-        progress.failed_objects = 0
-        progress.last_error_kind = None
-        progress.last_error_message = None
-        progress.unreachable = False
+
+        def result(
+            status: Literal["completed", "incomplete"],
+            image_target: NewContentTarget,
+            *,
+            connection: ObjectStorageConnection | None = None,
+            cleanup_failures: dict[str, int] | None = None,
+            error_message: str | None = None,
+            unrecoverable_items: tuple[UnrecoverableItem, ...] = (),
+        ) -> RelocationRunResult:
+            return RelocationRunResult(
+                status=status,
+                mode=mode,
+                delete_remote_objects=progress.delete_remote_objects,
+                connection=connection,
+                new_image_target=image_target,
+                cleanup_failures=cleanup_failures or {},
+                total_objects=progress.total_objects,
+                completed_objects=progress.completed_objects,
+                downloaded_objects=progress.downloaded_objects,
+                reused_local_objects=progress.reused_local_objects,
+                total_references=progress.total_references,
+                promoted_references=progress.promoted_references,
+                conflicts_preserved=progress.conflicts_preserved,
+                failed_objects=progress.failed_objects,
+                error_kind=progress.last_error_kind,
+                error_message=error_message,
+                unreachable=progress.unreachable,
+                unrecoverable_items=unrecoverable_items,
+            )
 
         try:
             if in_flight > 0:
@@ -468,38 +486,14 @@ async def run_relocation(
                 progress.phase = "failed"
                 progress.last_error_kind = "in_flight_uploads"
                 progress.last_error_message = f"{in_flight} in-flight uploads"
-                return RelocationRunResult(
-                    status="incomplete",
-                    mode=mode,
-                    delete_remote_objects=delete_remote_objects,
-                    connection=None,
-                    new_image_target=current_target,
-                    cleanup_failures={},
-                    total_objects=0,
-                    completed_objects=0,
-                    downloaded_objects=0,
-                    reused_local_objects=0,
-                    total_references=0,
-                    promoted_references=0,
-                    conflicts_preserved=0,
-                    failed_objects=in_flight,
-                    error_kind="in_flight_uploads",
-                    error_message=None,
-                    unreachable=False,
-                    unrecoverable_items=(),
-                )
+                return result("incomplete", current_target)
 
             holders = default_remote_holders(layout, session_factory, extra_holders=extra_holders)
             pairs = await _enumerate_all(holders, conn_id, conn_bucket, strict_trash=True)
             items = [item for _holder, item in pairs]
             local_index = await relocation_local_digest_index(items, holders)
 
-            groups: dict[tuple[ObjectLocator, str], list[tuple[RemoteContentHolder, RemoteContentItem]]] = defaultdict(
-                list
-            )
-            for holder, item in pairs:
-                groups[(item.locator, item.digest)].append((holder, item))
-
+            groups = _group_by_object(pairs)
             ordered_groups = sorted(
                 groups.items(),
                 key=lambda entry: (0 if entry[0][1] in local_index else 1, entry[0][0].key),
@@ -592,24 +586,10 @@ async def run_relocation(
                     {item.locator for item in remaining_items}, session_factory=session_factory
                 )
                 unrecoverable = _build_unrecoverable(remaining_items, remaining_local, sizes)
-                return RelocationRunResult(
-                    status="incomplete",
-                    mode=mode,
-                    delete_remote_objects=delete_remote_objects,
-                    connection=None,
-                    new_image_target=current_target,
-                    cleanup_failures={},
-                    total_objects=progress.total_objects,
-                    completed_objects=progress.completed_objects,
-                    downloaded_objects=progress.downloaded_objects,
-                    reused_local_objects=progress.reused_local_objects,
-                    total_references=progress.total_references,
-                    promoted_references=progress.promoted_references,
-                    conflicts_preserved=progress.conflicts_preserved,
-                    failed_objects=progress.failed_objects,
-                    error_kind=progress.last_error_kind,
+                return result(
+                    "incomplete",
+                    current_target,
                     error_message=progress.last_error_message,
-                    unreachable=progress.unreachable,
                     unrecoverable_items=unrecoverable,
                 )
 
@@ -621,26 +601,7 @@ async def run_relocation(
                 progress.phase = "failed"
                 progress.last_error_kind = "remaining_references"
                 progress.last_error_message = f"{len(remaining_after)} remote references remain"
-                return RelocationRunResult(
-                    status="incomplete",
-                    mode=mode,
-                    delete_remote_objects=delete_remote_objects,
-                    connection=None,
-                    new_image_target=current_target,
-                    cleanup_failures={},
-                    total_objects=progress.total_objects,
-                    completed_objects=progress.completed_objects,
-                    downloaded_objects=progress.downloaded_objects,
-                    reused_local_objects=progress.reused_local_objects,
-                    total_references=progress.total_references,
-                    promoted_references=progress.promoted_references,
-                    conflicts_preserved=progress.conflicts_preserved,
-                    failed_objects=len(remaining_after),
-                    error_kind="remaining_references",
-                    error_message=progress.last_error_message,
-                    unreachable=False,
-                    unrecoverable_items=(),
-                )
+                return result("incomplete", current_target, error_message=progress.last_error_message)
 
             async def _finalize() -> tuple[ObjectStorageConnection | None, NewContentTarget, dict[str, int], int]:
                 async with connection_change_lock(), AsyncExitStack() as stack, session_factory() as session:
@@ -686,48 +647,10 @@ async def run_relocation(
                 progress.phase = "failed"
                 progress.last_error_kind = "remaining_references"
                 progress.last_error_message = f"{remaining_db} formal objects remain held"
-                return RelocationRunResult(
-                    status="incomplete",
-                    mode=mode,
-                    delete_remote_objects=delete_remote_objects,
-                    connection=None,
-                    new_image_target=final_target,
-                    cleanup_failures={},
-                    total_objects=progress.total_objects,
-                    completed_objects=progress.completed_objects,
-                    downloaded_objects=progress.downloaded_objects,
-                    reused_local_objects=progress.reused_local_objects,
-                    total_references=progress.total_references,
-                    promoted_references=progress.promoted_references,
-                    conflicts_preserved=progress.conflicts_preserved,
-                    failed_objects=remaining_db,
-                    error_kind="remaining_references",
-                    error_message=progress.last_error_message,
-                    unreachable=False,
-                    unrecoverable_items=(),
-                )
+                return result("incomplete", final_target, error_message=progress.last_error_message)
 
             progress.phase = "completed"
-            return RelocationRunResult(
-                status="completed",
-                mode=mode,
-                delete_remote_objects=delete_remote_objects,
-                connection=final_conn,
-                new_image_target=final_target,
-                cleanup_failures=cleanup_failures,
-                total_objects=progress.total_objects,
-                completed_objects=progress.completed_objects,
-                downloaded_objects=progress.downloaded_objects,
-                reused_local_objects=progress.reused_local_objects,
-                total_references=progress.total_references,
-                promoted_references=progress.promoted_references,
-                conflicts_preserved=progress.conflicts_preserved,
-                failed_objects=0,
-                error_kind=None,
-                error_message=None,
-                unreachable=False,
-                unrecoverable_items=(),
-            )
+            return result("completed", final_target, connection=final_conn, cleanup_failures=cleanup_failures)
         except Exception as exc:
             progress.phase = "failed"
             progress.last_error_kind = type(exc).__name__
@@ -753,14 +676,7 @@ async def cancel_relocation(session_factory: AsyncSessionFactory, expected_conne
         was_relocating = bool(conn.relocating)
         await repo.clear_relocating(conn.id)
         await session.commit()
-    progress = _progress()
-    progress.running = False
-    progress.connection_id = None
-    progress.phase = "idle"
-    progress.mode = None
-    progress.last_error_kind = None
-    progress.last_error_message = None
-    progress.unreachable = False
+        _reset_progress()
     return was_relocating
 
 
@@ -818,10 +734,7 @@ async def force_disconnect_connection(
         local_index = await relocation_local_digest_index(items, holders)
         sizes = await formal_object_sizes({item.locator for item in items}, session_factory=session_factory)
 
-        groups: dict[tuple[ObjectLocator, str], list[tuple[RemoteContentHolder, RemoteContentItem]]] = defaultdict(list)
-        for holder, item in pairs:
-            groups[(item.locator, item.digest)].append((holder, item))
-
+        groups = _group_by_object(pairs)
         salvaged_objects = 0
         salvaged_references = 0
         conflicts_preserved = 0
@@ -914,15 +827,7 @@ async def force_disconnect_connection(
         await run_noninterruptible_async(_remove_connection())
         disconnected = True
 
-        progress = _progress()
-        progress.running = False
-        progress.connection_id = None
-        progress.phase = "idle"
-        progress.mode = None
-        progress.last_error_kind = None
-        progress.last_error_message = None
-        progress.unreachable = False
-
+        _reset_progress()
         return ForceDisconnectResult(
             salvaged_objects=salvaged_objects,
             salvaged_references=salvaged_references,
@@ -947,4 +852,5 @@ __all__ = [
     "inspect_relocation_plan",
     "probe_relocation_lock",
     "run_relocation",
+    "same_endpoint",
 ]

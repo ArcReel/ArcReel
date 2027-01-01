@@ -1,4 +1,6 @@
 import threading
+from collections.abc import Generator
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import urlsplit
@@ -17,15 +19,34 @@ AK = "TEST-CONTRACT-AK-0001"
 SK = "TEST-CONTRACT-SK-0001"
 
 
-@pytest.mark.local_port
-async def test_real_loopback_http_roundtrip_including_unauthenticated_presigned_get(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """在本地回环 HTTP 服务器上跑通真实 botocore PUT/HEAD/无额外请求头预签名 GET/DELETE。"""
+@pytest.fixture(autouse=True)
+def _bypass_proxies(monkeypatch: pytest.MonkeyPatch) -> None:
     for env_key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
         monkeypatch.delenv(env_key, raising=False)
     monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
     monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
+
+
+@contextmanager
+def _loopback_endpoint(handler: type[BaseHTTPRequestHandler]) -> Generator[str]:
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    except OSError as exc:
+        pytest.skip(f"loopback bind unavailable: {exc}")
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        port = server.server_address[1]
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+@pytest.mark.local_port
+async def test_real_loopback_http_roundtrip_including_unauthenticated_presigned_get():
+    """在本地回环 HTTP 服务器上跑通真实 botocore PUT/HEAD/无额外请求头预签名 GET/DELETE。"""
     store: dict[str, tuple[bytes, str | None]] = {}
     seen_headers: list[tuple[str, dict[str, str]]] = []
     seen_get_queries: list[str] = []
@@ -83,15 +104,7 @@ async def test_real_loopback_http_roundtrip_including_unauthenticated_presigned_
             self.send_response(204)
             self.end_headers()
 
-    try:
-        server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-    except OSError as exc:
-        pytest.skip(f"loopback bind unavailable: {exc}")
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        port = server.server_address[1]
-        endpoint = f"http://127.0.0.1:{port}"
+    with _loopback_endpoint(_Handler) as endpoint:
         client = ObjectStorageClient(
             ObjectStorageConfig("s3", "us-east-1", endpoint, "local-bucket", AK, SK, addressing_style="path")
         )
@@ -127,21 +140,11 @@ async def test_real_loopback_http_roundtrip_including_unauthenticated_presigned_
         assert [step.status for step in probe_result.steps] == ["passed"] * 5
         assert probe_result.residual_object_key is None
         assert not any(PROBE_PREFIX in path for path in store)
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
 
 
 @pytest.mark.local_port
-async def test_cached_client_recovers_after_server_drops_keepalive_connection(
-    monkeypatch: pytest.MonkeyPatch,
-):
+async def test_cached_client_recovers_after_server_drops_keepalive_connection():
     """缓存客户端复用 HTTP/1.1 keep-alive 连接，并在对端意外断开空闲连接后自动重建恢复。"""
-    for env_key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
-        monkeypatch.delenv(env_key, raising=False)
-    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
-    monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
 
     payload = b"\x89PNG\r\n\x1a\nkeepalive-recovery-bytes"
     state = {"conns": 0, "reqs": 0, "drop_after_first": True}
@@ -174,21 +177,8 @@ async def test_cached_client_recovers_after_server_drops_keepalive_connection(
                 # 响应头未声明 Connection: close，但服务端随即主动关闭连接模拟空闲连接被对端断开。
                 self.close_connection = True
 
-    class _Server(ThreadingHTTPServer):
-        allow_reuse_address = True
-        daemon_threads = True
-
-    try:
-        server = _Server(("127.0.0.1", 0), _KeepAliveHandler)
-    except OSError as exc:
-        pytest.skip(f"loopback bind unavailable: {exc}")
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        port = server.server_address[1]
-        cfg = ObjectStorageConfig(
-            "s3", "us-east-1", f"http://127.0.0.1:{port}", "local-bucket", AK, SK, addressing_style="path"
-        )
+    with _loopback_endpoint(_KeepAliveHandler) as endpoint:
+        cfg = ObjectStorageConfig("s3", "us-east-1", endpoint, "local-bucket", AK, SK, addressing_style="path")
         assert await ObjectStorageClient(cfg).get_bytes("a.png") == payload
         # First connection was silently closed by server; cached client must transparently recover.
         assert await ObjectStorageClient(cfg).get_bytes("a.png") == payload
@@ -198,7 +188,3 @@ async def test_cached_client_recovers_after_server_drops_keepalive_connection(
 
         assert state["reqs"] == 7
         assert state["conns"] == 2
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)

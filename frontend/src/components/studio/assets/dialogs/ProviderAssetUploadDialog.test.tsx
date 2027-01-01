@@ -79,5 +79,6 @@ describe("ProviderAssetUploadDialog", () => {
     renderDialog();
     expect(await screen.findByText("账号范围已变更或账号已删除")).toBeInTheDocument();
     expect(screen.getByText("未关联")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "上传到火山素材库" })).toBeEnabled();
   });
 });

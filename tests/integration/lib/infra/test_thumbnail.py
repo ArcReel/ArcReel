@@ -73,6 +73,33 @@ class TestExtractVideoThumbnail:
 
 
 class TestExtractVideoLastFrame:
+    async def test_uses_counted_stream_even_if_another_stream_is_larger(self, tmp_path: Path):
+        video = tmp_path / "multiple.mp4"
+        run_bundled_ffmpeg(
+            "-f",
+            "lavfi",
+            "-i",
+            "color=red:s=64x64:d=0.3:r=10",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=blue:s=128x128:d=0.5:r=10",
+            "-map",
+            "0:v",
+            "-map",
+            "1:v",
+            "-disposition:v:0",
+            "0",
+            "-disposition:v:1",
+            "default",
+            "-c:v",
+            "libx264",
+            str(video),
+        )
+        out = tmp_path / "last.png"
+        assert await extract_video_last_frame(video, out) == out
+        assert _dominant_channel(out) == "red"
+
     async def test_extracts_last_frame(self, tmp_path: Path, red_then_blue_video: Path):
         out = tmp_path / "sub" / "dir" / "last.png"
 

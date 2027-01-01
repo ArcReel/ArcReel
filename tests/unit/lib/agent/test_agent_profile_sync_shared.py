@@ -33,6 +33,15 @@ def _seed_project(projects_dir: Path, name: str, content_mode: str) -> Path:
     return pdir
 
 
+def _seed_global_skill(layout: DataRootLayout) -> None:
+    global_skill = layout.global_skills_dir / "custom-global"
+    global_skill.mkdir(parents=True)
+    (global_skill / "SKILL.md").write_text(
+        "---\nname: custom-global\ndescription: Global test skill\n---\nBody\n",
+        encoding="utf-8",
+    )
+
+
 def test_sync_all_agent_profiles_reuses_prepared_catalog_once_per_content_mode(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -41,13 +50,7 @@ def test_sync_all_agent_profiles_reuses_prepared_catalog_once_per_content_mode(
     layout = DataRootLayout(data_root)
     layout.projects_dir.mkdir(parents=True)
 
-    # Seed a global skill too so global skill loading is exercised via the shared cache
-    global_skill = layout.global_skills_dir / "custom-global"
-    global_skill.mkdir(parents=True)
-    (global_skill / "SKILL.md").write_text(
-        "---\nname: custom-global\ndescription: Global test skill\n---\nBody\n",
-        encoding="utf-8",
-    )
+    _seed_global_skill(layout)
 
     project_dirs = []
     for idx in range(10):
@@ -144,12 +147,7 @@ def test_sync_all_agent_profiles_invalidates_shared_cache_when_skill_manager_dis
     layout = DataRootLayout(data_root)
     layout.projects_dir.mkdir(parents=True)
 
-    global_skill = layout.global_skills_dir / "custom-global"
-    global_skill.mkdir(parents=True)
-    (global_skill / "SKILL.md").write_text(
-        "---\nname: custom-global\ndescription: Global test skill\n---\nBody\n",
-        encoding="utf-8",
-    )
+    _seed_global_skill(layout)
 
     project_dirs = [_seed_project(layout.projects_dir, f"proj-{idx:02d}", "narration") for idx in range(4)]
     pm = ProjectManager(data_root)
@@ -217,6 +215,8 @@ def test_sync_all_agent_profiles_invalidates_shared_cache_when_skill_manager_dis
     allow_continue.set()
     batch_thread.join(timeout=10.0)
     remove_thread.join(timeout=10.0)
+    assert not batch_thread.is_alive()
+    assert not remove_thread.is_alive()
     assert errors == []
 
     for pdir in project_dirs:

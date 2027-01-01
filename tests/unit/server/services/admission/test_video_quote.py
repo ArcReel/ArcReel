@@ -94,5 +94,10 @@ def test_quote_sheet_carries_the_ticket_quote_through_as_unpriced() -> None:
 
     sheet = quote_sheet(admission)
 
+    assert sheet.units[0].to_payload()["estimated_cost"] == {
+        "amount": None,
+        "currency": None,
+        "unpriced_reason": "no_entry",
+    }
     assert sheet.units[0].unpriced is True
     assert sheet.estimated_total is None

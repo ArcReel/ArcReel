@@ -12,7 +12,7 @@ from arcreel_market_core.video_backend_contract import ProviderJobStatus, normal
 
 from .jsonpath_subset import parse_json_path
 
-_DECLARATIVE_STATUSES = frozenset(
+DECLARATIVE_STATUSES = frozenset(
     {
         ProviderJobStatus.QUEUED,
         ProviderJobStatus.RUNNING,
@@ -57,7 +57,7 @@ def map_status(raw: object, status_map: Mapping[str, str] | None = None) -> Prov
     normalized_map = {str(source).strip().lower(): target for source, target in (status_map or {}).items()}
     if key in normalized_map:
         mapped = ProviderJobStatus(normalized_map[key])
-        if mapped not in _DECLARATIVE_STATUSES:
+        if mapped not in DECLARATIVE_STATUSES:
             raise ValueError(f"声明式状态不支持：{mapped.value}")
         return mapped
     fallback = normalize_provider_status(raw)

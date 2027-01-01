@@ -31,7 +31,7 @@ async def test_catalog_query_failure_falls_back_to_builtin_names(tmp_path):
 
         assert response.status_code == 200
         assert response.json()["custom"] == _("deleted_provider_display_name", locale="en")
-        assert response.json()["builtin"] != _("deleted_provider_display_name", locale="en")
+        assert response.json()["builtin"] == _("provider_name_gemini-aistudio", locale="en")
     finally:
         await engine.dispose()
 

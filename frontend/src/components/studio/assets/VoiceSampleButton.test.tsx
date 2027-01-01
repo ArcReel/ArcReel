@@ -16,7 +16,7 @@ function setAudioConfigured(configured: boolean) {
   });
 }
 
-function mockVoiceSampleEnqueue(deduped = false) {
+function mockPresetVoice() {
   setAudioConfigured(true);
   vi.spyOn(API, "getAudioBackendVoices").mockResolvedValue({
     configured: true,
@@ -24,6 +24,10 @@ function mockVoiceSampleEnqueue(deduped = false) {
     model: "qwen3-tts-flash",
     voices: [{ id: "Cherry", label: "芊悦 · 阳光正向的自然年轻女声" }],
   });
+}
+
+function mockVoiceSampleEnqueue(deduped = false) {
+  mockPresetVoice();
   const task = makeTask({
     task_id: "task-1",
     project_name: "demo",
@@ -118,32 +122,19 @@ describe("VoiceSampleButton", () => {
   });
 
   it("keeps cancel disabled after the enqueue request resolves but before the task row lands in the store", async () => {
-    setAudioConfigured(true);
-    vi.spyOn(API, "getAudioBackendVoices").mockResolvedValue({
-      configured: true,
-      provider_id: "dashscope",
-      model: "qwen3-tts-flash",
-      voices: [{ id: "Cherry", label: "芊悦 · 阳光正向的自然年轻女声" }],
-    });
-    let resolveEnqueue: (value: { taskIds: string[]; deduped: boolean }) => void;
-    const enqueuePromise = new Promise<{ taskIds: string[]; deduped: boolean }>((resolve) => {
-      resolveEnqueue = resolve;
-    });
-    vi.spyOn(generationActions, "enqueueCharacterVoiceSample").mockReturnValue(enqueuePromise);
+    mockPresetVoice();
+    const enqueue = createDeferred<generationActions.EnqueueResult>();
+    vi.spyOn(generationActions, "enqueueCharacterVoiceSample").mockReturnValue(enqueue.promise);
 
     render(<VoiceSampleButton projectName="demo" characterName="艾莉" onSaved={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: /用 TTS 生成参考音频/ }));
-    await waitFor(() => {
-      expect(screen.getByRole("combobox", { name: "音色" })).toHaveTextContent("芊悦 · 阳光正向的自然年轻女声");
-    });
-
+    await openSampleModal();
     fireEvent.click(screen.getByRole("button", { name: "生成" }));
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "取消" })).toBeDisabled();
     });
 
     await act(async () => {
-      resolveEnqueue!({ taskIds: ["task-1"], deduped: false });
+      enqueue.resolve({ taskIds: ["task-1"], deduped: false });
     });
     expect(screen.getByRole("button", { name: "取消" })).toBeDisabled();
 
@@ -183,8 +174,7 @@ describe("VoiceSampleButton", () => {
       success: true, path: "audio/艾莉.wav", url: "/audio/艾莉.wav",
     });
     const onSaved = vi.fn();
-    const { refreshTasks, setRefreshScope } = useTasksStore.getState();
-    setRefreshScope({ projectName: "demo" });
+    const { refreshTasks } = useTasksStore.getState();
     seedTaskState({ tasks: [imageTask] });
     render(<VoiceSampleButton projectName="demo" characterName="艾莉" onSaved={onSaved} />);
     await openSampleModal();
@@ -225,8 +215,7 @@ describe("VoiceSampleButton", () => {
       })
       .mockRejectedValueOnce(new ApiRequestError("服务暂不可用", undefined, 503))
       .mockResolvedValueOnce({ items: [], missing_ids: [task.task_id] });
-    const { refreshTasks, setRefreshScope } = useTasksStore.getState();
-    setRefreshScope({ projectName: "demo" });
+    const { refreshTasks } = useTasksStore.getState();
     render(<VoiceSampleButton projectName="demo" characterName="艾莉" onSaved={vi.fn()} />);
     await openSampleModal();
     await submitSample();

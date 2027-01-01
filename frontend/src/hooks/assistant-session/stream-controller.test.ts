@@ -5,7 +5,6 @@ import { SseStreamError, type SseStreamHandle } from "@/utils/sse-stream";
 import { createAssistantStreamController } from "./stream-controller";
 
 interface MockStreamOptions {
-  onOpen?: () => void;
   onEvent: (event: string, payload: Record<string, unknown>) => void;
   onError?: (error: SseStreamError) => void;
 }
@@ -21,10 +20,6 @@ class ControllableSseStream implements SseStreamHandle {
 
   emit(event: string, payload: Record<string, unknown>) {
     this.options.onEvent(event, payload);
-  }
-
-  triggerOpen() {
-    this.options.onOpen?.();
   }
 
   triggerError(retryable = true) {
@@ -97,7 +92,6 @@ describe("createAssistantStreamController rAF batching and flush guarantees", ()
       stream.emit("delta", { message_id: "m1", delta_type: "text_delta", block_index: 0, rev: i + 2, text: `c${i}-` });
     }
 
-    // Nothing committed before rAF fires; only one rAF was scheduled.
     expect(scheduledFrames.size).toBe(1);
     expect(storeNotifications).toBe(0);
     expect(useAssistantStore.getState().draftTurn).toBeNull();
@@ -131,7 +125,6 @@ describe("createAssistantStreamController rAF batching and flush guarantees", ()
       content: [{ type: "text", text: "final authoritative" }],
     });
 
-    // Pending rAF was cancelled and draft was cleanly replaced.
     expect(scheduledFrames.size).toBe(0);
     expect(cancelledIds.length).toBeGreaterThanOrEqual(1);
     expect(useAssistantStore.getState().draftTurn).toBeNull();
@@ -205,7 +198,6 @@ describe("createAssistantStreamController rAF batching and flush guarantees", ()
     stream.emit("delta", { message_id: "m1", delta_type: "text_delta", block_index: 0, rev: 1, text: "kept-on-close" });
     controller.close();
 
-    // Flushed for active session and rAF cancelled.
     expect(scheduledFrames.size).toBe(0);
     expect(useAssistantStore.getState().draftTurn?.content[0].text).toBe("kept-on-close");
 

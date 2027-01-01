@@ -10,18 +10,14 @@ async def _noop_async(*args, **kwargs):
 
 
 class _FakeWorker:
-    def __init__(self):
-        self.started = False
-        self.stopped = False
-
     async def start(self):
-        self.started = True
+        pass
 
     def stop_admission(self):
         pass
 
     async def stop(self):
-        self.stopped = True
+        pass
 
 
 def stub_lifespan_dependencies(monkeypatch) -> _FakeWorker:

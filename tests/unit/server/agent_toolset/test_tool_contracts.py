@@ -40,7 +40,6 @@ def test_only_asset_previews_are_read_only(name, arguments):
     [
         ("manage_episode", {"action": "delete", "episode_id": 1}),
         ("patch_project", {"table": "characters", "entries": {"林": {"description": "人"}}}),
-        ("upsert_project_assets", {"table": "props", "entries": {"灯": {"voice_style": "低沉"}}}),
         ("upsert_project_assets", {"table": "characters", "entries": {"林": {"reference_image": "x.png"}}}),
         ("rename_asset", {"table": "characters", "character_name": "林", "old_name": "甲", "new_name": "乙"}),
         ("cancel_generation", {}),

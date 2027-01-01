@@ -138,7 +138,9 @@ describe("assistant-session protocol (zero-mock pure projections)", () => {
     expect(tracker.accept("epoch-1", 2)).toBe(true);
     expect(tracker.accept("epoch-2", 1)).toBe(true);
     expect(tracker.accept("epoch-2", 0)).toBe(false);
+    expect(tracker.accept("epoch-1", 3)).toBe(false);
     tracker.reset();
+    expect(tracker.accept("epoch-1", 0)).toBe(true);
     expect(tracker.accept("epoch-2", 0)).toBe(true);
   });
 
@@ -256,6 +258,30 @@ describe("assistant-session protocol (zero-mock pure projections)", () => {
     for (const invalid of [{ scope: "single" }, { action: "video" }, { storyboard_method: "other" }]) {
       expect(read({ ...request, ...invalid })).toBeNull();
     }
+  });
+
+  it("preserves draft and upgrade estimates and rejects invalid source versions", () => {
+    const read = (estimate_request: object) =>
+      getPendingApprovalFromEvent({ approval_id: "a1", tool_name: "submit_generation", estimate_request })?.estimate_request;
+    const draft = { scope: "batch", action: "video", target: "videos", episode_id: 1, draft: true, force: false };
+    const upgrade = { scope: "batch", action: "video_upgrade", target: "video_upgrades", episode_id: 1, force: false };
+    const selected = { ...upgrade, source_versions: { E1S01: 2 } };
+    expect(read(draft)).toEqual(draft);
+    expect(read(upgrade)).toEqual(upgrade);
+    expect(read(selected)).toEqual(selected);
+    expect(read({ ...upgrade, source_versions: { E1S01: 0 } })).toBeNull();
+    expect(read({ ...upgrade, draft: true })).toBeNull();
+    expect(read({ ...draft, source_versions: {} })).toBeNull();
+  });
+
+  it.each(["free_image", "free_video", "image_edits"])("accepts single %s estimates without unit_ids", (action) => {
+    const request = {
+      scope: "single", action, target: action, force: false,
+      ...(action === "image_edits" ? { resource_type: "character", edits: [{ id: "hero", instruction: "red" }] } : { prompt: "cat" }),
+    };
+    const event = { approval_id: "a1", tool_name: "submit_generation", estimate_request: request };
+    expect(getPendingApprovalFromEvent(event)?.estimate_request).toEqual(request);
+    expect(getPendingApprovalFromEvent({ ...event, estimate_request: { ...request, unit_ids: ["id"] } })?.estimate_request).toBeNull();
   });
 
   it("keeps the approved export selection and rejects invalid restrictions", () => {

@@ -24,10 +24,10 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _run(
-    root: Path, source: str, *, dump_dir: Path | None, extra_args: tuple[str, ...] = ()
+    root: Path, source: str, *, dump_dir: Path | None, extra_args: tuple[str, ...] = (), idle_seconds: str = "0.4"
 ) -> subprocess.CompletedProcess[str]:
     (root / "test_probe.py").write_text(textwrap.dedent(source), encoding="utf-8")
-    env = {**os.environ, "PYTHONPATH": str(_REPO_ROOT), "ARCREEL_TEST_HANG_IDLE_SECONDS": "0.4"}
+    env = {**os.environ, "PYTHONPATH": str(_REPO_ROOT), "ARCREEL_TEST_HANG_IDLE_SECONDS": idle_seconds}
     env.pop("ARCREEL_TEST_HANG_DUMP_DIR", None)
     env.pop("PYTEST_XDIST_WORKER", None)
     if dump_dir is not None:
@@ -197,3 +197,13 @@ def test_writes_nothing_without_dump_dir(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert [*tmp_path.rglob("*.progress"), *tmp_path.rglob("*.stacks")] == []
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "nan", "inf", "bad"])
+def test_invalid_idle_seconds_rejected_before_starting_watchdog(tmp_path: Path, value: str) -> None:
+    dump_dir = tmp_path / "dump"
+    result = _run(tmp_path, "def test_ok(): pass\n", dump_dir=dump_dir, idle_seconds=value)
+
+    assert result.returncode == pytest.ExitCode.USAGE_ERROR, result.stderr
+    assert "ARCREEL_TEST_HANG_IDLE_SECONDS" in result.stderr
+    assert not dump_dir.exists()

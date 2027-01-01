@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createDeferred } from "@/test/deferred";
 import i18n from "@/i18n";
 import { useAppStore } from "@/stores/app-store";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
@@ -70,17 +71,6 @@ function probeResult(overrides: Partial<ProviderModelTestResult> = {}): Provider
     ...overrides,
   };
 }
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
 
 const ALL_MODALITY_MODELS: ProviderModelItem[] = [
   item({ model_id: "text-1", display_name: "Text One", media_type: "text" }),
@@ -260,11 +250,11 @@ describe("Unified model connection testing", () => {
 
     let inFlightText = 0;
     let peakTextConcurrency = 0;
-    const textDeferreds = new Map<string, ReturnType<typeof deferred<ProviderModelTestResult>>>();
+    const textDeferreds = new Map<string, ReturnType<typeof createDeferred<ProviderModelTestResult>>>();
     const testModel = vi.spyOn(API, "testProviderModel").mockImplementation((_pid, modelId) => {
       inFlightText += 1;
       peakTextConcurrency = Math.max(peakTextConcurrency, inFlightText);
-      const d = deferred<ProviderModelTestResult>();
+      const d = createDeferred<ProviderModelTestResult>();
       textDeferreds.set(modelId, d);
       return d.promise.finally(() => {
         inFlightText -= 1;
@@ -316,7 +306,7 @@ describe("Unified model connection testing", () => {
       item({ model_id: name.toLowerCase(), display_name: name, media_type: "image" }),
     );
     vi.spyOn(API, "listProviderModels").mockResolvedValue({ models, discoverable: false });
-    const pendingFirst = deferred<TrialRunInfo>();
+    const pendingFirst = createDeferred<TrialRunInfo>();
     const create = vi.spyOn(API, "createTrialRun").mockImplementation((payload) => {
       const modelId = payload.model_ref?.model_id ?? "";
       if (modelId === "first") return pendingFirst.promise;

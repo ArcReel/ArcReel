@@ -44,8 +44,14 @@ interface McpServerDialogProps {
   onSaveUpdate: (id: number, req: UpdateMcpServerRequest) => Promise<void>;
 }
 
-function isLaunchSecret(server: McpServerItem, key: string): boolean {
-  return server.transport === "stdio" || Boolean(server.missing_launch_secret_keys?.includes(key));
+function missingSecretRows(server: McpServerItem | null | undefined, target: "env" | "header"): KvRow[] {
+  if (!server) return [];
+  return server.missing_secret_keys
+    .filter((key) => {
+      const launch = server.transport === "stdio" || server.missing_launch_secret_keys?.includes(key);
+      return key !== "oauth_client_secret" && (target === "env" ? launch : !launch);
+    })
+    .map((key, idx) => ({ id: idx + 1, key, value: "" }));
 }
 
 function toKvRows(record: Record<string, string> | undefined): KvRow[] {
@@ -83,19 +89,11 @@ export function McpServerDialog({
   const [url, setUrl] = useState(initial?.url ?? "");
 
   const [envRows, setEnvRows] = useState<KvRow[]>(() => toKvRows(initial?.env));
-  const [secretEnvRows, setSecretEnvRows] = useState<KvRow[]>(() =>
-    (initial?.missing_secret_keys ?? [])
-      .filter((k) => k !== "oauth_client_secret" && initial != null && isLaunchSecret(initial, k))
-      .map((key, idx) => ({ id: idx + 1, key, value: "" })),
-  );
+  const [secretEnvRows, setSecretEnvRows] = useState(() => missingSecretRows(initial, "env"));
   const [clearedSecretEnvKeys, setClearedSecretEnvKeys] = useState<string[]>([]);
 
   const [headerRows, setHeaderRows] = useState<KvRow[]>(() => toKvRows(initial?.headers));
-  const [secretHeaderRows, setSecretHeaderRows] = useState<KvRow[]>(() =>
-    (initial?.missing_secret_keys ?? [])
-      .filter((k) => k !== "oauth_client_secret" && initial != null && !isLaunchSecret(initial, k))
-      .map((key, idx) => ({ id: idx + 1, key, value: "" })),
-  );
+  const [secretHeaderRows, setSecretHeaderRows] = useState(() => missingSecretRows(initial, "header"));
   const [clearedSecretHeaderKeys, setClearedSecretHeaderKeys] = useState<string[]>([]);
 
   const [oauthEnabled, setOauthEnabled] = useState(initial?.oauth.enabled ?? false);
@@ -108,7 +106,7 @@ export function McpServerDialog({
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const nextRowIdRef = useRef(100);
+  const nextRowIdRef = useRef(1 + Math.max(envRows.length, headerRows.length, secretEnvRows.length, secretHeaderRows.length));
 
   const clearedEnvSet = new Set(clearedSecretEnvKeys);
   const clearedHeaderSet = new Set(clearedSecretHeaderKeys);
@@ -166,10 +164,7 @@ export function McpServerDialog({
 
     const originalArgs = initial?.args ?? [];
     const argsList = argsText === originalArgs.join("\n") ? originalArgs : argsText ? argsText.split("\n") : [];
-    const scopesList = oauthScopes
-      .split(/[\s,]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const scopesList = oauthScopes.split(/[\s,]+/).filter(Boolean);
 
     const oauthPayload =
       transport === "http"
@@ -187,43 +182,28 @@ export function McpServerDialog({
 
     setSaving(true);
     try {
-      if (isEditing && initial) {
-        const patch: UpdateMcpServerRequest = {
-          display_name: displayName.trim() || null,
-          transport,
-          enabled,
-          command: transport === "stdio" ? command.trim() : null,
-          args: transport === "stdio" ? argsList : [],
-          cwd: transport === "stdio" ? cwd.trim() || null : null,
-          env: transport === "stdio" ? rowsToRecord(envRows) : {},
-          secret_env: rowsToRecord(secretEnvRows),
+      const fields = {
+        display_name: displayName.trim() || null,
+        transport,
+        enabled,
+        command: transport === "stdio" ? command.trim() : null,
+        args: transport === "stdio" ? argsList : [],
+        cwd: transport === "stdio" ? cwd.trim() || null : null,
+        env: transport === "stdio" ? rowsToRecord(envRows) : {},
+        secret_env: rowsToRecord(secretEnvRows),
+        url: transport === "http" ? url.trim() : null,
+        headers: transport === "http" ? rowsToRecord(headerRows) : {},
+        secret_headers: transport === "http" ? rowsToRecord(secretHeaderRows) : {},
+        oauth: oauthPayload,
+      };
+      if (isEditing) {
+        await onSaveUpdate(initial.id, {
+          ...fields,
           clear_secret_env_keys: clearedSecretEnvKeys,
-          url: transport === "http" ? url.trim() : null,
-          headers: transport === "http" ? rowsToRecord(headerRows) : {},
-          secret_headers: transport === "http" ? rowsToRecord(secretHeaderRows) : {},
           clear_secret_header_keys: clearedSecretHeaderKeys,
-          oauth: oauthPayload,
-        };
-        await onSaveUpdate(initial.id, patch);
+        });
       } else {
-        const req: CreateMcpServerRequest = {
-          name: trimmedName,
-          scope,
-          scope_id: scopeId,
-          display_name: displayName.trim() || null,
-          transport,
-          enabled,
-          command: transport === "stdio" ? command.trim() : null,
-          args: transport === "stdio" ? argsList : [],
-          cwd: transport === "stdio" ? cwd.trim() || null : null,
-          env: transport === "stdio" ? rowsToRecord(envRows) : {},
-          secret_env: rowsToRecord(secretEnvRows),
-          url: transport === "http" ? url.trim() : null,
-          headers: transport === "http" ? rowsToRecord(headerRows) : {},
-          secret_headers: transport === "http" ? rowsToRecord(secretHeaderRows) : {},
-          oauth: oauthPayload,
-        };
-        await onSaveCreate(req);
+        await onSaveCreate({ ...fields, name: trimmedName, scope, scope_id: scopeId });
       }
       close();
       return true;
@@ -608,44 +588,8 @@ function KeyValueEditor({
           {t("dashboard:mcp_add_entry")}
         </Button>
       </div>
-      {rows.map((row) => (
-        <div key={row.id} className="flex items-center gap-2">
-          <Input
-            mono
-            spellCheck={false}
-            placeholder={keyPlaceholder}
-            aria-label={t("dashboard:mcp_entry_key")}
-            value={row.key}
-            onChange={(e) =>
-              setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, key: e.target.value } : r)))
-            }
-            disabled={disabled}
-            className="w-44 shrink-0"
-          />
-          <Input
-            mono
-            spellCheck={false}
-            placeholder={valuePlaceholder}
-            aria-label={t("dashboard:mcp_entry_value")}
-            value={row.value}
-            onChange={(e) =>
-              setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, value: e.target.value } : r)))
-            }
-            disabled={disabled}
-            className="min-w-0 flex-1"
-          />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label={t("common:delete")}
-            onClick={() => setRows((prev) => prev.filter((r) => r.id !== row.id))}
-            disabled={disabled}
-          >
-            <Trash2 aria-hidden />
-          </Button>
-        </div>
-      ))}
+      <KeyValueRows rows={rows} setRows={setRows} disabled={disabled}
+        keyPlaceholder={keyPlaceholder} valuePlaceholder={valuePlaceholder} />
     </div>
   );
 }
@@ -708,6 +652,25 @@ function SecretKeyValueEditor({
         </div>
       )}
 
+      <KeyValueRows rows={rows} setRows={setRows} disabled={disabled} secret
+        keyPlaceholder={keyPlaceholder} valuePlaceholder={t("dashboard:mcp_secret_value_placeholder")} />
+    </div>
+  );
+}
+
+function KeyValueRows({
+  rows, setRows, disabled, keyPlaceholder, valuePlaceholder, secret = false,
+}: {
+  rows: KvRow[];
+  setRows: React.Dispatch<React.SetStateAction<KvRow[]>>;
+  disabled: boolean;
+  keyPlaceholder: string;
+  valuePlaceholder: string;
+  secret?: boolean;
+}) {
+  const { t } = useTranslation(["dashboard", "common"]);
+  return (
+    <>
       {rows.map((row) => (
         <div key={row.id} className="flex items-center gap-2">
           <Input
@@ -723,10 +686,10 @@ function SecretKeyValueEditor({
             className="w-44 shrink-0"
           />
           <Input
-            type="password"
             mono
             spellCheck={false}
-            placeholder={t("dashboard:mcp_secret_value_placeholder")}
+            type={secret ? "password" : "text"}
+            placeholder={valuePlaceholder}
             aria-label={t("dashboard:mcp_entry_value")}
             value={row.value}
             onChange={(e) =>
@@ -747,6 +710,6 @@ function SecretKeyValueEditor({
           </Button>
         </div>
       ))}
-    </div>
+    </>
   );
 }

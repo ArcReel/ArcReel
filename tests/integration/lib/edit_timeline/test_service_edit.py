@@ -7,9 +7,8 @@ from typing import Any
 import pytest
 
 from lib.edit_timeline import EditTimelineError, EditTimelineService, RevisionAuthor
-from lib.edit_timeline.operations import TimelineOperationAdapter
 from lib.project.project_manager import ProjectManager
-from tests.integration.lib.edit_timeline.edit_support import edit_timeline
+from tests.integration.lib.edit_timeline.edit_support import create_timeline, edit_timeline
 
 type InstallMedia = Callable[[str, float], None]
 
@@ -17,28 +16,20 @@ AGENT = RevisionAuthor(kind="arcreel_agent")
 CREATOR = RevisionAuthor(kind="creator", user_id="u1")
 
 
-def _ops(*operations: dict[str, Any]) -> list[Any]:
-    return [TimelineOperationAdapter.validate_python(operation) for operation in operations]
-
-
-async def _create(service: EditTimelineService) -> str:
-    created = await service.create_from_script("demo", episode=1, name="初剪", author=CREATOR)
-    return created.timeline.id
+_create = partial(create_timeline, author=CREATOR)
 
 
 @pytest.mark.usefixtures("three_clips")
 async def test_batch_applies_as_one_revision_and_reports_only_affected_clips(service: EditTimelineService) -> None:
     timeline_id = await _create(service)
 
-    result = await service.edit(
-        "demo",
+    result = await edit_timeline(
+        service,
         timeline_id,
-        base_revision=1,
+        1,
+        {"op": "set_volume", "clip": "c1", "volume": 0.5},
+        {"op": "move", "clip": "c3", "after": None},
         summary="压低开场原声并把无人声镜头提前",
-        operations=_ops(
-            {"op": "set_volume", "clip": "c1", "volume": 0.5},
-            {"op": "move", "clip": "c3", "after": None},
-        ),
         author=AGENT,
     )
 

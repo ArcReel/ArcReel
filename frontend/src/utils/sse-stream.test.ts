@@ -321,13 +321,14 @@ describe("openSseStream", () => {
       },
     });
     await flushStream();
-    fake.latest.emit("status", { status: "completed" });
-    fake.latest.emit("entry", { seq: 9 });
+    fake.latest.write("id: 7\nevent: status\ndata: completed\n\nid: 8\nevent: entry\ndata: 8\n\n");
+    fake.latest.emit("entry", { seq: 9 }, "9");
     fake.latest.end();
     await flushStream();
     await vi.advanceTimersByTimeAsync(60_000);
 
     expect(received).toEqual(["status"]);
+    expect(handle.lastEventId).toBe("7");
     expect(fake.connections).toHaveLength(1);
   });
 

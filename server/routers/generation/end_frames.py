@@ -18,8 +18,8 @@ from lib.infra.api_errors import NotFoundError
 from lib.script.script_editor import ScriptEditError
 from server.http.error_handlers import script_edit_detail
 from server.http.i18n import Translator
+from server.routers.generation._image_upload import read_image_upload
 from server.services.currency.upload_finalize import (
-    UploadTooLargeError,
     UploadValidationError,
     validate_upload,
 )
@@ -62,9 +62,7 @@ async def upload_end_frame(
     """上传任意图片作为该分镜的尾帧。"""
     with _translated_errors(script_file, _t):
         max_bytes = validate_upload(file.filename, file.size, kind="image")
-        content = await file.read(max_bytes + 1)
-        if len(content) > max_bytes:
-            raise UploadTooLargeError(max_bytes)
+        content = await read_image_upload(file, max_bytes)
 
         relative = await set_end_frame_from_bytes(
             project_name=project_name,

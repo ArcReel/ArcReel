@@ -1,7 +1,6 @@
 """大厅、项目详情和工作台的只读项目摘要。"""
 
 import contextlib
-import json
 import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -11,7 +10,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from lib.artifacts.artifact_activation import ArtifactComparer, ArtifactCurrencyResolver, RegisteredArtifactResolver
-from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifestError, ArtifactStatus
+from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus
 from lib.artifacts.rendered_artifact import read_render_record, timeline_renders_dir
 from lib.edit_timeline.store import EditTimelineStore, episode_timeline_dir_index
 from lib.episode.episode_sources import stored_source_remaining
@@ -289,14 +288,15 @@ class ProjectSummaryService(ProjectFactsReader):
                 resolver = RegisteredArtifactResolver(project_path, project) if has_media else None
             else:
                 resolver = ArtifactCurrencyResolver(project_path, project=project)
-        except ArtifactManifestError, OSError, RuntimeError, sqlite3.DatabaseError, TypeError, ValueError:
+        except OSError, RuntimeError, sqlite3.DatabaseError, TypeError, ValueError:
             resolver = None
         with contextlib.ExitStack() as stack:
             if isinstance(resolver, (RegisteredArtifactResolver, ArtifactCurrencyResolver)):
                 stack.enter_context(resolver.batch_inspect())
-            assets = self._asset_counts(project_path, project, resolver) if episode_numbers is None else {}
-            workspace_ctx = (
-                _WorkspaceSummaryContext(
+            assets = self._asset_counts(project, resolver) if episode_numbers is None else {}
+            episode_summaries = []
+            if episodes:
+                workspace_ctx = _WorkspaceSummaryContext(
                     timeline_store=EditTimelineStore(self.pm, project_name),
                     timeline_dirs=_safe_timeline_dir_index(project_path) if workspace else None,
                     validator=DataValidator(str(self.pm.projects_dir)) if workspace else None,
@@ -306,39 +306,35 @@ class ProjectSummaryService(ProjectFactsReader):
                         else None
                     ),
                 )
-                if episodes
-                else None
-            )
-            episode_summaries = []
-            for number, entry in episodes:
-                script_file = entry.get("script_file")
-                if detail_scripts is not None and script_file and script_file not in detail_scripts:
-                    path = f"scripts/{self.pm.normalize_script_filename(script_file)}"
-                    snapshot = (
-                        resolver.script_snapshot(path) if isinstance(resolver, ArtifactCurrencyResolver) else None
-                    )
-                    try:
-                        detail_scripts[script_file] = self.pm.load_script(
-                            project_name, script_file, snapshot=snapshot.content_bytes if snapshot else None
+                for number, entry in episodes:
+                    script_file = entry.get("script_file")
+                    if detail_scripts is not None and script_file and script_file not in detail_scripts:
+                        path = f"scripts/{self.pm.normalize_script_filename(script_file)}"
+                        snapshot = (
+                            resolver.script_snapshot(path) if isinstance(resolver, ArtifactCurrencyResolver) else None
                         )
-                    except FileNotFoundError:
-                        detail_scripts[script_file] = None
-                episode_summaries.append(
-                    self._episode_summary(
-                        project_name,
-                        project,
-                        project_path,
-                        number,
-                        entry,
-                        workspace=workspace,
-                        media_paths=media_paths,
-                        resolver=resolver,
-                        preloaded_scripts=detail_scripts if detail_scripts is not None else preloaded_scripts,
-                        workspace_ctx=workspace_ctx,
+                        try:
+                            detail_scripts[script_file] = self.pm.load_script(
+                                project_name, script_file, snapshot=snapshot.content_bytes if snapshot else None
+                            )
+                        except FileNotFoundError:
+                            detail_scripts[script_file] = None
+                    episode_summaries.append(
+                        self._episode_summary(
+                            project_name,
+                            project,
+                            project_path,
+                            number,
+                            entry,
+                            workspace=workspace,
+                            media_paths=media_paths,
+                            resolver=resolver,
+                            preloaded_scripts=detail_scripts if detail_scripts is not None else preloaded_scripts,
+                            workspace_ctx=workspace_ctx,
+                        )
                     )
-                )
-                if isinstance(resolver, ArtifactCurrencyResolver):
-                    resolver.release_episode()
+                    if isinstance(resolver, ArtifactCurrencyResolver):
+                        resolver.release_episode()
         return ProjectSummary(
             needs_repair=False,
             repair_reason=None,
@@ -367,7 +363,6 @@ class ProjectSummaryService(ProjectFactsReader):
 
     def _asset_sheets(
         self,
-        project_path: Path,
         project: dict[str, Any],
         issues: list[WorkflowBlocker],
         resolver: ArtifactComparer | None,
@@ -417,14 +412,13 @@ class ProjectSummaryService(ProjectFactsReader):
 
     def _asset_counts(
         self,
-        project_path: Path,
         project: dict[str, Any],
         resolver: ArtifactComparer | None,
     ) -> dict[str, ArtifactCount]:
-        sheets = self._asset_sheets(project_path, project, [], resolver)
+        sheets = self._asset_sheets(project, [], resolver)
         return {
             asset_type: ArtifactCount.of(
-                sheets.get(asset_type, empty_collection()),
+                sheets[asset_type],
                 total=_asset_bucket_total(project, spec.bucket_key),
             )
             for asset_type, spec in ASSET_SPECS.items()
@@ -442,7 +436,7 @@ class ProjectSummaryService(ProjectFactsReader):
         media_paths: set[str] | None = None,
         resolver: ArtifactComparer | None,
         preloaded_scripts: Mapping[str, dict[str, Any] | None] | None,
-        workspace_ctx: _WorkspaceSummaryContext | None = None,
+        workspace_ctx: _WorkspaceSummaryContext,
     ) -> EpisodeSummary:
         script_status = self._episode_script_status(number, entry, resolver)
         script = None
@@ -519,7 +513,7 @@ class ProjectSummaryService(ProjectFactsReader):
                 items, kind, "video_clip", episode=number, resolver=resolver, issues=[], count_replan_as_stale=True
             )
             videos = ArtifactCount.of(video_collection, total=len(items))
-        store = workspace_ctx.timeline_store if workspace_ctx is not None else EditTimelineStore(self.pm, project_name)
+        store = workspace_ctx.timeline_store
         status = _episode_production_status(
             script_status,
             storyboards,
@@ -536,14 +530,12 @@ class ProjectSummaryService(ProjectFactsReader):
                     target.script,
                     script,
                     [],
-                    validator=workspace_ctx.validator if workspace_ctx is not None else None,
-                    reference_catalog=workspace_ctx.reference_catalog if workspace_ctx is not None else None,
+                    validator=workspace_ctx.validator,
+                    reference_catalog=workspace_ctx.reference_catalog,
                 )
                 if valid and len(validated_items) == len(items):
                     episode_dirs = (
-                        workspace_ctx.timeline_dirs.get(number, ())
-                        if workspace_ctx is not None and workspace_ctx.timeline_dirs is not None
-                        else None
+                        workspace_ctx.timeline_dirs.get(number, ()) if workspace_ctx.timeline_dirs is not None else None
                     )
                     timelines = self._edit_timeline_ids(
                         project_name,
@@ -579,7 +571,7 @@ class ProjectSummaryService(ProjectFactsReader):
             return preloaded_scripts[script_file]
         try:
             return self.pm.load_script_readonly(project_name, script_file)
-        except FileNotFoundError, OSError, ValueError, json.JSONDecodeError:
+        except OSError, ValueError:
             return None
 
     def _episode_script_status(

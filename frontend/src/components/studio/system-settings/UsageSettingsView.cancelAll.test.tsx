@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { API } from "@/api";
-import { selectRecentTasks, useTasksStore } from "@/stores/tasks-store";
+import { useTasksStore } from "@/stores/tasks-store";
 import { useUsageRecordsStore } from "@/stores/usage-records-store";
 import { makeTask } from "@/test/factories";
 import type { UsageRecordPage } from "@/types";
@@ -38,13 +38,8 @@ describe("UsageSettingsView cancel-all", () => {
     useTasksStore.setState(useTasksStore.getInitialState(), true);
     vi.restoreAllMocks();
     useTasksStore.getState().setRefreshScope({ projectName: null });
-    vi.spyOn(API, "getActiveTasks").mockImplementation(async () => ({ items: selectRecentTasks(useTasksStore.getState()), truncated: false }));
     vi.spyOn(API, "getUsageSummary").mockResolvedValue(makeUsageSummary());
     vi.spyOn(API, "getUsageRecords").mockResolvedValue(EMPTY_PAGE);
-    vi.spyOn(API, "listTasks").mockImplementation(async () => {
-      const tasks = selectRecentTasks(useTasksStore.getState());
-      return { items: tasks, total: tasks.length, page: 1, page_size: 200 };
-    });
     vi.spyOn(API, "getTaskStats").mockResolvedValue({
       stats: {
         queued: 0,
@@ -66,11 +61,11 @@ describe("UsageSettingsView cancel-all", () => {
     });
     const first = queuedTask("t-q1", "E1S10", 3);
     const second = queuedTask("t-q2", "E1S11", 4);
-    vi.mocked(API.getActiveTasks).mockImplementation(async () => ({
+    vi.spyOn(API, "getActiveTasks").mockImplementation(async () => ({
       items: cancelled ? [{ ...second, status: "running" }] : [first, second],
       truncated: false,
     }));
-    vi.mocked(API.listTasks).mockResolvedValue({ items: [], total: 0, page: 1, page_size: 200 });
+    vi.spyOn(API, "listTasks").mockResolvedValue({ items: [], total: 0, page: 1, page_size: 200 });
 
     await useTasksStore.getState().refreshTasks();
     renderUsageRecordsSection(PROJECT_QUERY);

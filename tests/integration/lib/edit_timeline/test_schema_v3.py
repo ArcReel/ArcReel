@@ -12,7 +12,7 @@ import pytest
 from PIL import Image
 
 from lib.bgm.service import BgmLibraryService
-from lib.edit_timeline import EditTimelineService, RevisionAuthor
+from lib.edit_timeline import EditTimelineError, EditTimelineService, RevisionAuthor
 from lib.edit_timeline.operations import TimelineOperationAdapter
 from lib.edit_timeline.store import document_relpath
 from lib.final_cut.service import FinalCutService
@@ -29,6 +29,23 @@ from tests.factories import make_test_clip, wav_bytes
 from tests.integration.server.services.presentation.timeline_render_support import setup_project
 
 AUTHOR = RevisionAuthor(kind="arcreel_agent")
+
+
+@pytest.mark.usefixtures("bound_db_factory")
+async def test_oversized_still_duration_rejects_edit(pm: ProjectManager, service: EditTimelineService, tmp_path: Path):
+    timeline = (await service.create_from_script("demo", episode=1, name="mix", author=AUTHOR)).timeline.id
+    image = tmp_path / "still.png"
+    Image.new("RGB", (64, 48), "red").save(image)
+    still = await create_project_material_from_file(pm.get_project_path("demo"), image)
+    op = TimelineOperationAdapter.validate_python(
+        {"op": "insert", "material_id": still.id, "after": None, "duration": 1e308}
+    )
+
+    with pytest.raises(EditTimelineError) as raised:
+        await service.edit("demo", timeline, base_revision=1, summary="insert", operations=[op], author=AUTHOR)
+    assert raised.value.code == "operation_invalid"
+    assert raised.value.params["field"] == "duration"
+    assert (await service.read("demo", timeline)).revision == 1
 
 
 async def test_v2_current_and_history_upgrade_without_rewriting_snapshots(
@@ -149,9 +166,9 @@ async def test_stills_videos_and_concurrent_audio_share_preview_mp4_and_draft(tm
     assert [s["target_timerange"] for s in main] == [
         {"start": c.start_us, "duration": c.source_duration_us} for c in schedule.clips
     ]
-    sounds = [t["segments"] for t in data["tracks"] if t["type"] == "audio"]
-    assert [t["name"] for t in data["tracks"] if t["type"] == "audio"] == ["BGM", "音效", "环境音", "外部配音"]
-    assert len(sounds) == 4
+    audio_tracks = [t for t in data["tracks"] if t["type"] == "audio"]
+    assert [t["name"] for t in audio_tracks] == ["BGM", "音效", "环境音", "外部配音"]
+    sounds = [t["segments"] for t in audio_tracks]
     for (segment,), sound in zip(sounds, schedule.audio_clips, strict=True):
         assert segment["target_timerange"] == {"start": sound.start_us, "duration": sound.duration_us}
         assert segment["volume"] == pytest.approx(sound.volume)

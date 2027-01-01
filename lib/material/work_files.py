@@ -32,13 +32,14 @@ from datetime import timedelta
 from itertools import chain
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal
+from weakref import WeakValueDictionary
 
 from lib.artifacts.legacy_history_index import LegacyHistoryIndex
-from lib.db.engine import AsyncSessionFactory
+from lib.db.engine import AsyncSessionFactory, async_session_factory
 from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository, relocation_state_epoch
 from lib.infra.api_errors import BadGatewayError, ConflictError
 from lib.infra.async_thread import run_sync_transaction
-from lib.infra.content_digest import sha256_file
+from lib.infra.content_digest import FileDigestKey, file_digest_key, sha256_file
 from lib.infra.data_root_layout import DataRootLayout, list_project_dirs
 from lib.material.formal_objects import stored_object_keys
 from lib.material.storage import (
@@ -273,18 +274,14 @@ _INDEX_GUARD = threading.Lock()
 _SQLITE_SETTLED_AGE_NS = 2_000_000_000
 
 
+type _SQLiteStat = tuple[FileDigestKey | None, FileDigestKey | None, FileDigestKey | None]
+
+
 @dataclass(frozen=True, slots=True)
 class _DigestIndexEntry:
     version: tuple[object, ...]
     index: dict[str, str]
-    sqlite_stat: (
-        tuple[
-            tuple[int, int, int, int, int] | None,
-            tuple[int, int, int, int, int] | None,
-            tuple[int, int, int, int, int] | None,
-        ]
-        | None
-    ) = None
+    sqlite_stat: _SQLiteStat | None = None
     settled: bool = False
 
 
@@ -294,7 +291,6 @@ _BATCH_DIGESTS_LOCAL = threading.local()
 
 @dataclass(slots=True)
 class _BatchDigestsScope:
-    project_path: Path
     history: LegacyHistoryIndex | None
     depth: int = 0
     snapshot: Mapping[str, str] | None = None
@@ -325,7 +321,7 @@ def batch_remote_work_file_digests(project_path: Path, *, history: LegacyHistory
     scopes = _batch_digests_scopes()
     scope = scopes.get(key)
     if scope is None:
-        scope = _BatchDigestsScope(project_path=Path(project_path), history=history)
+        scope = _BatchDigestsScope(history=history)
         scopes[key] = scope
     scope.depth += 1
     try:
@@ -336,49 +332,23 @@ def batch_remote_work_file_digests(project_path: Path, *, history: LegacyHistory
             scopes.pop(key, None)
 
 
-def _file_version(path: Path) -> tuple[object, ...] | None:
+def _file_version(path: Path) -> FileDigestKey | None:
     try:
-        stat_result = path.stat()
+        return file_digest_key(path.stat())
     except OSError:
         return None
-    return (stat_result.st_dev, stat_result.st_ino, stat_result.st_size, stat_result.st_mtime_ns)
 
 
-def _file_version_with_ctime(path: Path) -> tuple[int, int, int, int, int] | None:
-    try:
-        stat_result = path.stat()
-    except OSError:
-        return None
-    return (
-        stat_result.st_dev,
-        stat_result.st_ino,
-        stat_result.st_size,
-        stat_result.st_mtime_ns,
-        stat_result.st_ctime_ns,
-    )
-
-
-def _sqlite_stat_settled(
-    sqlite_stat: tuple[
-        tuple[int, int, int, int, int] | None,
-        tuple[int, int, int, int, int] | None,
-        tuple[int, int, int, int, int] | None,
-    ],
-    now_ns: int,
-) -> bool:
+def _sqlite_stat_settled(sqlite_stat: _SQLiteStat, now_ns: int) -> bool:
     # 仅在 POSIX 且 inode 非零时启用 settled stat 快路径，规避 Windows NTFS 对活跃句柄 stat 延迟刷新的风险。
-    if os.name != "posix":
+    if os.name != "posix" or sqlite_stat[0] is None:
         return False
-    db_stat, wal_stat, project_stat = sqlite_stat
-    if db_stat is None or db_stat[1] == 0:
-        return False
-    latest_ns = max(db_stat[3], db_stat[4])
-    for extra in (wal_stat, project_stat):
-        if extra is not None:
-            if extra[1] == 0:
+    for stamp in sqlite_stat:
+        if stamp is not None:
+            (_, inode, _, mtime), ctime = stamp
+            if not inode or now_ns - max(mtime, ctime) <= _SQLITE_SETTLED_AGE_NS:
                 return False
-            latest_ns = max(latest_ns, extra[3], extra[4])
-    return now_ns - latest_ns > _SQLITE_SETTLED_AGE_NS
+    return True
 
 
 def remote_work_file_digests(project_path: Path, *, history: LegacyHistoryIndex | None = None) -> Mapping[str, str]:
@@ -403,26 +373,30 @@ def _cached_sqlite_work_file_digests(project_path: Path, store: Any) -> Mapping[
     from lib.artifacts.version_manager import VersionManager
 
     project_json = project_path / "project.json"
-    project_stat = _file_version_with_ctime(project_json)
-    project_ver = project_stat[:4] if project_stat is not None else None
+    project_stat = _file_version(project_json)
     wal_path = Path(f"{store.path}-wal")
-    sqlite_stat = (_file_version_with_ctime(store.path), _file_version_with_ctime(wal_path), project_stat)
+    sqlite_stat = (_file_version(store.path), _file_version(wal_path), project_stat)
     key = os.path.realpath(project_path)
     with _INDEX_GUARD:
         cached = _INDEX_CACHE.get(key)
-    if cached is not None and cached.settled and cached.sqlite_stat == sqlite_stat and cached.version[1] == project_ver:
+    if (
+        cached is not None
+        and cached.settled
+        and cached.sqlite_stat == sqlite_stat
+        and cached.version[1] == project_stat
+    ):
         return cached.index
     with store.read_session():
         revision = store.revision()
-        version = (revision, project_ver)
+        version = (revision, project_stat)
         if cached is not None and cached.version == version:
             index = cached.index
         else:
             index = {item.path: item.digest for item in _sqlite_work_files(VersionManager(project_path))}
     post_stat = (
-        _file_version_with_ctime(store.path),
-        _file_version_with_ctime(wal_path),
-        _file_version_with_ctime(project_json),
+        _file_version(store.path),
+        _file_version(wal_path),
+        _file_version(project_json),
     )
     settled = _sqlite_stat_settled(post_stat, time.time_ns())
     with _INDEX_GUARD:
@@ -431,7 +405,7 @@ def _cached_sqlite_work_file_digests(project_path: Path, store: Any) -> Mapping[
 
 
 def _cached_work_file_digests(
-    project_path: Path, revision: object, *, sqlite: bool = False, history: LegacyHistoryIndex | None = None
+    project_path: Path, revision: object, *, history: LegacyHistoryIndex | None = None
 ) -> Mapping[str, str]:
     versions_file = project_path / "versions" / "versions.json"
     version = (
@@ -445,21 +419,18 @@ def _cached_work_file_digests(
         cached = _INDEX_CACHE.get(key)
     if cached is not None and cached.version == version:
         return cached.index
-    if sqlite:
-        index = {item.path: item.digest for item in _locked_work_files(project_path)}
-    else:
-        try:
-            rows = (history or LegacyHistoryIndex()).remote_rows(versions_file)
-            with contextlib.closing(rows) as stream:
-                first = next(stream, None)
-                files = (
-                    _work_files_from_rows(chain((first,), stream), load_project_json(project_path))
-                    if first is not None
-                    else ()
-                )
-                index = {item.path: item.digest for item in files}
-        except OSError, ValueError:
-            return {}
+    try:
+        rows = (history or LegacyHistoryIndex()).remote_rows(versions_file)
+        with contextlib.closing(rows) as stream:
+            first = next(stream, None)
+            files = (
+                _work_files_from_rows(chain((first,), stream), load_project_json(project_path))
+                if first is not None
+                else ()
+            )
+            index = {item.path: item.digest for item in files}
+    except OSError, ValueError:
+        return {}
     with _INDEX_GUARD:
         _INDEX_CACHE[key] = _DigestIndexEntry(version=version, index=index)
     return index
@@ -630,7 +601,7 @@ def _same_media_locator(project_path: Path, work_file: _WorkFile) -> bool:
     )
 
 
-_FETCH_LOCKS: dict[tuple[int, str], asyncio.Lock] = {}
+_FETCH_LOCKS: WeakValueDictionary[tuple[int, str], asyncio.Lock] = WeakValueDictionary()
 
 
 def _fetch_lock(path: Path) -> asyncio.Lock:
@@ -639,12 +610,6 @@ def _fetch_lock(path: Path) -> asyncio.Lock:
     if lock is None:
         lock = _FETCH_LOCKS[key] = asyncio.Lock()
     return lock
-
-
-def _default_session_factory() -> AsyncSessionFactory:
-    from lib.db import async_session_factory
-
-    return async_session_factory
 
 
 async def _download(stored: ObjectLocator, session_factory: AsyncSessionFactory) -> bytes:
@@ -665,7 +630,7 @@ async def fetch_object_content(stored: ObjectLocator, *, session_factory: AsyncS
         MaterialConnectionUnavailableError: 记录的连接已不存在或已换桶。
         MaterialFetchFailedError: 下载失败。
     """
-    return await _download(stored, session_factory or _default_session_factory())
+    return await _download(stored, session_factory or async_session_factory)
 
 
 def in_use_or_recent(path: Path, stat_result: os.stat_result, idle_before: float) -> bool:
@@ -684,6 +649,7 @@ def evict_idle_work_file(
         if _in_use_or_recent(path, stat_result, idle_before):
             return 0, 0, 1
         path.unlink()
+        _LAST_USED.pop(_lease_key(path), None)
     return 1, stat_result.st_size, 0
 
 
@@ -786,7 +752,7 @@ async def ensure_work_file(
     work_file = await asyncio.to_thread(_fetch_candidate, project_path, project_stat, normalized_rel)
     if work_file is None:
         return False
-    session_factory = session_factory or _default_session_factory()
+    session_factory = session_factory or async_session_factory
     try:
         await _fetch(project_path, project_stat, work_file, session_factory)
     except MaterialFetchFailedError as exc:
@@ -851,7 +817,7 @@ async def held_work_files(
     """
     project_path = Path(project_path)
     paths = sorted(set(relative_paths))
-    session_factory = session_factory or _default_session_factory()
+    session_factory = session_factory or async_session_factory
     gate = asyncio.Semaphore(_HELD_FETCH_CONCURRENCY)
 
     async def _ensure(relative_path: str) -> None:
@@ -872,8 +838,8 @@ async def held_work_files(
         yield
 
 
-def _project_relative_paths(project_path: Path, paths: Iterable[Path | str]) -> tuple[Path, list[str]]:
-    """项目目录的真实路径，以及目录下的路径按真实路径换成的项目内相对路径（去重保序，目录外的不在其列）。"""
+def _project_relative_paths(project_path: Path, paths: Iterable[Path | str]) -> list[str]:
+    """按真实路径换成项目内相对路径（去重保序，目录外的不在其列）。"""
     root = os.path.realpath(project_path)
     relative: list[str] = []
     for path in paths:
@@ -883,7 +849,7 @@ def _project_relative_paths(project_path: Path, paths: Iterable[Path | str]) -> 
         rel = Path(absolute).relative_to(root).as_posix()
         if rel not in relative:
             relative.append(rel)
-    return Path(root), relative
+    return relative
 
 
 @asynccontextmanager
@@ -902,7 +868,7 @@ async def local_work_files(
         MaterialConnectionUnavailableError, MaterialFetchFailedError: 远端取回失败。
     """
     project_path = Path(project_path)
-    _real_root, relative = await asyncio.to_thread(_project_relative_paths, project_path, paths)
+    relative = await asyncio.to_thread(_project_relative_paths, project_path, paths)
     async with held_work_files(project_path, relative, session_factory=session_factory):
         yield
 
@@ -925,20 +891,8 @@ def _evict(project_path: Path, work_file: _WorkFile, idle_before: float) -> tupl
             return 0, 0, 1
     except FileNotFoundError:
         return 0, 0, 0
-    if work_file.source == "media_locator":
-        with project_metadata_lock(project_path):
-            if is_connection_relocating_in_process(work_file.stored.connection_id):
-                return 0, 0, 0
-            try:
-                stat_result = target.stat()
-            except OSError:
-                return 0, 0, 0
-            if in_use_or_recent(target, stat_result, idle_before):
-                return 0, 0, 1
-            if not _same_media_locator(project_path, work_file) or sha256_file(target) != work_file.digest:
-                return 0, 0, 0
-            return evict_idle_work_file(target, stat_result, idle_before, work_file.stored.connection_id)
-    with VersionManager(project_path).locked_rows(remote_only=True) as data:
+
+    def evict_if_current(is_current: Callable[[], bool]) -> tuple[int, int, int]:
         if is_connection_relocating_in_process(work_file.stored.connection_id):
             return 0, 0, 0
         try:
@@ -947,9 +901,30 @@ def _evict(project_path: Path, work_file: _WorkFile, idle_before: float) -> tupl
             return 0, 0, 0
         if in_use_or_recent(target, stat_result, idle_before):
             return 0, 0, 1
-        if not _same_work_file(project_path, work_file, data) or sha256_file(target) != work_file.digest:
+        if not is_current() or sha256_file(target) != work_file.digest:
             return 0, 0, 0
         return evict_idle_work_file(target, stat_result, idle_before, work_file.stored.connection_id)
+
+    if work_file.source == "media_locator":
+        with project_metadata_lock(project_path):
+            return evict_if_current(lambda: _same_media_locator(project_path, work_file))
+    with VersionManager(project_path).locked_rows(remote_only=True) as data:
+        return evict_if_current(lambda: _same_work_file(project_path, work_file, data))
+
+
+def _prune_missing_usage() -> None:
+    """在锁外检查已删除的路径，保留扫描期间被重新使用的记录。"""
+    with _LEASE_GUARD:
+        snapshot = _LAST_USED.copy()
+    for key, used in snapshot.items():
+        try:
+            os.stat(key)
+        except FileNotFoundError, NotADirectoryError:
+            with _LEASE_GUARD:
+                if key not in _LEASES and _LAST_USED.get(key) == used:
+                    del _LAST_USED[key]
+        except OSError:
+            continue
 
 
 async def cleanup_work_cache(
@@ -963,9 +938,10 @@ async def cleanup_work_cache(
     只删除远端已确认保存（``stored``）、本地内容与摘要一致、此刻没有使用登记的文件；本地内容版本、
     正式对象与中转副本都不受影响。
     """
-    session_factory = session_factory or _default_session_factory()
+    session_factory = session_factory or async_session_factory
     idle_before = time.time() - min_idle.total_seconds()
     removed = freed = kept = 0
+    await asyncio.to_thread(_prune_missing_usage)
     for project_path in await asyncio.to_thread(list_project_dirs, Path(projects_dir)):
         work_files = await asyncio.to_thread(_cleanup_candidates, project_path)
         if not work_files:

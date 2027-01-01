@@ -32,7 +32,8 @@ type DirectoryState =
   | { status: "ready"; entries: FileViewEntry[] };
 
 function useDirectories(projectName: string, refreshKey: number) {
-  const [directories, setDirectories] = useState<Record<string, DirectoryState>>({});
+  const [directories, setDirectories] = useState<ReadonlyMap<string, DirectoryState>>(new Map());
+  const [checked, setChecked] = useState<ReadonlyMap<string, FileViewEntry>>(new Map());
   const controllersRef = useRef(new Map<string, AbortController>());
 
   useEffect(() => {
@@ -52,14 +53,30 @@ function useDirectories(projectName: string, refreshKey: number) {
       const controller = new AbortController();
       controllersRef.current.set(path, controller);
       const { signal } = controller;
+      const reconcileSelection = (entries: FileViewEntry[]) => {
+        setChecked((current) => {
+          if (!current.size) return current;
+          const listed = new Map(entries.map((entry) => [entry.path, entry]));
+          const next = new Map(current);
+          for (const key of current.keys()) {
+            if (parentPath(key) !== path) continue;
+            const entry = listed.get(key);
+            if (entry && canDeleteFile(entry)) next.set(key, entry);
+            else next.delete(key);
+          }
+          return next;
+        });
+      };
       API.getFileView(projectName, path, { signal })
         .then((listing) => {
-          if (signal?.aborted) return;
-          setDirectories((current) => ({ ...current, [path]: { status: "ready", entries: listing.entries } }));
+          if (signal.aborted) return;
+          setDirectories((current) => new Map(current).set(path, { status: "ready", entries: listing.entries }));
+          reconcileSelection(listing.entries);
         })
         .catch((error: unknown) => {
-          if (signal?.aborted) return;
-          setDirectories((current) => ({ ...current, [path]: { status: "error", message: errMsg(error) } }));
+          if (signal.aborted) return;
+          setDirectories((current) => new Map(current).set(path, { status: "error", message: errMsg(error) }));
+          reconcileSelection([]);
         });
     },
     [projectName],
@@ -73,7 +90,7 @@ function useDirectories(projectName: string, refreshKey: number) {
 
   const retry = useCallback(
     (path: string) => {
-      setDirectories((current) => ({ ...current, [path]: { status: "loading" } }));
+      setDirectories((current) => new Map(current).set(path, { status: "loading" }));
       load(path);
     },
     [load],
@@ -83,21 +100,21 @@ function useDirectories(projectName: string, refreshKey: number) {
     const parent = parentPath(path);
     controllersRef.current.get(parent)?.abort();
     setDirectories((current) => {
-      const directory = current[parent];
+      const directory = current.get(parent);
       if (directory?.status !== "ready") return current;
-      return { ...current, [parent]: { status: "ready", entries: directory.entries.filter((entry) => entry.path !== path) } };
+      return new Map(current).set(parent, { status: "ready", entries: directory.entries.filter((entry) => entry.path !== path) });
     });
   }, []);
 
-  return { directories, load, retry, dropEntry };
+  return { directories, load, retry, dropEntry, checked, setChecked };
 }
 
 function parentPath(path: string): string {
   return path.slice(0, Math.max(path.lastIndexOf("/"), 0));
 }
 
-function findEntry(directories: Record<string, DirectoryState>, path: string): FileViewEntry | null {
-  const directory = directories[parentPath(path)];
+function findEntry(directories: ReadonlyMap<string, DirectoryState>, path: string): FileViewEntry | null {
+  const directory = directories.get(parentPath(path));
   return directory?.status === "ready" ? (directory.entries.find((entry) => entry.path === path) ?? null) : null;
 }
 
@@ -174,11 +191,10 @@ function FilesSection({
 }) {
   const { t } = useTranslation("dashboard");
   const mobile = useIsMobile();
-  const { directories, load, retry, dropEntry } = useDirectories(projectName, refreshKey);
+  const { directories, load, retry, dropEntry, checked, setChecked } = useDirectories(projectName, refreshKey);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const selected = selectedPath === null ? null : findEntry(directories, selectedPath);
-  const [checked, setChecked] = useState<ReadonlyMap<string, FileViewEntry>>(new Map());
   const [deleting, setDeleting] = useState(false);
 
   const toggle = (path: string) => {
@@ -186,8 +202,8 @@ function FilesSection({
     if (next.has(path)) next.delete(path);
     else {
       next.add(path);
-      if (directories[path]?.status === "error") retry(path);
-      else if (!directories[path]) load(path);
+      if (directories.get(path)?.status === "error") retry(path);
+      else if (!directories.has(path)) load(path);
     }
     setExpanded(next);
   };
@@ -296,7 +312,7 @@ function FilesSection({
 
 interface DirectoryListProps {
   path: string;
-  directories: Record<string, DirectoryState>;
+  directories: ReadonlyMap<string, DirectoryState>;
   expanded: ReadonlySet<string>;
   selectedPath: string | null;
   onToggle: (path: string) => void;
@@ -310,7 +326,7 @@ interface DirectoryListProps {
 function DirectoryList(props: DirectoryListProps) {
   const { t } = useTranslation("dashboard");
   const { path, directories, expanded, selectedPath, onToggle, onSelect, onRetry, checked, deleting, onCheck } = props;
-  const state = directories[path];
+  const state = directories.get(path);
   if (!state || state.status === "loading") {
     return <FileRowsSkeleton />;
   }

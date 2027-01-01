@@ -13,7 +13,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal
 
@@ -377,20 +377,22 @@ def probe_kling_connection(config: Mapping[str, str], timeout: float = DEFAULT_P
             params={"start_time": now_ms - one_day_ms, "end_time": now_ms},
             headers=headers,
         )
-    if "application/json" in resp.headers.get("content-type", ""):
-        try:
-            payload = resp.json()
-        except ValueError:
-            payload = None
-        if payload is not None:
-            err = kling_response_error(payload)
-            if err is not None:
-                top_code = payload.get("code") if isinstance(payload, dict) else None
-                inner = payload.get("data") if isinstance(payload, dict) else None
-                inner_code = inner.get("code") if isinstance(inner, dict) else None
-                api_code = top_code if top_code not in (None, 0, "0") else inner_code
-                raise KlingProbeError(err, status_code=resp.status_code, api_code=api_code)
+    try:
+        payload = resp.json()
+    except ValueError as exc:
+        raise_for_status_redacted(resp)
+        raise ProbeConfigError("connectivity_error_invalid_response", error_code="invalid_endpoint") from exc
+    if isinstance(payload, dict):
+        err = kling_response_error(payload)
+        if err is not None:
+            top_code = payload.get("code")
+            inner = payload.get("data")
+            inner_code = inner.get("code") if isinstance(inner, dict) else None
+            api_code = top_code if top_code not in (None, 0, "0") else inner_code
+            raise KlingProbeError(err, status_code=resp.status_code, api_code=api_code)
     raise_for_status_redacted(resp)
+    if not isinstance(payload, dict) or payload.get("code") is None:
+        raise ProbeConfigError("connectivity_error_invalid_response", error_code="invalid_endpoint")
 
 
 def _probe_kling(config: Mapping[str, str], timeout: float) -> str | None:
@@ -462,33 +464,45 @@ async def run_builtin_connectivity_check(
     spec = probe_spec if probe_spec is not None else BUILTIN_CONNECTIVITY_PROBES.get(provider_id)
     if spec is None:
         return None
+    return await _run_probe(
+        asyncio.to_thread(spec.probe, config, timeout_seconds), spec.operation, provider_id, _t, timeout_seconds
+    )
+
+
+async def _run_probe(
+    probe: Awaitable[str | None],
+    operation: ConnectivityOperation,
+    provider: str,
+    _t: Callable[..., str],
+    timeout_seconds: float,
+    *,
+    custom: bool = False,
+) -> ConnectivityResult:
     started = time.perf_counter()
     try:
-        custom_message = await asyncio.wait_for(
-            asyncio.to_thread(spec.probe, config, timeout_seconds),
-            timeout=timeout_seconds,
-        )
+        custom_message = await asyncio.wait_for(probe, timeout=timeout_seconds)
         return ConnectivityResult(
             success=True,
-            operation=spec.operation,
+            operation=operation,
             latency_ms=_elapsed_ms(started),
             error_code=None,
             message=custom_message or _t("connectivity_check_ok"),
         )
     except Exception as exc:
         elapsed = _elapsed_ms(started)
-        error_code, message = classify_probe_exception(exc, operation=spec.operation, _t=_t)
+        error_code, message = classify_probe_exception(exc, operation=operation, _t=_t)
         logger.warning(
-            "连通性检查失败 [%s] op=%s code=%s elapsed_ms=%d: %s",
-            provider_id,
-            spec.operation,
+            "%s连通性检查失败 [%s] op=%s code=%s elapsed_ms=%d: %s",
+            "自定义供应商" if custom else "",
+            provider,
+            operation,
             error_code,
             elapsed,
             safe_error_summary(exc),
         )
         return ConnectivityResult(
             success=False,
-            operation=spec.operation,
+            operation=operation,
             latency_ms=None if isinstance(exc, ProbeConfigError) else elapsed,
             error_code=error_code,
             message=message,
@@ -575,11 +589,17 @@ async def run_custom_connectivity_check(
     timeout_seconds: float = DEFAULT_PROBE_TIMEOUT_SECONDS,
 ) -> ConnectivityResult:
     """执行自定义供应商连通性探针并返回统一结构化诊断结果。"""
-    operation: ConnectivityOperation | None
-    if discovery_format in ("openai", "google", "anthropic"):
-        operation = "list_models"
+    operation: ConnectivityOperation = "list_models"
+    probe: Awaitable[str | None]
+    if discovery_format == "openai":
+        probe = asyncio.to_thread(_probe_custom_openai, base_url, api_key, timeout_seconds)
+    elif discovery_format == "google":
+        probe = asyncio.to_thread(_probe_custom_google, base_url, api_key, timeout_seconds)
+    elif discovery_format == "anthropic":
+        probe = _probe_custom_anthropic(base_url, api_key, timeout_seconds)
     elif is_comfyui_protocol(discovery_format):
         operation = "system_stats"
+        probe = _probe_custom_comfyui(base_url, api_key, timeout_seconds, _t)
     else:
         return ConnectivityResult(
             success=False,
@@ -588,51 +608,4 @@ async def run_custom_connectivity_check(
             error_code="unsupported",
             message=_t("connectivity_check_unsupported_format", discovery_format=discovery_format),
         )
-
-    started = time.perf_counter()
-    try:
-        if discovery_format == "openai":
-            custom_message = await asyncio.wait_for(
-                asyncio.to_thread(_probe_custom_openai, base_url, api_key, timeout_seconds),
-                timeout=timeout_seconds,
-            )
-        elif discovery_format == "google":
-            custom_message = await asyncio.wait_for(
-                asyncio.to_thread(_probe_custom_google, base_url, api_key, timeout_seconds),
-                timeout=timeout_seconds,
-            )
-        elif discovery_format == "anthropic":
-            custom_message = await asyncio.wait_for(
-                _probe_custom_anthropic(base_url, api_key, timeout_seconds),
-                timeout=timeout_seconds,
-            )
-        else:
-            custom_message = await asyncio.wait_for(
-                _probe_custom_comfyui(base_url, api_key, timeout_seconds, _t),
-                timeout=timeout_seconds,
-            )
-        return ConnectivityResult(
-            success=True,
-            operation=operation,
-            latency_ms=_elapsed_ms(started),
-            error_code=None,
-            message=custom_message or _t("connectivity_check_ok"),
-        )
-    except Exception as exc:
-        elapsed = _elapsed_ms(started)
-        error_code, message = classify_probe_exception(exc, operation=operation, _t=_t)
-        logger.warning(
-            "自定义供应商连通性检查失败 [%s] op=%s code=%s elapsed_ms=%d: %s",
-            discovery_format,
-            operation,
-            error_code,
-            elapsed,
-            safe_error_summary(exc),
-        )
-        return ConnectivityResult(
-            success=False,
-            operation=operation,
-            latency_ms=None if isinstance(exc, ProbeConfigError) else elapsed,
-            error_code=error_code,
-            message=message,
-        )
+    return await _run_probe(probe, operation, discovery_format, _t, timeout_seconds, custom=True)

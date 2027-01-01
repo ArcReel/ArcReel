@@ -37,8 +37,6 @@ from lib.backends.backend_runtime import (
     ProviderJobIdPersistenceMixin,
     download_resumable_video,
     read_video_images,
-    recording_poll,
-    resume_expiry_gate,
 )
 from lib.backends.external_image_inputs import (
     ExternalImageUrlSession,
@@ -121,7 +119,7 @@ def _has_end_image(request: VideoGenerationRequest) -> bool:
 
 def _subpath_for(request: VideoGenerationRequest) -> str:
     """请求走哪个子路径：有参考图 → 多图主体；有首帧 → 图生视频；都没有 → 文生视频。"""
-    if _valid_frames(request.reference_images):
+    if request.reference_images:
         return _MULTI_IMAGE2VIDEO
     return _IMAGE2VIDEO if _has_start_image(request) else _TEXT2VIDEO
 
@@ -358,7 +356,7 @@ class KlingVideoBackend(
                 raise VideoCapabilityError(
                     "video_reference_route_audio_unsupported", provider=self.name, model=self._model
                 )
-            return subpath, payload, [Path(p) for p in reference_images], caps
+            return subpath, payload, reference_images, caps
 
         if subpath == _TEXT2VIDEO:
             if not caps.text_to_video:
@@ -449,7 +447,9 @@ class KlingVideoBackend(
                     provider=PROVIDER_KLING,
                     endpoint=self._base_url,
                 )
-                return await self._poll_and_build(client, subpath, task_id, request, generate_audio=generate_audio)
+                return await self._poll_and_build(
+                    client, subpath, task_id, request, generate_audio=generate_audio, url_session=url_session
+                )
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
         """接续已 submit 的 Kling task：仅轮询 + 取 url + 下载，不重新提交（ADR 0011）。
@@ -477,18 +477,18 @@ class KlingVideoBackend(
         *,
         generate_audio: bool,
         resume_job_id: str | None = None,
+        url_session: ExternalImageUrlSession | None = None,
     ) -> VideoGenerationResult:
         """轮询至终态、取件并组装结果；``resume_job_id`` 非空表示续跑，值为持久化的 job_id。"""
         base_url = request.submitted_base_url or self._base_url
 
-        gated_poll = resume_expiry_gate(
-            recording_poll(lambda: self._poll_query(client, f"videos/{subpath}/{task_id}", base_url=base_url), request),
+        final = await self._poll_until_terminal(
+            lambda: self._poll_query(client, f"videos/{subpath}/{task_id}", base_url=base_url),
+            request=request,
             resume_job_id=resume_job_id,
-            provider=PROVIDER_KLING,
+            url_session=url_session,
+            max_wait=request.poll_timeout_seconds,
         )
-
-        final = await self._poll_until_terminal(gated_poll, max_wait=request.poll_timeout_seconds)
-
         download_url = extract_kling_video_url(final)
         await download_resumable_video(download_url, request.output_path, label="Kling")
         logger.info("Kling 视频下载完成: %s", request.output_path)
@@ -505,29 +505,20 @@ class KlingVideoBackend(
 
 
 class KlingProSilentVideoBackend(KlingVideoBackend):
-    """``kling-video-pro-silent`` 请求契约。"""
-
-    endpoint_key = "kling-video-pro-silent"
-    endpoint = KLING_PRO_SILENT
+    pass
 
 
 class KlingProAudioVideoBackend(KlingVideoBackend):
-    """``kling-video-pro-audio`` 请求契约。"""
-
     endpoint_key = "kling-video-pro-audio"
     endpoint = KLING_PRO_AUDIO
 
 
 class KlingAudioVideoBackend(KlingVideoBackend):
-    """``kling-video-audio`` 请求契约。"""
-
     endpoint_key = "kling-video-audio"
     endpoint = KLING_AUDIO
 
 
 class KlingSilentVideoBackend(KlingVideoBackend):
-    """``kling-video-silent`` 请求契约。"""
-
     endpoint_key = "kling-video-silent"
     endpoint = KLING_SILENT
 

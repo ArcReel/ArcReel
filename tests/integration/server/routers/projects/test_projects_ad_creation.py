@@ -1,5 +1,3 @@
-"""Tests for projects_ad_creation."""
-
 import pytest
 
 from lib.project.project_manager import ProjectManager
@@ -66,11 +64,24 @@ class TestProjectsRouter:
             ({"name": "ad-a", "content_mode": "ad", "default_duration": 8}, 400),
             ({"name": "ad-etd", "content_mode": "ad", "episode_target_duration": 120}, 400),
             ({"name": "ad-c", "content_mode": "ad", "target_duration": 0}, 422),
+            ({"name": "ad-bool", "content_mode": "ad", "target_duration": True}, 422),
+            ({"name": "n-bool", "content_mode": "narration", "default_duration": True}, 422),
+            ({"name": "n-zero", "content_mode": "narration", "default_duration": 0}, 422),
+            (
+                {
+                    "name": "n-speed",
+                    "narration_delivery": "use_tts",
+                    "audio_backend": "minimax/speech-2.8-hd",
+                    "narration_voice": "male-qn-qingse",
+                    "narration_speed": True,
+                },
+                422,
+            ),
             ({"name": "n-a", "content_mode": "narration", "target_duration": 60}, 400),
             ({"name": "n-b", "content_mode": "narration", "brief": "x"}, 400),
         ],
     )
-    def test_create_ad_project_rejects_incompatible_fields(self, tmp_path, monkeypatch, payload, expected_status):
+    def test_create_project_rejects_incompatible_fields(self, tmp_path, monkeypatch, payload, expected_status):
         pm = ProjectManager(tmp_path)
         client = build_projects_client(monkeypatch, pm)
         with client:

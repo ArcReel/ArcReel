@@ -12,12 +12,14 @@ import pytest
 from arcreel_market_core.video_backend_contract import (
     ResumeExpiredError,
     VideoCapabilityError,
-    VideoGenerationRequest,
 )
 from lib.backends.video_backends.agnes import Agnes25VideoBackend
 from tests.factories import image_bytes
 from tests.fakes import bounded_poll_clock
 from tests.http_capture import HttpMockRoute, capture_http, only_request, request_json
+from tests.unit.lib.backends.video_backends.agnes_support import json_response as _json
+from tests.unit.lib.backends.video_backends.agnes_support import video_request as _request
+from tests.unit.lib.backends.video_backends.agnes_support import write_image as _write_image
 
 _BASE_URL = "https://apihub.agnes-ai.com/v1"
 
@@ -37,10 +39,6 @@ def _agnes_api() -> Generator[_AgnesRoutes]:
             query=router.get(f"{host}/agnesapi"),
             download=router.get(url__regex=r"^https://cdn\.agnes/"),
         )
-
-
-def _json(body: dict, status_code: int = 200) -> httpx2.Response:
-    return httpx2.Response(status_code, json=body)
 
 
 def _queued(video_id: str = "vid-1") -> httpx2.Response:
@@ -63,22 +61,6 @@ def _completed(
     )
 
 
-def _request(tmp_path: Path, **overrides) -> VideoGenerationRequest:
-    params: dict = {
-        "prompt": "p",
-        "output_path": tmp_path / "o.mp4",
-        "aspect_ratio": "9:16",
-        "duration_seconds": 5,
-    }
-    params.update(overrides)
-    return VideoGenerationRequest(**params)
-
-
-def _write_image(path: Path, payload: bytes) -> Path:
-    path.write_bytes(payload)
-    return path
-
-
 def _data_uri(payload: bytes) -> str:
     return "data:image/png;base64," + base64.b64encode(payload).decode("ascii")
 
@@ -87,8 +69,8 @@ def _backend(model: str = "agnes-video-2.5") -> Agnes25VideoBackend:
     return Agnes25VideoBackend(api_key="sk-test", model=model, base_url=_BASE_URL)
 
 
-def _assert_v25_core_body(body: dict, *, mode: str, seconds: str, size: str) -> None:
-    assert body["model"] in {"agnes-video-2.5", "agnes-video-2.5-flash"}
+def _assert_v25_core_body(body: dict, *, mode: str, seconds: str, size: str, model: str = "agnes-video-2.5") -> None:
+    assert body["model"] == model
     assert body["prompt"] == "p"
     assert body["mode"] == mode
     assert body["seconds"] == seconds
@@ -155,7 +137,7 @@ class TestV25RequestBodies:
             )
 
         body = request_json(only_request(routes.submit))
-        _assert_v25_core_body(body, mode="keyframe", seconds="5", size="720P")
+        _assert_v25_core_body(body, model=model, mode="keyframe", seconds="5", size="720P")
         assert body["first_frame"] == _data_uri(start_bytes)
         assert "aspect_ratio" not in body
         if with_end_frame:
@@ -192,7 +174,7 @@ class TestV25RequestBodies:
             routes.query.mock(
                 side_effect=[
                     _json({"video_id": "vid-1", "status": "queued", "internal_status": "pending"}),
-                    _json({"video_id": "vid-1", "status": "in_progress", "internal_status": "pending"}),
+                    _json({"video_id": "vid-1", "status": "in_progress", "internal_status": "failed"}),
                     _completed(seconds="12"),
                 ]
             )

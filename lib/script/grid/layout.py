@@ -139,7 +139,6 @@ def plan_grid_chunks[T](
     for i in range(0, len(group), layout.cell_count):
         chunk = list(group[i : i + layout.cell_count])
         chunk_layout = calculate_grid_layout(len(chunk), aspect_ratio, allow_large_grid=allow_large_grid)
-        if chunk_layout is None:  # pragma: no cover — chunk 恒非空，不可达
-            continue
+        assert chunk_layout is not None  # 切片从有效下标开始，至少有一项
         plans.append((chunk, chunk_layout))
     return plans

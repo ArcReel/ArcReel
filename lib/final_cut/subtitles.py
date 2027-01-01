@@ -78,6 +78,7 @@ def _tokens(text: str) -> list[str]:
             and _advance(previous[-1]) < 1
             and character.isspace() == previous[-1].isspace()
             and character not in _NO_LINE_START
+            and previous[-1] not in _NO_LINE_START
         )
         if joins:
             tokens[-1] += character
@@ -99,7 +100,7 @@ def _split_oversized(token: str, capacity: float) -> list[str]:
             pieces.append(current)
             current = ""
         current += character
-    return [*pieces, current] if current else pieces
+    return [*pieces, current]
 
 
 def wrap_chinese(text: str, line_capacity: float) -> tuple[str, ...]:

@@ -3,7 +3,6 @@ import {
   LOCAL_APP_ORIGIN,
   type DesktopHost,
   type StatusBridge,
-  type StatusSnapshot,
 } from "../shared/desktop-bridge";
 import {
   channel,
@@ -134,13 +133,7 @@ if (
     recoverDataDir: (action) => invoke("recoverDataDir", action),
     openLogsDir: () => invoke("logs"),
     copyDiagnostics: () => invoke("copy"),
-    onBootState(cb) {
-      const listener = (_: unknown, state: StatusSnapshot) => cb(state);
-      ipcRenderer.on(BOOT_EVENT, listener);
-      return () => {
-        ipcRenderer.removeListener(BOOT_EVENT, listener);
-      };
-    },
+    onBootState: (cb) => subscribe(BOOT_EVENT, cb),
   };
   contextBridge.exposeInMainWorld("__arcreelDesktopInternal", status);
 }

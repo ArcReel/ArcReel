@@ -235,9 +235,6 @@ export function parsePromptToContent(rawPrompt: string, options?: ParsePromptOpt
   const parseMentions = options?.parseMentions ?? true;
   const parseSpeech = options?.parseSpeech ?? true;
   const normalized = normalizePromptSource(rawPrompt);
-  if (!normalized) {
-    return { type: "doc", content: [{ type: "paragraph" }] };
-  }
   let nextSpanId = 1;
   const content: JSONContent[] = normalized.split("\n").map((line) => {
     const inline: JSONContent[] = [];
@@ -246,20 +243,15 @@ export function parsePromptToContent(rawPrompt: string, options?: ParsePromptOpt
         appendPlainContent(inline, part, parseMentions);
         continue;
       }
-      const who = normalizeSpeakerName(part.speaker);
-      if (who && part.text) {
-        if (!parseSpeech) {
-          pushPlainText(inline, part.text);
-          continue;
-        }
-        const spanId = nextSpanId;
-        nextSpanId += 1;
-        inline.push({
-          type: "text",
-          text: part.text,
-          marks: [{ type: "say", attrs: { who, spanId } }],
-        });
+      if (!parseSpeech) {
+        pushPlainText(inline, part.text);
+        continue;
       }
+      inline.push({
+        type: "text",
+        text: part.text,
+        marks: [{ type: "say", attrs: { who: part.speaker, spanId: nextSpanId++ } }],
+      });
     }
     return inline.length > 0 ? { type: "paragraph", content: inline } : { type: "paragraph" };
   });
@@ -356,9 +348,9 @@ export function collectSaySpans(doc: PMNode): SaySpanRange[] {
       offset += child.nodeSize;
       const sayMark = child.isText ? child.marks.find((m) => m.type.name === "say") : undefined;
       const who = sayMark ? normalizeSpeakerName(String(sayMark.attrs.who ?? "")) : "";
-      if (child.isText && sayMark && who) {
+      if (sayMark && who) {
         const spanId = Number(sayMark.attrs.spanId ?? 0) || 0;
-        if (active && active.who === who && active.spanId === spanId && active.to === childFrom) {
+        if (active && active.who === who && active.spanId === spanId) {
           active.to = childTo;
           active.text += child.text ?? "";
         } else {

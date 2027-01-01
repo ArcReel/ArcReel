@@ -53,20 +53,14 @@ def _probe_route(*, status_code: int, body: str = "") -> Generator[HttpMockRoute
 class TestViduConnectionTestUrl:
     """验证连接测试用数字 task id（Vidu 服务端把 id 当 int 解析，非数字会 400 CODEC）。"""
 
-    def test_url_uses_numeric_bogus_id(self):
+    def test_404_for_numeric_probe_id_confirms_authentication(self):
+        """任务 0 不存在时的 404 表示认证已通过。"""
         with _probe_route(status_code=404) as route:
-            vidu_shared.probe_vidu_connection({"api_key": "vda_test"})
+            assert vidu_shared.probe_vidu_connection({"api_key": "vda_test"}) is None
 
         request = only_request(route)
         assert request.url.path.endswith("/tasks/0/creations")
         assert request.headers["authorization"] == "Token vda_test"
-
-    def test_404_is_success(self):
-        """404 = task 不存在但认证通过，白名单放行：不抛错，且探针请求确实发出去了。"""
-        with _probe_route(status_code=404) as route:
-            assert vidu_shared.probe_vidu_connection({"api_key": "vda_test"}) is None
-
-        assert route.call_count == 1
 
     def test_401_is_invalid_credential(self):
         with _probe_route(status_code=401), pytest.raises(RuntimeError, match="凭证无效"):

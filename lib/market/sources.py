@@ -216,19 +216,16 @@ class MarketSourceService:
             )
         except MarketFetchError as exc:
             logger.info("market source %s refresh failed: %s", source_id, exc)
-            failure: MarketFetchError | None = exc
-            result = None
-        else:
-            failure = None
+            result = exc
 
         async with self._session_factory() as session:
             source = await MarketSourceRepository(session).get(source_id)
             if source is None or source.index_url != index_url:
                 return source
-            if failure is not None:
-                source.status = failure.status.value
-                source.last_error = failure.detail
-            elif result is not None:
+            if isinstance(result, MarketFetchError):
+                source.status = result.status.value
+                source.last_error = result.detail
+            else:
                 if not result.not_modified:
                     source.cached_index = result.document
                     source.etag = result.etag

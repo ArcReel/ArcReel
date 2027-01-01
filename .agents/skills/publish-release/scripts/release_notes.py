@@ -65,9 +65,10 @@ def repo_root() -> Path:
     return Path(run("git", "rev-parse", "--show-toplevel").strip())
 
 
-def main_changelog() -> str:
+def main_changelog() -> tuple[str, str]:
     run("git", "fetch", "--quiet", "origin", "main")
-    return run("git", "show", "origin/main:CHANGELOG.md")
+    commit = run("git", "rev-parse", "origin/main").strip()
+    return commit, run("git", "show", f"{commit}:CHANGELOG.md")
 
 
 def versions(changelog: str) -> list[str]:
@@ -182,7 +183,7 @@ def theme_of(issue: dict) -> tuple[int, str] | None:
 
 
 def cmd_themes(args: argparse.Namespace) -> None:
-    changelog = main_changelog()
+    _, changelog = main_changelog()
     known = versions(changelog)
     version = args.version or known[0]
     lines = changelog.splitlines()
@@ -272,15 +273,13 @@ def with_block(text: str, version: str, block: list[str]) -> str:
     section = lines[start:end]
     if span := highlight_span(section):
         prefix = section[: span[0]]
-        while prefix and not prefix[-1].strip():
-            prefix.pop()
         rest = section[span[1] :]
     else:
         first = next((i for i, line in enumerate(section) if line.startswith("### ")), len(section))
         prefix = section[:first]
-        while prefix and not prefix[-1].strip():
-            prefix.pop()
         rest = section[first:]
+    while prefix and not prefix[-1].strip():
+        prefix.pop()
     section = [*prefix, "", "", *block, "", *rest]
     return "\n".join([*lines[:start], *section, *lines[end:]]) + ("\n" if text.endswith("\n") else "")
 
@@ -395,7 +394,7 @@ def cmd_apply(args: argparse.Namespace) -> None:
     block = read_block(Path(args.block))
     root = repo_root()
     repo = origin_repo()
-    old_changelog = main_changelog()
+    base, old_changelog = main_changelog()
     new_changelog = with_block(old_changelog, version, block)
     old_body, release_assets = fetch_release(tag, root)
     new_body = with_release_block(old_body, version, block, tag=tag, repo=repo, assets=release_assets, root=root)
@@ -411,7 +410,7 @@ def cmd_apply(args: argparse.Namespace) -> None:
     if new_changelog != old_changelog:
         with tempfile.TemporaryDirectory(prefix="arcreel-release-") as tmp:
             worktree = Path(tmp) / "main"
-            run("git", "worktree", "add", "--quiet", "--detach", str(worktree), "origin/main", cwd=root)
+            run("git", "worktree", "add", "--quiet", "--detach", str(worktree), base, cwd=root)
             try:
                 (worktree / "CHANGELOG.md").write_text(new_changelog, encoding="utf-8")
                 run(
@@ -429,7 +428,8 @@ def cmd_apply(args: argparse.Namespace) -> None:
     if new_body != old_body:
         run("gh", "release", "edit", tag, "--notes-file", "-", stdin=new_body)
 
-    verify(main_changelog(), version, block, "origin/main 的 CHANGELOG.md")
+    _, final_changelog = main_changelog()
+    verify(final_changelog, version, block, "origin/main 的 CHANGELOG.md")
     final_body, final_assets = fetch_release(tag, root)
     verify_release_body(
         final_body,

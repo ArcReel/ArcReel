@@ -18,12 +18,11 @@ import type {
   EndpointInputSource,
   EndpointPreviewResponse,
   EndpointStageReport,
-  EndpointTestCredentials,
-  EndpointTestAssets,
   EndpointTestStage,
 } from "@/types";
 import { FormSection } from "./endpoint-form-primitives";
 import { RequestPreview, TestCard, TestField, TestSelect } from "./endpoint-test-primitives";
+import { TrialArtifact, useTrialAssets, useTrialCredentials } from "./endpoint-trial-fields";
 import { useTrialRun } from "./use-trial-run";
 
 function fieldValueText(field: EndpointExtractionField, t: TFunction): string {
@@ -90,13 +89,7 @@ export function EndpointTestSection({ definition, providers }: EndpointTestSecti
   const [preview, setPreview] = useState<EndpointPreviewResponse | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
-  const [credSource, setCredSource] = useState<"provider" | "inline">(
-    providers.length > 0 ? "provider" : "inline",
-  );
-  const [providerId, setProviderId] = useState(() => (providers[0] ? String(providers[0].id) : ""));
-  const [baseUrl, setBaseUrl] = useState(definition.meta.hints?.base_url ?? "");
-  const [apiKey, setApiKey] = useState("");
-  const [assetFiles, setAssetFiles] = useState<EndpointTestAssets>({});
+  const { credentials, fields } = useTrialCredentials(providers, "https://api.example.com", definition.meta.hints?.base_url);
   const trial = useTrialRun();
   const {
     run,
@@ -112,25 +105,13 @@ export function EndpointTestSection({ definition, providers }: EndpointTestSecti
   const assetInputs = useMemo(() => {
     const sources = new Map<EndpointInputSource, boolean>();
     for (const spec of Object.values(definition.inputs ?? {})) {
+      if (!spec.source) continue;
       sources.set(spec.source, (sources.get(spec.source) ?? false) || (spec.required ?? false));
     }
     return Array.from(sources, ([source, required]) => ({ source, required }));
   }, [definition.inputs]);
-  const activeAssetFiles = useMemo(() => {
-    const files: EndpointTestAssets = {};
-    for (const { source } of assetInputs) {
-      if (assetFiles[source]?.length) files[source] = assetFiles[source];
-    }
-    return files;
-  }, [assetFiles, assetInputs]);
-  const missingRequiredAsset = assetInputs.some(
-    ({ source, required }) => required && !activeAssetFiles[source]?.length,
-  );
-
-  const credentials = useCallback((): EndpointTestCredentials => {
-    if (credSource === "provider") return { provider_id: `custom-${providerId}` };
-    return { base_url: baseUrl, api_key: apiKey };
-  }, [credSource, providerId, baseUrl, apiKey]);
+  const { assets, selectFiles } = useTrialAssets(assetInputs);
+  const missingRequiredAsset = assetInputs.some(({ source, required }) => required && !assets[source]?.length);
 
   const handleCheck = useCallback(async () => {
     setCheckError(null);
@@ -148,7 +129,7 @@ export function EndpointTestSection({ definition, providers }: EndpointTestSecti
     }
   }, [definition, stage, responseText]);
 
-  const handlePreview = useCallback(async () => {
+  const handlePreview = async () => {
     setPreviewError(null);
     setPreviewing(true);
     try {
@@ -157,9 +138,9 @@ export function EndpointTestSection({ definition, providers }: EndpointTestSecti
           {
             definition,
             parameters: { model, prompt },
-            credentials: credSource === "inline" && !baseUrl && !apiKey ? undefined : credentials(),
+            credentials: credentials.provider_id || credentials.base_url || credentials.api_key ? credentials : undefined,
           },
-          { assets: activeAssetFiles },
+          { assets },
         ),
       );
     } catch (e) {
@@ -168,18 +149,13 @@ export function EndpointTestSection({ definition, providers }: EndpointTestSecti
     } finally {
       setPreviewing(false);
     }
-  }, [definition, model, prompt, credSource, baseUrl, apiKey, credentials, activeAssetFiles]);
+  };
 
-  const handleStartTrial = useCallback(
-    () => startTrial({ definition, parameters: { model, prompt }, credentials: credentials() }, activeAssetFiles),
-    [startTrial, definition, model, prompt, credentials, activeAssetFiles],
-  );
+  const handleStartTrial = () => startTrial({ definition, parameters: { model, prompt }, credentials }, assets);
 
   const ids = {
     response: `${idBase}-response`,
     previewModel: `${idBase}-preview-model`,
-    baseUrl: `${idBase}-base-url`,
-    apiKey: `${idBase}-api-key`,
     trialModel: `${idBase}-trial-model`,
     prompt: `${idBase}-prompt`,
   };
@@ -271,48 +247,7 @@ export function EndpointTestSection({ definition, providers }: EndpointTestSecti
         <TestCard nested title={t("ce_test_trial")} badge={t("ce_test_trial_billed")} desc={t("ce_test_trial_desc")}>
           <div className="grid grid-cols-1 gap-4 @4xl/page:grid-cols-2">
             <div className="flex min-w-0 flex-col gap-3">
-              <TestSelect
-                label={t("ce_trial_credentials")}
-                value={credSource}
-                onValueChange={(value) => setCredSource(value as "provider" | "inline")}
-                items={[
-                  { value: "provider", label: t("ce_trial_creds_provider"), disabled: providers.length === 0 },
-                  { value: "inline", label: t("ce_trial_creds_inline") },
-                ]}
-              />
-              {credSource === "provider" ? (
-                <TestSelect
-                  label={t("ce_trial_provider")}
-                  value={providerId}
-                  onValueChange={setProviderId}
-                  items={providers.map((p) => ({ value: String(p.id), label: p.display_name }))}
-                />
-              ) : (
-                <>
-                  <TestField label={t("base_url")} htmlFor={ids.baseUrl}>
-                    <Input
-                      id={ids.baseUrl}
-                      type="url"
-                      autoComplete="off"
-                      spellCheck={false}
-                      value={baseUrl}
-                      onChange={(e) => setBaseUrl(e.target.value)}
-                      placeholder="https://api.example.com"
-                    />
-                  </TestField>
-                  <TestField label={t("credential_secret_label")} htmlFor={ids.apiKey}>
-                    <Input
-                      mono
-                      id={ids.apiKey}
-                      type="password"
-                      autoComplete="off"
-                      value={apiKey}
-                      onChange={(e) => setApiKey(e.target.value)}
-                      placeholder={t("ce_trial_key_placeholder")}
-                    />
-                  </TestField>
-                </>
-              )}
+              {fields}
               <TestField label={t("ce_test_model")} htmlFor={ids.trialModel}>
                 <Input
                   mono
@@ -344,10 +279,7 @@ export function EndpointTestSection({ definition, providers }: EndpointTestSecti
                       accept={source === "reference_audio_files" ? "audio/*" : "image/*"}
                       multiple={source === "reference_images" || source === "reference_audio_files"}
                       required={required}
-                      onChange={(e) => {
-                        const files = Array.from(e.target.files ?? []);
-                        setAssetFiles((current) => ({ ...current, [source]: files }));
-                      }}
+                      onChange={(e) => selectFiles(source, e.target.files)}
                     />
                   </TestField>
                 );
@@ -395,21 +327,8 @@ export function EndpointTestSection({ definition, providers }: EndpointTestSecti
                       {run.error}
                     </p>
                   )}
-                  {artifactUrl && run.media_type === "image" ? (
-                    <img
-                      src={artifactUrl}
-                      alt={t("ce_trial_artifact")}
-                      className="w-full rounded-lg border border-border bg-black object-contain"
-                    />
-                  ) : artifactUrl ? (
-                    // eslint-disable-next-line jsx-a11y/media-has-caption -- 试生成产物没有可用的字幕源
-                    <video
-                      controls
-                      preload="metadata"
-                      src={artifactUrl}
-                      aria-label={t("ce_trial_artifact")}
-                      className="w-full rounded-lg border border-border bg-black"
-                    />
+                  {artifactUrl ? (
+                    <TrialArtifact url={artifactUrl} mediaType={run.media_type} />
                   ) : run.video_url ? (
                     <TruncatedText text={run.video_url} className="font-mono text-xs text-good" />
                   ) : null}

@@ -7,8 +7,9 @@ from typing import Any
 
 from lib.artifacts.version_manager import VersionManager
 from lib.infra.path_safety import safe_join
-from lib.material.materials import MaterialRecord, create_project_material_from_file
+from lib.material.materials import MaterialRecord, append_project_material, probe_record
 from lib.material.project_media import list_project_media
+from lib.material.storage import CONTENT_DIGEST, VersionSnapshotCorruptedError
 from lib.material.work_files import ensure_work_file, hold_work_file
 from lib.project.asset_derivatives import DERIVATIVE_RESOURCE_TYPES
 from lib.project.resource_paths import resource_of_path, resource_relative_path
@@ -127,21 +128,26 @@ async def save_target_version_as_material(
                 return (
                     manager.resolve_snapshot_path(project_dir, resource_type, record["file"]),
                     number,
-                    record.get("prompt"),
+                    record,
                 )
         rel = resource_relative_path(resource_type, resource_id)
         if version is not None or resource_of_path(rel) != (resource_type, resource_id) or ".." in rel.split("/"):
             raise FileNotFoundError(resource_id)
         return safe_join(project_dir, rel), None, None
 
-    path, number, prompt = await asyncio.to_thread(resolve)
+    path, number, record = await asyncio.to_thread(resolve)
+    prompt = record.get("prompt") if record else None
     with hold_work_file(path):
         await ensure_work_file(project_dir, path.relative_to(project_dir).as_posix())
-        return await create_project_material_from_file(
-            project_dir,
+        item = await probe_record(
+            "project",
             path,
             name=name or resource_id,
             source_kind="saved_from_target",
             source_detail={"resource_type": resource_type, "resource_id": resource_id, "version": number},
             prompt=prompt if isinstance(prompt, str) else None,
         )
+        expected = record.get(CONTENT_DIGEST) if record else None
+        if isinstance(expected, str) and item.content_digest != expected:
+            raise VersionSnapshotCorruptedError(resource_type, resource_id, number)
+        return await append_project_material(project_dir, item, path)

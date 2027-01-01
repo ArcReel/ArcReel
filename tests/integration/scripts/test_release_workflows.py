@@ -103,3 +103,18 @@ def test_release_workflows_format_release_notes_in_order() -> None:
         if "scripts/format_release_notes.py" in s.get("run", "") and "--assets-dir release" in s.get("run", "")
     )
     assert checkout_idx < download_idx < upload_idx < format_idx
+
+
+def test_desktop_automatic_updates_use_latest_stable_tag() -> None:
+    jobs = yaml.safe_load((_GITHUB / "workflows/desktop-release.yml").read_text())["jobs"]
+    steps, publish = next(
+        (job["steps"], step) for job in jobs.values() for step in job["steps"] if "aws s3 cp" in step.get("run", "")
+    )
+    before_publish = steps[: steps.index(publish)]
+    checkout = next(s for s in before_publish if s.get("uses", "").startswith("actions/checkout@"))
+    assert checkout["with"]["fetch-depth"] == 0
+    guard = next(s for s in before_publish if "is-latest-stable.sh" in s.get("run", ""))
+    assert {"".join(term.split()) for term in publish["if"].split("||")} == {
+        "inputs.publish_r2",
+        f"steps.{guard['id']}.outputs.is_latest=='true'",
+    }

@@ -12,16 +12,15 @@ import os
 import re
 import stat
 import subprocess
-import threading
 import time
-from collections import OrderedDict
 from collections.abc import Generator
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 
-from lib.infra.content_digest import FILE_DIGEST_RACY_WINDOW_NS, FileIdentity, file_identity
+from lib.infra.content_digest import FILE_DIGEST_RACY_WINDOW_NS, FileDigestKey, file_digest_key
 from lib.infra.ffmpeg import ffmpeg_executable, local_file_input
+from lib.infra.lru_cache import LockedLRU
 from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
 from lib.infra.subprocess_deadline import (
     DEFAULT_TERMINATE_GRACE_SECONDS,
@@ -33,7 +32,7 @@ from lib.infra.subprocess_deadline import (
 DEFAULT_PROBE_DEADLINE_SECONDS = 30.0
 MEDIA_PROBE_CACHE_CAPACITY = 4096
 
-MediaProbeCacheKey = tuple[str, FileIdentity, int]
+MediaProbeCacheKey = tuple[str, *FileDigestKey]
 
 _AV_PKT_FLAG_DISCARD = 0x0004
 _AV_NOPTS_VALUE = -(2**63)
@@ -71,52 +70,30 @@ class MediaProbe:
         return next((stream for stream in self.streams if stream.kind == kind), None)
 
 
-class MediaProbeCache:
-    """进程内、有容量上限的媒体探测结果 LRU 缓存；线程安全，按 (规范路径, 文件 stat 标识) 索引。"""
+class MediaProbeCache(LockedLRU[MediaProbeCacheKey, MediaProbe]):
+    """按规范路径与文件 stat 标识索引的媒体探测结果缓存。"""
 
     def __init__(self, capacity: int = MEDIA_PROBE_CACHE_CAPACITY) -> None:
-        self._capacity = capacity
-        self._entries: OrderedDict[MediaProbeCacheKey, MediaProbe] = OrderedDict()
-        self._lock = threading.Lock()
+        super().__init__(capacity)
 
     def get(self, key: MediaProbeCacheKey) -> MediaProbe | None:
-        with self._lock:
-            probe = self._entries.get(key)
-            if probe is not None:
-                self._entries.move_to_end(key)
-            return probe
+        return self._lookup(key)
 
     def put(self, key: MediaProbeCacheKey, probe: MediaProbe) -> None:
-        with self._lock:
-            self._entries[key] = probe
-            self._entries.move_to_end(key)
-            while len(self._entries) > self._capacity:
-                self._entries.popitem(last=False)
-
-    def clear(self) -> None:
-        with self._lock:
-            self._entries.clear()
-
-    def __len__(self) -> int:
-        with self._lock:
-            return len(self._entries)
+        self._store(key, probe)
 
 
 _MEDIA_PROBE_CACHE_SLOT = "media_probe_cache"
 
 
-def _default_media_probe_cache() -> MediaProbeCache:
-    return MediaProbeCache(MEDIA_PROBE_CACHE_CAPACITY)
-
-
 def get_media_probe_cache() -> MediaProbeCache:
     """Return the active :class:`MediaProbeCache` container."""
-    return get_runtime_container(_MEDIA_PROBE_CACHE_SLOT, _default_media_probe_cache)
+    return get_runtime_container(_MEDIA_PROBE_CACHE_SLOT, MediaProbeCache)
 
 
 def set_media_probe_cache(cache: MediaProbeCache) -> MediaProbeCache:
     """Install *cache* as the active media-probe cache and return the previous one."""
-    return set_runtime_container(_MEDIA_PROBE_CACHE_SLOT, cache, _default_media_probe_cache)
+    return set_runtime_container(_MEDIA_PROBE_CACHE_SLOT, cache, MediaProbeCache)
 
 
 @contextlib.contextmanager
@@ -135,7 +112,7 @@ def _stat_probe_key(path: Path) -> tuple[MediaProbeCacheKey, os.stat_result] | N
         return None
     if not stat.S_ISREG(file_stat.st_mode):
         return None
-    return (str(resolved), file_identity(file_stat), file_stat.st_ctime_ns), file_stat
+    return (str(resolved), *file_digest_key(file_stat)), file_stat
 
 
 def _lookup_probe_cache(
@@ -297,11 +274,9 @@ async def probe_media(
 
 def probe_media_sync(path: Path) -> MediaProbe:
     """同步版本提交和项目升级在工作线程中使用同一探测命令与解析器。"""
-    before = _stat_probe_key(path)
-    if before is not None:
-        cached = get_media_probe_cache().get(before[0])
-        if cached is not None:
-            return cached
+    cached, before = _lookup_probe_cache(path)
+    if cached is not None:
+        return cached
     try:
         result = subprocess.run(
             _probe_args(ffmpeg_executable(), path),

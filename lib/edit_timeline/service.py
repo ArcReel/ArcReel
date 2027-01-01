@@ -46,6 +46,7 @@ from lib.edit_timeline.sources import (
     episode_sources,
     load_episode_script_units,
     load_episode_sources,
+    load_revision_sources,
     prepare_media,
 )
 from lib.edit_timeline.store import EditTimelineStore
@@ -156,6 +157,12 @@ def mechanical_content(sources: EpisodeSources) -> EditTimelineContent:
             for index, unit in enumerate(sources.script.units, start=1)
         )
     )
+
+
+def _edit_material_ids(content: EditTimelineContent, operations: Sequence[TimelineOperation]) -> set[str]:
+    return {ref.material_id for ref in references(content)} | {
+        mid for operation in operations if isinstance(mid := getattr(operation, "material_id", None), str)
+    }
 
 
 def _normalized_name(name: str) -> str:
@@ -431,14 +438,7 @@ class EditTimelineService:
                 return document, store.read_revision(document, revision)
 
         document, target = await asyncio.to_thread(load)
-        script = await asyncio.to_thread(load_episode_script_units, self._projects, project_name, document.episode)
-        sources = await load_episode_sources(
-            self._projects,
-            project_name,
-            script,
-            {c.unit_id for c in target.content.clips if c.unit_id},
-            material_ids={ref.material_id for ref in references(target.content)},
-        )
+        sources = await load_revision_sources(self._projects, project_name, document.episode, target)
 
         def commit() -> _Written:
             store = self._store(project_name)
@@ -524,9 +524,7 @@ class EditTimelineService:
         unit_ids |= {
             operation.unit_id for operation in operations if isinstance(operation, InsertClip) and operation.unit_id
         }
-        material_ids = {ref.material_id for ref in references(document.latest.content)} | {
-            mid for operation in operations if isinstance(mid := getattr(operation, "material_id", None), str)
-        }
+        material_ids = _edit_material_ids(document.latest.content, operations)
         sources = await load_episode_sources(self._projects, project_name, script, unit_ids, material_ids=material_ids)
         written, sources = await run_sync_transaction(
             self._edit_sync,
@@ -598,9 +596,7 @@ class EditTimelineService:
                 root = self._projects.get_project_path(project_name)
                 locks.enter_context(project_metadata_lock(root, journal=False))
                 script = load_episode_script_units(self._projects, project_name, document.episode)
-                material_ids = {ref.material_id for ref in references(latest.content)} | {
-                    mid for operation in operations if isinstance(mid := getattr(operation, "material_id", None), str)
-                }
+                material_ids = _edit_material_ids(latest.content, operations)
                 sources = episode_sources(self._projects, project_name, script, unit_ids, material_ids=material_ids)
             try:
                 applied = apply_operations(
@@ -646,14 +642,7 @@ class EditTimelineService:
     async def _readout(
         self, project_name: str, document: EditTimelineDocument, target: TimelineRevision
     ) -> EditTimelineReadout:
-        script = await asyncio.to_thread(load_episode_script_units, self._projects, project_name, document.episode)
-        sources = await load_episode_sources(
-            self._projects,
-            project_name,
-            script,
-            {clip.unit_id for clip in target.content.clips if clip.unit_id},
-            material_ids={ref.material_id for ref in references(target.content)},
-        )
+        sources = await load_revision_sources(self._projects, project_name, document.episode, target)
         return project_readout(document, target, sources)
 
 

@@ -14,10 +14,10 @@ from lib.backends.audio_backends.base import (
 )
 from lib.backends.voice_sources import PresetVoice
 from lib.billing.ledger import Ledger
-from lib.db.repositories.usage_repo import UsageRepository
 from lib.generation.media_generator import MediaGenerator
 from server.services.tasks.generation_tasks import voice_sample_resource_id
 from tests.fakes import write_backend_output
+from tests.integration.lib.generation.usage_support import only_record
 
 
 class SampleAudioBackend:
@@ -58,12 +58,7 @@ async def test_voice_sample_generation_records_long_resource_id(session_factory,
 
     assert await asyncio.to_thread(output.read_bytes) == b"sample-audio"
     assert version == 1
-    async with session_factory() as session:
-        repository = UsageRepository(session)
-        page = await repository.list_records()
-        assert page["total"] == 1
-        record = await repository.get_record(page["items"][0]["id"])
-    assert record is not None
+    record = await only_record(session_factory)
     assert record["status"] == "success"
     assert record["segment_id"] == sample_id
     assert record["task_id"] == task_id

@@ -75,10 +75,7 @@ async def test_dimension_clamping_and_multiples_of_8(tmp_path: Path, aspect: str
             )
         )
     body = request_json(post.calls.last.request)
-    w, h = body["width"], body["height"]
-    assert (w, h) == expected
-    assert w % 8 == 0
-    assert h % 8 == 0
+    assert (body["width"], body["height"]) == expected
 
 
 async def test_subject_reference_single_ref_multi_ref_limit_and_unreadable(tmp_path: Path):

@@ -13,7 +13,6 @@
 """
 
 import json
-import logging
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -21,12 +20,11 @@ import httpx2
 
 from lib.backends.artifact_download_guard import artifact_http_client
 from lib.backends.data_uri import image_to_data_uri as _image_to_data_uri
+from lib.backends.external_image_inputs import ExternalImageUrlSession
 from lib.backends.http_status_errors import InvalidProviderResponseError, raise_for_status_redacted
 from lib.backends.transport_layer import TransportLayer
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.infra.retry import BASE_RETRYABLE_ERRORS
-
-logger = logging.getLogger(__name__)
 
 VIDU_BASE_URL = "https://api.vidu.cn/ent/v2"
 
@@ -110,11 +108,16 @@ _DONE_STATE = "success"
 _FAILED_STATE = "failed"
 
 
-async def fetch_vidu_task(client: httpx2.AsyncClient, task_id: str) -> dict:
+async def fetch_vidu_task(
+    client: httpx2.AsyncClient, task_id: str, *, url_session: ExternalImageUrlSession | None = None
+) -> dict:
     """查询 Vidu 任务状态（GET /tasks/{id}/creations）。"""
     resp = await client.get(f"/tasks/{task_id}/creations")
     raise_for_status_redacted(resp)
-    return resp.json()
+    task = resp.json()
+    if url_session is not None and task.get("state") in (_DONE_STATE, _FAILED_STATE):
+        url_session.mark_settled()
+    return task
 
 
 def is_vidu_done(payload: dict) -> bool:

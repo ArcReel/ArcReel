@@ -35,9 +35,6 @@ function stageColumns(
   };
 }
 
-/**
- * 读取视口宽度与根字号后计算列宽方案。
- */
 export function useStudioLayout(location: StudioLocation, project?: ProjectData | null, inspectorDrawerOpen = false): StudioLayoutPlan {
   const desktopChrome = useWindowChrome();
   const sidebarPreference = useStudioStore((s) => s.sidebarPreference);

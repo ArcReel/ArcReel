@@ -38,7 +38,6 @@ export interface AssistantStreamController {
   getStatusCursor: () => StreamStatusCursor | null;
   acceptConfigRevision: (epoch: string | null, revision: number) => boolean;
   resetSessionTracking: () => void;
-  syncPendingQuestion: (question: PendingQuestion | null) => void;
   clearPendingInteractions: () => void;
   removeApproval: (id: string) => void;
 }
@@ -86,13 +85,9 @@ export function createAssistantStreamController(deps: {
   };
 
   const flushPendingDeltas = () => {
-    if (deltaFrame !== null) {
-      cancelFrame(deltaFrame);
-      deltaFrame = null;
-    }
-    if (pendingDeltas.length === 0) return;
     const batch = pendingDeltas;
-    pendingDeltas = [];
+    cancelPendingDeltas();
+    if (batch.length === 0) return;
     if (streamSessionId && store.getState().currentSessionId === streamSessionId) {
       store.getState().applyDeltas(batch);
     }
@@ -308,7 +303,6 @@ export function createAssistantStreamController(deps: {
       configRevision.reset();
       statusCursor = null;
     },
-    syncPendingQuestion,
     clearPendingInteractions,
     removeApproval,
   };

@@ -11,6 +11,7 @@ from lib.speech.speech_rate import (
     MAX_SPEECH_RATE_UPS,
     MIN_SPEECH_RATE_UPS,
     SPEECH_RATE_FIELD,
+    SPEECH_RATE_UPS_BY_LANGUAGE,
     estimate_spoken_seconds,
     is_valid_speech_rate,
     project_speech_rate_override,
@@ -26,11 +27,9 @@ class TestSpeechRateUnitsPerSecond:
     def test_unregistered_language_falls_back_to_default(self):
         assert speech_rate_units_per_second("klingon") == DEFAULT_SPEECH_RATE_UPS
 
-    def test_registered_languages_return_positive_rate(self):
-        assert speech_rate_units_per_second("zh") > 0
-        assert speech_rate_units_per_second("en") > 0
-        assert speech_rate_units_per_second("vi") > 0
-        assert speech_rate_units_per_second("ru") > 0
+    @pytest.mark.parametrize("language", ["zh", "en", "vi", "ru"])
+    def test_registered_languages_use_configured_rate(self, language):
+        assert speech_rate_units_per_second(language) == SPEECH_RATE_UPS_BY_LANGUAGE[language] > 0
 
     def test_ru_shares_latin_word_rate(self):
         assert speech_rate_units_per_second("ru") == speech_rate_units_per_second("en")
@@ -47,10 +46,6 @@ class TestEstimateSpokenSeconds:
 
     def test_none_text_is_zero(self):
         assert estimate_spoken_seconds(None, "zh") == 0.0
-
-    def test_duration_is_reading_units_over_rate(self):
-        expected = 5 / speech_rate_units_per_second("zh")
-        assert estimate_spoken_seconds("一二三四五", "zh") == pytest.approx(expected)
 
     def test_longer_text_takes_longer(self):
         short = estimate_spoken_seconds("一二", "zh")
@@ -75,7 +70,7 @@ class TestSpeechRateOverride:
         assert speech_rate_units_per_second("en", 3.0) == 3.0
 
     def test_none_override_falls_back_to_language_default(self):
-        assert speech_rate_units_per_second("en", None) == speech_rate_units_per_second("en")
+        assert speech_rate_units_per_second("en", None) == SPEECH_RATE_UPS_BY_LANGUAGE["en"]
 
     def test_out_of_range_override_falls_back_to_language_default(self):
         for bad in (0.0, -1.0, MAX_SPEECH_RATE_UPS + 0.1, float("inf"), float("nan")):

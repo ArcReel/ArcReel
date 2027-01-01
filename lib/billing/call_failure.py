@@ -156,7 +156,10 @@ def _retry_after_params(exc: BaseException) -> dict[str, Any]:
     raw = headers.get("Retry-After")
     if not isinstance(raw, str) or not raw.strip().isdigit():
         return {}
-    return {"retry_after_seconds": int(raw.strip())}
+    try:
+        return {"retry_after_seconds": int(raw.strip())}
+    except ValueError:
+        return {}
 
 
 def _http_status(exc: BaseException) -> int | None:
@@ -185,6 +188,9 @@ def _http_status_in_chain(exc: BaseException) -> int | None:
 
 
 def _provider_error_code(exc: BaseException) -> str | None:
-    """上游错误体的 ``code``（字符串形态）；没有或不是字符串返回 ``None``。"""
-    code = getattr(exc, "code", None)
-    return code if isinstance(code, str) else None
+    """上游 SDK 直接暴露 code，异步任务异常用 provider_code。"""
+    for attr in ("code", "provider_code"):
+        code = getattr(exc, attr, None)
+        if isinstance(code, str):
+            return code
+    return None

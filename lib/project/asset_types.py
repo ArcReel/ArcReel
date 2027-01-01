@@ -406,7 +406,8 @@ def resolve_asset_key(bucket: object, name: str) -> str | None:
     if not isinstance(bucket, dict):
         return None
     target = normalize_asset_name(name)
-    if target.isascii():
+    # K、希腊问号和希腊重音符分别会 NFC 归一成 K、分号和反引号；这些名字仍须倒序查找。
+    if target.isascii() and "K" not in target and ";" not in target and "`" not in target:
         return target if target in bucket else None
     for key in reversed(bucket):
         if not isinstance(key, str):

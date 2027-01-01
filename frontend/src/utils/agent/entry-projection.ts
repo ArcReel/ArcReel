@@ -240,16 +240,19 @@ export function createTimelineProjector(): TimelineProjector {
 
   function registerToolUse(fold: Fold, turn: InternalTurn, block: ContentBlock, id = block.id): void {
     if (!id) return;
-    if (!toolUseSites.has(id)) toolUseSites.set(id, { fold, turn, block });
-    const site = toolUseSites.get(id);
+    let site = toolUseSites.get(id);
+    if (!site) {
+      site = { fold, turn, block };
+      toolUseSites.set(id, site);
+    }
     const group = groups.get(id);
-    if (group && !group.anchor && site && !anchorCreatesCycle(site.fold, group.fold)) {
+    if (group && !group.anchor && !anchorCreatesCycle(site.fold, group.fold)) {
       group.anchor = site;
       pendingGroups.delete(group);
       touch(site.fold, site.turn);
     }
     const pending = pendingToolResults.get(id);
-    if (pending && pending.fold === fold && site && site.block === block) {
+    if (pending && pending.fold === fold && site.block === block) {
       pendingToolResults.delete(id);
       removePendingResultBlock(pending);
       applyToolResultToSite(site, pending.entry, pending.resultText);
@@ -295,6 +298,12 @@ export function createTimelineProjector(): TimelineProjector {
     return toolUseSites.has(toolId) ? toolId : entry.delegated_session_id ?? toolId;
   }
 
+  function readToolResult(fold: Fold, entry: TimelineEntry) {
+    const resultText = typeof entry.content === "string" ? entry.content : blocksText(entryBlocks(entry));
+    const hit = entry.tool_use_id ? toolUseSites.get(entry.tool_use_id) : undefined;
+    return { resultText, site: hit?.fold === fold ? hit : undefined };
+  }
+
   function appendOne(entry: TimelineEntry): void {
     const fold = entry.parent_tool_use_id ? groupFoldFor(subagentKey(entry.parent_tool_use_id, entry)) : main;
 
@@ -318,12 +327,7 @@ export function createTimelineProjector(): TimelineProjector {
     }
 
     if (entry.type === "tool_result") {
-      const resultText = typeof entry.content === "string" ? entry.content : blocksText(entryBlocks(entry));
-      let site: ToolUseSite | null = null;
-      if (entry.tool_use_id) {
-        const hit = toolUseSites.get(entry.tool_use_id);
-        if (hit && hit.fold === fold) site = hit;
-      }
+      const { resultText, site } = readToolResult(fold, entry);
       if (site) {
         applyToolResultToSite(site, entry, resultText);
       } else {
@@ -463,13 +467,8 @@ export function createTimelineProjector(): TimelineProjector {
       return;
     }
     if (entry.subtype === "question_answer") {
-      const resultText = typeof entry.content === "string" ? entry.content : blocksText(entryBlocks(entry));
+      const { resultText, site } = readToolResult(fold, entry);
       const answers = entry.answers ?? undefined;
-      let site: ToolUseSite | null = null;
-      if (entry.tool_use_id) {
-        const hit = toolUseSites.get(entry.tool_use_id);
-        if (hit && hit.fold === fold) site = hit;
-      }
       if (site) {
         site.block.result = resultText;
         site.block.is_error = Boolean(entry.is_error);
@@ -725,10 +724,6 @@ function advanceJsonBalance(prev: ToolJsonBalanceState, chunk: string): ToolJson
       depth += 1;
     } else if (code === 0x7d || code === 0x5d) {
       depth -= 1;
-      if (depth < 0) {
-        malformed = true;
-        break;
-      }
     }
   }
   return { depth, started, isObject, inString, escaped, malformed };
@@ -743,13 +738,13 @@ export function applyDraftDelta(
   draft: DraftMirror | null,
   payload: DraftDeltaPayload,
 ): DraftMirror {
-  const base: DraftMirror =
+  const base: DraftMirror & { toolJsonBalance: Record<number, ToolJsonBalanceState> } =
     draft && draft.message_id === payload.message_id
       ? {
           ...draft,
           content: [...draft.content],
           toolJson: { ...draft.toolJson },
-          toolJsonBalance: { ...(draft.toolJsonBalance ?? {}) },
+          toolJsonBalance: { ...draft.toolJsonBalance },
         }
       : {
           message_id: payload.message_id,
@@ -763,7 +758,7 @@ export function applyDraftDelta(
   if (payload.delta_type === "block_start") {
     base.content[index] = payload.block ? cloneBlock(payload.block) : { type: "text", text: "" };
     delete base.toolJson[index];
-    if (base.toolJsonBalance) delete base.toolJsonBalance[index];
+    delete base.toolJsonBalance[index];
     return base;
   }
 
@@ -789,7 +784,7 @@ export function applyDraftDelta(
         : { type: "tool_use" as const, id: undefined, name: "", input: {} };
     const prevRaw = base.toolJson[index] ?? "";
     const chunk = payload.partial_json ?? "";
-    const balanceMap = (base.toolJsonBalance ??= {});
+    const balanceMap = base.toolJsonBalance;
     const prevBalance =
       balanceMap[index] ?? (prevRaw.length > 0 ? advanceJsonBalance(emptyJsonBalance(), prevRaw) : emptyJsonBalance());
     const nextBalance = advanceJsonBalance(prevBalance, chunk);

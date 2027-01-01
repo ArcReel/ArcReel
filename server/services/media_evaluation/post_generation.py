@@ -23,7 +23,7 @@ from lib.infra.media_probe import probe_video_frame_times
 from lib.infra.path_safety import safe_join
 from lib.infra.subprocess_deadline import run_with_deadline
 from lib.material.materials import MaterialRecord, read_index
-from lib.material.work_files import hold_work_file
+from lib.material.work_files import ensure_work_file, hold_work_file
 from lib.project.asset_derivatives import derivative_asset_type_for_resource, derivative_task_type
 from lib.project.project_change_hints import emit_project_change_batch, project_change_source
 from lib.project.project_manager import get_project_manager
@@ -99,7 +99,19 @@ class SavedMedia:
             )
         return (self.material.generation_params or {}).get("evaluation") is not None
 
-    def snapshot(self, path: Path, caps: DecisionFacts) -> EvaluationGrounding:
+    async def snapshot(self, path: Path, caps: DecisionFacts) -> EvaluationGrounding:
+        source, grounding = await run_sync_transaction(self._snapshot_source, caps)
+        # 排队时历史版本可能已被淘汰。先登记租约，再取回该版本并复制。
+        with hold_work_file(source):
+            if self.material is None:
+                await ensure_work_file(self.root, source.relative_to(self.root).as_posix())
+            if self.task.media_type == "video":
+                await run_sync_transaction(shutil.copy2, source, path)
+            else:
+                await run_sync_transaction(shutil.copyfile, source, path)
+        return grounding
+
+    def _snapshot_source(self, caps: DecisionFacts) -> tuple[Path, EvaluationGrounding]:
         if self.material:
             source = safe_join(self.root, self.material.relative_path)
             params = self.material.generation_params or {}
@@ -115,12 +127,9 @@ class SavedMedia:
             source = vm.resolve_snapshot_path(self.root, self.kind, record["file"])
             limit = _reference_limit(caps, native_video=self.kind in _VIDEO and caps.video_input)
             grounding = self._video(vm, record, limit) if self.kind in _VIDEO else self._image(vm, record, limit)
-        with hold_work_file(source):
-            if self.task.media_type == "video":
-                shutil.copy2(source, path)
-                return replace(grounding, signal_cache_file=signal_cache_path(source))
-            shutil.copyfile(source, path)
-        return grounding
+        if self.task.media_type == "video":
+            grounding = replace(grounding, signal_cache_file=signal_cache_path(source))
+        return source, grounding
 
     def _image(self, vm: VersionManager, record: dict, limit: int) -> EvaluationGrounding:
         basis = record.get(IMAGE_ARTIFACT_BASIS_FIELD) or {}

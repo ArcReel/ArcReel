@@ -85,17 +85,16 @@ export function VersionButtons({ project, resource, id, info, compact }: Version
       setBusy(false);
     }
   };
-  const continueInMaterials = () => confirmLeave(() => {
-    if (!studio) return;
+  const continueInMaterials = studio && (() => confirmLeave(() => {
     const draft = historicalDraft(info, resource);
     useStudioStore.setState({ materialDraft: { project, draft } });
     studio.go({ ...studio.location, view: "materials", selection: null, review: undefined });
-  });
+  }));
   const size = compact ? "icon-sm" : "xs";
   return <>
     <Button size={size} variant="ghost" title={t("mat_save")} aria-label={t("mat_save") + " · v" + info.version}
       disabled={busy} onClick={() => void save()}><BookmarkPlus aria-hidden />{!compact && t("mat_save")}</Button>
-    {studio && <Button size={size} variant="ghost" title={t("candidate_continue")} aria-label={t("candidate_continue") + " · v" + info.version}
+    {continueInMaterials && <Button size={size} variant="ghost" title={t("candidate_continue")} aria-label={t("candidate_continue") + " · v" + info.version}
       className="h-auto min-h-7 whitespace-normal" onClick={continueInMaterials}>
       <FlaskConical aria-hidden />{!compact && t("candidate_continue")}</Button>}
   </>;

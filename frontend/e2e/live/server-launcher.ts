@@ -47,7 +47,6 @@ function buildIsolatedChildEnv(isolatedHome: string): NodeJS.ProcessEnv {
 
 export interface LiveServer {
   baseURL: string;
-  port: number;
 }
 
 async function waitForPortAndHealth(
@@ -74,7 +73,7 @@ async function waitForPortAndHealth(
         const resp = await fetch(`${baseURL}/health`, {
           signal: AbortSignal.timeout(HEALTH_FETCH_TIMEOUT_MS),
         });
-        if (resp.ok) return { port: boundPort, baseURL };
+        if (resp.ok) return { baseURL };
       } catch {
         // Server not accepting health requests yet.
       }

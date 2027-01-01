@@ -190,6 +190,8 @@ async def test_hot_switch_during_idle_usage_read_discards_old_snapshot(conversat
                 if event.message.get("type") == "runtime_status":
                     assert event.message["status"] == "completed"
                     break
+        else:
+            pytest.fail("Stream closed before the completed status")
     assert manager.get_context_usage_snapshot(sid) is None
     assert (await service.meta_store.get(sid)).context_usage is None
 
@@ -553,3 +555,31 @@ async def test_retried_delegation_after_restart_returns_original_result_per_pare
     assert await submit(sid) == original
     assert (await submit("second")).task_id != original.task_id
     assert len([s for s in driver.opened_specs if s.role == "general"]) == 2
+
+
+async def test_context_usage_retries_persistence_without_rebroadcast(conversation):
+    sid, first, service, _, factory = conversation
+    await change_db(
+        factory,
+        "CREATE TRIGGER fail_usage BEFORE UPDATE OF context_usage_json ON agent_sessions "
+        "BEGIN SELECT RAISE(ABORT, 'usage unavailable'); END",
+    )
+    frame = {"type": "assistant", "model": "demo-model", "usage": {"input_tokens": 42}}
+    async with service.session_manager.stream_messages(sid) as stream:
+        first.emit({**frame, "message_id": "one"})
+        await wait_message(stream, "context_usage")
+        await wait_message(stream, "log_entry")
+        assert (await service.meta_store.get(sid)).context_usage is None
+        await change_db(factory, "DROP TRIGGER fail_usage")
+        first.emit({**frame, "message_id": "two", "content": [{"type": "text", "text": "second"}]})
+        async with asyncio.timeout(5):
+            async for event in stream:
+                if isinstance(event, LiveMessage):
+                    assert event.message.get("type") != "context_usage"
+                    if event.message.get("type") == "log_entry":
+                        break
+            else:
+                pytest.fail("Stream closed before the second log entry")
+    snapshot = (await service.meta_store.get(sid)).context_usage
+    assert snapshot is not None
+    assert snapshot.used_tokens == 42

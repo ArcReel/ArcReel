@@ -13,11 +13,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.config.service import ConfigService
-from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.project.project_manager import ProjectManager
 from tests.factories import comfyui_endpoint_definition, custom_endpoint_definition
 from tests.fakes import use_project_manager
 from tests.http_capture import capture_http, only_request
+from tests.integration.server.routers.providers.support import store_endpoint
 
 
 class TestCreateProvider:
@@ -219,6 +219,9 @@ class TestDeleteProviderCleansGlobalSettings:
         await svc.set_setting("default_text_backend", f"custom-{pid}/gpt-4o")
         await svc.set_setting("default_image_backend", f"custom-{pid}/dall-e-3")
         await svc.set_setting("default_audio_backend", f"custom-{pid}/tts-1")
+        await svc.set_setting("default_video_backend_i2v", f"custom-{pid}/video")
+        await svc.set_setting("default_video_backend_r2v", f"custom-{pid}/video")
+        await svc.set_setting("default_decision_backend", f"custom-{pid}/decision")
         await svc.set_setting("default_video_backend", "gemini-aistudio/veo-3")
         await db_session.commit()
 
@@ -228,6 +231,9 @@ class TestDeleteProviderCleansGlobalSettings:
         assert await svc.get_setting("default_text_backend", "") == f"custom-{pid}/gpt-4o"
         assert await svc.get_setting("default_image_backend", "") == ""
         assert await svc.get_setting("default_audio_backend", "") == ""
+        assert await svc.get_setting("default_video_backend_i2v", "") == ""
+        assert await svc.get_setting("default_video_backend_r2v", "") == ""
+        assert await svc.get_setting("default_decision_backend", "") == ""
         assert await svc.get_setting("default_video_backend", "") == "gemini-aistudio/veo-3"
 
 
@@ -248,6 +254,8 @@ class TestDeleteProviderCleansProjectRefs:
                 "text_backend_complex": f"{prefix}gpt-4o",
                 "default_text_backend": f"{prefix}gpt-4o-mini",
                 "video_backend": f"{prefix}sora-2",
+                "video_provider_i2v": f"{prefix}sora-2",
+                "video_provider_r2v": f"{prefix}sora-2",
                 "audio_backend": f"{prefix}tts-1",
                 "image_provider_t2i": "gemini-aistudio/gemini-3.1-flash-image-preview",
             }
@@ -262,6 +270,8 @@ class TestDeleteProviderCleansProjectRefs:
         assert reloaded["text_backend_complex"] == f"{prefix}gpt-4o"
         assert reloaded["default_text_backend"] == f"{prefix}gpt-4o-mini"
         assert "video_backend" not in reloaded
+        assert "video_provider_i2v" not in reloaded
+        assert "video_provider_r2v" not in reloaded
         assert "audio_backend" not in reloaded
         assert reloaded["image_provider_t2i"].startswith("gemini-aistudio/")
         assert reloaded["title"] == "Test"
@@ -295,7 +305,6 @@ class TestDuplicateDefaultRejected:
     """不同 media_type 各设一个默认允许；同 media_type 冲突由下方参数化契约统一覆盖。"""
 
     def test_single_default_per_type_allowed(self, provider_client: TestClient):
-        """不同 media_type 各一个 default，期望 201 成功。"""
         resp = provider_client.post(
             "/api/v1/custom-providers",
             json={
@@ -334,6 +343,19 @@ class TestDuplicateDefaultRejected:
         assert video["resolutions"] == ["720p", "1080p"]
 
 
+def _default_models(endpoints: list[str]) -> list[dict[str, Any]]:
+    return [
+        {
+            "model_id": f"m{i}",
+            "display_name": f"m{i}",
+            "endpoint": ep,
+            "is_default": True,
+            "is_enabled": True,
+        }
+        for i, ep in enumerate(endpoints, start=1)
+    ]
+
+
 def test_split_image_endpoints_may_both_be_default(provider_client):
     """同 provider 内 -generations 与 -edits 两条都设默认 → 允许（capability 不交叠）。"""
     payload = {
@@ -341,41 +363,12 @@ def test_split_image_endpoints_may_both_be_default(provider_client):
         "discovery_format": "openai",
         "base_url": "https://x",
         "api_key": "k",
-        "models": [
-            {
-                "model_id": "m1",
-                "display_name": "m1",
-                "endpoint": "openai-images-generations",
-                "is_default": True,
-                "is_enabled": True,
-            },
-            {
-                "model_id": "m2",
-                "display_name": "m2",
-                "endpoint": "openai-images-edits",
-                "is_default": True,
-                "is_enabled": True,
-            },
-        ],
+        "models": _default_models(["openai-images-generations", "openai-images-edits"]),
     }
     resp = provider_client.post("/api/v1/custom-providers", json=payload)
     assert resp.status_code == 201, resp.text
     defaults = {model["model_id"]: model["is_default"] for model in resp.json()["models"]}
     assert defaults == {"m1": True, "m2": True}
-
-
-async def _store_custom_endpoint(session_factory, definition: dict[str, Any], *, media_type: str) -> str:
-    defn = {**definition, "media_type": media_type}
-    async with session_factory() as session:
-        row = await CustomEndpointRepository(session).create(
-            definition=defn,
-            kind=str(defn["kind"]),
-            schema_version=str(defn["schema_version"]),
-            media_type=media_type,
-            display_name=str(defn["meta"]["name"]),
-        )
-        await session.commit()
-        return f"ce-{row.id}"
 
 
 def _comfyui_image_definition(*, reference_slots: int) -> dict[str, Any]:
@@ -394,16 +387,7 @@ def _post_default_models(client: TestClient, endpoints: list[str], *, discovery_
         "discovery_format": discovery_format,
         "base_url": "https://relay.example.com/v1",
         "api_key": "sk-test",
-        "models": [
-            {
-                "model_id": f"m{i}",
-                "display_name": f"m{i}",
-                "endpoint": ep,
-                "is_default": True,
-                "is_enabled": True,
-            }
-            for i, ep in enumerate(endpoints, start=1)
-        ],
+        "models": _default_models(endpoints),
     }
     return client.post("/api/v1/custom-providers", json=payload)
 
@@ -435,15 +419,9 @@ def test_builtin_endpoint_conflicting_defaults_return_422_and_persist_nothing(
 async def test_custom_endpoint_default_uniqueness_uses_resolved_media_type(
     provider_client: TestClient, custom_providers_app_session_factory
 ):
-    audio_a = await _store_custom_endpoint(
-        custom_providers_app_session_factory, custom_endpoint_definition(), media_type="audio"
-    )
-    audio_b = await _store_custom_endpoint(
-        custom_providers_app_session_factory, custom_endpoint_definition(), media_type="audio"
-    )
-    video_c = await _store_custom_endpoint(
-        custom_providers_app_session_factory, custom_endpoint_definition(), media_type="video"
-    )
+    audio_a = await store_endpoint(custom_providers_app_session_factory, custom_endpoint_definition(media_type="audio"))
+    audio_b = await store_endpoint(custom_providers_app_session_factory, custom_endpoint_definition(media_type="audio"))
+    video_c = await store_endpoint(custom_providers_app_session_factory, custom_endpoint_definition(media_type="video"))
 
     same_lane = _post_default_models(provider_client, [audio_a, audio_b])
     assert same_lane.status_code == 422, same_lane.text
@@ -457,12 +435,8 @@ async def test_custom_endpoint_default_uniqueness_uses_resolved_media_type(
 async def test_custom_image_endpoint_without_capabilities_allows_one_default_but_rejects_two(
     provider_client: TestClient, custom_providers_app_session_factory
 ):
-    img_a = await _store_custom_endpoint(
-        custom_providers_app_session_factory, custom_endpoint_definition(), media_type="image"
-    )
-    img_b = await _store_custom_endpoint(
-        custom_providers_app_session_factory, custom_endpoint_definition(), media_type="image"
-    )
+    img_a = await store_endpoint(custom_providers_app_session_factory, custom_endpoint_definition(media_type="image"))
+    img_b = await store_endpoint(custom_providers_app_session_factory, custom_endpoint_definition(media_type="image"))
 
     two = _post_default_models(provider_client, [img_a, img_b])
     assert two.status_code == 422, two.text
@@ -476,15 +450,9 @@ async def test_custom_image_endpoint_without_capabilities_allows_one_default_but
 async def test_comfyui_image_endpoint_defaults_separate_by_t2i_and_i2i_capabilities(
     provider_client: TestClient, custom_providers_app_session_factory
 ):
-    t2i_a = await _store_custom_endpoint(
-        custom_providers_app_session_factory, _comfyui_image_definition(reference_slots=0), media_type="image"
-    )
-    t2i_b = await _store_custom_endpoint(
-        custom_providers_app_session_factory, _comfyui_image_definition(reference_slots=0), media_type="image"
-    )
-    i2i = await _store_custom_endpoint(
-        custom_providers_app_session_factory, _comfyui_image_definition(reference_slots=1), media_type="image"
-    )
+    t2i_a = await store_endpoint(custom_providers_app_session_factory, _comfyui_image_definition(reference_slots=0))
+    t2i_b = await store_endpoint(custom_providers_app_session_factory, _comfyui_image_definition(reference_slots=0))
+    i2i = await store_endpoint(custom_providers_app_session_factory, _comfyui_image_definition(reference_slots=1))
 
     both_t2i = _post_default_models(provider_client, [t2i_a, t2i_b], discovery_format="comfyui")
     assert both_t2i.status_code == 422, both_t2i.text
@@ -514,6 +482,8 @@ class TestProviderSecretReadback:
         resp = provider_client.get(f"/api/v1/custom-providers/{provider_id}/credentials")
         assert resp.status_code in (404, 405)
         detail = provider_client.get(f"/api/v1/custom-providers/{provider_id}")
+        assert detail.status_code == 200
+        assert detail.json()["id"] == provider_id
         assert "sk-secret" not in detail.text
 
 
@@ -635,3 +605,10 @@ def test_configuration_events_follow_entry_point_and_saved_models(provider_clien
 
     monkeypatch.setattr(telemetry, "provider_host", fail)
     assert provider_client.patch(url, json={"api_key": "new_key"}).status_code == 200
+
+
+def test_duplicate_disabled_empty_model_ids_rejected(provider_client):
+    model = {"model_id": "", "display_name": "Draft", "endpoint": "openai-chat", "is_enabled": False}
+    response = provider_client.post("/api/v1/custom-providers", json={**_PROVIDER_PAYLOAD, "models": [model, model]})
+    assert response.status_code == 422
+    assert provider_client.get("/api/v1/custom-providers").json() == {"providers": []}

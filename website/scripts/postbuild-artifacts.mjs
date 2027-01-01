@@ -66,8 +66,11 @@ export function cleanMarkdownForAgent(raw, options = {}) {
     while (prose.has(i)) i++;
     const chunk = convertCards(lines.slice(start, i).join("\n"), prefix);
     for (let line of chunk.split("\n")) {
-      if (/^ {0,3}#{1,6}\s+/.test(line)) line = line.replace(/\s*\{#[^}]+\}\s*$/, "");
-      if (!output.length && (!line.trim() || line === "# " + title)) continue;
+      const heading = /^( {0,3}#{1,6}\s+.*?)\s*\{#([a-z0-9-]+)\}\s*$/.exec(line);
+      if (heading) line = heading[1];
+      const skip = !output.length && (!line.trim() || line === "# " + title);
+      if (heading) emit('<a id="' + heading[2] + '"></a>');
+      if (skip) continue;
       line = rewriteLinks(line, base, prefix, mirrors);
       const open = /^\s*:::(danger|warning|caution|tip|info|note)\b(.*)$/.exec(line);
       if (open) {

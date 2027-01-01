@@ -102,6 +102,12 @@ def _routes(
         yield submit, poll, download
 
 
+def _mount_success(submit: HttpMockRoute, poll: HttpMockRoute, download: HttpMockRoute) -> None:
+    submit.mock(return_value=_submitted())
+    poll.mock(return_value=_succeeded())
+    download.respond(content=_IMAGE_BYTES)
+
+
 class TestConstructionAndCapabilities:
     @pytest.mark.parametrize(
         ("configured", "expected_base"),
@@ -147,9 +153,7 @@ class TestConstructionAndCapabilities:
 class TestPayloadAndValidation:
     async def test_text_to_image_payload_uses_contents_and_single_settings(self, tmp_path: Path):
         with _routes() as (submit, poll, download):
-            submit.mock(return_value=_submitted())
-            poll.mock(return_value=_succeeded())
-            download.mock(return_value=httpx2.Response(200, content=_IMAGE_BYTES))
+            _mount_success(submit, poll, download)
 
             await _backend().generate(_request(tmp_path, image_size="4K", aspect_ratio="3:4"))
 
@@ -168,9 +172,7 @@ class TestPayloadAndValidation:
     async def test_amphibious_alias_sends_api_model_name_in_path(self, tmp_path: Path):
         backend = _backend(model="kling-4.0-image", api_model_name="kling-4.0")
         with _routes(model="kling-4.0") as (submit, poll, download):
-            submit.mock(return_value=_submitted())
-            poll.mock(return_value=_succeeded())
-            download.mock(return_value=httpx2.Response(200, content=_IMAGE_BYTES))
+            _mount_success(submit, poll, download)
 
             result = await backend.generate(_request(tmp_path))
 
@@ -198,9 +200,7 @@ class TestPayloadAndValidation:
     async def test_multi_reference_preserves_order_unique_ids_and_pure_base64(self, tmp_path: Path):
         refs = _refs(tmp_path, 10)
         with _routes() as (submit, poll, download):
-            submit.mock(return_value=_submitted())
-            poll.mock(return_value=_succeeded())
-            download.mock(return_value=httpx2.Response(200, content=_IMAGE_BYTES))
+            _mount_success(submit, poll, download)
 
             await _backend().generate(_request(tmp_path, reference_images=refs, image_size="8K"))
 
@@ -214,7 +214,6 @@ class TestPayloadAndValidation:
         assert [item["url"] for item in ref_items] == [
             base64.b64encode(image_bytes(index + 1)).decode("ascii") for index in range(len(refs))
         ]
-        assert all(not item["url"].startswith("data:") for item in ref_items)
         assert payload["settings"]["resolution"] == "8k"
 
     async def test_eleven_references_rejected_before_http_even_with_override(self, tmp_path: Path):
@@ -248,9 +247,7 @@ class TestPayloadAndValidation:
                 download,
             ),
         ):
-            submit.mock(return_value=_submitted())
-            poll.mock(return_value=_succeeded())
-            download.mock(return_value=httpx2.Response(200, content=_IMAGE_BYTES))
+            _mount_success(submit, poll, download)
 
             await _backend().generate(_request(tmp_path, prompt=secret_prompt, reference_images=refs))
 

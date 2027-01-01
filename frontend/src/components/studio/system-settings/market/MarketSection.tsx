@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useLocation, useSearch } from "wouter";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
@@ -106,12 +106,14 @@ export function MarketSection() {
   }, [pushToast, t]);
 
   const sourcesKey = entriesKey(sources);
+  const restoreLoadedProject = useEffectEvent(() => setProject(loadedProject));
   useEffect(() => {
     if (!sourcesLoaded) return;
     const controller = new AbortController();
     API.listMarketEntries({ type: "all", project, signal: controller.signal })
       .then((response) => {
         if (!controller.signal.aborted) {
+          setEntriesFailed(false);
           setLoadedProject(project);
           setEntries(response.entries);
         }
@@ -119,6 +121,7 @@ export function MarketSection() {
       .catch((err: unknown) => {
         if (!controller.signal.aborted) {
           setEntriesFailed(true);
+          restoreLoadedProject();
           pushToast(t("market_action_failed", { message: errMsg(err) }), "error");
         }
       });

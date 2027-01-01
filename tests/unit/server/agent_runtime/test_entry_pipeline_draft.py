@@ -9,18 +9,12 @@ import server.agent_runtime.entry_pipeline as entry_pipeline
 from server.agent_runtime.entry_pipeline import DraftAccumulator
 
 
-def _msg_start(message_id: str, parent_tool_use_id: str | None = None) -> dict[str, Any]:
-    msg: dict[str, Any] = {"event": {"type": "message_start", "message": {"id": message_id}}}
-    if parent_tool_use_id is not None:
-        msg["parent_tool_use_id"] = parent_tool_use_id
-    return msg
+def _msg_start(message_id: str) -> dict[str, Any]:
+    return {"event": {"type": "message_start", "message": {"id": message_id}}}
 
 
-def _block_start(index: int, content_block: dict[str, Any], parent_tool_use_id: str | None = None) -> dict[str, Any]:
-    msg: dict[str, Any] = {"event": {"type": "content_block_start", "index": index, "content_block": content_block}}
-    if parent_tool_use_id is not None:
-        msg["parent_tool_use_id"] = parent_tool_use_id
-    return msg
+def _block_start(index: int, content_block: dict[str, Any]) -> dict[str, Any]:
+    return {"event": {"type": "content_block_start", "index": index, "content_block": content_block}}
 
 
 def _text_delta(index: int, text: str) -> dict[str, Any]:
@@ -70,7 +64,6 @@ def test_draft_accumulator_never_calls_json_loads_during_streaming(monkeypatch: 
         assert delta is not None
         assert delta["delta_type"] == "input_json_delta"
 
-    # Zero json.loads during streaming!
     assert calls == 0
 
     snap1 = acc.snapshot()
@@ -128,7 +121,6 @@ def test_draft_accumulator_snapshot_midstream_complete_malformed_and_reconnect(m
     assert again is not None
     assert again["content"][2]["input"]["ok"] is True
 
-    # Clearing resets everything cleanly.
     assert acc.clear_for_message("wrong-id") is False
     assert acc.clear_for_message("msg-2") is True
     assert acc.snapshot() is None

@@ -122,6 +122,21 @@ async def test_list_projects_does_not_persist_readonly_migrations(tmp_path: Path
     assert project_file.read_bytes() == before
 
 
+async def _assert_cancellation_waits_for_write(
+    task: asyncio.Task, started: threading.Event, release: threading.Event
+) -> None:
+    try:
+        assert await asyncio.to_thread(started.wait, 10)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+    finally:
+        release.set()
+        results = await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=10)
+
+    assert isinstance(results[0], asyncio.CancelledError)
+
+
 async def test_upload_source_settles_write_before_propagating_cancellation(tmp_path: Path) -> None:
     started = threading.Event()
     release = threading.Event()
@@ -153,16 +168,7 @@ async def test_upload_source_settles_write_before_propagating_cancellation(tmp_p
             services,
         )
     )
-    try:
-        assert await asyncio.to_thread(started.wait, 10)
-        task.cancel()
-        await asyncio.sleep(0)
-        assert not task.done()
-    finally:
-        release.set()
-        task_results = await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=10)
-
-    assert isinstance(task_results[0], asyncio.CancelledError)
+    await _assert_cancellation_waits_for_write(task, started, release)
     assert finished.is_set()
     assert (projects.get_project_path("demo") / "source" / "novel.txt").read_text() == "hello"
 
@@ -263,16 +269,7 @@ async def test_rename_asset_settles_real_write_before_propagating_cancellation(
             services,
         )
     )
-    try:
-        assert await asyncio.to_thread(started.wait, 10)
-        task.cancel()
-        await asyncio.sleep(0)
-        assert not task.done()
-    finally:
-        release.set()
-        results = await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=10)
-
-    assert isinstance(results[0], asyncio.CancelledError)
+    await _assert_cancellation_waits_for_write(task, started, release)
     chars = pm.load_project("demo")["characters"]
     assert "Alicia" in chars
     assert "Alice" not in chars
@@ -307,14 +304,5 @@ async def test_retry_project_migration_settles_real_clear_before_propagating_can
 
     monkeypatch.setattr(runner_module, "clear_migration_failure", _pausing_clear)
     task = asyncio.create_task(retry_project_migration(ToolRequest(NoArguments()), scope, caller, services))
-    try:
-        assert await asyncio.to_thread(started.wait, 10)
-        task.cancel()
-        await asyncio.sleep(0)
-        assert not task.done()
-    finally:
-        release.set()
-        results = await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=10)
-
-    assert isinstance(results[0], asyncio.CancelledError)
+    await _assert_cancellation_waits_for_write(task, started, release)
     assert load_migration_failure(project_dir) is None

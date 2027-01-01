@@ -206,7 +206,6 @@ class CapacityTable:
                 "image": image_max,
                 "video": video_max,
                 "audio": audio_max,
-                RENDER_MEDIA_TYPE: RENDER_LANE_CONCURRENCY,
             },
         )
 
@@ -266,7 +265,6 @@ class CapacityTable:
                 "image": default_image,
                 "video": default_video,
                 "audio": default_audio,
-                RENDER_MEDIA_TYPE: RENDER_LANE_CONCURRENCY,
             },
         )
 
@@ -275,8 +273,8 @@ class CapacityTable:
 class _Occupant:
     """一条占用：执行体 + phase 标志。
 
-    ``pending=True`` 仅由 video 的 sem-throttled dispatcher 在 sub-task 排队期产生；
-    image / audio 无 sem dispatcher（audio 后端同步），一律 ``pending=False``。promote
+    ``pending=True`` 仅由视频续跑 dispatcher 在 sub-task 排队期产生；
+    image / audio 无续跑 dispatcher（audio 后端同步），一律 ``pending=False``。promote
     只翻这个标志（天然原子），避免"两层容器间瞬时既不在 pending 也不在 inflight"的窗口。
     """
 
@@ -314,7 +312,7 @@ class SlotTable:
         self._slots.setdefault((provider, media), {})[task_id] = _Occupant(task=task, pending=pending)
 
     def promote(self, provider: str, media: str, task_id: str) -> None:
-        """PENDING→INFLIGHT：sem.acquire 成功后调用，只翻 ``pending`` 标志。
+        """PENDING→INFLIGHT：取得容量后调用，只翻 ``pending`` 标志。
 
         占用对象已是同一 sub-task（``asyncio.current_task()`` 即登记时的 task），
         无需替换 task。不存在则 no-op。
@@ -337,10 +335,12 @@ class SlotTable:
 
     def has_room(self, provider: str, media: str, capacity: int) -> bool:
         """``capacity>0`` 且 占用数（含 pending）< capacity。"""
-        if capacity <= 0:
-            return False
-        bucket = self._slots.get((provider, media))
-        return (0 if bucket is None else len(bucket)) < capacity
+        return self.occupied(provider, media) < capacity
+
+    def inflight(self, provider: str, media: str) -> list[asyncio.Future[Any]]:
+        """同一桶中已经开始且尚未结束的执行体，含常规生成和续跑。"""
+        bucket = self._slots.get((provider, media), {})
+        return [occ.task for occ in bucket.values() if not occ.pending and not occ.task.done()]
 
     def occupied(self, provider: str, media: str) -> int:
         """当前占用数（含 pending）。"""

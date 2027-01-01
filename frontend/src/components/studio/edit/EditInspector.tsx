@@ -341,7 +341,10 @@ function ClipFields({ clip, session }: { clip: EditClip; session: EditSession })
   const last = index === readout.clips.length - 1;
   const transition = clip.transition_to_next;
   const legacy = transition && !(EDIT_TRANSITIONS as readonly string[]).includes(transition.type) ? transition.type : null;
-  const choices = ["none", ...EDIT_TRANSITIONS, ...(legacy ? [legacy] : [])];
+  const choices = ["none", ...EDIT_TRANSITIONS, ...(legacy ? [legacy] : [])].map((value) => ({
+    value,
+    label: value === "none" ? t("edit_view_transition_none") : t(`edit_transition_${value}`, { defaultValue: value }),
+  }));
   const carrier = readout.clips.find((item) => item.unit_id === clip.unit_id && item.carries_narration);
   const setTrim = (source_in: number, source_out: number) => ({
     summary: t("edit_summary_trim", { clip: name, in: formatSeconds(source_in), out: formatSeconds(source_out) }),
@@ -433,7 +436,7 @@ function ClipFields({ clip, session }: { clip: EditClip; session: EditSession })
               value={transition?.type ?? "none"}
               disabled={!canEdit}
               onValueChange={(type) => {
-                if (!type || type === (transition?.type ?? "none") || type === legacy) return;
+                if (!type || type === (transition?.type ?? "none")) return;
                 commit(t("edit_summary_transition", { clip: name }), [
                   {
                     op: "set_transition",
@@ -442,15 +445,15 @@ function ClipFields({ clip, session }: { clip: EditClip; session: EditSession })
                   },
                 ]);
               }}
-              items={choices.map((value) => ({ value, label: value === "none" ? t("edit_view_transition_none") : t(`edit_transition_${value}`, { defaultValue: value }) }))}
+              items={choices}
             >
               <SelectTrigger aria-label={t("edit_view_field_transition")} className="w-auto min-w-0 flex-1">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {choices.map((value) => (
+                {choices.map(({ value, label }) => (
                   <SelectItem key={value} value={value} disabled={value === legacy}>
-                    {value === "none" ? t("edit_view_transition_none") : t(`edit_transition_${value}`, { defaultValue: value })}
+                    {label}
                   </SelectItem>
                 ))}
               </SelectContent>

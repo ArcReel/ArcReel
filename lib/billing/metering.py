@@ -236,12 +236,10 @@ def price_requests(
 
     参数含义同 :func:`price_usage`。
     """
-    costs = [
-        price_usage(table, usage, multiplier=multiplier, entry_found=entry_found, estimate=estimate)
-        for usage in requests
-    ] or [price_usage(table, Usage(), multiplier=multiplier, entry_found=entry_found, estimate=estimate)]
-    for cost in costs:
+    priced: list[Priced] = []
+    for usage in requests or (Usage(),):
+        cost = price_usage(table, usage, multiplier=multiplier, entry_found=entry_found, estimate=estimate)
         if isinstance(cost, Unpriced):
             return cost
-    priced = [cost for cost in costs if isinstance(cost, Priced)]
+        priced.append(cost)
     return Priced(sum(cost.amount for cost in priced), priced[0].currency)

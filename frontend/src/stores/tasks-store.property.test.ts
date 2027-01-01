@@ -6,7 +6,7 @@ import { commandLimits, propertyParameters, propertyTimeout } from "@/test/prope
 import { defaultTaskStats, isResourceBusy, useTasksStore } from "./tasks-store";
 
 const state = useTasksStore.getState;
-const running = makeTask({ task_type: "voice_sample", media_type: "audio", status: "running" });
+const running = { ...makeTask({ task_type: "voice_sample", media_type: "audio", status: "running" }), project_name: "proj" };
 const terminalFor = (sameTimestamp: boolean) => ({
   ...running,
   status: "succeeded" as const,
@@ -61,7 +61,7 @@ it("keeps a settled task released across stale active, recent and tracked snapsh
     state().setRefreshScope(null);
     state().setRefreshScope({ projectName: running.project_name });
     state().retainTask(running.project_name, running.task_id);
-    state().beginOptimisticActive(running.project_name, "voice_sample", running.resource_id, running.task_type)
+    state().beginOptimisticActive(running.project_name, "voice_sample", running.resource_id)
       .settle([running.task_id]);
     try {
       await fc.asyncModelRun(() => ({ model: { settled: false }, real: state }), commands);

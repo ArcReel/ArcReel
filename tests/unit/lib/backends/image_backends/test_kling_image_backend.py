@@ -145,7 +145,7 @@ class TestGenerateWireAndLifecycle:
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ):
         refs = [_ref(tmp_path, f"r{i}.png") for i in range(12)]
-        first_b64 = base64.b64encode((tmp_path / "r0.png").read_bytes()).decode()
+        expected = [base64.b64encode((tmp_path / f"r{i}.png").read_bytes()).decode() for i in range(12)]
         secret_prompt = "secret-hero-prompt-never-log"
         backend = _jwt_backend()
         assert await backend.reference_image_limit() is None
@@ -155,10 +155,8 @@ class TestGenerateWireAndLifecycle:
             await backend.generate(_request(tmp_path, prompt=secret_prompt, reference_images=refs))
             payload = request_json(only_request(routes.submit))
 
-        assert isinstance(payload["image"], list)
-        assert len(payload["image"]) == 12
-        assert all(isinstance(u, str) and u and not u.startswith("data:") for u in payload["image"])
-        assert first_b64 not in caplog.text
+        assert payload["image"] == expected
+        assert all(encoded not in caplog.text for encoded in expected)
         assert secret_prompt not in caplog.text
         assert "'reference_count': 12" in caplog.text
         assert f"'prompt_len': {len(secret_prompt)}" in caplog.text

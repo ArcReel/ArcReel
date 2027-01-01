@@ -550,35 +550,18 @@ def check_user_added_overrides(
     media_type = view.model.media_type
     if not overrides:
         return None
-    if media_type in ("video", "image"):
+    if media_type in ("video", "image", "text"):
         try:
             if media_type == "video":
                 snapshot = builtin_video_snapshot_from_view(
                     provider_id, model_id, view, endpoint=endpoint, overrides={}, always_bill_audio=False
                 )
-            else:
+            elif media_type == "image":
                 snapshot = builtin_image_snapshot_from_view(
                     provider_id, model_id, view, endpoint=endpoint, overrides={}
                 )
-        except ValueError as exc:
-            raise OverrideRejected(
-                "capability_override_not_applicable",
-                model_id=model_id,
-                endpoint=endpoint or provider_id,
-                media_type=media_type,
-                capability=str(exc),
-            ) from exc
-        return validate_snapshot_overrides(
-            snapshot,
-            overrides,
-            model_id=model_id,
-            endpoint=endpoint or provider_id,
-            carried=carried,
-            explicit=explicit,
-        )
-    if media_type == "text":
-        try:
-            snapshot = builtin_text_snapshot_from_view(provider_id, model_id, view, endpoint=endpoint, overrides={})
+            else:
+                snapshot = builtin_text_snapshot_from_view(provider_id, model_id, view, endpoint=endpoint, overrides={})
         except ValueError as exc:
             raise OverrideRejected(
                 "capability_override_not_applicable",

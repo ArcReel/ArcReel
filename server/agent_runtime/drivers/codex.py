@@ -24,9 +24,6 @@ from lib.agent.permissions import (
     PermissionMode,
     resolve_effective_permission_mode,
 )
-from lib.agent.pricing import UpstreamApiBinding
-from lib.agent.protocols import validate_state_namespace
-from lib.db.models.agent import Agent
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.mcp_registry.models import RESERVED_MCP_SERVER_NAMES
@@ -40,19 +37,20 @@ from server.agent_runtime.driver import (
     EngineConnectionError,
     EngineError,
     EngineInputNotSentError,
-    EngineProcessError,
     EngineSessionSpec,
     InputReceipt,
     OAuthLoginStart,
 )
 from server.agent_runtime.drivers.base import (
     CLI_STDOUT_BUFFER_LIMIT,
+    CliStateHome,
     OAuthDriverBase,
     OAuthLoginProcess,
     SubprocessSessionHandleBase,
     cancel_and_drain_tasks,
     close_subprocess_stdin,
     fail_pending_futures,
+    has_unresolved_http_config,
     iter_json_object_lines,
     probe_cli_version,
     shutdown_subprocess,
@@ -61,11 +59,11 @@ from server.agent_runtime.drivers.base import (
 )
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.oauth_callback import forward_callback
-from server.agent_runtime.process_env import build_agent_cli_env
 from server.agent_runtime.slash_commands import is_non_steerable_command, parse_compact_command, translate_skill_command
 
 logger = logging.getLogger(__name__)
 
+_TOOL_ITEM_TYPES = {"commandExecution", "fileChange", "mcpToolCall", "webSearch", "dynamicToolCall"}
 _RPC_TIMEOUT_S = 60.0
 _PROBE_TIMEOUT_S = 15.0
 _DEVICE_CODE_UNAVAILABLE = re.compile(
@@ -198,40 +196,7 @@ def _require_codex_cli_path(
     return path
 
 
-def _oauth_codex_home(state_dir: str | None) -> Path | None:
-    configured = (state_dir or "").strip()
-    if not configured:
-        return None
-    path = Path(configured).expanduser().resolve()
-    return None if path == (Path.home() / ".codex").resolve() else path
-
-
-def _api_codex_home(state_namespace: str, data_root: Path) -> Path:
-    safe_ns = validate_state_namespace(state_namespace)
-    expected = data_root.resolve() / "runtime" / "codex-api-state" / safe_ns
-    if expected.resolve() != expected or expected.is_relative_to((Path.home() / ".codex").resolve()):
-        raise ValueError("The Codex API state directory is outside managed storage")
-    return expected
-
-
-def _session_codex_home(
-    connection: Agent | None,
-    api_binding: UpstreamApiBinding | None,
-    data_root: Path,
-) -> Path | None:
-    if api_binding is not None:
-        return _api_codex_home(api_binding.state_namespace, data_root)
-    return _oauth_codex_home(connection.state_dir if connection else None)
-
-
-def _codex_env(codex_home: Path | None, overrides: Mapping[str, str] | None = None) -> dict[str, str]:
-    env = build_agent_cli_env()
-    if overrides:
-        env.update(overrides)
-    env.pop("CODEX_HOME", None)
-    if codex_home is not None:
-        env["CODEX_HOME"] = str(codex_home)
-    return env
+CODEX_STATE = CliStateHome(engine="Codex", env_key="CODEX_HOME")
 
 
 def _normalize_openai_responses_base_url(raw: str) -> str:
@@ -307,7 +272,10 @@ def _format_unix_reset(ts: Any) -> str | None:
         return None
     if ts <= 0:
         return None
-    return datetime.fromtimestamp(float(ts), tz=UTC).isoformat()
+    try:
+        return datetime.fromtimestamp(ts, tz=UTC).isoformat()
+    except OverflowError, OSError, ValueError:
+        return None
 
 
 def _parse_codex_rate_limits(payload: Mapping[str, Any] | None) -> list[AccountLimitWindow]:
@@ -317,7 +285,7 @@ def _parse_codex_rate_limits(payload: Mapping[str, Any] | None) -> list[AccountL
     if not isinstance(snapshot, Mapping):
         snapshot = payload
     windows: list[AccountLimitWindow] = []
-    for slot_key, default_label in (("primary", "primary"), ("secondary", "secondary")):
+    for slot_key in ("primary", "secondary"):
         raw_win = snapshot.get(slot_key)
         if not isinstance(raw_win, Mapping):
             continue
@@ -328,19 +296,13 @@ def _parse_codex_rate_limits(payload: Mapping[str, Any] | None) -> list[AccountL
         duration_mins = raw_win.get("windowDurationMins")
         if isinstance(duration_mins, int) and duration_mins > 0:
             if duration_mins % (60 * 24) == 0:
-                days = duration_mins // (60 * 24)
-                window_id = f"{days}d"
-                label = f"{days}d"
+                window_id = f"{duration_mins // (60 * 24)}d"
             elif duration_mins % 60 == 0:
-                hours = duration_mins // 60
-                window_id = f"{hours}h"
-                label = f"{hours}h"
+                window_id = f"{duration_mins // 60}h"
             else:
                 window_id = f"{duration_mins}m"
-                label = f"{duration_mins}m"
         else:
-            window_id = default_label
-            label = default_label
+            window_id = slot_key
 
         status: Literal["ok", "warning", "limited", "unknown"]
         if pct is None:
@@ -355,7 +317,7 @@ def _parse_codex_rate_limits(payload: Mapping[str, Any] | None) -> list[AccountL
         windows.append(
             AccountLimitWindow(
                 window_id=window_id,
-                label=label,
+                label=window_id,
                 utilization_percent=pct,
                 resets_at=_format_unix_reset(raw_win.get("resetsAt")),
                 status=status,
@@ -432,9 +394,6 @@ def _codex_tool_name(item: Mapping[str, Any]) -> str:
 
 def _codex_tool_input(item: Mapping[str, Any]) -> dict[str, Any]:
     item_type = str(item.get("type") or "")
-    if item_type == "mcpToolCall":
-        args = item.get("arguments")
-        return dict(args) if isinstance(args, Mapping) else {}
     if item_type == "commandExecution":
         out: dict[str, Any] = {}
         if item.get("command") is not None:
@@ -487,11 +446,6 @@ def _codex_tool_result_text(item: Mapping[str, Any]) -> tuple[str, bool]:
     return json.dumps(item, ensure_ascii=False), is_error
 
 
-@dataclass
-class _CodexOAuthLoginProcess(OAuthLoginProcess):
-    codex_login_id: str | None = None
-
-
 class CodexSessionHandle(SubprocessSessionHandleBase):
     """Live JSON-RPC session driving one ``codex app-server --stdio`` subprocess."""
 
@@ -531,7 +485,6 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
         self._model_context_window: int | None = None
         self._stream_started_items: set[str] = set()
         self._emitted_tool_starts: set[str] = set()
-        self._mcp_env_vars: dict[str, str] = {}
         self._capabilities = CODEX_CAPABILITIES
         self._policy_mapping: CodexPolicyMapping = map_codex_policies(
             spec.permission_mode,
@@ -564,7 +517,7 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
     def _build_config_overrides_and_env(self) -> tuple[list[str], dict[str, str]]:
         conn = self._spec.connection
         api_binding = self._spec.api_binding
-        codex_home = _session_codex_home(conn, api_binding, self._spec.data_root)
+        codex_home = CODEX_STATE.session_dir(api_binding or conn, self._spec.data_root)
         if codex_home is not None:
             codex_home.mkdir(parents=True, exist_ok=True)
 
@@ -663,8 +616,7 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
                         if inline_env:
                             overrides.extend(["-c", f"mcp_servers.{key}.env={_toml_value(inline_env)}"])
                 elif srv.transport == "http" and srv.url:
-                    if any("${" in value for value in (srv.url, *srv.headers, *srv.headers.values())):
-                        logger.warning("Skipping MCP server %s with unresolved HTTP configuration", srv.name)
+                    if has_unresolved_http_config(srv, logger):
                         continue
                     overrides.extend(
                         [
@@ -687,19 +639,11 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
                             ]
                         )
 
-        self._mcp_env_vars = extra_env
         merged_overrides = dict(self._spec.env_overrides)
         merged_overrides.update(extra_env)
-        env = _codex_env(codex_home, merged_overrides)
+        env = CODEX_STATE.env(codex_home, merged_overrides)
         env["PWD"] = str(self._spec.project_cwd)
         return overrides, env
-
-    async def start(self) -> None:
-        try:
-            await self._start()
-        except BaseException:
-            await self.close()
-            raise
 
     async def _start(self) -> None:
         if self._spec.fork_from_thread_id is not None and self._spec.fork_anchor_uuid is not None:
@@ -715,13 +659,7 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
 
         await self._spawn_and_attach("codex", cmd, env)
 
-        await self._rpc_call(
-            "initialize",
-            {
-                "clientInfo": {"name": "arcreel", "version": "1.0.0"},
-                "capabilities": {"experimentalApi": True},
-            },
-        )
+        await self._rpc_call("initialize", _initialize_params())
         await self._write_json_line({"jsonrpc": "2.0", "method": "initialized", "params": {}})
 
         is_oauth = self._spec.connection is not None and self._spec.connection.source_kind == "oauth"
@@ -731,15 +669,12 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
                 ref, _label, _tier = _account_ref_from_codex_account(acct_resp.get("account"))
                 if ref is not None:
                     self._account_ref = ref
-            except EngineError, OSError, TimeoutError, ValueError, KeyError, TypeError:
+            except EngineError, OSError, ValueError, KeyError, TypeError:
                 logger.debug("codex account/read skipped during session start", exc_info=True)
             try:
                 limits_resp = await self._rpc_call("account/rateLimits/read", None, deadline_seconds=10.0)
-                windows = _parse_codex_rate_limits(limits_resp)
-                acct_key = self._account_ref or self._spec.verified_account_ref
-                if acct_key and windows:
-                    self._limits_cache[acct_key] = windows
-            except EngineError, OSError, TimeoutError, ValueError, KeyError, TypeError:
+                self._update_rate_limits(limits_resp)
+            except EngineError, OSError, ValueError, KeyError, TypeError:
                 logger.debug("codex account/rateLimits/read skipped during session start", exc_info=True)
 
         thread_config: dict[str, Any] = {}
@@ -832,24 +767,14 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
                     continue
                 if "method" in frame:
                     self._handle_notification(frame)
-        except asyncio.CancelledError:
-            raise
         except Exception as exc:
-            self._fail_pending_rpc(exc)
+            fail_pending_futures(self._pending_rpc, exc)
             self._event_queue.put_nowait(exc)
         finally:
-            rc = await proc.wait()
-            if rc not in (0, None) and not self._closed:
-                err = EngineProcessError(f"Codex CLI exited with code {rc}", exit_code=rc)
-                self._fail_pending_rpc(err)
-                self._event_queue.put_nowait(err)
-            self._event_queue.put_nowait(None)
+            self._finish_stdout(self._pending_rpc, await proc.wait(), label="Codex CLI")
 
     def _forget_server_req(self, req_key: str, _task: asyncio.Task[None]) -> None:
         self._server_req_tasks.pop(req_key, None)
-
-    def _fail_pending_rpc(self, exc: BaseException) -> None:
-        fail_pending_futures(self._pending_rpc, exc)
 
     def _handle_rpc_response(self, frame: dict[str, Any]) -> None:
         raw_id = frame.get("id")
@@ -876,15 +801,12 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
                 "event": {"type": "message_start", "message": {"id": item_id}},
             }
         )
-        content_block = (
-            {"type": "thinking", "thinking": ""} if block_type == "thinking" else {"type": "text", "text": ""}
-        )
-        self._event_queue.put_nowait(
-            {
-                "type": "stream_event",
-                "event": {"type": "content_block_start", "index": 0, "content_block": content_block},
-            }
-        )
+        self._emit_content_block_start(0, block_type)
+
+    def _update_rate_limits(self, payload: Mapping[str, Any]) -> None:
+        acct_key = self._account_ref or self._spec.verified_account_ref
+        if acct_key and (windows := _parse_codex_rate_limits(payload)):
+            self._limits_cache[acct_key] = windows
 
     def _handle_notification(self, frame: dict[str, Any]) -> None:
         method = str(frame.get("method") or "")
@@ -892,10 +814,7 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
         params: dict[str, Any] = dict(raw_params) if isinstance(raw_params, Mapping) else {}
 
         if method == "account/rateLimits/updated":
-            windows = _parse_codex_rate_limits(params)
-            acct_key = self._account_ref or self._spec.verified_account_ref
-            if acct_key and windows:
-                self._limits_cache[acct_key] = windows
+            self._update_rate_limits(params)
             return
 
         if method == "thread/tokenUsage/updated":
@@ -922,44 +841,20 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
             self._event_queue.put_nowait({"type": "system", "subtype": "session_state_changed", "state": "running"})
             return
 
-        if method == "item/agentMessage/delta":
-            item_id = str(params.get("itemId") or f"codex-msg-{uuid.uuid4().hex[:8]}")
+        if method in ("item/agentMessage/delta", "item/reasoning/textDelta", "item/reasoning/summaryTextDelta"):
             delta = str(params.get("delta") or "")
             if delta:
-                self._ensure_stream_started(item_id, "text")
-                self._event_queue.put_nowait(
-                    {
-                        "type": "stream_event",
-                        "event": {
-                            "type": "content_block_delta",
-                            "index": 0,
-                            "delta": {"type": "text_delta", "text": delta},
-                        },
-                    }
-                )
-            return
-
-        if method in ("item/reasoning/textDelta", "item/reasoning/summaryTextDelta"):
-            item_id = str(params.get("itemId") or f"codex-think-{uuid.uuid4().hex[:8]}")
-            delta = str(params.get("delta") or "")
-            if delta:
-                self._ensure_stream_started(item_id, "thinking")
-                self._event_queue.put_nowait(
-                    {
-                        "type": "stream_event",
-                        "event": {
-                            "type": "content_block_delta",
-                            "index": 0,
-                            "delta": {"type": "thinking_delta", "thinking": delta},
-                        },
-                    }
-                )
+                block_type: Literal["text", "thinking"] = "text" if method == "item/agentMessage/delta" else "thinking"
+                prefix = "codex-msg" if block_type == "text" else "codex-think"
+                item_id = str(params.get("itemId") or f"{prefix}-{uuid.uuid4().hex[:8]}")
+                self._ensure_stream_started(item_id, block_type)
+                self._emit_content_block_delta(0, block_type, delta)
             return
 
         if method == "item/started":
             item = params.get("item")
-            if isinstance(item, Mapping):
-                self._emit_item_started(item)
+            if isinstance(item, Mapping) and str(item.get("type") or "") in _TOOL_ITEM_TYPES:
+                self._emit_tool_start(item, str(item.get("id") or f"tool-{uuid.uuid4().hex[:8]}"))
             return
 
         if method == "item/completed":
@@ -998,11 +893,7 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
             self._event_queue.put_nowait(result_frame)
             self._event_queue.put_nowait({"type": "system", "subtype": "session_state_changed", "state": "idle"})
 
-    def _emit_item_started(self, item: Mapping[str, Any]) -> None:
-        item_type = str(item.get("type") or "")
-        item_id = str(item.get("id") or f"tool-{uuid.uuid4().hex[:8]}")
-        if item_type not in {"commandExecution", "fileChange", "mcpToolCall", "webSearch", "dynamicToolCall"}:
-            return
+    def _emit_tool_start(self, item: Mapping[str, Any], item_id: str) -> None:
         self._emitted_tool_starts.add(item_id)
         self._event_queue.put_nowait(
             {
@@ -1071,9 +962,9 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
                     )
             return
 
-        if item_type in {"commandExecution", "fileChange", "mcpToolCall", "webSearch", "dynamicToolCall"}:
+        if item_type in _TOOL_ITEM_TYPES:
             if item_id not in self._emitted_tool_starts:
-                self._emit_item_started(item)
+                self._emit_tool_start(item, item_id)
             result_text, is_error = _codex_tool_result_text(item)
             self._event_queue.put_nowait(
                 {
@@ -1098,10 +989,8 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
         try:
             result = await self._dispatch_server_request(method, params)
             await self._write_json_line({"jsonrpc": "2.0", "id": req_id, "result": result})
-        except asyncio.CancelledError:
-            raise
         except Exception as exc:
-            with contextlib.suppress(EngineError, OSError, RuntimeError):
+            with contextlib.suppress(OSError, RuntimeError):
                 await self._write_json_line(
                     {
                         "jsonrpc": "2.0",
@@ -1115,10 +1004,13 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
             return await self._handle_user_input_request(params)
         if method == "mcpServer/elicitation/request":
             return await self._handle_mcp_elicitation(params)
-        if method in ("item/commandExecution/requestApproval", "execCommandApproval"):
-            return await self._handle_command_approval(method, params)
-        if method in ("item/fileChange/requestApproval", "applyPatchApproval"):
-            return await self._handle_file_change_approval(method, params)
+        if method in (
+            "item/commandExecution/requestApproval",
+            "execCommandApproval",
+            "item/fileChange/requestApproval",
+            "applyPatchApproval",
+        ):
+            return await self._handle_tool_approval(method, params)
         if method == "item/permissions/requestApproval":
             return await self._handle_permissions_approval(params)
         return {}
@@ -1134,7 +1026,16 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
                 if not isinstance(q, Mapping):
                     continue
                 qid = str(q.get("id") or f"q_{idx}")
-                text = str(q.get("question") or q.get("header") or qid)
+                # The questionnaire returns answers keyed by trimmed display text.
+                header = str(q.get("header") or "").strip()
+                text = str(q.get("question") or "").strip() or header or qid
+                if text in id_by_question:
+                    base = f"{text} ({header or qid})"
+                    text = base
+                    suffix = 2
+                    while text in id_by_question:
+                        text = f"{base} ({suffix})"
+                        suffix += 1
                 id_by_question[text] = qid
                 options = []
                 if isinstance(q.get("options"), list):
@@ -1149,7 +1050,7 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
                 questions_list.append(
                     {
                         "question": text,
-                        "header": str(q.get("header") or ""),
+                        "header": header,
                         "options": options,
                         "multiSelect": False,
                     }
@@ -1201,52 +1102,36 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
             return {"action": "accept", "content": content}
         return {"action": "decline"}
 
-    async def _handle_command_approval(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        if self._policy_mapping.effective_mode == "full-access":
-            return {"decision": "approved" if method == "execCommandApproval" else "accept"}
-        if self._spec.on_approval is None:
-            return {"decision": "denied" if method == "execCommandApproval" else "decline"}
-        command = params.get("command")
-        command_str = " ".join(str(x) for x in command) if isinstance(command, list) else str(command or "")
-        approval = ApprovalRequest(
-            approval_id=f"apr-{uuid.uuid4().hex[:12]}",
-            session_id=self._spec.session_id,
-            category="command",
-            tool_name="bash",
-            title=command_str or "Run command",
-            description=str(params.get("reason") or ""),
-            tool_input={"command": command_str, "cwd": params.get("cwd")},
-            decision_reason=str(params["reason"]) if params.get("reason") else None,
-            tool_use_id=str(params["itemId"]) if params.get("itemId") else None,
-            created_at=utc_now_iso(),
-        )
-        resolution = await self._spec.on_approval(approval)
-        if method == "execCommandApproval":
-            return {"decision": "approved" if resolution.decision in ("allow_once", "allow_session") else "denied"}
-        return {"decision": "accept" if resolution.decision in ("allow_once", "allow_session") else "decline"}
-
-    async def _handle_file_change_approval(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        if self._policy_mapping.effective_mode == "full-access":
-            return {"decision": "approved" if method == "applyPatchApproval" else "accept"}
-        if self._spec.on_approval is None:
-            return {"decision": "denied" if method == "applyPatchApproval" else "decline"}
-        approval = ApprovalRequest(
-            approval_id=f"apr-{uuid.uuid4().hex[:12]}",
-            session_id=self._spec.session_id,
-            category="file_write",
-            tool_name="edit",
-            title="Apply file changes",
-            description=str(params.get("reason") or ""),
-            tool_input=dict(params),
-            blocked_path=str(params["grantRoot"]) if params.get("grantRoot") else None,
-            decision_reason=str(params["reason"]) if params.get("reason") else None,
-            tool_use_id=str(params["itemId"]) if params.get("itemId") else None,
-            created_at=utc_now_iso(),
-        )
-        resolution = await self._spec.on_approval(approval)
-        if method == "applyPatchApproval":
-            return {"decision": "approved" if resolution.decision in ("allow_once", "allow_session") else "denied"}
-        return {"decision": "accept" if resolution.decision in ("allow_once", "allow_session") else "decline"}
+    async def _handle_tool_approval(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        allowed = self._policy_mapping.effective_mode == "full-access"
+        if not allowed and self._spec.on_approval is not None:
+            is_command = method in ("item/commandExecution/requestApproval", "execCommandApproval")
+            if is_command:
+                command = params.get("command")
+                title = " ".join(str(x) for x in command) if isinstance(command, list) else str(command or "")
+                tool_input = {"command": title, "cwd": params.get("cwd")}
+                title = title or "Run command"
+            else:
+                title = "Apply file changes"
+                tool_input = dict(params)
+            approval = ApprovalRequest(
+                approval_id=f"apr-{uuid.uuid4().hex[:12]}",
+                session_id=self._spec.session_id,
+                category="command" if is_command else "file_write",
+                tool_name="bash" if is_command else "edit",
+                title=title,
+                description=str(params.get("reason") or ""),
+                tool_input=tool_input,
+                blocked_path=str(params["grantRoot"]) if not is_command and params.get("grantRoot") else None,
+                decision_reason=str(params["reason"]) if params.get("reason") else None,
+                tool_use_id=str(params["itemId"]) if params.get("itemId") else None,
+                created_at=utc_now_iso(),
+            )
+            resolution = await self._spec.on_approval(approval)
+            allowed = resolution.decision in ("allow_once", "allow_session")
+        if method in ("execCommandApproval", "applyPatchApproval"):
+            return {"decision": "approved" if allowed else "denied"}
+        return {"decision": "accept" if allowed else "decline"}
 
     async def _handle_permissions_approval(self, params: dict[str, Any]) -> dict[str, Any]:
         requested = params.get("permissions")
@@ -1356,7 +1241,10 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
         )
 
     async def set_model(self, model: str | None) -> None:
-        self._current_model = model.strip() if model and model.strip() else None
+        model = (model or "").strip() or None
+        if model != self._current_model:
+            self._model_context_window = None
+            self._current_model = model
 
     async def set_reasoning_effort(self, effort: ReasoningEffort | None) -> None:
         self._current_effort = effort
@@ -1405,12 +1293,12 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
 
     async def get_context_usage(self) -> dict[str, Any] | None:
         breakdown = self._turn_usage_breakdown or self._total_usage_breakdown
-        if not isinstance(breakdown, Mapping) or self._model_context_window is None or self._model_context_window <= 0:
+        if not isinstance(breakdown, Mapping) or self._model_context_window is None:
             return None
         used = int(breakdown.get("totalTokens") or breakdown.get("inputTokens") or 0)
         if used < 0:
             return None
-        pct = round(min(max((used / self._model_context_window) * 100.0, 0.0), 100.0), 2)
+        pct = round(min((used / self._model_context_window) * 100.0, 100.0), 2)
         return {
             "totalTokens": used,
             "maxTokens": self._model_context_window,
@@ -1431,15 +1319,21 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
                     await shutdown_subprocess(self._process, terminate_grace=2.0)
                     await cancel_and_drain_tasks((self._stdout_task, self._stderr_task))
             finally:
-                self._fail_pending_rpc(EngineConnectionError("Codex session closed"))
+                fail_pending_futures(self._pending_rpc, EngineConnectionError("Codex session closed"))
                 self._event_queue.put_nowait(None)
 
         await self._run_close_once(_do_close)
 
 
-@contextlib.asynccontextmanager
-async def _codex_probe_session(cli_path: str, env: dict[str, str], deadline_seconds: float):
-    proc = await spawn_cli(
+def _initialize_params() -> dict[str, Any]:
+    return {
+        "clientInfo": {"name": "arcreel", "version": "1.0.0"},
+        "capabilities": {"experimentalApi": True},
+    }
+
+
+async def _spawn_app_server(cli_path: str, env: dict[str, str]) -> asyncio.subprocess.Process:
+    return await spawn_cli(
         cli_path,
         "app-server",
         "--stdio",
@@ -1450,45 +1344,47 @@ async def _codex_probe_session(cli_path: str, env: dict[str, str], deadline_seco
         env=env,
         limit=CLI_STDOUT_BUFFER_LIMIT,
     )
+
+
+async def _send_rpc(proc: asyncio.subprocess.Process, obj: dict[str, Any]) -> None:
+    assert proc.stdin is not None
+    proc.stdin.write((json.dumps(obj) + "\n").encode("utf-8"))
+    await proc.stdin.drain()
+
+
+async def _wait_response(proc: asyncio.subprocess.Process, target_id: int) -> dict[str, Any]:
+    assert proc.stdout is not None
+    async for frame in iter_json_object_lines(proc.stdout, logger=logger, label="Codex app-server"):
+        if frame.get("id") == target_id and "method" not in frame:
+            return frame
+    return {}
+
+
+async def _initialize_app_server(proc: asyncio.subprocess.Process) -> dict[str, Any]:
+    await _send_rpc(proc, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": _initialize_params()})
+    frame = await _wait_response(proc, 1)
+    if (error := frame.get("error")) is not None:
+        message = error.get("message") if isinstance(error, Mapping) else error
+        raise EngineConnectionError(redact_diagnostic_text(message or "Codex initialization failed"))
+    result = frame.get("result")
+    if not isinstance(result, Mapping):
+        raise EngineConnectionError("Invalid Codex initialization response")
+    await _send_rpc(proc, {"jsonrpc": "2.0", "method": "initialized", "params": {}})
+    return dict(result)
+
+
+@contextlib.asynccontextmanager
+async def _codex_probe_session(cli_path: str, env: dict[str, str], deadline_seconds: float):
+    proc = await _spawn_app_server(cli_path, env)
     try:
         async with asyncio.timeout(deadline_seconds):
-            stdin = proc.stdin
-            stdout = proc.stdout
-            assert stdin is not None
-            assert stdout is not None
-
-            async def send(obj: dict[str, Any]) -> None:
-                stdin.write((json.dumps(obj) + "\n").encode("utf-8"))
-                await stdin.drain()
 
             async def wait_id(target_id: int) -> dict[str, Any]:
-                while True:
-                    raw = await stdout.readline()
-                    if not raw:
-                        return {}
-                    line = raw.decode("utf-8", errors="replace").strip()
-                    if not line.startswith("{"):
-                        continue
-                    with contextlib.suppress(json.JSONDecodeError):
-                        frame = json.loads(line)
-                        if isinstance(frame, dict) and frame.get("id") == target_id:
-                            res = frame.get("result")
-                            return dict(res) if isinstance(res, Mapping) else {}
+                result = (await _wait_response(proc, target_id)).get("result")
+                return dict(result) if isinstance(result, Mapping) else {}
 
-            await send(
-                {
-                    "jsonrpc": "2.0",
-                    "id": 1,
-                    "method": "initialize",
-                    "params": {
-                        "clientInfo": {"name": "arcreel", "version": "1.0.0"},
-                        "capabilities": {"experimentalApi": True},
-                    },
-                }
-            )
-            init_res = await wait_id(1)
-            await send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
-            yield send, wait_id, init_res
+            init_res = await _initialize_app_server(proc)
+            yield partial(_send_rpc, proc), wait_id, init_res
     finally:
         close_subprocess_stdin(proc)
         await terminate_subprocess(proc)
@@ -1525,8 +1421,10 @@ async def _run_codex_rpc_probe(
         return acct_res, limits_res, codex_home
 
 
-class CodexDriver(OAuthDriverBase[_CodexOAuthLoginProcess]):
+class CodexDriver(OAuthDriverBase):
     """``AgentEngineDriver`` implementation backed directly by the official ``codex`` CLI."""
+
+    _oauth_verifying_message = "Callback received; waiting for OpenAI confirmation."
 
     def __init__(
         self,
@@ -1581,9 +1479,9 @@ class CodexDriver(OAuthDriverBase[_CodexOAuthLoginProcess]):
         if not resolved:
             return EngineAuthProbe(engine_kind="codex", cli_installed=False)
 
-        codex_home = await asyncio.to_thread(_oauth_codex_home, state_dir)
+        codex_home = await asyncio.to_thread(CODEX_STATE.oauth_dir, state_dir)
         if codex_home is not None and not await asyncio.to_thread(codex_home.is_dir):
-            env = await asyncio.to_thread(_codex_env, None)
+            env = await asyncio.to_thread(CODEX_STATE.env, None)
             cli_version = await probe_cli_version(resolved, env, timeout_seconds=5.0)
             return EngineAuthProbe(
                 engine_kind="codex",
@@ -1594,11 +1492,11 @@ class CodexDriver(OAuthDriverBase[_CodexOAuthLoginProcess]):
                 state_dir=state_dir,
             )
 
-        env = await asyncio.to_thread(_codex_env, codex_home)
+        env = await asyncio.to_thread(CODEX_STATE.env, codex_home)
         cli_version = await probe_cli_version(resolved, env, timeout_seconds=5.0)
         try:
             acct_res, limits_res, reported_home = await _run_codex_rpc_probe(resolved, env=env)
-        except (OSError, TimeoutError, EngineError, ValueError, RuntimeError) as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             logger.debug("Codex RPC auth probe failed for %s: %s", resolved, exc)
             return EngineAuthProbe(
                 engine_kind="codex",
@@ -1637,26 +1535,15 @@ class CodexDriver(OAuthDriverBase[_CodexOAuthLoginProcess]):
         state_dir: str | None = None,
     ) -> OAuthLoginStart:
         resolved = await asyncio.to_thread(self._find_cli_or_raise, cli_path)
-        codex_home = await asyncio.to_thread(_oauth_codex_home, state_dir)
+        codex_home = await asyncio.to_thread(CODEX_STATE.oauth_dir, state_dir)
         if codex_home is not None:
             await asyncio.to_thread(codex_home.mkdir, parents=True, exist_ok=True)
-        env = await asyncio.to_thread(_codex_env, codex_home)
+        env = await asyncio.to_thread(CODEX_STATE.env, codex_home)
 
-        proc = await spawn_cli(
-            resolved,
-            "app-server",
-            "--stdio",
-            stdin=asyncio.subprocess.PIPE,
-            engine="codex",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-            env=env,
-            limit=CLI_STDOUT_BUFFER_LIMIT,
-        )
+        proc = await _spawn_app_server(resolved, env)
         login_id = f"codex-oauth-{uuid.uuid4().hex[:12]}"
-        state = _CodexOAuthLoginProcess(
+        state = OAuthLoginProcess(
             login_id=login_id,
-            codex_login_id=None,
             mode=mode,
             cli_path=resolved,
             state_dir=state_dir,
@@ -1665,58 +1552,37 @@ class CodexDriver(OAuthDriverBase[_CodexOAuthLoginProcess]):
         self._oauth_logins[login_id] = state
         ready = asyncio.Event()
 
-        async def _send_rpc(obj: dict[str, Any]) -> None:
-            assert proc.stdin is not None
-            proc.stdin.write((json.dumps(obj) + "\n").encode("utf-8"))
-            await proc.stdin.drain()
+        async def _verify_login(failure: str) -> None:
+            probe = await self.probe_auth(cli_path=resolved, state_dir=state_dir)
+            if probe.logged_in:
+                state.status = "completed"
+                state.account_ref = probe.account_ref
+                state.account_label = probe.account_label
+                state.plan_tier = probe.plan_tier
+            else:
+                state.status = "failed"
+                state.error = failure
 
         async def _request_login(request_id: int, login_type: str) -> None:
             await _send_rpc(
+                proc,
                 {
                     "jsonrpc": "2.0",
                     "id": request_id,
                     "method": "account/login/start",
                     "params": {"type": login_type},
-                }
+                },
             )
 
         async def _monitor() -> None:
             async with self._monitor_login(state, ready):
-                assert proc.stdout is not None
-                await _send_rpc(
-                    {
-                        "jsonrpc": "2.0",
-                        "id": 1,
-                        "method": "initialize",
-                        "params": {
-                            "clientInfo": {"name": "arcreel", "version": "1.0.0"},
-                            "capabilities": {"experimentalApi": True},
-                        },
-                    }
-                )
-                login_request_id: int | None = None
+                await _initialize_app_server(proc)
+                login_request_id = 2
                 device_login = mode == "remote_callback"
-                while True:
-                    raw = await proc.stdout.readline()
-                    if not raw:
-                        break
-                    line = raw.decode("utf-8", errors="replace").strip()
-                    if not line.startswith("{"):
-                        continue
-                    try:
-                        frame = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    if not isinstance(frame, dict):
-                        continue
-
-                    if frame.get("id") == 1 and login_request_id is None:
-                        login_request_id = 2
-                        await _send_rpc({"jsonrpc": "2.0", "method": "initialized", "params": {}})
-                        await _request_login(login_request_id, "chatgptDeviceCode" if device_login else "chatgpt")
-                        continue
-
-                    if login_request_id is not None and frame.get("id") == login_request_id:
+                await _request_login(login_request_id, "chatgptDeviceCode" if device_login else "chatgpt")
+                assert proc.stdout is not None
+                async for frame in iter_json_object_lines(proc.stdout, logger=logger, label="Codex app-server"):
+                    if frame.get("id") == login_request_id and "method" not in frame:
                         if err := frame.get("error"):
                             message = redact_diagnostic_text(err.get("message") if isinstance(err, Mapping) else err)
                             if device_login and _DEVICE_CODE_UNAVAILABLE.search(message):
@@ -1732,7 +1598,6 @@ class CodexDriver(OAuthDriverBase[_CodexOAuthLoginProcess]):
                         res = frame.get("result")
                         if not isinstance(res, Mapping):
                             raise EngineConnectionError("Invalid Codex login response")
-                        state.codex_login_id = str(res.get("loginId") or "") or None
                         if device_login:
                             user_code = res.get("userCode") or res.get("user_code")
                             if not isinstance(user_code, str) or not user_code.strip():
@@ -1760,15 +1625,7 @@ class CodexDriver(OAuthDriverBase[_CodexOAuthLoginProcess]):
                     if frame.get("method") == "account/login/completed":
                         params = frame.get("params")
                         if isinstance(params, Mapping) and params.get("success") is True:
-                            probe = await self.probe_auth(cli_path=resolved, state_dir=state_dir)
-                            if probe.logged_in:
-                                state.status = "completed"
-                                state.account_ref = probe.account_ref
-                                state.account_label = probe.account_label
-                                state.plan_tier = probe.plan_tier
-                            else:
-                                state.status = "failed"
-                                state.error = "Codex login finished but account verification failed"
+                            await _verify_login("Codex login finished but account verification failed")
                         else:
                             err_text = params.get("error") if isinstance(params, Mapping) else None
                             state.status = "failed"
@@ -1776,48 +1633,26 @@ class CodexDriver(OAuthDriverBase[_CodexOAuthLoginProcess]):
                         return
 
                 if state.status in ("pending", "verifying"):
-                    probe = await self.probe_auth(cli_path=resolved, state_dir=state_dir)
-                    if probe.logged_in:
-                        state.status = "completed"
-                        state.account_ref = probe.account_ref
-                        state.account_label = probe.account_label
-                        state.plan_tier = probe.plan_tier
-                    else:
-                        state.status = "failed"
-                        state.error = "Codex OAuth login process exited before completion"
+                    await _verify_login("Codex OAuth login process exited before completion")
 
         state.reader_task = asyncio.create_task(_monitor(), name=f"codex-oauth-{login_id}")
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(ready.wait(), timeout=10.0)
         return self._to_oauth_response(state)
 
-    async def complete_oauth_callback(
+    async def _submit_oauth_callback(
         self,
-        login_id: str,
+        state: OAuthLoginProcess,
         *,
-        callback_url: str | None = None,
-        code: str | None = None,
-    ) -> OAuthLoginStart:
-        state = self._oauth_logins.get(login_id)
-        if state is None:
-            raise KeyError(f"oauth login session not found: {login_id}")
-        if state.status not in ("pending", "verifying"):
-            return self._to_oauth_response(state)
-
+        callback_url: str | None,
+        code: str | None,
+    ) -> None:
         if callback_url and callback_url.strip():
             await forward_callback(state.authorize_url, callback_url)
         elif code and code.strip():
             raise ValueError("Codex remote callback requires pasting the full localhost callback URL")
         else:
             raise ValueError("callback_url is required")
-
-        if state.status == "pending":
-            state.status = "verifying"
-            state.status_message = "Callback received; waiting for OpenAI confirmation."
-        if state.reader_task is not None:
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(asyncio.shield(state.reader_task), timeout=10.0)
-        return await self.poll_oauth_login(login_id)
 
     async def get_account_limits(
         self,

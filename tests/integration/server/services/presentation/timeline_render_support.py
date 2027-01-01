@@ -1,6 +1,7 @@
 """剪辑时间线渲染测试共用的项目：两个画外音分镜的视频、旁白配音与一条改过的剪辑时间线。"""
 
 import json
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -65,13 +66,17 @@ def narration_segment(segment_id: str, text: str) -> dict[str, Any]:
     }
 
 
-def _install_video(project_path: Path, item: dict[str, Any], seconds: float) -> None:
+def _install_video(project_path: Path, item: dict[str, Any], seconds: float, *, source: Path | None = None) -> None:
     segment_id = item["segment_id"]
     storyboard = project_path / "storyboards" / f"scene_{segment_id}.png"
     storyboard.parent.mkdir(parents=True, exist_ok=True)
     storyboard.write_bytes(f"storyboard-{segment_id}".encode())
     video = project_path / "videos" / f"scene_{segment_id}.mp4"
-    make_test_video(video, duration_sec=seconds, fps=10)
+    if source is None:
+        make_test_video(video, duration_sec=seconds, fps=10)
+    else:
+        video.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, video)
     preparation = admit_script_unit("segments", item).preparation
     visual = build_storyboard_video_artifact_visual_basis(
         resource_id=segment_id,
@@ -143,10 +148,12 @@ def _install_narration(project_path: Path, item: dict[str, Any], seconds: float)
     )
 
 
-def setup_project(tmp_path: Path, *, narration_delivery: str = "use_tts") -> tuple[ProjectManager, Path]:
+def setup_project(
+    tmp_path: Path, *, narration_delivery: str = "use_tts", first_video: Path | None = None
+) -> tuple[ProjectManager, Path]:
     """两个画外音分镜：S01 视频 2 秒、带 1.2 秒旁白配音，S02 视频 1.5 秒、带比视频长的 2 秒旁白配音。
 
-    视频是没有音轨的黑屏，旁白配音是 440 Hz 正弦音。
+    视频默认是没有音轨的黑屏，旁白配音是 440 Hz 正弦音。
     """
     project_path = tmp_path / "projects" / "demo"
     first, second = narration_segment("E1S01", "旁白一句"), narration_segment("E1S02", "第二段")
@@ -172,7 +179,7 @@ def setup_project(tmp_path: Path, *, narration_delivery: str = "use_tts") -> tup
         project_path / "scripts" / "episode_1.json",
         {"episode": 1, "content_mode": "narration", "segments": [first, second]},
     )
-    _install_video(project_path, first, 2.0)
+    _install_video(project_path, first, 2.0, source=first_video)
     _install_video(project_path, second, 1.5)
     _install_narration(project_path, first, 1.2)
     _install_narration(project_path, second, 2.0)

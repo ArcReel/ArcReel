@@ -51,11 +51,10 @@ from lib.config.resolver import (
 )
 from lib.config.service import ConfigService, ProviderConfigValueError
 from lib.config.sponsors import SponsorPreset, sponsor_presets
-from lib.custom_provider import is_custom_provider, parse_provider_id
+from lib.custom_provider import is_custom_provider
 from lib.db import async_session_factory, get_async_session
 from lib.db.base import dt_to_iso
 from lib.db.repositories.credential_repository import CredentialRepository
-from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.generation.video_request_facts import ResolutionOverride, VideoRequestFactsError
 from lib.i18n import _, render_message, translate_or
 from lib.infra.api_errors import BadRequestError, UnprocessableError
@@ -66,6 +65,7 @@ from server.http.auth import reject_embedded_agent
 from server.http.i18n import Locale, Translator, load_display_names_or_builtin
 from server.routers._validators import split_video_backend_query
 from server.routers.providers._connectivity import ConnectivityCheckResponse, connectivity_response_from_result
+from server.routers.providers._provider_config import builtin_credential_config, require_custom_provider
 from server.routers.providers._usage import configuration_changed, record_builtin_provider
 from server.routers.providers.custom_providers import invalidate_provider_caches
 from server.services.tasks.video_caps import resolve_project_video_capabilities
@@ -683,14 +683,16 @@ async def patch_provider_config(
 async def _validate_priced_provider(provider_id: str, session: AsyncSession, _t: Callable[..., str]) -> None:
     """倍率对内置供应商与已存在的自定义供应商开放，其余抛 404。"""
     if is_custom_provider(provider_id):
-        try:
-            db_id = parse_provider_id(provider_id)
-        except ValueError:
-            db_id = None
-        if db_id is None or await CustomProviderRepository(session).get_provider(db_id) is None:
-            raise HTTPException(status_code=404, detail=_t("provider_not_found"))
+        await require_custom_provider(session, provider_id, _t)
         return
     _validate_provider(provider_id, _t)
+
+
+async def _multiplier_response(session: AsyncSession, provider_id: str) -> ProviderMultiplierResponse:
+    return ProviderMultiplierResponse(
+        multiplier=await get_provider_multiplier(session, provider_id),
+        default=await get_default_provider_multiplier(session, provider_id),
+    )
 
 
 @router.get("/{provider_id}/multiplier", response_model=ProviderMultiplierResponse)
@@ -701,10 +703,7 @@ async def get_provider_multiplier_setting(
 ) -> ProviderMultiplierResponse:
     """供应商倍率：乘在这个供应商全部调用的参考费用上。"""
     await _validate_priced_provider(provider_id, session, _t)
-    return ProviderMultiplierResponse(
-        multiplier=await get_provider_multiplier(session, provider_id),
-        default=await get_default_provider_multiplier(session, provider_id),
-    )
+    return await _multiplier_response(session, provider_id)
 
 
 @router.put(
@@ -722,10 +721,7 @@ async def put_provider_multiplier_setting(
     await _validate_priced_provider(provider_id, session, _t)
     await set_provider_multiplier(session, provider_id, body.multiplier)
     await session.commit()
-    return ProviderMultiplierResponse(
-        multiplier=await get_provider_multiplier(session, provider_id),
-        default=await get_default_provider_multiplier(session, provider_id),
-    )
+    return await _multiplier_response(session, provider_id)
 
 
 @router.get(
@@ -975,15 +971,7 @@ async def check_provider_connectivity(
             message=_t("missing_credentials"),
         )
 
-    svc = ConfigService(session)
-    config = await svc.get_provider_config(provider_id)
-    await asyncio.to_thread(cred.overlay_config, config)
-
-    if not config.get("base_url"):
-        meta = PROVIDER_REGISTRY.get(provider_id)
-        if meta and meta.default_base_url:
-            config["base_url"] = meta.default_base_url
-
+    config = await builtin_credential_config(session, provider_id, cred)
     result = await run_builtin_connectivity_check(provider_id, config, _t)
     if result is None:
         telemetry.provider_tested(

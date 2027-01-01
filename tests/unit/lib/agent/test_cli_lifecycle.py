@@ -154,3 +154,8 @@ def test_windows_local_npm_bin_shim_resolves_parent_relative_entry(tmp_path, mon
     )
     assert resolved.source == "explicit"
     assert resolved.executable_path == str(shim)
+
+
+def test_unknown_home_directory_is_an_invalid_cli_path() -> None:
+    with pytest.raises(CliPathInvalidError):
+        validate_explicit_cli_path("~arcreel:unknown-user/bin/cli")

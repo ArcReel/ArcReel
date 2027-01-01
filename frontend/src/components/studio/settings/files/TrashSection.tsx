@@ -367,7 +367,7 @@ function DownloadOnlyFiles({ projectName, record }: { projectName: string; recor
   const [downloading, setDownloading] = useState<string | null>(null);
 
   const download = async (path: string) => {
-    const name = path.split("/").pop() ?? path;
+    const name = path.slice(path.lastIndexOf("/") + 1);
     setDownloading(path);
     try {
       downloadBlob(await API.downloadTrashRecordFile(projectName, record.id, path), name);

@@ -99,6 +99,27 @@ describe("ProviderAssetBrowserDialog", () => {
     vi.spyOn(API, "listAssetLibraryAccounts").mockResolvedValue(ACCOUNTS);
   });
 
+  it("切换账号后清除上一账号的导入错误", async () => {
+    vi.mocked(API.listAssetLibraryAccounts).mockResolvedValue({
+      ...ACCOUNTS,
+      accounts: [...ACCOUNTS.accounts, { ...ACCOUNTS.accounts[0], id: 8, name: "新账号" }],
+    });
+    vi.spyOn(API, "listProviderAssets").mockImplementation(async (id) => {
+      const result = page(1, 2);
+      result.items[0].name = id === 7 ? "主角正面" : "新账号素材";
+      return result;
+    });
+    vi.spyOn(API, "importProviderAsset").mockRejectedValue(new Error("主账号导入失败"));
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click(await screen.findByRole("button", { name: "选择 主角正面" }));
+    expect(await screen.findByText("主账号导入失败")).toBeVisible();
+    await user.click(screen.getByRole("combobox"));
+    await user.click(await screen.findByRole("option", { name: /新账号/ }));
+    expect(await screen.findByRole("button", { name: "选择 新账号素材" })).toBeVisible();
+    expect(screen.queryByText("主账号导入失败")).not.toBeInTheDocument();
+  });
+
   it.each([
     ["成功", (d: ReturnType<typeof createDeferred<ProviderAssetImportResult>>) => d.resolve(IMPORTED), "供应商素材已导入项目「demo」，成为第 2 版", "success"],
     [

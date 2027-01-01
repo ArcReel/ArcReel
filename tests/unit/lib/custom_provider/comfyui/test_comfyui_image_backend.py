@@ -23,16 +23,13 @@ from lib.custom_provider.comfyui.failures import ComfyuiError
 from tests.factories import comfyui_endpoint_definition, image_bytes
 from tests.fakes import PNG_BYTES
 from tests.http_capture import capture_http, only_request, request_json
+from tests.unit.lib.backends.image_references import assert_unreadable_references_rejected
+from tests.unit.lib.custom_provider.comfyui.responses import completed_history, queue_snapshot
 
 BASE_URL = "https://comfy.test"
 
 
 def _definition(*, reference_slots: int = 0) -> dict[str, Any]:
-    """一份最小可用的图像端点定义：产物节点存图，可带若干参考图格子。
-
-    图像端点的语义键里没有首尾帧与帧数帧率（见 ``comfyui.bindings.IMAGE_BINDING_KEYS``），故绑定
-    表整张重写而不是在视频那份上删几个键——后者留下的 ``output`` 仍指着一个存视频的节点。
-    """
     definition = comfyui_endpoint_definition(media_type="image")
     workflow = definition["workflow"]
     workflow["9"] = {
@@ -40,14 +37,8 @@ def _definition(*, reference_slots: int = 0) -> dict[str, Any]:
         "inputs": {"images": ["8", 0], "filename_prefix": "ArcReel"},
         "_meta": {"title": "存图"},
     }
-    bindings: dict[str, Any] = {
-        "prompt": [{"node": "6", "input": "text", "class_type": "CLIPTextEncode", "title": "正向"}],
-        "negative_prompt": [{"node": "7", "input": "text", "class_type": "CLIPTextEncode", "title": "负向"}],
-        "width": [{"node": "5", "input": "width", "class_type": "EmptyLatentImage", "step": 16}],
-        "height": [{"node": "5", "input": "height", "class_type": "EmptyLatentImage", "step": 16}],
-        "seed": [{"node": "3", "input": "seed", "class_type": "KSampler", "policy": "random"}],
-        "output": [{"node": "9", "class_type": "SaveImage", "title": "存图"}],
-    }
+    bindings = definition["bindings"]
+    bindings["output"] = [{"node": "9", "class_type": "SaveImage", "title": "存图"}]
     if reference_slots:
         targets = []
         for slot in range(reference_slots):
@@ -55,7 +46,6 @@ def _definition(*, reference_slots: int = 0) -> dict[str, Any]:
             workflow[node_id] = {"class_type": "LoadImage", "inputs": {"image": f"draft-{slot}.png"}}
             targets.append({"node": node_id, "input": "image", "class_type": "LoadImage"})
         bindings["reference_images"] = targets
-    definition["bindings"] = bindings
     assert validate_definition(definition).valid
     return definition
 
@@ -77,28 +67,8 @@ def _request(tmp_path: Path, **overrides: Any) -> ImageGenerationRequest:
     return ImageGenerationRequest(**values)
 
 
-def _history(outputs: dict[str, Any]) -> dict[str, Any]:
-    return {"status": {"completed": True, "status_str": "success"}, "outputs": outputs}
-
-
 def _image_output(filename: str = "ArcReel_00001_.png") -> dict[str, Any]:
     return {"images": [{"filename": filename, "subfolder": "", "type": "output"}]}
-
-
-def _cancel_here(_request: httpx2.Request) -> httpx2.Response:
-    """让这一条路由的请求撞上一次任务取消。
-
-    ``CancelledError`` 继承 ``BaseException``，capture_http() 的异常型 ``side_effect`` 只收 ``Exception``，
-    故经可调用的那一路抛。
-    """
-    raise asyncio.CancelledError
-
-
-def _queue(*, running: tuple[str, ...] = (), pending: tuple[str, ...] = ()) -> dict[str, Any]:
-    return {
-        "queue_running": [[index, job, {}, [], {}] for index, job in enumerate(running)],
-        "queue_pending": [[index, job, {}, [], {}] for index, job in enumerate(pending)],
-    }
 
 
 class TestGenerate:
@@ -116,7 +86,7 @@ class TestGenerate:
                 return_value=httpx2.Response(200, json={"prompt_id": "p-1", "node_errors": {}})
             )
             history = router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json={"p-1": _history({"9": _image_output()})})
+                return_value=httpx2.Response(200, json={"p-1": completed_history({"9": _image_output()})})
             )
             view = router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=PNG_BYTES))
 
@@ -150,7 +120,7 @@ class TestGenerate:
             upload = router.post(f"{BASE_URL}/upload/image")
             router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
             router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _image_output()}))
+                return_value=httpx2.Response(200, json=completed_history({"9": _image_output()}))
             )
             router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=PNG_BYTES))
 
@@ -165,7 +135,7 @@ class TestGenerate:
                 return_value=httpx2.Response(200, json={"prompt_id": "p-1"})
             )
             router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _image_output()}))
+                return_value=httpx2.Response(200, json=completed_history({"9": _image_output()}))
             )
             router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=PNG_BYTES))
 
@@ -190,7 +160,7 @@ class TestGenerate:
                 return_value=httpx2.Response(200, json={"prompt_id": "p-1"})
             )
             history = router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _image_output()}))
+                return_value=httpx2.Response(200, json=completed_history({"9": _image_output()}))
             )
             view = router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=PNG_BYTES))
 
@@ -210,7 +180,7 @@ class TestArtifactWhitelist:
         with capture_http() as router:
             router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
             router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _image_output(filename)}))
+                return_value=httpx2.Response(200, json=completed_history({"9": _image_output(filename)}))
             )
             router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=PNG_BYTES))
 
@@ -224,7 +194,7 @@ class TestArtifactWhitelist:
         with capture_http() as router:
             router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
             router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _image_output(filename)}))
+                return_value=httpx2.Response(200, json=completed_history({"9": _image_output(filename)}))
             )
             view = router.get(f"{BASE_URL}/view")
 
@@ -240,7 +210,7 @@ class TestArtifactWhitelist:
         with capture_http() as router:
             router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
             router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _image_output("out.png")}))
+                return_value=httpx2.Response(200, json=completed_history({"9": _image_output("out.png")}))
             )
             router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=b"GIF89a-not-a-png"))
 
@@ -258,7 +228,7 @@ class TestArtifactWhitelist:
         with capture_http() as router:
             router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
             router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _image_output("out.jpg")}))
+                return_value=httpx2.Response(200, json=completed_history({"9": _image_output("out.jpg")}))
             )
             router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=content))
 
@@ -270,7 +240,7 @@ class TestArtifactWhitelist:
         with capture_http() as router:
             router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
             router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"99": _image_output()}))
+                return_value=httpx2.Response(200, json=completed_history({"99": _image_output()}))
             )
 
             with pytest.raises(ComfyuiError) as caught:
@@ -292,7 +262,7 @@ class TestStoppingTheRemote:
     async def test_a_cancelled_generation_stops_the_remote_job(self, tmp_path: Path):
         with capture_http() as router:
             router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(side_effect=_cancel_here)
+            router.get(f"{BASE_URL}/history/p-1").mock(side_effect=asyncio.CancelledError())
             self._version(router, "0.26.0")
             cancel = router.post(f"{BASE_URL}/api/jobs/p-1/cancel").mock(return_value=httpx2.Response(200, json={}))
 
@@ -304,9 +274,11 @@ class TestStoppingTheRemote:
     async def test_an_older_server_interrupts_a_running_entry(self, tmp_path: Path):
         with capture_http() as router:
             router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(side_effect=_cancel_here)
+            router.get(f"{BASE_URL}/history/p-1").mock(side_effect=asyncio.CancelledError())
             self._version(router, "0.25.14")
-            router.get(f"{BASE_URL}/queue").mock(return_value=httpx2.Response(200, json=_queue(running=("p-1",))))
+            router.get(f"{BASE_URL}/queue").mock(
+                return_value=httpx2.Response(200, json=queue_snapshot(running=("p-1",)))
+            )
             interrupt = router.post(f"{BASE_URL}/interrupt").mock(return_value=httpx2.Response(200, json={}))
 
             with pytest.raises(asyncio.CancelledError):
@@ -334,17 +306,4 @@ async def test_missing_aspect_mapping_fails_before_image_upload(tmp_path):
 
 
 async def test_corrupt_and_missing_references_are_reported_before_submission(tmp_path):
-    from lib.backends.image_errors import ImageCapabilityError
-    from tests.http_capture import capture_http
-
-    backend = _backend(_definition(reference_slots=2))
-    corrupt = tmp_path / "broken.png"
-    corrupt.write_bytes(b"bad")
-    refs = [ReferenceImage(path=str(path)) for path in (corrupt, tmp_path / "gone.png")]
-    with capture_http() as router, pytest.raises(ImageCapabilityError) as caught:
-        await backend.generate(
-            ImageGenerationRequest(prompt="p", reference_images=refs, output_path=tmp_path / "out.png")
-        )
-    assert caught.value.code == "image_reference_images_unreadable"
-    assert caught.value.params["names"] == "broken.png, gone.png"
-    assert not router.calls
+    await assert_unreadable_references_rejected(_backend(_definition(reference_slots=2)), tmp_path)

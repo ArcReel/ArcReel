@@ -66,14 +66,28 @@ def _build_app(
 
 class TestEditImagePreflightIntegration:
     @pytest.mark.asyncio
-    async def test_builtin_model_removed_from_catalog_returns_400_reselect(
+    @pytest.mark.parametrize(
+        ("model", "message"),
+        [
+            ("retired-image-model", "re-select a model"),
+            ("doubao-seedream-4-5-251128", "does not support image-to-image"),
+        ],
+    )
+    async def test_builtin_model_rejected_before_enqueue(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         concurrent_session_factory,
         set_error_handler_sessions,
+        model: str,
+        message: str,
     ) -> None:
-        pm = _seed_project(tmp_path, default_image_backend="ark/retired-image-model")
+        if model != "retired-image-model":
+            install_catalog(
+                monkeypatch,
+                with_entry_facts(catalog_query.factory_snapshot(), "ark", model, image_to_image=False),
+            )
+        pm = _seed_project(tmp_path, default_image_backend=f"ark/{model}")
         app, queue = _build_app(monkeypatch, concurrent_session_factory, set_error_handler_sessions, pm)
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -84,38 +98,7 @@ class TestEditImagePreflightIntegration:
             )
 
         assert resp.status_code == 400, resp.text
-        assert "re-select a model" in resp.json()["detail"]
-        assert (await queue.list_tasks(project_name="demo"))["items"] == []
-
-    @pytest.mark.asyncio
-    async def test_builtin_model_lacking_i2i_returns_400_missing_i2i(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        concurrent_session_factory,
-        set_error_handler_sessions,
-    ) -> None:
-        install_catalog(
-            monkeypatch,
-            with_entry_facts(
-                catalog_query.factory_snapshot(),
-                "ark",
-                "doubao-seedream-4-5-251128",
-                image_to_image=False,
-            ),
-        )
-        pm = _seed_project(tmp_path, default_image_backend="ark/doubao-seedream-4-5-251128")
-        app, queue = _build_app(monkeypatch, concurrent_session_factory, set_error_handler_sessions, pm)
-
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-            resp = await client.post(
-                "/api/v1/projects/demo/edit/image",
-                json={"resource_type": "character", "resource_id": "Alice", "instruction": "换发色"},
-                headers={"Accept-Language": "en"},
-            )
-
-        assert resp.status_code == 400, resp.text
-        assert "does not support image-to-image" in resp.json()["detail"]
+        assert message in resp.json()["detail"]
         assert (await queue.list_tasks(project_name="demo"))["items"] == []
 
     @pytest.mark.asyncio

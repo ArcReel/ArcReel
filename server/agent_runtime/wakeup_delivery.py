@@ -367,8 +367,6 @@ class WakeupDeliveryCoordinator:
             task_ids = tuple(self._pending_terminal_task_ids)
             try:
                 batch_ids = await self._queue.list_batch_ids_for_tasks(task_ids)
-            except asyncio.CancelledError:
-                raise
             except Exception:
                 logger.exception("任务终态唤醒批次查询失败 task_ids=%s", task_ids)
                 if failures == len(_WAKEUP_RETRY_DELAYS):
@@ -387,8 +385,6 @@ class WakeupDeliveryCoordinator:
     async def _evaluate_batch_safe(self, batch_id: str) -> None:
         try:
             await self.evaluate_batch(batch_id)
-        except asyncio.CancelledError:
-            raise
         except Exception:
             logger.exception("批次完成唤醒评估失败 batch_id=%s", batch_id)
         finally:
@@ -453,8 +449,7 @@ class WakeupDeliveryCoordinator:
             slot.waiters.clear()
             raise
         finally:
-            if self._batch_eval_in_flight.get(batch_id) is slot:
-                del self._batch_eval_in_flight[batch_id]
+            del self._batch_eval_in_flight[batch_id]
 
     async def _evaluate_batch_once(self, batch_id: str) -> list[str]:
         async with self._session_factory() as db:
@@ -466,7 +461,6 @@ class WakeupDeliveryCoordinator:
             batch = await self._load_batch_if_ready(delivery)
             if batch is None:
                 continue
-            assert batch.terminal_payload is not None
             outcome = await self._deliver_pending(
                 delivery,
                 terminal_payload=await self._terminal_payload(batch),
@@ -513,8 +507,6 @@ class WakeupDeliveryCoordinator:
     async def _reconcile_session_safe(self, session_id: str) -> None:
         try:
             await self.reconcile_session(session_id)
-        except asyncio.CancelledError:
-            raise
         except Exception:
             logger.exception("会话恢复对账唤醒投递失败 session_id=%s", session_id)
 
@@ -555,7 +547,6 @@ class WakeupDeliveryCoordinator:
             batch = await self._load_batch_if_ready(delivery, recover_stranded=True, is_startup=is_startup)
             if batch is None:
                 return "skipped"
-            assert batch.terminal_payload is not None
             return await self._deliver_pending(
                 delivery,
                 terminal_payload=await self._terminal_payload(batch),
@@ -579,17 +570,11 @@ class WakeupDeliveryCoordinator:
                 "summary": "服务重启导致托管子任务中断，未自动重放，请核对当前状态后再决定是否重新委派。",
             }
             async with self._session_locks.lock_for(delivery.origin_session_id):
-                await self._present_terminal_result_passively(
+                await self._present_and_suppress(
                     delivery,
                     terminal_payload=interrupted_payload,
                     reason="delegated_task_interrupted_on_restart",
                 )
-                async with self._session_factory() as db:
-                    await WakeupDeliveryRepository(db).mark_suppressed(
-                        delivery.delivery_id,
-                        reason="delegated_task_interrupted_on_restart",
-                        terminal_payload=interrupted_payload,
-                    )
             return "suppressed"
         return "skipped"
 
@@ -620,7 +605,7 @@ class WakeupDeliveryCoordinator:
             terminal_payload = fresh.terminal_payload
             if terminal_payload is None and fresh.source_kind == "generation_batch":
                 batch = await self._load_batch_if_ready(fresh)
-                if batch is not None and batch.terminal_payload is not None:
+                if batch is not None:
                     terminal_payload = await self._terminal_payload(batch)
             if terminal_payload is None:
                 terminal_payload = {
@@ -630,17 +615,11 @@ class WakeupDeliveryCoordinator:
                     "delegated_session_id": fresh.delegated_session_id,
                 }
 
-            await self._present_terminal_result_passively(
+            await self._present_and_suppress(
                 fresh,
                 terminal_payload=terminal_payload,
                 reason="dispatch_unconfirmed_after_crash",
             )
-            async with self._session_factory() as db:
-                await WakeupDeliveryRepository(db).mark_suppressed(
-                    fresh.delivery_id,
-                    reason="dispatch_unconfirmed_after_crash",
-                    terminal_payload=terminal_payload,
-                )
             return "suppressed"
 
     async def _is_wakeup_confirmed(self, delivery: WakeupDeliveryRecord) -> bool:
@@ -710,10 +689,7 @@ class WakeupDeliveryCoordinator:
             created_dt = datetime.fromisoformat(delivery.created_at)
             if created_dt.tzinfo is None:
                 created_dt = created_dt.replace(tzinfo=UTC)
-            now_dt = utc_now()
-            if now_dt.tzinfo is None:
-                now_dt = now_dt.replace(tzinfo=UTC)
-            age_seconds = max(0.0, (now_dt - created_dt).total_seconds())
+            age_seconds = max(0.0, (utc_now() - created_dt).total_seconds())
             if is_startup or age_seconds >= _STRANDED_SUBMITTING_AGE_SECONDS:
                 promoted = await self._queue.recover_stranded_submitting_batch(
                     project_name=delivery.project_name,
@@ -837,40 +813,31 @@ class WakeupDeliveryCoordinator:
             if outcome == "queued_unconfirmed":
                 return "dispatched"
 
-            presentation_reason = blocked_reason or "dispatch_unconfirmed_after_crash"
-            await self._present_terminal_result_passively(
+            await self._present_and_suppress(
                 fresh,
                 terminal_payload=terminal_payload,
-                reason=presentation_reason,
+                reason=blocked_reason or "dispatch_unconfirmed_after_crash",
             )
-            async with self._session_factory() as db:
-                await WakeupDeliveryRepository(db).mark_suppressed(
-                    fresh.delivery_id,
-                    reason=presentation_reason,
-                    terminal_payload=terminal_payload,
-                )
             return "suppressed"
 
-    async def _present_terminal_result_passively(
-        self,
-        delivery: WakeupDeliveryRecord,
-        *,
-        terminal_payload: dict[str, Any],
-        reason: str,
-    ) -> dict[str, Any] | None:
+    async def _present_and_suppress(
+        self, delivery: WakeupDeliveryRecord, *, terminal_payload: dict[str, Any], reason: str
+    ) -> None:
         entry = build_wakeup_presentation_entry(delivery, terminal_payload=terminal_payload, reason=reason)
         appended = await self._event_log_store.append(
             delivery.origin_session_id,
             [entry],
             client_key=wakeup_presentation_client_key(delivery.delivery_id),
         )
-        presented = appended[0] if appended else None
-        if presented is not None and self._on_presented is not None:
+        if appended and self._on_presented is not None:
             try:
-                self._on_presented(delivery.origin_session_id, presented)
+                self._on_presented(delivery.origin_session_id, appended[0])
             except Exception:
                 logger.debug("唤醒终态呈现回调失败 session_id=%s", delivery.origin_session_id, exc_info=True)
-        return presented
+        async with self._session_factory() as db:
+            await WakeupDeliveryRepository(db).mark_suppressed(
+                delivery.delivery_id, reason=reason, terminal_payload=terminal_payload
+            )
 
 
 __all__ = [

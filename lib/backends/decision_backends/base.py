@@ -111,25 +111,29 @@ class DecisionResponse:
     blocked_reason: str | None = None
 
 
+def _is_probability(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1
+
+
 def parse_answer(question: Question, raw: dict[str, Any]) -> Answer:
     if isinstance(question, BinaryQuestion):
         probability = raw["probability"] if "probability" in raw else raw["noul"]
-        if not 0 <= probability <= 1:
+        if not _is_probability(probability):
             raise ValueError("invalid probability")
         return BinaryAnswer(float(probability))
     probabilities = raw.get("probabilities", {})
     if isinstance(probabilities, list):
         probabilities = {str(p["value"]): p["probability"] for p in probabilities}
     confidence = raw.get("confidence")
-    if not isinstance(probabilities, dict) or any(not 0 <= p <= 1 for p in probabilities.values()):
+    if not isinstance(probabilities, dict) or any(not _is_probability(p) for p in probabilities.values()):
         raise ValueError("invalid probabilities")
-    if confidence is not None and not 0 <= confidence <= 1:
+    if confidence is not None and not _is_probability(confidence):
         raise ValueError("invalid confidence")
     if isinstance(question, ChoiceQuestion):
         if raw["choice"] not in question.choices:
             raise ValueError("unknown choice")
         return ChoiceAnswer(raw["choice"], confidence, probabilities)
-    if not math.isfinite(raw["score"]):
+    if type(raw["score"]) not in (int, float) or not math.isfinite(raw["score"]):
         raise ValueError("invalid score")
     return ScoreAnswer(float(raw["score"]), confidence, probabilities)
 

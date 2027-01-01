@@ -13,16 +13,14 @@
 本通道只支持普通单图生成（一次 1 张）；多张独立图、关联组图、自动决定输出张数与长图接口不在本通道范围内。
 """
 
-import asyncio
 import logging
-from pathlib import Path
 from typing import ClassVar
 
 import httpx2
 
 from lib.backends.artifact_download_guard import artifact_http_client
-from lib.backends.backend_runtime import read_reference_images, with_artifact_retry
-from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
+from lib.backends.backend_runtime import with_artifact_retry
+from lib.backends.external_image_inputs import external_image_url_session
 from lib.backends.http_status_errors import raise_for_status_redacted
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
@@ -32,10 +30,11 @@ from lib.backends.image_backends.base import (
     ImageGenerationResult,
     ImageOutputMissingError,
     ImageRequestFacts,
+    StaticImageBackend,
     download_image_to_path,
     per_image_usage,
 )
-from lib.backends.input_limits import excess_image_names
+from lib.backends.image_backends.references import reference_values
 from lib.backends.kling_backend_base import KlingBackendBase
 from lib.backends.kling_shared import (
     is_kling_model_path_terminal,
@@ -44,7 +43,6 @@ from lib.backends.kling_shared import (
     kling_model_path_image_urls,
     kling_model_path_status,
     kling_model_path_task_id,
-    kling_response_error,
 )
 from lib.backends.providers import PROVIDER_KLING
 from lib.backends.transport_layer import TransportLayer
@@ -103,7 +101,7 @@ def _resolve_aspect_ratio(aspect_ratio: str | None, model: str) -> str:
     return normalized
 
 
-class KlingModelPathImageBackend(UrlImageInputMixin, KlingBackendBase):
+class KlingModelPathImageBackend(StaticImageBackend, KlingBackendBase):
     """可灵新版 API 普通单图后端（Bearer API Key，异步轮询）。"""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
@@ -144,13 +142,6 @@ class KlingModelPathImageBackend(UrlImageInputMixin, KlingBackendBase):
         self._api_model_name = api_model_name or self._model
         self._base_url = kling_model_path_base_url(base_url)
 
-    @property
-    def capabilities(self) -> set[ImageCapability]:
-        return set(self.CHANNEL_CAPABILITIES)
-
-    async def reference_image_limit(self) -> int | None:
-        return self.CHANNEL_REFERENCE_LIMIT
-
     def _task_id_from(self, submit_payload: dict) -> str:
         return kling_model_path_task_id(submit_payload)
 
@@ -163,31 +154,10 @@ class KlingModelPathImageBackend(UrlImageInputMixin, KlingBackendBase):
     def _failure_reason(self, payload: dict) -> str | None:
         return kling_model_path_failure_reason(payload)
 
-    def _build_payload(
-        self, request: ImageGenerationRequest, *, reference_values: list[str] | None = None
-    ) -> tuple[str, dict]:
-        """返回 (提交路径, 请求体)；超出官方分辨率、比例或参考图约束时在提交前拒绝。"""
-        resolution = _resolve_resolution(request.image_size, self._model)
-        aspect_ratio = _resolve_aspect_ratio(request.aspect_ratio, self._model)
-        refs = request.reference_images
-        if len(refs) > _MAX_REFERENCE_IMAGES:
-            raise ImageCapabilityError(
-                "image_reference_images_exceeded",
-                names=excess_image_names(_MAX_REFERENCE_IMAGES, len(refs), (ref.path for ref in refs)),
-                model=self._model,
-                limit=_MAX_REFERENCE_IMAGES,
-                count=len(refs),
-            )
-
-        contents: list[dict[str, str]] = [{"type": "prompt", "text": request.prompt}]
-        if refs:
-            if reference_values is not None:
-                for index, value in enumerate(reference_values, start=1):
-                    contents.append({"type": "refer_image", "url": value, "id": f"image_{index}"})
-            else:
-                encoded = read_reference_images((ref.path for ref in refs), self._model)
-                for index, image in enumerate(encoded, start=1):
-                    contents.append({"type": "refer_image", "url": image.base64(), "id": f"image_{index}"})
+    def _build_payload(self, prompt: str, *, resolution: str, aspect_ratio: str, images: list[str]) -> tuple[str, dict]:
+        contents: list[dict[str, str]] = [{"type": "prompt", "text": prompt}]
+        for index, value in enumerate(images, start=1):
+            contents.append({"type": "refer_image", "url": value, "id": f"image_{index}"})
 
         payload = {
             "contents": contents,
@@ -226,7 +196,7 @@ class KlingModelPathImageBackend(UrlImageInputMixin, KlingBackendBase):
         try:
             resolution = _resolve_resolution(facts.image_size, facts.model)
         except ImageCapabilityError:
-            return Usage(dimensions={"resolution": raw_size}) if raw_size else Usage()
+            return Usage(dimensions={"resolution": raw_size})
         try:
             _resolve_aspect_ratio(facts.aspect_ratio, facts.model)
         except ImageCapabilityError:
@@ -249,27 +219,19 @@ class KlingModelPathImageBackend(UrlImageInputMixin, KlingBackendBase):
         return resp.json()
 
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
-        _resolve_resolution(request.image_size, self._model)
-        _resolve_aspect_ratio(request.aspect_ratio, self._model)
-        if len(request.reference_images) > _MAX_REFERENCE_IMAGES:
-            raise ImageCapabilityError(
-                "image_reference_images_exceeded",
-                names=excess_image_names(
-                    _MAX_REFERENCE_IMAGES,
-                    len(request.reference_images),
-                    (ref.path for ref in request.reference_images),
-                ),
-                model=self._model,
-                limit=_MAX_REFERENCE_IMAGES,
-                count=len(request.reference_images),
-            )
-
+        resolution = _resolve_resolution(request.image_size, self._model)
+        aspect_ratio = _resolve_aspect_ratio(request.aspect_ratio, self._model)
         async with external_image_url_session(task_id=request.task_id) as url_session:
-            if request.reference_images and self.image_input_uses_url("reference_images"):
-                urls = [await url_session.issue_url(Path(ref.path)) for ref in request.reference_images]
-                path, payload = self._build_payload(request, reference_values=urls)
-            else:
-                path, payload = await asyncio.to_thread(self._build_payload, request)
+            images = await reference_values(
+                request.reference_images,
+                self.model,
+                url_session if self.image_input_uses_url("reference_images") else None,
+                raw_base64=True,
+                limit=_MAX_REFERENCE_IMAGES,
+            )
+            path, payload = self._build_payload(
+                request.prompt, resolution=resolution, aspect_ratio=aspect_ratio, images=images
+            )
             logger.info("调用 Kling 新版图像 API payload=%s", self._safe_log_view(path, payload))
             async with artifact_http_client(
                 timeout=self._http_timeout, transport_layer=self._transport_layer
@@ -281,16 +243,13 @@ class KlingModelPathImageBackend(UrlImageInputMixin, KlingBackendBase):
 
                 final = await self._poll_until_terminal(
                     lambda: self._query_task(client, task_id),
+                    url_session=url_session,
                     poll_interval=_POLL_INTERVAL_SECONDS,
                     max_wait=_POLL_MAX_WAIT_SECONDS,
                 )
-                url_session.mark_settled()
 
             urls = kling_model_path_image_urls(final)
             if not urls:
-                reason = kling_response_error(final)
-                if reason is not None:
-                    raise RuntimeError(reason)
                 raise ImageOutputMissingError(model=self._model)
             download_url = urls[0]
 
@@ -300,8 +259,6 @@ class KlingModelPathImageBackend(UrlImageInputMixin, KlingBackendBase):
             )
             logger.info("Kling 图像下载完成: %s", request.output_path)
 
-        reference_count = sum(1 for item in payload["contents"] if item.get("type") == "refer_image")
-        resolution = str(payload["settings"]["resolution"]).upper()
         return ImageGenerationResult(
             image_path=request.output_path,
             provider=PROVIDER_KLING,
@@ -310,7 +267,7 @@ class KlingModelPathImageBackend(UrlImageInputMixin, KlingBackendBase):
             seed=request.seed,
             usage=per_image_usage(
                 output_images=1,
-                input_images=reference_count,
+                input_images=len(images),
                 dimensions={"resolution": resolution},
             ),
         )

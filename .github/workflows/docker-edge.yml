@@ -6,6 +6,9 @@ on:
     paths:
       - ".github/workflows/docker-edge.yml"
       - "Dockerfile"
+      - "LICENSE"
+      - "NOTICE"
+      - "LICENSES/**"
       - ".dockerignore"
       - "lib/**"
       - "packages/**"

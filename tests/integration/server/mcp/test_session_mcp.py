@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import signal
+import socket
 import sys
 from contextlib import asynccontextmanager
 from datetime import date
@@ -113,11 +114,19 @@ def _seed_project(tmp_path: Path) -> ProjectManager:
     return pm
 
 
-async def _connect_session_mcp(host: SessionMCPHost, token: str):
+def _connect_session_mcp(host: SessionMCPHost, token: str) -> httpx2.AsyncClient:
     return httpx2.AsyncClient(
         transport=httpx2.ASGITransport(app=host),
         base_url="http://127.0.0.1",
         headers={"Authorization": f"Bearer {token}"},
+    )
+
+
+async def _initialize(client: httpx2.AsyncClient, token: str) -> httpx2.Response:
+    return await client.post(
+        SESSION_MCP_PATH,
+        headers={"Accept": "application/json, text/event-stream", "Authorization": f"Bearer {token}"},
+        json=_INIT_BODY,
     )
 
 
@@ -144,14 +153,7 @@ async def test_loopback_enforcement_and_revocable_bearer_auth(tmp_path: Path) ->
             assert anon.headers["www-authenticate"].startswith("Bearer ")
 
             for wrong_token in ("arc-external-key", create_token("admin")):
-                bad = await client.post(
-                    SESSION_MCP_PATH,
-                    headers={
-                        "Accept": "application/json, text/event-stream",
-                        "Authorization": f"Bearer {wrong_token}",
-                    },
-                    json=_INIT_BODY,
-                )
+                bad = await _initialize(client, wrong_token)
                 assert bad.status_code == 401
 
             forwarded = await client.post(
@@ -169,50 +171,22 @@ async def test_loopback_enforcement_and_revocable_bearer_auth(tmp_path: Path) ->
             transport=httpx2.ASGITransport(app=host, client=("198.51.100.10", 54321)),
             base_url="http://127.0.0.1",
         ) as remote_client:
-            rejected_ip = await remote_client.post(
-                SESSION_MCP_PATH,
-                headers={
-                    "Accept": "application/json, text/event-stream",
-                    "Authorization": f"Bearer {issued.token}",
-                },
-                json=_INIT_BODY,
-            )
+            rejected_ip = await _initialize(remote_client, issued.token)
             assert rejected_ip.status_code == 403
 
         async with httpx2.AsyncClient(
             transport=httpx2.ASGITransport(app=host),
             base_url="http://evil.example.com",
         ) as evil_host_client:
-            rejected_host = await evil_host_client.post(
-                SESSION_MCP_PATH,
-                headers={
-                    "Accept": "application/json, text/event-stream",
-                    "Authorization": f"Bearer {issued.token}",
-                },
-                json=_INIT_BODY,
-            )
+            rejected_host = await _initialize(evil_host_client, issued.token)
             assert rejected_host.status_code == 403
 
         async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=host), base_url="http://127.0.0.1") as client:
-            ok = await client.post(
-                SESSION_MCP_PATH,
-                headers={
-                    "Accept": "application/json, text/event-stream",
-                    "Authorization": f"Bearer {issued.token}",
-                },
-                json=_INIT_BODY,
-            )
+            ok = await _initialize(client, issued.token)
             assert ok.status_code == 200
 
             assert registry.revoke(issued.token) is True
-            after_revoke = await client.post(
-                SESSION_MCP_PATH,
-                headers={
-                    "Accept": "application/json, text/event-stream",
-                    "Authorization": f"Bearer {issued.token}",
-                },
-                json=_INIT_BODY,
-            )
+            after_revoke = await _initialize(client, issued.token)
             assert after_revoke.status_code == 401
 
 
@@ -263,7 +237,7 @@ async def test_session_script_schema_tracks_project_modes_and_falls_back(tmp_pat
     ]
     async with (
         host.run(),
-        await _connect_session_mcp(host, issued.token) as client,
+        _connect_session_mcp(host, issued.token) as client,
         Client(streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=client)) as session,
     ):
         for content, generation, expected in [*cases, (None, None, None)]:
@@ -284,9 +258,8 @@ async def test_session_script_schema_tracks_project_modes_and_falls_back(tmp_pat
                     assert validator.is_valid(request) == (expected is None or shot == expected), operation
 
 
-async def test_session_mcp_binds_project_enforces_unscoped_policy_and_submits_async_batches(
-    tmp_path: Path, db_factory, monkeypatch: pytest.MonkeyPatch, video_request_facts
-) -> None:
+@asynccontextmanager
+async def _batch_session(tmp_path: Path, db_factory, monkeypatch: pytest.MonkeyPatch, session_id: str):
     bind_session_factory(monkeypatch, db_factory)
     pm = _seed_project(tmp_path)
     queue = GenerationQueue(session_factory=db_factory, project_manager=pm)
@@ -296,13 +269,20 @@ async def test_session_mcp_binds_project_enforces_unscoped_policy_and_submits_as
         registry=registry,
         services_factory=lambda _grant: Services(projects=pm, capabilities=FakeConfigResolver(), queue=queue),
     )
-    issued = registry.issue(session_id="sess-work", project_name="demo", data_root=pm.data_root, role="main")
+    issued = registry.issue(session_id=session_id, project_name="demo", data_root=pm.data_root, role="main")
 
     async with (
         host.run(),
-        await _connect_session_mcp(host, issued.token) as client,
+        _connect_session_mcp(host, issued.token) as client,
         Client(streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=client)) as session,
     ):
+        yield pm, session
+
+
+async def test_session_mcp_binds_project_enforces_unscoped_policy_and_submits_async_batches(
+    tmp_path: Path, db_factory, monkeypatch: pytest.MonkeyPatch, video_request_facts
+) -> None:
+    async with _batch_session(tmp_path, db_factory, monkeypatch, "sess-work") as (pm, session):
         listed = {tool.name: tool for tool in (await session.list_tools()).tools}
 
         assert set(listed) == set(SESSION_ALLOWED_TOOL_IDS) - {"evaluate_media", "retry_project_migration"}
@@ -422,7 +402,7 @@ async def test_delegate_task_blocks_nested_orchestration_and_rejects_top_level_o
             )
 
             async with (
-                await _connect_session_mcp(host_box[0], spec.mcp_bearer_token) as child_http,
+                _connect_session_mcp(host_box[0], spec.mcp_bearer_token) as child_http,
                 Client(
                     streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=child_http)
                 ) as child_mcp,
@@ -454,7 +434,7 @@ async def test_delegate_task_blocks_nested_orchestration_and_rejects_top_level_o
 
     async with (
         host.run(),
-        await _connect_session_mcp(host, main_token.token) as client,
+        _connect_session_mcp(host, main_token.token) as client,
         Client(streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=client)) as session,
     ):
         main_listed = {t.name: t for t in (await session.list_tools()).tools}
@@ -580,6 +560,21 @@ async def test_decision_model_sunset_notifies_subscribed_clients(tmp_path, db_fa
         assert "evaluate_media" not in {tool.name for tool in (await client.list_tools()).tools}
 
 
+@asynccontextmanager
+async def _stdio_bridge(remote: Client):
+    bridge = build_stdio_bridge_server(remote)
+    c2s_send, c2s_recv = anyio.create_memory_object_stream(16)
+    s2c_send, s2c_recv = anyio.create_memory_object_stream(16)
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(bridge.run, c2s_recv, s2c_send, bridge.create_initialization_options())
+        try:
+            async with ClientSession(s2c_recv, c2s_send) as client:
+                await client.initialize()
+                yield client
+        finally:
+            tg.cancel_scope.cancel()
+
+
 @pytest.mark.local_port
 async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(tmp_path: Path) -> None:
     pm = _seed_project(tmp_path)
@@ -598,6 +593,13 @@ async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(tmp_path: P
     loopback = SessionMCPLoopbackServer(host, bind_host="127.0.0.1", bind_port=0)
     handlers_before = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
 
+    expected_tools = set(SESSION_ALLOWED_TOOL_IDS) - {
+        "evaluate_media",
+        "memory_save",
+        "memory_forget",
+        "retry_project_migration",
+    }
+
     async with loopback.run():
         assert {sig: signal.getsignal(sig) for sig in handlers_before} == handlers_before
         assert loopback.url.startswith("http://127.0.0.1:")
@@ -606,29 +608,15 @@ async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(tmp_path: P
         async with (
             httpx2.AsyncClient(headers={"Authorization": f"Bearer {issued.token}"}) as http_client,
             Client(streamable_http_client(loopback.url, http_client=http_client)) as remote_session,
+            _stdio_bridge(remote_session) as stdio_client,
         ):
-            bridge = build_stdio_bridge_server(remote_session)
-            c2s_send, c2s_recv = anyio.create_memory_object_stream(16)
-            s2c_send, s2c_recv = anyio.create_memory_object_stream(16)
-
-            async with anyio.create_task_group() as tg:
-                tg.start_soon(bridge.run, c2s_recv, s2c_send, bridge.create_initialization_options())
-                async with ClientSession(s2c_recv, c2s_send) as stdio_client:
-                    await stdio_client.initialize()
-                    tools = {t.name for t in (await stdio_client.list_tools()).tools}
-                    assert tools == set(SESSION_ALLOWED_TOOL_IDS) - {
-                        "evaluate_media",
-                        "memory_save",
-                        "memory_forget",
-                        "retry_project_migration",
-                    }
-                    ok = await stdio_client.call_tool("get_project_context", {})
-                    assert ok.is_error is False
-                    assert ok.structured_content["project_context"]["project"]["title"] == "Demo"
-                    refused = await stdio_client.call_tool("patch_project", {"overview": {"synopsis": "no"}})
-                    assert refused.is_error is True
-                    assert refused.structured_content["problem"]["code"] == "permission_denied"
-                tg.cancel_scope.cancel()
+            assert {t.name for t in (await stdio_client.list_tools()).tools} == expected_tools
+            ok = await stdio_client.call_tool("get_project_context", {})
+            assert ok.is_error is False
+            assert ok.structured_content["project_context"]["project"]["title"] == "Demo"
+            refused = await stdio_client.call_tool("patch_project", {"overview": {"synopsis": "no"}})
+            assert refused.is_error is True
+            assert refused.structured_content["problem"]["code"] == "permission_denied"
 
         bridge_process = StdioServerParameters(
             command=sys.executable,
@@ -642,13 +630,7 @@ async def test_real_loopback_tcp_listener_and_stdio_bridge_roundtrip(tmp_path: P
                 ClientSession(proc_read, proc_write) as proc_client,
             ):
                 await proc_client.initialize()
-                tools = {t.name for t in (await proc_client.list_tools()).tools}
-                assert tools == set(SESSION_ALLOWED_TOOL_IDS) - {
-                    "evaluate_media",
-                    "memory_save",
-                    "memory_forget",
-                    "retry_project_migration",
-                }
+                assert {t.name for t in (await proc_client.list_tools()).tools} == expected_tools
 
 
 async def test_stdio_bridge_forwards_meta_call_id_to_declared_handler(tmp_path: Path) -> None:
@@ -686,28 +668,19 @@ async def test_stdio_bridge_forwards_meta_call_id_to_declared_handler(tmp_path: 
 
     async with (
         host.run(),
-        httpx2.AsyncClient(
-            transport=httpx2.ASGITransport(app=host),
-            base_url="http://127.0.0.1",
-            headers={"Authorization": f"Bearer {issued.token}"},
-        ) as http_client,
+        _connect_session_mcp(host, issued.token) as http_client,
         Client(streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=http_client)) as remote,
+        _stdio_bridge(remote) as stdio_client,
     ):
-        bridge = build_stdio_bridge_server(remote)
-        c2s_send, c2s_recv = anyio.create_memory_object_stream(16)
-        s2c_send, s2c_recv = anyio.create_memory_object_stream(16)
-
-        async with anyio.create_task_group() as tg:
-            tg.start_soon(bridge.run, c2s_recv, s2c_send, bridge.create_initialization_options())
-            async with ClientSession(s2c_recv, c2s_send) as stdio_client:
-                await stdio_client.initialize()
-                ok = await stdio_client.call_tool("echo_tool_call_id", {}, meta={"callId": "call_stdio_bridge_1"})
-                assert ok.is_error is False
-                assert ok.structured_content == {"echo": {"tool_call_id": "call_stdio_bridge_1"}}
-            tg.cancel_scope.cancel()
+        ok = await stdio_client.call_tool("echo_tool_call_id", {}, meta={"callId": "call_stdio_bridge_1"})
+        assert ok.is_error is False
+        assert ok.structured_content == {"echo": {"tool_call_id": "call_stdio_bridge_1"}}
 
 
-async def test_wait_timeout_preserves_recent_assistant_text_in_problem_and_timeline(tmp_path: Path, db_factory):
+@pytest.mark.parametrize("inner_timeout", [True, False])
+async def test_wait_timeout_preserves_recent_assistant_text_in_problem_and_timeline(
+    tmp_path: Path, db_factory, inner_timeout
+):
     from server.agent_runtime.delegation import DelegateTaskRequest
     from server.services.runtime import CallerContext, ProjectScope
 
@@ -717,7 +690,10 @@ async def test_wait_timeout_preserves_recent_assistant_text_in_problem_and_timel
             await spec.emit_event({"type": "assistant", "message": {"content": "已写完第一段"}})
             await spec.emit_event({"type": "assistant", "content": [{"type": "thinking", "thinking": "内部"}]})
             await spec.emit_event({"type": "user", "content": "用户输入"})
-            raise TimeoutError
+            if inner_timeout:
+                raise TimeoutError("engine initialization")
+            await asyncio.Event().wait()
+            raise AssertionError("wait did not time out")
 
     await SessionMetaStore(session_factory=db_factory).create("demo", "sess-main")
     store = EventLogStore(session_factory=db_factory)
@@ -732,10 +708,16 @@ async def test_wait_timeout_preserves_recent_assistant_text_in_problem_and_timel
         event_log_store=store,
     )
     outcome = await orchestrator.delegate(
-        DelegateTaskRequest(task="写剧本", mode="wait"),
+        DelegateTaskRequest(task="写剧本", mode="wait", timeout_seconds=300 if inner_timeout else 0.5),
         scope=ProjectScope(project_name="demo", data_root=tmp_path),
         caller=CallerContext(user_id="u1", source="session_mcp", session_id="sess-main"),
     )
+    if inner_timeout:
+        assert outcome.value is not None
+        assert outcome.value.status == "failed"
+        assert outcome.value.error == "TimeoutError: engine initialization"
+        assert (await store.list_after("sess-main"))[-1]["task_status"] == "failed"
+        return
     assert outcome.problem is not None
     assert outcome.problem.code == "delegated_task_timeout"
     assert outcome.problem.params is not None
@@ -803,22 +785,7 @@ async def test_session_mcp_records_engine_tool_use_id_on_wakeup_delivery(
     expected: str | None,
 ) -> None:
     """Claude Code / Codex 经 _meta 携带工具调用 id 时批次唤醒据此回挂，缺失或空白则自动生成回退 id。"""
-    bind_session_factory(monkeypatch, db_factory)
-    pm = _seed_project(tmp_path)
-    queue = GenerationQueue(session_factory=db_factory, project_manager=pm)
-    assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="worker", ttl_seconds=60)
-    registry = SessionMCPTokenRegistry()
-    host = SessionMCPHost(
-        registry=registry,
-        services_factory=lambda _grant: Services(projects=pm, capabilities=FakeConfigResolver(), queue=queue),
-    )
-    issued = registry.issue(session_id="sess-meta", project_name="demo", data_root=pm.data_root, role="main")
-
-    async with (
-        host.run(),
-        await _connect_session_mcp(host, issued.token) as client,
-        Client(streamable_http_client(f"http://127.0.0.1{SESSION_MCP_PATH}", http_client=client)) as session,
-    ):
+    async with _batch_session(tmp_path, db_factory, monkeypatch, "sess-meta") as (_, session):
         submitted = await session.call_tool(
             "submit_generation", {"target": "asset_sheets", "force": True, "unit_ids": ["character/张三"]}, meta=meta
         )
@@ -887,7 +854,7 @@ async def authorized_host(tmp_path):
 @asynccontextmanager
 async def _tools(host, spec):
     async with (
-        await _connect_session_mcp(host, spec.mcp_bearer_token) as client,
+        _connect_session_mcp(host, spec.mcp_bearer_token) as client,
         Client(streamable_http_client(spec.mcp_url, http_client=client)) as session,
     ):
         yield session
@@ -1030,7 +997,7 @@ async def test_antigravity_mcp_prompts_once_per_required_approval(
 
 
 async def test_session_grants_follow_request_risk_and_expire_on_tightening(authorized_host):
-    service, driver, host, _ = authorized_host
+    service, driver, host, effects = authorized_host
     manager = service.session_manager
     sid = await manager.send_new_session("work", "first", permission_mode="approval-required")
     await _wait_idle(service, sid)
@@ -1042,6 +1009,7 @@ async def test_session_grants_follow_request_risk_and_expire_on_tightening(autho
     ):
 
         async def respond(name, args, category, decision="deny"):
+            effects.clear()
             call = asyncio.create_task(session.call_tool(name, args))
             prompt = (await wait_message(stream, "approval"))["approval"]
             assert prompt["category"] == category
@@ -1052,7 +1020,13 @@ async def test_session_grants_follow_request_risk_and_expire_on_tightening(autho
                     )
                 assert manager.sessions[sid].session_allowed_rules == {"edit"}
             await service.respond_approval(sid, prompt["approval_id"], ApprovalResolution(decision=decision))
-            await call
+            code = (await call).structured_content["problem"]["code"]
+            if decision == "deny":
+                assert code == "permission_denied"
+                assert not effects
+            else:
+                assert code == "recorded"
+                assert len(effects) == 1
 
         rename = {"timeline": "tl-1", "name": "new"}
         await respond("edit_timeline", _EDIT, "edit", "allow_session")
@@ -1357,3 +1331,40 @@ async def test_delegated_task_retry_status_and_cancellation(authorized_host):
     missing = await restarted.task_cancel("different-session", task["task_id"])
     assert missing.problem
     assert missing.problem.code == "task_not_found"
+
+
+@pytest.mark.local_port
+@pytest.mark.skipif(not socket.has_ipv6, reason="IPv6 unavailable")
+async def test_ipv6_loopback_listener_accepts_requests():
+    async with (
+        SessionMCPLoopbackServer(SessionMCPHost(), bind_host="::1").run() as loopback,
+        httpx2.AsyncClient(trust_env=False) as client,
+    ):
+        response = await client.get(loopback.url)
+        assert response.status_code == 401
+        assert response.headers["www-authenticate"].startswith("Bearer ")
+
+
+@pytest.mark.local_port
+async def test_loopback_releases_port_on_cancelled_host_startup(monkeypatch):
+    host = SessionMCPHost()
+    loopback = SessionMCPLoopbackServer(host)
+    starting = asyncio.Event()
+
+    @asynccontextmanager
+    async def stalled():
+        starting.set()
+        await asyncio.Event().wait()
+        yield
+
+    monkeypatch.setattr(host, "run", stalled)
+    task = asyncio.create_task(loopback.run().__aenter__())
+    await asyncio.wait_for(starting.wait(), 5)
+    port = loopback.port
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", port))
+    with pytest.raises(RuntimeError, match="not started"):
+        _ = loopback.port

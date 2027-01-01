@@ -25,12 +25,24 @@ from lib.db.repositories.usage_repo import MAX_BILLED_DURATION_SECONDS
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from tests.factories import custom_endpoint_definition, image_bytes
 from tests.fakes import bounded_poll_clock
-from tests.http_capture import capture_http
+from tests.http_capture import capture_http, only_request, request_json
 
 
 def _definition() -> dict:
     definition = custom_endpoint_definition()
     definition["poll"]["extract"]["usage"] = {"duration_seconds": {"paths": ["$.usage.duration"], "accept": "scalar"}}
+    assert validate_definition(definition).valid
+    return definition
+
+
+def _result_definition() -> dict:
+    definition = _definition()
+    definition["poll"]["extract"] = {"status": ["$.status"], "result_id": ["$.result_id"]}
+    definition["result"] = {
+        "method": "GET",
+        "url": "{{ base_url }}/v1/video/result/{{ result_id }}",
+        "extract": {"video_url": ["$.video_url"]},
+    }
     assert validate_definition(definition).valid
     return definition
 
@@ -263,7 +275,11 @@ class TestDeclarativeVideoBackend:
         assert poll.calls.last.request.headers["X-API-Key"] == "secret"
         assert "X-API-Key" not in moved.calls.last.request.headers
 
-    async def test_same_origin_redirect_keeps_query_credentials(self, tmp_path: Path):
+    @pytest.mark.parametrize(
+        ("query", "expected"),
+        [("", {"key": "secret"}), ("?region=us", {"region": "us", "key": "secret"})],
+    )
+    async def test_same_origin_redirect_merges_query_credentials(self, tmp_path: Path, query, expected):
         """按 query 传的凭证在同源续跳上要补回：Location 会整体替换查询串。
 
         一次 `/fetch/job-42` → `/fetch/job-42/` 的规范化跳转就足以丢掉 api_key。
@@ -277,7 +293,7 @@ class TestDeclarativeVideoBackend:
                 return_value=httpx2.Response(200, json={"task_id": "job-42"})
             )
             router.get("https://relay.test/v1/video/fetch/job-42").mock(
-                return_value=httpx2.Response(302, headers={"location": "/v1/video/fetch/job-42/"})
+                return_value=httpx2.Response(302, headers={"location": f"/v1/video/fetch/job-42/{query}"})
             )
             followed = router.get("https://relay.test/v1/video/fetch/job-42/").mock(
                 return_value=httpx2.Response(
@@ -295,39 +311,7 @@ class TestDeclarativeVideoBackend:
                 provider="custom-1",
             ).generate(_request(tmp_path))
 
-        assert followed.calls.last.request.url.params["key"] == "secret"
-
-    async def test_same_origin_redirect_keeps_the_location_query_too(self, tmp_path: Path):
-        """凭证要合并进 Location 自带的查询串，而不是整串替换掉它。"""
-        definition = _definition()
-        definition["auth"] = {"query": {"key": "{{ api_key }}"}}
-
-        with capture_http() as router, bounded_poll_clock():
-            router.post("https://relay.test/v1/video/create").mock(
-                return_value=httpx2.Response(200, json={"task_id": "job-42"})
-            )
-            router.get("https://relay.test/v1/video/fetch/job-42").mock(
-                return_value=httpx2.Response(302, headers={"location": "/v1/video/fetch/job-42/?region=us"})
-            )
-            followed = router.get("https://relay.test/v1/video/fetch/job-42/").mock(
-                return_value=httpx2.Response(
-                    200,
-                    json={"status": "completed", "video_url": "https://relay.test/files/job-42.mp4"},
-                )
-            )
-            router.get("https://relay.test/files/job-42.mp4").mock(return_value=httpx2.Response(200, content=b"video"))
-
-            await DeclarativeVideoBackend(
-                api_key="secret",
-                base_url="https://relay.test",
-                model="video-x",
-                definition=definition,
-                provider="custom-1",
-            ).generate(_request(tmp_path))
-
-        params = followed.calls.last.request.url.params
-        assert params["key"] == "secret"
-        assert params["region"] == "us"
+        assert dict(only_request(followed).url.params) == expected
 
     async def test_artifact_on_the_poll_host_gets_credentials(self, tmp_path: Path):
         """定义可以把端点写在别的主机上，产物地址往往就出自那台主机。
@@ -369,7 +353,6 @@ class TestDeclarativeVideoBackend:
         的第三方主机。
         """
         definition = _definition()
-        assert validate_definition(definition).valid
 
         with capture_http() as router, bounded_poll_clock():
             router.post("https://relay.test/v1/video/create").mock(
@@ -554,13 +537,7 @@ class TestDeclarativeVideoBackend:
         assert download.call_count == 0
 
     async def test_result_fetch_redirected_to_link_local_is_not_downgraded_to_download_failure(self, tmp_path: Path):
-        definition = _definition()
-        definition["poll"]["extract"] = {"status": ["$.status"], "result_id": ["$.result_id"]}
-        definition["result"] = {
-            "method": "GET",
-            "url": "{{ base_url }}/v1/video/result/{{ result_id }}",
-            "extract": {"video_url": ["$.video_url"]},
-        }
+        definition = _result_definition()
 
         with capture_http() as router, bounded_poll_clock():
             router.post("https://relay.test/v1/video/create").mock(
@@ -615,14 +592,7 @@ class TestDeclarativeVideoBackend:
 
     async def test_resume_replays_the_submitted_base_url_for_overridden_and_default_paths(self, tmp_path: Path):
         """续跑回放提交时的原样域名：有覆盖的轮询相对原样值，没有覆盖的取件仍按归一化后的域名。"""
-        definition = _definition()
-        definition["poll"]["extract"] = {"status": ["$.status"], "result_id": ["$.result_id"]}
-        definition["result"] = {
-            "method": "GET",
-            "url": "{{ base_url }}/v1/video/result/{{ result_id }}",
-            "extract": {"video_url": ["$.video_url"]},
-        }
-        assert validate_definition(definition).valid
+        definition = _result_definition()
 
         with capture_http() as router:
             poll = router.get("https://old.relay.test/api/v1/v2/tasks/job-old").mock(
@@ -648,11 +618,9 @@ class TestDeclarativeVideoBackend:
         assert result.call_count == 1
         assert outcome.video_path.read_bytes() == b"resumed"
 
-    async def test_resume_does_not_require_submit_assets(self, tmp_path: Path):
-        """续跑的请求本就不带素材（校验器也禁止 poll/result 模板引用 inputs）。
-
-        在续跑上查必需项，会把每一笔「必需图输入」端点的已付费任务判死在第一次轮询之前。
-        """
+    @pytest.mark.parametrize("deleted", [False, True])
+    async def test_resume_does_not_require_submit_assets(self, tmp_path: Path, deleted: bool):
+        """恢复时可能只剩原素材的路径。已提交的任务应直接轮询，不能依赖本地素材。"""
         definition = _definition()
         definition["inputs"]["first_frame"]["required"] = True
 
@@ -674,7 +642,10 @@ class TestDeclarativeVideoBackend:
                 model="video-x",
                 definition=definition,
                 provider="custom-1",
-            ).resume_video("job-old", _request(tmp_path))
+            ).resume_video(
+                "job-old",
+                _request(tmp_path, reference_images=[tmp_path / "deleted.png"] if deleted else None),
+            )
 
         assert submit.call_count == 0
         assert result.video_path.read_bytes() == b"resumed"
@@ -705,50 +676,19 @@ class TestDeclarativeVideoBackend:
         assert "super-secret-key" not in str(caught.value)
         assert caught.value.response.status_code == 400
 
-    async def test_request_log_drops_auth_query_credentials(self, tmp_path: Path, caplog):
-        """请求日志按键名遮蔽，遮不到拼进 URL 查询串里的 ``auth.query`` 凭证。"""
+    @pytest.mark.parametrize(("source", "name"), [("query", "key"), ("headers", "Ocp-Apim-Subscription-Key")])
+    async def test_request_log_omits_credentials_and_raw_base64_assets(self, tmp_path: Path, caplog, source, name):
+        """查询串中的凭证、自定义鉴权头和裸 base64 都无法靠通用敏感键名识别。"""
         definition = _definition()
-        definition["auth"] = {"query": {"key": "{{ api_key }}"}}
-        assert validate_definition(definition).valid
-
-        with capture_http() as router, bounded_poll_clock(), caplog.at_level("INFO"):
-            router.post(url__regex=r"^https://relay\.test/v1/video/create").mock(
-                return_value=httpx2.Response(200, json={"task_id": "job-42"})
-            )
-            router.get(url__regex=r"^https://relay\.test/v1/video/fetch/job-42").mock(
-                return_value=httpx2.Response(
-                    200, json={"status": "completed", "video_url": "https://relay.test/files/job-42.mp4"}
-                )
-            )
-            router.get(url__regex=r"^https://relay\.test/files/job-42\.mp4").mock(
-                return_value=httpx2.Response(200, content=b"video")
-            )
-
-            await DeclarativeVideoBackend(
-                api_key="sk-super-secret",
-                base_url="https://relay.test",
-                model="video-x",
-                definition=definition,
-                provider="custom-1",
-            ).generate(_request(tmp_path))
-
-        logged = "\n".join(
-            record.getMessage() for record in caplog.records if record.name == "lib.custom_provider.declarative_backend"
-        )
-        assert "声明式视频请求" in logged
-        assert "sk-super-secret" not in logged
-
-    async def test_request_log_summarizes_raw_base64_assets(self, tmp_path: Path, caplog):
-        """``encoding: "base64"`` 渲染出的是裸 base64 串，没有 data URI 前缀可识别；日志按形状摘要。"""
-        definition = _definition()
-        definition["inputs"] = {"first_frame": {"source": "start_image", "encoding": "base64"}}
+        definition["auth"] = {source: {name: "{{ api_key }}"}}
+        definition["inputs"]["first_frame"]["encoding"] = "base64"
         assert validate_definition(definition).valid
         frame = tmp_path / "frame.png"
         frame.write_bytes(image_bytes())
-        encoded_prefix = base64.b64encode(frame.read_bytes()).decode("ascii")[:64]
+        encoded = base64.b64encode(frame.read_bytes()).decode("ascii")
 
         with capture_http() as router, bounded_poll_clock(), caplog.at_level("INFO"):
-            router.post("https://relay.test/v1/video/create").mock(
+            submit = router.post("https://relay.test/v1/video/create").mock(
                 return_value=httpx2.Response(200, json={"task_id": "job-42"})
             )
             router.get("https://relay.test/v1/video/fetch/job-42").mock(
@@ -766,42 +706,17 @@ class TestDeclarativeVideoBackend:
                 provider="custom-1",
             ).generate(_request(tmp_path, start_image=frame))
 
+        sent = only_request(submit)
+        credentials = sent.url.params if source == "query" else sent.headers
+        assert credentials[name] == "sk-super-secret"
+        assert request_json(sent)["image"] == encoded
         logged = "\n".join(
             record.getMessage() for record in caplog.records if record.name == "lib.custom_provider.declarative_backend"
         )
         assert "声明式视频请求" in logged
-        assert encoded_prefix not in logged
-
-    async def test_request_log_masks_arbitrary_auth_header_names(self, tmp_path: Path, caplog):
-        """通用敏感词表认不出 ``Ocp-Apim-Subscription-Key`` 这类名字；按定义 ``auth.headers`` 的键名遮。"""
-        definition = _definition()
-        definition["auth"] = {"headers": {"Ocp-Apim-Subscription-Key": "{{ api_key }}"}}
-        assert validate_definition(definition).valid
-
-        with capture_http() as router, bounded_poll_clock(), caplog.at_level("INFO"):
-            router.post("https://relay.test/v1/video/create").mock(
-                return_value=httpx2.Response(200, json={"task_id": "job-42"})
-            )
-            router.get("https://relay.test/v1/video/fetch/job-42").mock(
-                return_value=httpx2.Response(
-                    200, json={"status": "completed", "video_url": "https://relay.test/files/job-42.mp4"}
-                )
-            )
-            router.get("https://relay.test/files/job-42.mp4").mock(return_value=httpx2.Response(200, content=b"video"))
-
-            await DeclarativeVideoBackend(
-                api_key="sk-super-secret",
-                base_url="https://relay.test",
-                model="video-x",
-                definition=definition,
-                provider="custom-1",
-            ).generate(_request(tmp_path))
-
-        logged = "\n".join(
-            record.getMessage() for record in caplog.records if record.name == "lib.custom_provider.declarative_backend"
-        )
-        assert "声明式视频请求" in logged
+        assert "/v1/video/create" in logged
         assert "sk-super-secret" not in logged
+        assert encoded[:64] not in logged
 
 
 class TestExtractDuration:

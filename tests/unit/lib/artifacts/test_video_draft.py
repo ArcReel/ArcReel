@@ -112,11 +112,7 @@ def test_video_stage_role_invariants_and_legacy_default() -> None:
 
 
 def test_credential_fingerprint_hides_secret_and_summary_hides_draft_id() -> None:
-    secret = "sk-live-very-secret-123456"
-    fp = credential_fingerprint(secret)
-    assert fp is not None
-    assert len(fp) == 16
-    assert secret not in fp
+    assert credential_fingerprint("sk-live-very-secret-123456") == "175ef09db42de129"
     assert credential_fingerprint("   ", None) is None
 
     now = datetime(2026, 12, 31, 12, 0, tzinfo=UTC)
@@ -227,6 +223,26 @@ def test_invalidate_draft_version_and_existing_upgrade_lookup(tmp_path: Path) ->
             target_resolution="4k",
         )
         is None
+    )
+
+
+@pytest.mark.parametrize(
+    ("version", "content_id", "expected"),
+    [(1, "new-draft", None), (3, "old-draft", 2), (1, None, 2)],
+)
+def test_upgrade_lookup_prefers_content_identity_over_reusable_version_number(
+    version: int, content_id: str | None, expected: int | None
+) -> None:
+    upgrade = build_upgraded_stage_metadata(
+        source_version=1, source_content_version_id="old-draft", provider_draft_id="draft", target_resolution="1080p"
+    )
+    records = [{"version": 2, VIDEO_STAGE_METADATA_KEY: upgrade.model_dump(mode="json")}]
+
+    assert (
+        find_existing_upgrade_version(
+            records, source_version=version, source_content_version_id=content_id, target_resolution="1080p"
+        )
+        == expected
     )
 
 

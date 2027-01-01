@@ -161,10 +161,7 @@ async def run_generate_videos(
 CLAIMED_BASIS_DIGEST = "sha256-v1:" + "a" * 64
 
 
-def fake_reference_projection(
-    slot_for=None,
-    calls: list[str] | None = None,
-):
+def fake_reference_projection(slot_for=None):
     """Agent 工具测试用的 in-process request projection adapter。"""
 
     async def _project(*, project, script, unit, options=None, **_kwargs):
@@ -175,9 +172,6 @@ def fake_reference_projection(
         )
 
         references = unit_reference_declarations(project, unit)
-        generation_type = "r2v" if references else "i2v"
-        if calls is not None:
-            calls.append(generation_type)
         if slot_for is None:
             requested_seconds = int(unit.get("duration_seconds") or 8)
         else:

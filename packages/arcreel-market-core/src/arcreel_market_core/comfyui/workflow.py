@@ -33,10 +33,5 @@ def node_inputs(node: Mapping[str, Any]) -> Mapping[str, Any]:
 
 
 def is_link(raw: object) -> bool:
-    """该字段的值是否是一条连线。
-
-    先看包装再判形状：``{"__value__": ["a", "b"]}`` 是作者刻意声明的字面数组，不是连线。
-    """
-    if isinstance(raw, Mapping) and set(raw) == {VALUE_WRAPPER_KEY}:
-        return False
+    """只有裸数组能表示连线，含 __value__ 的对象仍是字面值。"""
     return isinstance(raw, list) and len(raw) == _LINK_LENGTH

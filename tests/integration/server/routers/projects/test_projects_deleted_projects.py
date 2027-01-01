@@ -315,9 +315,13 @@ def test_deleted_projects_expire_after_the_retention_period(tmp_path):
     deleted_projects.move_in(layout, manager.get_project_path("old"), "old#deleted-20261001T000000Z")
     deleted_projects.move_in(layout, manager.get_project_path("fresh"), "fresh#deleted-20261020T000000Z")
 
+    invalid = layout.deleted_projects_dir / "demo#deleted-20260231T000000Z"
+    invalid.mkdir()
+
     now = datetime(2026, 11, 1, tzinfo=UTC)
     assert deleted_projects.purge_expired(layout, now=now) == ["old#deleted-20261001T000000Z"]
     assert [entry.name for entry in deleted_projects.list_entries(layout)] == ["fresh"]
+    assert invalid.is_dir()
 
 
 def _snapshot_files(root: Path) -> dict[str, bytes]:
@@ -358,13 +362,17 @@ async def test_restore_deleted_v21_project_refuses_before_moving_or_restoring_db
         assert (await tasks.list_tasks(project_name="demo"))["total"] == 0
 
 
-async def test_patch_overview_rejects_v21_and_v23_without_mutating_disk_while_list_reports_needs_repair(
+async def test_unsupported_schemas_reject_overview_patch_and_list_as_needing_repair_without_mutating_disk(
     tmp_path, monkeypatch, db_factory
 ):
-    """PATCH /projects/{name}/overview 拒绝 v21 与 v23 且不改盘，同时项目列表仍只读返回 needs_repair=true。"""
     manager = ProjectManager(tmp_path)
     snapshots: dict[str, dict[str, bytes]] = {}
-    for name, version in (("legacy-v21", 21), ("future-v23", CURRENT_PROJECT_SCHEMA_VERSION + 1)):
+    future = CURRENT_PROJECT_SCHEMA_VERSION + 1
+    cases = [
+        ("legacy-v21", 21, MIN_SUPPORTED_APP_VERSION),
+        ("future", future, f"v{future} is newer than the supported v{CURRENT_PROJECT_SCHEMA_VERSION}"),
+    ]
+    for name, version, _ in cases:
         project_dir = manager.layout.projects_dir / name
         project_dir.mkdir(parents=True)
         (project_dir / "project.json").write_text(
@@ -383,7 +391,7 @@ async def test_patch_overview_rejects_v21_and_v23_without_mutating_disk_while_li
         snapshots[name] = _snapshot_files(project_dir)
 
     with build_projects_client(monkeypatch, manager, session_factory=db_factory) as client:
-        for name, expected_token in (("legacy-v21", MIN_SUPPORTED_APP_VERSION), ("future-v23", "v23")):
+        for name, _, expected_token in cases:
             resp = client.patch(
                 f"/api/v1/projects/{name}/overview",
                 json={"synopsis": "should not persist", "base": {"synopsis": "unchanged"}},
@@ -395,7 +403,7 @@ async def test_patch_overview_rejects_v21_and_v23_without_mutating_disk_while_li
         listed = client.get("/api/v1/projects")
         assert listed.status_code == 200, listed.text
         by_name = {item["name"]: item for item in listed.json()["projects"]}
-        for name in ("legacy-v21", "future-v23"):
+        for name in snapshots:
             assert by_name[name]["status"]["needs_repair"] is True
             assert by_name[name]["status"]["repair_reason"]
             assert _snapshot_files(manager.layout.projects_dir / name) == snapshots[name]

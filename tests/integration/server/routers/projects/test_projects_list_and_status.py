@@ -1,5 +1,3 @@
-"""Tests for projects_list_and_status."""
-
 import asyncio
 import threading
 from typing import Any
@@ -105,7 +103,7 @@ def _seed_ready_project(tmp_path):
 class TestProjectsRouter:
     def test_lobby_distinguishes_assembled_clips_from_exported_video(self, tmp_path, monkeypatch):
         pm, project_dir = _make_project(tmp_path, "narration")
-        _write_source(pm, project_dir, "完整原文")
+        _write_source(pm, "完整原文")
         _episode_with_media(pm, project_dir)
         pm.update_project("demo", lambda project: project.update(source_remaining=False))
         with build_projects_client(monkeypatch, pm) as client:
@@ -225,8 +223,8 @@ class TestProjectsRouter:
 
 def test_workspace_registered_counts_and_legacy_script_reuse(tmp_path, monkeypatch):
     manager, project_dir = _make_project(tmp_path, "ad", generation_mode="reference_video")
-    _write_source(manager, project_dir, "原文")
-    _plan_one_episode(manager, project_dir, "原文")
+    _write_source(manager, "原文")
+    _plan_one_episode(manager)
     _write_registered_script(
         project_dir,
         {
@@ -291,8 +289,8 @@ def test_workspace_registered_counts_and_legacy_script_reuse(tmp_path, monkeypat
 
 def test_workspace_include_episodes_false_skips_scripts_and_full_fingerprints(tmp_path, monkeypatch):
     manager, project_dir = _make_project(tmp_path, "drama", generation_mode="reference_video")
-    _write_source(manager, project_dir, "原文")
-    _plan_one_episode(manager, project_dir, "原文")
+    _write_source(manager, "原文")
+    _plan_one_episode(manager)
     _write_artifact(project_dir, "characters/林夕.png")
     _write_artifact(project_dir, "reference_videos/E1U1.mp4")
     manager.update_project(
@@ -334,3 +332,28 @@ def test_workspace_include_episodes_false_skips_scripts_and_full_fingerprints(tm
 
         invalid = client.get("/api/v1/projects/demo/workspace", params={"episodes": 1, "include_episodes": "false"})
         assert invalid.status_code == 400
+
+
+def test_list_cover_escapes_path_delimiters(tmp_path, monkeypatch):
+    manager = ProjectManager(tmp_path)
+    root = create_real_project(manager, "demo")
+    rel = "scenes/房间#1.png"
+    manager.update_project(
+        "demo", lambda project: project.update(scenes={"房间#1": {"description": "卧室", "scene_sheet": rel}})
+    )
+    (root / rel).parent.mkdir(exist_ok=True)
+    (root / rel).write_bytes(b"cover")
+    with build_projects_client(monkeypatch, manager) as client:
+        [row] = client.get("/api/v1/projects").json()["projects"]
+    assert (
+        row["thumbnail"] == f"/api/v1/files/demo/scenes/%E6%88%BF%E9%97%B4%231.png?v={(root / rel).stat().st_mtime_ns}"
+    )
+
+
+def test_diagnostic_titles_are_literal_even_when_they_look_like_episode_ids():
+    from server.services.project.episode_display import present_episode_diagnostics
+
+    project = {"episodes": [{"episode": 1, "title": "episode_2"}, {"episode": 2, "title": "E1S03"}]}
+    value = {"message": "集（id=1） / episode-2 / E1S04 / scripts/episode_2.json"}
+    result = present_episode_diagnostics(value, project, _)
+    assert result["message"] == "episode_2 / E1S03 / episode_2 · S04 / " + _("episode_script_name", name="E1S03")

@@ -1,7 +1,6 @@
 """集生命周期管理服务（HTTP 路由与 Agent MCP 共用）。"""
 
 import json
-import logging
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -31,8 +30,6 @@ from server.services.runtime import (
     unexpected_problem,
 )
 from server.services.tasks.episode_activity import episode_has_active_tasks
-
-logger = logging.getLogger(__name__)
 
 EPISODE_META_FIELDS = ("title",)
 

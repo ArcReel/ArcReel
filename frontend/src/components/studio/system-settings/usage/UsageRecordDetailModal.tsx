@@ -35,6 +35,7 @@ import {
   unpricedReasonKey,
   usageProjectLabel,
 } from "./usage-record-format";
+import { inputTokenBreakdown } from "./usage-summary-values";
 
 interface UsageRecordDetailModalProps {
   recordId: number;
@@ -108,13 +109,14 @@ function Thumbnail({
   path,
   caption,
 }: {
-  projectName: string;
+  projectName: string | null;
   path: string;
   caption?: string | null;
 }) {
   const { t } = useTranslation("dashboard");
   const [broken, setBroken] = useState(false);
   const displayCaption = itemIdsInEpisodeText(caption ?? path);
+  if (!projectName) return <span className="text-xs break-all">{displayCaption}</span>;
   const previewItem = buildProjectThumbnailPreview({
     projectName,
     path,
@@ -141,7 +143,7 @@ function Thumbnail({
           />
         </ThumbnailPreviewButton>
       )}
-      {caption && <figcaption className="truncate text-xs text-muted-foreground">{itemIdsInEpisodeText(caption)}</figcaption>}
+      {caption && <figcaption className="truncate text-xs text-muted-foreground">{displayCaption}</figcaption>}
     </figure>
   );
 }
@@ -240,16 +242,11 @@ function UsageGroup({ detail }: { detail: UsageRecordDetail }) {
     input_tokens: input,
     output_tokens: output,
     usage_tokens: total,
-    cache_read_tokens: cacheRead,
-    cache_write_5m_tokens: write5m,
-    cache_write_1h_tokens: write1h,
   } = detail;
   if (input === null && output === null && total === null) {
     return <p className="text-sm text-muted-foreground">{t("usage_detail_empty")}</p>;
   }
-  const hasWrite = write5m !== null || write1h !== null;
-  const uncachedInput =
-    input === null ? null : Math.max(0, input - (cacheRead ?? 0) - (write5m ?? 0) - (write1h ?? 0));
+  const { uncachedInput, cacheRead, cacheWrite, write5m, write1h } = inputTokenBreakdown(detail);
   const show = (value: number | null) => (value === null ? "—" : formatTokens(value));
   return (
     <div>
@@ -263,9 +260,9 @@ function UsageGroup({ detail }: { detail: UsageRecordDetail }) {
           <Field label={t("usage_field_cache_read_tokens")} value={show(cacheRead)} />
           <Field
             label={t("usage_field_cache_write_tokens")}
-            value={hasWrite ? formatTokens((write5m ?? 0) + (write1h ?? 0)) : "—"}
+            value={show(cacheWrite)}
           />
-          {hasWrite && (
+          {cacheWrite !== null && (
             <>
               <Field indent label={t("usage_field_cache_write_5m_tokens")} value={show(write5m)} />
               <Field indent label={t("usage_field_cache_write_1h_tokens")} value={show(write1h)} />
@@ -342,7 +339,7 @@ export function UsageRecordDetailModal({
                   <EpisodeItemRefView
                     item={{ ...target.item, excerpt: "" }}
                     kind={target.item.kind}
-                    projectName={detail?.project_name}
+                    projectName={detail?.project_name ?? undefined}
                     className="shrink-0 self-center"
                   />
                 )}
@@ -363,7 +360,11 @@ export function UsageRecordDetailModal({
                   {t(`dashboard:${media.labelKey}`)}
                 </span>
                 <span aria-hidden="true">·</span>
-                <span>{usageProjectLabel(detail.project_name, t, i18n.language, detail.project_title)}</span>
+                <span>{detail.scope_kind === "global"
+                  ? t("dashboard:usage_scope_global")
+                  : detail.scope_kind === "endpoint_trial" || detail.purpose === "endpoint_trial"
+                    ? "—"
+                    : usageProjectLabel(detail.project_name, t, i18n.language, detail.project_title)}</span>
                 <span aria-hidden="true">·</span>
                 <span className={STATUS_TEXT_CLASSES[detail.status]}>
                   {t(`dashboard:${STATUS_LABEL_KEYS[detail.status]}`)}

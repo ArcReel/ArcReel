@@ -791,17 +791,17 @@ function ProviderTarget({ groups, agent, statuses, busy, save, error, cancel, ch
             </div>
           )}
           <label className="text-sm font-medium">{t("display_name")}
-            <Input value={name} placeholder={group?.provider_name ?? agent?.display_name} onChange={e => setName(e.target.value)} />
+            <Input disabled={busy} value={name} placeholder={group?.provider_name ?? agent?.display_name} onChange={e => setName(e.target.value)} />
           </label>
           {agent && group && selected && (
             <details open={!!agent.models?.length}>
               <summary className="cursor-pointer text-sm font-medium">{t("agent_limit_models")}</summary>
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button size="sm" variant={subset ? "outline" : "secondary"} aria-pressed={!subset}
+                <Button size="sm" disabled={busy} variant={subset ? "outline" : "secondary"} aria-pressed={!subset}
                   onClick={() => setSubset(null)}>{t("agent_all_models")}</Button>
                 {models.map(({ model_id: id, display_name, protocols }) => {
                   const included = !!subset?.includes(id);
-                  return <Button key={id} size="sm" variant={included ? "secondary" : "outline"} aria-pressed={included}
+                  return <Button key={id} size="sm" disabled={busy} variant={included ? "secondary" : "outline"} aria-pressed={included}
                     className="h-auto min-h-7 max-w-full flex-wrap whitespace-normal wrap-anywhere"
                     onClick={() => {
                       const next = included ? subset?.filter(m => m !== id) : [...(subset ?? []), id];

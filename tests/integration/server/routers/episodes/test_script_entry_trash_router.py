@@ -91,6 +91,9 @@ def test_a_removed_shot_comes_back_after_its_predecessor_under_a_new_id_with_med
 ) -> None:
     manager, http = _project(tmp_path, monkeypatch, sqlite=sqlite)
     project_dir = manager.get_project_path("demo")
+    manager.update_script_locked(
+        "demo", "episode_1.json", lambda script: script["segments"][1].update(novel_text="videos/scene_E1S02.mp4")
+    )
     history = VersionManager(project_dir).get_versions("storyboards", "E1S02")
     key = ArtifactKey.episode_storyboard(1, "E1S02")
     register_current_artifact(project_dir, key)
@@ -122,6 +125,7 @@ def test_a_removed_shot_comes_back_after_its_predecessor_under_a_new_id_with_med
         segments = _segments(manager)
         assert [s["segment_id"] for s in segments] == ["E1S01", "E1S04", "E1S03"]
         assert segments[1]["generated_assets"]["storyboard_image"] == "storyboards/scene_E1S04.png"
+        assert segments[1]["novel_text"] == "videos/scene_E1S02.mp4"
         assert (project_dir / "storyboards" / "scene_E1S04.png").read_bytes() == b"image-E1S02"
         assert not (project_dir / "storyboards" / "scene_E1S02.png").exists()
         [snapshot] = VersionManager(project_dir).get_versions("storyboards", "E1S04")["versions"]
@@ -320,7 +324,11 @@ def test_a_failure_while_moving_the_media_leaves_the_script_media_and_trash_unto
     script_before = (project_dir / "scripts" / "episode_1.json").read_bytes()
     versions_before = (project_dir / "versions" / "versions.json").read_bytes()
 
+    detach_attempted = False
+
     def broken_detach(self: VersionManager, resources: object) -> None:
+        nonlocal detach_attempted
+        detach_attempted = True
         raise OSError("disk full")
 
     monkeypatch.setattr(  # audit-tests: io-fault-injection -- 注入磁盘满 IO 失败以验证废纸篓与剧本零落盘
@@ -332,7 +340,9 @@ def test_a_failure_while_moving_the_media_leaves_the_script_media_and_trash_unto
         )
         records = http.get("/api/v1/projects/demo/trash").json()["records"]
 
-    assert removed.status_code != 200
+    assert detach_attempted
+    assert removed.status_code == 500, removed.text
+    assert removed.json()["detail"]["problems"][0]["code"] == "commit_failed"
     assert (project_dir / "scripts" / "episode_1.json").read_bytes() == script_before
     assert (project_dir / "versions" / "versions.json").read_bytes() == versions_before
     assert (project_dir / "storyboards" / "scene_E1S02.png").read_bytes() == b"image-E1S02"
@@ -385,11 +395,16 @@ def test_a_shot_without_media_that_cannot_be_taken_out_keeps_its_record(
 def test_a_renumbered_shot_does_not_take_the_history_its_new_id_had_when_it_was_deleted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """删除时的快照里，新编号还属于另一个分镜：换编号恢复不能把那个分镜的版本历史带回来。"""
+    """快照里残留的 E1S05 历史不能随 E1S01 一起恢复。"""
     manager, http = _project(tmp_path, monkeypatch)
     project_dir = manager.get_project_path("demo")
+    versions = VersionManager(project_dir)
+    versions.add_version("storyboards", "E1S05", "旧分镜", source_file=project_dir / "storyboards/scene_E1S03.png")
     with http:
         record = _remove(http, "E1S01")
+        snapshot = project_trash.trash_dir(project_dir) / record["id"] / project_trash.SNAPSHOT_DIRNAME
+        assert VersionManager(snapshot).has_versions("storyboards", "E1S05")
+        versions.detach_resources([("storyboards", "E1S05")])
         _remove(http, "E1S02")
         _remove(http, "E1S03")
         inserted = http.post(
@@ -401,6 +416,7 @@ def test_a_renumbered_shot_does_not_take_the_history_its_new_id_had_when_it_was_
         restored = http.post(f"/api/v1/projects/demo/trash/{record['id']}/restore")
 
     assert restored.status_code == 200, restored.text
+    assert restored.json()["degraded"] is False
     assert restored.json()["object"]["id"] == "E1S05"
     assert [s["segment_id"] for s in _segments(manager)] == ["E1S05", "E1S04"]
     assert not VersionManager(project_dir).has_versions("storyboards", "E1S05")

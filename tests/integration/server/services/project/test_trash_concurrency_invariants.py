@@ -147,6 +147,15 @@ class TrashedCharacter:
     sheet_bytes: bytes
     basis_digest: str
 
+    def restored(self, name: str, entry: dict) -> TrackedCharacter:
+        return TrackedCharacter(
+            name=name,
+            description=self.description,
+            sheet_rel=str(entry["character_sheet"]),
+            sheet_bytes=self.sheet_bytes,
+            basis_digest=self.basis_digest,
+        )
+
 
 @dataclass
 class TrashedFile:
@@ -174,6 +183,43 @@ class TrackedProject:
     trashed_files: dict[str, TrashedFile] = field(default_factory=dict)
     task_ids: set[str] = field(default_factory=set)
     active_tasks: dict[str, ActiveTaskHandle] = field(default_factory=dict)
+
+
+def _assert_project_snapshot(project_dir: Path, tracked: TrackedProject) -> None:
+    data = json.loads((project_dir / "project.json").read_text(encoding="utf-8"))
+    assert data["title"] == tracked.title
+    characters = data.get("characters") or {}
+    assert set(characters.keys()) == set(tracked.characters.keys())
+
+    manifest_adapter = ProjectArtifactManifestAdapter(project_dir)
+
+    for char_name, expected_char in tracked.characters.items():
+        entry = characters[char_name]
+        assert entry["description"] == expected_char.description
+        sheet_rel = entry["character_sheet"]
+        assert (project_dir / sheet_rel).read_bytes() == expected_char.sheet_bytes
+        key = ArtifactKey.asset_sheet("character", asset_name_comparison_key(char_name))
+        manifest_entry = manifest_adapter.get_entry(key)
+        assert manifest_entry is not None
+        assert manifest_entry.artifact_path == sheet_rel
+        assert manifest_entry.basis_digest == expected_char.basis_digest
+
+    for rel, expected_bytes in tracked.files.items():
+        assert (project_dir / rel).read_bytes() == expected_bytes
+
+    trash_records = project_trash.list_records(project_dir)
+    expected_trash_ids = set(tracked.trashed_characters.keys()) | set(tracked.trashed_files.keys())
+    assert {rec.id for rec in trash_records} == expected_trash_ids
+    for trashed_char in tracked.trashed_characters.values():
+        assert (
+            _read_trashed_file_bytes(project_dir, trashed_char.record_id, trashed_char.sheet_rel)
+            == trashed_char.sheet_bytes
+        )
+    for trashed_file in tracked.trashed_files.values():
+        assert (
+            _read_trashed_file_bytes(project_dir, trashed_file.record_id, trashed_file.original_rel)
+            == trashed_file.content
+        )
 
 
 class TrashConcurrencyMachine(RuleBasedStateMachine):
@@ -375,7 +421,9 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
             task_id=task_id, char_name=char_name, context=ctx, cm=cm, claim=claim
         )
 
-        # Write-guard: deleting a character with an active generation task MUST fail with 409 asset_resource_busy.
+        self._assert_character_delete_blocked(project_name, char_name)
+
+    def _assert_character_delete_blocked(self, project_name: str, char_name: str) -> None:
         with pytest.raises(ConflictError) as exc_info:
             self.run(
                 delete_project_asset(
@@ -405,8 +453,7 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
             assert affected == 1
         finally:
             self._close_claim_handle(handle)
-        if handle.char_name in project.characters:
-            project.characters[handle.char_name].active_task_id = None
+        project.characters[handle.char_name].active_task_id = None
 
     @precondition(lambda self: bool(self._projects_with_characters()))
     @rule(proj_idx=st.integers(0, 10), char_idx=st.integers(0, 10))
@@ -418,17 +465,7 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
         char_name = sorted(project.characters)[char_idx % len(project.characters)]
         tracked = project.characters[char_name]
         if tracked.active_task_id is not None:
-            with pytest.raises(ConflictError) as exc_info:
-                self.run(
-                    delete_project_asset(
-                        self.pm,
-                        project_name,
-                        "characters",
-                        char_name,
-                        session_factory=self.factory,
-                    )
-                )
-            assert exc_info.value.key == "asset_resource_busy"
+            self._assert_character_delete_blocked(project_name, char_name)
             return
 
         project_dir = self.pm.get_project_path(project_name)
@@ -481,8 +518,6 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
         record_id = sorted(project.trashed_characters)[rec_idx % len(project.trashed_characters)]
         trashed = project.trashed_characters[record_id]
         project_dir = self.pm.get_project_path(project_name)
-        collided = trashed.original_name in project.characters
-        existing_before = project.characters.get(trashed.original_name)
 
         result = project_trash.restore(project_dir, record_id)
         assert result.degraded is False
@@ -490,10 +525,7 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
         assert restored_name not in project.characters, (
             f"restore overwrote existing character {restored_name!r} (pre-existing={sorted(project.characters)})"
         )
-        if collided:
-            assert restored_name != trashed.original_name
-            assert existing_before is not None
-        else:
+        if trashed.original_name not in project.characters:
             assert restored_name == trashed.original_name
 
         # Verify every pre-existing occupant on disk remains completely intact (no overwritten suffix or original).
@@ -504,14 +536,7 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
             assert (project_dir / disk_chars[prior_name]["character_sheet"]).read_bytes() == prior_char.sheet_bytes
 
         del project.trashed_characters[record_id]
-        restored_sheet_rel = str(disk_chars[restored_name]["character_sheet"])
-        project.characters[restored_name] = TrackedCharacter(
-            name=restored_name,
-            description=trashed.description,
-            sheet_rel=restored_sheet_rel,
-            sheet_bytes=trashed.sheet_bytes,
-            basis_digest=trashed.basis_digest,
-        )
+        project.characters[restored_name] = trashed.restored(restored_name, disk_chars[restored_name])
 
         # Duplicate / racing second restore MUST fail with trash_record_not_found.
         with pytest.raises(NotFoundError) as exc_info:
@@ -559,9 +584,6 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
             target.write_bytes(new_bytes)
             project.files[trashed.original_rel] = new_bytes
 
-        had_occupant = trashed.original_rel in project.files
-        occupant_bytes = project.files.get(trashed.original_rel)
-
         result = project_trash.restore(project_dir, record_id)
         assert len(result.restored) == 1
         restored_item = result.restored[0]
@@ -570,11 +592,7 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
         )
         del project.trashed_files[record_id]
 
-        if had_occupant:
-            assert occupant_bytes is not None
-            assert (project_dir / trashed.original_rel).read_bytes() == occupant_bytes
-            assert restored_item.path != trashed.original_rel
-        else:
+        if trashed.original_rel not in project.files:
             assert restored_item.path == trashed.original_rel
         for prior_rel, prior_bytes in project.files.items():
             assert (project_dir / prior_rel).read_bytes() == prior_bytes
@@ -671,12 +689,10 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
             f"restore overwrote existing live project {restored_name!r} (pre-existing={sorted(self.projects)})"
         )
         if had_collision:
-            assert restored_name != tracked.name
             assert restored_name.startswith(f"{tracked.name}-")
         else:
             assert restored_name == tracked.name
 
-        # Duplicate restore MUST fail cleanly.
         with pytest.raises(NotFoundError) as exc_info:
             self.run(restore_deleted_project_route(tombstone))
         assert exc_info.value.key == "deleted_project_not_found"
@@ -710,76 +726,13 @@ class TrashConcurrencyMachine(RuleBasedStateMachine):
         assert disk_live == sorted(self.projects.keys())
 
         for name, tracked in self.projects.items():
-            project_dir = self.pm.get_project_path(name)
-            data = json.loads((project_dir / "project.json").read_text(encoding="utf-8"))
-            assert data["title"] == tracked.title
-            characters = data.get("characters") or {}
-            assert set(characters.keys()) == set(tracked.characters.keys())
-
-            manifest_adapter = ProjectArtifactManifestAdapter(project_dir)
-
-            for char_name, expected_char in tracked.characters.items():
-                entry = characters[char_name]
-                assert entry["description"] == expected_char.description
-                sheet_rel = entry["character_sheet"]
-                assert (project_dir / sheet_rel).read_bytes() == expected_char.sheet_bytes
-                key = ArtifactKey.asset_sheet("character", asset_name_comparison_key(char_name))
-                manifest_entry = manifest_adapter.get_entry(key)
-                assert manifest_entry is not None
-                assert manifest_entry.artifact_path == sheet_rel
-                assert manifest_entry.basis_digest == expected_char.basis_digest
-
-            for rel, expected_bytes in tracked.files.items():
-                assert (project_dir / rel).read_bytes() == expected_bytes
-
-            trash_records = project_trash.list_records(project_dir)
-            expected_trash_ids = set(tracked.trashed_characters.keys()) | set(tracked.trashed_files.keys())
-            assert {rec.id for rec in trash_records} == expected_trash_ids
-            for trashed_char in tracked.trashed_characters.values():
-                assert (
-                    _read_trashed_file_bytes(project_dir, trashed_char.record_id, trashed_char.sheet_rel)
-                    == trashed_char.sheet_bytes
-                )
-            for trashed_file in tracked.trashed_files.values():
-                assert (
-                    _read_trashed_file_bytes(project_dir, trashed_file.record_id, trashed_file.original_rel)
-                    == trashed_file.content
-                )
+            _assert_project_snapshot(self.pm.get_project_path(name), tracked)
 
         # 2. Deleted projects in deleted_projects/ retain intact snapshots, extra files, and internal trash payloads.
         deleted_entries = deleted_projects.list_entries(layout)
         assert {entry.id for entry in deleted_entries} == set(self.deleted_projects.keys())
         for tombstone, tracked in self.deleted_projects.items():
-            tomb_dir = layout.deleted_projects_dir / tombstone
-            data = json.loads((tomb_dir / "project.json").read_text(encoding="utf-8"))
-            assert data["title"] == tracked.title
-            characters = data.get("characters") or {}
-            assert set(characters.keys()) == set(tracked.characters.keys())
-            tomb_manifest_adapter = ProjectArtifactManifestAdapter(tomb_dir)
-            for char_name, expected_char in tracked.characters.items():
-                entry = characters[char_name]
-                assert entry["description"] == expected_char.description
-                sheet_rel = entry["character_sheet"]
-                assert (tomb_dir / sheet_rel).read_bytes() == expected_char.sheet_bytes
-                key = ArtifactKey.asset_sheet("character", asset_name_comparison_key(char_name))
-                manifest_entry = tomb_manifest_adapter.get_entry(key)
-                assert manifest_entry is not None
-                assert manifest_entry.artifact_path == sheet_rel
-                assert manifest_entry.basis_digest == expected_char.basis_digest
-            for rel, expected_bytes in tracked.files.items():
-                assert (tomb_dir / rel).read_bytes() == expected_bytes
-            expected_trash_ids = set(tracked.trashed_characters.keys()) | set(tracked.trashed_files.keys())
-            assert {rec.id for rec in project_trash.list_records(tomb_dir)} == expected_trash_ids
-            for trashed_char in tracked.trashed_characters.values():
-                assert (
-                    _read_trashed_file_bytes(tomb_dir, trashed_char.record_id, trashed_char.sheet_rel)
-                    == trashed_char.sheet_bytes
-                )
-            for trashed_file in tracked.trashed_files.values():
-                assert (
-                    _read_trashed_file_bytes(tomb_dir, trashed_file.record_id, trashed_file.original_rel)
-                    == trashed_file.content
-                )
+            _assert_project_snapshot(layout.deleted_projects_dir / tombstone, tracked)
 
         # 3. SQLite Task rows match current project ownership (live name or tombstone).
         expected_task_owner: dict[str, str] = {}
@@ -839,7 +792,6 @@ def test_replay_project_delete_revokes_inflight_writes_and_collision_restore_ren
     m.create_project(0)
     m.upsert_character(0, 0)
     m.start_active_task_and_assert_delete_blocked(0, 0)
-    # First test transactional rollback on delete failure.
     m.soft_delete_project(0, inject_commit_failure=True)
     m.no_data_loss_or_manifest_corruption()
     # Now commit soft-delete (asserts in-flight claim revoked & late DB write blocked).
@@ -931,12 +883,8 @@ def test_overlapping_duplicate_trash_restore_consumes_once(
 
     trashed_char = project.trashed_characters.pop(char_record_id)
     restored_chars = json.loads((project_dir / "project.json").read_text(encoding="utf-8")).get("characters") or {}
-    project.characters[trashed_char.original_name] = TrackedCharacter(
-        name=trashed_char.original_name,
-        description=trashed_char.description,
-        sheet_rel=str(restored_chars[trashed_char.original_name]["character_sheet"]),
-        sheet_bytes=trashed_char.sheet_bytes,
-        basis_digest=trashed_char.basis_digest,
+    project.characters[trashed_char.original_name] = trashed_char.restored(
+        trashed_char.original_name, restored_chars[trashed_char.original_name]
     )
     trashed_file = project.trashed_files.pop(file_record_id)
     project.files[trashed_file.original_rel] = trashed_file.content
@@ -1048,12 +996,9 @@ def test_overlapping_competing_writer_and_trash_restore_preserve_both_payloads(
             assert restore_at_land_lock.wait(timeout=5.0), "character restore did not reach landing lock"
             return m._write_character_with_sheet("proj-a", trashed_char.original_name)
 
-    def _racing_char_restore() -> project_trash.RestoreResult:
-        return project_trash.restore(project_dir, char_record_id)
-
     with ThreadPoolExecutor(max_workers=2) as pool:
         f_write = pool.submit(_competing_char_writer)
-        f_restore = pool.submit(_racing_char_restore)
+        f_restore = pool.submit(project_trash.restore, project_dir, char_record_id)
         competing_char = f_write.result(timeout=15.0)
         char_restore = f_restore.result(timeout=15.0)
 
@@ -1064,13 +1009,7 @@ def test_overlapping_competing_writer_and_trash_restore_preserve_both_payloads(
     assert restored_char_name not in project.characters
     del project.trashed_characters[char_record_id]
     disk_chars = json.loads((project_dir / "project.json").read_text(encoding="utf-8")).get("characters") or {}
-    project.characters[restored_char_name] = TrackedCharacter(
-        name=restored_char_name,
-        description=trashed_char.description,
-        sheet_rel=str(disk_chars[restored_char_name]["character_sheet"]),
-        sheet_bytes=trashed_char.sheet_bytes,
-        basis_digest=trashed_char.basis_digest,
-    )
+    project.characters[restored_char_name] = trashed_char.restored(restored_char_name, disk_chars[restored_char_name])
 
     (file_record_id,) = project.trashed_files.keys()
     trashed_file = project.trashed_files[file_record_id]
@@ -1104,12 +1043,9 @@ def test_overlapping_competing_writer_and_trash_restore_preserve_both_payloads(
             target.write_bytes(competing_file_bytes)
             project.files[trashed_file.original_rel] = competing_file_bytes
 
-    def _racing_file_restore() -> project_trash.RestoreResult:
-        return project_trash.restore(project_dir, file_record_id)
-
     with ThreadPoolExecutor(max_workers=2) as pool:
         f_file_write = pool.submit(_competing_file_writer)
-        f_file_restore = pool.submit(_racing_file_restore)
+        f_file_restore = pool.submit(project_trash.restore, project_dir, file_record_id)
         f_file_write.result(timeout=15.0)
         file_restore = f_file_restore.result(timeout=15.0)
 
@@ -1140,18 +1076,20 @@ def test_competing_suffix_restores_preserve_all_prior_occupants(trash_machine: T
     m.soft_delete_character(0, 0)
     m.upsert_character(0, 0)
     char_records = sorted(project.trashed_characters.keys())
-    assert len(char_records) == 2
 
-    barrier = threading.Barrier(2)
+    def restore_pair(record_ids: list[str]) -> list[tuple[str, project_trash.RestoreResult]]:
+        assert len(record_ids) == 2
+        barrier = threading.Barrier(2)
 
-    def _restore_char(rid: str) -> tuple[str, project_trash.RestoreResult]:
-        barrier.wait(timeout=5.0)
-        return rid, project_trash.restore(project_dir, rid)
+        def restore(rid: str) -> tuple[str, project_trash.RestoreResult]:
+            barrier.wait(timeout=5.0)
+            return rid, project_trash.restore(project_dir, rid)
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = [pool.submit(_restore_char, rid) for rid in char_records]
-        char_outcomes = [f.result(timeout=15.0) for f in futures]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(restore, rid) for rid in record_ids]
+            return [f.result(timeout=15.0) for f in futures]
 
+    char_outcomes = restore_pair(char_records)
     seen_char_names = set(project.characters.keys())
     disk_chars = json.loads((project_dir / "project.json").read_text(encoding="utf-8")).get("characters") or {}
     for rid, result in char_outcomes:
@@ -1160,13 +1098,7 @@ def test_competing_suffix_restores_preserve_all_prior_occupants(trash_machine: T
         assert restored_name not in seen_char_names, f"duplicate restored character name {restored_name!r}"
         seen_char_names.add(restored_name)
         trashed = project.trashed_characters.pop(rid)
-        project.characters[restored_name] = TrackedCharacter(
-            name=restored_name,
-            description=trashed.description,
-            sheet_rel=str(disk_chars[restored_name]["character_sheet"]),
-            sheet_bytes=trashed.sheet_bytes,
-            basis_digest=trashed.basis_digest,
-        )
+        project.characters[restored_name] = trashed.restored(restored_name, disk_chars[restored_name])
 
     # Same competing-suffix check for two trashed files plus one live occupant at the original path.
     m.write_and_trash_unreferenced_file(0, 0)
@@ -1177,18 +1109,8 @@ def test_competing_suffix_restores_preserve_all_prior_occupants(trash_machine: T
     live_path.write_bytes(live_file_bytes)
     project.files[FILE_SLOTS[0]] = live_file_bytes
     file_records = sorted(project.trashed_files.keys())
-    assert len(file_records) == 2
 
-    file_barrier = threading.Barrier(2)
-
-    def _restore_file(rid: str) -> tuple[str, project_trash.RestoreResult]:
-        file_barrier.wait(timeout=5.0)
-        return rid, project_trash.restore(project_dir, rid)
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = [pool.submit(_restore_file, rid) for rid in file_records]
-        file_outcomes = [f.result(timeout=15.0) for f in futures]
-
+    file_outcomes = restore_pair(file_records)
     seen_file_paths = set(project.files.keys())
     for rid, result in file_outcomes:
         assert len(result.restored) == 1

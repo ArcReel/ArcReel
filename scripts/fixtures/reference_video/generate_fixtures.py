@@ -16,7 +16,7 @@ def generate_color_refs(
     out_dir.mkdir(parents=True, exist_ok=True)
     paths: list[Path] = []
     for i in range(count):
-        hue = i / max(count, 1)
+        hue = i / count
         rgb = tuple(int(c * 255) for c in colorsys.hsv_to_rgb(hue, 0.7, 0.95))
         out = out_dir / f"ref_{i + 1}.png"
         with Image.new("RGB", size, rgb) as img:

@@ -79,7 +79,6 @@ export const useProjectsStore = create<ProjectsState>((set, get, store) => {
   return {
     projects: [],
     projectsSessionVersion: null,
-    projectsLoading: false,
     currentProjectName: null,
     currentProjectData: null,
     migrationReport: null,
@@ -91,19 +90,14 @@ export const useProjectsStore = create<ProjectsState>((set, get, store) => {
     projectWideRevisions: {},
     episodeRevisions: {},
     assetRevisions: {},
-    showCreateModal: false,
-    creatingProject: false,
     assetFingerprints: {},
     hasLoadedAnyProject: false,
 
     setProjects: (projects) => set({ projects, projectsSessionVersion: useAuthStore.getState().sessionVersion }),
-    setProjectsLoading: (loading) => set({ projectsLoading: loading }),
     setCurrentProject: (name, data, scripts, fingerprints, scope) => {
       commitCurrentProject(name, data, scripts, fingerprints, scope, true);
     },
     setProjectDetailLoading: (loading) => set({ projectDetailLoading: loading }),
-    setShowCreateModal: (show) => set({ showCreateModal: show }),
-    setCreatingProject: (creating) => set({ creatingProject: creating }),
     updateAssetFingerprints: (fps) =>
       set((s) => ({ assetFingerprints: { ...s.assetFingerprints, ...fps } })),
     getAssetFingerprint: (path) => get().assetFingerprints[path] ?? null,

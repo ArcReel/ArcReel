@@ -45,12 +45,11 @@ function GridContent({ read }: { read: EpisodeScriptRead }) {
     : `repeat(auto-fill,minmax(min(100%,${(portrait ? 7 : 11) * (large ? 1.6 : 1)}rem),1fr))`;
   const duration = read.shots.reduce((sum, shot) => sum + (shot.row.duration_seconds ?? 0), 0);
   const selected = location.selection?.kind === "shot" ? location.selection.shot_id : null;
-  const picked = new Set(view.picked);
+  const picked = useMemo(() => new Set(view.picked), [view.picked]);
   // 勾选存在视图状态里，返回原处、排序或删镜后按当前剧本过滤并保持剧本顺序再交给估算。
   const pickedIds = useMemo(() => {
-    const chosen = new Set(view.picked);
-    return read.shots.filter((shot) => chosen.has(shot.id)).map((shot) => shot.id);
-  }, [read.shots, view.picked]);
+    return read.shots.filter((shot) => picked.has(shot.id)).map((shot) => shot.id);
+  }, [read.shots, picked]);
   const scrollKey = `shots.grid:${location.episode}`;
   const scroll = useStudioScrollMemory<HTMLDivElement>(scrollKey);
   const [restoring] = useState(() => !!useStudioStore.getState().pendingScroll[scrollKey]);

@@ -2,13 +2,12 @@
 
 import asyncio
 import json
-from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx2
 import pytest
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from arcreel_market_core import MAX_INDEX_BYTES
 from arcreel_market_core.market.fetch import MarketFetchError, SourceStatus
@@ -23,6 +22,7 @@ from lib.market.sources import (
     seed_official_source,
 )
 from tests.http_capture import capture_http, only_request
+from tests.integration.lib.market.support import endpoint_entry
 
 NOW = datetime(2026, 9, 17, 12, 0, tzinfo=UTC)
 TEAM_URL = "https://raw.githubusercontent.com/someone/market/HEAD/arcreel-market.json"
@@ -33,30 +33,8 @@ def _index(name: str = "团队市场", *slugs: str) -> dict[str, Any]:
     return {
         "schema_version": "1.0.0",
         "name": name,
-        "entries": [
-            {
-                "type": "endpoint",
-                "slug": slug,
-                "path": f"endpoints/{slug}/definition.json",
-                "name": slug,
-                "author": "someone",
-                "version": "1.0.0",
-                "media_type": "video",
-            }
-            for slug in slugs
-        ],
+        "entries": [endpoint_entry(slug) for slug in slugs],
     }
-
-
-@pytest.fixture
-def factory(db_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
-    return async_sessionmaker(db_engine, expire_on_commit=False)
-
-
-@pytest.fixture
-async def http_client() -> AsyncGenerator[httpx2.AsyncClient]:
-    async with httpx2.AsyncClient() as client:
-        yield client
 
 
 class Clock:
@@ -74,13 +52,13 @@ def clock() -> Clock:
 
 @pytest.fixture
 def service(
-    factory: async_sessionmaker[AsyncSession], http_client: httpx2.AsyncClient, clock: Clock
+    db_factory: async_sessionmaker[AsyncSession], http_client: httpx2.AsyncClient, clock: Clock
 ) -> MarketSourceService:
-    return MarketSourceService(factory, http_client=lambda: http_client, clock=clock)
+    return MarketSourceService(db_factory, http_client=lambda: http_client, clock=clock)
 
 
-async def _sources(factory: async_sessionmaker[AsyncSession]) -> list[MarketSource]:
-    async with factory() as session:
+async def _sources(db_factory: async_sessionmaker[AsyncSession]) -> list[MarketSource]:
+    async with db_factory() as session:
         return await MarketSourceRepository(session).list_ordered()
 
 
@@ -90,15 +68,15 @@ async def _add_team_source(service: MarketSourceService) -> MarketSource:
         return await service.add_source("someone/market")
 
 
-async def test_seed_inserts_official_source_once_without_fetching(factory: async_sessionmaker[AsyncSession]) -> None:
+async def test_seed_inserts_official_source_once_without_fetching(db_factory: async_sessionmaker[AsyncSession]) -> None:
     with capture_http() as http:
-        async with factory() as session:
+        async with db_factory() as session:
             await seed_official_source(session)
-        async with factory() as session:
+        async with db_factory() as session:
             await seed_official_source(session)
         assert http.calls.call_count == 0
 
-    [official] = await _sources(factory)
+    [official] = await _sources(db_factory)
     assert official.kind == "official"
     assert official.address == OFFICIAL_SOURCE_ADDRESS
     assert official.index_url == OFFICIAL_URL
@@ -108,21 +86,21 @@ async def test_seed_inserts_official_source_once_without_fetching(factory: async
 
 
 async def test_seed_updates_address_when_constant_changes_and_keeps_user_choices(
-    factory: async_sessionmaker[AsyncSession],
+    db_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    async with factory() as session:
+    async with db_factory() as session:
         await seed_official_source(session)
-    async with factory() as session:
+    async with db_factory() as session:
         official = await MarketSourceRepository(session).get_official()
         assert official is not None
         official.display_name = "官方"
         official.is_enabled = False
         await session.commit()
 
-    async with factory() as session:
+    async with db_factory() as session:
         await seed_official_source(session, address="ArcReel/market-index@main")
 
-    async with factory() as session:
+    async with db_factory() as session:
         official = await MarketSourceRepository(session).get_official()
         assert official is not None
         official.etag = '"old"'
@@ -131,10 +109,10 @@ async def test_seed_updates_address_when_constant_changes_and_keeps_user_choices
         official.status = SourceStatus.OK.value
         await session.commit()
     equivalent_address = "https://github.com/ArcReel/market-index/tree/main"
-    async with factory() as session:
+    async with db_factory() as session:
         await seed_official_source(session, address=equivalent_address)
 
-    [official] = await _sources(factory)
+    [official] = await _sources(db_factory)
     assert official.address == equivalent_address
     assert official.index_url == "https://raw.githubusercontent.com/ArcReel/market-index/main/arcreel-market.json"
     assert official.canonical_key == "github:ArcReel/market-index@main"
@@ -146,11 +124,11 @@ async def test_seed_updates_address_when_constant_changes_and_keeps_user_choices
 
 
 async def test_seed_discards_snapshot_when_the_official_source_moves(
-    factory: async_sessionmaker[AsyncSession],
+    db_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    async with factory() as session:
+    async with db_factory() as session:
         await seed_official_source(session)
-    async with factory() as session:
+    async with db_factory() as session:
         official = await MarketSourceRepository(session).get_official()
         assert official is not None
         official.etag = '"old"'
@@ -160,17 +138,17 @@ async def test_seed_discards_snapshot_when_the_official_source_moves(
         official.last_error = "HTTP 404"
         await session.commit()
 
-    async with factory() as session:
+    async with db_factory() as session:
         await seed_official_source(session, address="ArcReel/market-index@main")
 
-    [official] = await _sources(factory)
+    [official] = await _sources(db_factory)
     assert official.index_url == "https://raw.githubusercontent.com/ArcReel/market-index/main/arcreel-market.json"
     assert (official.cached_index, official.fetched_at, official.etag, official.last_error) == (None, None, None, None)
     assert official.status == SourceStatus.NEVER_FETCHED.value
 
 
 async def test_add_fetches_once_and_stores_ok_snapshot(
-    service: MarketSourceService, factory: async_sessionmaker[AsyncSession]
+    service: MarketSourceService, db_factory: async_sessionmaker[AsyncSession]
 ) -> None:
     with capture_http() as http:
         route = http.get(url__startswith=TEAM_URL).respond(
@@ -186,7 +164,7 @@ async def test_add_fetches_once_and_stores_ok_snapshot(
     assert added.status == SourceStatus.OK
     assert added.cached_index == _index("团队市场", "demo-video")
     assert added.etag == '"v1"'
-    assert [source.id for source in await _sources(factory)] == [added.id]
+    assert [source.id for source in await _sources(db_factory)] == [added.id]
 
 
 async def test_add_enforces_index_limit_before_registering_source(service: MarketSourceService) -> None:
@@ -221,7 +199,7 @@ async def test_add_compares_github_repository_case_insensitively_but_ref_case_se
 
 
 async def test_concurrent_adds_of_case_variants_store_only_one_source(
-    service: MarketSourceService, factory: async_sessionmaker[AsyncSession]
+    service: MarketSourceService, db_factory: async_sessionmaker[AsyncSession]
 ) -> None:
     both_fetching = asyncio.Event()
     fetching = 0
@@ -246,7 +224,7 @@ async def test_concurrent_adds_of_case_variants_store_only_one_source(
     assert fetching == 2
     assert sum(isinstance(result, MarketSource) for result in results) == 1
     assert sum(isinstance(result, DuplicateSourceError) for result in results) == 1
-    assert len(await _sources(factory)) == 1
+    assert len(await _sources(db_factory)) == 1
 
 
 async def test_failed_refresh_keeps_last_snapshot_and_records_status(
@@ -323,10 +301,10 @@ async def test_auto_refresh_sends_etag_and_not_modified_only_moves_fetched_at(
 
 
 async def test_refresh_uses_proxy_prefix_setting(
-    service: MarketSourceService, factory: async_sessionmaker[AsyncSession]
+    service: MarketSourceService, db_factory: async_sessionmaker[AsyncSession]
 ) -> None:
     added = await _add_team_source(service)
-    async with factory() as session:
+    async with db_factory() as session:
         await SystemSettingRepository(session).set(PROXY_PREFIX_SETTING, "https://proxy.example.net/")
         await session.commit()
 
@@ -340,9 +318,9 @@ async def test_refresh_uses_proxy_prefix_setting(
 
 
 async def test_stale_refresh_only_touches_sources_older_than_an_hour(
-    service: MarketSourceService, factory: async_sessionmaker[AsyncSession], clock: Clock
+    service: MarketSourceService, db_factory: async_sessionmaker[AsyncSession], clock: Clock
 ) -> None:
-    async with factory() as session:
+    async with db_factory() as session:
         await seed_official_source(session)
     await _add_team_source(service)
     clock.now = NOW + timedelta(minutes=59)
@@ -396,7 +374,7 @@ async def test_manual_refresh_during_an_automatic_one_runs_again_without_etag(
 
 
 async def test_refresh_result_is_not_applied_when_the_row_now_points_elsewhere(
-    service: MarketSourceService, factory: async_sessionmaker[AsyncSession]
+    service: MarketSourceService, db_factory: async_sessionmaker[AsyncSession]
 ) -> None:
     added = await _add_team_source(service)
     started = asyncio.Event()
@@ -411,7 +389,7 @@ async def test_refresh_result_is_not_applied_when_the_row_now_points_elsewhere(
         http.get(url__startswith=TEAM_URL).mock(side_effect=slow_index)
         refresh = asyncio.create_task(service.refresh_source(added.id, manual=True))
         await started.wait()
-        async with factory() as session:
+        async with db_factory() as session:
             row = await MarketSourceRepository(session).get(added.id)
             assert row is not None
             row.index_url = "https://mirror.example.com/other/arcreel-market.json"
@@ -420,7 +398,7 @@ async def test_refresh_result_is_not_applied_when_the_row_now_points_elsewhere(
         release.set()
         await refresh
 
-    [source] = await _sources(factory)
+    [source] = await _sources(db_factory)
     assert source.cached_index == _index("团队市场", "demo-video")
     assert source.etag == '"v1"'
 

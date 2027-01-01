@@ -211,7 +211,6 @@ def _tar(link=False, *, root_skill=True):
     return data.getvalue()
 
 
-@pytest.mark.asyncio
 async def test_discover_multiple_skills_search_and_offline_fallback(tmp_path):
     data = _tar()
 

@@ -5,37 +5,34 @@ import { materialsApi } from "@/api/materials";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import type { LibraryItem, MediaType } from "@/types/materials";
+import type { LibraryItem } from "@/types/materials";
 import { errMsg } from "@/utils/async";
 import { Gallery } from "./Gallery";
 
 type Purpose =
-  "reference_image" | "style_reference" | "asset_sheet" | "storyboard" | "end_frame" | "extra_ref" | "audio";
+  "reference_image" | "style_reference" | "asset_sheet" | "storyboard" | "end_frame" | "extra_ref";
 interface PickerProps {
   projectName?: string;
   purpose: Purpose;
-  mediaTypes?: MediaType[];
   multiple?: boolean;
   onPick: (items: LibraryItem[]) => void | Promise<void>;
   onClose: () => void;
 }
 
-export function MaterialPickerDialog({ projectName, purpose, mediaTypes, multiple, onPick, onClose }: PickerProps) {
+function MaterialPickerDialog({ projectName, purpose, multiple, onPick, onClose }: PickerProps) {
   const { t } = useTranslation("dashboard");
-  const type = purpose === "audio" ? "audio" : "image";
-  const types = mediaTypes?.filter((m) => m === type) ?? [type];
   const [tab, select] = useState(projectName ? "project" : "global");
   const [chosen, choose] = useState<LibraryItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [dragging, drag] = useState(false);
   const [error, setError] = useState("");
   const uploaded = useRef(new Map<File, LibraryItem>());
-  const tabs = [...(projectName ? ["project", ...(type === "image" ? ["sources"] : [])] : []), "global", "local"];
+  const tabs = [...(projectName ? ["project", "sources"] : []), "global", "local"];
   async function accept(items: LibraryItem[], files: File[] = []) {
     if (busy) return;
     setError("");
     for (const file of files) {
-      if (!types.some((m) => file.type.startsWith(m + "/"))) {
+      if (!file.type.startsWith("image/")) {
         setError(t("mat_invalid"));
         return;
       }
@@ -119,7 +116,7 @@ export function MaterialPickerDialog({ projectName, purpose, mediaTypes, multipl
               className="sr-only"
               multiple={multiple}
               disabled={busy}
-              accept={types.map((m) => m + "/*").join(",")}
+              accept="image/*"
               onChange={(e) => {
                 upload(e.target.files);
                 e.target.value = "";
@@ -137,9 +134,9 @@ export function MaterialPickerDialog({ projectName, purpose, mediaTypes, multipl
             key={tab}
             project={tab === "global" ? undefined : projectName}
             sources={tab === "sources"}
-            types={types}
+            types={["image"]}
           >
-            {(item, _, preview) => {
+            {(item, preview) => {
               const selected = chosen.some((c) => c.relative_path === item.relative_path);
               return (
                 <button

@@ -169,6 +169,13 @@ async def save_uploaded_bytes(content: bytes, target: Path) -> None:
     await run_sync_transaction(write_bytes_atomic, content, target)
 
 
+def _upload_metadata(original_filename: str | None) -> dict[str, str]:
+    metadata: dict[str, str] = {"source": UPLOAD_VERSION_SOURCE}
+    if original_filename:
+        metadata["original_filename"] = original_filename
+    return metadata
+
+
 def install_manual_asset_sheet_upload(
     *,
     project_manager: ProjectManager,
@@ -198,9 +205,7 @@ def install_manual_asset_sheet_upload(
 
     bucket_key = ASSET_SPECS[asset_type].bucket_key
     project_dir = project_manager.get_project_path(project_name)
-    metadata: dict[str, str] = {"source": UPLOAD_VERSION_SOURCE}
-    if original_filename:
-        metadata["original_filename"] = original_filename
+    metadata = _upload_metadata(original_filename)
     committed: list[ContentVersion] = []
 
     def _claim() -> None:
@@ -247,9 +252,7 @@ async def commit_manual_storyboard_upload(
     (``formal_commit``); a remote save that is not confirmed publishes nothing.
     """
 
-    metadata: dict[str, str] = {"source": UPLOAD_VERSION_SOURCE}
-    if original_filename:
-        metadata["original_filename"] = original_filename
+    metadata = _upload_metadata(original_filename)
     outcomes = []
 
     def _commit() -> int:
@@ -297,9 +300,7 @@ async def commit_manual_derivative_upload(
     导入供应商素材在这里记录关联。
     """
 
-    metadata: dict[str, str] = {"source": UPLOAD_VERSION_SOURCE}
-    if original_filename:
-        metadata["original_filename"] = original_filename
+    metadata = _upload_metadata(original_filename)
     outcomes = []
 
     def _commit() -> int:
@@ -472,9 +473,7 @@ async def commit_manual_video_upload(
                         thumbnail_file.parent.mkdir(parents=True, exist_ok=True)
                         os.replace(staged_thumbnail, thumbnail_file)
 
-                    metadata: dict[str, str] = {"source": UPLOAD_VERSION_SOURCE}
-                    if original_filename:
-                        metadata["original_filename"] = original_filename
+                    metadata = _upload_metadata(original_filename)
                     committed_version.append(
                         versions.commit_staged_version(
                             resource_type,

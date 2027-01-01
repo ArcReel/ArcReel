@@ -74,7 +74,7 @@ export function currencySymbol(t: TFunction, currency: string): string {
 }
 
 export function tierBounds(meter: PriceMeter, dim: string): number[] {
-  const values = [...meter.rows.map((r) => r.when[dim]), meter.defaults?.[dim]].filter(
+  const values = meter.rows.map((r) => r.when[dim]).filter(
     (v): v is number => typeof v === "number",
   );
   return [...new Set(values)].sort((a, b) => a - b);

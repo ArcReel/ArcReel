@@ -73,6 +73,19 @@ import {
   CHARACTER_DERIVATIVE_RESOURCE_TYPE, SCENE_DERIVATIVE_RESOURCE_TYPE,
 } from "./assets";
 
+interface UploadFileResponse {
+  success: boolean;
+  path?: string;
+  url?: string;
+  filename?: string;
+  episode?: number;
+  normalized?: boolean;
+  original_kept?: boolean;
+  original_filename?: string;
+  used_encoding?: string | null;
+  chapter_count?: number;
+}
+
 export type FileUrlWidth = 160 | 320 | 640 | 1280;
 
 export interface FileUrlOptions {
@@ -566,18 +579,7 @@ export const projectsApi = {
       sourceKind?: SourceKind;
       signal?: AbortSignal;
     } = {}
-  ): Promise<{
-    success: boolean;
-    path?: string;
-    url?: string;
-    filename?: string;
-    episode?: number;
-    normalized?: boolean;
-    original_kept?: boolean;
-    original_filename?: string;
-    used_encoding?: string | null;
-    chapter_count?: number;
-  }> {
+  ): Promise<UploadFileResponse> {
     const formData = new FormData();
     formData.append("file", file);
 
@@ -620,17 +622,7 @@ export const projectsApi = {
     }
 
     await throwIfNotOk(response, i18n.t("errors:upload_failed"));
-    return (await response.json()) as {
-      success: boolean;
-      path?: string;
-      url: string;
-      filename?: string;
-      normalized?: boolean;
-      original_kept?: boolean;
-      original_filename?: string;
-      used_encoding?: string | null;
-      chapter_count?: number;
-    };
+    return response.json() as Promise<UploadFileResponse>;
   },
 
   async retryProjectMigration(projectName: string): Promise<{ success: boolean }> {
@@ -658,7 +650,8 @@ export const projectsApi = {
     if (path.startsWith("data:")) {
       return path;
     }
-    const base = `${API_BASE}/files/${encodeURIComponent(projectName)}/${path}`;
+    const encodedPath = path.split("/").map(encodeURIComponent).join("/");
+    const base = `${API_BASE}/files/${encodeURIComponent(projectName)}/${encodedPath}`;
     const params: string[] = [];
     if (cacheBust != null && cacheBust !== "") {
       params.push(`v=${encodeURIComponent(String(cacheBust))}`);
@@ -746,20 +739,7 @@ export const projectsApi = {
     style_description: string;
     url: string;
   }> {
-    const formData = new FormData();
-    formData.append("file", file);
-
     const url = `/projects/${encodeURIComponent(projectName)}/style-image?auto_describe=false`;
-    const response = await fetch(
-      `${API_BASE}${url}`,
-      withAuth({
-        method: "POST",
-        body: formData,
-      })
-    );
-
-    await throwIfNotOk(response, i18n.t("errors:upload_failed"));
-
-    return response.json() as Promise<{ success: boolean; style_image: string; style_description: string; url: string }>;
+    return postFileUpload(url, file);
   },
 };

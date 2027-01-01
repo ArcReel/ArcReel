@@ -76,7 +76,6 @@ def test_canonical_resolves_case_variants_in_o1_without_restatting_directory(
 
     for i in range(50):
         assert index._canonical(f"storyboards/shot_{i:03d}.PNG") == f"storyboards/Shot_{i:03d}.png"
-    # Inode index built exactly ONCE for storyboards/, not 50x!
     assert inode_builds == 1
 
     # Repeated calls hit _canonical_cache with zero os.lstat calls.

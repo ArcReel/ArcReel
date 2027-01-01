@@ -27,11 +27,16 @@ def register_backend(name: str, factory: Callable[..., VideoBackend]) -> None:
     _BACKEND_FACTORIES[name] = factory
 
 
+def _backend_factory(name: str) -> Callable[..., VideoBackend]:
+    factory = _BACKEND_FACTORIES.get(name)
+    if factory is None:
+        raise ValueError(f"Unknown video backend: {name}")
+    return factory
+
+
 def create_backend(name: str, **kwargs: Any) -> VideoBackend:
     """根据名称创建视频后端实例。"""
-    if name not in _BACKEND_FACTORIES:
-        raise ValueError(f"Unknown video backend: {name}")
-    return _BACKEND_FACTORIES[name](**kwargs)
+    return _backend_factory(name)(**kwargs)
 
 
 def video_capabilities_for_model(name: str, model_id: str, entry: CatalogEntry | None = None) -> VideoCapabilities:
@@ -42,9 +47,7 @@ def video_capabilities_for_model(name: str, model_id: str, entry: CatalogEntry |
     布尔能力位走这里，使 backend 保持唯一真相源，不在注册表复制第二份能力声明。``entry`` 是模型对应的
     条目，backend 按它的名字认定通道能力；不给时按 ``model_id`` 现查（ADR 0013）。
     """
-    factory = _BACKEND_FACTORIES.get(name)
-    if factory is None:
-        raise ValueError(f"Unknown video backend: {name}")
+    factory = _backend_factory(name)
     caps_fn = getattr(factory, "video_capabilities_for_model", None)
     if caps_fn is None:
         raise ValueError(f"video backend {name!r} does not declare video_capabilities_for_model")
@@ -55,7 +58,7 @@ def video_capabilities_for_model(name: str, model_id: str, entry: CatalogEntry |
 
 
 def describe_video_endpoint(name: str, model_id: str, entry: CatalogEntry | None) -> Endpoint:
-    factory = _BACKEND_FACTORIES.get(name)
+    factory = _backend_factory(name)
     if isinstance(factory, type) and issubclass(factory, VideoEndpointCapabilities):
         return factory.describe_video_endpoint(model_id, entry)
     return video_endpoint(video_capabilities_for_model(name, model_id, entry))
@@ -67,9 +70,7 @@ def effective_generate_audio_for_model(name: str, model_id: str, entry: CatalogE
     未声明专属规则的 backend 沿用请求值；需要按 model / 默认档收窄的 backend 通过同名
     静态方法提供纯查询，避免估算侧复制执行实现。``entry`` 是模型对应的条目，与能力声明同一个。
     """
-    factory = _BACKEND_FACTORIES.get(name)
-    if factory is None:
-        raise ValueError(f"Unknown video backend: {name}")
+    factory = _backend_factory(name)
     effective_fn = getattr(factory, "effective_generate_audio_for_model", None)
     if effective_fn is None:
         return True
@@ -112,9 +113,7 @@ def metered_usage_for_model(
 
     ``entry`` 是模型对应的条目，调用通道按它认定模型（ADR 0013），与执行时实例装配的条目同一个。
     """
-    factory = _BACKEND_FACTORIES.get(name)
-    if factory is None:
-        raise ValueError(f"Unknown video backend: {name}")
+    factory = _backend_factory(name)
     metered_usage = getattr(factory, "metered_usage", None)
     if metered_usage is None:
         raise ValueError(f"video backend {name!r} does not declare metered_usage")
@@ -146,9 +145,7 @@ def metered_upgrade_usage_for_model(
     entry: CatalogEntry | None = None,
 ) -> Usage:
     """按 registry 名计算转正片请求的预估或结算计量。"""
-    factory = _BACKEND_FACTORIES.get(name)
-    if factory is None:
-        raise ValueError(f"Unknown video backend: {name}")
+    factory = _backend_factory(name)
     metered_fn = getattr(factory, "metered_upgrade_usage", None)
     if metered_fn is not None:
         usage = metered_fn(model_id, request, result, entry=entry)
@@ -176,15 +173,9 @@ def required_url_image_slots_of(backend_class: object) -> frozenset[str]:
 
 def channel_url_image_slots(name: str) -> frozenset[str]:
     """读某个内置视频调用通道声明支持外部图片 URL 的槽位集合，不构造实例。"""
-    factory = _BACKEND_FACTORIES.get(name)
-    if factory is None:
-        raise ValueError(f"Unknown video backend: {name}")
-    return url_image_slots_of(factory)
+    return url_image_slots_of(_backend_factory(name))
 
 
 def channel_required_url_image_slots(name: str) -> frozenset[str]:
     """读某个内置视频调用通道声明强制走外部图片 URL 的槽位集合，不构造实例。"""
-    factory = _BACKEND_FACTORIES.get(name)
-    if factory is None:
-        raise ValueError(f"Unknown video backend: {name}")
-    return required_url_image_slots_of(factory)
+    return required_url_image_slots_of(_backend_factory(name))

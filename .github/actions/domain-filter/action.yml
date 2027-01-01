@@ -39,6 +39,7 @@ runs:
           workflow:
             - '.github/**'
             - '.gitignore'
+            - '.pre-commit-config.yaml'
           backend:
             - 'server/**'
             - 'lib/**'
@@ -65,6 +66,9 @@ runs:
           # backend/frontend 域，单独变更时需经 docker-verify 验证镜像装配
           docker:
             - 'Dockerfile'
+            - 'LICENSE'
+            - 'NOTICE'
+            - 'LICENSES/**'
             - '.dockerignore'
             - '.python-version'
             - 'public/**'

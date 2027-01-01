@@ -88,7 +88,7 @@ def classify_wan_model(model_id: str | None) -> WanClassification:
     if family == "wan3":
         profile_key = WAN3_MODEL_KEY
     elif family == "wan2.7":
-        wan27_suffix = _normalize_wan27_alias(family_suffix)
+        wan27_suffix = normalize_wan27_alias(family_suffix)
         profile_key = normalized[: family_match.start()] + wan27_suffix
         is_videoedit = bool(WAN_VIDEOEDIT_PATTERN.search(wan27_suffix))
         is_s2v_or_v2v = bool(WAN_S2V_V2V_PATTERN.search(wan27_suffix))
@@ -110,7 +110,7 @@ def classify_wan_model(model_id: str | None) -> WanClassification:
     )
 
 
-def _normalize_wan27_alias(family_suffix: str) -> str:
+def normalize_wan27_alias(family_suffix: str) -> str:
     """把 WAN2_PATTERN 命中的 wan2.7 别名折成 _MODEL_PROFILES key 固定使用的形态：
     "wan[-_]?2.7[-_]<modality>"，无论 wan/版本号/模态三段各自用哪种分隔符，统一成
     "wan2.7-<modality>"（modality 含 image-to-video 续接语法时进一步折成 "i2v"）。

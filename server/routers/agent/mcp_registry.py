@@ -463,11 +463,20 @@ async def import_local_mcp_servers(
     imported: list[McpServerResponse] = []
     skipped: list[str] = []
 
+    selected: dict[str, DiscoveredMcpServer] = {}
     for selection in req.items:
         candidate = by_key.get((selection.source_cli, selection.name))
         if candidate is None:
             skipped.append(selection.name)
             continue
+        # 同一作用域按名称唯一。覆盖时保留最后一项，避免导入后又删除已返回的记录。
+        if candidate.name in selected:
+            skipped.append(candidate.name)
+            if not req.overwrite:
+                continue
+        selected[candidate.name] = candidate
+
+    for candidate in selected.values():
         existing = await repo.get_by_scope_name(
             scope=norm_scope,
             scope_id=norm_scope_id,

@@ -4,7 +4,6 @@ import json
 import re
 import traceback
 from collections.abc import Mapping
-from datetime import UTC, datetime
 from typing import Any
 
 from fastapi.encoders import jsonable_encoder
@@ -17,11 +16,8 @@ from server.agent_runtime.driver import (
     EngineConnectionError,
     EngineProcessError,
 )
+from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.turn_schema import infer_block_type
-
-
-def _utc_now_iso() -> str:
-    return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _sanitize_observation(observation: Mapping[str, Any]) -> dict[str, Any]:
@@ -188,7 +184,7 @@ def build_startup_failure_observation(
         {
             "version": 1,
             "phase": "startup",
-            "timestamp": _utc_now_iso(),
+            "timestamp": utc_now_iso(),
             "project_name": project_name,
             "session_id": session_id,
             "summary": {
@@ -244,17 +240,15 @@ def build_turn_failure_observation(
 ) -> dict[str, Any]:
     """从 SDK 已序列化的 assistant/result 消息构造轮次观测。"""
     source = "sdk_assistant" if assistant_message is not None else "sdk_result"
-    observed_type: Any = assistant_message.get("error") if assistant_message is not None else None
-    if observed_type is None and result_message is not None:
-        observed_type = result_message.get("subtype")
     status = result_message.get("api_error_status") if result_message is not None else None
     result_subtype = result_message.get("subtype") if result_message is not None else None
     assistant_error = assistant_message.get("error") if assistant_message is not None else None
+    observed_type = result_subtype if assistant_error is None else assistant_error
     timestamp: Any = assistant_message.get("timestamp") if assistant_message is not None else None
     if timestamp is None and result_message is not None:
         timestamp = result_message.get("timestamp")
     if not isinstance(timestamp, str) or not timestamp:
-        timestamp = _utc_now_iso()
+        timestamp = utc_now_iso()
 
     raw: dict[str, Any] = {}
     if assistant_message is not None:

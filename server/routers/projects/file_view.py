@@ -25,7 +25,7 @@ router = APIRouter(prefix="/projects/{project_name}/file-view")
 _TEXT_SUFFIXES = frozenset({".txt", ".md", ".json", ".py", ".yaml", ".yml", ".srt", ".log", ".csv"})
 
 
-def _project_dir(project_name: str) -> Path:
+def resolve_project_dir(project_name: str) -> Path:
     try:
         return get_project_manager().get_project_path(project_name)
     except ValueError as exc:
@@ -38,7 +38,7 @@ def _project_dir(project_name: str) -> Path:
 async def list_file_view_directory(project_name: str, path: str = Query("")):
     """列出 ``path`` 目录（缺省为项目根）的直接子项。"""
 
-    project_dir = await asyncio.to_thread(_project_dir, project_name)
+    project_dir = await asyncio.to_thread(resolve_project_dir, project_name)
     try:
         entries = await list_file_view(project_dir, path)
     except (FileNotFoundError, NotADirectoryError) as exc:
@@ -50,7 +50,7 @@ async def list_file_view_directory(project_name: str, path: str = Query("")):
 async def delete_file_view_entry(project_name: str, path: str = Query(...)):
     """把一个未引用文件移进项目回收站；其余角色在服务端一律拒绝。"""
 
-    project_dir = await asyncio.to_thread(_project_dir, project_name)
+    project_dir = await asyncio.to_thread(resolve_project_dir, project_name)
 
     def _sync() -> dict[str, object]:
         try:
@@ -69,7 +69,7 @@ async def read_file_view_content(project_name: str, path: str = Query(...), down
     """预览或下载单个文件。"""
 
     name = Path(path).name
-    project_dir = await asyncio.to_thread(_project_dir, project_name)
+    project_dir = await asyncio.to_thread(resolve_project_dir, project_name)
 
     def _sync() -> tuple[BinaryIO, int, str]:
         handle, info = open_project_file(project_dir, path)

@@ -8,7 +8,7 @@ from typing import ClassVar
 import httpx2
 import pytest
 
-from lib.artifacts.version_manager import VersionManager
+from arcreel_market_core.video_backend_contract import VideoCapabilities
 from lib.backends.image_backends.base import ImageCapability, ImageGenerationResult
 from lib.backends.image_backends.minimax import MiniMaxH3ImageBackend
 from lib.generation.media_generator import (
@@ -28,27 +28,12 @@ from tests.http_capture import capture_http, request_form_files
 
 
 class _FakeImageBackend:
-    """Fake ImageBackend conforming to the protocol."""
-
     name = "fake-image"
     model = "img-model"
     capabilities: ClassVar[set[ImageCapability]] = {ImageCapability.TEXT_TO_IMAGE, ImageCapability.IMAGE_TO_IMAGE}
 
     async def reference_image_limit(self) -> int | None:
         return None
-
-    def __init__(self):
-        self.calls = []
-
-    async def generate(self, request):
-        self.calls.append(request)
-        await write_backend_output(request.output_path, b"fake-image-data")
-        return ImageGenerationResult(
-            image_path=request.output_path,
-            provider=self.name,
-            model=self.model,
-            usage_tokens=8,
-        )
 
 
 class _FakeVideoResult:
@@ -62,8 +47,6 @@ class _FakeVideoResult:
 
 
 class _FakeVideoBackend:
-    """Fake VideoBackend conforming to the protocol."""
-
     name = "fake-video"
     model = "video-model"
 
@@ -81,19 +64,19 @@ class _FakeVideoBackend:
         return _FakeVideoResult(duration_seconds=duration)
 
 
+class _Video413Backend(_FakeVideoBackend):
+    def __init__(self):
+        super().__init__(video_capabilities=VideoCapabilities(max_reference_images=9))
+        self.attempts = 0
+
+
 def _build_generator(tmp_path: Path) -> MediaGenerator:
     gen = MediaGenerator(tmp_path / "projects" / "demo")
     gen.project_path.mkdir(parents=True, exist_ok=True)
     write_generation_targets(gen.project_path, segments=("E1S01",), video_units=("E1U1",))
-    gen.project_name = "demo"
-    gen._rate_limiter = None
-    gen._image_backend = _FakeImageBackend()
     gen._video_backend = _FakeVideoBackend()
-    gen._user_id = "default"
     gen._config = FakeConfigResolver(requested_generate_audio=False)
     gen._image_provider_id = "fake-image"
-    gen._video_provider_id = None
-    gen.versions = VersionManager(gen.project_path)
     gen.ledger = FakeLedger()
     return gen
 
@@ -104,15 +87,7 @@ class TestMediaGenerator:
         gen = _build_generator(tmp_path)
         ref = _solid_png(tmp_path, "ref-checkpoint.png", 16, 16)
 
-        class _RetryBackend(_FakeVideoBackend):
-            from arcreel_market_core.video_backend_contract import VideoCapabilities
-
-            video_capabilities = VideoCapabilities(max_reference_images=9)
-
-            def __init__(self):
-                super().__init__(video_capabilities=type(self).video_capabilities)
-                self.attempts = 0
-
+        class _RetryBackend(_Video413Backend):
             async def generate(self, request):
                 self.attempts += 1
                 self.calls.append(request)
@@ -145,15 +120,7 @@ class TestMediaGenerator:
         gen = _build_generator(tmp_path)
         ref = _solid_png(tmp_path, "ref-after-submit.png", 16, 16)
 
-        class _Poll413Backend(_FakeVideoBackend):
-            from arcreel_market_core.video_backend_contract import VideoCapabilities
-
-            video_capabilities = VideoCapabilities(max_reference_images=9)
-
-            def __init__(self):
-                super().__init__(video_capabilities=type(self).video_capabilities)
-                self.attempts = 0
-
+        class _Poll413Backend(_Video413Backend):
             async def generate(self, request):
                 self.attempts += 1
                 if request.on_provider_resubmit_unsafe is not None:
@@ -254,7 +221,6 @@ class TestMediaGenerator:
     async def test_formal_video_output_uses_staged_transaction_and_preserves_old_current_on_failure(
         self,
         tmp_path,
-        monkeypatch,
     ):
         gen = _build_generator(tmp_path)
         current = gen.project_path / "reference_videos" / "E1U1.mp4"
@@ -280,7 +246,7 @@ class TestMediaGenerator:
         assert list(current.parent.glob(".E1U1.*.mp4")) == []
 
     @pytest.mark.asyncio
-    async def test_formal_video_output_cleans_staging_when_ledger_settlement_fails(self, tmp_path, monkeypatch):
+    async def test_formal_video_output_cleans_staging_when_ledger_settlement_fails(self, tmp_path):
         gen = _build_generator(tmp_path)
         current = gen.project_path / "reference_videos" / "E1U1.mp4"
         current.parent.mkdir(parents=True)
@@ -308,7 +274,7 @@ class TestMediaGenerator:
         assert list(current.parent.glob(".E1U1.*.mp4")) == []
 
     @pytest.mark.asyncio
-    async def test_formal_video_output_reclaims_the_same_task_path_after_interruption(self, tmp_path, monkeypatch):
+    async def test_formal_video_output_reclaims_the_same_task_path_after_interruption(self, tmp_path):
         gen = _build_generator(tmp_path)
         current = gen.project_path / "reference_videos" / "E1U1.mp4"
         current.parent.mkdir(parents=True)
@@ -412,15 +378,8 @@ def _solid_png(tmp_path: Path, name: str, w: int, h: int) -> Path:
     return p
 
 
-class _ConfigurableImageBackend:
+class _ConfigurableImageBackend(_FakeImageBackend):
     """可配置首轮异常与 413 失败次数的 image backend，记录每次收到的参考图路径。"""
-
-    name = "fake-image"
-    model = "img-model"
-    capabilities: ClassVar[set[ImageCapability]] = {ImageCapability.TEXT_TO_IMAGE, ImageCapability.IMAGE_TO_IMAGE}
-
-    async def reference_image_limit(self) -> int | None:
-        return None
 
     def __init__(self, fail_413_times: int = 0, *, error_factory=None):
         self.calls = []
@@ -441,6 +400,12 @@ class _ConfigurableImageBackend:
             model=self.model,
             usage_tokens=8,
         )
+
+
+def _generate_storyboard(gen: MediaGenerator, src: Path):
+    return gen.generate_image_async(
+        prompt="p", resource_type="storyboards", resource_id="E1S01", reference_images=[str(src)]
+    )
 
 
 class TestPayloadTooLargeRetryAndPathRecording:
@@ -466,12 +431,7 @@ class TestPayloadTooLargeRetryAndPathRecording:
         gen._image_backend = backend
 
         src = _noise_png(tmp_path, "ref.png", 1200, 1200)
-        await gen.generate_image_async(
-            prompt="p",
-            resource_type="storyboards",
-            resource_id="E1S01",
-            reference_images=[str(src)],
-        )
+        await _generate_storyboard(gen, src)
 
         assert len(backend.calls) == 2
         assert len(gen.ledger.outcomes) == 1
@@ -499,12 +459,7 @@ class TestPayloadTooLargeRetryAndPathRecording:
 
         src = _noise_png(tmp_path, "ref.png", 400, 400)
         with pytest.raises(type(err)):
-            await gen.generate_image_async(
-                prompt="p",
-                resource_type="storyboards",
-                resource_id="E1S01",
-                reference_images=[str(src)],
-            )
+            await _generate_storyboard(gen, src)
 
         assert len(backend.calls) == 1
         assert [o["status"] for o in gen.ledger.outcomes] == ["failed"]
@@ -533,18 +488,13 @@ class TestReferenceCompressionSeam:
                 cleaned.append(True)
 
         monkeypatch.setattr(reference_compression, "compressed_reference_payload", _slow_payload)
-        task = asyncio.create_task(
-            gen.generate_image_async(
-                prompt="p",
-                resource_type="storyboards",
-                resource_id="E1S01",
-                reference_images=[str(src)],
-            )
-        )
-        await asyncio.to_thread(compressing.wait, 5)
-        task.cancel()
-        await asyncio.sleep(0)
-        release.set()
+        task = asyncio.create_task(_generate_storyboard(gen, src))
+        try:
+            assert await asyncio.to_thread(compressing.wait, 5)
+            assert task.cancel()
+            await asyncio.sleep(0)
+        finally:
+            release.set()
 
         with pytest.raises(asyncio.CancelledError):
             await task
@@ -571,18 +521,13 @@ class TestReferenceCompressionSeam:
                 release.wait(5)
 
         monkeypatch.setattr(reference_compression, "compressed_reference_payload", _slow_cleanup_payload)
-        task = asyncio.create_task(
-            gen.generate_image_async(
-                prompt="p",
-                resource_type="storyboards",
-                resource_id="E1S01",
-                reference_images=[str(src)],
-            )
-        )
-        await asyncio.to_thread(cleaning.wait, 5)
-        task.cancel()
-        await asyncio.sleep(0)
-        release.set()
+        task = asyncio.create_task(_generate_storyboard(gen, src))
+        try:
+            assert await asyncio.to_thread(cleaning.wait, 5)
+            assert task.cancel()
+            await asyncio.sleep(0)
+        finally:
+            release.set()
 
         output_path, version = await task
         assert version == 1
@@ -597,12 +542,7 @@ class TestReferenceCompressionSeam:
         src = _noise_png(tmp_path, "ref.png", 3000, 3000)
         src_bytes_before = src.read_bytes()
 
-        await gen.generate_image_async(
-            prompt="p",
-            resource_type="storyboards",
-            resource_id="E1S01",
-            reference_images=[str(src)],
-        )
+        await _generate_storyboard(gen, src)
 
         received = backend.received_refs[-1]
         assert len(received) == 1
@@ -628,9 +568,7 @@ class TestReferenceCompressionSeam:
                 if failure_phase == "download"
                 else httpx2.Response(200, content=PNG_BYTES),
             )
-            generate = gen.generate_image_async(
-                prompt="p", resource_type="storyboards", resource_id="E1S01", reference_images=[str(src)]
-            )
+            generate = _generate_storyboard(gen, src)
             if failure_phase == "download":
                 with pytest.raises(httpx2.HTTPStatusError) as error:
                     await generate
@@ -654,12 +592,7 @@ class TestReferenceCompressionSeam:
 
         src = _noise_png(tmp_path, "ref.png", 800, 800)
         with pytest.raises(ReferencePayloadFloorError):
-            await gen.generate_image_async(
-                prompt="p",
-                resource_type="storyboards",
-                resource_id="E1S01",
-                reference_images=[str(src)],
-            )
+            await _generate_storyboard(gen, src)
 
         assert len(backend.calls) == LADDER_STEPS + 1
         assert len(gen.ledger.outcomes) == 1

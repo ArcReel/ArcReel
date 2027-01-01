@@ -59,9 +59,11 @@ def raise_item_id_high_water(entry: dict[str, Any], *numbers: int) -> None:
 def episode_item_id_high_water(project: Mapping[str, Any], episode: int) -> int:
     """账本里该集记录的最大号；集不在账本里时为 0。"""
 
+    from lib.project.script_store import is_episode_number
+
     episodes = project.get("episodes")
     for entry in episodes if isinstance(episodes, list) else []:
-        if isinstance(entry, Mapping) and entry.get("episode") == episode:
+        if isinstance(entry, Mapping) and is_episode_number(number := entry.get("episode")) and number == episode:
             return stored_item_id_high_water(entry)
     return 0
 
@@ -83,12 +85,18 @@ def reissue_item_ids(items: list[Any], id_field: str, issuer: ItemIdIssuer) -> d
     """按数组顺序给每个条目发新号，就地改写；返回 ``{原 ID: 新 ID}``（原 ID 缺失或重复的不进映射）。"""
 
     renamed: dict[str, str] = {}
+    seen: set[str] = set()
     for item in items:
         if not isinstance(item, dict):
             continue
         previous = item.get(id_field)
         item[id_field] = issuer.issue()
-        if isinstance(previous, str) and previous and previous not in renamed:
+        if not isinstance(previous, str) or not previous:
+            continue
+        if previous in seen:
+            renamed.pop(previous, None)
+        else:
+            seen.add(previous)
             renamed[previous] = item[id_field]
     return renamed
 

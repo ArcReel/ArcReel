@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import "@/i18n";
@@ -38,6 +38,30 @@ describe("ManualEntryDialog", () => {
     expect(confirm).toBeEnabled();
     await user.click(confirm);
     expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({ maker: "acme", name: "relay-x", media_type: "image" }));
+  });
+
+  it("drops suggested durations immediately on rename and preserves manual edits", async () => {
+    const hints = createDeferred<Awaited<ReturnType<typeof API.getNewEntryHints>>>();
+    const lookup = vi.spyOn(API, "getNewEntryHints")
+      .mockResolvedValueOnce({ existing: null, durations: [6] })
+      .mockReturnValue(hints.promise);
+    const onConfirm = vi.fn();
+    render(<ManualEntryDialog open onOpenChange={vi.fn()} initialName="hailuo-x" mediaType="video" onConfirm={onConfirm} />);
+    fireEvent.change(screen.getByLabelText("模型厂商"), { target: { value: "acme" } });
+    expect(await screen.findByDisplayValue("6")).toBeVisible();
+    const name = screen.getByLabelText("模型名称");
+    const confirm = screen.getByRole("button", { name: "确定" });
+    expect(confirm).toBeEnabled();
+    fireEvent.change(name, { target: { value: "relay-x" } });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("「可选时长」的值"), { target: { value: "5" } });
+    fireEvent.change(name, { target: { value: "relay-y" } });
+    await waitFor(() => expect(lookup).toHaveBeenCalledWith({ name: "relay-y", mediaType: "video" }, expect.anything()));
+    await act(async () => hints.resolve({ existing: null, durations: [4, 8] }));
+    fireEvent.click(confirm);
+    expect(onConfirm).toHaveBeenCalledWith(expect.objectContaining({
+      name: "relay-y", facts: expect.objectContaining({ durations: [5] }),
+    }));
   });
 
   it("keeps an invalid typed duration when the model's suggested durations arrive", async () => {

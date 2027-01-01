@@ -7,6 +7,7 @@ from lib.db.engine import (
     AsyncSessionFactory,
     DefaultDatabaseAccessGuard,
     RuntimeDatabaseBinding,
+    SqliteTarget,
     async_session_factory,
     bind_runtime_database,
     check_default_database_access,
@@ -35,6 +36,11 @@ from lib.db.migration_guard import (
 )
 
 _log = logging.getLogger(__name__)
+
+
+def _reject_memory_sqlite(target: SqliteTarget | None) -> None:
+    if target is not None and target.is_memory:
+        raise ValueError("init_db() requires a file-backed or networked database engine, not in-memory SQLite")
 
 
 async def init_db() -> None:
@@ -79,8 +85,7 @@ async def init_db() -> None:
             target = peek_sqlite_target_without_adoption(bound_url)
             if target is None:
                 return False, False
-            if target.is_memory:
-                raise ValueError("init_db() requires a file-backed or networked database engine, not in-memory SQLite")
+            _reject_memory_sqlite(target)
             assert target.path is not None
             probe = inspect_and_validate_sqlite_readonly(
                 target.path,
@@ -93,9 +98,7 @@ async def init_db() -> None:
         checked_sqlite, sqlite_at_head = await asyncio.to_thread(_preflight_and_check_sqlite_head)
         if sqlite_at_head:
             engine = await asyncio.to_thread(get_async_engine)
-            effective_target = resolve_sqlite_target(engine.url)
-            if effective_target is not None and effective_target.is_memory:
-                raise ValueError("init_db() requires a file-backed or networked database engine, not in-memory SQLite")
+            _reject_memory_sqlite(resolve_sqlite_target(engine.url))
             _log.info("Database schema is up to date (revision %s)", revision_graph.head)
             return
 
@@ -117,8 +120,7 @@ async def init_db() -> None:
             target = peek_sqlite_target_without_adoption(bound_url)
             if target is None:
                 return False
-            if target.is_memory:
-                raise ValueError("init_db() requires a file-backed or networked database engine, not in-memory SQLite")
+            _reject_memory_sqlite(target)
             assert target.path is not None
             ensure_supported_sqlite_file_readonly(target.path, known_revisions, wal_path=target.wal_path)
             return True
@@ -126,9 +128,7 @@ async def init_db() -> None:
         checked_sqlite = await asyncio.to_thread(_preflight_sqlite)
 
     engine = await asyncio.to_thread(get_async_engine)
-    effective_target = resolve_sqlite_target(engine.url)
-    if effective_target is not None and effective_target.is_memory:
-        raise ValueError("init_db() requires a file-backed or networked database engine, not in-memory SQLite")
+    _reject_memory_sqlite(resolve_sqlite_target(engine.url))
     migration_url = engine.url.render_as_string(hide_password=False)
     cfg.attributes["database_url"] = migration_url
 
@@ -136,10 +136,7 @@ async def init_db() -> None:
         async with engine.connect() as conn:
             await conn.run_sync(ensure_supported_migration_source, known_revisions)
 
-    def _run_alembic() -> None:
-        command.upgrade(cfg, "head")
-
-    await asyncio.to_thread(_run_alembic)
+    await asyncio.to_thread(command.upgrade, cfg, "head")
     _log.info("Database schema is up to date")
 
 

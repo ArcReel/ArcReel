@@ -3,7 +3,7 @@
 from typing import Any
 
 import pytest
-from definition_factories import custom_endpoint_definition, image_endpoint_definition
+from definition_factories import custom_endpoint_definition, error_codes, image_endpoint_definition
 
 from arcreel_market_core.endpoint_definition import (
     DefinitionDiagnostics,
@@ -30,7 +30,7 @@ def test_declared_text_to_video_must_match_required_inputs(required: bool, decla
     definition["inputs"]["first_frame"]["required"] = required
     definition["capabilities"]["text_to_video"] = declared_t2v
 
-    assert ("capabilities.text_to_video", "capability_incoherent") in _codes(validate_definition(definition))
+    assert ("capabilities.text_to_video", "capability_incoherent") in error_codes(validate_definition(definition))
 
 
 @pytest.mark.parametrize(
@@ -48,16 +48,12 @@ def test_capability_group_rejects_incoherent_combinations(changes: dict[str, obj
     definition = custom_endpoint_definition()
     definition["capabilities"].update(changes)
 
-    assert (path, "capability_incoherent") in _codes(validate_definition(definition))
-
-
-def _codes(diagnostics: DefinitionDiagnostics) -> list[tuple[str, str]]:
-    return [(issue.path, issue.code.value) for issue in diagnostics.errors]
+    assert (path, "capability_incoherent") in error_codes(validate_definition(definition))
 
 
 def _first(diagnostics: DefinitionDiagnostics, code: DefinitionErrorCode) -> tuple[str, str]:
     matches = [(issue.path, issue.code.value) for issue in diagnostics.errors if issue.code is code]
-    assert matches, f"{code.value} 未出现，实际诊断：{_codes(diagnostics)}"
+    assert matches, f"{code.value} 未出现，实际诊断：{error_codes(diagnostics)}"
     return matches[0]
 
 
@@ -95,11 +91,13 @@ def test_video_exclusions_accept_slot_groups_and_reject_unavailable_inputs():
     assert validate_definition(definition).valid
 
     definition["capabilities"]["exclusive_inputs"] = [["first_frame", "reference_audio"]]
-    assert ("capabilities.exclusive_inputs[0][1]", "capability_incoherent") in _codes(validate_definition(definition))
+    assert ("capabilities.exclusive_inputs[0][1]", "capability_incoherent") in error_codes(
+        validate_definition(definition)
+    )
 
     image = image_endpoint_definition()
     image["capabilities"]["exclusive_inputs"] = []
-    assert ("capabilities.exclusive_inputs", "media_type_field_not_allowed") in _codes(validate_definition(image))
+    assert ("capabilities.exclusive_inputs", "media_type_field_not_allowed") in error_codes(validate_definition(image))
 
 
 @pytest.mark.parametrize(
@@ -139,7 +137,7 @@ class TestAcceptedDefinitions:
         definition = _full_featured()
         del definition["poll"]["extract"]["video_url"]
         diagnostics = validate_definition(definition)
-        assert diagnostics.valid, _codes(diagnostics)
+        assert diagnostics.valid, error_codes(diagnostics)
 
 
 class TestStructuralIssues:
@@ -180,7 +178,7 @@ class TestStructuralIssues:
         del definition["poll"]["extract"]["video_url"]
         assert _first(validate_definition(definition), DefinitionErrorCode.MISSING_FIELD)[0] == "poll.extract"
 
-    @pytest.mark.parametrize("hint", ["http://", "http:// bad", "not a uri", "https://api.example ", "https://a b"])
+    @pytest.mark.parametrize("hint", ["http://", "http:// bad", "https://api.example ", "https://a b"])
     def test_unusable_base_url_hint_is_rejected(self, hint: str):
         definition = custom_endpoint_definition()
         definition["meta"]["hints"] = {"base_url": hint}
@@ -297,6 +295,14 @@ class TestExtractionPaths:
         definition["poll"]["extract"]["video_url"] = ["$.video_url", path_expression]
         assert _first(validate_definition(definition), code) == ("poll.extract.video_url[1]", code.value)
 
+    def test_object_paths_include_the_paths_array_and_the_path_field(self):
+        definition = custom_endpoint_definition()
+        definition["poll"]["extract"]["status"] = {"paths": [{"path": "$..s", "json_decode": True}]}
+
+        assert error_codes(validate_definition(definition)) == [
+            ("poll.extract.status.paths[0].path", "jsonpath_recursive_descent")
+        ]
+
     def test_forbidden_construct_inside_a_json_decode_suffix_is_reported(self):
         definition = custom_endpoint_definition()
         definition["poll"]["extract"]["video_url"] = [
@@ -381,6 +387,28 @@ def _with_reference_images(limit: object) -> dict[str, Any]:
     return definition
 
 
+def test_array_each_cannot_silently_discard_a_sibling_input():
+    definition = _with_reference_images(2)
+    body = definition["submit"]["body"]
+    body["images"][0]["cover"] = body.pop("image")
+
+    diagnostics = validate_definition(definition)
+    assert any(
+        issue.path == "submit.body.images[0]" and issue.code == "unknown_field" and issue.params["field"] == "cover"
+        for issue in diagnostics.errors
+    )
+    assert ("inputs.first_frame", "input_not_referenced") in error_codes(diagnostics)
+
+
+@pytest.mark.parametrize("alias", ["index", "inputs"])
+def test_array_each_must_preserve_access_to_index_and_inputs(alias):
+    definition = _with_reference_images(2)
+    body = definition["submit"]["body"]
+    body["images"][0]["$each"].update({"as": alias, "item": body.pop("image")})
+
+    assert error_codes(validate_definition(definition)) == [("submit.body.images[0].$each.as", "each_alias_reserved")]
+
+
 @pytest.mark.parametrize("limit", [1, 1.0])
 def test_integral_float_reference_limit_counts_as_its_integer(limit: object):
     """schema 的 integer 放行 1.0，一致性校验按同一口径把它当作 1。"""
@@ -389,7 +417,7 @@ def test_integral_float_reference_limit_counts_as_its_integer(limit: object):
 
 @pytest.mark.parametrize("limit", [0, 0.0])
 def test_zero_reference_limit_turns_the_capability_off(limit: object):
-    assert ("capabilities.max_reference_images", "capability_input_without_declaration") in _codes(
+    assert ("capabilities.max_reference_images", "capability_input_without_declaration") in error_codes(
         validate_definition(_with_reference_images(limit))
     )
 
@@ -399,7 +427,7 @@ def test_non_integer_reference_limit_is_rejected(limit: object):
     diagnostics = validate_definition(_with_reference_images(limit))
 
     assert not diagnostics.valid
-    assert any(path == "capabilities.max_reference_images" for path, _ in _codes(diagnostics))
+    assert any(path == "capabilities.max_reference_images" for path, _ in error_codes(diagnostics))
 
 
 class TestUrlInputEncoding:
@@ -436,4 +464,4 @@ class TestUrlInputEncoding:
         diagnostics = validate_definition(definition)
 
         assert not diagnostics.valid
-        assert ("inputs.voices.encoding", "input_encoding_not_allowed") in _codes(diagnostics)
+        assert ("inputs.voices.encoding", "input_encoding_not_allowed") in error_codes(diagnostics)

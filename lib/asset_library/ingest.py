@@ -20,7 +20,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
-from sqlalchemy import select, update
+from sqlalchemy import case, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.artifacts.version_manager import VersionManager
@@ -605,26 +605,23 @@ async def run_once(
                     await _check_uncertain(session_factory, link, now)
             else:
                 await _update(session_factory, link.id, next_check_at=None)
-        except asyncio.CancelledError:
-            raise
         except Exception:
             logger.warning("推进入库任务失败，稍后重试 link=%s", link.id, exc_info=True)
             await _update(
                 session_factory,
                 link.id,
+                # CreateAsset 可能成功而返回的 ID 未能落库，只按名称查回。以库中状态为准，
+                # 已提交的 processing 不能因提交结果返回途中抛错而回退。
+                state=case((ProviderAssetLink.state == "submitting", "uncertain"), else_=ProviderAssetLink.state),
                 check_attempts=link.check_attempts + 1,
                 next_check_at=_next_check(now, link.check_attempts + 1),
             )
     try:
         await sweep_external_image_leases(session_factory, data_root=resolved_data_root, now=now)
-    except asyncio.CancelledError:
-        raise
     except Exception:
         logger.warning("清理外部取图租约失败，等下一轮", exc_info=True)
     try:
         await release_ingest_holds(session_factory, now=now)
-    except asyncio.CancelledError:
-        raise
     except Exception:
         logger.warning("撤下到期的入库任务引用失败，等下一轮", exc_info=True)
 

@@ -73,6 +73,10 @@ class MarketIssue:
         return f"{self.file}:{self.path}: [{self.code.value}] {self.message.render(translate)}"
 
 
+def index_issue(path: str, code: MarketIssueCode, **params: object) -> MarketIssue:
+    return MarketIssue(INDEX_FILENAME, path, code, params)
+
+
 def join_path(base: str, key: str | int) -> str:
     if isinstance(key, int):
         return f"{base}[{key}]"

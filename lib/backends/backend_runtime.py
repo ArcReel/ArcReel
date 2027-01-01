@@ -282,15 +282,9 @@ def should_retry_submit(
     以及等价的 gRPC 瞬态状态码重试；其余 ``4xx``、本地协议错误、``NonRetryableError`` 与业务异常
     立即失败。仅依据结构化异常类型与状态码判定，不做异常消息子串匹配。
     """
-    if isinstance(exc, (NonRetryableError, ApiError)):
-        return False
-    status_code = provider_http_status_code(exc)
-    if status_code is not None:
-        return status_code in _RETRYABLE_SUBMIT_STATUS_CODES or 500 <= status_code <= 599
-    grpc_name = _grpc_status_name(exc)
-    if grpc_name is not None:
-        return grpc_name in _RETRYABLE_GRPC_STATUS_NAMES
-    return _classify_transport_error(exc, transport_errors=transport_errors) == "retryable"
+    return _retryable_provider_error(
+        exc, transport_errors, lambda status: status in _RETRYABLE_SUBMIT_STATUS_CODES or 500 <= status <= 599
+    )
 
 
 def should_retry_poll(
@@ -307,11 +301,19 @@ def should_retry_poll(
     404 默认视为"任务提交后短暂未就绪 / 资源未传播"重试，以 404 表达任务过期的通道传 ``retry_not_found=False``。
     ResumeExpiredError 等业务异常一律快速失败。
     """
+    return _retryable_provider_error(
+        exc, transport_errors, lambda status: is_retryable_http_status(status, retry_not_found=retry_not_found)
+    )
+
+
+def _retryable_provider_error(
+    exc: Exception, transport_errors: tuple[type[Exception], ...], retry_status: Callable[[int], bool]
+) -> bool:
     if isinstance(exc, (NonRetryableError, ApiError)):
         return False
     status_code = provider_http_status_code(exc)
     if status_code is not None:
-        return is_retryable_http_status(status_code, retry_not_found=retry_not_found)
+        return retry_status(status_code)
     grpc_name = _grpc_status_name(exc)
     if grpc_name is not None:
         return grpc_name in _RETRYABLE_GRPC_STATUS_NAMES
@@ -493,7 +495,7 @@ async def poll_with_retry[T](
     if (started := on_poll_started.get()) is not None:
         started()
 
-    while True:
+    while active_clock.monotonic() - start < max_wait:
         try:
             result = await poll_fn()
         except Exception as e:
@@ -527,8 +529,9 @@ async def poll_with_retry[T](
 
         remaining = max_wait - (active_clock.monotonic() - start)
         if remaining <= 0:
-            raise PollTimeoutError(f"{prefix}任务超时（{max_wait:.0f}秒）")
+            break
         await active_clock.sleep(min(wait_time, remaining))
+    raise PollTimeoutError(f"{prefix}任务超时（{max_wait:.0f}秒）")
 
 
 def url_origin(url: str) -> tuple[str, str, int | None]:
@@ -837,12 +840,9 @@ async def with_artifact_retry[T](
     异常不是 ``HTTPStatusError``，传 ``retry_if=None`` 退到按 ``retryable_errors`` 判定。
     """
 
-    async def once() -> tuple[T]:
-        return (await attempt(),)
-
     async with asyncio.timeout(max_wait):
-        fetched = await poll_with_retry(
-            poll_fn=once,
+        return await poll_with_retry(
+            poll_fn=attempt,
             is_done=lambda _fetched: True,
             is_failed=lambda _fetched: None,
             max_wait=max_wait,
@@ -850,7 +850,6 @@ async def with_artifact_retry[T](
             retry_if=retry_if,
             label=label,
         )
-    return fetched[0]
 
 
 async def faststart_video_artifact(output_path: Path) -> None:

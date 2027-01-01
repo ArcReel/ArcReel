@@ -19,7 +19,6 @@ from hypothesis import strategies as st
 from lib.artifacts.artifact_activation import register_current_resource_artifact
 from lib.artifacts.artifact_currency import resolve_current_artifact_target
 from lib.artifacts.artifact_manifest import ArtifactKey, ProjectArtifactManifestAdapter
-from lib.custom_provider import make_provider_id
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.generation.generation_queue import GenerationQueue
@@ -33,6 +32,7 @@ from server.routers.projects import edit_timelines
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.factories import image_bytes
 from tests.fakes import bind_session_factory, use_generation_queue, use_project_manager
+from tests.integration.server.routers.generation.app_support import configure_image_provider
 
 PROJECT = "demo"
 BASE = f"/api/v1/projects/{PROJECT}/generation"
@@ -73,40 +73,7 @@ async def board_client(
 async def _open_board_client(
     session_factory, board_projects, board_queue, monkeypatch
 ) -> AsyncGenerator[httpx2.AsyncClient]:
-    async with session_factory() as session:
-        provider = await CustomProviderRepository(session).create_provider(
-            display_name="Images",
-            discovery_format="openai",
-            base_url="https://api.example.com",
-            api_key="test",
-            models=[
-                {
-                    "model_id": "text-image",
-                    "display_name": "Text image",
-                    "endpoint": "openai-images-generations",
-                    "entry_binding": "alibaba/wan2.7-image",
-                },
-                {
-                    "model_id": "edit-image",
-                    "display_name": "Edit image",
-                    "endpoint": "openai-images-edits",
-                    "entry_binding": "alibaba/wan2.7-image",
-                    "multiplier": 2.0,
-                },
-            ],
-        )
-        provider_id = make_provider_id(provider.id)
-        await session.commit()
-    board_projects.update_project(
-        PROJECT,
-        lambda project: project.update(
-            {
-                "image_provider_t2i": f"{provider_id}/text-image",
-                "image_provider_i2i": f"{provider_id}/edit-image",
-            }
-        ),
-    )
-
+    await configure_image_provider(session_factory, board_projects, PROJECT)
     use_project_manager(monkeypatch, board_projects)
     use_generation_queue(monkeypatch, board_queue)
     bind_session_factory(monkeypatch, session_factory)
@@ -359,6 +326,7 @@ async def test_grid_quote_matches_filtered_submission_even_when_only_group_bound
     assert selected == [key for key in ids if key not in blocked]
     assert [row["unit_id"] for row in quote["skipped"]] == blocked
     batch = (await board_client.post(f"{BASE}/submit", json={**args, "unit_ids": selected})).json()["generation_batch"]
+    assert [member["unit_id"] for member in batch["members"]] == selected
     assert all(member["receipt"] == "submitted" for member in batch["members"])
     tasks = (await board_queue.list_tasks(project_name=PROJECT, task_type="grid"))["items"]
     groups = {task["task_id"]: task["payload"]["scene_ids"] for task in tasks}
@@ -488,8 +456,14 @@ async def test_submission_distinguishes_repeated_and_changed_input(board_client,
     assert conflict["receipt"] == "conflict"
     assert conflict["problem"]["params"]["task_id"] == first["task_id"]
     await board_queue.claim_next_task("image")
-    await board_queue.mark_task_failed(first["task_id"], "failed")
-    assert (await submit())["task_id"] != first["task_id"]
+    assert await board_queue.mark_task_failed(first["task_id"], "failed") == 1
+    retry = await submit()
+    assert retry["receipt"] == "submitted"
+    assert retry["task_id"] != first["task_id"]
+    queued = await board_queue.get_task(retry["task_id"])
+    assert queued is not None
+    assert queued["status"] == "queued"
+    assert queued["resource_id"] == "E1S01"
 
 
 async def test_export_uses_selected_storyboard_versions_and_keeps_the_last_good_file(

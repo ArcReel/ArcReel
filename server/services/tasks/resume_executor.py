@@ -6,7 +6,6 @@ job 已经在跑，本地分镜图 / 参考图是否存在不该影响接续轮�
 """
 
 import asyncio
-import logging
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +20,6 @@ from lib.script.reference_video.execution_checkpoint import (
     FormalVideoSubmissionCheckpoint,
     ReferenceExecutionIdentityError,
     checkpoint_version_metadata,
-    cleanup_staged_provider_media_async,
     draft_upgrade_checkpoint_version_metadata,
     load_task_video_checkpoint,
 )
@@ -33,12 +31,10 @@ from server.services.tasks.generation_context import SubmittedVideoLaneRequest, 
 from server.services.tasks.generation_tasks import (
     DEFAULT_USER_ID,
     emit_generation_success_batch,
-    finalize_video_task,
+    finalize_selected_video,
     get_project_manager,
 )
-from server.services.tasks.reference_video_tasks import finalize_reference_video_unit
-
-logger = logging.getLogger(__name__)
+from server.services.tasks.video_submission import cleanup_video_media
 
 
 def _ensure_checkpoint_endpoint_unchanged(
@@ -245,30 +241,18 @@ async def execute_resume_video_task(
                 )
 
             async def _finalize() -> dict[str, Any]:
-                if task_type == "reference_video":
-                    selected_result = await finalize_reference_video_unit(
-                        project_name=project_name,
-                        script_file=script_file,
-                        project_path=project_path,
-                        resource_id=resource_id,
-                        output_path=output_path,
-                        version=version,
-                        video_uri=video_uri,
-                        versions=generator.versions,
-                        warnings=warnings,
-                    )
-                else:
-                    selected_result = await finalize_video_task(
-                        project_name=project_name,
-                        script_file=script_file,
-                        project_path=project_path,
-                        resource_id=resource_id,
-                        version=version,
-                        video_uri=video_uri,
-                        generator=generator,
-                        warnings=warnings,
-                    )
-                return selected_result
+                return await finalize_selected_video(
+                    resource_type=resource_type,
+                    project_name=project_name,
+                    script_file=script_file,
+                    project_path=project_path,
+                    resource_id=resource_id,
+                    output_path=output_path,
+                    version=version,
+                    video_uri=video_uri,
+                    generator=generator,
+                    warnings=warnings,
+                )
 
             return await complete_video_artifact_commit(
                 committer=artifact_committer,
@@ -286,8 +270,4 @@ async def execute_resume_video_task(
             if artifact_committer is not None:
                 await artifact_committer.release_admission_guard()
         finally:
-            await cleanup_staged_provider_media_async(
-                project_path,
-                checkpoint.task_id,
-                release_remote=any(item.storage is not None for item in checkpoint.media),
-            )
+            await cleanup_video_media(project_path, checkpoint.task_id, checkpoint.media)

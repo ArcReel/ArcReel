@@ -15,7 +15,6 @@
 
 import asyncio
 import hashlib
-import io
 import json
 import os
 import sqlite3
@@ -23,13 +22,11 @@ import threading
 from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
 
 import portalocker
 import pytest
-from botocore.exceptions import EndpointConnectionError
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.artifacts.formal_write import formal_write_transaction, project_metadata_lock
 from lib.artifacts.sqlite_history import SQLiteHistory
@@ -92,9 +89,9 @@ from server.services.project.project_retirement import restore_retired_project, 
 from tests.fakes import (
     bind_session_factory,
     s3_client_error,
-    use_object_storage_sdk,
     use_project_manager,
 )
+from tests.integration.s3_support import MemoryS3, use_memory_s3
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 
 BUCKET = "media-locator-bucket"
@@ -127,68 +124,7 @@ CREATE INDEX by_position ON version_record(resource, position);
 """
 
 
-class MemoryS3:
-    """多桶内存 S3 客户端替身，记录全部网络操作并支持故障与字节篡改注入。"""
-
-    def __init__(self) -> None:
-        self.objects: dict[tuple[str, str], bytes] = {}
-        self.content_types: dict[tuple[str, str], str | None] = {}
-        self.calls: list[tuple[str, str, str]] = []
-        self.unreachable_buckets: set[str] = set()
-
-    def _record(self, op: str, bucket: str, key: str) -> None:
-        self.calls.append((op, bucket, key))
-        if bucket in self.unreachable_buckets:
-            raise EndpointConnectionError(endpoint_url=f"https://{bucket}.unreachable.invalid")
-
-    def head_bucket(self, *, Bucket: str) -> dict[str, Any]:
-        self._record("head_bucket", Bucket, "")
-        return {}
-
-    def put_object(self, *, Bucket: str, Key: str, Body: bytes, ContentType: str | None = None) -> dict[str, Any]:
-        self._record("put", Bucket, Key)
-        self.objects[(Bucket, Key)] = Body
-        self.content_types[(Bucket, Key)] = ContentType
-        return {"ETag": '"etag"'}
-
-    def head_object(self, *, Bucket: str, Key: str) -> dict[str, Any]:
-        self._record("head", Bucket, Key)
-        if (Bucket, Key) not in self.objects:
-            raise s3_client_error(404, "NoSuchKey")
-        return {
-            "ContentLength": len(self.objects[(Bucket, Key)]),
-            "ETag": '"etag"',
-            "ContentType": self.content_types.get((Bucket, Key)),
-        }
-
-    def get_object(self, *, Bucket: str, Key: str) -> dict[str, Any]:
-        self._record("get", Bucket, Key)
-        if (Bucket, Key) not in self.objects:
-            raise s3_client_error(404, "NoSuchKey")
-        return {"Body": io.BytesIO(self.objects[(Bucket, Key)])}
-
-    def delete_object(self, *, Bucket: str, Key: str) -> dict[str, Any]:
-        self._record("delete", Bucket, Key)
-        self.objects.pop((Bucket, Key), None)
-        return {}
-
-    def generate_presigned_url(self, client_method: str, *, Params: dict[str, Any], ExpiresIn: int) -> str:
-        self._record(f"presign:{client_method}", Params["Bucket"], Params["Key"])
-        return f"https://{Params['Bucket']}.example/{Params['Key']}?expires={ExpiresIn}"
-
-
-@pytest.fixture
-def s3(monkeypatch: pytest.MonkeyPatch) -> MemoryS3:
-    memory = MemoryS3()
-    use_object_storage_sdk(monkeypatch, lambda _config: memory)
-    return memory
-
-
-@pytest.fixture
-def media_locator_sessions(db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> async_sessionmaker[AsyncSession]:
-    factory = async_sessionmaker(db_engine, expire_on_commit=False)
-    bind_session_factory(monkeypatch, factory)
-    return factory
+s3 = pytest.fixture(use_memory_s3)
 
 
 @pytest.fixture
@@ -240,11 +176,11 @@ def _make_old(path: Path, seconds: int = 48 * 3600) -> None:
 
 @pytest.mark.asyncio
 async def test_media_locator_crud_replacement_identity_and_extension_normalization(
-    media_locator_sessions: async_sessionmaker[AsyncSession],
+    bound_db_factory: async_sessionmaker[AsyncSession],
     layout: DataRootLayout,
     s3: MemoryS3,
 ) -> None:
-    sessions = media_locator_sessions
+    sessions = bound_db_factory
     conn_id = await _enable_object_storage(sessions)
     project_dir = layout.projects_dir / "demo"
 
@@ -315,11 +251,11 @@ async def test_media_locator_crud_replacement_identity_and_extension_normalizati
 
 @pytest.mark.asyncio
 async def test_dual_authority_non_overlap_and_unified_query_enumeration(
-    media_locator_sessions: async_sessionmaker[AsyncSession],
+    bound_db_factory: async_sessionmaker[AsyncSession],
     layout: DataRootLayout,
     s3: MemoryS3,
 ) -> None:
-    sessions = media_locator_sessions
+    sessions = bound_db_factory
     await _enable_object_storage(sessions)
     project_dir = layout.projects_dir / "demo"
     sheet_bytes = solid_png_bytes((30, 120, 60), size=(16, 16))
@@ -524,11 +460,11 @@ def test_journal_and_formal_write_transaction_rollback_media_locators(layout: Da
 
 @pytest.mark.asyncio
 async def test_formal_commit_settlement_startup_recovery_and_zero_ref_collection(
-    media_locator_sessions: async_sessionmaker[AsyncSession],
+    bound_db_factory: async_sessionmaker[AsyncSession],
     layout: DataRootLayout,
     s3: MemoryS3,
 ) -> None:
-    sessions = media_locator_sessions
+    sessions = bound_db_factory
     await _enable_object_storage(sessions)
     project_dir = layout.projects_dir / "demo"
 
@@ -614,11 +550,11 @@ async def test_formal_commit_settlement_startup_recovery_and_zero_ref_collection
 
 @pytest.mark.asyncio
 async def test_evicted_work_file_zero_get_status_and_verified_on_demand_fetch(
-    media_locator_sessions: async_sessionmaker[AsyncSession],
+    bound_db_factory: async_sessionmaker[AsyncSession],
     layout: DataRootLayout,
     s3: MemoryS3,
 ) -> None:
-    sessions = media_locator_sessions
+    sessions = bound_db_factory
     await _enable_object_storage(sessions)
     project_dir = layout.projects_dir / "demo"
     end_bytes = solid_png_bytes((240, 180, 40), size=(16, 16))
@@ -676,11 +612,11 @@ async def test_evicted_work_file_zero_get_status_and_verified_on_demand_fetch(
 
 
 @pytest.mark.parametrize("query", ["present", "digest"])
-async def test_work_file_appearing_during_digest_lookup(media_locator_sessions, layout, s3, monkeypatch, query):
-    await _enable_object_storage(media_locator_sessions)
+async def test_work_file_appearing_during_digest_lookup(bound_db_factory, layout, s3, monkeypatch, query):
+    await _enable_object_storage(bound_db_factory)
     project = layout.projects_dir / "demo"
     rel = "end_frames/scene_E01S01.png"
-    await save_unversioned_media("demo", project, rel, b"registered", session_factory=media_locator_sessions)
+    await save_unversioned_media("demo", project, rel, b"registered", session_factory=bound_db_factory)
     path = project / rel
     path.unlink()
     if query == "present":
@@ -701,8 +637,8 @@ async def test_work_file_appearing_during_digest_lookup(media_locator_sessions, 
     assert not any(op == "get" for op, _, _ in s3.calls)
 
 
-async def test_failed_batch_holds_fetch_lock_until_install_finishes(media_locator_sessions, layout, s3, monkeypatch):
-    await _enable_object_storage(media_locator_sessions)
+async def test_failed_batch_holds_fetch_lock_until_install_finishes(bound_db_factory, layout, s3, monkeypatch):
+    await _enable_object_storage(bound_db_factory)
     project = layout.projects_dir / "demo"
     installing = asyncio.Event()
     allow_failure = threading.Event()
@@ -715,7 +651,7 @@ async def test_failed_batch_holds_fetch_lock_until_install_finishes(media_locato
     keys = []
     for name in ("a", "b", "c"):
         locator = await save_unversioned_media(
-            "demo", project, f"end_frames/{name}.png", name.encode(), session_factory=media_locator_sessions
+            "demo", project, f"end_frames/{name}.png", name.encode(), session_factory=bound_db_factory
         )
         paths.append(locator.path)
         assert locator.stored is not None
@@ -746,7 +682,7 @@ async def test_failed_batch_holds_fetch_lock_until_install_finishes(media_locato
         return replace(src, dst, **kwargs)
 
     async def batch():
-        async with work_files.held_work_files(project, paths, session_factory=media_locator_sessions):
+        async with work_files.held_work_files(project, paths, session_factory=bound_db_factory):
             pytest.fail("failed download must stop the batch")
 
     monkeypatch.setattr(s3, "get_object", fetch)
@@ -775,8 +711,8 @@ async def test_failed_batch_holds_fetch_lock_until_install_finishes(media_locato
 
 
 @pytest.mark.asyncio
-async def test_evicted_image_with_explicit_extension(media_locator_sessions, layout, s3):
-    sessions = media_locator_sessions
+async def test_evicted_image_with_explicit_extension(bound_db_factory, layout, s3):
+    sessions = bound_db_factory
     await _enable_object_storage(sessions)
     project = layout.projects_dir / "demo"
     relative = "characters/refs/portrait"
@@ -837,11 +773,11 @@ async def test_project_retirement_restore_and_permanent_delete_for_unversioned_m
 
 @pytest.mark.asyncio
 async def test_relocation_convergence_and_force_disconnect_include_active_and_tombstone_media_locators(
-    media_locator_sessions: async_sessionmaker[AsyncSession],
+    bound_db_factory: async_sessionmaker[AsyncSession],
     layout: DataRootLayout,
     s3: MemoryS3,
 ) -> None:
-    sessions = media_locator_sessions
+    sessions = bound_db_factory
     conn_id = await _enable_object_storage(sessions)
     pm = ProjectManager(layout.root)
     demo_dir = layout.projects_dir / "demo"
@@ -941,11 +877,11 @@ async def test_relocation_convergence_and_force_disconnect_include_active_and_to
 
 @pytest.mark.asyncio
 async def test_external_image_url_direct_sign_hits_evicted_unversioned_media_zero_get_zero_put(
-    media_locator_sessions: async_sessionmaker[AsyncSession],
+    bound_db_factory: async_sessionmaker[AsyncSession],
     layout: DataRootLayout,
     s3: MemoryS3,
 ) -> None:
-    sessions = media_locator_sessions
+    sessions = bound_db_factory
     await _enable_object_storage(sessions)
 
     project_dir = layout.projects_dir / "demo"

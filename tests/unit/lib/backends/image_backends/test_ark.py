@@ -15,6 +15,7 @@ from lib.backends.image_backends.base import (
 )
 from tests.factories import image_bytes
 from tests.http_capture import capture_http, only_request, request_json
+from tests.unit.lib.backends.image_references import assert_unreadable_references_rejected
 
 FAKE_B64 = base64.b64encode(b"fake-png-data").decode()
 
@@ -29,8 +30,6 @@ def generate_route():
 
 
 class TestArkImageBackendInit:
-    """构造函数测试。"""
-
     def test_missing_api_key_raises(self, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.delenv("ARK_API_KEY", raising=False)
 
@@ -81,7 +80,9 @@ class TestArkImageBackendReferenceLimitIsAModelFact:
             )
 
         assert await backend.reference_image_limit() is None
-        assert len(request_json(only_request(route))["image"]) == 16
+        assert request_json(only_request(route))["image"] == [
+            "data:image/png;base64," + base64.b64encode(image_bytes(i)).decode() for i in range(16)
+        ]
         assert result.usage.quantities["input_images"] == 16
 
     def test_estimate_reports_the_references_that_will_be_sent(self):
@@ -91,8 +92,6 @@ class TestArkImageBackendReferenceLimitIsAModelFact:
 
 
 class TestArkImageBackendGenerate:
-    """generate() 方法测试。"""
-
     @pytest.fixture
     def backend(self):
         return ArkImageBackend(api_key="test-key")
@@ -188,17 +187,5 @@ class TestArkImageBackendGenerate:
 
 
 async def test_corrupt_and_missing_references_are_reported_before_submission(tmp_path):
-    from lib.backends.image_errors import ImageCapabilityError
-    from tests.http_capture import capture_http
-
     backend = ArkImageBackend(api_key="test")
-    corrupt = tmp_path / "broken.png"
-    corrupt.write_bytes(b"bad")
-    refs = [ReferenceImage(path=str(path)) for path in (corrupt, tmp_path / "gone.png")]
-    with capture_http() as router, pytest.raises(ImageCapabilityError) as caught:
-        await backend.generate(
-            ImageGenerationRequest(prompt="p", reference_images=refs, output_path=tmp_path / "out.png")
-        )
-    assert caught.value.code == "image_reference_images_unreadable"
-    assert caught.value.params["names"] == "broken.png, gone.png"
-    assert not router.calls
+    await assert_unreadable_references_rejected(backend, tmp_path)

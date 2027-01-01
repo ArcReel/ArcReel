@@ -179,7 +179,7 @@ function ManualPicker({ bindingKey, nodes, onPick }: ManualPickerProps) {
 interface ExtrasProps {
   bindingKey: ComfyuiBindingKey;
   targets: ComfyuiBindingTarget[] | undefined;
-  onPatch: (patch: Partial<ComfyuiBindingTarget>) => void;
+  onChange: (targets: ComfyuiBindingTarget[]) => void;
 }
 
 function positiveNumber(raw: string): number | undefined {
@@ -192,15 +192,15 @@ function positiveInteger(raw: string): number | undefined {
   return Number.isInteger(value) && value >= 1 ? value : undefined;
 }
 
-function BindingExtras({ bindingKey, targets, onPatch }: ExtrasProps) {
+function BindingExtras({ bindingKey, targets = [], onChange }: ExtrasProps) {
   const { t } = useTranslation("dashboard");
-  const target = targets?.[0];
-
   if (bindingKey === "fps") {
     return <span className="text-xs text-muted-foreground">{t("ce_cf_fps_readonly_note")}</span>;
   }
+  const [target, ...rest] = targets;
+  if (!target) return null;
+  const onPatch = (patch: Partial<ComfyuiBindingTarget>) => onChange([{ ...target, ...patch }, ...rest]);
   if (bindingKey === "width" || bindingKey === "height" || bindingKey === "frames") {
-    if (!target) return null;
     return (
       <span className="flex flex-wrap items-center gap-3">
         <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -237,7 +237,6 @@ function BindingExtras({ bindingKey, targets, onPatch }: ExtrasProps) {
     );
   }
   if (bindingKey === "seed") {
-    if (!target) return null;
     const policy = target.policy ?? "random";
     return (
       <div className="inline-flex items-center gap-2 text-xs text-muted-foreground max-md:flex-wrap">
@@ -494,10 +493,7 @@ export function ComfyuiBindingTable({
                       <BindingExtras
                         bindingKey={key}
                         targets={targets}
-                        onPatch={(patch) => {
-                          if (!targets || targets.length === 0) return;
-                          onChange(key, [{ ...targets[0], ...patch }, ...targets.slice(1)]);
-                        }}
+                        onChange={(next) => onChange(key, next)}
                       />
                       <span className="ml-auto inline-flex items-center gap-1">
                         {!required && status !== "unsupported" && (

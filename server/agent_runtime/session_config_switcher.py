@@ -208,19 +208,12 @@ class SessionConfigSwitcher:
                 )
                 effective_permission = new_managed.permission_mode
                 effective_effort = getattr(new_managed.handle, "active_reasoning_effort", new_managed.reasoning_effort)
-                switch_mode = "reconnect"
         else:
             target_account = await self._verify_offline_switch_account(
-                session_id=session_id,
-                meta=meta,
                 driver=driver,
                 runtime_source=runtime_source,
                 settings=settings,
                 resolved_engine_kind=resolved_engine_kind,
-                target_model=target_model,
-                target_reasoning_effort=target_reasoning_effort,
-                effective_permission=effective_permission,
-                locale=locale,
                 target_account=target_account,
             )
 
@@ -263,7 +256,7 @@ class SessionConfigSwitcher:
         else:
             fallback_reason = driver.capabilities.fallback_reason(target_permission_mode, effective_permission)
         if new_managed is not None and managed is not None:
-            await self._host._lifecycle.teardown_managed(managed, close_channel=False)
+            await self._host._lifecycle.teardown_managed(managed)
 
         account_changed = (
             not meta.archived_readonly
@@ -455,19 +448,12 @@ class SessionConfigSwitcher:
     async def _verify_offline_switch_account(
         self,
         *,
-        session_id: str,
-        meta: SessionMeta,
         driver: AgentEngineDriver,
         runtime_source: ResolvedRuntimeSource,
         settings: dict[str, str],
         resolved_engine_kind: str,
-        target_model: str | None,
-        target_reasoning_effort: ReasoningEffort | None,
-        effective_permission: PermissionMode,
-        locale: str,
         target_account: str | None,
     ) -> str | None:
-        del session_id, meta, target_model, target_reasoning_effort, effective_permission, locale
         connection = runtime_source.connection
         explicit_cli_path = get_explicit_cli_paths_from_settings(settings).get(resolved_engine_kind)
         live_account = await self._host._lifecycle.resolve_live_account_ref(driver, connection, explicit_cli_path)

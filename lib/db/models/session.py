@@ -1,5 +1,3 @@
-"""Agent session ORM model."""
-
 from typing import Any, Literal
 
 from sqlalchemy import JSON, Boolean, ForeignKey, Index, Integer, String, UniqueConstraint, false

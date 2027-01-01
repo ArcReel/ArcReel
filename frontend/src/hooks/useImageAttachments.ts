@@ -114,7 +114,6 @@ export function useImageAttachments(initialImages: AttachedImage[] | (() => Atta
   const pendingSlotsRef = useRef(0);
   const queueRef = useRef<PendingTranscode[]>([]);
   const transcodingRef = useRef(false);
-  const initialQueuedGenerationRef = useRef<number | null>(null);
   const processNextRef = useRef<() => void>(() => {});
 
   useEffect(() => {
@@ -177,8 +176,7 @@ export function useImageAttachments(initialImages: AttachedImage[] | (() => Atta
 
   useEffect(() => {
     const generation = generationRef.current;
-    if (initialState.pending.length > 0 && initialQueuedGenerationRef.current !== generation) {
-      initialQueuedGenerationRef.current = generation;
+    if (initialState.pending.length > 0) {
       queueRef.current.push(...initialState.pending.map((pending) => ({ ...pending, generation })));
       processNext();
     }

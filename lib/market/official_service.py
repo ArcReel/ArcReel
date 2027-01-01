@@ -43,7 +43,10 @@ class OfficialServiceError(ApiError):
         key = _ERROR_KEY_PREFIX + code
         if key not in MESSAGES[DEFAULT_LOCALE]:
             key = _UNKNOWN_ERROR_KEY
-        super().__init__(key, status_code=status_code, **{**params, "code": code})
+        # 只把本地文案使用的字段作为关键字，远端同名参数不能覆盖异常或翻译器的参数。
+        fields = ("type", "path", "limit", "limit_bytes", "max_bytes")
+        render_params = {name: params[name] for name in fields if name in params}
+        super().__init__(key, status_code=status_code, code=code, **render_params)
         self.code = code
         self.remote_params = dict(params)
         self.with_diagnostic({"official_service": {"code": code, "params": self.remote_params}})

@@ -272,8 +272,7 @@ async def test_malformed_overflow_context_usage_does_not_fail_completed_session(
         async with asyncio.timeout(5), manager.stream_messages("overflow-usage") as stream:
             await service.meta_store.create("demo", "overflow-usage")
             await service.send_or_create("demo", "hello", session_id="overflow-usage")
-            status_msg = await wait_message(stream, "runtime_status", status="completed")
-            assert status_msg["status"] == "completed"
+            await wait_message(stream, "runtime_status", status="completed")
             assert await manager.get_status("overflow-usage") == "completed"
             assert "overflow-usage" in manager.sessions
     finally:
@@ -281,42 +280,43 @@ async def test_malformed_overflow_context_usage_does_not_fail_completed_session(
         await engine.dispose()
 
 
-async def test_reconnect_config_switch_preserves_original_when_engine_starts_running_during_startup(tmp_path):
-    first_done = asyncio.Event()
-    candidate_opening = asyncio.Event()
-    release_candidate = asyncio.Event()
-    opened_handles: list[object] = []
-    closed_handles: list[object] = []
+class _SlowReconnectDriver(FakeEngineDriver):
+    def __init__(self):
+        super().__init__(turn_handler=self._turn)
+        self.first_done = asyncio.Event()
+        self.candidate_opening = asyncio.Event()
+        self.release_candidate = asyncio.Event()
+        self.closed_handles: list[object] = []
 
-    async def turn(ctx: FakeTurnContext):
+    async def _turn(self, ctx: FakeTurnContext):
         ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "running"})
         ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "idle"})
-        first_done.set()
+        self.first_done.set()
 
-    class _SlowReconnectDriver(FakeEngineDriver):
-        async def open_session(self, spec):
-            if len(opened_handles) >= 1:
-                candidate_opening.set()
-                await release_candidate.wait()
-            handle = await super().open_session(spec)
-            orig_close = handle.close
+    async def open_session(self, spec):
+        if self.handles:
+            self.candidate_opening.set()
+            await self.release_candidate.wait()
+        handle = await super().open_session(spec)
+        orig_close = handle.close
 
-            async def _tracked_close(*, interrupt_first: bool = False) -> None:
-                closed_handles.append(handle)
-                await orig_close(interrupt_first=interrupt_first)
+        async def _tracked_close(*, interrupt_first: bool = False) -> None:
+            self.closed_handles.append(handle)
+            await orig_close(interrupt_first=interrupt_first)
 
-            handle.close = _tracked_close
-            opened_handles.append(handle)
-            return handle
+        handle.close = _tracked_close
+        return handle
 
-    driver = _SlowReconnectDriver(turn_handler=turn)
+
+async def test_reconnect_config_switch_preserves_original_when_engine_starts_running_during_startup(tmp_path):
+    driver = _SlowReconnectDriver()
     engine, _factory, service, _, _ = await _make_env(tmp_path, driver)
     manager = service.session_manager
     try:
         async with asyncio.timeout(5), manager.stream_messages("reconnect-race") as stream:
             await service.meta_store.create("demo", "reconnect-race")
             await service.send_or_create("demo", "first", session_id="reconnect-race")
-            await first_done.wait()
+            await driver.first_done.wait()
             await wait_message(stream, "runtime_status", status="completed")
 
             original_handle = driver.handles[0]
@@ -330,11 +330,11 @@ async def test_reconnect_config_switch_preserves_original_when_engine_starts_run
                     reasoning_effort="high",
                 )
             )
-            await candidate_opening.wait()
+            await driver.candidate_opening.wait()
             # Simulate the original engine starting a turn while the candidate driver is opening.
             original_handle.push_event({"type": "system", "subtype": "session_state_changed", "state": "running"})
             await autonomous_running.wait()
-            release_candidate.set()
+            driver.release_candidate.set()
 
             with pytest.raises(SessionBusyError):
                 await switch_task
@@ -342,10 +342,10 @@ async def test_reconnect_config_switch_preserves_original_when_engine_starts_run
             assert manager.sessions["reconnect-race"].handle is original_handle
             assert await manager.get_status("reconnect-race") == "running"
             assert len(driver.handles) == 2
-            assert driver.handles[1] in closed_handles
-            assert original_handle not in closed_handles
+            assert driver.handles[1] in driver.closed_handles
+            assert original_handle not in driver.closed_handles
     finally:
-        release_candidate.set()
+        driver.release_candidate.set()
         await service.shutdown()
         await engine.dispose()
 
@@ -365,34 +365,7 @@ def test_reconnect_epoch_gate_invariant_blocks_stale_commit(
     async def _run() -> None:
         with tempfile.TemporaryDirectory() as raw_tmp:
             tmp_dir = Path(raw_tmp)
-            first_done = asyncio.Event()
-            candidate_opening = asyncio.Event()
-            release_candidate = asyncio.Event()
-            opened_handles: list[object] = []
-            closed_handles: list[object] = []
-
-            async def turn(ctx: FakeTurnContext):
-                ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "running"})
-                ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "idle"})
-                first_done.set()
-
-            class _SlowReconnectDriver(FakeEngineDriver):
-                async def open_session(self, spec):
-                    if len(opened_handles) >= 1:
-                        candidate_opening.set()
-                        await release_candidate.wait()
-                    handle = await super().open_session(spec)
-                    orig_close = handle.close
-
-                    async def _tracked_close(*, interrupt_first: bool = False) -> None:
-                        closed_handles.append(handle)
-                        await orig_close(interrupt_first=interrupt_first)
-
-                    handle.close = _tracked_close
-                    opened_handles.append(handle)
-                    return handle
-
-            driver = _SlowReconnectDriver(turn_handler=turn)
+            driver = _SlowReconnectDriver()
             engine, _factory, service, _, _ = await _make_env(tmp_dir, driver)
             manager = service.session_manager
             switch_task: asyncio.Task[object] | None = None
@@ -400,7 +373,7 @@ def test_reconnect_epoch_gate_invariant_blocks_stale_commit(
                 async with asyncio.timeout(5), manager.stream_messages("epoch-inv") as stream:
                     await service.meta_store.create("demo", "epoch-inv")
                     await service.send_or_create("demo", "first", session_id="epoch-inv")
-                    await first_done.wait()
+                    await driver.first_done.wait()
                     await wait_message(stream, "runtime_status", status="completed")
 
                     original_handle = driver.handles[0]
@@ -417,7 +390,7 @@ def test_reconnect_epoch_gate_invariant_blocks_stale_commit(
                             reasoning_effort="high",
                         )
                     )
-                    await candidate_opening.wait()
+                    await driver.candidate_opening.wait()
                     for idx in range(extra_turns):
                         turn_started.clear()
                         original_handle.push_event(
@@ -431,7 +404,7 @@ def test_reconnect_epoch_gate_invariant_blocks_stale_commit(
                             await wait_message(stream, "runtime_status", status="completed")
                     if completed_before_commit:
                         assert manager.sessions["epoch-inv"].can_evict()
-                    release_candidate.set()
+                    driver.release_candidate.set()
 
                     with pytest.raises(SessionBusyError):
                         await switch_task
@@ -439,13 +412,13 @@ def test_reconnect_epoch_gate_invariant_blocks_stale_commit(
 
                     assert manager.sessions["epoch-inv"].handle is original_handle
                     assert len(driver.handles) == 2
-                    assert driver.handles[1] in closed_handles
-                    assert original_handle not in closed_handles
+                    assert driver.handles[1] in driver.closed_handles
+                    assert original_handle not in driver.closed_handles
                     after_meta = await service.meta_store.get("epoch-inv")
                     assert after_meta is not None
                     assert after_meta.reasoning_effort == initial_meta.reasoning_effort
             finally:
-                release_candidate.set()
+                driver.release_candidate.set()
                 if switch_task is not None:
                     if not switch_task.done():
                         switch_task.cancel()

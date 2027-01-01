@@ -9,8 +9,6 @@ from fastapi import FastAPI
 from httpx2 import ASGITransport, AsyncClient
 
 from lib.artifacts.version_manager import VersionManager
-from lib.edit_timeline import EditTimelineService, RevisionAuthor
-from lib.edit_timeline.operations import SetVolume
 from lib.generation.generation_queue import GenerationQueue, get_generation_queue
 from lib.project.project_manager import ProjectManager
 from server.http.auth import create_download_token
@@ -19,22 +17,21 @@ from server.routers.projects import edit_timelines
 from server.services.presentation.timeline_jianying_draft import TimelineJianyingDraftService
 from tests.auth_deps import override_auth
 from tests.factories import install_uploaded_video
+from tests.integration.server.routers.projects.timeline_support import create_timeline_from_script, lower_clip_volume
 
 
 def _install(timeline_project: ProjectManager, unit_id: str) -> None:
     install_uploaded_video(timeline_project.get_project_path("demo"), "reference_videos", unit_id, seconds=0.5)
 
 
-async def _timeline(timeline_project: ProjectManager) -> str:
-    readout = await EditTimelineService(timeline_project).create_from_script(
-        "demo", episode=1, name="完整版", author=RevisionAuthor(kind="arcreel_agent")
-    )
-    return readout.timeline.id
+@pytest.fixture
+def draft_queue(file_db_factory, timeline_project: ProjectManager) -> GenerationQueue:
+    return GenerationQueue(session_factory=file_db_factory, project_manager=timeline_project)
 
 
 @pytest.fixture
 async def draft_client(
-    file_db_factory, timeline_project: ProjectManager, monkeypatch: pytest.MonkeyPatch
+    file_db_factory, draft_queue: GenerationQueue, timeline_project: ProjectManager, monkeypatch: pytest.MonkeyPatch
 ) -> AsyncIterator[AsyncClient]:
     from tests.fakes import bind_session_factory
 
@@ -47,8 +44,7 @@ async def draft_client(
     app.dependency_overrides[edit_timelines.get_jianying_draft_service] = lambda: TimelineJianyingDraftService(
         timeline_project
     )
-    queue = GenerationQueue(session_factory=file_db_factory, project_manager=timeline_project)
-    app.dependency_overrides[get_generation_queue] = lambda: queue
+    app.dependency_overrides[get_generation_queue] = lambda: draft_queue
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
         yield http
 
@@ -62,21 +58,14 @@ async def test_submit_queues_an_export_and_the_registered_draft_downloads_for_th
 ) -> None:
     _install(timeline_project, "E1U1")
     _install(timeline_project, "E1U2")
-    timeline_id = await _timeline(timeline_project)
+    timeline_id = await create_timeline_from_script(timeline_project)
     url = f"/api/v1/projects/demo/edit-timelines/{timeline_id}/jianying-draft"
     download = f"{url}/download"
     token = create_download_token("testuser", "demo")
 
     submitted = await draft_client.post(url)
     again = await draft_client.post(url, json={"narration": "without_narration", "revision": 1})
-    await EditTimelineService(timeline_project).edit(
-        "demo",
-        timeline_id,
-        base_revision=1,
-        summary="降低原声音量",
-        operations=[SetVolume(op="set_volume", clip="c1", volume=0.6)],
-        author=RevisionAuthor(kind="arcreel_agent"),
-    )
+    await lower_clip_volume(timeline_project, timeline_id)
     conflicting = await draft_client.post(url)
     before = await draft_client.get(url)
     not_exported = await draft_client.get(download, params=_download_params(token))
@@ -84,9 +73,8 @@ async def test_submit_queues_an_export_and_the_registered_draft_downloads_for_th
     assert submitted.status_code == 202
     assert submitted.json()["artifact_path"] == f"renders/episode_1/{timeline_id}/jianying_draft.without_narration.zip"
     assert submitted.json()["generation_batch"]["members"][0]["receipt"] == "submitted"
-    for repeated in (again,):
-        assert repeated.json()["task_id"] == submitted.json()["task_id"]
-        assert repeated.json()["generation_batch"]["members"][0]["receipt"] == "existing"
+    assert again.json()["task_id"] == submitted.json()["task_id"]
+    assert again.json()["generation_batch"]["members"][0]["receipt"] == "existing"
     conflict = conflicting.json()["generation_batch"]["members"][0]
     assert conflict["receipt"] == "conflict"
     assert conflict["problem"]["params"]["task_id"] == submitted.json()["task_id"]
@@ -123,10 +111,10 @@ async def test_submit_queues_an_export_and_the_registered_draft_downloads_for_th
 
 
 async def test_submit_refusals_answer_before_anything_is_queued(
-    timeline_project: ProjectManager, draft_client: AsyncClient
+    draft_queue: GenerationQueue, timeline_project: ProjectManager, draft_client: AsyncClient
 ) -> None:
     _install(timeline_project, "E1U1")
-    timeline_id = await _timeline(timeline_project)
+    timeline_id = await create_timeline_from_script(timeline_project)
     url = f"/api/v1/projects/demo/edit-timelines/{timeline_id}/jianying-draft"
 
     blocked = await draft_client.post(url)
@@ -137,6 +125,7 @@ async def test_submit_refusals_answer_before_anything_is_queued(
     assert [issue["unit_id"] for issue in blocked.json()["diagnostic"]["issues"]] == ["E1U2"]
     assert narration.status_code == 422
     assert narration.json()["detail"]
+    assert (await draft_queue.list_tasks(project_name="demo"))["total"] == 0
 
 
 async def test_a_draft_whose_project_media_is_gone_answers_409_on_download(
@@ -144,7 +133,7 @@ async def test_a_draft_whose_project_media_is_gone_answers_409_on_download(
 ) -> None:
     _install(timeline_project, "E1U1")
     _install(timeline_project, "E1U2")
-    timeline_id = await _timeline(timeline_project)
+    timeline_id = await create_timeline_from_script(timeline_project)
     await TimelineJianyingDraftService(timeline_project).render("demo", timeline_id, narration="without_narration")
     project_dir = timeline_project.get_project_path("demo")
     snapshot = VersionManager(project_dir).get_versions("reference_videos", "E1U1")["versions"][0]["file"]

@@ -1,34 +1,9 @@
 import { createReadStream } from "node:fs";
-import type { APIRequestContext } from "@playwright/test";
+import { postOk } from "./request.ts";
+import { buildSilentWavBuffer } from "./wav.ts";
 import { expect, test } from "./live-fixture.ts";
 
 const PNG = new URL("../../public/android-chrome-192x192.png", import.meta.url);
-
-function buildSilentWavBuffer(durationMs = 2500, sampleRate = 8000): Buffer {
-  const numSamples = Math.floor((sampleRate * durationMs) / 1000);
-  const dataSize = numSamples * 2;
-  const buf = Buffer.alloc(44 + dataSize);
-  buf.write("RIFF", 0);
-  buf.writeUInt32LE(36 + dataSize, 4);
-  buf.write("WAVE", 8);
-  buf.write("fmt ", 12);
-  buf.writeUInt32LE(16, 16);
-  buf.writeUInt16LE(1, 20);
-  buf.writeUInt16LE(1, 22);
-  buf.writeUInt32LE(sampleRate, 24);
-  buf.writeUInt32LE(sampleRate * 2, 28);
-  buf.writeUInt16LE(2, 32);
-  buf.writeUInt16LE(16, 34);
-  buf.write("data", 36);
-  buf.writeUInt32LE(dataSize, 40);
-  return buf;
-}
-
-async function postOk(request: APIRequestContext, url: string, data?: unknown) {
-  const res = await request.post(url, { data });
-  expect(res.ok(), await res.text()).toBe(true);
-  return res;
-}
 
 test("富文本镜头编辑器：@资产胶囊、行内角色台词、画外音色不污染参考图与独立后期旁白持久化", async ({ page, request }) => {
   const name = "live-richtext-speech";
@@ -40,11 +15,11 @@ test("富文本镜头编辑器：@资产胶囊、行内角色台词、画外音�
     api_key: "local-smoke-key",
   });
   const { id: credId, is_active: credActive } = (await credRes.json()) as { id: number; is_active: boolean };
+  try {
   if (!credActive) {
     await postOk(request, `/api/v1/providers/ark/credentials/${credId}/activate`);
   }
 
-  try {
   await postOk(request, "/api/v1/onboarding/seen", {});
   await postOk(request, "/api/v1/projects", {
     name,
@@ -224,6 +199,6 @@ test("富文本镜头编辑器：@资产胶囊、行内角色台词、画外音�
   await expect(page.getByTestId("studio-stage")).not.toContainText("<say");
   await expect(page.getByTestId("studio-stage")).toContainText("快上车");
   } finally {
-    await request.delete(`/api/v1/providers/ark/credentials/${credId}`);
+    await expect.soft(await request.delete(`/api/v1/providers/ark/credentials/${credId}`)).toBeOK();
   }
 });

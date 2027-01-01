@@ -83,11 +83,10 @@ class TestWindow:
         assert body["range"] == {"since": "2026-03-01", "until": "2026-03-02"}
 
     def test_since_is_cut_in_the_requested_timezone(self):
-        """since 与行都按 tz 折成本地日：UTC 06:00 在纽约还是前一天。"""
         body = summarize(
             [row(started_at=BASE)],
             tz=ZoneInfo("America/New_York"),
-            since=datetime(2026, 2, 28, 12, 0, tzinfo=UTC),
+            since=datetime(2026, 3, 1, 3, 0, tzinfo=UTC),
         )
         assert body["range"] == {"since": "2026-02-28", "until": "2026-03-01"}
         assert [bucket["date"] for bucket in body["daily"]] == ["2026-02-28", "2026-03-01"]
@@ -143,10 +142,10 @@ class TestAttentionOrdering:
         """终态行只要计了费就进参考费用，取消行的零费用不改变结果。"""
         rows = [
             row(index=1, status=CallStatus.SUCCESS, cost_amount=0.1234567),
-            row(index=2, status=CallStatus.FAILED, cost_amount=0.0000004),
+            row(index=2, status=CallStatus.FAILED, cost_amount=0.0000017),
             row(index=3, status=CallStatus.CANCELLED, cost_amount=0.0),
         ]
-        assert summarize(rows)["kpi"]["cost"] == {"USD": 0.123457}
+        assert summarize(rows)["kpi"]["cost"] == {"USD": 0.123458}
 
     def test_unpriced_rows_stay_out_of_every_cost_total(self):
         """费用为 NULL（未定价）的行不报错，也不进合计、构成与日桶金额；混合 NULL、0 与正数。"""

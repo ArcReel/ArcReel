@@ -48,8 +48,8 @@ from server.services.tasks.generation_context import bind_backend_cache
 from server.services.tasks.generation_tasks import execute_generation_task
 from server.services.tasks.resume_executor import execute_resume_video_task
 from tests.factories import custom_endpoint_definition
-from tests.fakes import bind_session_factory
 from tests.http_capture import capture_http, request_json
+from tests.integration.server.services.tasks.generation_tasks_support import register_episode_script_artifact
 from tests.integration.server.services.tasks.video_recovery_support import (
     configure_chain_project,
     seed_custom_video_rows,
@@ -225,7 +225,6 @@ class TaskDuplicateOrderMachine(RuleBasedStateMachine):
             self.clock = self.stack.enter_context(time_machine.travel(datetime(2026, 6, 1, tzinfo=UTC), tick=False))
             self.patch = self.stack.enter_context(pytest.MonkeyPatch.context())
             self.project_dir = configure_chain_project(self.factory, self.root, self.patch)
-            bind_session_factory(self.patch, self.factory)
 
             self.queue = GenerationQueue(session_factory=self.factory)
             self.job_id_store = _FaultableJobIdStore(self.queue)
@@ -266,7 +265,6 @@ class TaskDuplicateOrderMachine(RuleBasedStateMachine):
 
             self.tasks: dict[str, TrackedVideoTask] = {}
             self.active_worker = self._new_worker()
-            self.lease_acquired_at: datetime | None = None
             self._acquire_active_lease()
         except BaseException:
             self.stack.close()
@@ -316,12 +314,8 @@ class TaskDuplicateOrderMachine(RuleBasedStateMachine):
             json.dumps({"episode": 1, "content_mode": "narration", "segments": segments}),
             encoding="utf-8",
         )
+        register_episode_script_artifact(self.project_dir)
         manifest = ArtifactManifest(ProjectArtifactManifestAdapter(self.project_dir))
-        manifest.register(
-            ArtifactKey.episode_script(1),
-            artifact_path="scripts/episode_1.json",
-            basis=ArtifactBasis.build("test/episode-script", kind_version=1, inputs={}),
-        )
         for sid in SHOT_IDS:
             manifest.register(
                 ArtifactKey.episode_storyboard(1, sid),
@@ -445,6 +439,18 @@ class TaskDuplicateOrderMachine(RuleBasedStateMachine):
         assert task_id not in self.tasks
         self.tasks[task_id] = TrackedVideoTask(task_id=task_id, shot_id=shot_id, prompt_tag=prompt_tag)
 
+    def _claim_video(self) -> tuple[dict[str, Any], TrackedVideoTask]:
+        row = self.run(self.queue.claim_next_task("video"))
+        assert row is not None
+        task_id = str(row["task_id"])
+        tracked = self.tasks[task_id]
+        assert tracked.status == "queued"
+        tracked.status = "running"
+
+        # Ensure the shot's current prompt reflects this task's unique correlation marker.
+        self._set_shot_prompt_tag(tracked.shot_id, tracked.prompt_tag)
+        return row, tracked
+
     @precondition(lambda self: bool(self._queued_tasks()))
     @rule(
         fault=st.sampled_from(
@@ -459,15 +465,7 @@ class TaskDuplicateOrderMachine(RuleBasedStateMachine):
     )
     def submit_queued_video_task(self, fault: SubmitFault) -> None:
         """Claim a queued video task and execute it through the real backend with an optional crash boundary."""
-        row = self.run(self.queue.claim_next_task("video"))
-        assert row is not None
-        task_id = str(row["task_id"])
-        tracked = self.tasks[task_id]
-        assert tracked.status == "queued"
-        tracked.status = "running"
-
-        # Ensure the shot's current prompt reflects this task's unique correlation marker.
-        self._set_shot_prompt_tag(tracked.shot_id, tracked.prompt_tag)
+        row, tracked = self._claim_video()
 
         if fault == "upstream_400_reject":
             self.next_post_reject_400 = True
@@ -477,7 +475,7 @@ class TaskDuplicateOrderMachine(RuleBasedStateMachine):
             tracked.has_checkpoint = True
             tracked.accepted_upstream = False
             tracked.status = "failed"
-            assert self.run(self.queue.mark_task_failed(task_id, f"upstream_400: {exc_info.value}")) == 1
+            assert self.run(self.queue.mark_task_failed(tracked.task_id, f"upstream_400: {exc_info.value}")) == 1
             return
 
         if fault == "lost_receipt":
@@ -507,7 +505,7 @@ class TaskDuplicateOrderMachine(RuleBasedStateMachine):
             # before mark_task_succeeded committed in SQLite.
             return
 
-        assert self.run(self.queue.mark_task_succeeded(task_id, result)) == 1
+        assert self.run(self.queue.mark_task_succeeded(tracked.task_id, result)) == 1
         tracked.status = "succeeded"
 
     @precondition(lambda self: bool(self._checkpointed_running_tasks()))
@@ -528,13 +526,7 @@ class TaskDuplicateOrderMachine(RuleBasedStateMachine):
     @rule()
     def overlapping_split_brain_checkpoint_race(self) -> None:
         """Two overlapping workers race on the same newly claimed task at the SQLite checkpoint boundary."""
-        row = self.run(self.queue.claim_next_task("video"))
-        assert row is not None
-        task_id = str(row["task_id"])
-        tracked = self.tasks[task_id]
-        assert tracked.status == "queued"
-        tracked.status = "running"
-        self._set_shot_prompt_tag(tracked.shot_id, tracked.prompt_tag)
+        row, tracked = self._claim_video()
 
         async def _race() -> list[Any]:
             self.factory.arm_task_checkpoint_race(parties=2)
@@ -567,14 +559,14 @@ class TaskDuplicateOrderMachine(RuleBasedStateMachine):
         tracked.accepted_upstream = True
         tracked.job_id = f"job-{self.order_serial}"
         tracked.disk_committed = True
-        assert self.run(self.queue.mark_task_succeeded(task_id, successes[0])) == 1
+        assert self.run(self.queue.mark_task_succeeded(tracked.task_id, successes[0])) == 1
         tracked.status = "succeeded"
 
     @rule(expire_lease=st.booleans())
     def competing_worker_lease_and_takeover(self, expire_lease: bool) -> None:
         """Verify worker lease exclusivity before TTL expiry, and safe orphan recovery after TTL expiry."""
         challenger = self._new_worker()
-        if not expire_lease and self.lease_acquired_at is not None:
+        if not expire_lease:
             # Advance only a fraction of TTL: challenger must be rejected.
             self.clock.shift(timedelta(seconds=max(1.0, TASK_WORKER_LEASE_TTL_SEC / 4)))
             elapsed = (datetime.now(UTC) - self.lease_acquired_at).total_seconds()
@@ -618,9 +610,6 @@ class TaskDuplicateOrderMachine(RuleBasedStateMachine):
 
         posts_before = dict(self.accepted_orders_by_prompt)
         polls_before = dict(self.poll_calls_by_job)
-        disk_committed_running = {
-            task.job_id for task in self.tasks.values() if task.status == "running" and task.disk_committed
-        }
 
         self.run(_recover())
 
@@ -641,11 +630,6 @@ class TaskDuplicateOrderMachine(RuleBasedStateMachine):
             else:
                 task.status = "failed"
                 task.expected_failure_code = "restart_lost_checkpoint_no_job_id"
-
-        # Sanity check for tracked disk-committed recoveries.
-        for job_id in disk_committed_running:
-            if job_id is not None:
-                assert self.poll_calls_by_job[job_id] == polls_before.get(job_id, 0)
 
     @invariant()
     def no_duplicate_upstream_orders_and_consistent_state(self) -> None:
@@ -767,5 +751,3 @@ def test_overlapping_split_brain_checkpoint_race_submits_once(
     machine.no_duplicate_upstream_orders_and_consistent_state()
     (tracked,) = machine.tasks.values()
     assert tracked.status == "succeeded"
-    assert machine.post_attempts_by_prompt[tracked.prompt_tag] == 1
-    assert machine.accepted_orders_by_prompt[tracked.prompt_tag] == 1

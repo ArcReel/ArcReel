@@ -8,7 +8,7 @@ import threading
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import closing, contextmanager, suppress
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -133,8 +133,6 @@ def _apply_common_pragmas(db: sqlite3.Connection) -> None:
 
 
 def _prefix_upper_bound(prefix: str) -> str | None:
-    if not prefix:
-        return None
     chars = list(prefix)
     while chars:
         code = ord(chars[-1])
@@ -423,18 +421,16 @@ class SQLiteHistory:
         frame = _RollbackFrame()
         stack.append(frame)
         try:
-            yield
+            try:
+                yield
+            finally:
+                stack.pop()
+                if not stack:
+                    stacks.pop(root_key, None)
         except BaseException:
-            stack.pop()
-            if not stack:
-                stacks.pop(root_key, None)
             if frame.has_changes():
                 self._restore_scope(frame)
             raise
-        else:
-            stack.pop()
-            if not stack:
-                stacks.pop(root_key, None)
 
     def _capture_for_scopes(self, db: sqlite3.Connection, keys: Iterable[Identity]) -> None:
         stack = _rollback_stacks().get(self._root_key())
@@ -580,7 +576,7 @@ class SQLiteHistory:
     @staticmethod
     def _kinds(db: sqlite3.Connection) -> Iterator[str]:
         known = set()
-        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='history_bucket'").fetchone():
+        if _has_table(db, "history_bucket"):
             for (kind,) in db.execute("SELECT kind FROM history_bucket ORDER BY rowid"):
                 known.add(kind)
                 yield kind
@@ -723,11 +719,24 @@ class SQLiteHistory:
         ]
         return attrs
 
+    @staticmethod
+    def _resource_batch(rows: sqlite3.Cursor) -> ResourceBatch:
+        data: History = {}
+        for kind, name, attrs_json, payload in rows:
+            bucket = data.setdefault(kind, {})
+            entry = bucket.get(name)
+            if entry is None:
+                entry = json.loads(attrs_json)
+                entry["versions"] = []
+                bucket[name] = entry
+            if payload is not None:
+                entry["versions"].append(json.loads(payload))
+        return ResourceBatch(data)
+
     def resources(self, keys: Iterable[Identity]) -> ResourceBatch:
         wanted = list(dict.fromkeys(keys))
         if not wanted:
             return ResourceBatch({})
-        data: History = {}
         with self._read_connection() as db:
             rows = db.execute(
                 "WITH wanted(ord,kind,name) AS (SELECT key,value->>0,value->>1 FROM json_each(?)) "
@@ -737,22 +746,12 @@ class SQLiteHistory:
                 "ORDER BY w.ord,v.position",
                 (json.dumps(wanted),),
             )
-            for kind, name, attrs_json, payload in rows:
-                bucket = data.setdefault(kind, {})
-                entry = bucket.get(name)
-                if entry is None:
-                    entry = json.loads(attrs_json)
-                    entry["versions"] = []
-                    bucket[name] = entry
-                if payload is not None:
-                    entry["versions"].append(json.loads(payload))
-        return ResourceBatch(data)
+            return self._resource_batch(rows)
 
     def resources_by_equivalent(self, keys: Iterable[Identity]) -> ResourceBatch:
         wanted = list(dict.fromkeys((kind, normalize_asset_name(name)) for kind, name in keys))
         if not wanted:
             return ResourceBatch({})
-        data: History = {}
         with self._read_connection() as db:
             rows = db.execute(
                 "WITH wanted(ord,kind,name) AS (SELECT key,value->>0,value->>1 FROM json_each(?)) "
@@ -762,16 +761,7 @@ class SQLiteHistory:
                 "ORDER BY w.ord,r.id,v.position",
                 (json.dumps(wanted),),
             )
-            for kind, name, attrs_json, payload in rows:
-                bucket = data.setdefault(kind, {})
-                entry = bucket.get(name)
-                if entry is None:
-                    entry = json.loads(attrs_json)
-                    entry["versions"] = []
-                    bucket[name] = entry
-                if payload is not None:
-                    entry["versions"].append(json.loads(payload))
-        return ResourceBatch(data)
+            return self._resource_batch(rows)
 
     def selected_equivalents(self, keys: Iterable[Identity]) -> dict[Identity, History]:
         wanted = {(kind, normalize_asset_name(name)) for kind, name in keys}
@@ -986,49 +976,35 @@ class SQLiteHistory:
             return self._fetch_media_locator(db, normalized, file_key=file_key)
 
     def list_media_locators(self, *, remote_only: bool = False, prefix: str | None = None) -> list[MediaLocator]:
+        clauses: list[str] = []
+        params: list[str] = []
+        if remote_only:
+            clauses.append("storage IS NOT NULL")
+        if prefix:
+            upper = _prefix_upper_bound(prefix)
+            if upper is not None:
+                clauses.append("path >= ? AND path < ?")
+                params.extend((prefix, upper))
+            else:
+                clauses.append("path >= ?")
+                params.append(prefix)
+        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        return self._query_media_locators(where, tuple(params))
+
+    def media_locators_by_content_id(self, content_id: str) -> list[MediaLocator]:
+        return self._query_media_locators(" WHERE content_id=?", (content_id,))
+
+    def _query_media_locators(self, where: str, params: tuple[str, ...]) -> list[MediaLocator]:
         if not self.is_enabled():
             return []
         file_key = _db_file_key(self.path)
         with self._read_connection() as db:
             if not _has_media_locator_table(db, file_key):
                 return []
-            clauses: list[str] = []
-            params: list[Any] = []
-            if remote_only:
-                clauses.append("storage IS NOT NULL")
-            if prefix:
-                upper = _prefix_upper_bound(prefix)
-                if upper is not None:
-                    clauses.append("path >= ? AND path < ?")
-                    params.extend((prefix, upper))
-                else:
-                    clauses.append("path >= ?")
-                    params.append(prefix)
-            where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
             try:
                 rows = db.execute(
                     f"SELECT path,content_id,digest,extension,storage,updated_at FROM media_locator{where} ORDER BY path",
                     params,
-                ).fetchall()
-            except sqlite3.OperationalError:
-                _evict_media_locator_cache(file_key)
-                if not _has_table(db, "media_locator"):
-                    return []
-                raise
-            return [_row_to_media_locator(row) for row in rows]
-
-    def media_locators_by_content_id(self, content_id: str) -> list[MediaLocator]:
-        if not self.is_enabled():
-            return []
-        file_key = _db_file_key(self.path)
-        with self._read_connection() as db:
-            if not _has_media_locator_table(db, file_key):
-                return []
-            try:
-                rows = db.execute(
-                    "SELECT path,content_id,digest,extension,storage,updated_at FROM media_locator "
-                    "WHERE content_id=? ORDER BY path",
-                    (content_id,),
                 ).fetchall()
             except sqlite3.OperationalError:
                 _evict_media_locator_cache(file_key)
@@ -1102,14 +1078,7 @@ class SQLiteHistory:
             _assert_unversioned_media_path(db, new_path)
             if self._fetch_media_locator(db, new_path) is not None:
                 raise FileExistsError(new_path)
-            moved = MediaLocator(
-                path=new_path,
-                content_id=existing.content_id,
-                digest=existing.digest,
-                extension=existing.extension,
-                stored=existing.stored,
-                updated_at=_utc_now_iso(),
-            )
+            moved = replace(existing, path=new_path, updated_at=_utc_now_iso())
             self._capture_media_for_scopes(db, (old_path, new_path))
             self._journal_changes(db)
             db.execute("UPDATE history_state SET revision=randomblob(16)")
@@ -1138,14 +1107,7 @@ class SQLiteHistory:
                 or existing.digest != expected_digest
             ):
                 return False
-            updated = MediaLocator(
-                path=existing.path,
-                content_id=existing.content_id,
-                digest=existing.digest,
-                extension=existing.extension,
-                stored=None,
-                updated_at=_utc_now_iso(),
-            )
+            updated = replace(existing, stored=None, updated_at=_utc_now_iso())
             self._capture_media_for_scopes(db, (normalized_path,))
             self._journal_changes(db)
             db.execute("UPDATE history_state SET revision=randomblob(16)")

@@ -2,17 +2,17 @@
 
 import json
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import Any, TypeGuard
 
+from lib.episode.episode_ids import find_ledger_entry
 from lib.episode.source_text import (
     SOURCE_TEXT_SUFFIXES,
     SourceDoc,
     is_episode_filename,
     normalize_source_text,
-    parse_positive_episode_num,
 )
 
 logger = logging.getLogger(__name__)
@@ -39,17 +39,7 @@ def episode_source_origin(entry: Mapping[str, Any]) -> SourceOrigin:
     return SourceOrigin.OWN if entry.get(SOURCE_ORIGIN_FIELD) == "own" else SourceOrigin.NONE
 
 
-def episode_entry(project: Mapping[str, Any], episode_id: int) -> Mapping[str, Any] | None:
-    """账本里集 ID 为 ``episode_id`` 的第一个条目。"""
-    return next(
-        (entry for entry in _entries(project) if parse_positive_episode_num(entry.get("episode")) == episode_id),
-        None,
-    )
-
-
-def _entries(project: Mapping[str, Any]) -> Iterable[Mapping[str, Any]]:
-    raw = project.get("episodes")
-    return [entry for entry in raw if isinstance(entry, Mapping)] if isinstance(raw, list) else []
+episode_entry = find_ledger_entry
 
 
 def is_whole_source_file_path(value: object) -> TypeGuard[str]:

@@ -46,10 +46,10 @@ from lib.speech.narration_delivery import canonical_narration_text
 from lib.speech.speech_composition import SpeechAdmission, SpeechMode, admit_script_unit
 from server.services.media.batch_submission import (
     GenerationToolValue,
-    estimate_skip,
     generation_batch_submission_outcome,
     generation_result_outcome,
     submit_media_generation,
+    unpriced_preview,
 )
 from server.services.runtime import (
     CallerContext,
@@ -185,14 +185,7 @@ async def generate_narration_audio(
         items, id_field, kind = resolve_items(script)
         if not items:
             raise ValueError("剧本没有可配音的单元")
-        episode = (
-            resolve_artifact_episode(
-                project=project,
-                script=script,
-                script_filename=script_filename,
-            )
-            or 1
-        )
+        episode = resolve_artifact_episode(project=project, script=script, script_filename=script_filename)
 
         def select_targets() -> tuple[ArtifactCurrencyResolver, GenerationSelection, dict[str, GenerationProblem]]:
             resolver = active_artifact_currency_resolver(
@@ -252,18 +245,12 @@ async def generate_narration_audio(
         ]
 
         if preview:
-            preflight = builder.build()
-            return ToolOutcome(
-                value={
-                    "targets": [
-                        {"unit_id": state.unit_id, "kind": "redo" if artifact_is_reusable(state) else "new"}
-                        for state in targets
-                    ],
-                    "skipped": [estimate_skip(item.unit_id, item.problem) for item in preflight.items if item.problem]
-                    + [{"unit_id": item.unit_id, "reason": "reuse"} for item in preflight.skipped],
-                    "estimated_cost": None,
-                    "unpriced_count": len(specs),
-                }
+            return unpriced_preview(
+                builder.build(),
+                [
+                    {"unit_id": state.unit_id, "kind": "redo" if artifact_is_reusable(state) else "new"}
+                    for state in targets
+                ],
             )
         submitted = await submit_media_generation(
             scope=scope,

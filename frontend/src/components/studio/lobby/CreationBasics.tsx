@@ -5,7 +5,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { GenerationRouteCards } from "./GenerationRouteCards";
 import type { GenerationRoute } from "@/utils/generation-mode";
-import { CreationField } from "./CreationField";
+import { choiceClass, CreationField } from "./CreationField";
 
 export type ContentMode = "drama" | "narration" | "ad";
 
@@ -27,13 +27,6 @@ const ASPECT_RATIOS = [
   { ratio: "9:16", labelKey: "portrait_9_16", glyph: "h-3.5 w-2" },
   { ratio: "16:9", labelKey: "landscape_16_9", glyph: "h-2 w-3.5" },
 ] as const;
-
-function choiceClass(selected: boolean): string {
-  return cn(
-    "relative flex cursor-pointer rounded-lg border transition-colors has-focus-visible:ring-3 has-focus-visible:ring-ring/50",
-    selected ? "border-primary/60 bg-primary/10" : "border-border hover:bg-accent",
-  );
-}
 
 export interface CreationBasicsProps {
   value: CreationBasicsValue;

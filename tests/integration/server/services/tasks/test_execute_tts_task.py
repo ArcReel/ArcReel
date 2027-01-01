@@ -11,6 +11,7 @@ import pytest
 
 from lib.artifacts.artifact_activation import activate_artifact_target_state
 from lib.artifacts.artifact_manifest import (
+    ArtifactBasis,
     ArtifactKey,
     ArtifactManifest,
     ArtifactStatus,
@@ -123,19 +124,22 @@ def _write_script(project_path: Path, script: dict[str, Any], *, script_file: st
     (project_path / "scripts" / script_file).write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
 
 
-def _seed_prior_audio_version(
-    project_path: Path,
-    *,
-    resource_id: str = "E1S01",
-    payload: bytes = b"paid-old-audio",
-) -> tuple[Path, int]:
-    """Write a formal audio file and record its real v1 in VersionManager."""
-    formal = project_path / "audio" / f"segment_{resource_id}.wav"
+def _seed_prior_audio_version(project_path: Path) -> Path:
+    formal = project_path / "audio/segment_E1S01.wav"
     formal.parent.mkdir(parents=True, exist_ok=True)
-    formal.write_bytes(payload)
-    version = VersionManager(project_path).add_version("audio", resource_id, "prior narration", source_file=formal)
+    formal.write_bytes(b"paid-old-audio")
+    version = VersionManager(project_path).add_version("audio", "E1S01", "prior narration", source_file=formal)
     assert version == 1
-    return formal, version
+    return formal
+
+
+def _assert_paid_audio_archived(project_path: Path) -> None:
+    history = VersionManager(project_path).get_versions("audio", "E1S01")
+    assert history["current_version"] == 1
+    assert [v["version"] for v in history["versions"]] == [1, 2]
+    assert history["versions"][0]["is_current"] is True
+    assert history["versions"][1]["is_current"] is False
+    assert (project_path / history["versions"][1]["file"]).read_bytes() == b"RIFF-current-audio"
 
 
 @pytest.fixture
@@ -194,12 +198,59 @@ def _forget_script_claim(project_path: Path) -> None:
     assert adapter.get_entry(ArtifactKey.episode_script(1)) is None
 
 
+def _seed_pending_narration(pm: ProjectManager, project_path: Path):
+    formal = _seed_prior_audio_version(project_path)
+    script = _read_script(project_path)
+    script["segments"][0]["generated_assets"] = {
+        "narration_audio": "audio/segment_E1S01.wav",
+        "status": "pending",
+    }
+    pm.save_script("demo", script, "episode_1.json", validate=False)
+    items, _id_field, kind = resolve_items(script)
+    register_narration_audio_transactionally(
+        project_path=project_path,
+        episode=1,
+        preparation=admit_script_unit(kind, items[0]).preparation,
+    )
+    adapter = ProjectArtifactManifestAdapter(project_path)
+    prior_entry = adapter.get_entry(ArtifactKey.episode_audio(1, "E1S01"))
+    assert prior_entry is not None
+    return formal, adapter, prior_entry
+
+
+def _seed_registered_narration(project_path: Path):
+    formal = _seed_prior_audio_version(project_path)
+    script = _read_script(project_path)
+    script["segments"][0].setdefault("generated_assets", {})["narration_audio"] = "audio/segment_E1S01.wav"
+    _write_script(project_path, script)
+    items, _id_field, kind = resolve_items(script)
+    old_basis = register_narration_audio_transactionally(
+        project_path=project_path,
+        episode=1,
+        preparation=admit_script_unit(kind, items[0]).preparation,
+    )
+    return formal, script, old_basis
+
+
+def _assert_narration_rollback(pm: ProjectManager, project_path: Path, formal: Path, old_basis: ArtifactBasis) -> None:
+    assert formal.read_bytes() == b"paid-old-audio"
+    assert pm.load_script("demo", "episode_1.json")["segments"][0]["generated_assets"]["narration_audio"] == (
+        "audio/segment_E1S01.wav"
+    )
+    _assert_paid_audio_archived(project_path)
+    comparison = ArtifactManifest(ProjectArtifactManifestAdapter(project_path)).compare(
+        ArtifactKey.episode_audio(1, "E1S01"),
+        artifact_path="audio/segment_E1S01.wav",
+        basis=old_basis,
+    )
+    assert comparison.status is ArtifactStatus.CURRENT
+
+
 class TestExecuteTtsTask:
     async def test_script_claim_withdrawn_before_provider_call_blocks_tts(self, tts_env, monkeypatch):
         """认领在执行途中被撤掉：提交前那道复核挡住，不触达供应商。"""
         _pm, project_path, gen = tts_env
         original_generate = gen.generate_audio_async
-        provider_submissions: list[str] = []
 
         async def _forget_before_submit(**kwargs):
             before_submit = kwargs["before_submit"]
@@ -207,7 +258,6 @@ class TestExecuteTtsTask:
             async def _forget_then_admit() -> None:
                 await asyncio.to_thread(_forget_script_claim, project_path)
                 await before_submit()
-                provider_submissions.append("submitted")
 
             return await original_generate(**{**kwargs, "before_submit": _forget_then_admit})
 
@@ -220,13 +270,11 @@ class TestExecuteTtsTask:
                 {"script_file": "episode_1.json"},
             )
 
-        assert provider_submissions == []
         assert gen.audio_calls == []
 
     async def test_legacy_script_bytes_replaced_before_provider_are_rejected(self, tts_env, monkeypatch):
         _pm, project_path, gen = tts_env
         original_generate = gen.generate_audio_async
-        provider_submissions: list[str] = []
 
         async def _replace_script_before_submit(**kwargs):
             before_submit = kwargs["before_submit"]
@@ -239,7 +287,6 @@ class TestExecuteTtsTask:
             async def _replace_then_admit() -> None:
                 await asyncio.to_thread(_mutate_script)
                 await before_submit()
-                provider_submissions.append("submitted")
 
             return await original_generate(**{**kwargs, "before_submit": _replace_then_admit})
 
@@ -252,7 +299,6 @@ class TestExecuteTtsTask:
                 {"script_file": "episode_1.json"},
             )
 
-        assert provider_submissions == []
         assert gen.audio_calls == []
 
     async def test_script_replaced_after_parse_before_claim_is_rejected(self, tts_env, monkeypatch):
@@ -278,7 +324,7 @@ class TestExecuteTtsTask:
 
     async def test_script_rebind_before_commit_preserves_old_formal_audio(self, tts_env, monkeypatch):
         pm, project_path, gen = tts_env
-        formal, prior_version = _seed_prior_audio_version(project_path)
+        formal = _seed_prior_audio_version(project_path)
         original_generate = gen.generate_audio_async
 
         async def _rebind_during_synthesis(**kwargs):
@@ -300,15 +346,11 @@ class TestExecuteTtsTask:
 
         assert formal.read_bytes() == b"paid-old-audio"
         assert result["selected_current"] is False
-        assert result["version"] == prior_version + 1
+        assert result["version"] == 2
         assert (project_path / result["file_path"]).read_bytes() == b"RIFF-current-audio"
         assert "generated_assets" not in pm.load_script("demo", "episode_1.json")["segments"][0]
 
-        history = VersionManager(project_path).get_versions("audio", "E1S01")
-        assert history["current_version"] == prior_version
-        assert [v["version"] for v in history["versions"]] == [1, 2]
-        assert history["versions"][0]["is_current"] is True
-        assert history["versions"][1]["is_current"] is False
+        _assert_paid_audio_archived(project_path)
 
     async def test_project_transaction_failure_still_archives_paid_audio(
         self,
@@ -316,7 +358,7 @@ class TestExecuteTtsTask:
         monkeypatch: pytest.MonkeyPatch,
     ):
         _pm, project_path, gen = tts_env
-        formal, prior_version = _seed_prior_audio_version(project_path)
+        formal = _seed_prior_audio_version(project_path)
         original_generate = gen.generate_audio_async
 
         async def _remove_project_json_during_synthesis(**kwargs):
@@ -340,12 +382,7 @@ class TestExecuteTtsTask:
             )
 
         assert formal.read_bytes() == b"paid-old-audio"
-        history = VersionManager(project_path).get_versions("audio", "E1S01")
-        assert history["current_version"] == prior_version
-        assert [v["version"] for v in history["versions"]] == [1, 2]
-        assert history["versions"][0]["is_current"] is True
-        assert history["versions"][1]["is_current"] is False
-        assert (project_path / history["versions"][1]["file"]).read_bytes() == b"RIFF-current-audio"
+        _assert_paid_audio_archived(project_path)
 
     async def test_narration_change_before_commit_keeps_paid_history_without_taking_current(
         self,
@@ -353,21 +390,7 @@ class TestExecuteTtsTask:
         monkeypatch: pytest.MonkeyPatch,
     ):
         pm, project_path, gen = tts_env
-        formal, prior_version = _seed_prior_audio_version(project_path)
-        script = _read_script(project_path)
-        script["segments"][0]["generated_assets"] = {
-            "narration_audio": "audio/segment_E1S01.wav",
-            "status": "pending",
-        }
-        pm.save_script("demo", script, "episode_1.json", validate=False)
-        items, _id_field, kind = resolve_items(script)
-        register_narration_audio_transactionally(
-            project_path=project_path,
-            episode=1,
-            preparation=admit_script_unit(kind, items[0]).preparation,
-        )
-        adapter = ProjectArtifactManifestAdapter(project_path)
-        prior_entry = adapter.get_entry(ArtifactKey.episode_audio(1, "E1S01"))
+        formal, adapter, prior_entry = _seed_pending_narration(pm, project_path)
         original_generate = gen.generate_audio_async
 
         async def _edit_before_commit(**kwargs):
@@ -391,7 +414,7 @@ class TestExecuteTtsTask:
 
         assert formal.read_bytes() == b"paid-old-audio"
         assert result["selected_current"] is False
-        assert result["version"] == prior_version + 1
+        assert result["version"] == 2
         assert result["file_path"].startswith("versions/audio/")
         assert (project_path / result["file_path"]).read_bytes() == b"RIFF-current-audio"
         persisted_script = pm.load_script("demo", "episode_1.json")
@@ -400,10 +423,7 @@ class TestExecuteTtsTask:
             "narration_audio": "audio/segment_E1S01.wav",
             "status": "pending",
         }
-        history = VersionManager(project_path).get_versions("audio", "E1S01")
-        assert history["current_version"] == prior_version
-        assert [v["version"] for v in history["versions"]] == [1, 2]
-        assert history["versions"][1]["is_current"] is False
+        _assert_paid_audio_archived(project_path)
         assert adapter.get_entry(ArtifactKey.episode_audio(1, "E1S01")) == prior_entry
 
     @pytest.mark.parametrize(
@@ -423,21 +443,7 @@ class TestExecuteTtsTask:
         monkeypatch: pytest.MonkeyPatch,
     ):
         pm, project_path, gen = tts_env
-        formal, prior_version = _seed_prior_audio_version(project_path)
-        script = _read_script(project_path)
-        script["segments"][0]["generated_assets"] = {
-            "narration_audio": "audio/segment_E1S01.wav",
-            "status": "pending",
-        }
-        pm.save_script("demo", script, "episode_1.json", validate=False)
-        items, _id_field, kind = resolve_items(script)
-        register_narration_audio_transactionally(
-            project_path=project_path,
-            episode=1,
-            preparation=admit_script_unit(kind, items[0]).preparation,
-        )
-        adapter = ProjectArtifactManifestAdapter(project_path)
-        prior_entry = adapter.get_entry(ArtifactKey.episode_audio(1, "E1S01"))
+        formal, adapter, prior_entry = _seed_pending_narration(pm, project_path)
         synthesize = gen.generate_audio_async
 
         async def change_during_synthesis(**kwargs):
@@ -468,7 +474,7 @@ class TestExecuteTtsTask:
         assert (project_path / result["file_path"]).read_bytes() == b"RIFF-current-audio"
 
         history = VersionManager(project_path).get_versions("audio", "E1S01")
-        expected_current = prior_version + 1 if (selected or parent_changed) else prior_version
+        expected_current = 2 if (selected or parent_changed) else 1
         assert history["current_version"] == expected_current
         latest = history["versions"][-1]
         assert latest["version"] == result["version"]
@@ -534,7 +540,10 @@ class TestExecuteTtsTask:
         assert gen.audio_calls[0]["text"] == "只属于第二单元的旁白。"
         assert result["file_path"] == "audio/segment_E1U2.wav"
         assert result["duration_seconds"] == 5.25
-        assert isinstance(result["tts_basis_digest"], str)
+        entry = ProjectArtifactManifestAdapter(project_path).get_entry(ArtifactKey.episode_audio(1, "E1U2"))
+        assert entry is not None
+        assert entry.artifact_path == result["file_path"]
+        assert entry.basis_digest == result["tts_basis_digest"]
         assert pm.load_script("demo", "episode_1.json")["video_units"][0]["generated_assets"]["narration_audio"] == (
             "audio/segment_E1U2.wav"
         )
@@ -548,16 +557,7 @@ class TestExecuteTtsTask:
         measured_duration: float | None,
     ):
         pm, project_path, _gen = tts_env
-        formal, prior_version = _seed_prior_audio_version(project_path)
-        script = _read_script(project_path)
-        script["segments"][0].setdefault("generated_assets", {})["narration_audio"] = "audio/segment_E1S01.wav"
-        _write_script(project_path, script)
-        items, _id_field, kind = resolve_items(script)
-        old_basis = register_narration_audio_transactionally(
-            project_path=project_path,
-            episode=1,
-            preparation=admit_script_unit(kind, items[0]).preparation,
-        )
+        formal, script, old_basis = _seed_registered_narration(project_path)
         script["segments"][0]["novel_text"] = "这次后端写出了无法测量的音频。"
         pm.save_script("demo", script, "episode_1.json", validate=False)
 
@@ -573,22 +573,7 @@ class TestExecuteTtsTask:
                 {"script_file": "episode_1.json"},
             )
 
-        assert formal.read_bytes() == b"paid-old-audio"
-        assert pm.load_script("demo", "episode_1.json")["segments"][0]["generated_assets"]["narration_audio"] == (
-            "audio/segment_E1S01.wav"
-        )
-        history = VersionManager(project_path).get_versions("audio", "E1S01")
-        assert history["current_version"] == prior_version
-        assert [v["version"] for v in history["versions"]] == [1, 2]
-        assert history["versions"][0]["is_current"] is True
-        assert history["versions"][1]["is_current"] is False
-        assert (project_path / history["versions"][1]["file"]).read_bytes() == b"RIFF-current-audio"
-        comparison = ArtifactManifest(ProjectArtifactManifestAdapter(project_path)).compare(
-            ArtifactKey.episode_audio(1, "E1S01"),
-            artifact_path="audio/segment_E1S01.wav",
-            basis=old_basis,
-        )
-        assert comparison.status is ArtifactStatus.CURRENT
+        _assert_narration_rollback(pm, project_path, formal, old_basis)
 
     @pytest.mark.parametrize("failure", [RuntimeError("manifest failed"), asyncio.CancelledError()])
     async def test_finalize_failure_or_cancellation_keeps_old_formal_audio_script_and_basis(
@@ -598,17 +583,7 @@ class TestExecuteTtsTask:
         failure: BaseException,
     ):
         pm, project_path, _gen = tts_env
-        formal, prior_version = _seed_prior_audio_version(project_path)
-        script = _read_script(project_path)
-        script["segments"][0].setdefault("generated_assets", {})["narration_audio"] = "audio/segment_E1S01.wav"
-        _write_script(project_path, script)
-        items, _id_field, kind = resolve_items(script)
-        old_preparation = admit_script_unit(kind, items[0]).preparation
-        old_basis = register_narration_audio_transactionally(
-            project_path=project_path,
-            episode=1,
-            preparation=old_preparation,
-        )
+        formal, script, old_basis = _seed_registered_narration(project_path)
         script["segments"][0]["novel_text"] = "这是本次重生的新旁白。"
         pm.save_script("demo", script, "episode_1.json", validate=False)
 
@@ -624,22 +599,7 @@ class TestExecuteTtsTask:
                 {"script_file": "episode_1.json"},
             )
 
-        assert formal.read_bytes() == b"paid-old-audio"
-        assert pm.load_script("demo", "episode_1.json")["segments"][0]["generated_assets"]["narration_audio"] == (
-            "audio/segment_E1S01.wav"
-        )
-        history = VersionManager(project_path).get_versions("audio", "E1S01")
-        assert history["current_version"] == prior_version
-        assert [v["version"] for v in history["versions"]] == [1, 2]
-        assert history["versions"][0]["is_current"] is True
-        assert history["versions"][1]["is_current"] is False
-        assert (project_path / history["versions"][1]["file"]).read_bytes() == b"RIFF-current-audio"
-        comparison = ArtifactManifest(ProjectArtifactManifestAdapter(project_path)).compare(
-            ArtifactKey.episode_audio(1, "E1S01"),
-            artifact_path="audio/segment_E1S01.wav",
-            basis=old_basis,
-        )
-        assert comparison.status is ArtifactStatus.CURRENT
+        _assert_narration_rollback(pm, project_path, formal, old_basis)
 
 
 async def test_disabled_snapshot_model_blocks_tts_before_paid_synthesis(db_factory, tmp_path, monkeypatch):

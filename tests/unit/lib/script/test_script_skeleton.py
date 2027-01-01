@@ -44,8 +44,6 @@ class TestRegistrySelfConsistency:
 
 
 class TestDeclaredResolver:
-    """规范解析全组合：(content_mode, generation_mode) → kind。"""
-
     @pytest.mark.parametrize("generation_mode", [None, "storyboard", "grid_4", "grid_6", "grid_9"])
     def test_storyboard_and_grid_paths(self, generation_mode):
         assert resolve_declared_kind("narration", generation_mode) == "segments"
@@ -97,8 +95,6 @@ class TestScriptResolver:
 
 
 class TestRouteSkeletonGate:
-    """生成模式闸门：剧本骨架与项目生成模式跨族即拒，族内差异放行。"""
-
     def test_matched_reference_route_passes(self):
         script = {"content_mode": "narration", "video_units": []}
         assert ensure_route_skeleton(script, "narration", "reference_video") == "video_units"

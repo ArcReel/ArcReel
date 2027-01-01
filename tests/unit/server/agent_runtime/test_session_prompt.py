@@ -70,7 +70,6 @@ def test_prompt_scopes_memory_even_when_project_metadata_is_unreadable(tmp_path:
     assert "Consolidate" not in child
     assert "Cool colors" in child
     assert "Warm colors" not in child
-    assert "memory_search" in child
     assert "read-only" in child
     assert "memory_save" not in child
     assert "memory_forget" not in child

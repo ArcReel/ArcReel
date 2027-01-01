@@ -11,6 +11,7 @@
 """
 
 import asyncio
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -335,39 +336,35 @@ async def execute_image_edit_task(
             ],
         )
         frozen_snapshots.append(_frozen)
-        try:
-            _basis = _build_image_edit_basis(
-                resource_type=resource_type,
-                resource_id=_key,
-                instruction=instruction,
-                aspect_ratio=_aspect_ratio,
-                source=_frozen.visual_references[0],
-            )
-        except BaseException:
-            _frozen.cleanup()
-            raise
+        _basis = _build_image_edit_basis(
+            resource_type=resource_type,
+            resource_id=_key,
+            instruction=instruction,
+            aspect_ratio=_aspect_ratio,
+            source=_frozen.visual_references[0],
+        )
         return _project, _project_path, _current_image, _key, _aspect_ratio, _frozen, _basis, _source
 
+    @asynccontextmanager
     async def _prepare_frozen():
-        prepared_project, prepared_path, source = await run_sync_transaction(_prepare)
-        return await run_sync_transaction(_freeze, prepared_project, prepared_path, source)
+        async with freeze_protection_scope(holder_id=task_id):
+            try:
+                prepared = await run_sync_transaction(_prepare)
+                yield await run_sync_transaction(_freeze, *prepared)
+            finally:
+                for frozen in frozen_snapshots:
+                    await frozen.acleanup()
 
-    async with freeze_protection_scope(holder_id=task_id):
-        try:
-            (
-                project,
-                project_path,
-                current_image,
-                resource_key,
-                aspect_ratio,
-                frozen_references,
-                edit_basis,
-                selected_source,
-            ) = await _prepare_frozen()
-        except BaseException:
-            for frozen in frozen_snapshots:
-                await frozen.acleanup()
-            raise
+    async with _prepare_frozen() as (
+        project,
+        project_path,
+        current_image,
+        resource_key,
+        aspect_ratio,
+        frozen_references,
+        edit_basis,
+        selected_source,
+    ):
         formal_claims = selected_source.formal_claims
 
         canonical_rel = resource_relative_path(version_resource_type, resource_key)
@@ -397,44 +394,24 @@ async def execute_image_edit_task(
         source_digest = frozen_references.visual_references[0].content_digest
 
         def _build_commit(generator: Any, outcome_box: list[FormalImageCommitOutcome]) -> StagedImageCommit:
+            common: dict[str, Any] = {
+                "project_name": project_name,
+                "prompt": instruction,
+                "versions": generator.versions,
+                "task_id": task_id,
+                "basis": edit_basis,
+                "outcome_box": outcome_box,
+                "project_manager": get_project_manager(),
+                "request_basis": source_digest,
+            }
             if asset_type := derivative_asset_type_for_task(resource_type):
-                return derivative_sheet_commit_callback(
-                    project_name=project_name,
-                    target=_derivative_target(asset_type, resource_key),
-                    prompt=instruction,
-                    versions=generator.versions,
-                    task_id=task_id,
-                    basis=edit_basis,
-                    outcome_box=outcome_box,
-                    project_manager=get_project_manager(),
-                    request_basis=source_digest,
-                )
+                return derivative_sheet_commit_callback(target=_derivative_target(asset_type, resource_key), **common)
             if resource_type == "storyboard":
                 return storyboard_formal_image_callback(
-                    project_name=project_name,
-                    script_file=str(script_file),
-                    resource_id=resource_key,
-                    artifact_path=canonical_rel,
-                    prompt=instruction,
-                    versions=generator.versions,
-                    task_id=task_id,
-                    basis=edit_basis,
-                    outcome_box=outcome_box,
-                    project_manager=get_project_manager(),
-                    request_basis=source_digest,
+                    script_file=str(script_file), resource_id=resource_key, artifact_path=canonical_rel, **common
                 )
             return asset_sheet_formal_image_callback(
-                asset_type=resource_type,
-                project_name=project_name,
-                resource_id=resource_key,
-                sheet_path=canonical_rel,
-                prompt=instruction,
-                versions=generator.versions,
-                task_id=task_id,
-                basis=edit_basis,
-                outcome_box=outcome_box,
-                project_manager=get_project_manager(),
-                request_basis=source_digest,
+                asset_type=resource_type, resource_id=resource_key, sheet_path=canonical_rel, **common
             )
 
         return await run_formal_image_task(
@@ -451,7 +428,7 @@ async def execute_image_edit_task(
                 artifact_path=canonical_rel,
                 prompt=instruction,
                 aspect_ratio=aspect_ratio,
-                request_basis=frozen_references.visual_references[0].content_digest,
+                request_basis=source_digest,
                 build_commit_callback=_build_commit,
                 pre_submit=_pre_submit,
                 before_submit=_before_submit,

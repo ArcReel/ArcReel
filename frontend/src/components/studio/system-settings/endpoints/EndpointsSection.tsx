@@ -38,6 +38,7 @@ const NEW_KEY = "new";
 
 // 用户可能在写入完成前重新进入设置。只向当前端点页交付导入的记录，不保留上次挂载的页面。
 let activeList: {
+  page: { search: string; session: number };
   receive: (record: CustomEndpointInfo, order: number) => void;
   reload: () => Promise<void>;
 } | undefined;
@@ -85,6 +86,8 @@ export function EndpointsSection() {
   const { t } = useTranslation(["dashboard", "common"]);
   const [, navigate] = useLocation();
   const search = useSearch();
+  const session = useAuthStore((s) => s.sessionVersion);
+  const page = useMemo(() => ({ search, session }), [search, session]);
   const pushToast = useAppStore((s) => s.pushToast);
 
   const catalog = useEndpointCatalogStore((s) => s.endpoints);
@@ -136,7 +139,7 @@ export function EndpointsSection() {
   );
 
   const latestReload = useRef(0);
-  const reload = useCallback(async (signal?: AbortSignal) => {
+  const reload = useCallback(async (signal?: AbortSignal, onReady?: () => void) => {
     const order = ++readSequence;
     latestReload.current = order;
     const { sessionVersion } = useAuthStore.getState();
@@ -144,19 +147,22 @@ export function EndpointsSection() {
       API.listCustomEndpoints({ signal }),
       API.listCustomProviders({ signal }),
     ]);
-    if (signal?.aborted || latestReload.current !== order || sessionVersion !== useAuthStore.getState().sessionVersion) return;
+    const current = () =>
+      !signal?.aborted && latestReload.current === order && sessionVersion === useAuthStore.getState().sessionVersion;
+    if (!current()) return;
     setCustomEndpoints((items) => mergeEndpoints(items, endpointsRes.endpoints, order));
     setProviders(providersRes.providers);
     await refreshCatalog();
+    if (current()) onReady?.();
   }, [refreshCatalog]);
 
   useLayoutEffect(() => {
     const receive = (record: CustomEndpointInfo, order: number) => {
       setCustomEndpoints((items) => mergeEndpoints(items, record, order));
     };
-    activeList = { receive, reload };
+    activeList = { page, receive, reload };
     return () => { if (activeList?.receive === receive) activeList = undefined; };
-  }, [reload]);
+  }, [page, reload]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -180,6 +186,21 @@ export function EndpointsSection() {
   // 写入可跨页完成。离开后即使回到同一个地址，也不能再替用户选择端点。
   const importSeq = useRef(0);
   useLayoutEffect(() => () => { importSeq.current++; }, [search]);
+
+  const refreshAfterWrite = (key: string | null, clearDraft = false) => {
+    if (page.session !== useAuthStore.getState().sessionVersion) return;
+    if (activeList?.page !== page) {
+      voidCall(activeList?.reload() ?? refreshCatalog());
+      return;
+    }
+    const attempt = importSeq.current;
+    voidCall(reload(undefined, () => {
+      if (activeList?.page !== page || attempt !== importSeq.current) return;
+      // 提前移除新工作流草稿会使兜底导航在刷新期间抢先选中列表首项。
+      if (clearDraft) setComfyuiDraft(null);
+      select(key);
+    }));
+  };
 
   const importDefinition = async (definition: EndpointDefinition, overwrite?: number) => {
     const attempt = ++importSeq.current;
@@ -427,17 +448,9 @@ export function EndpointsSection() {
           providers={providers}
           usages={(selectedKey && usagesByEndpoint.get(selectedKey)) || []}
           back={back}
-          onSaved={(record) => {
-            setComfyuiDraft(null);
-            voidCall(reload().then(() => select(record.key)));
-          }}
-          onDeleted={() => {
-            setComfyuiDraft(null);
-            voidCall(reload().then(() => select(null)));
-          }}
-          onCopied={(record) => {
-            voidCall(reload().then(() => select(record.key)));
-          }}
+          onSaved={(record) => refreshAfterWrite(record.key, true)}
+          onDeleted={() => refreshAfterWrite(null, true)}
+          onCopied={(record) => refreshAfterWrite(record.key)}
           onCreateProvider={handleCreateProvider}
           onNavigateToModel={handleNavigateToModel}
           onImport={() => {
@@ -498,7 +511,8 @@ export function EndpointsSection() {
             setComfyuiDraft((current) =>
               current?.record?.id === marketUpdateTarget.entry.installation?.endpoint_id ? null : current,
             );
-            voidCall(reload().then(() => (installation === null ? select(null) : undefined)));
+            if (installation === null) refreshAfterWrite(null);
+            else voidCall(reload());
           }}
         />
       )}

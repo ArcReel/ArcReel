@@ -3,6 +3,7 @@ import json
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
+import httpx2
 import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
@@ -483,20 +484,20 @@ def test_winning_current_candidate_is_marked_without_replacing_file(tmp_path, sq
     assert vm.get_evaluation(*key, v).auto_selected
 
 
-def test_video_snapshot_uses_frozen_speech_or_marks_unknown(tmp_path):
+async def test_video_snapshot_uses_frozen_speech_or_marks_unknown(tmp_path):
     from tests.factories import add_typed_video_version
 
     version = add_typed_video_version(tmp_path, "videos", "S1")
     task = Task(media_type="video")
     media = SavedMedia(tmp_path, task, "videos", "S1", version, None)
     caps = DecisionFacts(video_input=True)
-    grounding = media.snapshot(tmp_path / "narration.mp4", caps)
+    grounding = await media.snapshot(tmp_path / "narration.mp4", caps)
     assert grounding.dialogue == []
     assert grounding.speech_mode == "narrator_voiceover"
     assert grounding.intent["visual_prompt"] == "Run."
     assert grounding.intent["request_duration_seconds"] == 4
     VersionManager(tmp_path).update_version_metadata("videos", "S1", version, artifact_video_currency=None)
-    fallback = media.snapshot(tmp_path / "unknown.mp4", caps)
+    fallback = await media.snapshot(tmp_path / "unknown.mp4", caps)
     assert fallback.dialogue is None
     assert fallback.intent["visual_prompt"] == "typed video"
 
@@ -577,7 +578,9 @@ async def test_material_writeback_preserves_first_decision(tmp_path, bound_db_fa
     create = create_global_material_from_file if scope == "global" else create_project_material_from_file
     item = await create(tmp_path, source, source_kind="generated", generation_params={"prompt": "frozen"})
     media = SavedMedia(tmp_path, Task(scope_kind=scope), "", item.id, 1, item)
-    assert media.snapshot(tmp_path / "snapshot.png", DecisionFacts(image_input=True)).intent == {"prompt": "frozen"}
+    assert (await media.snapshot(tmp_path / "snapshot.png", DecisionFacts(image_input=True))).intent == {
+        "prompt": "frozen"
+    }
     record = MediaEvaluationRecord(score=21)
     task = {"scope_kind": scope}
     assert await MaterialSink.set_evaluation(tmp_path, task, item.id, record)
@@ -642,13 +645,14 @@ async def test_single_question_endpoint_evaluates_the_whole_image_rubric(tmp_pat
     assert target.capabilities.max_questions_per_request == 1
     path = tmp_path / "image.png"
     path.write_bytes(image_bytes(7))
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        [question] = json.loads(request.content)["questions"]
+        score = {"integrity": 4, "fulfillment": 0}[question]
+        return httpx2.Response(200, json={"answers": {question: {"score": score}}, "usage": {"input_tokens": 1}})
+
     with capture_http() as router:
-        route = router.post("https://relay.test/v1/systemone").respond(
-            json={
-                "answers": {"integrity": {"score": 3}, "fulfillment": {"score": 3}},
-                "usage": {"input_tokens": 1},
-            }
-        )
+        route = router.post("https://relay.test/v1/systemone").mock(side_effect=answer)
         record = await evaluate_media(
             service,
             target,
@@ -659,7 +663,9 @@ async def test_single_question_endpoint_evaluates_the_whole_image_rubric(tmp_pat
             mark_sending=AsyncMock(return_value=True),
         )
     assert record
-    assert record.score == 75
+    assert record.score == 30
+    assert record.evidence
+    assert record.evidence["scores"] == {"integrity": 4, "fulfillment": 0}
     assert sorted(list(json.loads(call.request.content)["questions"]) for call in route.calls) == [
         ["fulfillment"],
         ["integrity"],
@@ -734,7 +740,7 @@ async def test_scores_frozen_storyboard_against_numbered_snapshot_within_image_b
         image_input=True, max_images_per_question=4, max_images_per_request=2, question_kinds=("score",)
     )
     path = tmp_path / "copy.png"
-    grounding = media.snapshot(path, caps)
+    grounding = await media.snapshot(path, caps)
     service = AsyncMock()
     service.decide.return_value = response(4, 0)
     record = await evaluate_media(
@@ -764,7 +770,7 @@ async def test_scores_frozen_storyboard_against_numbered_snapshot_within_image_b
     assert intent["style"] == "oil"
 
 
-def test_edit_uses_only_instruction_and_matching_sibling_bytes(tmp_path):
+async def test_edit_uses_only_instruction_and_matching_sibling_bytes(tmp_path):
     from io import BytesIO
 
     from PIL import Image
@@ -788,7 +794,7 @@ def test_edit_uses_only_instruction_and_matching_sibling_bytes(tmp_path):
     )
     media = SavedMedia(tmp_path, Task(task_type="image_edit"), "storyboards", "S1", version, None)
     caps = DecisionFacts(image_input=True)
-    grounding = media.snapshot(tmp_path / "copy.png", caps)
+    grounding = await media.snapshot(tmp_path / "copy.png", caps)
     assert grounding.purpose == "image_edit"
     assert grounding.intent == {"edit_instruction": "Change only the hat", "aspect_ratio": "1:1"}
     ((slot, _, data),) = grounding.references
@@ -796,10 +802,10 @@ def test_edit_uses_only_instruction_and_matching_sibling_bytes(tmp_path):
     assert Image.open(BytesIO(data)).width == 768
     first = vm.get_versions("storyboards", "S1")["versions"][0]
     (tmp_path / first["file"]).write_bytes(image_bytes(4))
-    assert media.snapshot(tmp_path / "copy.png", caps).references == ()
+    assert (await media.snapshot(tmp_path / "copy.png", caps)).references == ()
 
 
-def test_numbered_original_without_version_is_verified_and_confined_to_project(tmp_path):
+async def test_numbered_original_without_version_is_verified_and_confined_to_project(tmp_path):
     from lib.artifacts.visual_artifact_provenance import VisualReference, build_storyboard_image_visual_basis
 
     root = tmp_path / "project"
@@ -822,13 +828,13 @@ def test_numbered_original_without_version_is_verified_and_confined_to_project(t
     media = SavedMedia(root, Task(), "storyboards", "S1", version, None)
     caps = DecisionFacts(image_input=True, max_images_per_question=2)
     copy = tmp_path / "copy.png"
-    assert media.snapshot(copy, caps).references[0][0] == "ref_1"
+    assert (await media.snapshot(copy, caps)).references[0][0] == "ref_1"
     outside = original.rename(tmp_path / "outside.png")
     original.symlink_to(outside)
-    assert media.snapshot(copy, caps).references == ()
+    assert (await media.snapshot(copy, caps)).references == ()
 
 
-def test_video_uses_frozen_frames_and_dialogue_with_native_image_budget(tmp_path):
+async def test_video_uses_frozen_frames_and_dialogue_with_native_image_budget(tmp_path):
     from dataclasses import replace
 
     from lib.artifacts.artifact_manifest import ArtifactBasis, compose_video_artifact_basis
@@ -871,12 +877,12 @@ def test_video_uses_frozen_frames_and_dialogue_with_native_image_budget(tmp_path
     media = SavedMedia(tmp_path, Task(), "videos", "S1", version, None)
     caps = DecisionFacts(video_input=True, image_input=True, max_images_per_question=2)
     copy = tmp_path / "copy.mp4"
-    native = media.snapshot(copy, caps)
+    native = await media.snapshot(copy, caps)
     assert native.dialogue == ["Wait!"]
     assert [slot for slot, _, _ in native.references] == ["start_frame", "end_frame"]
-    sheet = media.snapshot(copy, replace(caps, video_input=False))
+    sheet = await media.snapshot(copy, replace(caps, video_input=False))
     assert [slot for slot, _, _ in sheet.references] == ["start_frame"]
-    assert not media.snapshot(copy, replace(caps, image_input=False)).references
+    assert not (await media.snapshot(copy, replace(caps, image_input=False))).references
 
 
 @pytest.mark.parametrize(
@@ -971,7 +977,7 @@ def test_derivative_evaluation_uses_parent_sheet_and_only_allows_character_turna
     run_derivative_generation(pm, root, monkeypatch, asset_type=asset_type, owner="Base", derivative="View")
     media = SavedMedia(root, Task(), f"{asset_type}_derivatives", "Base/View", 1, None)
     path = tmp_path / "target.png"
-    grounding = media.snapshot(path, DecisionFacts(image_input=True, max_images_per_question=4))
+    grounding = asyncio.run(media.snapshot(path, DecisionFacts(image_input=True, max_images_per_question=4)))
     assert grounding.purpose == f"{asset_type}_derivative"
     assert [key for key, _, _ in grounding.references] == ["base"]
     request = evaluation_request(

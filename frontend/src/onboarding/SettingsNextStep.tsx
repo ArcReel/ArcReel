@@ -53,7 +53,7 @@ export function SettingsNextStep({ page }: { page: "providers" | "agent" }) {
     body = t("next_provider_body");
     action = t("next_provider_action");
     go = () => navigate(settingsSectionPath("providers"));
-  } else if ((ready.provider || ready.agent) && progress && !progress.has_project) {
+  } else if (ready.provider && ready.agent && progress && !progress.has_project) {
     body = t("next_project_body");
     action = t("next_project_action");
     go = () => {

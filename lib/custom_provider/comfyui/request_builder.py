@@ -123,8 +123,8 @@ def build_workflow(
     _write_negative_prompt(workflow, bindings.get("negative_prompt"), avoid_text)
     width, height = _write_size(workflow, bindings, aspect_ratio=aspect_ratio, resolution=resolution, media=media_type)
     driven = duration_seconds if duration_seconds is not None and native_duration(definition) is not None else None
-    if _targets(bindings.get("duration")):
-        duration = _write_duration(workflow, bindings, duration_seconds=driven)
+    if duration_targets := _targets(bindings.get("duration")):
+        duration = _write_duration(workflow, duration_targets, duration_seconds=driven)
         frames = None
     else:
         duration = None
@@ -268,10 +268,9 @@ def _align_down(value: int, step: int) -> int:
 
 
 def _write_duration(
-    workflow: dict[str, Any], bindings: Mapping[str, Any], *, duration_seconds: float | None
+    workflow: dict[str, Any], targets: Sequence[Mapping[str, Any]], *, duration_seconds: float | None
 ) -> int | None:
-    targets = _targets(bindings.get("duration"))
-    if duration_seconds is None or not targets:
+    if duration_seconds is None:
         return None
     value = round(duration_seconds)
     _write_all(workflow, targets, value)

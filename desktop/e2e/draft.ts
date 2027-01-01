@@ -1,7 +1,7 @@
 import { expect, type Page, type ElectronApplication } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 export const python = resolve(
   "..",
@@ -98,7 +98,25 @@ export async function exportDraft(
   await expect(page.getByText(/在访达中显示|在资源管理器中显示/)).toBeVisible();
   const installed = readdirSync(drafts);
   expect(installed).toHaveLength(1);
-  expect(
-    readFileSync(join(drafts, installed[0], "draft_info.json"), "utf8"),
-  ).toContain("materials");
+  const folder = join(drafts, installed[0]);
+  const draft = JSON.parse(
+    readFileSync(join(folder, "draft_info.json"), "utf8"),
+  );
+  expect(draft.materials.videos).toHaveLength(1);
+  const [video] = draft.materials.videos;
+  expect(video.type).toBe("video");
+  expect(video.id).toBeTruthy();
+  const filename = basename(video.path);
+  expect(filename).toMatch(/^E1S01_v1_.+\.mp4$/);
+  const asset = join(folder, "assets", filename);
+  expect(resolve(video.path)).toBe(asset);
+  expect(readFileSync(asset).length).toBeGreaterThan(0);
+  expect(draft.tracks).toContainEqual(
+    expect.objectContaining({
+      type: "video",
+      segments: expect.arrayContaining([
+        expect.objectContaining({ material_id: video.id }),
+      ]),
+    }),
+  );
 }

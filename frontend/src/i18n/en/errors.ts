@@ -132,4 +132,5 @@ export default {
   'draft_base_url_mismatch': 'The provider base URL for this draft has changed. Regenerate the video instead.',
   'draft_credential_mismatch': 'The active API credential differs from the account that created this draft. Switch back or regenerate.',
   'draft_resolution_unsupported': 'The current model does not support upgrading to the requested HD resolution.',
+  'image_reference_images_insufficient': 'Model {{model}} requires at least {{minimum}} reference images. You provided {{count}}.',
 };

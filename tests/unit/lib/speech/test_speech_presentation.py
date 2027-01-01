@@ -129,7 +129,6 @@ def test_english_subtitles_weigh_words_and_several_utterances_share_one_boundary
         ("Quickly please!", 3_200_000),
         ("Okay", 1_600_000),
     ]
-    assert sum(cue.duration_microseconds for cue in presentation.subtitles) == 8_000_000
 
 
 @pytest.mark.parametrize("text", ["甲。乙乙乙！", "中文。Hello. Bye", "中文。Hello. Bye…"])
@@ -230,6 +229,20 @@ def test_webvtt_projection_collapses_blank_paragraphs_without_changing_canonical
     assert presentation.subtitles_webvtt() == ("WEBVTT\n\n1\n00:00:00.000 --> 00:00:05.000\n第一段\n第二段\n")
 
 
+def test_literal_markup_is_escaped_only_in_webvtt() -> None:
+    text = "A <b> &amp; --> B"
+    presentation = materialize_speech_presentation(
+        _speech(SpeechMode.NARRATOR_VOICEOVER, (None, text)),
+        variant=POST_PRODUCTION,
+        video=_media("versions/videos/E1U01_v1.mp4", kind="v", duration=5.0),
+        provider_audio_enabled=True,
+    )
+
+    assert presentation.subtitles_webvtt().endswith("\nA &lt;b&gt; &amp;amp; --&gt; B\n")
+    assert presentation.subtitles_srt().endswith(f"\n{text}\n")
+    assert presentation.subtitles[0].text == text
+
+
 def test_use_tts_rejects_non_narrator() -> None:
     video = _media("versions/videos/E1U01_v1.mp4", kind="v", duration=5.0)
     audio = _media("versions/audio/E1U01_v1.wav", kind="a", duration=5.1)
@@ -310,6 +323,8 @@ def test_timing_policy_identity_changes_only_derived_bases() -> None:
         ("[sigh] [laugh] (laugh) (chuckle)", ""),
         ("【叹气】one\n（轻笑）two", "one\ntwo"),
         ("Wait(sigh)here", "Wait here"),
+        ("Wait(sigh)[laugh]here", "Wait here"),
+        ("你(sigh)[laugh]好", "你好"),
         ("I (LAUGH) agree (2024).", "I agree (2024)."),
         ("《笑》（注：此处省略）[第 1 章] (as noted) (2024)", "《笑》（注：此处省略）[第 1 章] (as noted) (2024)"),
         ("(laugh] [sigh) (laughter in the hall) [笑容]", "(laugh] [sigh) (laughter in the hall) [笑容]"),

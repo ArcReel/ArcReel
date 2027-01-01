@@ -47,6 +47,7 @@ from lib.script.storyboard_sequence import get_storyboard_items, group_shots_by_
 from lib.telemetry.client import telemetry
 from server.http.auth import CurrentUser
 from server.http.i18n import DisplayNamesCatalog, Translator
+from server.routers.generation._image_upload import read_image_upload
 from server.services.admission.image_references import (
     check_grid_image_limit,
     plan_auto_grid_chunks,
@@ -56,7 +57,6 @@ from server.services.admission.image_references import (
 from server.services.admission.reference_admission import require_admitted_storyboard_references
 from server.services.currency.upload_finalize import (
     UPLOAD_VERSION_SOURCE,
-    UploadTooLargeError,
     UploadValidationError,
     stage_uploaded_bytes,
     validate_upload,
@@ -266,9 +266,10 @@ async def get_grid_capability(
             return get_project_manager().load_project(project_name)
 
     project = await asyncio.to_thread(_load)
-    allowed = await resolve_large_grid_allowed(project)
+    large_t2i = await resolve_large_grid_allowed(project)
     counts: dict[str, Any] = {}
     if episode is not None and script_file:
+        large_i2i = await resolve_large_grid_allowed(project, bucket="i2i")
         path = await asyncio.to_thread(get_project_manager().get_project_path, project_name)
         limit = await reference_image_limit(project_name, project, path)
 
@@ -278,7 +279,7 @@ async def get_grid_capability(
             inputs = []
             for group in group_shots_by_scene(items):
                 for chunk, _layout in plan_auto_grid_chunks(
-                    project, script, path, group, maximum=limit[0], large_t2i=allowed, large_i2i=allowed
+                    project, script, path, group, maximum=limit[0], large_t2i=large_t2i, large_i2i=large_i2i
                 ):
                     ids = [str(item[field]) for item in chunk]
                     try:
@@ -299,8 +300,8 @@ async def get_grid_capability(
         counts["reference_inputs"] = await run_sync_transaction(assemble)
     return GridCapabilityResponse(
         **counts,
-        large_grid_allowed=allowed,
-        max_cell_count=max_cell_count(allow_large_grid=allowed),
+        large_grid_allowed=large_t2i,
+        max_cell_count=max_cell_count(allow_large_grid=large_t2i),
     )
 
 
@@ -608,9 +609,7 @@ async def upload_grid_image(
 
     try:
         max_bytes = validate_upload(file.filename, file.size, kind="image")
-        content = await file.read(max_bytes + 1)
-        if len(content) > max_bytes:
-            raise UploadTooLargeError(max_bytes)
+        content = await read_image_upload(file, max_bytes)
     except UploadValidationError as e:
         raise HTTPException(status_code=e.status_code, detail=_t(e.key, **e.params)) from e
     try:

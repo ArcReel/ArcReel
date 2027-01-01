@@ -14,13 +14,12 @@ from arcreel_market_core.aspect_size import (
     aspect_size,
     resolution_to_short_edge,
 )
+from arcreel_market_core.auth_section import PLACEHOLDER
 from arcreel_market_core.definition_diagnostics import DefinitionErrorCode, message_key
 from arcreel_market_core.validation_messages import ValidationMessage
 
 from .media_type import DEFAULT_DECLARATIVE_MEDIA_TYPE
 
-_PLACEHOLDER = re.compile(r"{{\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\s*}}")
-_WHOLE_PLACEHOLDER = re.compile(r"^\s*{{\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\s*}}\s*$")
 _DROP = object()
 
 _TIER_SHORT_EDGE_BY_MEDIA_TYPE: Mapping[str, dict[str, int]] = {
@@ -40,8 +39,6 @@ def effective_input_encoding(declaration: Mapping[str, Any], *, prefer_url: bool
     """
     encoding = str(declaration["encoding"])
     source = str(declaration.get("source", ""))
-    if encoding == "url":
-        return "url"
     if encoding == "data_uri" and prefer_url and source in IMAGE_INPUT_SOURCES:
         return "url"
     return encoding
@@ -230,7 +227,7 @@ def _render_string(
     context: Mapping[str, object],
     enum_maps: Mapping[str, Mapping[str, object]],
 ) -> object:
-    whole = _WHOLE_PLACEHOLDER.fullmatch(template)
+    whole = PLACEHOLDER.fullmatch(template.strip())
     if whole:
         value = _resolve(whole.group(1), context, enum_maps)
         return _DROP if value is None else value
@@ -241,7 +238,7 @@ def _render_string(
             raise TemplateRenderError(DefinitionErrorCode.TEMPLATE_TEXT_VARIABLE_NULL, name=match.group(1))
         return _stringify(value)
 
-    return _PLACEHOLDER.sub(replace, template)
+    return PLACEHOLDER.sub(replace, template)
 
 
 def _render_node(

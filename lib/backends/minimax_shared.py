@@ -10,6 +10,8 @@
 - safe_body_for_log — 日志白名单视图（剥 base64/URL/prompt）
 """
 
+from lib.backends.response_fields import as_dict
+
 MINIMAX_BASE_URL = "https://api.minimaxi.com/v1"
 MINIMAX_INTL_BASE_URL = "https://api.minimax.io/v1"
 
@@ -43,25 +45,12 @@ def minimax_headers(api_key: str) -> dict[str, str]:
     }
 
 
-def _as_dict(value: object) -> dict:
-    """把任意值归一化为 dict：非 dict（None / list / str 等异常上游结构）一律回空 dict。
-
-    避免对中转代理 / 错误响应给出的非 dict 真值调用 .get 抛 AttributeError。
-    """
-    return value if isinstance(value, dict) else {}
-
-
 def extract_image_url(payload: object) -> str | None:
     """从 image_generation 响应 data.image_urls 取首个 URL（response_format=url，24h 有效）。
 
     无可用 URL（顶层 / data 非 dict、字段缺失、非 list、全为空）返回 None，由 caller 回落 base64 或报错。
     """
-    urls = _as_dict(_as_dict(payload).get("data")).get("image_urls")
-    if isinstance(urls, list):
-        for url in urls:
-            if isinstance(url, str) and url:
-                return url
-    return None
+    return _first_image(payload, "image_urls")
 
 
 def extract_image_base64(payload: object) -> str | None:
@@ -69,7 +58,11 @@ def extract_image_base64(payload: object) -> str | None:
 
     无可用 base64（顶层 / data 非 dict、字段缺失等）返回 None，由 caller 报错。
     """
-    items = _as_dict(_as_dict(payload).get("data")).get("image_base64")
+    return _first_image(payload, "image_base64")
+
+
+def _first_image(payload: object, field: str) -> str | None:
+    items = as_dict(as_dict(payload).get("data")).get(field)
     if isinstance(items, list):
         for item in items:
             if isinstance(item, str) and item:
@@ -83,7 +76,7 @@ def minimax_failure_reason(payload: object) -> str | None:
     MiniMax 业务错误以 HTTP 200 + base_resp.status_code 非零承载（鉴权失败等可能另走 4xx，
     由 submit_post/raise_for_status 兜住），故同步图像响应须先查 base_resp 再取图。
     """
-    base = _as_dict(_as_dict(payload).get("base_resp"))
+    base = as_dict(as_dict(payload).get("base_resp"))
     status = base.get("status_code")
     if status is not None and status != 0:
         msg = base.get("status_msg") or ""

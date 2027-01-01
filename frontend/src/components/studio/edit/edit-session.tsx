@@ -482,6 +482,9 @@ export function EditSessionProvider({ episode, children }: { episode: number; ch
       if (routedId) creatingFrom.current = null;
       if (refreshed === "success") {
         go({ ...location, selection: { kind: "timeline", timeline_id: created.timeline.id } });
+      } else if (!routedId) {
+        // 列表可能已被 SSE 提前填入，不能依赖 timelineId 再次变化来补齐地址。
+        go(completeTimeline(location, created.timeline.id), { replace: true });
       }
       return null;
     },

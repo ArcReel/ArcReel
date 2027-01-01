@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from lib.backends.text_backends.base import ImageInput, TextGenerationRequest
 from tests.custom_backend_support import create_custom_backend
-from tests.fakes import PNG_BYTES
+from tests.fakes import PNG_BYTES, ManualClock
 from tests.http_capture import capture_http, only_request, request_json
 
 _MESSAGES_URL = "https://relay.example.com/anthropic/v1/messages"
@@ -277,15 +277,6 @@ async def test_stream_settles_completed_requests(db_factory, caplog, outcome):
     from lib.db.repositories.usage_repo import UsageFilters, UsageRepository
     from lib.infra.retry import bind_clock
 
-    class _Clock:
-        now = 0.0
-
-        def monotonic(self):
-            return self.now
-
-        async def sleep(self, delay):
-            self.now += delay
-
     progress = []
     marker = "sensitive-model-output"
 
@@ -320,7 +311,7 @@ async def test_stream_settles_completed_requests(db_factory, caplog, outcome):
         response_schema=None if outcome == "require_complete" else _Verdict,
         on_progress=progress.append,
     )
-    with capture_http() as router, bind_clock(_Clock()), caplog.at_level("INFO"):
+    with capture_http() as router, bind_clock(ManualClock()), caplog.at_level("INFO"):
         route = router.post("https://api.anthropic.com/v1/messages").mock(side_effect=replay)
         if outcome == "success":
             result = await generator.generate(request, "demo")

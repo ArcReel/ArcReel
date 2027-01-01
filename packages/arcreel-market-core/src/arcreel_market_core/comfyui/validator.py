@@ -23,9 +23,10 @@ from arcreel_market_core.definition_diagnostics import (
     DefinitionIssue,
     join_path,
 )
-from arcreel_market_core.definition_schema_errors import most_specific, translate_schema_error
+from arcreel_market_core.definition_schema_errors import SCHEMA_FORMAT_KEY, translate_schema_errors
+from arcreel_market_core.validation_messages import ValidationMessage
 
-from .bindings import BINDING_KEYS_BY_MEDIA_TYPE, REQUIRED_BINDING_KEYS, fps_literals, positive_number, targets_of
+from .bindings import BINDING_KEYS_BY_MEDIA_TYPE, REQUIRED_BINDING_KEYS, literal_of, positive_number, targets_of
 from .graph import ancestors, link_of
 from .workflow import is_link, node_inputs
 
@@ -99,8 +100,7 @@ def structural_diagnostics(document: object) -> DefinitionDiagnostics:
 
 
 def _structural_issues(document: Any) -> Iterator[DefinitionIssue]:
-    for error in _schema_validator().iter_errors(document):
-        yield from translate_schema_error(most_specific(error), removed_fields=REMOVED_FIELD_REASONS)
+    return translate_schema_errors(_schema_validator().iter_errors(document), removed_fields=REMOVED_FIELD_REASONS)
 
 
 def _semantic_issues(document: Mapping[str, Any]) -> Iterator[DefinitionIssue]:
@@ -162,7 +162,6 @@ def _one_target_issues(path: str, target: Mapping[str, Any], workflow: Mapping[s
     yield from _class_type_issues(path, target, node)
     name = target.get("input")
     if name is None:
-        yield from _consumer_issues(path, target, workflow)
         return
     inputs = node_inputs(node)
     input_path = join_path(path, "input")
@@ -224,9 +223,9 @@ def _class_type_issues(path: str, record: Mapping[str, Any], node: Mapping[str, 
     找「类型加标题唯一」的另一个节点迁过去，或者判这条丢了。记错一个类型，绑定会悄悄搬到一个用户
     没指过的节点上。参考图的 ``consumer`` 同理，实发构造照它查可选入口表决定改不改图。
     """
-    recorded = record.get("class_type")
-    actual = node.get("class_type")
-    if isinstance(recorded, str) and isinstance(actual, str) and actual != recorded:
+    recorded = record["class_type"]
+    actual = node["class_type"]
+    if actual != recorded:
         yield DefinitionIssue(
             join_path(path, "class_type"),
             DefinitionErrorCode.COMFYUI_CLASS_TYPE_MISMATCH,
@@ -295,9 +294,23 @@ def _fps_issues(bindings: Mapping[str, Any], workflow: Mapping[str, Any], media_
     """
     if "fps" not in BINDING_KEYS_BY_MEDIA_TYPE[media_type]:
         return
-    literals = fps_literals(workflow, bindings)
-    manual = [value for target in targets_of(bindings.get("frames")) if (value := positive_number(target.get("fps")))]
-    distinct = sorted({*literals, *manual})
+    rates: set[float] = set()
+    for key in ("fps", "frames"):
+        for index, target in enumerate(targets_of(bindings.get(key))):
+            raw = literal_of(workflow, target) if key == "fps" else target.get("fps")
+            if not isinstance(raw, int | float) or isinstance(raw, bool):
+                continue
+            value = positive_number(raw)
+            if value is None:
+                field = "input" if key == "fps" else "fps"
+                yield DefinitionIssue(
+                    f"bindings.{key}[{index}].{field}",
+                    DefinitionErrorCode.INVALID_VALUE,
+                    {"detail": ValidationMessage(SCHEMA_FORMAT_KEY, {"constraint": "0 < fps < ∞"})},
+                )
+            else:
+                rates.add(value)
+    distinct = sorted(rates)
     if len(distinct) > 1:
         yield DefinitionIssue(
             join_path("bindings", "fps"),

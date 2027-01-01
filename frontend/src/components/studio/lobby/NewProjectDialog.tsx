@@ -53,7 +53,7 @@ function hasSourceExtension(file: File) {
   return SOURCE_FILE_EXTENSIONS.some((ext) => name.endsWith(ext));
 }
 
-function episodeLocation(project: string, episode: number, session: string | null = null): StudioLocation {
+function episodeLocation(project: string, episode: number, session: string | null): StudioLocation {
   return {
     project,
     view: "workbench",
@@ -153,7 +153,7 @@ export function NewProjectDialog({
     if (!busy) pickFile(event.dataTransfer.files[0]);
   }
 
-  async function ensureProject(): Promise<Created> {
+  async function ensureProject(origin: Exclude<ProjectStart, "backup">): Promise<Created> {
     if (created) {
       if (!sourceKind) return created;
       // 上次上传可能已落盘，重试前先核对原文清单。
@@ -161,11 +161,11 @@ export function NewProjectDialog({
       return { name: created.name, project };
     }
     const { contentMode, generationRoute } = basics;
-    const brief = contentMode === "ad" && start === "blank" && basics.brief?.trim();
+    const brief = contentMode === "ad" && origin === "blank" && basics.brief?.trim();
     const resp = await API.createProject({
       title: basics.title.trim(),
-      ...(start === "idea" && { from_idea: true }),
-      ...(start !== "backup" && { source_type: brief ? "brief" : start }),
+      ...(origin === "idea" && { from_idea: true }),
+      source_type: brief ? "brief" : origin,
       content_mode: contentMode,
       aspect_ratio: basics.aspectRatio,
       generation_mode: generationRoute,
@@ -211,7 +211,7 @@ export function NewProjectDialog({
     setFailure(null);
     let project: Created | null = null;
     try {
-      project = await ensureProject();
+      project = await ensureProject(start);
       if (sessionVersion !== useAuthStore.getState().sessionVersion) return;
       const { target, existingSource } = await finish(project);
       if (sessionVersion !== useAuthStore.getState().sessionVersion) return;
@@ -450,7 +450,7 @@ export function NewProjectDialog({
             {t("common:cancel")}
           </Button>
           <p id={hintId} className="min-w-0 flex-1 text-right text-xs text-muted-foreground max-sm:order-first max-sm:basis-full max-sm:text-left max-sm:empty:hidden">
-            {start === "backup" ? null : hint}
+            {hint}
           </p>
           {start !== "backup" && !created && (
             <Button className="max-sm:h-auto max-sm:min-h-[44px] max-sm:max-w-full max-sm:py-2 max-sm:whitespace-normal" onClick={() => void submit()} disabled={blocked || busy} aria-describedby={hint ? hintId : undefined}>

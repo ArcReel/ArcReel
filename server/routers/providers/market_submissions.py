@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+from collections.abc import Mapping
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Response
@@ -163,6 +164,15 @@ def _fields(status: SubmissionStatus) -> dict[str, str]:
     }
 
 
+def _submission_upsert(session: AsyncSession, entry_type: str, values: Mapping[str, object]):
+    insert = pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
+    stmt = insert(MarketSubmission).values(entry_type=entry_type, **values)
+    return stmt.on_conflict_do_update(
+        index_elements=[MarketSubmission.entry_type, MarketSubmission.token],
+        set_={name: stmt.excluded[name] for name in values},
+    )
+
+
 async def _record_submission(
     session: AsyncSession, endpoint: CustomEndpoint, status: SubmissionStatus
 ) -> MarketSubmissionResponse:
@@ -181,16 +191,8 @@ async def _record_submission(
         "title": endpoint.display_name,
         "submitted_at": utc_now(),
     }
-    insert = pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
-    stmt = insert(MarketSubmission).values(entry_type="endpoint", **values)
-    row = (
-        await session.scalars(
-            stmt.on_conflict_do_update(
-                index_elements=[MarketSubmission.entry_type, MarketSubmission.token],
-                set_={name: stmt.excluded[name] for name in values},
-            ).returning(MarketSubmission)
-        )
-    ).one()
+    stmt = _submission_upsert(session, "endpoint", values)
+    row = (await session.scalars(stmt.returning(MarketSubmission))).one()
     return _response(row, endpoint)
 
 
@@ -384,13 +386,6 @@ async def submit_skill(
         "title": skill.metadata().title or skill.name,
         "submitted_at": utc_now(),
     }
-    insert = pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
-    stmt = insert(MarketSubmission).values(entry_type=SKILL_ENTRY_TYPE, **values)
-    await session.execute(
-        stmt.on_conflict_do_update(
-            index_elements=[MarketSubmission.entry_type, MarketSubmission.token],
-            set_={name: stmt.excluded[name] for name in values},
-        )
-    )
+    await session.execute(_submission_upsert(session, SKILL_ENTRY_TYPE, values))
     await session.commit()
     return {"type": status.type, "slug": status.slug, "pr_url": status.pr_url, "status": status.status}

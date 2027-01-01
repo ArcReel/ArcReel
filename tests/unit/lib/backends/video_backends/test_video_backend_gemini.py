@@ -29,8 +29,9 @@ from lib.backends.http_status_errors import ArtifactDownloadError
 from lib.backends.video_backends import gemini as gemini_video_module
 from lib.backends.video_backends.gemini import GeminiVideoBackend, VertexVideoBackend
 from lib.billing.call_failure import CallErrorCode, classify_call_failure
+from lib.infra.retry import bind_clock
 from tests.factories import image_bytes
-from tests.fakes import bounded_poll_clock, captured_provider_job_ids, captured_vertex_credentials
+from tests.fakes import ManualClock, bounded_poll_clock, captured_provider_job_ids, captured_vertex_credentials
 from tests.http_capture import PathPrefixRewrite, capture_http, only_request, request_json
 from tests.unit.lib.backends.write_cancel_gate import GatedWritePath, WriteGate, cancel_during_write
 
@@ -139,7 +140,6 @@ class TestPropertiesAndHttpOptions:
     def test_vertex_auto_enabled_workload_mtls_preserves_sdk_client_cert_discovery(self, monkeypatch, tmp_path):
         cert_config = tmp_path / "certificate_config.json"
         cert_config.write_text('{"cert_configs": {"workload": {"cert_path": "/tmp/cert.pem"}}}')
-        monkeypatch.delenv("GOOGLE_API_USE_CLIENT_CERTIFICATE", raising=False)
         monkeypatch.setenv("GOOGLE_API_CERTIFICATE_CONFIG", str(cert_config))
 
         vertex_options = gemini_http_options(
@@ -303,11 +303,12 @@ class TestDownloadAtomicityAndBudget:
         if existing is not None:
             output.write_bytes(existing)
 
-        yielded: list[bytes] = []
+        yielded = False
 
         class _BrokenStream(httpx2.SyncByteStream):
             def __iter__(self):
-                yielded.append(b"partial")
+                nonlocal yielded
+                yielded = True
                 yield b"partial"
                 raise httpx2.RemoteProtocolError("download interrupted")
 
@@ -320,7 +321,6 @@ class TestDownloadAtomicityAndBudget:
                 await _aistudio().generate(VideoGenerationRequest(prompt="p", output_path=output))
 
         assert yielded
-        assert all(chunk == b"partial" for chunk in yielded)
         assert any(
             isinstance(err, httpx2.RemoteProtocolError) and "download interrupted" in str(err)
             for err in _exception_chain(ei.value)
@@ -333,21 +333,21 @@ class TestDownloadAtomicityAndBudget:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
         output = tmp_path / "video.mp4"
-        now = 100.0
+        clock = ManualClock()
         chunks_yielded = 0
 
         class _SlowStream(httpx2.SyncByteStream):
             def __iter__(self):
-                nonlocal now, chunks_yielded
+                nonlocal chunks_yielded
                 chunk = b"x" * (1024 * 1024)
-                for _ in range(200):
+                for _ in range(12):
                     chunks_yielded += 1
                     yield chunk
-                    now += 0.5
+                    clock.now += gemini_video_module.ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS / 2
 
-        monkeypatch.setattr(gemini_video_module, "ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS", 0.3)
-        monkeypatch.setattr(gemini_video_module.time, "monotonic", lambda: now)
-        with capture_http() as router, bounded_poll_clock():
+        # 轮询与逐块写入共用时钟，首块抵达前不消耗预算。
+        monkeypatch.setattr(gemini_video_module, "time", clock)
+        with capture_http() as router, bind_clock(clock):
             router.post(_SUBMIT_URL).respond(200, json=_done_aistudio_op())
             router.get(_DOWNLOAD_URI).mock(
                 side_effect=lambda req: httpx2.Response(200, stream=_SlowStream(), request=req)
@@ -472,8 +472,6 @@ class TestVertexGenerateDownloadAndPricing:
     async def test_vertex_uri_download_happy_path_and_artifact_404_propagates(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
-        import lib.backends.video_backends.gemini as gemini_mod
-
         video_uri = "https://storage.googleapis.com/bucket/video.mp4"
         output = tmp_path / "video.mp4"
         calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
@@ -483,7 +481,7 @@ class TestVertexGenerateDownloadAndPricing:
             return _FakeUrlResponse(b"uri-video")
 
         monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
-        monkeypatch.setattr(gemini_mod, "ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS", 5.0)
+        monkeypatch.setattr(gemini_video_module, "ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS", 5.0)
         with captured_vertex_credentials() as load, capture_http() as router:
             _configure_vertex_creds(load)
             router.post(_VERTEX_SUBMIT).respond(200, json=_done_vertex_op(video_bytes=None, uri=video_uri))
@@ -501,7 +499,7 @@ class TestVertexGenerateDownloadAndPricing:
             "urlopen",
             lambda *args, **kwargs: expired_calls.append((args, kwargs)) or _FakeUrlResponse(b"late"),
         )
-        monkeypatch.setattr(gemini_mod, "ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS", 0.0)
+        monkeypatch.setattr(gemini_video_module, "ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS", 0.0)
         with captured_vertex_credentials() as load, capture_http() as router, bounded_poll_clock():
             _configure_vertex_creds(load)
             router.post(_VERTEX_SUBMIT).respond(200, json=_done_vertex_op(video_bytes=None, uri=video_uri))
@@ -511,7 +509,7 @@ class TestVertexGenerateDownloadAndPricing:
         assert expired_calls == []
         assert not out_expired.exists()
 
-        monkeypatch.setattr(gemini_mod, "ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS", 60.0)
+        monkeypatch.setattr(gemini_video_module, "ARTIFACT_DOWNLOAD_MAX_WAIT_SECONDS", 60.0)
         not_found = urllib.error.HTTPError(video_uri, 404, "Not Found", Message(), None)
         out2 = tmp_path / "out2.mp4"
 
@@ -593,7 +591,6 @@ class TestResumeAndBaseUrlReplay:
             )
             with pytest.raises(genai_errors.ClientError) as ei:
                 await _aistudio().resume_video(_OP_NAME, req)
-        assert not isinstance(ei.value, ResumeExpiredError)
         assert ei.value.code == 400
 
         with capture_http() as router:
@@ -614,7 +611,6 @@ class TestResumeAndBaseUrlReplay:
             router.get(_DOWNLOAD_URI).respond(404, json={"error": {"code": 404, "message": "File not found"}})
             with pytest.raises(genai_errors.ClientError) as dl_ei:
                 await _aistudio().resume_video(_OP_NAME, req)
-        assert not isinstance(dl_ei.value, ResumeExpiredError)
         assert dl_ei.value.code == 404
 
     async def test_resume_replays_submitted_base_url_and_closes_transport_layer(self, tmp_path: Path):

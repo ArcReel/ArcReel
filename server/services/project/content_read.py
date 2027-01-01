@@ -18,7 +18,6 @@ from lib.infra.schema_guards import is_str
 from lib.project.asset_types import ASSET_SPECS
 from lib.project.pending_items import PendingItemsReader
 from lib.project.project_manager import ProjectManager
-from lib.project.project_migration_guard import project_migration_failure
 from lib.project.revision_store import RevisionSummary
 from lib.script.script_history import ScriptRevisionNotFound, read_history, script_revision
 from server.services.runtime import (
@@ -29,7 +28,6 @@ from server.services.runtime import (
     ToolProblem,
     ToolRequest,
     migration_gate,
-    migration_tool_problem,
 )
 
 
@@ -200,7 +198,7 @@ def _business_file_entries(
             raw, _path = _read_business_file(project_dir, relative)
             etag = prefixed(hashlib.sha256(raw).hexdigest())
             size = len(raw)
-        except FileNotFoundError, OSError, TypeError, ValueError:
+        except OSError, TypeError, ValueError:
             continue
         entries.append(ProjectFileEntry(path=relative, size=size, etag=etag))
     return sorted(entries, key=lambda entry: entry.path)
@@ -293,9 +291,8 @@ async def get_episode_script(
             )
         )
     try:
-        failure = await asyncio.to_thread(project_migration_failure, scope.project_name, services.projects)
-        if failure is not None:
-            return ToolOutcome(problem=migration_tool_problem(failure))
+        if problem := await migration_gate(scope, services):
+            return ToolOutcome(problem=problem)
 
         def read():
             pm = services.projects

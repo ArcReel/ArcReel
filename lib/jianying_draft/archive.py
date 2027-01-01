@@ -16,8 +16,9 @@
 import json
 import os
 import shutil
+import unicodedata
 import zipfile
-from collections.abc import Callable, Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any, Literal
 
@@ -133,15 +134,37 @@ class _AssetStaging:
         self.directory = directory
         self._project_dir = project_dir
         self._by_project_path: dict[str, str] = {}
+        self._names: set[str] = set()
         self.index: dict[str, dict[str, object]] = {}
 
-    def _unique_name(self, name: str) -> str:
+    def _stage(self, source: Path, name: str, *, link: bool) -> str:
+        # 下载包也可能解压到不区分大小写或 Unicode 规范形式的卷。
         stem, suffix = os.path.splitext(name)
-        candidate, counter = name, 1
-        while candidate in self.index:
-            candidate = f"{stem}_{counter}{suffix}"
+        counter = 0
+        while True:
+            candidate = f"{stem}_{counter}{suffix}" if counter else name
             counter += 1
-        return candidate
+            key = unicodedata.normalize("NFC", candidate).casefold()
+            if key in self._names:
+                continue
+            target = self.directory / candidate
+            if link:
+                try:
+                    target.hardlink_to(source)
+                except FileExistsError:
+                    continue
+                except OSError:
+                    link = False
+            if not link:
+                # 目标可能已经是其他素材的硬链接，绝不能以覆盖模式打开。
+                try:
+                    with source.open("rb") as src, target.open("xb") as dst:
+                        shutil.copyfileobj(src, dst)
+                except FileExistsError:
+                    continue
+                shutil.copystat(source, target)
+            self._names.add(key)
+            return candidate
 
     def project_file(self, relative_path: str) -> str:
         name = self._by_project_path.get(relative_path)
@@ -150,11 +173,7 @@ class _AssetStaging:
                 source = safe_join(self._project_dir, relative_path, require_file=True)
             except (PathTraversalError, FileNotFoundError) as exc:
                 raise JianyingDraftArchiveError(f"草稿素材不在项目内或已不存在：{relative_path}") from exc
-            name = self._unique_name(source.name)
-            try:
-                (self.directory / name).hardlink_to(source)
-            except OSError:
-                shutil.copy2(source, self.directory / name)
+            name = self._stage(source, source.name, link=True)
             self._by_project_path[relative_path] = name
             self.index[name] = (
                 {"bundled": True} if relative_path.startswith(("materials/", "bgm/")) else {"project": relative_path}
@@ -162,20 +181,16 @@ class _AssetStaging:
         return str(self.directory / name)
 
     def bundled_file(self, source: Path, name: str) -> str:
-        name = self._unique_name(name)
-        shutil.copy2(source, self.directory / name)
+        name = self._stage(source, name, link=False)
         self.index[name] = {"bundled": True}
         return str(self.directory / name)
 
 
-def _map_strings(value: Any, transform: Callable[[str], str]) -> Any:
-    if isinstance(value, str):
-        return transform(value)
-    if isinstance(value, dict):
-        return {key: _map_strings(item, transform) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_map_strings(item, transform) for item in value]
-    return value
+def _rewrite_material_paths(content: Mapping[str, Any], prefix: str, replacement: str) -> None:
+    for material in _asset_materials(content):
+        path = material["path"]
+        if path.startswith(prefix):
+            material["path"] = replacement + path.removeprefix(prefix)
 
 
 def _attach_transition(segments: list[VideoSegment], clip: PlacedClip) -> None:
@@ -303,10 +318,8 @@ def write_jianying_draft(
     draft_dir = root / "drafts" / DRAFT_DIR
     content_path = draft_dir / CONTENT_NAME
     staged_prefix = str(staging.directory) + os.sep
-    content = _map_strings(
-        json.loads(content_path.read_text(encoding="utf-8")),
-        lambda text: text.replace(staged_prefix, f"{ASSETS_PLACEHOLDER}/"),
-    )
+    content = json.loads(content_path.read_text(encoding="utf-8"))
+    _rewrite_material_paths(content, staged_prefix, f"{ASSETS_PLACEHOLDER}/")
     content_path.write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8")
     if cover is not None:
         shutil.copy2(cover, draft_dir / COVER_NAME)
@@ -343,17 +356,13 @@ def _read_content(archive: zipfile.ZipFile) -> dict[str, Any]:
     return content
 
 
-def _material_paths(content: Mapping[str, Any]) -> list[str]:
+def _asset_materials(content: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
     materials = content.get("materials")
-    paths: list[str] = []
     for group in ("videos", "audios"):
         entries = materials.get(group) if isinstance(materials, Mapping) else None
-        paths.extend(
-            entry["path"]
-            for entry in (entries if isinstance(entries, list) else [])
-            if isinstance(entry, Mapping) and isinstance(entry.get("path"), str)
-        )
-    return paths
+        for entry in entries if isinstance(entries, list) else []:
+            if isinstance(entry, dict) and isinstance(entry.get("path"), str):
+                yield entry
 
 
 def _resolve_project_asset(project_dir: Path, source: Mapping[str, object]) -> Path:
@@ -372,7 +381,8 @@ def verify_jianying_draft(path: Path, *, project_dir: Path, expected_duration_us
         assets = _read_index(archive)["assets"]
         content = _read_content(archive)
         names = set(archive.namelist())
-    for material_path in _material_paths(content):
+    for material in _asset_materials(content):
+        material_path = material["path"]
         name = material_path.removeprefix(f"{ASSETS_PLACEHOLDER}/")
         if name == material_path or name not in assets:
             raise JianyingDraftArchiveError(f"草稿素材路径没有写成占位符：{material_path}")
@@ -410,9 +420,8 @@ def package_jianying_draft(
     with zipfile.ZipFile(path) as archive, zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as packed:
         index = _read_index(archive)
         assets = index["assets"]
-        content = _map_strings(
-            _read_content(archive), lambda text: text.replace(f"{ASSETS_PLACEHOLDER}/", f"{assets_dir}/")
-        )
+        content = _read_content(archive)
+        _rewrite_material_paths(content, f"{ASSETS_PLACEHOLDER}/", f"{assets_dir}/")
         packed.writestr(f"{draft_name}/{content_name}", json.dumps(content, ensure_ascii=False))
         for info in archive.infolist():
             if info.is_dir() or not info.filename.startswith(f"{DRAFT_DIR}/"):

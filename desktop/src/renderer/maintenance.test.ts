@@ -86,3 +86,9 @@ it("retains the diagnosis and offers the installer when runtime files are missin
     reason: "缺少运行环境",
   });
 });
+
+it("warns against modifying a damaged database in both languages", () => {
+  const state = { ...failure, failureCause: "db_corrupt" };
+  expect(maintenance(state, true).hint).toContain("备份");
+  expect(maintenance(state, false).hint).toContain("backup");
+});

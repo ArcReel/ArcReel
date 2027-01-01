@@ -21,7 +21,8 @@ function modelName(value: string, modelNames: Record<string, string>): string {
 export function RecommendationNotice({ change, providerNames, modelNames, onResolved }: RecommendationNoticeProps) {
   const { t } = useTranslation("dashboard");
   const [pending, setPending] = useState(false);
-  if (!change) return null;
+  const [resolved, setResolved] = useState<RecommendationChange | null>(null);
+  if (!change || change === resolved) return null;
 
   const provider = providerNames[change.provider_id] ?? change.provider_id;
   const model = modelName(change.recommended, modelNames);
@@ -31,16 +32,21 @@ export function RecommendationNotice({ change, providerNames, modelNames, onReso
 
   const resolve = async (apply: boolean) => {
     setPending(true);
-    let applied = false;
+    let acknowledged = false;
     try {
       await API.acknowledgeRecommendation(change, apply);
-      applied = apply;
+      acknowledged = true;
+    } catch (err) {
+      useAppStore.getState().pushToast(errMsg(err), "error");
+    }
+    try {
+      await onResolved(change, acknowledged && apply);
     } catch (err) {
       useAppStore.getState().pushToast(errMsg(err), "error");
     } finally {
+      if (acknowledged) setResolved(change);
       setPending(false);
     }
-    await onResolved(change, applied);
   };
 
   return (

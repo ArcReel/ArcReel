@@ -3,7 +3,7 @@ import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
-import { useDesktopChromeTop } from "@/desktop/host"
+import { useOverlayChrome } from "./use-overlay-chrome"
 import { XIcon } from "lucide-react"
 import { useTranslation } from "react-i18next"
 
@@ -51,10 +51,7 @@ function DialogContent({
   showCloseButton?: boolean
 }) {
   const { t } = useTranslation("common")
-  const desktopTop = useDesktopChromeTop()
-  const chromeStyle = desktopTop > 0
-    ? { "--desktop-chrome-top": `${desktopTop}px` } as React.CSSProperties
-    : undefined
+  const chromeStyle = useOverlayChrome()
   return (
     <DialogPortal>
       <DialogOverlay style={chromeStyle} />

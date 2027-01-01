@@ -1,5 +1,6 @@
 import random
 
+import charset_normalizer
 import pytest
 
 from lib.script.source_loader.errors import SourceDecodeError
@@ -40,7 +41,6 @@ def test_decode_gbk_via_charset_normalizer():
     raw = ("第一章 起点。" * 50).encode("gbk")
     text, enc = decode_txt(raw)
     assert "起点" in text
-    assert enc
     assert enc.lower() in {"gbk", "gb18030", "cp936"}
 
 
@@ -48,7 +48,6 @@ def test_decode_big5_via_charset_normalizer():
     raw = ("第一章 起點。" * 50).encode("big5")
     text, enc = decode_txt(raw)
     assert "起點" in text
-    assert enc
     assert "big5" in enc.lower()
 
 
@@ -80,37 +79,29 @@ def test_extractor_writes_via_decode(tmp_path):
     assert result.chapter_count == 0
 
 
-def test_gb18030_fallback_clean_is_labeled_gb18030(monkeypatch):
-    """Force control into gb18030 fallback with clean GB18030 bytes; expect label 'gb18030' (not 'gb18030-lossy')."""
-    import lib.script.source_loader.txt as mod
-
-    class _NoBest:
-        def best(self):
-            return None
-
-    monkeypatch.setattr(mod.charset_normalizer, "from_bytes", lambda _raw: _NoBest())
-    raw = ("一二三四五" * 10).encode("gb18030")
-    text, enc = mod.decode_txt(raw)
-    assert "一二三四五" in text
-    assert enc == "gb18030"
-
-
-def test_gb18030_fallback_with_replacements_is_labeled_lossy(monkeypatch):
-    """Force gb18030 fallback with some invalid bytes; decode yields \\ufffd → label 'gb18030-lossy'."""
-    import lib.script.source_loader.txt as mod
-
-    class _NoBest:
-        def best(self):
-            return None
-
-    monkeypatch.setattr(mod.charset_normalizer, "from_bytes", lambda _raw: _NoBest())
-    raw = ("一二三四" * 100).encode("gb18030") + b"\x80" * 5
-    text, enc = mod.decode_txt(raw)
-    assert "\ufffd" in text
-    assert enc == "gb18030-lossy"
+@pytest.mark.parametrize(
+    ("text", "suffix", "label"),
+    [
+        ("一二三四五" * 10, b"", "gb18030"),
+        ("一二三四" * 100, b"\x80" * 5, "gb18030-lossy"),
+    ],
+    ids=["clean", "replacements"],
+)
+def test_gb18030_fallback_without_detected_encoding(monkeypatch, text, suffix, label):
+    monkeypatch.setattr(charset_normalizer, "from_bytes", lambda _raw: charset_normalizer.CharsetMatches())
+    assert decode_txt(text.encode("gb18030") + suffix) == (text + "\ufffd" * len(suffix), label)
 
 
 @pytest.mark.parametrize("raw", [b"\xef\xbb\xbf\xff", b"\xff\xfe\x00", b"\xfe\xff\x00"])
 def test_corrupt_bom_input_raises_source_decode_error(raw):
     with pytest.raises(SourceDecodeError):
         decode_txt(raw)
+
+
+@pytest.mark.parametrize(
+    ("text", "encoding"),
+    [("第一章 你好，世界！", "gbk"), ("우리 간다", "cp949"), ("繁體中文", "big5")],
+)
+def test_decode_short_text_with_tied_encoding_candidates(text: str, encoding: str) -> None:
+    decoded, _ = decode_txt(text.encode(encoding))
+    assert decoded == text

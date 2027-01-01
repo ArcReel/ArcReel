@@ -29,6 +29,7 @@
 
 import logging
 from typing import TYPE_CHECKING
+from urllib.parse import quote
 
 from lib.infra.path_safety import try_safe_join
 from lib.script.script_models import get_generated_assets
@@ -55,7 +56,7 @@ def resolve_project_cover(
     """
 
     def _url(rel: str) -> str:
-        url = f"/api/v1/files/{project_name}/{rel.lstrip('/')}"
+        url = f"/api/v1/files/{quote(project_name, safe='')}/{quote(rel.lstrip('/'))}"
         try:
             project_dir = manager.get_project_path(project_name)
         except OSError, ValueError:

@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from arcreel_market_core.market.skill import build_skill_entry
+from lib.agent.skill_files import MAX_BYTES, read_folder
 from lib.db.models.market_source import MarketSource
 from lib.market.entries import MarketEntryService, get_market_entry_service
 from lib.market.official_service import OfficialServiceGateway, get_official_service_gateway
@@ -110,8 +111,8 @@ def test_verified_upgrade_project_round_trip_and_telemetry(instance, published, 
             "app_version": "1.0.0",
         }
         assert status() == {"installed_version": "1.0.0", "state": "current", "modified": False}
-        assert client.get(ENTRY).json()["entry"]["installation"] is None
         detail = client.get(ENTRY).json()["entry"]
+        assert detail["installation"] is None
         assert detail["installed_project"]
         assert detail["installed_anywhere"]
         assert not detail["installed_global"]
@@ -159,6 +160,27 @@ def test_verified_upgrade_project_round_trip_and_telemetry(instance, published, 
         assert client.patch("/market/sources/1", json={"is_enabled": False}).is_success
         managed = client.get("/agent/skills").json()["skills"]
         assert next(s for s in managed if s["name"] == "dialogue")["market_state"] == "unavailable"
+
+
+@pytest.mark.parametrize("missing_manifest", [False, True])
+def test_market_installation_requires_safe_skill_manifest(instance, missing_manifest):
+    client, pm, _ = instance
+    root = pm.get_project_path("demo") / ".arcreel/skills"
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "dialogue").mkdir()
+    (root / "dialogue/script.py").write_bytes(SCRIPT)
+    if not missing_manifest:
+        (root / "dialogue/SKILL.md").write_text(TEXT)
+        (root / "broken").symlink_to(root / "dialogue", target_is_directory=True)
+    records = {
+        slug: {"source": "url:" + SOURCE + "arcreel-market.json", "sourceType": "market", "slug": slug}
+        for slug in (["dialogue"] if missing_manifest else ["broken", "dialogue"])
+    }
+    (root / "skills-lock.json").write_text(json.dumps({"version": 2, "skills": records}))
+
+    assert client.get(ENTRY).json()["entry"]["installed_anywhere"] is not missing_manifest
+    [item] = client.get("/market/entries?type=skill&project=demo").json()["entries"]
+    assert (item["installation"] is None) is missing_manifest
 
 
 def test_ratings_follow_official_service_instance(instance):
@@ -212,6 +234,12 @@ def test_ratings_follow_official_service_instance(instance):
 
         [stats] = client.get("/market/entries/aggregates?type=skill").json()["items"]
         assert stats["my_rating"] == 3
+
+        error = {"code": "unknown_refusal", "params": {"key": "x", "status_code": 500, "self": "y"}}
+        rating.respond(429, json=error)
+        response = client.put(ENTRY + "/rating", json={"stars": 2})
+        assert response.status_code == 429
+        assert response.json()["diagnostic"]["official_service"] == error
 
 
 @pytest.mark.parametrize("project", [None, "demo"])
@@ -282,8 +310,8 @@ def test_local_preflight_export_and_submission(instance, project, metadata):
         assert submission.call_count == 1
 
 
-def test_forked_builtin_endpoint_skill_exports_and_oversized_install_does_not_break_browse(instance):
-    client, pm, _ = instance
+def test_forked_builtin_endpoint_skill_exports(instance):
+    client, _, _ = instance
     assert client.post(
         "/agent/skills",
         json={
@@ -300,13 +328,25 @@ def test_forked_builtin_endpoint_skill_exports_and_oversized_install_does_not_br
     assert check["diagnostics"] == []
     assert client.get("/agent/skills/global/custom-endpoint-remix/export").is_success
 
+
+@pytest.mark.parametrize("invalid_entry", ["symlink", "oversized"])
+def test_invalid_installed_skill_does_not_break_browse(instance, invalid_entry):
+    client, pm, _ = instance
     with capture_http(assert_all_called=True) as remote:
         remote.get(SOURCE + "skills/dialogue/SKILL.md").respond(text=TEXT)
         remote.get(SOURCE + "skills/dialogue/scripts/check.py").respond(content=SCRIPT)
         remote.post(OFFICIAL + "installs").respond(204)
         preview = client.get(ENTRY + "/skill").json()
         assert client.post(ENTRY + "/skill", json={"digest": preview["digest"]}).is_success
-    (pm.layout.global_skills_dir / "dialogue/bad-link").symlink_to(pm.layout.global_skills_dir)
+    folder = pm.layout.global_skills_dir / "dialogue"
+    if invalid_entry == "symlink":
+        (folder / "bad-link").symlink_to(pm.layout.global_skills_dir)
+    else:
+        with (folder / "large.bin").open("wb") as stream:
+            stream.truncate(MAX_BYTES + 1)
+    reason = "Skill links are not allowed" if invalid_entry == "symlink" else "Invalid skill size"
+    with pytest.raises(ValueError, match=reason):
+        read_folder(folder)
     entries = client.get("/market/entries?type=skill")
     assert entries.is_success
     [item] = entries.json()["entries"]

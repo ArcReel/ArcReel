@@ -28,8 +28,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactKind
 from lib.infra.json_io import atomic_write_bytes
-from lib.infra.path_safety import try_safe_join
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
+from lib.project.project_store import ProjectStore
 from lib.script.script_editor import ScriptEditError, resolve_items
 
 logger = logging.getLogger(__name__)
@@ -271,8 +271,8 @@ def _units_needing_replan(project_dir: Path) -> frozenset[tuple[int, str]]:
         episode, script_file = entry.get("episode"), entry.get("script_file")
         if type(episode) is not int or not isinstance(script_file, str) or not script_file:
             continue
-        script_path = try_safe_join(project_dir, script_file, require_file=True)
-        if script_path is None:
+        script_path = ProjectStore.bound_script_path(project_dir, script_file)
+        if script_path is None or not script_path.is_file():
             continue
         try:
             script = json.loads(script_path.read_bytes())

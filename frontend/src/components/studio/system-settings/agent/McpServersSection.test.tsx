@@ -153,3 +153,16 @@ it("keeps the stored OAuth mode on edit without offering a relay selector", asyn
     oauth: expect.objectContaining({ relay_mode: "reverse_relay" }),
   }));
 });
+
+it("keeps the 100th environment variable when adding a new one", async () => {
+  const env = Object.fromEntries(Array.from({ length: 100 }, (_, index) => [`KEY_${index}`, "value"]));
+  const row = { ...sampleServer, transport: "stdio" as const, command: "sample", env };
+  vi.spyOn(API, "listMcpServers").mockResolvedValue({ servers: [row], effective: [] });
+  const patch = vi.spyOn(API, "updateMcpServer").mockResolvedValue(row);
+  render(<McpServersSection />);
+  fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+  fireEvent.click(screen.getByRole("button", { name: "新增条目" }));
+  fireEvent.change(screen.getAllByLabelText("键名")[100], { target: { value: "NEW" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  expect(patch).toHaveBeenCalledWith(row.id, expect.objectContaining({ env: { ...env, NEW: "" } }));
+});

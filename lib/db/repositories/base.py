@@ -1,5 +1,3 @@
-"""Repository base class with query scoping support."""
-
 from typing import Any
 
 from sqlalchemy import Select
@@ -9,8 +7,6 @@ from lib.db.base import Base
 
 
 class BaseRepository:
-    """Repository base class. Provides _scope_query override point."""
-
     def __init__(self, session: AsyncSession):
         self.session = session
 

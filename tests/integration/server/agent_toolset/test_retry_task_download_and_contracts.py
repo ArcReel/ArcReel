@@ -45,18 +45,11 @@ async def _seed_task(
     project_name: str,
     status: str = "failed",
     error_message: str | None = None,
-    provider_id: str | None = "kling",
-    provider_job_id: str | None = "job-remote-1",
-    with_api_call: bool = True,
-    with_checkpoint: bool = True,
 ) -> None:
     now = utc_now()
-    checkpoint_json = (
-        storyboard_checkpoint_json(
-            task_id, project_name=project_name, provider_id=provider_id, endpoint_guard=None, model_id="kling-v2"
-        )
-        if with_checkpoint and provider_id
-        else None
+    provider_id = "kling"
+    checkpoint_json = storyboard_checkpoint_json(
+        task_id, project_name=project_name, provider_id=provider_id, endpoint_guard=None, model_id="kling-v2"
     )
     async with db_factory() as session:
         session.add(
@@ -71,29 +64,28 @@ async def _seed_task(
                 status=status,
                 error_message=error_message,
                 provider_id=provider_id,
-                provider_job_id=provider_job_id,
+                provider_job_id="job-remote-1",
                 execution_checkpoint_json=checkpoint_json,
                 queued_at=now,
                 updated_at=now,
             )
         )
-        if with_api_call:
-            session.add(
-                ApiCall(
-                    user_id=DEFAULT_USER_ID,
-                    project_name=project_name,
-                    call_type="video",
-                    provider=provider_id or "kling",
-                    model="kling-v2",
-                    task_id=task_id,
-                    status=CallStatus.FAILED if status == "failed" else CallStatus.PENDING,
-                    started_at=now,
-                )
+        session.add(
+            ApiCall(
+                user_id=DEFAULT_USER_ID,
+                project_name=project_name,
+                call_type="video",
+                provider=provider_id,
+                model="kling-v2",
+                task_id=task_id,
+                status=CallStatus.FAILED if status == "failed" else CallStatus.PENDING,
+                started_at=now,
             )
+        )
         await session.commit()
 
 
-def _make_services(tmp_path: Path, db_factory, *, worker: Any = None) -> tuple[ProjectManager, Services]:
+def _make_services(tmp_path: Path, db_factory) -> tuple[ProjectManager, Services]:
     pm = ProjectManager(tmp_path / "data")
     pm.create_project("proj-a", content_mode="drama")
     pm.create_project_metadata("proj-a", "Project A", "", "drama")
@@ -105,7 +97,7 @@ def _make_services(tmp_path: Path, db_factory, *, worker: Any = None) -> tuple[P
         capabilities=ConfigResolver(db_factory),
         queue=queue,
         sessions=db_factory,
-        generation_worker=lambda: worker,
+        generation_worker=lambda: None,
     )
     return pm, services
 
@@ -214,8 +206,8 @@ async def test_retry_task_download_reopens_in_place_without_creating_paid_task_o
     assert stopping_retry.problem.params == {"task_id": task_id, "status": "succeeded"}
 
 
-async def test_retry_task_download_rejects_cross_project_task_id(tmp_path: Path, db_factory) -> None:
-    """跨项目 task_id 必须在到达 worker 前被拒绝，不触发取件也不修改任务状态。"""
+@pytest.fixture
+async def cross_project_retry(tmp_path: Path, db_factory):
     task_id = "task-in-proj-b"
     await _seed_task(
         db_factory,
@@ -230,24 +222,30 @@ async def test_retry_task_download_rejects_cross_project_task_id(tmp_path: Path,
     worker = _make_real_worker(services.queue, paid_create_calls=paid_create_calls, resumed_calls=resumed_calls)
     services = replace(services, generation_worker=lambda: worker)
     scope = ProjectScope(project_name="proj-a", data_root=pm.data_root)
-    caller = CallerContext(user_id=DEFAULT_USER_ID, source="mcp")
-
     try:
-        outcome = await invoke_declaration(RETRY_TASK_DOWNLOAD, {"task_id": task_id}, scope, caller, services)
-
-        assert outcome.value is None
-        assert outcome.problem is not None
-        assert outcome.problem.code == "task_not_found"
-        assert outcome.problem.action == "check_task_id"
-        assert paid_create_calls == []
-        assert resumed_calls == []
+        yield task_id, pm, services, scope
     finally:
         await asyncio.wait_for(worker.stop(), timeout=5)
 
+    assert paid_create_calls == []
+    assert resumed_calls == []
     async with db_factory() as session:
         row = await session.scalar(select(Task).where(Task.task_id == task_id))
     assert row is not None
     assert row.status == "failed"
+
+
+async def test_retry_task_download_rejects_cross_project_task_id(cross_project_retry) -> None:
+    """跨项目 task_id 必须在到达 worker 前被拒绝，不触发取件也不修改任务状态。"""
+    task_id, _, services, scope = cross_project_retry
+    caller = CallerContext(user_id=DEFAULT_USER_ID, source="mcp")
+
+    outcome = await invoke_declaration(RETRY_TASK_DOWNLOAD, {"task_id": task_id}, scope, caller, services)
+
+    assert outcome.value is None
+    assert outcome.problem is not None
+    assert outcome.problem.code == "task_not_found"
+    assert outcome.problem.action == "check_task_id"
 
 
 @pytest.mark.parametrize(
@@ -320,7 +318,7 @@ async def test_retry_task_download_handles_worker_offline_and_stopping(tmp_path:
         status="failed",
         error_message=encode_failure("artifact_download_failed"),
     )
-    pm, services = _make_services(tmp_path, db_factory, worker=None)
+    pm, services = _make_services(tmp_path, db_factory)
     scope = ProjectScope(project_name="proj-a", data_root=pm.data_root)
     caller = CallerContext(user_id=DEFAULT_USER_ID, source="session_mcp")
 
@@ -347,69 +345,53 @@ async def test_retry_task_download_handles_worker_offline_and_stopping(tmp_path:
         await asyncio.wait_for(stopping_worker.stop(), timeout=5)
 
 
-async def test_new_bypass_replacement_tools_match_across_embedded_and_remote_hosts(tmp_path: Path, db_factory) -> None:
+async def test_new_bypass_replacement_tools_match_across_embedded_and_remote_hosts(cross_project_retry) -> None:
     """retry_task_download 与 get_asset_sheet_status 在内嵌与远程 MCP 两侧返回相同结构化载荷。"""
-    await _seed_task(
-        db_factory,
-        task_id="task-dual-cross",
-        project_name="proj-b",
-        status="failed",
-        error_message=encode_failure("artifact_download_failed"),
+    task_id, pm, services, scope = cross_project_retry
+
+    async def call_embedded(name: str, args: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
+        async with session_mcp_client(
+            project_name=scope.project_name,
+            data_root=scope.data_root,
+            user_id=DEFAULT_USER_ID,
+            declarations=(RETRY_TASK_DOWNLOAD, GET_ASSET_SHEET_STATUS),
+            services_factory=lambda _g: services,
+        ) as client:
+            root = await client.call_tool(name, args)
+        assert isinstance(root, types.CallToolResult)
+        if root.structured_content is not None:
+            return bool(root.is_error), dict(root.structured_content)
+        payload_block = root.content[-1]
+        assert isinstance(payload_block, types.TextContent)
+        return bool(root.is_error), json.loads(payload_block.text)
+
+    remote_retry = remote_tool(
+        RETRY_TASK_DOWNLOAD,
+        projects=pm,
+        services=services,
+        caller=lambda: CallerContext(user_id=DEFAULT_USER_ID, source="mcp"),
     )
-    paid_create_calls: list[dict[str, Any]] = []
-    resumed_calls: list[tuple[str, str]] = []
-    pm, services = _make_services(tmp_path, db_factory)
-    worker = _make_real_worker(services.queue, paid_create_calls=paid_create_calls, resumed_calls=resumed_calls)
-    services = replace(services, generation_worker=lambda: worker)
-    scope = ProjectScope(project_name="proj-a", data_root=pm.data_root)
+    remote_assets = remote_tool(
+        GET_ASSET_SHEET_STATUS,
+        projects=pm,
+        services=services,
+        caller=lambda: CallerContext(user_id=DEFAULT_USER_ID, source="mcp"),
+    )
 
-    try:
+    emb_retry_err, emb_retry_payload = await call_embedded("retry_task_download", {"task_id": task_id})
+    rem_retry_res = await remote_retry.run({"project": "proj-a", "task_id": task_id})
+    assert emb_retry_err is True
+    assert bool(rem_retry_res.is_error) is True
+    assert emb_retry_payload["problem"]["code"] == "task_not_found"
+    assert rem_retry_res.structured_content is not None
+    assert rem_retry_res.structured_content["problem"] == emb_retry_payload["problem"]
 
-        async def call_embedded(name: str, args: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
-            async with session_mcp_client(
-                project_name=scope.project_name,
-                data_root=scope.data_root,
-                user_id=DEFAULT_USER_ID,
-                declarations=(RETRY_TASK_DOWNLOAD, GET_ASSET_SHEET_STATUS),
-                services_factory=lambda _g: services,
-            ) as client:
-                root = await client.call_tool(name, args)
-            assert isinstance(root, types.CallToolResult)
-            if root.structured_content is not None:
-                return bool(root.is_error), dict(root.structured_content)
-            payload_block = root.content[-1]
-            assert isinstance(payload_block, types.TextContent)
-            return bool(root.is_error), json.loads(payload_block.text)
-
-        remote_retry = remote_tool(
-            RETRY_TASK_DOWNLOAD,
-            projects=pm,
-            services=services,
-            caller=lambda: CallerContext(user_id=DEFAULT_USER_ID, source="mcp"),
-        )
-        remote_assets = remote_tool(
-            GET_ASSET_SHEET_STATUS,
-            projects=pm,
-            services=services,
-            caller=lambda: CallerContext(user_id=DEFAULT_USER_ID, source="mcp"),
-        )
-
-        emb_retry_err, emb_retry_payload = await call_embedded("retry_task_download", {"task_id": "task-dual-cross"})
-        rem_retry_res = await remote_retry.run({"project": "proj-a", "task_id": "task-dual-cross"})
-        assert emb_retry_err is True
-        assert bool(rem_retry_res.is_error) is True
-        assert emb_retry_payload["problem"]["code"] == "task_not_found"
-        assert rem_retry_res.structured_content is not None
-        assert rem_retry_res.structured_content["problem"] == emb_retry_payload["problem"]
-
-        emb_asset_err, emb_asset_payload = await call_embedded("get_asset_sheet_status", {})
-        rem_asset_res = await remote_assets.run({"project": "proj-a"})
-        assert emb_asset_err is False
-        assert bool(rem_asset_res.is_error) is False
-        assert rem_asset_res.structured_content == emb_asset_payload
-        assert emb_asset_payload["asset_sheet_status"]["scope"] == "project"
-    finally:
-        await asyncio.wait_for(worker.stop(), timeout=5)
+    emb_asset_err, emb_asset_payload = await call_embedded("get_asset_sheet_status", {})
+    rem_asset_res = await remote_assets.run({"project": "proj-a"})
+    assert emb_asset_err is False
+    assert bool(rem_asset_res.is_error) is False
+    assert rem_asset_res.structured_content == emb_asset_payload
+    assert emb_asset_payload["asset_sheet_status"]["scope"] == "project"
 
 
 async def test_project_cost_reports_only_the_bound_projects_calls(tmp_path: Path, db_factory) -> None:

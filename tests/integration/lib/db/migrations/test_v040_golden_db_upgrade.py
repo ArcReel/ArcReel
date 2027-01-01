@@ -6,8 +6,6 @@ import json
 import os
 import shutil
 import sqlite3
-import subprocess
-import sys
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +21,7 @@ from sqlalchemy.pool import NullPool
 from lib.billing.usage_summary import aggregate_usage
 from lib.db import bind_runtime_database, init_db
 from lib.db.repositories.usage_repo import UsageFilters, UsageRepository
+from tests.integration.lib.db.migrations.migration_support import check_alembic_cli
 from tests.integration.lib.db.migrations.schema_parity import assert_strict_orm_parity
 from tests.integration.lib.db.migrations.snapshot_cache import make_alembic_config
 
@@ -112,27 +111,6 @@ def _read_sqlite_baseline() -> _PreUpgradeBaseline:
         )
     finally:
         conn.close()
-
-
-def _copy_golden_db(target: Path) -> Path:
-    assert hashlib.sha256(_V040_DB.read_bytes()).hexdigest() == _V040_DB_SHA256
-    shutil.copy2(_V040_DB, target)
-    return target
-
-
-def _run_alembic_cli(database_url: str, *args: str) -> None:
-    env = os.environ.copy()
-    env["DATABASE_URL"] = database_url
-    result = subprocess.run(
-        [sys.executable, "-m", "alembic", "-c", "alembic.ini", *args],
-        cwd=_PROJECT_ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, (
-        f"alembic {' '.join(args)} failed:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
-    )
 
 
 def _postgres_url_from_env() -> str | None:
@@ -785,33 +763,37 @@ async def _assert_post_upgrade_contracts(
         await conn.run_sync(assert_strict_orm_parity)
 
 
+async def _verify_upgrade_twice(engine: AsyncEngine, url: str, entry_point: str, baseline: _PreUpgradeBaseline) -> None:
+    expected_head = ScriptDirectory.from_config(make_alembic_config()).get_current_head()
+    assert expected_head is not None
+
+    await _assert_pre_upgrade_v040_state(engine)
+
+    if entry_point == "alembic_upgrade":
+        await engine.dispose()
+        await asyncio.to_thread(check_alembic_cli, url, "upgrade", "head")
+        await asyncio.to_thread(check_alembic_cli, url, "upgrade", "head")
+    else:
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        with bind_runtime_database(engine=engine, session_factory=sessions):
+            await init_db()
+            await init_db()
+
+    await _assert_post_upgrade_contracts(engine, baseline, expected_head)
+
+
 @pytest.mark.released_archive
 @pytest.mark.uses_db
 @pytest.mark.sqlite_only
 @pytest.mark.parametrize("entry_point", ["alembic_upgrade", "init_db"])
 async def test_v040_golden_db_upgrades_to_current_head(tmp_path: Path, entry_point: str) -> None:
     baseline = _read_sqlite_baseline()
-    db_path = _copy_golden_db(tmp_path / "arcreel.db")
+    db_path = shutil.copy2(_V040_DB, tmp_path / "arcreel.db")
     url = f"sqlite+aiosqlite:///{db_path}"
 
-    expected_head = ScriptDirectory.from_config(make_alembic_config()).get_current_head()
-    assert expected_head is not None
-
     engine = create_async_engine(url, poolclass=NullPool)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
     try:
-        await _assert_pre_upgrade_v040_state(engine)
-
-        if entry_point == "alembic_upgrade":
-            await engine.dispose()
-            await asyncio.to_thread(_run_alembic_cli, url, "upgrade", "head")
-            await asyncio.to_thread(_run_alembic_cli, url, "upgrade", "head")
-        else:
-            with bind_runtime_database(engine=engine, session_factory=sessions):
-                await init_db()
-                await init_db()
-
-        await _assert_post_upgrade_contracts(engine, baseline, expected_head)
+        await _verify_upgrade_twice(engine, url, entry_point, baseline)
     finally:
         await engine.dispose()
 
@@ -826,14 +808,10 @@ async def test_v040_golden_postgres_baseline_upgrades_to_current_head(entry_poin
     sql_bytes = _V040_PG_SQL.read_bytes()
     assert hashlib.sha256(sql_bytes).hexdigest() == _V040_PG_SQL_SHA256
     baseline = _read_sqlite_baseline()
-    expected_head = ScriptDirectory.from_config(make_alembic_config()).get_current_head()
-    assert expected_head is not None
-
     db_name = f"v040_golden_{uuid.uuid4().hex[:12]}"
     admin_engine = create_async_engine(pg_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
     target_url = make_url(pg_url).set(database=db_name).render_as_string(hide_password=False)
     target_engine = create_async_engine(target_url, poolclass=NullPool)
-    target_sessions = async_sessionmaker(target_engine, expire_on_commit=False)
     try:
         async with admin_engine.connect() as admin_conn:
             await admin_conn.execute(text(f'CREATE DATABASE "{db_name}"'))
@@ -842,18 +820,7 @@ async def test_v040_golden_postgres_baseline_upgrades_to_current_head(entry_poin
             raw_conn = await conn.get_raw_connection()
             await raw_conn.driver_connection.execute(sql_bytes.decode("utf-8"))
 
-        await _assert_pre_upgrade_v040_state(target_engine)
-
-        if entry_point == "alembic_upgrade":
-            await target_engine.dispose()
-            await asyncio.to_thread(_run_alembic_cli, target_url, "upgrade", "head")
-            await asyncio.to_thread(_run_alembic_cli, target_url, "upgrade", "head")
-        else:
-            with bind_runtime_database(engine=target_engine, session_factory=target_sessions):
-                await init_db()
-                await init_db()
-
-        await _assert_post_upgrade_contracts(target_engine, baseline, expected_head)
+        await _verify_upgrade_twice(target_engine, target_url, entry_point, baseline)
     finally:
         await target_engine.dispose()
         async with admin_engine.connect() as admin_conn:

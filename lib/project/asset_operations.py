@@ -408,7 +408,7 @@ class ProjectAssetOperations(ProjectScriptStore):
         asset_type = resolve_asset_type(table)
         spec = ASSET_SPECS[asset_type]
         project_dir = self.get_project_path(project_name)
-        deleted_name: str | None = None
+        deleted_name: str
         deleted_entry: dict[str, Any] = {}
         before: dict[str, bytes] = {}
 
@@ -426,8 +426,6 @@ class ProjectAssetOperations(ProjectScriptStore):
             del bucket[key]
 
         def _trash(_project_file: Path) -> None:
-            if deleted_name is None:  # pragma: no cover - mutate contract
-                raise RuntimeError("asset deletion did not resolve a canonical identity")
             asset_trash.trash_asset(project_dir, spec, deleted_name, deleted_entry, before)
 
         return self.update_project(
@@ -455,20 +453,7 @@ class ProjectAssetOperations(ProjectScriptStore):
             if key is None:
                 raise KeyError(f"{spec.label_zh} '{name}' 不存在")
             scan = self._scan_asset_references(project_name, script_files, asset_type, key, _DELETION_SCAN_TARGET)
-        by_episode: Counter[int] = Counter()
-        for episode_dir, count in scan.episode_references.items():
-            episode = self.filename_episode(episode_dir)
-            if episode is not None:
-                by_episode[episode] += count
-        return AssetDeletionPreview(
-            table=table,
-            name=key,
-            references=scan.references,
-            episodes=tuple(
-                AssetEpisodeReferences(episode=episode, references=count)
-                for episode, count in sorted(by_episode.items())
-            ),
-        )
+        return self._deletion_preview(table, key, scan)
 
     def preview_asset_derivative_deletion(
         self, project_name: str, asset_type: str, entry_name: str, derivative_name: str
@@ -484,14 +469,17 @@ class ProjectAssetOperations(ProjectScriptStore):
             target = resolve_derivative_target(project, asset_type, entry_name, derivative_name)
             ref = derivative_reference(target.owner_key, target.derivative_key)
             scan = self._scan_asset_references(project_name, script_files, asset_type, ref, _DELETION_SCAN_TARGET)
+        return self._deletion_preview(spec.bucket_key, ref, scan)
+
+    def _deletion_preview(self, table: str, name: str, scan: _AssetReferenceScan) -> AssetDeletionPreview:
         by_episode: Counter[int] = Counter()
         for episode_dir, count in scan.episode_references.items():
             episode = self.filename_episode(episode_dir)
             if episode is not None:
                 by_episode[episode] += count
         return AssetDeletionPreview(
-            table=spec.bucket_key,
-            name=ref,
+            table=table,
+            name=name,
             references=scan.references,
             episodes=tuple(
                 AssetEpisodeReferences(episode=episode, references=count)
@@ -528,13 +516,30 @@ class ProjectAssetOperations(ProjectScriptStore):
         """
         scan = _AssetReferenceScan()
         for filename in script_files:
-            script, _migrated = self._read_script_unlocked(project_name, filename)
+            script = self._read_script_unlocked(project_name, filename)
             before = copy.deepcopy(script)
             changes = rewrite_payload_references(script, asset_type, old_name, new_name)
             if changes:
                 scan.scripts.append((filename, script, before))
                 scan.episode_references[Path(filename).stem] += changes
         return scan
+
+    def _write_changed_scripts(self, project_name: str, changed_scripts: Sequence[tuple[str, dict, dict]]) -> None:
+        for filename, script, before in changed_scripts:
+            self._write_script_unlocked(project_name, script, filename, before=before)
+
+    def _validate_asset_rewrite(self, project: dict, mutated: dict, old_name: str, new_name: str) -> None:
+        """资产改名与合并只拒绝改写后新增的结构错误。"""
+        from lib.project.data_validator import DataValidator
+
+        if self._requires_unique_asset_namespace(mutated):
+            ensure_project_asset_namespace(mutated)
+        validator = DataValidator(str(self.projects_dir))
+        before_errors = _rename_agnostic_errors(validator.validate_project_payload(project), old_name, new_name)
+        after_errors = _rename_agnostic_errors(validator.validate_project_payload(mutated), old_name, new_name)
+        new_errors = {after_errors[fingerprint] for fingerprint in after_errors.keys() - before_errors.keys()}
+        if new_errors:
+            raise ValueError("project.json 结构校验失败: " + "; ".join(sorted(new_errors)))
 
     def rename_asset(
         self, project_name: str, table: str, old_name: str, new_name: str, *, dry_run: bool = False
@@ -563,7 +568,6 @@ class ProjectAssetOperations(ProjectScriptStore):
             plan_derivative_sheet_relocation,
             rewrite_derivative_sheet_paths,
         )
-        from lib.project.data_validator import DataValidator
 
         asset_type = resolve_asset_type(table)
         spec = ASSET_SPECS[asset_type]
@@ -575,18 +579,17 @@ class ProjectAssetOperations(ProjectScriptStore):
         with self._script_cascade_locks(project_name) as script_files:
             project = self._read_project_raw_unlocked(project_name)
             bucket = project.get(spec.bucket_key)
-            from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifest
+            from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactManifest, ProjectArtifactManifestAdapter
 
             manifest_adapter = self._artifact_manifest_adapter(project_dir)
 
             def _plan_manifest_rekey(
+                adapter: ProjectArtifactManifestAdapter,
                 source_name: str,
                 target_name: str,
                 source_sheet: object,
                 target_sheet: object,
             ):
-                if manifest_adapter is None:
-                    return None
                 path_rewrites = (
                     {source_sheet: target_sheet}
                     if isinstance(source_sheet, str)
@@ -596,7 +599,7 @@ class ProjectAssetOperations(ProjectScriptStore):
                     and source_sheet != target_sheet
                     else {}
                 )
-                return ArtifactManifest(manifest_adapter).plan_entry_rekey(
+                return ArtifactManifest(adapter).plan_entry_rekey(
                     ArtifactKey.asset_sheet(asset_type, source_name),
                     ArtifactKey.asset_sheet(asset_type, target_name),
                     artifact_path_rewrites=path_rewrites,
@@ -605,25 +608,23 @@ class ProjectAssetOperations(ProjectScriptStore):
             old_key = resolve_asset_key(bucket, old_name)
             if old_key is None:
                 completed_key = resolve_asset_key(bucket, new_clean)
-                if completed_key is not None:
+                if completed_key is not None and manifest_adapter is not None:
                     completed_entry = bucket.get(completed_key) if isinstance(bucket, dict) else None
-                    source_claim = (
-                        manifest_adapter.get_entry(ArtifactKey.asset_sheet(asset_type, normalize_asset_name(old_name)))
-                        if manifest_adapter is not None
-                        else None
+                    source_claim = manifest_adapter.get_entry(
+                        ArtifactKey.asset_sheet(asset_type, normalize_asset_name(old_name))
                     )
                     target_sheet = (
                         completed_entry.get(spec.sheet_field) if isinstance(completed_entry, Mapping) else None
                     )
                     if source_claim is not None and isinstance(target_sheet, str) and target_sheet:
                         recovery_plan = _plan_manifest_rekey(
+                            manifest_adapter,
                             normalize_asset_name(old_name),
                             completed_key,
                             source_claim.artifact_path,
                             target_sheet,
                         )
                         if not dry_run:
-                            assert recovery_plan is not None
                             recovery_plan.commit()
                         return AssetRenameReport(
                             table=table,
@@ -670,8 +671,6 @@ class ProjectAssetOperations(ProjectScriptStore):
             )
 
             mutated = copy.deepcopy(project)
-            validator = DataValidator(str(self.projects_dir))
-            before_errors = _rename_agnostic_errors(validator.validate_project_payload(mutated), old_key, new_clean)
             entry = rekey_equivalent_entries(mutated[spec.bucket_key], old_key, new_clean)
             if isinstance(entry, dict):
                 bind_original_image_paths(project_dir, spec, old_key, entry)
@@ -681,12 +680,7 @@ class ProjectAssetOperations(ProjectScriptStore):
                 rewrite_derivative_sheet_paths(
                     entry, asset_type=asset_type, old_owner=old_key, new_owner=new_clean, renames=derivative_renames
                 )
-            if self._requires_unique_asset_namespace(mutated):
-                ensure_project_asset_namespace(mutated)
-            after_errors = _rename_agnostic_errors(validator.validate_project_payload(mutated), old_key, new_clean)
-            new_errors = {after_errors[fingerprint] for fingerprint in after_errors.keys() - before_errors.keys()}
-            if new_errors:
-                raise ValueError("project.json 结构校验失败: " + "; ".join(sorted(new_errors)))
+            self._validate_asset_rewrite(project, mutated, old_key, new_clean)
 
             manifest_rekey_plan = None
             if manifest_adapter is not None:
@@ -695,7 +689,7 @@ class ProjectAssetOperations(ProjectScriptStore):
                     source_asset_entry.get(spec.sheet_field) if isinstance(source_asset_entry, Mapping) else None
                 )
                 new_sheet = entry.get(spec.sheet_field) if isinstance(entry, Mapping) else None
-                manifest_rekey_plan = _plan_manifest_rekey(old_key, new_clean, old_sheet, new_sheet)
+                manifest_rekey_plan = _plan_manifest_rekey(manifest_adapter, old_key, new_clean, old_sheet, new_sheet)
 
             report = AssetRenameReport(
                 table=table,
@@ -709,14 +703,7 @@ class ProjectAssetOperations(ProjectScriptStore):
             if dry_run:
                 return report
 
-            for filename, script, before in changed_scripts:
-                self._write_script_unlocked(
-                    project_name,
-                    script,
-                    filename,
-                    sync_project=False,
-                    before=before,
-                )
+            self._write_changed_scripts(project_name, changed_scripts)
             self._rename_grid_references(
                 project_dir, asset_type, ((old_key, new_clean),), moves=(*moves, *derivatives.moves)
             )
@@ -838,12 +825,9 @@ class ProjectAssetOperations(ProjectScriptStore):
             old_reference = derivative_reference(base_key, old_key)
             new_reference = derivative_reference(base_key, new_clean)
 
-            changed_scripts: list[tuple[str, dict, dict]] = []
-            for filename in script_files:
-                script, _migrated = self._read_script_unlocked(project_name, filename)
-                before = copy.deepcopy(script)
-                if rewrite_payload_references(script, asset_type, old_reference, new_reference):
-                    changed_scripts.append((filename, script, before))
+            changed_scripts = self._scan_asset_references(
+                project_name, script_files, asset_type, old_reference, new_reference
+            ).scripts
             relocation = plan_derivative_sheet_relocation(
                 project_dir,
                 asset_type=asset_type,
@@ -858,14 +842,7 @@ class ProjectAssetOperations(ProjectScriptStore):
                 entry, asset_type=asset_type, old_owner=base_key, new_owner=base_key, renames=((old_key, new_clean),)
             )
 
-            for filename, script, before in changed_scripts:
-                self._write_script_unlocked(
-                    project_name,
-                    script,
-                    filename,
-                    sync_project=False,
-                    before=before,
-                )
+            self._write_changed_scripts(project_name, changed_scripts)
             self._rename_grid_references(
                 project_dir, asset_type, ((old_reference, new_reference),), moves=relocation.moves
             )
@@ -929,7 +906,6 @@ class ProjectAssetOperations(ProjectScriptStore):
             storyboard_grid_ids,
             storyboard_reference_identities,
         )
-        from lib.project.data_validator import DataValidator
 
         asset_type = resolve_asset_type(table)
         if asset_type not in MERGEABLE_ASSET_TYPES:
@@ -980,7 +956,7 @@ class ProjectAssetOperations(ProjectScriptStore):
                     storyboard_identities[new_reference] = storyboard_identities[old_reference]
             changed_scripts: list[tuple[str, dict, dict]] = []
             for filename in script_files:
-                script, _migrated = self._read_script_unlocked(project_name, filename)
+                script = self._read_script_unlocked(project_name, filename)
                 before = copy.deepcopy(script)
                 changes = merge_payload_references(
                     script, asset_type, source, target, as_derivative=as_derivative, derivatives=derivative_plan
@@ -1026,8 +1002,6 @@ class ProjectAssetOperations(ProjectScriptStore):
             )
 
             mutated = copy.deepcopy(project)
-            validator = DataValidator(str(self.projects_dir))
-            before_errors = _rename_agnostic_errors(validator.validate_project_payload(mutated), target, target)
             merged_bucket = mutated[spec.bucket_key]
             discarded = merged_bucket.pop(source)
             kept = merged_bucket[target]
@@ -1053,12 +1027,7 @@ class ProjectAssetOperations(ProjectScriptStore):
                 rewrite_derivative_sheet_paths(
                     kept, asset_type=asset_type, old_owner=source, new_owner=target, renames=moved_pairs
                 )
-            if self._requires_unique_asset_namespace(mutated):
-                ensure_project_asset_namespace(mutated)
-            after_errors = _rename_agnostic_errors(validator.validate_project_payload(mutated), target, target)
-            new_errors = {after_errors[fingerprint] for fingerprint in after_errors.keys() - before_errors.keys()}
-            if new_errors:
-                raise ValueError("project.json 结构校验失败: " + "; ".join(sorted(new_errors)))
+            self._validate_asset_rewrite(project, mutated, target, target)
 
             report = AssetMergeReport(
                 table=table,
@@ -1078,8 +1047,7 @@ class ProjectAssetOperations(ProjectScriptStore):
                 return report
 
             state_before = asset_trash.state_before(project_dir)
-            for filename, script, before in changed_scripts:
-                self._write_script_unlocked(project_name, script, filename, sync_project=False, before=before)
+            self._write_changed_scripts(project_name, changed_scripts)
             self._rename_grid_references(
                 project_dir,
                 asset_type,

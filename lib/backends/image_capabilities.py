@@ -120,14 +120,12 @@ def builtin_image_snapshot_from_view(
 ) -> CapabilitySnapshot:
     spec = _builtin_image_spec(provider_id, model_id, endpoint)
     description = describe_image_endpoint(spec.registry_backend)
-    entry = view.entry if view else None
     facts: ImageFacts | dict[str, object] | None
-    if entry is not None and isinstance(entry.facts, ImageFacts):
-        facts = entry.facts
-        if view is not None:
-            base = view.base_model or view.model
-            if tuple(base.resolutions) != entry.facts.resolutions:
-                facts = replace(entry.facts, resolutions=tuple(base.resolutions))
+    if view is not None and view.entry is not None and isinstance(view.entry.facts, ImageFacts):
+        facts = view.entry.facts
+        base = view.base_model or view.model
+        if tuple(base.resolutions) != facts.resolutions:
+            facts = replace(facts, resolutions=tuple(base.resolutions))
     elif view is None and base_model is not None:
         facts = {
             "text_to_image": "text_to_image" in base_model.capabilities,

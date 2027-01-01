@@ -1,5 +1,16 @@
 """Validation and archive diagnostic messages (English)."""
 
+_MISMATCH_KNOWN = (
+    "Script skeleton does not match the project generation mode: the mode is {route}, which requires the "
+    "{expected} ({expected_noun}) skeleton, but this script uses {actual} ({actual_noun}). "
+    "The script can still be viewed, edited and exported."
+)
+_MISMATCH_NONE = (
+    "Script skeleton does not match the project generation mode: the mode is {route}, which requires the "
+    "{expected} ({expected_noun}) skeleton, but this script has no skeleton array at all. "
+    "The script can still be viewed, edited and exported."
+)
+
 MESSAGES = {
     "val_literal": "{text}",
     "val_missing_field": "Missing required field: {field}",
@@ -12,7 +23,6 @@ MESSAGES = {
     "val_field_must_be_string": "{field} must be a string",
     "val_field_must_be_string_typed": "{field} must be a string, got {actual}",
     "val_field_must_be_array": "{field} must be an array",
-    "val_field_must_be_nonempty_array": "{field} must be a non-empty array",
     "val_field_must_be_nonempty_string": "{field} must be a non-empty string",
     "val_field_must_be_object": "{field} must be an object",
     "val_field_invalid": "{field} is invalid: {detail}",
@@ -73,14 +83,7 @@ MESSAGES = {
     "val_refs_unregistered": "{prefix}: {field} references {asset_type} entries missing from project.json: {names}",
     "val_missing_defaults_empty_array": "{prefix}: {field} is missing, defaulting to an empty array",
     "val_id_format": "{prefix}: invalid {field} format '{value}', expected E{{n}}S{{nn}}",
-    "val_missing_duration_default": "{prefix}: duration_seconds is missing, defaulting to {default}",
     "val_duration_invalid": "{prefix}: invalid duration_seconds '{value}', must be a positive integer",
-    "val_utterance_must_be_object": "{prefix} must be an object",
-    "val_utterance_kind_invalid": "{prefix} kind must be dialogue or voiceover",
-    "val_utterance_text_invalid": "{prefix} text must be a non-empty string",
-    "val_utterance_speaker_type": "{prefix} speaker must be a string or null",
-    "val_utterance_dialogue_speaker": "{prefix} dialogue must carry a non-empty speaker",
-    "val_utterance_voiceover_speaker": "{prefix} voiceover must not carry a speaker",
     "val_unit_speech_overflow": "Speech in {prefix} takes an estimated {spoken:.1f}s, longer than the {duration}s shot.",
     "val_scene_speech_overflow": (
         "{prefix}: estimated speech runs {spoken:.1f}s, exceeding the {duration}s scene duration by more than "
@@ -88,44 +91,22 @@ MESSAGES = {
         "(informational only, saving is not blocked)"
     ),
     "val_shot_duration_missing_zero": "{prefix}: duration_seconds is missing, counted as 0 toward the total",
-    "val_shot_duration_out_of_range": (
-        "{prefix}: invalid duration_seconds '{value}', reference_video mode requires an integer "
-        "between {low} and {high}"
-    ),
     "val_shot_missing_voiceover_text": (
         "{prefix}: missing required field voiceover_text (voiceover copy, may be an empty string)"
     ),
     "val_unit_id_missing": "{prefix}: unit_id is missing",
-    "val_unit_id_missing_required": "{prefix}: missing required field unit_id",
     "val_unit_id_duplicate": "{prefix}: duplicate unit_id '{value}'",
     "val_video_units_missing": "The reference_video script is missing the video_units array",
-    "val_unit_duration_range": "{prefix}: duration_seconds must be an integer between {low} and {high}",
     "val_skeleton_noun_segments": "segments",
     "val_skeleton_noun_scenes": "scenes",
     "val_skeleton_noun_shots": "shots",
     "val_skeleton_noun_video_units": "video units",
     "val_route_reference_video": "reference-to-video (reference_video)",
     "val_route_storyboard": "storyboard-to-video (storyboard)",
-    "val_skeleton_mismatch_reference_known": (
-        "Script skeleton does not match the project generation mode: the mode is {route}, which requires the "
-        "{expected} ({expected_noun}) skeleton, but this script uses {actual} ({actual_noun}). "
-        "The script can still be viewed, edited and exported."
-    ),
-    "val_skeleton_mismatch_reference_none": (
-        "Script skeleton does not match the project generation mode: the mode is {route}, which requires the "
-        "{expected} ({expected_noun}) skeleton, but this script has no skeleton array at all. "
-        "The script can still be viewed, edited and exported."
-    ),
-    "val_skeleton_mismatch_storyboard_known": (
-        "Script skeleton does not match the project generation mode: the mode is {route}, which requires the "
-        "{expected} ({expected_noun}) skeleton, but this script uses {actual} ({actual_noun}). "
-        "The script can still be viewed, edited and exported."
-    ),
-    "val_skeleton_mismatch_storyboard_none": (
-        "Script skeleton does not match the project generation mode: the mode is {route}, which requires the "
-        "{expected} ({expected_noun}) skeleton, but this script has no skeleton array at all. "
-        "The script can still be viewed, edited and exported."
-    ),
+    "val_skeleton_mismatch_reference_known": _MISMATCH_KNOWN,
+    "val_skeleton_mismatch_reference_none": _MISMATCH_NONE,
+    "val_skeleton_mismatch_storyboard_known": _MISMATCH_KNOWN,
+    "val_skeleton_mismatch_storyboard_none": _MISMATCH_NONE,
     "val_unit_duration_clamped": (
         "unit {unit_id} duration {target}s is outside the sensible {low}-{high}s range; clamped to {clamped}s"
     ),
@@ -442,34 +423,4 @@ MESSAGES = {
     "val_market_cli_check_failed": "Market source check failed with {count} issue(s)",
     "val_market_cli_generate_written": "Wrote {path} ({count} entries)",
     "val_market_cli_generate_failed": "Cannot generate the index: {count} issue(s)",
-    "draft_schema_narration_dialogue_forbidden": "narration segments must not contain dialogue; retell character speech in the narration text",
-    "draft_schema_dialogue_speaker_required": "dialogue utterances must have a non-empty speaker",
-    "draft_schema_voiceover_speaker_forbidden": "voiceover utterances must not have a speaker",
-    "draft_schema_empty_video_unit_replan": "empty video units require needs_replan=true and duration_seconds=0",
-    "draft_schema_non_empty_video_unit_duration": "non-empty video units require a positive integer duration_seconds",
-    "draft_schema_missing": "required field is missing",
-    "draft_schema_extra_forbidden": "this field is not supported",
-    "draft_schema_literal_error": "must be one of: {expected}",
-    "draft_schema_less_than_equal": "must be at most {le}",
-    "draft_schema_greater_than_equal": "must be at least {ge}",
-    "draft_schema_less_than": "must be less than {lt}",
-    "draft_schema_greater_than": "must be greater than {gt}",
-    "draft_schema_string_too_short": "minimum length is {min_length}",
-    "draft_schema_string_too_long": "maximum length is {max_length}",
-    "draft_schema_too_short": "minimum number of items is {min_length}",
-    "draft_schema_too_long": "maximum number of items is {max_length}",
-    "draft_schema_string_pattern_mismatch": "must match the pattern {pattern}",
-    "draft_schema_string_type": "must be a string",
-    "draft_schema_int_type": "must be an integer",
-    "draft_schema_int_parsing": "must be an integer",
-    "draft_schema_int_from_float": "must be an integer",
-    "draft_schema_bool_type": "must be a boolean",
-    "draft_schema_bool_parsing": "must be a boolean",
-    "draft_schema_list_type": "must be an array",
-    "draft_schema_model_type": "must be an object",
-    "draft_schema_dict_type": "must be an object",
-    "draft_schema_non_empty_list": "must be a non-empty array",
-    "draft_schema_prompt_authoring_unreadable": "cannot be read as a prompt authoring result",
-    "draft_schema_with_value": "{reason} (current value: {value})",
-    "draft_schema_choice_separator": ", ",
 }

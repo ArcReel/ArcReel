@@ -48,6 +48,25 @@ import type {
   UsageSummaryQuery,
 } from "./types";
 
+function usagePath(endpoint: "records" | "sessions", query: UsageRecordsQuery | UsageSessionsQuery): string {
+  const records: UsageRecordsQuery | null = endpoint === "records" ? query : null;
+  const params = new URLSearchParams();
+  if (query.projectName !== undefined) params.append("project_name", query.projectName);
+  if (records?.scopeKind) params.append("scope_kind", records.scopeKind);
+  if (query.providers?.length) params.append("provider", query.providers.join(","));
+  if (query.models?.length) params.append("model", query.models.join(","));
+  if (records?.mediaTypes?.length) params.append("media_type", records.mediaTypes.join(","));
+  if (records?.statuses?.length) params.append("status", records.statuses.join(","));
+  if (records?.segmentIds?.length) params.append("segment_id", records.segmentIds.join(","));
+  if (query.since) params.append("since", query.since);
+  if (query.until) params.append("until", query.until);
+  if (query.limit !== undefined) params.append("limit", String(query.limit));
+  if (query.cursor) params.append("cursor", query.cursor);
+  if (records?.view) params.append("view", records.view);
+  const search = params.toString();
+  return `/usage/${endpoint}${search ? "?" + search : ""}`;
+}
+
 export const systemApi = {
   async getSystemConfig(options: { signal?: AbortSignal } = {}): Promise<GetSystemConfigResponse> {
     return apiTransport.request("/system/config", { signal: options.signal });
@@ -187,41 +206,14 @@ export const systemApi = {
     query: UsageRecordsQuery = {},
     options: { signal?: AbortSignal } = {}
   ): Promise<UsageRecordPage> {
-    const params = new URLSearchParams();
-    if (query.projectName !== undefined) params.append("project_name", query.projectName);
-    if (query.scopeKind) params.append("scope_kind", query.scopeKind);
-    if (query.providers?.length) params.append("provider", query.providers.join(","));
-    if (query.models?.length) params.append("model", query.models.join(","));
-    if (query.mediaTypes?.length) params.append("media_type", query.mediaTypes.join(","));
-    if (query.statuses?.length) params.append("status", query.statuses.join(","));
-    if (query.segmentIds?.length) params.append("segment_id", query.segmentIds.join(","));
-    if (query.since) params.append("since", query.since);
-    if (query.until) params.append("until", query.until);
-    if (query.limit !== undefined) params.append("limit", String(query.limit));
-    if (query.cursor) params.append("cursor", query.cursor);
-    if (query.view) params.append("view", query.view);
-    const search = params.toString();
-    return apiTransport.request(`/usage/records${search ? "?" + search : ""}`, {
-      signal: options.signal,
-    });
+    return apiTransport.request(usagePath("records", query), { signal: options.signal });
   },
 
   async getUsageSessions(
     query: UsageSessionsQuery = {},
     options: { signal?: AbortSignal } = {}
   ): Promise<UsageAgentSessionPage> {
-    const params = new URLSearchParams();
-    if (query.projectName !== undefined) params.append("project_name", query.projectName);
-    if (query.providers?.length) params.append("provider", query.providers.join(","));
-    if (query.models?.length) params.append("model", query.models.join(","));
-    if (query.since) params.append("since", query.since);
-    if (query.until) params.append("until", query.until);
-    if (query.limit !== undefined) params.append("limit", String(query.limit));
-    if (query.cursor) params.append("cursor", query.cursor);
-    const search = params.toString();
-    return apiTransport.request(`/usage/sessions${search ? "?" + search : ""}`, {
-      signal: options.signal,
-    });
+    return apiTransport.request(usagePath("sessions", query), { signal: options.signal });
   },
 
   async getUsageSession(

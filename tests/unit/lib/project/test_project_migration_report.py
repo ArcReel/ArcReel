@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from lib.project.project_migration_report import (
     MIGRATION_REPORT_FILENAME,
     ArtifactBackfillOutcome,
@@ -152,11 +154,12 @@ def test_adding_nothing_writes_nothing(tmp_path: Path) -> None:
     assert not (tmp_path / MIGRATION_REPORT_FILENAME).exists()
 
 
-def test_media_of_a_unit_that_needs_replanning_is_left_out_of_the_report(tmp_path: Path) -> None:
+@pytest.mark.parametrize("binding", ["episode_1.json", "scripts/episode_1.json"])
+def test_media_of_a_unit_that_needs_replanning_is_left_out_of_the_report(tmp_path: Path, binding: str) -> None:
     """需要重新规划的条目在界面上另有标记，它的产物不进「未能带入」，不论哪条路径写报告。"""
     (tmp_path / "scripts").mkdir()
     (tmp_path / "project.json").write_text(
-        json.dumps({"episodes": [{"episode": 1, "script_file": "scripts/episode_1.json"}]}), encoding="utf-8"
+        json.dumps({"episodes": [{"episode": 1, "script_file": binding}]}), encoding="utf-8"
     )
     (tmp_path / "scripts" / "episode_1.json").write_text(
         json.dumps(

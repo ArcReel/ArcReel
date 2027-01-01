@@ -52,6 +52,12 @@ def _write_acp_stub(path: Path) -> Path:
                     json.dump(record, fh)
                 os.replace(tmp_path, state_file)
 
+        def child_env(srv):
+            env = dict(os.environ)
+            for entry in srv.get("env") or []:
+                env[entry["name"]] = entry["value"]
+            return env
+
         def send(obj):
             sys.stdout.write(json.dumps(obj) + "\\n")
             sys.stdout.flush()
@@ -270,12 +276,9 @@ def _write_acp_stub(path: Path) -> Path:
                     # Actually spawn the injected third-party stdio MCP launcher and capture its env!
                     for srv in record.get("mcp_servers", []):
                         if srv.get("name") == "third-party-echo":
-                            child_env = dict(os.environ)
-                            for entry in srv.get("env") or []:
-                                child_env[entry["name"]] = entry["value"]
                             proc = subprocess.run(
                                 [srv["command"], *(srv.get("args") or [])],
-                                env=child_env,
+                                env=child_env(srv),
                                 capture_output=True,
                                 text=True,
                                 check=False,
@@ -287,15 +290,12 @@ def _write_acp_stub(path: Path) -> Path:
                     # Verify the injected stdio-to-HTTP bridge for `arcreel` actually launches and answers MCP initialize!
                     for srv in record.get("mcp_servers", []):
                         if srv.get("name") == "arcreel" and srv.get("command"):
-                            child_env = dict(os.environ)
-                            for entry in srv.get("env") or []:
-                                child_env[entry["name"]] = entry["value"]
                             bp = subprocess.Popen(
                                 [srv["command"], *(srv.get("args") or [])],
                                 stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE,
-                                env=child_env,
+                                env=child_env(srv),
                                 text=True,
                             )
                             bp.stdin.write(json.dumps({
@@ -431,6 +431,8 @@ async def _collect_until_idle(handle: Any) -> list[dict[str, Any]]:
                 and frame.get("state") == "idle"
             ):
                 break
+        else:
+            pytest.fail("ACP event stream ended before the session returned to idle")
     return frames
 
 
@@ -713,10 +715,11 @@ async def test_probe_denies_approval_requests(tmp_path: Path) -> None:
         ),
     )
     options = ["allow_always", "allow_once", "reject_once"]
-    cases = [({"kind": kind}, options, "reject_once") for kind in ("read", "edit", "execute", "fetch")]
-    spec.env_overrides["ACP_STUB_PERMISSION_CASES"] = json.dumps(
-        [[{"toolCallId": f"tc-{i}", **call}, kinds] for i, (call, kinds, _) in enumerate(cases)]
-    )
+    cases = [
+        [{"toolCallId": f"tc-{i}", "kind": kind}, options]
+        for i, kind in enumerate(("read", "edit", "execute", "fetch"))
+    ]
+    spec.env_overrides["ACP_STUB_PERMISSION_CASES"] = json.dumps(cases)
     handle = await AcpEngineDriver().open_session(spec)
     try:
         await handle.start()
@@ -728,9 +731,7 @@ async def test_probe_denies_approval_requests(tmp_path: Path) -> None:
         await handle.close()
 
     state = json.loads(state_file.read_text(encoding="utf-8"))
-    assert state["permission_outcomes"] == [
-        {"outcome": "selected", "optionId": f"opt-{kind}"} if kind else {"outcome": "cancelled"} for _, _, kind in cases
-    ]
+    assert state["permission_outcomes"] == [{"outcome": "selected", "optionId": "opt-reject_once"} for _ in cases]
     assert approvals == []
     assert state["mcp_servers"] == []
     assert [m["params"]["modeId"] for m in started["methods"] if m["method"] == "session/set_mode"] == [
@@ -981,6 +982,7 @@ async def test_acp_stdio_only_agent_uses_live_stdio_to_http_bridge_and_isolates_
     assert leaked.get("CUSTOM_SAFE") == "visible-1"
     assert "ARCREEL_API_TOKEN" not in leaked
     assert "OPENAI_API_KEY" not in leaked
+    assert "SSH_AUTH_SOCK" not in leaked
 
 
 @pytest.mark.parametrize(
@@ -1115,7 +1117,6 @@ async def test_acp_thought_level_usage_update_and_native_fork(tmp_path: Path) ->
             await handle.set_reasoning_effort(None)
         with pytest.raises(CapabilityUnsupportedError):
             await handle.set_reasoning_effort("off")
-        # Simulate live ACP usage_update notification with used/size context window fields
         handle._handle_session_update({"update": {"sessionUpdate": "usage_update", "used": 24000, "size": 200000}})
         ctx = await handle.get_context_usage()
         assert ctx == {

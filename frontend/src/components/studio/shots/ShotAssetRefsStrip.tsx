@@ -21,15 +21,14 @@ export function ShotAssetRefsStrip({ kind, value, patch, disabled, children }: {
   const fingerprint = useProjectsStore((s) => s.getAssetFingerprint);
   const [query, setQuery] = useState("");
   const [raw, setRaw] = useState(false);
-  const groups = shotAssetFields(kind).map(({ key, label }) => {
-    const type = key === "scenes" ? "scene" : key === "props" ? "prop" : key === "products_in_shot" ? "product" : "character";
+  const groups = shotAssetFields(kind).map(({ key, label, type }) => {
     const options = type === "character" ? characterReferenceForms(project?.characters).map((form) => ({
-      name: form.name, id: form.name, path: form.asset.character_sheet,
+      name: form.name, path: form.asset.character_sheet,
     })) : type === "scene" ? sceneReferenceForms(project?.scenes).map((form) => ({
-      name: form.name, id: form.name, path: form.asset.scene_sheet,
+      name: form.name, path: form.asset.scene_sheet,
     }))
-      : type === "prop" ? Object.entries(project?.props ?? {}).map(([name, row]) => ({ name, id: name, path: row.prop_sheet }))
-      : Object.entries(project?.products ?? {}).map(([name, row]) => ({ name, id: name, path: row.product_sheet }));
+      : type === "prop" ? Object.entries(project?.props ?? {}).map(([name, row]) => ({ name, path: row.prop_sheet }))
+      : Object.entries(project?.products ?? {}).map(([name, row]) => ({ name, path: row.product_sheet }));
     return { key, label, type, options, names: (value[key] as string[] | undefined) ?? [] } as const;
   });
   const totalLinked = groups.reduce((sum, g) => sum + g.names.length, 0);
@@ -69,7 +68,7 @@ export function ShotAssetRefsStrip({ kind, value, patch, disabled, children }: {
           const asset = options.find((option) => normalizeAssetName(name) === normalizeAssetName(option.name));
           return <button key={key + name} type="button"
             className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-border/50 bg-background/85 pr-2.5 pl-1.5 text-xs transition-colors hover:border-border hover:bg-accent"
-            onClick={() => openFocus({ kind: "asset", asset_type: type, asset_id: asset?.id ?? name })}>
+            onClick={() => openFocus({ kind: "asset", asset_type: type, asset_id: asset?.name ?? name })}>
             {asset?.path ? (
               <img alt="" className="size-5 rounded-full object-cover" src={API.getFileUrl(location.project, asset.path, fingerprint(asset.path), { width: 160 })} />
             ) : (

@@ -1,3 +1,4 @@
+import { galleryColumns, masonry, skeletonTiles } from "../materials/gallery-layout";
 import { useProjectsStore } from "@/stores/projects-store";
 import { aspectValue, previewAspect } from "@/utils/preview-aspect";
 import { useGlobalShellClass, useTopBarChrome, useWindowChrome } from "@/desktop/host";
@@ -364,8 +365,6 @@ export function LibraryGridSkeleton({ type }: { type: AssetSheetType | "all" }) 
   </div>;
 }
 
-const MATERIAL_SKELETON_RATIOS = [16 / 9, 3 / 4, 1, 4 / 3, 9 / 16, 4 / 3, 16 / 9, 1, 3 / 4, 16 / 9, 1, 4 / 3];
-
 function MaterialMasonrySkeleton() {
   const grid = useRef<HTMLDivElement>(null);
   const [count, setCount] = useState(5);
@@ -373,9 +372,8 @@ function MaterialMasonrySkeleton() {
     const node = grid.current;
     if (!node) return;
     const width = node.clientWidth;
-    if (width > 0) setCount(width >= 1280 ? 5 : width >= 980 ? 4 : width >= 680 ? 3 : width >= 420 ? 2 : 1);
+    if (width > 0) setCount(galleryColumns(width));
   }, []);
-  const columns = Array.from({ length: count }, (_, i) => ({ index: i + 1, height: 0, relative: 0, fixed: 0 }));
   return (
     <div
       ref={grid}
@@ -383,25 +381,13 @@ function MaterialMasonrySkeleton() {
       className="grid items-start gap-x-3.5"
       style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}
     >
-      {MATERIAL_SKELETON_RATIOS.map((ratio, index) => {
-        const column = columns.reduce((a, b) => (a.height <= b.height ? a : b));
-        const style: CSSProperties = {
-          gridColumn: column.index,
-          gridRow: 1,
-          marginTop: `calc(${column.relative * 100}% + ${column.fixed}rem)`,
-          aspectRatio: ratio,
-        };
-        column.height += 1 / ratio;
-        column.relative += 1 / ratio;
-        column.fixed += 0.875;
-        return (
-          <div
-            key={index}
-            style={style}
-            className="w-full rounded-2xl bg-foreground/[0.06] sg-skeleton-delayed sg-skeleton-pulse dark:bg-white/[0.05]"
-          />
-        );
-      })}
+      {masonry(skeletonTiles, count).map(({ tile, style }) => (
+        <div
+          key={tile.skeleton}
+          style={style}
+          className="w-full rounded-2xl bg-foreground/[0.06] sg-skeleton-delayed sg-skeleton-pulse dark:bg-white/[0.05]"
+        />
+      ))}
     </div>
   );
 }

@@ -181,7 +181,7 @@ def _scan(roots: list[tuple[Path, str]], *, claude: bool = False) -> list[Row]:
 
     def visit(directory: Path, prefix: str, depth: int) -> None:
         nonlocal remaining, budget
-        if remaining <= 0 or budget <= 0 or depth > 8:
+        if budget <= 0 or depth > 8:
             return
         try:
             real = directory.resolve(strict=True)
@@ -201,7 +201,7 @@ def _scan(roots: list[tuple[Path, str]], *, claude: bool = False) -> list[Row]:
                 name = directory.name if claude else _text(meta.get("name")) or directory.name
                 rows.append(_engine_row(prefix + name, meta))
                 return
-            if claude and depth:
+            if remaining <= 0 or (claude and depth):
                 return
             children = sorted(islice(directory.iterdir(), remaining))
             remaining -= len(children)
@@ -225,16 +225,16 @@ async def _native(
     kind = agent.engine_kind
     shared = home / ".agents/skills"
     if kind == "claude_code":
-        config = await asyncio.to_thread(claude_code._session_config_dir, agent, binding, data_root)
+        config = await asyncio.to_thread(claude_code.CLAUDE_STATE.session_dir, binding or agent, data_root)
         roots, disabled = await asyncio.to_thread(_claude_roots, config or home / ".claude", project)
         return await asyncio.to_thread(_scan, roots, claude=True), disabled
     if kind == "codex":
-        state = await asyncio.to_thread(codex._session_codex_home, agent, binding, data_root)
+        state = await asyncio.to_thread(codex.CODEX_STATE.session_dir, binding or agent, data_root)
         try:
             binary = await asyncio.to_thread(
                 codex._require_codex_cli_path, agent.cli_path or cli_path, data_root=data_root
             )
-            env = await asyncio.to_thread(codex._codex_env, state)
+            env = await asyncio.to_thread(codex.CODEX_STATE.env, state)
             result = await codex.list_codex_skills(binary, env, project, fresh)
             data = result.get("data")
             if isinstance(data, list) and data:
@@ -325,9 +325,8 @@ class SkillDiscovery:
                 elif name == "compact" or (name not in skills_by_name and name not in hidden):
                     commands_by_name.setdefault(name, row)
 
-            for name, skill in skills_by_name.items():
-                if name == "compact" or name in commands_by_name:
-                    skill["trigger"] = f"/skill:{name}"
+            if "compact" in skills_by_name:
+                skills_by_name["compact"]["trigger"] = "/skill:compact"
             result = [*commands_by_name.values(), *skills_by_name.values()]
             self._cache[key] = (time.monotonic() + 25, revision, commands, result)
             if len(self._cache) > 128:

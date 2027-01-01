@@ -5,7 +5,7 @@ import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog
 import { cn } from "cn"
 
 import { Button } from "@/components/ui/button"
-import { useDesktopChromeTop } from "@/desktop/host"
+import { useOverlayChrome } from "./use-overlay-chrome"
 
 function AlertDialog({ ...props }: AlertDialogPrimitive.Root.Props) {
   return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />
@@ -49,10 +49,7 @@ function AlertDialogContent({
   size?: "default" | "sm" | "lg"
 }) {
   const popupRef = React.useRef<HTMLDivElement>(null)
-  const desktopTop = useDesktopChromeTop()
-  const chromeStyle = desktopTop > 0
-    ? { "--desktop-chrome-top": `${desktopTop}px` } as React.CSSProperties
-    : undefined
+  const chromeStyle = useOverlayChrome()
   return (
     <AlertDialogPortal>
       <AlertDialogOverlay />

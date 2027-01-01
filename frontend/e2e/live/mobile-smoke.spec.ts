@@ -1,4 +1,6 @@
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { seedEditProject } from "./edit-project.ts";
+import { buildSilentWavBuffer } from "./wav.ts";
 import { expect, test } from "./live-fixture.ts";
 import { post } from "./request.ts";
 
@@ -41,42 +43,14 @@ async function assertCleanMobileFrame(page: Page, expectFullStage = false) {
 }
 
 function musicFile() {
-  const rate = 8000;
-  const dataSize = rate * 2;
-  const buffer = Buffer.alloc(44 + dataSize);
-  buffer.write("RIFF", 0);
-  buffer.writeUInt32LE(36 + dataSize, 4);
-  buffer.write("WAVEfmt ", 8);
-  buffer.writeUInt32LE(16, 16);
-  buffer.writeUInt16LE(1, 20);
-  buffer.writeUInt16LE(1, 22);
-  buffer.writeUInt32LE(rate, 24);
-  buffer.writeUInt32LE(rate * 2, 28);
-  buffer.writeUInt16LE(2, 32);
-  buffer.writeUInt16LE(16, 34);
-  buffer.write("data", 36);
-  buffer.writeUInt32LE(dataSize, 40);
+  const buffer = buildSilentWavBuffer(1000, 8000);
   return { name: "mobile-tone.wav", mimeType: "audio/wav", buffer };
-}
-
-async function seedEditProject(request: APIRequestContext, name: string) {
-  const project = `/api/v1/projects/${name}`;
-  await post(request, "/api/v1/onboarding/seen", {});
-  await post(request, "/api/v1/projects", { name, title: name, content_mode: "narration", generation_mode: "storyboard" });
-  await post(request, `${project}/episodes`, { title: "第 1 集", source_text: "雨停了。" });
-  await post(request, `${project}/episodes/1/blank-script`);
-  const { revision } = await (await request.get(`${project}/scripts/episode_1.json`)).json() as { revision: number };
-  await post(request, `${project}/script-items`, { script_file: "episode_1.json", base_revision: revision, novel_text: "雨停了。" });
-  const created = await post<{ timeline: { id: string } }>(
-    request, `${project}/episodes/1/edit-timelines`, { from: "script", name: "初剪" },
-  );
-  return { project, timelineId: created.timeline.id };
 }
 
 test("手机端核心路径零溢出、舞台全宽且浮层互斥", async ({ page, request }) => {
   await post(request, "/api/v1/onboarding/seen", {});
-  const sample = await post<{ project_name?: string; name?: string }>(request, "/api/v1/onboarding/sample-project", {});
-  const projectName = sample.project_name ?? sample.name ?? "arcreel-sample";
+  const { name: projectName } = await post<{ name: string }>(request, "/api/v1/onboarding/sample-project", {});
+  expect(projectName).toMatch(/\S/);
 
   await page.goto("/app/studio");
   await expect(page.getByTestId("mobile-global-nav")).toBeVisible();
@@ -95,20 +69,21 @@ test("手机端核心路径零溢出、舞台全宽且浮层互斥", async ({ pa
   await expect(page.locator(".sb-card").first()).toBeVisible();
   await assertCleanMobileFrame(page, true);
 
-  await page.getByTestId("mobile-inspector-trigger").tap();
-  await expect(page.getByTestId("studio-inspector")).toBeVisible();
-  await assertCleanMobileFrame(page, true);
-  await page.keyboard.press("Escape");
-
-  await page.getByTestId("mobile-agent-trigger").tap();
-  await expect(page.getByTestId("studio-agent")).toBeVisible();
-  await assertCleanMobileFrame(page, true);
-  await page.keyboard.press("Escape");
-
-  await page.getByTestId("mobile-sidebar-trigger").tap();
-  await expect(page.getByTestId("studio-sidebar-sheet")).toBeVisible();
-  await assertCleanMobileFrame(page, true);
-  await page.keyboard.press("Escape");
+  const panels = [
+    { trigger: "mobile-inspector-trigger", panel: "studio-inspector" },
+    { trigger: "mobile-agent-trigger", panel: "studio-agent" },
+    { trigger: "mobile-sidebar-trigger", panel: "studio-sidebar-sheet" },
+  ];
+  for (const { trigger, panel } of panels) {
+    await page.getByTestId(trigger).tap();
+    await expect(page.getByTestId(panel)).toBeVisible();
+    for (const other of panels) {
+      if (other.panel !== panel) await expect(page.getByTestId(other.panel)).toBeHidden();
+    }
+    await assertCleanMobileFrame(page, true);
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId(panel)).toBeHidden();
+  }
 
   await page.getByTestId("mobile-studio-dock").getByRole("button", { name: /分镜/ }).tap();
   await expect(page.getByTestId("shot-strip")).toBeVisible();
@@ -121,9 +96,9 @@ test("手机端核心路径零溢出、舞台全宽且浮层互斥", async ({ pa
 
 test("手机端剪辑上传音频后切到资产，点击通知自动回到剪辑并展开素材抽屉", async ({ page, request }) => {
   const name = "live-mobile-edit-music-return";
-  const { project, timelineId } = await seedEditProject(request, name);
+  const { project, created } = await seedEditProject(request, name);
 
-  await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${timelineId}`);
+  await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${created.timeline.id}`);
   await expect(page.getByTestId("mobile-bin-trigger")).toBeVisible();
 
   const release = Promise.withResolvers<void>();

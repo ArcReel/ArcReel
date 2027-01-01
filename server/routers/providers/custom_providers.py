@@ -29,6 +29,7 @@ from lib.backends.video_capabilities import projected_video_capabilities, suppor
 from lib.capabilities.override_schema import LEGACY_AUDIO_KEYS, OVERRIDE_KEYS, same_override_value
 from lib.catalog.model_id import has_dot_segment
 from lib.catalog.query import binding_key, find_bound_entry
+from lib.config.model_setting_keys import GLOBAL_MODEL_SETTING_KEYS, PROJECT_MODEL_SETTING_KEYS
 from lib.config.registry import BillingMode, endpoint_to_wire_protocol
 from lib.config.repository import mask_secret
 from lib.config.resolver import VoiceConsistency, derive_voice_consistency
@@ -114,29 +115,6 @@ def _narrow_to_allowlist(overrides: dict[str, object]) -> dict[str, object]:
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/custom-providers", tags=["Custom Providers"])
-
-_BACKEND_SETTING_KEYS = (
-    "default_video_backend",
-    "default_image_backend",
-    "default_image_backend_t2i",
-    "default_image_backend_i2i",
-    "default_audio_backend",
-)
-
-_PROJECT_BACKEND_KEYS = (
-    "video_backend",
-    "audio_backend",
-    "image_provider_t2i",
-    "image_provider_i2i",
-    "default_image_backend",
-)
-
-_GLOBAL_BUCKET_REFERENCE_KEYS = (
-    *_BACKEND_SETTING_KEYS,
-    "default_decision_backend",
-    "default_video_backend_i2v",
-    "default_video_backend_r2v",
-)
 
 
 class ModelInput(BaseModel):
@@ -529,7 +507,7 @@ def _provider_to_response(
 async def _clear_global_provider_refs(
     session: AsyncSession, provider_id: int, model_ids: set[str] | None = None
 ) -> None:
-    """清空全局 settings 中指向该 provider 的悬空引用，只动 _BACKEND_SETTING_KEYS；不提交事务。
+    """清空全局 settings 中指向该 provider 的悬空引用，只动 GLOBAL_MODEL_SETTING_KEYS；不提交事务。
 
     ``model_ids`` 为 None 时清理指向该 provider 任一模型的键（删除供应商），否则只清指向其中
     模型的键（保存时删掉的模型）。
@@ -543,7 +521,7 @@ async def _clear_global_provider_refs(
 
     await SystemSettingRepository(session).lock_audio_group()
     prefix = f"{make_provider_id(provider_id)}/"
-    for key in _BACKEND_SETTING_KEYS:
+    for key in GLOBAL_MODEL_SETTING_KEYS:
         val = await svc.get_setting(key, "")
         if val.startswith(prefix) and (model_ids is None or val[len(prefix) :] in model_ids):
             await svc.set_setting(key, "")
@@ -558,7 +536,7 @@ async def rename_global_model_refs(session: AsyncSession, provider_id: str, old_
 
     svc = ConfigService(session)
     old_ref, new_ref = f"{provider_id}/{old_id}", f"{provider_id}/{new_id}"
-    for key in _GLOBAL_BUCKET_REFERENCE_KEYS:
+    for key in GLOBAL_MODEL_SETTING_KEYS:
         if await svc.get_setting(key, "") == old_ref:
             await svc.set_setting(key, new_ref)
 
@@ -573,15 +551,13 @@ def _mutate_all_projects(mutate: Callable[[ProjectManager, str], object]) -> Non
             logger.warning("同步项目 %s 的模型引用失败，已跳过", proj_name, exc_info=True)
 
 
-def _cleanup_project_refs(prefix: str, setting_keys: tuple[str, ...], model_ids: set[str] | None = None) -> None:
+def _cleanup_project_refs(prefix: str, model_ids: set[str] | None = None) -> None:
     """删除 provider 或其中的模型后，清理所有项目 project.json 中的悬空引用。
 
     ``model_ids`` 为 None 时清理指向该 provider 任一模型的引用（删除供应商），否则只清指向其中模型的引用。
-    ``model_settings`` 里这些模型的条目不受 ``setting_keys`` 约束一律清掉：被删模型的分辨率覆盖已没有用处，
+    ``model_settings`` 里这些模型的条目一律清掉：被删模型的分辨率覆盖已没有用处，
     留着还会被之后同 ID 的新模型接管。
     """
-    if model_ids is not None and not model_ids:
-        return
 
     def _hits(ref: object) -> bool:
         return (
@@ -589,7 +565,7 @@ def _cleanup_project_refs(prefix: str, setting_keys: tuple[str, ...], model_ids:
         )
 
     def _mutate(p: dict) -> None:
-        for key in setting_keys:
+        for key in PROJECT_MODEL_SETTING_KEYS:
             if _hits(p.get(key, "")):
                 p.pop(key, None)
                 if key == TTS_BACKEND_FIELD:
@@ -607,9 +583,7 @@ def _cleanup_project_refs(prefix: str, setting_keys: tuple[str, ...], model_ids:
 async def cleanup_project_model_refs(provider_id: int, model_ids: set[str]) -> None:
     """已提交的模型删除之后，清理项目里指向这些模型的引用（同步文件 I/O，放到线程池）。"""
     if model_ids:
-        await run_sync_transaction(
-            _cleanup_project_refs, f"{make_provider_id(provider_id)}/", _PROJECT_BACKEND_KEYS, model_ids
-        )
+        await run_sync_transaction(_cleanup_project_refs, f"{make_provider_id(provider_id)}/", model_ids)
 
 
 def _check_duplicate_model_ids(models: list[ModelInput], _t: Callable[..., str]) -> None:
@@ -618,14 +592,11 @@ def _check_duplicate_model_ids(models: list[ModelInput], _t: Callable[..., str])
     for m in models:
         if m.is_enabled and not m.model_id.strip():
             raise HTTPException(status_code=422, detail=_t("model_id_required"))
-        if m.is_enabled and not m.endpoint:
-            raise HTTPException(status_code=422, detail=_t("endpoint_required"))
         if has_dot_segment(m.model_id):
             raise HTTPException(status_code=422, detail=_t("model_id_dot_segment", model=m.model_id))
         if m.model_id in seen:
             raise HTTPException(status_code=422, detail=_t("duplicate_model_id", model_id=m.model_id))
-        if m.model_id:
-            seen.add(m.model_id)
+        seen.add(m.model_id)
 
 
 def _check_capability_overrides(
@@ -880,9 +851,7 @@ def _check_protocol_constraints(
         if (
             comfyui_provider
             and m.capability_overrides
-            and not (
-                spec.kind == COMFYUI_KIND and m.capability_overrides.keys() <= _comfyui_override_keys(spec.media_type)
-            )
+            and not m.capability_overrides.keys() <= _comfyui_override_keys(spec.media_type)
         ):
             raise HTTPException(
                 status_code=422,
@@ -1509,7 +1478,7 @@ async def delete_provider(
     await _clear_global_provider_refs(session, provider_id)
     await session.commit()
     await invalidate_provider_caches(request)
-    await run_sync_transaction(_cleanup_project_refs, prefix, _PROJECT_BACKEND_KEYS)
+    await run_sync_transaction(_cleanup_project_refs, prefix)
 
 
 @router.post("/discover", response_model=DiscoverResponse, dependencies=[Depends(reject_embedded_agent)])

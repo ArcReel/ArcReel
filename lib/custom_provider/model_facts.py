@@ -307,11 +307,8 @@ def text_model_facts(
     entry_binding: str | None = None,
 ) -> TextModelFacts:
     """文本供应商模型的生效模型事实：经纯能力内核求值（端点协议边界 × 对应条目 ⊕ 能力覆盖）。"""
-    if isinstance(overrides, Mapping):
-        text_keys = MODEL_FACT_OVERRIDE_KEYS["text"]
-        for key, value in overrides.items():
-            if key in text_keys and not model_fact_value_matches(key, value):
-                logger.warning("忽略 %s 的能力覆盖 %s=%r：值不合法，该维度回到条目或回落值", model_id, key, value)
+    # 复用脏值告警，快照仍接收完整覆盖，以保留内核的拒绝原因。
+    model_fact_overrides(overrides, "text", model_id=model_id)
     snapshot = text_capability_snapshot(model_id, overrides, endpoint=endpoint, entry_binding=entry_binding)
     image_input = snapshot.effective.get("image_input")
     structured_output = snapshot.effective.get("structured_output")

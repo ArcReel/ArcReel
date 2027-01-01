@@ -16,14 +16,13 @@
 
 import time
 from collections.abc import Callable, Mapping
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Literal
 
 import jwt
 
 from arcreel_market_core.video_backend_contract import ProviderDraftOutput
+from lib.backends.response_fields import as_dict, rounded_billing_seconds
 from lib.config.url_utils import strip_base_url_version
-from lib.db.repositories.usage_repo import MAX_BILLED_DURATION_SECONDS
 
 KLING_BASE_URL = "https://api-beijing.klingai.com/v1"
 KLING_MODEL_PATH_BASE_URL = "https://api-beijing.klingai.com"
@@ -133,11 +132,6 @@ def kling_auth_mode(credentials: Mapping[str, str | None]) -> Literal["bearer", 
     return "bearer" if api_key and api_key.strip() else "jwt"
 
 
-def _as_dict(value: object) -> dict:
-    """把任意值归一化为 dict：非 dict（None / list / str 等异常上游结构）一律回空 dict。"""
-    return value if isinstance(value, dict) else {}
-
-
 def _as_str(value: object) -> str:
     """把任意值归一化为 str：非 str（含显式 None）一律回空串，避免 null 被格式化成字面量 'None'。"""
     return value if isinstance(value, str) else ""
@@ -176,12 +170,12 @@ def kling_response_error(payload: object) -> str | None:
     此时按空 dict 处理（无 ``code`` 键 → 视为无错误），避免 ``.get()`` 触发 AttributeError。
     """
     payload = payload if isinstance(payload, dict) else {}
-    return _code_error(payload, "message") or _code_error(_as_dict(payload.get("data")), "msg")
+    return _code_error(payload, "message") or _code_error(as_dict(payload.get("data")), "msg")
 
 
 def extract_kling_task_id(submit_payload: dict) -> str:
     """从提交响应提取 ``data.task_id``；缺失则按 code 错误或原样抛出。"""
-    task_id = _as_dict(submit_payload.get("data")).get("task_id")
+    task_id = as_dict(submit_payload.get("data")).get("task_id")
     if not task_id:
         reason = kling_response_error(submit_payload)
         raise RuntimeError(reason or f"Kling 提交响应缺少 task_id: {submit_payload}")
@@ -190,7 +184,7 @@ def extract_kling_task_id(submit_payload: dict) -> str:
 
 def kling_task_status(payload: dict) -> str | None:
     """查询响应的 ``data.task_status``（submitted/processing/succeed/failed）。"""
-    return _as_dict(payload.get("data")).get("task_status")
+    return as_dict(payload.get("data")).get("task_status")
 
 
 def is_kling_task_terminal(payload: dict) -> bool:
@@ -207,19 +201,19 @@ def kling_task_failure_reason(payload: dict) -> str | None:
     if err is not None:
         return err
     if kling_task_status(payload) == KLING_STATUS_FAILED:
-        data = _as_dict(payload.get("data"))
+        data = as_dict(payload.get("data"))
         return (f"Kling 任务失败 task_id={data.get('task_id')}: {_as_str(data.get('task_status_msg'))}").strip()
     return None
 
 
 def _extract_task_result_urls(payload: dict, collection_key: str) -> list[str]:
     """从 succeed 查询响应提取 ``data.task_result.{collection_key}[].url`` 列表（非法结构回空）。"""
-    result = _as_dict(_as_dict(payload.get("data")).get("task_result"))
+    result = as_dict(as_dict(payload.get("data")).get("task_result"))
     items = result.get(collection_key)
     urls: list[str] = []
     if isinstance(items, list):
         for item in items:
-            url = _as_dict(item).get("url")
+            url = as_dict(item).get("url")
             if isinstance(url, str) and url:
                 urls.append(url)
     return urls
@@ -265,7 +259,7 @@ def kling_model_path_base_url(base_url: str | None) -> str:
 
 def kling_model_path_task_id(submit_payload: dict) -> str:
     """从新版 API 的提交响应提取 ``data.id``；缺失则按 code 错误或原样抛出。"""
-    task_id = _as_dict(submit_payload.get("data")).get("id")
+    task_id = as_dict(submit_payload.get("data")).get("id")
     if not task_id:
         reason = kling_response_error(submit_payload)
         raise RuntimeError(reason or f"Kling 提交响应缺少任务 id: {submit_payload}")
@@ -308,7 +302,7 @@ def extract_kling_model_path_video_url(payload: dict) -> str:
     outputs = kling_model_path_task(payload).get("outputs")
     if isinstance(outputs, list):
         for item in outputs:
-            output = _as_dict(item)
+            output = as_dict(item)
             url = output.get("url")
             if output.get("type") == "video" and isinstance(url, str) and url:
                 return url
@@ -322,7 +316,7 @@ def kling_model_path_image_urls(payload: dict) -> list[str]:
     urls: list[str] = []
     if isinstance(outputs, list):
         for item in outputs:
-            output = _as_dict(item)
+            output = as_dict(item)
             url = output.get("url")
             if output.get("type") == "image" and isinstance(url, str) and url:
                 urls.append(url)
@@ -334,32 +328,25 @@ def kling_model_path_output_duration(payload: dict) -> int | None:
 
     按 half-up 取整；缺失、非正、无法解析或超出 ``MAX_BILLED_DURATION_SECONDS`` 时回 None，由调用方回落请求时长。
     """
-    raw = _as_dict(kling_model_path_task(payload).get("usage")).get("output_duration")
-    if raw is None or isinstance(raw, bool):
-        return None
-    try:
-        value = Decimal(str(raw))
-        if not 0 < value <= MAX_BILLED_DURATION_SECONDS:
-            return None
-        seconds = int(value.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-    except InvalidOperation, TypeError, ValueError:
-        return None
-    return seconds if seconds > 0 else None
+    raw = as_dict(kling_model_path_task(payload).get("usage")).get("output_duration")
+    return rounded_billing_seconds(raw)
 
 
 def _normalize_kling_expires_at(raw: object) -> str | None:
     from datetime import UTC, datetime
 
-    if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > 0:
-        ts = float(raw)
-        if ts > 1e12:
-            ts /= 1000.0
-        return datetime.fromtimestamp(ts, tz=UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-    if isinstance(raw, str) and raw.strip():
-        text = raw.strip()
-        if text.isdigit():
-            return _normalize_kling_expires_at(int(text))
-        return text
+    try:
+        if isinstance(raw, str) and raw.strip():
+            text = raw.strip()
+            if not text.isdigit():
+                return text
+            raw = int(text)
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > 0:
+            ts = raw / 1000 if raw > 1e12 else raw
+            return datetime.fromtimestamp(ts, tz=UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    except ValueError, OverflowError, OSError:
+        # 过期时间是可选信息，越界时仍保留可用的样片 ID。
+        return None
     return None
 
 
@@ -369,7 +356,7 @@ def extract_kling_model_path_draft_output(payload: dict, *, resolution: str) -> 
     if not isinstance(outputs, list):
         return None
     for item in outputs:
-        output = _as_dict(item)
+        output = as_dict(item)
         if output.get("type") != "video":
             continue
         draft_id = output.get("id")

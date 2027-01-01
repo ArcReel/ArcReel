@@ -78,10 +78,14 @@ def _problem(exc: ApiError) -> ToolOutcome[Any]:
     return tool_problem(translate(exc.key, DEFAULT_LOCALE, **exc.params), code=exc.key, params=exc.params or None)
 
 
-async def _resolve_project_dir(operation: str, services: Services, project_name: str) -> Path | ToolOutcome[Any]:
+async def _resolve_project_dir(
+    operation: str, services: Services, project_name: str, *, file_path: str | None = None
+) -> Path | ToolOutcome[Any]:
     try:
         return await asyncio.to_thread(services.projects.get_project_path, project_name)
     except FileNotFoundError, NotADirectoryError:
+        if file_path is not None:
+            return _problem(NotFoundError("file_not_found", path=file_path))
         return _problem(NotFoundError("project_not_found", name=project_name))
     except ValueError as exc:
         return tool_problem(str(exc), code="invalid_input")
@@ -99,17 +103,9 @@ async def delete_project_file(
     services: Services,
 ) -> ToolOutcome[dict[str, Any]]:
     path = request.value.path
-    try:
-        project_dir = await asyncio.to_thread(services.projects.get_project_path, scope.project_name)
-    except FileNotFoundError, NotADirectoryError:
-        return _problem(NotFoundError("file_not_found", path=path))
-    except ValueError as exc:
-        return tool_problem(str(exc), code="invalid_input")
-    except OSError:
-        logger.exception("回收站操作 I/O 失败 operation=delete_project_file")
-        return tool_problem(translate("internal_server_error", DEFAULT_LOCALE), code="internal_error")
-    except Exception as exc:
-        return tool_error("delete_project_file", exc)
+    project_dir = await _resolve_project_dir("delete_project_file", services, scope.project_name, file_path=path)
+    if isinstance(project_dir, ToolOutcome):
+        return project_dir
 
     def delete() -> dict[str, Any]:
         try:

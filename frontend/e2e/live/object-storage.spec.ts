@@ -43,12 +43,22 @@ test("object storage config persists across reload, passes 5-step S3 probe, swit
     expect((await saveReply).ok()).toBe(true);
     await expect(dialog).toBeHidden();
 
-    // 2. Full reload readback: bucket persists, raw secret is never exposed, and object storage target unlocks.
     await page.reload();
+    const connection = await request.get(`${API}/object-storage/connection`);
+    await expect(connection).toBeOK();
+    const settings: unknown = await connection.json();
+    expect(settings).toMatchObject({ connection: { bucket: bucketName } });
+    expect(JSON.stringify(settings)).not.toContain(secretKey);
     await expect(page.getByText(bucketName)).toBeVisible();
     await expect(page.getByText(secretKey)).toHaveCount(0);
     await expect(targets.getByRole("radio", { name: /^本地/ })).toBeChecked();
     await expect(targets.getByRole("radio", { name: /^对象存储/ })).not.toHaveAttribute("aria-disabled", "true");
+
+    await page.getByRole("button", { name: "编辑对象存储" }).click();
+    const editor = page.getByRole("dialog", { name: "编辑对象存储" });
+    await expect(editor.getByLabel("Secret Access Key")).toHaveValue("");
+    await page.keyboard.press("Escape");
+    await expect(editor).toBeHidden();
 
     // 3. Run the real 5-step boto3 + presigned GET probe against /__playwright/s3.
     const probeReply = page.waitForResponse(
@@ -71,11 +81,12 @@ test("object storage config persists across reload, passes 5-step S3 probe, swit
     await expect(page.getByText("ArcReel 实例侧存储测试通过")).toBeVisible();
 
     // 4. Switch new-image target to object storage and verify persistence across full page reload.
-    const targetReply = page.waitForResponse(
+    const waitForTarget = () => page.waitForResponse(
       (resp) =>
         resp.request().method() === "PUT" &&
         new URL(resp.url()).pathname === `${API}/object-storage/new-image-target`,
     );
+    const targetReply = waitForTarget();
     await targets.getByRole("radio", { name: /^对象存储/ }).click();
     expect((await targetReply).ok()).toBe(true);
     await expect(targets.getByRole("radio", { name: /^对象存储/ })).toBeChecked();
@@ -84,11 +95,7 @@ test("object storage config persists across reload, passes 5-step S3 probe, swit
     await expect(targets.getByRole("radio", { name: /^对象存储/ })).toBeChecked();
 
     // 5. Switch back to local, delete the object storage connection, and verify reload shows clean unconfigured state.
-    const resetTargetReply = page.waitForResponse(
-      (resp) =>
-        resp.request().method() === "PUT" &&
-        new URL(resp.url()).pathname === `${API}/object-storage/new-image-target`,
-    );
+    const resetTargetReply = waitForTarget();
     await targets.getByRole("radio", { name: /^本地/ }).click();
     expect((await resetTargetReply).ok()).toBe(true);
 

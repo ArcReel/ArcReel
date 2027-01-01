@@ -47,6 +47,7 @@
 - 素材在 `inputs` 声明，`source` 取 `start_image`、`end_image`、`reference_images` 或
   `reference_audio_files`，`encoding` 取 `data_uri` 或 `base64`。列表素材用 `$each` 展开；可选对象
   用 `$when` 守卫。`capabilities` 必须与 submit 实际引用的素材双向一致。
+- 在请求模板中用 `$each` 展开数组时，只有 `$when` 可以与 `$each` 并列。把每个元素的字段写在 `$each.item` 中。`as` 可用 `ref` 等别名，不能使用保留名 `inputs` 或 `index`。
 - 视频端点可用 `capabilities.exclusive_inputs` 列出禁止同时传入的组合。每组至少包含两个不同且已启用的槽位，
   可选 `first_frame`、`last_frame`、`reference_images`、`reference_audio`。只有整组同时出现才冲突。
   例如首帧、尾帧各自与参考音频互斥时，写 `[["first_frame", "reference_audio"], ["last_frame", "reference_audio"]]`。

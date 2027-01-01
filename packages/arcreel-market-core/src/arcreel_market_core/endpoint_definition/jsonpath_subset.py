@@ -231,10 +231,7 @@ class _Parser:
         start = self._pos
         if self._peek() == "-":
             self._pos += 1
-        if self._eof() or not _is_ascii_digit(self._peek()):
-            raise self._fail(DefinitionErrorCode.JSONPATH_SYNTAX)
-        while not self._eof() and _is_ascii_digit(self._peek()):
-            self._pos += 1
+        self._read_digits()
         digits = self._source[start : self._pos].lstrip("-")
         if (self._source[start] == "-" and digits == "0") or (len(digits) > 1 and digits.startswith("0")):
             raise self._fail(DefinitionErrorCode.JSONPATH_SYNTAX)
@@ -243,8 +240,6 @@ class _Parser:
         """过滤器里的数字字面量：整数部分同样禁前导零，小数点与指数后必须跟数字。"""
         if self._peek() == "-":
             self._pos += 1
-        if self._eof() or not _is_ascii_digit(self._peek()):
-            raise self._fail(DefinitionErrorCode.JSONPATH_SYNTAX)
         if self._peek() == "0":
             self._pos += 1
         else:
@@ -266,16 +261,13 @@ class _Parser:
 
     def _parse_filter(self) -> PathSegment:
         self._parse_or()
-        self._skip_whitespace()
         return PathSegment(SegmentKind.FILTER)
 
     def _parse_or(self) -> None:
         self._parse_and()
-        self._skip_whitespace()
         while self._source.startswith("||", self._pos):
             self._pos += 2
             self._parse_and()
-            self._skip_whitespace()
 
     def _parse_and(self) -> None:
         self._parse_basic()
@@ -295,7 +287,6 @@ class _Parser:
         if self._peek() == "(":
             self._pos += 1
             self._parse_or()
-            self._skip_whitespace()
             if self._peek() != ")":
                 raise self._fail(DefinitionErrorCode.JSONPATH_SYNTAX)
             self._pos += 1
@@ -338,21 +329,20 @@ class _Parser:
                     raise self._fail(DefinitionErrorCode.JSONPATH_FILTER_NON_SINGULAR)
                 self._read_shorthand()
                 continue
-            if self._peek() == "[":
-                self._pos += 1
-                self._skip_whitespace()
-                if self._peek() in {"'", '"'}:
-                    self._read_quoted()
-                elif self._peek() == "-" or _is_ascii_digit(self._peek()):
-                    self._read_int()
-                else:
-                    raise self._fail(DefinitionErrorCode.JSONPATH_FILTER_NON_SINGULAR)
-                self._skip_whitespace()
-                if self._peek() in {":", ","}:
-                    raise self._fail(DefinitionErrorCode.JSONPATH_FILTER_NON_SINGULAR)
-                if self._peek() != "]":
-                    raise self._fail(DefinitionErrorCode.JSONPATH_SYNTAX)
-                self._pos += 1
+            self._pos += 1
+            self._skip_whitespace()
+            if self._peek() in {"'", '"'}:
+                self._read_quoted()
+            elif self._peek() == "-" or _is_ascii_digit(self._peek()):
+                self._read_int()
+            else:
+                raise self._fail(DefinitionErrorCode.JSONPATH_FILTER_NON_SINGULAR)
+            self._skip_whitespace()
+            if self._peek() in {":", ","}:
+                raise self._fail(DefinitionErrorCode.JSONPATH_FILTER_NON_SINGULAR)
+            if self._peek() != "]":
+                raise self._fail(DefinitionErrorCode.JSONPATH_SYNTAX)
+            self._pos += 1
 
     def _parse_literal(self) -> None:
         char = self._peek()

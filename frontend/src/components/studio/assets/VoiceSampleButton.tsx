@@ -121,7 +121,7 @@ export function VoiceSampleButton({
 
   const openModal = () => {
     if (disabled) return;
-    if (busy || isAssetBusy("voice", "character", projectName, characterName)) {
+    if (isAssetBusy("voice", "character", projectName, characterName)) {
       useAppStore.getState().pushToast(t("voice_sample_resource_busy"), "error");
       return;
     }

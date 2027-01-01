@@ -117,6 +117,7 @@ function SkillImport({ busy, run, install, update }: {
 export function SkillWorkspace({ project }: { project?: string }) {
   const { t } = useTranslation(["dashboard", "common"]);
   const [skills, setSkills] = useState<ManagedSkill[] | null>(null);
+  const [listError, setListError] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -133,8 +134,12 @@ export function SkillWorkspace({ project }: { project?: string }) {
   useEffect(() => {
     const controller = new AbortController();
     skillsApi.list(project, controller.signal).then(
-      response => { if (!controller.signal.aborted) setSkills(response.skills); },
-      (err: unknown) => { if (!controller.signal.aborted) setError(errMsg(err)); },
+      response => {
+        if (controller.signal.aborted) return;
+        setSkills(response.skills);
+        setListError("");
+      },
+      (err: unknown) => { if (!controller.signal.aborted) setListError(errMsg(err)); },
     );
     return () => controller.abort();
   }, [project, revision]);
@@ -191,7 +196,10 @@ export function SkillWorkspace({ project }: { project?: string }) {
     </div>
     <p className="text-sm text-muted-foreground">{t(project ? "skills_project_hint" : "skills_global_hint")}</p>
     {!panel && alert}
-    {!skills && (error ? <Button variant="outline" onClick={() => { setError(""); setRevision(value => value + 1); }}>{t("common:retry")}</Button> : <SkillsSkeleton />)}
+    {listError ? <>
+      <p role="alert" className="text-sm text-destructive">{listError}</p>
+      <Button variant="outline" onClick={() => { setListError(""); setRevision(value => value + 1); }}>{t("common:retry")}</Button>
+    </> : !skills && <SkillsSkeleton />}
     {(["project", "global", "unmanaged", "builtin"] as const).map(scope => {
       const group = skills?.filter(skill => skill.scope === scope);
       if (!group?.length) return null;
@@ -270,8 +278,8 @@ export function SkillWorkspace({ project }: { project?: string }) {
               <RotateCcw aria-hidden />{t("skills_reset")}
             </Button>}
             {detail && editable && detail.source_type === "local" && !detail.projection_modified && (
-              <Button variant="outline" disabled={busy || content !== detail.content}
-                title={content !== detail.content ? t("market_share_save_first") : undefined}
+              <Button variant="outline" disabled={busy || unsaved}
+                title={unsaved ? t("market_share_save_first") : undefined}
                 onClick={() => { setPanel(null); setSharing(detail); }}>
                 <Share2 aria-hidden />{t("market_skill_share")}
               </Button>

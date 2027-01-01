@@ -3,13 +3,9 @@
 from typing import Any
 
 import pytest
-from definition_factories import custom_endpoint_definition, image_endpoint_definition
+from definition_factories import custom_endpoint_definition, error_codes, image_endpoint_definition
 
-from arcreel_market_core.endpoint_definition import DefinitionDiagnostics, validate_definition
-
-
-def _codes(diagnostics: DefinitionDiagnostics) -> list[tuple[str, str]]:
-    return [(issue.path, issue.code.value) for issue in diagnostics.errors]
+from arcreel_market_core.endpoint_definition import validate_definition
 
 
 def test_image_definition_of_the_async_task_protocol_is_accepted():
@@ -22,7 +18,7 @@ def test_image_definition_of_the_async_task_protocol_is_accepted():
 def test_unknown_media_type_is_rejected():
     definition = image_endpoint_definition(media_type="audio")
 
-    assert ("media_type", "invalid_enum_value") in _codes(validate_definition(definition))
+    assert ("media_type", "invalid_enum_value") in error_codes(validate_definition(definition))
 
 
 def _with_duration_in_body(definition: dict[str, Any]) -> None:
@@ -75,7 +71,7 @@ def test_video_only_fields_in_an_image_definition_are_rejected(mutate, path: str
     definition = image_endpoint_definition()
     mutate(definition)
 
-    assert (path, "media_type_field_not_allowed") in _codes(validate_definition(definition))
+    assert (path, "media_type_field_not_allowed") in error_codes(validate_definition(definition))
 
 
 def _with_text_to_image_capability(definition: dict[str, Any]) -> None:
@@ -102,14 +98,14 @@ def test_image_only_fields_in_a_video_definition_are_rejected(mutate, path: str)
     definition = custom_endpoint_definition()
     mutate(definition)
 
-    assert (path, "media_type_field_not_allowed") in _codes(validate_definition(definition))
+    assert (path, "media_type_field_not_allowed") in error_codes(validate_definition(definition))
 
 
 def test_image_definition_without_an_image_path_in_poll_is_rejected():
     definition = image_endpoint_definition()
     del definition["poll"]["extract"]["image_url"]
 
-    assert ("poll.extract", "artifact_extract_missing") in _codes(validate_definition(definition))
+    assert ("poll.extract", "artifact_extract_missing") in error_codes(validate_definition(definition))
 
 
 def test_image_definition_may_read_the_image_from_base64_alone():
@@ -129,7 +125,7 @@ def test_image_definition_reads_the_image_from_the_result_request_when_it_has_on
         "url": "{{ base_url }}/v1/results/{{ result_id }}",
         "extract": {"error": ["$.error"]},
     }
-    assert ("result.extract", "artifact_extract_missing") in _codes(validate_definition(definition))
+    assert ("result.extract", "artifact_extract_missing") in error_codes(validate_definition(definition))
 
     definition["result"]["extract"]["image_url"] = ["$.url"]
     assert validate_definition(definition).valid
@@ -139,7 +135,7 @@ def test_image_definition_reads_the_image_from_the_result_request_when_it_has_on
 def test_image_definition_must_declare_an_image_capability(capabilities: dict[str, object]):
     definition = image_endpoint_definition(capabilities=capabilities)
 
-    assert ("capabilities", "capability_not_declared") in _codes(validate_definition(definition))
+    assert ("capabilities", "capability_not_declared") in error_codes(validate_definition(definition))
 
 
 def test_image_definition_may_default_its_image_variables():
@@ -181,7 +177,7 @@ def test_image_to_image_without_a_reference_image_input_is_rejected():
         capabilities={"text_to_image": True, "image_to_image": True, "max_reference_images": 4}
     )
 
-    assert ("capabilities.image_to_image", "capability_declared_without_input") in _codes(
+    assert ("capabilities.image_to_image", "capability_declared_without_input") in error_codes(
         validate_definition(definition)
     )
 
@@ -190,7 +186,7 @@ def test_reference_image_input_without_image_to_image_is_rejected():
     definition = image_endpoint_definition()
     _with_reference_images(definition)
 
-    assert ("capabilities.image_to_image", "capability_input_without_declaration") in _codes(
+    assert ("capabilities.image_to_image", "capability_input_without_declaration") in error_codes(
         validate_definition(definition)
     )
 
@@ -208,7 +204,7 @@ def test_image_to_image_and_its_reference_limit_are_declared_together(capabiliti
     if capabilities.get("image_to_image"):
         _with_reference_images(definition)
 
-    assert (path, "capability_incoherent") in _codes(validate_definition(definition))
+    assert (path, "capability_incoherent") in error_codes(validate_definition(definition))
 
 
 def test_text_to_image_with_a_required_reference_image_input_is_rejected():
@@ -217,4 +213,4 @@ def test_text_to_image_with_a_required_reference_image_input_is_rejected():
     )
     _with_reference_images(definition, required=True)
 
-    assert ("capabilities.text_to_image", "capability_incoherent") in _codes(validate_definition(definition))
+    assert ("capabilities.text_to_image", "capability_incoherent") in error_codes(validate_definition(definition))

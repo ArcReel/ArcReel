@@ -224,6 +224,8 @@ def _assert_sqlite_dedupe_index_parity(sync_conn: sa.Connection) -> None:
 
 
 def _assert_postgres_dedupe_index_parity(sync_conn: sa.Connection) -> None:
+    from lib.generation.generation_queue import TaskType
+
     tasks_table = Base.metadata.tables["tasks"]
     orm_index = next((idx for idx in tasks_table.indexes if idx.name == "idx_tasks_dedupe_active"), None)
     assert orm_index is not None, "ORM tasks table is missing idx_tasks_dedupe_active"
@@ -249,15 +251,16 @@ def _assert_postgres_dedupe_index_parity(sync_conn: sa.Connection) -> None:
     assert db_pred.strip(), "PostgreSQL idx_tasks_dedupe_active has an empty partial WHERE predicate"
     probe_rows = sync_conn.execute(
         text(
-            f"SELECT status, ({db_pred}) IS TRUE AS actual_match, ({orm_where_sql}) IS TRUE AS orm_match "
+            f"SELECT status, scope_kind, task_type, ({db_pred}) IS TRUE AS actual_match, ({orm_where_sql}) IS TRUE AS orm_match "
             "FROM (VALUES ('queued'), ('running'), ('succeeded'), ('failed'), ('cancelled'), ('\"queued\"')) "
             "AS probe(status) CROSS JOIN (VALUES ('project'),('global')) AS scope(scope_kind) "
-            "CROSS JOIN (VALUES ('storyboard'),('free_image'),('free_video')) AS kind(task_type)"
-        )
+            "CROSS JOIN unnest(CAST(:task_types AS text[])) AS kind(task_type)"
+        ),
+        {"task_types": [kind.value for kind in TaskType]},
     ).all()
-    for status, actual_match, orm_match in probe_rows:
+    for status, scope_kind, task_type, actual_match, orm_match in probe_rows:
         assert actual_match == orm_match, (
-            f"PostgreSQL idx_tasks_dedupe_active WHERE predicate drift for status={status!r}: "
+            f"PostgreSQL idx_tasks_dedupe_active WHERE predicate drift for {status=}, {scope_kind=}, {task_type=}: "
             f"db ({db_pred})={actual_match} != orm ({orm_where_sql})={orm_match}"
         )
 

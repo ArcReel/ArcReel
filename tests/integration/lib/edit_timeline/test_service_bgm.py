@@ -10,7 +10,7 @@ from lib.edit_timeline import EditTimelineError, EditTimelineService, RevisionAu
 from lib.material.materials import find_bgm_material, get_project_material
 from lib.project.project_manager import ProjectManager
 from tests.factories import wav_bytes
-from tests.integration.lib.edit_timeline.edit_support import edit_timeline
+from tests.integration.lib.edit_timeline.edit_support import create_timeline, edit_timeline
 
 AGENT = RevisionAuthor(kind="arcreel_agent")
 
@@ -22,12 +22,27 @@ async def bgm_id(pm: ProjectManager) -> str:
     return find_bgm_material(pm.get_project_path("demo"), track.id).id
 
 
-async def _create(service: EditTimelineService) -> str:
-    created = await service.create_from_script("demo", episode=1, name="初剪", author=AGENT)
-    return created.timeline.id
+_create = partial(create_timeline, author=AGENT)
 
 
 _edit = partial(edit_timeline, summary="调整 BGM", author=AGENT)
+
+
+async def _timeline_with_music(service: EditTimelineService, bgm_id: str) -> str:
+    timeline_id = await _create(service)
+    await _edit(
+        service,
+        timeline_id,
+        1,
+        {
+            "op": "add_audio",
+            "role": "music",
+            "material_id": bgm_id,
+            "start": 0,
+            "trim": {"source_in": 0, "source_out": 1},
+        },
+    )
+    return timeline_id
 
 
 def _rows(bgm: tuple[Any, ...]) -> list[tuple[Any, ...]]:
@@ -129,6 +144,10 @@ async def test_set_and_delete_bgm_change_only_the_named_clip(service: EditTimeli
     ("operation", "field"),
     [
         ({"start": 3.0}, "start"),
+        ({"start": 1e308}, "start"),
+        ({"start": 0, "fade_in": 1e308}, "fade_in"),
+        ({"start": 0, "fade_out": 1e308}, "fade_out"),
+        ({"start": 0, "trim": {"source_in": 0, "source_out": 1e308}}, "trim"),
         ({"start": 1.5, "trim": {"source_in": 1.5, "source_out": 3}}, "trim"),
         ({"start": 1.5, "volume": 1.5}, "volume"),
     ],
@@ -136,19 +155,7 @@ async def test_set_and_delete_bgm_change_only_the_named_clip(service: EditTimeli
 async def test_invalid_bgm_placement_rejects_the_whole_batch(
     service: EditTimelineService, bgm_id: str, operation: dict[str, Any], field: str
 ) -> None:
-    timeline_id = await _create(service)
-    await _edit(
-        service,
-        timeline_id,
-        1,
-        {
-            "op": "add_audio",
-            "role": "music",
-            "material_id": bgm_id,
-            "start": 0,
-            "trim": {"source_in": 0, "source_out": 1},
-        },
-    )
+    timeline_id = await _timeline_with_music(service, bgm_id)
 
     with pytest.raises(EditTimelineError) as raised:
         await _edit(
@@ -184,19 +191,7 @@ async def test_unknown_bgm_is_rejected_with_where_to_find_valid_ids(service: Edi
 async def test_bgm_whose_entry_disappears_reads_as_a_blocking_issue(
     pm: ProjectManager, service: EditTimelineService, bgm_id: str
 ) -> None:
-    timeline_id = await _create(service)
-    await _edit(
-        service,
-        timeline_id,
-        1,
-        {
-            "op": "add_audio",
-            "role": "music",
-            "material_id": bgm_id,
-            "start": 0,
-            "trim": {"source_in": 0, "source_out": 1},
-        },
-    )
+    timeline_id = await _timeline_with_music(service, bgm_id)
     (pm.get_project_path("demo") / get_project_material(pm.get_project_path("demo"), bgm_id).relative_path).unlink()
 
     readout = await service.read("demo", timeline_id)

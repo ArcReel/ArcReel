@@ -48,9 +48,6 @@ export interface SubtitleIndex {
  */
 export function buildSubtitleIndex(subtitles: readonly ScheduleSubtitle[]): SubtitleIndex {
   const len = subtitles.length;
-  if (len === 0) {
-    return { items: subtitles, starts: new Float64Array(0), prefixMaxEnds: new Float64Array(0) };
-  }
   let sorted = true;
   for (let i = 1; i < len; i++) {
     if (subtitles[i].start_us < subtitles[i - 1].start_us) {

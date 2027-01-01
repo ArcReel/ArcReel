@@ -32,7 +32,7 @@ from tests.integration.server.derivative_sheet_support import (
     solid_png_bytes,
     write_two_tone_png,
 )
-from tests.integration.server.services.project.archive_support import rewrite_archive_manifest
+from tests.integration.server.services.project.archive_support import rewrite_archive_manifest, round_trip_sheets
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -57,8 +57,6 @@ def _statuses(project_dir: Path, names) -> dict[str, str]:
 
 
 def _backfilled_project(pm: ProjectManager) -> Path:
-    """建项目、上传资产图、放无记录的资产图，再退回 v7 走整条迁移链补录。"""
-
     pm.create_project("demo")
     pm.create_project_metadata("demo", "Demo", "Anime", "narration")
     project_dir = pm.get_project_path("demo")
@@ -105,16 +103,9 @@ def test_backfill_claims_uploaded_sheets_by_the_upload_and_leaves_unrecorded_she
 )
 def test_archive_import_reaches_the_backfill_conclusion(tmp_path, scope, envelope):
     pm = ProjectManager(tmp_path / "projects")
-    project_dir = _backfilled_project(pm)
-    service = ProjectArchiveService(pm)
-    archive_path, _ = service.export_project("demo", scope=scope)
-    if not envelope:
-        stripped = tmp_path / "stripped.zip"
-        rewrite_archive_manifest(archive_path, stripped, lambda envelope: envelope.pop("artifact_manifest"))
-        archive_path = stripped
-    shutil.rmtree(project_dir)
+    _backfilled_project(pm)
 
-    service.import_project_archive(archive_path, uploaded_filename="demo.zip")
+    round_trip_sheets(pm, tmp_path, scope=scope, envelope=envelope)
 
     imported_dir = pm.get_project_path("demo")
     assert _statuses(imported_dir, _EXPECTED) == _EXPECTED
@@ -231,15 +222,8 @@ def test_uploaded_derivative_sheet_survives_archive_round_trip_as_finished_conte
     _upload_derivative_sheet(project_dir, uploaded, asset_type)
     key = derivative_artifact_key(asset_type, "阿岚", "战斗装")
     sheet_path = derivative_sheet_relative_path(asset_type, "阿岚", "战斗装")
-    service = ProjectArchiveService(pm)
 
-    archive_path, _ = service.export_project("demo", scope=scope)
-    if not envelope:
-        stripped = tmp_path / "stripped.zip"
-        rewrite_archive_manifest(archive_path, stripped, lambda envelope: envelope.pop("artifact_manifest"))
-        archive_path = stripped
-    shutil.rmtree(project_dir)
-    service.import_project_archive(archive_path, uploaded_filename="demo.zip")
+    round_trip_sheets(pm, tmp_path, scope=scope, envelope=envelope)
 
     imported_dir = pm.get_project_path("demo")
     assert (imported_dir / sheet_path).read_bytes() == uploaded

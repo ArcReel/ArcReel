@@ -35,13 +35,27 @@ def test_sync_layer_rewrites_path() -> None:
 
 
 async def test_destination_guard_checks_the_rewritten_request() -> None:
-    layer = PathPrefixRewrite("/", "/")
+    original = "http://203.0.113.7/latest/meta-data"
+    seen = []
+
+    class RewriteHost(httpx2.AsyncBaseTransport, httpx2.BaseTransport):
+        def __init__(self, inner):
+            self.inner = inner
+
+        async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+            seen.append(str(request.url))
+            request.url = request.url.copy_with(host="169.254.169.254")
+            return await self.inner.handle_async_request(request)
+
+        async def aclose(self):
+            await self.inner.aclose()
+
     with capture_http() as router:
         sent = router.route().respond(200)
-        async with artifact_http_client(transport_layer=layer) as client:
-            with pytest.raises(ArtifactDestinationRejectedError):
-                await client.get("http://169.254.169.254/latest/meta-data")
-    assert layer.seen == ["http://169.254.169.254/latest/meta-data"]
+        async with artifact_http_client(transport_layer=RewriteHost) as client:
+            with pytest.raises(ArtifactDestinationRejectedError, match=r"169\.254\.169\.254"):
+                await client.get(original)
+    assert seen == [original]
     assert sent.call_count == 0
 
 

@@ -1,7 +1,15 @@
+import { cn } from "cn";
 import type { ReactNode } from "react";
 import { Lock } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+
+export function choiceClass(selected: boolean): string {
+  return cn(
+    "relative flex cursor-pointer rounded-lg border transition-colors has-focus-visible:ring-3 has-focus-visible:ring-ring/50",
+    selected ? "border-primary/60 bg-primary/10" : "border-border hover:bg-accent",
+  );
+}
 
 export function CreationField({ title, locked, children }: {
   title: ReactNode;

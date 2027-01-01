@@ -1,6 +1,6 @@
 import asyncio
 import mimetypes
-from contextlib import ExitStack
+from contextlib import AsyncExitStack
 from dataclasses import asdict
 from functools import lru_cache
 from pathlib import Path
@@ -21,13 +21,10 @@ from lib.infra.api_errors import ApiError
 from lib.infra.ffmpeg import ffmpeg_executable, local_file_input
 from lib.infra.media_probe import probe_video_frame_times
 from lib.infra.subprocess_deadline import run_with_deadline
-from lib.material import global_materials, materials
-from lib.material.global_library import ensure_global_material_file
-from lib.material.work_files import ensure_work_file, hold_work_file
 from lib.video_review.contact_sheet import build_contact_sheets
 from lib.video_review.signals import signals_for
 from server.agent_toolset.declaration import BLOCKED, ToolDeclaration, ToolRisk
-from server.agent_toolset.materials import Input, Material, Target, _safe, _target_file
+from server.agent_toolset.materials import Input, Material, Target, media_file
 from server.services import decision_service
 from server.services.media_evaluation.references import jpeg
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolRequest, tool_problem
@@ -94,8 +91,7 @@ async def _silent_clip(path: Path) -> bytes:
 
 async def _media_slots(path: Path, caps: DecisionFacts, row: dict[str, Any]) -> list[DecisionMediaSlot]:
     name = f"target{row['index']}"
-    kind = materials.media_type_for(path.suffix.lower())
-    row["media_type"] = kind
+    kind = row["media_type"]
     if kind == "audio" and caps.audio_input:
         mime = await asyncio.to_thread(mimetypes.guess_file_type, path)
         return [DecisionMediaSlot(name, "audio", await asyncio.to_thread(path.read_bytes), mime[0] or "audio/mpeg")]
@@ -144,26 +140,11 @@ async def evaluate_media(
     slots: list[DecisionMediaSlot] = []
     questions: dict[str, Question] = {}
     context = [args.context]
-    with ExitStack() as files:
+    async with AsyncExitStack() as files:
         for index, target in enumerate(args.targets, 1):
             row: dict[str, Any] = {"index": index}
-            root = project
             try:
-                if isinstance(target, Target):
-                    rel, row["version"] = await asyncio.to_thread(_target_file, root, target)
-                elif target.scope == "global":
-                    root = scope.data_root
-                    rel = (await global_materials.get_global_material(target.material_id)).relative_path
-                else:
-                    rel = (
-                        await asyncio.to_thread(materials.get_project_material, root, target.material_id)
-                    ).relative_path
-                path = await asyncio.to_thread(_safe, root, rel)
-                files.enter_context(hold_work_file(path))
-                if isinstance(target, Material) and target.scope == "global":
-                    await ensure_global_material_file(root, rel)
-                else:
-                    await ensure_work_file(root, rel)
+                path = await files.enter_async_context(media_file(project, scope.data_root, target, row))
                 media = await _media_slots(path, caps, row)
             except ValueError, OSError, LookupError, RuntimeError, ApiError:
                 return tool_problem(f"无法读取目标 {index}，请检查目标版本和当前决策模型支持的媒体类型")

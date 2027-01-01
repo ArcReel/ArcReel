@@ -18,7 +18,12 @@ from lib.db.repositories.project_records import is_deleted_project_name
 from lib.generation.render_lane import RENDER_MEDIA_TYPE
 from lib.generation.task_failure import encode_failure
 from lib.generation.video_result import build_video_task_result
-from lib.generation.video_resume import VideoResumeRunner, cleanup_video_staging, fail_task_of_deleted_project
+from lib.generation.video_resume import (
+    VideoResumeRunner,
+    cleanup_video_staging,
+    fail_task_of_deleted_project,
+    video_resume_failure,
+)
 from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
 from lib.project.project_manager import get_project_manager
 from lib.script.reference_video.execution_checkpoint import VideoResumeState, classify_video_resume_state
@@ -345,15 +350,7 @@ class RestartRecovery:
         if task_type in ("video", "reference_video", "free_video"):
             resume_state, checkpoint = classify_video_resume_state(task)
             if resume_state is not VideoResumeState.READY:
-                if resume_state is VideoResumeState.NO_CHECKPOINT_NO_JOB:
-                    failure = encode_failure("restart_lost_no_job_id")
-                elif resume_state is VideoResumeState.CHECKPOINT_WITHOUT_JOB:
-                    failure = encode_failure("restart_lost_checkpoint_no_job_id")
-                else:
-                    failure = encode_failure(
-                        "execution_identity_unrecoverable",
-                        detail="missing, malformed, or mismatched video submission checkpoint",
-                    )
+                failure, _ = video_resume_failure(resume_state)
                 return ("fail", failure, "video")
 
         provider_id = (
@@ -385,8 +382,6 @@ class RestartRecovery:
         - 不同 provider 之间无容量耦合 → 并发跑独立 sub-task；
         - 同 provider 内顺序入队：满则 `asyncio.wait(inflight, FIRST_COMPLETED)` 等任一
           完成（精确感知，不 sleep 轮询）；
-        - worker 主循环每 cycle drain 已 done 的 task → dispatcher 下次 has_room 判定就有
-          空位（解耦关键假设）；
         - 停止信号触发时 dispatcher 自然退出，不持有 lease 资源。
         """
         if self._stop_event.is_set():
@@ -428,32 +423,31 @@ class RestartRecovery:
     ) -> None:
         """同 provider 桶并发跑 resume task，pending/inflight 用 phase 标志精确容量与 cancel 跟踪。
 
-        - 新提交容量为 0 时，已提交任务在本批次内串行续查。
+        - 新提交容量为 0 时，已提交任务串行续查。
         - sub-task 由父协程同步预先以 PENDING 登记到占用台账——避免 ``create_task``
           异步调度还未触发时主循环 ``has_room`` 看占用=0 误判可有容量。
-        - sem acquire 成功后 ``promote`` 把该占用翻成 INFLIGHT（同一 sub-task，只翻标志）；
-          finally ``release``。
-        - sem 容量在 dispatch 顶部从 CapacityTable 读一次定型：reload 期间改的容量表
-          不影响本批 dispatch 的并发上限。这是已知设计选择，非 bug。
+        - 每个批次沿用启动时的容量。通过共享台账与其他批次、普通生成竞争执行槽，
+          等到空位与 promote 之间不让出事件循环。
         """
         remaining = dict(pre_acquired or {})
         try:
-            cap = self._capacity.get(provider_id, "video")
-            sem = asyncio.Semaphore(max(cap, 1))
+            cap = max(self._capacity.get(provider_id, "video"), 1)
+            # 同批只需队首等空位，避免每个孤儿都被每次任务完成唤醒。
+            admission = asyncio.Lock()
 
             async def _run_one(t: dict[str, Any]) -> None:
                 task_id = t["task_id"]
-                acquired = False
                 try:
-                    await sem.acquire()
-                    acquired = True
+                    async with admission:
+                        while len(active := self._slots.inflight(provider_id, "video")) >= cap:
+                            await asyncio.wait(active, return_when=asyncio.FIRST_COMPLETED)
+                        self._slots.promote(provider_id, "video", task_id)
                     if (self._stop_event.is_set() and not accepted_retry) or not await self._still_running(task_id):
                         return
                     if await self._restore_committed(t):
                         return
                     if self._stop_event.is_set() and not accepted_retry:
                         return
-                    self._slots.promote(provider_id, "video", task_id)
                     logger.info("已派发 resume video orphan: task_id=%s provider=%s", task_id, provider_id)
                     from lib.generation.usage_events import resuming_task
 
@@ -470,9 +464,6 @@ class RestartRecovery:
                 except Exception:
                     logger.exception("视频任务收尾失败 task_id=%s", task_id)
                     self._request_rescan()
-                finally:
-                    if acquired:
-                        sem.release()
 
             def release(lease: TaskLease, _done: asyncio.Task) -> None:
                 self._slots.release(provider_id, "video", lease.task_id)

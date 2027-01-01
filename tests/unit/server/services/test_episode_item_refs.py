@@ -130,7 +130,6 @@ def test_file_identity_cache_hits_and_invalidates_on_edit_delete_recreate(tmp_pa
     pm.create_project_metadata("cached", "Cached Demo", "", "drama")
     pdir = pm.get_project_path("cached")
     script_path = pdir / "scripts" / "episode_1.json"
-    script_path.parent.mkdir(parents=True, exist_ok=True)
     pm.update_project(
         "cached",
         lambda p: p.update(episodes=[{"episode": 1, "title": "第一集", "script_file": "scripts/episode_1.json"}]),

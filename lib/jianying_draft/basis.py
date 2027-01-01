@@ -6,7 +6,6 @@
 本机草稿目录与剪映版本在下载时才代入，不进依据。登记与比对都经 :func:`build_jianying_draft_basis` 构造依据。
 """
 
-import hashlib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -15,7 +14,7 @@ from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactKey
 from lib.artifacts.rendered_artifact import timeline_renders_dir
 from lib.edit_timeline.materials import MaterialSources, material_basis
 from lib.edit_timeline.model import EditTimelineContent, TimelineRevision
-from lib.infra.content_digest import canonical_json_bytes, prefixed
+from lib.infra.content_digest import prefixed_canonical_json_digest
 from lib.speech.narration_config import project_narration_delivery
 from lib.speech.narration_delivery import POST_PRODUCTION, USE_TTS
 from lib.speech.speech_artifact_provenance import RenditionVariant
@@ -50,7 +49,7 @@ def timeline_render_fingerprint(content: EditTimelineContent) -> str:
     payload = content.model_dump(mode="json")
     for clip in payload["clips"]:
         clip.pop("reason", None)
-    return prefixed(hashlib.sha256(canonical_json_bytes(payload, allow_nan=False)).hexdigest())
+    return prefixed_canonical_json_digest(payload, allow_nan=False)
 
 
 def draft_unit_ids(content: EditTimelineContent, script_unit_ids: Iterable[str]) -> tuple[str, ...]:

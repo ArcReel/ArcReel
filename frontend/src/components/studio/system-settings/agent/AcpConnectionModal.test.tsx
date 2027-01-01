@@ -140,9 +140,10 @@ describe("ACP & Antigravity connection modal", () => {
     await user.click(await screen.findByRole("button", { name: "刷新" }));
     await waitFor(() => expect(registryCall).toHaveBeenCalledTimes(1));
     expect(new URL(registryCall.mock.calls[0][0].url).searchParams.get("refresh")).toBe("true");
-    await user.type(await screen.findByTestId("acp-registry-filter"), "gem");
+    const filter = await screen.findByTestId("acp-registry-filter");
+    expect(within(screen.getByRole("dialog")).queryByRole("button", { name: "Antigravity" })).not.toBeInTheDocument();
+    await user.type(filter, "gem");
     const preset = await screen.findByRole("button", { name: "Gemini CLI (ACP)" });
-    expect(within(screen.getByRole("dialog")).queryByText("Antigravity")).not.toBeInTheDocument();
     await user.click(preset);
     const dialog = within(await screen.findByRole("dialog"));
     expect(dialog.getByText("npm install -g @google/gemini-cli")).toBeVisible();

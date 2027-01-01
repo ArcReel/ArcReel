@@ -223,8 +223,6 @@ def _validate_provider_specs() -> None:
             if spec is None or spec.media_type != declared.media_type:
                 raise ValueError(f"endpoint {endpoint!r} of {key!r} has no {declared.media_type} build")
     for key, spec in PROVIDER_ENDPOINT_SPECS.items():
-        if key != (spec.provider_id, spec.endpoint):
-            raise ValueError(f"ProviderSpec key {key!r} does not match spec fields")
         declared = PROVIDER_ENDPOINTS.get((spec.provider_id, spec.media_type))
         if declared is None or spec.endpoint not in declared.endpoints:
             raise ValueError(f"ProviderSpec {key!r} has no {spec.media_type} endpoint declaration")
@@ -246,8 +244,6 @@ def builtin_model_spec(provider_id: str, media_type: str, model_id: str | None) 
 
 def builtin_endpoint_supports_image_url(provider_id: str, media_type: str, endpoint: str | None = None) -> bool:
     """该内置供应商端点是否支持通过外部图片 URL 传入图片（按具体通道与随版定义实时派生）。"""
-    import importlib
-
     if media_type not in ("image", "video"):
         return False
     spec = get_provider_spec(provider_id, media_type, endpoint)
@@ -266,11 +262,9 @@ def builtin_endpoint_supports_image_url(provider_id: str, media_type: str, endpo
             for decl in declarations.values()
         )
     if media_type == "image":
-        importlib.import_module("lib.backends.image_backends")
         from lib.backends.image_backends.registry import channel_url_image_slots
 
         return bool(channel_url_image_slots(spec.registry_backend))
-    importlib.import_module("lib.backends.video_backends")
     from lib.backends.video_backends.registry import channel_url_image_slots
 
     return bool(channel_url_image_slots(spec.registry_backend))
