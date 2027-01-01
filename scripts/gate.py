@@ -357,7 +357,12 @@ def select_tests(name: str, paths: list[str], root: Path = ROOT) -> list[Step]:
             sources.append(path.removeprefix("frontend/"))
     steps = []
     if name == "backend":
-        if sources and not (root / ".testmondata").is_file():
+        index = root / ".testmondata"
+        has_index = index.is_file()
+        if sources and (not has_index or _testmon_environment_changed(index)):
+            if has_index:
+                # 环境失效时只重建本地索引，不能把新环境的数据发布到旧基线。
+                all_backend_eligible = False
             return [
                 replace(
                     suite,
@@ -376,6 +381,31 @@ def select_tests(name: str, paths: list[str], root: Path = ROOT) -> list[Step]:
         if tests:
             steps.append(Step((*vitest, "run", "--maxWorkers=1", *tests), FRONT, junit_runner="vitest"))
     return steps if steps or has_package_tests else [suite]
+
+
+def _testmon_environment_changed(index: Path) -> bool:
+    """testmon 遇到环境变化会重跑全部测试。提前选用有机器锁的并行采集命令。"""
+    import sqlite3
+
+    if os.environ.get("PYTEST_ADDOPTS"):
+        return False
+    try:
+        if not index.stat().st_size:
+            return False
+        with contextlib.closing(sqlite3.connect(index.absolute().as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
+            if db.execute("PRAGMA user_version").fetchone() != (17,):
+                return False
+            row = db.execute(
+                "SELECT python_version, system_packages FROM environment "
+                "WHERE environment_name = 'default' ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+        if row is None:
+            return False
+        from testmon.common import drop_patch_version, get_system_packages  # deptry: ignore[DEP004]
+
+        return row != (sys.version.split()[0], drop_patch_version(get_system_packages()))
+    except ImportError, OSError, ValueError, sqlite3.Error:
+        return False
 
 
 def _source_fshas(path: Path) -> set[str]:
@@ -488,7 +518,7 @@ def _prune_testmon_seeds(seed_dir: Path, *, keep: int = TESTMON_SEED_KEEP, prese
 
 
 def _restore_testmon_seed(root: Path, merge_base: str | None, seed_dir: Path) -> bool:
-    if not merge_base:
+    if not merge_base or (root / ".testmondata").exists():
         return False
     seed = _seed_path(seed_dir, merge_base)
     if seed is None or not seed_dir.is_dir():

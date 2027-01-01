@@ -52,6 +52,64 @@ def _read_markers(db_path: Path) -> list[tuple[str, str]]:
         return list(con.execute("SELECT path, fsha FROM file ORDER BY id").fetchall())
 
 
+@pytest.mark.parametrize(("changed", "exit_code"), [("python", 0), ("packages", 1)], ids=["python", "packages"])
+def test_changed_testmon_environment_rebuilds_once_under_lock(tmp_path, monkeypatch, changed, exit_code):
+    """过期索引即使已有可继承的种子，也不应退回串行全量或覆盖本地文件。"""
+    import sys
+
+    from testmon.common import drop_patch_version, get_system_packages  # deptry: ignore[DEP004]
+
+    from scripts import gate
+
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    source = tmp_path / "server/ordinary.py"
+    source.parent.mkdir()
+    source.touch()
+    index = tmp_path / ".testmondata"
+    packages = drop_patch_version(get_system_packages())
+    version = sys.version.split()[0]
+    with contextlib.closing(sqlite3.connect(index)) as db:
+        _write_wal_testmondata(db, "local")
+        db.execute(
+            "UPDATE environment SET environment_name = 'default', python_version = ?, system_packages = ?",
+            (version, packages),
+        )
+        db.commit()
+        paths = ["server/ordinary.py"]
+        (warm,) = gate.select_tests("backend", paths, tmp_path)
+        assert warm.argv == (*gate.PYTEST, "--testmon")
+        db.execute(
+            "UPDATE environment SET python_version = ?, system_packages = ?",
+            ("3.13.0" if changed == "python" else version, "old 1.0" if changed == "packages" else packages),
+        )
+        db.commit()
+
+    base = "a" * 40
+    seeds = tmp_path / "seeds"
+    seeds.mkdir()
+    seed = seeds / f"{base}.testmondata"
+    seed.write_bytes(b"other")
+    lock = tmp_path / "machine.lock"
+    calls = []
+
+    def run(step, root):
+        calls.append(step.argv)
+        return exit_code
+
+    monkeypatch.setattr(gate, "_run", run)
+    assert (
+        gate._run_quick_tests("backend", paths, tmp_path, merge_base=base, seed_dir=seeds, lock_path=lock) == exit_code
+    )
+    assert lock.exists()
+    (argv,) = calls
+    assert "-n" in argv
+    assert "--testmon" in argv
+    assert "--testmon-noselect" in argv
+    assert "--blocking-guard-expect-all-exemptions" in argv
+    assert _read_markers(index) == [("server/ordinary.py", "local")]
+    assert seed.read_bytes() == b"other"
+
+
 def test_new_worktree_inherits_exact_or_ancestor_seed_and_skips_cold_start(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
 ) -> None:

@@ -126,6 +126,8 @@ def commands(tmp_path, monkeypatch):
 
     monkeypatch.setattr(gate, "_run", run)
     monkeypatch.setattr(gate, "_vcs", lambda *args: "")
+    # 命令选择不读取开发者的 SQLite 索引，环境切换由集成测试覆盖。
+    monkeypatch.setattr(gate, "_testmon_environment_changed", lambda index: False)
     monkeypatch.setattr(gate, "LOCK_PATH", tmp_path / "machine.lock")
     return calls
 
