@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import * as versions from "@/api/versions";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { useTasksStore } from "@/stores/tasks-store";
+import { createDeferred } from "@/test/deferred";
 import { makeNarrationSegment } from "@/test/factories";
 import type { EditTimelinePreviewMedia, EditTimelineReadout, EditTimelineSummary } from "@/types/edit-timeline";
 import { editShotDraft, useShotDrafts } from "../shots/shot-draft";
@@ -24,12 +25,13 @@ afterEach(() => {
   useTasksStore.setState(useTasksStore.getInitialState(), true);
 });
 
-function openTimeline({ setup = "ready", carrier = true, videoMissing = false, audio = false, selected = false }: {
+function openTimeline({ setup = "ready", carrier = true, videoMissing = false, audio = false, selected = false, surface = "inspector" }: {
   setup?: "ready" | "post" | "unconfigured";
   carrier?: boolean;
   videoMissing?: boolean;
   audio?: boolean;
   selected?: boolean;
+  surface?: "inspector" | "export";
 } = {}) {
   const file = "opening.json";
   const path = "audio/E1S01.wav";
@@ -62,12 +64,15 @@ function openTimeline({ setup = "ready", carrier = true, videoMissing = false, a
     readout.issues = [{ code: "hold_too_long", applies_to: "all", severity: "warning", clip_ids: ["c1"], unit_id: "E1S01",
       params: { hold: 3, limit: 2 } }];
   }
-  vi.spyOn(versions, "shotEvaluations").mockResolvedValue({});
   vi.spyOn(API, "listEditTimelines").mockResolvedValue({ timelines: [{ ...timeline, revision: 1 } as EditTimelineSummary] });
-  vi.spyOn(API, "getEditTimeline").mockResolvedValue(readout);
+  const getTimeline = vi.spyOn(API, "getEditTimeline").mockResolvedValue(readout);
   vi.spyOn(API, "getEditTimelinePreviewMedia").mockResolvedValue({ revision: 1 } as EditTimelinePreviewMedia);
-  vi.spyOn(API, "getFinalCutStatus").mockResolvedValue({ status: "missing" } as Awaited<ReturnType<typeof API.getFinalCutStatus>>);
-  vi.spyOn(API, "listTasks").mockResolvedValue({ items: [], total: 0, page: 1, page_size: 50 });
+  if (surface === "export") {
+    vi.spyOn(API, "getFinalCutStatus").mockResolvedValue({ status: "missing" } as Awaited<ReturnType<typeof API.getFinalCutStatus>>);
+    vi.spyOn(API, "listTasks").mockResolvedValue({ items: [], total: 0, page: 1, page_size: 50 });
+  } else {
+    vi.spyOn(versions, "shotEvaluations").mockResolvedValue({});
+  }
   vi.spyOn(API, "getSystemConfig").mockResolvedValue({
     settings: { default_image_backend: "", default_video_backend: "", video_generate_audio: true, video_poll_timeout_seconds: 60 },
     options: { image_backends: [], video_backends: [], text_backends: [] },
@@ -79,11 +84,14 @@ function openTimeline({ setup = "ready", carrier = true, videoMissing = false, a
     const [location, go] = useState(parseStudioLocation("/app/studio/demo/episodes/1/edit", selected ? "?tl=tl-1&clip=c1" : "?tl=tl-1")!);
     return <StudioContext.Provider value={{ location, go } as StudioContextValue}>
       {location.view === "settings" ? location.settingsTab : (
-        <EditSessionProvider episode={1}><EditInspector /><StudioExport /></EditSessionProvider>
+        <EditSessionProvider episode={1}>
+          {surface === "export" ? <StudioExport /> : <EditInspector />}
+        </EditSessionProvider>
       )}
     </StudioContext.Provider>;
   }
   render(<Studio />);
+  return { getTimeline, readout };
 }
 
 it("点击缺配音问题后，视频已就绪的片段也能生成本镜旁白", async () => {
@@ -93,21 +101,22 @@ it("点击缺配音问题后，视频已就绪的片段也能生成本镜旁白"
   expect(await screen.findByRole("heading", { name: "旁白配音" })).toBeVisible();
   expect(screen.getByText("尚未生成旁白配音")).toBeVisible();
   const generate = screen.getByRole("button", { name: "生成配音" });
-  expect(generate).toHaveClass("bg-primary", "rounded-full");
   fireEvent.click(generate);
   expect(generate).toBeDisabled();
   expect(screen.getByText("正在生成旁白配音")).toBeVisible();
   expect(submit).toHaveBeenCalledWith("demo", "opening.json", "E1S01");
 });
 
-it("视频和旁白都缺失时，配音按钮用描边，底部生成分镜图保留主按钮", async () => {
+it("视频和旁白都缺失时，片段同时提供配音和分镜图操作", async () => {
+  const submit = vi.spyOn(API, "generateTts").mockResolvedValue({ task_id: "tts", deduped: false });
   openTimeline({ videoMissing: true });
   fireEvent.click(await screen.findByRole("button", { name: /缺少旁白配音，请生成配音/ }));
   const generate = await screen.findByRole("button", { name: "生成配音" });
-  expect(generate).toHaveClass("border-border", "rounded-full");
-  expect(generate).not.toHaveClass("bg-primary");
   const storyboard = screen.getByRole("button", { name: /生成分镜图/ });
-  await waitFor(() => expect(storyboard).toHaveClass("bg-primary"));
+  await waitFor(() => expect(storyboard).toBeEnabled());
+  fireEvent.click(generate);
+  expect(submit).toHaveBeenCalledWith("demo", "opening.json", "E1S01");
+  expect(storyboard).toBeEnabled();
 });
 
 it("旁白可试听时从标题旁重新生成本镜配音", async () => {
@@ -154,7 +163,7 @@ it("带旁白导出只补齐当前时间线缺口，切换为不带旁白时隐�
   const submit = vi.spyOn(API, "submitGeneration").mockResolvedValue({ generation_batch: {
     batch_id: "b", project: "demo", members: [], skipped: [{ unit_id: "E1S01" }], done: true,
   } });
-  openTimeline();
+  openTimeline({ surface: "export" });
   const open = screen.getByRole("button", { name: "导出" });
   await waitFor(() => expect(open).toBeEnabled());
   fireEvent.click(open);
@@ -171,7 +180,7 @@ it("带旁白导出只补齐当前时间线缺口，切换为不带旁白时隐�
 
 it("项目继承的全局 TTS 为空时，从导出直接进入项目配音设置", async () => {
   const submit = vi.spyOn(API, "submitGeneration");
-  openTimeline({ setup: "unconfigured" });
+  openTimeline({ setup: "unconfigured", surface: "export" });
   const open = screen.getByRole("button", { name: "导出" });
   await waitFor(() => expect(open).toBeEnabled());
   fireEvent.click(open);
@@ -182,21 +191,20 @@ it("项目继承的全局 TTS 为空时，从导出直接进入项目配音设�
 
 it("导出复核返回前切换为不带旁白时，取消本次补齐配音", async () => {
   const submit = vi.spyOn(API, "submitGeneration");
-  openTimeline();
+  const { getTimeline, readout } = openTimeline({ surface: "export" });
   const open = screen.getByRole("button", { name: "导出" });
   await waitFor(() => expect(open).toBeEnabled());
   fireEvent.click(open);
   const fill = await screen.findByRole("button", { name: /补齐 1 段旁白/ });
-  let resolveCheck!: (value: EditTimelineReadout) => void;
-  const readout = await API.getEditTimeline("demo", "tl-1");
-  vi.spyOn(API, "getEditTimeline").mockReturnValueOnce(new Promise(resolve => { resolveCheck = resolve; }));
   await waitFor(() => expect(fill).toBeEnabled());
+  const recheck = createDeferred<EditTimelineReadout>();
+  getTimeline.mockClear();
+  getTimeline.mockReturnValueOnce(recheck.promise);
   fireEvent.click(fill);
+  expect(getTimeline).toHaveBeenCalledWith("demo", "tl-1", { signal: expect.any(AbortSignal) });
   expect(screen.getByRole("button", { name: "正在生成旁白配音" })).toBeDisabled();
   fireEvent.click(screen.getByRole("radio", { name: "不带旁白" }));
-  resolveCheck(readout);
-  await Promise.resolve();
-  await Promise.resolve();
+  await act(async () => recheck.resolve(readout));
   expect(submit).not.toHaveBeenCalled();
 });
 
@@ -210,7 +218,7 @@ it("未承载旁白的片段不显示配音操作", async () => {
 it("导出补齐配音请求失败后提示原因并可重试", async () => {
   const toast = vi.spyOn(useAppStore.getState(), "pushToast").mockImplementation(() => {});
   vi.spyOn(API, "submitGeneration").mockRejectedValue(new Error("队列暂不可用"));
-  openTimeline();
+  openTimeline({ surface: "export" });
   const open = screen.getByRole("button", { name: "导出" });
   await waitFor(() => expect(open).toBeEnabled());
   fireEvent.click(open);

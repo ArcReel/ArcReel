@@ -51,6 +51,7 @@ def test_optional_steps_match_successful_pr(jobs: dict[str, Any]) -> None:
                     skipped = {
                         "": False,
                         "github.event_name == 'pull_request'": False,
+                        "${{ !cancelled() && github.event_name == 'pull_request' }}": False,
                         "failure()": True,
                         "failure() || cancelled()": True,
                     }[condition]

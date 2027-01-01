@@ -425,7 +425,7 @@ it("待处理项与下一步合并为单一入口，选中后跳转并提供返�
   expect(screen.getByTestId("studio-next-step")).toBeInTheDocument();
 });
 
-it("下一步菜单显示原因与操作，无待处理项时仍可打开查看", async () => {
+it("打开下一步菜单可查看原因与操作，打开时不跳转", async () => {
   mockEpisodes().mockResolvedValue(null);
   vi.mocked(projectsApi.getPendingItems).mockResolvedValue({ pending_items: [
     { stage: "script", target: { kind: "episode", episode_id: 1 }, reason: "empty_script", action: "add_shot", shot_number: null },
@@ -461,6 +461,15 @@ it("分镜阶段需分镜图与视频都齐才标完成，剪辑阶段只按后�
         storyboards: { total: 1, available: 1 },
         videos: { total: 1, available: 1 },
       },
+      {
+        episode: 3,
+        title: "剪辑已完成",
+        script_file: "scripts/ep3.json",
+        script_status: "generated",
+        status: "completed",
+        storyboards: { total: 1, available: 1 },
+        videos: { total: 1, available: 1 },
+      },
     ],
   }));
   vi.spyOn(API, "getScript").mockResolvedValue(null);
@@ -469,8 +478,10 @@ it("分镜阶段需分镜图与视频都齐才标完成，剪辑阶段只按后�
   expect(bar.getByRole("button", { name: /分镜/ })).toHaveTextContent("2");
   expect(bar.getByRole("button", { name: /剪辑/ })).toHaveTextContent("3");
   fireEvent.click(screen.getByRole("button", { name: /^第 2 集/ }));
-  expect(bar.getByRole("button", { name: /分镜/ })).not.toHaveTextContent("2");
-  expect(bar.getByRole("button", { name: /剪辑/ })).toHaveTextContent("3");
+  expect(bar.getByRole("button", { name: "分镜" }).querySelector("svg")).toBeInTheDocument();
+  expect(bar.getByRole("button", { name: "剪辑" })).toHaveTextContent("3");
+  fireEvent.click(screen.getByRole("button", { name: /^第 3 集/ }));
+  expect(bar.getByRole("button", { name: "剪辑" }).querySelector("svg")).toBeInTheDocument();
 });
 
 it("侧栏退出登录前确认未保存编辑，取消时保持登录", async () => {

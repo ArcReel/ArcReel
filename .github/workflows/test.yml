@@ -194,7 +194,7 @@ jobs:
           EXTRA_ARGS: ${{ matrix.extra_args }}
         run: |
           read -r -a args <<< "$EXTRA_ARGS"
-          args+=(-n 4 --dist loadfile --max-worker-restart=0)
+          args+=(-n 4 --dist loadfile --max-worker-restart=0 --junitxml="$RUNNER_TEMP/junit.xml")
           if [[ -n "$SHARD" ]]; then
             uv run python scripts/pytest_shard.py "$TEST_PATH" "$SHARD" -- "${args[@]}"
           else
@@ -206,6 +206,12 @@ jobs:
         env:
           DUMP_DIR: ${{ runner.temp }}/pytest-hang
         run: bash .github/scripts/pytest-diagnostics.sh
+
+      - uses: ./.github/actions/test-timings
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        continue-on-error: true
+        with:
+          suite: backend-${{ matrix.suite }}
 
   postgres-compat:
     name: postgres-compat (${{ matrix.postgres }})
@@ -256,7 +262,13 @@ jobs:
           uv run alembic upgrade head
 
       - name: Run dialect-sensitive tests against Postgres
-        run: uv run python -m pytest -v -m "uses_db and not sqlite_only" -n 4 --dist loadfile --max-worker-restart=0
+        run: uv run python -m pytest -v -m "uses_db and not sqlite_only" -n 4 --dist loadfile --max-worker-restart=0 --junitxml="$RUNNER_TEMP/junit.xml"
+
+      - uses: ./.github/actions/test-timings
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        continue-on-error: true
+        with:
+          suite: postgres-${{ matrix.postgres }}
 
   frontend-static:
     needs: changes
@@ -324,7 +336,13 @@ jobs:
 
       - name: Run tests
         working-directory: frontend
-        run: pnpm test
+        run: pnpm test --reporter=default --reporter=junit --outputFile.junit="$RUNNER_TEMP/junit.xml"
+
+      - uses: ./.github/actions/test-timings
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        continue-on-error: true
+        with:
+          suite: frontend
 
   e2e-live:
     needs: changes
@@ -371,9 +389,11 @@ jobs:
         env:
           E2E_LIVE: "1"
           E2E_PREBUILT: "1"
+          PLAYWRIGHT_JUNIT_OUTPUT_NAME: ${{ runner.temp }}/junit.xml
+          PLAYWRIGHT_HTML_OPEN: never
         run: |
           set -o pipefail
-          node node_modules/@playwright/test/cli.js test --project=live --global-timeout=180000 2>&1 | tee "$RUNNER_TEMP/e2e-live.log"
+          node node_modules/@playwright/test/cli.js test --project=live --reporter=list,html,junit --global-timeout=180000 2>&1 | tee "$RUNNER_TEMP/e2e-live.log"
 
       - name: Upload live diagnostics
         if: failure()
@@ -385,6 +405,12 @@ jobs:
             frontend/test-results/
             frontend/playwright-report/
           retention-days: 7
+
+      - uses: ./.github/actions/test-timings
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        continue-on-error: true
+        with:
+          suite: e2e-live
 
   website-checks:
     needs: changes

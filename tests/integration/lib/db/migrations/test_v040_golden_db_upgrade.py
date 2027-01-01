@@ -34,6 +34,8 @@ _V040_PG_SQL = _V040_DIR / "arcreel_postgres.sql"
 _V040_PG_SQL_SHA256 = "c714b65281ca7c9f4852f1d9eeb24c3802a94c5d0877963b3ea530a8cade3fcc"
 _V040_ALEMBIC_HEAD = "e9a1c3f4d812"
 
+type _Transcript = list[dict[str, Any]]
+
 
 @dataclass(frozen=True)
 class _PreUpgradeBaseline:
@@ -156,7 +158,7 @@ async def _assert_post_upgrade_contracts(
     engine: AsyncEngine,
     baseline: _PreUpgradeBaseline,
     expected_head: str,
-) -> None:
+) -> _Transcript:
     is_sqlite = engine.dialect.name == "sqlite"
     async with engine.connect() as conn:
         versions = [str(r[0]) for r in (await conn.execute(text("SELECT version_num FROM alembic_version"))).all()]
@@ -566,6 +568,15 @@ async def _assert_post_upgrade_contracts(
         )
         assert [int(r["seq"]) for r in backfilled_events] == list(range(len(backfilled_events)))
         parsed_backfilled = [_decode_json(r["payload"]) for r in backfilled_events]
+        # 会话回看须保持主消息、子代理和工具结果的原始先后关系。
+        assert [(e["type"], e.get("parent_tool_use_id"), e.get("tool_use_id")) for e in parsed_backfilled] == [
+            ("user", None, None),
+            ("assistant", None, None),
+            ("user", "toolu_sub_01", None),
+            ("assistant", "toolu_sub_01", None),
+            ("tool_result", None, "toolu_sub_01"),
+            ("assistant", None, None),
+        ]
         subagent_events = [e for e in parsed_backfilled if e.get("parent_tool_use_id") == "toolu_sub_01"]
         assert any(
             e.get("uuid") == "msg-sub-u1"
@@ -784,41 +795,55 @@ async def _assert_post_upgrade_contracts(
     async with engine.connect() as conn:
         await conn.run_sync(assert_strict_orm_parity)
 
+    # 序号在各入口单独检查。比较时保留消息顺序、正文和工具引用，跳过落库时间等元数据。
+    return [
+        {key: event.get(key) for key in ("type", "uuid", "content", "parent_tool_use_id", "tool_use_id")}
+        for event in parsed_backfilled
+    ]
+
+
+async def _upgrade_and_read_transcript(
+    engine: AsyncEngine,
+    baseline: _PreUpgradeBaseline,
+    expected_head: str,
+    entry_point: str,
+) -> _Transcript:
+    await _assert_pre_upgrade_v040_state(engine)
+    if entry_point == "alembic_upgrade":
+        await engine.dispose()
+        url = engine.url.render_as_string(hide_password=False)
+        await asyncio.to_thread(_run_alembic_cli, url, "upgrade", "head")
+        await asyncio.to_thread(_run_alembic_cli, url, "upgrade", "head")
+    else:
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        with bind_runtime_database(engine=engine, session_factory=sessions):
+            await init_db()
+            await init_db()
+
+    return await _assert_post_upgrade_contracts(engine, baseline, expected_head)
+
 
 @pytest.mark.released_archive
 @pytest.mark.uses_db
 @pytest.mark.sqlite_only
-@pytest.mark.parametrize("entry_point", ["alembic_upgrade", "init_db"])
-async def test_v040_golden_db_upgrades_to_current_head(tmp_path: Path, entry_point: str) -> None:
+async def test_v040_golden_db_upgrades_to_current_head(tmp_path: Path) -> None:
     baseline = _read_sqlite_baseline()
-    db_path = _copy_golden_db(tmp_path / "arcreel.db")
-    url = f"sqlite+aiosqlite:///{db_path}"
-
     expected_head = ScriptDirectory.from_config(make_alembic_config()).get_current_head()
     assert expected_head is not None
 
-    engine = create_async_engine(url, poolclass=NullPool)
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
-    try:
-        await _assert_pre_upgrade_v040_state(engine)
-
-        if entry_point == "alembic_upgrade":
+    transcripts = {}
+    for entry_point in ("alembic_upgrade", "init_db"):
+        db_path = _copy_golden_db(tmp_path / f"{entry_point}.db")
+        engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
+        try:
+            transcripts[entry_point] = await _upgrade_and_read_transcript(engine, baseline, expected_head, entry_point)
+        finally:
             await engine.dispose()
-            await asyncio.to_thread(_run_alembic_cli, url, "upgrade", "head")
-            await asyncio.to_thread(_run_alembic_cli, url, "upgrade", "head")
-        else:
-            with bind_runtime_database(engine=engine, session_factory=sessions):
-                await init_db()
-                await init_db()
-
-        await _assert_post_upgrade_contracts(engine, baseline, expected_head)
-    finally:
-        await engine.dispose()
+    assert transcripts["init_db"] == transcripts["alembic_upgrade"]
 
 
 @pytest.mark.uses_db
-@pytest.mark.parametrize("entry_point", ["alembic_upgrade", "init_db"])
-async def test_v040_golden_postgres_baseline_upgrades_to_current_head(entry_point: str) -> None:
+async def test_v040_golden_postgres_baseline_upgrades_to_current_head() -> None:
     pg_url = _postgres_url_from_env()
     if not pg_url:
         pytest.skip("PostgreSQL DATABASE_URL / TEST_DATABASE_URL is not configured")
@@ -829,33 +854,28 @@ async def test_v040_golden_postgres_baseline_upgrades_to_current_head(entry_poin
     expected_head = ScriptDirectory.from_config(make_alembic_config()).get_current_head()
     assert expected_head is not None
 
-    db_name = f"v040_golden_{uuid.uuid4().hex[:12]}"
     admin_engine = create_async_engine(pg_url, isolation_level="AUTOCOMMIT", poolclass=NullPool)
-    target_url = make_url(pg_url).set(database=db_name).render_as_string(hide_password=False)
-    target_engine = create_async_engine(target_url, poolclass=NullPool)
-    target_sessions = async_sessionmaker(target_engine, expire_on_commit=False)
+    transcripts = {}
     try:
-        async with admin_engine.connect() as admin_conn:
-            await admin_conn.execute(text(f'CREATE DATABASE "{db_name}"'))
+        for entry_point in ("alembic_upgrade", "init_db"):
+            db_name = f"v040_golden_{uuid.uuid4().hex[:12]}"
+            target_url = make_url(pg_url).set(database=db_name)
+            target_engine = create_async_engine(target_url, poolclass=NullPool)
+            try:
+                async with admin_engine.connect() as admin_conn:
+                    await admin_conn.execute(text(f'CREATE DATABASE "{db_name}"'))
 
-        async with target_engine.begin() as conn:
-            raw_conn = await conn.get_raw_connection()
-            await raw_conn.driver_connection.execute(sql_bytes.decode("utf-8"))
+                async with target_engine.begin() as conn:
+                    raw_conn = await conn.get_raw_connection()
+                    await raw_conn.driver_connection.execute(sql_bytes.decode("utf-8"))
 
-        await _assert_pre_upgrade_v040_state(target_engine)
-
-        if entry_point == "alembic_upgrade":
-            await target_engine.dispose()
-            await asyncio.to_thread(_run_alembic_cli, target_url, "upgrade", "head")
-            await asyncio.to_thread(_run_alembic_cli, target_url, "upgrade", "head")
-        else:
-            with bind_runtime_database(engine=target_engine, session_factory=target_sessions):
-                await init_db()
-                await init_db()
-
-        await _assert_post_upgrade_contracts(target_engine, baseline, expected_head)
+                transcripts[entry_point] = await _upgrade_and_read_transcript(
+                    target_engine, baseline, expected_head, entry_point
+                )
+            finally:
+                await target_engine.dispose()
+                async with admin_engine.connect() as admin_conn:
+                    await admin_conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)'))
     finally:
-        await target_engine.dispose()
-        async with admin_engine.connect() as admin_conn:
-            await admin_conn.execute(text(f'DROP DATABASE IF EXISTS "{db_name}" WITH (FORCE)'))
         await admin_engine.dispose()
+    assert transcripts["init_db"] == transcripts["alembic_upgrade"]

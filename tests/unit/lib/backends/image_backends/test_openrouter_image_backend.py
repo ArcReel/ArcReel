@@ -300,29 +300,24 @@ def test_size_enum_with_only_auto_sends_auto(tmp_path: Path):
     assert request_json(only_request(route))["size"] == "auto"
 
 
-def test_listed_model_without_input_references_rejects_i2i(tmp_path: Path):
-    """目录收录了该模型却没声明 input_references：带参考图即报不支持图生图，不发 /images 请求。"""
-    model = {"id": "vendor/t2i-only", "supported_parameters": {**_enum("aspect_ratio", "1:1", "9:16")}}
+@pytest.mark.parametrize(
+    "supported_parameters",
+    [
+        _enum("aspect_ratio", "1:1", "9:16"),
+        {"input_references": {"type": "range", "min": 0, "max": 0}},
+    ],
+    ids=["undeclared", "explicit-zero"],
+)
+def test_listed_model_without_reference_support_rejects_i2i(tmp_path: Path, supported_parameters: dict):
+    model = {"id": "vendor/t2i-only", "supported_parameters": supported_parameters}
     with capture_http() as router:
-        router.get(_MODELS_URL).mock(return_value=_models_response(model))
-        route = router.post(_IMAGES_URL).mock(return_value=_ok_response())
-        with pytest.raises(ImageCapabilityError) as ei:
+        models = router.get(_MODELS_URL).mock(return_value=_models_response(model))
+        submit = router.post(_IMAGES_URL).mock(return_value=_ok_response())
+        with pytest.raises(ImageCapabilityError) as caught:
             _run(_request(tmp_path, refs=[_make_ref(tmp_path)]), model="vendor/t2i-only")
-    assert ei.value.code == "image_endpoint_mismatch_no_i2i"
-    assert not route.called
-
-
-def test_zero_ref_model_rejects_i2i_fail_loud(tmp_path: Path):
-    """声明 input_references 上限 0 还带参考图：fail-loud 而非静默丢图照常计费。"""
-    model = {
-        "id": "inclusionai/ming-image-0.1-design",
-        "supported_parameters": {"input_references": {"type": "range", "min": 0, "max": 0}},
-    }
-    with capture_http() as router:
-        router.get(_MODELS_URL).mock(return_value=_models_response(model))
-        router.post(_IMAGES_URL).mock(return_value=_ok_response())
-        with pytest.raises(ImageCapabilityError):
-            _run(_request(tmp_path, refs=[_make_ref(tmp_path)]), model="inclusionai/ming-image-0.1-design")
+    assert models.call_count == 1
+    assert submit.call_count == 0
+    assert caught.value.code == "image_endpoint_mismatch_no_i2i"
 
 
 @pytest.mark.parametrize(

@@ -87,7 +87,7 @@ class TaskHistory(RuleBasedStateMachine):
             self.leases = {}
             self.drop_ack = False
             self.worker = self.new_worker()
-            self.enqueue(False)
+            self._enqueue(None)
             self.claim()
         except BaseException:
             self.stack.close()
@@ -137,10 +137,19 @@ class TaskHistory(RuleBasedStateMachine):
     def candidates(self, status):
         return [key for key, task in self.tasks.items() if task.status == status and key != PAID]
 
-    @rule(dependent=st.booleans())
-    def enqueue(self, dependent):
-        parents = self.candidates("queued") + self.candidates("running")
-        parent = parents[-1] if parents and dependent else None
+    @rule(parent_index=st.one_of(st.none(), st.integers(0, 20)))
+    def enqueue(self, parent_index):
+        parent = None if parent_index is None else list(self.tasks)[parent_index % len(self.tasks)]
+        self._enqueue(parent)
+
+    def _enqueue(self, parent: str | None) -> str:
+        expected = ExpectedTask(parent=parent)
+        if parent is not None:
+            parent_status = self.tasks[parent].status
+            if parent_status in ("failed", "cancelled"):
+                expected.status = parent_status
+                if parent_status == "cancelled":
+                    expected.cancelled_by = "cascade"
         self.clock.shift(timedelta(seconds=1))
 
         async def add():
@@ -155,7 +164,8 @@ class TaskHistory(RuleBasedStateMachine):
 
         row = self.run(add())
         assert row["task_id"] not in self.tasks
-        self.tasks[row["task_id"]] = ExpectedTask(parent=parent)
+        self.tasks[row["task_id"]] = expected
+        return row["task_id"]
 
     def next_claimable(self):
         return next(
@@ -288,10 +298,13 @@ def test_task_history(example_database, tmp_path):
 def test_replay_paid_restart(example_database):
     history = TaskHistory(example_database)
     try:
+        dependent = history._enqueue(PAID)
+        assert history.run(history.worker.queue.claim_next_task("image")) is None
+
         history.restart()
-        row = history.run(history.worker.queue.get_task(PAID))
-        assert row["status"] == "succeeded"
-        assert history.post.call_count == 0
+        history.matches_history()
+        history.claim()
+        assert history.worker._ownership.owned_task_ids() == {dependent}
         history.matches_history()
     finally:
         history.teardown()

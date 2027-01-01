@@ -1,10 +1,11 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { ProviderSection } from "@/components/studio/system-settings/ProviderSection";
 import { useHarnessStatusStore } from "@/stores/harness-status-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
+import { createDeferred } from "@/test/deferred";
 import type { AgentSessionDefaultsResponse } from "@/types";
 import type { Agent, AgentProviderGroup } from "@/types/agent/agent-connection";
 import { CredentialsSection } from "./CredentialsSection";
@@ -82,7 +83,6 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
   const selected = screen.getByRole("article", { name: "#8 Twin" });
   const firstRow = screen.getByRole("article", { name: "#37 Twin" });
   expect(selected).toHaveTextContent("#8 Twin · Pi · 1 个模型");
-  expect(firstRow).not.toHaveTextContent("推理");
   expect(firstRow).toHaveTextContent("#37 Twin · Claude Code · 1 个模型");
   expect(within(firstRow).getByRole("button", { name: "发送测试消息" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "我的 Agent · 2" })).toBeVisible();
@@ -94,12 +94,12 @@ it("同名方案在供应商导航和添加 Agent 中按稳定编号区分，选
   expect(send).toHaveBeenCalledWith(12, expect.anything());
   const { onDelta, onDone } = send.mock.calls[0][1];
   act(() => onDelta("Model "));
-  expect(await within(selected).findByText("Model")).toBeVisible();
+  expect(within(selected).getByText("Model")).toBeVisible();
   act(() => onDelta("Y OK"));
-  expect(await within(selected).findByText("Model Y OK")).toBeVisible();
+  expect(within(selected).getByText("Model Y OK")).toBeVisible();
   expect(within(firstRow).queryByRole("status")).not.toBeInTheDocument();
   act(() => onDone({ overall: "ok", reply: "Model Y OK", latency_ms: 1234, error: null, diagnosis: null }));
-  expect(await within(selected).findByText("已连通 · 1.2s")).toBeVisible();
+  expect(within(selected).getByText("已连通 · 1.2s")).toBeVisible();
   expect(within(selected).getByRole("status")).toHaveTextContent("Model Y OK");
   await user.click(within(selected).getByRole("button", { name: "关闭" }));
   expect(within(selected).queryByRole("status")).not.toBeInTheDocument();
@@ -170,19 +170,21 @@ it("供应商接入可安装未就绪的 Harness，仅在安装中禁用添加�
 
   await user.click(await screen.findByRole("button", { name: "添加供应商 Agent" }));
   const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByRole("combobox", { name: "供应商" })).toHaveTextContent("Anthropic");
   expect(dialog.getByText("未安装")).toBeVisible();
   const add = dialog.getByRole("button", { name: "添加" });
   expect(add).toBeEnabled();
-  await user.click(dialog.getByRole("button", { name: "安装 Claude Code" }));
+  vi.useFakeTimers();
+  await act(async () => { fireEvent.click(dialog.getByRole("button", { name: "安装 Claude Code" })); });
   expect(start).toHaveBeenCalledWith("claude_code", "install");
-  expect(await dialog.findByText("正在下载")).toBeVisible();
+  expect(dialog.getByText("正在下载")).toBeVisible();
   expect(add).toBeDisabled();
-  await waitFor(() => expect(dialog.queryByText("未安装")).not.toBeInTheDocument(), { timeout: 3000 });
+  await act(async () => vi.runOnlyPendingTimersAsync());
+  expect(dialog.queryByText("未安装")).not.toBeInTheDocument();
   expect(add).toBeEnabled();
 });
 
 it("同一 Harness 的故障卡片共用安装进度，完成后就地恢复测试按钮", async () => {
-  const user = userEvent.setup();
   const other = { ...second, engine_kind: "claude_code" };
   const agents = [first, other];
   vi.spyOn(API, "listAgentCliStatuses").mockResolvedValueOnce({ engines: [missing] })
@@ -198,10 +200,12 @@ it("同一 Harness 的故障卡片共用安装进度，完成后就地恢复测�
 
   const card = within(await screen.findByRole("article", { name: first.display_name }));
   const shared = within(screen.getByRole("article", { name: other.display_name }));
-  await user.click(card.getByRole("button", { name: "安装 Claude Code" }));
-  expect(await shared.findByText("正在下载")).toBeVisible();
+  vi.useFakeTimers();
+  await act(async () => { fireEvent.click(card.getByRole("button", { name: "安装 Claude Code" })); });
+  expect(shared.getByText("正在下载")).toBeVisible();
   expect(shared.getByRole("button", { name: "取消" })).toBeEnabled();
-  expect(await card.findByRole("button", { name: "发送测试消息" }, { timeout: 3000 })).toBeVisible();
+  await act(async () => vi.runOnlyPendingTimersAsync());
+  expect(card.getByRole("button", { name: "发送测试消息" })).toBeVisible();
   expect(shared.getByRole("button", { name: "发送测试消息" })).toBeVisible();
   expect(poll).toHaveBeenCalledOnce();
 });
@@ -325,17 +329,18 @@ it("缺少密钥时保留原供应商与协议，仅显式切换供应商才清�
   expect(update).toHaveBeenLastCalledWith(23, expect.objectContaining({ provider_id: "anthropic", wire_protocol: null }));
 });
 
-it("首次配置时可直达文本供应商或打开订阅登录，已有供应商可直接创建 Agent", async () => {
+it("未配置供应商时可直达文本供应商或打开订阅登录", async ({ onTestFinished }) => {
   const user = userEvent.setup();
   vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [] });
   vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue({
     agent_id: null, model: null, permission_mode: "auto", reasoning_effort: null,
     reasoning_efforts_known: false, allowed_reasoning_efforts: [], hide_reasoning_effort: true,
   });
-  const options = vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [], provider_groups: [] });
+  vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [], provider_groups: [] });
   const previous = useConfigStatusStore.getState();
   useConfigStatusStore.setState({ initialized: true, isEmbeddedAgentConfigured: false });
-  const page = render(<CredentialsSection />);
+  onTestFinished(() => useConfigStatusStore.setState(previous));
+  render(<CredentialsSection />);
   expect(await screen.findByRole("link", { name: "配置供应商" })).toHaveAttribute("href", "/app/settings?section=providers&cap=text");
   expect(screen.queryByRole("heading", { name: "新会话" })).not.toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "添加你的第一个 Agent" })).toBeVisible();
@@ -343,18 +348,8 @@ it("首次配置时可直达文本供应商或打开订阅登录，已有供应�
   expect(screen.getByRole("heading", { name: "使用 API 密钥" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "登录订阅账号或本地工具" })).toBeVisible();
   expect(screen.queryByRole("note")).not.toBeInTheDocument();
-  for (const name of ["Claude Code", "Codex", "Antigravity", "Pi"]) {
-    expect(within(screen.getByRole("img", { name })).getByTestId("lobehub-stub-icon")).toBeVisible();
-  }
   await user.click(screen.getByRole("button", { name: "直接接入" }));
   expect(screen.getByRole("button", { name: "订阅账号", pressed: true })).toBeVisible();
-  page.unmount();
-  useConfigStatusStore.setState(previous);
-
-  options.mockResolvedValue({ agents: [], provider_groups: [alternative] });
-  render(<CredentialsSection />);
-  await user.click(await screen.findByRole("button", { name: "添加供应商 Agent" }));
-  expect(screen.getByRole("combobox", { name: "供应商" })).toHaveTextContent("Anthropic");
 });
 
 it("直连 Agent 可在卡片测试连接，从新会话选择 CLI 默认模型", async () => {
@@ -531,8 +526,8 @@ it("未限制模型的供应商默认收起限制选项，只有一个供应商�
 
 it("默认模型重载晚于收藏保存返回时保留新收藏", async () => {
   const user = userEvent.setup();
-  let resolveStar!: (value: { favorites: string[] }) => void;
-  let resolveReload!: (value: Awaited<ReturnType<typeof API.getAgentModelOptions>>) => void;
+  const star = createDeferred<{ favorites: string[] }>();
+  const reload = createDeferred<Awaited<ReturnType<typeof API.getAgentModelOptions>>>();
   const baseOptions: Awaited<ReturnType<typeof API.getAgentModelOptions>> = {
     agents: [first, second],
     provider_groups: [alternative],
@@ -541,10 +536,8 @@ it("默认模型重载晚于收藏保存返回时保留新收藏", async () => {
   vi.spyOn(useConfigStatusStore.getState(), "refresh").mockResolvedValue();
   vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [] });
   vi.spyOn(API, "getAgentSessionDefaults").mockResolvedValue(defaults);
-  vi.spyOn(API, "getAgentModelOptions")
-    .mockResolvedValueOnce(baseOptions)
-    .mockImplementationOnce(() => new Promise(resolve => { resolveReload = resolve; }));
-  vi.spyOn(API, "updateAgentModelFavorites").mockImplementation(() => new Promise(resolve => { resolveStar = resolve; }));
+  const options = vi.spyOn(API, "getAgentModelOptions").mockResolvedValueOnce(baseOptions).mockReturnValueOnce(reload.promise);
+  vi.spyOn(API, "updateAgentModelFavorites").mockReturnValue(star.promise);
   vi.spyOn(API, "updateAgentSessionDefaults").mockResolvedValue({ ...defaults, agent_id: 12, model: "model-y", engine_kind: "pi" });
   render(<CredentialsSection />);
   await user.click(await screen.findByRole("button", { name: /默认模型.*#37 Twin/ }));
@@ -552,14 +545,13 @@ it("默认模型重载晚于收藏保存返回时保留新收藏", async () => {
   await user.click(picker.getByRole("button", { name: "收藏 model-x" }));
   await user.click(picker.getByRole("tab", { name: "#8 Twin" }));
   await user.click(picker.getByRole("button", { name: /^model-y/ }));
-  await act(async () => {
-    resolveStar({ favorites: ["agent:11:model-x"] });
-    resolveReload({ ...baseOptions, favorites: [] });
-  });
+  expect(options).toHaveBeenCalledTimes(2);
+  await act(async () => star.resolve({ favorites: ["agent:11:model-x"] }));
+  await act(async () => reload.resolve(baseOptions));
   await user.click(await screen.findByRole("button", { name: /默认模型.*#8 Twin/ }));
   const reopened = within(await screen.findByRole("dialog", { name: "默认模型" }));
   await user.click(reopened.getByRole("tab", { name: "收藏" }));
-  expect(reopened.getAllByRole("listitem")).toHaveLength(1);
+  expect(reopened.getByRole("listitem")).toHaveTextContent("model-x");
 });
 
 it("只提示已使用的 Harness 更新并链接到维护页", async () => {

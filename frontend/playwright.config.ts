@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { defineConfig } from "@playwright/test";
 
 const OUTPUT_DIR = process.env.E2E_OUTPUT_DIR ?? "./test-results";
@@ -9,7 +10,8 @@ if (prebuilt && !existsSync(new URL("./dist/index.html", import.meta.url))) {
   throw new Error("Shared browser build is missing frontend/dist/index.html");
 }
 
-const workers = Number(process.env.E2E_WORKERS ?? (process.env.E2E_PORT ? 1 : 3));
+const defaultWorkers = !isCI && availableParallelism() >= 8 ? 4 : 3;
+const workers = Number(process.env.E2E_WORKERS ?? (process.env.E2E_PORT ? 1 : defaultWorkers));
 if (!Number.isInteger(workers) || workers < 1) {
   throw new Error("E2E_WORKERS must be a positive integer");
 }

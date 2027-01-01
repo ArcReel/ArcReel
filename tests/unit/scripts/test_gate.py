@@ -3,6 +3,7 @@ import hashlib
 import os
 import sqlite3
 import subprocess
+import threading
 from array import array
 from fnmatch import fnmatchcase
 from functools import partial
@@ -338,15 +339,13 @@ def test_zero_hits_upgrade_and_assertion_failures_stop(code, expected, full, tmp
 def test_frontend_source_and_changed_test_both_run_at_limited_concurrency(commands):
     paths = ["frontend/src/theme.ts", "frontend/src/api.test.ts"]
     assert gate.run_domains(["frontend"], paths, set()) == 0
-    assert commands[:4] == [
+    assert commands[:2] == [
         ("pnpm", "typecheck"),
         ("pnpm", "exec", "eslint", "src/theme.ts", "src/api.test.ts"),
-        ("pnpm", "knip"),
-        ("pnpm", "lint:deps"),
     ]
     assert ("pnpm", "check:static") not in commands
     assert any(
-        argv[:7] == ("pnpm", "exec", "vitest", "related", "--run", "--maxWorkers=1", "src/theme.ts")
+        argv[:7] == ("pnpm", "exec", "vitest", "related", "--run", "--maxWorkers=3", "src/theme.ts")
         for argv in commands
     )
     assert any(argv[:6] == ("pnpm", "exec", "vitest", "run", "--maxWorkers=1", "src/api.test.ts") for argv in commands)
@@ -517,10 +516,13 @@ def test_frontend_static_checks_finish_before_backend_lock(tmp_path, monkeypatch
     lock = tmp_path / "machine.lock"
     domains = ["backend", "frontend", "e2e-live"]
     paths = ["server/app.py", "frontend/src/theme.ts"]
-    last_check = ("pnpm", "check:static" if full else "lint:deps")
+    last_check = ("pnpm", "check:static") if full else ("pnpm", "exec", "eslint", "src/theme.ts")
     calls = []
+    scans = threading.Barrier(2, timeout=5)
 
     def run(step, root):
+        if full and step.argv in {last_check, gate.BACKEND_TYPECHECK.argv}:
+            scans.wait()
         if step.argv == last_check:
             assert not lock.exists()
         calls.append(step.argv)
@@ -531,7 +533,8 @@ def test_frontend_static_checks_finish_before_backend_lock(tmp_path, monkeypatch
     assert last_check in calls
     if exit_code:
         assert not lock.exists()
-        assert calls[-1] == last_check
+        assert gate.BACKEND_SUITE.argv not in calls
+        assert gate.FRONTEND_SUITE.argv not in calls
     else:
         assert calls.index(last_check) < calls.index(gate.BACKEND_SUITE.argv)
         assert lock.exists()
@@ -580,8 +583,6 @@ def test_only_live_specs_keep_static_checks_and_targeted_playwright_without_vite
     assert commands == [
         ("pnpm", "typecheck"),
         ("pnpm", "exec", "eslint", *specs),
-        ("pnpm", "knip"),
-        ("pnpm", "lint:deps"),
         ("pnpm", "exec", "vite", "build"),
         ("env", "E2E_PREBUILT=1", "pnpm", "e2e:live", *specs),
     ]
@@ -655,13 +656,21 @@ def test_package_source_uses_testmon_but_shared_files_run_full_suite(tmp_path):
     assert gate.select_tests("backend", [source, shared], tmp_path) == [gate.BACKEND_SUITE]
 
 
-@pytest.mark.parametrize("extra", ["lib/infra/content_digest.py", "tests/unit/deleted/test_gone.py", "unknown/file"])
-def test_backend_mixed_or_deleted_files_keep_full_typecheck(extra, commands):
+def test_quick_typecheck_covers_changed_sources_and_tests(commands):
+    paths = ["lib/infra/content_digest.py", "tests/unit/scripts/test_gate.py"]
+    assert gate.run_domains(["backend"], paths, set()) == 0
+    assert (*gate.BACKEND_TYPECHECK.argv, *paths) in commands
+
+
+@pytest.mark.parametrize("extra", ["server/app.py", "tests/unit/deleted/test_gone.py", "unknown/file"])
+def test_backend_shared_or_deleted_files_keep_full_typecheck(extra, commands):
     assert gate.run_domains(["backend"], ["tests/unit/scripts/test_gate.py", extra], set()) == 0
     assert (*gate.UV, "basedpyright", "--warnings") in commands
 
 
-@pytest.mark.parametrize("extra", ["frontend/package.json", "frontend/src/deleted.ts", "unknown/file"])
+@pytest.mark.parametrize(
+    "extra", ["frontend/package.json", "frontend/src/main.tsx", "frontend/src/deleted.ts", "unknown/file"]
+)
 def test_frontend_config_or_deleted_files_keep_static_checks(extra, commands):
     assert gate.run_domains(["frontend"], ["frontend/src/theme.ts", extra], set()) == 0
     assert ("pnpm", "check:static") in commands

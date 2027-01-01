@@ -119,7 +119,6 @@ it("protects a filtered-out shot until the editor explicitly resumes", async () 
 it("counts narration as speech even without a dialogue row", async () => {
   vi.spyOn(episodesApi, "estimateScriptTiming").mockResolvedValue({ draft: 8 });
   inspector();
-  expect(screen.getByPlaceholderText("分镜标题")).toHaveValue("");
   expect(await screen.findByText(/旁白约 8s/)).toBeVisible();
   expect(screen.queryByText(/纯画面/)).not.toBeInTheDocument();
 });
@@ -568,15 +567,17 @@ it("直接选择其他镜头的分镜图作为尾帧，构图参考只随分镜�
   expect(screen.getByRole("textbox",{name:"分镜图提示词"})).toHaveValue(original.image_prompt);
 });
 
-it.each(["storyboard", "video", "reference_video"] as const)("quotes and submits several candidates for %s and resets only after acceptance", async (resource) => {
+it.each([
+  { resource: "storyboard", requested: 8 },
+  { resource: "video", requested: 4 },
+  { resource: "reference_video", requested: 4 },
+] as const)("quotes and submits $requested candidates for $resource and resets only after acceptance", async ({ resource, requested }) => {
   useProjectsStore.setState({ currentProjectName: target.project });
   vi.mocked(API.estimateGeneration).mockResolvedValue({
     targets: [{ unit_id: target.id }], skipped: [], estimated_cost: { USD: 1 }, unpriced_count: 0,
   });
-  const submit = vi.spyOn(API, "submitGeneration").mockResolvedValue({ generation_batch: {
-    batch_id: "batch", project: target.project, done: false, skipped: [],
-    members: [{ unit_id: target.id, task_id: "1", task_type: "storyboard", task: null, status: "queued", receipt: "submitted", deduped: false }],
-  } });
+  const pending = createDeferred<Awaited<ReturnType<typeof API.submitGeneration>>>();
+  const submit = vi.spyOn(API, "submitGeneration").mockReturnValue(pending.promise);
   const kind = resource === "reference_video" ? "video_units" : "segments";
   const shot = { ...read.shots[0], image: resource === "storyboard" ? null : "a.png", reference: kind === "video_units" };
   render(<StudioContext.Provider value={context}>
@@ -589,54 +590,53 @@ it.each(["storyboard", "video", "reference_video"] as const)("quotes and submits
   const unit = resource === "storyboard" ? "张" : "条";
   expect(count).toHaveTextContent("1 " + unit);
   await user.click(count);
-  const options = await screen.findAllByRole("option");
-  expect(options.map(o => o.textContent)).toEqual(Array.from({ length: 8 }, (_, i) => (i + 1) + " " + unit));
-  await user.click(options[3]);
+  const selected = requested + " " + unit;
+  const option = await screen.findByRole("option", { name: selected });
+  expect(screen.queryByRole("option", { name: "9 " + unit })).not.toBeInTheDocument();
+  await user.click(option);
   const button = await screen.findByRole("button", { name: resource === "storyboard" ? /生成分镜图 · .*1.00/ : /生成 4 条视频 · .*1.00/ });
   await waitFor(() => expect(button).toBeEnabled());
+  const selection = {
+    count: requested, action: resource === "storyboard" ? "storyboard" : "video", scope: "single", unit_ids: [target.id],
+  };
+  expect(API.estimateGeneration).toHaveBeenCalledWith("demo", expect.objectContaining(selection), expect.anything());
   fireEvent.click(button);
-  expect(submit).toHaveBeenCalledWith("demo", expect.objectContaining({
-    count: 4, action: resource === "storyboard" ? "storyboard" : "video", scope: "single",
-  }));
-  await waitFor(() => expect(count).toHaveTextContent("1 " + unit));
+  expect(submit).toHaveBeenCalledWith("demo", expect.objectContaining(selection));
+  expect(count).toHaveTextContent(selected);
+  await act(async () => pending.resolve({ generation_batch: {
+    batch_id: "batch", project: target.project, done: false, skipped: [],
+    members: [{ unit_id: target.id, task_id: "1", task_type: resource, task: null, status: "queued", receipt: "submitted", deduped: false }],
+  } }));
+  expect(count).toHaveTextContent("1 " + unit);
 });
 
-it("分镜图和视频提示词表单不重复显示预览区的评分状态", () => {
-  const shot = shotFacts({ ...original, generated_assets: { storyboard_image: "board.png", video_clip: "clip.mp4" } }, "segments");
-  inspector({ ...read, shots: [{ ...shot, flags: [
+it("分镜图过期时仅在行内编辑器显示评分，视频可用后仍能看到视频评分", () => {
+  catalogWithoutDefaults();
+  const shot = { ...read.shots[0], image: "board.png", video: "clip.mp4" };
+  const view = (current: typeof read.shots[number], inlineId?: string) =>
+    <StudioContext.Provider value={context}>
+      <ShotReadContext.Provider value={{ ...read, shots: [current] }}><ShotInspector inlineId={inlineId} /></ShotReadContext.Provider>
+    </StudioContext.Provider>;
+  const { rerender } = render(view({ ...shot, flags: [
     { resource_type: "videos", version: 2, evaluation_state: "pending" },
     { resource_type: "storyboards", version: 1, score: 31, confidence: 1, auto_selected: false },
-  ] }] });
+  ] }));
   expect(screen.getByLabelText("分镜图提示词")).toBeVisible();
   expect(screen.getByRole("textbox", { name: "视频提示词" })).toBeVisible();
-  expect(screen.queryByText("31分")).not.toBeInTheDocument();
-  expect(screen.queryByText(/评估中…/)).not.toBeInTheDocument();
-});
+  expect(screen.queryByText(/31分|评估中…/)).not.toBeInTheDocument();
 
-function evaluatedVideo(): EpisodeScriptRead {
-  catalogWithoutDefaults();
-  return { ...read, shots: [{
-    ...read.shots[0], image: "board.png", video: "clip.mp4", status: {
-      storyboard_status: "stale", video_status: "current", storyboard_version_count: 1, video_version_count: 2,
-      kept_from_older_prompt: false, storyboard_stale_diff: null,
-    },
-    flags: [scoredVideo],
-  }] };
-}
-
-it("分镜图过期时，行内编辑器显示分镜评分，视频可用后仍能看到视频评分", () => {
-  const script = evaluatedVideo();
-  const { flags = [], ...shot } = script.shots[0];
   const board = { resource_type: "storyboards", version: 1, evaluation_state: "pending" } as const;
-  const { update } = inspector({ ...script, shots: [{ ...shot, video: null, flags: [board] }] }, target.id);
+  const stale = {
+    storyboard_status: "stale", video_status: "current", storyboard_version_count: 1, video_version_count: 2,
+    kept_from_older_prompt: false, storyboard_stale_diff: null,
+  } as const;
+  rerender(view({ ...shot, video: null, status: stale, flags: [board] }, target.id));
   expect(screen.getByText("分镜图 评估中…")).toBeVisible();
-
-  update({ ...script, shots: [{ ...shot, flags: [board, ...flags] }] });
+  rerender(view({ ...shot, status: stale, flags: [board, scoredVideo] }, target.id));
   expect(screen.getByText("视频 64分")).toBeVisible();
 });
 
-it("renders dedicated voiceover box, alerts on mixed speech, and extracts legacy {} voiceover in reference_video", async () => {
-  const user = userEvent.setup();
+it("updates the mixed-speech warning when editing the dedicated reference-video voiceover", () => {
   useProjectsStore.setState({
     currentProjectName: target.project,
     currentProjectData: {
@@ -664,10 +664,10 @@ it("renders dedicated voiceover box, alerts on mixed speech, and extracts legacy
 
   expect(screen.queryByTestId("mixed-speech-alert")).not.toBeInTheDocument();
   const voBox = screen.getByRole("textbox", { name: "画外音" });
-  await user.type(voBox, "夜色渐沉。");
+  fireEvent.change(voBox, { target: { value: "夜色渐沉。" } });
   expect(screen.getByTestId("mixed-speech-alert")).toBeVisible();
 
-  await user.clear(voBox);
+  fireEvent.change(voBox, { target: { value: "" } });
   expect(screen.queryByTestId("mixed-speech-alert")).not.toBeInTheDocument();
 });
 

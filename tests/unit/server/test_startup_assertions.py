@@ -73,7 +73,7 @@ def test_log_profile_sync_outcome_success_counts_logs_info(
     }
     with caplog.at_level("INFO", logger="server.app"):
         _log_profile_sync_outcome(stats)
-    assert any("物化完成" in r.message for r in caplog.records)
+    assert any(r.levelname == "INFO" and "物化完成" in r.message for r in caplog.records)
 
 
 def test_log_profile_sync_outcome_all_zero_is_silent(

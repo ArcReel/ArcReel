@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { apiTransport } from "@/api/transport";
@@ -130,41 +130,43 @@ async function openStaleSheet({ derivative, description }: typeof staleSheets[nu
   return unit_id;
 }
 
-it.each(staleSheets)("提交生成后不能同时沿用旧图 $field", async (sheet) => {
-  vi.spyOn(API, "getAssetRegenerationImpact").mockResolvedValue({ stale: true, storyboards: 1, videos: 0, derivatives: 0 });
-  const submit = vi.spyOn(API, "submitGeneration").mockReturnValue(createDeferred<Awaited<ReturnType<typeof API.submitGeneration>>>().promise);
-  const keep = vi.spyOn(API, "keepAssetSheet");
-  await openStaleSheet(sheet);
-  await userEvent.click(await screen.findByRole("button", { name: sheet.generate }));
-  const dialog = within(await screen.findByRole("alertdialog"));
-  await userEvent.click(await dialog.findByRole("button", { name: "重新生成" }));
-  expect(submit).toHaveBeenCalledOnce();
-  const button = screen.getByRole("button", { name: "沿用旧图" });
-  expect(button).toBeDisabled();
-  fireEvent.click(button);
-  expect(keep).not.toHaveBeenCalled();
-});
-
-it.each(staleSheets)("沿用设定图时锁定同卡生成，未保存时仍能核对已保存描述 $field", async (sheet) => {
+it.each(staleSheets)("沿用旧图与重新生成互斥，未保存时仍能核对已保存描述 $field", async (sheet) => {
   const { description, field, generate } = sheet;
+  const pending = createDeferred<Awaited<ReturnType<typeof API.submitGeneration>>>();
+  vi.spyOn(API, "getAssetRegenerationImpact").mockResolvedValue({ stale: true, storyboards: 1, videos: 0, derivatives: 0 });
+  const submit = vi.spyOn(API, "submitGeneration").mockReturnValue(pending.promise);
   const keep = vi.spyOn(API, "keepAssetSheet").mockReturnValue(createDeferred<{ unit_id: string }>().promise);
   const unit_id = await openStaleSheet(sheet);
-  const input = screen.getByRole("textbox", { name: field });
+  const card = within(screen.getByRole("region", { name: "设定图" }));
+  const paid = await card.findByRole("button", { name: generate });
+  fireEvent.click(paid);
+  const dialog = within(await screen.findByRole("alertdialog"));
+  await act(async () => { fireEvent.click(dialog.getByRole("button", { name: "重新生成" })); });
+  expect(submit).toHaveBeenCalledExactlyOnceWith("demo", {
+    action: "asset", scope: "single", unit_ids: [unit_id], force: true,
+  });
+  const keepButton = card.getByRole("button", { name: "沿用旧图" });
+  expect(keepButton).toBeDisabled();
+  fireEvent.click(keepButton);
+  expect(keep).not.toHaveBeenCalled();
+  await act(async () => pending.reject(new Error("offline")));
+  await waitFor(() => expect(keepButton).toBeEnabled());
+
+  const input = card.getByRole("textbox", { name: field });
   fireEvent.change(input, { target: { value: "未保存" } });
-  expect(screen.getByRole("button", { name: "沿用旧图" })).toBeDisabled();
-  const imageCount = screen.queryAllByRole("img").length;
-  await userEvent.click(screen.getByRole("button", { name: "查看改动" }));
-  expect(screen.queryAllByRole("img")).toHaveLength(imageCount);
+  expect(keepButton).toBeDisabled();
+  const imageCount = card.queryAllByRole("img").length;
+  const toggle = card.getByRole("button", { name: "查看改动" });
+  fireEvent.click(toggle);
+  expect(card.queryAllByRole("img")).toHaveLength(imageCount);
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  expect(screen.getByText("当前已保存描述").nextElementSibling).toHaveTextContent(description);
-  const toggle = screen.getByRole("button", { name: "查看改动" });
+  expect(card.getByText("当前已保存描述").nextElementSibling).toHaveTextContent(description);
   expect(toggle).toAppearBefore(input);
-  await userEvent.click(toggle);
+  fireEvent.click(toggle);
   fireEvent.change(input, { target: { value: description } });
-  const paid = await screen.findByRole("button", { name: generate });
   expect(toggle).toAppearBefore(paid);
-  expect(paid).toBeEnabled();
-  fireEvent.click(screen.getByRole("button", { name: "沿用旧图" }));
+  await waitFor(() => expect(paid).toBeEnabled());
+  fireEvent.click(keepButton);
   expect(keep).toHaveBeenCalledWith("demo", unit_id, "seen");
   expect(paid).toBeDisabled();
 });

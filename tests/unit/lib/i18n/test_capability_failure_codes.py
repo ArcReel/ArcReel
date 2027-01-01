@@ -2,6 +2,7 @@
 
 import ast
 import string
+import unicodedata
 from pathlib import Path
 
 from lib.generation.task_failure import CAPABILITY_FAILURE_CODES
@@ -37,7 +38,12 @@ def test_capability_error_literal_codes_are_registered() -> None:
     unregistered: list[str] = []
     for root_name in ("lib", "server"):
         for path in sorted((_REPO_ROOT / root_name).rglob("*.py")):
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            source = path.read_text(encoding="utf-8")
+            # Python normalizes identifiers to NFKC before creating AST nodes.
+            normalized = unicodedata.normalize("NFKC", source)
+            if not any(name in normalized for name in _CAPABILITY_ERRORS):
+                continue
+            tree = ast.parse(source, filename=str(path))
             for node in ast.walk(tree):
                 if not isinstance(node, ast.Call):
                     continue

@@ -137,8 +137,12 @@ async def test_out_of_range_speed_fails_before_any_billed_request(tmp_path: Path
 
 async def test_unknown_voice_is_rejected_before_submission(tmp_path: Path):
     request = replace(_request(tmp_path), voice_source=PresetVoice("outside-the-grok-list"))
-    with capture_http(), pytest.raises(UnprocessableError, match="narration_tts_voice_invalid"):
-        await _backend().synthesize(request)
+    with capture_http() as router:
+        submit = router.post(_TTS_URL).mock(return_value=_audio())
+        with pytest.raises(UnprocessableError, match="narration_tts_voice_invalid"):
+            await _backend().synthesize(request)
+    assert submit.call_count == 0
+    assert not request.output_path.exists()
 
 
 async def test_declares_speed_and_the_official_voice_list():

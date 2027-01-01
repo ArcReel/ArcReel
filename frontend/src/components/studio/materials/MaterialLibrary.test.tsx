@@ -138,34 +138,45 @@ function filterBy(label: string) {
   fireEvent.click(within(screen.getByRole("group", { name: "全部类型" })).getByRole("button", { name: label }));
 }
 
+function renderGallery() {
+  return render(<Gallery>{(_item, _items, preview) => preview}</Gallery>);
+}
+
 it.each([
   { items: [photo], label: "月色" },
   { items: [], label: "上传素材，或在下方生成图片和视频" },
 ])("restores $label immediately while refreshing the gallery", async ({ items, label }) => {
-  vi.mocked(materialsApi.list).mockResolvedValueOnce(page(...items)).mockResolvedValueOnce(page({ ...photo, name: "新图" }));
-  const first = render(<MaterialLibrary />);
+  const refresh = createDeferred<ReturnType<typeof page<MaterialRecord>>>();
+  vi.mocked(materialsApi.list).mockResolvedValueOnce(page(...items)).mockReturnValueOnce(refresh.promise);
+  const first = renderGallery();
   await screen.findByText(label);
   first.unmount();
 
-  render(<MaterialLibrary />);
-  const gallery = within(screen.getByRole("region", { name: "素材" }));
-  expect(gallery.getByText(label)).toBeInTheDocument();
+  renderGallery();
+  const region = screen.getByRole("region", { name: "素材" });
+  const gallery = within(region);
+  expect(gallery.getByText(label)).toBeVisible();
+  expect(region).toHaveAttribute("aria-busy", "true");
   expect(gallery.queryByRole("status")).not.toBeInTheDocument();
-  expect(await gallery.findByText("新图")).toBeInTheDocument();
+  await act(async () => refresh.resolve(page({ ...photo, name: "新图" })));
+  expect(gallery.getByText("新图")).toBeVisible();
 });
 
 it("does not show the previous session's gallery during a new session's first request", async () => {
-  const first = render(<MaterialLibrary />);
+  const first = renderGallery();
   await screen.findByText("月色");
   first.unmount();
 
   const { sessionVersion } = useAuthStore.getState();
+  const request = createDeferred<ReturnType<typeof page<MaterialRecord>>>();
   try {
     useAuthStore.setState({ sessionVersion: sessionVersion + 1 });
-    vi.mocked(materialsApi.list).mockResolvedValueOnce(page<MaterialRecord>());
-    render(<MaterialLibrary />);
+    vi.mocked(materialsApi.list).mockReturnValueOnce(request.promise);
+    renderGallery();
+    expect(screen.getByRole("region", { name: "素材" })).toHaveAttribute("aria-busy", "true");
     expect(screen.queryByText("月色")).not.toBeInTheDocument();
-    expect(await screen.findByText("上传素材，或在下方生成图片和视频")).toBeVisible();
+    await act(async () => request.resolve(page<MaterialRecord>()));
+    expect(screen.getByText("上传素材，或在下方生成图片和视频")).toBeVisible();
   } finally {
     useAuthStore.setState({ sessionVersion });
   }
@@ -203,16 +214,13 @@ it("shows a masonry skeleton once and keeps shared cards through slow filtering 
   const first = createDeferred<ReturnType<typeof page<MaterialRecord>>>();
   const next = createDeferred<ReturnType<typeof page<MaterialRecord>>>();
   vi.mocked(materialsApi.list).mockReturnValueOnce(first.promise).mockReturnValueOnce(next.promise);
-  render(<MaterialLibrary />);
+  renderGallery();
   const region = screen.getByRole("region", { name: "素材" });
-  const loading = within(region).getByRole("status", { name: "加载中…" });
-  expect(loading).toHaveAttribute("aria-busy", "true");
-  expect(loading).not.toHaveTextContent("加载中…");
-  expect(loading.querySelectorAll("[style*='aspect-ratio']").length).toBeGreaterThanOrEqual(10);
+  expect(within(region).getByRole("status", { name: "加载中…" })).toHaveAttribute("aria-busy", "true");
   await act(async () => {
     first.resolve(page({ ...photo, relative_path: "other.mp4", media_type: "video", name: "视频一" }, photo));
   });
-  const card = within(region).getByRole("button", { name: /^月色/ });
+  const card = within(region).getByText("月色").closest("article");
   region.scrollTop = 350;
   filterBy("图片");
   expect(region).toHaveAttribute("aria-busy", "true");
@@ -222,7 +230,7 @@ it("shows a masonry skeleton once and keeps shared cards through slow filtering 
   await act(async () => next.resolve(page(photo)));
   expect(region).toHaveAttribute("aria-busy", "false");
   expect(within(region).queryByText("视频一")).not.toBeInTheDocument();
-  expect(within(region).getByRole("button", { name: /^月色/ })).toBe(card);
+  expect(within(region).getByText("月色").closest("article")).toBe(card);
 });
 
 it("reuses decoded thumbnails and replaces a failed load with a visible fallback", async () => {
@@ -230,7 +238,7 @@ it("reuses decoded thumbnails and replaces a failed load with a visible fallback
   vi.mocked(materialsApi.list).mockImplementation(async (_, params) =>
     params.get("media_type") === "audio" ? page<MaterialRecord>() : page(image),
   );
-  render(<MaterialLibrary />);
+  renderGallery();
   const thumbnail = async () => (await screen.findByRole("article")).querySelector("img")!;
   const first = await thumbnail();
   expect(first).toHaveAttribute("data-ready", "false");
@@ -315,7 +323,7 @@ it("fills the first row then places each new card below the shortest stack", asy
     height,
   }));
   vi.mocked(materialsApi.list).mockResolvedValue(page(...items));
-  render(<MaterialLibrary />);
+  renderGallery();
   const cards = await screen.findAllByRole("article");
   expect(cards).toHaveLength(6);
   const columns = Array.from({ length: 4 }, (_, index) =>

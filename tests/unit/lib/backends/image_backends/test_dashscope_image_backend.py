@@ -209,7 +209,11 @@ async def test_wan_4k_gating_custom_pixel_ratio_and_unreadable_ref_contracts(tmp
 
 async def test_rejection_body_becomes_redacted_provider_reason(tmp_path: Path):
     rejection = httpx2.Response(
-        400, json={"code": "DataInspectionFailed", "message": "input data may contain inappropriate content"}
+        400,
+        json={
+            "code": "DataInspectionFailed",
+            "message": "input data may contain inappropriate content: https://cdn.example/ref.png?sig=private-signature",
+        },
     )
     with capture_http() as router:
         post = router.post(_URL).mock(return_value=rejection)
@@ -218,4 +222,7 @@ async def test_rejection_body_becomes_redacted_provider_reason(tmp_path: Path):
                 ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png")
             )
     assert post.call_count == 1
-    assert ei.value.provider_reason == "DataInspectionFailed: input data may contain inappropriate content"
+    assert ei.value.provider_reason == (
+        "DataInspectionFailed: input data may contain inappropriate content: https://cdn.example/ref.png"
+    )
+    assert "private-signature" not in str(ei.value)

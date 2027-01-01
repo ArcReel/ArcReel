@@ -22,6 +22,7 @@ import sys
 import time
 from array import array
 from collections.abc import Generator, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Literal
@@ -56,7 +57,12 @@ class Step:
 
 UV = ("uv", "run")
 PYTEST = (*UV, "python", "-m", "pytest")
-BACKEND_SUITE = Step((*PYTEST, "-n", "4", "--dist", "loadfile", "--max-worker-restart=0"), heavy=True)
+# 按文件收集顺序先跑集成测试，让大量短单测填补长迁移和进程用例的收尾空档。
+_BACKEND_WORKERS = "6" if not os.environ.get("CI") and (os.process_cpu_count() or 1) >= 8 else "4"
+BACKEND_SUITE = Step(
+    (*PYTEST, "-n", _BACKEND_WORKERS, "--dist", "loadfile", "--no-loadscope-reorder", "--max-worker-restart=0"),
+    heavy=True,
+)
 BACKEND_TYPECHECK = Step((*UV, "basedpyright", "--warnings"))
 FRONT = ROOT / "frontend"
 FRONTEND_SUITE = Step(("pnpm", "test"), FRONT, heavy=True)
@@ -375,7 +381,7 @@ def select_tests(name: str, paths: list[str], root: Path = ROOT) -> list[Step]:
     else:
         vitest = ("pnpm", "exec", "vitest")
         if sources:
-            steps.append(Step((*vitest, "related", "--run", "--maxWorkers=1", *sources), FRONT, junit_runner="vitest"))
+            steps.append(Step((*vitest, "related", "--run", "--maxWorkers=3", *sources), FRONT, junit_runner="vitest"))
         if tests:
             steps.append(Step((*vitest, "run", "--maxWorkers=1", *tests), FRONT, junit_runner="vitest"))
     return steps if steps or has_package_tests else [suite]
@@ -614,18 +620,22 @@ def _run_quick_tests(
 def _quick_static_steps(name: str, paths: list[str], root: Path) -> tuple[Step, ...]:
     steps = tuple(step for step in DOMAINS[name] if not step.heavy)
     changed = [p for p in paths if name in select_domains([p])]
-    patterns = BACKEND_TESTS if name == "backend" else FRONTEND_LINT
-    if not changed or not all(_matches(p, patterns) and (root / p).is_file() for p in changed):
+    if not changed:
         return steps
     if name == "backend":
+        if not all(_is_backend_seed_safe_path(p, root) for p in changed):
+            return steps
         scoped = Step((*BACKEND_TYPECHECK.argv, *changed))
         return tuple(scoped if step == BACKEND_TYPECHECK else step for step in steps)
+    if not all(
+        _matches(p, FRONTEND_LINT) and not _matches(p, FRONTEND_SHARED) and (root / p).is_file() for p in changed
+    ):
+        return steps
+    # 依赖图与未使用导出由完整闸门和 CI 统一检查。
     files = (p.removeprefix("frontend/") for p in changed)
     return (
         Step(("pnpm", "typecheck"), FRONT),
         Step(("pnpm", "exec", "eslint", *files), FRONT),
-        Step(("pnpm", "knip"), FRONT),
-        Step(("pnpm", "lint:deps"), FRONT),
     )
 
 
@@ -754,6 +764,27 @@ def _record_pass(directory: Path, key: str) -> None:
             stale.unlink(missing_ok=True)
 
 
+def _run_static(checks: dict[str, list[Step]], complete: set[str], root: Path) -> int:
+    def run_steps(steps: list[Step]) -> int:
+        for step in steps:
+            if code := _run(step, root):
+                return code
+        return 0
+
+    # 两个全仓扫描互不依赖。只重叠这两组，其他域和需要机器锁的测试仍串行。
+    if {"frontend", "backend"} <= complete and checks.get("frontend") and checks.get("backend"):
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            frontend = pool.submit(run_steps, checks.pop("frontend"))
+            backend = run_steps(checks.pop("backend"))
+            frontend_code = frontend.result()
+        if backend or frontend_code:
+            return backend or frontend_code
+    for steps in checks.values():
+        if code := run_steps(steps):
+            return code
+    return 0
+
+
 def run_domains(
     domains: list[str],
     paths: list[str],
@@ -771,6 +802,7 @@ def run_domains(
     cache_dir = Path(os.environ.get("ARCREEL_GATE_CACHE_DIR") or Path.home() / ".cache" / "arcreel" / "gate-pass-cache")
     cache = cache and not os.environ.get("CI")
     # 定向测试也可能因零命中升级为全量，等所有域的静态检查通过后再选测。
+    checks: dict[str, list[Step]] = {}
     pending: list[tuple[str, list[Step], tuple[str, ...] | None]] = []
     for name in domains:
         steps = DOMAINS[name]
@@ -789,13 +821,16 @@ def run_domains(
         quick = name in FULL_SUITES and name not in complete
         if quick:
             steps = _quick_static_steps(name, paths, root)
+        checks[name] = []
         deferred = []
         for step in steps:
             if step.heavy or name == "e2e-live":
                 deferred.append(step)
-            elif code := _run(step, root):
-                return code
+            else:
+                checks[name].append(step)
         pending.append((name, deferred, keys))
+    if code := _run_static(checks, complete, root):
+        return code
     for name, deferred, keys in pending:
         for step in deferred:
             if code := _execute(step, root, lock_path=lock_path, lock_timeout=lock_timeout):

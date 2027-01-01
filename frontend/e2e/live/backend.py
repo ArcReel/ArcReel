@@ -146,6 +146,7 @@ def serve(port: int, data_dir: str, *, auth_enabled: bool = False, port_file: st
     from lib.db.base import DEFAULT_USER_ID
     from lib.db.models.task import Task
     from lib.generation.generation_worker import GenerationWorker
+    from lib.generation.render_lane import is_render_task_type
     from lib.project.project_manager import get_project_manager
     from server.agent_runtime.fake_driver import FakeEngineDriver, FakeTurnContext
     from server.agent_runtime.message_serialization import utc_now_iso
@@ -287,8 +288,10 @@ def serve(port: int, data_dir: str, *, auth_enabled: bool = False, port_file: st
             sample.writeframes(bytes(48_000))
         return path
 
-    async def execute(task: dict[str, Any], *, claimed_provider_id: str) -> dict[str, Any]:
-        del claimed_provider_id
+    async def execute(task: dict[str, Any], *, claimed_provider_id: str | None) -> dict[str, Any]:
+        # Timeline exports use local media and FFmpeg, so they can run without provider stubs.
+        if is_render_task_type(task["task_type"]):
+            return await backend.execute_generation_task(task, claimed_provider_id=claimed_provider_id)
         task_id = task["task_id"]
         outcome = await release_signal(task_id)
         if outcome == "failure":

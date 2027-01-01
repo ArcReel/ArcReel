@@ -1,5 +1,6 @@
 """DashScopeVideoBackend 契约测试（capture_http() 传输层拦截，公开边界验证）。"""
 
+import base64
 from pathlib import Path
 from typing import Any
 
@@ -307,16 +308,26 @@ class TestWan27ReferenceVoice:
         assert refs[1]["reference_voice"].startswith("data:audio/mpeg;base64,")
 
     async def test_fewer_or_no_audios_leaves_unvoiced_refs_untouched(self, tmp_path: Path):
+        references = []
+        expected_urls = []
+        for index in range(3):
+            path = tmp_path / f"ref{index}.png"
+            image = image_bytes(index)
+            path.write_bytes(image)
+            references.append(path)
+            expected_urls.append("data:image/png;base64," + base64.b64encode(image).decode())
+
         _, one_voice = await _submit_payload(
             self._backend(),
             VideoGenerationRequest(
                 prompt="一人说话",
                 output_path=tmp_path / "o.mp4",
-                reference_images=self._refs(tmp_path, 3),
+                reference_images=references,
                 reference_audio_files=[_audio(tmp_path, "a.mp3")],
             ),
         )
         refs = [m for m in one_voice["input"]["media"] if m["type"] == "reference_image"]
+        assert [ref["url"] for ref in refs] == expected_urls
         assert "reference_voice" in refs[0]
         assert all("reference_voice" not in r for r in refs[1:])
 
@@ -325,10 +336,12 @@ class TestWan27ReferenceVoice:
             VideoGenerationRequest(
                 prompt="无对白",
                 output_path=tmp_path / "o.mp4",
-                reference_images=self._refs(tmp_path, 2),
+                reference_images=references[:2],
             ),
         )
-        assert all("reference_voice" not in r for r in no_voice["input"]["media"])
+        refs = [m for m in no_voice["input"]["media"] if m["type"] == "reference_image"]
+        assert [ref["url"] for ref in refs] == expected_urls[:2]
+        assert all("reference_voice" not in r for r in refs)
 
     @pytest.mark.parametrize(
         ("ref_count", "audio_names", "targets", "expected_code"),

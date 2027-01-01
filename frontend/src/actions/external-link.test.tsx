@@ -12,7 +12,7 @@ it.each([
   { active: false, seen: true, surface: "settings" },
   { active: false, seen: false, surface: "onboarding" },
   { active: true, seen: true, surface: "onboarding" },
-])("sends only a hostname during $surface and leaves navigation alone", ({ active, seen, surface }) => {
+])("sends only a hostname during $surface (active=$active, seen=$seen) and leaves navigation alone", ({ active, seen, surface }) => {
   const send = vi.fn().mockRejectedValue(new Error("offline"));
   vi.stubGlobal("fetch", send);
   render(<a target="_blank" href="https://user:pass@Docs.Example.org:1234/private?key=secret#fragment" onClick={externalLinkClick("docs")} rel="noreferrer">Docs</a>);

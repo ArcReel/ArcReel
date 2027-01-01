@@ -25,7 +25,7 @@ from lib.db.repositories.usage_repo import MAX_BILLED_DURATION_SECONDS
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from tests.factories import custom_endpoint_definition, image_bytes
 from tests.fakes import bounded_poll_clock
-from tests.http_capture import capture_http
+from tests.http_capture import capture_http, only_request, request_json
 
 
 def _definition() -> dict:
@@ -745,10 +745,10 @@ class TestDeclarativeVideoBackend:
         assert validate_definition(definition).valid
         frame = tmp_path / "frame.png"
         frame.write_bytes(image_bytes())
-        encoded_prefix = base64.b64encode(frame.read_bytes()).decode("ascii")[:64]
+        encoded_image = base64.b64encode(frame.read_bytes()).decode("ascii")
 
         with capture_http() as router, bounded_poll_clock(), caplog.at_level("INFO"):
-            router.post("https://relay.test/v1/video/create").mock(
+            submit = router.post("https://relay.test/v1/video/create").mock(
                 return_value=httpx2.Response(200, json={"task_id": "job-42"})
             )
             router.get("https://relay.test/v1/video/fetch/job-42").mock(
@@ -770,7 +770,8 @@ class TestDeclarativeVideoBackend:
             record.getMessage() for record in caplog.records if record.name == "lib.custom_provider.declarative_backend"
         )
         assert "声明式视频请求" in logged
-        assert encoded_prefix not in logged
+        assert request_json(only_request(submit))["image"] == encoded_image
+        assert encoded_image[:64] not in logged
 
     async def test_request_log_masks_arbitrary_auth_header_names(self, tmp_path: Path, caplog):
         """通用敏感词表认不出 ``Ocp-Apim-Subscription-Key`` 这类名字；按定义 ``auth.headers`` 的键名遮。"""

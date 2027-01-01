@@ -1,5 +1,9 @@
 name: Prepare desktop build
 description: Install locked dependencies, test the shell and bundle the frontend and native runtime.
+inputs:
+  prepare-runtime:
+    description: Run shell checks and build the runtime after installing dependencies.
+    default: "true"
 runs:
   using: composite
   steps:
@@ -18,10 +22,15 @@ runs:
         cache-dependency-path: |
           desktop/pnpm-lock.yaml
           frontend/pnpm-lock.yaml
-    - shell: bash
+    - name: Install locked dependencies
+      shell: bash
       run: |
         pnpm --dir frontend install --frozen-lockfile
         pnpm --dir desktop install --frozen-lockfile
+    - name: Check the shell and build the runtime
+      if: inputs.prepare-runtime == 'true'
+      shell: bash
+      run: |
         pnpm --dir desktop typecheck
         pnpm --dir desktop test
         pnpm --dir desktop package:runtime

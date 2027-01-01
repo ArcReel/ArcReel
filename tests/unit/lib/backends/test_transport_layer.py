@@ -35,13 +35,25 @@ def test_sync_layer_rewrites_path() -> None:
 
 
 async def test_destination_guard_checks_the_rewritten_request() -> None:
-    layer = PathPrefixRewrite("/", "/")
+    original_url = "https://93.184.216.34/artifact.mp4"
+    seen: list[str] = []
+
+    def layer(inner: httpx2.BaseTransport | httpx2.AsyncBaseTransport) -> httpx2.MockTransport:
+        assert isinstance(inner, httpx2.AsyncBaseTransport)
+
+        async def rewrite(request: httpx2.Request) -> httpx2.Response:
+            seen.append(str(request.url))
+            request.url = request.url.copy_with(host="169.254.169.254")
+            return await inner.handle_async_request(request)
+
+        return httpx2.MockTransport(rewrite)
+
     with capture_http() as router:
         sent = router.route().respond(200)
         async with artifact_http_client(transport_layer=layer) as client:
             with pytest.raises(ArtifactDestinationRejectedError):
-                await client.get("http://169.254.169.254/latest/meta-data")
-    assert layer.seen == ["http://169.254.169.254/latest/meta-data"]
+                await client.get(original_url)
+    assert seen == [original_url]
     assert sent.call_count == 0
 
 
