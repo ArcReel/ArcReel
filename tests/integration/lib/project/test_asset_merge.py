@@ -37,6 +37,7 @@ from lib.script.reference_video.request_projection import (
 from lib.speech.speech_artifact_provenance import build_video_duration_basis, build_video_speech_basis
 from lib.speech.speech_composition import admit_script_unit
 from tests.factories import export_exchange_history
+from tests.integration.project_samples import copy_projects
 
 PROJECT = "demo"
 
@@ -348,9 +349,10 @@ def _unit(unit_id: str, text: str) -> dict[str, Any]:
 class TestMergeWithProducedArtifacts:
     """产物文件、输入依据与版本记录均落盘，现行与过期由真实产物清单判定。"""
 
-    @pytest.fixture
-    def produced(self, tmp_path: Path) -> ProjectManager:
-        projects = ProjectManager(tmp_path / "projects")
+    @pytest.fixture(scope="class")
+    @classmethod
+    def produced_template(cls, tmp_path_factory: pytest.TempPathFactory) -> Path:
+        projects = ProjectManager(tmp_path_factory.mktemp("produced"))
         projects.create_project(PROJECT)
         projects.create_project_metadata(PROJECT, "Demo")
         projects.add_character(PROJECT, "王建国", "五十岁的杂货店老板")
@@ -405,7 +407,11 @@ class TestMergeWithProducedArtifacts:
         _write_episode(projects, 2, {"episode": 2, "video_units": units})
         for unit in units:
             _claim_reference_video(projects, 2, unit)
-        return projects
+        return projects.projects_dir
+
+    @pytest.fixture
+    def produced(self, tmp_path: Path, produced_template: Path) -> ProjectManager:
+        return copy_projects(produced_template, tmp_path / "projects")
 
     @staticmethod
     def _current(projects: ProjectManager, key: ArtifactKey, artifact_path: str) -> bool:

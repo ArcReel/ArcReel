@@ -32,6 +32,7 @@ from lib.script.script_batch_edit import (
 )
 from tests.factories import export_exchange_history
 from tests.integration.lib.artifact_claim_support import item_claims as _item_claims
+from tests.integration.project_samples import copy_projects
 from tests.invariant_profiles import io_property_settings
 
 
@@ -58,9 +59,20 @@ def _script() -> dict[str, Any]:
     }
 
 
+@pytest.fixture(scope="module")
+def editor_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    manager, _, _ = _make_editor(tmp_path_factory.mktemp("script-editor"))
+    return manager.projects_dir
+
+
+def _copy_editor(template: Path, root: Path) -> tuple[ProjectManager, ScriptBatchEditor, Path]:
+    pm = copy_projects(template, root)
+    return pm, ScriptBatchEditor(pm), pm.get_project_path("demo")
+
+
 @pytest.fixture
-def editor(tmp_path: Path) -> tuple[ProjectManager, ScriptBatchEditor, Path]:
-    return _make_editor(tmp_path)
+def editor(tmp_path: Path, editor_template: Path) -> tuple[ProjectManager, ScriptBatchEditor, Path]:
+    return _copy_editor(editor_template, tmp_path)
 
 
 def _make_editor(tmp_path: Path, *, media: bool = False) -> tuple[ProjectManager, ScriptBatchEditor, Path]:
@@ -644,9 +656,9 @@ def test_later_operations_in_the_batch_address_the_issued_id(
 )
 @example(writes=["E1S01"], contested="E1S01", revert=False)
 @example(writes=[], contested="E1S03", revert=True)
-def test_undo_keeps_interleaved_edits_and_rejects_conflicts(writes, contested, revert):
+def test_undo_keeps_interleaved_edits_and_rejects_conflicts(editor_template, writes, contested, revert):
     with TemporaryDirectory() as directory:
-        pm, service, path = _make_editor(Path(directory))
+        pm, service, path = _copy_editor(editor_template, Path(directory))
         store = RevisionStore(path, "script", "1")
 
         def update(item, text):

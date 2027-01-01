@@ -68,6 +68,7 @@ from tests.fakes import (
     use_upload_claim_registration,
 )
 from tests.http_capture import capture_http, request_json
+from tests.integration.project_samples import copy_projects
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 from tests.integration.server.routers.remote_storage_support import upload_sheet as _upload_sheet
 
@@ -154,12 +155,18 @@ class ControlPlane:
         return httpx2.Response(404, json={"ResponseMetadata": {"Error": {"Code": "UnknownAction"}}})
 
 
-@pytest.fixture
-def project(tmp_path: Path, monkeypatch) -> ProjectManager:
-    pm = ProjectManager(tmp_path / "projects")
+@pytest.fixture(scope="module")
+def link_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    pm = ProjectManager(tmp_path_factory.mktemp("provider-links"))
     pm.create_project("demo")
     pm.create_project_metadata("demo", "Demo", "Anime", "narration")
     pm.add_character("demo", "Alice", "银发少女")
+    return pm.projects_dir
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch, link_template: Path) -> ProjectManager:
+    pm = copy_projects(link_template, tmp_path / "projects")
     use_project_manager(monkeypatch, pm)
     return pm
 
