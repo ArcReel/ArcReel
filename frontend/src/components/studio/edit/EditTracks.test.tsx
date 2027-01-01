@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { useProjectsStore } from "@/stores/projects-store";
@@ -123,11 +123,12 @@ it("脚本未变时轨道缩略图跟随同路径的指纹更新", async () => {
   });
   try {
     useProjectsStore.getState().updateAssetFingerprints({ [path]: 1 });
-    const clip = await renderTracks();
-    const tile = () => clip.querySelector<HTMLElement>(".edit-strip")?.style.getPropertyValue("--tile");
+    await renderTracks();
+    const tile = () => screen.getByRole("button", { name: /^片段 E1S01/ })
+      .querySelector<HTMLElement>(".edit-strip")?.style.getPropertyValue("--tile");
     expect(tile()).toContain("clip.png?v=1");
-    act(() => useProjectsStore.getState().updateAssetFingerprints({ [path]: 2 }));
-    expect(tile()).toContain("clip.png?v=2");
+    await act(async () => { useProjectsStore.getState().updateAssetFingerprints({ [path]: 2 }); });
+    await waitFor(() => expect(tile()).toContain("clip.png?v=2"));
   } finally {
     act(() => useProjectsStore.setState({ assetFingerprints: previous }));
   }
