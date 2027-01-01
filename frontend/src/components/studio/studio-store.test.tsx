@@ -111,13 +111,25 @@ function renderWorkbench(path: string) {
   return router;
 }
 
+function topBar() {
+  return within(screen.getByTestId("studio-topbar"));
+}
+
+function shotStrip() {
+  return within(screen.getByTestId("shot-strip"));
+}
+
+function agentPanel() {
+  return within(screen.getByTestId("studio-agent"));
+}
+
 async function openShotNotification(shotId: string) {
   act(() => {
     useAppStore.getState().pushNotification("镜头已完成", "info", {
       target: { kind: "shot", episode_id: 1, shot_id: shotId },
     });
   });
-  fireEvent.click(screen.getByRole("button", { name: /工作区通知/ }));
+  fireEvent.click(topBar().getByRole("button", { name: /工作区通知/ }));
   return screen.findByRole("button", { name: "查看" });
 }
 
@@ -131,13 +143,13 @@ describe("工作台定位", () => {
 
   it("查看筛选外的镜头再返回，恢复原筛选；已删除的镜头不改变位置", async () => {
     const router = renderWorkbench("episodes/1/shots?shot=E1S3");
-    fireEvent.click(screen.getByRole("button", { name: "筛选" }));
+    fireEvent.click(shotStrip().getByRole("button", { name: "筛选" }));
     fireEvent.change(screen.getByTestId("shot-filter-query"), { target: { value: "E1S3" } });
     fireEvent.keyDown(screen.getByTestId("shot-filter-query"), { key: "Escape" });
     fireEvent.click(await openShotNotification("E1S1"));
-    expect(screen.getByRole("button", { name: "E1S1", pressed: true })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "返回原处" }));
-    fireEvent.click(screen.getByRole("button", { name: "筛选" }));
+    expect(shotStrip().getByRole("button", { name: "E1S1", pressed: true })).toBeInTheDocument();
+    fireEvent.click(topBar().getByRole("button", { name: "返回原处" }));
+    fireEvent.click(shotStrip().getByRole("button", { name: "筛选" }));
     expect(screen.getByTestId("shot-filter-query")).toHaveValue("E1S3");
     fireEvent.keyDown(screen.getByTestId("shot-filter-query"), { key: "Escape" });
     act(() => useAppStore.getState().clearWorkspaceNotifications());
@@ -148,7 +160,7 @@ describe("工作台定位", () => {
   it("普通选中和收到通知不滚动，显式查看已选镜头仍滚到该卡片且不重复入栈", async () => {
     const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
     const router = renderWorkbench("episodes/1/shots");
-    const shot = screen.getByRole("button", { name: /^E1S3/ });
+    const shot = shotStrip().getByRole("button", { name: /^E1S3/ });
     fireEvent.click(shot);
     const historyLength = router.history.length;
     const view = await openShotNotification("E1S3");
@@ -172,7 +184,7 @@ describe("工作台定位", () => {
     expect(await screen.findByText("正在加载本集脚本")).toBeInTheDocument();
     expect(scroll).not.toHaveBeenCalled();
     act(() => useProjectsStore.setState({ currentScripts }));
-    const shot = screen.getByRole("button", { name: /^E1U9/, pressed: true });
+    const shot = shotStrip().getByRole("button", { name: /^E1U9/, pressed: true });
     expect(scroll.mock.contexts).toEqual([shot]);
     act(() => useProjectsStore.setState({ currentScripts: {} }));
     act(() => useProjectsStore.setState({ currentScripts }));
@@ -187,10 +199,10 @@ describe("工作台定位", () => {
     const action = await openShotNotification("E1S3");
     await act(async () => fireEvent.click(action));
     expect(screen.getByTestId("studio-stage")).toHaveTextContent("正在加载本集脚本");
-    fireEvent.click(screen.getByRole("button", { name: /^第 2 集/ }));
+    fireEvent.click(within(screen.getByTestId("studio-episode-list")).getByRole("button", { name: /^第 2 集/ }));
     act(() => useProjectsStore.setState({ currentScripts }));
     act(() => router.navigate(`/app/studio/${PROJECT}/episodes/1/shots?shot=E1S3`));
-    expect(screen.getByRole("button", { name: /^E1S3/, pressed: true })).toBeInTheDocument();
+    expect(shotStrip().getByRole("button", { name: /^E1S3/, pressed: true })).toBeInTheDocument();
     expect(scroll).not.toHaveBeenCalled();
   });
 
@@ -203,7 +215,7 @@ describe("工作台定位", () => {
     act(() => useProjectsStore.setState({ currentScripts: {} }));
     const action = await openShotNotification("E1S3");
     await act(async () => fireEvent.click(action));
-    fireEvent.click(screen.getByRole("button", { name: "返回原处" }));
+    fireEvent.click(topBar().getByRole("button", { name: "返回原处" }));
     act(() => useProjectsStore.setState({ currentScripts }));
     expect(screen.getByTestId("shot-strip-scroll").scrollLeft).toBe(320);
     expect(scroll).not.toHaveBeenCalled();
@@ -216,37 +228,37 @@ describe("工作台定位", () => {
     act(() => useStudioStore.getState().pushReturnPoint(router.history[0]));
     const { currentScripts } = useProjectsStore.getState();
     act(() => useProjectsStore.setState({ currentScripts: {} }));
-    fireEvent.click(screen.getByRole("button", { name: "返回原处" }));
+    fireEvent.click(topBar().getByRole("button", { name: "返回原处" }));
     const action = await openShotNotification("E1S3");
     await act(async () => fireEvent.click(action));
     act(() => useProjectsStore.setState({ currentScripts }));
-    expect(scroll.mock.contexts).toEqual([screen.getByRole("button", { name: /^E1S3/, pressed: true })]);
+    expect(scroll.mock.contexts).toEqual([shotStrip().getByRole("button", { name: /^E1S3/, pressed: true })]);
     expect(screen.getByTestId("shot-strip-scroll").scrollLeft).toBe(0);
   });
 
   it("点击通知跨集定位，返回后等原集脚本就绪再恢复选中镜头和滚动", async () => {
     const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
     const router = renderWorkbench("episodes/1/shots");
-    fireEvent.click(screen.getByRole("button", { name: /^E1S3/ }));
+    fireEvent.click(shotStrip().getByRole("button", { name: /^E1S3/ }));
     const list = screen.getByTestId("shot-strip-scroll");
     list.scrollLeft = 320;
     act(() => {
       useAppStore.getState().pushNotification("查看第 2 集", "info", { target: { kind: "episode", episode_id: 2 } });
     });
     expect(router.history.at(-1)).toMatch(/episodes\/1\/shots\?shot=E1S3$/);
-    fireEvent.click(screen.getByRole("button", { name: /工作区通知/ }));
+    fireEvent.click(topBar().getByRole("button", { name: /工作区通知/ }));
     fireEvent.click(await screen.findByRole("button", { name: "查看" }));
     expect(router.history.at(-1)).toMatch(/episodes\/2\/shots$/);
 
     const { currentScripts } = useProjectsStore.getState();
     act(() => useProjectsStore.setState({ currentScripts: {} }));
     list.scrollLeft = 0;
-    fireEvent.click(screen.getByRole("button", { name: "返回原处" }));
+    fireEvent.click(topBar().getByRole("button", { name: "返回原处" }));
     expect(screen.getByTestId("studio-stage")).toHaveTextContent("正在加载本集脚本");
     expect(screen.queryByTestId("shot-strip-scroll")).not.toBeInTheDocument();
 
     act(() => useProjectsStore.setState({ currentScripts }));
-    expect(screen.getByRole("button", { name: /^E1S3/, pressed: true })).toBeInTheDocument();
+    expect(shotStrip().getByRole("button", { name: /^E1S3/, pressed: true })).toBeInTheDocument();
     expect(screen.getByTestId("shot-strip-scroll").scrollLeft).toBe(320);
     expect(scroll).not.toHaveBeenCalled();
   });
@@ -256,7 +268,7 @@ describe("工作台定位", () => {
     expect(router.history.at(-1)).toContain("/assets?");
     expect(await screen.findByRole("button", { name: "爱丽丝", pressed: true })).toBeInTheDocument();
     expect(screen.getByTestId("studio-inspector")).toHaveTextContent("爱丽丝/礼服%20蓝");
-    fireEvent.click(screen.getByRole("button", { name: "返回原处" }));
+    fireEvent.click(topBar().getByRole("button", { name: "返回原处" }));
     expect(router.history.at(-1)).toContain("/episodes/1/script");
   });
 
@@ -274,7 +286,7 @@ describe("工作台定位", () => {
 
   it("从分镜切到尚未写稿的集，结束加载并提示本集没有脚本", () => {
     renderWorkbench("episodes/1/shots");
-    fireEvent.click(screen.getByRole("button", { name: /^第 2 集/ }));
+    fireEvent.click(within(screen.getByTestId("studio-episode-list")).getByRole("button", { name: /^第 2 集/ }));
     expect(screen.getByTestId("studio-stage")).toHaveTextContent("本集还没有脚本");
   });
 });
@@ -289,7 +301,7 @@ describe("工作台抽屉", () => {
 
   it.each(["关闭检查器", /工作区通知/])("焦点在 %s 时，Escape 关闭检查器并保留会话和审批", (name) => {
     const router = renderWorkbench("episodes/1/shots?session=s1&approval=a1");
-    fireEvent.click(screen.getByRole("button", { name: "打开检查器" }));
+    fireEvent.click(topBar().getByRole("button", { name: "打开检查器" }));
     const target = screen.getByRole("button", { name });
     target.focus();
     fireEvent.keyDown(target, { key: "Escape" });
@@ -302,7 +314,7 @@ describe("工作台抽屉", () => {
     ["delegate_task", { title: "检查光线", task: "检查视频" }, "检查光线"],
     ["mcp__arcreel__delegate_task", { task: "检查视频" }, "检查视频"],
   ] as const)("在 %s 收到子消息前进入详情并取消任务", async (name, input, label) => {
-    renderWorkbench("episodes/1/shots?session=s1");
+    renderWorkbench("episodes/2/shots?session=s1");
     const store = useAssistantStore.getState();
     act(() => {
       store.setCurrentSessionId("s1");
@@ -310,13 +322,13 @@ describe("工作台抽屉", () => {
         type: "tool_use", id: "call", name, input: { ...input, target: { engine_kind: "codex", model: "gpt-test" } },
       }] }]);
     });
-    const row = screen.getByRole("button", { name: new RegExp(label) });
+    const row = agentPanel().getByRole("button", { name: new RegExp(label) });
     expect(row).toHaveTextContent("codex · gpt-test");
     expect(screen.queryByRole("button", { name: /取消任务/ })).not.toBeInTheDocument();
     fireEvent.click(row);
-    const header = within(screen.getByRole("heading", { name: label }).closest("header")!);
+    const header = within(agentPanel().getByRole("heading", { name: label }).closest("header")!);
     expect(header.getByText("codex · gpt-test")).toBeVisible();
-    expect(screen.getByText("子 Agent 还没有输出。")).toBeVisible();
+    expect(agentPanel().getByText("子 Agent 还没有输出。")).toBeVisible();
     act(() => store.appendEntry({
       seq: 2, type: "tool_result", tool_use_id: "call",
       content: [{ type: "text", text: "Accepted" }, { type: "text", text: JSON.stringify({
@@ -327,43 +339,43 @@ describe("工作台抽屉", () => {
     expect(screen.queryByText(/Accepted/)).not.toBeInTheDocument();
     const request = createDeferred<Response>();
     const fetch = vi.spyOn(globalThis, "fetch").mockReturnValueOnce(request.promise);
-    if (name === "delegate_task") fireEvent.click(screen.getByRole("button", { name: "返回主会话" }));
-    fireEvent.click(screen.getByRole("button", { name: /取消任务/ }));
+    if (name === "delegate_task") fireEvent.click(agentPanel().getByRole("button", { name: "返回主会话" }));
+    fireEvent.click(agentPanel().getByRole("button", { name: /取消任务/ }));
     expect(fetch).toHaveBeenCalledWith(
       "/api/v1/projects/night/assistant/sessions/s1/delegated-tasks/sub-42/cancel",
       expect.objectContaining({ method: "POST" }),
     );
-    if (name === "delegate_task") fireEvent.click(screen.getByRole("button", { name: new RegExp(label) }));
+    if (name === "delegate_task") fireEvent.click(agentPanel().getByRole("button", { name: new RegExp(label) }));
     expect(header.getByRole("button", { name: /取消中/ })).toBeDisabled();
     await act(async () => request.resolve(Response.json({ task_id: "sub-42", status: "cancelled" })));
     expect(header.queryByRole("button", { name: /取消/ })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "返回主会话" }));
+    fireEvent.click(agentPanel().getByRole("button", { name: "返回主会话" }));
     expect(screen.queryByRole("button", { name: /取消/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: new RegExp(label) })).toHaveTextContent("已停止");
+    expect(agentPanel().getByRole("button", { name: new RegExp(label) })).toHaveTextContent("已停止");
   });
 
   it("Escape 从子 Agent 返回父会话，保留抽屉和草稿", () => {
-    renderWorkbench("episodes/1/shots?session=new");
-    const input = () => screen.getByRole("combobox", { name: "Agent 输入" });
+    renderWorkbench("episodes/2/shots?session=new");
+    const input = () => agentPanel().getByRole("combobox", { name: "Agent 输入" });
     fireEvent.change(input(), { target: { value: "留在这里" } });
     act(() => useAssistantStore.setState({ turns: [{ type: "assistant", content: [
       { type: "tool_use", id: "child", name: "Agent", input: { description: "检查光线" }, result: "光线一致" },
     ] }] }));
-    fireEvent.click(screen.getByRole("button", { name: /检查光线/ }));
-    expect(screen.getByText("光线一致")).toBeVisible();
-    expect(screen.getByRole("button", { name: "返回主会话" })).toBeVisible();
+    fireEvent.click(agentPanel().getByRole("button", { name: /检查光线/ }));
+    expect(agentPanel().getByText("光线一致")).toBeVisible();
+    expect(agentPanel().getByRole("button", { name: "返回主会话" })).toBeVisible();
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(screen.queryByText("光线一致")).not.toBeInTheDocument();
     expect(input()).toHaveValue("留在这里");
   });
 
   it("查看子会话期间收到审批，点击标题栏的等你确认返回主会话处理", () => {
-    renderWorkbench("episodes/1/shots?session=s1");
+    renderWorkbench("episodes/2/shots?session=s1");
     act(() => useAssistantStore.setState({ turns: [{ type: "assistant", content: [
       { type: "tool_use", id: "child", name: "Agent", input: { description: "检查光线" }, result: "光线一致" },
     ] }] }));
-    fireEvent.click(screen.getByRole("button", { name: /检查光线/ }));
-    const header = within(screen.getByRole("heading", { name: "检查光线" }).closest("header")!);
+    fireEvent.click(agentPanel().getByRole("button", { name: /检查光线/ }));
+    const header = within(agentPanel().getByRole("heading", { name: "检查光线" }).closest("header")!);
     expect(header.queryByRole("button", { name: "等你确认" })).not.toBeInTheDocument();
     act(() => useAssistantStore.getState().upsertPendingApproval({
       session_id: "s1", approval_id: "edit", category: "edit", tool_name: "Edit",
@@ -378,7 +390,7 @@ describe("工作台抽屉", () => {
 
   it("焦点在 Agent 内时，Escape 只关闭 Agent 并清除会话和审批", () => {
     const router = renderWorkbench("episodes/1/shots?session=s1&approval=a1");
-    fireEvent.click(screen.getByRole("button", { name: "打开检查器" }));
+    fireEvent.click(topBar().getByRole("button", { name: "打开检查器" }));
     const target = screen.getByRole("button", { name: "关闭 Agent 面板" });
     target.focus();
     fireEvent.keyDown(target, { key: "Escape" });
@@ -389,7 +401,7 @@ describe("工作台抽屉", () => {
 
   it("焦点在抽屉外时先关闭后打开的 Agent，下一次 Escape 再关闭检查器", () => {
     const router = renderWorkbench("episodes/1/shots");
-    fireEvent.click(screen.getByRole("button", { name: "打开检查器" }));
+    fireEvent.click(topBar().getByRole("button", { name: "打开检查器" }));
     act(() => router.navigate(`/app/studio/${PROJECT}/episodes/1/shots?session=s1`));
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByTestId("studio-agent")).not.toBeInTheDocument();
@@ -400,7 +412,7 @@ describe("工作台抽屉", () => {
 
   it("通知浮层消费 Escape 时不关闭抽屉", async () => {
     renderWorkbench("episodes/1/shots?session=s1");
-    fireEvent.click(screen.getByRole("button", { name: "打开检查器" }));
+    fireEvent.click(topBar().getByRole("button", { name: "打开检查器" }));
     const target = await openShotNotification("E1S3");
     target.focus();
     fireEvent.keyDown(target, { key: "Escape" });

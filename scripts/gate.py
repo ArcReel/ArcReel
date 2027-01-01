@@ -708,22 +708,32 @@ def _domain_fingerprint(domain: str, root: Path, *, full: bool, paths: list[str]
             if not entry:
                 continue
             if entry.startswith("? "):
+                # pre-commit --all-files 只检查已跟踪文件，新增工作流暂存前不能复用。
+                if domain == "workflows":
+                    return None
                 dirty.add(entry[2:])
                 continue
             metadata, path = entry.split("\t", 1)
             if not metadata.startswith(("H 100644 ", "H 100755 ")) or not metadata.endswith(" 0"):
                 return None
             entries[path] = metadata
+        # 让暂存前后的同一份内容共用结果。工作区走与索引一致的 Git blob 标识，
+        # 不应用 clean 过滤器。删除项与暂存删除后的索引一样，不再参与指纹。
+        modes: dict[str, str] = {}
         for path in dirty - {""}:
             file = root / path
             try:
                 mode = file.lstat().st_mode
             except FileNotFoundError:
-                entries[path] = "DELETED"
+                entries.pop(path, None)
                 continue
             if not stat.S_ISREG(mode):
                 return None
-            entries[path] = f"disk {mode} {hashlib.sha256(file.read_bytes()).hexdigest()}"
+            modes[path] = "100755" if mode & stat.S_IXUSR else "100644"
+        if modes:
+            blobs = _vcs(root, "hash-object", "--no-filters", "--", *modes).splitlines()
+            for (path, git_mode), blob in zip(modes.items(), blobs, strict=True):
+                entries[path] = f"H {git_mode} {blob} 0"
     except subprocess.CalledProcessError, OSError, ValueError:
         return None
 

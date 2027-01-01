@@ -817,6 +817,31 @@ def test_repeat_pass_skips_static_tests_and_lock(gate_repo, gate_steps, capsys):
     assert "[gate] frontend 输入未变，复用已通过结果" in capsys.readouterr().out
 
 
+def test_staging_the_same_worktree_does_not_repeat_the_full_gate(gate_repo, gate_steps):
+    source = gate_repo / "frontend/src/theme.ts"
+    source.write_bytes(b"changed")
+    (gate_repo / "frontend/src/types/workflow.ts").unlink()
+    (gate_repo / "frontend/src/新增 文件.ts").write_bytes(b"added")
+    assert gate.run_domains(["frontend"], [], {"frontend"}, gate_repo) == 0
+    assert gate_steps == list(DOMAINS["frontend"])
+
+    subprocess.run(["git", "add", "-A", "frontend"], cwd=gate_repo, check=True)
+    gate_steps.clear()
+    assert gate.run_domains(["frontend"], [], {"frontend"}, gate_repo) == 0
+    assert not gate_steps
+
+
+def test_new_workflow_runs_again_once_pre_commit_can_see_it(gate_repo, gate_steps):
+    workflow = gate_repo / ".github/workflows/check.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text("name: check")
+    assert gate.run_domains(["workflows"], [], {"workflows"}, gate_repo) == 0
+    subprocess.run(["git", "add", str(workflow)], cwd=gate_repo, check=True)
+    gate_steps.clear()
+    assert gate.run_domains(["workflows"], [], {"workflows"}, gate_repo) == 0
+    assert gate_steps == list(DOMAINS["workflows"])
+
+
 def test_cache_tracks_staged_unstaged_deleted_and_untracked_bytes(gate_repo, gate_steps):
     def expect_miss():
         gate_steps.clear()

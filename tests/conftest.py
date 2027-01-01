@@ -29,7 +29,7 @@ import threading
 import urllib.request
 import uuid as _uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator, Mapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -102,6 +102,11 @@ pytest_plugins = ["tests.blocking_guard", "tests.hang_watchdog", "tests.invarian
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    # 常规和夜间配置都关闭了反例数据库。源码常量和 Unicode 表可按内容跨 worker
+    # 复用，避免每个进程都解析并写入同一批模块。无缓存时保留独立临时目录。
+    if cache := getattr(config, "cache", None):
+        with suppress(OSError):
+            os.environ["HYPOTHESIS_STORAGE_DIRECTORY"] = str(cache.mkdir("hypothesis"))
     if hasattr(urllib.request, "getproxies_macosx_sysconf"):
         patch = pytest.MonkeyPatch()
         patch.setattr(urllib.request, "getproxies_macosx_sysconf", dict)

@@ -418,9 +418,9 @@ it("从全集定位到单镜视频，放大后仍查看该视频并暂停底层�
     revision: 1,
   });
   const router = await openWorkbench("live/episodes/1/shots");
-  fireEvent.click(await screen.findByRole("button", { name: "全集" }));
-  await act(async () => router.navigate("/app/studio/live/episodes/1/shots?shot=E1S01&preview=video&t=2.25"));
   const stage = screen.getByTestId("studio-stage");
+  fireEvent.click(within(stage).getByRole("button", { name: "全集" }));
+  await act(async () => router.navigate("/app/studio/live/episodes/1/shots?shot=E1S01&preview=video&t=2.25"));
   const video = stage.querySelector("video")!;
   fireEvent.loadedMetadata(video);
   expect(video.currentTime).toBe(2.25);
@@ -665,10 +665,13 @@ it("从历史设定图带参进入项目素材库，保留失效模型并返回�
   const router = await openWorkbench("live/assets?asset=character:Alice");
   fireEvent.click(await screen.findByRole("button", { name: /v2.*共2版/, expanded: false }));
   fireEvent.click(await screen.findByRole("button", { name: "v1" }));
+  vi.useFakeTimers();
   fireEvent.click(screen.getByRole("button", { name: "带参数到素材库继续生成 · v1" }));
-  expect(await screen.findByLabelText("描述想生成的画面")).toHaveValue("历史光线1");
+  expect(screen.getByLabelText("描述想生成的画面")).toHaveValue("历史光线1");
   expect(router.history.at(-1)).toBe("/app/studio/live/materials");
-  expect(await screen.findByText("旧模型不可用")).toBeVisible();
+  await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+  vi.useRealTimers();
+  expect(screen.getByText("旧模型不可用")).toBeVisible();
   expect(estimate).toHaveBeenCalledWith("live", expect.objectContaining({ model: "p/retired", resolution: "2K", aspect_ratio: "9:16",
     reference_inputs: [{ kind: "project_path", locator: "characters/ref.png", role: "reference_image" }] }));
   expect(screen.getByRole("button", { name: "开始生成" })).toBeDisabled();

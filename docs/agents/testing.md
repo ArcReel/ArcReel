@@ -4,7 +4,7 @@
 
 运行 `scripts/gate.py` 前，先对改动文件执行本地格式化与静态检查，避免因格式或类型告警反复重跑完整门禁：Python 改动执行 `uv run ruff format <改动文件>` 与 `uv run basedpyright --warnings <改动文件>`；前端改动执行 `pnpm --dir frontend exec eslint --fix <改动文件>` 与 `pnpm --dir frontend typecheck`（完整前端静态检查为 `pnpm --dir frontend check:static`）。
 
-本地门禁按域缓存通过结果。域内文件（含未暂存和未跟踪的非忽略文件）、依赖锁文件、门禁脚本及相关环境变量未变时，命中缓存的域跳过检查和排队。完整检查结果可供快检复用，快检结果仅适用于改动路径相同的快检。设置了非空 `CI` 或传入 `--no-cache` 时不读写通过结果。默认目录为 `~/.cache/arcreel/gate-pass-cache/`，可用 `ARCREEL_GATE_CACHE_DIR` 覆盖，最多保留 128 份。
+本地门禁按域缓存通过结果。单纯暂存已检查的改动不会导致同一套测试重跑。工作流检查依赖 Git 跟踪的文件列表，存在未跟踪的工作流输入时不复用该域。域内文件（含未暂存和未跟踪的非忽略文件）、依赖锁文件、门禁脚本及相关环境变量未变时，命中缓存的域跳过检查和排队。完整检查结果可供快检复用，快检结果仅适用于改动路径相同的快检。设置了非空 `CI` 或传入 `--no-cache` 时不读写通过结果。默认目录为 `~/.cache/arcreel/gate-pass-cache/`，可用 `ARCREEL_GATE_CACHE_DIR` 覆盖，最多保留 128 份。
 
 完整闸门同时命中前后端时，两组静态检查并行运行。任一组失败都不会启动全量测试。本地完整后端套件在至少 8 个可用逻辑核上使用 6 个 worker，其余环境使用 4 个。按文件收集顺序运行，避免耗时长但用例数少的迁移测试集中在最后。
 
@@ -50,7 +50,7 @@
 
 `gate.py e2e-live` 先构建一次 `frontend/dist` 再以 `E2E_PREBUILT=1` 复用。PR 和 Nightly 在 `e2e-live` 作业内构建并复用同一份产物。
 
-桌面端实机测试在构建前端后执行 `pnpm --dir desktop build` 和 `pnpm --dir desktop e2e`。默认保留截图，需要录制视频时设置 `ARCREEL_DESKTOP_RECORD=1`。桌面冒烟检查用较低的压缩等级构建安装包，发布工作流仍使用默认等级。
+桌面端实机测试在构建前端后执行 `pnpm --dir desktop build` 和 `pnpm --dir desktop e2e`。默认保留截图，需要录制视频时设置 `ARCREEL_DESKTOP_RECORD=1`。桌面冒烟检查在 macOS 上生成未压缩的 DMG 和 ZIP，在 Windows 上用 7-Zip 的 1 级压缩构建 NSIS 安装包。发布工作流仍使用默认压缩等级。
 
 ## 属性测试与反例重放
 

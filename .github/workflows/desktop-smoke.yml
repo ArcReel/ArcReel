@@ -63,23 +63,23 @@ jobs:
             --out-dir desktop/staging/runtime --include-frontend || status=$?
           wait "$checks" || status=$?
           exit "$status"
+      - if: runner.os == 'macOS'
+        run: pnpm --dir desktop package --config.compression=store
       - name: Package ArcReel and check Windows Pi installation, updates and cancellation
+        if: runner.os == 'Windows'
         shell: bash
         env:
+          # NSIS differential packages reset compression to normal before invoking 7-Zip.
           ELECTRON_BUILDER_COMPRESSION_LEVEL: "1"
         run: |
-          if [[ "$RUNNER_OS" == 'Windows' ]]; then
-            uv run --locked python -m pytest -q \
-              tests/unit/server/agent_runtime/test_windows_pi_installer.py \
-              tests/integration/server/agent_runtime/test_mcp_and_cli_lifecycle.py::test_cli_jobs_start_poll_cancel_and_conflict &
-            pi_checks=$!
-          fi
+          uv run --locked python -m pytest -q \
+            tests/unit/server/agent_runtime/test_windows_pi_installer.py \
+            tests/integration/server/agent_runtime/test_mcp_and_cli_lifecycle.py::test_cli_jobs_start_poll_cancel_and_conflict &
+          pi_checks=$!
 
           status=0
           pnpm --dir desktop package || status=$?
-          if [[ -n "$pi_checks" ]]; then
-            wait "$pi_checks" || status=$?
-          fi
+          wait "$pi_checks" || status=$?
           exit "$status"
       - run: pnpm --dir desktop verify:packaged
       - if: runner.os == 'macOS'
