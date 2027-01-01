@@ -364,6 +364,30 @@ def test_zero_hits_upgrade_and_assertion_failures_stop(code, expected, full, tmp
     assert (gate.BACKEND_SUITE.argv in commands) == full
 
 
+def test_repository_quick_check_needs_local_index_and_keeps_shared_db_changes_full(tmp_path, monkeypatch, commands):
+    monkeypatch.delenv("CI", raising=False)
+    sources = ["lib/db/repositories/task_repo.py", "lib/db/repositories/credential_repository.py"]
+    shared = ["lib/db/repositories/base.py", "lib/db/models/task.py", "lib/db/engine.py"]
+    for path in sources + shared:
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).touch()
+
+    assert gate.select_tests("backend", sources, tmp_path) == [gate.BACKEND_SUITE]
+    (tmp_path / ".testmondata").touch()
+    assert gate.run_domains(["backend"], sources, set(), root=tmp_path, cache=False) == 0
+    assert (*gate.BACKEND_TYPECHECK.argv, *sources) in commands
+    assert any("--testmon" in command and "--testmon-noselect" not in command for command in commands)
+    assert gate.BACKEND_SUITE.argv not in commands
+
+    for path in shared:
+        assert gate.select_tests("backend", [*sources, path], tmp_path) == [gate.BACKEND_SUITE]
+    with monkeypatch.context() as patch:
+        patch.setenv("CI", "true")
+        assert gate.select_tests("backend", sources, tmp_path) == [gate.BACKEND_SUITE]
+    (tmp_path / sources[0]).unlink()
+    assert gate.select_tests("backend", sources, tmp_path) == [gate.BACKEND_SUITE]
+
+
 def test_frontend_source_and_changed_test_both_run_at_limited_concurrency(commands):
     paths = ["frontend/src/theme.ts", "frontend/src/api.test.ts"]
     assert gate.run_domains(["frontend"], paths, set()) == 0

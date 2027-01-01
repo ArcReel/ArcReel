@@ -304,6 +304,16 @@ FRONTEND_SHARED = (
 )
 
 
+def _is_indexed_repository(path: str, root: Path) -> bool:
+    # 只对具体仓储复用本地覆盖记录。模型、引擎和仓储基类仍影响整个数据库层。
+    return (
+        not os.environ.get("CI")
+        and Path(path).parent == Path("lib/db/repositories")
+        and path.endswith(("_repo.py", "_repository.py"))
+        and (root / ".testmondata").is_file()
+    )
+
+
 def _only_live_specs(paths: list[str], root: Path) -> bool:
     return bool(paths) and all(
         fnmatch.fnmatchcase(p, "frontend/e2e/live/*.spec.ts") and (root / p).is_file() for p in paths
@@ -319,7 +329,11 @@ def _is_backend_seed_safe_path(path: str, root: Path) -> bool:
         )
     if not (root / path).is_file():
         return False
-    return _matches(path, BACKEND_TESTS) or (_matches(path, BACKEND_SOURCES) and not _matches(path, BACKEND_SHARED))
+    return (
+        _matches(path, BACKEND_TESTS)
+        or (_matches(path, BACKEND_SOURCES) and not _matches(path, BACKEND_SHARED))
+        or _is_indexed_repository(path, root)
+    )
 
 
 def select_tests(name: str, paths: list[str], root: Path = ROOT) -> list[Step]:
@@ -341,7 +355,10 @@ def select_tests(name: str, paths: list[str], root: Path = ROOT) -> list[Step]:
         if not (root / path).is_file():
             return [suite]
         if name == "backend":
-            if _matches(path, PACKAGE_TESTS):
+            if _is_indexed_repository(path, root):
+                sources.append(path)
+                all_backend_eligible = False
+            elif _matches(path, PACKAGE_TESTS):
                 has_package_tests = True  # 子包域已单独运行 pytest。
             elif _matches(path, BACKEND_TESTS):
                 tests.append(path)
