@@ -166,14 +166,19 @@ test("custom provider CRUD, real connectivity probe, model discovery, reload rea
   expect((await deleteReply).ok()).toBe(true);
   await expect(page.getByRole("searchbox", { name: "搜索厂商或方案" })).toBeVisible();
 
-  const listReply = page.waitForResponse(
-    (response) => response.request().method() === "GET" && new URL(response.url()).pathname === `${API}/custom-providers`,
-  );
-  await page.reload();
-  const response = await listReply;
+  // Deletion also refreshes the old document. Only observe the request made by the reopened settings page.
+  const reopened = await page.context().newPage();
+  const [response] = await Promise.all([
+    reopened.waitForResponse(
+      (reply) => reply.request().method() === "GET" && new URL(reply.url()).pathname === `${API}/custom-providers`,
+    ),
+    reopened.goto(page.url()),
+  ]);
   expect(response.ok()).toBe(true);
   const listed = (await response.json()) as { providers: { id: number }[] };
   expect(listed.providers.some((item) => item.id === provider.id)).toBe(false);
+  await expect(reopened.getByRole("searchbox", { name: "搜索厂商或方案" })).toBeVisible();
+  await expect(reopened.getByText(updatedName, { exact: true })).toHaveCount(0);
 });
 
 test("manually added video model keeps its duration range through reload and re-edit", async ({ page, request, baseURL }) => {
