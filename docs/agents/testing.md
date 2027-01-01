@@ -56,6 +56,12 @@
 
 桌面端实机测试在构建前端后执行 `pnpm --dir desktop build` 和 `pnpm --dir desktop e2e`。8 核及以上的 macOS 默认按文件并行运行三个进程。其他环境、录像（`ARCREEL_DESKTOP_RECORD=1`）和原生窗口截图（`ARCREEL_DESKTOP_NATIVE_SCREENSHOTS=1`）保持串行。需要单进程调试时可加 `--workers=1`。桌面冒烟为 7-Zip 设置 1 级压缩，保留安装包、增量更新索引和安装后的检查。发布工作流仍使用默认压缩等级。
 
+## 后端单元层边界
+
+在仓库根目录运行 `uv run python -m pytest tests/unit -n 4 --dist loadfile --max-worker-restart=0 --blocking-guard-expect-all-exemptions`，可单独检查单元层及启动、关停路径上的阻塞豁免。推送前仍按改动域运行完整闸门。
+
+`tests/unit/` 适合规则、计算和隔离后的协议测试。可以读仓库样本、在 `tmp_path` 写文件。单元层夹具会拦截通过 `subprocess.Popen`、`sqlite3.connect` 和 `socket.socket.bind` 发起的实际操作。内存 SQLite、临时 Git 仓库、调用 FFmpeg 和占用本地端口的测试放进 `tests/integration/` 对应目录。只需核对 SDK 请求内容时，隔离与断言无关的宿主探测。检查实际编解码、数据库提交或进程退出时，保留真实协作。
+
 ## 属性测试与反例重放
 
 后端不变量套件标记 `pytest.mark.invariant`，前端属性测试在仓库根目录运行 `pnpm --dir frontend exec vitest run .property.test`；随机深度探索分别设置 `HYPOTHESIS_PROFILE=nightly` 与 `FC_PROFILE=nightly`。

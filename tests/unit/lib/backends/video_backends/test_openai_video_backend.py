@@ -28,7 +28,7 @@ from tests.http_capture import (
     request_form_fields,
     request_form_files,
 )
-from tests.unit.lib.backends.write_cancel_gate import WriteGate, cancel_during_write
+from tests.write_cancel_gate import WriteGate, cancel_during_write
 
 _BASE = "https://relay-a.example.com/v1"
 _RELAY_B = "https://relay-b.example.com/v1"
