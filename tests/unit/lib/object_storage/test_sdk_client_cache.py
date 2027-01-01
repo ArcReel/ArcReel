@@ -3,7 +3,7 @@
 import asyncio
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 
 import pytest
@@ -44,22 +44,29 @@ def _isolated_sdk_cache():
         clear_sdk_client_cache()
 
 
+@dataclass(eq=False)
+class _CacheEntry:
+    close_calls: int = 0
+
+    def close(self) -> None:
+        self.close_calls += 1
+
+
 @pytest.fixture
-def spy_session_client(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
-    """包装真实 Session.client 记录创建次数，同时不替换 create_sdk_client，完整覆盖真实缓存路径。"""
-    created: list[Any] = []
-    real_client = Session.client
+def cached_clients(monkeypatch: pytest.MonkeyPatch) -> list[_CacheEntry]:
+    """只替换 SDK 构造。直接替换 create_sdk_client 会绕过待测的缓存。"""
+    clients: list[_CacheEntry] = []
 
-    def _wrapped(self: Session, *args: Any, **kwargs: Any) -> Any:
-        sdk = real_client(self, *args, **kwargs)
-        created.append(sdk)
-        return sdk
+    def create(*args: Any, **kwargs: Any) -> _CacheEntry:
+        client = _CacheEntry()
+        clients.append(client)
+        return client
 
-    monkeypatch.setattr(Session, "client", _wrapped)
-    return created
+    monkeypatch.setattr(Session, "client", create)
+    return clients
 
 
-def test_distinct_configs_receive_distinct_sdk_clients(spy_session_client: list[Any]):
+def test_distinct_configs_receive_distinct_sdk_clients(cached_clients: list[_CacheEntry]):
     base = _config()
     variants = [
         base,
@@ -73,64 +80,55 @@ def test_distinct_configs_receive_distinct_sdk_clients(spy_session_client: list[
 
     sdks = [ObjectStorageClient(cfg)._client() for cfg in variants]
 
-    assert len(spy_session_client) == len(variants)
+    assert len(cached_clients) == len(variants)
     assert len({id(sdk) for sdk in sdks}) == len(variants)
 
 
-def test_lru_cache_evicts_oldest_and_closes_evicted_client(spy_session_client: list[Any]):
+def test_lru_cache_evicts_oldest_and_closes_evicted_client(cached_clients: list[_CacheEntry]):
     configs = [_config(bucket=f"bucket-{i}") for i in range(9)]
     first_pass = [ObjectStorageClient(cfg)._client() for cfg in configs[:8]]
-    assert len(spy_session_client) == 8
+    assert len(cached_clients) == 8
 
     # Touch configs[0] so configs[1] becomes the least-recently used entry.
     assert ObjectStorageClient(configs[0])._client() is first_pass[0]
 
-    closed_sdks: list[Any] = []
-    evict_target = first_pass[1]
-    real_close = evict_target.close
-
-    def _track_close() -> None:
-        closed_sdks.append(evict_target)
-        real_close()
-
-    evict_target.close = _track_close
-
     ninth = ObjectStorageClient(configs[8])._client()
-    assert len(spy_session_client) == 9
-    assert closed_sdks == [evict_target]
+    assert len(cached_clients) == 9
+    assert [client for client in cached_clients if client.close_calls] == [first_pass[1]]
+    assert first_pass[1].close_calls == 1
 
     # configs[0] is still cached; configs[1] must be re-created.
     assert ObjectStorageClient(configs[0])._client() is first_pass[0]
     recreated = ObjectStorageClient(configs[1])._client()
     assert recreated is not first_pass[1]
-    assert ninth is spy_session_client[8]
-    assert len(spy_session_client) == 10
+    assert ninth is cached_clients[8]
+    assert len(cached_clients) == 10
 
 
-def test_clear_sdk_client_cache_closes_and_resets(spy_session_client: list[Any]):
+def test_clear_sdk_client_cache_closes_and_resets(cached_clients: list[_CacheEntry]):
     cfg = _config()
     first = ObjectStorageClient(cfg)._client()
-    closed = False
-    real_close = first.close
-
-    def _track_close() -> None:
-        nonlocal closed
-        closed = True
-        real_close()
-
-    first.close = _track_close
     clear_sdk_client_cache()
-    assert closed is True
+    assert first.close_calls == 1
 
     second = ObjectStorageClient(cfg)._client()
     assert second is not first
-    assert len(spy_session_client) == 2
+    assert len(cached_clients) == 2
 
 
-async def test_concurrent_access_is_thread_safe_and_creates_once(
-    monkeypatch: pytest.MonkeyPatch, spy_session_client: list[Any]
-):
+async def test_concurrent_access_is_thread_safe_and_creates_once(monkeypatch: pytest.MonkeyPatch):
     import io
+
+    # 真实 SDK 同时验证线程竞争、下载、预签名和连接池配置。
+    created: list[Any] = []
+    real_client = Session.client
+
+    def track_client(self: Session, *args: Any, **kwargs: Any) -> Any:
+        sdk = real_client(self, *args, **kwargs)
+        created.append(sdk)
+        return sdk
+
+    monkeypatch.setattr(Session, "client", track_client)
 
     class _RawStream(io.BytesIO):
         def stream(self, amt: int | None = None, decode_content: bool | None = None):
@@ -154,8 +152,8 @@ async def test_concurrent_access_is_thread_safe_and_creates_once(
     with ThreadPoolExecutor(max_workers=8) as pool:
         thread_sdks = list(pool.map(lambda _: _fetch_sdk(), range(8)))
 
-    assert len(spy_session_client) == 1
-    assert all(sdk is spy_session_client[0] for sdk in thread_sdks)
+    assert len(created) == 1
+    assert all(sdk is created[0] for sdk in thread_sdks)
 
     sem = asyncio.Semaphore(4)
 
@@ -168,14 +166,16 @@ async def test_concurrent_access_is_thread_safe_and_creates_once(
 
     url = await ObjectStorageClient(cfg).presign_get("images/0.png", expires_seconds=300)
     assert "X-Amz-Signature=" in url
-    assert spy_session_client[0]._client_config.max_pool_connections == 32
-    assert len(spy_session_client) == 1
+    assert created[0]._client_config.max_pool_connections == 32
+    assert len(created) == 1
 
 
-def test_monkeypatched_create_sdk_client_bypasses_cache(monkeypatch: pytest.MonkeyPatch, spy_session_client: list[Any]):
+def test_monkeypatched_create_sdk_client_bypasses_cache(
+    monkeypatch: pytest.MonkeyPatch, cached_clients: list[_CacheEntry]
+):
     cfg = _config()
     real_cached = ObjectStorageClient(cfg)._client()
-    assert len(spy_session_client) == 1
+    assert len(cached_clients) == 1
 
     fake_calls: list[ObjectStorageConfig] = []
 
@@ -195,4 +195,4 @@ def test_monkeypatched_create_sdk_client_bypasses_cache(monkeypatch: pytest.Monk
 
     # Real cache remained untouched while monkeypatched.
     assert ObjectStorageClient(cfg)._client() is real_cached
-    assert len(spy_session_client) == 1
+    assert len(cached_clients) == 1
