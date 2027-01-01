@@ -12,6 +12,7 @@ from httpx2 import ASGITransport, AsyncClient
 import lib.project.project_manager as project_manager_module
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.config.resolver import NoAvailableProviderError, ProviderModel
+from lib.db.repositories.task_repo import TaskRepository
 from lib.generation.generation_queue import GenerationQueue
 from lib.i18n.zh import errors as zh_errors
 from lib.project.project_manager import ProjectManager
@@ -66,12 +67,13 @@ async def _seed_voice_sample_task(
     status: str = "succeeded",
     result: dict | None = None,
 ) -> str:
-    enq = await queue.enqueue_task(
-        project_name="demo",
-        task_type="voice_sample",
-        media_type="audio",
-        resource_id=resource_id,
-    )
+    async with queue.session_factory() as session:
+        enq = await TaskRepository(session).enqueue(
+            project_name="demo",
+            task_type="voice_sample",
+            media_type="audio",
+            resource_id=resource_id,
+        )
     tid = enq["task_id"]
     claimed = await queue.claim_next_task(media_type="audio")
     assert claimed is not None

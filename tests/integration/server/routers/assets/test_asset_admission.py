@@ -70,15 +70,15 @@ async def test_export_during_asset_task(assets_env, db_factory, task_type, statu
         data={"type": "character", "name": "Héro", "description": "old"},
         files={"image": ("old.png", b"old", "image/png")},
     ).json()["asset"]
-    queue = GenerationQueue(project_manager=pm, session_factory=db_factory)
-    await queue.enqueue_task(
-        project_name="demo",
-        task_type=task_type,
-        resource_type="character" if task_type == "image_edit" else None,
-        media_type="audio" if task_type == "voice_sample" else "image",
-        resource_id="Héro",
-        provider_id="test",
-    )
+    async with db_factory() as session:
+        await TaskRepository(session).enqueue(
+            project_name="demo",
+            task_type=task_type,
+            resource_type="character" if task_type == "image_edit" else None,
+            media_type="audio" if task_type == "voice_sample" else "image",
+            resource_id="Héro",
+            provider_id="test",
+        )
     response = await asyncio.to_thread(
         client.post,
         "/api/v1/assets/from-project",
@@ -117,20 +117,19 @@ def asset_project(tmp_path):
         ("voice_sample", None, "He\u0301ro", {"voice", "whole_asset"}),
     ],
 )
-async def test_cross_user_asset_occupancy(asset_project, db_factory, kind, resource_type, resource, busy_dimensions):
+async def test_cross_user_asset_occupancy(db_factory, kind, resource_type, resource, busy_dimensions):
     async with db_factory() as session:
         session.add(User(id="another", username="another"))
         await session.commit()
-    queue = GenerationQueue(session_factory=db_factory, project_manager=asset_project)
-    await queue.enqueue_task(
-        project_name="demo",
-        task_type=kind,
-        resource_type=resource_type,
-        resource_id=resource,
-        media_type="audio" if kind == "voice_sample" else "image",
-        provider_id="test",
-        user_id="another",
-    )
+        await TaskRepository(session).enqueue(
+            project_name="demo",
+            task_type=kind,
+            resource_type=resource_type,
+            resource_id=resource,
+            media_type="audio" if kind == "voice_sample" else "image",
+            provider_id="test",
+            user_id="another",
+        )
     async with db_factory() as session:
         for dimension in ("image", "derivative_image", "voice", "whole_asset"):
             target = AssetTarget("character", "Héro", dimension, "Été" if dimension == "derivative_image" else None)
@@ -409,14 +408,14 @@ async def test_apply_conflict_policies_during_voice_sample(
     asset = await _library_sheet(apply_client, "Héro", b"library")
     path = asset_project.get_project_path("demo")
     asset_project.install_asset_sheet_bytes("character", "demo", "Héro", "characters/Héro.png", b"original")
-    queue = GenerationQueue(session_factory=file_db_factory, project_manager=asset_project)
-    await queue.enqueue_task(
-        project_name="demo",
-        task_type="voice_sample",
-        media_type="audio",
-        resource_id="He\u0301ro",
-        provider_id="test",
-    )
+    async with file_db_factory() as session:
+        await TaskRepository(session).enqueue(
+            project_name="demo",
+            task_type="voice_sample",
+            media_type="audio",
+            resource_id="He\u0301ro",
+            provider_id="test",
+        )
 
     before = asset_project.load_project("demo")
     response = await _apply_library_sheets(apply_client, policy, asset["id"])

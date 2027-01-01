@@ -8,11 +8,11 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.agent.session_config import CrossEngineSwitchUnsupportedError, MissingAgentError
 from lib.billing.usage_summary import UsageFilterOptions, build_summary
-from lib.db.base import DEFAULT_USER_ID, Base
+from lib.db.base import DEFAULT_USER_ID
 from lib.db.models.api_call import ApiCall
 from lib.db.repositories.agent_repo import AgentRepository
 from lib.db.repositories.usage_repo import UsageRepository
@@ -44,16 +44,6 @@ from server.http.error_handlers import register_error_handlers
 from server.routers.agent import assistant
 from server.services.auxiliary_text import AuxiliaryTextService
 from tests.fakes import bind_session_factory
-
-
-async def _make_env(tmp_path: Path, driver: AgentEngineDriver, *, admission_locks: KeyedLocks | None = None):
-    db_path = tmp_path / "runtime.db"
-    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
-    service, queue, data_root = _make_runtime(tmp_path, driver, factory, admission_locks=admission_locks)
-    return engine, factory, service, queue, data_root
 
 
 def _make_runtime(
@@ -106,11 +96,11 @@ async def _wait_idle(service: AssistantService, session_id: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_atomic_config_switch_preserves_state_on_failure(tmp_path: Path) -> None:
+async def test_atomic_config_switch_preserves_state_on_failure(tmp_path: Path, file_db_factory) -> None:
     driver = FakeEngineDriver()
-    engine, factory, service, _queue, _data_root = await _make_env(tmp_path, driver)
+    service, _queue, _data_root = _make_runtime(tmp_path, driver, file_db_factory)
     try:
-        async with factory() as db:
+        async with file_db_factory() as db:
             conn = await AgentRepository(db).create(
                 display_name="Primary OAuth",
                 source_kind="oauth",
@@ -156,11 +146,10 @@ async def test_atomic_config_switch_preserves_state_on_failure(tmp_path: Path) -
         assert meta_after_ok.permission_mode == "auto-accept-edits"
     finally:
         await service.shutdown()
-        await engine.dispose()
 
 
 @pytest.mark.asyncio
-async def test_new_turn_during_idle_settle_suppresses_stale_terminal_status(tmp_path: Path) -> None:
+async def test_new_turn_during_idle_settle_suppresses_stale_terminal_status(tmp_path: Path, file_db_factory) -> None:
     settle_entered, release_settle = asyncio.Event(), asyncio.Event()
     finish_next = asyncio.Event()
 
@@ -176,7 +165,7 @@ async def test_new_turn_during_idle_settle_suppresses_stale_terminal_status(tmp_
         ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "idle"})
 
     driver = FakeEngineDriver(turn_handler=turn, context_usage=gated_context_usage)
-    engine, _, service, _, _ = await _make_env(tmp_path, driver)
+    service, _, _ = _make_runtime(tmp_path, driver, file_db_factory)
     manager = service.session_manager
     try:
         session_id = (await service.send_or_create("demo", "first"))["session_id"]
@@ -202,22 +191,21 @@ async def test_new_turn_during_idle_settle_suppresses_stale_terminal_status(tmp_
         release_settle.set()
         finish_next.set()
         await service.shutdown()
-        await engine.dispose()
 
 
 @pytest.fixture
-async def summary_origin(tmp_path: Path):
+async def summary_origin(tmp_path: Path, file_db_factory):
     pi = FakeEngineDriver(
         engine_kind="pi",
         capabilities=EngineCapabilities(engine_kind="pi", supports_cold_resume=True, supports_native_fork=False),
         current_account_ref=None,
     )
-    engine, factory, service, _queue, _data_root = await _make_env(tmp_path, pi)
+    service, _queue, _data_root = _make_runtime(tmp_path, pi, file_db_factory)
     service.session_manager.drivers.register(pi)
     try:
         from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 
-        async with factory() as db:
+        async with file_db_factory() as db:
             cp = await CustomProviderRepository(db).create_provider(
                 display_name="Chat Gateway",
                 discovery_format="openai",
@@ -251,7 +239,6 @@ async def summary_origin(tmp_path: Path):
         yield service, pi, origin_id
     finally:
         await service.shutdown()
-        await engine.dispose()
 
 
 @pytest.mark.asyncio
@@ -331,7 +318,7 @@ async def test_summary_branch_keeps_last_text_entries_localizes_and_rejects_unkn
     assert "Continue from this summary." in sent
 
 
-async def test_resume_rejects_connection_whose_engine_changed_after_binding(tmp_path: Path) -> None:
+async def test_resume_rejects_connection_whose_engine_changed_after_binding(tmp_path: Path, file_db_factory) -> None:
     codex = FakeEngineDriver(
         engine_kind="codex",
         capabilities=EngineCapabilities(engine_kind="codex", supports_cold_resume=True),
@@ -342,11 +329,11 @@ async def test_resume_rejects_connection_whose_engine_changed_after_binding(tmp_
         capabilities=EngineCapabilities(engine_kind="pi", supports_cold_resume=True),
         current_account_ref=None,
     )
-    engine, factory, service, _queue, _data_root = await _make_env(tmp_path, codex)
+    service, _queue, _data_root = _make_runtime(tmp_path, codex, file_db_factory)
     service.session_manager.drivers.register(codex)
     service.session_manager.drivers.register(pi)
     try:
-        async with factory() as db:
+        async with file_db_factory() as db:
             conn = await AgentRepository(db).create(
                 display_name="Codex OAuth",
                 source_kind="oauth",
@@ -361,14 +348,14 @@ async def test_resume_rejects_connection_whose_engine_changed_after_binding(tmp_
         await _wait_idle(service, session_id)
         await service.session_manager.close_session(session_id, reason="force cold resume")
 
-        async with factory() as db:
+        async with file_db_factory() as db:
             await AgentRepository(db).update(conn_id, engine_kind="pi")
             await db.commit()
 
         with pytest.raises(CrossEngineSwitchUnsupportedError):
             await service.send_or_create("demo", "continue", session_id=session_id)
 
-        async with factory() as db:
+        async with file_db_factory() as db:
             delivery = await WakeupDeliveryRepository(db).create(
                 origin_session_id=session_id,
                 project_name="demo",
@@ -388,15 +375,14 @@ async def test_resume_rejects_connection_whose_engine_changed_after_binding(tmp_
         assert pi.opened_specs == []
     finally:
         await service.shutdown()
-        await engine.dispose()
 
 
 @pytest.mark.asyncio
-async def test_deleted_connection_and_account_change_block_resume_and_wakeup(tmp_path: Path) -> None:
+async def test_deleted_connection_and_account_change_block_resume_and_wakeup(tmp_path: Path, file_db_factory) -> None:
     driver = FakeEngineDriver(current_account_ref="claude.ai:org-1:acct-a")
-    engine, factory, service, _queue, _data_root = await _make_env(tmp_path, driver)
+    service, _queue, _data_root = _make_runtime(tmp_path, driver, file_db_factory)
     try:
-        async with factory() as db:
+        async with file_db_factory() as db:
             repo = AgentRepository(db)
             c1 = await repo.create(
                 display_name="Sub 1",
@@ -430,14 +416,14 @@ async def test_deleted_connection_and_account_change_block_resume_and_wakeup(tmp
         await service.session_manager.close_session(session_id, reason="force cold resume")
 
         driver.current_account_ref = "claude.ai:org-1:acct-a"
-        async with factory() as db:
+        async with file_db_factory() as db:
             await AgentRepository(db).delete(c1_id)
             await db.commit()
 
         with pytest.raises(MissingAgentError):
             await service.send_or_create("demo", "after delete", session_id=session_id)
 
-        async with factory() as db:
+        async with file_db_factory() as db:
             delivery2 = await WakeupDeliveryRepository(db).create(
                 origin_session_id=session_id,
                 project_name="demo",
@@ -456,21 +442,20 @@ async def test_deleted_connection_and_account_change_block_resume_and_wakeup(tmp
         assert wakeup_entries2[-1]["reason"] == "connection_deleted"
     finally:
         await service.shutdown()
-        await engine.dispose()
 
 
 @pytest.mark.asyncio
-async def test_dual_plane_billing_excludes_subscription_from_cash_totals(tmp_path: Path) -> None:
+async def test_dual_plane_billing_excludes_subscription_from_cash_totals(tmp_path: Path, file_db_factory) -> None:
     driver = FakeEngineDriver(
         default_model="claude-sonnet-4-6",
         default_input_tokens=2000,
         default_output_tokens=500,
     )
-    engine, factory, service, _queue, _data_root = await _make_env(tmp_path, driver)
+    service, _queue, _data_root = _make_runtime(tmp_path, driver, file_db_factory)
     try:
         from lib.db.repositories.credential_repository import CredentialRepository
 
-        async with factory() as db:
+        async with file_db_factory() as db:
             repo = AgentRepository(db)
             sub_conn = await repo.create(
                 display_name="Claude Sub",
@@ -501,7 +486,7 @@ async def test_dual_plane_billing_excludes_subscription_from_cash_totals(tmp_pat
         )
         await _wait_idle(service, r2["session_id"])
 
-        async with factory() as db:
+        async with file_db_factory() as db:
             rows = await UsageRepository(db).fetch_summary_rows()
         summary = build_summary(
             rows,
@@ -527,15 +512,16 @@ async def test_dual_plane_billing_excludes_subscription_from_cash_totals(tmp_pat
             assert kpi["cost"] == {"USD": pytest.approx(metered_rows[0].cost_amount)}
     finally:
         await service.shutdown()
-        await engine.dispose()
 
 
 @pytest.mark.asyncio
-async def test_wakeup_receipt_unconfirmed_not_acknowledged_and_stranded_batch_recovery(tmp_path: Path) -> None:
+async def test_wakeup_receipt_unconfirmed_not_acknowledged_and_stranded_batch_recovery(
+    tmp_path: Path, file_db_factory
+) -> None:
     driver = FakeEngineDriver()
-    engine, factory, service, queue, _data_root = await _make_env(tmp_path, driver)
+    service, queue, _data_root = _make_runtime(tmp_path, driver, file_db_factory)
     try:
-        async with factory() as db:
+        async with file_db_factory() as db:
             conn = await AgentRepository(db).create(
                 display_name="OAuth",
                 source_kind="oauth",
@@ -551,7 +537,7 @@ async def test_wakeup_receipt_unconfirmed_not_acknowledged_and_stranded_batch_re
         await _wait_idle(service, session_id)
 
         driver.accept_inputs = False
-        async with factory() as db:
+        async with file_db_factory() as db:
             delivery = await WakeupDeliveryRepository(db).create(
                 origin_session_id=session_id,
                 project_name="demo",
@@ -565,14 +551,14 @@ async def test_wakeup_receipt_unconfirmed_not_acknowledged_and_stranded_batch_re
             {"kind": "delegated_task", "status": "completed", "summary": "queued work"},
         )
         assert outcome == "dispatched"
-        async with factory() as db:
+        async with file_db_factory() as db:
             fresh = await WakeupDeliveryRepository(db).get(delivery.delivery_id)
         assert fresh is not None
         assert fresh.status == "dispatched"
 
         resumed = await service.wakeup_coordinator.reconcile_session(session_id)
         assert resumed["skipped"] == 1
-        async with factory() as db:
+        async with file_db_factory() as db:
             still = await WakeupDeliveryRepository(db).get(delivery.delivery_id)
         assert still is not None
         assert still.status == "dispatched"
@@ -618,7 +604,7 @@ async def test_wakeup_receipt_unconfirmed_not_acknowledged_and_stranded_batch_re
         assert claimed is not None
         assert claimed["task_id"] == enqueued["task_id"]
         assert await queue.mark_task_succeeded(enqueued["task_id"], {"ok": True}, expected_project_name="demo") == 1
-        async with factory() as db:
+        async with file_db_factory() as db:
             batch_delivery = await WakeupDeliveryRepository(db).create(
                 origin_session_id=session_id,
                 project_name="demo",
@@ -629,24 +615,23 @@ async def test_wakeup_receipt_unconfirmed_not_acknowledged_and_stranded_batch_re
             )
         queue._active_submitting_batches.discard(batch_id)
         await service.wakeup_coordinator.reconcile_on_startup()
-        async with factory() as db:
+        async with file_db_factory() as db:
             b_rec = await WakeupDeliveryRepository(db).get(batch_delivery.delivery_id)
         assert b_rec is not None
         assert b_rec.status == "acknowledged"
     finally:
         await service.shutdown()
-        await engine.dispose()
 
 
 @pytest.fixture
-async def queued_run(tmp_path: Path):
+async def queued_run(tmp_path: Path, file_db_factory):
     commands: asyncio.Queue[FakeTurnContext] = asyncio.Queue()
 
     async def manual_frames(ctx: FakeTurnContext) -> None:
         commands.put_nowait(ctx)
 
     driver = FakeEngineDriver(turn_handler=manual_frames)
-    engine, factory, service, _queue, _data_root = await _make_env(tmp_path, driver)
+    service, _queue, _data_root = _make_runtime(tmp_path, driver, file_db_factory)
     try:
         sid = (await service.send_or_create("demo", "first"))["session_id"]
         handle = driver.handles[0]
@@ -664,10 +649,9 @@ async def queued_run(tmp_path: Path):
         second = (await asyncio.wait_for(commands.get(), 3)).message_uuid
         handle.push_event({"type": "system", "subtype": "session_state_changed", "state": "running"})
         handle.push_event({"type": "user", "uuid": second, "content": "second"})
-        yield sid, second, handle, factory, service
+        yield sid, second, handle, file_db_factory, service
     finally:
         await service.shutdown()
-        await engine.dispose()
 
 
 async def test_each_queued_result_records_its_own_usage_and_prompt(queued_run) -> None:
@@ -694,14 +678,14 @@ async def test_queued_run_blocks_reconfiguration_between_results(queued_run) -> 
 
 
 @pytest.fixture
-async def title_client(tmp_path, monkeypatch):
-    engine, factory, service, _, _ = await _make_env(tmp_path, FakeEngineDriver())
+async def title_client(tmp_path, file_db_factory, monkeypatch):
+    service, _, _ = _make_runtime(tmp_path, FakeEngineDriver(), file_db_factory)
     try:
-        async with factory() as db:
+        async with file_db_factory() as db:
             agent = await AgentRepository(db).create(display_name="Primary", engine_kind="claude_code")
             await AgentRepository(db).set_default(agent.id)
             await db.commit()
-        bind_session_factory(monkeypatch, factory)
+        bind_session_factory(monkeypatch, file_db_factory)
         monkeypatch.setattr(assistant, "assistant_service", service)
         app = FastAPI()
         app.include_router(assistant.router, prefix="/{project_name}/assistant")
@@ -711,7 +695,6 @@ async def title_client(tmp_path, monkeypatch):
             yield client, service
     finally:
         await service.shutdown()
-        await engine.dispose()
 
 
 async def test_preset_session_title_skips_generation_and_preserves_existing_title(title_client, monkeypatch):
@@ -810,7 +793,9 @@ async def test_first_turn_title_and_episode_survive_reload(title_client, monkeyp
         release.set()
 
 
-async def test_cancel_delegated_task_checks_project_and_parent_before_stopping_child(tmp_path, monkeypatch):
+async def test_cancel_delegated_task_checks_project_and_parent_before_stopping_child(
+    tmp_path, file_db_factory, monkeypatch
+):
     from server.agent_runtime.delegated_runner import DriverDelegatedSessionRunner
     from server.agent_runtime.delegation import DelegatedTaskOrchestrator, DelegateTaskRequest
     from server.mcp.session_mcp import SessionMCPTokenRegistry
@@ -827,8 +812,8 @@ async def test_cancel_delegated_task_checks_project_and_parent_before_stopping_c
             stopped.set()
 
     driver = FakeEngineDriver(before_start=start)
-    engine, factory, service, _, root = await _make_env(tmp_path, driver)
-    bind_session_factory(monkeypatch, factory)
+    service, _, root = _make_runtime(tmp_path, driver, file_db_factory)
+    bind_session_factory(monkeypatch, file_db_factory)
     monkeypatch.setattr(assistant, "assistant_service", service)
     app = FastAPI()
     app.include_router(assistant.router, prefix="/api/v1/projects/{project_name}/assistant")
@@ -838,7 +823,7 @@ async def test_cancel_delegated_task_checks_project_and_parent_before_stopping_c
         token_registry=SessionMCPTokenRegistry(),
         mcp_url_provider=lambda: "http://127.0.0.1/mcp",
         runner=DriverDelegatedSessionRunner(drivers=service.session_manager.drivers, meta_store=service.meta_store),
-        session_factory=factory,
+        session_factory=file_db_factory,
         wakeup_coordinator=service.wakeup_coordinator,
     )
     app.state.delegation_orchestrator = orchestrator
@@ -872,4 +857,3 @@ async def test_cancel_delegated_task_checks_project_and_parent_before_stopping_c
     finally:
         await orchestrator.stop()
         await service.shutdown()
-        await engine.dispose()
