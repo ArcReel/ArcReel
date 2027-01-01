@@ -6,9 +6,9 @@ import os
 import shutil
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -286,6 +286,22 @@ def test_manifest_rechecks_remote_shot_deleted_before_lock(tmp_path: Path, monke
     assert not (tmp_path / MANIFEST_FILENAME).exists()
 
 
+@contextmanager
+def _settled_file(path: Path):
+    """同时模拟文件已静置和读取时钟前进，写入仍走真实文件系统。"""
+    import lib.material.work_files as wf_mod
+
+    age_ns = 10_000_000_000
+    # 仅快进读取时钟又拨回，会让秒级文件系统上的等长覆盖与「十秒前」有相同时间戳。
+    # 在缓存取样前设置旧 mtime；取样后不再干预 stat，由实际写入触发失效。
+    stamp = path.stat()
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns - age_ns))
+    settled_ns = wf_mod.time.time_ns() + age_ns
+    with patch.object(wf_mod, "time", wraps=wf_mod.time) as clock:
+        clock.time_ns.return_value = settled_ns
+        yield
+
+
 def test_absent_work_file_respects_racy_and_settled_cache(tmp_path: Path, monkeypatch) -> None:
     proj = tmp_path / "proj"
     proj.mkdir()
@@ -317,19 +333,14 @@ def test_absent_work_file_respects_racy_and_settled_cache(tmp_path: Path, monkey
     assert connect.call_count == 1
 
     # Only POSIX can reuse settled file stats without reading the SQLite revision.
-    import lib.material.work_files as wf_mod
-
-    real_time_ns = wf_mod.time.time_ns
-    monkeypatch.setattr(wf_mod.time, "time_ns", lambda: real_time_ns() + 10_000_000_000)
-    # Prime settled cache entry
-    _ = remote_work_file_digests(proj)
-    connect.reset_mock()
-    for _ in range(10):
-        assert remote_work_file_digests(proj)["characters/refs/portrait"] == d2
-    assert connect.call_count == (0 if os.name == "posix" else 10)
+    with _settled_file(store.path):
+        _ = remote_work_file_digests(proj)
+        connect.reset_mock()
+        for _ in range(10):
+            assert remote_work_file_digests(proj)["characters/refs/portrait"] == d2
+        assert connect.call_count == (0 if os.name == "posix" else 10)
 
     # Mutating the settled DB immediately invalidates the settled cache
-    monkeypatch.setattr(wf_mod.time, "time_ns", real_time_ns)
     d3 = _digest(b"portrait3")
     store.put_media_locator("characters/refs/portrait", digest=d3, extension=".png", stored=loc)
     assert remote_work_file_digests(proj)["characters/refs/portrait"] == d3
@@ -617,9 +628,7 @@ def test_write_connection_keeps_full_durability_and_read_session_releases_wal_re
             assert checkpointed == log_frames
 
 
-def test_batch_work_file_cache_invalidates_on_write_and_project_json_change(tmp_path: Path, monkeypatch) -> None:
-    import lib.material.work_files as wf_mod
-
+def test_batch_work_file_cache_invalidates_on_write_and_project_json_change(tmp_path: Path) -> None:
     proj = tmp_path / "proj"
     proj.mkdir()
     project_json = proj / "project.json"
@@ -663,11 +672,9 @@ def test_batch_work_file_cache_invalidates_on_write_and_project_json_change(tmp_
         assert absent_work_file_digest(proj, "products/refs/extra.png") == d2
 
     # Settled cache invalidates immediately when project.json changes formal sheet path in place
-    real_time_ns = wf_mod.time.time_ns
-    monkeypatch.setattr(wf_mod.time, "time_ns", lambda: real_time_ns() + 10_000_000_000)
-    assert remote_work_file_digests(proj)["characters/Alice.png"] == d1
+    with _settled_file(project_json):
+        assert remote_work_file_digests(proj)["characters/Alice.png"] == d1
 
-    monkeypatch.setattr(wf_mod.time, "time_ns", real_time_ns)
     project_json.write_text(
         json.dumps(
             {
