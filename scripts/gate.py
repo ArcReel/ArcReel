@@ -619,12 +619,13 @@ def _cold_backend_tests(root: Path, sources: tuple[str, ...], paths: list[str]) 
     return sorted(selected)
 
 
-def _run_backend_pair(indexed: Step, edited: Step, root: Path) -> tuple[int, bool]:
-    """改过的测试整文件运行，其他受影响的测试由 testmon 选择。只有后者写索引。"""
+def _run_indexed_backend(indexed: Step, edited: Step | None = None, *, root: Path) -> tuple[int, bool]:
+    """testmon 按文件并行选测。显式改过的测试另跑，只有 testmon 写索引。"""
+    parallel = (*indexed.argv, "-n", "4", "--dist", "loadfile", "--max-worker-restart=0")
+    if edited is None:
+        return _run_selected(replace(indexed, argv=parallel), root)
     excluded = (f"--ignore={path}" for path in edited.argv[len(PYTEST) :])
-    related = replace(
-        indexed, argv=(*indexed.argv, "-n", "4", "--dist", "loadfile", "--max-worker-restart=0", *excluded)
-    )
+    related = replace(indexed, argv=(*parallel, *excluded))
     started = time.monotonic()
     with ThreadPoolExecutor(max_workers=2) as pool:
         future = pool.submit(_run_selected, related, root)
@@ -673,9 +674,14 @@ def _run_quick_tests(
         return code
 
     results: Iterable[tuple[Step, tuple[int, bool]]]
-    if name == "backend" and len(steps) == 2 and not os.environ.get("CI") and (os.process_cpu_count() or 1) >= 8:
-        indexed, edited = steps
-        results = [(indexed, _run_backend_pair(indexed, edited, root))]
+    if (
+        name == "backend"
+        and steps
+        and steps[0].testmon_sources
+        and not os.environ.get("CI")
+        and (os.process_cpu_count() or 1) >= 8
+    ):
+        results = [(steps[0], _run_indexed_backend(*steps, root=root))]
     else:
         results = ((step, _run_selected(step, root)) for step in steps)
     for step, (code, ran_tests) in results:

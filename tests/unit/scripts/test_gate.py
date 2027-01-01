@@ -432,6 +432,13 @@ def test_warm_backend_keeps_edited_files_separate_and_propagates_failure(tmp_pat
         assert gate.run_domains(["backend"], [*sources, edited], set(), tmp_path, cache=False) == 0
         return [cmd for cmd in commands if "pytest" in cmd]
 
+    # 只改源码时，仍需并行检查所有关联测试，不能排除未改动的测试文件。
+    assert gate.run_domains(["backend"], sources, set(), tmp_path, cache=False) == 0
+    (source_only,) = [cmd for cmd in commands if "pytest" in cmd]
+    assert "--testmon" in source_only
+    assert "--dist" in source_only
+    assert not any(arg.startswith("--ignore=") for arg in source_only)
+
     warm, explicit = sorted(run(), key=lambda cmd: "--testmon" not in cmd)
     assert "--testmon" in warm
     assert f"--ignore={edited}" in warm
