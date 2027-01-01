@@ -162,7 +162,7 @@ it.each([
 async function openExport() {
   const open = screen.getByRole("button", { name: "导出" });
   await waitFor(() => expect(open).toBeEnabled());
-  fireEvent.click(open);
+  await act(async () => { fireEvent.click(open); });
 }
 
 it("带旁白导出只补齐当前时间线缺口，切换为不带旁白时隐藏入口", async () => {

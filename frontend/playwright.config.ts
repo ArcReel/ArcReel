@@ -10,7 +10,7 @@ if (prebuilt && !existsSync(new URL("./dist/index.html", import.meta.url))) {
   throw new Error("Shared browser build is missing frontend/dist/index.html");
 }
 
-const defaultWorkers = !isCI && availableParallelism() >= 8 ? 4 : 3;
+const defaultWorkers = !isCI && availableParallelism() >= 8 ? 5 : 3;
 const workers = Number(process.env.E2E_WORKERS ?? (process.env.E2E_PORT ? 1 : defaultWorkers));
 if (!Number.isInteger(workers) || workers < 1) {
   throw new Error("E2E_WORKERS must be a positive integer");
@@ -31,7 +31,8 @@ export default defineConfig({
     timezoneId: "Asia/Shanghai",
     colorScheme: "dark",
     reducedMotion: "reduce",
-    trace: "retain-on-failure",
+    trace: isCI ? "retain-on-failure" : { mode: "retain-on-failure", screenshots: false, sources: false },
+    screenshot: "only-on-failure",
   },
   projects: [
     {

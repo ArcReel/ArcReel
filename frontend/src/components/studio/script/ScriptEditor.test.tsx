@@ -303,16 +303,19 @@ it("keeps a scene mention separate from inline dialogue on the next line", () =>
 it("hides stale overflow on speech edits and restores cached timing after a failed estimate", async () => {
   const estimate = vi.mocked(episodesApi.estimateScriptTiming)
     .mockResolvedValueOnce({ E1S01: 10 }).mockRejectedValue(new Error("offline"));
-  open();
+  vi.useFakeTimers();
+  await act(async () => { open(); });
+  await act(() => vi.runOnlyPendingTimersAsync());
   const card = within(screen.getByRole("article", { name: "E1S01" }));
   const overflow = { name: "延长到 10 秒" };
-  await card.findByRole("button", overflow);
+  expect(card.getByRole("button", overflow)).toBeVisible();
   fireEvent.change(card.getByRole("textbox", { name: "分镜图提示词" }), { target: { value: "黄昏" } });
   expect(card.getByRole("button", overflow)).toBeVisible();
   const speech = card.getByRole("textbox", { name: "旁白原文" });
   fireEvent.change(speech, { target: { value: "短句" } });
   expect.soft(card.queryByRole("button", overflow)).not.toBeInTheDocument();
-  await waitFor(() => expect(estimate).toHaveBeenCalledTimes(2));
+  await act(() => vi.runOnlyPendingTimersAsync());
+  expect(estimate).toHaveBeenCalledTimes(2);
   fireEvent.change(speech, { target: { value: "旁白正文" } });
   expect(card.getByRole("button", overflow)).toBeVisible();
 });

@@ -971,11 +971,12 @@ def poll_clock():
         yield
 
 
-@pytest.fixture
-def timeline_project(tmp_path: Path):
-    """参考生视频模式的项目 ``demo``：第 1 集含 E1U1、E1U2 两个视频单元，尚无视频；返回其 ProjectManager。"""
+@pytest.fixture(scope="session")
+def _timeline_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """参考生视频模式的项目 ``demo``：第 1 集含 E1U1、E1U2 两个视频单元，尚无视频。"""
     from lib.project.project_manager import ProjectManager
 
+    tmp_path = tmp_path_factory.mktemp("timeline-template")
     manager = ProjectManager(tmp_path / "projects")
     manager.create_project("demo")
     manager.create_project_metadata("demo", "Demo", "Anime", "narration")
@@ -995,4 +996,14 @@ def timeline_project(tmp_path: Path):
         },
         "episode_1.json",
     )
+    return manager.get_project_path("demo")
+
+
+@pytest.fixture
+def timeline_project(tmp_path: Path, _timeline_template: Path):
+    """给每个用例完整的磁盘副本，后续读写和历史记录互不影响。"""
+    from lib.project.project_manager import ProjectManager
+
+    manager = ProjectManager(tmp_path / "projects")
+    shutil.copytree(_timeline_template, manager.projects_dir / "demo")
     return manager

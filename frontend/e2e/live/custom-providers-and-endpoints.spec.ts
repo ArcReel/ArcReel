@@ -1,9 +1,18 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "./live-fixture.ts";
 import { post } from "./request.ts";
 
 const API = "/api/v1";
 
 test.use({ extraHTTPHeaders: { "Accept-Language": "zh" } });
+
+async function expectDetail(page: Page, name: string) {
+  await page.waitForFunction(
+    title => document.querySelector("main")?.textContent?.includes(title),
+    name, { timeout: 5000 },
+  );
+  await expect(page.getByRole("heading", { name })).toBeVisible();
+}
 
 function relayVideoEndpointDefinition(name: string) {
   return {
@@ -46,7 +55,7 @@ test("custom endpoint CRUD, edit reload readback, and real trial run over relay 
 
   // Open endpoint editor in UI, rename, save, and verify readback after full reload.
   await page.goto(`/app/settings?section=endpoints&endpoint=${created.key}`);
-  await expect(page.getByRole("heading", { name: initialName })).toBeVisible();
+  await expectDetail(page, initialName);
   const nameField = page.getByRole("main").getByRole("textbox").first();
   await nameField.fill(updatedName);
   const saveReply = page.waitForResponse(
@@ -56,7 +65,7 @@ test("custom endpoint CRUD, edit reload readback, and real trial run over relay 
   expect((await saveReply).ok()).toBe(true);
 
   await page.reload();
-  await expect(page.getByRole("heading", { name: updatedName })).toBeVisible();
+  await expectDetail(page, updatedName);
 
   // Execute a real endpoint trial run against the loopback relay transport stub.
   const trialStart = await post<{ id: string }>(request, `${API}/custom-endpoints/trial-runs`, {
@@ -131,7 +140,7 @@ test("custom provider CRUD, real connectivity probe, model discovery, reload rea
   });
 
   await page.goto(`/app/settings?section=providers&custom=${provider.id}`);
-  await expect(page.getByRole("heading", { name: "Live Relay Gateway" })).toBeVisible();
+  await expectDetail(page, "Live Relay Gateway");
 
   // Sync over real HTTP from /__playwright/relay/v1/models.
   await page.getByRole("region", { name: "模型" }).getByRole("button", { name: "同步模型" }).click();
@@ -151,7 +160,7 @@ test("custom provider CRUD, real connectivity probe, model discovery, reload rea
   expect((await saveReply).ok()).toBe(true);
 
   await page.reload();
-  await expect(page.getByRole("heading", { name: updatedName })).toBeVisible();
+  await expectDetail(page, updatedName);
   await expect(page.getByRole("region", { name: "模型" }).getByText("live-chat-1").first()).toBeVisible();
 
   // Delete provider via UI and confirm removal persists after reload.
@@ -200,6 +209,7 @@ test("manually added video model keeps its duration range through reload and re-
   };
   const expected = Array.from({ length: 44 }, (_, i) => i + 2);
   await page.goto(`/app/settings?section=providers&custom=${provider.id}`);
+  await expectDetail(page, "Duration Relay");
   const models = page.getByRole("region", { name: "模型" });
   await models.getByRole("button", { name: "添加模型" }).click();
   await page.getByRole("dialog").getByRole("button", { name: /高级/ }).click();
@@ -219,6 +229,7 @@ test("manually added video model keeps its duration range through reload and re-
   expect(await savedFacts()).toMatchObject({ durations: expected });
 
   await page.reload();
+  await expectDetail(page, "Duration Relay");
   await models.getByRole("button", { name: new RegExp(name) }).click();
   await page.getByRole("dialog").getByRole("button", { name: /高级/ }).click();
   await expect(durations).toHaveValue("2-45");
@@ -230,6 +241,7 @@ test("manually added video model keeps its duration range through reload and re-
     duration_constraints: { by_resolution: { "720p": expected } },
   });
   await page.reload();
+  await expectDetail(page, "Duration Relay");
   await models.getByRole("button", { name: new RegExp(name) }).click();
   await page.getByRole("dialog").getByRole("button", { name: /高级/ }).click();
   await expect(durations).toHaveValue("2-45");

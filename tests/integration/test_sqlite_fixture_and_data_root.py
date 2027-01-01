@@ -24,6 +24,32 @@ from lib.infra.app_data_dir import app_data_dir
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
+def _run_fixture_probe(*args: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    env.pop("PYTEST_ADDOPTS", None)
+    env.pop("PYTEST_PLUGINS", None)
+    return subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "--disable-plugin-autoload",
+            "-p",
+            "pytest_asyncio.plugin",
+            "-p",
+            "pytest_timeout",
+            "-p",
+            "no:cacheprovider",
+            *args,
+        ],
+        cwd=_REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+
+
 async def _assert_independent_concurrent_connections(factory: async_sessionmaker[AsyncSession]) -> None:
     """两个并发任务同时持有会话时各自拿到独立连接，且写事务未提交前另一会话可正常查询。"""
     a_holding = asyncio.Event()
@@ -138,25 +164,13 @@ def test_teardown_failure_keeps_data_root(failing_teardown: None) -> None:
         encoding="utf-8",
     )
     env = {k: v for k, v in os.environ.items() if k != "ARCREEL_DATA_DIR"}
-    completed = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-q",
-            "-c",
-            str(_REPO_ROOT / "pyproject.toml"),
-            "-p",
-            "no:cacheprovider",
-            "-p",
-            "tests.conftest",
-            f"--basetemp={basetemp}",
-            str(probe_file),
-        ],
-        cwd=_REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
+    completed = _run_fixture_probe(
+        "-c",
+        str(_REPO_ROOT / "pyproject.toml"),
+        "-p",
+        "tests.conftest",
+        f"--basetemp={basetemp}",
+        str(probe_file),
         env=env,
     )
 
@@ -173,21 +187,9 @@ def test_concurrent_session_factory_routes_postgresql_before_copying_sqlite_temp
     basetemp = tmp_path / "pg-route-basetemp"
     env = os.environ.copy()
     env["DATABASE_URL"] = "postgresql+asyncpg://127.0.0.1:1/arcreel"
-    completed = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-q",
-            "-p",
-            "no:cacheprovider",
-            f"--basetemp={basetemp}",
-            f"{Path(__file__).relative_to(_REPO_ROOT)}::test_concurrent_session_factory_respects_dialect_and_independent_connections",
-        ],
-        cwd=_REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
+    completed = _run_fixture_probe(
+        f"--basetemp={basetemp}",
+        f"{Path(__file__).relative_to(_REPO_ROOT)}::test_concurrent_session_factory_respects_dialect_and_independent_connections",
         env=env,
     )
 

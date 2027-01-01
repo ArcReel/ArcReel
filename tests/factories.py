@@ -1,8 +1,10 @@
 """Test data factories — reduce boilerplate when constructing common objects."""
 
+import functools
 import math
 import struct
 import subprocess
+import tempfile
 import wave
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -77,19 +79,30 @@ def run_bundled_ffmpeg(*args: str) -> None:
     )
 
 
+@functools.lru_cache(maxsize=32)
+def _encoded_sample(suffix: str, *args: str) -> bytes:
+    """同一 worker 的相同合成参数只编码一次；用例只拿字节，不共享可改写的文件。"""
+    with tempfile.TemporaryDirectory() as tmp:
+        output = Path(tmp) / f"sample{suffix}"
+        run_bundled_ffmpeg(*args, str(output))
+        return output.read_bytes()
+
+
 def make_test_video(path: Path, *, duration_sec: float = 1.0, fps: int = 30) -> None:
     """使用随包 ffmpeg 生成极短测试视频（64x64 像素）"""
     path.parent.mkdir(parents=True, exist_ok=True)
-    run_bundled_ffmpeg(
-        "-f",
-        "lavfi",
-        "-i",
-        f"color=black:size=64x64:duration={duration_sec}:rate={fps}",
-        "-c:v",
-        "libx264",
-        "-pix_fmt",
-        "yuv420p",
-        str(path),
+    path.write_bytes(
+        _encoded_sample(
+            path.suffix,
+            "-f",
+            "lavfi",
+            "-i",
+            f"color=black:size=64x64:duration={duration_sec}:rate={fps}",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+        )
     )
 
 
@@ -97,18 +110,20 @@ def make_test_clip(path: Path, *, size: str, fps: int, seconds: float, tone: boo
     """用随包 ffmpeg 现场合成一段低分辨率测试画面（``testsrc``），``tone`` 时带一条等长正弦音轨。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     audio = ("-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}", "-c:a", "aac") if tone else ()
-    run_bundled_ffmpeg(
-        "-f",
-        "lavfi",
-        "-i",
-        f"testsrc=size={size}:rate={fps}:duration={seconds}",
-        *audio,
-        "-c:v",
-        "libx264",
-        "-pix_fmt",
-        "yuv420p",
-        "-shortest",
-        str(path),
+    path.write_bytes(
+        _encoded_sample(
+            path.suffix,
+            "-f",
+            "lavfi",
+            "-i",
+            f"testsrc=size={size}:rate={fps}:duration={seconds}",
+            *audio,
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-shortest",
+        )
     )
 
 

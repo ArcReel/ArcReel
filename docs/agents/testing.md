@@ -46,7 +46,7 @@
 | 跨层读写与任务流全栈实机（E2E） | 修改跨前后端的写入持久化、任务入队与收尾、脚本编辑与冲突处理、SSE 推送或项目迁移时，运行 `uv run python scripts/gate.py e2e-live`（单点调试可在 `frontend/` 下跑 `pnpm e2e:live <spec>`）。每个 worker 使用独立后端和自动分配的端口。失败时在 `frontend/test-results/` 查 `trace.zip`，CI 另归档 `e2e-live-diagnostics`。 |
 | 真机交互与视觉验证 | 需要拉起隔离本地实例、用真实浏览器核验交互与视觉效果时，调用 [`verify-arcreel`](../../.agents/skills/verify-arcreel/SKILL.md)（通过 `uv run python scripts/local_instance.py start` 启动实例）。 |
 
-本地运行 `pnpm e2e:live` 时，Playwright 在启动 worker 前构建一次前端。本地有至少 8 个可用逻辑核时使用 4 个 worker，其他本地环境、PR 和 Nightly 使用 3 个 worker，可通过 `E2E_WORKERS` 调整。单独设置 `E2E_PORT` 时改用单 worker 并固定普通后端端口，多个 worker 或认证后端始终自动分配端口。
+本地运行 `pnpm e2e:live` 时，Playwright 在启动 worker 前构建一次前端。本地有至少 8 个可用逻辑核时使用 5 个 worker，其他本地环境、PR 和 Nightly 使用 3 个 worker，可通过 `E2E_WORKERS` 调整。单独设置 `E2E_PORT` 时改用单 worker 并固定普通后端端口，多个 worker 或认证后端始终自动分配端口。本地失败时保留 DOM 快照、网络记录和失败截图，省去逐帧截图和源码归档。排查交互时可传入 `--trace=on` 录制完整过程。CI 保留完整失败追踪。
 
 `gate.py e2e-live` 先构建一次 `frontend/dist` 再以 `E2E_PREBUILT=1` 复用。PR 和 Nightly 在 `e2e-live` 作业内构建并复用同一份产物。
 

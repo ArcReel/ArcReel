@@ -1321,19 +1321,21 @@ def test_import_rejects_case_colliding_project_json_variants_before_extraction(t
 
 @pytest.mark.parametrize("absolute", [False, True])
 def test_repair_rejects_script_outside_staging_before_editing_it(tmp_path, absolute):
-    staging = tmp_path / "staging"
-    other = tmp_path / "other.json"
+    manager = ProjectManager(tmp_path)
+    staging = manager.projects_dir / "staging"
+    other = manager.projects_dir / "other.json"
     _write_json(other, {"content_mode": "narration", "characters_in_episode": []})
     original = other.read_bytes()
     _write_json(staging / "project.json", {"episodes": [{"script_file": str(other) if absolute else "../other.json"}]})
 
     with pytest.raises(ProjectArchiveValidationError):
-        ProjectArchiveService(ProjectManager(tmp_path))._repair_project_tree(staging)
+        ProjectArchiveService(manager)._repair_project_tree(staging)
     assert other.read_bytes() == original
 
 
 def test_repair_confines_restoration_target_even_with_valid_snapshot(tmp_path):
-    staging = tmp_path / "staging"
+    manager = ProjectManager(tmp_path)
+    staging = manager.projects_dir / "staging"
     name = "../../other"
     _write_json(staging / "project.json", {"characters": {name: {"character_sheet": "missing.png"}}})
     snapshot = "versions/characters/sheet_v1.png"
@@ -1344,8 +1346,8 @@ def test_repair_confines_restoration_target_even_with_valid_snapshot(tmp_path):
     )
 
     with pytest.raises(ProjectArchiveValidationError):
-        ProjectArchiveService(ProjectManager(tmp_path))._repair_project_tree(staging)
-    assert not (tmp_path / "other.png").exists()
+        ProjectArchiveService(manager)._repair_project_tree(staging)
+    assert not (manager.projects_dir / "other.png").exists()
 
 
 def test_import_keeps_scene_view_reference_without_creating_a_second_scene(tmp_path):

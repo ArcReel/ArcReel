@@ -1296,8 +1296,8 @@ async def test_acp_native_compact_only_runs_as_a_prompt(tmp_path: Path) -> None:
     ]
 
 
-async def test_acp_skill_wire_and_history(tmp_path, monkeypatch):
-    from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env, _wait_idle
+async def test_acp_skill_wire_and_history(tmp_path, monkeypatch, file_db_factory):
+    from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_runtime, _wait_idle
 
     stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
     state = tmp_path / "state.json"
@@ -1309,7 +1309,7 @@ async def test_acp_skill_wire_and_history(tmp_path, monkeypatch):
         return await open_session(spec)
 
     monkeypatch.setattr(driver, "open_session", open_stub)
-    engine, _, service, _, _ = await _make_env(tmp_path, driver)
+    service, _, _ = _make_runtime(tmp_path, driver, file_db_factory)
     try:
         prompt = "/skill:compact 精简第一集\n@episode/1"
         sid = await service.session_manager.send_new_session("demo", prompt)
@@ -1329,7 +1329,6 @@ async def test_acp_skill_wire_and_history(tmp_path, monkeypatch):
         ]
     finally:
         await service.shutdown()
-        await engine.dispose()
 
 
 @pytest.mark.parametrize("role", ["main", "probe"])

@@ -21,7 +21,7 @@
 
 | 旅程 | 现有验证 | 待覆盖的接缝 |
 | --- | --- | --- |
-| 自定义供应商与调用端点 | [供应商和端点实机](../../frontend/e2e/live/providers-and-endpoints.spec.ts) 验证配置持久化、连通性探测、模型发现和本地 HTTP 替身上的端点试跑。 | 用保存的自定义配置提交项目内的正式生成任务。 |
+| 自定义供应商与调用端点 | [供应商和端点实机](../../frontend/e2e/live/custom-providers-and-endpoints.spec.ts) 验证配置持久化、连通性探测、模型发现和本地 HTTP 替身上的端点试跑。 | 用保存的自定义配置提交项目内的正式生成任务。 |
 | 对象存储配置与切换 | [对象存储实机](../../frontend/e2e/live/object-storage.spec.ts) 验证五步测试、目标切换、清理和刷新回读。[存储收敛集成](../../tests/integration/server/routers/system/test_object_storage_convergence.py) 验证项目与全局素材在不同存储目标间迁移，以及中断后恢复。 | 浏览器切换存储目标后使用已有创作素材。 |
 | 移动端创作 | [手机实机](../../frontend/e2e/live/mobile-smoke.spec.ts) 验证脚本、分镜和剪辑可达，抽屉互斥，以及上传后从通知返回剪辑。 | 手机端从剪辑视图完成下载。 |
 

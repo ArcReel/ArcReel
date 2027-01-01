@@ -408,9 +408,12 @@ it("filters owned items by prompt and reports timeline impact before trashing", 
     historical_revisions: [{ episode: 4, timeline_id: "t", name: "初剪", revision: 7, paths: ["/clips"] }],
   });
   render(<MaterialLibrary projectName="demo" />);
-  await user.type(screen.getByRole("searchbox"), "月光");
-  await user.click(within(screen.getByRole("group", { name: "全部类型" })).getByRole("button", { name: "图片" }));
-  await waitFor(() => expect(vi.mocked(materialsApi.list).mock.lastCall?.[1].get("q")).toBe("月光"));
+  vi.useFakeTimers();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "月光" } });
+  filterBy("图片");
+  await act(() => vi.runOnlyPendingTimersAsync());
+  vi.useRealTimers();
+  expect(vi.mocked(materialsApi.list).mock.lastCall?.[1].get("q")).toBe("月光");
   expect(vi.mocked(materialsApi.list).mock.lastCall?.[1].get("media_type")).toBe("image");
   await user.click(await screen.findByRole("button", { name: /更多操作 · 月色/ }));
   await user.click(screen.getByRole("button", { name: "删除" }));
@@ -428,7 +431,7 @@ it("preserves gallery position and draft when a preview model is unavailable", a
   render(<MaterialLibrary projectName="demo" />);
   await user.click(await screen.findByRole("button", { name: "用作参考" }));
   const prompt = screen.getByRole("textbox");
-  await user.type(prompt, "我的草稿");
+  fireEvent.change(prompt, { target: { value: "我的草稿" } });
   const region = screen.getByRole("region", { name: "素材" });
   region.scrollTop = 138;
   await user.click(within(region).getByRole("button", { name: /^月色/ }));
@@ -447,20 +450,22 @@ it("locks in-flight generation, retries the same intent and assigns a fresh id a
     .spyOn(materialsApi, "generate")
     .mockImplementationOnce(() => first.promise)
     .mockResolvedValue({} as FreeGenerationResponse);
-  render(<MaterialLibrary />);
+  vi.useFakeTimers();
+  await act(async () => { render(<MaterialLibrary />); });
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "a moon" } });
   const button = screen.getByRole("button", { name: "开始生成" });
-  await waitFor(() => expect(button).toBeEnabled());
+  await act(() => vi.runOnlyPendingTimersAsync());
+  expect(button).toBeEnabled();
   expect(screen.getByText("预计 1 次 · $2.00")).toBeVisible();
   expect(screen.queryByRole("combobox", { name: "分辨率" })).not.toBeInTheDocument();
   fireEvent.click(button);
-  fireEvent.click(button);
-  await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+  await act(async () => { fireEvent.click(button); });
+  expect(submit).toHaveBeenCalledOnce();
   await act(async () => first.reject(new Error("network")));
-  fireEvent.click(button);
-  await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
-  fireEvent.click(button);
-  await waitFor(() => expect(submit).toHaveBeenCalledTimes(3));
+  await act(async () => { fireEvent.click(button); });
+  expect(submit).toHaveBeenCalledTimes(2);
+  await act(async () => { fireEvent.click(button); });
+  expect(submit).toHaveBeenCalledTimes(3);
   const ids = submit.mock.calls.map(([, body]) => body.client_request_id);
   expect(ids[0]).toBeTruthy();
   expect(ids[0]).toBe(ids[1]);
@@ -495,7 +500,7 @@ it("refreshes global candidates, compares siblings and restores the draft after 
     window.dispatchEvent(new Event("global-materials-change"));
   });
   expect(await screen.findByRole("button", { name: /^夜色/ })).toBeVisible();
-  await user.type(screen.getByRole("textbox"), "海浪");
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "海浪" } });
   await user.click(screen.getByRole("button", { name: /^月色/ }));
   const dialog = within(await screen.findByRole("dialog"));
   const compare = dialog.getByRole("combobox", { name: "对比候选 (1)" });
@@ -542,16 +547,18 @@ it("refreshes global candidates, compares siblings and restores the draft after 
 
 it("only submits a quoted prompt by shortcut, ignoring composition and held keys", async () => {
   const submit = vi.spyOn(materialsApi, "generate").mockResolvedValue({} as FreeGenerationResponse);
-  render(<MaterialLibrary />);
+  vi.useFakeTimers();
+  await act(async () => { render(<MaterialLibrary />); });
   const prompt = screen.getByRole("textbox");
   fireEvent.change(prompt, { target: { value: "月色" } });
   fireEvent.keyDown(prompt, { key: "Enter", ctrlKey: true });
-  await waitFor(() => expect(screen.getByRole("button", { name: "开始生成" })).toBeEnabled());
+  await act(() => vi.runOnlyPendingTimersAsync());
+  expect(screen.getByRole("button", { name: "开始生成" })).toBeEnabled();
   fireEvent.keyDown(prompt, { key: "Enter", ctrlKey: true, isComposing: true });
   fireEvent.keyDown(prompt, { key: "Enter", metaKey: true, repeat: true });
   expect(submit).not.toHaveBeenCalled();
-  fireEvent.keyDown(prompt, { key: "Enter", metaKey: true });
-  await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+  await act(async () => { fireEvent.keyDown(prompt, { key: "Enter", metaKey: true }); });
+  expect(submit).toHaveBeenCalledOnce();
 });
 
 it("clears an empty favorites filter and resets batch selection without leaving selection mode", async () => {

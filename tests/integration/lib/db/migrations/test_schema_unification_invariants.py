@@ -18,6 +18,7 @@ from alembic import command
 from lib.db.repositories.task_repo import TaskRepository
 from lib.script.reference_video.execution_checkpoint import VideoResumeState, classify_video_resume_state
 from tests.integration.server.services.tasks.video_recovery_support import storyboard_checkpoint_json
+from tests.invariant_profiles import is_nightly_profile
 
 pytestmark = [pytest.mark.invariant, pytest.mark.uses_db, pytest.mark.sqlite_only]
 
@@ -118,8 +119,16 @@ async def _verify_post_upgrade_via_repo(db_path: Path, samples: list[str | None]
         await engine.dispose()
 
 
-@settings(max_examples=12, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
-@given(samples=st.lists(_CHECKPOINT_STRATEGY, min_size=1, max_size=8))
+# 每个样本按 task_id 独立核对。常规运行把 12 × 1–8 个样本合为 4 × 24–32 个，
+# 减少整库重建。夜间继续随机覆盖小批量和大批量，常规运行也保留单行和混合小库。
+@settings(
+    max_examples=40 if is_nightly_profile() else 4,
+    deadline=None,
+    suppress_health_check=[HealthCheck.function_scoped_fixture],
+)
+@given(samples=st.lists(_CHECKPOINT_STRATEGY, min_size=1 if is_nightly_profile() else 24, max_size=32))
+@example(samples=[None])
+@example(samples=[_VALID_CP_TEXT, "{broken", None])
 @example(samples=_EDGE_CASES)
 def test_checkpoint_upgrade_write_guard_and_downgrade_invariants(
     pre_unification_template: Path,

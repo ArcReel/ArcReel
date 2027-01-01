@@ -24,9 +24,22 @@ runs:
           frontend/pnpm-lock.yaml
     - name: Install locked dependencies
       shell: bash
+      env:
+        PREPARE_RUNTIME: ${{ inputs.prepare-runtime }}
       run: |
-        pnpm --dir frontend install --frozen-lockfile
-        pnpm --dir desktop install --frozen-lockfile
+        # The smoke build has independent lockfiles and node_modules directories.
+        # Keep release builds on their existing serial path.
+        if [[ "$PREPARE_RUNTIME" == true ]]; then
+          pnpm --dir frontend install --frozen-lockfile
+          pnpm --dir desktop install --frozen-lockfile
+        else
+          pnpm --dir frontend install --frozen-lockfile &
+          frontend=$!
+          status=0
+          pnpm --dir desktop install --frozen-lockfile || status=$?
+          wait "$frontend" || status=$?
+          exit "$status"
+        fi
     - name: Check the shell and build the runtime
       if: inputs.prepare-runtime == 'true'
       shell: bash

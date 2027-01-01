@@ -98,11 +98,12 @@ it("从基础场景新增变体，按场景名和变体名保存", async () => {
   const add = vi.spyOn(API, "addAssetDerivative").mockResolvedValue({ success: true });
   vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
   await openStage({ scenes: { 客厅: { description: "客厅" } } }, [], "?asset=scene:客厅");
-  await userEvent.click(screen.getByRole("button", { name: "新增变体" }));
-  expect(screen.getByText(/反打视角/)).toBeInTheDocument();
-  await userEvent.type(await screen.findByRole("textbox", { name: "变体名" }), "夜景");
-  await userEvent.type(screen.getByRole("textbox", { name: "场景变化" }), "月光");
-  await userEvent.click(screen.getByRole("button", { name: "添加" }));
+  fireEvent.click(screen.getByRole("button", { name: "新增变体" }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText(/反打视角/)).toBeInTheDocument();
+  fireEvent.change(dialog.getByRole("textbox", { name: "变体名" }), { target: { value: "夜景" } });
+  fireEvent.change(dialog.getByRole("textbox", { name: "场景变化" }), { target: { value: "月光" } });
+  await act(async () => { fireEvent.click(dialog.getByRole("button", { name: "添加" })); });
   expect(add).toHaveBeenCalledWith("demo", "scene", "客厅", "夜景", "月光");
 });
 
@@ -111,7 +112,9 @@ it("生成变体设定图时只提交所选场景变体", async () => {
   await openStage({ scenes: { 客厅: { description: "客厅", scene_sheet: "base.png", derivatives: {
     夜景: { description: "月光" },
   } } } }, [], "?asset=scene:客厅/夜景");
-  await userEvent.click(await screen.findByRole("button", { name: "生成变体设定图 · 价格未知" }));
+  const sheet = within(screen.getByRole("region", { name: "设定图" }));
+  const generate = sheet.getByRole("button", { name: "生成变体设定图 · 价格未知" });
+  await act(async () => { fireEvent.click(generate); });
   expect(submit).toHaveBeenCalledWith("demo", { action: "asset", scope: "single", unit_ids: ["scene/客厅/夜景"], force: false });
 });
 
@@ -191,7 +194,7 @@ it.each(["林夕/便装", "林夕/战甲", "苏白/便装"])("造型改名在刷
   const refresh = createDeferred<ReturnType<typeof makeWorkspaceResponse>>();
   vi.spyOn(API, "renameAssetDerivative").mockReturnValue(rename.promise);
   vi.spyOn(API, "getWorkspace").mockReturnValue(refresh.promise);
-  await userEvent.click(screen.getByRole("button", { name: "重命名造型" }));
+  fireEvent.click(screen.getByRole("button", { name: "重命名造型" }));
   fireEvent.change(screen.getByRole("textbox", { name: "「便装」的新名称" }), { target: { value: "白衣" } });
   fireEvent.click(screen.getByRole("button", { name: "确认重命名" }));
   if (selection === "林夕/战甲") fireEvent.click(screen.getByRole("button", { name: "战甲" }));
@@ -347,13 +350,14 @@ it("重生成前对照草稿与已保存描述，取消后不改图", async () =
   const submit = vi.spyOn(API, "submitGeneration");
   await openStage({}, [], "?asset=character:林夕");
   fireEvent.change(screen.getByRole("textbox", { name: "描述" }), { target: { value: "红衣少女" } });
-  await userEvent.click(await screen.findByRole("button", { name: /保存并生成 · 价格未知/ }));
-  const dialog = await screen.findByRole("alertdialog");
+  const generate = screen.getByRole("button", { name: /保存并生成 · 价格未知/ });
+  await act(async () => { fireEvent.click(generate); });
+  const dialog = screen.getByRole("alertdialog");
   expect(dialog).toHaveTextContent("3 张分镜图、2 段视频");
   expect(dialog).toHaveTextContent("1 张造型设定图");
   expect(within(dialog).getByText("少女")).toBeVisible();
   expect(within(dialog).getByText("红衣少女")).toBeVisible();
-  await userEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
   expect(submit).not.toHaveBeenCalled();
   expect(screen.getByRole("textbox", { name: "描述" })).toHaveValue("红衣少女");
 });
@@ -381,10 +385,11 @@ it("项目进度沿用可用基础图计数，分集仍展示造型的出场镜�
   const group = within(screen.getByRole("region", { name: "角色" }));
   expect(group.queryByRole("button", { name: "林夕" })).not.toBeInTheDocument();
   const submit = vi.spyOn(API, "submitGeneration").mockRejectedValue(new Error("offline"));
-  await userEvent.click(group.getByRole("button", { name: "生成设定图" }));
-  const generate = await screen.findByRole("button", { name: "生成设定图 · 价格未知" });
+  await act(async () => { fireEvent.click(group.getByRole("button", { name: "生成设定图" })); });
+  const quick = within(screen.getByRole("dialog", { name: "苏白" }));
+  const generate = quick.getByRole("button", { name: "生成设定图 · 价格未知" });
   expect(submit).not.toHaveBeenCalled();
-  await userEvent.click(generate);
+  await act(async () => { fireEvent.click(generate); });
   expect(submit).toHaveBeenCalledWith("demo", { action: "asset", scope: "single", unit_ids: ["character/苏白"], force: false });
 });
 
@@ -437,8 +442,9 @@ it("从已就绪的分集切换到全部分集时，按项目统计、估价和�
   await userEvent.click(await screen.findByRole("option", { name: "全部分集" }));
   expect(API.estimateGeneration).toHaveBeenCalledWith("demo", { action: "asset", scope: "batch" }, expect.anything());
   expect(await screen.findByText("全项目缺 1 张设定图")).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: /补全项目设定图/ }));
-  await userEvent.click(await screen.findByRole("button", { name: /生成 1 张/ }));
+  fireEvent.click(screen.getByRole("button", { name: /补全项目设定图/ }));
+  const dialog = within(screen.getByRole("dialog", { name: /补全项目设定图/ }));
+  await act(async () => { fireEvent.click(dialog.getByRole("button", { name: /生成 1 张/ })); });
   expect(submit).toHaveBeenCalledWith("demo", { action: "asset", scope: "batch", unit_ids: ["character/苏白"] });
 });
 
@@ -450,8 +456,9 @@ it("设定图候选数仅用于本次生成", async () => {
   await openStage({ characters: { Alice: { description: "主角" } } }, [], "?asset=character:Alice");
   const count = screen.getByLabelText("每项数量");
   expect(count).toHaveValue("1");
-  await userEvent.selectOptions(count, "8");
-  await userEvent.click(await screen.findByRole("button", { name: /生成设定图 · 价格未知/ }));
+  await act(async () => { fireEvent.change(count, { target: { value: "8" } }); });
+  const generate = screen.getByRole("button", { name: /生成设定图 · 价格未知/ });
+  await act(async () => { fireEvent.click(generate); });
   expect(submit).toHaveBeenCalledWith("demo", expect.objectContaining({ action: "asset", count: 8, unit_ids: ["character/Alice"] }));
   expect(count).toHaveValue("1");
 });

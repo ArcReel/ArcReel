@@ -1,6 +1,7 @@
 import { Component, Suspense, type ReactNode } from "react";
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createDeferred } from "@/test/deferred";
 import { lazyNamed } from "./lazy-component";
 
 function Greeting({ name }: { name: string }) {
@@ -31,6 +32,12 @@ function renderLazy(node: ReactNode) {
   );
 }
 
+async function renderResolved(node: ReactNode) {
+  const view = renderLazy(node);
+  await act(async () => {});
+  return view;
+}
+
 describe("lazyNamed", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -39,12 +46,14 @@ describe("lazyNamed", () => {
   });
 
   it("renders the named export once its module arrives", async () => {
-    const LazyGreeting = lazyNamed(async () => ({ Greeting, other: 1 }), "Greeting");
+    const chunk = createDeferred<{ Greeting: typeof Greeting; other: number }>();
+    const LazyGreeting = lazyNamed(() => chunk.promise, "Greeting");
 
     renderLazy(<LazyGreeting name="arc" />);
 
     expect(screen.getByText("loading")).toBeInTheDocument();
-    expect(await screen.findByText("hello arc")).toBeInTheDocument();
+    await act(async () => chunk.resolve({ Greeting, other: 1 }));
+    expect(screen.getByText("hello arc")).toBeInTheDocument();
   });
 
   it("reloads the page once and keeps the fallback while the page unloads", async () => {
@@ -56,15 +65,16 @@ describe("lazyNamed", () => {
       reloadBlockedAfterMs: 10,
     });
 
-    renderLazy(<LazyGreeting name="arc" />);
+    await renderResolved(<LazyGreeting name="arc" />);
 
-    await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    expect(reload).toHaveBeenCalledOnce();
     await act(() => vi.advanceTimersByTimeAsync(10));
     expect(screen.getByText("loading")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("surfaces the error and clears the mark when a leave prompt keeps the page", async () => {
+    vi.useFakeTimers();
     const keepPage = (event: Event) => event.preventDefault();
     window.addEventListener("beforeunload", keepPage);
     try {
@@ -76,9 +86,11 @@ describe("lazyNamed", () => {
       );
       vi.spyOn(console, "error").mockImplementation(() => {});
 
-      renderLazy(<LazyGreeting name="arc" />);
+      await renderResolved(<LazyGreeting name="arc" />);
+      expect(screen.getByText("loading")).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(10));
 
-      expect(await screen.findByRole("alert")).toHaveTextContent("chunk 404");
+      expect(screen.getByRole("alert")).toHaveTextContent("chunk 404");
       expect(reload).toHaveBeenCalledTimes(1);
       expect(sessionStorage.getItem("arcreel:lazy-chunk-reload")).toBeNull();
     } finally {
@@ -88,14 +100,7 @@ describe("lazyNamed", () => {
 
   it("surfaces the error instead of reloading again after a reload in the same session", async () => {
     const reload = unloadingReload();
-    const FirstAttempt = lazyNamed<"Greeting", { name: string }>(
-      () => Promise.reject(new Error("chunk 404")),
-      "Greeting",
-      { reload },
-    );
-    const { unmount } = renderLazy(<FirstAttempt name="arc" />);
-    await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
-    unmount();
+    await failOnceAndReload(reload);
 
     const LazyGreeting = lazyNamed<"Greeting", { name: string }>(
       () => Promise.reject(new Error("chunk still 404")),
@@ -103,19 +108,26 @@ describe("lazyNamed", () => {
       { reload },
     );
     vi.spyOn(console, "error").mockImplementation(() => {});
-    renderLazy(<LazyGreeting name="arc" />);
+    await renderResolved(<LazyGreeting name="arc" />);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("chunk still 404");
+    expect(screen.getByRole("alert")).toHaveTextContent("chunk still 404");
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  async function failOnceAndReload(reload: () => void, name: "Greeting" | "Farewell" = "Greeting") {
-    const Broken = lazyNamed<typeof name, { name: string }>(() => Promise.reject(new Error("chunk 404")), name, {
-      reload,
-    });
-    const { unmount } = renderLazy(<Broken name="arc" />);
-    await vi.waitFor(() => expect(reload).toHaveBeenCalled());
-    unmount();
+  async function failOnceAndReload(reload: ReturnType<typeof unloadingReload>) {
+    vi.useFakeTimers();
+    try {
+      const calls = reload.mock.calls.length;
+      const Broken = lazyNamed<"Greeting", { name: string }>(() => Promise.reject(new Error("chunk 404")), "Greeting", {
+        reload,
+      });
+      const { unmount } = await renderResolved(<Broken name="arc" />);
+      expect(reload).toHaveBeenCalledTimes(calls + 1);
+      await act(() => vi.runOnlyPendingTimersAsync());
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   }
 
   it("allows another reload once the chunk that failed loads successfully", async () => {
@@ -123,8 +135,8 @@ describe("lazyNamed", () => {
     await failOnceAndReload(reload);
 
     const Ok = lazyNamed(async () => ({ Greeting }), "Greeting", { reload });
-    const { unmount } = renderLazy(<Ok name="ok" />);
-    expect(await screen.findByText("hello ok")).toBeInTheDocument();
+    const { unmount } = await renderResolved(<Ok name="ok" />);
+    expect(screen.getByText("hello ok")).toBeInTheDocument();
     unmount();
 
     await failOnceAndReload(reload);
@@ -137,8 +149,8 @@ describe("lazyNamed", () => {
 
     const Farewell = ({ name }: { name: string }) => <p>bye {name}</p>;
     const Other = lazyNamed(async () => ({ Farewell }), "Farewell", { reload });
-    const { unmount } = renderLazy(<Other name="ok" />);
-    expect(await screen.findByText("bye ok")).toBeInTheDocument();
+    const { unmount } = await renderResolved(<Other name="ok" />);
+    expect(screen.getByText("bye ok")).toBeInTheDocument();
     unmount();
 
     const StillBroken = lazyNamed<"Greeting", { name: string }>(
@@ -147,9 +159,9 @@ describe("lazyNamed", () => {
       { reload },
     );
     vi.spyOn(console, "error").mockImplementation(() => {});
-    renderLazy(<StillBroken name="arc" />);
+    await renderResolved(<StillBroken name="arc" />);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("chunk still 404");
+    expect(screen.getByRole("alert")).toHaveTextContent("chunk still 404");
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
@@ -165,9 +177,9 @@ describe("lazyNamed", () => {
       { reload },
     );
 
-    renderLazy(<Broken name="arc" />);
+    await renderResolved(<Broken name="arc" />);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("chunk 404");
+    expect(screen.getByRole("alert")).toHaveTextContent("chunk 404");
     expect(reload).not.toHaveBeenCalled();
   });
 
@@ -189,9 +201,9 @@ describe("lazyNamed", () => {
     const LazyGreeting = lazyNamed(load, "Greeting");
 
     LazyGreeting.preload();
-    renderLazy(<LazyGreeting name="arc" />);
+    await renderResolved(<LazyGreeting name="arc" />);
 
-    expect(await screen.findByText("hello arc")).toBeInTheDocument();
+    expect(screen.getByText("hello arc")).toBeInTheDocument();
     expect(load).toHaveBeenCalledTimes(1);
   });
 });

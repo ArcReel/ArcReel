@@ -101,7 +101,16 @@ test("富文本镜头编辑器：@资产胶囊、行内角色台词、画外音�
     ],
   });
 
-  await page.goto(`/app/studio/${name}/episodes/1/shots?shot=E1U1`);
+  async function openShot(id: string, reload = false) {
+    if (reload) await page.reload();
+    else await page.goto(`/app/studio/${name}/episodes/1/shots?shot=${id}`);
+    await page.waitForFunction(
+      expected => document.querySelector('[data-testid="shot-inspector-id"]')?.textContent === expected,
+      id, { timeout: 5000 },
+    );
+  }
+
+  await openShot("E1U1");
   const inspector = page.getByTestId("studio-inspector");
   const editor = inspector.getByRole("combobox", { name: "文稿" });
   await expect(editor).toBeVisible();
@@ -173,22 +182,22 @@ test("富文本镜头编辑器：@资产胶囊、行内角色台词、画外音�
   await inspector.getByTestId("shot-inspector-footer").getByRole("button", { name: "放弃" }).click();
   await expect(inspector.getByTestId("mixed-speech-alert")).toHaveCount(0);
 
-  await page.goto(`/app/studio/${name}/episodes/1/shots?shot=E1U2`);
+  await openShot("E1U2");
   const voBox2 = inspector.getByRole("textbox", { name: "画外音" });
   await voBox2.fill("那班列车终究没有停下。");
   await expect(inspector.getByTestId("mixed-speech-alert")).toHaveCount(0);
   await inspector.getByTestId("shot-inspector-footer").getByRole("button", { name: "保存" }).click();
   await expect(inspector.getByTestId("shot-inspector-footer")).toHaveCount(0);
 
-  await page.reload();
+  await openShot("E1U2", true);
   await expect(inspector.getByRole("textbox", { name: "画外音" })).toHaveValue("那班列车终究没有停下。");
   await inspector.getByRole("textbox", { name: "画外音" }).fill("");
   await inspector.getByTestId("shot-inspector-footer").getByRole("button", { name: "保存" }).click();
   await expect(inspector.getByTestId("shot-inspector-footer")).toHaveCount(0);
-  await page.reload();
+  await openShot("E1U2", true);
   await expect(inspector.getByRole("textbox", { name: "画外音" })).toHaveValue("");
 
-  await page.goto(`/app/studio/${name}/episodes/1/shots?shot=E1U1`);
+  await openShot("E1U1");
   await expect(inspector.getByTestId("mention-pill-站台")).toBeVisible();
   await expect(inspector.getByTestId("mention-pill-林晓/劲装")).toBeVisible();
   await expect(inspector.getByTestId("say-speaker-badge")).toHaveCount(2);

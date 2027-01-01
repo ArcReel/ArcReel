@@ -19,33 +19,33 @@ from server.agent_runtime.fake_driver import FakeEngineDriver, FakeTurnContext
 from server.agent_runtime.models import LiveMessage
 from server.agent_runtime.session_manager import QueuedMessageNotFoundError, UnrecordedMessageError
 from server.agent_runtime.wakeup_delivery import wakeup_client_key
-from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env
+from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env, _make_runtime
 from tests.invariant_profiles import io_property_settings
 
 
 @pytest.fixture
-async def conversation(tmp_path):
-    async with _conversation(tmp_path) as state:
+async def conversation(tmp_path, example_database):
+    async with _conversation(tmp_path, example_database) as state:
         yield state
 
 
 @asynccontextmanager
-async def _conversation(tmp_path):
+async def _conversation(tmp_path, example_database):
     turns: asyncio.Queue[FakeTurnContext] = asyncio.Queue()
 
     async def manual_turn(ctx: FakeTurnContext) -> None:
         turns.put_nowait(ctx)
 
     driver = FakeEngineDriver(turn_handler=manual_turn)
-    engine, factory, service, _, _ = await _make_env(tmp_path, driver)
-    try:
-        sid = (await service.send_or_create("demo", "first"))["session_id"]
-        async with asyncio.timeout(5):
-            first = await turns.get()
-        yield sid, first, service, driver, factory
-    finally:
-        await service.shutdown()
-        await engine.dispose()
+    async with example_database(tmp_path / "runtime.db") as factory:
+        service, _, _ = _make_runtime(tmp_path, driver, factory)
+        try:
+            sid = (await service.send_or_create("demo", "first"))["session_id"]
+            async with asyncio.timeout(5):
+                first = await turns.get()
+            yield sid, first, service, driver, factory
+        finally:
+            await service.shutdown()
 
 
 async def wait_message(stream, kind, **fields):
@@ -432,9 +432,9 @@ async def test_pending_edits_survive_restart_and_only_the_claimed_revision_runs(
 @given(receipts=st.lists(st.sampled_from(["a", "b", "other"]), unique=True))
 @example(receipts=["a"])
 @example(receipts=["other", "b"])
-async def test_overlapping_batches_confirm_only_the_command_with_a_task_member(receipts):
+async def test_overlapping_batches_confirm_only_the_command_with_a_task_member(example_database, receipts):
     with TemporaryDirectory() as directory:
-        async with _conversation(Path(directory)) as state:
+        async with _conversation(Path(directory), example_database) as state:
             await _replay_receipts(state, receipts)
 
 

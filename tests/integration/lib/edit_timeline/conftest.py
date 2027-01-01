@@ -14,9 +14,17 @@ from tests.factories import make_test_video, wav_bytes
 from tests.integration.lib.edit_timeline.edit_support import make_timeline_project
 
 
+@pytest.fixture(scope="session")
+def _edit_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    manager = make_timeline_project(tmp_path_factory.mktemp("edit-template"))
+    return manager.get_project_path("demo")
+
+
 @pytest.fixture
-def pm(tmp_path: Path) -> ProjectManager:
-    return make_timeline_project(tmp_path)
+def pm(tmp_path: Path, _edit_template: Path) -> ProjectManager:
+    manager = ProjectManager(tmp_path / "projects")
+    shutil.copytree(_edit_template, manager.projects_dir / "demo")
+    return manager
 
 
 @pytest.fixture

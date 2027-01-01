@@ -44,7 +44,7 @@ from tests.fakes import (
 )
 from tests.integration.server.routers.upload_support import upload_image_bytes
 
-pytestmark = pytest.mark.usefixtures("bound_db_factory")
+pytestmark = pytest.mark.usefixtures("bound_db_factory", "prepared_project")
 
 
 async def _finish_extractions():
@@ -52,14 +52,26 @@ async def _finish_extractions():
         await asyncio.gather(*(t for t in auxiliary_text._tasks if t.get_loop() is asyncio.get_running_loop()))
 
 
-def _client(monkeypatch, tmp_path):
-    pm = project_manager_module.ProjectManager(tmp_path)
+@pytest.fixture(scope="module")
+def files_template(tmp_path_factory):
+    pm = project_manager_module.ProjectManager(tmp_path_factory.mktemp("file-project"))
     pm.create_project("demo")
     pm.create_project_metadata("demo", "Demo", "Anime", "narration")
     pm.add_character("demo", "Alice", "desc")
     pm.add_prop("demo", "玉佩", "古玉")
     pm.add_product("demo", "保温杯", "不锈钢保温杯")
 
+    return pm.get_project_path("demo")
+
+
+@pytest.fixture
+def prepared_project(tmp_path, files_template):
+    manager = project_manager_module.ProjectManager(tmp_path)
+    shutil.copytree(files_template, manager.projects_dir / "demo")
+
+
+def _client(monkeypatch, tmp_path):
+    pm = project_manager_module.ProjectManager(tmp_path)
     use_project_manager(monkeypatch, pm)
 
     @asynccontextmanager

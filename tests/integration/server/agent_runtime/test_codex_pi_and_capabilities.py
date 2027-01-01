@@ -43,7 +43,7 @@ from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.agent import assistant
 from tests.fakes import bind_session_factory
-from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env, _wait_idle
+from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_runtime, _wait_idle
 
 
 def _write_executable(path: Path, body: str) -> Path:
@@ -505,7 +505,8 @@ async def test_codex_rewrite_hands_off_clean_history_to_fresh_thread(
     project_dir.mkdir(parents=True)
     (project_dir / "project.json").write_text('{"name":"demo"}', encoding="utf-8")
     capture = tmp_path / "codex-rpc.json"
-    driver = CodexDriver(default_cli_path=str(_make_codex_stub(tmp_path, capture)))
+    # Keep the rewrite turn active and let the stub answer the shutdown interrupt.
+    driver = CodexDriver(default_cli_path=str(_make_codex_stub(tmp_path, capture, hold_turn=True)))
     service = AssistantService(
         project_root=tmp_path,
         data_root=data_root,
@@ -549,6 +550,7 @@ async def test_codex_rewrite_hands_off_clean_history_to_fresh_thread(
         assert (await service.get_session(origin.id)).archived_readonly
     finally:
         await service.shutdown()
+    assert any(message.get("method") == "turn/interrupt" for message in json.loads(capture.read_text())["rpc"])
 
 
 @pytest.mark.asyncio
@@ -1368,7 +1370,7 @@ async def test_codex_compaction_rpc_and_summary(tmp_path, summary):
 
 
 @pytest.mark.parametrize("instructions", [None, "keep shot table"])
-async def test_pi_compact_while_streaming_waits_for_idle(tmp_path, monkeypatch, instructions):
+async def test_pi_compact_while_streaming_waits_for_idle(tmp_path, monkeypatch, file_db_factory, instructions):
     from lib.infra.api_errors import ConflictError
 
     calls = asyncio.Queue()
@@ -1389,7 +1391,7 @@ async def test_pi_compact_while_streaming_waits_for_idle(tmp_path, monkeypatch, 
         handle._write_json_line = write
 
     monkeypatch.setattr(PiSessionHandle, "start", start)
-    engine, _, service, _, _ = await _make_env(tmp_path, PiDriver())
+    service, _, _ = _make_runtime(tmp_path, PiDriver(), file_db_factory)
     try:
         async with asyncio.timeout(5):
             sid = (await service.send_or_create("demo", "first"))["session_id"]
@@ -1415,7 +1417,6 @@ async def test_pi_compact_while_streaming_waits_for_idle(tmp_path, monkeypatch, 
             assert [e["content"][0]["text"] for e in entries if e.get("subtype") == "compact_summary"] == ["kept notes"]
     finally:
         await service.shutdown()
-        await engine.dispose()
 
 
 async def test_pi_compact_closed_stdin_rejects_before_start(tmp_path):
@@ -1543,16 +1544,16 @@ async def test_pi_compact_rpc_result_and_interrupt(tmp_path, abort, summary):
 
 
 @pytest.fixture
-async def codex_service(tmp_path):
+async def codex_service(tmp_path, file_db_factory):
     from lib.db.repositories.agent_repo import AgentRepository
 
     capture = tmp_path / "codex.json"
     stub = _make_codex_stub(tmp_path, capture, hold_turn=True)
     driver = CodexDriver(default_cli_path=str(stub))
-    engine, factory, service, _, root = await _make_env(tmp_path, driver)
+    service, _, root = _make_runtime(tmp_path, driver, file_db_factory)
     service.session_manager.drivers.register(driver)
     try:
-        async with factory() as db:
+        async with file_db_factory() as db:
             repo = AgentRepository(db)
             agent = await repo.create(
                 display_name="Codex", engine_kind="codex", source_kind="oauth", cli_path=str(stub)
@@ -1562,7 +1563,6 @@ async def codex_service(tmp_path):
         yield service, capture, root / "projects/demo"
     finally:
         await service.shutdown()
-        await engine.dispose()
 
 
 async def test_staged_media_survives_queue_and_history_without_binary_payload(
@@ -1673,16 +1673,15 @@ async def test_codex_skill_wire_and_history(codex_service):
 
 
 @pytest.fixture
-async def pi_runtime(tmp_path: Path):
+async def pi_runtime(tmp_path: Path, file_db_factory):
     capture = tmp_path / "pi.json"
     driver = PiDriver(default_cli_path=str(_make_pi_stub(tmp_path, capture)))
-    engine, _, service, _, _ = await _make_env(tmp_path, driver)
+    service, _, _ = _make_runtime(tmp_path, driver, file_db_factory)
     try:
         service.session_manager.drivers.register(driver)
         yield service, driver, capture
     finally:
         await service.shutdown()
-        await engine.dispose()
 
 
 async def test_pi_stuck_compact_interrupt_resumes_session_with_native_skill(pi_runtime):
@@ -1774,8 +1773,8 @@ for (const mode of ["auto", "auto-accept-edits", "approval-required", "full-acce
     assert proc.returncode == 0, stderr.decode()
 
 
-async def test_pi_local_uuid_is_not_a_native_anchor(tmp_path):
-    engine, _, service, _, _ = await _make_env(tmp_path, PiDriver())
+async def test_pi_local_uuid_is_not_a_native_anchor(tmp_path, file_db_factory):
+    service, _, _ = _make_runtime(tmp_path, PiDriver(), file_db_factory)
     try:
         sid = "pi-compact-anchor"
         await service.session_manager.meta_store.create(
@@ -1798,7 +1797,6 @@ async def test_pi_local_uuid_is_not_a_native_anchor(tmp_path):
         assert anchor is None
     finally:
         await service.shutdown()
-        await engine.dispose()
 
 
 @pytest.fixture
