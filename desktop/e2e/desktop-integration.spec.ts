@@ -28,7 +28,7 @@ mkdirSync(output, { recursive: true });
 test.setTimeout(180000);
 
 async function capture(page: Page, name: string, windowId?: string) {
-  await page.waitForTimeout(800);
+  if (recordVideo || windowId) await page.waitForTimeout(800);
   const studio = name.startsWith("phase3-workbench") || name === "phase3-jianying";
   await expectSingleHeader(page, studio);
   if (studio) {
@@ -49,6 +49,15 @@ async function capture(page: Page, name: string, windowId?: string) {
     }
   }
   if (name === "phase3-light") await page.addScriptTag({ content: axe.source });
+  // Settings is visible while fading in. Measure contrast only at the final opacity.
+  await page.waitForFunction(() =>
+    document.getAnimations().every(
+      (animation) =>
+        !(animation instanceof CSSTransition) ||
+        animation.transitionProperty !== "opacity" ||
+        animation.playState === "finished",
+    ),
+  );
   const violations = await page.evaluate(
     async (settings) => {
       const { violations } = await window.axe.run(
@@ -157,6 +166,7 @@ test("React chrome, native theme, storage, agent, updates and draft installation
       .poll(() => app.evaluate(({ nativeTheme }) => nativeTheme.themeSource))
       .toBe("dark");
     await go("/app/studio");
+    await expect(page.getByText("雨停了", { exact: true }).first()).toBeVisible();
     await snapshot("phase3-dark");
     await go("/app/settings?section=storage");
     await expect(page.getByText(data)).toBeVisible();

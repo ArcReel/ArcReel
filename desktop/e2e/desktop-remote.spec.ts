@@ -24,6 +24,7 @@ test.setTimeout(240000);
 
 async function capture(app: ElectronApplication, page: Page, name: string) {
   mkdirSync(output, { recursive: true });
+  await page.bringToFront();
   if (recordVideo) await page.waitForTimeout(800);
   const path = join(output, "phase4-" + name + ".png");
   if (process.platform === "darwin") {
@@ -300,8 +301,8 @@ test("local startup, authenticated remote workspace, direct export and offline r
     for (const selector of ["#reconnect", "#edit", "#local"])
       await expect(page.locator(selector)).toBeVisible();
     expect(await page.evaluate(() => !!window.arcreelDesktop)).toBe(false);
-    await capture(app, page, "connection-error");
     await expect(page.locator("#cause")).toContainText("ERR_");
+    await capture(app, page, "connection-error");
     await page.locator("#reconnect").click();
     await expect(page.locator("#cause")).not.toContainText("ERR_");
     await expect(page.locator("#reconnect")).toBeEnabled();

@@ -10,5 +10,5 @@
     "noEmit": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["src", "e2e"]
+  "include": ["src", "e2e", "playwright.config.ts"]
 }

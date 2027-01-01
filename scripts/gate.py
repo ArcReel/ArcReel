@@ -141,7 +141,9 @@ _BACKEND_CACHE_INPUTS = (*TRIGGERS["backend"], ".github/*", ".release-please-con
 _CACHE_INPUTS = {
     **TRIGGERS,
     "backend": _BACKEND_CACHE_INPUTS,
-    "e2e-live": (*_BACKEND_CACHE_INPUTS, *TRIGGERS["frontend"]),
+    # 实机由 frontend/e2e/live/backend.py 启动，不加载 pytest 测试模块。
+    # 仅从 Git 指纹中排除这些模块，保留共享数据、辅助代码和实机启动器。
+    "e2e-live": (*_BACKEND_CACHE_INPUTS, *TRIGGERS["frontend"], ":(exclude)tests/*/test_*.py"),
     **{name: (*TRIGGERS[name], "pyproject.toml", "uv.lock") for name in ("market-core", "catalog-core")},
 }
 _CACHE_ENV = {"AUTH_ENABLED", "DATABASE_URL", "PYTEST_ADDOPTS", "HYPOTHESIS_PROFILE", "NODE_OPTIONS", "NODE_ENV"}

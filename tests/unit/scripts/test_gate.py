@@ -895,6 +895,27 @@ def test_cache_includes_domain_inputs(domain, path, gate_repo, gate_steps):
     assert gate_steps == list(DOMAINS[domain])
 
 
+def test_only_pytest_reruns_when_a_backend_test_changes(gate_repo, gate_steps):
+    test_file = "tests/unit/lib/test_cost.py"
+    (gate_repo / test_file).parent.mkdir(parents=True)
+    domains = gate.select_domains([test_file])
+    assert domains == ["backend", "e2e-live"]
+    assert gate.run_domains(domains, [test_file], set(domains), gate_repo) == 0
+    assert DOMAINS["e2e-live"][-1] in gate_steps
+
+    for path, expected in [
+        (test_file, ["backend"]),
+        ("tests/unit/lib/support.py", domains),
+        ("frontend/e2e/live/backend.py", ["e2e-live"]),
+    ]:
+        source = gate_repo / path
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(b"changed")
+        gate_steps.clear()
+        assert gate.run_domains(domains, [path], set(domains), gate_repo) == 0
+        assert [step for step in gate_steps if step.heavy] == [DOMAINS[name][-1] for name in expected]
+
+
 def test_cache_isolates_domains_except_shared_contract(gate_repo, gate_steps):
     domains = ["backend", "frontend"]
     assert gate.run_domains(domains, [], set(domains), gate_repo) == 0

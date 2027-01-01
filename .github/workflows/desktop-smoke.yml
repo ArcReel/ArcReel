@@ -46,40 +46,44 @@ jobs:
       - uses: ./.github/actions/desktop-setup
         with:
           prepare-runtime: "false"
-      - name: Build the frontend
-        run: pnpm --dir frontend exec vite build
-      - name: Bundle the runtime and check frontend types and the desktop shell
+      - name: Build the frontend and runtime alongside type and shell checks
         shell: bash
         run: |
+          pnpm --dir frontend typecheck &
+          frontend=$!
           (
-            pnpm --dir frontend typecheck
-            pnpm --dir desktop typecheck
+            pnpm --dir desktop typecheck &&
             pnpm --dir desktop test
           ) &
-          checks=$!
+          desktop=$!
 
           status=0
-          uv run --no-project --python 3.14 python desktop/scripts/bundle_runtime.py \
-            --out-dir desktop/staging/runtime --include-frontend || status=$?
-          wait "$checks" || status=$?
+          (
+            pnpm --dir frontend exec vite build &&
+            uv run --no-project --python 3.14 python desktop/scripts/bundle_runtime.py \
+              --out-dir desktop/staging/runtime --include-frontend
+          ) || status=$?
+          wait "$frontend" || status=$?
+          wait "$desktop" || status=$?
           exit "$status"
-      - if: runner.os == 'macOS'
-        run: pnpm --dir desktop package --config.compression=store
       - name: Package ArcReel and check Windows Pi installation, updates and cancellation
-        if: runner.os == 'Windows'
         shell: bash
         env:
-          # NSIS differential packages reset compression to normal before invoking 7-Zip.
           ELECTRON_BUILDER_COMPRESSION_LEVEL: "1"
         run: |
-          uv run --locked python -m pytest -q \
-            tests/unit/server/agent_runtime/test_windows_pi_installer.py \
-            tests/integration/server/agent_runtime/test_mcp_and_cli_lifecycle.py::test_cli_jobs_start_poll_cancel_and_conflict &
-          pi_checks=$!
+          pi_checks=""
+          if [[ "$RUNNER_OS" == 'Windows' ]]; then
+            uv run --locked python -m pytest -q \
+              tests/unit/server/agent_runtime/test_windows_pi_installer.py \
+              tests/integration/server/agent_runtime/test_mcp_and_cli_lifecycle.py::test_cli_jobs_start_poll_cancel_and_conflict &
+            pi_checks=$!
+          fi
 
           status=0
           pnpm --dir desktop package || status=$?
-          wait "$pi_checks" || status=$?
+          if [[ -n "$pi_checks" ]]; then
+            wait "$pi_checks" || status=$?
+          fi
           exit "$status"
       - run: pnpm --dir desktop verify:packaged
       - if: runner.os == 'macOS'
