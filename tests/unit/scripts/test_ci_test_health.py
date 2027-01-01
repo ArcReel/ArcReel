@@ -94,6 +94,10 @@ def test_saved_report_counts_events_and_keeps_retry_latency_separate(
     output = capsys.readouterr().out
     assert "6 event groups from 10 Actions runs" in output
     assert "| First attempt, all completed | 3 | 3 | 60 s | 120 s |" in output
+    # Desktop takes 119 s, but only the last 40 s extend this PR's wait.
+    assert "| With desktop smoke | 1 | 1 | 120 s | 120 s |" in output
+    assert "| Without desktop smoke | 2 | 2 | 40 s | 60 s |" in output
+    assert "| After other workflows finish | 1 | 40 s | 40 s |" in output
     assert "| Retried | 1 | 1 | 280 s | 280 s |" in output
     assert "| Latest completed non-cancelled attempt | 1 | 30 s | 30 s |" in output
     assert "| Cancelled | 1 | 0 | n/a | n/a |" in output
@@ -105,6 +109,33 @@ def test_saved_report_counts_events_and_keeps_retry_latency_separate(
     assert "Run tests</code> | Test step | 1 |" in output
     assert "Desktop packaged smoke / checks / Run tests</code> | Desktop (mixed) | 1 |" in output
     assert "same PR workflow run: 0." in output
+
+
+def test_rolling_report_excludes_events_outside_30_utc_days_and_counts_zero_desktop_delay(tmp_path, capsys):
+    runs = [
+        run(1, "00:00", "00:30"),
+        run(2, "00:00", "00:20", workflow="desktop-smoke"),
+        run(3, "00:00", "00:10", head="previous"),
+        run(4, "00:00", "00:10", head="next"),
+    ]
+    for row, day in zip(runs, ["2025-12-06", "2025-12-06", "2025-12-05", "2026-01-05"], strict=True):
+        for key in ("created_at", "run_started_at", "updated_at"):
+            row[key] = day + row[key][10:]
+        job = {
+            "run_attempt": 1,
+            "started_at": row["created_at"],
+            "completed_at": row["updated_at"],
+            "conclusion": "success",
+            "name": "checks",
+            "id": row["id"],
+        }
+        (tmp_path / f"jobs-{row['id']}.json").write_text(json.dumps({"jobs": [job], "total_count": 1}))
+    (tmp_path / "runs-1.json").write_text(json.dumps({"workflow_runs": runs}))
+    assert ci_test_health.main(["--through", "2026-01-04", "--snapshot-dir", str(tmp_path)]) == 0
+    output = capsys.readouterr().out
+    assert "2025-12-06 to 2026-01-04 UTC" in output
+    assert "1 event groups from 2 Actions runs" in output
+    assert "| After other workflows finish | 1 | 0 s | 0 s |" in output
 
 
 def test_ambiguous_same_head_events_are_excluded() -> None:

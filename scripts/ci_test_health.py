@@ -1,4 +1,4 @@
-"""Summarize GitHub Actions PR checks and available JUnit results for a UTC month."""
+"""Summarize GitHub Actions PR checks and available JUnit results for a UTC month or 30-day window."""
 
 import argparse
 import html
@@ -221,6 +221,10 @@ def event_outcome(event: list[Record]) -> str:
     return "First-attempt pass"
 
 
+def desktop_scope(event: list[Record]) -> str:
+    return "With desktop smoke" if any(run["path"] == DESKTOP_WORKFLOW for run in event) else "Without desktop smoke"
+
+
 def wall_time(event: list[Record]) -> float:
     return elapsed(min(run["created_at"] for run in event), max(run["completed_at"] for run in event))
 
@@ -268,6 +272,9 @@ def report_events(
         if len(timed) == len(event):
             groups[event_outcome(event)].append(timed)
     first = groups["First-attempt pass"] + groups["First-attempt failure"]
+    counts.update(desktop_scope(event) for event in eligible if event_outcome(event) != "Retried")
+    for event in first:
+        groups[desktop_scope(event)].append(event)
     measured = len(first) + len(groups["Retried"])
     lines = [
         "## PR check wall time",
@@ -275,7 +282,7 @@ def report_events(
         f"{len(events)} event groups from {len(runs)} Actions runs. {unpaired} runs had missing or ambiguous event identity.",
         "Groups use the run's source repository, branch and event commit SHA. Workflows with the same creation second",
         "are grouped, or matched to a unique Tests run within 15 s. Duplicate or ambiguous matches are excluded.",
-        "Runs are selected by creation time in the UTC month. Elapsed time includes queueing, from earliest",
+        "Runs are selected by creation time in the UTC window. Elapsed time includes queueing, from earliest",
         "run creation to the last job completion across all workflows. Metadata updates cannot extend this interval.",
         f"Of {len(eligible)} completed events, {len(selected)} were selected and {measured} had complete job timestamps.",
         "Live reports sample up to 120 events uniformly over the ordered list. Saved job histories can be incomplete or biased.",
@@ -285,7 +292,16 @@ def report_events(
         "| --- | ---: | ---: | ---: | ---: |",
         f"| First attempt, all completed | {len(eligible) - counts['Retried']} | {len(first)} | {percentiles([wall_time(event) for event in first])} |",
     ]
-    for outcome in ("First-attempt pass", "First-attempt failure", "Retried", "Cancelled", "Pending"):
+
+    for outcome in (
+        "With desktop smoke",
+        "Without desktop smoke",
+        "First-attempt pass",
+        "First-attempt failure",
+        "Retried",
+        "Cancelled",
+        "Pending",
+    ):
         batch = groups[outcome]
         values = [] if outcome in {"Cancelled", "Pending"} else [wall_time(event) for event in batch]
         lines.append(f"| {outcome} | {counts[outcome]} | {len(batch)} | {percentiles(values)} |")
@@ -309,11 +325,22 @@ def report_events(
     for name in sorted(durations, key=lambda name: (-critical[name], name)):
         samples = durations[name]
         lines.append(f"| {label(name)} | {len(samples)} | {percentiles(samples)} | {critical[name]}/{len(first)} |")
+    extra = []
+    for event in groups["With desktop smoke"]:
+        others = [run["completed_at"] for run in event if run["path"] != DESKTOP_WORKFLOW]
+        if others:
+            extra.append(elapsed(max(others), max(run["completed_at"] for run in event)))
     slow = sorted(first, key=wall_time, reverse=True)[:30]
     lines.extend(
         [
             "",
             "Workflow durations include queueing. A tie counts for every last workflow.",
+            "",
+            "Desktop delay is zero when another workflow finishes last. Desktop-only events are excluded.",
+            "",
+            "| Desktop delay on first attempts | Timed | P50 | P90 |",
+            "| --- | ---: | ---: | ---: |",
+            f"| After other workflows finish | {len(extra)} | {percentiles(extra)} |",
             "",
             "| Slowest PR events (UTC) | Commit | Wall time | Last workflow |",
             "| --- | --- | ---: | --- |",
@@ -584,7 +611,9 @@ def report_junit(source: Source, candidates: list[Record], local: list[Path]) ->
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     previous_month = (datetime.now(UTC).replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
-    parser.add_argument("--month", default=previous_month, help="UTC month YYYY-MM (default is previous month)")
+    window = parser.add_mutually_exclusive_group()
+    window.add_argument("--month", default=previous_month, help="UTC month YYYY-MM (default is previous month)")
+    window.add_argument("--through", help="last UTC day of a 30-day window, inclusive (YYYY-MM-DD)")
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "ArcReel/ArcReel"))
     parser.add_argument("--snapshot-dir", type=Path, help="read saved runs-*.json and jobs-<run_id>.json")
     parser.add_argument(
@@ -598,7 +627,14 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("set GH_TOKEN or GITHUB_TOKEN for live reporting")
     source = Source(args.repo, args.snapshot_dir, token)
     try:
-        start, end = month_window(args.month)
+        if args.through:
+            last = datetime.strptime(args.through, "%Y-%m-%d").replace(tzinfo=UTC)
+            end = last + timedelta(days=1)
+            start = end - timedelta(days=30)
+            period = f"{start.date()} to {last.date()}"
+        else:
+            start, end = month_window(args.month)
+            period = args.month
         runs = source.runs(start, end)
         events, unpaired = pr_events(runs)
         wall, slow = report_events(source, runs, events, unpaired)
@@ -616,7 +652,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.snapshot_dir
         else f"GitHub API requests: {source.requests}."
     )
-    lines = [f"# Test health · {args.month} UTC", "", mode, ""]
+    lines = [f"# Test health · {period} UTC", "", mode, ""]
     lines.extend(f"- {note}: {count}." for note, count in sorted(source.notes.items()))
     print("\n".join([*lines, *wall, *jobs, *tests]))
     return 0

@@ -9,6 +9,10 @@ on:
         description: "UTC month (YYYY-MM). Defaults to the previous month."
         type: string
         required: false
+      through:
+        description: "Report 30 days through this UTC date (YYYY-MM-DD). Leave month blank."
+        type: string
+        required: false
 
 permissions:
   actions: read
@@ -30,10 +34,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPORT_MONTH: ${{ inputs.month }}
+          REPORT_THROUGH: ${{ inputs.through }}
         run: |
           args=()
           if [[ -n "$REPORT_MONTH" ]]; then
             args+=(--month "$REPORT_MONTH")
+          fi
+          if [[ -n "$REPORT_THROUGH" ]]; then
+            args+=(--through "$REPORT_THROUGH")
           fi
           python3.12 scripts/ci_test_health.py "${args[@]}" > test-health.md
           cat test-health.md >> "$GITHUB_STEP_SUMMARY"
