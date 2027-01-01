@@ -688,17 +688,23 @@ def _quick_live_steps(paths: list[str], root: Path) -> tuple[Step, ...]:
     return build, live
 
 
-def _domain_fingerprint(domain: str, root: Path, *, full: bool, paths: list[str]) -> tuple[str, ...] | None:
-    """按复用优先级返回完整、快检的键。最后一个键用于记录本次通过结果。"""
-    if any(_unknown(path) for path in paths):
-        return None
-    patterns = (*_CACHE_INPUTS[domain], "scripts/gate.py")
+def _input_digest(domain: str, entries: dict[str, str]):
     env = sorted(
         (k, v)
         for k, v in os.environ.items()
         if (k in _CACHE_ENV or k.startswith(("ARCREEL_", "E2E_", "FC_"))) and k not in _CACHE_EXCLUDED
     )
     digest = hashlib.sha256(repr(("gate-v1", domain, sys.version_info[:3], env)).encode())
+    for path, value in sorted(entries.items()):
+        digest.update(os.fsencode(path) + b"\0" + value.encode() + b"\0")
+    return digest
+
+
+def _domain_fingerprint(domain: str, root: Path, *, full: bool, paths: list[str]) -> tuple[str, ...] | None:
+    """按复用优先级返回完整、快检的键。最后一个键用于记录本次通过结果。"""
+    if any(_unknown(path) for path in paths):
+        return None
+    patterns = (*_CACHE_INPUTS[domain], "scripts/gate.py")
     try:
         # -v 区分未跟踪文件 (?)，并暴露 assume-unchanged / skip-worktree 等不可信索引项。
         listing = _vcs(root, "ls-files", "-sv", "-z", "--others", "--exclude-standard", "--", *patterns)
@@ -739,8 +745,7 @@ def _domain_fingerprint(domain: str, root: Path, *, full: bool, paths: list[str]
     except subprocess.CalledProcessError, OSError, ValueError:
         return None
 
-    for path, value in sorted(entries.items()):
-        digest.update(os.fsencode(path) + b"\0" + value.encode() + b"\0")
+    digest = _input_digest(domain, entries)
     full_key = digest.hexdigest()
     if full:
         return (full_key,)
@@ -755,6 +760,42 @@ def _cached_pass(directory: Path, keys: tuple[str, ...]) -> str | None:
             if (directory / f"{key}.pass").read_bytes() == key.encode():
                 return key
     return None
+
+
+def _cache_dir() -> Path:
+    return Path(os.environ.get("ARCREEL_GATE_CACHE_DIR") or Path.home() / ".cache" / "arcreel" / "gate-pass-cache")
+
+
+def _checked_head(base: str, paths: list[str]) -> tuple[str, list[str]] | None:
+    """仅完整通过的提交可作为下一次默认快检的基线。"""
+    cache_dir = _cache_dir()
+    if not paths or not cache_dir.is_dir() or any(_unknown(p) for p in paths):
+        return None
+    try:
+        head, edits = changes("HEAD")
+        if head == base or not edits or "scripts/gate.py" in edits or any(_unknown(p) for p in edits):
+            return None
+        # ls-tree 取得提交中的内容和权限。--with-tree 补回已暂存删除的文件，
+        # 让 Git 按工作区指纹相同的路径规则过滤（包括排除项）。
+        tree = {}
+        for record in _vcs(ROOT, "ls-tree", "-rz", head).rstrip("\0").split("\0"):
+            metadata, path = record.split("\t", 1)
+            mode, _, blob = metadata.split()
+            tree[path] = f"H {mode} {blob} 0"
+        for domain in select_domains(paths):
+            listing = _vcs(
+                ROOT, "ls-files", "-vz", f"--with-tree={head}", "--", *_CACHE_INPUTS[domain], "scripts/gate.py"
+            )
+            names = listing.rstrip("\0").split("\0")
+            if any(not row.startswith("H ") for row in names):
+                return None
+            entries = {row[2:]: tree[row[2:]] for row in names if row[2:] in tree}
+            key = _input_digest(domain, entries).hexdigest()
+            if not _cached_pass(cache_dir, (key,)):
+                return None
+    except subprocess.CalledProcessError, OSError, ValueError:
+        return None
+    return head, edits
 
 
 def _record_pass(directory: Path, key: str) -> None:
@@ -802,7 +843,7 @@ def run_domains(
 ) -> int:
     started = time.monotonic()
     ran = []
-    cache_dir = Path(os.environ.get("ARCREEL_GATE_CACHE_DIR") or Path.home() / ".cache" / "arcreel" / "gate-pass-cache")
+    cache_dir = _cache_dir()
     cache = cache and not os.environ.get("CI")
     # 定向测试也可能因零命中升级为全量，等所有域的静态检查通过后再选测。
     checks: dict[str, list[Step]] = {}
@@ -863,7 +904,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--changed",
         nargs="?",
-        const="origin/main",
+        const="",
         metavar="BASE",
         help="按相对 BASE（默认 origin/main）的改动选域，可与点名的域合并",
     )
@@ -877,6 +918,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.lock_timeout is not None and (not math.isfinite(args.lock_timeout) or args.lock_timeout < 0):
         parser.error("--lock-timeout 必须是非负有限秒数")
+    default_quick = not (
+        args.full or args.domains or args.no_cache or args.base or args.changed or os.environ.get("CI")
+    )
     if args.base is not None:
         args.changed = args.base
     if args.list:
@@ -892,13 +936,16 @@ def main(argv: list[str] | None = None) -> int:
     selected: set[str] = set(args.domains)
     paths: list[str] = []
     merge_base: str | None = None
-    if args.changed is None and not args.domains:
+    if args.changed == "" or (args.changed is None and not args.domains):
         args.changed = "origin/main"
     if args.changed is not None:
         try:
             merge_base, paths = changes(args.changed)
         except subprocess.CalledProcessError as error:
             parser.error(f"读取相对 {args.changed} 的改动失败：{os.fsdecode(error.stderr).strip()}")
+        if default_quick and (prior := _checked_head(merge_base, paths)):
+            merge_base, paths = prior
+            args.changed = f"已完整检查的 HEAD {merge_base[:9]}"
         picked = select_domains(paths)
         print(f"[gate] 相对 {args.changed} 改动 {len(paths)} 个文件，命中域：{' '.join(picked) or '无'}", flush=True)
         selected.update(picked)

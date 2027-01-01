@@ -817,6 +817,54 @@ def test_repeat_pass_skips_static_tests_and_lock(gate_repo, gate_steps, capsys):
     assert "[gate] frontend 输入未变，复用已通过结果" in capsys.readouterr().out
 
 
+def test_default_quick_requires_full_proof_of_committed_inputs(gate_repo, gate_steps, monkeypatch):
+    vcs = gate._vcs
+    monkeypatch.setattr(gate, "_vcs", lambda root, *args: vcs(gate_repo, *args))
+    monkeypatch.setattr(gate, "run_domains", partial(gate.run_domains, root=gate_repo))
+
+    def selected(step, root):
+        gate_steps.append(step)
+        return 0, True
+
+    monkeypatch.setattr(gate, "_run_selected", selected)
+
+    def git(*args):
+        subprocess.run(
+            ["git", "-c", "user.name=test", "-c", "user.email=test@example.com", *args], cwd=gate_repo, check=True
+        )
+
+    git("branch", "origin/main")
+    lockfile = gate_repo / "frontend/pnpm-lock.yaml"
+    lockfile.write_bytes(b"changed")
+    git("commit", "-qam", "lockfile")
+    # 只做快检不足以证明提交完整通过。
+    assert gate.main([]) == 0
+    test = gate_repo / "frontend/src/theme.test.ts"
+    test.write_bytes(b"edit")
+    gate_steps.clear()
+    assert gate.main([]) == 0
+    assert gate.FRONTEND_SUITE in gate_steps
+    test.unlink()
+    assert gate.main(["--changed", "--full"]) == 0
+    test.write_bytes(b"another edit")
+    gate_steps.clear()
+    assert gate.main(["--changed"]) == 0
+    assert any("src/theme.test.ts" in step.argv for step in gate_steps)
+    assert gate.FRONTEND_SUITE not in gate_steps
+    assert DOMAINS["e2e-live"][-1] not in gate_steps
+    # 显式基线、禁用缓存、完整模式均不得被自动缩小。
+    for args in (["--changed", "origin/main"], ["--base", "origin/main"], ["--no-cache"], ["--full"]):
+        test.write_bytes(str(args).encode())
+        gate_steps.clear()
+        assert gate.main(args) == 0
+        assert gate.FRONTEND_SUITE in gate_steps
+    lockfile.write_bytes(b"unverified")
+    git("commit", "-qam", "new dependency")
+    gate_steps.clear()
+    assert gate.main([]) == 0
+    assert gate.FRONTEND_SUITE in gate_steps
+
+
 def test_staging_the_same_worktree_does_not_repeat_the_full_gate(gate_repo, gate_steps):
     source = gate_repo / "frontend/src/theme.ts"
     source.write_bytes(b"changed")
