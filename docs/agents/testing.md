@@ -4,6 +4,8 @@
 
 运行 `scripts/gate.py` 前，先对改动文件执行本地格式化与静态检查，避免因格式或类型告警反复重跑完整门禁：Python 改动执行 `uv run ruff format <改动文件>` 与 `uv run basedpyright --warnings <改动文件>`；前端改动执行 `pnpm --dir frontend exec eslint --fix <改动文件>` 与 `pnpm --dir frontend typecheck`（完整前端静态检查为 `pnpm --dir frontend check:static`）。
 
+仅修改本地门禁或 CI 工具时，开发快检运行改动工具对应的单元和集成测试。适用范围是 `scripts/gate.py`、`scripts/ci_reuse.py`、`scripts/ci_required.py`、`scripts/pytest_shard.py`、`scripts/ci_test_health.py` 和 `.github/workflows/` 直属 YAML 文件，可同时修改对应测试及本页。改动工作流会运行上述工具的全部契约测试、actionlint、zizmor、发布和技能分发测试。混入其他路径或缺少所需文件时沿用原选域。点名域、推送前的 `--changed --full` 和 CI 保持原检查范围。
+
 本地门禁按域缓存通过结果。默认快检发现当前提交的所有命中域均已完整通过，且有新的工作区改动时，只检查相对该提交的增量，包含暂存、未暂存与未跟踪文件。只有快检记录、证据不全或存在未知路径时，仍从 `origin/main` 的共同祖先选测。显式指定基线、点名域、`--full`、`--no-cache` 和 CI 不自动调整基线。
 
 实机服务独立于 pytest 启动。仅修改 `tests/*/test_*.py` 时仍检查后端，若其余输入未变，可复用上次完整实机结果。单纯暂存已检查的改动不会导致同一套测试重跑。工作流检查依赖 Git 跟踪的文件列表，存在未跟踪的工作流输入时不复用该域。域内文件（含未暂存和未跟踪的非忽略文件）、依赖锁文件、门禁脚本及相关环境变量未变时，命中缓存的域跳过检查和排队。完整检查结果可供快检复用，仅运行定向检查的结果只能用于相同路径的快检。如果快检因共享改动而执行了某个域的全部静态检查和同一套完整测试，该域记录完整结果。推送前仍要运行 `--full`，补齐快检未运行的实机等检查。设置了非空 `CI` 或传入 `--no-cache` 时不读写通过结果。默认目录为 `~/.cache/arcreel/gate-pass-cache/`，可用 `ARCREEL_GATE_CACHE_DIR` 覆盖，最多保留 128 份。

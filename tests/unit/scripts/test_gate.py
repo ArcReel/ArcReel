@@ -130,6 +130,51 @@ def commands(tmp_path, monkeypatch):
     return calls
 
 
+def test_ci_workflow_quick_keeps_contracts_and_full_still_checks_products(monkeypatch, commands):
+    monkeypatch.delenv("CI", raising=False)
+    paths = [".github/workflows/test.yml", "scripts/pytest_shard.py", "tests/unit/scripts/test_pytest_shard.py"]
+    monkeypatch.setattr(gate, "changes", lambda base: ("a" * 40, paths))
+    assert gate.main(["--changed", "--no-cache"]) == 0
+    assert all(step.argv in commands for step in DOMAINS["workflows"])
+    assert (*gate.BACKEND_TYPECHECK.argv, *paths[1:]) in commands
+    (selected,) = [argv for argv in commands if "pytest" in argv]
+    assert "tests/integration/scripts/test_release_workflows.py" in selected
+    assert "tests/integration/scripts/test_gate.py" in selected
+    assert any(arg.endswith("/test_distributed_skills.py") for arg in selected)
+    assert selected.count(paths[2]) == 1
+    assert not any("pnpm" in argv for argv in commands)
+
+    for args in (["--changed", "--full"], ["--changed"]):
+        commands.clear()
+        if "--full" not in args:
+            monkeypatch.setenv("CI", "1")
+        assert gate.main([*args, "--no-cache"]) == 0
+        assert gate.BACKEND_SUITE.argv in commands
+        assert gate.FRONTEND_SUITE.argv in commands
+        assert DOMAINS["website"][0].argv in commands
+
+
+def test_ci_job_selection_tools_share_the_same_contract(monkeypatch, commands):
+    monkeypatch.delenv("CI", raising=False)
+    paths = ["scripts/ci_reuse.py", "scripts/ci_required.py"]
+    assert gate.run_domains(["backend"], paths, set(), cache=False) == 0
+    (selected,) = [argv for argv in commands if "pytest" in argv]
+    assert selected.count("tests/unit/scripts/test_ci_reuse.py") == 1
+    assert "tests/integration/scripts/test_gate.py" not in selected
+
+
+def test_gate_script_quick_falls_back_for_mixed_or_deleted_inputs(commands, monkeypatch):
+    monkeypatch.delenv("CI", raising=False)
+    paths = ["scripts/gate.py", "docs/agents/testing.md"]
+    assert gate.run_domains(["backend"], paths, set(), cache=False) == 0
+    assert any("tests/unit/scripts/test_gate.py" in argv for argv in commands)
+    assert gate.BACKEND_SUITE.argv not in commands
+    for extra in ("server/app.py", "scripts/deleted.py", ".github/workflows/deleted.yml"):
+        commands.clear()
+        assert gate.run_domains(["backend"], [*paths, extra], set(), cache=False) == 0
+        assert gate.BACKEND_SUITE.argv in commands
+
+
 @pytest.mark.parametrize("args", [["--changed", "HEAD~1"], ["--changed", "--base", "HEAD~1"], ["--base", "HEAD~1"]])
 def test_cli_base_selects_changes(args, monkeypatch, commands):
     monkeypatch.setattr(

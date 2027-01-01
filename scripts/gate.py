@@ -806,6 +806,37 @@ def _record_pass(directory: Path, key: str) -> None:
             stale.unlink(missing_ok=True)
 
 
+_CI_TOOL_TESTS = {
+    "scripts/gate.py": ("tests/unit/scripts/test_gate.py", "tests/integration/scripts/test_gate.py"),
+    "scripts/ci_reuse.py": ("tests/unit/scripts/test_ci_reuse.py",),
+    "scripts/ci_required.py": ("tests/unit/scripts/test_ci_reuse.py",),
+    "scripts/ci_test_health.py": ("tests/unit/scripts/test_ci_test_health.py",),
+    "scripts/pytest_shard.py": ("tests/unit/scripts/test_pytest_shard.py",),
+}
+
+
+def _ci_tool_tests(paths: list[str], root: Path) -> list[str]:
+    """仅本地维护门禁和工作流时，按工具契约快检。混改、缺文件和 CI 沿用通常选域。"""
+    if os.environ.get("CI"):
+        return []
+    workflows = {p for p in paths if Path(p).parent == Path(".github/workflows") and p.endswith((".yml", ".yaml"))}
+    tools = _CI_TOOL_TESTS.keys() & set(paths)
+    if not workflows and not tools:
+        return []
+    targets = _CI_TOOL_TESTS.keys() if workflows else tools
+    tests = {test for tool in targets for test in _CI_TOOL_TESTS[tool]}
+    if workflows:
+        tests.add("tests/integration/scripts/test_release_workflows.py")
+        skill_tests = list(root.glob("tests/*/test_distributed_skills.py"))
+        if not skill_tests:
+            return []
+        tests.update(p.relative_to(root).as_posix() for p in skill_tests)
+    allowed = tools | workflows | tests | {"docs/agents/testing.md"}
+    if not allowed.issuperset(paths) or not all((root / p).is_file() for p in tests.union(paths)):
+        return []
+    return sorted(tests)
+
+
 def _run_static(checks: dict[str, list[Step]], complete: set[str], root: Path) -> int:
     def run_steps(steps: list[Step]) -> int:
         for step in steps:
@@ -842,6 +873,10 @@ def run_domains(
     started = time.monotonic()
     ran = []
     complete = complete.copy()
+    ci_tests = _ci_tool_tests(paths, root) if not complete and "backend" in domains else []
+    if ci_tests:
+        domains = [name for name in domains if name in {"backend", "workflows"}]
+        print("[gate] 本地 CI 工具快检，推送前仍需 --changed --full", flush=True)
     cache_dir = _cache_dir()
     cache = cache and not os.environ.get("CI")
     # 定向测试也可能因零命中升级为全量，等所有域的静态检查通过后再选测。
@@ -849,7 +884,14 @@ def run_domains(
     pending: list[tuple[str, list[Step], tuple[str, ...] | None]] = []
     for name in domains:
         steps = DOMAINS[name]
-        if name == "website" and name not in complete:
+        if name == "backend" and ci_tests:
+            changed = [p for p in paths if p.endswith(".py")]
+            steps = tuple(
+                Step((*step.argv, *changed)) if step == BACKEND_TYPECHECK else step
+                for step in steps
+                if not step.heavy and (changed or step != BACKEND_TYPECHECK)
+            )
+        elif name == "website" and name not in complete:
             steps = _quick_website_steps(paths, root, merge_base=merge_base)
         elif name == "e2e-live" and name not in complete:
             steps = _quick_live_steps(paths, root)
@@ -884,9 +926,10 @@ def run_domains(
             if code := _execute(step, root, lock_path=lock_path, lock_timeout=lock_timeout):
                 return code
         if name in FULL_SUITES and name not in complete:
+            # 缓存始终按真实改动计算，只有 pytest 选测使用展开后的契约文件。
             code = _run_quick_tests(
                 name,
-                paths,
+                ci_tests or paths,
                 root,
                 merge_base=merge_base,
                 seed_dir=seed_dir,
