@@ -212,6 +212,36 @@ def test_shared_and_unknown_inputs_run_complete_suites(path, domains, tmp_path):
         assert gate.select_tests(name, [path], tmp_path) == [gate.DOMAINS[name][-1]]
 
 
+def test_profile_markdown_runs_consumers_only_for_local_quick_checks(monkeypatch, commands):
+    monkeypatch.delenv("CI", raising=False)
+    path = "agent_runtime_profile/.agents/skills/generate-storyboard/SKILL.md"
+    monkeypatch.setattr(gate, "changes", lambda base: ("a" * 40, [path]))
+    assert gate.main(["--changed", "--no-cache"]) == 0
+    (selected,) = (argv for argv in commands if "pytest" in argv)
+    assert gate.BACKEND_TYPECHECK.argv not in commands
+    assert "tests/unit/scripts/test_lint_agent_runtime_profile.py" in selected
+    assert "tests/integration/server/routers/providers/test_market_skills.py" in selected
+    assert "tests/integration/server/mcp/test_evaluate_media.py" in selected
+    assert "tests/unit/test_distributed_skills.py" in selected
+    distribution = "tests/integration/test_distributed_skills.py"
+    if (_REPO / distribution).is_file():
+        assert distribution in selected
+
+    for extra in (
+        "server/app.py",
+        "lib/app_version.py",
+        "agent_runtime_profile/missing.md",
+        ".github/workflows/test.yml",
+    ):
+        assert gate.select_tests("backend", [path, extra]) == [gate.BACKEND_SUITE]
+    commands.clear()
+    assert gate.main(["--changed", "--full", "--no-cache"]) == 0
+    assert gate.BACKEND_SUITE.argv in commands
+    assert gate.BACKEND_TYPECHECK.argv in commands
+    monkeypatch.setenv("CI", "1")
+    assert gate.select_tests("backend", [path]) == [gate.BACKEND_SUITE]
+
+
 def test_ci_e2e_live_triggers_match_local_gate() -> None:
     workflow = yaml.safe_load(_CI_WORKFLOW.read_text(encoding="utf-8"))
     condition = workflow["jobs"]["e2e-live"]["if"]

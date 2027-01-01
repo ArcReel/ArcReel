@@ -322,9 +322,40 @@ def _is_backend_seed_safe_path(path: str, root: Path) -> bool:
     return _matches(path, BACKEND_TESTS) or (_matches(path, BACKEND_SOURCES) and not _matches(path, BACKEND_SHARED))
 
 
+def _profile_document_tests(paths: list[str], root: Path) -> list[str]:
+    """只在后端改动限于内嵌配置文档时选测。其他域仍按原路径运行。"""
+    if os.environ.get("CI") or not any(p.startswith("agent_runtime_profile/") for p in paths):
+        return []
+    for path in paths:
+        if "backend" in select_domains([path]) and not (
+            path.startswith("agent_runtime_profile/") and path.endswith(".md") and (root / path).is_file()
+        ):
+            return []
+
+    # 数据文件的读取不在 testmon 的 Python 覆盖记录里。按文件运行校验、分发、发现和实际消费路由。
+    tests = [
+        "tests/unit/scripts/test_lint_agent_runtime_profile.py",
+        "tests/unit/test_distributed_skills.py",
+        "tests/unit/lib/agent/test_profile_manifest.py",
+        "tests/unit/lib/agent/test_skills.py",
+        "tests/unit/server/agent_runtime/test_skill_discovery.py",
+        "tests/integration/server/routers/providers/test_market_skills.py",
+        "tests/integration/server/routers/agent/test_skills.py",
+        "tests/integration/server/routers/agent/test_assistant_router.py",
+        "tests/integration/server/mcp/test_evaluate_media.py",
+    ]
+    # 分发脚本的真实执行可能已独立移到集成层。
+    distribution = "tests/integration/test_distributed_skills.py"
+    if (root / distribution).is_file():
+        tests.append(distribution)
+    return tests if all((root / test).is_file() for test in tests) else []
+
+
 def select_tests(name: str, paths: list[str], root: Path = ROOT) -> list[Step]:
     """为已命中的前端或后端域选择定向测试，遇到共享边界返回完整套件。"""
     suite = FULL_SUITES[name]
+    if name == "backend" and (profile_tests := _profile_document_tests(paths, root)):
+        return [Step((*PYTEST, *profile_tests), junit_runner="pytest")]
     if name == "frontend" and _only_live_specs([p for p in paths if name in select_domains([p])], root):
         return []
     sources = []
@@ -611,6 +642,8 @@ def _run_quick_tests(
 def _quick_static_steps(name: str, paths: list[str], root: Path) -> tuple[Step, ...]:
     steps = tuple(step for step in DOMAINS[name] if not step.heavy)
     changed = [p for p in paths if name in select_domains([p])]
+    if name == "backend" and _profile_document_tests(changed, root):
+        return tuple(step for step in steps if step != BACKEND_TYPECHECK)
     if not changed:
         return steps
     if name == "backend":
