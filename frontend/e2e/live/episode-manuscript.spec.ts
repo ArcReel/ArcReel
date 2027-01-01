@@ -57,9 +57,15 @@ test("原文选段建镜后保留本地草稿，核对另一窗口的修订再�
   await box("视频提示词").fill("缓推");
   await click("保存");
   const card = stage.getByRole("article", { name: "E1S01" });
-  const addShot = stage.getByRole("button", { name: "添加一镜" });
+  const addShot = stage.getByRole("button", { name: "添加一镜", exact: true });
   await expect(addShot).toBeEnabled();
-  await card.getByRole("textbox", { name: "分镜图提示词" }).fill("雾中的窗户");
+
+  // Start the conflict from the persisted shot, after the insert's workspace refresh.
+  await page.reload();
+  const imagePrompt = card.getByRole("textbox", { name: "分镜图提示词" });
+  await expect(imagePrompt).toHaveValue("窗前");
+  await imagePrompt.fill("雾中的窗户");
+  await expect(imagePrompt).toHaveValue("雾中的窗户");
   await expect(stage.getByRole("button", { name: "保存", exact: true })).toBeEnabled();
   const { revision } = await (await request.get(`${project}/scripts/episode_1.json`)).json() as { revision: number };
   await post(`${project}/script-edits`, {
