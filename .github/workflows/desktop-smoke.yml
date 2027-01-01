@@ -59,7 +59,7 @@ jobs:
 
           status=0
           (
-            pnpm --dir frontend exec vite build &&
+            pnpm --dir frontend exec vite build --logLevel warn &&
             uv run --no-project --python 3.14 python desktop/scripts/bundle_runtime.py \
               --out-dir desktop/staging/runtime --include-frontend
           ) || status=$?

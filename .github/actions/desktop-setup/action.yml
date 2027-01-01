@@ -18,7 +18,10 @@ runs:
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: "26"
-        cache: pnpm
+        # On native smoke runners, unpacking the store costs more than it saves on install.
+        # Keep release builds on their existing cache policy.
+        package-manager-cache: ${{ inputs.prepare-runtime }}
+        cache: ${{ inputs.prepare-runtime == 'true' && 'pnpm' || '' }}
         cache-dependency-path: |
           desktop/pnpm-lock.yaml
           frontend/pnpm-lock.yaml
