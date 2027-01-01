@@ -129,7 +129,7 @@ test("redirect scripts preserve unknown fragments and use localized overrides", 
     assert.ok(html.includes('content="0; url=/' + prefix + 'ops/new"'));
     assert.ok(html.includes('rel="canonical" href="https://docs.arc-reel.com/' + prefix + 'ops/new"'));
     assert.ok(html.includes('<a href="/' + prefix + 'ops/new">'));
-    const script = html.match(/<script>([\s\S]+)<\/script>/)[1];
+    const script = html.match(/<script>(.+?)<\/script>/is)[1];
     for (const [hash, path] of [
       ["", "ops/new"],
       ["#other", "ops/new#other"],
