@@ -7,6 +7,7 @@ on:
       - lib/agent/cli_lifecycle.py
       - server/agent_runtime/cli_installer.py
       - tests/unit/server/agent_runtime/test_windows_pi_installer.py
+      - tests/integration/server/agent_runtime/test_windows_pi_installer.py
       - server/app.py
       - server/desktop_entry.py
       - pyproject.toml
@@ -74,7 +75,9 @@ jobs:
           pi_checks=""
           if [[ "$RUNNER_OS" == 'Windows' ]]; then
             uv run --locked python -m pytest -q \
+              tests/unit/test_outbound_network_guard.py::test_event_loop_can_start_but_application_cannot_bind_a_port \
               tests/unit/server/agent_runtime/test_windows_pi_installer.py \
+              tests/integration/server/agent_runtime/test_windows_pi_installer.py \
               tests/integration/server/agent_runtime/test_mcp_and_cli_lifecycle.py::test_cli_jobs_start_poll_cancel_and_conflict &
             pi_checks=$!
           fi

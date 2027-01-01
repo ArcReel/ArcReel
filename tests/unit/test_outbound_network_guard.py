@@ -1,3 +1,4 @@
+import asyncio
 import errno
 import socket
 from concurrent.futures import ThreadPoolExecutor
@@ -107,3 +108,11 @@ def test_allows_loopback_and_unix_socket_destinations(family: socket.AddressFami
             ),
         ):
             sock.connect(address)
+
+
+def test_event_loop_can_start_but_application_cannot_bind_a_port():
+    async def application():
+        with socket.socket() as sock, pytest.raises(pytest.fail.Exception, match="不能绑定端口"):
+            sock.bind(("127.0.0.1", 0))
+
+    asyncio.run(application())
