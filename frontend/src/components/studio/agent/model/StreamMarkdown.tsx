@@ -24,6 +24,10 @@ function remarkCjkAttention(this: { data: () => Record<string, unknown> }) {
   extensions.push({ attentionMarkers: { null: CJK_ATTENTION_PUNCTUATION_CODES } });
 }
 
+export function preloadStreamMarkdown() {
+  voidCall(loadStreamdownComponent());
+}
+
 async function loadStreamdownComponent(): Promise<LoadedStreamdown | null> {
   if (cachedStreamdown) return cachedStreamdown;
   if (streamdownPromise) return streamdownPromise;

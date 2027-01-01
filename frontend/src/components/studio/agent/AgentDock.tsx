@@ -6,6 +6,7 @@ import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type { FocusTarget, PendingApproval } from "@/types";
 import { voidCall } from "@/utils/async";
+import { AgentPlanCard } from "./AgentPlanCard";
 import { AgentApprovalCard } from "./AgentApprovalCard";
 import { AgentOptionsSkeleton } from "../shared/StudioSkeleton";
 import { Button } from "@/components/ui/button";
@@ -43,6 +44,7 @@ export function AgentDock({ agent, approvalId, onLocate, follow, composer, draft
         <AgentInteraction api={agent} approvalId={approvalId} pendingApproval={approval} responding={responding}
           queued={approvals.length - 1} onLocate={onLocate} follow={follow} />
       )}
+      <AgentPlanCard key={draftKey} hidden={readonly || question || Boolean(approval)} />
       {archived ? (
         <div role="status" className="surface-well flex items-center justify-between gap-2 p-3 text-xs">
           {t("agent_archived_readonly_banner")}

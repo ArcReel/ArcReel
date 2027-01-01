@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { AgentWorkGroup } from "./AgentWorkGroup";
+import type { TimelineRow } from "./model/timeline-rows";
 import { Pencil } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ContentBlock, MessageAttachment, Turn } from "@/types";
@@ -15,13 +15,9 @@ import { MessageEditor } from "./MessageEditor";
 import { TextBlock } from "./TextBlock";
 import { ChatMedia } from "./ChatMedia";
 import { turnImageAttachments, turnMediaAttachments, turnPlainText } from "./model/utils";
-import { segmentWorkBlocks } from "./model/work-label";
-
 
 interface MessageRowProps {
   turn: Turn;
-  streaming?: boolean;
-  announce?: boolean;
   editable?: boolean;
   editing?: boolean;
   submitting?: boolean;
@@ -32,8 +28,6 @@ interface MessageRowProps {
 
 export const MessageRow = memo(function MessageRow({
   turn,
-  streaming = false,
-  announce = false,
   editable = false,
   editing = false,
   submitting = false,
@@ -57,21 +51,12 @@ export const MessageRow = memo(function MessageRow({
     );
   }
 
-  switch (turn.type) {
-    case "user":
-      return (
-        <UserMessage
-          turn={turn}
-          onStartEdit={editable && turnUuid ? () => onStartEdit?.(turnUuid) : undefined}
-        />
-      );
-    case "assistant":
-      return <AgentMessage turn={turn} streaming={streaming} />;
-    case "system":
-      return <SystemEvent turn={turn} announce={announce} />;
-    default:
-      return null;
-  }
+  return (
+    <UserMessage
+      turn={turn}
+      onStartEdit={editable && turnUuid ? () => onStartEdit?.(turnUuid) : undefined}
+    />
+  );
 });
 
 function UserMessage({ turn, onStartEdit }: { turn: Turn; onStartEdit?: () => void }) {
@@ -149,48 +134,22 @@ function UserBlock({ block, index }: { block: ContentBlock; index: number }) {
   }
 }
 
-function AgentMessage({ turn, streaming }: { turn: Turn; streaming: boolean }) {
-  const blocks = turn.content ?? [];
-  const text = turnPlainText(turn);
-  const time = formatClockTime(turn.timestamp);
-
+export function AssistantTextRow({ row }: { row: Extract<TimelineRow, { kind: "assistant-text" }> }) {
+  const time = formatClockTime(row.timestamp);
   return (
     <Message align="start">
-      <MessageContent>
-        {segmentWorkBlocks(blocks).map(({ work, items }) => {
-          const { block, index } = items[0];
-          const key = block.id ?? index;
-          if (work) return (
-            <AgentWorkGroup key={key} items={items} streaming={streaming && items.at(-1)?.index === blocks.length - 1} />
-          );
-          if (block.type === "text") {
-            return (
-              <div key={key} className="max-w-[40em]">
-                <TextBlock text={block.text} streaming={streaming && index === blocks.length - 1} />
-              </div>
-            );
-          }
-          return <ContentBlockRenderer key={key} block={block} index={index} streaming={streaming && index === blocks.length - 1} />;
-        })}
-        {!streaming && Boolean(text.trim()) && (
+      <MessageContent className="gap-1">
+        <div className="max-w-[40em]">
+          <TextBlock text={row.block.text} streaming={row.streaming} />
+        </div>
+        {row.showActions && (
           <ActionRow align="start">
-            <CopyButton text={text} />
+            <CopyButton text={row.copyText} />
             {time && <time className="ml-1 text-xs text-muted-foreground tabular-nums">{time}</time>}
           </ActionRow>
         )}
       </MessageContent>
     </Message>
-  );
-}
-
-function SystemEvent({ turn, announce }: { turn: Turn; announce: boolean }) {
-  const blocks = turn.content ?? [];
-  return (
-    <div className="flex min-w-0 flex-col gap-1">
-      {blocks.map((block, index) => (
-        <ContentBlockRenderer key={block.id ?? index} block={block} index={index} announce={announce} />
-      ))}
-    </div>
   );
 }
 

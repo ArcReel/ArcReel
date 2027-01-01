@@ -364,7 +364,7 @@ async function agentStream(page) {
     });
     await panel.getByText("镜头100。", { exact: false }).first().waitFor();
   });
-  await panel.getByRole("button", { name: /工作记录.*12/ }).click();
+  await panel.getByRole("button", { name: /读取文件 ×12/ }).click();
   const rows = await panel.getByText(/shot-\d+\.json/).count();
   if (rows !== 12 || !await panel.getByText(Array.from({ length: 100 }, (_, i) => `镜头${i + 1}。`).join(" "), { exact: false }).count()) {
     throw new Error(`Incomplete stream, found ${rows} tool rows`);

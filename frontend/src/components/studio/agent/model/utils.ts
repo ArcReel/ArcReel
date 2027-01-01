@@ -4,18 +4,6 @@ import type { ImagePayload, MediaAttachment, Turn } from "@/types";
 export const TERMINAL_SESSION_STATUSES = new Set(["completed", "error", "interrupted"]);
 
 
-export function composeAllTurns(turns: Turn[], draftTurn: Turn | null): Turn[] {
-  if (!draftTurn) return turns;
-  const last = turns.at(-1);
-  const lastIsInterrupt = last?.type === "system"
-    && (last.content ?? []).some((b) => b.type === "interrupt_notice");
-  if (lastIsInterrupt && last) {
-    return [...turns.slice(0, -1), draftTurn, last];
-  }
-  return [...turns, draftTurn];
-}
-
-
 export function turnPlainText(turn: Turn): string {
   return (turn.content ?? [])
     .filter((block) => block.type === "text" && typeof block.text === "string")

@@ -137,6 +137,17 @@ describe("projectEntriesToTurns", () => {
     expect(turns[1].uuid).toBe("failure-1");
   });
 
+  it("advances a merged assistant turn timestamp to the final assistant entry", () => {
+    const turns = projectEntriesToTurns([
+      entry({ type: "user", timestamp: "2026-01-01T00:00:00Z", content: "检查" }),
+      entry({ type: "assistant", timestamp: "2026-01-01T00:00:01Z", content: [{ type: "tool_use", id: "r1", name: "Read" }] }),
+      entry({ type: "tool_result", timestamp: "2026-01-01T00:00:05Z", tool_use_id: "r1", content: "ok" }),
+      entry({ type: "assistant", timestamp: "2026-01-01T00:01:01Z", content: [{ type: "text", text: "完成" }] }),
+    ]);
+    expect(turns).toHaveLength(2);
+    expect(turns[1].timestamp).toBe("2026-01-01T00:01:01Z");
+  });
+
   it("does not sniff interrupt echo text in user entries (typing happens at the write point)", () => {
     const turns = projectEntriesToTurns([userEntry("[Request interrupted by user]")]);
     expect(turns.map((t) => t.type)).toEqual(["user"]);

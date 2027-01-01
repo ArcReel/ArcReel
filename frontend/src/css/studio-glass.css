@@ -412,6 +412,21 @@ html[data-studio-glass][data-sg-motion="reduce"] *::after {
     backdrop-filter: none;
 }
 
+@keyframes sg-live-sweep {
+    from { background-position: 150% 0; }
+    to { background-position: -50% 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    html:not([data-sg-motion="reduce"]) .sg-live-shimmer {
+        background-image: linear-gradient(105deg, currentColor 40%, var(--foreground) 50%, currentColor 60%);
+        background-size: 200% 100%;
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+        animation: sg-live-sweep 2.4s linear infinite;
+    }
+}
+
 /* Base UI 在收起过渡结束后卸载工作记录和计划内容。 */
 .sg-agent-fold { display: grid; grid-template-rows: 1fr; }
 .sg-agent-fold:is([data-starting-style], [data-ending-style]) { grid-template-rows: 0fr; opacity: 0; }
