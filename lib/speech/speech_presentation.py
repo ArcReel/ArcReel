@@ -6,6 +6,7 @@ media probing, browser playback, and editor serialization remain adapters.
 """
 
 import base64
+import html
 import math
 from dataclasses import dataclass
 from typing import Literal
@@ -203,7 +204,7 @@ class SpeechPresentation:
         }
 
     def subtitles_srt(self) -> str:
-        return _serialize_cues(self.subtitles, separator=",")
+        return _serialize_cues(self.subtitles, webvtt=False)
 
     def subtitles_webvtt(self) -> str:
         return subtitles_webvtt(self.subtitles)
@@ -259,7 +260,6 @@ def materialize_speech_presentation(
     timing_adapter = timing or MechanicalSubtitleTiming()
     utterances = project_subtitle_utterances(preparation, subtitle_sentences_prepared=subtitle_sentences_prepared)
     subtitle_boundary = narration_duration if narration_duration is not None else video_duration
-    assert subtitle_boundary is not None
     subtitles = timing_adapter.distribute(utterances, boundary_microseconds=subtitle_boundary)
     subtitle_basis = build_mechanical_subtitle_basis(
         preparation,
@@ -330,17 +330,19 @@ def _media_dict(media: PresentationMedia) -> dict[str, object]:
 
 
 def subtitles_webvtt(cues: tuple[SubtitleCue, ...]) -> str:
-    return "WEBVTT\n\n" + _serialize_cues(cues, separator=".")
+    return "WEBVTT\n\n" + _serialize_cues(cues, webvtt=True)
 
 
-def _serialize_cues(cues: tuple[SubtitleCue, ...], *, separator: str) -> str:
+def _serialize_cues(cues: tuple[SubtitleCue, ...], *, webvtt: bool) -> str:
+    separator = "." if webvtt else ","
     lines: list[str] = []
     for index, cue in enumerate(cues, start=1):
+        text = _cue_text(cue.text)
         lines.extend(
             (
                 str(index),
                 f"{_cue_timestamp(cue.start_microseconds, separator)} --> {_cue_timestamp(cue.end_microseconds, separator)}",
-                _cue_text(cue.text),
+                html.escape(text, quote=False) if webvtt else text,
                 "",
             )
         )

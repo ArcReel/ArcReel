@@ -4,5 +4,5 @@ export function parseMultiplier(s: string): number | undefined {
   const trimmed = s.trim();
   if (!DECIMAL_RE.test(trimmed)) return undefined;
   const n = Number(trimmed);
-  return Number.isFinite(n) && n >= 0 ? n : undefined;
+  return Number.isFinite(n) ? n : undefined;
 }

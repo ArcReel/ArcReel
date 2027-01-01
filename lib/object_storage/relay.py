@@ -16,7 +16,7 @@
 
 import logging
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,6 +28,7 @@ from lib.db.models.external_image_lease import ExternalImageLease
 from lib.db.models.object_storage import ObjectStorageConnection, RelayObject
 from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
 from lib.material.formal_objects import connection_change_lock
+from lib.object_storage.cleanup import aware, retry_delay
 from lib.object_storage.client import ObjectStorageClient, ObjectStorageError
 from lib.object_storage.connection import config_from_connection
 
@@ -39,8 +40,6 @@ RELAY_MIN_RETENTION = timedelta(hours=1)
 RELAY_EXPIRED_GRACE = timedelta(hours=1)
 RELAY_UNSIGNED_GRACE = timedelta(minutes=30)
 
-_RETRY_BASE = timedelta(minutes=5)
-_RETRY_CAP = timedelta(hours=6)
 _SETTLED_STATES = frozenset({"active", "failed"})
 
 
@@ -50,21 +49,12 @@ def relay_object_key(suffix: str, *, now: datetime | None = None) -> str:
     return f"{RELAY_PREFIX}{day}/{uuid.uuid4().hex}{suffix.lower()}"
 
 
-def _retry_delay(attempts: int) -> timedelta:
-    return min(_RETRY_BASE * (2 ** min(max(attempts - 1, 0), 16)), _RETRY_CAP)
-
-
-def _aware(value: datetime) -> datetime:
-    """SQLite 读回的时间不带时区，按 UTC 补上。"""
-    return value if value.tzinfo else value.replace(tzinfo=UTC)
-
-
 def relay_deletable_at(relay: RelayObject, link: ProviderAssetLink | None) -> datetime:
     """中转副本最早可以删除的时间。"""
-    created = _aware(relay.created_at)
+    created = aware(relay.created_at)
     if relay.url_expires_at is None:
         return created + RELAY_UNSIGNED_GRACE
-    return signed_content_retained_until(created, _aware(relay.url_expires_at), link)
+    return signed_content_retained_until(created, aware(relay.url_expires_at), link)
 
 
 def signed_content_retained_until(
@@ -79,7 +69,7 @@ def signed_content_retained_until(
     if link is None:
         return expired
     if link.state in _SETTLED_STATES:
-        settled = _aware(link.settled_at) if link.settled_at else signed_at
+        settled = aware(link.settled_at) if link.settled_at else signed_at
         return min(max(signed_at + RELAY_MIN_RETENTION, settled), expired)
     return expired
 
@@ -115,10 +105,9 @@ async def mark_relay_signed(session_factory: AsyncSessionFactory, relay_id: int,
             await session.commit()
 
 
-def _same_connection(relay: RelayObject, connection: ObjectStorageConnection | None) -> bool:
+def _same_connection(relay: RelayObject, connection: ObjectStorageConnection) -> bool:
     return (
-        connection is not None
-        and connection.id == relay.connection_id
+        connection.id == relay.connection_id
         and connection.endpoint == relay.endpoint
         and connection.bucket == relay.bucket
     )
@@ -129,20 +118,19 @@ def external_lease_deletable_at(
     link: ProviderAssetLink | None = None,
 ) -> datetime:
     """统一外部取图租约的最早可清理时间（见 ADR 0028）。"""
-    created = _aware(lease.created_at)
+    created = aware(lease.created_at)
     if lease.signed_at is None or lease.expires_at is None:
         return created + RELAY_UNSIGNED_GRACE
-    signed_at = _aware(lease.signed_at)
-    expires_at = _aware(lease.expires_at)
+    signed_at = aware(lease.signed_at)
+    expires_at = aware(lease.expires_at)
     expired = expires_at + RELAY_EXPIRED_GRACE
     if lease.outcome in ("rejected", "settled"):
-        outcome_time = _aware(lease.outcome_at) if lease.outcome_at else signed_at
+        outcome_time = aware(lease.outcome_at) if lease.outcome_at else signed_at
         return min(max(signed_at + RELAY_MIN_RETENTION, outcome_time), expired)
     if lease.outcome == "ambiguous":
         return expired
-    if lease.holder_kind == "ingest" and link is not None and link.state in _SETTLED_STATES:
-        settled = _aware(link.settled_at) if link.settled_at else signed_at
-        return min(max(signed_at + RELAY_MIN_RETENTION, settled), expired)
+    if lease.holder_kind == "ingest":
+        return signed_content_retained_until(signed_at, expires_at, link)
     return expired
 
 
@@ -233,7 +221,7 @@ async def _due_relay_ids(session_factory: AsyncSessionFactory, now: datetime) ->
         stmt = select(RelayObject).where(RelayObject.state == "retained").order_by(RelayObject.id)
         due: list[int] = []
         for relay in (await session.execute(stmt)).scalars():
-            if relay.next_attempt_at is not None and _aware(relay.next_attempt_at) > now:
+            if relay.next_attempt_at is not None and aware(relay.next_attempt_at) > now:
                 continue
             link = await session.get(ProviderAssetLink, relay.link_id) if relay.link_id is not None else None
             lease = await _lease_for_relay(session, relay.id)
@@ -250,7 +238,7 @@ async def _delete_relay(relay: RelayObject, connection: ObjectStorageConnection,
     except ObjectStorageError as exc:
         if exc.kind != "not_found":
             relay.last_error = f"{exc.kind}:{exc.code}"[:128]
-            relay.next_attempt_at = now + _retry_delay(relay.delete_attempts)
+            relay.next_attempt_at = now + retry_delay(relay.delete_attempts)
             logger.info("中转副本删除失败，稍后重试 relay=%s reason=%s", relay.id, relay.last_error)
             return False
     relay.state = "deleted"

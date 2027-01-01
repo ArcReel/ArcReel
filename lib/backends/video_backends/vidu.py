@@ -277,7 +277,7 @@ class ViduVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, EntryBound
                 )
 
                 final = await poll_with_retry(
-                    poll_fn=recording_poll(lambda: fetch_vidu_task(client, task_id), request),
+                    poll_fn=recording_poll(lambda: fetch_vidu_task(client, task_id, url_session=url_session), request),
                     is_done=is_vidu_done,
                     is_failed=vidu_failure_reason,
                     max_wait=request.poll_timeout_seconds,

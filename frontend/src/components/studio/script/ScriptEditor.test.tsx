@@ -60,7 +60,6 @@ beforeEach(() => {
 const agent = { sendMessage: vi.fn().mockResolvedValue(true), createNewSession: vi.fn() } as unknown as AssistantSessionApi;
 
 afterEach(() => {
-  vi.clearAllMocks();
   useAssistantStore.setState(useAssistantStore.getInitialState(), true);
   vi.restoreAllMocks();
   useProjectsStore.setState({ currentProjectName: null, currentProjectData: null });

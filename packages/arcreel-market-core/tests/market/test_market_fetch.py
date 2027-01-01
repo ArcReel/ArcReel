@@ -128,13 +128,15 @@ async def test_oversized_etag_is_not_kept(raw_client: httpx2.AsyncClient, http: 
     assert result.etag is None
 
 
+@pytest.mark.parametrize("etag", [None, ""])
 async def test_unexpected_304_without_etag_is_unreachable(
-    raw_client: httpx2.AsyncClient, http: _MarketTransport
+    raw_client: httpx2.AsyncClient, http: _MarketTransport, etag: str | None
 ) -> None:
-    http.get(INDEX_URL, httpx2.Response(304))
+    route = http.get(INDEX_URL, httpx2.Response(304))
 
-    error = await _fetch_error(raw_client)
+    error = await _fetch_error(raw_client, etag=etag)
 
+    assert "if-none-match" not in _only_request(route).headers
     assert error.status is SourceStatus.UNREACHABLE
     assert error.detail == "HTTP 304 without If-None-Match"
 

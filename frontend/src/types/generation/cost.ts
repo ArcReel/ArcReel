@@ -7,10 +7,10 @@ interface VideoConfirmation {
 
 export const GENERATION_ASSET_TYPES = ["character", "scene", "prop", "product"] as const;
 
-type GenerationSelection = { count?: number } & (
+type GenerationSelection =
   | { scope: "single"; unit_ids: [string]; force?: boolean }
   | { scope: "batch"; unit_ids: string[]; force?: boolean }
-  | { scope: "batch"; unit_ids?: never; force?: false });
+  | { scope: "batch"; unit_ids?: never; force?: false };
 
 type MissingOnly = { episode_id?: never; unit_ids?: never; force?: false };
 
@@ -30,9 +30,9 @@ interface GenerationRequestOptions {
 
 /** POST generation/estimate 的请求，与审批卡上的 estimate_request 同形。 */
 export type GenerationEstimateRequest = (
-  | { scope: "batch"; action: "free_image" | "free_video"; prompt: string; episode_id?: never; unit_ids?: never; force?: never }
+  | { scope: "batch" | "single"; action: "free_image" | "free_video"; prompt: string; episode_id?: never; unit_ids?: never; force?: false }
   | {
-      scope: "batch";
+      scope: "batch" | "single";
       action: "image_edits";
       resource_type: string;
       edits: { id: string; instruction: string }[];
@@ -50,8 +50,9 @@ export type GenerationEstimateRequest = (
     }
   | (GenerationSelection & { action: "storyboard"; episode_id: number; storyboard_method?: "single" | "grid" })
   | (GenerationSelection & { action: "video"; episode_id: number } & VideoConfirmation)
-  | (GenerationSelection & {
+  | (({ scope: "single"; unit_ids: [string] } | { scope: "batch"; unit_ids?: string[] }) & {
       action: "video_upgrade";
+      force?: boolean;
       episode_id: number;
       source_versions?: Record<string, number>;
     })

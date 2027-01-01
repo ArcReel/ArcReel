@@ -1,5 +1,3 @@
-"""Provider config and system setting ORM models."""
-
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, Index, String, Text, UniqueConstraint

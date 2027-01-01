@@ -27,6 +27,7 @@ beforeEach(() => {
   useStudioStore.setState(useStudioStore.getInitialState(), true);
   useAppStore.setState(useAppStore.getInitialState(), true);
   vi.spyOn(projectsApi, "getPendingItems").mockResolvedValue({ pending_items: [] });
+  vi.spyOn(API, "listAssistantSkills").mockResolvedValue({ skills: [] });
   vi.spyOn(API, "openProjectEventStream").mockImplementation(() => new FakeSseStream());
   vi.spyOn(API, "listAssistantSessions").mockResolvedValue({ sessions: [] });
   vi.spyOn(API, "getWorkspace").mockResolvedValue(makeWorkspaceResponse({
@@ -43,10 +44,12 @@ afterEach(() => {
   FakeSseStream.reset();
 });
 
-async function openWorkbench(path: string) {
+async function openWorkbench(path: string, guarded = false) {
   const router = memoryLocation({ path: `/app/studio/${path}`, record: true });
   await act(async () => {
-    render(<Router hook={router.hook} searchHook={router.searchHook}><StudioWorkbench /></Router>);
+    render(<Router hook={router.hook} searchHook={router.searchHook}>
+      {guarded ? <LeaveGuardProvider><StudioWorkbench /></LeaveGuardProvider> : <StudioWorkbench />}
+    </Router>);
   });
   return router;
 }
@@ -82,6 +85,63 @@ it("导入原文解释改编方式，按字符计数并保护未提交的稿件"
   expect(draft).toHaveValue("");
   expect(pick).toBeEnabled();
   expect(submit).toBeDisabled();
+});
+
+async function openSourceDraft() {
+  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(1600);
+  vi.spyOn(episodesApi, "getWholeSource").mockResolvedValue(null);
+  mockEpisodes().mockResolvedValue(null);
+  const router = await openWorkbench("live/source", true);
+  const draft = await screen.findByRole("textbox", { name: "导入" });
+  fireEvent.change(draft, { target: { value: "未提交的原文" } });
+  return { router, draft };
+}
+
+it("新建一集失败时仍保留原文草稿", async () => {
+  const create = vi.spyOn(episodesApi, "createEpisode").mockRejectedValue(new Error("offline"));
+  const { draft } = await openSourceDraft();
+  fireEvent.click(screen.getByRole("button", { name: "新建一集" }));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "放弃修改" })); });
+  expect(create).toHaveBeenCalledOnce();
+  expect(draft).toHaveValue("未提交的原文");
+});
+
+it("预览删除影响和确认删除失败时都保留原文，实际删除后才放弃", async () => {
+  const remove = vi.spyOn(episodesApi, "deleteEpisode")
+    .mockResolvedValueOnce({ status: "confirmation_required", impact: { revision: "v1", text: "删除影响" } })
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ status: "deleted", impact: { revision: "v1" } });
+  const { draft } = await openSourceDraft();
+  vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
+  fireEvent.click(within(screen.getByTestId("studio-sidebar")).getByRole("button", { name: "「开篇」的操作" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "删除" }));
+  const dialog = await screen.findByRole("dialog", { name: "删除「开篇」" });
+  expect(dialog).toHaveTextContent("删除影响");
+  expect(draft).toHaveValue("未提交的原文");
+  const confirm = async () => {
+    fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "放弃修改" })); });
+    expect(remove).toHaveBeenLastCalledWith("live", 1, "v1");
+  };
+  await confirm();
+  expect(dialog).toHaveTextContent("offline");
+  expect(draft).toHaveValue("未提交的原文");
+  await confirm();
+  expect(draft).toHaveValue("");
+});
+
+it("取消待处理跳转后还在原文页，下一步入口不变", async () => {
+  vi.mocked(projectsApi.getPendingItems).mockResolvedValue({ pending_items: [
+    { stage: "script", target: { kind: "episode", episode_id: 2 }, reason: "empty_script", action: "add_shot", shot_number: null },
+  ] });
+  const { router, draft } = await openSourceDraft();
+  fireEvent.click(screen.getByTestId("studio-next-step"));
+  const panel = await screen.findByRole("dialog", { name: "待处理清单" });
+  fireEvent.click(within(panel).getByRole("button", { name: /第 2 集/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "继续编辑" }));
+  expect(router.history.at(-1)).toMatch(/live\/source$/);
+  expect(draft).toHaveValue("未提交的原文");
+  expect(screen.getByTestId("studio-next-step")).toBeInTheDocument();
 });
 
 it("灵感项目在写入原文前实时显示故事稿，工具和思考内容不进入稿件", async () => {
@@ -209,12 +269,12 @@ it("宽侧栏折叠会话后，窄侧栏仍能直接打开运行中的会话或�
   expect(session).not.toHaveAttribute("aria-current");
 });
 
-function mockEpisodes() {
+function mockEpisodes(secondId = 2) {
   vi.mocked(API.getWorkspace).mockResolvedValue(makeWorkspaceResponse({
     title: "故事", content_mode: "narration", style: "", characters: {},
     episodes: [
       { episode: 1, title: "第1集 · 开篇", script_file: "scripts/custom.json", script_status: "generated" },
-      { episode: 2, title: "Episode 2 – 后续", script_file: "", script_status: "none" },
+      { episode: secondId, title: "Episode 2 – 后续", script_file: "", script_status: "none" },
     ],
   }));
   return vi.spyOn(API, "getScript");
@@ -405,12 +465,12 @@ it("顶栏按键切阶段，脚本页改名只保存一次，取消编辑保留�
 
 it("待处理项与下一步合并为单一入口，选中后跳转并提供返回入口，收起的侧栏用提示显示会话全名", async () => {
   useStudioStore.setState({ sidebarPreference: "rail" });
-  mockEpisodes().mockResolvedValue(null);
+  mockEpisodes(3).mockResolvedValue(null);
   vi.mocked(API.listAssistantSessions).mockResolvedValue({
     sessions: [{ id: "s1", project_name: "live", title: "修正夜景灯光", status: "idle", created_at: "", updated_at: "" }],
   });
   vi.mocked(projectsApi.getPendingItems).mockResolvedValue({ pending_items: [
-    { stage: "script", target: { kind: "episode", episode_id: 2 }, reason: "missing_script", action: "patch_episode_script", shot_number: null },
+    { stage: "script", target: { kind: "episode", episode_id: 3 }, reason: "missing_script", action: "patch_episode_script", shot_number: null },
   ] });
   const router = await openWorkbench("live/episodes/1/script");
   const session = screen.getByRole("button", { name: /修正夜景灯光/ });
@@ -419,10 +479,17 @@ it("待处理项与下一步合并为单一入口，选中后跳转并提供返�
   fireEvent.click(screen.getByTestId("studio-next-step"));
   const panel = await screen.findByRole("dialog", { name: "待处理清单" });
   fireEvent.click(within(panel).getByRole("button", { name: /第 2 集/ }));
-  expect(router.history.at(-1)).toMatch(/episodes\/2\/script$/);
+  expect(router.history.at(-1)).toMatch(/episodes\/3\/script$/);
   expect(screen.getByTestId("studio-return")).toHaveTextContent("返回原处");
   fireEvent.click(screen.getByRole("button", { name: "不再返回" }));
   expect(screen.getByTestId("studio-next-step")).toBeInTheDocument();
+});
+
+it("无待处理项时仍可打开下一步菜单", async () => {
+  mockEpisodes().mockResolvedValue(null);
+  await openWorkbench("live/episodes/1/script");
+  fireEvent.click(screen.getByTestId("studio-next-step"));
+  expect(await screen.findByRole("dialog", { name: "待处理清单" })).toHaveTextContent("暂无待处理事项");
 });
 
 it("打开下一步菜单可查看原因与操作，打开时不跳转", async () => {
@@ -462,13 +529,12 @@ it("分镜阶段需分镜图与视频都齐才标完成，剪辑阶段只按后�
         videos: { total: 1, available: 1 },
       },
       {
-        episode: 3,
-        title: "剪辑已完成",
-        script_file: "scripts/ep3.json",
-        script_status: "generated",
-        status: "completed",
-        storyboards: { total: 1, available: 1 },
-        videos: { total: 1, available: 1 },
+        episode: 3, title: "片齐缺图", script_file: "", status: "in_production",
+        storyboards: { total: 1, available: 0 }, videos: { total: 1, available: 1 },
+      },
+      {
+        episode: 4, title: "已完成", script_file: "", status: "completed",
+        storyboards: { total: 1, available: 1 }, videos: { total: 1, available: 1 },
       },
     ],
   }));
@@ -481,6 +547,8 @@ it("分镜阶段需分镜图与视频都齐才标完成，剪辑阶段只按后�
   expect(bar.getByRole("button", { name: "分镜" }).querySelector("svg")).toBeInTheDocument();
   expect(bar.getByRole("button", { name: "剪辑" })).toHaveTextContent("3");
   fireEvent.click(screen.getByRole("button", { name: /^第 3 集/ }));
+  expect(bar.getByRole("button", { name: "分镜" })).toHaveTextContent("2");
+  fireEvent.click(screen.getByRole("button", { name: /^第 4 集/ }));
   expect(bar.getByRole("button", { name: "剪辑" }).querySelector("svg")).toBeInTheDocument();
 });
 
@@ -685,7 +753,6 @@ it("侧栏与标题栏区分等待、运行和上次错误，空闲时收起标�
 
 it("从新建弹窗进入的空项目在 Agent 可用时自动打开一次 Agent 面板，示例或普通进入不打开", async () => {
   useConfigStatusStore.setState({ initialized: true, isEmbeddedAgentConfigured: true });
-  vi.spyOn(API, "listAssistantSkills").mockResolvedValue({ skills: [] });
   vi.spyOn(API, "getWorkspace").mockResolvedValue(makeWorkspaceResponse({
     title: "新作", content_mode: "drama", style: "", characters: {},
     episodes: [{ episode: 1, title: "第 1 集", script_file: "scripts/episode_1.json", item_count: 0 }],
@@ -693,6 +760,12 @@ it("从新建弹窗进入的空项目在 Agent 可用时自动打开一次 Agent
   markFreshProject("fresh");
   const fresh = await openWorkbench("fresh/episodes/1/script");
   await vi.waitFor(() => expect(fresh.history.at(-1)).toContain("session=new"));
+  cleanup();
+
+  markFreshProject("fresh");
+  const idea = await openWorkbench("fresh/episodes/1/script?session=new");
+  fireEvent.click(await screen.findByRole("button", { name: "关闭 Agent 面板" }));
+  expect(idea.history.at(-1)).not.toContain("session=");
   cleanup();
 
   const plain = await openWorkbench("fresh/episodes/1/script");

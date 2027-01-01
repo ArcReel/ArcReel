@@ -31,15 +31,18 @@ test("independent AUTH_ENABLED=true server enforces 401/login gate, real login, 
   // 3. Wrong password fails with real 401 alert and stays on /login.
   await page.getByLabel("用户名").fill(authServer.username);
   await page.getByLabel("密码").fill("wrong-password-123");
+  const waitForToken = () => page.waitForResponse(
+    (resp) => resp.request().method() === "POST" && new URL(resp.url()).pathname === "/api/v1/auth/token",
+  );
+  const rejected = waitForToken();
   await page.getByRole("button", { name: "登录" }).click();
+  expect((await rejected).status()).toBe(401);
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(page).toHaveURL(/\/login/);
 
   // 4. Real login issues a valid JWT, redirects back to ?from, and survives reload.
   await page.getByLabel("密码").fill(authServer.password);
-  const tokenReplyPromise = page.waitForResponse(
-    (resp) => resp.request().method() === "POST" && new URL(resp.url()).pathname === "/api/v1/auth/token",
-  );
+  const tokenReplyPromise = waitForToken();
   await page.getByRole("button", { name: "登录" }).click();
   const tokenReply = await tokenReplyPromise;
   expect(tokenReply.status()).toBe(200);

@@ -61,29 +61,13 @@ class ObjectStorageConnectionRepository(BaseRepository):
         更换 Endpoint 或桶时删除旧槽并分配新的连接 ID，此时两个密钥字段都必须显式给出。
         """
         conn = await self.get()
-        if conn is None:
+        if conn is None or (conn.endpoint, conn.bucket) != (endpoint, bucket):
             if not access_key_id or not secret_access_key:
-                raise ValueError("access_key_id and secret_access_key are required when creating a connection")
-            conn = ObjectStorageConnection(
-                kind=kind,
-                region=region,
-                endpoint=endpoint,
-                bucket=bucket,
-                addressing_style=addressing_style,
-                needs_endpoint_review=needs_endpoint_review,
-                relocating=False,
-                relocate_delete_remote=None,
-                relocate_mode=None,
-                access_key_id=access_key_id,
-                secret_access_key=secret_access_key,
-                slot=CURRENT_CONNECTION_SLOT,
-            )
-            self.session.add(conn)
-        elif (conn.endpoint, conn.bucket) != (endpoint, bucket):
-            if not access_key_id or not secret_access_key:
-                raise ValueError("access_key_id and secret_access_key are required when changing target")
-            await self.session.delete(conn)
-            await self.session.flush()
+                action = "creating a connection" if conn is None else "changing target"
+                raise ValueError(f"access_key_id and secret_access_key are required when {action}")
+            if conn is not None:
+                await self.session.delete(conn)
+                await self.session.flush()
             conn = ObjectStorageConnection(
                 kind=kind,
                 region=region,

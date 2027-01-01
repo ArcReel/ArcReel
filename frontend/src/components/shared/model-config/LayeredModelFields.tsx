@@ -88,7 +88,7 @@ export function LayeredModelFields({
   const configuredCount = fields.filter((f) => !!f.value || !!f.configured).length;
   const hasError = !!subFieldsError;
 
-  const [open, setOpen] = useState(() => fields.some((f) => !!f.value || !!f.configured) || hasError);
+  const [open, setOpen] = useState(configuredCount > 0 || hasError);
 
   const [prevHasError, setPrevHasError] = useState(hasError);
   if (hasError !== prevHasError) {

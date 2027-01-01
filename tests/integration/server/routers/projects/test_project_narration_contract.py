@@ -1,29 +1,28 @@
 """HTTP 与 Agent 项目配音改项与生成提交的原子组契约。"""
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from lib.config.resolver import ConfigResolver
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
-from lib.generation.generation_queue import GenerationQueue
 from lib.i18n import _ as i18n_message
 from lib.project.project_manager import ProjectManager
 from lib.speech.narration_config import NarrationConfigError
-from server.http.auth import CurrentUserInfo, get_current_user
-from server.http.error_handlers import register_error_handlers
-from server.routers.generation import generate
-from tests.auth_deps import AUTH_DEPENDENCIES
-from tests.fakes import bind_session_factory, use_generation_queue, use_project_manager
 from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
+from tests.integration.server.routers.generation.app_support import build_generation_app
 from tests.integration.server.routers.projects_router_support import build_projects_client
+
+
+def _tts_project(tmp_path) -> ProjectManager:
+    pm = ProjectManager(tmp_path)
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", narration={"narration_delivery": "use_tts"})
+    return pm
 
 
 @pytest.mark.parametrize("entry", ["http", "agent"])
 async def test_project_narration_transitions(entry, tmp_path, monkeypatch, db_factory):
-    pm = ProjectManager(tmp_path)
-    pm.create_project("demo")
-    pm.create_project_metadata("demo", narration={"narration_delivery": "use_tts"})
+    pm = _tts_project(tmp_path)
     harness = ToolHarness("demo", tmp_path, pm, config_resolver=ConfigResolver(db_factory))
     model = {"audio_backend": "minimax/speech-2.8-hd"}
     group = {**model, "narration_voice": "cloned"}
@@ -80,9 +79,7 @@ async def test_project_narration_transitions(entry, tmp_path, monkeypatch, db_fa
 
 
 async def test_unlisted_builtin_tts_model_returns_catalog_error(tmp_path, monkeypatch, db_factory):
-    pm = ProjectManager(tmp_path)
-    pm.create_project("demo")
-    pm.create_project_metadata("demo", narration={"narration_delivery": "use_tts"})
+    pm = _tts_project(tmp_path)
     harness = ToolHarness("demo", tmp_path, pm, config_resolver=ConfigResolver(db_factory))
     unlisted = {"audio_backend": "dashscope/not-in-catalog", "narration_voice": "Cherry"}
     with build_projects_client(monkeypatch, pm, session_factory=db_factory) as client:
@@ -155,9 +152,7 @@ async def test_inheriting_project_with_discovered_custom_default_requires_voice(
 async def test_generation_submission_rejects_invalid_tts_profile_before_enqueue(
     override, expected_code, tmp_path, monkeypatch, db_factory
 ):
-    pm = ProjectManager(tmp_path)
-    pm.create_project("demo")
-    pm.create_project_metadata("demo", content_mode="narration", narration={"narration_delivery": "use_tts"})
+    pm = _tts_project(tmp_path)
     pm.update_project(
         "demo",
         lambda project: project.update(
@@ -185,15 +180,7 @@ async def test_generation_submission_rejects_invalid_tts_profile_before_enqueue(
         "episode_1.json",
     )
 
-    queue = GenerationQueue(session_factory=db_factory, project_manager=pm)
-    bind_session_factory(monkeypatch, db_factory)
-    use_project_manager(monkeypatch, pm)
-    use_generation_queue(monkeypatch, queue)
-
-    app = FastAPI()
-    register_error_handlers(app)
-    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-    app.include_router(generate.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    app, queue = build_generation_app(monkeypatch, pm, db_factory)
     with TestClient(app, raise_server_exceptions=False) as client:
         response = client.post(
             "/api/v1/projects/demo/generate/tts/E1S01",
@@ -221,9 +208,7 @@ async def test_project_direction_persists_resets_and_can_follow_global(tmp_path,
         return AudioCapabilities(supported_voice_sources=frozenset({VoiceSourceKind.PROMPT_ONLY}))
 
     monkeypatch.setattr(ConfigResolver, "audio_model_profile", profile)
-    pm = ProjectManager(tmp_path)
-    pm.create_project("demo")
-    pm.create_project_metadata("demo", narration={"narration_delivery": "use_tts"})
+    pm = _tts_project(tmp_path)
     url = "/api/v1/projects/demo"
     with build_projects_client(monkeypatch, pm, session_factory=db_factory) as client:
         for patch, expected in [

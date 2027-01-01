@@ -17,7 +17,7 @@ from jsonschema.exceptions import ValidationError
 
 from arcreel_market_core.endpoint_definition import parse_semver
 
-from .issues import INDEX_FILENAME, ROOT_PATH, MarketIssue, MarketIssueCode, join_path
+from .issues import ROOT_PATH, MarketIssue, MarketIssueCode, index_issue, join_path
 from .skill_paths import has_scripts, valid_skill_paths
 
 INDEX_SCHEMA_PATH = Path(__file__).parent / "index_schema.json"
@@ -167,7 +167,7 @@ def _project_entry(entry: dict[str, Any]) -> MarketIndexEntry:
             or len(icons) > 1
             or entry.get("icon") != (f"skills/{slug}/{icons[0]}" if icons else None)
         ):
-            raise InvalidIndexError([_issue(f"skills/{slug}", MarketIssueCode.SKILL_MANIFEST)])
+            raise InvalidIndexError([index_issue(f"skills/{slug}", MarketIssueCode.SKILL_MANIFEST)])
         return SkillIndexEntry(
             type=SKILL_ENTRY_TYPE,
             slug=slug,
@@ -213,21 +213,17 @@ def _translate(error: ValidationError) -> Iterator[MarketIssue]:
         required = error.validator_value if isinstance(error.validator_value, list) else []
         for name in required:
             if name not in instance:
-                yield _issue(path, MarketIssueCode.MISSING_FIELD, field=str(name))
+                yield index_issue(path, MarketIssueCode.MISSING_FIELD, field=str(name))
         return
     if keyword == "type":
-        yield _issue(path, MarketIssueCode.INVALID_TYPE, expected=str(error.validator_value))
+        yield index_issue(path, MarketIssueCode.INVALID_TYPE, expected=str(error.validator_value))
         return
     field_name = error.absolute_path[-1] if error.absolute_path else None
     format_code = _FORMAT_CODES.get(field_name) if isinstance(field_name, str) else None
     if format_code is not None and keyword in _FORMAT_KEYWORDS:
-        yield _issue(path, format_code, value=str(error.instance))
+        yield index_issue(path, format_code, value=str(error.instance))
         return
-    yield _issue(path, MarketIssueCode.INVALID_VALUE, keyword=keyword, constraint=str(error.validator_value))
-
-
-def _issue(path: str, code: MarketIssueCode, **params: str) -> MarketIssue:
-    return MarketIssue(INDEX_FILENAME, path, code, params)
+    yield index_issue(path, MarketIssueCode.INVALID_VALUE, keyword=keyword, constraint=str(error.validator_value))
 
 
 def _format_path(parts: Sequence[str | int]) -> str:

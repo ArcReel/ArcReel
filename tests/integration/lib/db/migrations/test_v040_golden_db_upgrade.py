@@ -6,8 +6,6 @@ import json
 import os
 import shutil
 import sqlite3
-import subprocess
-import sys
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +21,7 @@ from sqlalchemy.pool import NullPool
 from lib.billing.usage_summary import aggregate_usage
 from lib.db import bind_runtime_database, init_db
 from lib.db.repositories.usage_repo import UsageFilters, UsageRepository
+from tests.integration.lib.db.migrations.migration_support import check_alembic_cli
 from tests.integration.lib.db.migrations.schema_parity import assert_strict_orm_parity
 from tests.integration.lib.db.migrations.snapshot_cache import make_alembic_config
 
@@ -114,27 +113,6 @@ def _read_sqlite_baseline() -> _PreUpgradeBaseline:
         )
     finally:
         conn.close()
-
-
-def _copy_golden_db(target: Path) -> Path:
-    assert hashlib.sha256(_V040_DB.read_bytes()).hexdigest() == _V040_DB_SHA256
-    shutil.copy2(_V040_DB, target)
-    return target
-
-
-def _run_alembic_cli(database_url: str, *args: str) -> None:
-    env = os.environ.copy()
-    env["DATABASE_URL"] = database_url
-    result = subprocess.run(
-        [sys.executable, "-m", "alembic", "-c", "alembic.ini", *args],
-        cwd=_PROJECT_ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, (
-        f"alembic {' '.join(args)} failed:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
-    )
 
 
 def _postgres_url_from_env() -> str | None:
@@ -812,8 +790,8 @@ async def _upgrade_and_read_transcript(
     if entry_point == "alembic_upgrade":
         await engine.dispose()
         url = engine.url.render_as_string(hide_password=False)
-        await asyncio.to_thread(_run_alembic_cli, url, "upgrade", "head")
-        await asyncio.to_thread(_run_alembic_cli, url, "upgrade", "head")
+        await asyncio.to_thread(check_alembic_cli, url, "upgrade", "head")
+        await asyncio.to_thread(check_alembic_cli, url, "upgrade", "head")
     else:
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         with bind_runtime_database(engine=engine, session_factory=sessions):
@@ -833,7 +811,7 @@ async def test_v040_golden_db_upgrades_to_current_head(tmp_path: Path) -> None:
 
     transcripts = {}
     for entry_point in ("alembic_upgrade", "init_db"):
-        db_path = _copy_golden_db(tmp_path / f"{entry_point}.db")
+        db_path = shutil.copy2(_V040_DB, tmp_path / f"{entry_point}.db")
         engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
         try:
             transcripts[entry_point] = await _upgrade_and_read_transcript(engine, baseline, expected_head, entry_point)

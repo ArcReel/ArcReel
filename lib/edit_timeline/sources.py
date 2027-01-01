@@ -9,8 +9,8 @@ from typing import Any
 from lib.artifacts.version_manager import UnmanagedSnapshotPathError, VersionManager, content_version_of
 from lib.artifacts.version_media import MEDIA_INFO, MEDIA_KINDS, version_media
 from lib.edit_timeline.errors import EditTimelineError
-from lib.edit_timeline.materials import project_sources
-from lib.edit_timeline.model import ClipTrim, seconds_to_microseconds
+from lib.edit_timeline.materials import project_sources, references
+from lib.edit_timeline.model import ClipTrim, TimelineRevision, seconds_to_microseconds
 from lib.infra.api_errors import NotFoundError
 from lib.infra.content_digest import CONTENT_DIGEST_RE
 from lib.material.materials import MaterialRecord
@@ -44,6 +44,10 @@ class ScriptUnit:
     subtitle_sentences: tuple[SubtitleUtteranceEvidence, ...] = ()
 
 
+def video_resource_type_for(script_kind: str) -> str:
+    return "reference_videos" if script_kind == "video_units" else "videos"
+
+
 @dataclass(frozen=True, slots=True)
 class EpisodeScriptUnits:
     episode: int
@@ -52,7 +56,7 @@ class EpisodeScriptUnits:
 
     @property
     def video_resource_type(self) -> str:
-        return "reference_videos" if self.kind == "video_units" else "videos"
+        return video_resource_type_for(self.kind)
 
 
 @dataclass(frozen=True, slots=True)
@@ -244,6 +248,20 @@ async def load_episode_sources(
     return await asyncio.to_thread(episode_sources, projects, project_name, script, unit_ids, material_ids=material_ids)
 
 
+async def load_revision_sources(
+    projects: ProjectManager, project_name: str, episode: int, revision: TimelineRevision
+) -> EpisodeSources:
+    """只为指定修订引用的镜头与素材加载当前媒体事实。"""
+    script = await asyncio.to_thread(load_episode_script_units, projects, project_name, episode)
+    return await load_episode_sources(
+        projects,
+        project_name,
+        script,
+        {clip.unit_id for clip in revision.content.clips if clip.unit_id},
+        material_ids={ref.material_id for ref in references(revision.content)},
+    )
+
+
 async def prepare_media(projects: ProjectManager, project_name: str, pending: PendingMedia) -> None:
     """在写锁外取回或补测，调用方随后重读选用版本。"""
     root = await asyncio.to_thread(projects.get_project_path, project_name)
@@ -277,7 +295,9 @@ __all__ = [
     "episode_sources",
     "load_episode_script_units",
     "load_episode_sources",
+    "load_revision_sources",
     "prepare_media",
     "resolve_selected_snapshot",
     "selected_snapshot",
+    "video_resource_type_for",
 ]

@@ -20,6 +20,7 @@ daemon 线程，这些阶段都覆盖。不借用 faulthandler 的 ``dump_traceb
 """
 
 import faulthandler
+import math
 import os
 import signal
 import subprocess
@@ -136,13 +137,18 @@ def pytest_configure(config: pytest.Config) -> None:
     dump_dir = os.environ.get(DUMP_DIR_ENV, "").strip()
     if not dump_dir:
         return
+    try:
+        idle_seconds = float(os.environ.get(IDLE_SECONDS_ENV) or IDLE_DUMP_SECONDS)
+    except ValueError as exc:
+        raise pytest.UsageError(f"{IDLE_SECONDS_ENV} 必须是正的有限秒数") from exc
+    if not math.isfinite(idle_seconds) or idle_seconds <= 0:
+        raise pytest.UsageError(f"{IDLE_SECONDS_ENV} 必须是正的有限秒数")
     directory = Path(dump_dir)
     directory.mkdir(parents=True, exist_ok=True)
     stem = f"{os.environ.get('PYTEST_XDIST_WORKER', 'controller')}-{os.getpid()}"
     # 行缓冲：进程被直接杀掉时，已写下的每一行都已落到内核。
     progress = (directory / f"{stem}.progress").open("a", buffering=1, encoding="utf-8")
     stacks = (directory / f"{stem}.stacks").open("a", buffering=1, encoding="utf-8")
-    idle_seconds = float(os.environ.get(IDLE_SECONDS_ENV) or IDLE_DUMP_SECONDS)
     _watchdog = HangWatchdog(progress, stacks, idle_seconds)
     _watchdog.mark("configure")
     _watchdog.start()

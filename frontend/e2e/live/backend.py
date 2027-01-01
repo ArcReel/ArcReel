@@ -22,6 +22,8 @@ from unittest.mock import patch
 
 import httpx2
 import uvicorn
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
 from PIL import Image
 from pydantic import BaseModel
 from starlette.requests import Request
@@ -307,43 +309,15 @@ def serve(port: int, data_dir: str, *, auth_enabled: bool = False, port_file: st
     async def _call_session_mcp_tool(
         mcp_url: str, bearer_token: str | None, tool_name: str, arguments: dict[str, Any]
     ) -> str:
-        headers: dict[str, str] = {
-            "Accept": "application/json, text/event-stream",
-            "Content-Type": "application/json",
-        }
-        if bearer_token:
-            headers["Authorization"] = f"Bearer {bearer_token}"
-        async with httpx2.AsyncClient(timeout=15.0) as client:
-            init_resp = await client.post(
-                mcp_url,
-                headers=headers,
-                json={
-                    "jsonrpc": "2.0",
-                    "id": 1,
-                    "method": "initialize",
-                    "params": {
-                        "protocolVersion": "2025-03-26",
-                        "capabilities": {},
-                        "clientInfo": {"name": "arcreel-e2e-agent", "version": "1.0.0"},
-                    },
-                },
-            )
-            init_resp.raise_for_status()
-            mcp_session_id = init_resp.headers.get("mcp-session-id")
-            if mcp_session_id:
-                headers["mcp-session-id"] = mcp_session_id
-            call_resp = await client.post(
-                mcp_url,
-                headers=headers,
-                json={
-                    "jsonrpc": "2.0",
-                    "id": 2,
-                    "method": "tools/call",
-                    "params": {"name": tool_name, "arguments": arguments},
-                },
-            )
-            call_resp.raise_for_status()
-            return call_resp.text
+        headers = {"Authorization": f"Bearer {bearer_token}"} if bearer_token else {}
+        async with (
+            httpx2.AsyncClient(headers=headers, timeout=15.0, trust_env=False) as client,
+            Client(streamable_http_client(mcp_url, http_client=client)) as session,
+        ):
+            result = await session.call_tool(tool_name, arguments)
+        if result.is_error:
+            raise AssertionError(f"Session MCP {tool_name} failed: {result.content}")
+        return result.model_dump_json(by_alias=True)
 
     async def live_agent_turn(ctx: FakeTurnContext) -> None:
         ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "running"})

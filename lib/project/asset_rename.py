@@ -302,10 +302,7 @@ def owns_original_image_file(spec: AssetSpec, name: str, rel: str) -> bool:
         return False
     path = PurePosixPath(rel.replace("\\", "/"))
     refs_dir = PurePosixPath(spec.subdir) / "refs"
-    for directory, allow_sequence in _named_file_layout(spec):
-        if directory == refs_dir and path.parent == directory:
-            return renamed_file_stem(path.stem, name, name, allow_sequence=allow_sequence) is not None
-    return False
+    return path.parent == refs_dir and owns_named_file(spec, name, rel)
 
 
 def _owned_original_paths(

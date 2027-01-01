@@ -1,6 +1,5 @@
 import { aspectValue, previewAspect } from "@/utils/preview-aspect";
 import { MediaScoreBadge } from "../shared/MediaScoreBadge";
-import { DraftBadge } from "../shared/DraftBadge";
 import { GroupHeading, VersionActions, VersionButtons } from "../shared/CandidateVersions";
 import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -18,7 +17,7 @@ import { isDirty, isShotDraftPending, shotDraftKey, useShotDrafts } from "./shot
 import { useShotSwipe } from "./useShotSwipe";
 import { ShotClip } from "./ShotClip";
 import { ShotPresence } from "./ShotPresence";
-import { useRestore } from "./ShotVersionPopover";
+import { useRestore, VersionDraftBadge } from "./ShotVersionPopover";
 import { useVersions, versionUrl, VersionReadFailure } from "../shared/versions";
 
 interface View { scale: number; x: number; y: number }
@@ -72,6 +71,11 @@ export function ShotViewer({ open = true, read, previewRef, onClose, onClosed }:
   const [zoom, setZoom] = useState<View>(FIT);
   const [wipe, setWipe] = useState(false);
   const key = JSON.stringify([project, episode, id, resource]);
+  const [zoomKey, setZoomKey] = useState(key);
+  if (key !== zoomKey) {
+    setZoomKey(key);
+    setZoom(FIT);
+  }
   const { group, versions, a, b, pick } = useComparison(list, key, view.candidateGroup);
   const compare = view.compareVersions && versions.length >= 2;
   const path = video ? shot?.video : shot?.image;
@@ -88,7 +92,6 @@ export function ShotViewer({ open = true, read, previewRef, onClose, onClosed }:
   const jump = (next: number) => {
     const target = read.shots[next];
     if (!target) return;
-    setZoom(FIT);
     const nextVideo = reference || (video && !!target.video) || (!target.image && !!target.video);
     const viewerMode = nextVideo ? "video" : "image";
     update({ viewerMode, compareVersions: false, candidateGroup: undefined, preview: view.preview === "compare" ? "compare" : viewerMode });
@@ -104,6 +107,7 @@ export function ShotViewer({ open = true, read, previewRef, onClose, onClosed }:
       || event.target.closest("[role=combobox],[role=listbox],[role=slider],input,video")) return;
     if (event.key === "ArrowLeft") jump(index - 1);
     else if (event.key === "ArrowRight") jump(index + 1);
+    else if (video) return;
     else if (event.key === "+" || event.key === "=") changeZoom(zoom.scale * 1.25);
     else if (event.key === "-") changeZoom(zoom.scale / 1.25);
     else if (event.key === "0") setZoom(FIT);
@@ -123,18 +127,7 @@ export function ShotViewer({ open = true, read, previewRef, onClose, onClosed }:
           <DialogTitle className="flex min-w-0 items-center gap-2">
             <span className="font-mono text-sm max-md:max-w-1/2 max-md:shrink-0 max-md:truncate">{id}</span><span className="truncate text-sm">{shot?.row.note || shot?.excerpt}</span>
             {current && <span className="glass-media rounded-lg px-2 py-1 font-mono text-xs">v{current.version}</span>}
-            {video && current?.video_stage && (
-              <DraftBadge
-                stageRole={current.video_stage.role}
-                draftStatus={current.video_stage.draft_status}
-                draftResolution={current.video_stage.draft_resolution}
-                expiresAt={current.video_stage.draft_expires_at}
-                remainingSeconds={current.video_stage.draft_remaining_seconds}
-                upgradedFromVersion={current.video_stage.upgraded_from_version}
-                upgradedResolution={current.video_stage.upgraded_target_resolution}
-                showExpiry
-              />
-            )}
+            {video && current?.video_stage && <VersionDraftBadge stage={current.video_stage} />}
           </DialogTitle>
           <SegmentedControl className="shot-seg max-md:col-span-2 max-md:justify-self-center" label={t("shots_preview_media")} options={modes} value={compare ? "compare" : video ? "video" : "image"}
             onChange={(mode) => {
@@ -235,18 +228,7 @@ function PaneLabel({ slot, info }: { slot: string; info: VersionInfo }) {
   const { t } = useTranslation("dashboard");
   return <span className="inline-flex flex-wrap items-center gap-1">
     {slot} · v{info.version}{info.is_current && ` · ${t("shots_viewer_current")}`}
-    {info.video_stage && (
-      <DraftBadge
-        stageRole={info.video_stage.role}
-        draftStatus={info.video_stage.draft_status}
-        draftResolution={info.video_stage.draft_resolution}
-        expiresAt={info.video_stage.draft_expires_at}
-        remainingSeconds={info.video_stage.draft_remaining_seconds}
-        upgradedFromVersion={info.video_stage.upgraded_from_version}
-        upgradedResolution={info.video_stage.upgraded_target_resolution}
-        showExpiry
-      />
-    )}
+    {info.video_stage && <VersionDraftBadge stage={info.video_stage} />}
     <MediaScoreBadge evaluation={info.evaluation} pending={info.evaluation_state === "pending"} />
   </span>;
 }
@@ -375,11 +357,14 @@ function ViewerImage({ src, previewSrc, primary }: { src: string; previewSrc?: s
   );
 }
 
+function panStyle(view: View): CSSProperties {
+  return { "--pan-x": `${view.x}px`, "--pan-y": `${view.y}px`, "--pan-scale": `${view.scale}` } as CSSProperties;
+}
+
 export function Zoomable({ src, previewSrc, view, onView }: { src: string; previewSrc?: string; view: View; onView: (view: View) => void }) {
   const pan = usePan(view, onView);
-  const vars = { "--pan-x": `${view.x}px`, "--pan-y": `${view.y}px`, "--pan-scale": `${view.scale}` } as CSSProperties;
   return (
-    <div data-pan {...pan} style={vars} className="relative flex size-full cursor-grab touch-none items-center justify-center active:cursor-grabbing max-md:overflow-clip">
+    <div data-pan {...pan} style={panStyle(view)} className="relative flex size-full cursor-grab touch-none items-center justify-center active:cursor-grabbing max-md:overflow-clip">
       <ViewerImage key={previewSrc && src} src={src} previewSrc={previewSrc} primary />
     </div>
   );
@@ -398,14 +383,9 @@ export function Slider({ a, b, previewA, previewB, labelA, labelB, view, onView 
   const pan = usePan(view, onView);
   const layer = "absolute inset-0 flex items-center justify-center";
   // 两层铺满同一容器，裁切与分隔线都按容器宽度计算，图片缩放平移后仍对齐。
-  const vars = {
-    "--pan-x": `${view.x}px`,
-    "--pan-y": `${view.y}px`,
-    "--pan-scale": `${view.scale}`,
-  } as CSSProperties;
   return (
     <div className="surface-media relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg">
-      <div data-pan {...pan} style={vars} className="relative min-h-0 flex-1 cursor-grab touch-none active:cursor-grabbing [--split:50%]">
+      <div data-pan {...pan} style={panStyle(view)} className="relative min-h-0 flex-1 cursor-grab touch-none active:cursor-grabbing [--split:50%]">
         <div className={layer}><ViewerImage key={previewB && b} src={b} previewSrc={previewB} /></div>
         <div className={cn(layer, "[clip-path:inset(0_calc(100%-var(--split))_0_0)]")}>
           <ViewerImage key={previewA && a} src={a} previewSrc={previewA} primary />

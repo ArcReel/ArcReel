@@ -46,6 +46,22 @@ function bump(counts: PagesState["counts"], type: AssetType, delta: number): Pag
   return counts ? { ...counts, [type]: Math.max(0, counts[type] + delta) } : counts;
 }
 
+function changeListedAsset(prev: PagesState, asset: Asset, action: "update" | "remove"): PagesState {
+  const items = prev.items.filter((item) => item.id !== asset.id);
+  if (items.length === prev.items.length) return prev;
+  if (action === "update") {
+    if (!prev.query) return prev;
+    if (matchesQuery(asset, prev.query)) return { ...prev, items: [asset, ...items] };
+  }
+  return {
+    ...prev,
+    items,
+    nextOffset: Math.max(0, prev.nextOffset - 1),
+    total: Math.max(0, prev.total - 1),
+    counts: bump(prev.counts, asset.type, -1),
+  };
+}
+
 export interface AssetPages {
   items: Asset[];
   total: number;
@@ -182,34 +198,12 @@ export function useAssetPages({ type, q }: { type?: AssetType; q: string }): Ass
   );
 
   const update = useCallback(
-    (asset: Asset) =>
-      settleLocalChange((prev) => {
-        if (!prev.query || !prev.items.some((item) => item.id === asset.id)) return prev;
-        const items = prev.items.filter((item) => item.id !== asset.id);
-        if (matchesQuery(asset, prev.query)) return { ...prev, items: [asset, ...items] };
-        return {
-          ...prev,
-          items,
-          nextOffset: Math.max(0, prev.nextOffset - 1),
-          total: Math.max(0, prev.total - 1),
-          counts: bump(prev.counts, asset.type, -1),
-        };
-      }),
+    (asset: Asset) => settleLocalChange((prev) => changeListedAsset(prev, asset, "update")),
     [settleLocalChange],
   );
 
   const remove = useCallback(
-    (asset: Asset) =>
-      settleLocalChange((prev) => {
-        if (!prev.items.some((item) => item.id === asset.id)) return prev;
-        return {
-          ...prev,
-          items: prev.items.filter((item) => item.id !== asset.id),
-          nextOffset: Math.max(0, prev.nextOffset - 1),
-          total: Math.max(0, prev.total - 1),
-          counts: bump(prev.counts, asset.type, -1),
-        };
-      }),
+    (asset: Asset) => settleLocalChange((prev) => changeListedAsset(prev, asset, "remove")),
     [settleLocalChange],
   );
 

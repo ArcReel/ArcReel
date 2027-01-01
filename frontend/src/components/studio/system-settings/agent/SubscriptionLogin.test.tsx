@@ -215,11 +215,17 @@ describe("subscription login", () => {
   it.each(["success", "error"])("preserves the current error when an obsolete login returns %s", async (outcome) => {
     const obsolete = createDeferred<OAuthLoginStart>();
     start.mockReturnValueOnce(obsolete.promise).mockResolvedValueOnce({ ...pending, status: "failed", error: "Current error" });
-    const first = openSubscription();
+    const { rerender, props } = openSubscription();
+    // 模拟退场动画尚未完成就重新打开，保留原表单实例。
+    screen.getByRole("dialog").getAnimations = () => [];
+    const name = screen.getByLabelText("显示名");
+    fireEvent.change(name, { target: { value: "Draft" } });
     browserLogin();
-    first.unmount();
-    openSubscription();
+    rerender(<AddCredentialModal open={false} {...props} />);
+    rerender(<AddCredentialModal open {...props} />);
+    expect(screen.getByLabelText("显示名")).toHaveValue("Draft");
     await act(async () => browserLogin());
+    expect(start).toHaveBeenCalledTimes(2);
     await act(async () => {
       if (outcome === "success") obsolete.resolve(pending);
       else obsolete.reject(new Error("Old error"));

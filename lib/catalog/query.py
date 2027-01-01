@@ -758,10 +758,6 @@ def _current_model(indexed: _IndexedModel) -> CatalogModel:
     return _copy_catalog_model(indexed.model, hidden=True, default=False)
 
 
-def _provider_models(provider_id: str) -> dict[str, CatalogModel]:
-    return {key: _current_model(indexed) for key, indexed in _indexed_models(provider_id).items()}
-
-
 def _indexed_model(provider_id: str, model_id: str, media_type: str | None) -> _IndexedModel | None:
     """按供应商与模型键取索引项；给了 ``media_type`` 时，模型不是这一媒体类型也视为不存在。"""
     indexed = _indexed_models(provider_id).get(model_id)
@@ -860,7 +856,7 @@ def provider_revision(provider_id: str) -> object | None:
 
 def list_models(provider_id: str) -> dict[str, CatalogModel]:
     """列出供应商的全部模型（按供应商模型排名顺序，含 ``hidden`` 的模型）；供应商不在目录中时为空。"""
-    return _provider_models(provider_id)
+    return {key: _current_model(indexed) for key, indexed in _indexed_models(provider_id).items()}
 
 
 @dataclass(frozen=True)

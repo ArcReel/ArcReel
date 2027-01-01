@@ -15,7 +15,8 @@
 
 import asyncio
 import logging
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Generator, Iterable, Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -47,7 +48,6 @@ from lib.project.asset_types import (
     DERIVATIVES_FIELD,
     AssetSpec,
     ProjectAssetNameConflictError,
-    localize_asset_type,
     record_asset_aliases,
     validate_asset_name,
 )
@@ -56,6 +56,7 @@ from lib.project.project_manager import ProjectManager
 from server.http.i18n import Translator
 from server.routers.assets._asset_derivative_status import register_derivative_status_routes
 from server.routers.assets._asset_derivatives import register_derivative_routes
+from server.routers.assets._asset_errors import localize_project_asset_name_conflict, rename_collision_error
 from server.routers.assets._asset_prompt_preview import register_asset_prompt_preview_routes
 from server.services.assets.asset_sheets import keep_edited_sheets
 from server.services.project.asset_identity import delete_project_asset, merge_project_asset, rename_project_asset
@@ -174,16 +175,6 @@ class _CreateRequest(BaseModel):
     description: str = ""
 
 
-def localize_project_asset_name_conflict(exc: ProjectAssetNameConflictError, translate: Translator) -> str:
-    return translate(
-        "project_asset_name_conflict",
-        name=exc.name,
-        requested_type=localize_asset_type(exc.requested_asset_type or exc.existing.asset_type, translate),
-        existing_type=localize_asset_type(exc.existing.asset_type, translate),
-        existing_name=exc.existing.name,
-    )
-
-
 def build_asset_router(
     *,
     asset_type: str,
@@ -207,6 +198,17 @@ def build_asset_router(
 
     router = APIRouter()
     register_asset_prompt_preview_routes(router, spec=spec, pm_getter=pm_getter)
+
+    @contextmanager
+    def _entry_write_errors(project_name: str, entry_name: str, _t: Translator) -> Generator[None]:
+        try:
+            yield
+        except ProjectAssetNameConflictError as exc:
+            raise HTTPException(status_code=409, detail=localize_project_asset_name_conflict(exc, _t)) from exc
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=_t(keys["not_found"], name=entry_name)) from exc
+        except FileNotFoundError as exc:
+            raise NotFoundError("project_not_found", name=project_name) from exc
 
     @router.post(f"/projects/{{project_name}}/{spec.subdir}")
     async def add_entry(
@@ -279,7 +281,7 @@ def build_asset_router(
         _require_string_list_fields(req, update_list_fields)
 
         bridge = EventLoopBridge.capture()
-        try:
+        with _entry_write_errors(project_name, entry_name, _t):
 
             def _sync() -> dict[str, Any]:
                 manager = pm_getter()
@@ -330,12 +332,6 @@ def build_asset_router(
                     async with asset_admission_locks(project_name, AssetTarget(asset_type, entry_name, "whole_asset")):
                         return await run_sync_transaction(_sync)
                 return await run_sync_transaction(_sync)
-        except ProjectAssetNameConflictError as exc:
-            raise HTTPException(status_code=409, detail=localize_project_asset_name_conflict(exc, _t)) from exc
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=_t(keys["not_found"], name=entry_name)) from exc
-        except FileNotFoundError as exc:
-            raise NotFoundError("project_not_found", name=project_name) from exc
 
     @router.post(f"/projects/{{project_name}}/{spec.subdir}/{{entry_name}}/rename")
     async def rename_entry(
@@ -369,14 +365,8 @@ def build_asset_router(
             raise HTTPException(status_code=409, detail=localize_project_asset_name_conflict(exc, _t)) from exc
         except AssetRenameConflictError as exc:
             raise HTTPException(status_code=409, detail=_t(keys["exists"], name=exc.conflict_name)) from exc
-        except AssetRenameFileCollisionError as exc:
-            raise HTTPException(
-                status_code=409, detail=_t("asset_rename_file_conflict", filename=exc.destination.name)
-            ) from exc
-        except AssetRenameHistoryCollisionError as exc:
-            raise HTTPException(
-                status_code=409, detail=_t("asset_rename_history_conflict", name=exc.resource_id)
-            ) from exc
+        except (AssetRenameFileCollisionError, AssetRenameHistoryCollisionError) as exc:
+            raise rename_collision_error(exc, _t) from exc
         except FileNotFoundError as exc:
             raise NotFoundError("project_not_found", name=project_name) from exc
         except ValueError as exc:
@@ -437,7 +427,7 @@ def build_asset_router(
 
         删除不改写脚本里的引用，也不因有引用而拒绝：预览只用于删除前告知影响。
         """
-        try:
+        with _entry_write_errors(project_name, entry_name, _t):
             manager = pm_getter()
             if dry_run:
                 preview = await asyncio.to_thread(
@@ -454,12 +444,6 @@ def build_asset_router(
             with project_change_source("webui"):
                 await delete_project_asset(manager, project_name, spec.bucket_key, entry_name)
             return {"success": True, "message": _t(keys["deleted"], name=entry_name)}
-        except ProjectAssetNameConflictError as exc:
-            raise HTTPException(status_code=409, detail=localize_project_asset_name_conflict(exc, _t)) from exc
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=_t(keys["not_found"], name=entry_name)) from exc
-        except FileNotFoundError as exc:
-            raise NotFoundError("project_not_found", name=project_name) from exc
 
     if spec.supports_derivatives:
         register_derivative_routes(router, spec=spec, not_found_key=keys["not_found"], pm_getter=pm_getter)

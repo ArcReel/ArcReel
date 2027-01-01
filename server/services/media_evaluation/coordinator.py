@@ -16,7 +16,6 @@ from lib.db.engine import AsyncSessionFactory
 from lib.db.models.task import PENDING_EVALUATIONS, PENDING_PICKS, Task
 from lib.generation.generation_queue import BatchLifecycleEvent, add_batch_lifecycle_listener
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES
-from lib.infra.async_thread import run_sync_transaction
 from lib.telemetry.client import telemetry
 from server.services.decision_service import DecisionService
 from server.services.media_evaluation.post_generation import (
@@ -215,7 +214,7 @@ class PostGenerationCoordinator:
                 media = await SavedMedia.resolve(task)
                 if await media.recorded():
                     return "recorded"
-                grounding = await run_sync_transaction(media.snapshot, path, target.capabilities)
+                grounding = await media.snapshot(path, target.capabilities)
             record = await evaluate_media(
                 self.service, target, path, video=video, grounding=grounding, task=task, mark_sending=sending
             )

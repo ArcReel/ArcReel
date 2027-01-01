@@ -28,12 +28,15 @@ export function NewEpisode({ variant = "icon" }: { variant?: "icon" | "first" })
       const { episode } = await episodesApi.createEpisode(project, {});
       if (await refreshAfterWrite(project, t) === "success" && useProjectsStore.getState().currentProjectName === project) {
         go({ ...switchEpisode(location, episode), stage: "script" });
+        return true;
       }
+      return false;
     } catch (error) {
       useAppStore.getState().pushToast(t("episode_create_failed", { message: errMsg(error) }), "error");
+      return false;
     } finally { setBusy(false); }
   }
-  const onClick = () => confirmLeave(() => void create());
+  const onClick = () => confirmLeave(create);
   if (variant === "first") {
     return <Button variant="outline" size="lg" className="h-auto w-full justify-center py-2 whitespace-normal"
       disabled={busy} onClick={onClick}>
@@ -67,7 +70,7 @@ export function EpisodeActions({ episodes, index }: { episodes: EpisodeMeta[]; i
         if (result.status === "confirmation_required") {
           if (impact) setError(t("episode_delete_changed"));
           setImpact(result.impact);
-          return;
+          return false;
         }
         dismissReturn();
         if (location.episode === episode) go({ ...location, view: "source", episode: null, selection: null }, { replace: true });
@@ -79,9 +82,11 @@ export function EpisodeActions({ episodes, index }: { episodes: EpisodeMeta[]; i
       }
       close();
       await refreshAfterWrite(project, t);
+      return true;
     } catch (e) {
       if (draft !== undefined || impact) setError(errMsg(e));
       else useAppStore.getState().pushToast(errMsg(e), "error");
+      return false;
     } finally { setBusy(false); }
   }
   return <>
@@ -94,7 +99,7 @@ export function EpisodeActions({ episodes, index }: { episodes: EpisodeMeta[]; i
         <DropdownMenuItem disabled={!index} onClick={() => void act("up")}><ArrowUp />{t("episode_menu_move_earlier")}</DropdownMenuItem>
         <DropdownMenuItem disabled={index === episodes.length - 1} onClick={() => void act("down")}><ArrowDown />{t("episode_menu_move_later")}</DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive" onClick={() => confirmLeave(() => void act("delete"))}><Trash2 />{t("common:delete")}</DropdownMenuItem>
+        <DropdownMenuItem variant="destructive" onClick={() => void act("delete")}><Trash2 />{t("common:delete")}</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
     {(!!impact || draft !== undefined) && <Dialog open onOpenChange={open => { if (!open && !busy) close(); }}>
@@ -108,7 +113,7 @@ export function EpisodeActions({ episodes, index }: { episodes: EpisodeMeta[]; i
         </DialogBody>
         <DialogFooter>
           <Button variant="ghost" disabled={busy} onClick={close}>{t("common:cancel")}</Button>
-          <Button variant={impact ? "destructive" : "default"} disabled={busy} onClick={() => void act(impact ? "delete" : "rename")}>
+          <Button variant={impact ? "destructive" : "default"} disabled={busy} onClick={() => impact ? confirmLeave(() => act("delete")) : void act("rename")}>
             {impact ? t("common:delete") : t("common:save")}
           </Button>
         </DialogFooter>

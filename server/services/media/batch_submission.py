@@ -71,6 +71,20 @@ def estimate_skip(unit_id: str, reason: GenerationProblem | str) -> dict[str, An
     return row
 
 
+def unpriced_preview(
+    preflight: GenerationBatchResult, targets: list[dict[str, str]]
+) -> ToolOutcome[GenerationToolValue]:
+    return ToolOutcome(
+        value={
+            "targets": targets,
+            "skipped": [estimate_skip(item.unit_id, item.problem) for item in preflight.items if item.problem]
+            + [estimate_skip(item.unit_id, "reuse") for item in preflight.skipped],
+            "estimated_cost": None,
+            "unpriced_count": len(targets),
+        }
+    )
+
+
 def generation_structured(value: GenerationToolValue) -> dict[str, Any]:
     """生成类工具成功值的结构化结果。
 
@@ -136,7 +150,8 @@ async def submit_media_generation(
         admission=admission,
         dependencies=dependencies,
     )
-    if not caller.blocks_for_completion:
+    waiter = caller.batch_waiter
+    if waiter is None:
         batch, _enqueued, _enqueue_failures = await submit_generation_batch(
             project_name=scope.project_name,
             operation=operation,
@@ -163,9 +178,6 @@ async def submit_media_generation(
         origin_input_command=caller.input_command,
     )
     try:
-        waiter = caller.batch_waiter
-        if waiter is None:
-            raise ValueError("embedded media generation requires a batch waiter")
         if specs:
             successes, failures = await waiter(
                 project_name=scope.project_name,

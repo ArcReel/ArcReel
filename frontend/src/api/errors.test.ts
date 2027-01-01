@@ -27,7 +27,7 @@ describe("api/errors position formatting without currentScripts", () => {
       unit_id: "E2U03",
       episode: 2,
       item_id: "E2U03",
-      position: 3,
+      position: 7,
       mode: null,
       problems: [
         {

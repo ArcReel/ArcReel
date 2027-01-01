@@ -256,9 +256,7 @@ def _image_basis_matches_resource(
         return isinstance(asset_id, str) and normalize_asset_name(asset_id) == normalize_asset_name(resource_id)
     if resource_type == "grids":
         return inputs.get("group_id") == resource_id
-    if basis_kind == "artifact-visual/storyboard-image":
-        return inputs.get("resource_id") == resource_id
-    if basis_kind == "artifact-visual/stale-grid-member":
+    if basis_kind in {"artifact-visual/storyboard-image", "artifact-visual/stale-grid-member"}:
         return inputs.get("resource_id") == resource_id
     cell = inputs.get("cell")
     return isinstance(cell, Mapping) and cell.get("resource_id") == resource_id

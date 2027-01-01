@@ -97,7 +97,7 @@ export function RenameProjectDialog({ project, operation, onStart, onFinish, onC
         <DialogBody>
           <form id={formId} className="flex flex-col gap-2" onSubmit={(event) => void submit(event)}>
             <Label htmlFor={inputId}>{t("dashboard:lobby_rename_label")}</Label>
-            <Input id={inputId} value={title} onChange={(event) => setTitle(event.target.value)} />
+            <Input id={inputId} disabled={submitting} value={title} onChange={(event) => setTitle(event.target.value)} />
             {error && (
               <p role="alert" className="text-sm text-destructive">
                 {error}

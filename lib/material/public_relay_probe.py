@@ -159,15 +159,7 @@ async def probe_public_base_url(
                     http_client=http_client,
                     max_bytes=PING_MAX_BODY_BYTES,
                 )
-        except TimeoutError as exc:
-            return PublicBaseUrlProbeResult(
-                success=False,
-                tested_url=ping_base,
-                error_kind="timeout",
-                error_code=type(exc).__name__,
-                error_message=redact_diagnostic_text(str(exc)),
-            )
-        except httpx2.TimeoutException as exc:
+        except (TimeoutError, httpx2.TimeoutException) as exc:
             return PublicBaseUrlProbeResult(
                 success=False,
                 tested_url=ping_base,
@@ -221,7 +213,7 @@ async def probe_public_base_url(
 
     try:
         payload = json.loads(body.decode("utf-8"))
-    except UnicodeDecodeError, ValueError, RecursionError:
+    except ValueError, RecursionError:
         return PublicBaseUrlProbeResult(
             success=False,
             tested_url=ping_base,

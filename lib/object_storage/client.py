@@ -223,11 +223,7 @@ class ObjectStorageClient:
 
     async def put_bytes(self, key: str, data: bytes, *, content_type: str | None = None) -> str:
         """写入对象，返回 ETag。"""
-        kwargs: dict[str, Any] = {"Key": key, "Body": data}
-        if content_type is not None:
-            kwargs["ContentType"] = content_type
-        output = await self._run("put_object", **kwargs)
-        return str((output or {}).get("ETag") or "")
+        return await run_storage_io(self.put_bytes_sync, key, data, content_type=content_type)
 
     def _get_bytes_sync(self, key: str) -> bytes:
         try:

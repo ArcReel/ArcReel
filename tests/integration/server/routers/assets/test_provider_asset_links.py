@@ -24,7 +24,7 @@ from mcp import Client, types
 from mcp.client.streamable_http import streamable_http_client
 from PIL import Image
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.artifacts import version_manager
 from lib.asset_library import importing, ingest, links
@@ -60,8 +60,8 @@ from server.services.currency import upload_finalize
 from server.services.project.provider_asset_import import import_provider_asset
 from server.services.runtime import CallerContext, Services
 from tests.auth_deps import AUTH_DEPENDENCIES
+from tests.factories import solid_image_bytes
 from tests.fakes import (
-    bind_session_factory,
     s3_client_error,
     use_object_storage_sdk,
     use_project_manager,
@@ -69,6 +69,7 @@ from tests.fakes import (
 )
 from tests.http_capture import capture_http, request_json
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
+from tests.integration.server.routers.remote_storage_support import upload_sheet as _upload_sheet
 
 VOLC_HOST = "https://ark.cn-beijing.volcengineapi.com/"
 SK = "TEST-CONTROLPLANE-SECRET-0003"
@@ -154,13 +155,6 @@ class ControlPlane:
 
 
 @pytest.fixture
-def sessions(db_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> async_sessionmaker[AsyncSession]:
-    factory = async_sessionmaker(db_engine, expire_on_commit=False)
-    bind_session_factory(monkeypatch, factory)
-    return factory
-
-
-@pytest.fixture
 def project(tmp_path: Path, monkeypatch) -> ProjectManager:
     pm = ProjectManager(tmp_path / "projects")
     pm.create_project("demo")
@@ -171,11 +165,11 @@ def project(tmp_path: Path, monkeypatch) -> ProjectManager:
 
 
 @pytest.fixture
-def api(sessions, project) -> Generator[TestClient]:
+def api(bound_db_factory, project) -> Generator[TestClient]:
     app = FastAPI()
 
     async def _session():
-        async with sessions() as session:
+        async with bound_db_factory() as session:
             yield session
 
     app.dependency_overrides[get_async_session] = _session
@@ -220,11 +214,12 @@ async def _configure(sessions: async_sessionmaker[AsyncSession], *, object_stora
         return account.id
 
 
-def _upload_sheet(api: TestClient, content: bytes) -> None:
-    resp = api.post(
-        "/api/v1/projects/demo/upload/character?name=Alice", files={"file": ("alice.png", content, "image/png")}
-    )
-    assert resp.status_code == 200, resp.text
+async def _configure_remote_storage(sessions: async_sessionmaker[AsyncSession]) -> int:
+    account_id = await _configure(sessions)
+    async with sessions() as session:
+        await SystemSettingRepository(session).set(MATERIAL_STORAGE_TARGET_SETTING, "object_storage")
+        await session.commit()
+    return account_id
 
 
 def _panel(api: TestClient) -> dict[str, Any]:
@@ -257,9 +252,9 @@ async def _run(sessions, control: ControlPlane, at: datetime) -> None:
         await ingest.run_once(sessions, now=at)
 
 
-async def test_upload_reaches_active_link_bound_to_the_frozen_version(api, sessions, bucket, caplog):
+async def test_upload_reaches_active_link_bound_to_the_frozen_version(api, bound_db_factory, bucket, caplog):
     """完整入库：中转上传 A 的内容 → CreateAsset → 处理中 → 可用；期间改选 B，结果仍归属 A。"""
-    account_id = await _configure(sessions)
+    account_id = await _configure(bound_db_factory)
     image_a = solid_png_bytes((200, 10, 10), size=(400, 400))
     image_b = solid_png_bytes((10, 200, 10), size=(400, 400))
     _upload_sheet(api, image_a)
@@ -280,7 +275,7 @@ async def test_upload_reaches_active_link_bound_to_the_frozen_version(api, sessi
         asset_status=[{"Status": "Processing"}, {"Status": "Active", "Name": "x", "AssetType": "Image"}]
     )
     t0 = utc_now()
-    await _run(sessions, control, t0)
+    await _run(bound_db_factory, control, t0)
 
     assert list(bucket["objects"].values()) == [image_a]
     (relay_key, expires) = bucket["presigned"][0]
@@ -294,20 +289,20 @@ async def test_upload_reaches_active_link_bound_to_the_frozen_version(api, sessi
     assert create[0]["URL"].startswith(f"https://relay-bucket.tos.example/{relay_key}")
     assert create[0]["Name"].startswith("Alice-arc-")
     assert control.actions("CreateAssetGroup")[0]["GroupType"] == "AIGC"
-    link = await _link(sessions, job["id"])
+    link = await _link(bound_db_factory, job["id"])
     assert (link.state, link.provider_asset_id) == ("processing", "asset-20261103-a")
 
-    await _run(sessions, control, t0 + timedelta(minutes=1))
-    assert (await _link(sessions, job["id"])).state == "processing"
+    await _run(bound_db_factory, control, t0 + timedelta(minutes=1))
+    assert (await _link(bound_db_factory, job["id"])).state == "processing"
     assert bucket["delete_calls"] == []
 
-    await _run(sessions, control, t0 + timedelta(minutes=10))
-    link = await _link(sessions, job["id"])
+    await _run(bound_db_factory, control, t0 + timedelta(minutes=10))
+    link = await _link(bound_db_factory, job["id"])
     assert link.state == "active"
     assert link.selected is True
     assert bucket["delete_calls"] == []
 
-    async with sessions() as session:
+    async with bound_db_factory() as session:
         account = await AssetLibraryRepository(session).get_account(account_id)
         assert account is not None
         scope = account_scope(account)
@@ -325,10 +320,10 @@ async def test_upload_reaches_active_link_bound_to_the_frozen_version(api, sessi
     assert (shown["id"], shown["state"], shown["usable"]) == (job["id"], "active", True)
     assert shown["provider_asset_id"] == "asset-20261103-a"
 
-    await _run(sessions, control, t0 + timedelta(hours=2))
+    await _run(bound_db_factory, control, t0 + timedelta(hours=2))
     assert bucket["delete_calls"] == [relay_key]
     assert bucket["objects"] == {}
-    [relay] = await _relays(sessions)
+    [relay] = await _relays(bound_db_factory)
     assert relay.state == "deleted"
     assert _panel(api)["content_version"]["id"] == version_a["id"]
     assert "X-Amz-Signature" not in caplog.text
@@ -336,13 +331,9 @@ async def test_upload_reaches_active_link_bound_to_the_frozen_version(api, sessi
     assert SK not in caplog.text
 
 
-async def test_formal_object_is_presigned_directly_and_never_swept_as_relay(api, sessions, bucket, monkeypatch):
+async def test_formal_object_is_presigned_directly_and_never_swept_as_relay(api, bound_db_factory, bucket):
     """远端保存的正式图片入库时直接为固定内容版本签发地址：不写中转副本，中转清理也不会删除它。"""
-    bind_session_factory(monkeypatch, sessions)
-    account_id = await _configure(sessions)
-    async with sessions() as session:
-        await SystemSettingRepository(session).set(MATERIAL_STORAGE_TARGET_SETTING, "object_storage")
-        await session.commit()
+    account_id = await _configure_remote_storage(bound_db_factory)
     _upload_sheet(api, solid_png_bytes((30, 60, 90), size=(400, 400)))
     [(_bucket, formal_key)] = list(bucket["objects"])
     assert formal_key.startswith("arcreel-materials/")
@@ -350,17 +341,17 @@ async def test_formal_object_is_presigned_directly_and_never_swept_as_relay(api,
     job = _start_upload(api, account_id)
     control = ControlPlane(asset_status=[{"Status": "Active", "Name": "x", "AssetType": "Image"}])
     t0 = utc_now()
-    await _run(sessions, control, t0)
+    await _run(bound_db_factory, control, t0)
     assert [key for key, _expires in bucket["presigned"]] == [formal_key]
     assert control.actions("CreateAsset")[0]["URL"].startswith(f"https://relay-bucket.tos.example/{formal_key}")
-    assert await _relays(sessions) == []
+    assert await _relays(bound_db_factory) == []
 
-    await _run(sessions, control, t0 + timedelta(minutes=10))
-    await _run(sessions, control, t0 + timedelta(hours=30))
-    assert (await _link(sessions, job["id"])).state == "active"
+    await _run(bound_db_factory, control, t0 + timedelta(minutes=10))
+    await _run(bound_db_factory, control, t0 + timedelta(hours=30))
+    assert (await _link(bound_db_factory, job["id"])).state == "active"
     assert bucket["delete_calls"] == []
     assert list(bucket["objects"]) == [("relay-bucket", formal_key)]
-    assert await _holders(sessions) == {("demo", "active")}
+    assert await _holders(bound_db_factory) == {("demo", "active")}
 
 
 async def _holders(sessions) -> set[tuple[str, str]]:
@@ -370,29 +361,25 @@ async def _holders(sessions) -> set[tuple[str, str]]:
 
 @pytest.mark.parametrize("departure", [False, True])
 async def test_processing_ingest_keeps_its_signed_formal_object_after_the_source_is_purged(
-    api, sessions, bucket, monkeypatch, departure
+    api, bound_db_factory, bucket, departure
 ):
     """入库任务处理中，来源资产被删除并彻底清除：签名的正式对象由入库任务的引用保留到地址过期之后，再统一回收。"""
-    bind_session_factory(monkeypatch, sessions)
-    account_id = await _configure(sessions)
-    async with sessions() as session:
-        await SystemSettingRepository(session).set(MATERIAL_STORAGE_TARGET_SETTING, "object_storage")
-        await session.commit()
+    account_id = await _configure_remote_storage(bound_db_factory)
     _upload_sheet(api, solid_png_bytes((60, 160, 200), size=(400, 400)))
     [(_bucket, formal_key)] = list(bucket["objects"])
     job = _start_upload(api, account_id)
     control = ControlPlane()
     t0 = utc_now()
-    await _run(sessions, control, t0)
-    assert (await _link(sessions, job["id"])).state == "processing"
-    assert await _holders(sessions) == {("demo", "active"), (ingest.ingest_holder(job["id"]), "active")}
+    await _run(bound_db_factory, control, t0)
+    assert (await _link(bound_db_factory, job["id"])).state == "processing"
+    assert await _holders(bound_db_factory) == {("demo", "active"), (ingest.ingest_holder(job["id"]), "active")}
 
     assert api.delete("/api/v1/projects/demo/characters/Alice").status_code == 200
     [record] = api.get("/api/v1/projects/demo/trash").json()["records"]
     assert api.delete(f"/api/v1/projects/demo/trash/{record['id']}").status_code == 200
-    await _run(sessions, control, t0 + timedelta(hours=24))
-    assert (await _link(sessions, job["id"])).state == "processing"
-    assert await _holders(sessions) == {(ingest.ingest_holder(job["id"]), "active")}
+    await _run(bound_db_factory, control, t0 + timedelta(hours=24))
+    assert (await _link(bound_db_factory, job["id"])).state == "processing"
+    assert await _holders(bound_db_factory) == {(ingest.ingest_holder(job["id"]), "active")}
     assert bucket["delete_calls"] == []
     assert list(bucket["objects"]) == [("relay-bucket", formal_key)]
 
@@ -402,27 +389,23 @@ async def test_processing_ingest_keeps_its_signed_formal_object_after_the_source
         response = api.delete("/api/v1/object-storage/connection")
         assert response.status_code == 200, response.text
         assert response.json()["cleanup_failures"] == {}
-        assert await _holders(sessions) == set()
-        assert (await _link(sessions, job["id"])).state == "failed"
+        assert await _holders(bound_db_factory) == set()
+        assert (await _link(bound_db_factory, job["id"])).state == "failed"
         assert bucket["objects"] == {}
         assert bucket["delete_calls"] == [formal_key]
         return
 
-    await _run(sessions, control, t0 + ingest.RELAY_URL_TTL + timedelta(hours=1, minutes=1))
-    assert await _holders(sessions) == set()
+    await _run(bound_db_factory, control, t0 + ingest.RELAY_URL_TTL + timedelta(hours=1, minutes=1))
+    assert await _holders(bound_db_factory) == set()
     assert bucket["delete_calls"] == [formal_key]
     assert list(bucket["objects"]) == []
 
 
 async def test_relay_read_of_a_remote_version_is_not_evicted_between_fetch_and_read(
-    api, sessions, bucket, project, monkeypatch
+    api, bound_db_factory, bucket, project, monkeypatch
 ):
     """远端图片回落中转上传时，取回工作文件到读出字节之间登记使用，同时发生的缓存清理跳过它，入库照常提交。"""
-    bind_session_factory(monkeypatch, sessions)
-    account_id = await _configure(sessions)
-    async with sessions() as session:
-        await SystemSettingRepository(session).set(MATERIAL_STORAGE_TARGET_SETTING, "object_storage")
-        await session.commit()
+    account_id = await _configure_remote_storage(bound_db_factory)
     _upload_sheet(api, solid_png_bytes((90, 30, 60), size=(400, 400)))
 
     fetch = ingest.ensure_content_version_file
@@ -430,7 +413,9 @@ async def test_relay_read_of_a_remote_version_is_not_evicted_between_fetch_and_r
 
     async def _fetch_then_cleanup(*args: Any, **kwargs: Any) -> Path:
         path = await fetch(*args, **kwargs)
-        cleanups.append(await cleanup_work_cache(project.projects_dir, min_idle=timedelta(0), session_factory=sessions))
+        cleanups.append(
+            await cleanup_work_cache(project.projects_dir, min_idle=timedelta(0), session_factory=bound_db_factory)
+        )
         return path
 
     issue = ingest.issue_external_image_url
@@ -442,18 +427,18 @@ async def test_relay_read_of_a_remote_version_is_not_evicted_between_fetch_and_r
     monkeypatch.setattr(ingest, "issue_external_image_url", _issue_without_formal_locator)
     monkeypatch.setattr(ingest, "ensure_content_version_file", _fetch_then_cleanup)
     job = _start_upload(api, account_id)
-    await _run(sessions, ControlPlane(), utc_now())
+    await _run(bound_db_factory, ControlPlane(), utc_now())
 
     [cleanup] = cleanups
     assert cleanup.kept_in_use == 1
-    link = await _link(sessions, job["id"])
+    link = await _link(bound_db_factory, job["id"])
     assert (link.state, link.error_code) == ("processing", None)
-    [relay] = await _relays(sessions)
+    [relay] = await _relays(bound_db_factory)
     assert relay.object_key.startswith("arcreel-relay/")
 
 
-async def test_unlink_releases_only_the_relation_and_late_result_does_not_restore_it(api, sessions, bucket):
-    account_id = await _configure(sessions)
+async def test_unlink_releases_only_the_relation_and_late_result_does_not_restore_it(api, bound_db_factory, bucket):
+    account_id = await _configure(bound_db_factory)
     _upload_sheet(api, solid_png_bytes((1, 2, 3), size=(400, 400)))
     job = _start_upload(api, account_id)
 
@@ -462,12 +447,12 @@ async def test_unlink_releases_only_the_relation_and_late_result_does_not_restor
 
     control = ControlPlane(asset_status=[{"Status": "Active"}])
     t0 = utc_now()
-    await _run(sessions, control, t0)
+    await _run(bound_db_factory, control, t0)
     assert api.delete(f"{LINKS}/{job['id']}").status_code == 204
     assert _panel(api)["links"] == []
 
-    await _run(sessions, control, t0 + timedelta(minutes=1))
-    link = await _link(sessions, job["id"])
+    await _run(bound_db_factory, control, t0 + timedelta(minutes=1))
+    link = await _link(bound_db_factory, job["id"])
     assert (link.state, link.selected) == ("active", False)
     assert _panel(api)["links"] == []
     assert control.actions("DeleteAsset") == []
@@ -477,48 +462,50 @@ async def test_unlink_releases_only_the_relation_and_late_result_does_not_restor
     assert again["id"] != job["id"]
 
 
-async def test_pending_upload_reads_the_content_version_after_its_resource_is_renamed(api, sessions, bucket, project):
+async def test_pending_upload_reads_the_content_version_after_its_resource_is_renamed(
+    api, bound_db_factory, bucket, project
+):
     """入库在途时资源改名：快照随版本历史移到新路径，任务按内容版本身份读到原内容，不判为内容不可用。"""
-    account_id = await _configure(sessions)
+    account_id = await _configure(bound_db_factory)
     image = solid_png_bytes((40, 80, 120), size=(400, 400))
     _upload_sheet(api, image)
     job = _start_upload(api, account_id)
-    frozen = (await _link(sessions, job["id"])).locator_path
+    frozen = (await _link(bound_db_factory, job["id"])).locator_path
 
     vm = version_manager.VersionManager(project.get_project_path("demo"))
     assert vm.rename_resource("characters", "Alice", "Alicia") == 1
     assert not (project.get_project_path("demo") / frozen).exists()
 
     control = ControlPlane(asset_status=[{"Status": "Active"}])
-    await _run(sessions, control, utc_now())
-    link = await _link(sessions, job["id"])
+    await _run(bound_db_factory, control, utc_now())
+    link = await _link(bound_db_factory, job["id"])
     assert (link.state, link.error_code) == ("processing", None)
     assert list(bucket["objects"].values()) == [image]
 
 
-async def test_unlinked_before_submit_never_reaches_the_provider(api, sessions, bucket):
-    account_id = await _configure(sessions)
+async def test_unlinked_before_submit_never_reaches_the_provider(api, bound_db_factory, bucket):
+    account_id = await _configure(bound_db_factory)
     _upload_sheet(api, solid_png_bytes((5, 5, 5), size=(400, 400)))
     job = _start_upload(api, account_id)
     api.delete(f"{LINKS}/{job['id']}")
 
     control = ControlPlane()
-    await _run(sessions, control, utc_now())
-    link = await _link(sessions, job["id"])
+    await _run(bound_db_factory, control, utc_now())
+    link = await _link(bound_db_factory, job["id"])
     assert (link.state, link.error_code) == ("failed", "unlinked_before_submit")
     assert control.calls == []
     assert bucket["objects"] == {}
 
 
-async def test_uncertain_submission_is_recovered_by_name_without_recreating(api, sessions, bucket):
-    account_id = await _configure(sessions)
+async def test_uncertain_submission_is_recovered_by_name_without_recreating(api, bound_db_factory, bucket):
+    account_id = await _configure(bound_db_factory)
     _upload_sheet(api, solid_png_bytes((9, 9, 9), size=(400, 400)))
     job = _start_upload(api, account_id)
 
     control = ControlPlane(create_error=httpx2.ReadTimeout("timed out"))
     t0 = utc_now()
-    await _run(sessions, control, t0)
-    link = await _link(sessions, job["id"])
+    await _run(bound_db_factory, control, t0)
+    link = await _link(bound_db_factory, job["id"])
     assert (link.state, link.provider_asset_id, link.error_code) == ("uncertain", None, "request_network")
     assert link.selected is True
     panel = _panel(api)["links"][0]
@@ -529,19 +516,46 @@ async def test_uncertain_submission_is_recovered_by_name_without_recreating(api,
         {"Id": "asset-other", "Name": f"{link.submit_name}-copy", "Status": "Active"},
     ]
     control.asset_status = [{"Status": "Active"}]
-    await _run(sessions, control, t0 + timedelta(minutes=1))
-    await _run(sessions, control, t0 + timedelta(minutes=2))
-    link = await _link(sessions, job["id"])
+    await _run(bound_db_factory, control, t0 + timedelta(minutes=1))
+    await _run(bound_db_factory, control, t0 + timedelta(minutes=2))
+    link = await _link(bound_db_factory, job["id"])
     assert (link.state, link.provider_asset_id) == ("active", "asset-recovered")
     assert len(control.actions("CreateAsset")) == 1
     assert control.actions("ListAssets")[0]["Filter"]["GroupIds"] == ["group-arcreel"]
 
 
-async def test_interrupted_submission_is_treated_as_uncertain_after_restart(api, sessions, bucket):
-    account_id = await _configure(sessions)
+async def test_submission_survives_failed_commit_without_restart(api, bound_db_factory, bucket, monkeypatch):
+    account_id = await _configure(bound_db_factory)
+    _upload_sheet(api, solid_png_bytes((9, 9, 9), size=(400, 400)))
+    job = _start_upload(api, account_id)
+    control = ControlPlane()
+    original_commit = AsyncSession.commit
+    failed = False
+
+    async def fail_first_commit_after_creation(session):
+        nonlocal failed
+        if control.actions("CreateAsset") and not failed:
+            failed = True
+            raise OSError("temporary database error")
+        await original_commit(session)
+
+    monkeypatch.setattr(AsyncSession, "commit", fail_first_commit_after_creation)
+    t0 = utc_now()
+    await _run(bound_db_factory, control, t0)
+    link = await _link(bound_db_factory, job["id"])
+    assert failed
+    assert link.state == "uncertain"
+    control.listed_assets = [{"Id": "asset-recovered", "Name": link.submit_name, "Status": "Processing"}]
+    await _run(bound_db_factory, control, t0 + timedelta(minutes=1))
+    assert (await _link(bound_db_factory, job["id"])).provider_asset_id == "asset-recovered"
+    assert len(control.actions("CreateAsset")) == 1
+
+
+async def test_interrupted_submission_is_treated_as_uncertain_after_restart(api, bound_db_factory, bucket):
+    account_id = await _configure(bound_db_factory)
     _upload_sheet(api, solid_png_bytes((7, 7, 7), size=(400, 400)))
     job = _start_upload(api, account_id)
-    async with sessions() as session:
+    async with bound_db_factory() as session:
         link = await session.get(ProviderAssetLink, job["id"])
         assert link is not None
         link.state = "submitting"
@@ -549,8 +563,8 @@ async def test_interrupted_submission_is_treated_as_uncertain_after_restart(api,
         link.next_check_at = None
         await session.commit()
 
-    assert await ingest.recover_interrupted(sessions) == 1
-    assert (await _link(sessions, job["id"])).state == "uncertain"
+    assert await ingest.recover_interrupted(bound_db_factory) == 1
+    assert (await _link(bound_db_factory, job["id"])).state == "uncertain"
 
 
 ACCOUNTS = "/api/v1/asset-library/accounts"
@@ -578,10 +592,12 @@ async def _bound_scope(sessions, credential_id: int):
         )
 
 
-async def test_reconfirmed_binding_after_key_change_does_not_select_the_old_accounts_asset(api, sessions, bucket):
+async def test_reconfirmed_binding_after_key_change_does_not_select_the_old_accounts_asset(
+    api, bound_db_factory, bucket
+):
     """账号记录换成另一个云账号的 Key 并重新确认绑定后，旧账号的素材 ID 不再被选中；旧关联保留原范围。"""
-    account_id = await _configure(sessions)
-    async with sessions() as session:
+    account_id = await _configure(bound_db_factory)
+    async with bound_db_factory() as session:
         credential = await CredentialRepository(session).create(provider="ark", name="TEST-ark", api_key=INFERENCE_KEY)
         await session.commit()
     binding = f"/api/v1/asset-library/bindings/builtin/{credential.id}"
@@ -589,20 +605,20 @@ async def test_reconfirmed_binding_after_key_change_does_not_select_the_old_acco
     _upload_sheet(api, solid_png_bytes((40, 50, 60), size=(400, 400)))
     content_version_id = _panel(api)["content_version"]["id"]
     job = _start_upload(api, account_id)
-    await _run(sessions, ControlPlane(asset_status=[{"Status": "Active"}]), utc_now())
-    await _run(sessions, ControlPlane(asset_status=[{"Status": "Active"}]), utc_now() + timedelta(minutes=1))
-    old = await _link(sessions, job["id"])
+    await _run(bound_db_factory, ControlPlane(asset_status=[{"Status": "Active"}]), utc_now())
+    await _run(bound_db_factory, ControlPlane(asset_status=[{"Status": "Active"}]), utc_now() + timedelta(minutes=1))
+    old = await _link(bound_db_factory, job["id"])
     assert old.state == "active"
-    scope_a = await _bound_scope(sessions, credential.id)
+    scope_a = await _bound_scope(bound_db_factory, credential.id)
     assert scope_a is not None
 
     _switch_account_key(api, account_id)
-    assert await _bound_scope(sessions, credential.id) is None
+    assert await _bound_scope(bound_db_factory, credential.id) is None
     assert api.put(binding, json={"account_id": account_id}).status_code == 200
-    scope_b = await _bound_scope(sessions, credential.id)
+    scope_b = await _bound_scope(bound_db_factory, credential.id)
     assert scope_b is not None
     assert scope_b.account_id == account_id
-    async with sessions() as session:
+    async with bound_db_factory() as session:
         assert (
             await selected_link(session, project_name="demo", content_version_id=content_version_id, scope=scope_b)
             is None
@@ -620,32 +636,32 @@ async def test_reconfirmed_binding_after_key_change_does_not_select_the_old_acco
     assert again["id"] != job["id"]
 
 
-async def test_tasks_submitted_under_the_old_key_are_not_advanced_with_the_new_key(api, sessions, bucket):
+async def test_tasks_submitted_under_the_old_key_are_not_advanced_with_the_new_key(api, bound_db_factory, bucket):
     """处理中与待提交的任务都不能用换过的 Key 推进：不建素材、不查询，也不把新账号的结果写进旧关联。"""
-    account_id = await _configure(sessions)
+    account_id = await _configure(bound_db_factory)
     _upload_sheet(api, solid_png_bytes((70, 80, 90), size=(400, 400)))
     processing = _start_upload(api, account_id)
     t0 = utc_now()
-    await _run(sessions, ControlPlane(), t0)
-    assert (await _link(sessions, processing["id"])).state == "processing"
+    await _run(bound_db_factory, ControlPlane(), t0)
+    assert (await _link(bound_db_factory, processing["id"])).state == "processing"
     _upload_sheet(api, solid_png_bytes((90, 80, 70), size=(400, 400)))
     pending = _start_upload(api, account_id)
     relays_before = len(bucket["objects"])
 
     _switch_account_key(api, account_id)
     control = ControlPlane(asset_status=[{"Status": "Active"}])
-    await _run(sessions, control, t0 + timedelta(minutes=10))
+    await _run(bound_db_factory, control, t0 + timedelta(minutes=10))
 
     assert control.calls == []
     assert len(bucket["objects"]) == relays_before
-    failed = await _link(sessions, pending["id"])
+    failed = await _link(bound_db_factory, pending["id"])
     assert (failed.state, failed.error_code) == ("failed", "account_scope_changed")
-    stalled = await _link(sessions, processing["id"])
+    stalled = await _link(bound_db_factory, processing["id"])
     assert (stalled.state, stalled.check_error, stalled.next_check_at) == ("processing", "account_unavailable", None)
 
 
-async def test_provider_rejection_keeps_reason_and_relay_is_cleaned_with_retry(api, sessions, bucket):
-    account_id = await _configure(sessions)
+async def test_provider_rejection_keeps_reason_and_relay_is_cleaned_with_retry(api, bound_db_factory, bucket):
+    account_id = await _configure(bound_db_factory)
     _upload_sheet(api, solid_png_bytes((50, 60, 70), size=(400, 400)))
     _start_upload(api, account_id)
     control = ControlPlane(
@@ -657,46 +673,46 @@ async def test_provider_rejection_keeps_reason_and_relay_is_cleaned_with_retry(a
         ]
     )
     t0 = utc_now()
-    await _run(sessions, control, t0)
-    await _run(sessions, control, t0 + timedelta(minutes=1))
+    await _run(bound_db_factory, control, t0)
+    await _run(bound_db_factory, control, t0 + timedelta(minutes=1))
     [shown] = _panel(api)["links"]
     assert (shown["state"], shown["usable"]) == ("failed", False)
     assert shown["error_code"] == "InputImageSensitiveContentDetected"
     assert shown["error_message"] == "image rejected"
 
     bucket["fail_delete"] = True
-    await _run(sessions, control, t0 + timedelta(hours=2))
-    [relay] = await _relays(sessions)
+    await _run(bound_db_factory, control, t0 + timedelta(hours=2))
+    [relay] = await _relays(bound_db_factory)
     assert (relay.state, relay.last_error, relay.delete_attempts) == ("retained", "provider:InternalError", 1)
-    await _run(sessions, control, t0 + timedelta(hours=2, minutes=1))
+    await _run(bound_db_factory, control, t0 + timedelta(hours=2, minutes=1))
     assert len(bucket["delete_calls"]) == 1
-    async with sessions() as session:
+    async with bound_db_factory() as session:
         stored = await session.get(RelayObject, relay.id)
         assert stored is not None
         stored.delete_attempts = 100
         stored.next_attempt_at = t0 + timedelta(hours=2)
         await session.commit()
-    await _run(sessions, control, t0 + timedelta(hours=2, minutes=2))
-    [relay] = await _relays(sessions)
+    await _run(bound_db_factory, control, t0 + timedelta(hours=2, minutes=2))
+    [relay] = await _relays(bound_db_factory)
     assert relay.delete_attempts == 101
     assert relay.next_attempt_at is not None
     assert ingest._aware(relay.next_attempt_at) == t0 + timedelta(hours=8, minutes=2)
     bucket["fail_delete"] = False
-    await _run(sessions, control, t0 + timedelta(hours=9))
-    [relay] = await _relays(sessions)
+    await _run(bound_db_factory, control, t0 + timedelta(hours=9))
+    [relay] = await _relays(bound_db_factory)
     assert relay.state == "deleted"
     assert bucket["objects"] == {}
 
 
-async def test_definite_create_failure_and_relay_upload_failure(api, sessions, bucket):
-    account_id = await _configure(sessions)
+async def test_definite_create_failure_and_relay_upload_failure(api, bound_db_factory, bucket):
+    account_id = await _configure(bound_db_factory)
     _upload_sheet(api, solid_png_bytes((1, 1, 1), size=(400, 400)))
     job = _start_upload(api, account_id)
 
     bucket["fail_put"] = True
     control = ControlPlane()
-    await _run(sessions, control, utc_now())
-    link = await _link(sessions, job["id"])
+    await _run(bound_db_factory, control, utc_now())
+    link = await _link(bound_db_factory, job["id"])
     assert (link.state, link.error_code) == ("failed", "relay_upload_failed")
     assert control.actions("CreateAsset") == []
 
@@ -704,14 +720,14 @@ async def test_definite_create_failure_and_relay_upload_failure(api, sessions, b
     bucket["fail_put"] = False
     retry = _start_upload(api, account_id)
     control = ControlPlane(create_error={"Code": "InvalidParameter", "Message": "bad url"})
-    await _run(sessions, control, utc_now())
-    link = await _link(sessions, retry["id"])
+    await _run(bound_db_factory, control, utc_now())
+    link = await _link(bound_db_factory, retry["id"])
     assert (link.state, link.error_code, link.provider_asset_id) == ("failed", "InvalidParameter", None)
 
 
-async def test_concurrent_upload_of_the_same_version_is_a_conflict(api, sessions, bucket, monkeypatch):
+async def test_concurrent_upload_of_the_same_version_is_a_conflict(api, bound_db_factory, bucket, monkeypatch):
     """先查后写之间另一请求已选定同一范围：唯一索引拦下的写入报 409，不是服务器错误。"""
-    account_id = await _configure(sessions)
+    account_id = await _configure(bound_db_factory)
     _upload_sheet(api, solid_png_bytes((3, 3, 3), size=(400, 400)))
     first = _start_upload(api, account_id)
 
@@ -725,29 +741,29 @@ async def test_concurrent_upload_of_the_same_version_is_a_conflict(api, sessions
     assert [link["id"] for link in _panel(api)["links"]] == [first["id"]]
 
 
-async def test_connection_change_reports_and_fails_ingest_before_upload_starts(api, sessions, bucket):
-    account_id = await _configure(sessions)
+async def test_connection_change_reports_and_fails_ingest_before_upload_starts(api, bound_db_factory, bucket):
+    account_id = await _configure(bound_db_factory)
     _upload_sheet(api, solid_png_bytes((3, 3, 3), size=(400, 400)))
     version = _panel(api)["content_version"]
     job = _start_upload(api, account_id)
     assert api.get("/api/v1/object-storage/connection").json()["pending_ingest_tasks"] == 1
     response = api.delete("/api/v1/object-storage/connection?delete_remote_objects=false")
     assert response.status_code == 200, response.text
-    failed = await _link(sessions, job["id"])
+    failed = await _link(bound_db_factory, job["id"])
     assert (failed.state, failed.error_code, failed.next_check_at) == ("failed", "object_storage_changed", None)
     assert _panel(api)["content_version"] == version
     assert bucket["objects"] == {}
     assert bucket["delete_calls"] == []
 
 
-async def test_connection_change_clears_relay_and_fails_processing_ingest(api, sessions, bucket):
-    account_id = await _configure(sessions)
+async def test_connection_change_clears_relay_and_fails_processing_ingest(api, bound_db_factory, bucket):
+    account_id = await _configure(bound_db_factory)
     _upload_sheet(api, solid_png_bytes((3, 3, 3), size=(400, 400)))
     job = _start_upload(api, account_id)
     control = ControlPlane()
     t0 = utc_now()
-    await _run(sessions, control, t0)
-    assert (await _link(sessions, job["id"])).state == "processing"
+    await _run(bound_db_factory, control, t0)
+    assert (await _link(bound_db_factory, job["id"])).state == "processing"
     assert api.get("/api/v1/object-storage/connection").json()["pending_ingest_tasks"] == 1
     changed = api.put(
         "/api/v1/object-storage/connection",
@@ -761,23 +777,23 @@ async def test_connection_change_clears_relay_and_fails_processing_ingest(api, s
         },
     )
     assert changed.status_code == 200, changed.text
-    assert await _relays(sessions) == []
-    failed = await _link(sessions, job["id"])
+    assert await _relays(bound_db_factory) == []
+    failed = await _link(bound_db_factory, job["id"])
     assert (failed.state, failed.error_code, failed.next_check_at) == ("failed", "object_storage_changed", None)
     assert bucket["objects"] == {}
     assert len(bucket["delete_calls"]) == 1
-    await _run(sessions, control, t0 + timedelta(hours=2))
-    assert (await _link(sessions, job["id"])).state == "failed"
+    await _run(bound_db_factory, control, t0 + timedelta(hours=2))
+    assert (await _link(bound_db_factory, job["id"])).state == "failed"
     assert api.get("/api/v1/object-storage/connection").json()["pending_ingest_tasks"] == 0
     assert _panel(api)["content_version"] is not None
 
 
-async def test_late_provider_poll_cannot_revive_ingest_failed_by_connection_disposal(api, sessions, bucket):
-    account_id = await _configure(sessions)
+async def test_late_provider_poll_cannot_revive_ingest_failed_by_connection_disposal(api, bound_db_factory, bucket):
+    account_id = await _configure(bound_db_factory)
     _upload_sheet(api, solid_png_bytes((3, 3, 3), size=(400, 400)))
     job = _start_upload(api, account_id)
     t0 = utc_now()
-    await _run(sessions, ControlPlane(), t0)
+    await _run(bound_db_factory, ControlPlane(), t0)
     entered, release = asyncio.Event(), asyncio.Event()
     control = ControlPlane(asset_status=[{"Status": "Active"}])
 
@@ -789,7 +805,7 @@ async def test_late_provider_poll_cannot_revive_ingest_failed_by_connection_disp
 
     with capture_http() as router:
         router.post(VOLC_HOST).mock(side_effect=paused_poll)
-        polling = asyncio.create_task(ingest.run_once(sessions, now=t0 + timedelta(minutes=1)))
+        polling = asyncio.create_task(ingest.run_once(bound_db_factory, now=t0 + timedelta(minutes=1)))
         try:
             await asyncio.wait_for(entered.wait(), 10)
             async with httpx2.AsyncClient(
@@ -800,13 +816,15 @@ async def test_late_provider_poll_cannot_revive_ingest_failed_by_connection_disp
         finally:
             release.set()
         await asyncio.wait_for(polling, 10)
-    link = await _link(sessions, job["id"])
+    link = await _link(bound_db_factory, job["id"])
     assert (link.state, link.error_code, link.next_check_at) == ("failed", "object_storage_changed", None)
     assert bucket["objects"] == {}
 
 
-async def test_connection_disposal_waits_for_relay_upload_and_clears_its_records(api, sessions, bucket, monkeypatch):
-    account_id = await _configure(sessions)
+async def test_connection_disposal_waits_for_relay_upload_and_clears_its_records(
+    api, bound_db_factory, bucket, monkeypatch
+):
+    account_id = await _configure(bound_db_factory)
     _upload_sheet(api, solid_png_bytes((3, 3, 3), size=(400, 400)))
     job = _start_upload(api, account_id)
     entered, trying, acquired = asyncio.Event(), asyncio.Event(), asyncio.Event()
@@ -833,7 +851,7 @@ async def test_connection_disposal_waits_for_relay_upload_and_clears_its_records
         acquired.set()
         return result
 
-    uploading = asyncio.create_task(_run(sessions, ControlPlane(), utc_now()))
+    uploading = asyncio.create_task(_run(bound_db_factory, ControlPlane(), utc_now()))
     async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=api.app), base_url="http://test") as client:
         try:
             await asyncio.wait_for(entered.wait(), 10)
@@ -846,13 +864,13 @@ async def test_connection_disposal_waits_for_relay_upload_and_clears_its_records
         response = await asyncio.wait_for(deleting, 10)
         await asyncio.wait_for(uploading, 10)
     assert response.status_code == 200, response.text
-    assert await _relays(sessions) == []
+    assert await _relays(bound_db_factory) == []
     assert bucket["objects"] == {}
-    assert (await _link(sessions, job["id"])).state == "failed"
+    assert (await _link(bound_db_factory, job["id"])).state == "failed"
 
 
-async def test_upload_requires_an_image_and_object_storage(api, sessions, bucket):
-    account_id = await _configure(sessions, object_storage=False)
+async def test_upload_requires_an_image_and_object_storage(api, bound_db_factory, bucket):
+    account_id = await _configure(bound_db_factory, object_storage=False)
     body = {"resource_type": "characters", "resource_id": "Alice", "account_id": account_id}
     assert _panel(api)["content_version"] is None
     resp = api.post(LINKS, json=body, headers={"Accept-Language": "zh"})
@@ -912,7 +930,7 @@ async def _all_links(sessions) -> list[ProviderAssetLink]:
 
 
 async def test_import_saves_provider_image_as_uploaded_version_with_active_link(
-    api, sessions, project, public_dns, caplog, monkeypatch
+    api, bound_db_factory, project, public_dns, caplog, monkeypatch
 ):
     """导入闭环：取回素材原图保存为成品新版本，关联属于这个版本且可用；切回旧版本不继承关联。"""
     httpx_logger = logging.getLogger("httpx2")
@@ -924,7 +942,7 @@ async def test_import_saves_provider_image_as_uploaded_version_with_active_link(
     root_logger.handlers[:] = saved_handlers
     root_logger.setLevel(saved_level)
     caplog.set_level(logging.INFO)
-    account_id = await _configure(sessions, object_storage=False)
+    account_id = await _configure(bound_db_factory, object_storage=False)
     image_a = solid_png_bytes((200, 10, 10), size=(400, 400))
     buffer = BytesIO()
     Image.new("RGB", (900, 900), (10, 10, 200)).save(buffer, format="PNG", compress_level=0)
@@ -956,9 +974,9 @@ async def test_import_saves_provider_image_as_uploaded_version_with_active_link(
     assert (link["state"], link["usable"], link["provider_asset_id"]) == ("active", True, "asset-20261103-b")
     assert (link["site"], link["region"], link["provider_project_name"]) == ("volcengine", "cn-beijing", "film")
     assert link["content_version_id"] == body["content_version"]["id"]
-    stored = await _link(sessions, link["id"])
+    stored = await _link(bound_db_factory, link["id"])
     assert (stored.origin, stored.next_check_at) == ("import", None)
-    async with sessions() as session:
+    async with bound_db_factory() as session:
         account = await AssetLibraryRepository(session).get_account(account_id)
         assert account is not None
         found = await selected_link(
@@ -996,6 +1014,14 @@ def _fail_after_link(monkeypatch) -> None:
 @pytest.mark.parametrize(
     ("status", "download", "status_code", "detail", "downloaded"),
     [
+        pytest.param(
+            _active_image(),
+            httpx2.Response(200, content=solid_image_bytes("JPEG", (0, 0, 255), size=(64, 64))[:-12]),
+            422,
+            "PNG",
+            True,
+            id="truncated-jpeg",
+        ),
         pytest.param(_active_image(Status="Processing"), None, 422, "还不可用", False, id="not-active"),
         pytest.param(_active_image(AssetType="Video"), None, 422, "只能选择图片", False, id="not-image"),
         pytest.param(_active_image(URL=None), None, 502, "无法取回", False, id="no-url"),
@@ -1014,10 +1040,10 @@ def _fail_after_link(monkeypatch) -> None:
     ],
 )
 async def test_import_that_cannot_get_real_content_is_refused(
-    api, sessions, public_dns, status, download, status_code, detail, downloaded
+    api, bound_db_factory, public_dns, status, download, status_code, detail, downloaded
 ):
     """取不回实际内容或素材不可用：拒绝导入，原选中版本不变，不留下关联。"""
-    account_id = await _configure(sessions, object_storage=False)
+    account_id = await _configure(bound_db_factory, object_storage=False)
     _upload_sheet(api, solid_png_bytes((1, 2, 3), size=(400, 400)))
     before = _versions(api)
 
@@ -1031,17 +1057,17 @@ async def test_import_that_cannot_get_real_content_is_refused(
     assert route.called is downloaded
     assert "TEST-SIGNATURE" not in resp.text
     assert _versions(api) == before
-    assert await _all_links(sessions) == []
+    assert await _all_links(bound_db_factory) == []
 
 
-async def test_import_refuses_a_hostname_that_resolves_to_a_private_address(api, sessions, monkeypatch):
+async def test_import_refuses_a_hostname_that_resolves_to_a_private_address(api, bound_db_factory, monkeypatch):
     """素材地址的主机名解析到私网地址：不发下载请求，拒绝导入，原选中版本不变，不留下关联。"""
 
     async def _resolve(host: str, port: int) -> list[str]:
         return ["10.0.0.1"]
 
     monkeypatch.setattr(importing, "resolve_host", _resolve)
-    account_id = await _configure(sessions, object_storage=False)
+    account_id = await _configure(bound_db_factory, object_storage=False)
     _upload_sheet(api, solid_png_bytes((1, 2, 3), size=(400, 400)))
     before = _versions(api)
 
@@ -1054,15 +1080,19 @@ async def test_import_refuses_a_hostname_that_resolves_to_a_private_address(api,
     assert resp.status_code == 502, resp.text
     assert not route.called
     assert _versions(api) == before
-    assert await _all_links(sessions) == []
+    assert await _all_links(bound_db_factory) == []
 
 
-@pytest.mark.parametrize("fail", [_fail_claim, _fail_after_link], ids=["claim-fails", "fails-after-link-recorded"])
+@pytest.mark.parametrize(
+    ("fail", "message"),
+    [(_fail_claim, "claim failed"), (_fail_after_link, "activity failed")],
+    ids=["claim-fails", "fails-after-link-recorded"],
+)
 async def test_import_commit_failure_keeps_selected_version_and_no_link(
-    api, sessions, project, public_dns, monkeypatch, fail
+    api, bound_db_factory, project, public_dns, monkeypatch, fail, message
 ):
     """正式提交失败：资产图、版本历史保持原样，不显示导入成功，也不留下关联。"""
-    account_id = await _configure(sessions, object_storage=False)
+    account_id = await _configure(bound_db_factory, object_storage=False)
     image_a = solid_png_bytes((5, 5, 5), size=(400, 400))
     _upload_sheet(api, image_a)
     before = _versions(api)
@@ -1074,17 +1104,17 @@ async def test_import_commit_failure_keeps_selected_version_and_no_link(
         router.get(ASSET_URL).mock(
             return_value=httpx2.Response(200, content=solid_png_bytes((9, 9, 9), size=(400, 400)))
         )
-        with pytest.raises(RuntimeError):
+        with pytest.raises(RuntimeError, match=message):
             _import(api, account_id)
 
     assert (project.get_project_path("demo") / "characters" / "Alice.png").read_bytes() == image_a
     assert _versions(api) == before
-    assert await _all_links(sessions) == []
+    assert await _all_links(bound_db_factory) == []
 
 
-async def test_import_into_an_asset_deleted_during_download_writes_nothing(api, sessions, project, public_dns):
+async def test_import_into_an_asset_deleted_during_download_writes_nothing(api, bound_db_factory, project, public_dns):
     """取图期间资产被删除：导入报不存在，不在原路径留下图片，资产从回收站恢复时仍落回原名。"""
-    account_id = await _configure(sessions, object_storage=False)
+    account_id = await _configure(bound_db_factory, object_storage=False)
     sheet = project.get_project_path("demo") / "characters" / "Alice.png"
     assert not sheet.exists()
 
@@ -1100,18 +1130,14 @@ async def test_import_into_an_asset_deleted_during_download_writes_nothing(api, 
 
     assert resp.status_code == 404, resp.text
     assert not sheet.exists()
-    assert await _all_links(sessions) == []
+    assert await _all_links(bound_db_factory) == []
 
 
 async def test_import_follows_the_storage_choice_and_keeps_the_original_bytes(
-    api, sessions, project, bucket, public_dns, monkeypatch
+    api, bound_db_factory, project, bucket, public_dns
 ):
     """存储选择为对象存储时，导入的原图作为正式对象保存，关联属于这个远端版本；保存失败不发布版本、不留关联。"""
-    bind_session_factory(monkeypatch, sessions)
-    account_id = await _configure(sessions)
-    async with sessions() as session:
-        await SystemSettingRepository(session).set(MATERIAL_STORAGE_TARGET_SETTING, "object_storage")
-        await session.commit()
+    account_id = await _configure_remote_storage(bound_db_factory)
     _upload_sheet(api, solid_png_bytes((200, 10, 10), size=(400, 400)))
     buffer = BytesIO()
     Image.new("RGB", (900, 900), (10, 10, 200)).save(buffer, format="PNG", compress_level=0)
@@ -1134,9 +1160,9 @@ async def test_import_follows_the_storage_choice_and_keeps_the_original_bytes(
         assert bucket["objects"][("relay-bucket", stored["key"])] == original
         sheet = project.get_project_path("demo") / "characters" / "Alice.png"
         assert sheet.read_bytes() == original
-        [link] = await _all_links(sessions)
+        [link] = await _all_links(bound_db_factory)
         assert link.content_version_id == record["content_version_id"] == resp.json()["content_version"]["id"]
-        async with sessions() as session:
+        async with bound_db_factory() as session:
             refs = (await session.execute(select(FormalObjectRef.content_version_id, FormalObjectRef.state))).all()
         assert (record["content_version_id"], "active") in refs
 
@@ -1148,7 +1174,7 @@ async def test_import_follows_the_storage_choice_and_keeps_the_original_bytes(
     assert failed.status_code == 502, failed.text
     assert _versions(api) == before
     assert sheet.read_bytes() == original
-    assert [kept.id for kept in await _all_links(sessions)] == [link.id]
+    assert [kept.id for kept in await _all_links(bound_db_factory)] == [link.id]
 
 
 DERIVATIVE = {"resource_type": "character_derivatives", "resource_id": "Alice/战斗装"}
@@ -1189,10 +1215,10 @@ def _import_derivative(api: TestClient, account_id: int) -> httpx2.Response:
 
 @pytest.mark.parametrize("is_derivative", [False, True], ids=["asset-sheet", "derivative"])
 async def test_import_cancellation_after_link_preserves_committed_image_and_link(
-    api, sessions, project, derivative, public_dns, monkeypatch, is_derivative
+    api, bound_db_factory, project, derivative, public_dns, monkeypatch, is_derivative
 ):
     """正式提交后的取消不能把已经生效的关联当作孤儿删除。"""
-    account_id = await _configure(sessions, object_storage=False)
+    account_id = await _configure(bound_db_factory, object_storage=False)
     original = solid_png_bytes((10, 10, 200), size=(400, 400))
     entered = asyncio.Event()
     release = threading.Event()
@@ -1213,7 +1239,7 @@ async def test_import_cancellation_after_link_preserves_committed_image_and_link
     with capture_http() as router:
         router.post(VOLC_HOST).mock(side_effect=control)
         router.get(ASSET_URL).mock(return_value=httpx2.Response(200, content=original))
-        async with sessions() as session:
+        async with bound_db_factory() as session:
             task = asyncio.create_task(
                 import_provider_asset(
                     session,
@@ -1234,17 +1260,17 @@ async def test_import_cancellation_after_link_preserves_committed_image_and_link
     sheet = DERIVATIVE_SHEET if is_derivative else Path("characters/Alice.png")
     assert (project.get_project_path("demo") / sheet).read_bytes() == original
     panel = _derivative_panel(api) if is_derivative else _panel(api)
-    [link] = await _all_links(sessions)
+    [link] = await _all_links(bound_db_factory)
     assert link.content_version_id == panel["content_version"]["id"]
     assert [shown["id"] for shown in panel["links"]] == [link.id]
     assert not isinstance(result, BaseException)
 
 
 async def test_derivative_import_failing_after_link_keeps_selected_version_and_no_link(
-    api, sessions, project, derivative, public_dns, monkeypatch
+    api, bound_db_factory, project, derivative, public_dns, monkeypatch
 ):
     """衍生的正式提交在关联落库后失败：衍生图与版本历史保持原样，也不留下关联。"""
-    account_id = await _configure(sessions, object_storage=False)
+    account_id = await _configure(bound_db_factory, object_storage=False)
     image_a = solid_png_bytes((5, 5, 5), size=(400, 400))
     _upload_derivative(api, image_a)
     before = _derivative_versions(api)
@@ -1256,20 +1282,20 @@ async def test_derivative_import_failing_after_link_keeps_selected_version_and_n
         router.get(ASSET_URL).mock(
             return_value=httpx2.Response(200, content=solid_png_bytes((9, 9, 9), size=(400, 400)))
         )
-        with pytest.raises(RuntimeError):
+        with pytest.raises(RuntimeError, match="activity failed"):
             _import_derivative(api, account_id)
 
     assert (project.get_project_path("demo") / DERIVATIVE_SHEET).read_bytes() == image_a
     assert _derivative_versions(api) == before
-    assert await _all_links(sessions) == []
+    assert await _all_links(bound_db_factory) == []
 
 
 @pytest.fixture
-def agent_services(project, sessions) -> Services:
+def agent_services(project, bound_db_factory) -> Services:
     return Services(
         projects=project,
-        capabilities=ConfigResolver(sessions),
-        sessions=sessions,
+        capabilities=ConfigResolver(bound_db_factory),
+        sessions=bound_db_factory,
     )
 
 
@@ -1322,9 +1348,9 @@ def _tool_text(result: types.CallToolResult) -> str:
     return "".join(block.text for block in result.content if isinstance(block, types.TextContent))
 
 
-async def test_agent_upload_shares_the_web_links(api, sessions, bucket, agent_services):
+async def test_agent_upload_shares_the_web_links(api, bound_db_factory, bucket, agent_services):
     """工具立即返回入库任务，两宿主与 Web 看到同一条关联，解除后两侧内容都在。"""
-    account_id = await _configure(sessions)
+    account_id = await _configure(bound_db_factory)
     _upload_sheet(api, solid_png_bytes((200, 10, 10), size=(400, 400)))
     target = {"resource_type": "character", "resource_id": "Alice", "account_id": account_id}
 
@@ -1342,12 +1368,12 @@ async def test_agent_upload_shares_the_web_links(api, sessions, bucket, agent_se
     control = ControlPlane(asset_status=[{"Status": "Active", "Name": "x", "AssetType": "Image"}])
     t0 = utc_now()
     query = {"view": "links", "resource_type": "character", "resource_id": "Alice"}
-    await _run(sessions, control, t0)
+    await _run(bound_db_factory, control, t0)
     recheck = await _remote(agent_services, "update_provider_asset_link", {"action": "recheck", "link_id": job["id"]})
     assert not recheck.is_error
     _, processing = await _embedded(agent_services, "query_provider_assets", query)
     assert [link["state"] for link in processing["provider_assets"]["links"]] == ["processing"]
-    await _run(sessions, control, t0 + timedelta(minutes=10))
+    await _run(bound_db_factory, control, t0 + timedelta(minutes=10))
 
     embedded, embedded_json = await _embedded(agent_services, "query_provider_assets", query)
     remote = await _remote(agent_services, "query_provider_assets", query)
@@ -1372,6 +1398,7 @@ async def test_agent_upload_shares_the_web_links(api, sessions, bucket, agent_se
         assert SK not in text
         assert TOS_SK not in text
         assert "X-Tos-Signature" not in text
+        assert "X-Amz-Signature" not in text
 
 
 @pytest.mark.parametrize(
@@ -1380,9 +1407,9 @@ async def test_agent_upload_shares_the_web_links(api, sessions, bucket, agent_se
     ids=["asset-sheet", "derivative-sheet", "enqueued-during-download"],
 )
 async def test_provider_image_import_preserves_the_busy_target(
-    api, sessions, project, public_dns, derivative, is_derivative, enqueue_during_download
+    api, bound_db_factory, project, public_dns, derivative, is_derivative, enqueue_during_download
 ):
-    account_id = await _configure(sessions, object_storage=False)
+    account_id = await _configure(bound_db_factory, object_storage=False)
     original = solid_png_bytes((80, 30, 10), size=(400, 400))
     if is_derivative:
         _upload_derivative(api, original)
@@ -1393,7 +1420,7 @@ async def test_provider_image_import_preserves_the_busy_target(
         import_image, history = _import, _versions
         sheet = project.get_project_path("demo") / "characters" / "Alice.png"
     before = sheet.read_bytes(), history(api), project.load_project("demo")
-    queue = GenerationQueue(project_manager=project, session_factory=sessions)
+    queue = GenerationQueue(project_manager=project, session_factory=bound_db_factory)
 
     async def enqueue_conflict() -> None:
         await queue.enqueue_task(
@@ -1416,12 +1443,12 @@ async def test_provider_image_import_preserves_the_busy_target(
     assert response.status_code == 409, response.text
     assert response.json()["code"] == "asset_resource_busy"
     assert (sheet.read_bytes(), history(api), project.load_project("demo")) == before
-    assert await _all_links(sessions) == []
+    assert await _all_links(bound_db_factory) == []
 
 
-async def test_provider_image_import_links_the_scene_view_version(api, sessions, project, public_dns):
+async def test_provider_image_import_links_the_scene_view_version(api, bound_db_factory, project, public_dns):
     project.upsert_assets("demo", "scenes", {"客厅": {"derivatives": {"反打": {"description": "从窗边朝门口看"}}}})
-    account_id = await _configure(sessions, object_storage=False)
+    account_id = await _configure(bound_db_factory, object_storage=False)
     content = solid_png_bytes((60, 70, 80), size=(400, 400))
     target = {"resource_type": "scene_derivatives", "resource_id": "客厅/反打"}
     with capture_http() as router:
@@ -1433,5 +1460,5 @@ async def test_provider_image_import_links_the_scene_view_version(api, sessions,
     assert view["scene_sheet"] == "scenes/derivatives/客厅/反打.png"
     assert (project.get_project_path("demo") / view["scene_sheet"]).read_bytes() == content
     panel = api.get(LINKS, params=target).json()
-    [link] = await _all_links(sessions)
+    [link] = await _all_links(bound_db_factory)
     assert link.content_version_id == panel["content_version"]["id"]

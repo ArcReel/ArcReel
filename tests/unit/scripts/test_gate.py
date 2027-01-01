@@ -24,7 +24,7 @@ _CI_WORKFLOW = _REPO / ".github" / "workflows" / "test.yml"
 
 def _ci_filters() -> dict[str, list[str]]:
     action = yaml.safe_load(_CI_FILTER.read_text(encoding="utf-8"))
-    filter_step = next(step for step in action["runs"]["steps"] if step.get("id") == "filter")
+    filter_step = next(step for step in action["runs"]["steps"] if "filters" in step.get("with", {}))
     return yaml.safe_load(filter_step["with"]["filters"])
 
 
@@ -129,7 +129,9 @@ def commands(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("args", [["--changed", "HEAD~1"], ["--changed", "--base", "HEAD~1"], ["--base", "HEAD~1"]])
 def test_cli_base_selects_changes(args, monkeypatch, commands):
-    monkeypatch.setattr(gate, "changed_paths", lambda base: ["website/docs/index.mdx"] if base == "HEAD~1" else [])
+    monkeypatch.setattr(
+        gate, "changes", lambda base: ("a" * 40, ["website/docs/index.mdx"] if base == "HEAD~1" else [])
+    )
     assert gate.main(args) == 0
     assert commands == [("pnpm", "check:docs")]
 
@@ -138,7 +140,7 @@ def test_cli_base_selects_changes(args, monkeypatch, commands):
     "args", [["--changed", "--no-wait"], ["backend", "--lock-timeout", "0"], ["backend", "--lock-timeout", "0.01"]]
 )
 def test_cli_lock_timeout_reports_holder(args, commands, capsys, monkeypatch):
-    monkeypatch.setattr(gate, "changed_paths", lambda base: ["pyproject.toml"])
+    monkeypatch.setattr(gate, "changes", lambda base: ("a" * 40, ["pyproject.toml"]))
     with portalocker.Lock(gate.LOCK_PATH, mode="a", encoding="utf-8") as holder:
         holder.write("other-worktree")
         holder.flush()
@@ -217,8 +219,23 @@ def test_ci_e2e_live_triggers_match_local_gate() -> None:
         for pattern in filters[ci_domain]:
             sample = _sample_path(pattern)
             assert "e2e-live" in select_domains([sample]), f"{ci_domain}:{pattern}"
-    for docker_only in ("Dockerfile", ".dockerignore", "public/logo.png"):
-        assert "e2e-live" not in select_domains([docker_only]), docker_only
+
+
+def test_ci_covers_lint_and_docker_inputs() -> None:
+    filters = _ci_filters()
+    assert any(fnmatchcase(".pre-commit-config.yaml", p) for p in filters["workflow"])
+    edge = yaml.load((_CI_WORKFLOW.parent / "docker-edge.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    for path in (
+        "Dockerfile",
+        ".dockerignore",
+        "public/logo.png",
+        "LICENSE",
+        "NOTICE",
+        "LICENSES/GPL-3.0-or-later.txt",
+    ):
+        assert "e2e-live" not in select_domains([path]), path
+        for patterns in (filters["docker"], edge["on"]["push"]["paths"]):
+            assert any(fnmatchcase(path, pattern) for pattern in patterns), path
 
 
 @pytest.mark.parametrize(
@@ -234,7 +251,7 @@ def test_ci_e2e_live_triggers_match_local_gate() -> None:
 )
 def test_cli_depth_for_changed_test(args, full, monkeypatch, commands):
     path = "tests/unit/scripts/test_gate.py"
-    monkeypatch.setattr(gate, "changed_paths", lambda base: [path])
+    monkeypatch.setattr(gate, "changes", lambda base: ("a" * 40, [path]))
     assert gate.main(args) == 0
     assert (gate.BACKEND_SUITE.argv in commands) == full
     assert any(path in argv and "pytest" in argv for argv in commands) != full
@@ -253,7 +270,7 @@ def test_cli_depth_for_changed_test(args, full, monkeypatch, commands):
     ],
 )
 def test_website_cli_depth_for_docs(args, expected, monkeypatch, commands):
-    monkeypatch.setattr(gate, "changed_paths", lambda base: ["website/docs/index.mdx"])
+    monkeypatch.setattr(gate, "changes", lambda base: ("a" * 40, ["website/docs/index.mdx"]))
     assert gate.main(args) == 0
     assert [argv for argv in commands if argv[0] == "pnpm"] == [("pnpm", expected)]
 
@@ -318,15 +335,23 @@ def test_quick_website_falls_back_when_doc_adds_new_category_subdir(
     assert commands == [("pnpm", "check")]
 
 
-@pytest.mark.parametrize(("code", "expected", "full"), [(0, 0, True), (5, 0, True), (1, 1, False)])
-def test_zero_hits_upgrade_and_assertion_failures_stop(code, expected, full, tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("code", "expected", "full", "report"),
+    [
+        (0, 0, True, '<testsuite tests="0"/>'),
+        (0, 0, True, "<testsuite><testcase><skipped/></testcase></testsuite>"),
+        (5, 0, True, ""),
+        (1, 1, False, ""),
+    ],
+)
+def test_zero_hits_upgrade_and_assertion_failures_stop(code, expected, full, tmp_path, monkeypatch, report):
     commands = []
 
     def run(argv, **kwargs):
         commands.append(argv)
         for arg in argv:
             if arg.startswith("--junitxml="):
-                Path(arg.split("=", 1)[1]).write_text('<testsuite tests="0"/>', encoding="utf-8")
+                Path(arg.split("=", 1)[1]).write_text(report, encoding="utf-8")
                 return subprocess.CompletedProcess(argv, code)
         return subprocess.CompletedProcess(argv, 0)
 
@@ -435,36 +460,10 @@ def _write_testmondata(db_path: Path, fsha: str, mutation: str = "") -> None:
         con.commit()
 
 
-def test_repeat_testmon_zero_hits_with_verified_source_stays_quick_and_unlocked(tmp_path, monkeypatch):
-    source = tmp_path / "server" / "ordinary.py"
-    source.parent.mkdir()
-    content = 'MSG = "中文状态"\n'
-    source.write_text(content, encoding="utf-8")
-    raw = source.read_bytes()
-    git_blob = hashlib.sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
-    _write_testmondata(tmp_path / ".testmondata", git_blob)
-
-    calls = []
-
-    def run(argv, **kwargs):
-        calls.append(argv)
-        for arg in argv:
-            if arg.startswith("--junitxml="):
-                Path(arg.split("=", 1)[1]).write_text('<testsuite tests="0"/>', encoding="utf-8")
-        return subprocess.CompletedProcess(argv, 0)
-
-    lock_file = tmp_path / "machine.lock"
-    monkeypatch.setattr(gate, "LOCK_PATH", lock_file)
-    monkeypatch.setattr(subprocess, "run", run)
-
-    assert gate.run_domains(["backend"], ["server/ordinary.py"], set(), root=tmp_path) == 0
-    assert gate.BACKEND_SUITE.argv not in calls
-    assert not lock_file.exists()
-
-
 @pytest.mark.parametrize(
     "mutation",
     [
+        pytest.param("", id="verified"),
         "PRAGMA user_version = 16",
         "DELETE FROM test",
         "UPDATE file SET fsha = 'stale-sha'",
@@ -475,14 +474,13 @@ def test_repeat_testmon_zero_hits_with_verified_source_stays_quick_and_unlocked(
         "INSERT INTO test VALUES (1, 1, '::test_unknown', 0, 0, 0, NULL)",
     ],
 )
-def test_testmon_zero_hits_with_unverified_source_upgrades_and_locks(tmp_path, monkeypatch, mutation):
+def test_testmon_zero_hits_upgrade_and_lock_only_for_unverified_source(tmp_path, monkeypatch, mutation):
     source = tmp_path / "server" / "ordinary.py"
     source.parent.mkdir()
-    source.write_text("VALUE = 1\n", encoding="utf-8")
+    source.write_text('MSG = "中文状态"\n', encoding="utf-8")
     raw = source.read_bytes()
-    current_sha = hashlib.sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
-    _write_testmondata(tmp_path / ".testmondata", current_sha, mutation)
-
+    git_blob = hashlib.sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
+    _write_testmondata(tmp_path / ".testmondata", git_blob, mutation)
     calls = []
 
     def run(argv, **kwargs):
@@ -497,13 +495,13 @@ def test_testmon_zero_hits_with_unverified_source_upgrades_and_locks(tmp_path, m
     monkeypatch.setattr(subprocess, "run", run)
 
     assert gate.run_domains(["backend"], ["server/ordinary.py"], set(), root=tmp_path) == 0
-    assert gate.BACKEND_SUITE.argv in calls
-    assert lock_file.exists()
+    assert any("--testmon" in argv and any(arg.startswith("--junitxml=") for arg in argv) for argv in calls)
+    assert (gate.BACKEND_SUITE.argv in calls) == bool(mutation)
+    assert lock_file.exists() == bool(mutation)
 
 
-def test_quick_checks_skip_machine_lock_while_full_suites_acquire_it(tmp_path, monkeypatch, commands):
-    lock_file = tmp_path / "machine.lock"
-    monkeypatch.setattr(gate, "LOCK_PATH", lock_file)
+def test_quick_checks_skip_machine_lock_while_full_suites_acquire_it(commands):
+    lock_file = gate.LOCK_PATH
     assert gate.run_domains(["frontend"], ["frontend/src/theme.ts"], set()) == 0
     assert not lock_file.exists()
     assert gate.run_domains(["frontend"], ["frontend/src/theme.ts"], {"frontend"}) == 0
@@ -530,7 +528,6 @@ def test_frontend_static_checks_finish_before_backend_lock(tmp_path, monkeypatch
 
     monkeypatch.setattr(gate, "_run", run)
     assert gate.run_domains(domains, paths, set(domains) if full else set(), lock_path=lock, cache=False) == exit_code
-    assert last_check in calls
     if exit_code:
         assert not lock.exists()
         assert gate.BACKEND_SUITE.argv not in calls
@@ -609,14 +606,14 @@ def test_mixed_or_deleted_live_specs_keep_full_vitest(extra):
     [(["--changed"], False), (["--changed", "--full"], True), (["frontend"], True), (["frontend", "--changed"], True)],
 )
 def test_cli_vitest_depth_for_live_spec(args, full, monkeypatch, commands):
-    monkeypatch.setattr(gate, "changed_paths", lambda base: ["frontend/e2e/live/auth.spec.ts"])
+    monkeypatch.setattr(gate, "changes", lambda base: ("a" * 40, ["frontend/e2e/live/auth.spec.ts"]))
     assert gate.main(args) == 0
     assert (gate.FRONTEND_SUITE.argv in commands) == full
 
 
 def test_quick_live_skips_ordinary_edits_but_full_runs_all(monkeypatch, commands):
     monkeypatch.setattr(
-        gate, "changed_paths", lambda base: ["tests/unit/scripts/test_gate.py", "frontend/src/theme.ts"]
+        gate, "changes", lambda base: ("a" * 40, ["tests/unit/scripts/test_gate.py", "frontend/src/theme.ts"])
     )
     assert gate.main(["--changed"]) == 0
     assert not any("vite" in argv or "e2e:live" in argv for argv in commands)

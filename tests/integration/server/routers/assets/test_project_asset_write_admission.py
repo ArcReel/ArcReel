@@ -48,14 +48,11 @@ async def test_upload_does_not_overwrite_a_busy_character(asset_writes, upload):
     assert initial.status_code == 200, initial.text
     target = manager.get_project_path("demo") / initial.json()["path"]
     before = target.read_bytes(), manager.load_project("demo")
-    await queue.enqueue_task(
-        project_name="demo", task_type="character", resource_id="Alice", media_type="image", provider_id="test"
-    )
+    await _enqueue(queue)
 
     response = await client.post(f"upload/{upload}", files={"file": ("Alice.png", solid_png_bytes((25, 20, 15)))})
 
-    assert response.status_code == 409, response.text
-    assert response.json()["code"] == "asset_resource_busy"
+    _assert_busy(response)
     assert (target.read_bytes(), manager.load_project("demo")) == before
 
 

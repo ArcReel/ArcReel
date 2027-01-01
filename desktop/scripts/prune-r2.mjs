@@ -76,9 +76,8 @@ export function planPrune(keys, { prefix, keep = 3, protectVersions = [] }) {
   }
 
   const pruneVersions = sortedVersions.filter((v) => !keepSet.has(v));
-  const pruneSet = new Set(pruneVersions);
   const deleteKeys = versioned
-    .filter((item) => pruneSet.has(item.version))
+    .filter((item) => !keepSet.has(item.version))
     .map((item) => item.key);
 
   return {

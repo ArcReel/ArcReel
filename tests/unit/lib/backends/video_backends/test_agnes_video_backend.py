@@ -14,14 +14,16 @@ from arcreel_market_core.video_backend_contract import (
     ProviderResponseStage,
     ResumeExpiredError,
     VideoCapabilityError,
-    VideoGenerationRequest,
 )
 from lib.backends.http_status_errors import ArtifactDownloadError
 from lib.backends.providers import PROVIDER_AGNES
-from lib.backends.video_backends.agnes import AgnesVideoBackend
+from lib.backends.video_backends.agnes import Agnes25VideoBackend, AgnesVideoBackend
 from tests.factories import image_bytes
 from tests.fakes import bounded_poll_clock, captured_provider_job_ids
 from tests.http_capture import HttpMockRoute, capture_http, only_request, request_json
+from tests.unit.lib.backends.video_backends.agnes_support import json_response as _json
+from tests.unit.lib.backends.video_backends.agnes_support import video_request as _request
+from tests.unit.lib.backends.video_backends.agnes_support import write_image as _write_image
 
 _BASE_URL = "https://x/v1"
 _GATEWAY_BASE_URL = "https://apihub.agnes-ai.com/v1"
@@ -49,10 +51,6 @@ def _agnes_api(*, base_url: str = _BASE_URL) -> Generator[_AgnesRoutes]:
         )
 
 
-def _json(body: dict, status_code: int = 200) -> httpx2.Response:
-    return httpx2.Response(status_code, json=body)
-
-
 def _queued(task_id: str = "task-1") -> httpx2.Response:
     return _json({"task_id": task_id, "status": "queued"})
 
@@ -70,22 +68,6 @@ def _completed(task_id: str = "task-1", url: str = "https://cdn.agnes/out.mp4", 
     }
     body.update(extra)
     return body
-
-
-def _request(tmp_path: Path, **overrides) -> VideoGenerationRequest:
-    params: dict = {
-        "prompt": "p",
-        "output_path": tmp_path / "o.mp4",
-        "aspect_ratio": "9:16",
-        "duration_seconds": 5,
-    }
-    params.update(overrides)
-    return VideoGenerationRequest(**params)
-
-
-def _write_image(path: Path, payload: bytes) -> Path:
-    path.write_bytes(payload)
-    return path
 
 
 def _sent_payload(routes: _AgnesRoutes) -> dict:
@@ -112,10 +94,7 @@ class TestNumFramesAndSizeAtHttpBoundary:
 
         body = _sent_payload(routes)
         assert body["num_frames"] == expected_frames
-        assert (body["num_frames"] - 1) % 8 == 0
         assert (body["width"], body["height"]) == (720, 1280)
-        assert body["width"] % 8 == 0
-        assert body["height"] % 8 == 0
 
 
 class TestDurationBillingAtHttpBoundary:
@@ -133,6 +112,7 @@ class TestDurationBillingAtHttpBoundary:
             ({"seconds": 4.5}, 5),
             ({"usage": {"duration_seconds": 184}}, 5),
             ({"seconds": "0", "usage": {"duration_seconds": 184}}, 5),
+            ({"seconds": "0.1"}, 5),
             ({"seconds": -3}, 5),
             ({"seconds": "abc"}, 5),
             ({"seconds": None}, 5),
@@ -254,7 +234,6 @@ class TestImageChannels:
             base64.b64encode(image_bytes(1)).decode("ascii"),
             base64.b64encode(image_bytes(2)).decode("ascii"),
         ]
-        assert all(not s.startswith("data:") for s in extra["image"])
 
     async def test_reference_images_extra_body(self, tmp_path: Path):
         ref1 = _write_image(tmp_path / "r1.png", image_bytes(1))
@@ -462,6 +441,19 @@ class TestFailureAndTimeout:
 
 
 class TestResume:
+    @pytest.mark.parametrize("backend_type", [AgnesVideoBackend, Agnes25VideoBackend])
+    async def test_resume_uses_submitted_gateway_for_poll_and_video_query(self, tmp_path, backend_type):
+        with _agnes_api() as routes:
+            routes.poll.respond(json={"status": "completed", "video_id": "vid-1", "seconds": "0.1"})
+            routes.query.respond(json=_completed(seconds="7"))
+            routes.download.respond(content=b"mp4")
+            backend = backend_type(api_key="k", base_url="https://new.test")
+            result = await backend.resume_video("vid-1", _request(tmp_path, submitted_base_url=_BASE_URL))
+        assert routes.submit.call_count == 0
+        assert routes.poll.call_count == (1 if backend_type is AgnesVideoBackend else 0)
+        assert only_request(routes.query).url.params["video_id"] == "vid-1"
+        assert result.duration_seconds == 7
+
     async def test_download_failure_can_resume_without_resubmit(self, tmp_path: Path):
         download_ready = False
 
@@ -517,7 +509,7 @@ class TestProviderJobIdPersistence:
                 "job_id": "agnes-task-42",
                 "provider": PROVIDER_AGNES,
                 "endpoint": None,
-                "base_url": None,
+                "base_url": _BASE_URL,
             }
         ]
 

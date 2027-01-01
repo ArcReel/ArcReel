@@ -117,7 +117,16 @@ _OFFICIAL_ID_ALIASES: dict[str, str] = {
     "opencode": "opencode-acp",
     "opencode-v2": "opencode-acp",
 }
-_MEM_CACHE_BY_PATH: dict[Path, tuple[float, list[AcpRegistryEntry]]] = {}
+
+
+@dataclass(frozen=True, slots=True)
+class _CachedEntries:
+    source_url: str
+    fetched_at: float
+    entries: list[AcpRegistryEntry]
+
+
+_MEM_CACHE_BY_PATH: dict[Path, _CachedEntries] = {}
 
 
 def canonical_acp_preset_id(preset_id: str | None) -> str | None:
@@ -263,13 +272,21 @@ def _cache_path(data_root: Path | None = None) -> Path:
     return layout.runtime_dir / _CACHE_FILENAME
 
 
-def load_cached_acp_registry(data_root: Path | None = None) -> tuple[dict[str, Any], float] | None:
+def _registry_url(url: str | None = None) -> str:
+    return (url or os.environ.get(ACP_REGISTRY_URL_ENV) or OFFICIAL_ACP_REGISTRY_URL).strip()
+
+
+def load_cached_acp_registry(
+    data_root: Path | None = None, *, source_url: str | None = None
+) -> tuple[dict[str, Any], float] | None:
     path = _cache_path(data_root)
     if not path.is_file():
         return None
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(raw, Mapping):
+            return None
+        if source_url is not None and raw.get("source_url") != source_url:
             return None
         payload = raw.get("payload")
         fetched_at = float(raw.get("fetched_at") or 0.0)
@@ -286,10 +303,20 @@ def save_cached_acp_registry(
     data_root: Path | None = None,
     source_url: str = OFFICIAL_ACP_REGISTRY_URL,
 ) -> None:
-    path = _cache_path(data_root)
-    now = time.time()
+    _save_registry(_cache_path(data_root), source_url, payload)
+
+
+def _remember_entries(
+    path: Path, source_url: str, payload: Mapping[str, Any], fetched_at: float
+) -> list[AcpRegistryEntry]:
     merged = merge_acp_registry_entries(parse_official_acp_registry_payload(payload))
-    _MEM_CACHE_BY_PATH[path] = (now, merged)
+    _MEM_CACHE_BY_PATH[path] = _CachedEntries(source_url, fetched_at, merged)
+    return list(merged)
+
+
+def _save_registry(path: Path, source_url: str, payload: Mapping[str, Any]) -> list[AcpRegistryEntry]:
+    now = time.time()
+    entries = _remember_entries(path, source_url, payload, now)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
@@ -303,6 +330,7 @@ def save_cached_acp_registry(
         os.replace(tmp, path)
     except OSError as exc:
         logger.debug("Failed saving ACP registry cache %s: %s", path, exc)
+    return entries
 
 
 async def fetch_acp_registry_entries(
@@ -314,69 +342,49 @@ async def fetch_acp_registry_entries(
     http_client: Any = None,
 ) -> tuple[list[AcpRegistryEntry], AcpRegistrySource]:
     """Return merged ACP registry entries using local cache, official CDN fetch, and offline fallback."""
+    target_url = _registry_url(url)
     cache_file = await asyncio.to_thread(_cache_path, data_root)
-    cached = await asyncio.to_thread(load_cached_acp_registry, data_root)
-    now = time.time()
-    if cached is not None and not force_refresh:
-        payload, fetched_at = cached
-        if now - fetched_at < ttl_seconds:
-            merged = merge_acp_registry_entries(parse_official_acp_registry_payload(payload))
-            _MEM_CACHE_BY_PATH[cache_file] = (fetched_at, merged)
-            return merged, "cache"
-
+    cached = await asyncio.to_thread(load_cached_acp_registry, data_root, source_url=target_url)
+    fresh = cached is not None and time.time() - cached[1] < ttl_seconds
     offline = os.environ.get(ACP_REGISTRY_OFFLINE_ENV, "").strip().lower() in {"1", "true", "yes"}
-    in_pytest = bool(os.environ.get("PYTEST_CURRENT_TEST"))
-    target_url = (url or os.environ.get(ACP_REGISTRY_URL_ENV) or OFFICIAL_ACP_REGISTRY_URL).strip()
-
-    if offline or (in_pytest and url is None and http_client is None):
-        if cached is not None:
-            merged = merge_acp_registry_entries(parse_official_acp_registry_payload(cached[0]))
-            _MEM_CACHE_BY_PATH[cache_file] = (cached[1], merged)
-            return merged, "cache"
-        return list(ACP_REGISTRY_ENTRIES), "builtin"
-
-    try:
-        if http_client is not None:
-            resp = await http_client.get(target_url)
+    skip_network = offline or (os.environ.get("PYTEST_CURRENT_TEST") and url is None and http_client is None)
+    if not skip_network and (force_refresh or not fresh):
+        try:
+            if http_client is not None:
+                resp = await http_client.get(target_url)
+            else:
+                async with httpx2.AsyncClient(
+                    timeout=5.0, follow_redirects=True, verify=default_ssl_context()
+                ) as client:
+                    resp = await client.get(target_url, headers={"Accept": "application/json"})
             resp.raise_for_status()
             payload = resp.json()
-        else:
-            async with httpx2.AsyncClient(timeout=5.0, follow_redirects=True, verify=default_ssl_context()) as client:
-                resp = await client.get(target_url, headers={"Accept": "application/json"})
-                resp.raise_for_status()
-                payload = resp.json()
-        if isinstance(payload, Mapping) and isinstance(payload.get("agents"), list):
-            await asyncio.to_thread(save_cached_acp_registry, payload, data_root=data_root, source_url=target_url)
-            return merge_acp_registry_entries(parse_official_acp_registry_payload(payload)), "official"
-    except Exception as exc:
-        logger.debug("Official ACP registry fetch failed (%s): %s", target_url, exc)
+            if isinstance(payload, Mapping) and isinstance(payload.get("agents"), list):
+                entries = await asyncio.to_thread(_save_registry, cache_file, target_url, payload)
+                return entries, "official"
+        except Exception as exc:
+            logger.debug("Official ACP registry fetch failed (%s): %s", target_url, exc)
 
     if cached is not None:
-        merged = merge_acp_registry_entries(parse_official_acp_registry_payload(cached[0]))
-        _MEM_CACHE_BY_PATH[cache_file] = (cached[1], merged)
-        return merged, "cache"
+        return _remember_entries(cache_file, target_url, *cached), "cache"
     return list(ACP_REGISTRY_ENTRIES), "builtin"
 
 
 def list_acp_registry_entries(*, data_root: Path | None = None, load_from_disk: bool = False) -> list[AcpRegistryEntry]:
-    cache_file = _cache_path(data_root) if data_root is not None else None
-    if cache_file is not None:
-        hit = _MEM_CACHE_BY_PATH.get(cache_file)
-        if hit is not None:
-            return list(hit[1])
-    elif not load_from_disk and _MEM_CACHE_BY_PATH:
-        latest = max(_MEM_CACHE_BY_PATH.values(), key=lambda pair: pair[0])
-        return list(latest[1])
+    target_url = _registry_url()
+    if data_root is None and not load_from_disk:
+        matches = (item for item in _MEM_CACHE_BY_PATH.copy().values() if item.source_url == target_url)
+        latest = max(matches, key=lambda item: item.fetched_at, default=None)
+        return list(latest.entries) if latest else list(ACP_REGISTRY_ENTRIES)
+
+    cache_file = _cache_path(data_root)
+    hit = _MEM_CACHE_BY_PATH.get(cache_file)
+    if hit is not None and hit.source_url == target_url:
+        return list(hit.entries)
     if load_from_disk:
-        target_cache = cache_file or _cache_path(None)
-        hit = _MEM_CACHE_BY_PATH.get(target_cache)
-        if hit is not None:
-            return list(hit[1])
-        cached = load_cached_acp_registry(data_root)
+        cached = load_cached_acp_registry(data_root, source_url=target_url)
         if cached is not None:
-            merged = merge_acp_registry_entries(parse_official_acp_registry_payload(cached[0]))
-            _MEM_CACHE_BY_PATH[target_cache] = (cached[1], merged)
-            return merged
+            return _remember_entries(cache_file, target_url, *cached)
     return list(ACP_REGISTRY_ENTRIES)
 
 
@@ -393,7 +401,7 @@ def get_acp_registry_entry(
     if canonical and canonical in _BUILTIN_BY_ID:
         return _BUILTIN_BY_ID[canonical]
     for entry in list_acp_registry_entries(data_root=data_root, load_from_disk=load_from_disk):
-        if entry.entry_id == cleaned or (canonical and entry.entry_id == canonical):
+        if entry.entry_id == cleaned:
             return entry
     return None
 

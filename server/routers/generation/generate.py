@@ -46,7 +46,7 @@ from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transacti
 from lib.infra.json_io import domain_error_on_value_error
 from lib.infra.path_safety import safe_exists, safe_join
 from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPES, DerivativeSheetSource, resolve_derivative_sheet_source
-from lib.project.asset_types import ASSET_SPECS, resolve_asset_key, validate_asset_name
+from lib.project.asset_types import ASSET_SPECS, normalize_asset_name, resolve_asset_key, validate_asset_name
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import get_project_manager, is_reference_video_project
 from lib.prompts.prompt_builders import build_derivative_prompt
@@ -295,7 +295,6 @@ async def generate_video(
     await _require_video_external_image_supply_if_needed(
         project,
         _video_bucket,
-        has_start_image=True,
         has_end_image=bool(item.get("end_frame_image")),
     )
 
@@ -380,7 +379,7 @@ async def generate_tts(
 ):
     """显式提交一个 narrator-owned unit 的旁白配音任务。"""
 
-    def _sync() -> tuple[dict, dict]:
+    def _sync() -> dict:
         pm_local = get_project_manager()
         _project = pm_local.load_project(project_name)
         script = pm_local.load_script(project_name, req.script_file)
@@ -398,9 +397,9 @@ async def generate_tts(
             raise HTTPException(status_code=409, detail=admission.to_dict())
         if admission.mode is not SpeechMode.NARRATOR_VOICEOVER or not narration_text:
             raise BadRequestError("tts_not_applicable", segment_id=segment_id)
-        return _project, item
+        return _project
 
-    project, _segment = await run_sync_transaction(_sync)
+    project = await run_sync_transaction(_sync)
 
     settings = await _require_project_tts(project)
 
@@ -621,7 +620,8 @@ async def confirm_character_voice_sample(
         task is None
         or task.get("project_name") != project_name
         or task.get("task_type") != "voice_sample"
-        or task.get("resource_id") != char_name
+        or not isinstance(resource_id := task.get("resource_id"), str)
+        or normalize_asset_name(resource_id) != char_name
     ):
         raise NotFoundError("task_not_found", id=req.task_id)
     if task.get("status") != "succeeded":
@@ -885,7 +885,6 @@ async def _require_video_external_image_supply_if_needed(
     project: dict,
     bucket: VideoGenerationType,
     *,
-    has_start_image: bool,
     has_end_image: bool,
 ) -> None:
     """仅当本次视频请求实际存在需要外部图片 URL 的槽位时校验外部图片 URL 供给是否就绪。"""
@@ -894,13 +893,9 @@ async def _require_video_external_image_supply_if_needed(
     from lib.video_runtime.assembly import video_spec_uses_image_url
     from lib.video_runtime.resolution import VideoRuntime
 
-    slots = []
-    if has_start_image:
-        slots.append("start_image")
+    slots = ["start_image"]
     if has_end_image:
         slots.append("end_image")
-    if not slots:
-        return
     try:
         target = await VideoRuntime(ConfigResolver(async_session_factory)).bucket(project, bucket)
     except (ValueError, LookupError, RuntimeError) as exc:

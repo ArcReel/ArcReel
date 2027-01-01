@@ -153,22 +153,24 @@ describe("AgentComposer 草稿", () => {
     useProjectsStore.setState({
       currentProjectName: "demo",
       currentProjectData: {
-        title: "Demo", content_mode: "narration", style: "", episodes: [{ episode: 1, title: "雨夜", script_file: "E1.json" }],
+        title: "Demo", content_mode: "narration", style: "", episodes: [{ episode: 8, title: "雨夜", script_file: "E1.json" }],
         characters: { Alice: { description: "" } }, scenes: { Park: { description: "" } },
         props: { Pen: { description: "" } }, products: { Tea: { description: "" } },
       },
-      currentScripts: { "E1.json": { episode: 1, title: "雨夜", content_mode: "narration", novel: { title: "", chapter: "" }, segments: [makeNarrationSegment({ segment_id: "S1", novel_text: "出发" })] } },
+      currentScripts: { "E1.json": { episode: 8, title: "雨夜", content_mode: "narration", novel: { title: "", chapter: "" }, segments: [makeNarrationSegment({ segment_id: "S1", novel_text: "出发" })] } },
     });
     const send = vi.fn().mockResolvedValue(true);
-    render(composer("demo:s", { kind: "shot", episode_id: 1, shot_id: "S1" }, send));
+    render(composer("demo:s", { kind: "shot", episode_id: 8, shot_id: "S1" }, send));
     const input = screen.getByRole("combobox", { name: "Agent 输入" });
     await user.type(input, "修改@");
     expect(await screen.findAllByRole("option")).toHaveLength(6);
-    expect(screen.getByRole("option", { selected: true })).toHaveTextContent(/S1.*当前视图/);
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent(/第 1 集.*S1.*当前视图/);
     await user.keyboard("{ArrowDown}");
-    expect(screen.getByRole("option", { selected: true })).toHaveTextContent("雨夜");
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent(/第 1 集.*雨夜/);
     await user.keyboard("{ArrowUp}{Enter}");
     expect(input).toHaveValue("修改");
+    expect(screen.getByTestId("studio-agent-draft-ref")).toHaveTextContent("第 1 集 · 镜头 S1");
+    expect(useAssistantStore.getState().composerDrafts["demo:s"].references).toContainEqual({ kind: "shot", episode_id: 8, shot_id: "S1" });
     await user.keyboard("@ali");
     expect(await screen.findAllByRole("option")).toHaveLength(1);
     await user.keyboard("{Enter}");

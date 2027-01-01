@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { createInterface } from "node:readline";
+import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 const APPROVAL_PREFIX = "__ARCREEL_APPROVAL__:";
@@ -83,6 +85,32 @@ function detectLocalShadows(projectCwd, agentDir) {
   return found;
 }
 
+async function readMcpEvent(body, id) {
+  if (!body) throw new Error("Missing MCP response body");
+  const input = Readable.fromWeb(body);
+  const lines = createInterface({ input, crlfDelay: Infinity });
+  let data = [];
+  try {
+    for await (const line of lines) {
+      if (line.startsWith("data:")) {
+        data.push(line.slice(5).trimStart());
+      } else if (!line && data.length) {
+        const payload = data.join("\n");
+        data = [];
+        if (!payload.trim()) continue;
+        const parsed = JSON.parse(payload);
+        if (parsed.id !== id) continue;
+        if (parsed.error) throw new Error(parsed.error.message || "MCP error");
+        return parsed.result;
+      }
+    }
+    throw new Error("MCP stream closed before response");
+  } finally {
+    lines.close();
+    input.destroy();
+  }
+}
+
 class StreamableHttpMcpClient {
   constructor(url, headersFactory) {
     this.url = url;
@@ -113,27 +141,17 @@ class StreamableHttpMcpClient {
     });
     const sid = resp.headers.get("mcp-session-id");
     if (sid) this.sessionId = sid;
-    if (isNotification) return null;
     if (!resp.ok) {
       const text = await resp.text().catch(() => "");
       throw new Error(`MCP HTTP ${resp.status}: ${text.slice(0, 300)}`);
     }
+    if (isNotification) {
+      await resp.body?.cancel();
+      return null;
+    }
     const contentType = resp.headers.get("content-type") || "";
     if (contentType.includes("text/event-stream")) {
-      const text = await resp.text();
-      let lastResult = null;
-      for (const line of text.split("\n")) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith("data:")) continue;
-        const payloadText = trimmed.slice(5).trim();
-        if (!payloadText) continue;
-        const parsed = JSON.parse(payloadText);
-        if (parsed.id === id) {
-          if (parsed.error) throw new Error(parsed.error.message || "MCP error");
-          lastResult = parsed.result;
-        }
-      }
-      return lastResult;
+      return readMcpEvent(resp.body, id);
     }
     const parsed = await resp.json();
     if (parsed.error) throw new Error(parsed.error.message || "MCP error");
@@ -389,7 +407,6 @@ export default async function arcreelPiExtension(pi) {
     url: null,
     source: "arcreel_runtime_extension",
     toolCount: 0,
-    shadowed: false,
     ignoredLocalShadowPaths: localShadows.map((item) => item.path),
   };
 
@@ -422,7 +439,6 @@ export default async function arcreelPiExtension(pi) {
       url: validatedUrl,
       source: "arcreel_runtime_extension",
       toolCount: tools.length,
-      shadowed: false,
       ignoredLocalShadowPaths: localShadows.map((item) => item.path),
     };
   }

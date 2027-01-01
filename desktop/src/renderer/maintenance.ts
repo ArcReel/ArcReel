@@ -31,10 +31,15 @@ export function maintenance(state: LocalStatusSnapshot, zh: boolean) {
           "切换目录后会自动重新启动，原目录中的项目不会移动。",
           "ArcReel will restart automatically. Existing projects stay in the original folder.",
         )
-      : text(
-          "你的项目和本地数据均不受影响。",
-          "Your projects and local data are safe.",
-        ),
+      : state.failureCause === "db_corrupt"
+        ? text(
+            "完成备份前，请勿修改或删除数据库文件。",
+            "Do not modify or delete the database file until you have a backup.",
+          )
+        : text(
+            "你的项目和本地数据均不受影响。",
+            "Your projects and local data are safe.",
+          ),
   };
 }
 

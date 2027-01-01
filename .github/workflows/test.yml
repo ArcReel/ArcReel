@@ -280,19 +280,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          package_json_file: frontend/package.json
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/frontend-setup
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: "pnpm"
-          cache-dependency-path: frontend/pnpm-lock.yaml
-
-      - name: Install dependencies
-        working-directory: frontend
-        run: pnpm install --frozen-lockfile
 
       - name: Typecheck
         working-directory: frontend
@@ -320,19 +310,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          package_json_file: frontend/package.json
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/frontend-setup
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: "pnpm"
-          cache-dependency-path: frontend/pnpm-lock.yaml
-
-      - name: Install dependencies
-        working-directory: frontend
-        run: pnpm install --frozen-lockfile
 
       - name: Run tests
         working-directory: frontend
@@ -356,19 +336,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          package_json_file: frontend/package.json
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/frontend-setup
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: "pnpm"
-          cache-dependency-path: frontend/pnpm-lock.yaml
-
-      - name: Install dependencies
-        working-directory: frontend
-        run: pnpm install --frozen-lockfile
 
       - name: Build
         working-directory: frontend
@@ -387,7 +357,6 @@ jobs:
         working-directory: frontend
         shell: bash
         env:
-          E2E_LIVE: "1"
           E2E_PREBUILT: "1"
           PLAYWRIGHT_JUNIT_OUTPUT_NAME: ${{ runner.temp }}/junit.xml
           PLAYWRIGHT_HTML_OPEN: never
@@ -514,10 +483,12 @@ jobs:
               py = tomllib.load(f)["project"]["version"]
           with open("frontend/package.json", encoding="utf-8") as f:
               fe = json.load(f)["version"]
+          with open("desktop/package.json", encoding="utf-8") as f:
+              desktop = json.load(f)["version"]
           with open(".release-please-manifest.json", encoding="utf-8") as f:
               mf = json.load(f)["."]
-          print(f"pyproject={py} package.json={fe} manifest={mf}")
-          sys.exit(0 if py == fe == mf else 1)
+          print(f"pyproject={py} frontend={fe} desktop={desktop} manifest={mf}")
+          sys.exit(0 if py == fe == desktop == mf else 1)
           EOF
 
   ci-required:

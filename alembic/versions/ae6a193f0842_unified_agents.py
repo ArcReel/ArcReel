@@ -9,6 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from alembic import op
+from lib.db.migration_helpers import ensure_sqlite_ddl_transaction
 
 revision: str = "ae6a193f0842"
 down_revision: str = "c5d8f013a7b2"
@@ -17,15 +18,6 @@ depends_on = None
 
 _DEFAULTS = ("source_kind", "connection_id", "provider_id", "model", "wire_protocol", "engine_kind", "reasoning_effort")
 _COMMON = "id,user_id,display_name,engine_kind,billing_mode,preset_id,model,models,cli_path,cli_args,state_dir,account_ref,account_label,plan_tier,created_at,updated_at"
-
-
-def _ensure_sqlite_ddl_transaction(bind: sa.Connection) -> None:
-    if bind.dialect.name != "sqlite":
-        return
-    raw = getattr(bind.connection, "dbapi_connection", None)
-    inner = getattr(raw, "_connection", None)
-    if raw is not None and not getattr(raw, "in_transaction", False) and not getattr(inner, "in_transaction", False):
-        bind.exec_driver_sql("BEGIN")
 
 
 def _create_table(*, unified: bool):
@@ -247,7 +239,7 @@ def upgrade():
     from lib.agent.session_config import evaluate_agent_model_capability
 
     bind = op.get_bind()
-    _ensure_sqlite_ddl_transaction(bind)
+    ensure_sqlite_ddl_transaction(bind)
     agents = _create_table(unified=True)
     bind.execute(
         sa.text(
@@ -350,7 +342,7 @@ def upgrade():
 
 def downgrade():
     bind = op.get_bind()
-    _ensure_sqlite_ddl_transaction(bind)
+    ensure_sqlite_ddl_transaction(bind)
     _create_table(unified=False)
     bind.execute(
         sa.text(

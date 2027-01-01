@@ -325,7 +325,7 @@ def _clean_mcp_client(raw: str) -> str | None:
         return None
     if canonical := _MCP_CLIENT_ALIASES.get(slug):
         return canonical
-    if not slug.isascii() or _IDENTIFIER.search(slug) or not _MCP_CLIENT_SLUG.fullmatch(slug) or _is_ip_address(slug):
+    if not _MCP_CLIENT_SLUG.fullmatch(slug) or _IDENTIFIER.search(slug) or _is_ip_address(slug):
         return "custom_client"
     return slug
 

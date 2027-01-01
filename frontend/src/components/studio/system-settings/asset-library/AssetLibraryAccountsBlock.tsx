@@ -2,17 +2,15 @@ import { useCallback, useId, useRef, useState } from "react";
 import { Loader2, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { DeleteDialogFooter } from "../DeleteDialogFooter";
 import { API } from "@/api";
 import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogBody,
-  AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
-  AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
@@ -283,7 +281,7 @@ function AccountDialog({
             <DialogDescription>{t("asset_library_account_dialog_desc")}</DialogDescription>
           </DialogHeader>
           <DialogBody>
-            <div className="flex flex-col gap-4">
+            <fieldset className="flex min-w-0 flex-col gap-4" disabled={submitting}>
               <div className="flex flex-col gap-1.5">
                 <label htmlFor={`${idPrefix}-name`} className={LABEL_CLS}>
                   {t("asset_library_account_name")}
@@ -301,6 +299,7 @@ function AccountDialog({
                   {t("asset_library_site")}
                 </span>
                 <Select
+                  disabled={submitting}
                   items={siteItems}
                   value={site}
                   onValueChange={(next) => {
@@ -352,7 +351,7 @@ function AccountDialog({
                   {error}
                 </p>
               )}
-            </div>
+            </fieldset>
           </DialogBody>
           <DialogFooter>
             <Button variant="outline" disabled={submitting} onClick={requestClose}>
@@ -382,10 +381,7 @@ function DeleteAccountDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [shown, setShown] = useState(account);
-  if (account && account !== shown) {
-    setShown(account);
-    setError(null);
-  }
+  if (account && account !== shown) setShown(account);
 
   const handleDelete = async () => {
     if (!account) return;
@@ -405,7 +401,10 @@ function DeleteAccountDialog({
     <AlertDialog
       open={account !== null}
       onOpenChange={(open) => {
-        if (!open && !submitting) onClose();
+        if (!open && !submitting) {
+          setError(null);
+          onClose();
+        }
       }}
     >
       <AlertDialogContent>
@@ -422,13 +421,7 @@ function DeleteAccountDialog({
             )}
           </div>
         </AlertDialogBody>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={submitting}>{t("common:cancel")}</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" disabled={submitting} onClick={() => void handleDelete()}>
-            {submitting && <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />}
-            {t("common:delete")}
-          </AlertDialogAction>
-        </AlertDialogFooter>
+        <DeleteDialogFooter submitting={submitting} onDelete={handleDelete} />
       </AlertDialogContent>
     </AlertDialog>
   );

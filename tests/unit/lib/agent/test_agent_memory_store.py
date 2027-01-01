@@ -1,5 +1,4 @@
-"""Tests for lib.agent.agent_memory_store."""
-
+import errno
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
@@ -152,3 +151,24 @@ def test_memory_title_reads_one_heading_line_and_scans_blank_bodies_in_linear_ti
     started = perf_counter()
     assert agent_memory_store.extract_memory_title("note.md", "\n" * 50_000, None) == "note"
     assert perf_counter() - started < 1
+
+
+def test_user_memory_clear_reports_undeletable_page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = AgentMemoryStore(tmp_path / "memory")
+    store.write("old.md", b"old")
+
+    def deny_unlink(*args, **kwargs):
+        raise PermissionError(errno.EACCES, "page in use")
+
+    monkeypatch.setattr("os.unlink", deny_unlink)
+    with pytest.raises(PermissionError, match="page in use"):
+        store.clear()
+    assert store.read("old.md") == b"old"
+
+
+def test_overview_tolerates_invalid_yaml_date(tmp_path: Path) -> None:
+    store = AgentMemoryStore(tmp_path / "memory")
+    store.write("old.md", b"---\ntype: user\ndate: 2026-02-30\n---\n[[topic]]")
+    [entry] = store.overview()["files"]
+    assert entry["frontmatter"] is None
+    assert entry["links"] == ["topic"]

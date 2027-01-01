@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import "@/i18n";
@@ -16,11 +17,20 @@ const saveButton = () => screen.getByRole("button", { name: "保存" });
 const writtenAt = "2026-01-01T00:00:00.000500+00:00";
 const conflict = new ApiRequestError("故事设定冲突", undefined, 409);
 
-function openSettings(overview: ProjectOverview) {
+function openSettings(overview: ProjectOverview, models: string[] = []) {
   const project: ProjectData = { title: "Demo", content_mode: "drama", style: "", episodes: [], characters: {}, overview };
+  if (models.length) project.default_image_backend = models[0];
   useProjectsStore.getState().setCurrentProject("demo", project);
-  vi.spyOn(API, "getSystemConfig").mockResolvedValue({ settings: {}, options: {} } as Awaited<ReturnType<typeof API.getSystemConfig>>);
-  vi.spyOn(API, "getProviders").mockResolvedValue({ providers: [] });
+  vi.spyOn(API, "getSystemConfig").mockResolvedValue({ settings: {}, options: { image_backends: models } } as Awaited<ReturnType<typeof API.getSystemConfig>>);
+  vi.spyOn(API, "getProviders").mockResolvedValue({ providers: models.length ? [{
+    id: "p", display_name: "Provider", description: "", status: "ready", media_types: ["image"],
+    capabilities: [], credential_count: 1,
+    models: Object.fromEntries(models.map((model) => [model.split("/")[1], {
+      display_name: model, media_type: "image", capabilities: [], default: false, supported_durations: [],
+      resolutions: [], qualities: ["low", "high"], audio_track: "always_off", reference_route_audio_track: "always_off",
+      voice_consistency: "none",
+    }])),
+  }] : [] });
   vi.spyOn(API, "listCustomProviders").mockResolvedValue({ providers: [] });
   vi.spyOn(API, "getNarrationDefaults").mockResolvedValue({ audio_backend: "", narration_voice: "", narration_speed: 1 });
   vi.spyOn(API, "getAutoBackends").mockResolvedValue({ t2i: null, i2i: null, i2v: null, r2v: null });
@@ -31,7 +41,7 @@ function openSettings(overview: ProjectOverview) {
   const read = vi.spyOn(API, "getWorkspace");
   const story = vi.spyOn(API, "updateOverview");
   const update = vi.spyOn(API, "updateProject");
-  const context = { location: parseStudioLocation("/app/studio/demo/settings", "") } as StudioContextValue;
+  const context = { location: parseStudioLocation("/app/studio/demo/settings", models.length ? "?tab=models" : "") } as StudioContextValue;
   render(
     <LeaveGuardProvider>
       <StudioContext.Provider value={context}>
@@ -232,7 +242,6 @@ it.each(["立即回读", "首次回读失败"])("失联后%s，仍能把保存�
   await waitFor(() => expect(saveButton()).toBeEnabled());
   expect(screen.queryByRole("alert")?.textContent).toBe(scenario === "立即回读" ? undefined : "保存失败：失联");
   expect(synopsis).toHaveValue(" 原文 ");
-  expect(saveButton()).toBeEnabled();
   fireEvent.click(saveButton());
   expect(await screen.findByText("已保存")).toBeInTheDocument();
   expect(story.mock.calls).toEqual([
@@ -328,4 +337,23 @@ it.each([
   expect(screen.getByLabelText("主题")).toHaveValue(theme);
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(story).toHaveBeenCalledOnce();
+});
+
+it("切换图片模型后保留各自未保存的画质，保存时提交两项", async () => {
+  const { update } = openSettings({}, ["p/alpha", "p/beta"]);
+  update.mockReturnValue(createDeferred<Awaited<ReturnType<typeof API.updateProject>>>().promise);
+  const user = userEvent.setup();
+  const choose = async (name: string, option: RegExp) => {
+    await user.click(await screen.findByRole("combobox", { name }));
+    await user.click(await screen.findByRole("option", { name: option }));
+  };
+  await choose("画质", /high/);
+  await choose("默认图片模型", /beta/);
+  await choose("画质", /low/);
+  await choose("默认图片模型", /alpha/);
+  expect(screen.getByRole("combobox", { name: "画质" })).toHaveTextContent("high");
+  await user.click(saveButton());
+  expect(update).toHaveBeenCalledWith("demo", expect.objectContaining({ model_settings: {
+    "p/alpha": expect.objectContaining({ quality: "high" }), "p/beta": expect.objectContaining({ quality: "low" }),
+  } }));
 });

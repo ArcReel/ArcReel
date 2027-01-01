@@ -185,7 +185,7 @@ function formatNotificationTime(
 ): string {
   const diff = now - timestamp;
   if (diff < 60_000) return t("just_now");
-  if (diff < 3_600_000) return t("minutes_ago", { count: Math.max(1, Math.floor(diff / 60_000)) });
+  if (diff < 3_600_000) return t("minutes_ago", { count: Math.floor(diff / 60_000) });
 
   const date = new Date(timestamp);
   return `${date.getHours().toString().padStart(2, "0")}:${date.getMinutes().toString().padStart(2, "0")}`;

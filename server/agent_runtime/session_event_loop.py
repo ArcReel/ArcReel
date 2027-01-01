@@ -150,16 +150,14 @@ async def _record_turn(
 
 
 def _observe_tools(managed: ManagedSession, frame: dict[str, Any]) -> None:
-    if frame.get("type") == "stream_event":
+    streaming = frame.get("type") == "stream_event"
+    if streaming:
         event = frame.get("event")
-        if isinstance(event, dict) and event.get("type") == "content_block_start":
-            block = event.get("content_block")
-            if isinstance(block, dict) and block.get("type") == "tool_use" and isinstance(block.get("id"), str):
-                raw_name = str(block.get("name") or "")
-                managed.tool_names[block["id"]] = _bucket_tool_name(raw_name)
-                _observe_skill_usage(managed, raw_name, block.get("input"))
-        return
-    content = frame.get("content")
+        if not isinstance(event, dict) or event.get("type") != "content_block_start":
+            return
+        content = [event.get("content_block")]
+    else:
+        content = frame.get("content")
     if not isinstance(content, list):
         return
     for block in content:
@@ -169,7 +167,12 @@ def _observe_tools(managed: ManagedSession, frame: dict[str, Any]) -> None:
             raw_name = str(block.get("name") or "")
             managed.tool_names[block["id"]] = _bucket_tool_name(raw_name)
             _observe_skill_usage(managed, raw_name, block.get("input"))
-        elif block.get("type") == "tool_result" and block.get("is_error") and isinstance(block.get("tool_use_id"), str):
+        elif (
+            not streaming
+            and block.get("type") == "tool_result"
+            and block.get("is_error")
+            and isinstance(block.get("tool_use_id"), str)
+        ):
             name = managed.tool_names.get(block.get("tool_use_id", ""))
             if name and name not in managed.failed_tools and len(managed.failed_tools) < 10:
                 managed.failed_tools.append(name)
@@ -191,8 +194,6 @@ class SessionEventLoop:
                         if self._host.sessions.get(managed.session_id) is not managed:
                             break
                         await self.handle_engine_frame(managed, frame)
-        except asyncio.CancelledError:
-            raise
         except Exception as exc:
             # Top-level background event-loop boundary: log full traceback, settle usage/status
             # to error, detach resident, notify subscribers, and tear down the failed handle.
@@ -490,21 +491,20 @@ class SessionEventLoop:
             await self.publish_context_usage(managed, snap)
 
     async def publish_context_usage(self, managed: ManagedSession, snap: ContextUsageSnapshot) -> None:
-        if self._host.sessions.get(managed.session_id) is not managed or snapshot_same_metrics(
-            managed.context_usage, snap
-        ):
+        if self._host.sessions.get(managed.session_id) is not managed:
             return
-        managed.context_usage = snap
-        managed.channel.broadcast(
-            {
-                "type": "context_usage",
-                "session_id": managed.session_id,
-                "context_usage": snap.model_dump(mode="json"),
-            }
-        )
+        if not snapshot_same_metrics(managed.context_usage, snap):
+            managed.context_usage = snap
+            managed.channel.broadcast(
+                {
+                    "type": "context_usage",
+                    "session_id": managed.session_id,
+                    "context_usage": snap.model_dump(mode="json"),
+                }
+            )
         if not snapshot_same_metrics(managed.persisted_context_usage, snap):
-            managed.persisted_context_usage = snap
             try:
-                await self._host.meta_store.update_context_usage(managed.session_id, snap)
+                if await self._host.meta_store.update_context_usage(managed.session_id, snap):
+                    managed.persisted_context_usage = snap
             except SQLAlchemyError, OSError:
                 logger.debug("persisting context usage failed session_id=%s", managed.session_id, exc_info=True)

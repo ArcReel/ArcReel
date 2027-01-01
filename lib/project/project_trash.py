@@ -261,9 +261,11 @@ def record_deletion(
     record_dir = trash_dir(project_dir) / record_id
     stored = record_dir / FILES_DIRNAME
     moved: list[tuple[Path, Path]] = []
+    # 只有独占建成的记录目录才归下方的失败补偿清理。
+    record_dir.mkdir(parents=True)
     try:
         size = 0
-        stored.mkdir(parents=True)
+        stored.mkdir()
         if snapshot:
             store = VersionManager(project_dir).sqlite
             if store.path.is_file():
@@ -554,7 +556,8 @@ def empty(project_dir: Path) -> int:
     """清空项目回收站，返回删掉的记录数。"""
     with project_metadata_lock(project_dir):
         records = list_records(project_dir)
-        shutil.rmtree(trash_dir(project_dir), ignore_errors=True)
+        with suppress(FileNotFoundError):
+            shutil.rmtree(trash_dir(project_dir))
     _notify(project_dir)
     return len(records)
 
@@ -608,12 +611,15 @@ def _load(record_dir: Path) -> TrashRecord | None:
                 if parsed is None:
                     return None
                 parsed_locators.append(parsed.to_record())
+        deleted_at = datetime.fromisoformat(data["deleted_at"])
+        if deleted_at.tzinfo is None:
+            return None
         return TrashRecord(
             id=record_dir.name,
             object=data["object"],
             files=tuple(_checked_rel(rel) for rel in data["files"]),
             schema_version=int(data["schema_version"]),
-            deleted_at=datetime.fromisoformat(data["deleted_at"]),
+            deleted_at=deleted_at,
             origin=data["origin"],
             size=int(data["size"]),
             has_snapshot=bool(data.get("has_snapshot", False)),

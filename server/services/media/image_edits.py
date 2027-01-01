@@ -36,10 +36,10 @@ from lib.generation.generation_result import (
 from lib.infra.async_thread import run_sync_transaction
 from server.services.media.batch_submission import (
     GenerationToolValue,
-    estimate_skip,
     generation_batch_submission_outcome,
     generation_result_outcome,
     submit_media_generation,
+    unpriced_preview,
 )
 from server.services.runtime import (
     CallerContext,
@@ -300,16 +300,7 @@ async def edit_images(
             return tool_problem("\n".join([*warnings, "没有可执行的编辑任务"]))
 
         if preview:
-            preflight = builder.build()
-            return ToolOutcome(
-                value={
-                    "targets": [{"unit_id": spec.unit_id or spec.resource_id} for spec in specs],
-                    "skipped": [estimate_skip(item.unit_id, item.problem) for item in preflight.items if item.problem]
-                    + [{"unit_id": item.unit_id, "reason": "reuse"} for item in preflight.skipped],
-                    "estimated_cost": None,
-                    "unpriced_count": len(specs),
-                }
-            )
+            return unpriced_preview(builder.build(), [{"unit_id": spec.unit_id or spec.resource_id} for spec in specs])
         submitted = await submit_media_generation(
             scope=scope,
             caller=caller,

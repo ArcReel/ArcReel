@@ -1101,7 +1101,7 @@ def _dump_postgres_sql(
     pg_dump_docker_container: str | None,
     pg_user: str,
     pg_db: str,
-    pg_url: str | None,
+    pg_url: str,
 ) -> None:
     if pg_dump_docker_container:
         cmd = [
@@ -1118,7 +1118,6 @@ def _dump_postgres_sql(
             "--inserts",
         ]
     else:
-        assert pg_url is not None
         libpq_url = pg_url.replace("postgresql+asyncpg://", "postgresql://")
         cmd = ["pg_dump", libpq_url, "--no-owner", "--no-privileges", "--inserts"]
 

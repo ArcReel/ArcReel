@@ -72,7 +72,7 @@ export interface TaskItem {
   batch_id?: string | null;
   progress?: { percent: number };
   task_id: string;
-  project_name: string;
+  project_name: string | null;
   task_type: string;
   media_type: TaskMediaType;
   resource_id: string;

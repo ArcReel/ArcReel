@@ -8,15 +8,15 @@ import { CHAT_ENDPOINT } from "@/test/endpoints";
 import { API } from "@/api";
 import { createDeferred } from "@/test/deferred";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
+import { useConfigStatusStore } from "@/stores/config-status-store";
 import { useAppStore } from "@/stores/app-store";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import type {
-  CustomProviderInfo,
-  CustomProviderModelInfo,
   EndpointDescriptor,
   SponsorPreset,
 } from "@/types";
 import { ProviderSection } from "./ProviderSection";
+import { model, provider } from "./customProviderFormFixtures";
 import { CustomProviderForm } from "./CustomProviderForm";
 
 const IMAGE_ENDPOINT: EndpointDescriptor = {
@@ -28,42 +28,13 @@ const IMAGE_ENDPOINT: EndpointDescriptor = {
   image_capabilities: ["text_to_image"],
 };
 
+const sponsor: SponsorPreset = {
+  id: "modelgo", display_name: "ModelGo", icon_key: "modelgo", url: "https://example.org/key",
+  base_url: "https://api.modelgo.ai", discovery_format: "openai", tagline: "一个 API Key 调用多款 AI 模型",
+  benefit: "新用户首充最高赠 25 美元", order: 0,
+};
+
 const SETTINGS_PATH = "/app/settings?section=providers&custom=3";
-
-function model(id: number, modelId: string, endpoint = "openai-chat"): CustomProviderModelInfo {
-  return {
-    id,
-    model_id: modelId,
-    display_name: modelId,
-    endpoint,
-    is_default: false,
-    is_enabled: true,
-    resolution: null,
-    qualities: [],
-    multiplier: 1,
-    entry_binding: null,
-    matched_entry: null,
-    capability_overrides: null,
-    system_capabilities: null,
-    path_overrides: null,
-    requests: [],
-  };
-}
-
-function provider(models: CustomProviderModelInfo[]): CustomProviderInfo {
-  return {
-    id: 3,
-    display_name: "我的中转站",
-    discovery_format: "openai",
-    base_url: "https://api.example.invalid",
-    api_key_masked: "sk-***",
-    models,
-    created_at: "2026-01-01T00:00:00Z",
-    image_max_workers: null,
-    video_max_workers: null,
-    audio_max_workers: null,
-  };
-}
 
 function renderForm(props: Partial<Parameters<typeof CustomProviderForm>[0]> = {}) {
   const location = memoryLocation({ path: SETTINGS_PATH, record: true });
@@ -77,10 +48,6 @@ function renderForm(props: Partial<Parameters<typeof CustomProviderForm>[0]> = {
   );
   return { onSaved, location };
 }
-
-
-
-
 
 function fillRequiredFields() {
   fireEvent.change(screen.getByLabelText("名称"), { target: { value: "我的中转站" } });
@@ -103,6 +70,7 @@ describe("CustomProviderForm", () => {
     const initial = createDeferred<{ providers: [] }>();
     vi.spyOn(API, "getProviders").mockReturnValueOnce(initial.promise).mockResolvedValue({ providers: [] });
     vi.spyOn(API, "listCustomProviders").mockResolvedValue({ providers: [] });
+    vi.spyOn(useConfigStatusStore.getState(), "refresh").mockResolvedValue(undefined);
     const location = memoryLocation({ path: "/app/settings?section=providers&custom=new" });
     render(<Router hook={location.hook} searchHook={location.searchHook}><ProviderSection /></Router>);
     fireEvent.change(screen.getByLabelText("名称"), { target: { value: "Draft" } });
@@ -112,6 +80,18 @@ describe("CustomProviderForm", () => {
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
     expect(screen.getByLabelText("名称")).toHaveValue("Draft");
+  });
+
+  it.each([false, true])("keeps the sponsor draft on retry and fills a pristine form (edited=%s)", async (edited) => {
+    vi.spyOn(API, "getProviders").mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ providers: [], sponsors: [sponsor] });
+    vi.spyOn(API, "listCustomProviders").mockResolvedValue({ providers: [] });
+    vi.spyOn(useConfigStatusStore.getState(), "refresh").mockResolvedValue(undefined);
+    const location = memoryLocation({ path: "/app/settings?section=providers&custom=new&sponsor=modelgo" });
+    render(<Router hook={location.hook} searchHook={location.searchHook}><ProviderSection /></Router>);
+    expect(await screen.findByRole("alert")).toHaveTextContent("offline");
+    if (edited) fireEvent.change(screen.getByLabelText("名称"), { target: { value: "Draft" } });
+    await userEvent.click(screen.getByRole("button", { name: "重试" }));
+    expect(screen.getByLabelText("名称")).toHaveValue(edited ? "Draft" : sponsor.display_name);
   });
 
   it("opens the endpoint market from a text model without a media filter", async () => {
@@ -140,11 +120,6 @@ describe("CustomProviderForm", () => {
 
   it("prefills a sponsor preset and keeps discovered path overrides for the endpoint each model saves with", async () => {
     const user = userEvent.setup();
-    const sponsor: SponsorPreset = {
-      id: "modelgo", display_name: "ModelGo", icon_key: "modelgo", url: "https://example.org/key",
-      base_url: "https://api.modelgo.ai", discovery_format: "openai", tagline: "一个 API Key 调用多款 AI 模型",
-      benefit: "新用户首充最高赠 25 美元", order: 0,
-    };
     const seedreamPaths = { generate: "/v1/images/generations" };
     const seedream: EndpointDescriptor = {
       ...IMAGE_ENDPOINT,

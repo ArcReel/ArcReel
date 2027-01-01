@@ -1,4 +1,5 @@
 import { createDeferred } from "@/test/deferred";
+import { makeTask } from "@/test/factories";
 import { seedTaskState } from "@/test/task-state";
 import { act, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,28 +18,18 @@ function Harness({ project }: { project: string }) {
 }
 
 function task(overrides: Partial<TaskItem>): TaskItem {
-  return {
-    task_id: "t1",
+  return makeTask({
     project_name: "demo",
     task_type: "storyboard",
     media_type: "image",
     resource_id: "E1S01",
-    resource_type: null,
     script_file: "ep1.json",
-    payload: {},
     status: "running",
-    result: null,
     error_message: "boom",
-    cancelled_by: null,
-    provider_id: null,
-    provider_job_id: null,
-    source: "webui",
     queued_at: "",
-    started_at: null,
-    finished_at: null,
     updated_at: "",
     ...overrides,
-  };
+  });
 }
 
 const PROJECT = {

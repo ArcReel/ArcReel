@@ -26,7 +26,7 @@ import stat
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import unquote, urlsplit
@@ -44,6 +44,7 @@ from lib.db.models.object_storage import FormalObject, FormalObjectRef, ObjectSt
 from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
 from lib.infra.api_errors import ConflictError, UnprocessableError
 from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction, settle_transaction
+from lib.infra.content_digest import CONTENT_DIGEST_RE
 from lib.infra.data_root_layout import DataRootLayout
 from lib.material.formal_objects import (
     INGEST_HOLDER_PREFIX,
@@ -56,6 +57,7 @@ from lib.material.formal_objects import (
     same_connection,
 )
 from lib.material.storage import ObjectLocator
+from lib.object_storage.cleanup import aware, retry_delay
 from lib.object_storage.client import AUDIO_CONTENT_TYPES, IMAGE_CONTENT_TYPES, ObjectStorageClient, run_storage_io
 from lib.object_storage.connection import config_from_connection
 from lib.object_storage.relay import (
@@ -87,9 +89,6 @@ VALID_LEASE_PURPOSES: frozenset[str] = frozenset(PURPOSE_BY_HOLDER_KIND.values()
 
 _RELAY_CONTENT_TYPES = IMAGE_CONTENT_TYPES | AUDIO_CONTENT_TYPES
 _PUBLIC_RELAY_FILENAME_RE = re.compile(r"^([0-9a-f]{32})\.(png|jpg|jpeg|webp|mp3|wav|m4a)$")
-_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
-_RETRY_BASE = timedelta(minutes=5)
-_RETRY_CAP = timedelta(hours=6)
 _ACTIVE_LEASE_STATES = ("preparing", "active")
 _MAX_PUBLIC_BASE_URL_LENGTH = 2048
 _MAX_TOKEN_LENGTH = 256
@@ -195,14 +194,6 @@ def format_holder_key(holder_kind: HolderKind, holder_id: str | int) -> str:
     return f"{holder_kind}:{raw_id}"
 
 
-def _aware(value: datetime) -> datetime:
-    return value if value.tzinfo else value.replace(tzinfo=UTC)
-
-
-def _retry_delay(attempts: int) -> timedelta:
-    return min(_RETRY_BASE * (2 ** min(max(attempts - 1, 0), 16)), _RETRY_CAP)
-
-
 def _normalize_file_ext(ext: str) -> str:
     normalized = ext.strip().lower()
     if not normalized.startswith("."):
@@ -214,7 +205,7 @@ def _normalize_file_ext(ext: str) -> str:
 
 def _validate_digest(digest: str) -> str:
     normalized = digest.strip().lower()
-    if not _SHA256_HEX_RE.fullmatch(normalized):
+    if not CONTENT_DIGEST_RE.fullmatch(normalized):
         raise ValueError(f"invalid sha256 content_digest: {digest!r}")
     return normalized
 
@@ -407,7 +398,7 @@ def _read_frozen_relay_file(relay_dir: Path, filename: str) -> bytes | None:
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
         fd = os.open(target, flags)
-    except FileNotFoundError, OSError:
+    except OSError:
         return None
     try:
         fstat_info = os.fstat(fd)
@@ -441,7 +432,8 @@ def _unlink_frozen_relay_file(relay_dir: Path, filename: str) -> bool:
 
 
 async def _remove_frozen_relay_file(relay_dir: Path, filename: str) -> None:
-    await settle_transaction(run_storage_io(_unlink_frozen_relay_file, relay_dir, filename))
+    if not await settle_transaction(run_storage_io(_unlink_frozen_relay_file, relay_dir, filename)):
+        raise OSError("unsafe relay path")
 
 
 async def _load_verified_bytes(source: FrozenImageSource, expected_digest: str) -> bytes:
@@ -464,44 +456,100 @@ def _formal_ref_version_id(holder_kind: HolderKind, content_version_id: str | No
     return lease_id
 
 
+@dataclass(frozen=True)
+class _IssueRequest:
+    source: FrozenImageSource
+    holder_kind: HolderKind
+    holder_id: str
+    holder_key: str
+    purpose: str
+    digest: str
+    file_ext: str
+    content_type: str
+    now: datetime | None
+    ttl: timedelta
+    pre_issue_check: Callable[[AsyncSession], Awaitable[None]] | None
+
+    async def checked_connection(
+        self, session: AsyncSession, expected: ObjectStorageConnection
+    ) -> ObjectStorageConnection:
+        """在连接锁内，签发前复核连接、收敛状态及调用方前置条件。"""
+        current = await ObjectStorageConnectionRepository(session).get()
+        if current is None or (current.id, current.endpoint, current.bucket) != (
+            expected.id,
+            expected.endpoint,
+            expected.bucket,
+        ):
+            raise ExternalImageConnectionChangedError()
+        if current.relocating:
+            raise ObjectStorageRelocatingError()
+        if self.pre_issue_check is not None:
+            await self.pre_issue_check(session)
+        return current
+
+    def prepare_lease(
+        self,
+        mode: LeaseMode,
+        lease_id: str,
+        prepared_at: datetime,
+        *,
+        content_version_id: str | None,
+        size_bytes: int,
+        **location: Any,
+    ) -> ExternalImageLease:
+        return ExternalImageLease(
+            lease_id=lease_id,
+            holder_kind=self.holder_kind,
+            holder_id=self.holder_id,
+            holder_key=self.holder_key,
+            purpose=self.purpose,
+            mode=mode,
+            content_version_id=content_version_id,
+            content_digest=self.digest,
+            file_ext=self.file_ext,
+            content_type=self.content_type,
+            size_bytes=size_bytes,
+            state="preparing",
+            created_at=prepared_at,
+            updated_at=prepared_at,
+            **location,
+        )
+
+
+def _activate_lease(lease: ExternalImageLease, signed_at: datetime, expires_at: datetime) -> None:
+    lease.state = "active"
+    lease.signed_at = signed_at
+    lease.expires_at = expires_at
+    lease.updated_at = signed_at
+
+
+async def _commit_cleaned_lease(session: AsyncSession, lease: ExternalImageLease, now: datetime) -> None:
+    lease.state = "cleaned"
+    lease.cleaned_at = now
+    lease.next_attempt_at = None
+    lease.last_error = None
+    lease.updated_at = now
+    await session.commit()
+
+
 async def _try_issue_formal_object(
     session_factory: AsyncSessionFactory,
+    request: _IssueRequest,
     *,
     expected_conn: ObjectStorageConnection,
-    source: FrozenImageSource,
-    holder_kind: HolderKind,
-    holder_id: str,
-    holder_key: str,
-    purpose: str,
-    digest: str,
-    file_ext: str,
-    content_type: str,
-    now: datetime | None,
-    ttl: timedelta,
-    pre_issue_check: Callable[[AsyncSession], Awaitable[None]] | None,
 ) -> IssuedExternalImageUrl | None:
-    locator = source.formal_locator
+    locator = request.source.formal_locator
     if locator is None or locator.connection_id != expected_conn.id or locator.bucket != expected_conn.bucket:
         return None
 
-    prepared_at = now or utc_now()
+    prepared_at = request.now or utc_now()
     lease_id = uuid.uuid4().hex
-    ref_version_id = _formal_ref_version_id(holder_kind, source.content_version_id, lease_id)
+    ref_version_id = _formal_ref_version_id(request.holder_kind, request.source.content_version_id, lease_id)
 
     async def _run() -> IssuedExternalImageUrl | None:
         async with connection_change_lock(), object_key_lock(locator.key):
             async with session_factory() as session:
-                current = await ObjectStorageConnectionRepository(session).get()
-                if current is None or (current.id, current.endpoint, current.bucket) != (
-                    expected_conn.id,
-                    expected_conn.endpoint,
-                    expected_conn.bucket,
-                ):
-                    raise ExternalImageConnectionChangedError()
-                if current.relocating:
-                    raise ObjectStorageRelocatingError()
-                if pre_issue_check is not None:
-                    await pre_issue_check(session)
+                current = await request.checked_connection(session, expected_conn)
                 row = (
                     await session.execute(
                         select(FormalObject).where(
@@ -520,7 +568,7 @@ async def _try_issue_formal_object(
                         select(FormalObjectRef).where(
                             FormalObjectRef.object_id == row.id,
                             FormalObjectRef.holder_kind == "task",
-                            FormalObjectRef.holder_id == holder_key.removeprefix(TASK_HOLDER_PREFIX),
+                            FormalObjectRef.holder_id == request.holder_key.removeprefix(TASK_HOLDER_PREFIX),
                             FormalObjectRef.content_version_id == ref_version_id,
                             FormalObjectRef.state == REF_ACTIVE,
                         )
@@ -531,7 +579,7 @@ async def _try_issue_formal_object(
                         FormalObjectRef(
                             object_id=row.id,
                             holder_kind="task",
-                            holder_id=holder_key.removeprefix(TASK_HOLDER_PREFIX),
+                            holder_id=request.holder_key.removeprefix(TASK_HOLDER_PREFIX),
                             content_version_id=ref_version_id,
                             state=REF_ACTIVE,
                             created_at=prepared_at,
@@ -540,24 +588,15 @@ async def _try_issue_formal_object(
                     )
                 else:
                     existing_ref.updated_at = prepared_at
-                lease = ExternalImageLease(
-                    lease_id=lease_id,
-                    holder_kind=holder_kind,
-                    holder_id=holder_id,
-                    holder_key=holder_key,
-                    purpose=purpose,
-                    mode="formal_object",
+                lease = request.prepare_lease(
+                    "formal_object",
+                    lease_id,
+                    prepared_at,
                     content_version_id=ref_version_id,
-                    content_digest=digest,
-                    file_ext=file_ext,
-                    content_type=content_type,
                     size_bytes=row.size,
                     connection_id=current.id,
                     bucket=current.bucket,
                     object_key=locator.key,
-                    state="preparing",
-                    created_at=prepared_at,
-                    updated_at=prepared_at,
                 )
                 session.add(lease)
                 await session.commit()
@@ -566,26 +605,23 @@ async def _try_issue_formal_object(
                 config = config_from_connection(current)
 
             client = ObjectStorageClient(config)
-            signed_at = now or utc_now()
-            expires_at = signed_at + ttl
-            url = await client.presign_get(locator.key, expires_seconds=int(ttl.total_seconds()))
+            signed_at = request.now or utc_now()
+            expires_at = signed_at + request.ttl
+            url = await client.presign_get(locator.key, expires_seconds=int(request.ttl.total_seconds()))
 
             async with session_factory() as session:
                 stored_lease = await session.get(ExternalImageLease, lease_pk)
                 if stored_lease is not None:
-                    stored_lease.state = "active"
-                    stored_lease.signed_at = signed_at
-                    stored_lease.expires_at = expires_at
-                    stored_lease.updated_at = signed_at
+                    _activate_lease(stored_lease, signed_at, expires_at)
                     await session.commit()
 
             return IssuedExternalImageUrl(
                 lease_id=lease_id,
-                holder_key=holder_key,
+                holder_key=request.holder_key,
                 mode="formal_object",
                 url=url,
                 expires_at=expires_at,
-                content_digest=digest,
+                content_digest=request.digest,
                 size_bytes=size_bytes,
             )
 
@@ -594,40 +630,20 @@ async def _try_issue_formal_object(
 
 async def _issue_s3_relay(
     session_factory: AsyncSessionFactory,
+    request: _IssueRequest,
     *,
     expected_conn: ObjectStorageConnection,
-    source: FrozenImageSource,
-    holder_kind: HolderKind,
-    holder_id: str,
-    holder_key: str,
-    purpose: str,
-    digest: str,
-    file_ext: str,
-    content_type: str,
-    now: datetime | None,
-    ttl: timedelta,
-    pre_issue_check: Callable[[AsyncSession], Awaitable[None]] | None,
 ) -> IssuedExternalImageUrl:
-    prepared_at = now or utc_now()
-    data = await _load_verified_bytes(source, digest)
+    prepared_at = request.now or utc_now()
+    data = await _load_verified_bytes(request.source, request.digest)
     lease_id = uuid.uuid4().hex
-    link_id = int(holder_id) if holder_kind == "ingest" and holder_id.isdigit() else None
+    link_id = int(request.holder_id) if request.holder_kind == "ingest" and request.holder_id.isdigit() else None
 
     async def _run() -> IssuedExternalImageUrl:
         async with connection_change_lock():
             async with session_factory() as session:
-                current = await ObjectStorageConnectionRepository(session).get()
-                if current is None or (current.id, current.endpoint, current.bucket) != (
-                    expected_conn.id,
-                    expected_conn.endpoint,
-                    expected_conn.bucket,
-                ):
-                    raise ExternalImageConnectionChangedError()
-                if current.relocating:
-                    raise ObjectStorageRelocatingError()
-                if pre_issue_check is not None:
-                    await pre_issue_check(session)
-                key = relay_object_key(file_ext, now=prepared_at)
+                current = await request.checked_connection(session, expected_conn)
+                key = relay_object_key(request.file_ext, now=prepared_at)
                 relay = RelayObject(
                     connection_id=current.id,
                     endpoint=current.endpoint,
@@ -641,25 +657,16 @@ async def _issue_s3_relay(
                 )
                 session.add(relay)
                 await session.flush()
-                lease = ExternalImageLease(
-                    lease_id=lease_id,
-                    holder_kind=holder_kind,
-                    holder_id=holder_id,
-                    holder_key=holder_key,
-                    purpose=purpose,
-                    mode="s3_relay",
-                    content_version_id=source.content_version_id,
-                    content_digest=digest,
-                    file_ext=file_ext,
-                    content_type=content_type,
+                lease = request.prepare_lease(
+                    "s3_relay",
+                    lease_id,
+                    prepared_at,
+                    content_version_id=request.source.content_version_id,
                     size_bytes=len(data),
                     connection_id=current.id,
                     bucket=current.bucket,
                     object_key=key,
                     relay_object_id=relay.id,
-                    state="preparing",
-                    created_at=prepared_at,
-                    updated_at=prepared_at,
                 )
                 session.add(lease)
                 await session.commit()
@@ -668,10 +675,10 @@ async def _issue_s3_relay(
                 config = config_from_connection(current)
 
             client = ObjectStorageClient(config)
-            await client.put_bytes(key, data, content_type=content_type)
-            signed_at = now or utc_now()
-            expires_at = signed_at + ttl
-            url = await client.presign_get(key, expires_seconds=int(ttl.total_seconds()))
+            await client.put_bytes(key, data, content_type=request.content_type)
+            signed_at = request.now or utc_now()
+            expires_at = signed_at + request.ttl
+            url = await client.presign_get(key, expires_seconds=int(request.ttl.total_seconds()))
 
             async with session_factory() as session:
                 stored_relay = await session.get(RelayObject, relay_pk)
@@ -680,19 +687,16 @@ async def _issue_s3_relay(
                     stored_relay.updated_at = signed_at
                 stored_lease = await session.get(ExternalImageLease, lease_pk)
                 if stored_lease is not None:
-                    stored_lease.state = "active"
-                    stored_lease.signed_at = signed_at
-                    stored_lease.expires_at = expires_at
-                    stored_lease.updated_at = signed_at
+                    _activate_lease(stored_lease, signed_at, expires_at)
                 await session.commit()
 
             return IssuedExternalImageUrl(
                 lease_id=lease_id,
-                holder_key=holder_key,
+                holder_key=request.holder_key,
                 mode="s3_relay",
                 url=url,
                 expires_at=expires_at,
-                content_digest=digest,
+                content_digest=request.digest,
                 size_bytes=len(data),
             )
 
@@ -701,26 +705,16 @@ async def _issue_s3_relay(
 
 async def _issue_public_relay(
     session_factory: AsyncSessionFactory,
+    request: _IssueRequest,
     *,
-    source: FrozenImageSource,
-    holder_kind: HolderKind,
-    holder_id: str,
-    holder_key: str,
-    purpose: str,
-    digest: str,
-    file_ext: str,
-    content_type: str,
     data_root: Path | None,
-    now: datetime | None,
-    ttl: timedelta,
-    pre_issue_check: Callable[[AsyncSession], Awaitable[None]] | None,
 ) -> IssuedExternalImageUrl:
-    prepared_at = now or utc_now()
-    data = await _load_verified_bytes(source, digest)
+    prepared_at = request.now or utc_now()
+    data = await _load_verified_bytes(request.source, request.digest)
     lease_id = uuid.uuid4().hex
     raw_token = secrets.token_urlsafe(32)
     token_sha256 = hashlib.sha256(raw_token.encode("ascii")).hexdigest()
-    filename = f"{lease_id}{file_ext}"
+    filename = f"{lease_id}{request.file_ext}"
     relay_dir = await asyncio.to_thread(_resolve_relay_dir, data_root)
 
     async def _run() -> IssuedExternalImageUrl:
@@ -730,87 +724,64 @@ async def _issue_public_relay(
             public_base_url = await get_public_base_url(session)
             if public_base_url is None:
                 raise ExternalImageSupplyUnavailableError()
-            if pre_issue_check is not None:
-                await pre_issue_check(session)
-            lease = ExternalImageLease(
-                lease_id=lease_id,
-                holder_kind=holder_kind,
-                holder_id=holder_id,
-                holder_key=holder_key,
-                purpose=purpose,
-                mode="public_relay",
-                content_version_id=source.content_version_id,
-                content_digest=digest,
-                file_ext=file_ext,
-                content_type=content_type,
+            if request.pre_issue_check is not None:
+                await request.pre_issue_check(session)
+            lease = request.prepare_lease(
+                "public_relay",
+                lease_id,
+                prepared_at,
+                content_version_id=request.source.content_version_id,
                 size_bytes=len(data),
-                connection_id=None,
-                bucket=None,
-                object_key=None,
-                relay_object_id=None,
                 local_relpath=filename,
                 token_sha256=token_sha256,
-                state="preparing",
-                created_at=prepared_at,
-                updated_at=prepared_at,
             )
             session.add(lease)
             await session.commit()
             lease_pk = lease.id
 
+        async def _discard(session: AsyncSession) -> None:
+            try:
+                await _remove_frozen_relay_file(relay_dir, filename)
+            except OSError:
+                # 文件未删，保留未签发租约供清扫重试，不覆盖原签发错误。
+                logger.warning("公网中转文件清理失败 lease=%s", lease_id, exc_info=True)
+                return
+            failed_lease = await session.get(ExternalImageLease, lease_pk)
+            if failed_lease is not None:
+                await _commit_cleaned_lease(session, failed_lease, prepared_at)
+
         try:
             await run_sync_transaction(_write_frozen_relay_file, relay_dir, filename, data)
         except BaseException:
-            await _remove_frozen_relay_file(relay_dir, filename)
             async with session_factory() as session:
-                failed_lease = await session.get(ExternalImageLease, lease_pk)
-                if failed_lease is not None:
-                    failed_lease.state = "cleaned"
-                    failed_lease.cleaned_at = prepared_at
-                    failed_lease.updated_at = prepared_at
-                    await session.commit()
+                await _discard(session)
             raise
 
         async with connection_change_lock(), session_factory() as session:
             if await ObjectStorageConnectionRepository(session).get() is not None:
-                await _remove_frozen_relay_file(relay_dir, filename)
-                failed_lease = await session.get(ExternalImageLease, lease_pk)
-                if failed_lease is not None:
-                    failed_lease.state = "cleaned"
-                    failed_lease.cleaned_at = prepared_at
-                    failed_lease.updated_at = prepared_at
-                    await session.commit()
+                await _discard(session)
                 raise ExternalImageConnectionChangedError()
             current_public_base_url = await get_public_base_url(session)
             if current_public_base_url is None:
-                await _remove_frozen_relay_file(relay_dir, filename)
-                failed_lease = await session.get(ExternalImageLease, lease_pk)
-                if failed_lease is not None:
-                    failed_lease.state = "cleaned"
-                    failed_lease.cleaned_at = prepared_at
-                    failed_lease.updated_at = prepared_at
-                    await session.commit()
+                await _discard(session)
                 raise ExternalImageSupplyUnavailableError()
             stored_lease = await session.get(ExternalImageLease, lease_pk)
             if stored_lease is None or stored_lease.state != "preparing":
                 await _remove_frozen_relay_file(relay_dir, filename)
                 raise ExternalImageSupplyUnavailableError()
-            signed_at = now or utc_now()
-            expires_at = signed_at + ttl
-            stored_lease.state = "active"
-            stored_lease.signed_at = signed_at
-            stored_lease.expires_at = expires_at
-            stored_lease.updated_at = signed_at
+            signed_at = request.now or utc_now()
+            expires_at = signed_at + request.ttl
+            _activate_lease(stored_lease, signed_at, expires_at)
             await session.commit()
 
         url = f"{current_public_base_url}{PUBLIC_RELAY_ROUTE_PREFIX}/{filename}?token={raw_token}"
         return IssuedExternalImageUrl(
             lease_id=lease_id,
-            holder_key=holder_key,
+            holder_key=request.holder_key,
             mode="public_relay",
             url=url,
             expires_at=expires_at,
-            content_digest=digest,
+            content_digest=request.digest,
             size_bytes=len(data),
         )
 
@@ -850,58 +821,29 @@ async def issue_external_image_url(
         connection = await ObjectStorageConnectionRepository(session).get()
         public_base_url = await get_public_base_url(session) if connection is None else None
 
+    request = _IssueRequest(
+        source=source,
+        holder_kind=holder_kind,
+        holder_id=raw_holder_id,
+        holder_key=holder_key,
+        purpose=resolved_purpose,
+        digest=digest,
+        file_ext=file_ext,
+        content_type=content_type,
+        now=now,
+        ttl=ttl,
+        pre_issue_check=pre_issue_check,
+    )
     if connection is not None:
         if connection.relocating:
             raise ObjectStorageRelocatingError()
-        formal_issued = await _try_issue_formal_object(
-            session_factory,
-            expected_conn=connection,
-            source=source,
-            holder_kind=holder_kind,
-            holder_id=raw_holder_id,
-            holder_key=holder_key,
-            purpose=resolved_purpose,
-            digest=digest,
-            file_ext=file_ext,
-            content_type=content_type,
-            now=now,
-            ttl=ttl,
-            pre_issue_check=pre_issue_check,
-        )
+        formal_issued = await _try_issue_formal_object(session_factory, request, expected_conn=connection)
         if formal_issued is not None:
             return formal_issued
-        return await _issue_s3_relay(
-            session_factory,
-            expected_conn=connection,
-            source=source,
-            holder_kind=holder_kind,
-            holder_id=raw_holder_id,
-            holder_key=holder_key,
-            purpose=resolved_purpose,
-            digest=digest,
-            file_ext=file_ext,
-            content_type=content_type,
-            now=now,
-            ttl=ttl,
-            pre_issue_check=pre_issue_check,
-        )
+        return await _issue_s3_relay(session_factory, request, expected_conn=connection)
 
     if public_base_url is not None:
-        return await _issue_public_relay(
-            session_factory,
-            source=source,
-            holder_kind=holder_kind,
-            holder_id=raw_holder_id,
-            holder_key=holder_key,
-            purpose=resolved_purpose,
-            digest=digest,
-            file_ext=file_ext,
-            content_type=content_type,
-            data_root=data_root,
-            now=now,
-            ttl=ttl,
-            pre_issue_check=pre_issue_check,
-        )
+        return await _issue_public_relay(session_factory, request, data_root=data_root)
 
     raise ExternalImageSupplyUnavailableError()
 
@@ -954,7 +896,7 @@ async def verify_and_read_public_relay(
         return "denied", None
     if not hmac.compare_digest(provided_sha256, lease.token_sha256):
         return "denied", None
-    if now >= _aware(lease.expires_at):
+    if now >= aware(lease.expires_at):
         return "denied", None
 
     relay_dir = _resolve_relay_dir(data_root)
@@ -1013,19 +955,14 @@ async def _load_ingest_link(session: AsyncSession, lease: ExternalImageLease) ->
     return await session.get(ProviderAssetLink, int(lease.holder_id))
 
 
-async def _sweep_public_relay_leases(
-    session_factory: AsyncSessionFactory,
-    *,
-    relay_dir: Path,
-    now: datetime,
-) -> int:
+async def _due_lease_ids(session_factory: AsyncSessionFactory, mode: LeaseMode, now: datetime) -> list[int]:
     async with session_factory() as session:
         rows = list(
             (
                 await session.execute(
                     select(ExternalImageLease)
                     .where(
-                        ExternalImageLease.mode == "public_relay",
+                        ExternalImageLease.mode == mode,
                         ExternalImageLease.state.in_(_ACTIVE_LEASE_STATES),
                     )
                     .order_by(ExternalImageLease.id)
@@ -1034,12 +971,22 @@ async def _sweep_public_relay_leases(
         )
         due_ids: list[int] = []
         for lease in rows:
-            if lease.next_attempt_at is not None and _aware(lease.next_attempt_at) > now:
+            if lease.next_attempt_at is not None and aware(lease.next_attempt_at) > now:
                 continue
             link = await _load_ingest_link(session, lease)
             if external_lease_deletable_at(lease, link) <= now:
                 due_ids.append(lease.id)
 
+        return due_ids
+
+
+async def _sweep_public_relay_leases(
+    session_factory: AsyncSessionFactory,
+    *,
+    relay_dir: Path,
+    now: datetime,
+) -> int:
+    due_ids = await _due_lease_ids(session_factory, "public_relay", now)
     deleted = 0
     for lease_pk in due_ids:
         async with connection_change_lock(), session_factory() as session:
@@ -1072,16 +1019,11 @@ async def _sweep_public_relay_leases(
                     await _remove_frozen_relay_file(relay_dir, relpath)
                 except OSError as exc:
                     lease.last_error = f"os_error:{type(exc).__name__}"[:128]
-                    lease.next_attempt_at = now + _retry_delay(lease.cleanup_attempts)
+                    lease.next_attempt_at = now + retry_delay(lease.cleanup_attempts)
                     lease.updated_at = now
                     await session.commit()
                     continue
-            lease.state = "cleaned"
-            lease.cleaned_at = now
-            lease.next_attempt_at = None
-            lease.last_error = None
-            lease.updated_at = now
-            await session.commit()
+            await _commit_cleaned_lease(session, lease, now)
             deleted += 1
     return deleted
 
@@ -1091,27 +1033,7 @@ async def _sweep_formal_object_leases(
     *,
     now: datetime,
 ) -> tuple[int, int]:
-    async with session_factory() as session:
-        rows = list(
-            (
-                await session.execute(
-                    select(ExternalImageLease)
-                    .where(
-                        ExternalImageLease.mode == "formal_object",
-                        ExternalImageLease.state.in_(_ACTIVE_LEASE_STATES),
-                    )
-                    .order_by(ExternalImageLease.id)
-                )
-            ).scalars()
-        )
-        due_ids: list[int] = []
-        for lease in rows:
-            if lease.next_attempt_at is not None and _aware(lease.next_attempt_at) > now:
-                continue
-            link = await _load_ingest_link(session, lease)
-            if external_lease_deletable_at(lease, link) <= now:
-                due_ids.append(lease.id)
-
+    due_ids = await _due_lease_ids(session_factory, "formal_object", now)
     refs_released = 0
     objects_deleted = 0
     for lease_pk in due_ids:
@@ -1176,12 +1098,7 @@ async def _sweep_formal_object_leases(
                             for ref in refs:
                                 await session.delete(ref)
                             collect_object_ids.append(formal_row.id)
-                lease.state = "cleaned"
-                lease.cleaned_at = now
-                lease.next_attempt_at = None
-                lease.last_error = None
-                lease.updated_at = now
-                await session.commit()
+                await _commit_cleaned_lease(session, lease, now)
                 refs_released += 1
         else:
             async with session_factory() as session:
@@ -1191,12 +1108,7 @@ async def _sweep_formal_object_leases(
                 link = await _load_ingest_link(session, lease)
                 if external_lease_deletable_at(lease, link) > now:
                     continue
-                lease.state = "cleaned"
-                lease.cleaned_at = now
-                lease.next_attempt_at = None
-                lease.last_error = None
-                lease.updated_at = now
-                await session.commit()
+                await _commit_cleaned_lease(session, lease, now)
                 refs_released += 1
 
         if collect_object_ids:
@@ -1310,7 +1222,11 @@ def _resolve_frozen_source_sync(
     from lib.backends.input_limits import reference_image_source_path
     from lib.material.frozen_images import load_frozen_image_bytes, lookup_frozen_image_descriptor
     from lib.material.storage import normalize_media_extension
-    from lib.material.work_files import find_remote_work_file
+    from lib.material.work_files import RemoteWorkFile, find_remote_work_file
+
+    def work_file_extension(work_file: RemoteWorkFile) -> str:
+        ext = work_file.extension or Path(work_file.path).suffix.lower()
+        return normalize_media_extension(ext) if ext in _RELAY_CONTENT_TYPES else ".png"
 
     descriptor = lookup_frozen_image_descriptor(path)
     if descriptor is not None:
@@ -1325,8 +1241,7 @@ def _resolve_frozen_source_sync(
     direct = find_remote_work_file(path)
     if direct is not None:
         _project_path, work_file = direct
-        ext = work_file.extension or Path(work_file.path).suffix.lower()
-        file_ext = normalize_media_extension(ext) if ext in _RELAY_CONTENT_TYPES else ".png"
+        file_ext = work_file_extension(work_file)
         return FrozenImageSource(
             content_digest=work_file.digest,
             file_ext=file_ext,
@@ -1343,8 +1258,7 @@ def _resolve_frozen_source_sync(
         if remote is not None:
             _project_path, work_file = remote
             if hmac.compare_digest(work_file.digest, frozen_digest):
-                ext = work_file.extension or Path(work_file.path).suffix.lower()
-                file_ext = normalize_media_extension(ext) if ext in _RELAY_CONTENT_TYPES else ".png"
+                file_ext = work_file_extension(work_file)
                 return FrozenImageSource(
                     content_digest=frozen_digest,
                     file_ext=file_ext,

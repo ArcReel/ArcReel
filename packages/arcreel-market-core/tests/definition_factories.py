@@ -2,6 +2,16 @@
 
 from typing import Any
 
+from arcreel_market_core.definition_diagnostics import DefinitionDiagnostics
+
+
+def error_codes(diagnostics: DefinitionDiagnostics) -> list[tuple[str, str]]:
+    return [(issue.path, issue.code.value) for issue in diagnostics.errors]
+
+
+def market_definition(**meta: Any) -> dict[str, Any]:
+    return custom_endpoint_definition(meta={"name": "演示视频", "author": "ArcReel", "version": "1.0.0", **meta})
+
 
 def custom_endpoint_definition(**overrides: Any) -> dict[str, Any]:
     """最小可用的声明式调用端点定义：单张首帧、提交 + 轮询、扁平取值，校验零错误零警告。

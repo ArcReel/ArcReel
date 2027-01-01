@@ -36,7 +36,8 @@ import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import type { ProviderInfo } from "@/types/providers/provider";
 import type { CustomProviderInfo } from "@/types/providers/custom-provider";
 import type { CharacterVoiceBinding } from "@/types";
-import type { AutoBackendsResponse, ModelCandidatesResponse } from "@/types/system/system";
+import type { GlobalModelDefaults } from "./model/project-settings-form";
+import type { ModelCandidatesResponse } from "@/types/system/system";
 
 const EMPTY_CUSTOM_PROVIDERS: CustomProviderInfo[] = [];
 
@@ -58,15 +59,7 @@ export interface ProjectModelsCardProps {
   candidatesError?: { onRetry: () => void; retrying?: boolean };
   providers: ProviderInfo[];
   customProviders?: CustomProviderInfo[];
-  globalDefaults: {
-    video: string;
-    videoI2V: string;
-    videoR2V: string;
-    image: string;
-    imageT2I: string;
-    imageI2I: string;
-    auto?: AutoBackendsResponse | null;
-  };
+  globalDefaults: GlobalModelDefaults;
   videoGenerateAudio?: boolean | null;
   globalVideoGenerateAudio?: boolean;
   onVideoGenerateAudioChange?: (next: boolean | null) => void;
@@ -368,6 +361,7 @@ export function ProjectModelsCard({
     );
   };
 
+  const separateVideoResolutions = usesReferenceImages && executingI2V !== executingVideo ? value.videoResolutions : undefined;
   const splitImageResolution = Boolean(
     value.imageResolutions &&
       executingImage &&
@@ -435,9 +429,9 @@ export function ProjectModelsCard({
           />
         )}
 
-        {usesReferenceImages && value.videoResolutions && renderResolutionField(
+        {separateVideoResolutions && renderResolutionField(
           executingI2V,
-          value.videoResolutions[executingI2V] ?? null,
+          separateVideoResolutions[executingI2V] ?? null,
           (v) => onChange({ ...value, videoResolutions: { ...value.videoResolutions, [executingI2V]: v } }),
           `${bucketLabels.i2v.label} · ${t("resolution_label")}`,
         )}
@@ -448,7 +442,7 @@ export function ProjectModelsCard({
           (v) => onChange(value.videoResolutions
             ? { ...value, videoResolutions: { ...value.videoResolutions, [executingVideo]: v } }
             : { ...value, videoResolution: v }),
-          usesReferenceImages && value.videoResolutions
+          separateVideoResolutions
             ? `${bucketLabels.r2v.label} · ${t("resolution_label")}`
             : t("resolution_label"),
         )}
@@ -536,41 +530,19 @@ export function ProjectModelsCard({
           subFieldsError={candidatesError}
           lifecycle={candidates?.lifecycle}
         >
-          {splitImageResolution ? (
-            <>
-              {renderResolutionField(
-                executingImage,
-                t2iResolution,
-                (v) => setImageResolution(executingImage, v),
-                `${bucketLabels.t2i.label} · ${t("resolution_label")}`,
-                true,
-              )}
-              {renderResolutionField(
-                executingImageI2I,
-                i2iResolution,
-                (v) => setImageResolution(executingImageI2I, v),
-                `${bucketLabels.i2i.label} · ${t("resolution_label")}`,
-                true,
-              )}
-            </>
-          ) : executingImage ? (
-            renderResolutionField(
-              executingImage,
-              t2iResolution,
-              (v) => setImageResolution(executingImage, v),
-              t("resolution_label"),
-              true,
-            )
-          ) : (
-            value.imageResolutions &&
-            executingImageI2I &&
-            renderResolutionField(
-              executingImageI2I,
-              i2iResolution,
-              (v) => setImageResolution(executingImageI2I, v),
-              `${bucketLabels.i2i.label} · ${t("resolution_label")}`,
-              true,
-            )
+          {executingImage && renderResolutionField(
+            executingImage,
+            t2iResolution,
+            (v) => setImageResolution(executingImage, v),
+            splitImageResolution ? `${bucketLabels.t2i.label} · ${t("resolution_label")}` : t("resolution_label"),
+            true,
+          )}
+          {value.imageResolutions && executingImageI2I && executingImageI2I !== executingImage && renderResolutionField(
+            executingImageI2I,
+            i2iResolution,
+            (v) => setImageResolution(executingImageI2I, v),
+            `${bucketLabels.i2i.label} · ${t("resolution_label")}`,
+            true,
           )}
           {renderImageQualityField()}
         </LayeredModelFields>

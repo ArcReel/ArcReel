@@ -16,7 +16,7 @@ describe("parseDurationInput", () => {
   });
 
   it("混合单值与区间，去重排序", () => {
-    expect(parseDurationInput("3, 5, 7-10, 12")).toEqual([3, 5, 7, 8, 9, 10, 12]);
+    expect(parseDurationInput("7-10, 5, 3, 7, 12")).toEqual([3, 5, 7, 8, 9, 10, 12]);
   });
 
   it("空白容忍", () => {

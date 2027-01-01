@@ -13,7 +13,7 @@ import threading
 from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from unittest.mock import AsyncMock
 
 import httpx2
@@ -55,6 +55,7 @@ from lib.project.project_manager import ProjectManager
 from lib.script.reference_video.execution_checkpoint import (
     ProviderMediaInput,
     ReferenceSubmissionCheckpoint,
+    StagedProviderMedia,
     StoryboardSubmissionCheckpoint,
     cleanup_staged_provider_media_async,
     stage_provider_media_for_task,
@@ -316,22 +317,15 @@ def _latest_version_record(env: _Harness, resource_type: str, resource_id: str) 
     return history["versions"][-1]
 
 
-def _upload_remote_character(env: _Harness, name: str, data: bytes) -> dict[str, Any]:
+def _upload_remote_sheet(
+    env: _Harness, asset_type: Literal["character", "scene"], name: str, data: bytes
+) -> dict[str, Any]:
     resp = env.api.post(
-        f"/api/v1/projects/demo/upload/character?name={name}",
+        f"/api/v1/projects/demo/upload/{asset_type}?name={name}",
         files={"file": (f"{name}.png", data, "image/png")},
     )
     assert resp.status_code == 200, resp.text
-    return _latest_version_record(env, "characters", name)
-
-
-def _upload_remote_scene(env: _Harness, name: str, data: bytes) -> dict[str, Any]:
-    resp = env.api.post(
-        f"/api/v1/projects/demo/upload/scene?name={name}",
-        files={"file": (f"{name}.png", data, "image/png")},
-    )
-    assert resp.status_code == 200, resp.text
-    return _latest_version_record(env, "scenes", name)
+    return _latest_version_record(env, f"{asset_type}s", name)
 
 
 def _seed_reference_video_project(env: _Harness) -> None:
@@ -378,8 +372,7 @@ async def _configure_ark_with_asset_library(
     *,
     image_input_mode: str,
     alice_record: dict[str, Any],
-    alice_link_state: str = "active",
-    alice_asset_id: str | None = "asset-alice-ready-1",
+    ready: bool,
 ) -> None:
     """配置真实 Ark Seedance 2.0 推理凭证与已确认的素材库绑定，并为 Alice 写入 ProviderAssetLink。"""
     async with env.sessions.begin() as session:
@@ -422,10 +415,10 @@ async def _configure_ark_with_asset_library(
                 site=account.site,
                 region=account.region,
                 provider_project_name=account.project_name,
-                state=alice_link_state,
-                provider_asset_id=alice_asset_id if alice_link_state == "active" else None,
-                error_code="invalid_image" if alice_link_state == "failed" else None,
-                error_message="provider rejected image" if alice_link_state == "failed" else None,
+                state="active" if ready else "processing",
+                provider_asset_id="asset-alice-ready-1" if ready else None,
+                error_code=None,
+                error_message=None,
                 submit_name="submit-alice-1",
                 selected=True,
             )
@@ -436,7 +429,7 @@ async def test_image_edit_evicted_remote_url_endpoint_is_zero_get_zero_put(remot
     """AC #1：高层图片编辑入口消费缓存已淘汰的远端正式对象，URL 传图全程输入侧 GET=0、中转 PUT=0。"""
     env = remote_freeze_env
     alice_bytes = _png_bytes(ALICE_RGB)
-    alice_record = _upload_remote_character(env, "Alice", alice_bytes)
+    alice_record = _upload_remote_sheet(env, "character", "Alice", alice_bytes)
     alice_key = alice_record["storage"]["key"]
     assert env.evict_cache() >= 1
     assert not (env.project_dir / "characters" / "Alice.png").exists()
@@ -558,7 +551,7 @@ async def test_storyboard_video_evicted_remote_start_and_end_frame_url_zero_fetc
     checkpoint = StoryboardSubmissionCheckpoint.from_json(row["execution_checkpoint_json"])
     assert checkpoint.schema_version == 7
     assert len(checkpoint.media) == 2
-    assert all(m.staged_locator is None and m.storage is not None for m in checkpoint.media)
+    assert all(m.staged_locator is None for m in checkpoint.media)
     assert checkpoint.media[0].storage is not None
     assert checkpoint.media[0].storage.key == start_key
     assert checkpoint.media[1].storage is not None
@@ -570,8 +563,8 @@ async def test_storyboard_video_evicted_remote_start_and_end_frame_url_zero_fetc
 async def _seed_ark_inputs(env: _Harness, mode: str, *, ready: bool = True) -> tuple[str, str]:
     alice_bytes = _png_bytes(ALICE_RGB)
     tavern_bytes = _png_bytes(TAVERN_RGB)
-    alice_record = _upload_remote_character(env, "Alice", alice_bytes)
-    tavern_record = _upload_remote_scene(env, "Tavern", tavern_bytes)
+    alice_record = _upload_remote_sheet(env, "character", "Alice", alice_bytes)
+    tavern_record = _upload_remote_sheet(env, "scene", "Tavern", tavern_bytes)
     _seed_reference_video_project(env)
 
     assert env.evict_cache() >= 2
@@ -582,8 +575,7 @@ async def _seed_ark_inputs(env: _Harness, mode: str, *, ready: bool = True) -> t
         env,
         image_input_mode=mode,
         alice_record=alice_record,
-        alice_link_state="active" if ready else "processing",
-        alice_asset_id="asset-alice-ready-1" if ready else None,
+        ready=ready,
     )
     return alice_record["storage"]["key"], tavern_record["storage"]["key"]
 
@@ -622,6 +614,7 @@ async def test_reference_video_uses_asset_uri_and_only_fetches_the_inline_slot(
         assert row["execution_checkpoint_json"]
         checkpoint = ReferenceSubmissionCheckpoint.from_json(row["execution_checkpoint_json"])
         assert checkpoint.schema_version == 7
+        assert len(checkpoint.media) == 2
         assert all(m.staged_locator is None and m.storage is not None for m in checkpoint.media)
         assert len(checkpoint.provider_asset_references) == 1
         assert checkpoint.provider_asset_references[0].asset_uri == asset_uri
@@ -669,18 +662,10 @@ async def test_reference_video_processing_link_blocks_submission(remote_freeze_e
     assert await env.active_freeze_refs() == []
 
 
-async def test_frozen_image_survives_source_replacement_and_trash_purge(remote_freeze_env: _Harness) -> None:
-    env = remote_freeze_env
-    original_bytes = _png_bytes(ALICE_RGB)
-    replaced_bytes = _png_bytes(TAVERN_RGB)
-    original_record = _upload_remote_character(env, "Alice", original_bytes)
-    original_key = original_record["storage"]["key"]
-    assert env.evict_cache() >= 1
-    assert not (env.project_dir / "characters" / "Alice.png").exists()
-
+async def _stage_alice_sheet(env: _Harness, task_id: str) -> StagedProviderMedia:
     [staged] = await stage_provider_media_for_task(
         env.project_dir,
-        "task-protect-1",
+        task_id,
         (
             ProviderMediaInput(
                 path=env.project_dir / "characters" / "Alice.png",
@@ -691,6 +676,19 @@ async def test_frozen_image_survives_source_replacement_and_trash_purge(remote_f
             ),
         ),
     )
+    return staged
+
+
+async def test_frozen_image_survives_source_replacement_and_trash_purge(remote_freeze_env: _Harness) -> None:
+    env = remote_freeze_env
+    original_bytes = _png_bytes(ALICE_RGB)
+    replaced_bytes = _png_bytes(TAVERN_RGB)
+    original_record = _upload_remote_sheet(env, "character", "Alice", original_bytes)
+    original_key = original_record["storage"]["key"]
+    assert env.evict_cache() >= 1
+    assert not (env.project_dir / "characters" / "Alice.png").exists()
+
+    staged = await _stage_alice_sheet(env, "task-protect-1")
     assert staged.staged_locator is None
     assert staged.storage is not None
     assert staged.storage.key == original_key
@@ -700,7 +698,7 @@ async def test_frozen_image_survives_source_replacement_and_trash_purge(remote_f
         holding_with_freeze = await holding_object_count(session, staged.storage.connection_id)
     assert holding_with_freeze == 1
 
-    _upload_remote_character(env, "Alice", replaced_bytes)
+    _upload_remote_sheet(env, "character", "Alice", replaced_bytes)
     del_resp = env.api.delete(f"/api/v1/projects/demo/file-view?path={original_record['file']}")
     assert del_resp.status_code == 200, del_resp.text
     assert env.api.delete("/api/v1/projects/demo/trash").status_code == 200
@@ -763,17 +761,6 @@ async def test_crash_recovery_collects_unreferenced_frozen_object(remote_freeze_
     await sweep_formal_objects(session_factory=env.sessions)
     assert (BUCKET, ef_key) in env.s3.objects
 
-    async with env.sessions() as session:
-        assert (
-            await session.execute(
-                select(FormalObjectRef).where(
-                    FormalObjectRef.holder_kind == "task",
-                    FormalObjectRef.holder_id == "task-crashed-1",
-                    FormalObjectRef.content_version_id.startswith(FREEZE_REF_PREFIX),
-                )
-            )
-        ).scalar_one_or_none() is not None
-
     async with env.sessions.begin() as session:
         crashed_ref = (
             await session.execute(
@@ -806,21 +793,9 @@ async def test_crash_recovery_collects_unreferenced_frozen_object(remote_freeze_
 async def test_freeze_reference_allows_remote_to_local_convergence(remote_freeze_env: _Harness) -> None:
     env = remote_freeze_env
     replaced_bytes = _png_bytes(TAVERN_RGB)
-    _upload_remote_character(env, "Alice", replaced_bytes)
+    _upload_remote_sheet(env, "character", "Alice", replaced_bytes)
     assert env.evict_cache() >= 1
-    [staged_for_conv] = await stage_provider_media_for_task(
-        env.project_dir,
-        "task-conv-1",
-        (
-            ProviderMediaInput(
-                path=env.project_dir / "characters" / "Alice.png",
-                role="reference_image",
-                logical_type="character",
-                logical_name="Alice",
-                kind="sheet",
-            ),
-        ),
-    )
+    staged_for_conv = await _stage_alice_sheet(env, "task-conv-1")
     assert staged_for_conv.storage is not None
     assert len(await env.active_freeze_refs()) == 1
 
@@ -967,7 +942,7 @@ async def test_ambiguous_remote_submit_retains_lease(remote_freeze_env: _Harness
 
 async def test_recovery_preserves_freeze_acquired_during_query(remote_freeze_env: _Harness, db_engine: AsyncEngine):
     env = remote_freeze_env
-    record = _upload_remote_character(env, "Alice", _png_bytes(ALICE_RGB))
+    record = _upload_remote_sheet(env, "character", "Alice", _png_bytes(ALICE_RGB))
     locator = ObjectLocator.from_strict_record(record["storage"])
     started = asyncio.Event()
     resume = asyncio.Event()
@@ -994,7 +969,7 @@ async def test_recovery_preserves_freeze_acquired_during_query(remote_freeze_env
 
 async def test_retention_without_deleted_projects_recovers_stale_freeze(remote_freeze_env: _Harness):
     env = remote_freeze_env
-    record = _upload_remote_character(env, "Alice", _png_bytes(ALICE_RGB))
+    record = _upload_remote_sheet(env, "character", "Alice", _png_bytes(ALICE_RGB))
     async with env.sessions.begin() as session:
         object_id = (
             await session.execute(
@@ -1018,7 +993,7 @@ async def test_retention_without_deleted_projects_recovers_stale_freeze(remote_f
 
 async def test_all_remote_restage_conflict_releases_only_new_ref(remote_freeze_env: _Harness):
     env = remote_freeze_env
-    _upload_remote_character(env, "Alice", _png_bytes(ALICE_RGB))
+    _upload_remote_sheet(env, "character", "Alice", _png_bytes(ALICE_RGB))
     inputs = (
         ProviderMediaInput(
             path=env.project_dir / "characters/Alice.png",
@@ -1037,7 +1012,7 @@ async def test_all_remote_restage_conflict_releases_only_new_ref(remote_freeze_e
         assert [path.name for path in directory.iterdir()] == ["manifest.json"]
         assert env.s3.op_keys("get", since=mark) == env.s3.op_keys("put", since=mark) == []
         [original] = await env.active_freeze_refs()
-        _upload_remote_character(env, "Alice", _png_bytes(TAVERN_RGB))
+        _upload_remote_sheet(env, "character", "Alice", _png_bytes(TAVERN_RGB))
         assert env.evict_cache() >= 1
         with pytest.raises(ValueError, match="conflicts"):
             await stage_provider_media_for_task(env.project_dir, task_id, inputs)
@@ -1102,8 +1077,8 @@ async def test_snapshot_cleanup_continues_after_one_release_fails(remote_freeze_
 
     env = remote_freeze_env
     records = [
-        _upload_remote_character(env, "Alice", _png_bytes(ALICE_RGB)),
-        _upload_remote_scene(env, "Tavern", _png_bytes(TAVERN_RGB)),
+        _upload_remote_sheet(env, "character", "Alice", _png_bytes(ALICE_RGB)),
+        _upload_remote_sheet(env, "scene", "Tavern", _png_bytes(TAVERN_RGB)),
     ]
     paths = [env.project_dir / record["file"] for record in records]
     visuals = [VisualReference(path=p, role="asset_sheet", logical_type="character", logical_id=p.stem) for p in paths]
@@ -1135,7 +1110,7 @@ async def test_failed_task_release_allows_same_process_recovery(remote_freeze_en
     from lib.material.formal_objects import release_task_freeze_references
 
     env = remote_freeze_env
-    record = _upload_remote_character(env, "Alice", _png_bytes(ALICE_RGB))
+    record = _upload_remote_sheet(env, "character", "Alice", _png_bytes(ALICE_RGB))
     locator = ObjectLocator.from_strict_record(record["storage"])
     ref = await acquire_freeze_reference(locator, "task:finished", session_factory=env.sessions)
     assert isinstance(ref, AcquiredFreezeRef)
@@ -1159,7 +1134,7 @@ async def test_local_staging_cleanup_failure_still_releases_remote(remote_freeze
     import shutil
 
     env = remote_freeze_env
-    record = _upload_remote_character(env, "Alice", _png_bytes(ALICE_RGB))
+    record = _upload_remote_sheet(env, "character", "Alice", _png_bytes(ALICE_RGB))
     item = ProviderMediaInput(
         path=env.project_dir / record["file"],
         role="reference_image",
@@ -1192,7 +1167,7 @@ async def test_storage_delete_completes_while_freezes_fill_default_pool(remote_f
     from lib.object_storage.client import ObjectStorageClient, ObjectStorageConfig
 
     env = remote_freeze_env
-    record = _upload_remote_character(env, "Alice", _png_bytes(ALICE_RGB))
+    record = _upload_remote_sheet(env, "character", "Alice", _png_bytes(ALICE_RGB))
     locator = ObjectLocator.from_strict_record(record["storage"])
     loop = asyncio.get_running_loop()
     loop.set_default_executor(ThreadPoolExecutor(max_workers=2))

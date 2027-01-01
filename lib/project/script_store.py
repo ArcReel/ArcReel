@@ -5,7 +5,7 @@ import json
 import logging
 import re
 from collections.abc import Callable, Generator, Mapping, Sequence
-from contextlib import AbstractContextManager, ExitStack, contextmanager, suppress
+from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeGuard
@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 
 
 class _Unset:
-    """哨兵：区分「未传 before」（写盘统一入口自行读盘取改前）与「显式传 None」（无改前）。"""
+    """区分未传 expected_revision 与显式要求新建（None）。"""
 
 
 _UNSET = _Unset()
@@ -70,12 +70,12 @@ class ScriptWriteConflict(Exception):
 def find_episode(project: Mapping[str, Any], episode: int | None) -> dict[str, Any] | None:
     """返回 project.json ``episodes[]`` 中 ``episode == N`` 的条目，缺失则 None。
 
-    ``episode`` 为 None（集号未知）时不匹配任何条目。
+    非正整数集号（包括布尔值）不匹配任何条目。
     """
-    if episode is None:
+    if not is_episode_number(episode):
         return None
     for ep in project.get("episodes") or []:
-        if isinstance(ep, dict) and ep.get("episode") == episode:
+        if isinstance(ep, dict) and is_episode_number(ep.get("episode")) and ep["episode"] == episode:
             return ep
     return None
 
@@ -174,14 +174,15 @@ class ProjectScriptStore(ProjectStore):
             before_script = self._load_script_or_none(script_path)
             if not isinstance(expected_revision, _Unset):
                 actual_revision = script_revision(before_script) if before_script else None
-                if actual_revision != expected_revision:
+                # 新建要求正式路径空缺，损坏或空白的既有剧本也不能直接覆盖。
+                if actual_revision != expected_revision or (expected_revision is None and script_path.exists()):
                     raise ScriptWriteConflict(
                         expected=expected_revision,
                         actual=actual_revision,
                         current_content=before_script,
                     )
             prepare_on_commit: Callable[[], Callable[[Path], None] | None] | None = None
-            if type(episode) is int and episode > 0 and self.project_exists(project_name):
+            if is_episode_number(episode) and self.project_exists(project_name):
                 from lib.artifacts.artifact_activation import prepare_episode_script_manifest_commit
 
                 project_file = self._get_project_file_path(project_name)
@@ -269,7 +270,7 @@ class ProjectScriptStore(ProjectStore):
         filename: str,
         *,
         validate: bool,
-        before: dict | _Unset | None = _UNSET,
+        before: dict | None,
         on_commit: Callable[[Path], None] | None = None,
         prepare_on_commit: Callable[[], Callable[[Path], None] | None] | None = None,
         project_update: Callable[[dict[str, Any]], None] | None = None,
@@ -289,95 +290,78 @@ class ProjectScriptStore(ProjectStore):
         scripts_dir = self.get_project_path(project_name) / "scripts"
         output_path = Path(self._safe_subpath(scripts_dir, filename))
         project_file = self._get_project_file_path(project_name)
-        sync_project = project_file.is_file() and isinstance(script.get("episode"), int)
-        lock_project = project_file.is_file() and (sync_project or prepare_on_commit is not None)
+        project_exists = project_file.is_file()
+        sync_project = project_exists and isinstance(script.get("episode"), int)
+        lock_project = project_exists and (sync_project or prepare_on_commit is not None)
         if project_update is not None and not sync_project:
             raise ValueError("project_update requires an episode script of an existing project")
 
-        if lock_project:
-            with self._project_lock(project_name):
-                prepared_on_commit = prepare_on_commit() if prepare_on_commit is not None else on_commit
-                transaction_paths = (output_path, project_file) if sync_project else (output_path,)
-                with formal_write_transaction(*transaction_paths):
-                    output = self._write_script_unlocked(
-                        project_name,
-                        script,
-                        filename,
-                        sync_project=False,
-                        validate=validate,
-                        before=before,
-                        emit_change=False,
-                    )
-                    if sync_project:
-                        project = self._read_project_raw_unlocked(project_name)
-                        if self._requires_unique_asset_namespace(project):
-                            ensure_project_asset_namespace(project)
-                        self._apply_episode_sync(project, script, filename)
-                        if project_update is not None:
-                            project_update(project)
-                        self._migrate_legacy_resolution_on_save(project)
-                        self._touch_metadata(project)
-                        if self._requires_unique_asset_namespace(project):
-                            ensure_project_asset_namespace(project)
-                        atomic_write_json(project_file, project)
-                    if prepared_on_commit is not None:
-                        prepared_on_commit(output)
-            changed_paths = [f"scripts/{output_path.name}", *([self.PROJECT_FILE] if sync_project else [])]
-        else:
+        with self._project_lock(project_name) if lock_project else nullcontext():
             prepared_on_commit = prepare_on_commit() if prepare_on_commit is not None else on_commit
-            with formal_write_transaction(output_path):
+            transaction_paths = (output_path, project_file) if sync_project else (output_path,)
+            with formal_write_transaction(*transaction_paths):
                 output = self._write_script_unlocked(
                     project_name,
                     script,
                     filename,
-                    sync_project=False,
                     validate=validate,
                     before=before,
                     emit_change=False,
                 )
+                if sync_project:
+                    project = self._read_project_raw_unlocked(project_name)
+                    if self._requires_unique_asset_namespace(project):
+                        ensure_project_asset_namespace(project)
+                    self._apply_episode_sync(project, script, filename)
+                    if project_update is not None:
+                        project_update(project)
+                    self._write_synced_project(project_file, project)
                 if prepared_on_commit is not None:
                     prepared_on_commit(output)
-            changed_paths = [f"scripts/{output_path.name}"]
 
+        changed_paths = [f"scripts/{output_path.name}"]
+        if sync_project:
+            changed_paths.append(self.PROJECT_FILE)
         emit_project_change_hint(project_name, changed_paths=changed_paths)
         return output
+
+    def _write_synced_project(self, path: Path, project: dict) -> None:
+        """由调用方在已持有的项目锁和剧本写事务内同步账本，避免重入项目锁。"""
+        self._migrate_legacy_resolution_on_save(project)
+        self._touch_metadata(project)
+        if self._requires_unique_asset_namespace(project):
+            ensure_project_asset_namespace(project)
+        atomic_write_json(path, project)
 
     def _write_script_unlocked(
         self,
         project_name: str,
         script: dict,
         filename: str,
-        sync_project: bool = True,
         *,
         validate: bool = True,
-        before: dict | _Unset | None = _UNSET,
+        before: dict | None,
         emit_change: bool = True,
         change: ScriptChange | None = None,
     ) -> Path:
-        """剧本写盘主体：校验 + 更新元数据 + 原子写 + 同步 project.json。
+        """剧本写盘主体：校验、更新元数据并原子写入。项目账本同步由调用方负责。
 
         **不获取 `_script_lock`**——调用方必须已持有该锁（见 `save_script` / `locked_script`），
         否则会丧失并发保护。独立抽出是为了避免 `locked_script` 复用 `save_script` 时二次获取
         同一把 flock 造成同进程自死锁（与 `update_project` 内联 `atomic_write_json` 而不复用
         `save_project` 同理）。filename 须已去除 `scripts/` 前缀且非 None。
 
-        `sync_project=False` 时跳过 `sync_episode_from_script`：该同步会经 `update_project`
-        再次获取 `_project_lock`，故已持有项目锁的调用方（见 `locked_episode_script`）须传 False
-        以免同进程自死锁。仅写脚本内容、不改 episode 元数据的场景跳过同步无副作用。
-
         `validate=True`（默认，fail-safe）时按「不更坏」语义做结构校验：仅当待写数据把一个
         原本合法的剧本改成非法时才 `raise ScriptStructureValidationError`，改前就已非法的旧
-        剧本照常放行。读-改-写流程（`locked_script` 一族）已持有改前剧本，应作 `before` 传入
-        以零额外读盘；直连保存不传 `before`，由本函数按需读盘取改前（无改前则按严格校验）。
+        剧本照常放行。调用方传入改前快照，无快照时按严格校验。
         资产回写等只动 `generated_assets` 的热路径传 `validate=False` 整体豁免。
         """
         scripts_dir = self.get_project_path(project_name) / "scripts"
         real = self._safe_subpath(scripts_dir, filename)
         output_path = Path(real)
 
-        before_script = self._load_script_or_none(output_path) if isinstance(before, _Unset) else before
         if validate:
-            self._guard_no_worse(before_script, script)
+            self._guard_no_worse(before, script)
 
         self.require_filename_episode_consistency(script, filename)
 
@@ -399,14 +383,9 @@ class ProjectScriptStore(ProjectStore):
                     text = normalize_source_text(path.read_text(encoding="utf-8"))
                     digest = metadata["revision_source_digest"] = canonical_json_digest(text)
                     restored = change.restored_source_digests if change else {}
-                    link_source(
-                        script, text, before_script, stale_ids={i for i, old in restored.items() if old != digest}
-                    )
-        record_script_change(scripts_dir.parent, before_script, script, change)
+                    link_source(script, text, before, stale_ids={i for i, old in restored.items() if old != digest})
+        record_script_change(scripts_dir.parent, before, script, change)
         self._persist_script_json(output_path, script)
-
-        if sync_project and self.project_exists(project_name) and isinstance(script.get("episode"), int):
-            self.sync_episode_from_script(project_name, filename)
 
         if emit_change:
             emit_project_change_hint(
@@ -438,7 +417,7 @@ class ProjectScriptStore(ProjectStore):
         """
         norm = self.normalize_script_filename(script_filename)
         with self._script_lock(project_name, norm):
-            script, _migrated = self._read_script_unlocked(project_name, norm)
+            script = self._read_script_unlocked(project_name, norm)
             before = copy.deepcopy(script)
             yield script
             self._commit_script_unlocked(
@@ -464,12 +443,10 @@ class ProjectScriptStore(ProjectStore):
             self.get_project_path(project_name), allow_missing=True, project_name=project_name
         )
         norm = self.normalize_script_filename(script_filename)
-        script, _migrated = self._read_script_unlocked(project_name, norm)
+        script = self._read_script_unlocked(project_name, norm)
         before = copy.deepcopy(script)
         mutate_fn(script)
-        self._write_script_unlocked(
-            project_name, script, norm, sync_project=False, validate=True, before=before, emit_change=False
-        )
+        self._write_script_unlocked(project_name, script, norm, validate=True, before=before, emit_change=False)
         project = self._read_project_raw_unlocked(project_name)
         if isinstance(script.get("episode"), int):
             self._apply_episode_sync(project, script, norm)
@@ -492,7 +469,7 @@ class ProjectScriptStore(ProjectStore):
         norm = self.normalize_script_filename(script_filename)
         with self._script_lock(project_name, norm), self._project_lock(project_name):
             project = self._read_project_raw_unlocked(project_name)
-            script, _migrated = self._read_script_unlocked(project_name, norm)
+            script = self._read_script_unlocked(project_name, norm)
             yield project, script
 
     def remap_source_locked(self, name: str, episode: int, edits: list[tuple[str, str]], undo: ExitStack) -> bool:
@@ -542,9 +519,7 @@ class ProjectScriptStore(ProjectStore):
         「锁外读 script_file 后被并发 PATCH 改绑、写入落到旧脚本」的 TOCTOU。锁获取顺序与
         worker 回写（`locked_script` → sync）保持一致的 脚本锁 → 项目锁，避免 ABBA 死锁。
 
-        写脚本经 `sync_project=False` 跳过 `_write_script_unlocked` 内会二次取项目锁的 sync
-        （避免同进程自死锁）；改在已持有的项目锁内联完成集元数据同步与 project.json 写回，
-        与旧 `locked_script` → sync 路径行为一致（刷新 episodes 元数据与 `updated_at`）。
+        已持有项目锁，直接同步集元数据并写回 project.json，避免重入项目锁。
 
         若加锁前后绑定指向了不同脚本（并发改绑），抛 `EpisodeScriptReboundError` 让调用方重试。
         指定 `create_episode` 时只允许新建，空稿仅在内存中供首批编辑，提交时没有改前版本。
@@ -572,7 +547,7 @@ class ProjectScriptStore(ProjectStore):
                 script = build_blank_script(project, create_episode)
                 before = None
             else:
-                script, _migrated = self._read_script_unlocked(project_name, norm)
+                script = self._read_script_unlocked(project_name, norm)
                 before = copy.deepcopy(script)
             yield script
             revision_paths = ()
@@ -584,7 +559,6 @@ class ProjectScriptStore(ProjectStore):
                     project_name,
                     script,
                     norm,
-                    sync_project=False,
                     validate=validate,
                     before=before,
                     change=change,
@@ -592,11 +566,7 @@ class ProjectScriptStore(ProjectStore):
                 )
                 if isinstance(script.get("episode"), int):
                     self._apply_episode_sync(project, script, norm)
-                self._migrate_legacy_resolution_on_save(project)
-                self._touch_metadata(project)
-                if self._requires_unique_asset_namespace(project):
-                    ensure_project_asset_namespace(project)
-                atomic_write_json(project_path, project)
+                self._write_synced_project(project_path, project)
                 if on_commit is not None:
                     on_commit(script_path)
             if emit_change:
@@ -640,6 +610,10 @@ class ProjectScriptStore(ProjectStore):
         非规范名的剧本不属于任何一集，一律拒绝，不按脚本内 `episode` 写盘或登记为集绑定。
         脚本内无 `episode` int 时只要求文件名是规范名。
         """
+        ProjectScriptStore._checked_script_episode(script, script_filename)
+
+    @staticmethod
+    def _checked_script_episode(script: dict, script_filename: str) -> int:
         base_name = ProjectStore.normalize_script_filename(script_filename)
         owner_episode = ProjectScriptStore.canonical_script_episode(base_name)
         if owner_episode is None:
@@ -647,13 +621,13 @@ class ProjectScriptStore(ProjectStore):
                 f"脚本 {base_name} 的文件名不是规范名（应为 episode_N.json），拒绝操作以避免污染 project.json"
             )
         script_episode = script.get("episode")
-        if not is_episode_number(script_episode):
-            return
-        if script_episode != owner_episode:
+        if is_episode_number(script_episode) and script_episode != owner_episode:
             raise ValueError(
                 f"脚本 {base_name} 内部 episode={script_episode} 与它归属的 "
                 f"episode={owner_episode} 不一致，拒绝操作以避免污染 project.json"
             )
+
+        return owner_episode
 
     def _persist_script_json(self, path: Path, script: dict) -> None:
         """剧本 JSON 落盘的单一出口：缺省原子写，注入了 ``script_writer`` 时改走注入实现。"""
@@ -736,7 +710,7 @@ class ProjectScriptStore(ProjectStore):
                 `episode` 字段不一致时抛出，避免错误的脚本数据覆盖真实集号条目
                 （例如 episode_10.json 内部错写为 episode=1，会覆盖第 1 集）。
         """
-        script, _migrated = self._read_script_unlocked(project_name, script_filename)
+        script = self._read_script_unlocked(project_name, script_filename)
         return self.update_project_reconciling_episode_bindings(
             project_name, lambda project: self._apply_episode_sync(project, script, script_filename)
         )
@@ -748,15 +722,12 @@ class ProjectScriptStore(ProjectStore):
         （在已持 `_project_lock` 的临界区内）共用，避免重复实现集元数据同步逻辑。
         """
         base_name = self.normalize_script_filename(script_filename)
-        self.require_filename_episode_consistency(script, base_name)
-
-        script_episode = script.get("episode")
-        episode_num = script_episode if is_episode_number(script_episode) else self.canonical_script_episode(base_name)
+        episode_num = self._checked_script_episode(script, base_name)
         episode_title = script.get("title", "")
         script_file = f"scripts/{base_name}"
 
         episodes = project.setdefault("episodes", [])
-        episode_entry: dict[str, Any] | None = next((ep for ep in episodes if ep["episode"] == episode_num), None)
+        episode_entry = find_episode(project, episode_num)
         if episode_entry is None:
             episode_entry = {"episode": episode_num, SOURCE_ORIGIN_FIELD: SourceOrigin.NONE.value}
             episodes.append(episode_entry)
@@ -766,11 +737,10 @@ class ProjectScriptStore(ProjectStore):
             items, id_field, _kind = resolve_items(script)
         except ScriptEditError:
             items, id_field = [], ""
-        if episode_num is not None:
-            raise_item_id_high_water(
-                episode_entry,
-                max_item_number((item.get(id_field) for item in items if isinstance(item, Mapping)), episode_num),
-            )
+        raise_item_id_high_water(
+            episode_entry,
+            max_item_number((item.get(id_field) for item in items if isinstance(item, Mapping)), episode_num),
+        )
 
         logger.info("已同步剧集信息: Episode %d - %s", episode_num, episode_title)
 
@@ -828,13 +798,11 @@ class ProjectScriptStore(ProjectStore):
         """Load a script with in-memory compatibility migrations but never persist them."""
         norm = self.normalize_script_filename(filename)
         if snapshot is not None and self._script_reader is None:
-            script, _ = self._migrate_read_script(json.loads(snapshot.decode("utf-8")), norm)
-            return script
-        script, _migrated = self._read_script_unlocked(project_name, norm)
-        return script
+            return self._migrate_read_script(json.loads(snapshot.decode("utf-8")), norm)
+        return self._read_script_unlocked(project_name, norm)
 
-    def _read_script_unlocked(self, project_name: str, filename: str) -> tuple[dict, bool]:
-        """裸读剧本并就地跑内存兼容性归一化，返回 ``(剧本, 是否发生归一化)``；**不取剧本锁、不写盘**。
+    def _read_script_unlocked(self, project_name: str, filename: str) -> dict:
+        """裸读剧本并就地跑内存兼容性归一化；**不取剧本锁、不写盘**。
 
         取锁与回写的责任在调用方，两类调用方共用：
         - 已持有 `_script_lock` 的读-改-写（`locked_script` 一族、写盘统一入口的集元数据同步）
@@ -856,11 +824,11 @@ class ProjectScriptStore(ProjectStore):
         return self._migrate_read_script(script, real.name)
 
     @staticmethod
-    def _migrate_read_script(script: dict, filename: str) -> tuple[dict, bool]:
-        migrated, warnings = migrate_script_unit_durations(script)
+    def _migrate_read_script(script: dict, filename: str) -> dict:
+        _, warnings = migrate_script_unit_durations(script)
         for message in warnings:
             logger.warning("剧本 %s 时长收编迁移: %s", filename, message.render(default_translate))
-        return script, migrated
+        return script
 
     def list_scripts(self, project_name: str) -> list[str]:
         """列出项目中的所有剧本"""
@@ -934,7 +902,7 @@ class ProjectScriptStore(ProjectStore):
                 with suppress(FileNotFoundError):
                     next((root / "scripts").iterdir(), None)
             for filename, script_lock in locks.items():
-                script, _ = self._read_script_unlocked(project_name, filename)
+                script = self._read_script_unlocked(project_name, filename)
                 items, _, _ = resolve_items(script)
                 matches = [
                     (item, field)
@@ -955,9 +923,7 @@ class ProjectScriptStore(ProjectStore):
                     store = RevisionStore(root, "script", str(script["episode"]))
                     paths = store.append_rollback_paths(script_revision(before))
                     rollback.enter_context(formal_write_transaction(root / "scripts" / filename, *paths))
-                self._write_script_unlocked(
-                    project_name, script, filename, sync_project=False, before=before, emit_change=False
-                )
+                self._write_script_unlocked(project_name, script, filename, before=before, emit_change=False)
                 changed.append(f"scripts/{filename}")
 
             project = self._read_project_raw_unlocked(project_name)
@@ -1085,17 +1051,19 @@ class ProjectScriptStore(ProjectStore):
                 continue
             if str(item.get(id_field)) != str(scene_id):
                 continue
-            assets = item.get("generated_assets")
-            if not isinstance(assets, dict):
-                assets = {}
-                item["generated_assets"] = assets
-            for key, default_value in self.create_generated_assets(content_mode).items():
-                if key not in assets:
-                    assets[key] = default_value
-            assets[asset_type] = asset_path
-            self.update_scene_status(item)
+            self._set_scene_asset(item, content_mode, asset_type, asset_path)
             return item
         raise KeyError(f"分镜 '{scene_id}' 不存在")
+
+    def _set_scene_asset(self, item: dict, content_mode: str, asset_type: str, asset_path: Any) -> None:
+        assets = item.get("generated_assets")
+        if not isinstance(assets, dict):
+            assets = {}
+            item["generated_assets"] = assets
+        for key, default_value in self.create_generated_assets(content_mode).items():
+            assets.setdefault(key, default_value)
+        assets[asset_type] = asset_path
+        self.update_scene_status(item)
 
     def update_scene_asset_across_scripts(
         self,
@@ -1139,7 +1107,7 @@ class ProjectScriptStore(ProjectStore):
                 project = self._read_project_raw_unlocked(project_name)
                 for name in normalized:
                     try:
-                        script, _migrated = self._read_script_unlocked(project_name, name)
+                        script = self._read_script_unlocked(project_name, name)
                         before = copy.deepcopy(script)
                         self._set_scene_asset_in_script(script, scene_id, asset_type, asset_path)
                     except KeyError:
@@ -1154,7 +1122,6 @@ class ProjectScriptStore(ProjectStore):
                         project_name,
                         script,
                         name,
-                        sync_project=False,
                         validate=False,
                         before=before,
                         emit_change=False,
@@ -1167,11 +1134,7 @@ class ProjectScriptStore(ProjectStore):
                     changed.append(name)
 
                 if changed:
-                    self._migrate_legacy_resolution_on_save(project)
-                    self._touch_metadata(project)
-                    if self._requires_unique_asset_namespace(project):
-                        ensure_project_asset_namespace(project)
-                    atomic_write_json(project_file, project)
+                    self._write_synced_project(project_file, project)
                 if changed and on_commit is not None:
                     on_commit()
                 if not changed and on_miss is not None:
@@ -1228,18 +1191,7 @@ class ProjectScriptStore(ProjectStore):
                     missing.append(str(scene_id))
                     continue
 
-                assets = item.get("generated_assets")
-                if not isinstance(assets, dict):
-                    assets = {}
-                    item["generated_assets"] = assets
-
-                assets_template = self.create_generated_assets(content_mode)
-                for key, default_value in assets_template.items():
-                    if key not in assets:
-                        assets[key] = default_value
-
-                assets[asset_type] = asset_path
-                self.update_scene_status(item)
+                self._set_scene_asset(item, content_mode, asset_type, asset_path)
 
             if missing:
                 raise KeyError(f"批量回写命中失败：以下分镜不存在 {sorted(set(missing))}")
@@ -1319,12 +1271,14 @@ class ProjectScriptStore(ProjectStore):
             更新后的项目元数据
         """
 
+        if not is_episode_number(episode):
+            raise ValueError("集号必须是正整数")
+
         def _mutate(project: dict) -> None:
-            for ep in project["episodes"]:
-                if ep["episode"] == episode:
-                    ep["title"] = title
-                    ep["script_file"] = script_file
-                    return
-            project["episodes"].append({"episode": episode, "title": title, "script_file": script_file})
+            entry = find_episode(project, episode)
+            if entry is None:
+                project["episodes"].append({"episode": episode, "title": title, "script_file": script_file})
+            else:
+                entry.update(title=title, script_file=script_file)
 
         return self.update_project(project_name, _mutate)

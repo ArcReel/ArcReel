@@ -176,7 +176,9 @@ async def test_old_claims_naming_a_missing_video_version_still_fail_export(
         ProjectArchiveService(pm).get_export_diagnostics("demo", scope="current")
 
 
-@pytest.mark.parametrize("damage", ["subtitle", "snapshot", "record", "basis", "current_video", "current_audio"])
+@pytest.mark.parametrize(
+    "damage", ["subtitle", "snapshot", "record", "basis", "currency", "current_video", "current_audio"]
+)
 async def test_unprovable_old_audio_claims_still_fail_export(materialized_project, damage: str) -> None:
     pm, project_path, _ = materialized_project
     _install_narration(project_path, narration_segment("E1S01", "旁白一句"), 1.4)
@@ -196,6 +198,11 @@ async def test_unprovable_old_audio_claims_still_fail_export(materialized_projec
     elif damage == "basis":
         old_audio["artifact_audio_basis"]["digest"] = "sha256-v1:" + "0" * 64
         store.save(versions)
+    elif damage == "currency":
+        path = project_path / _PRESENTATION_PATH
+        presentation = json.loads(path.read_text(encoding="utf-8"))
+        presentation["video"]["currency"] = []
+        path.write_text(json.dumps(presentation, ensure_ascii=False), encoding="utf-8")
     elif damage == "current_video":
         (project_path / "videos/scene_E1S01.mp4").write_bytes(b"corrupted current video")
     else:

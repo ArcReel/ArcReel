@@ -14,7 +14,7 @@ import os
 import re
 import shutil
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -116,7 +116,7 @@ def parse_memory_frontmatter(raw: bytes) -> dict[str, Any] | None:
         return None
     try:
         loaded: Any = yaml.safe_load("\n".join(lines[1:end]))
-    except yaml.YAMLError:
+    except yaml.YAMLError, ValueError:
         return None
     if not isinstance(loaded, dict):
         return None
@@ -274,7 +274,8 @@ class AgentMemoryStore:
                 obj = {"kind": "memory", "path": self.directory.relative_to(self.project_dir).as_posix()}
                 project_trash.record_deletion(self.project_dir, obj, files)
         if self.project_dir is None:
-            shutil.rmtree(self.directory, ignore_errors=True)
+            with suppress(FileNotFoundError):
+                shutil.rmtree(self.directory)
         self.directory.mkdir(parents=True, exist_ok=True)
         self.record_activity()
 

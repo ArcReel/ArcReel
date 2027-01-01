@@ -11,6 +11,7 @@ from lib.speech.speech_rate import (
     MAX_SPEECH_RATE_UPS,
     MIN_SPEECH_RATE_UPS,
     SPEECH_RATE_FIELD,
+    SPEECH_RATE_UPS_BY_LANGUAGE,
     estimate_spoken_seconds,
     is_valid_speech_rate,
     project_speech_rate_override,
@@ -26,11 +27,9 @@ class TestSpeechRateUnitsPerSecond:
     def test_unregistered_language_falls_back_to_default(self):
         assert speech_rate_units_per_second("klingon") == DEFAULT_SPEECH_RATE_UPS
 
-    def test_registered_languages_return_positive_rate(self):
-        assert speech_rate_units_per_second("zh") > 0
-        assert speech_rate_units_per_second("en") > 0
-        assert speech_rate_units_per_second("vi") > 0
-        assert speech_rate_units_per_second("ru") > 0
+    @pytest.mark.parametrize("language", ["zh", "en", "vi", "ru"])
+    def test_registered_languages_use_configured_rate(self, language):
+        assert speech_rate_units_per_second(language) == SPEECH_RATE_UPS_BY_LANGUAGE[language] > 0
 
     def test_ru_shares_latin_word_rate(self):
         assert speech_rate_units_per_second("ru") == speech_rate_units_per_second("en")

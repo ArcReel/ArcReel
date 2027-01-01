@@ -7,7 +7,7 @@ providers / media_generator 等模块复用，避免循环依赖。
 包含：
 - VERTEX_SCOPES — Vertex AI OAuth scopes
 - RateLimiter — 多模型滑动窗口限流器
-- _rate_limiter_limits_from_env / get_shared_rate_limiter
+- _rate_limiter_limits / get_shared_rate_limiter
 - load_vertex_credentials — Vertex 服务账号凭证加载
 - gemini_http_options — 统一关闭 SDK 内建重试的 http_options（含 base_url 与 transport 注入）
 - create_gemini_client — google-genai 客户端统一工厂（AI Studio 与 Vertex 共用）
@@ -122,14 +122,11 @@ class RateLimiter:
                 if len(log) >= limit:
                     wait_needed = max(wait_needed, 60 - (now - log[0]) + 0.1)
 
-                if wait_needed == 0 and len(log) < limit:
+                if wait_needed == 0:
                     log.append(now)
                     return
 
-            if wait_needed > 0:
-                await asyncio.sleep(wait_needed)
-            else:
-                await asyncio.sleep(0.1)
+            await asyncio.sleep(wait_needed)
 
 
 GEMINI_DEFAULT_IMAGE_MODEL = "gemini-nano-banana-2.1"
@@ -364,7 +361,7 @@ _shared_rate_limiter: RateLimiter | None = None
 _shared_rate_limiter_lock = threading.Lock()
 
 
-def _rate_limiter_limits_from_env(
+def _rate_limiter_limits(
     *,
     image_rpm: int | None = None,
     video_rpm: int | None = None,
@@ -398,17 +395,17 @@ def get_shared_rate_limiter(
     """
     获取进程内共享的 RateLimiter
 
-    首次调用时根据参数或环境变量创建实例，后续调用返回同一实例。
+    首次调用时按参数创建实例，后续调用返回同一实例。
 
-    - image_rpm / video_rpm：每分钟请求数限制（None 时从环境变量读取）
-    - request_gap：最小请求间隔（None 时从环境变量 GEMINI_REQUEST_GAP 读取，默认 3.1）
+    - image_rpm / video_rpm：每分钟请求数限制（默认分别为 15、10）
+    - request_gap：最小请求间隔（秒，默认 3.1）
     """
     global _shared_rate_limiter
     with _shared_rate_limiter_lock:
         if _shared_rate_limiter is not None:
             return _shared_rate_limiter
 
-        limits = _rate_limiter_limits_from_env(
+        limits = _rate_limiter_limits(
             image_rpm=image_rpm,
             video_rpm=video_rpm,
             image_model=image_model,

@@ -130,10 +130,17 @@ test("cold boot, live bridge, range and SSE, persistent origin and forced shutdo
     versions: { engineVersion: expect.any(String) },
   });
   await expectSingleHeader(page);
-  await expect(page.locator('[data-slot="empty-content"] [data-onboarding="new-project"]')).toBeVisible();
   const dismiss = page.locator(".sg-onboarding-dismiss");
   await dismiss.click();
   await expect(dismiss).toBeHidden();
+  await page
+    .locator('[data-slot="empty-content"]')
+    .getByRole("button", { name: /^(新建项目|New project)$/i })
+    .click();
+  const createProject = page.getByRole("dialog", { name: /新建项目|New project/i });
+  await expect(createProject).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(createProject).toBeHidden();
   await page.screenshot({
     path: join(output, "arcreel-ready.png"),
     animations: "disabled",
@@ -170,19 +177,46 @@ test("cold boot, live bridge, range and SSE, persistent origin and forced shutdo
       generation_mode: "storyboard",
     });
     const project = path + "/stream-test";
-    const res = await fetch(project + "/events/stream", {
-      signal: AbortSignal.timeout(25000),
-    });
-    if (!res.ok) throw Error(await res.text());
-    const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
-    const first = await reader.read();
-    await write(project, "PATCH", { title: "After" });
-    const next = await reader.read();
-    await reader.cancel();
-    return [first.value, next.value];
+    const stream = new EventSource(project + "/events/stream");
+    const next = (name: string) =>
+      new Promise<string>((resolve, reject) => {
+        const timeout = setTimeout(
+          () => reject(Error("Missing SSE " + name)),
+          25000,
+        );
+        stream.onerror = () => {
+          clearTimeout(timeout);
+          reject(Error("SSE connection failed"));
+        };
+        stream.addEventListener(
+          name,
+          (event: MessageEvent) => {
+            clearTimeout(timeout);
+            resolve(event.data);
+          },
+          { once: true },
+        );
+      });
+    try {
+      const snapshot = await next("snapshot");
+      const [changes] = await Promise.all([
+        next("changes"),
+        write(project, "PATCH", { title: "After" }),
+      ]);
+      return { snapshot: JSON.parse(snapshot), batch: JSON.parse(changes) };
+    } finally {
+      stream.close();
+    }
   });
-  expect(events[0]).toContain("snapshot");
-  expect(events[1]).toBeTruthy();
+  expect(events.snapshot.project_name).toBe("stream-test");
+  expect(events.batch.project_name).toBe("stream-test");
+  expect(events.batch.changes).toContainEqual(
+    expect.objectContaining({
+      entity_type: "project",
+      action: "updated",
+      fields: expect.arrayContaining(["title"]),
+    }),
+  );
   await finish(page, "boot-to-ready");
   const second = await launch(0, false);
   expect(
@@ -307,19 +341,22 @@ test("saves and reveals a normal download and restarts in a new data folder", as
   );
   expect(saved).toBe(destination);
   expect(readFileSync(saved, "utf8")).toContain("<svg");
-  await app!.evaluate(({ shell }, expected) => {
+  await app!.evaluate(({ shell }) => {
+    const revealed: string[] = [];
     Object.assign(shell, {
-      showItemInFolder: (file: string) => {
-        if (file !== expected) throw Error("Unexpected download path");
-      },
+      revealed,
+      showItemInFolder: (file: string) => revealed.push(file),
     });
-  }, destination);
+  });
   expect(
     await page.evaluate(
       (file) => window.arcreelDesktop.fs.revealInFileManager(file),
       saved,
     ),
   ).toBe(true);
+  expect(
+    await app!.evaluate(({ shell }) => Reflect.get(shell, "revealed")),
+  ).toEqual([destination]);
   const next = join(root, "新目录");
   mkdirSync(next);
   writeFileSync(join(data(), "old.txt"), "existing");

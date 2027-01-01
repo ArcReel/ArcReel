@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import type { GenerationRoute } from "@/utils/generation-mode";
 import { ROUTE_META } from "../settings/model/generation-route-meta";
-import { CreationField } from "./CreationField";
+import { choiceClass, CreationField } from "./CreationField";
 
 const ROUTES = [
   { route: "storyboard", Icon: Clapperboard },
@@ -26,10 +26,7 @@ export function GenerationRouteCards({ value, onChange }: {
           return (
             <label
               key={route}
-              className={cn(
-                "relative flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 transition-colors has-focus-visible:ring-3 has-focus-visible:ring-ring/50",
-                selected ? "border-primary/60 bg-primary/10" : "border-border hover:bg-accent",
-              )}
+              className={cn(choiceClass(selected), "items-center gap-3 px-3 py-2")}
             >
               <input type="radio" name={labelId} value={route} checked={selected}
                 onChange={() => onChange(route)} className="sr-only" />

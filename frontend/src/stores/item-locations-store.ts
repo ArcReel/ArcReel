@@ -59,7 +59,6 @@ export const useItemLocationsStore = create<ItemLocationsState>((set, get) => {
   const commitItems = (projectName: string, gen: number, items: readonly ItemLocation[], ids?: readonly string[]) => {
     if (gen !== generation || get().projectName !== projectName || items.length === 0) return;
     set((s) => {
-      if (s.projectName !== projectName) return s;
       const next = new Map(s.locations);
       let changed = false;
       for (const [index, item] of items.entries()) {
@@ -81,10 +80,11 @@ export const useItemLocationsStore = create<ItemLocationsState>((set, get) => {
   };
 
   const fetchChunk = async (projectName: string, ids: string[], gen: number, signal: AbortSignal) => {
-    if (ids.length === 0) return;
     const request = Symbol();
+    const superseded = new Set<string>();
     for (const id of ids) {
-      if (inflightIds.has(id) && visibleCounts.has(id)) pendingBatch.add(id);
+      // 即时查询覆盖此前排队和在途的查询。只有之后收到的失效事件才能拦截这次结果。
+      if (pendingBatch.delete(id) || inflightIds.has(id)) superseded.add(id);
       inflightIds.set(id, request);
     }
     try {
@@ -101,6 +101,9 @@ export const useItemLocationsStore = create<ItemLocationsState>((set, get) => {
       }
       commitItems(projectName, gen, items, requestedIds);
     } catch (err) {
+      for (const id of superseded) {
+        if (inflightIds.get(id) === request && visibleCounts.has(id)) pendingBatch.add(id);
+      }
       reportNonAbortError("item-locations:locate", err, signal);
     } finally {
       if (gen === generation) {
@@ -170,7 +173,6 @@ export const useItemLocationsStore = create<ItemLocationsState>((set, get) => {
         if (!affected || episode === null || affected.has(episode)) inflightIds.delete(id);
       }
       set((s) => {
-        if (s.projectName !== projectName) return s;
         const next = new Map(s.locations);
         let changed = false;
         for (const [id, loc] of next) {

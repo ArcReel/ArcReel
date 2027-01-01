@@ -12,7 +12,6 @@ v2.0 走 ``POST /v1/videos`` 后轮询 ``GET /v1/videos/{task_id}``，请求以 
 import asyncio
 import logging
 from dataclasses import dataclass
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import ClassVar
 from urllib.parse import urlsplit
@@ -44,6 +43,7 @@ from lib.backends.external_image_inputs import UrlImageInputMixin
 from lib.backends.http_status_errors import InvalidProviderResponseError, raise_for_status_redacted
 from lib.backends.input_limits import excess_image_names
 from lib.backends.providers import PROVIDER_AGNES
+from lib.backends.response_fields import rounded_billing_seconds
 from lib.backends.video_backends.metering import video_usage
 from lib.backends.video_backends.name_family import EntryBoundCapabilities
 from lib.backends.video_capabilities import (
@@ -52,7 +52,6 @@ from lib.backends.video_capabilities import (
 )
 from lib.billing.metering import Usage
 from lib.capabilities.kernel import AudioProtocol, Endpoint
-from lib.db.repositories.usage_repo import MAX_BILLED_DURATION_SECONDS
 from lib.infra.logging_utils import format_kwargs_for_log
 
 logger = logging.getLogger(__name__)
@@ -121,16 +120,11 @@ def _first_url_field(body: dict) -> str | None:
     metadata = body.get("metadata")
     metadata = metadata if isinstance(metadata, dict) else {}
 
-    for key in _PRIMARY_URL_FIELDS:
+    for key in (*_PRIMARY_URL_FIELDS, _COMPAT_URL_FIELD):
         for source in (body, metadata):
             value = source.get(key)
             if isinstance(value, str) and _looks_like_url(value):
                 return value
-
-    for source in (body, metadata):
-        value = source.get(_COMPAT_URL_FIELD)
-        if isinstance(value, str) and _looks_like_url(value):
-            return value
 
     return None
 
@@ -139,7 +133,7 @@ def _duration_to_num_frames(duration_seconds: int) -> int:
     """秒 → num_frames：秒 × fps 取整后对齐到最近的 ``8n+1``。"""
     target = max(1, duration_seconds) * _FPS
     n = round((target - 1) / _FRAME_STEP)
-    return max(1, _FRAME_STEP * n + 1)
+    return _FRAME_STEP * n + 1
 
 
 def _resolve_size(resolution: str | None, aspect_ratio: str) -> tuple[int, int]:
@@ -200,29 +194,10 @@ def _extract_duration_seconds(final: dict, queried: dict | None, fallback: int) 
     不读 ``usage.duration_seconds``——该字段是任务处理耗时，与成片时长无关，读它会错记
     计费与元数据。
     """
-    parsed = _coerce_duration(final.get("seconds"))
-    if parsed is not None:
-        return parsed
-    if queried is not None:
-        parsed = _coerce_duration(queried.get("seconds"))
-        if parsed is not None:
-            return parsed
+    for source in (final, queried):
+        if source is not None and (seconds := rounded_billing_seconds(source.get("seconds"))) is not None:
+            return seconds
     return fallback
-
-
-def _coerce_duration(value: object) -> int | None:
-    """把 ``"10.0"`` / ``10`` 这类时长值归一化为计费秒数：half-up 取整（4.5→5，不少计），
-    非正值 / 超 24h 上限（防 DB Integer 列溢出）/ 不可解析一律回 None，由 caller 回落请求时长。
-    """
-    if value is None:
-        return None
-    try:
-        decimal_value = Decimal(str(value))
-        if not 0 < decimal_value <= MAX_BILLED_DURATION_SECONDS:
-            return None
-        return int(decimal_value.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-    except InvalidOperation, TypeError, ValueError:
-        return None
 
 
 def _failure_reason(state: dict) -> str | None:
@@ -257,7 +232,6 @@ class AgnesVideoBackend(
     ) -> None:
         self._api_key = resolve_agnes_api_key(api_key)
         self._base_url = agnes_base_url(base_url)
-        self._host = agnes_host(base_url)
         self._model = model or self.default_model
         self._http_timeout = http_timeout
 
@@ -299,7 +273,7 @@ class AgnesVideoBackend(
         async with artifact_http_client(timeout=self._http_timeout) as client:
             task_id = await self._create_task(client, payload, request)
             logger.info("Agnes 视频任务已创建: task_id=%s model=%s", task_id, self._model)
-            await self._persist_provider_job_id(request, task_id, provider=PROVIDER_AGNES)
+            await self._persist_provider_job_id(request, task_id, provider=PROVIDER_AGNES, endpoint=self._base_url)
             return await self._poll_and_build(client, task_id, request, is_resume=False)
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
@@ -349,14 +323,7 @@ class AgnesVideoBackend(
         if request.seed is not None:
             payload["seed"] = request.seed
 
-        reference_images = self._valid_paths(request.reference_images)
-        start_image = self._single_path(request.start_image)
-        end_image = self._single_path(request.end_image)
-
-        if reference_images and (start_image is not None or end_image is not None):
-            raise VideoCapabilityError("video_reference_images_with_frames_unsupported", model=self._model)
-        if end_image is not None and start_image is None:
-            raise VideoCapabilityError("video_end_image_requires_start_image", model=self._model)
+        reference_images, start_image, end_image = self._image_paths(request)
 
         if reference_images:
             if len(reference_images) > _MAX_REFERENCE_IMAGES:
@@ -368,11 +335,11 @@ class AgnesVideoBackend(
                     limit=_MAX_REFERENCE_IMAGES,
                 )
             images = read_video_images(request, self.model)
-            payload["extra_body"] = {"image": [images[Path(p)].base64() for p in reference_images]}
+            payload["extra_body"] = {"image": [images[p].base64() for p in reference_images]}
         elif start_image is not None and end_image is not None:
             images = read_video_images(request, self.model)
             payload["extra_body"] = {
-                "image": [images[Path(start_image)].base64(), images[Path(end_image)].base64()],
+                "image": [images[start_image].base64(), images[end_image].base64()],
                 "mode": _KEYFRAMES_MODE,
             }
         elif start_image is not None:
@@ -393,14 +360,7 @@ class AgnesVideoBackend(
         if request.seed is not None:
             payload["seed"] = request.seed
 
-        reference_images = self._valid_paths(request.reference_images)
-        start_image = self._single_path(request.start_image)
-        end_image = self._single_path(request.end_image)
-
-        if reference_images and (start_image is not None or end_image is not None):
-            raise VideoCapabilityError("video_reference_images_with_frames_unsupported", model=self._model)
-        if end_image is not None and start_image is None:
-            raise VideoCapabilityError("video_end_image_requires_start_image", model=self._model)
+        reference_images, start_image, end_image = self._image_paths(request)
 
         if start_image is not None:
             images = read_video_images(request, self.model)
@@ -447,14 +407,17 @@ class AgnesVideoBackend(
                 supported=", ".join(sorted(_V25_ASPECT_RATIOS)),
             )
 
-    @staticmethod
-    def _single_path(value: str | Path | None) -> Path | None:
-        """将提供的路径交给共享读取器校验。"""
-        return Path(value) if value is not None else None
+    def _image_paths(self, request: VideoGenerationRequest) -> tuple[list[Path], Path | None, Path | None]:
+        reference_images = [Path(value or "") for value in request.reference_images or []]
+        start_image = Path(request.start_image) if request.start_image is not None else None
+        end_image = Path(request.end_image) if request.end_image is not None else None
 
-    @staticmethod
-    def _valid_paths(values: list[Path] | None) -> list[Path]:
-        return [Path(value or "") for value in values or []]
+        if reference_images and (start_image is not None or end_image is not None):
+            raise VideoCapabilityError("video_reference_images_with_frames_unsupported", model=self._model)
+        if end_image is not None and start_image is None:
+            raise VideoCapabilityError("video_end_image_requires_start_image", model=self._model)
+
+        return reference_images, start_image, end_image
 
     async def _create_task(
         self, client: httpx2.AsyncClient, payload: dict, request: VideoGenerationRequest | None = None
@@ -471,21 +434,21 @@ class AgnesVideoBackend(
         )
         return _extract_task_id(resp.json(), prefer_video_id=self.endpoint.v25, status_code=resp.status_code)
 
-    async def _poll_once(self, client: httpx2.AsyncClient, task_id: str) -> dict:
+    async def _poll_once(self, client: httpx2.AsyncClient, task_id: str, base_url: str) -> dict:
         resp = await client.get(
-            f"{self._base_url}{_VIDEOS_ENDPOINT}/{task_id}",
+            f"{base_url}{_VIDEOS_ENDPOINT}/{task_id}",
             headers=agnes_headers(self._api_key),
         )
         raise_for_status_redacted(resp)
         return resp.json()
 
-    async def _query_video_once(self, client: httpx2.AsyncClient, video_id: str) -> dict:
+    async def _query_video_once(self, client: httpx2.AsyncClient, video_id: str, base_url: str) -> dict:
         """单次按 ``video_id`` 查询；重试由调用方选择内层装饰器或外层轮询统一承担。"""
         params = {"video_id": video_id}
         if self.endpoint.v25:
             params["model_name"] = self._model
         resp = await client.get(
-            f"{self._host}{_VIDEO_QUERY_ENDPOINT}",
+            f"{agnes_host(base_url)}{_VIDEO_QUERY_ENDPOINT}",
             params=params,
             headers=agnes_headers(self._api_key),
         )
@@ -497,6 +460,7 @@ class AgnesVideoBackend(
         client: httpx2.AsyncClient,
         video_id: str,
         request: VideoGenerationRequest,
+        base_url: str,
     ) -> dict:
         """按 ``video_id`` 查询成片任务；2.5 同时携带 ``model_name``。
 
@@ -505,7 +469,7 @@ class AgnesVideoBackend(
         """
 
         async def fetch() -> dict:
-            return await self._query_video_once(client, video_id)
+            return await self._query_video_once(client, video_id, base_url)
 
         attempt = recording_poll(fetch, request, stage="result")
         return await with_artifact_retry(
@@ -516,7 +480,7 @@ class AgnesVideoBackend(
         )
 
     async def _resolve_video_url(
-        self, client: httpx2.AsyncClient, final: dict, request: VideoGenerationRequest
+        self, client: httpx2.AsyncClient, final: dict, request: VideoGenerationRequest, base_url: str
     ) -> tuple[str, dict | None]:
         """成片 URL 两级来源：完成态直接字段命中即用；否则用 video_id 二次查询取 URL。
 
@@ -532,7 +496,7 @@ class AgnesVideoBackend(
 
         video_id = final.get("video_id")
         if isinstance(video_id, str) and video_id:
-            queried = await self._query_video(client, video_id, request)
+            queried = await self._query_video(client, video_id, request, base_url)
             video_url = _first_url_field(queried)
             if video_url is not None:
                 return video_url, queried
@@ -550,10 +514,14 @@ class AgnesVideoBackend(
         *,
         is_resume: bool,
     ) -> VideoGenerationResult:
+        base_url = (
+            agnes_base_url(request.submitted_base_url) if is_resume and request.submitted_base_url else self._base_url
+        )
+
         async def poll_fn() -> dict:
             if self.endpoint.v25:
-                return await self._query_video_once(client, task_id)
-            return await self._poll_once(client, task_id)
+                return await self._query_video_once(client, task_id, base_url)
+            return await self._poll_once(client, task_id, base_url)
 
         gated_poll = resume_expiry_gate(
             recording_poll(poll_fn, request),
@@ -563,7 +531,7 @@ class AgnesVideoBackend(
 
         final = await poll_with_retry(
             poll_fn=gated_poll,
-            is_done=lambda state: state.get("status") in ("completed", "failed"),
+            is_done=lambda state: state.get("status") == "completed",
             is_failed=_failure_reason,
             max_wait=request.poll_timeout_seconds,
             retry_if=should_retry_poll,
@@ -576,7 +544,7 @@ class AgnesVideoBackend(
             ),
         )
 
-        video_url, queried = await self._resolve_video_url(client, final, request)
+        video_url, queried = await self._resolve_video_url(client, final, request, base_url)
 
         await download_resumable_video(video_url, request.output_path, label="Agnes")
         logger.info("Agnes 视频下载完成: %s", request.output_path)

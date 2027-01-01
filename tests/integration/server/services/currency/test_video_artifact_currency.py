@@ -11,6 +11,7 @@ from lib.artifacts.artifact_manifest import (
     ArtifactBasisDescriptor,
     ArtifactKey,
     ArtifactManifest,
+    ArtifactManifestEntry,
     ProjectArtifactManifestAdapter,
     compose_video_artifact_basis,
 )
@@ -92,8 +93,7 @@ class _StubCommitter:
         return self._compensate_result
 
 
-@pytest.mark.asyncio
-async def test_shared_video_completion_returns_nonselected_paid_history_without_finalizing(tmp_path: Path) -> None:
+def _nonselected_video(tmp_path: Path) -> tuple[VersionManager, int, _StubCommitter]:
     project_path = tmp_path / "demo"
     paid = project_path / "paid.mp4"
     paid.parent.mkdir(parents=True)
@@ -101,6 +101,11 @@ async def test_shared_video_completion_returns_nonselected_paid_history_without_
     versions = VersionManager(project_path)
     version = versions.add_version("videos", "E1S01", "p", source_file=paid)
     committer = _StubCommitter(PaidVersionCommit(version=version, selected=False))
+    return versions, version, committer
+
+
+async def test_shared_video_completion_returns_nonselected_paid_history_without_finalizing(tmp_path: Path) -> None:
+    versions, version, committer = _nonselected_video(tmp_path)
     finalize_called = False
     completed_count = 0
 
@@ -125,23 +130,16 @@ async def test_shared_video_completion_returns_nonselected_paid_history_without_
     )
 
     assert result["selected_current"] is False
-    assert (project_path / str(result["file_path"])).read_bytes() == b"paid"
+    assert (versions.project_path / str(result["file_path"])).read_bytes() == b"paid"
     assert "warnings" not in result
     assert finalize_called is False
     assert completed_count == 1
     assert committer.released == 1
 
 
-@pytest.mark.asyncio
 async def test_a_storyboard_video_kept_only_in_history_still_carries_its_warnings(tmp_path: Path) -> None:
     """这一格是「付费成片进了历史但没被选中」，提示照样要跟着走，否则只有被选中的那一次说得出。"""
-    project_path = tmp_path / "demo"
-    paid = project_path / "paid.mp4"
-    paid.parent.mkdir(parents=True)
-    paid.write_bytes(b"paid")
-    versions = VersionManager(project_path)
-    version = versions.add_version("videos", "E1S01", "p", source_file=paid)
-    committer = _StubCommitter(PaidVersionCommit(version=version, selected=False))
+    versions, version, committer = _nonselected_video(tmp_path)
     warning = {"key": "comfyui_multiple_outputs", "params": {"count": 2, "filename": "final.mp4"}}
 
     async def _noop_finalize() -> dict[str, object]:
@@ -161,7 +159,25 @@ async def test_a_storyboard_video_kept_only_in_history_still_carries_its_warning
     assert result["warnings"] == [warning]
 
 
-@pytest.mark.asyncio
+def _staged_video(tmp_path: Path) -> tuple[VersionManager, VideoArtifactCommitter, Path]:
+    pm = ProjectManager(tmp_path)
+    project_path = pm.projects_dir / "demo"
+    project_path.mkdir(parents=True)
+    versions = VersionManager(project_path)
+    committer = VideoArtifactCommitter(
+        project_manager=pm,
+        project_name="demo",
+        project_path=project_path,
+        versions=versions,
+        resource_type="videos",
+        resource_id="E1S01",
+        prompt="p",
+    )
+    staged = project_path / "staged.mp4"
+    staged.write_bytes(b"paid-video")
+    return versions, committer, staged
+
+
 async def test_video_admission_guard_spans_selection_and_finalize(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -180,21 +196,7 @@ async def test_video_admission_guard_spans_selection_and_finalize(
             guard_active = False
 
     monkeypatch.setattr(video_artifact_currency, "generation_admission_lock", _guard)
-    pm = ProjectManager(tmp_path)
-    project_path = pm.projects_dir / "demo"
-    project_path.mkdir(parents=True)
-    versions = VersionManager(project_path)
-    committer = VideoArtifactCommitter(
-        project_manager=pm,
-        project_name="demo",
-        project_path=project_path,
-        versions=versions,
-        resource_type="videos",
-        resource_id="E1S01",
-        prompt="p",
-    )
-    staged = project_path / "staged.mp4"
-    staged.write_bytes(b"paid-video")
+    versions, committer, staged = _staged_video(tmp_path)
     await committer.prepare_selection(
         staged,
         8,
@@ -224,7 +226,6 @@ async def test_video_admission_guard_spans_selection_and_finalize(
     assert not guard_active
 
 
-@pytest.mark.asyncio
 async def test_paid_video_guard_acquisition_defers_cancellation_until_the_guard_is_held(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -245,20 +246,7 @@ async def test_paid_video_guard_acquisition_defers_cancellation_until_the_guard_
             guard_active = False
 
     monkeypatch.setattr(video_artifact_currency, "generation_admission_lock", _guard)
-    pm = ProjectManager(tmp_path)
-    project_path = pm.projects_dir / "demo"
-    project_path.mkdir(parents=True)
-    committer = VideoArtifactCommitter(
-        project_manager=pm,
-        project_name="demo",
-        project_path=project_path,
-        versions=VersionManager(project_path),
-        resource_type="videos",
-        resource_id="E1S01",
-        prompt="p",
-    )
-    staged = project_path / "staged.mp4"
-    staged.write_bytes(b"paid-video")
+    _, committer, staged = _staged_video(tmp_path)
     prepare = asyncio.create_task(
         committer.prepare_selection(
             staged,
@@ -283,31 +271,9 @@ async def test_paid_video_guard_acquisition_defers_cancellation_until_the_guard_
     assert not guard_active
 
 
-@pytest.mark.parametrize("script_change", ["none", "rebound", "removed", "legacy", "rollback-failure"])
-def test_selected_video_compensation_preserves_state_and_reports_rollback_failure(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    script_change: str,
-) -> None:
-    compensation_guard_entries = 0
-
-    @contextmanager
-    def _compensation_guard(**identity: str):
-        nonlocal compensation_guard_entries
-        assert identity == {
-            "project_name": "demo",
-            "resource_id": "E1S01",
-        }
-        compensation_guard_entries += 1
-        yield
-
-    monkeypatch.setattr(
-        video_artifact_currency,
-        "generation_admission_lock_sync",
-        _compensation_guard,
-        raising=False,
-    )
-    project_path = tmp_path / "demo"
+def _select_video_for_compensation(
+    project_path: Path, project: dict, script: dict, monkeypatch: pytest.MonkeyPatch
+) -> tuple[VideoArtifactCommitter, int, ArtifactManifestEntry]:
     current = project_path / "videos" / "scene_E1S01.mp4"
     current.parent.mkdir(parents=True)
     current.write_bytes(b"old-current")
@@ -333,28 +299,10 @@ def test_selected_video_compensation_preserves_state_and_reports_rollback_failur
         artifact_path="videos/scene_E1S01.mp4",
         basis=old_basis,
     )
-    old_content = adapter.get_entry(ArtifactKey.episode_video(1, "E1S01")).content
-    assert old_content is not None
-    script = {
-        "episode": 1,
-        "content_mode": "narration",
-        "segments": [
-            {
-                "segment_id": "E1S01",
-                "novel_text": "n",
-                "generated_assets": {
-                    "video_clip": "videos/old.mp4",
-                    "video_uri": "provider://old",
-                    "video_thumbnail": "thumbnails/scene_E1S01.jpg",
-                    "status": "completed",
-                    "unrelated": "keep",
-                },
-            }
-        ],
-    }
-    project = (
-        {} if script_change == "legacy" else {"episodes": [{"episode": 1, "script_file": "scripts/episode_1.json"}]}
-    )
+    old_entry = adapter.get_entry(ArtifactKey.episode_video(1, "E1S01"))
+    assert old_entry is not None
+    assert old_entry.content is not None
+    assert old_entry.basis_digest == old_basis.digest
 
     class _PM:
         @contextmanager
@@ -387,8 +335,58 @@ def test_selected_video_compensation_preserves_state_and_reports_rollback_failur
         "execution_script_file": "episode_1.json",
     }
 
-    outcome = committer(staged, current, 8, metadata)
-    assert outcome.selected is True
+    assert committer(staged, current, 8, metadata).selected is True
+    thumbnail.write_bytes(b"new-thumbnail")
+    return committer, old_version, old_entry
+
+
+@pytest.mark.parametrize("script_change", ["none", "rebound", "removed", "legacy", "rollback-failure"])
+def test_selected_video_compensation_preserves_state_and_reports_rollback_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    script_change: str,
+) -> None:
+    compensation_guard_entries = 0
+
+    @contextmanager
+    def _compensation_guard(**identity: str):
+        nonlocal compensation_guard_entries
+        assert identity == {
+            "project_name": "demo",
+            "resource_id": "E1S01",
+        }
+        compensation_guard_entries += 1
+        yield
+
+    monkeypatch.setattr(
+        video_artifact_currency,
+        "generation_admission_lock_sync",
+        _compensation_guard,
+        raising=False,
+    )
+    project_path = tmp_path / "demo"
+    script = {
+        "episode": 1,
+        "content_mode": "narration",
+        "segments": [
+            {
+                "segment_id": "E1S01",
+                "novel_text": "n",
+                "generated_assets": {
+                    "video_clip": "videos/old.mp4",
+                    "video_uri": "provider://old",
+                    "video_thumbnail": "thumbnails/scene_E1S01.jpg",
+                    "status": "completed",
+                    "unrelated": "keep",
+                },
+            }
+        ],
+    }
+    project = (
+        {} if script_change == "legacy" else {"episodes": [{"episode": 1, "script_file": "scripts/episode_1.json"}]}
+    )
+
+    committer, old_version, old_entry = _select_video_for_compensation(project_path, project, script, monkeypatch)
     assets = script["segments"][0]["generated_assets"]
     assets.update(
         {
@@ -398,7 +396,6 @@ def test_selected_video_compensation_preserves_state_and_reports_rollback_failur
             "unrelated": "concurrent",
         }
     )
-    thumbnail.write_bytes(b"new-thumbnail")
     if script_change == "rebound":
         project["episodes"][0]["script_file"] = "scripts/rebound_episode_1.json"
     elif script_change == "removed":
@@ -424,13 +421,15 @@ def test_selected_video_compensation_preserves_state_and_reports_rollback_failur
     assert committer.compensate_selection() is True
     assert compensation_guard_entries == 1
 
-    assert current.read_bytes() == b"old-current"
+    versions = VersionManager(project_path)
+    adapter = ProjectArtifactManifestAdapter(project_path)
+    assert (project_path / "videos/scene_E1S01.mp4").read_bytes() == b"old-current"
     assert versions.get_current_version("videos", "E1S01") == old_version
     manifest_entry = adapter.get_entry(ArtifactKey.episode_video(1, "E1S01"))
     assert manifest_entry is not None
-    assert manifest_entry.basis_digest == old_basis.digest
-    assert manifest_entry.content == old_content
-    assert thumbnail.read_bytes() == b"old-thumbnail"
+    assert manifest_entry == old_entry
+    assert manifest_entry.content == old_entry.content
+    assert (project_path / "thumbnails/scene_E1S01.jpg").read_bytes() == b"old-thumbnail"
     if script_change in {"none", "legacy"}:
         assert assets == {
             "video_clip": "videos/old.mp4",
@@ -443,7 +442,6 @@ def test_selected_video_compensation_preserves_state_and_reports_rollback_failur
         assert script["segments"] == []
 
 
-@pytest.mark.asyncio
 async def test_selected_video_finalize_failure_is_compensated_before_reraising() -> None:
     failure = RuntimeError("finalize failed")
     committer = _StubCommitter(PaidVersionCommit(version=2, selected=True))
@@ -458,7 +456,6 @@ async def test_selected_video_finalize_failure_is_compensated_before_reraising()
     assert committer.compensated == 1
 
 
-@pytest.mark.asyncio
 async def test_cancellation_during_the_completion_callback_keeps_the_finalized_selection(tmp_path: Path) -> None:
     """完成回调在线程里发事件时到达的取消不打断它：回调结算后照常返回，不补偿已定型的选中。"""
     committer = _StubCommitter(PaidVersionCommit(version=2, selected=True))
@@ -484,17 +481,20 @@ async def test_cancellation_during_the_completion_callback_keeps_the_finalized_s
             on_completed=_on_completed,
         )
     )
-    assert await asyncio.to_thread(notifying.wait, 5)
-    task.cancel()
-    await asyncio.sleep(0)
-    release.set()
+    try:
+        assert await asyncio.to_thread(notifying.wait, 5)
+        assert not task.done()
+        assert task.cancel()
+        await asyncio.sleep(0)
+    finally:
+        release.set()
 
     assert await task == {"version": 2, "selected_current": True}
     assert committer.compensated == 0
     assert committer.released == 1
 
 
-def _storyboard_state(tmp_path: Path) -> tuple[Path, dict, dict, dict[str, object]]:
+def _storyboard_state(tmp_path: Path) -> tuple[Path, dict, dict, dict[str, object], ArtifactBasisDescriptor]:
     project_path = tmp_path / "demo"
     storyboard = project_path / "storyboards" / "scene_E1S01.png"
     storyboard.parent.mkdir(parents=True)
@@ -550,34 +550,11 @@ def _storyboard_state(tmp_path: Path) -> tuple[Path, dict, dict, dict[str, objec
         "execution_script_file": "episode_1.json",
         "execution_provider_media": [],
     }
-    return project_path, project, script, metadata
+    return project_path, project, script, metadata, currency.video_descriptor
 
 
 def test_storyboard_current_basis_tracks_speech_and_ignores_provider_metadata(tmp_path: Path) -> None:
-    project_path, project, script, metadata = _storyboard_state(tmp_path)
-    preparation = admit_script_unit("scenes", script["scenes"][0]).preparation
-    visual = build_storyboard_video_artifact_visual_basis(
-        resource_id="E1S01",
-        visual_prompt=script["scenes"][0]["video_prompt"],
-        storyboard_image=project_path / "storyboards" / "scene_E1S01.png",
-        end_frame_image=None,
-        aspect_ratio="16:9",
-    )
-    speech = build_video_speech_basis(
-        preparation,
-        voices=project_character_voice_evidence(
-            preparation,
-            characters=project["characters"],
-            voice_style_speakers=("阿离",),
-        ),
-    )
-    expected = ArtifactBasisDescriptor.from_basis(
-        compose_video_artifact_basis(
-            visual=visual,
-            speech=speech,
-            duration=build_video_duration_basis(4),
-        )
-    )
+    project_path, project, script, metadata, expected = _storyboard_state(tmp_path)
 
     assert (
         build_current_video_artifact_basis(
@@ -607,7 +584,7 @@ def test_storyboard_current_basis_tracks_speech_and_ignores_provider_metadata(tm
 
 
 def test_current_video_basis_rejects_an_episode_rebound_to_another_script(tmp_path: Path) -> None:
-    project_path, project, script, metadata = _storyboard_state(tmp_path)
+    project_path, project, script, metadata, _ = _storyboard_state(tmp_path)
     project["episodes"] = [{"episode": 1, "script_file": "scripts/rebound_episode_1.json"}]
 
     assert (
@@ -625,7 +602,7 @@ def test_current_video_basis_rejects_an_episode_rebound_to_another_script(tmp_pa
 
 def test_video_currency_duration_tracks_only_the_planned_tier(tmp_path: Path) -> None:
     """时长档位基准只取剧本计划时长：项目的旁白交付方式与已有旁白配音都不改变视频时效。"""
-    project_path, project, _script, metadata = _storyboard_state(tmp_path)
+    project_path, project, _script, metadata, _ = _storyboard_state(tmp_path)
     project["content_mode"] = "narration"
     project["characters"] = {}
     script = {
@@ -683,11 +660,13 @@ def test_video_currency_duration_tracks_only_the_planned_tier(tmp_path: Path) ->
     assert without_tts is not None
     assert _basis(use_tts, script) == without_tts
     assert _basis(post_production, script) == without_tts
-    assert _basis(use_tts, longer_plan) != without_tts
+    longer_basis = _basis(use_tts, longer_plan)
+    assert longer_basis is not None
+    assert longer_basis != without_tts
     assert _basis(use_tts, beyond_tiers) is None
 
 
-def _reference_video_state(tmp_path: Path) -> tuple[Path, dict, dict, dict[str, object]]:
+def _reference_video_state(tmp_path: Path) -> tuple[Path, dict, dict, dict[str, object], ArtifactBasisDescriptor]:
     """一个已用参考音频生成过的参考生视频片段，连同它冻结下来的执行事实。"""
 
     project_path = tmp_path / "demo"
@@ -763,7 +742,7 @@ def _reference_video_state(tmp_path: Path) -> tuple[Path, dict, dict, dict[str, 
             }
         ],
     }
-    return project_path, project, script, metadata
+    return project_path, project, script, metadata, currency.video_descriptor
 
 
 def _reference_video_basis(project_path: Path, project: dict, script: dict, metadata: dict[str, object]):
@@ -779,10 +758,10 @@ def _reference_video_basis(project_path: Path, project: dict, script: dict, meta
 
 def test_switching_to_prompt_voice_binding_makes_a_reference_video_stale(tmp_path: Path) -> None:
     """声音绑定方式属于交付内容：切回提示词软约束后，挂过参考音频的成片不再对得上当前设置。"""
-    project_path, project, script, metadata = _reference_video_state(tmp_path)
+    project_path, project, script, metadata, expected = _reference_video_state(tmp_path)
     before = _reference_video_basis(project_path, project, script, metadata)
-    assert before is not None
-    assert _reference_video_basis(project_path, deepcopy(project), script, metadata) == before
+    assert before == expected
+    assert _reference_video_basis(project_path, deepcopy(project), script, metadata) == expected
 
     switched = deepcopy(project)
     switched["character_voice_binding"] = "prompt"

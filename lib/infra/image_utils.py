@@ -4,7 +4,9 @@ Image utility helpers.
 Used by WebUI upload endpoints to validate, compress, and normalize uploaded images.
 """
 
+from collections.abc import Container
 from io import BytesIO
+from typing import BinaryIO
 
 from PIL import Image, ImageOps
 
@@ -113,17 +115,28 @@ def normalize_storyboard_upload(content: bytes, *, max_long_edge: int | None = _
         raise ValueError("Invalid image") from e
 
 
-def validate_image_bytes(content: bytes) -> None:
-    """Validate that *content* is a decodable image.
-
-    Raises:
-        ValueError: if the input bytes are not a valid image.
-    """
+def inspect_image(stream: BinaryIO, *, formats: Container[str] | None = None) -> tuple[str, tuple[int, int]]:
+    """核对格式、像素预算与内容是否能解码，返回实际格式和尺寸。"""
     try:
-        with Image.open(BytesIO(content)) as img:
+        with Image.open(stream) as img:
+            image_format = img.format or ""
+            if formats is not None and image_format not in formats:
+                raise ValueError("unsupported image format")
+            _ensure_pixel_budget(img.size)
             img.verify()
+        # PNG 的 verify 检查块校验和，不能保证像素流可解码。verify 后须重新打开。
+        with Image.open(stream) as img:
+            img.load()
+            return image_format, img.size
+    except ImagePixelLimitError:
+        raise
     except Exception as e:
         raise ValueError("Invalid image") from e
+
+
+def validate_image_bytes(content: bytes) -> None:
+    """Raise ValueError if the uploaded bytes are not a decodable image."""
+    inspect_image(BytesIO(content))
 
 
 def compress_image_bytes(

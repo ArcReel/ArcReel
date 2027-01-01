@@ -163,13 +163,13 @@ class TestSdkSubmitCountsWithoutStacking:
         assert clock.sleeps == [7.0]
 
     @pytest.mark.parametrize(
-        ("status", "attempts"),
+        ("status", "message", "attempts"),
         [
-            *((status, 3) for status in _RETRYABLE_STATUSES),
-            *((status, 1) for status in _NON_RETRYABLE_STATUSES),
+            *((status, "transient", 3) for status in _RETRYABLE_STATUSES),
+            *((status, "rejected", 1) for status in _NON_RETRYABLE_STATUSES),
         ],
     )
-    async def test_gemini_image_submit_attempts(self, tmp_path: Path, status: int, attempts: int):
+    async def test_gemini_image_attempts_by_status(self, tmp_path: Path, status: int, message: str, attempts: int):
         backend = GeminiImageBackend(
             backend_type="aistudio",
             api_key="gem-k",
@@ -181,7 +181,7 @@ class TestSdkSubmitCountsWithoutStacking:
         url = "https://gemini.test/v1beta/models/gemini-3.1-flash-image:generateContent"
         with capture_http() as router, bounded_poll_clock():
             route = router.post(url).mock(
-                return_value=httpx2.Response(status, json={"error": {"code": status, "message": "upstream error"}})
+                return_value=httpx2.Response(status, json={"error": {"code": status, "message": message}})
             )
             with pytest.raises(genai_errors.APIError):
                 await backend.generate(ImageGenerationRequest(prompt="cat", output_path=tmp_path / "out.png"))

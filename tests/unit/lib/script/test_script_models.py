@@ -107,6 +107,25 @@ class TestScriptModels:
             err["type"] == "extra_forbidden" and err["loc"] == ("utterances",) for err in exc_info.value.errors()
         )
 
+    def test_segment_rejects_transition(self):
+        """转场不属于脚本条目：带 transition_to_next 的分镜按未知字段拒绝。"""
+        with pytest.raises(ValidationError) as exc_info:
+            NarrationSegment.model_validate(
+                {
+                    "segment_id": "E1S01",
+                    "duration_seconds": 4,
+                    "novel_text": "x",
+                    "characters_in_segment": [],
+                    "image_prompt": "s",
+                    "video_prompt": "a",
+                    "transition_to_next": "cut",
+                }
+            )
+        assert any(
+            err["type"] == "extra_forbidden" and err["loc"] == ("transition_to_next",)
+            for err in exc_info.value.errors()
+        )
+
 
 class TestAdScriptModels:
     """广告/短片剧本骨架：平铺 shots[]，口播文案一等。"""
@@ -149,22 +168,3 @@ class TestItemDurationCoercion:
             {"duration_seconds": -5},
         ]
         assert script_duration_total("segments", items) == 17
-
-
-class TestRuntimeBackwardCompat:
-    """LLM schema 隐藏的字段在 Python 端 model_validate 时仍能接受旧数据,并由 default 兜底。"""
-
-    def test_segment_rejects_transition(self):
-        """转场不属于脚本条目：带 transition_to_next 的分镜按未知字段拒绝。"""
-        with pytest.raises(ValidationError):
-            NarrationSegment.model_validate(
-                {
-                    "segment_id": "E1S01",
-                    "duration_seconds": 4,
-                    "novel_text": "x",
-                    "characters_in_segment": [],
-                    "image_prompt": "s",
-                    "video_prompt": "a",
-                    "transition_to_next": "cut",
-                }
-            )

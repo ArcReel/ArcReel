@@ -31,6 +31,7 @@ from lib.script.script_batch_edit import (
     script_revision,
 )
 from tests.factories import export_exchange_history
+from tests.integration.lib.artifact_claim_support import item_claims as _item_claims
 from tests.invariant_profiles import io_property_settings
 
 
@@ -81,8 +82,10 @@ def _make_editor(tmp_path: Path, *, media: bool = False) -> tuple[ProjectManager
     return pm, ScriptBatchEditor(pm), project_dir
 
 
-def _command(pm: ProjectManager, operations: list[dict[str, Any]]) -> ScriptBatchEditCommand:
-    current = pm.load_script("demo", "episode_1.json")
+def _command(
+    pm: ProjectManager, operations: list[dict[str, Any]], *, project_name: str = "demo"
+) -> ScriptBatchEditCommand:
+    current = pm.load_script(project_name, "episode_1.json")
     return ScriptBatchEditCommand.model_validate(
         {
             "script": "episode_1.json",
@@ -90,20 +93,6 @@ def _command(pm: ProjectManager, operations: list[dict[str, Any]]) -> ScriptBatc
             "operations": operations,
         }
     )
-
-
-def _item_claims(resource_id: str) -> dict[ArtifactKey, ArtifactManifestEntry]:
-    digest = f"sha256-v1:{'a' * 64}"
-    paths = {
-        ArtifactKey.episode_storyboard(1, resource_id): f"storyboards/scene_{resource_id}.png",
-        ArtifactKey.episode_video(1, resource_id): f"videos/scene_{resource_id}.mp4",
-        ArtifactKey.episode_audio(1, resource_id): f"audio/segment_{resource_id}.wav",
-        ArtifactKey.episode_subtitle(1, resource_id, "post_production"): f"subtitles/{resource_id}.json",
-        ArtifactKey.episode_subtitle(1, resource_id, "use_tts"): f"subtitles/{resource_id}-tts.json",
-        ArtifactKey.episode_presentation(1, resource_id, "post_production"): f"output/{resource_id}.json",
-        ArtifactKey.episode_presentation(1, resource_id, "use_tts"): f"output/{resource_id}-tts.json",
-    }
-    return {key: ArtifactManifestEntry(artifact_path=path, basis_digest=digest) for key, path in paths.items()}
 
 
 def test_multi_operation_commit_updates_manifest_and_returns_revision(
@@ -397,11 +386,14 @@ class _ConcurrentItemClaimAdapter(_FailingManifestAdapter):
         )
 
 
-def test_manifest_write_failure_restores_script_and_project_bytes(
-    editor: tuple[ProjectManager, ScriptBatchEditor, Path],
+@pytest.mark.parametrize(
+    "adapter", [_FailingManifestAdapter, _WriteThenFailManifestAdapter], ids=["before-replace", "after-replace"]
+)
+def test_manifest_write_failure_restores_all_three_stores_and_history(
+    editor: tuple[ProjectManager, ScriptBatchEditor, Path], adapter
 ) -> None:
     pm, _service, project_dir = editor
-    service = ScriptBatchEditor(pm, manifest_adapter_factory=_FailingManifestAdapter)
+    service = ScriptBatchEditor(pm, manifest_adapter_factory=adapter)
     script_path = project_dir / "scripts" / "episode_1.json"
     project_path = project_dir / "project.json"
     before_script = script_path.read_bytes()
@@ -419,28 +411,6 @@ def test_manifest_write_failure_restores_script_and_project_bytes(
     assert script_path.read_bytes() == before_script
     assert project_path.read_bytes() == before_project
     assert store.history() == history
-    assert not (project_dir / ".arcreel_artifacts.json").exists()
-
-
-def test_manifest_post_replace_failure_restores_all_three_stores(
-    editor: tuple[ProjectManager, ScriptBatchEditor, Path],
-) -> None:
-    pm, _service, project_dir = editor
-    service = ScriptBatchEditor(pm, manifest_adapter_factory=_WriteThenFailManifestAdapter)
-    script_path = project_dir / "scripts" / "episode_1.json"
-    project_path = project_dir / "project.json"
-    before_script = script_path.read_bytes()
-    before_project = project_path.read_bytes()
-
-    result = service.execute(
-        "demo",
-        _command(pm, [{"op": "update", "id": "E1S01", "fields": {"note": "must roll back"}}]),
-    )
-
-    assert result.success is False
-    assert result.problems[0].code == "commit_failed"
-    assert script_path.read_bytes() == before_script
-    assert project_path.read_bytes() == before_project
     assert not (project_dir / ".arcreel_artifacts.json").exists()
 
 
@@ -979,10 +949,7 @@ def test_reference_unit_say_voiceover_and_fail_loud_write_boundary(tmp_path: Pat
     service = ScriptBatchEditor(pm)
 
     def run(ops: list[dict[str, Any]]):
-        current = pm.load_script("ref-demo", "episode_1.json")
-        cmd = ScriptBatchEditCommand.model_validate(
-            {"script": "episode_1.json", "expected_revision": script_revision(current), "operations": ops}
-        )
+        cmd = _command(pm, ops, project_name="ref-demo")
         return service.execute("ref-demo", cmd)
 
     narration_only = run(
@@ -1060,10 +1027,7 @@ def test_drama_scene_inline_say_and_voiceover_fail_loud_write_boundary(tmp_path:
     service = ScriptBatchEditor(pm)
 
     def run(ops: list[dict[str, Any]]):
-        current = pm.load_script("drama-demo", "episode_1.json")
-        cmd = ScriptBatchEditCommand.model_validate(
-            {"script": "episode_1.json", "expected_revision": script_revision(current), "operations": ops}
-        )
+        cmd = _command(pm, ops, project_name="drama-demo")
         return service.execute("drama-demo", cmd)
 
     added = run(

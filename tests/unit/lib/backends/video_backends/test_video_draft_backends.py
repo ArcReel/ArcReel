@@ -18,6 +18,8 @@ from lib.backends.video_backends.dashscope import (
     DashScopeKlingV45VideoBackend,
 )
 from lib.backends.video_backends.kling_model_path import KlingModelPathVideoBackend
+from lib.custom_provider.backends import CustomVideoBackend
+from lib.custom_provider.endpoints import ProviderConnectionSnapshot, get_endpoint_spec
 from tests.catalog_support import catalog_of, install_catalog
 from tests.fakes import bounded_poll_clock
 from tests.http_capture import capture_http, only_request, request_json
@@ -142,9 +144,20 @@ class TestKlingModelPathDraft:
             )
         assert result.draft_output is None
 
-    async def test_upgrade_draft_sends_minimal_payload_and_returns_final(self, monkeypatch, tmp_path: Path) -> None:
-        install_catalog(monkeypatch, catalog_of((_kling_entry("kling-4.5-preview", with_draft=True),), {}))
-        backend = KlingModelPathVideoBackend(api_key="test-key", model="kling-4.5-preview", base_url=_KLING_BASE)
+    @pytest.mark.parametrize("custom", [False, True])
+    async def test_upgrade_draft_sends_minimal_payload_and_returns_final(
+        self, monkeypatch, tmp_path: Path, custom: bool
+    ) -> None:
+        entry = _kling_entry("kling-4.5-preview", with_draft=True)
+        install_catalog(monkeypatch, catalog_of((entry,), {}))
+        if custom:
+            spec = get_endpoint_spec("kling-video-model-path")
+            connection = ProviderConnectionSnapshot(1, "custom-1", _KLING_BASE, "test-key")
+            backend = spec.build_backend(connection, entry.name)
+            assert isinstance(backend, CustomVideoBackend)
+            backend = backend.with_endpoint(spec.key).with_catalog_entry(entry)
+        else:
+            backend = KlingModelPathVideoBackend(api_key="test-key", model=entry.name, base_url=_KLING_BASE)
         with capture_http() as router, bounded_poll_clock():
             submit = router.post(f"{_KLING_BASE}/draft-to-video/kling-4.5-preview").respond(
                 200,
@@ -248,6 +261,14 @@ class TestKlingModelPathDraft:
 
 
 class TestDashScopeKlingV45Draft:
+    @pytest.fixture
+    def backend(self) -> DashScopeKlingV45VideoBackend:
+        return DashScopeKlingV45VideoBackend(
+            api_key="test-key",
+            model="kling/kling-v4.5-preview-video-generation",
+            base_url=_DASHSCOPE_BASE,
+        )
+
     def test_describe_endpoint_exposes_draft_only_for_v45(self) -> None:
         ep_v45 = DashScopeKlingV45VideoBackend.describe_video_endpoint("kling/kling-v4.5-preview-video-generation")
         assert ep_v45.draft is not None
@@ -258,12 +279,9 @@ class TestDashScopeKlingV45Draft:
         ep_flash = DashScopeKlingFlashVideoBackend.describe_video_endpoint("kling/kling-v4-flash-video-generation")
         assert ep_flash.draft is None
 
-    async def test_draft_generate_captures_output_id_not_task_id(self, tmp_path: Path) -> None:
-        backend = DashScopeKlingV45VideoBackend(
-            api_key="test-key",
-            model="kling/kling-v4.5-preview-video-generation",
-            base_url=_DASHSCOPE_BASE,
-        )
+    async def test_draft_generate_captures_output_id_not_task_id(
+        self, tmp_path: Path, backend: DashScopeKlingV45VideoBackend
+    ) -> None:
         with capture_http() as router, bounded_poll_clock():
             submit = router.post(f"{_DASHSCOPE_BASE}/services/aigc/video-generation/video-synthesis").respond(
                 200,
@@ -296,15 +314,11 @@ class TestDashScopeKlingV45Draft:
         assert body["parameters"]["resolution"] == "480p"
         assert result.draft_output is not None
         assert result.draft_output.provider_draft_id == "ds-draft-output-id-777"
-        assert result.draft_output.provider_draft_id != "ds-task-001"
         assert result.draft_output.draft_resolution == "480p"
 
-    async def test_draft_without_output_id_does_not_fallback_to_task_id(self, tmp_path: Path) -> None:
-        backend = DashScopeKlingV45VideoBackend(
-            api_key="test-key",
-            model="kling/kling-v4.5-preview-video-generation",
-            base_url=_DASHSCOPE_BASE,
-        )
+    async def test_draft_without_output_id_does_not_fallback_to_task_id(
+        self, tmp_path: Path, backend: DashScopeKlingV45VideoBackend
+    ) -> None:
         with capture_http() as router, bounded_poll_clock():
             router.post(f"{_DASHSCOPE_BASE}/services/aigc/video-generation/video-synthesis").respond(
                 200,
@@ -332,12 +346,9 @@ class TestDashScopeKlingV45Draft:
             )
         assert result.draft_output is None
 
-    async def test_upgrade_draft_sends_only_model_and_draft_id(self, tmp_path: Path) -> None:
-        backend = DashScopeKlingV45VideoBackend(
-            api_key="test-key",
-            model="kling/kling-v4.5-preview-video-generation",
-            base_url=_DASHSCOPE_BASE,
-        )
+    async def test_upgrade_draft_sends_only_model_and_draft_id(
+        self, tmp_path: Path, backend: DashScopeKlingV45VideoBackend
+    ) -> None:
         with capture_http() as router, bounded_poll_clock():
             submit = router.post(f"{_DASHSCOPE_BASE}/services/aigc/video-generation/video-synthesis").respond(
                 200,
@@ -370,16 +381,12 @@ class TestDashScopeKlingV45Draft:
             "model": "kling/kling-v4.5-preview-video-generation",
             "input": {"draft_id": "ds-draft-output-id-777"},
         }
-        assert "parameters" not in body
         assert result.draft_output is None
         assert (tmp_path / "ds_hd.mp4").read_bytes() == b"ds-hd-mp4"
 
-    async def test_upgrade_draft_maps_expired_error_and_rejects_bad_resolution(self, tmp_path: Path) -> None:
-        backend = DashScopeKlingV45VideoBackend(
-            api_key="test-key",
-            model="kling/kling-v4.5-preview-video-generation",
-            base_url=_DASHSCOPE_BASE,
-        )
+    async def test_upgrade_draft_maps_expired_error_and_rejects_bad_resolution(
+        self, tmp_path: Path, backend: DashScopeKlingV45VideoBackend
+    ) -> None:
         with pytest.raises(VideoCapabilityError):
             await backend.upgrade_draft(
                 VideoDraftUpgradeRequest(
@@ -430,7 +437,10 @@ class TestArkSeedance25Draft:
         ep_20 = Seedance2VideoBackend.describe_video_endpoint("doubao-seedance-2-0-260101")
         assert ep_20.draft is None
 
-    async def test_draft_flag_true_captures_task_id_while_regular_480p_does_not(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("resolution", [None, " "])
+    async def test_draft_flag_true_captures_task_id_while_regular_480p_does_not(
+        self, tmp_path: Path, resolution: str | None
+    ) -> None:
         backend = Seedance25VideoBackend(api_key="test-ark-key", model="doubao-seedance-2-5-260101")
         tasks_url = f"{ARK_BASE_URL}/contents/generations/tasks"
 
@@ -451,6 +461,7 @@ class TestArkSeedance25Draft:
                 VideoGenerationRequest(
                     prompt="mountain sunrise",
                     output_path=tmp_path / "ark_draft.mp4",
+                    resolution=resolution,
                     duration_seconds=5,
                     draft=True,
                 )

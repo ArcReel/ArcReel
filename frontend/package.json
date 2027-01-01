@@ -21,7 +21,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "e2e:live": "E2E_LIVE=1 playwright test"
+    "e2e:live": "playwright test"
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",

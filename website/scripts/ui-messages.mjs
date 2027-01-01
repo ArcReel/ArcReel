@@ -3,6 +3,9 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 
+import { cliRoot } from "./doc-pages.mjs";
+import { toPosix } from "./markdown-scan.mjs";
+
 const UI_ROOT = "website/i18n/en";
 const FOOTER_PATH = `${UI_ROOT}/docusaurus-theme-classic/footer.json`;
 const CJK = /\p{Script=Han}/u;
@@ -32,13 +35,12 @@ export function untranslatedMessages(root) {
     .flatMap((path) =>
       Object.entries(JSON.parse(readFileSync(path, "utf8")))
         .filter(([, entry]) => CJK.test(entry?.message ?? ""))
-        .map(([key, entry]) => `${relative(root, path)}\t${key}\t${entry.message}`),
+        .map(([key, entry]) => `${toPosix(relative(root, path))}\t${key}\t${entry.message}`),
     );
 }
 
 if (import.meta.main) {
-  const rootIndex = process.argv.indexOf("--root");
-  const root = rootIndex === -1 ? resolve(import.meta.dirname, "../..") : resolve(process.argv[rootIndex + 1]);
+  const root = cliRoot();
 
   if (dropFooterCopyright(root)) console.log(`Removed the generated copyright key from ${FOOTER_PATH}.`);
   const untranslated = untranslatedMessages(root);

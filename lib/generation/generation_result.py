@@ -212,6 +212,8 @@ _TASK_FAILURE_ACTIONS: dict[str, GenerationAction] = {
     "script_edit_unit_lists_invalid": GenerationAction.FIX_INPUT,
     "script_edit_generated_assets_invalid": GenerationAction.FIX_INPUT,
     "image_dashscope_4k_t2i_only": GenerationAction.CONFIGURE_PROVIDER,
+    "video_draft_unsupported": GenerationAction.FIX_INPUT,
+    "video_draft_resolution_unsupported": GenerationAction.FIX_INPUT,
     "video_supported_durations_missing": GenerationAction.CONFIGURE_PROVIDER,
     "video_supported_durations_invalid": GenerationAction.CONFIGURE_PROVIDER,
     "video_supported_durations_incompatible": GenerationAction.CONFIGURE_PROVIDER,
@@ -242,6 +244,7 @@ _TASK_FAILURE_ACTIONS: dict[str, GenerationAction] = {
     "image_reference_image_aspect_ratio_out_of_range": GenerationAction.FIX_INPUT,
     "image_reference_image_format_unsupported": GenerationAction.FIX_INPUT,
     "image_reference_images_exceeded": GenerationAction.FIX_INPUT,
+    "image_reference_images_insufficient": GenerationAction.FIX_INPUT,
     "image_reference_images_total_size_exceeded": GenerationAction.FIX_INPUT,
     "image_reference_image_size_exceeded": GenerationAction.FIX_INPUT,
     "image_reference_image_too_small": GenerationAction.FIX_INPUT,
@@ -1054,6 +1057,7 @@ def record_batch_outcomes(
             provider_checkpoint=provider_checkpoint_from_task(br.task),
             warnings=generation_warnings_from_result(br.result),
         )
+    failures = tuple(failures)
     not_queued_ids = {unit_id_of(br.resource_id) if unit_id_of else br.resource_id for br in failures if not br.task_id}
     for br in failures:
         unit_id = unit_id_of(br.resource_id) if unit_id_of else br.resource_id
@@ -1185,7 +1189,7 @@ def render_generation_result(
             if action_label:
                 line += f" → {action_label}"
             if item.provider_checkpoint is not None and item.provider_checkpoint.submitted:
-                line += "（供应商已提交，可恢复）"
+                line += "（供应商已提交）"
         for warning in item.warnings:
             line += f"\n    ⚠️ {translate(warning.key, **warning.params)}"
         lines.append(line)

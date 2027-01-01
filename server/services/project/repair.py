@@ -1,7 +1,6 @@
 """项目修复通道服务：项目配置/概述/资产 upsert 补丁与项目迁移重试。"""
 
 import asyncio
-import logging
 from pathlib import Path
 from typing import Any, Literal
 
@@ -10,8 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.i18n import _ as i18n_message
 from lib.infra.api_errors import ApiError
-from lib.infra.async_thread import EventLoopBridge, run_sync_transaction
-from lib.material.formal_objects import reconcile_and_collect
+from lib.infra.async_thread import run_sync_transaction
 from lib.project.asset_derivatives import derivative_artifact_id
 from lib.project.asset_types import ASSET_SPECS, resolve_asset_type
 from lib.project.project_migration_failure import load_migration_failure
@@ -23,8 +21,8 @@ from server.services.project.project_settings_patch import (
     AGENT_PROJECT_SETTINGS as PROJECT_SETTINGS,
 )
 from server.services.project.project_settings_patch import (
-    apply_project_settings_patch_sync,
     coerce_project_setting_value,
+    patch_project_settings,
 )
 from server.services.runtime import (
     CallerContext,
@@ -39,8 +37,6 @@ from server.services.runtime import (
     model_not_in_catalog_problem,
     unexpected_problem,
 )
-
-logger = logging.getLogger(__name__)
 
 PROJECT_OVERVIEW_FIELDS = ("synopsis", "genre", "theme", "world_setting")
 
@@ -206,12 +202,12 @@ async def upsert_project_assets(
     )
 
 
-def _patch_project_sync(
+async def patch_project(
     request: ToolRequest[PatchProjectRequest],
     scope: ProjectScope,
+    _caller: CallerContext,
     services: Services,
-    bridge: EventLoopBridge,
-) -> tuple[ToolOutcome[PatchProjectResult], bool, Path | None]:
+) -> ToolOutcome[PatchProjectResult]:
     value = request.value
     try:
         if value.overview is not None:
@@ -232,13 +228,9 @@ def _patch_project_sync(
                     changes[key] = "noop" if overview.get(key) == field_value else "set"
                     overview[key] = field_value
 
-            services.projects.update_project(scope.project_name, mutate_overview)
-            return (
-                ToolOutcome(
-                    value=PatchProjectResult(message=_format_overview(changes), operation="overview", changes=changes)
-                ),
-                False,
-                None,
+            await run_sync_transaction(services.projects.update_project, scope.project_name, mutate_overview)
+            return ToolOutcome(
+                value=PatchProjectResult(message=_format_overview(changes), operation="overview", changes=changes)
             )
         assert value.settings is not None
         coerced = {}
@@ -246,57 +238,31 @@ def _patch_project_sync(
             if key not in PROJECT_SETTINGS:
                 raise ValueError(f"settings 字段 {key!r} 不在白名单 {list(PROJECT_SETTINGS)} 内")
             coerced[key] = coerce_project_setting_value(key, field_value)
-        patch_result = apply_project_settings_patch_sync(
+        patch_result = await patch_project_settings(
             manager=services.projects,
             project_name=scope.project_name,
             patch=coerced,
-            bridge=bridge,
             capabilities=services.capabilities,
         )
-        return (
-            ToolOutcome(
-                value=PatchProjectResult(
-                    message=_format_settings(patch_result.diagnostics),
-                    operation="settings",
-                    changes=patch_result.diagnostics,
-                )
-            ),
-            patch_result.removed_remote_style,
-            patch_result.project_dir,
+        return ToolOutcome(
+            value=PatchProjectResult(
+                message=_format_settings(patch_result.diagnostics),
+                operation="settings",
+                changes=patch_result.diagnostics,
+            )
         )
     except NarrationConfigError as exc:
-        return (
-            ToolOutcome(
-                problem=ToolProblem("invalid_request", NARRATION_CONFIG_PROBLEMS.get(exc.code, i18n_message(exc.code)))
-            ),
-            False,
-            None,
+        return ToolOutcome(
+            problem=ToolProblem("invalid_request", NARRATION_CONFIG_PROBLEMS.get(exc.code, i18n_message(exc.code)))
         )
     except ModelNotInCatalogError as exc:
-        return ToolOutcome(problem=model_not_in_catalog_problem(exc)), False, None
+        return ToolOutcome(problem=model_not_in_catalog_problem(exc))
     except ApiError as exc:
-        return ToolOutcome(problem=ToolProblem("invalid_request", _zh(exc.key, **exc.params))), False, None
+        return ToolOutcome(problem=ToolProblem("invalid_request", _zh(exc.key, **exc.params)))
     except ValueError as exc:
-        return ToolOutcome(problem=ToolProblem("invalid_request", str(exc))), False, None
+        return ToolOutcome(problem=ToolProblem("invalid_request", str(exc)))
     except Exception as exc:
-        return ToolOutcome(problem=unexpected_problem("patch_project", exc)), False, None
-
-
-async def patch_project(
-    request: ToolRequest[PatchProjectRequest],
-    scope: ProjectScope,
-    _caller: CallerContext,
-    services: Services,
-) -> ToolOutcome[PatchProjectResult]:
-    outcome, removed_remote_style, project_dir = await run_sync_transaction(
-        _patch_project_sync, request, scope, services, EventLoopBridge.capture()
-    )
-    if removed_remote_style and project_dir is not None:
-        try:
-            await reconcile_and_collect(scope.project_name, project_dir)
-        except Exception:
-            logger.warning("清除风格参考图后回收正式对象失败 project=%s", scope.project_name, exc_info=True)
-    return outcome
+        return ToolOutcome(problem=unexpected_problem("patch_project", exc))
 
 
 async def run_project_migration_retry(project_dir: Path) -> ToolProblem | None:

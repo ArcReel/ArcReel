@@ -8,8 +8,8 @@ import {
   defaultTaskStats,
   isActiveStatus,
   isResourceBusy,
-  isScriptFileBusy,
   selectLatestTaskByResource,
+  selectNeedsFastPolling,
   selectRecentTasks,
   taskResourceKind,
   useTaskRowsByIds,
@@ -97,14 +97,7 @@ describe("refreshTasks（多入口共享刷新的在途合并）", () => {
       page_size: 200,
     });
     vi.spyOn(API, "getTaskStats").mockResolvedValue({
-      stats: {
-        queued: 0,
-        running: 0,
-        succeeded: 0,
-        failed: 0,
-        cancelled: 0,
-        total: 0,
-      },
+      stats: { ...defaultTaskStats },
     });
     return listSpy;
   }
@@ -146,14 +139,7 @@ describe("refreshTasks（多入口共享刷新的在途合并）", () => {
         }),
     );
     vi.spyOn(API, "getTaskStats").mockResolvedValue({
-      stats: {
-        queued: 0,
-        running: 0,
-        succeeded: 0,
-        failed: 0,
-        cancelled: 0,
-        total: 0,
-      },
+      stats: { ...defaultTaskStats },
     });
     useTasksStore.getState().setRefreshScope({ projectName: "proj" });
 
@@ -180,14 +166,7 @@ describe("refreshTasks（多入口共享刷新的在途合并）", () => {
         }),
     );
     vi.spyOn(API, "getTaskStats").mockResolvedValue({
-      stats: {
-        queued: 0,
-        running: 0,
-        succeeded: 0,
-        failed: 0,
-        cancelled: 0,
-        total: 0,
-      },
+      stats: { ...defaultTaskStats },
     });
     useTasksStore.getState().setRefreshScope({ projectName: "old-project" });
 
@@ -267,6 +246,17 @@ describe("active snapshot reconciliation", () => {
     release();
   });
 
+  it("stops fast polling once a retained global download is terminal", async () => {
+    state().setRefreshScope({ projectName: null });
+    const release = state().retainTask(null, row.task_id);
+    const globalTask = makeTask({ ...row, scope_kind: "global", project_name: null, status: "failed" });
+    const lookup = vi.spyOn(API, "lookupTasks").mockResolvedValue({ items: [globalTask], missing_ids: [] });
+    await state().refreshTasks();
+    expect(lookup).toHaveBeenCalledOnce();
+    expect(selectNeedsFastPolling(state())).toBe(false);
+    release();
+  });
+
   it("accepts a retry within the same millisecond and ignores the older failure in recent history", async () => {
     const failed = { ...row, status: "failed" as const, updated_at: "2026-07-16T08:00:00.100001+08:00" };
     vi.mocked(API.listTasks).mockResolvedValue(page([failed]));
@@ -281,7 +271,7 @@ describe("active snapshot reconciliation", () => {
   it("keeps an off-page voice sample released when its old active row arrives after lookup", async () => {
     const voice = { ...row, task_type: "voice_sample", media_type: "audio" as const };
     const release = state().retainTask("proj", voice.task_id);
-    state().beginOptimisticActive("proj", "voice_sample", voice.resource_id, "voice_sample").settle([voice.task_id]);
+    state().beginOptimisticActive("proj", "voice_sample", voice.resource_id).settle([voice.task_id]);
     vi.spyOn(API, "lookupTasks").mockResolvedValue({
       items: [{ ...voice, status: "succeeded", updated_at: "2026-07-17T00:00:00Z" }], missing_ids: [],
     });
@@ -304,29 +294,28 @@ describe("active snapshot reconciliation", () => {
     expect(busy()).toBe(false);
   });
 
-  it("hands a script mark to a missing member and a live member, retaining the latter to completion", async () => {
-    const scriptFile = "scripts/episode.json";
-    const grid = { ...row, task_type: "grid", script_file: scriptFile };
+  it("hands a resource mark to a missing member and a live member, retaining the latter to completion", async () => {
+    const grid = { ...row, task_type: "grid" };
     const leaseA = state().retainTask("proj", "A");
     const release = state().retainTask("proj", "B");
     const releaseSecond = state().retainTask("proj", "B");
-    state().beginOptimisticActiveForScriptFile("proj", "grid", scriptFile).settle(["A", "B"]);
-    expect(isScriptFileBusy("grid", "episode.json", "proj")).toBe(true);
+    state().beginOptimisticActive("proj", "grid", grid.resource_id).settle(["A", "B"]);
+    expect(isResourceBusy("grid", "proj", grid.resource_id)).toBe(true);
     const lookup = vi.spyOn(API, "lookupTasks").mockRejectedValueOnce(new Error("unavailable"))
       .mockResolvedValueOnce({ items: [grid], missing_ids: ["A"] })
       .mockResolvedValueOnce({ items: [{ ...grid, status: "succeeded" }], missing_ids: [] });
     await state().refreshTasks();
     expect(state().tracked.get("A")?.status).toBe("pending");
-    expect(isScriptFileBusy("grid", "episode.json", "proj")).toBe(true);
+    expect(isResourceBusy("grid", "proj", grid.resource_id)).toBe(true);
     await state().refreshTasks();
-    expect(isScriptFileBusy("grid", "episode.json", "proj")).toBe(true);
+    expect(isResourceBusy("grid", "proj", grid.resource_id)).toBe(true);
     expect(state().tracked.get("A")?.status).toBe("missing");
     releaseSecond();
     expect(state().tracked.get("B")?.retainCount).toBe(1);
     await state().refreshTasks();
     expect(lookup.mock.calls.at(-1)?.[0]).toEqual(["B"]);
     expect(state().tracked.get("B")?.status).toBe("resolved");
-    expect(isScriptFileBusy("grid", "episode.json", "proj")).toBe(false);
+    expect(isResourceBusy("grid", "proj", grid.resource_id)).toBe(false);
     release();
     leaseA();
   });
@@ -369,7 +358,7 @@ describe("active snapshot reconciliation", () => {
     const response = createDeferred<ReturnType<typeof active>>();
     vi.mocked(API.getActiveTasks).mockReturnValueOnce(response.promise);
     const pending = state().refreshTasks();
-    state().beginOptimisticActive("proj", "reference_video", row.resource_id, "reference_video").settle(["B"]);
+    state().beginOptimisticActive("proj", "reference_video", row.resource_id).settle(["B"]);
     response.resolve(active([]));
     await pending;
     expect(busy()).toBe(true);
@@ -378,7 +367,7 @@ describe("active snapshot reconciliation", () => {
   });
 
   it("releases only its own empty submission, and batches outstanding IDs by 200", async () => {
-    const mark = () => state().beginOptimisticActive("proj", "reference_video", row.resource_id, "reference_video");
+    const mark = () => state().beginOptimisticActive("proj", "reference_video", row.resource_id);
     const first = mark();
     mark().settle([]);
     expect(busy()).toBe(true);
@@ -405,7 +394,7 @@ describe("active snapshot reconciliation", () => {
     await old;
     expect(busy()).toBe(false);
     expect(state().tracked.size).toBe(0);
-    state().beginOptimisticActive("proj", "reference_video", row.resource_id, "reference_video");
+    state().beginOptimisticActive("proj", "reference_video", row.resource_id);
     state().setRefreshScope(null);
     expect(busy()).toBe(false);
   });

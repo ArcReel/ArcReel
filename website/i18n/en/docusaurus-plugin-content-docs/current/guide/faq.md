@@ -17,7 +17,7 @@ ArcReel ships as a desktop app (macOS Apple Silicon and Windows x64) and a self-
 
 ### What is the default login, and how do I reset a forgotten password? {#default-login}
 
-Desktop **Local workspace** mode requires no login. Docker and source deployments default to `AUTH_USERNAME=admin`. Leave `AUTH_PASSWORD` empty on first start and ArcReel generates a strong password and writes it back to `.env` without logging it. `AUTH_TOKEN_SECRET` is optional and auto-generated into `projects/runtime/auth-token-secret`.
+Desktop **Local workspace** mode requires no login. Docker and source deployments default to `AUTH_USERNAME=admin`. Leave `AUTH_PASSWORD` empty on first start and ArcReel generates a strong password and writes it back to `.env` without logging it. On Linux and macOS, ArcReel restricts the file to owner read/write access (`0600`) before writing the password. `AUTH_TOKEN_SECRET` is optional and auto-generated into `projects/runtime/auth-token-secret`.
 
 To reset a password, edit `AUTH_PASSWORD` in `.env` and recreate the container so Docker reloads the new environment (a plain `restart` keeps old values):
 

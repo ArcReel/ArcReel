@@ -26,7 +26,7 @@ from tests.integration.server.asset_library_support import (
     store_character_with_derivatives,
 )
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
-from tests.integration.server.services.project.archive_support import rewrite_archive_manifest
+from tests.integration.server.services.project.archive_support import round_trip_sheets
 
 _ALL_CURRENT = LIBRARY_SHEETS_ALL_CURRENT
 
@@ -87,16 +87,9 @@ def test_backfill_claims_applied_sheets_by_the_image(library_client, owner_descr
 )
 def test_archive_import_reaches_the_source_conclusion(library_client, tmp_path, scope, envelope, owner_description):
     client, pm = library_client
-    project_dir = _applied_project(client, pm, owner_description=owner_description)
-    service = ProjectArchiveService(pm)
-    archive_path, _ = service.export_project("demo", scope=scope)
-    if not envelope:
-        stripped = tmp_path / "stripped.zip"
-        rewrite_archive_manifest(archive_path, stripped, lambda envelope: envelope.pop("artifact_manifest"))
-        archive_path = stripped
-    shutil.rmtree(project_dir)
+    _applied_project(client, pm, owner_description=owner_description)
 
-    service.import_project_archive(archive_path, uploaded_filename="demo.zip")
+    round_trip_sheets(pm, tmp_path, scope=scope, envelope=envelope)
 
     assert pm.load_project("demo")["characters"]["王"]["description"] == owner_description
     assert _statuses(pm) == _ALL_CURRENT

@@ -135,7 +135,10 @@ function ApplyToProjectForm({
             ) : projects !== null && projects.length === 0 ? (
               <p className="text-sm text-muted-foreground">{t("apply_no_projects")}</p>
             ) : (
-              <Select items={items} value={target} onValueChange={(value: string | null) => setTarget(value)}>
+              <Select items={items} value={target} onValueChange={(value: string | null) => {
+                setTarget(value);
+                setError(null);
+              }}>
                 <SelectTrigger aria-labelledby={projectLabelId} disabled={projects === null || applying} className="w-full">
                   <SelectValue placeholder={t("apply_target_placeholder")} />
                 </SelectTrigger>
@@ -156,7 +159,10 @@ function ApplyToProjectForm({
             <RadioGroup
               aria-labelledby={policyLabelId}
               value={policy}
-              onValueChange={(value) => setPolicy(value as ConflictPolicy)}
+              onValueChange={(value) => {
+                setPolicy(value as ConflictPolicy);
+                setError(null);
+              }}
               disabled={applying}
             >
               {CONFLICT_POLICIES.map((value) => (

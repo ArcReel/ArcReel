@@ -1,29 +1,29 @@
 """剧本结构校验器（纯函数）测试。
 
-只断言外部行为：喂入纯 dict，断言返回的 ValidationResult。逐条覆盖三种模式的合法/非法
+只断言外部行为：喂入纯 dict，断言返回的 ValidationResult。逐条覆盖四种模式的合法/非法
 判定与模式判别，不 patch 私有方法。
 """
+
+import pytest
 
 from lib.script.script_structure_validator import validate_script_structure
 
 
-def _segment(segment_id: str = "E1S01", duration: int = 4) -> dict:
-    return {
-        "segment_id": segment_id,
-        "duration_seconds": duration,
-        "novel_text": "原文",
-        "characters_in_segment": ["角色A"],
-        "image_prompt": "场景描述",
-        "video_prompt": "转身",
-    }
-
-
-def _narration(segments: list[dict] | None = None) -> dict:
+def _narration() -> dict:
     return {
         "title": "标题",
         "content_mode": "narration",
         "novel": {"title": "小说", "chapter": "第一章"},
-        "segments": segments if segments is not None else [_segment()],
+        "segments": [
+            {
+                "segment_id": "E1S01",
+                "duration_seconds": 4,
+                "novel_text": "原文",
+                "characters_in_segment": ["角色A"],
+                "image_prompt": "场景描述",
+                "video_prompt": "转身",
+            }
+        ],
     }
 
 
@@ -56,10 +56,10 @@ def _unit(unit_id: str = "E1U1", text: str | None = None, duration: int | None =
     return unit
 
 
-def _reference(units: list[dict] | None = None, content_mode: str = "narration") -> dict:
+def _reference(units: list[dict] | None = None) -> dict:
     return {
         "title": "标题",
-        "content_mode": content_mode,
+        "content_mode": "narration",
         "generation_mode": "reference_video",
         "novel": {"title": "小说", "chapter": "第一章"},
         "video_units": units if units is not None else [_unit()],
@@ -82,9 +82,7 @@ class TestModeDetection:
         reference 剧本只有 video_units、无 segments;若误判为 NarrationEpisodeScript 会因缺
         segments 而 invalid。结果 valid 证明判别走了 ReferenceVideoScript。
         """
-        script = _reference(content_mode="narration")
-        assert script.get("content_mode") == "narration"
-        assert validate_script_structure(script).valid
+        assert validate_script_structure(_reference()).valid
 
     def test_partial_migration_segments_picks_narration_model(self):
         """partial migration:generation_mode='reference_video' 但数据还在 segments,
@@ -133,37 +131,27 @@ class TestInvalidNarration:
         assert any("title" in e for e in result.errors)
 
     def test_missing_segment_required_field(self):
-        seg = _segment()
-        del seg["novel_text"]
-        result = validate_script_structure(_narration([seg]))
+        script = _narration()
+        del script["segments"][0]["novel_text"]
+        result = validate_script_structure(script)
         assert not result.valid
         assert any("novel_text" in e for e in result.errors)
 
-    def test_duration_below_range(self):
-        result = validate_script_structure(_narration([_segment(duration=0)]))
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("duration_seconds", 0),
+            ("video_prompt", 123),
+            ("video_prompt", "   "),
+            ("image_prompt", {"scene": "只有 scene"}),
+        ],
+    )
+    def test_invalid_segment_field(self, field, value):
+        script = _narration()
+        script["segments"][0][field] = value
+        result = validate_script_structure(script)
         assert not result.valid
-        assert any("duration_seconds" in error for error in result.errors)
-
-    def test_video_prompt_wrong_shape(self):
-        seg = _segment()
-        seg["video_prompt"] = 123
-        result = validate_script_structure(_narration([seg]))
-        assert not result.valid
-        assert any("video_prompt" in e for e in result.errors)
-
-    def test_video_prompt_blank_text_rejected(self):
-        seg = _segment()
-        seg["video_prompt"] = "   "
-        result = validate_script_structure(_narration([seg]))
-        assert not result.valid
-        assert any("video_prompt" in e for e in result.errors)
-
-    def test_image_prompt_rejects_object(self):
-        seg = _segment()
-        seg["image_prompt"] = {"scene": "只有 scene"}
-        result = validate_script_structure(_narration([seg]))
-        assert not result.valid
-        assert any("image_prompt" in e for e in result.errors)
+        assert any(field in e for e in result.errors)
 
 
 class TestInvalidReferenceVideo:

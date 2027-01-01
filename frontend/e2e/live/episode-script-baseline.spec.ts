@@ -1,4 +1,4 @@
-import type { APIRequestContext } from "@playwright/test";
+import { postOk } from "./request.ts";
 import { expect, test } from "./live-fixture.ts";
 
 function latch() {
@@ -7,29 +7,24 @@ function latch() {
   return { wait, open };
 }
 
-async function write(request: APIRequestContext, path: string, data?: unknown) {
-  const result = await request.post(path, { data });
-  expect(result.ok(), await result.text()).toBe(true);
-}
-
 for (const initial of ["ready", "missing"] as const) {
   test(`first subscription reconciles a previously ${initial} script after another session writes`, async ({ page, request }) => {
     const name = `live-initial-script-${initial}`;
     const project = `/api/v1/projects/${name}`;
     const script = `${project}/scripts/episode_1.json`;
-    await write(request, "/api/v1/onboarding/seen", {});
-    await write(request, "/api/v1/projects", { name, title: name, content_mode: "narration", generation_mode: "storyboard" });
-    await write(request, `${project}/episodes`, { title: "第 1 集", source_text: "雨停了。" });
+    await postOk(request, "/api/v1/onboarding/seen", {});
+    await postOk(request, "/api/v1/projects", { name, title: name, content_mode: "narration", generation_mode: "storyboard" });
+    await postOk(request, `${project}/episodes`, { title: "第 1 集", source_text: "雨停了。" });
     const createScript = async () => {
-      await write(request, `${project}/episodes/1/blank-script`);
+      await postOk(request, `${project}/episodes/1/blank-script`);
       const { revision } = await (await request.get(script)).json() as { revision: number };
-      await write(request, `${project}/script-items`, {
+      await postOk(request, `${project}/script-items`, {
         script_file: "episode_1.json", base_revision: revision, novel_text: "雨停了。",
       });
     };
     const setPrompt = async (prompt: string) => {
       const snapshot = await (await request.get(script)).json() as { revision: number; script: { segments: { segment_id: string }[] } };
-      await write(request, `${project}/script-edits`, {
+      await postOk(request, `${project}/script-edits`, {
         episode: 1, expected_revision: snapshot.revision,
         operations: [{ op: "update", id: snapshot.script.segments[0].segment_id, fields: { image_prompt: prompt } }],
       });
@@ -68,7 +63,7 @@ for (const initial of ["ready", "missing"] as const) {
     await expect(fixture).toBeOK();
     const { id, is_active } = await fixture.json() as { id: number; is_active: boolean };
     try {
-      if (!is_active) await write(request, `${credentials}/${id}/activate`);
+      if (!is_active) await postOk(request, `${credentials}/${id}/activate`);
       await page.goto(`/app/studio/${name}/episodes/1/shots?shot=E1S01`, { waitUntil: "domcontentloaded" });
       await Promise.all([firstRead.wait, workspaceStarted.wait]);
       if (initial === "missing") await createScript();
@@ -91,7 +86,7 @@ for (const initial of ["ready", "missing"] as const) {
       expect(submission.ok(), await submission.text()).toBe(true);
       const { generation_batch: { members: [{ task_id }] } } = await submission.json() as { generation_batch: { members: { task_id: string }[] } };
       expect(task_id).toBeTruthy();
-      await write(request, "/__playwright/release", { task_ids: [task_id], outcome: "success" });
+      await postOk(request, "/__playwright/release", { task_ids: [task_id], outcome: "success" });
     } finally {
       subscribe.open();
       releaseWorkspace.open();
@@ -104,8 +99,8 @@ for (const initial of ["ready", "missing"] as const) {
 test("a workspace refresh cannot move the base of a story setting draft", async ({ page, request }) => {
   const name = "live-story-conflict";
   const project = `/api/v1/projects/${name}`;
-  await write(request, "/api/v1/onboarding/seen", {});
-  await write(request, "/api/v1/projects", { name, title: name, generation_mode: "storyboard" });
+  await postOk(request, "/api/v1/onboarding/seen", {});
+  await postOk(request, "/api/v1/projects", { name, title: name, generation_mode: "storyboard" });
   await page.goto(`/app/studio/${name}/settings`);
   const synopsis = page.getByRole("textbox", { name: "梗概" });
   await synopsis.fill("本地草稿");

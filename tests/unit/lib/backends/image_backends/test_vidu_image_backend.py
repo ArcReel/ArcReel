@@ -1,5 +1,6 @@
 """ViduImageBackend 单元测试 — 通过 public generate() + capture_http() 校验白名单、截断、错误映射与分辨率透传。"""
 
+import base64
 from pathlib import Path
 
 import httpx2
@@ -14,11 +15,11 @@ from lib.backends.image_backends.base import (
 )
 from lib.backends.image_backends.vidu import DEFAULT_MODEL, ViduImageBackend
 from lib.backends.image_capabilities import gate_image_request
-from lib.backends.image_errors import ImageCapabilityError
 from lib.backends.providers import PROVIDER_VIDU
 from lib.custom_provider.backends import CustomImageBackend
 from tests.factories import image_bytes
 from tests.http_capture import capture_http, only_request, request_json
+from tests.unit.lib.backends.image_references import assert_unreadable_references_rejected
 
 _BASE_URL = "https://api.vidu.com/ent/v2"
 _CREATE_URL = f"{_BASE_URL}/reference2image"
@@ -76,7 +77,10 @@ class TestViduImageWireContract:
 
         body = request_json(only_request(create))
         assert len(body["prompt"]) == 2000
-        assert body.get("aspect_ratio") == expected_sent
+        if expected_sent is None:
+            assert "aspect_ratio" not in body
+        else:
+            assert body["aspect_ratio"] == expected_sent
         assert result.image_path == output
         assert output.read_bytes() == b"vidu-png"
 
@@ -105,7 +109,7 @@ class TestViduImageWireContract:
         refs = []
         for index in range(9):
             ref_path = tmp_path / f"r{index}.png"
-            ref_path.write_bytes(image_bytes())
+            ref_path.write_bytes(image_bytes(index))
             refs.append(ReferenceImage(path=str(ref_path)))
 
         with capture_http() as router:
@@ -125,7 +129,9 @@ class TestViduImageWireContract:
                     ImageGenerationRequest(prompt="x", output_path=tmp_path / "out.png", reference_images=refs)
                 )
 
-        assert len(request_json(only_request(route))["images"]) == 9
+        assert request_json(only_request(route))["images"] == [
+            "data:image/png;base64," + base64.b64encode(image_bytes(i)).decode() for i in range(9)
+        ]
 
     @pytest.mark.parametrize(("model", "resolution"), [("viduq1", "2K"), ("viduq2", "8K")])
     async def test_resolution_is_sent_as_requested_and_upstream_rejection_is_readable(
@@ -175,7 +181,7 @@ class TestViduImageCreateTaskHttpErrors:
                 400,
                 json={
                     "code": 1013,
-                    "message": "reference image is not readable: https://cdn.example/ref.png?sig=private-signature",
+                    "message": "reference image is not readable: https://cdn.example/ref.png?ticket=private-signature",
                 },
             )
             backend = ViduImageBackend(api_key="k", model="viduq2", base_url=_BASE_URL)
@@ -189,13 +195,4 @@ class TestViduImageCreateTaskHttpErrors:
 
     async def test_corrupt_and_missing_references_are_reported_before_submission(self, tmp_path: Path):
         backend = ViduImageBackend(api_key="test", model="viduq2", base_url=_BASE_URL)
-        corrupt = tmp_path / "broken.png"
-        corrupt.write_bytes(b"bad")
-        refs = [ReferenceImage(path=str(path)) for path in (corrupt, tmp_path / "gone.png")]
-        with capture_http() as router, pytest.raises(ImageCapabilityError) as caught:
-            await backend.generate(
-                ImageGenerationRequest(prompt="p", reference_images=refs, output_path=tmp_path / "out.png")
-            )
-        assert caught.value.code == "image_reference_images_unreadable"
-        assert caught.value.params["names"] == "broken.png, gone.png"
-        assert not router.calls
+        await assert_unreadable_references_rejected(backend, tmp_path)

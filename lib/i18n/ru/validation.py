@@ -1,5 +1,16 @@
 """Validation and archive diagnostic messages (Russian)."""
 
+_MISMATCH_KNOWN = (
+    "Структура сценария не соответствует режиму генерации проекта: режим «{route}» требует структуры "
+    "{expected} ({expected_noun}), а этот сценарий использует {actual} ({actual_noun}). "
+    "Сценарий по-прежнему можно просматривать, редактировать и экспортировать."
+)
+_MISMATCH_NONE = (
+    "Структура сценария не соответствует режиму генерации проекта: режим «{route}» требует структуры "
+    "{expected} ({expected_noun}), а в этом сценарии нет ни одного массива такой структуры. "
+    "Сценарий по-прежнему можно просматривать, редактировать и экспортировать."
+)
+
 MESSAGES = {
     "val_literal": "{text}",
     "val_missing_field": "Не указано обязательное поле: {field}",
@@ -12,7 +23,6 @@ MESSAGES = {
     "val_field_must_be_string": "{field} должно быть строкой",
     "val_field_must_be_string_typed": "{field} должно быть строкой, получено {actual}",
     "val_field_must_be_array": "{field} должно быть массивом",
-    "val_field_must_be_nonempty_array": "{field} должно быть непустым массивом",
     "val_field_must_be_nonempty_string": "{field} должно быть непустой строкой",
     "val_field_must_be_object": "{field} должно быть объектом",
     "val_field_invalid": "{field} некорректно: {detail}",
@@ -73,14 +83,7 @@ MESSAGES = {
     "val_refs_unregistered": "{prefix}: {field} ссылается на отсутствующие в project.json материалы ({asset_type}): {names}",
     "val_missing_defaults_empty_array": "{prefix}: {field} отсутствует, используется пустой массив по умолчанию",
     "val_id_format": "{prefix}: недопустимый формат {field} «{value}», ожидается E{{n}}S{{nn}}",
-    "val_missing_duration_default": "{prefix}: duration_seconds отсутствует, используется значение по умолчанию {default}",
     "val_duration_invalid": "{prefix}: недопустимое значение duration_seconds «{value}», должно быть целым положительным числом",
-    "val_utterance_must_be_object": "{prefix} должно быть объектом",
-    "val_utterance_kind_invalid": "{prefix}: kind должен быть dialogue или voiceover",
-    "val_utterance_text_invalid": "{prefix}: text должен быть непустой строкой",
-    "val_utterance_speaker_type": "{prefix}: speaker должен быть строкой или null",
-    "val_utterance_dialogue_speaker": "{prefix}: у dialogue должен быть непустой speaker",
-    "val_utterance_voiceover_speaker": "{prefix}: у voiceover не должно быть speaker",
     "val_unit_speech_overflow": "Речь в {prefix} займёт около {spoken:.1f} с, что превышает длительность кадра {duration} с.",
     "val_scene_speech_overflow": (
         "{prefix}: расчётная длительность речи {spoken:.1f} с превышает длительность сцены {duration} с более чем на "
@@ -88,44 +91,22 @@ MESSAGES = {
         "(только информационно, сохранение не блокируется)"
     ),
     "val_shot_duration_missing_zero": "{prefix}: duration_seconds отсутствует, в общую длительность засчитан 0",
-    "val_shot_duration_out_of_range": (
-        "{prefix}: недопустимое значение duration_seconds «{value}»; режим reference_video требует целого числа "
-        "от {low} до {high}"
-    ),
     "val_shot_missing_voiceover_text": (
         "{prefix}: не указано обязательное поле voiceover_text (текст закадровой озвучки, может быть пустой строкой)"
     ),
     "val_unit_id_missing": "{prefix}: unit_id отсутствует",
-    "val_unit_id_missing_required": "{prefix}: не указано обязательное поле unit_id",
     "val_unit_id_duplicate": "{prefix}: повторяющийся unit_id «{value}»",
     "val_video_units_missing": "В сценарии reference_video нет массива video_units",
-    "val_unit_duration_range": "{prefix}: duration_seconds должно быть целым числом от {low} до {high}",
     "val_skeleton_noun_segments": "сегменты",
     "val_skeleton_noun_scenes": "сцены",
     "val_skeleton_noun_shots": "кадры",
     "val_skeleton_noun_video_units": "видеофрагменты",
     "val_route_reference_video": "Из референса в видео (reference_video)",
     "val_route_storyboard": "Из раскадровки в видео (storyboard)",
-    "val_skeleton_mismatch_reference_known": (
-        "Структура сценария не соответствует режиму генерации проекта: режим «{route}» требует структуры "
-        "{expected} ({expected_noun}), а этот сценарий использует {actual} ({actual_noun}). "
-        "Сценарий по-прежнему можно просматривать, редактировать и экспортировать."
-    ),
-    "val_skeleton_mismatch_reference_none": (
-        "Структура сценария не соответствует режиму генерации проекта: режим «{route}» требует структуры "
-        "{expected} ({expected_noun}), а в этом сценарии нет ни одного массива такой структуры. "
-        "Сценарий по-прежнему можно просматривать, редактировать и экспортировать."
-    ),
-    "val_skeleton_mismatch_storyboard_known": (
-        "Структура сценария не соответствует режиму генерации проекта: режим «{route}» требует структуры "
-        "{expected} ({expected_noun}), а этот сценарий использует {actual} ({actual_noun}). "
-        "Сценарий по-прежнему можно просматривать, редактировать и экспортировать."
-    ),
-    "val_skeleton_mismatch_storyboard_none": (
-        "Структура сценария не соответствует режиму генерации проекта: режим «{route}» требует структуры "
-        "{expected} ({expected_noun}), а в этом сценарии нет ни одного массива такой структуры. "
-        "Сценарий по-прежнему можно просматривать, редактировать и экспортировать."
-    ),
+    "val_skeleton_mismatch_reference_known": _MISMATCH_KNOWN,
+    "val_skeleton_mismatch_reference_none": _MISMATCH_NONE,
+    "val_skeleton_mismatch_storyboard_known": _MISMATCH_KNOWN,
+    "val_skeleton_mismatch_storyboard_none": _MISMATCH_NONE,
     "val_unit_duration_clamped": (
         "Видеофрагмент {unit_id}: длительность {target} с выходит за разумный диапазон {low}–{high} с; приведена к {clamped} с"
     ),
@@ -437,34 +418,4 @@ MESSAGES = {
     "val_market_cli_generate_written": "Записан {path} (записей: {count})",
     "val_market_cli_generate_failed": "Не удалось сгенерировать индекс; найдено проблем: {count}",
     "arch_provider_asset_links_not_restored": "Проект импортирован, но {count} ссылок на библиотеку материалов сохранить не удалось; при генерации эти изображения отправляются как изображения. При необходимости загрузите их заново или выберите из библиотеки материалов",
-    "draft_schema_narration_dialogue_forbidden": "сегменты закадрового повествования не должны содержать реплики; перескажите речь персонажей в тексте повествования",
-    "draft_schema_dialogue_speaker_required": "для реплики dialogue требуется непустое поле speaker",
-    "draft_schema_voiceover_speaker_forbidden": "для реплики voiceover поле speaker должно быть пустым",
-    "draft_schema_empty_video_unit_replan": "для пустого видеоблока требуется needs_replan=true и duration_seconds=0",
-    "draft_schema_non_empty_video_unit_duration": "для непустого видеоблока duration_seconds должно быть положительным целым числом",
-    "draft_schema_missing": "не указано обязательное поле",
-    "draft_schema_extra_forbidden": "это поле не поддерживается",
-    "draft_schema_literal_error": "должно быть одним из значений: {expected}",
-    "draft_schema_less_than_equal": "должно быть не больше {le}",
-    "draft_schema_greater_than_equal": "должно быть не меньше {ge}",
-    "draft_schema_less_than": "должно быть меньше {lt}",
-    "draft_schema_greater_than": "должно быть больше {gt}",
-    "draft_schema_string_too_short": "минимальная длина: {min_length}",
-    "draft_schema_string_too_long": "максимальная длина: {max_length}",
-    "draft_schema_too_short": "минимальное число элементов: {min_length}",
-    "draft_schema_too_long": "максимальное число элементов: {max_length}",
-    "draft_schema_string_pattern_mismatch": "должно соответствовать шаблону {pattern}",
-    "draft_schema_string_type": "должно быть строкой",
-    "draft_schema_int_type": "должно быть целым числом",
-    "draft_schema_int_parsing": "должно быть целым числом",
-    "draft_schema_int_from_float": "должно быть целым числом",
-    "draft_schema_bool_type": "должно быть булевым значением",
-    "draft_schema_bool_parsing": "должно быть булевым значением",
-    "draft_schema_list_type": "должно быть массивом",
-    "draft_schema_model_type": "должно быть объектом",
-    "draft_schema_dict_type": "должно быть объектом",
-    "draft_schema_non_empty_list": "должно быть непустым массивом",
-    "draft_schema_prompt_authoring_unreadable": "не читается как результат написания промптов",
-    "draft_schema_with_value": "{reason} (текущее значение: {value})",
-    "draft_schema_choice_separator": ", ",
 }

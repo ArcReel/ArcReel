@@ -13,9 +13,10 @@ from lib.backends.video_backends.name_family import EntryBoundCapabilities
 from lib.capabilities.kernel import CapabilitySnapshot
 from lib.custom_provider.backends import CustomVideoBackend
 from lib.custom_provider.declarative_image_inputs import definition_image_slot_uses_url
-from lib.custom_provider.endpoints import ENDPOINT_REGISTRY, BackendBuilder, ProviderConnectionSnapshot
+from lib.custom_provider.endpoints import BackendBuilder, ProviderConnectionSnapshot
 from lib.custom_provider.path_overrides import PathOverrides
 from lib.video_runtime.builtin import build_builtin_video
+from lib.video_runtime.custom_models import custom_image_url_slots
 
 
 @dataclass(frozen=True)
@@ -78,9 +79,6 @@ def video_spec_uses_image_url(spec: VideoAssemblySpec, slot: str) -> bool:
     if spec.definition is not None:
         return definition_image_slot_uses_url(spec.definition, slot, prefer_image_url=spec.prefer_image_url)
     if isinstance(spec, BuiltinVideoSpec):
-        import importlib
-
-        importlib.import_module("lib.backends.video_backends")
         from lib.backends.video_backends.registry import (
             channel_required_url_image_slots,
             channel_url_image_slots,
@@ -89,10 +87,7 @@ def video_spec_uses_image_url(spec: VideoAssemblySpec, slot: str) -> bool:
         required_slots = channel_required_url_image_slots(spec.registry_backend)
         slots = channel_url_image_slots(spec.registry_backend)
     else:
-        ep = ENDPOINT_REGISTRY.get(spec.endpoint)
-        backend = ep.metering_backend if ep else None
-        required_slots = getattr(backend, "REQUIRED_URL_IMAGE_SLOTS", frozenset())
-        slots = getattr(backend, "URL_IMAGE_SLOTS", frozenset())
+        required_slots, slots = custom_image_url_slots(spec.endpoint)
     return slot_uses_image_url(
         slot, prefer_image_url=spec.prefer_image_url, url_slots=slots, required_url_slots=required_slots
     )

@@ -43,7 +43,10 @@ def parse_provider_id(provider_id: str) -> int:
     Raises:
         ValueError: 如果格式不正确
     """
-    return int(provider_id.removeprefix(CUSTOM_PROVIDER_PREFIX))
+    suffix = provider_id.removeprefix(CUSTOM_PROVIDER_PREFIX)
+    if not is_custom_provider(provider_id) or not suffix.isascii() or not suffix.isdecimal():
+        raise ValueError("Expected a custom provider ID of the form custom-3")
+    return int(suffix)
 
 
 def is_comfyui_protocol(discovery_format: str) -> bool:

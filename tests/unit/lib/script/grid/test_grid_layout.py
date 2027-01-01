@@ -19,6 +19,7 @@ class TestCalculateGridLayout:
         ("count", "aspect", "allow_large_grid", "size", "side", "placeholders"),
         [
             (1, "16:9", False, "grid_4", 2, 3),
+            (4, "16:9", False, "grid_4", 2, 0),
             (4, "9:16", False, "grid_4", 2, 0),
             (5, "9:16", False, "grid_9", 3, 4),
             (6, "9:16", False, "grid_9", 3, 3),
@@ -155,7 +156,6 @@ class TestBuildFrameChain:
 
     def test_remaining_cells_become_placeholders(self):
         chain = build_frame_chain(["S1", "S2", "S3", "S4", "S5"], rows=3, cols=3)
-        assert len(chain) == 9
         assert [c.frame_type for c in chain[5:]] == ["placeholder"] * 4
 
     def test_row_col_assignment(self):

@@ -46,13 +46,7 @@ def default_driver_registry() -> DriverRegistry:
 
 
 def isolated_env_overrides(api_binding: UpstreamApiBinding | None, model: str | None) -> dict[str, str]:
-    env: dict[str, str] = {}
-    for key in OTHER_PROVIDER_ENV_KEYS:
-        env[key] = ""
-    for key in PROVIDER_SECRET_KEYS:
-        env[key] = ""
-    for key in ANTHROPIC_ENV_KEYS:
-        env[key] = ""
+    env = dict.fromkeys((*OTHER_PROVIDER_ENV_KEYS, *PROVIDER_SECRET_KEYS, *ANTHROPIC_ENV_KEYS), "")
     env["ARCREEL_UPSTREAM_API_KEY"] = ""
     env["ARCREEL_UPSTREAM_BASE_URL"] = ""
 

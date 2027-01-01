@@ -54,7 +54,7 @@ async def _seed_split_image_project(
     db_factory,
     monkeypatch,
     *,
-    t2i_resolution: str | None,
+    t2i_resolution: str,
     i2i_resolution: str | None,
 ):
     bind_session_factory(monkeypatch, db_factory)
@@ -64,9 +64,7 @@ async def _seed_split_image_project(
         await service.set_provider_config(_I2I_PROVIDER, "api_key", "vidu-test-key")
         await session.commit()
 
-    model_settings: dict[str, dict[str, str | None]] = {}
-    if t2i_resolution is not None:
-        model_settings[_T2I_PAIR] = {"resolution": t2i_resolution}
+    model_settings = {_T2I_PAIR: {"resolution": t2i_resolution}}
     if i2i_resolution is not None:
         model_settings[_I2I_PAIR] = {"resolution": i2i_resolution}
 

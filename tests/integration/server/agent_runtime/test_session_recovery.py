@@ -20,6 +20,7 @@ from server.agent_runtime.models import LiveMessage
 from server.agent_runtime.service import AssistantService
 from server.agent_runtime.session_manager import (
     AgentStartupError,
+    SessionBusyError,
     SessionConfigSwitchError,
     SessionTranscriptTransferError,
 )
@@ -274,20 +275,24 @@ async def test_eviction_preserves_live_subscription(runtime):
             pytest.fail("Subscription ended before the continued message arrived")
 
 
+async def _create_child_delivery(repo: WakeupDeliveryRepository, sid: str):
+    return await repo.create(
+        origin_session_id=sid,
+        project_name="demo",
+        operation="delegate_task",
+        source_kind="delegated_task",
+        delegated_session_id="child",
+        user_id="default",
+    )
+
+
 async def test_cold_wakeup_serializes_with_send_and_switch(runtime, admission_locks):
     driver, factory, service, _ = runtime
     manager = service.session_manager
     sid = await _completed_session(service)
     await manager.close_session(sid)
     async with factory() as db:
-        delivery = await WakeupDeliveryRepository(db).create(
-            origin_session_id=sid,
-            project_name="demo",
-            operation="delegate_task",
-            source_kind="delegated_task",
-            delegated_session_id="child",
-            user_id="default",
-        )
+        delivery = await _create_child_delivery(WakeupDeliveryRepository(db), sid)
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def gated(handle):
@@ -316,6 +321,9 @@ async def test_cold_wakeup_serializes_with_send_and_switch(runtime, admission_lo
         results = await asyncio.gather(wakeup, send, switch, return_exceptions=True)
         assert results[0] == "acknowledged"
         assert isinstance(results[1], dict)
+        if not isinstance(results[2], SessionBusyError):
+            assert isinstance(results[2], dict), results[2]
+            assert results[2]["session"]["model"] == "claude-sonnet-4-6"
         assert len(driver.handles) == 2
 
 
@@ -323,14 +331,7 @@ async def _queue_wakeup(driver, factory, service):
     sid = await _completed_session(service)
     driver.accept_inputs = False
     async with factory() as db:
-        record = await WakeupDeliveryRepository(db).create(
-            origin_session_id=sid,
-            project_name="demo",
-            operation="delegate_task",
-            source_kind="delegated_task",
-            delegated_session_id="child",
-            user_id="default",
-        )
+        record = await _create_child_delivery(WakeupDeliveryRepository(db), sid)
     outcome = await service.wakeup_coordinator.on_delegated_task_terminal(record.delivery_id, {"status": "completed"})
     assert outcome == "dispatched"
     return sid, record.delivery_id, driver.handles[-1].sent_messages[-1]["message_uuid"]
@@ -414,11 +415,14 @@ async def test_lost_wakeup_schedules_passive_presentation(runtime, lost):
                 and event.message.get("entry", {}).get("subtype") == "wakeup_terminal_result"
             ):
                 break
+        else:
+            pytest.fail("Stream closed before wakeup_terminal_result")
     await service.wakeup_coordinator.drain()
     assert not await manager.get_queued_messages_snapshot(sid)
 
 
-async def test_delegated_eof_reports_partial_answer_as_failure(runtime):
+@pytest.mark.parametrize("terminal", ["failed", "interrupted"])
+async def test_delegated_partial_answer_preserves_terminal_status(runtime, terminal):
     from server.agent_runtime.delegation import DelegatedSessionSpec
     from server.agent_runtime.session_manager import DriverDelegatedSessionRunner
 
@@ -426,6 +430,8 @@ async def test_delegated_eof_reports_partial_answer_as_failure(runtime):
 
     async def partial(ctx):
         ctx.emit({"type": "assistant", "content": [{"type": "text", "text": "partial report"}]})
+        if terminal == "interrupted":
+            ctx.emit({"type": "result", "subtype": "interrupted", "session_status": "interrupted", "is_error": False})
         ctx.handle.end_event_stream()
 
     async def consume(entry):
@@ -452,7 +458,7 @@ async def test_delegated_eof_reports_partial_answer_as_failure(runtime):
             emit_event=consume,
         )
     )
-    assert outcome.status == "failed"
+    assert outcome.status == terminal
     assert outcome.summary == "partial report"
 
 
@@ -465,16 +471,11 @@ async def test_startup_wakeup_receives_ready_loopback_grant(
     driver, factory, service, _ = runtime
     sid = await _completed_session(service)
     await service.session_manager.close_session(sid)
+    await service.startup()
+    await service.shutdown()
     async with factory() as db:
         repo = WakeupDeliveryRepository(db)
-        record = await repo.create(
-            origin_session_id=sid,
-            project_name="demo",
-            operation="delegate_task",
-            source_kind="delegated_task",
-            delegated_session_id="child",
-            user_id="default",
-        )
+        record = await _create_child_delivery(repo, sid)
         await repo.save_terminal_payload(record.delivery_id, {"status": "completed"})
 
     stub_lifespan_dependencies(monkeypatch)
@@ -639,3 +640,38 @@ async def test_restarted_orchestrator_reports_interrupted_child_without_replayin
     assert result.value.summary
     assert result.value.work_state == "result_available"
     assert not driver.opened_specs
+
+
+async def test_new_session_retry_skips_deleted_session_with_orphan_log(runtime):
+    _, _, service, _ = runtime
+    first = await service.send_or_create("demo", "old", client_key="retry")
+    sid = first["session_id"]
+    await service.session_manager.close_session(sid)
+    assert await service.meta_store.delete(sid)
+    assert await service.event_log_store.find_by_client_key(sid, "retry") == first["entry"]
+    second = await service.send_or_create("demo", "new", client_key="retry")
+    assert second["session_id"] != sid
+    assert second["entry"]["content"][0]["text"] == "new"
+
+
+async def test_retry_new_session_recovers_same_key_per_project_after_restart(runtime):
+    driver, _, service, root = runtime
+    await asyncio.to_thread(service.pm.create_project, "other")
+    first = await service.send_or_create("demo", "one", client_key="shared")
+    second = await service.send_or_create("other", "two", client_key="shared")
+    assert first["session_id"] != second["session_id"]
+    await service.shutdown()
+    restarted = AssistantService(
+        project_root=root,
+        data_root=root,
+        drivers=DriverRegistry({"claude_code": driver}),
+        meta_store=service.meta_store,
+        event_log_store=service.event_log_store,
+    )
+    try:
+        for project, expected in [("demo", first), ("other", second)]:
+            replay = await restarted.send_or_create(project, "retry", client_key="shared")
+            assert replay["session_id"] == expected["session_id"]
+            assert replay["entry"] == expected["entry"]
+    finally:
+        await restarted.shutdown()

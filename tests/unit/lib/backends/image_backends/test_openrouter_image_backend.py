@@ -26,9 +26,7 @@ from lib.backends.image_backends.openrouter import OpenRouterImageBackend
 from tests.factories import image_bytes
 from tests.http_capture import capture_http, only_request, request_json
 
-_PNG_1PX = base64.b64encode(
-    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
-).decode("ascii")
+_PNG_BASE64 = base64.b64encode(image_bytes()).decode("ascii")
 
 _BASE_URL = "https://openrouter.ai/api/v1"
 _IMAGES_URL = f"{_BASE_URL}/images"
@@ -36,7 +34,7 @@ _MODELS_URL = f"{_BASE_URL}/images/models"
 
 
 def _ok_response() -> httpx2.Response:
-    return httpx2.Response(200, json={"created": 1, "data": [{"b64_json": _PNG_1PX, "media_type": "image/png"}]})
+    return httpx2.Response(200, json={"created": 1, "data": [{"b64_json": _PNG_BASE64, "media_type": "image/png"}]})
 
 
 def _models_response(*models: dict) -> httpx2.Response:
@@ -89,19 +87,21 @@ def _ref_range(model_id: str, low: int, high: int) -> dict:
     return {"id": model_id, "supported_parameters": {"input_references": {"type": "range", "min": low, "max": high}}}
 
 
-def test_seed_sent_only_when_declared_or_model_unlisted(tmp_path: Path):
-    """seed 只发给声明了它的模型；目录未收录该模型时照常带上。"""
+def test_seed_and_n_follow_independent_model_declarations(tmp_path: Path):
     seeded = {"id": "vendor/seeded", "supported_parameters": {"seed": {"type": "boolean"}}}
-    unseeded = {"id": "vendor/unseeded", "supported_parameters": {}}
+    with_n = {"id": "vendor/with-n", "supported_parameters": {"n": {"type": "range", "min": 1, "max": 4}}}
     with capture_http() as router:
-        router.get(_MODELS_URL).mock(return_value=_models_response(seeded, unseeded))
+        router.get(_MODELS_URL).mock(return_value=_models_response(seeded, with_n))
         route = router.post(_IMAGES_URL).mock(return_value=_ok_response())
-        for model in ("vendor/seeded", "vendor/unseeded", "vendor/unlisted"):
+        for model in ("vendor/seeded", "vendor/with-n", "vendor/unlisted"):
             req = _request(tmp_path)
             req.seed = 42
             _run(req, model=model)
-    sent = [request_json(call.request).get("seed") for call in route.calls]
-    assert sent == [42, None, 42]
+    seed_only, n_only, unlisted = [request_json(call.request) for call in route.calls]
+    assert seed_only["seed"] == unlisted["seed"] == 42
+    assert "seed" not in n_only
+    assert n_only["n"] == unlisted["n"] == 1
+    assert "n" not in seed_only
 
 
 def test_model_declaring_both_size_and_resolution_takes_resolution(tmp_path: Path):
@@ -145,6 +145,7 @@ def test_known_model_without_sizing_declarations_omits_all(tmp_path: Path):
         route = router.post(_IMAGES_URL).mock(return_value=_ok_response())
         _run(_request(tmp_path), model="meta/muse-image")
     req_json = request_json(only_request(route))
+    assert "n" not in req_json
     assert "size" not in req_json
     assert "aspect_ratio" not in req_json
     assert "resolution" not in req_json
@@ -265,18 +266,6 @@ def test_path_overrides_change_the_urls_actually_sent(tmp_path: Path):
     assert generate.call_count == 1
 
 
-def test_n_sent_only_when_declared_or_model_unlisted(tmp_path: Path):
-    """n 与 seed 同口径：收录却未声明不下发，声明了或未收录照常带 n=1。"""
-    with_n = {"id": "vendor/with-n", "supported_parameters": {"n": {"type": "range", "min": 1, "max": 4}}}
-    without_n = {"id": "vendor/without-n", "supported_parameters": {}}
-    with capture_http() as router:
-        router.get(_MODELS_URL).mock(return_value=_models_response(with_n, without_n))
-        route = router.post(_IMAGES_URL).mock(return_value=_ok_response())
-        for model in ("vendor/with-n", "vendor/without-n", "vendor/unlisted"):
-            _run(_request(tmp_path), model=model)
-    assert [request_json(call.request).get("n") for call in route.calls] == [1, None, 1]
-
-
 def test_declared_size_enum_picks_closest_declared_value(tmp_path: Path):
     """声明 WxH 枚举：选比例最接近、短边不低于请求档位的那一档，不合成枚举外的值。"""
     model = {
@@ -301,23 +290,22 @@ def test_size_enum_with_only_auto_sends_auto(tmp_path: Path):
 
 
 @pytest.mark.parametrize(
-    "supported_parameters",
+    "model",
     [
-        _enum("aspect_ratio", "1:1", "9:16"),
-        {"input_references": {"type": "range", "min": 0, "max": 0}},
+        {"id": "vendor/t2i-only", "supported_parameters": _enum("aspect_ratio", "1:1", "9:16")},
+        _ref_range("inclusionai/ming-image-0.1-design", 0, 0),
     ],
-    ids=["undeclared", "explicit-zero"],
+    ids=["undeclared", "zero-limit"],
 )
-def test_listed_model_without_reference_support_rejects_i2i(tmp_path: Path, supported_parameters: dict):
-    model = {"id": "vendor/t2i-only", "supported_parameters": supported_parameters}
+def test_listed_model_without_reference_support_rejects_i2i_before_submit(tmp_path: Path, model: dict):
     with capture_http() as router:
         models = router.get(_MODELS_URL).mock(return_value=_models_response(model))
-        submit = router.post(_IMAGES_URL).mock(return_value=_ok_response())
-        with pytest.raises(ImageCapabilityError) as caught:
-            _run(_request(tmp_path, refs=[_make_ref(tmp_path)]), model="vendor/t2i-only")
+        route = router.post(_IMAGES_URL).mock(return_value=_ok_response())
+        with pytest.raises(ImageCapabilityError) as ei:
+            _run(_request(tmp_path, refs=[_make_ref(tmp_path)]), model=model["id"])
     assert models.call_count == 1
-    assert submit.call_count == 0
-    assert caught.value.code == "image_endpoint_mismatch_no_i2i"
+    assert ei.value.code == "image_endpoint_mismatch_no_i2i"
+    assert not route.called
 
 
 @pytest.mark.parametrize(
@@ -334,3 +322,27 @@ def test_response_without_image_raises_structured_failure(tmp_path: Path, body):
             _run(_request(tmp_path))
     assert ei.value.code == "image_output_missing"
     assert ei.value.params == {"model": "openai/gpt-image-2"}
+
+
+def test_nonempty_refs_below_declared_min_do_not_submit(tmp_path: Path):
+    with capture_http() as router:
+        router.get(_MODELS_URL).mock(return_value=_models_response(_ref_range("vendor/merge", 2, 4)))
+        route = router.post(_IMAGES_URL).mock(return_value=_ok_response())
+        with pytest.raises(ImageCapabilityError) as caught:
+            _run(_request(tmp_path, refs=[_make_ref(tmp_path)]), model="vendor/merge")
+    assert caught.value.code == "image_reference_images_insufficient"
+    assert caught.value.params == {"model": "vendor/merge", "minimum": 2, "count": 1}
+    assert not route.called
+
+
+def test_malformed_model_list_falls_back_to_size(tmp_path: Path):
+    with capture_http() as router:
+        router.get(_MODELS_URL).respond(json={"data": 1})
+        route = router.post(_IMAGES_URL).mock(return_value=_ok_response())
+        _run(_request(tmp_path))
+    payload = request_json(only_request(route))
+    assert payload["n"] == 1
+    assert "seed" not in payload
+    assert payload["size"] == "1008x1792"
+    assert "resolution" not in payload
+    assert "aspect_ratio" not in payload

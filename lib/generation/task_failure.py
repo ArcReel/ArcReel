@@ -44,6 +44,7 @@ CAPABILITY_FAILURE_CODES: frozenset[str] = frozenset(
         "image_reference_image_aspect_ratio_out_of_range",
         "image_reference_image_format_unsupported",
         "image_reference_images_exceeded",
+        "image_reference_images_insufficient",
         "image_reference_images_total_size_exceeded",
         "image_reference_image_size_exceeded",
         "image_reference_image_too_small",
@@ -290,21 +291,10 @@ def bound_reason(reason: str, limit: int) -> str:
     """
     if len(reason) <= limit:
         return reason
-    match = _STRUCTURED_RE.match(reason)
-    if match is None:
+    failure = parse_failure(reason)
+    if failure is None:
         return reason[:limit]
-    code = match.group(1)
-    if code not in FAILURE_CODE_KEYS:
-        return reason[:limit]
-    raw_params = match.group(2)
-    if not raw_params:
-        return reason[:limit]
-    try:
-        parsed = json.loads(raw_params)
-    except ValueError, RecursionError:
-        return reason[:limit]
-    if not isinstance(parsed, dict):
-        return reason[:limit]
+    code, parsed = failure
     params = shrinkable_copy(parsed)
 
     gaps = parsed.get("gaps")
@@ -408,9 +398,6 @@ def parse_failure(error_message: str | None) -> tuple[str, dict[str, Any]] | Non
     if not raw_params:
         return code, {}
     try:
-        parsed = json.loads(raw_params)
+        return code, json.loads(raw_params)
     except ValueError, RecursionError:
         return None
-    if not isinstance(parsed, dict):
-        return None
-    return code, parsed

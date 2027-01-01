@@ -100,6 +100,19 @@ async def _quote_and_usage(db_factory, provider_id: str, model_id: str):
     return quote, backend, backend_metered_usage(backend, request), backend_metered_usage(backend, request, result)
 
 
+async def _assert_seedance_pricing(db_factory, provider_id: str):
+    opaque_quote, backend, opaque_estimate, opaque_settled = await _quote_and_usage(db_factory, provider_id, OPAQUE)
+    official_quote, _, official_estimate, official_settled = await _quote_and_usage(db_factory, provider_id, SEEDANCE_2)
+
+    assert backend.model == OPAQUE
+    assert "service_tier" not in opaque_estimate.dimensions
+    assert opaque_estimate == official_estimate
+    assert opaque_settled == official_settled
+    assert opaque_quote.unpriced_reason is None
+    assert (opaque_quote.amount, opaque_quote.currency) == (official_quote.amount, official_quote.currency)
+    return opaque_estimate
+
+
 async def test_custom_opaque_seedance_id_is_quoted_and_metered_like_the_official_model(db_factory):
     """自定义供应商的不透明 ID 绑定 Seedance 2.0：按 2.0 像素表估算视频 token，不上报服务档，报价与官方 ID 相同。"""
     provider_id = await _custom_provider(
@@ -111,16 +124,8 @@ async def test_custom_opaque_seedance_id_is_quoted_and_metered_like_the_official
         ],
     )
 
-    opaque_quote, backend, opaque_estimate, opaque_settled = await _quote_and_usage(db_factory, provider_id, OPAQUE)
-    official_quote, _, official_estimate, official_settled = await _quote_and_usage(db_factory, provider_id, SEEDANCE_2)
-
-    assert backend.model == OPAQUE
+    opaque_estimate = await _assert_seedance_pricing(db_factory, provider_id)
     assert opaque_estimate.quantities["video_tokens"] == pytest.approx(108_000)
-    assert "service_tier" not in opaque_estimate.dimensions
-    assert opaque_estimate == official_estimate
-    assert opaque_settled == official_settled
-    assert opaque_quote.unpriced_reason is None
-    assert (opaque_quote.amount, opaque_quote.currency) == (official_quote.amount, official_quote.currency)
 
 
 async def test_custom_opaque_id_on_the_seedance_1_endpoint_keeps_the_conservative_metering(db_factory):
@@ -141,15 +146,7 @@ async def test_builtin_user_added_seedance_id_is_quoted_and_metered_like_the_off
         await session.commit()
     catalog.install_user_added_models([catalog.UserAddedModel("ark", OPAQUE, "video", entry_binding=SEEDANCE_2_ENTRY)])
 
-    opaque_quote, backend, opaque_estimate, opaque_settled = await _quote_and_usage(db_factory, "ark", OPAQUE)
-    official_quote, _, official_estimate, official_settled = await _quote_and_usage(db_factory, "ark", SEEDANCE_2)
-
-    assert backend.model == OPAQUE
-    assert "service_tier" not in opaque_estimate.dimensions
-    assert opaque_estimate == official_estimate
-    assert opaque_settled == official_settled
-    assert opaque_quote.unpriced_reason is None
-    assert (opaque_quote.amount, opaque_quote.currency) == (official_quote.amount, official_quote.currency)
+    await _assert_seedance_pricing(db_factory, "ark")
 
 
 @pytest.mark.parametrize(("official", "generates_audio"), [("kling-v3", True), ("kling-v2-6", False)])

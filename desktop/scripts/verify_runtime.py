@@ -1,6 +1,7 @@
 """Smoke-test a relocated desktop runtime without importing the checkout."""
 
 import argparse
+import hashlib
 import http.client
 import json
 import os
@@ -236,11 +237,24 @@ def verify_sidecar(
             proc.stdout.close()
 
 
+def runtime_snapshot(root: Path) -> dict[str, str | bytes]:
+    files: dict[str, str | bytes] = {}
+    for path in root.rglob("*"):
+        name = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            files[name] = os.readlink(path)
+        elif path.is_file():
+            with path.open("rb") as file:
+                files[name] = hashlib.file_digest(file, "sha256").digest()
+    return files
+
+
 def verify(root: Path, max_files: int = MAX_RUNTIME_FILES) -> None:
     target = host_target()
     python = root / target.python
     pi = root / target.pi
     count, size = check_runtime(root, target, max_files)
+    before = runtime_snapshot(root)
     print(f"{target.name}: {count} files, {size} bytes, 0 editable paths", flush=True)
     with tempfile.TemporaryDirectory() as tmp:
         cwd = Path(tmp)
@@ -255,6 +269,10 @@ def verify(root: Path, max_files: int = MAX_RUNTIME_FILES) -> None:
     after_count, _ = check_runtime(root, target, max_files)
     if after_count != count:
         raise RuntimeError(f"Runtime mutated during smoke: {count} -> {after_count} files")
+    after = runtime_snapshot(root)
+    if before != after:
+        changed = sorted(path for path in before.keys() | after.keys() if before.get(path) != after.get(path))
+        raise RuntimeError(f"Runtime mutated during smoke: {len(changed)} paths changed, first: {changed[0]}")
     print(f"Runtime immutability: PASS ({after_count} files unchanged)")
     print("Runtime smoke: PASS")
 

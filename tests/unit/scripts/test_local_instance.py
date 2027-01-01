@@ -45,3 +45,50 @@ def test_nonempty_data_dir_preserves_evidence_and_suggests_temporary_dir(tmp_pat
         local_instance.prepare_data_dir(tmp_path)
     assert evidence.read_text(encoding="utf-8") == "keep"
     assert not (tmp_path / local_instance.SENTINEL_NAME).exists()
+
+
+@pytest.mark.parametrize(
+    "kwargs", [{"port": 65536}, {"port": -1}, {"wait_timeout": float("nan")}, {"wait_timeout": float("inf")}]
+)
+def test_bad_start_args_are_rejected_before_build(tmp_path, kwargs):
+    def unexpected_build(*args, **options):
+        pytest.fail("invalid arguments must not trigger a build")
+
+    with pytest.raises(ValueError, match=r"端口|等待超时"):
+        local_instance.start_instance(root=tmp_path, runner=unexpected_build, **kwargs)
+
+
+def test_doctor_rejects_malformed_state_as_json(tmp_path, capsys):
+    import json
+    import runpy
+
+    doctor = runpy.run_path(str(local_instance.ROOT / ".agents/skills/verify-arcreel/scripts/doctor.py"))
+    state = tmp_path / "state.json"
+    state.write_text("{}", encoding="utf-8")
+    assert doctor["main"](["--state-file", str(state)]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["ok"] is False
+    assert "格式无效" in result["error"]
+
+
+def test_doctor_checks_vite_glob_and_auth_response(tmp_path, monkeypatch):
+    import os
+    import runpy
+
+    doctor = runpy.run_path(str(local_instance.ROOT / ".agents/skills/verify-arcreel/scripts/doctor.py"))
+    index = tmp_path / "frontend/dist/index.html"
+    index.parent.mkdir(parents=True)
+    index.touch()
+    os.utime(index, (1, 1))
+    assert doctor["check_dist_fresh"](tmp_path)["ok"] is True
+    (tmp_path / "frontend/vite.config.js").touch()
+    assert doctor["check_dist_fresh"](tmp_path)["ok"] is False
+    check = doctor["check_auth_status"]
+    for body, expected, ok in [
+        ('{"enabled":false}', False, True),
+        ("{}", False, False),
+        ('{"enabled":"false"}', True, False),
+        ("[]", False, False),
+    ]:
+        monkeypatch.setitem(check.__globals__, "http_get", lambda url, body=body: (200, "", body, None))
+        assert check("http://localhost", expected)["ok"] is ok

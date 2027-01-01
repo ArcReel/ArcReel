@@ -47,16 +47,12 @@ interface PromptRuntimeStorage {
   disabled: boolean;
 }
 
+function createRuntimeStorage(): PromptRuntimeStorage {
+  return { lookup: EMPTY_LOOKUP, hasAnyAssets: false, enableMentions: true, disabled: false };
+}
+
 function getRuntimeStorage(storage: unknown): PromptRuntimeStorage {
-  const bucket = (storage as { richPromptRuntime?: PromptRuntimeStorage } | undefined)?.richPromptRuntime;
-  return (
-    bucket ?? {
-      lookup: EMPTY_LOOKUP,
-      hasAnyAssets: false,
-      enableMentions: true,
-      disabled: false,
-    }
-  );
+  return (storage as { richPromptRuntime?: PromptRuntimeStorage } | undefined)?.richPromptRuntime ?? createRuntimeStorage();
 }
 
 function findUniformSayMark(doc: PMNode, from: number, to: number) {
@@ -119,10 +115,8 @@ const SPEAKER_CHEVRON_SVG =
 
 function createSpeakerBadgeElement(
   span: { from: number; to: number; who: string },
-  lookup: MentionLookup,
-  hasAnyAssets: boolean,
+  registered: boolean,
 ): HTMLButtonElement {
-  const registered = !hasAnyAssets || (Object.hasOwn(lookup, span.who) && lookup[span.who] === "character");
   const btn = document.createElement("button");
   btn.type = "button";
   btn.tabIndex = -1;
@@ -168,10 +162,11 @@ function buildDecorations(doc: PMNode, lookup: MentionLookup, hasAnyAssets: bool
     return true;
   });
   for (const span of collectSaySpans(doc)) {
+    const registered = !hasAnyAssets || (Object.hasOwn(lookup, span.who) && lookup[span.who] === "character");
     decorations.push(
-      Decoration.widget(span.from, () => createSpeakerBadgeElement(span, lookup, hasAnyAssets), {
+      Decoration.widget(span.from, () => createSpeakerBadgeElement(span, registered), {
         side: -1,
-        key: `say-badge-${span.from}-${span.to}-${span.who}-${Object.hasOwn(lookup, span.who)}`,
+        key: `say-badge-${span.from}-${span.to}-${span.who}-${registered}`,
         stopEvent: () => true,
       }),
     );
@@ -182,14 +177,7 @@ function buildDecorations(doc: PMNode, lookup: MentionLookup, hasAnyAssets: bool
 const RichPromptRuntimeExtension = Extension.create<Record<string, never>, PromptRuntimeStorage>({
   name: "richPromptRuntime",
 
-  addStorage() {
-    return {
-      lookup: EMPTY_LOOKUP,
-      hasAnyAssets: false,
-      enableMentions: true,
-      disabled: false,
-    };
-  },
+  addStorage: createRuntimeStorage,
 
   addProseMirrorPlugins() {
     const runtime = this.storage;
@@ -335,6 +323,17 @@ export function RichPromptEditor({
     () => Object.keys(lookup).length > 0 || resolvedCharacters.length > 0,
     [lookup, resolvedCharacters.length],
   );
+
+  const syncRuntime = useCallback((storage: unknown) => {
+    Object.assign(getRuntimeStorage(storage), { lookup, hasAnyAssets, enableMentions, disabled });
+  }, [lookup, hasAnyAssets, enableMentions, disabled]);
+
+  const emitChange = useCallback((doc: PMNode) => {
+    const serialized = serializeDocToPrompt(doc);
+    if (serialized === lastEmittedRef.current) return;
+    recordEmission(serialized);
+    onChangeRef.current(serialized);
+  }, [recordEmission]);
 
   const [suggestion, setSuggestion] = useState<ActiveSuggestion | null>(null);
   const suggestionRef = useRef<ActiveSuggestion | null>(null);
@@ -512,22 +511,14 @@ export function RichPromptEditor({
       },
       onCreate({ editor: instance }) {
         editorDomRef.current = instance.view.dom;
-        const runtime = getRuntimeStorage(instance.storage);
-        runtime.lookup = lookup;
-        runtime.hasAnyAssets = hasAnyAssets;
-        runtime.enableMentions = enableMentions;
-        runtime.disabled = disabled;
+        syncRuntime(instance.storage);
         let tr = instance.state.tr.setMeta(DECORATION_PLUGIN_KEY, true);
         tr = tr.setSelection(TextSelection.atEnd(instance.state.doc)).setStoredMarks([]);
         instance.view.updateState(instance.state.apply(tr));
       },
       onUpdate({ editor: instance }) {
         if (instance.view.composing) return;
-        const serialized = serializeDocToPrompt(instance.state.doc);
-        if (serialized !== lastEmittedRef.current) {
-          recordEmission(serialized);
-          onChangeRef.current(serialized);
-        }
+        emitChange(instance.state.doc);
       },
       onSelectionUpdate({ editor: instance }) {
         const { selection, doc } = instance.state;
@@ -548,11 +539,7 @@ export function RichPromptEditor({
     editorDomRef.current = view.dom;
     const handleCompositionEnd = () => {
       if (editor.isDestroyed) return;
-      const serialized = serializeDocToPrompt(editor.state.doc);
-      if (serialized !== lastEmittedRef.current) {
-        recordEmission(serialized);
-        onChangeRef.current(serialized);
-      }
+      emitChange(editor.state.doc);
     };
     const handleBadgeClick = (event: MouseEvent) => {
       if (disabledRef.current) return;
@@ -574,15 +561,11 @@ export function RichPromptEditor({
       view.dom.removeEventListener("compositionend", handleCompositionEnd);
       view.dom.parentElement?.removeEventListener("click", handleBadgeClick);
     };
-  }, [editor, recordEmission]);
+  }, [editor, emitChange]);
 
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
-    const runtime = getRuntimeStorage(editor.storage);
-    runtime.lookup = lookup;
-    runtime.hasAnyAssets = hasAnyAssets;
-    runtime.enableMentions = enableMentions;
-    runtime.disabled = disabled;
+    syncRuntime(editor.storage);
     editor.setOptions({
       editable: !disabled,
       editorProps: {
@@ -609,8 +592,7 @@ export function RichPromptEditor({
     disabled,
     editor,
     enableMentions,
-    hasAnyAssets,
-    lookup,
+    syncRuntime,
     suggestion,
     variant,
   ]);

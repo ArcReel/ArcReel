@@ -212,10 +212,7 @@ async def test_asset_admission_contention(asset_project, file_db_factory, monkey
         assert [row["name"] for row in exported] == (["Harbor"] if first == "export" else [])
 
 
-async def test_agent_asset_generation_reports_conflicting_edit(asset_project, file_db_factory, monkeypatch):
-    bind_session_factory(monkeypatch, file_db_factory)
-    queue = GenerationQueue(session_factory=file_db_factory, project_manager=asset_project)
-    await queue.acquire_or_renew_worker_lease(name="default", owner_id="test", ttl_seconds=60)
+async def _enqueue_hero_edit(queue: GenerationQueue) -> None:
     await queue.enqueue_task(
         project_name="demo",
         task_type="image_edit",
@@ -224,7 +221,10 @@ async def test_agent_asset_generation_reports_conflicting_edit(asset_project, fi
         media_type="image",
         provider_id="test",
     )
-    harness = ToolHarness(
+
+
+def _mcp_harness(asset_project: ProjectManager, queue: GenerationQueue) -> ToolHarness:
+    return ToolHarness(
         "demo",
         asset_project.data_root,
         asset_project,
@@ -232,6 +232,26 @@ async def test_agent_asset_generation_reports_conflicting_edit(asset_project, fi
         config_resolver=fake_caps_resolver(),
         caller=CallerContext(user_id="default", source="mcp"),
     )
+
+
+@asynccontextmanager
+async def _sheet_client(monkeypatch, queue: GenerationQueue):
+    use_generation_queue(monkeypatch, queue)
+    app = FastAPI()
+    register_error_handlers(app)
+    override_auth(app)
+    app.include_router(asset_sheets.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+
+    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as http:
+        yield http
+
+
+async def test_agent_asset_generation_reports_conflicting_edit(asset_project, file_db_factory, monkeypatch):
+    bind_session_factory(monkeypatch, file_db_factory)
+    queue = GenerationQueue(session_factory=file_db_factory, project_manager=asset_project)
+    await queue.acquire_or_renew_worker_lease(name="default", owner_id="test", ttl_seconds=60)
+    await _enqueue_hero_edit(queue)
+    harness = _mcp_harness(asset_project, queue)
     outcome = await run_declared_tool(
         "submit_generation", harness, {"target": "asset_sheets", "force": True, "unit_ids": ["character/Héro"]}
     )
@@ -432,13 +452,7 @@ async def test_same_batch_derivative_queues_with_parent_while_independent_deriva
     use_project_manager(monkeypatch, asset_project)
     queue = GenerationQueue(session_factory=file_db_factory, project_manager=asset_project)
     await queue.acquire_or_renew_worker_lease(name="default", owner_id="test", ttl_seconds=60)
-    use_generation_queue(monkeypatch, queue)
-    app = FastAPI()
-    register_error_handlers(app)
-    override_auth(app)
-    app.include_router(asset_sheets.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-
-    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as http:
+    async with _sheet_client(monkeypatch, queue) as http:
         batch_response = await http.post("/api/v1/projects/demo/asset-sheets/batch", json={"asset_type": asset_type})
         assert batch_response.status_code == 200, batch_response.text
         members = {member["unit_id"]: member for member in batch_response.json()["members"]}
@@ -465,14 +479,7 @@ async def test_same_batch_derivative_queues_with_parent_while_independent_deriva
             "demo",
             lambda project: project[f"{asset_type}s"][owner]["derivatives"].update(Autumn={"description": "autumn"}),
         )
-        harness = ToolHarness(
-            "demo",
-            asset_project.data_root,
-            asset_project,
-            queue=queue,
-            config_resolver=fake_caps_resolver(),
-            caller=CallerContext(user_id="default", source="mcp"),
-        )
+        harness = _mcp_harness(asset_project, queue)
         independent = await run_declared_tool(
             "submit_generation",
             harness,
@@ -493,22 +500,9 @@ async def test_web_asset_batch_reports_busy_target_and_enqueues_idle_assets(
     )
     queue = GenerationQueue(session_factory=file_db_factory, project_manager=asset_project)
     await queue.acquire_or_renew_worker_lease(name="default", owner_id="test", ttl_seconds=60)
-    await queue.enqueue_task(
-        project_name="demo",
-        task_type="image_edit",
-        resource_type="character",
-        resource_id="Héro",
-        media_type="image",
-        provider_id="test",
-    )
+    await _enqueue_hero_edit(queue)
     use_project_manager(monkeypatch, asset_project)
-    use_generation_queue(monkeypatch, queue)
-    app = FastAPI()
-    register_error_handlers(app)
-    override_auth(app)
-    app.include_router(asset_sheets.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-
-    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as http:
+    async with _sheet_client(monkeypatch, queue) as http:
         preview = await http.post("/api/v1/projects/demo/asset-sheets/batch/preview", json={"asset_type": "character"})
         (busy,) = preview.json()["skipped"]
         assert (busy["unit_id"], busy["reason"]) == ("character/Héro", "asset_resource_busy")
@@ -529,14 +523,7 @@ async def test_embedded_asset_batch_keeps_busy_reason_when_read_again(asset_proj
     asset_project.add_project_character("demo", "Idle", "idle", "")
     queue = GenerationQueue(session_factory=file_db_factory, project_manager=asset_project)
     assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="test", ttl_seconds=60)
-    await queue.enqueue_task(
-        project_name="demo",
-        task_type="image_edit",
-        resource_type="character",
-        resource_id="Héro",
-        media_type="image",
-        provider_id="test",
-    )
+    await _enqueue_hero_edit(queue)
     harness = ToolHarness(
         "demo", asset_project.data_root, asset_project, queue=queue, config_resolver=fake_caps_resolver()
     )

@@ -25,8 +25,7 @@ from lib.catalog import builtin_models
 from lib.config import pre_upgrade_recommendations
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.config.repository import SystemSettingRepository
-from lib.config.resolver import ProviderModel
-from lib.config.service import ConfigService
+from lib.config.resolver import ProviderModel, split_provider_model_pair
 from lib.config.tts import builtin_audio_profile
 from lib.infra.api_errors import UnprocessableError
 from lib.speech.narration_config import parse_tts_backend
@@ -57,11 +56,6 @@ class RecommendationChange:
     current: str | None
 
 
-def _is_set(value: str | None) -> bool:
-    """全局默认模型设置有值：只有 ``provider/model`` 完整形态算，与解析链的全局层同口径。"""
-    return isinstance(value, str) and "/" in value
-
-
 def _seen_key(provider_id: str, media_type: str) -> str:
     return f"{SEEN_KEY_PREFIX}{provider_id}:{media_type}"
 
@@ -82,13 +76,6 @@ async def _recommendations(session: AsyncSession, provider_id: str) -> dict[str,
         if model is not None:
             found[media_type] = model
     return found
-
-
-async def _ready_builtin_providers(session: AsyncSession) -> list[str]:
-    """有生效凭证的内置供应商，按注册顺序（旧版自动挑选的优先级）。"""
-    statuses = await ConfigService(session).get_all_providers_status(include_models=False)
-    ready = {status.name for status in statuses if status.status == "ready"}
-    return [provider_id for provider_id in PROVIDER_REGISTRY if provider_id in ready]
 
 
 async def is_frozen(session: AsyncSession) -> bool:
@@ -122,18 +109,19 @@ def _audio_profile(provider: str, model: str) -> AudioCapabilities:
 async def _write_recommendation(
     repo: SystemSettingRepository, media_type: str, provider: str, model: str, *, only_if_empty: bool = False
 ) -> bool:
+    key = GLOBAL_DEFAULT_KEYS[media_type]
     profile = _audio_profile(provider, model) if media_type == "audio" else None
-    if profile:
-        if not profile.supports_narration_tts or not profile.accepts_voice(profile.first_voice):
-            return False
-        await repo.lock_audio_group()
-    if only_if_empty and _is_set(await repo.get(GLOBAL_DEFAULT_KEYS[media_type])):
+    if profile and (not profile.supports_narration_tts or not profile.accepts_voice(profile.first_voice)):
+        return False
+    if profile or only_if_empty:
+        await repo.lock_setting(key)
+    if only_if_empty and split_provider_model_pair(await repo.get(key)) is not None:
         return True
     if profile:
         await repo.upsert("narration_voice", profile.first_voice)
         await repo.upsert("narration_direction", "")
         await repo.upsert("narration_speed", "")
-    await repo.upsert(GLOBAL_DEFAULT_KEYS[media_type], ProviderModel(provider, model).pair_key)
+    await repo.upsert(key, ProviderModel(provider, model).pair_key)
     return True
 
 
@@ -192,7 +180,7 @@ async def freeze_effective_defaults(session: AsyncSession) -> None:
         raise RuntimeError("升级前的推荐模型还没有记下，默认模型的固化留到下次启动")
     unknown: list[str] = []
     for media_type, key in GLOBAL_DEFAULT_KEYS.items():
-        if _is_set(await repo.get(key, "")):
+        if split_provider_model_pair(await repo.get(key)) is not None:
             continue
         pick = table.auto_pick(media_type)
         if pick.kind == "unknown":
@@ -220,12 +208,12 @@ async def recommendation_changes(session: AsyncSession) -> list[RecommendationCh
     repo = SystemSettingRepository(session)
     seen = await _read_seen(repo)
     settings = await repo.get_all()
-    ready: list[str] | None = None
+    ready: tuple[str, ...] | None = None
     changes: list[RecommendationChange] = []
     for media_type, key in GLOBAL_DEFAULT_KEYS.items():
         current = settings.get(key, "")
-        if _is_set(current):
-            provider_id, model = current.split("/", 1)
+        if pair := split_provider_model_pair(current):
+            provider_id, model = pair
             if provider_id not in PROVIDER_REGISTRY:
                 continue
             recommended = await builtin_models.recommended_builtin_model(session, provider_id, media_type)
@@ -233,7 +221,7 @@ async def recommendation_changes(session: AsyncSession) -> list[RecommendationCh
                 changes.append(RecommendationChange(media_type, provider_id, recommended, current))
             continue
         if ready is None:
-            ready = await _ready_builtin_providers(session)
+            ready = await pre_upgrade_recommendations.ready_builtin_providers(session)
         for provider_id in ready:
             recommended = await builtin_models.recommended_builtin_model(session, provider_id, media_type)
             if recommended is not None and recommended != seen.get((provider_id, media_type)):

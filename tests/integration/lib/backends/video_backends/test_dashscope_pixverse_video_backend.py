@@ -1,14 +1,12 @@
 """DashScopePixVerseVideoBackend 契约测试：文生/首帧图生、外部 URL 传图、规格校验、重试边界、续跑与计价。"""
 
 import json
-from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 import httpx2
 import pytest
-from PIL import Image
 
 from arcreel_catalog_core import CatalogEntry, check_entry, parse_entry
 from arcreel_market_core.video_backend_contract import (
@@ -18,81 +16,28 @@ from arcreel_market_core.video_backend_contract import (
 )
 from lib.backends.backend_assembly.loaded_config import LoadedConfig
 from lib.backends.backend_assembly.specs import get_provider_spec
-from lib.backends.external_image_inputs import (
-    ExternalImageHolderKind,
-    ExternalImageLeaseOutcome,
-    external_image_lease_context,
-)
+from lib.backends.external_image_inputs import external_image_lease_context
 from lib.backends.video_backends.dashscope import DashScopePixVerseReferenceVideoBackend, DashScopePixVerseVideoBackend
 from lib.backends.video_capabilities import entry_video_facts, projected_video_capabilities, resolve_video_model
 from lib.config.registry import PROVIDER_REGISTRY
-from lib.material.frozen_images import FrozenImageDescriptor, frozen_image_descriptors
-from lib.material.storage import ObjectLocator
+from lib.material.frozen_images import frozen_image_descriptors
 from lib.video_runtime.builtin import build_builtin_backend
 from tests.factories import run_bundled_ffmpeg, wav_bytes
 from tests.fakes import bounded_poll_clock, captured_provider_job_ids
 from tests.http_capture import capture_http, only_request, request_json
+from tests.integration.lib.backends.image_supply import (
+    FakeSupplyAdapter,
+    make_image,
+    remote_descriptor,
+    use_fake_url_supply,
+)
 
 MAAS_HOST = "https://ws-4199.cn-beijing.maas.aliyuncs.com"
 SUBMIT_URL = f"{MAAS_HOST}/api/v1/services/aigc/video-generation/video-synthesis"
 VIDEO_DOWNLOAD_URL = "https://cdn.example.invalid/pixverse-out.mp4"
 
 
-class _FakeSupplyAdapter:
-    def __init__(self, *, base_url: str = "https://signed.example.invalid/media") -> None:
-        self.base_url = base_url
-        self.ready_checks = 0
-        self.issued_paths: list[Path] = []
-        self.outcomes: list[tuple[tuple[str, ...], ExternalImageLeaseOutcome]] = []
-
-    async def ensure_ready(self, session_factory: Any) -> None:
-        self.ready_checks += 1
-
-    async def issue_url_for_path(
-        self,
-        session_factory: Any,
-        *,
-        path: Path,
-        holder_kind: ExternalImageHolderKind,
-        holder_id: str,
-        data_root: Path | None,
-    ) -> tuple[str, str]:
-        self.issued_paths.append(path)
-        idx = len(self.issued_paths)
-        return f"{self.base_url}/{idx}-{path.name}?sig=ok", f"lease-{idx}"
-
-    async def mark_outcome(
-        self,
-        session_factory: Any,
-        *,
-        lease_ids: Sequence[str],
-        outcome: ExternalImageLeaseOutcome,
-    ) -> None:
-        self.outcomes.append((tuple(lease_ids), outcome))
-
-
-@pytest.fixture
-def fake_url_supply(monkeypatch: pytest.MonkeyPatch) -> Iterator[_FakeSupplyAdapter]:
-    adapter = _FakeSupplyAdapter()
-    monkeypatch.setattr("lib.backends.external_image_inputs._supply_adapter", adapter)
-    with external_image_lease_context(holder_kind="task", holder_id="task-pixverse", session_factory=object()):
-        yield adapter
-
-
-def _remote_descriptor(path: Path, size: int) -> FrozenImageDescriptor:
-    return FrozenImageDescriptor(
-        handle_path=path,
-        source_path=path,
-        content_digest="a" * 64,
-        extension=".png",
-        size_bytes=size,
-        formal_locator=ObjectLocator(connection_id=1, bucket="media", key="image.png"),
-    )
-
-
-def _make_image(path: Path, *, size: tuple[int, int] = (64, 64), fmt: str = "PNG") -> Path:
-    Image.new("RGB", size, (40, 110, 200)).save(path, format=fmt)
-    return path
+fake_url_supply = pytest.fixture(use_fake_url_supply)
 
 
 def _pixverse_entry(*, text_to_video: bool, first_frame: bool) -> CatalogEntry:
@@ -146,15 +91,12 @@ def _poll_resp(status: str = "SUCCEEDED", *, duration: int | None = 6) -> httpx2
         payload["output"]["video_url"] = VIDEO_DOWNLOAD_URL
         if duration is not None:
             payload["usage"] = {"duration": duration}
-    elif status == "FAILED":
-        payload["output"]["code"] = "InvalidParameter"
-        payload["output"]["message"] = "bad prompt"
     return httpx2.Response(200, json=payload)
 
 
 class TestPixVerseRequestsAndUrlSupply:
     async def test_t2v_submits_aspect_ratio_audio_and_does_not_require_url_supply(
-        self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
+        self, tmp_path: Path, fake_url_supply: FakeSupplyAdapter
     ):
         backend = DashScopePixVerseVideoBackend(
             api_key="sk-test",
@@ -195,16 +137,15 @@ class TestPixVerseRequestsAndUrlSupply:
                 "audio": True,
             },
         }
-        assert "ratio" not in body["parameters"]
         assert fake_url_supply.issued_paths == []
         assert result.video_path.read_bytes() == b"mp4-bytes"
         assert result.duration_seconds == 8
         assert result.generate_audio is True
 
     async def test_it2v_sends_http_url_even_when_prefer_image_url_is_false_and_omits_aspect_ratio(
-        self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
+        self, tmp_path: Path, fake_url_supply: FakeSupplyAdapter
     ):
-        frame = _make_image(tmp_path / "first.png")
+        frame = make_image(tmp_path / "first.png")
         backend = DashScopePixVerseVideoBackend(
             api_key="sk-test",
             model="pixverse/pixverse-v6-max-it2v",
@@ -237,7 +178,6 @@ class TestPixVerseRequestsAndUrlSupply:
         assert media[0]["type"] == "image_url"
         parsed = urlparse(media[0]["url"])
         assert parsed.scheme in {"http", "https"}
-        assert not media[0]["url"].startswith("data:")
         assert "aspect_ratio" not in body["parameters"]
         assert "ratio" not in body["parameters"]
         assert body["parameters"]["audio"] is False
@@ -246,10 +186,10 @@ class TestPixVerseRequestsAndUrlSupply:
         assert result.generate_audio is False
 
     async def test_remote_formal_object_first_frame_skips_local_disk_read(
-        self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
+        self, tmp_path: Path, fake_url_supply: FakeSupplyAdapter
     ):
         remote_handle = tmp_path / "remote.handle"
-        descriptor = _remote_descriptor(remote_handle, 1024)
+        descriptor = remote_descriptor(remote_handle, 1024)
         backend = DashScopePixVerseVideoBackend(
             api_key="sk-test",
             model="pixverse/pixverse-v6-max-it2v",
@@ -275,10 +215,10 @@ class TestPixVerseRequestsAndUrlSupply:
         assert fake_url_supply.issued_paths == [remote_handle]
 
     async def test_rejects_oversized_frozen_input_before_url_issue(
-        self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
+        self, tmp_path: Path, fake_url_supply: FakeSupplyAdapter
     ):
         remote = tmp_path / "remote.png"
-        descriptor = _remote_descriptor(remote, 20 * 1024 * 1024 + 1)
+        descriptor = remote_descriptor(remote, 20 * 1024 * 1024 + 1)
         backend = DashScopePixVerseVideoBackend(
             api_key="sk-test", model="pixverse/pixverse-v6-max-it2v", wan3_base_url=MAAS_HOST
         )
@@ -294,9 +234,9 @@ class TestPixVerseRequestsAndUrlSupply:
 
 class TestPixVerseValidationAndCapabilities:
     async def test_rejects_unsupported_modalities_and_aspect_ratio_before_submit(
-        self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
+        self, tmp_path: Path, fake_url_supply: FakeSupplyAdapter
     ):
-        frame = _make_image(tmp_path / "frame.png")
+        frame = make_image(tmp_path / "frame.png")
         backend = DashScopePixVerseVideoBackend(api_key="sk-test", model="pixverse/pixverse-v6-max-t2v")
 
         with capture_http() as router:
@@ -343,11 +283,11 @@ class TestPixVerseValidationAndCapabilities:
             assert fake_url_supply.issued_paths == []
 
     async def test_rejects_first_frame_format_size_and_dimensions_before_issuing_url(
-        self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
+        self, tmp_path: Path, fake_url_supply: FakeSupplyAdapter
     ):
         backend = DashScopePixVerseVideoBackend(api_key="sk-test", model="pixverse/pixverse-v6-max-it2v")
 
-        bmp = _make_image(tmp_path / "bad.bmp", fmt="BMP")
+        bmp = make_image(tmp_path / "bad.bmp", fmt="BMP")
         with pytest.raises(VideoCapabilityError) as exc_fmt:
             await backend.generate(VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4", start_image=bmp))
         assert exc_fmt.value.code == "video_start_image_format_unsupported"
@@ -359,7 +299,7 @@ class TestPixVerseValidationAndCapabilities:
             )
         assert exc_remote_fmt.value.code == "video_start_image_format_unsupported"
 
-        oversized = _make_image(tmp_path / "huge.png", size=(16, 16))
+        oversized = make_image(tmp_path / "huge.png", size=(16, 16))
         with oversized.open("ab") as fh:
             fh.write(b"\x00" * (20 * 1024 * 1024 + 1))
         with pytest.raises(VideoCapabilityError) as exc_size:
@@ -368,7 +308,7 @@ class TestPixVerseValidationAndCapabilities:
             )
         assert exc_size.value.code == "video_start_image_too_large"
 
-        too_wide = _make_image(tmp_path / "wide.png", size=(10001, 10))
+        too_wide = make_image(tmp_path / "wide.png", size=(10001, 10))
         with pytest.raises(VideoCapabilityError) as exc_edge:
             await backend.generate(
                 VideoGenerationRequest(prompt="p", output_path=tmp_path / "o.mp4", start_image=too_wide)
@@ -379,9 +319,9 @@ class TestPixVerseValidationAndCapabilities:
 
 class TestPixVerseRetryResumeAndPricing:
     async def test_read_timeout_retries_three_times_and_400_marks_lease_rejected(
-        self, tmp_path: Path, fake_url_supply: _FakeSupplyAdapter
+        self, tmp_path: Path, fake_url_supply: FakeSupplyAdapter
     ):
-        frame = _make_image(tmp_path / "first.png")
+        frame = make_image(tmp_path / "first.png")
         backend = DashScopePixVerseVideoBackend(
             api_key="sk-test",
             model="pixverse/pixverse-v6-max-it2v",
@@ -452,7 +392,7 @@ def reference_backend() -> DashScopePixVerseReferenceVideoBackend:
 
 
 async def test_reference_media_bindings_poll_and_billing(tmp_path, reference_backend, fake_url_supply):
-    images = [_make_image(tmp_path / "a.jpg", fmt="JPEG"), _make_image(tmp_path / "b.webp", fmt="WEBP")]
+    images = [make_image(tmp_path / "a.jpg", fmt="JPEG"), make_image(tmp_path / "b.webp", fmt="WEBP")]
     voice = tmp_path / "speech.wav"
     voice.write_bytes(wav_bytes(3))
     request = VideoGenerationRequest(
@@ -514,7 +454,7 @@ async def test_reference_images_natural_prompt_and_fallback_host(
     tmp_path, fake_url_supply, resolution, sent_resolution
 ):
     backend = DashScopePixVerseReferenceVideoBackend(api_key="test", model=_R2V_MODEL, base_url=MAAS_HOST)
-    image = _make_image(tmp_path / "ref.png", size=(10000, 1))
+    image = make_image(tmp_path / "ref.png", size=(10000, 1))
     request = VideoGenerationRequest(
         prompt="雪" * 20000,
         output_path=tmp_path / "out.mp4",
@@ -554,7 +494,7 @@ async def test_partial_reference_names_and_audio_limit(tmp_path, reference_backe
         reference_audio_files=[audio] * 5,
     )
     with (
-        frozen_image_descriptors({remote: _remote_descriptor(remote, 10 * 1024 * 1024)}),
+        frozen_image_descriptors({remote: remote_descriptor(remote, 10 * 1024 * 1024)}),
         capture_http() as router,
         bounded_poll_clock(),
     ):
@@ -612,7 +552,7 @@ async def test_audio_only_is_a_reference_request(tmp_path, reference_backend, fa
     ],
 )
 async def test_r2v_invalid_inputs_never_issue_urls(tmp_path, reference_backend, fake_url_supply, fields, code):
-    data = {"prompt": "p", "reference_images": [_make_image(tmp_path / "a.png")], **fields}
+    data = {"prompt": "p", "reference_images": [make_image(tmp_path / "a.png")], **fields}
     with pytest.raises(VideoCapabilityError) as error:
         await reference_backend.generate(VideoGenerationRequest(output_path=tmp_path / "o.mp4", **data))
     assert error.value.code == code
@@ -638,7 +578,7 @@ async def test_reference_audio_durations_before_upload(tmp_path, reference_backe
             VideoGenerationRequest(
                 prompt="p",
                 output_path=tmp_path / "o.mp4",
-                reference_images=[_make_image(tmp_path / "a.png")],
+                reference_images=[make_image(tmp_path / "a.png")],
                 reference_audio_files=paths,
             )
         )
@@ -647,8 +587,8 @@ async def test_reference_audio_durations_before_upload(tmp_path, reference_backe
 
 
 async def test_reference_files_checked_before_any_url(tmp_path, reference_backend, fake_url_supply):
-    image = _make_image(tmp_path / "ref.png")
-    large = _make_image(tmp_path / "large.png")
+    image = make_image(tmp_path / "ref.png")
+    large = make_image(tmp_path / "large.png")
     audio = tmp_path / "voice.wav"
     for path, mb in [(large, 10), (audio, 15)]:
         with path.open("ab") as out:
@@ -656,8 +596,8 @@ async def test_reference_files_checked_before_any_url(tmp_path, reference_backen
     fake_mp3 = tmp_path / "wrong.mp3"
     fake_mp3.write_bytes(wav_bytes(4))
     for ref, voice, code in [
-        (_make_image(tmp_path / "bad.bmp", fmt="BMP"), None, "image_reference_image_format_unsupported"),
-        (_make_image(tmp_path / "big.png", size=(1, 10001)), None, "video_reference_image_dimensions_exceeded"),
+        (make_image(tmp_path / "bad.bmp", fmt="BMP"), None, "image_reference_image_format_unsupported"),
+        (make_image(tmp_path / "big.png", size=(1, 10001)), None, "video_reference_image_dimensions_exceeded"),
         (large, None, "image_reference_image_size_exceeded"),
         (image, audio, "upload_too_large"),
         (image, fake_mp3, "video_reference_audio_format_unsupported"),
@@ -716,7 +656,7 @@ async def test_reference_audio_supply_checked_before_submission(tmp_path, db_fac
             prompt="p",
             resource_type="reference_videos",
             resource_id="E1U1",
-            reference_images=[_make_image(tmp_path / "a.png")] if with_image else None,
+            reference_images=[make_image(tmp_path / "a.png")] if with_image else None,
             reference_audio_files=[audio],
             before_submit=unexpected_submit,
         )

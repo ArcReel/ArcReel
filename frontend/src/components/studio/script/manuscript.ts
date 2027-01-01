@@ -62,19 +62,15 @@ export function references(shot: Shot, kind: Kind, lookup: MentionLookup) {
   const addSpeaker = (speaker: string) => {
     if (speaker && !hasBaseCharacter(speaker)) add("character", speaker);
   };
-  for (const { key } of shotAssetFields(kind)) {
-    const type = key === "scenes" ? "scene" : key === "props" ? "prop" : key === "products_in_shot" ? "product" : "character";
+  for (const { key, type } of shotAssetFields(kind)) {
     for (const name of (shot[key] as string[] | undefined) ?? []) add(type, name);
   }
   if (kind === "video_units") {
     for (const name of extractMentions(shot.text ?? "")) if (lookup[name]) add(lookup[name], name);
-    for (const line of splitScriptLines(shot.text ?? "")) {
-      for (const mark of lineSpeechMarks(line)) addSpeaker(mark.speaker);
-    }
-  } else if (shot.video_prompt) {
-    for (const line of splitScriptLines(shot.video_prompt)) {
-      for (const mark of lineSpeechMarks(line)) addSpeaker(mark.speaker);
-    }
+  }
+  const prompt = kind === "video_units" ? shot.text : shot.video_prompt;
+  for (const line of splitScriptLines(prompt ?? "")) {
+    for (const mark of lineSpeechMarks(line)) addSpeaker(mark.speaker);
   }
   return [...refs.values()];
 }

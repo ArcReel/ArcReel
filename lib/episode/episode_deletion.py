@@ -33,6 +33,7 @@ from lib.artifacts.version_manager import VersionManager
 from lib.episode.episode_ids import (
     episode_display_name,
     episode_ids_in_names,
+    find_ledger_entry,
     item_id_episode,
 )
 from lib.episode.episode_management import EpisodeManagementError
@@ -131,11 +132,10 @@ class _StaleConfirmation(Exception):
 
 
 def _ledger_entry(project: Mapping[str, Any], episode: int) -> Mapping[str, Any]:
-    raw = project.get("episodes")
-    for entry in raw if isinstance(raw, list) else []:
-        if isinstance(entry, Mapping) and parse_positive_episode_num(entry.get("episode")) == episode:
-            return entry
-    raise EpisodeManagementError("episode_not_found", f"集（id={episode}）不在账本中")
+    entry = find_ledger_entry(project, episode)
+    if entry is None:
+        raise EpisodeManagementError("episode_not_found", f"集（id={episode}）不在账本中")
+    return entry
 
 
 def _script_path(project_dir: Path, project: Mapping[str, Any], episode: int) -> Path | None:
@@ -336,7 +336,6 @@ def delete_episode(
         except ArtifactManifestError:
             snapshot = {}
         committed["expected"] = {key: entry for key, entry in snapshot.items() if key.episode_number == episode}
-        committed["project"] = p
         committed["impact"] = locked_impact
 
     def _on_commit(_project_file: Path) -> None:
@@ -372,7 +371,7 @@ def delete_episode(
             with contextlib.suppress(OSError):
                 path.unlink()
         for directory in content.dirs:
-            _remove_empty_dirs(directory)
+            remove_empty_dirs(directory)
 
     formal_paths = [
         VersionManager(project_dir).versions_file,
@@ -394,7 +393,8 @@ def delete_episode(
     return EpisodeDeletionResult(impact=result_impact)
 
 
-def _remove_empty_dirs(directory: Path) -> None:
+def remove_empty_dirs(directory: Path) -> None:
+    """集或时间线的文件移入回收站后，从下往上清理空目录。"""
     for dirpath, _dirnames, _filenames in os.walk(directory, topdown=False):
         with contextlib.suppress(OSError):
             os.rmdir(dirpath)
@@ -458,17 +458,14 @@ def render_episode_deletion_text(
     """把丢失清单渲染成确认文本：集以标题或播出位置指称。Web 确认框只呈现这份文本。"""
     data = impact.to_dict() if isinstance(impact, EpisodeDeletionImpact) else dict(impact)
 
-    def name(episode: int) -> str:
-        return episode_display_name(project, episode, translate)
-
-    episode = int(data["episode"])
+    name = episode_display_name(project, int(data["episode"]), translate)
     lines: list[str] = []
     if data["recoverable"]:
         if data["origin"] == SourceOrigin.NONE.value:
-            return translate("episode_delete_empty", name=name(episode))
-        lines.append(translate("episode_delete_no_products", name=name(episode)))
+            return translate("episode_delete_empty", name=name)
+        lines.append(translate("episode_delete_no_products", name=name))
     else:
-        lines.append(translate("episode_delete_loss", name=name(episode)))
+        lines.append(translate("episode_delete_loss", name=name))
         lines.append(translate("episode_delete_separator").join(render_episode_loss_items(data, project, translate)))
         if any(int(data[field] or 0) for field, _ in _LOSS_COUNTS[:5]):
             lines.append(translate("episode_delete_history"))
@@ -487,6 +484,7 @@ __all__ = [
     "episode_content",
     "episode_deletion_impact",
     "episode_trash_record",
+    "remove_empty_dirs",
     "render_episode_deletion_text",
     "render_episode_loss_items",
 ]

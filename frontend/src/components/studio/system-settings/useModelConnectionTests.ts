@@ -75,20 +75,10 @@ async function runBounded<T>(
 }
 
 function rowStateFromModelProbe(result: ProviderModelTestResult): ModelTestRowState {
-  if (result.success) {
-    return {
-      status: "succeeded",
-      latencyMs: result.latency_ms,
-      errorCode: null,
-      message: result.message,
-      truncated: result.truncated,
-      responsePreview: result.response_preview,
-    };
-  }
   return {
-    status: result.error_code === "unsupported" ? "unsupported" : "failed",
+    status: result.success ? "succeeded" : result.error_code === "unsupported" ? "unsupported" : "failed",
     latencyMs: result.latency_ms,
-    errorCode: result.error_code,
+    errorCode: result.success ? null : result.error_code,
     message: result.message,
     truncated: result.truncated,
     responsePreview: result.response_preview,
@@ -282,15 +272,14 @@ export function useModelConnectionTests(
         setBatchProgress((prev) => (prev ? { ...prev, completed: Math.min(prev.total, prev.completed + 1) } : prev));
       };
 
+      const startModel = (modelId: string) => {
+        const startModelGen = modelGenRef.current[modelId] ?? 0;
+        updateRow(modelId, { status: "running", latencyMs: null, errorCode: null, message: null }, startModelGen);
+        return { startModelGen, startedAt: Date.now() };
+      };
+
       const runModelProbe = async (model: ProviderModelItem) => {
-        if (!isActive()) return;
-        const startModelGen = modelGenRef.current[model.model_id] ?? 0;
-        updateRow(
-          model.model_id,
-          { status: "running", latencyMs: null, errorCode: null, message: null },
-          startModelGen,
-        );
-        const startedAt = Date.now();
+        const { startModelGen, startedAt } = startModel(model.model_id);
         try {
           const result = await API.testProviderModel(providerId, model.model_id, { signal });
           if (!isActive()) return;
@@ -313,14 +302,7 @@ export function useModelConnectionTests(
       };
 
       const runTrialMediaModel = async (model: ProviderModelItem) => {
-        if (!isActive()) return;
-        const startModelGen = modelGenRef.current[model.model_id] ?? 0;
-        updateRow(
-          model.model_id,
-          { status: "running", latencyMs: null, errorCode: null, message: null },
-          startModelGen,
-        );
-        const startedAt = Date.now();
+        const { startModelGen, startedAt } = startModel(model.model_id);
         let trialRunId: string | null = null;
         try {
           let current = await API.createTrialRun(

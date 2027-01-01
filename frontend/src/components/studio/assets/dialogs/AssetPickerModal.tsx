@@ -37,15 +37,18 @@ export function AssetPickerModal({ type, existingNames, onClose, onImport }: Pro
   const [q, setQ] = useState("");
   const debouncedQ = useDebouncedValue(q, 250).trim();
   const pages = useAssetPages({ type, q: debouncedQ });
-  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [selected, setSelected] = useState<ReadonlyMap<string, string>>(new Map());
+  // 搜索切页后也要能排除已通过其他操作加入项目的同名资产。
+  const available = new Map([...selected].filter(([, name]) => !existingNames.has(name)));
+  if (available.size !== selected.size) setSelected(available);
   const Icon = ASSET_TYPE_ICON[type];
   const typeLabel = t(`type.${type}`);
 
-  const toggle = (id: string) => {
+  const toggle = (id: string, name: string) => {
     setSelected((prev) => {
-      const next = new Set(prev);
+      const next = new Map(prev);
       if (next.has(id)) next.delete(id);
-      else next.add(id);
+      else next.set(id, name);
       return next;
     });
   };
@@ -105,7 +108,7 @@ export function AssetPickerModal({ type, existingNames, onClose, onImport }: Pro
                         type="button"
                         disabled={inProject}
                         aria-pressed={isSelected}
-                        onClick={() => toggle(asset.id)}
+                        onClick={() => toggle(asset.id, asset.name)}
                         className={cn(
                           "relative flex min-w-0 flex-1 flex-col gap-1.5 rounded-lg border bg-card p-2 text-left outline-none transition-colors duration-fast focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50",
                           isSelected ? "border-primary bg-primary/10" : "border-border hover:border-input",
@@ -152,7 +155,7 @@ export function AssetPickerModal({ type, existingNames, onClose, onImport }: Pro
             {t("picker_selected", { count: selected.size })}
           </span>
           <DialogClose render={<Button variant="outline" />}>{t("cancel")}</DialogClose>
-          <Button disabled={selected.size === 0} onClick={() => onImport(Array.from(selected))}>
+          <Button disabled={selected.size === 0} onClick={() => onImport([...selected.keys()])}>
             {t("import_count", { count: selected.size })}
           </Button>
         </DialogFooter>

@@ -32,9 +32,24 @@ describe("item-locations-store", () => {
     await vi.waitFor(() => expect(useItemLocationsStore.getState().getLocation("demo", "E1S205")?.position).toBe(5));
     expect(locateSpy.mock.calls[0][1]).toHaveLength(200);
     expect(locateSpy.mock.calls[1][1]).toHaveLength(5);
-    expect(useItemLocationsStore.getState().getLocation("demo", "E1S205")?.position).toBe(5);
     r1();
     r2();
+  });
+
+  it("returns an immediate lookup even when a visible lookup is still pending", async () => {
+    const old = createDeferred<Awaited<ReturnType<typeof API.locateItems>>>();
+    const found = { episode: 1, item_id: "E1S01", position: 3, status: "found" as const };
+    const locate = vi.spyOn(API, "locateItems").mockReturnValueOnce(old.promise)
+      .mockResolvedValueOnce({ items: [found] }).mockReturnValue(old.promise);
+    const store = useItemLocationsStore.getState();
+    const release = store.registerVisible("demo", ["E1S01"]);
+    await vi.waitFor(() => expect(locate).toHaveBeenCalledTimes(1));
+    const result = await store.locateNow("demo", ["E1S01"]);
+    old.resolve({ items: [{ ...found, position: 1 }] });
+    await old.promise;
+    expect(result.get("E1S01")).toEqual(found);
+    expect(store.getLocation("demo", "E1S01")).toEqual(found);
+    release();
   });
 
   it("retains successful chunks when a sibling lookup fails", async () => {

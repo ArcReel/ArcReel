@@ -145,9 +145,8 @@ class OpenAIResponsesTextBackend:
                         or event.type == "response.failed"
                     ):
                         response = event.response
-                        tokens = _tokens(response.usage)
                         if response.usage is not None:
-                            pending = tokens
+                            pending = _tokens(response.usage)
                         if event.type != f"response.{response.status}" or response.status == "failed":
                             raise RuntimeError("Responses generation failed")
                         reason = (
@@ -168,7 +167,7 @@ class OpenAIResponsesTextBackend:
                             reason,
                             provider=self.name,
                             model=self.model,
-                            output_tokens=tokens.output_tokens,
+                            output_tokens=pending.output_tokens,
                             truncation_values=("max_output_tokens",),
                         )
                         result = TextGenerationResult(
@@ -176,7 +175,7 @@ class OpenAIResponsesTextBackend:
                             provider=self.name,
                             model=self.model,
                             truncated=truncated,
-                            **asdict(tokens),
+                            **asdict(pending),
                         )
                         pending = RequestTokens()
                         yield result
@@ -186,9 +185,7 @@ class OpenAIResponsesTextBackend:
                 request.on_usage(pending)
 
 
-def _tokens(usage: ResponseUsage | None) -> RequestTokens:
-    if usage is None:
-        return RequestTokens()
+def _tokens(usage: ResponseUsage) -> RequestTokens:
     return RequestTokens(
         input_tokens=getattr(usage, "input_tokens", None),
         output_tokens=getattr(usage, "output_tokens", None),

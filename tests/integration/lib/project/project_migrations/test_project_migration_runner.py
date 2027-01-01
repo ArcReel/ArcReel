@@ -42,23 +42,9 @@ from server.services.project.project_archive import (
     ProjectArchiveService,
     ProjectArchiveValidationError,
 )
+from tests.integration.lib.project.project_migrations.migration_support import tmp_projects as tmp_projects
+from tests.integration.lib.project.project_migrations.migration_support import write_project as _write_project
 from tests.invariant_profiles import io_property_settings
-
-
-@pytest.fixture
-def tmp_projects(tmp_path: Path) -> Path:
-    root = tmp_path / "projects"
-    root.mkdir()
-    return root
-
-
-def _write_project(root: Path, name: str, data: dict) -> Path:
-    d = root / name
-    d.mkdir(parents=True, exist_ok=True)
-    (d / "project.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    if data.get("schema_version") == CURRENT_SCHEMA_VERSION:
-        SQLiteHistory(d).create({})
-    return d
 
 
 def _snapshot_tree(root: Path) -> dict[str, bytes]:
@@ -717,3 +703,23 @@ def test_episode_source_upgrade_preserves_local_edits_and_only_rebuilds_proven_r
             )
         if edited:
             assert "本集手改".encode() in kept
+
+
+def test_cleanup_resolves_bare_bound_script_under_scripts(tmp_projects: Path) -> None:
+    project = _write_project(
+        tmp_projects,
+        "demo",
+        {"schema_version": CURRENT_SCHEMA_VERSION, "episodes": [{"episode": 1, "script_file": "episode_1.json"}]},
+    )
+    (project / "scripts").mkdir()
+    backup = project / "scripts" / "episode_1.json.bak.v22-100000000"
+    unrelated = project / backup.name
+    expired = time.time() - 8 * 86400
+    for path in backup, unrelated:
+        path.write_bytes(b"old")
+        os.utime(path, (expired, expired))
+
+    cleanup_stale_backups(tmp_projects)
+
+    assert not backup.exists()
+    assert unrelated.exists()

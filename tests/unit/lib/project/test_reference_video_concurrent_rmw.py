@@ -13,6 +13,15 @@ from lib.project.project_manager import ProjectManager
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 
 
+def _unit(idx: int) -> dict:
+    return {
+        "unit_id": f"E1U{idx}",
+        "text": "镜头",
+        "duration_seconds": 4,
+        "generated_assets": {"video_clip": None, "status": "pending"},
+    }
+
+
 def _seed_reference_video_project(pm: ProjectManager, name: str, n_units: int) -> None:
     """创建项目 + 一个 参考生视频的 episode_1 剧本，预置 n_units 个 unit。"""
     pm.create_project(name)
@@ -30,22 +39,13 @@ def _seed_reference_video_project(pm: ProjectManager, name: str, n_units: int) -
         "title": "Episode 1",
         "content_mode": "drama",
         "generation_mode": "reference_video",
-        "video_units": [
-            {
-                "unit_id": f"E1U{i}",
-                "text": "镜头",
-                "duration_seconds": 4,
-                "generated_assets": {"video_clip": None, "status": "pending"},
-            }
-            for i in range(1, n_units + 1)
-        ],
+        "video_units": [_unit(i) for i in range(1, n_units + 1)],
     }
     pm.save_script(name, script, "episode_1.json", validate=False)
 
 
 class TestReferenceVideoConcurrentRMW:
     def test_concurrent_append_and_asset_writeback_preserve_all(self, tmp_path: Path) -> None:
-        """并发追加新 unit 与回写已有 unit 资产，二者都不丢。"""
         pm = ProjectManager(tmp_path)
         name = "proj-refvid-rmw"
         n_existing = 12
@@ -59,14 +59,7 @@ class TestReferenceVideoConcurrentRMW:
             """模拟 add_unit：locked_script 内 fresh-load → append → save。"""
             barrier.wait()
             with pm.locked_script(name, "episode_1.json", validate=False) as script:
-                script["video_units"].append(
-                    {
-                        "unit_id": f"E1U{idx}",
-                        "text": "镜头",
-                        "duration_seconds": 4,
-                        "generated_assets": {"video_clip": None, "status": "pending"},
-                    }
-                )
+                script["video_units"].append(_unit(idx))
 
         def _writeback(unit_id: str) -> None:
             """模拟执行器的 _update_unit_assets：定位 unit 写 generated_assets。"""

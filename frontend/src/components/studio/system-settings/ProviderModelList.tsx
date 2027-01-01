@@ -106,10 +106,10 @@ export function ProviderModelList({
   const [openModel, setOpenModel] = useState<OpenProviderModel | null>(() =>
     initialModelId ? { modelId: initialModelId, key: 0 } : null,
   );
-  const openSheet = (modelId: string) => {
+  const openSheet = useCallback((modelId: string) => {
     sheetKeyRef.current += 1;
     setOpenModel({ modelId, key: sheetKeyRef.current });
-  };
+  }, []);
 
   const listLoadingRef = useRef(false);
   useEffect(() => {
@@ -239,11 +239,10 @@ export function ProviderModelList({
           : [...prev, model];
       });
       setReloadKey((k) => k + 1);
-      sheetKeyRef.current += 1;
-      setOpenModel({ modelId: model.model_id, key: sheetKeyRef.current });
+      openSheet(model.model_id);
       onModelsChanged?.();
     },
-    [onModelsChanged],
+    [onModelsChanged, openSheet],
   );
 
   const [saving, setSaving] = useState(false);

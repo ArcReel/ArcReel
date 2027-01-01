@@ -117,7 +117,7 @@ def preview_media(
             narration_duration_us=voice,
             subtitles=cues,
         )
-    materials = dict(project_sources(root, content))
+    materials = project_sources(root, content)
     schedule = place_timeline(content, units, materials, allow_gaps=True)
     placed = {c.clip_id for c in schedule.clips if c.is_image and c.video_path}
     missing_audio = tuple(

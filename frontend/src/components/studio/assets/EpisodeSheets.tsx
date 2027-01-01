@@ -57,7 +57,7 @@ export function EpisodeSheets({ project, episode, estimate, label, onClose }: {
         text: [`${t("sheet_receipt")} · ${label}`, ...lines].join("\n"),
         target: asset ? { kind: "asset", asset_type: asset, asset_id: parts.join("/") } : episode !== null ? { kind: "episode", episode_id: episode } : undefined,
       };
-    }).then(ok => { if (ok) setCount(1); });
+    });
   };
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!busy) setOpen(next); }}

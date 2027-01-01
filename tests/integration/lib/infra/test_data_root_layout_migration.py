@@ -16,13 +16,6 @@ from lib.project.project_manager import ProjectManager
 from lib.project.project_migrations.runner import run_project_migrations
 
 
-@pytest.fixture
-def projects(tmp_path: Path) -> ProjectManager:
-    manager = ProjectManager(tmp_path / "data")
-    manager.create_project("demo", content_mode="narration")
-    return manager
-
-
 def _write_artifact(projects: ProjectManager, relative: str) -> None:
     path = projects.get_project_path("demo") / relative
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -65,8 +58,13 @@ async def test_historical_call_records_resolve_artifacts_within_project_after_mi
 
     await migrate_data_root_layout(projects.data_root, session_factory=session_factory)
 
-    for call_id in (at_current_location, from_moved_data_root, already_relative):
+    for call_id, expected in (
+        (at_current_location, "characters/婉儿.png"),
+        (from_moved_data_root, "storyboards/scene_E1S01.png"),
+        (already_relative, "storyboards/scene_E1S01.png"),
+    ):
         recorded = await _recorded_output_path(session_factory, call_id)
+        assert recorded == expected
         assert not Path(recorded).is_absolute()
         assert (project_dir / recorded).is_file()
 

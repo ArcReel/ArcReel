@@ -17,6 +17,17 @@ const skill: ManagedSkill = {
 
 afterEach(() => vi.restoreAllMocks());
 
+it("技能列表加载失败后取消导入，仍可重试加载", async () => {
+  vi.spyOn(skillsApi, "list").mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ skills: [skill] });
+  render(<SkillWorkspace />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("offline");
+  fireEvent.click(screen.getByText("导入技能"));
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "关闭" }));
+  fireEvent.click(await screen.findByRole("button", { name: "重试" }));
+  expect(await screen.findByText("dialogue")).toBeVisible();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
 it("全局技能页预览脚本，只安装勾选的技能", async () => {
   vi.spyOn(skillsApi, "list").mockResolvedValue({ skills: [] });
   vi.spyOn(skillsApi, "preview").mockResolvedValue({ skills: [
@@ -175,6 +186,7 @@ it("官方服务不接受技能时仍能下载同一份预检后的投稿包", a
     supported_types: ["skill"], limits: { skill: { max_files: 64, max_total_bytes: 3145728 } },
   });
   vi.spyOn(skillsApi, "checkShare").mockResolvedValue({ diagnostics: [], digest: "checked" });
+  const download = vi.spyOn(skillsApi, "exportShare").mockResolvedValue();
   const submit = vi.spyOn(skillsApi, "submitShare").mockRejectedValue(new ApiRequestError(
     "unsupported", { official_service: { code: "submission_type_unsupported" } }, 422,
   ));
@@ -187,4 +199,6 @@ it("官方服务不接受技能时仍能下载同一份预检后的投稿包", a
   expect(await screen.findByRole("alert")).toHaveTextContent(/手动提交/);
   expect(submit).toHaveBeenCalledWith(undefined, "dialogue", "checked", expect.objectContaining({ author: "Alex", description: "Updated" }));
   expect(screen.getByText("下载投稿 ZIP 包")).toBeEnabled();
+  fireEvent.click(screen.getByText("下载投稿 ZIP 包"));
+  expect(download).toHaveBeenCalledWith(undefined, "dialogue", "checked", expect.objectContaining({ author: "Alex", description: "Updated" }));
 });

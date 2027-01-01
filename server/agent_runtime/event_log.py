@@ -7,7 +7,6 @@
 """
 
 import asyncio
-import logging
 import random
 import re
 from typing import Any
@@ -19,14 +18,13 @@ from sqlalchemy.exc import IntegrityError
 
 from lib.db import safe_session_factory
 from lib.db.base import DEFAULT_USER_ID, utc_now
+from lib.db.models.session import AgentSession
 from lib.db.models.session_event import AgentSessionEventLogEntry
 from lib.db.models.session_message_link import AgentSessionUserMessageLink
 from server.agent_runtime.failure_observation import build_turn_failure_observation
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.result_status import result_indicates_error
 from server.agent_runtime.turn_schema import normalize_content, stringify_content
-
-logger = logging.getLogger(__name__)
 
 ENTRY_TYPE_USER = "user"
 ENTRY_TYPE_ASSISTANT = "assistant"
@@ -437,21 +435,6 @@ class SdkMessageNormalizer:
         for block in blocks:
             if block.get("type") == "tool_result":
                 tool_use_id = block.get("tool_use_id")
-                if tool_use_id and str(tool_use_id) in self.question_tool_use_ids:
-                    qa_entry: dict[str, Any] = {
-                        "type": ENTRY_TYPE_USER,
-                        "subtype": ENTRY_SUBTYPE_QUESTION_ANSWER,
-                        "tool_use_id": tool_use_id,
-                        "content": stringify_content(block.get("content", "")),
-                        "is_error": bool(block.get("is_error", False)),
-                        "answers": _extract_structured_answers(message) if question_result_count == 1 else None,
-                        "uuid": f"{base_uuid}-tr{tool_result_index}" if base_uuid else f"entry-{uuid4().hex}",
-                        "timestamp": timestamp,
-                    }
-                    _copy_parent(message, qa_entry)
-                    entries.append(qa_entry)
-                    tool_result_index += 1
-                    continue
                 tr_entry: dict[str, Any] = {
                     "type": ENTRY_TYPE_TOOL_RESULT,
                     "tool_use_id": tool_use_id,
@@ -460,6 +443,13 @@ class SdkMessageNormalizer:
                     "uuid": f"{base_uuid}-tr{tool_result_index}" if base_uuid else f"entry-{uuid4().hex}",
                     "timestamp": timestamp,
                 }
+                if tool_use_id and str(tool_use_id) in self.question_tool_use_ids:
+                    tr_entry.update(
+                        type=ENTRY_TYPE_USER,
+                        subtype=ENTRY_SUBTYPE_QUESTION_ANSWER,
+                        content=stringify_content(tr_entry["content"]),
+                        answers=_extract_structured_answers(message) if question_result_count == 1 else None,
+                    )
                 _copy_parent(message, tr_entry)
                 entries.append(tr_entry)
                 tool_result_index += 1
@@ -611,14 +601,12 @@ class EventLogStore:
                 return await self._append_once(session_id, entries, client_key)
             except IntegrityError as exc:
                 unique_violation = _is_unique_violation(exc)
-                client_key_conflict = unique_violation and client_key is not None and _is_client_key_violation(exc)
-                if client_key_conflict and client_key is not None:
+                if unique_violation and client_key is not None and _is_client_key_violation(exc):
                     existing = await self.find_by_client_key(session_id, client_key)
                     if existing is not None:
                         return [existing]
                     raise
-                is_seq_race = unique_violation and not client_key_conflict
-                if not is_seq_race or attempt == _MAX_APPEND_RETRY - 1:
+                if not unique_violation or attempt == _MAX_APPEND_RETRY - 1:
                     raise
                 delay = random.uniform(0, min(_APPEND_BACKOFF_CAP_S, 0.001 * (2**attempt)))
                 await asyncio.sleep(delay)
@@ -704,28 +692,27 @@ class EventLogStore:
             return None
         return {"seq": int(row.seq), **row.payload}
 
-    async def find_new_session_by_client_key(self, client_key: str) -> tuple[str, dict[str, Any]] | None:
-        """跨会话按幂等键定位新会话的受理条目（seq 0），返回 (session_id, 权威条目)。
-
-        client_key 唯一索引按 (session_id, client_key) 分区，覆盖不到
-        session_id 尚不存在的新会话受理；进程内映射在重启 / LRU 淘汰后丢失时，
-        由本查询兜底让重试命中既有会话，而非重复建会话。限定 seq 0 是因为只有
-        新会话的首条用户条目落在该位置，常规消息的幂等键不参与匹配。
-        """
-        async with self._session_factory() as session:
-            result = await session.execute(
-                select(
-                    AgentSessionEventLogEntry.session_id,
-                    AgentSessionEventLogEntry.seq,
-                    AgentSessionEventLogEntry.payload,
-                )
-                .where(
-                    AgentSessionEventLogEntry.client_key == client_key,
-                    AgentSessionEventLogEntry.seq == 0,
-                )
-                .order_by(AgentSessionEventLogEntry.created_at)
-                .limit(1)
+    async def find_new_session_by_client_key(
+        self, client_key: str, *, project_name: str
+    ) -> tuple[str, dict[str, Any]] | None:
+        """只重放同项目仍存在的会话首条消息，排除孤立日志和后续消息的幂等键。"""
+        stmt = (
+            select(
+                AgentSessionEventLogEntry.session_id,
+                AgentSessionEventLogEntry.seq,
+                AgentSessionEventLogEntry.payload,
             )
+            .join(AgentSession, AgentSession.sdk_session_id == AgentSessionEventLogEntry.session_id)
+            .where(
+                AgentSession.project_name == project_name,
+                AgentSessionEventLogEntry.client_key == client_key,
+                AgentSessionEventLogEntry.seq == 0,
+            )
+            .order_by(AgentSessionEventLogEntry.created_at)
+            .limit(1)
+        )
+        async with self._session_factory() as session:
+            result = await session.execute(stmt)
             row = result.first()
         if row is None:
             return None

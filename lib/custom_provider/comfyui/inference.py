@@ -559,23 +559,16 @@ class _Engine:
     def _marked_targets(self, key: str, node_id: str) -> Iterator[Mapping[str, Any]]:
         """标记是节点级的：节点有多个可参数化字段时按 input 名做二级判定。"""
         node = self.workflow[node_id]
-        if key == "output":
-            yield self._target(key, node_id, None, node_id)
-            return
         loader = self.rules.loader_input(class_type_of(node)) if key in IMAGE_VALUED_KEYS else None
         if loader is not None:
-            yield self._target(key, node_id, loader, node_id, consumer=self._marked_consumer(key, node_id))
+            # 标记节点也要记录消费者，减少参考图张数时才知道如何改图。
+            yield self._target(key, node_id, loader, node_id, consumer=self.consumer_of(key, node_id))
             return
         rules = self.rules.semantic_keys.get(key)
         literal = [name for name, raw in node_inputs(node).items() if not is_link(raw)]
         named = [name for name in literal if rules is not None and rules.accepts(name, class_type_of(node))]
         for name in named or literal:
             yield self._target(key, node_id, name, node_id)
-
-    def _marked_consumer(self, key: str, node_id: str) -> Consumer | None:
-        """被标记的参考图节点仍要记下它接到谁的哪个入口，张数变少时才改得动图。"""
-        ports = self.rules.consumer_ports.get(key, ())
-        return self._matching_consumer(node_id, ports) if ports else None
 
     def _external_candidates(self, key: str, builder: _Collector) -> None:
         """外部约定节点族：只按 class_type 前缀认，参数名按各家的载体读。"""
@@ -744,7 +737,8 @@ class _Engine:
 
     def consumer_of(self, key: str, node_id: str) -> Consumer | None:
         """这个读图节点在本图上承载该语义键时，它的图流落在谁的哪个入口。"""
-        return self._matching_consumer(node_id, self.rules.consumer_ports.get(key, ()))
+        ports = self.rules.consumer_ports.get(key, ())
+        return self._matching_consumer(node_id, ports) if ports else None
 
     def _matching_consumer(self, node_id: str, ports: Sequence[ConsumerPort]) -> Consumer | None:
         """这条图流上第一个落在这些入口上的消费者。"""

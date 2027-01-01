@@ -19,16 +19,16 @@ from server.services.project.project_archive import ProjectArchiveService, Proje
 
 
 @pytest.mark.parametrize(
-    "history",
+    ("history", "reason"),
     [
-        None,
-        "[",
-        "[]",
-        '{"videos":{"a":{"versions":[],"current_version":"invalid"}}}',
-        '{"videos":{"a":{"versions":[{"file":"versions/videos/a.mp4"}]}}}',
+        (None, None),
+        ("[", None),
+        ("[]", None),
+        ('{"videos":{"a":{"versions":[],"current_version":"invalid"}}}', "invalid current version: videos/a"),
+        ('{"videos":{"a":{"versions":[{"file":"versions/videos/a.mp4"}]}}}', "invalid version number: videos/a"),
     ],
 )
-def test_current_archive_requires_valid_exchange_history(tmp_path, history):
+def test_current_archive_requires_valid_exchange_history(tmp_path, history, reason):
     archive = tmp_path / "broken.zip"
     with ZipFile(archive, "w") as output:
         output.writestr(
@@ -41,6 +41,13 @@ def test_current_archive_requires_valid_exchange_history(tmp_path, history):
     with pytest.raises(ProjectArchiveValidationError) as failure:
         ProjectArchiveService(projects).import_project_archive(archive)
     assert failure.value.status_code == 400
+    [error] = failure.value.errors
+    if reason is None:
+        assert error.key == "arch_version_history_malformed"
+        assert error.params == {"location": "versions/versions.json"}
+    else:
+        assert error.key == "arch_project_migration_failed"
+        assert error.params == {"reason": reason}
     assert projects.list_projects() == []
 
 
@@ -96,7 +103,7 @@ def test_future_schema_project_is_not_mutated_by_startup_or_archive_import(tmp_p
     (project_dir / "versions").mkdir(parents=True)
     (project_dir / "project.json").write_text(json.dumps({"schema_version": future_version}))
     exchange = project_dir / "versions" / "versions.json"
-    exchange.write_text('{"videos":{}}')
+    exchange.write_text(history)
 
     with pytest.raises(UnsupportedProjectSchemaError) as excinfo:
         migrate_project_dir(project_dir)
@@ -106,7 +113,7 @@ def test_future_schema_project_is_not_mutated_by_startup_or_archive_import(tmp_p
     assert summary.migrated == []
     assert summary.failed == ["future"]
     assert not (project_dir / MIGRATION_FAILURE_FILENAME).exists()
-    assert exchange.read_text() == '{"videos":{}}'
+    assert exchange.read_text() == history
     assert not SQLiteHistory(project_dir).path.exists()
 
     archive = tmp_path / "future.zip"

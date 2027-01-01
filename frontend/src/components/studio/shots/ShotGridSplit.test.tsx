@@ -144,7 +144,7 @@ it.each(["stage", "dialog"])("在 %s 等待图片加载后按预览摘要丢弃�
   expect(await screen.findByText("还没有分镜图")).toBeVisible();
 });
 
-it.each(["请求", "解码"])("预览%s失败后可不带摘要丢弃损坏的联合图", async (failure) => {
+it.each(["请求", "解码"])("预览%s失败后丢弃联合图，仅请求失败时省略摘要", async (failure) => {
   const request = vi.spyOn(apiTransport, "request").mockResolvedValue({ success: true });
   vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
   if (failure === "请求") vi.mocked(API.getGridPreview).mockRejectedValue(new Error("404"));
@@ -153,7 +153,8 @@ it.each(["请求", "解码"])("预览%s失败后可不带摘要丢弃损坏的�
   await screen.findByRole("alert");
   vi.mocked(API.listGrids).mockResolvedValue([]);
   fireEvent.click(screen.getByRole("button", { name: "不采用" }));
-  expect(request).toHaveBeenCalledWith(`/projects/demo/grids/${grid.id}`, { method: "DELETE" });
+  const query = failure === "解码" ? `?expected_sha256=${"a".repeat(64)}` : "";
+  expect(request).toHaveBeenCalledWith(`/projects/demo/grids/${grid.id}${query}`, { method: "DELETE" });
   expect(await screen.findByText("还没有分镜图")).toBeVisible();
 });
 

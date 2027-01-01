@@ -1,5 +1,3 @@
-"""Tests for lib/script/grid/splitter.py."""
-
 import pytest
 from PIL import Image, ImageDraw
 
@@ -36,8 +34,7 @@ class TestSplitGridImage:
     def test_split_with_margin(self):
         grid = Image.new("RGB", (400, 400), color=(128, 128, 128))
         cells = split_grid_image(grid, 2, 2, "16:9", edge_margin=0.02)
-        for cell in cells:
-            assert cell.size[0] < 200
+        assert [cell.size for cell in cells] == [(192, 108)] * 4
 
     @pytest.mark.parametrize("divider", [(255, 255, 255), (0, 0, 0), (255, 0, 127)])
     def test_strips_offset_dividers_and_outer_frame(self, divider):

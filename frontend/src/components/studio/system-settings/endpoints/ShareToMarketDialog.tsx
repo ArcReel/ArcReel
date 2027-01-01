@@ -152,6 +152,7 @@ export function ShareToMarketDialog({
     iconRead.current += 1;
     setReadingIcon(false);
     setIcon(null);
+    setIconError(null);
   };
 
   const submit = async () => {

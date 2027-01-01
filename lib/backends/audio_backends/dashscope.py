@@ -118,8 +118,9 @@ class DashScopeAudioBackend:
     async def synthesize(self, request: AudioSynthesisRequest) -> AudioSynthesisResult:
         self.audio_capabilities().validate_source(request.voice_source, request.speed, request.direction)
         response = await self._request_synthesis(request)
+        audio_url = extract_audio_url(response)
         input_tokens, audio_output_tokens, billed_characters = self._usage(response)
-        await self._download_audio(extract_audio_url(response), request.output_path)
+        await self._download_audio(audio_url, request.output_path)
 
         logger.info("DashScope 语音合成完成: %s", request.output_path)
 
@@ -134,7 +135,7 @@ class DashScopeAudioBackend:
         )
 
     async def _request_synthesis(self, request: AudioSynthesisRequest) -> dict[str, Any]:
-        """提交合成请求（计费段），返回响应体；响应缺 output.audio.url 时在此抛错。"""
+        """提交合成请求（计费段），返回响应体。"""
         payload = {"model": self._model, "input": self._synthesis_input(request)}
         logger.info(
             "调用 %s 语音合成 API model=%s voice=%s language=%s chars=%d body=%s",
@@ -155,9 +156,7 @@ class DashScopeAudioBackend:
                 provider=PROVIDER_DASHSCOPE,
                 include_provider_reason=False,
             )
-            body = resp.json()
-            extract_audio_url(body)
-            return body
+            return resp.json()
 
     async def _download_audio(self, url: str, output_path: Path) -> None:
         """下载合成音频（非计费段），走共用的产物下载预算。

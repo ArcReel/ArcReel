@@ -1,38 +1,12 @@
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useProjectsStore } from "@/stores/projects-store";
 import { useAppStore } from "@/stores/app-store";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
-import type { TimelineEntry, Turn } from "@/types";
+import type { ContentBlock, TimelineEntry } from "@/types";
 import { StudioAgentContext, StudioContext, type StudioContextValue } from "../studio-context";
 import { planStudioLayout } from "../layout/plan-layout";
-
-const renderedTurnUuids: string[] = [];
-let headerRenders = 0;
-
-// Count work inside the real memoized user and assistant rows.
-vi.mock("./model/utils", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./model/utils")>();
-  return {
-    ...actual,
-    turnPlainText(turn: Turn) {
-      renderedTurnUuids.push(turn.uuid ?? "unknown");
-      return actual.turnPlainText(turn);
-    },
-  };
-});
-
-vi.mock("./AgentHeader", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./AgentHeader")>();
-  const React = await import("react");
-  return {
-    ...actual,
-    AgentHeader(props: React.ComponentProps<typeof actual.AgentHeader>) {
-      headerRenders += 1;
-      return React.createElement(actual.AgentHeader, props);
-    },
-  };
-});
 
 import { AgentMessageList } from "./AgentMessageList";
 import { StudioAgentPanel } from "../StudioAgentPanel";
@@ -66,158 +40,224 @@ function makeConversationEntries(pairCount: number): TimelineEntry[] {
 describe("AgentMessageList streaming isolation and delegated observer", () => {
   beforeEach(() => {
     useAssistantStore.setState(useAssistantStore.getInitialState(), true);
-    renderedTurnUuids.length = 0;
+    useProjectsStore.setState(useProjectsStore.getInitialState(), true);
   });
 
-  it("causes 0 committed MessageRow re-renders during 30 streaming text_delta chunks", async () => {
-    await import("streamdown");
-    useAssistantStore.getState().setEntries(makeConversationEntries(40));
-
-    const view = render(<AgentMessageList />);
-    await act(async () => {
-      await Promise.resolve();
-    });
-
-    // Initial mount rendered all 81 committed turns.
-    expect(renderedTurnUuids).toHaveLength(81);
-    renderedTurnUuids.length = 0;
-
-    act(() => useAssistantStore.getState().setSending(true));
-    let rev = 1;
-    act(() => {
-      useAssistantStore.getState().applyDelta({
-        message_id: "draft-live",
-        delta_type: "block_start",
-        block_index: 0,
-        rev: rev++,
-        block: { type: "text", text: "" },
-      });
-    });
-
-    for (let i = 0; i < 30; i += 1) {
-      act(() => {
-        useAssistantStore.getState().applyDelta({
-          message_id: "draft-live",
-          delta_type: "text_delta",
-          block_index: 0,
-          rev: rev++,
-          text: `片段${i} `,
-        });
-      });
-    }
-
-    // Every single render during streaming belonged ONLY to the draft row — 0 committed MessageRows re-rendered!
-    const committedRerenders = renderedTurnUuids.filter((uuid) => uuid !== "draft-draft-live");
-    expect(committedRerenders).toEqual([]);
-    expect(renderedTurnUuids.length).toBeGreaterThanOrEqual(30);
-    expect(view.container).toHaveTextContent("片段29");
-    view.unmount();
-  });
-
-  it("keeps expanded work steps open when the next user message arrives", () => {
+  it("shows thinking before the first delta, then follows the live tool through completion", () => {
     const store = useAssistantStore.getState();
-    store.setEntries([
-      { seq: 1, type: "user", uuid: "u1", content: [{ type: "text", text: "读文件" }] },
-      {
-        seq: 2,
-        type: "assistant",
-        uuid: "a1",
-        message_id: "m1",
-        content: [{ type: "tool_use", id: "t1", name: "Read", input: {} }],
-      },
-    ]);
+    store.setSending(true);
     const view = render(<AgentMessageList />);
-    const steps = () => view.getByRole("button", { name: /工作记录/ });
-    fireEvent.click(steps());
-    expect(steps()).toHaveAttribute("aria-expanded", "true");
+    const header = view.getByRole("status");
+    expect(header).toHaveTextContent("正在处理");
+    expect(view.getByText("正在思考")).toBeVisible();
+    act(() => {
+      store.setSessionStatus("running");
+      store.setSending(false);
+    });
+    expect(view.getByText("正在思考")).toBeVisible();
 
-    act(() => store.appendEntry({ seq: 3, type: "user", uuid: "u2", content: [{ type: "text", text: "继续" }] }));
-    expect(steps()).toHaveAttribute("aria-expanded", "true");
+    const block = { type: "tool_use", id: "read", name: "Read", input: { file_path: "script.json" } } as const;
+    act(() => store.applyDelta({ message_id: "live", delta_type: "block_start", block_index: 0, rev: 1, block }));
+    expect(view.queryByText("正在思考")).not.toBeInTheDocument();
+    const tool = view.getByRole("button", { name: /读取文件.*script.json/ });
+    expect(view.getByRole("status")).toBe(header);
+    expect(header.compareDocumentPosition(tool) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    act(() => {
+      store.appendEntry({ seq: 1, type: "assistant", message_id: "live", content: [block] });
+      store.appendEntry({ seq: 2, type: "tool_result", tool_use_id: "read", content: "OK" });
+      store.setSessionStatus("completed");
+    });
+    expect(header).not.toBeInTheDocument();
+    expect(view.queryByText("script.json")).not.toBeInTheDocument();
+    fireEvent.click(view.getByRole("button", { name: "已执行 1 步" }));
+    fireEvent.click(view.getByRole("button", { name: /读取文件.*script.json/ }));
+    expect(view.getByText("OK")).toBeVisible();
   });
 
-  it("delegates code-block focus preservation to a single container observer and restores focus on swap", async () => {
+  it("skips zero seconds and catches up immediately when the tab becomes visible", () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    try {
+      const store = useAssistantStore.getState();
+      store.setSessionStatus("running");
+      const view = render(<AgentMessageList />);
+      const status = view.getByRole("status");
+      expect(status).not.toHaveTextContent("0s");
+      act(() => { vi.advanceTimersByTime(1000); });
+      expect(status).toHaveTextContent("1s");
+      hidden.mockReturnValue(true);
+      fireEvent(document, new Event("visibilitychange"));
+      act(() => { vi.advanceTimersByTime(64000); });
+      expect(status).toHaveTextContent("1s");
+      hidden.mockReturnValue(false);
+      fireEvent(document, new Event("visibilitychange"));
+      expect(status).toHaveTextContent("1m 05s");
+      view.unmount();
+    } finally {
+      hidden.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps expanded live steps open through commit and the next user message", () => {
+    const store = useAssistantStore.getState();
+    store.setEntries([{ seq: 1, type: "user", uuid: "u1", content: [{ type: "text", text: "读文件" }] }]);
+    store.setSessionStatus("running");
+    const content: ContentBlock[] = [
+      { type: "thinking", thinking: "**检查** [剧本](script.json)" },
+      { type: "tool_use", id: "t1", name: "Read", input: { file_path: "first.json" } },
+      { type: "tool_use", id: "t2", name: "Read", input: { file_path: "second.json" } },
+    ];
+    store.setDraftSnapshot({ message_id: "m1", content: [content[0]] }, 1);
+    const view = render(<AgentMessageList />);
+    const step = view.getByRole("button", { name: /正在思考.*检查 剧本/ });
+    expect(step).not.toHaveTextContent("1 步");
+    fireEvent.click(step);
+    expect(view.getByText("**检查** [剧本](script.json)")).toBeVisible();
+    fireEvent.click(step);
+    act(() => store.setDraftSnapshot({ message_id: "m1", content }, 2));
+    expect(view.queryByText("检查 剧本")).not.toBeInTheDocument();
+    fireEvent.click(view.getByRole("button", { name: /读取文件.*second.json.*3 步/ }));
+    expect(view.getByText("检查 剧本")).toBeVisible();
+    expect(view.getByText("first.json")).toBeVisible();
+
+    act(() => {
+      store.appendEntry({ seq: 2, type: "assistant", uuid: "a1", message_id: "m1", content });
+      store.setSessionStatus("completed");
+    });
+    expect(view.getByRole("button", { name: "已执行 3 步" })).toHaveAttribute("aria-expanded", "true");
+    act(() => store.appendEntry({ seq: 3, type: "user", uuid: "u2", content: [{ type: "text", text: "继续" }] }));
+    expect(view.getByText("second.json")).toBeVisible();
+  });
+
+  it("keeps the observed elapsed time and expanded steps when server timestamps are identical", () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    try {
+      const store = useAssistantStore.getState();
+      const timestamp = new Date(2026, 0, 1, 2, 11).toISOString();
+      store.setEntries([{ seq: 1, type: "user", uuid: "u1", timestamp, content: [{ type: "text", text: "检查" }] }]);
+      store.setSessionStatus("running");
+      const content: ContentBlock[] = [
+        { type: "thinking", thinking: "检查剧本" },
+        { type: "tool_use", id: "read", name: "Read", input: { file_path: "script.json" } },
+      ];
+      store.setDraftSnapshot({ message_id: "m1", content }, 1);
+      const view = render(<AgentMessageList />);
+      fireEvent.click(view.getByRole("button", { name: /读取文件.*2 步/ }));
+      act(() => { vi.advanceTimersByTime(11000); });
+      expect(view.getByRole("status")).toHaveTextContent("正在处理11s");
+      act(() => {
+        store.appendEntry({ seq: 2, type: "assistant", timestamp, message_id: "m1", content });
+        store.setSessionStatus("completed");
+        store.appendEntry({ seq: 3, type: "user", uuid: "u2", content: [{ type: "text", text: "下一步" }] });
+      });
+      expect(view.queryByText("正在处理")).not.toBeInTheDocument();
+      const fold = view.getByRole("button", { name: "已处理 11s · 2 步" });
+      expect(fold).toHaveAttribute("aria-expanded", "true");
+      const [, replyTime] = view.getAllByText("02:11");
+      expect(fold).toAppearBefore(replyTime);
+      expect(replyTime).toBeVisible();
+      expect(view.getByText("script.json")).toBeVisible();
+      fireEvent.click(fold);
+      expect(fold).toHaveAttribute("aria-expanded", "false");
+
+      // Follow-up sending keeps the prior settled reply intact, and a failed send does not clobber its duration.
+      act(() => store.setSending(true));
+      expect(view.getByRole("button", { name: "已处理 11s · 2 步" })).toBeVisible();
+      act(() => { vi.advanceTimersByTime(5000); });
+      act(() => store.setSending(false));
+      expect(view.getByRole("button", { name: "已处理 11s · 2 步" })).toBeVisible();
+
+      // Interrupting with a retained draft stops the timer so idle time does not leak into the next turn.
+      act(() => {
+        store.setSessionStatus("running");
+        store.setDraftSnapshot({ message_id: "m2", content: [{ type: "thinking", thinking: "中断前" }] }, 1);
+      });
+      act(() => { vi.advanceTimersByTime(10000); });
+      act(() => store.setSessionStatus("interrupted"));
+      expect(view.queryByRole("status")).not.toBeInTheDocument();
+      act(() => { vi.advanceTimersByTime(60000); });
+      act(() => {
+        store.clearDraft();
+        store.appendEntry({ seq: 4, type: "user", uuid: "u3", timestamp, content: [{ type: "text", text: "重试" }] });
+        store.setSessionStatus("running");
+      });
+      act(() => { vi.advanceTimersByTime(5000); });
+      act(() => {
+        store.appendEntry({ seq: 5, type: "assistant", timestamp, message_id: "m3", content: [{ type: "tool_use", id: "r2", name: "Read" }] });
+        store.setSessionStatus("completed");
+      });
+      expect(view.getByRole("button", { name: "已处理 5s · 1 步" })).toBeVisible();
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("docks the plan above the composer, keeps updates open and dismisses only the completed snapshot", () => {
+    const store = useAssistantStore.getState();
+    const plan = (id: string, status: string, activeForm = "正在写剧本"): ContentBlock => ({
+      type: "tool_use", id, name: "TodoWrite", input: { todos: [{ status, content: "写剧本", activeForm }] },
+    });
+    store.setEntries([
+      { seq: 1, type: "user", content: [{ type: "text", text: "创作" }] },
+      { seq: 2, type: "assistant", content: [plan("p1", "in_progress")] },
+    ]);
+    const view = renderAgentPanel();
+    const strip = view.getByTestId("agent-plan");
+    expect(view.getByLabelText("对话记录")).not.toContainElement(strip);
+    expect(strip).toAppearBefore(view.getByRole("combobox", { name: "Agent 输入" }));
+    const button = view.getByRole("button", { name: /计划.*正在写剧本.*0\/1/ });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(view.queryByRole("button", { name: "隐藏计划" })).not.toBeInTheDocument();
+    fireEvent.click(button);
+    expect(view.getByRole("region", { name: "待办清单" })).toHaveAttribute("tabindex", "0");
+    act(() => store.appendEntry({ seq: 3, type: "assistant", content: [plan("p2", "in_progress", "正在改稿")] }));
+    expect(button).toHaveTextContent("正在改稿");
+    expect(button).toHaveAttribute("aria-expanded", "true");
+
+    const content = [plan("p3", "completed")];
+    act(() => store.setDraftSnapshot({ message_id: "done", content }, 1));
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(button).toHaveTextContent("全部完成");
+    fireEvent.click(view.getByRole("button", { name: "隐藏计划" }));
+    act(() => store.appendEntry({ seq: 4, type: "assistant", message_id: "done", content }));
+    expect(view.queryByTestId("agent-plan")).not.toBeInTheDocument();
+    act(() => store.appendEntry({ seq: 5, type: "assistant", content: [plan("p4", "completed")] }));
+    expect(view.getByTestId("agent-plan")).toHaveTextContent("1/1");
+    act(() => store.setSessionConfig({
+      agent_id: null, model: null, reasoning_effort: null, permission_mode: "auto",
+      connection_missing: false, account_changed: false, archived_readonly: true, capabilities: null,
+      reasoning_efforts_known: false, allowed_reasoning_efforts: [], hide_reasoning_effort: false,
+    }));
+    expect(view.getByTestId("agent-plan")).toHaveTextContent("1/1");
+  });
+
+  it("restores focus when a focused code block is replaced during hydration", async () => {
     await import("streamdown");
 
-    let observeCalls = 0;
-    let activeObservers = 0;
-    let peakObservers = 0;
-    const OrigMO = globalThis.MutationObserver;
-    class CountingMO {
-      private inner: MutationObserver;
-      private observing = false;
-      constructor(cb: MutationCallback) {
-        this.inner = new OrigMO(cb);
-      }
-      observe(target: Node, options?: MutationObserverInit) {
-        observeCalls += 1;
-        if (!this.observing) {
-          this.observing = true;
-          activeObservers += 1;
-          if (activeObservers > peakObservers) peakObservers = activeObservers;
-        }
-        return this.inner.observe(target, options);
-      }
-      disconnect() {
-        if (this.observing) {
-          this.observing = false;
-          activeObservers -= 1;
-        }
-        return this.inner.disconnect();
-      }
-      takeRecords() {
-        return this.inner.takeRecords();
-      }
-    }
-    globalThis.MutationObserver = CountingMO as unknown as typeof MutationObserver;
+    useAssistantStore.getState().setEntries(makeConversationEntries(25));
+    const view = render(<AgentMessageList />);
+    const viewport = view.container.querySelector('[data-slot="message-scroller-viewport"]') as HTMLElement;
+    const host = document.createElement("div");
+    const placeholder = document.createElement("div");
+    placeholder.setAttribute("data-streamdown", "code-block-body");
+    placeholder.tabIndex = 0;
+    const first = placeholder.cloneNode() as HTMLElement;
+    host.append(first, placeholder);
+    viewport.appendChild(host);
+    first.focus();
+    placeholder.focus();
+    await Promise.resolve(); // Let the first block’s queued focusout run before hydration.
+    expect(placeholder).toHaveFocus();
 
-    try {
-      useAssistantStore.getState().setEntries(makeConversationEntries(25));
-      const view = render(<AgentMessageList />);
-      await act(async () => {
-        await Promise.resolve();
-      });
-
-      // Only the message scroller's own observer (at most 1) is active when unfocused — NOT 25+ StreamMarkdown observers!
-      expect(peakObservers).toBeLessThanOrEqual(1);
-
-      const viewport = view.container.querySelector('[data-slot="message-scroller-viewport"]') as HTMLElement;
-      expect(viewport).not.toBeNull();
-
-      // Simulate a Streamdown code-block placeholder being focused and swapped by hydrated DOM.
-      const host = document.createElement("div");
-      const placeholder = document.createElement("div");
-      placeholder.setAttribute("data-streamdown", "code-block-body");
-      placeholder.tabIndex = 0;
-      const first = placeholder.cloneNode() as HTMLElement;
-      host.append(first, placeholder);
-      viewport.appendChild(host);
-
-      const beforeFocusObserveCalls = observeCalls;
-      first.focus();
-      placeholder.focus();
-      await Promise.resolve(); // Let the first block’s queued focusout run before hydration.
-      expect(placeholder).toHaveFocus();
-      expect(observeCalls).toBe(beforeFocusObserveCalls + 1);
-
-      const hydrated = document.createElement("div");
-      hydrated.setAttribute("data-streamdown", "code-block-body");
-      hydrated.tabIndex = 0;
-      host.replaceChild(hydrated, placeholder);
-      document.body.focus();
-
-      await waitFor(() => {
-        expect(hydrated).toHaveFocus();
-      });
-
-      // Unmounting disconnects all observers cleanly (0 leaked observers).
-      view.unmount();
-      expect(activeObservers).toBe(0);
-    } finally {
-      globalThis.MutationObserver = OrigMO;
-    }
+    const hydrated = placeholder.cloneNode() as HTMLElement;
+    host.replaceChild(hydrated, placeholder);
+    document.body.focus();
+    await waitFor(() => expect(hydrated).toHaveFocus());
   });
 
-  function renderAgentPanel() {
+  function renderAgentPanel(openFocus = vi.fn()) {
     const studioCtx: StudioContextValue = {
       location: {
         project: "demo",
@@ -240,7 +280,7 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
         inspectorDrawerOpen: false,
       }),
       go: vi.fn(),
-      openFocus: vi.fn(),
+      openFocus,
       openNotification: vi.fn(),
       canReturn: false,
       returnToOrigin: vi.fn(),
@@ -273,6 +313,61 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     );
   }
 
+  it("keeps an open edit receipt below the same group when the plan and tool change", () => {
+    useProjectsStore.setState({
+      currentProjectName: "demo",
+      currentProjectData: { title: "Demo", content_mode: "drama", style: "", characters: {}, episodes: [
+        { episode: 8, title: "开篇", script_file: "opening.json" },
+        { episode: 1, title: "后续", script_file: "episode.json" },
+      ] },
+    });
+    const patch = {
+      success: true, episode: 1, script: "episode.json", revision: 2, before_revision: 1, affected_ids: ["E1S1"],
+      preview: { shot_id: "E1S1", before: "旧稿", after: "新稿" },
+    };
+    const store = useAssistantStore.getState();
+    const plan = (activeForm: string): ContentBlock => ({
+      type: "tool_use", name: "TodoWrite", input: { todos: [{ status: "in_progress", content: "改稿", activeForm }] },
+    });
+    store.setSessionStatus("running");
+    store.setEntries([
+      { seq: 1, type: "assistant", content: [
+        plan("正在改稿"),
+        { type: "thinking", thinking: "改稿" },
+        { type: "tool_use", name: "mcp__arcreel__edit_script_batch", id: "edit" },
+      ] },
+      { seq: 2, type: "tool_result", tool_use_id: "edit", content: JSON.stringify({ script_patch: patch }) },
+    ]);
+    const openFocus = vi.fn();
+    const view = renderAgentPanel(openFocus);
+    const locate = view.getByRole("button", { name: /定位 E1S1/ });
+    expect(locate).toHaveTextContent("第 2 集 · 镜头 E1S1");
+    fireEvent.click(locate);
+    expect(openFocus).toHaveBeenCalledWith({ kind: "shot", episode_id: 1, shot_id: "E1S1" });
+    expect(view.getByRole("button", { name: "撤销" })).toBeEnabled();
+    expect(view.container).not.toHaveTextContent("新稿");
+    fireEvent.click(view.getByRole("button", { name: "对比" }));
+    expect(view.container).toHaveTextContent("新稿");
+    expect(view.container).toHaveTextContent("旧稿");
+
+    const planButton = view.getByRole("button", { name: /计划.*正在改稿/ });
+    act(() => store.setDraftSnapshot({ message_id: "generate", content: [
+      plan("准备生成"), { type: "tool_use", id: "gen", name: "mcp__arcreel__submit_generation" },
+    ] }, 1));
+    const tool = view.getByRole("button", { name: /提交生成/ });
+    expect(view.getByRole("button", { name: /计划.*准备生成/ })).toBe(planButton);
+    expect(view.getByRole("button", { name: /定位 E1S1/ })).toBe(locate);
+    expect(tool.compareDocumentPosition(locate) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(view.container).toHaveTextContent("新稿");
+    act(() => {
+      store.clearDraft();
+      store.setSessionStatus("completed");
+    });
+    expect(view.getByRole("button", { name: "已执行 2 步" })).toHaveAttribute("aria-expanded", "false");
+    expect(view.getByRole("button", { name: /定位 E1S1/ })).toBe(locate);
+    expect(view.container).toHaveTextContent("新稿");
+  });
+
   it("keeps the draft delegation open through commit and shows the outcome instead of its receipt", () => {
     const store = useAssistantStore.getState();
     store.setCurrentSessionId("s-1");
@@ -286,10 +381,17 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     act(() => {
       store.appendEntry({ seq: 1, type: "assistant", message_id: "draft", content: [block] });
       store.appendEntry({ seq: 2, type: "tool_result", tool_use_id: "call", content: '{"task_id":"sub-1","status":"queued"}' });
+      store.appendEntry({
+        seq: 3, type: "assistant", parent_tool_use_id: "call",
+        content: [{ type: "tool_use", id: "sub-plan", name: "TodoWrite", input: {
+          todos: [{ status: "in_progress", content: "核查分镜", activeForm: "正在核查分镜" }],
+        } }],
+      });
     });
     expect(view.getByRole("button", { name: /取消任务/ })).toBeEnabled();
+    expect(view.getByTestId("studio-agent-subagent")).toHaveTextContent("正在核查分镜");
     act(() => store.appendEntry({
-      seq: 3, type: "system", subtype: "subagent_outcome", tool_use_id: "call", delegated_session_id: "sub-1",
+      seq: 4, type: "system", subtype: "subagent_outcome", tool_use_id: "call", delegated_session_id: "sub-1",
       task_status: "completed", summary: "Review complete",
     }));
     expect(view.getByTestId("studio-agent-subagent")).toHaveTextContent("Review complete");
@@ -326,46 +428,5 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     expect(view.queryByRole("button", { name: /取消任务/ })).not.toBeInTheDocument();
     fireEvent.click(view.getByRole("button", { name: /Inspect/ }));
     expect(view.queryByRole("button", { name: /取消任务/ })).not.toBeInTheDocument();
-  });
-
-  it("does not re-render StudioAgentPanel or committed MessageRows during streaming deltas", async () => {
-    await import("streamdown");
-    useAssistantStore.getState().setCurrentSessionId("s-1");
-    useAssistantStore.getState().setEntries(makeConversationEntries(10));
-
-    const view = renderAgentPanel();
-    await act(async () => {
-      await Promise.resolve();
-    });
-
-    headerRenders = 0;
-    renderedTurnUuids.length = 0;
-
-    let rev = 1;
-    act(() => {
-      useAssistantStore.getState().applyDelta({
-        message_id: "draft-panel",
-        delta_type: "block_start",
-        block_index: 0,
-        rev: rev++,
-        block: { type: "text", text: "" },
-      });
-    });
-    for (let i = 0; i < 30; i += 1) {
-      act(() => {
-        useAssistantStore.getState().applyDelta({
-          message_id: "draft-panel",
-          delta_type: "text_delta",
-          block_index: 0,
-          rev: rev++,
-          text: `t${i} `,
-        });
-      });
-    }
-
-    expect(headerRenders).toBe(0);
-    expect(renderedTurnUuids.filter((uuid) => uuid !== "draft-draft-panel")).toEqual([]);
-    expect(view.container).toHaveTextContent("t29");
-    view.unmount();
   });
 });

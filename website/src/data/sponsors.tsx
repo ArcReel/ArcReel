@@ -171,9 +171,6 @@ function ModelGoLogo(props: SVGProps<SVGSVGElement>) {
           y2="36.7542"
           gradientUnits="userSpaceOnUse"
         >
-          <stop offset="0.025898" stopColor="#13DA74" />
-          <stop offset="0.163462" stopColor="#13DA74" />
-          <stop offset="0.390141" stopColor="#13DA74" />
           <stop offset="0.612591" stopColor="#13DA74" />
           <stop offset="1" stopColor="#0BC264" />
         </linearGradient>

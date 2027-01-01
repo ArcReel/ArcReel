@@ -13,7 +13,6 @@ from httpx2 import ASGITransport, AsyncClient
 
 from lib.edit_timeline import EditTimelineService, RevisionAuthor
 from lib.edit_timeline.model import AudioClip, TimelineRevision
-from lib.edit_timeline.operations import SetVolume
 from lib.edit_timeline.store import EditTimelineStore
 from lib.final_cut.errors import FinalCutError
 from lib.final_cut.service import FinalCutService
@@ -22,20 +21,11 @@ from lib.project.project_manager import ProjectManager
 from server.http.error_handlers import register_error_handlers
 from server.routers.projects import edit_timelines
 from tests.auth_deps import override_auth
-from tests.factories import install_current_video, make_test_clip
-
-
-def _install(timeline_project: ProjectManager, tmp_path: Path, unit_id: str) -> None:
-    source = tmp_path / "media" / f"{unit_id}.mp4"
-    make_test_clip(source, size="160x90", fps=30, seconds=0.5, tone=True)
-    install_current_video(timeline_project.get_project_path("demo"), "reference_videos", unit_id, source)
-
-
-async def _timeline(timeline_project: ProjectManager) -> str:
-    readout = await EditTimelineService(timeline_project).create_from_script(
-        "demo", episode=1, name="完整版", author=RevisionAuthor(kind="arcreel_agent")
-    )
-    return readout.timeline.id
+from tests.integration.server.routers.projects.timeline_support import (
+    create_timeline_from_script,
+    install_timeline_videos,
+    lower_clip_volume,
+)
 
 
 def _app(service: Any, queue: Any) -> FastAPI:
@@ -77,23 +67,15 @@ async def _authorized(client: AsyncClient, timeline: str, kind: str, **options: 
 async def test_submit_queues_a_render_task_and_status_reads_missing_until_rendered(
     tmp_path: Path, timeline_project: ProjectManager, final_cut_client: AsyncClient, telemetry_events
 ) -> None:
-    _install(timeline_project, tmp_path, "E1U1")
-    _install(timeline_project, tmp_path, "E1U2")
-    timeline_id = await _timeline(timeline_project)
+    install_timeline_videos(timeline_project, tmp_path)
+    timeline_id = await create_timeline_from_script(timeline_project)
     url = f"/api/v1/projects/demo/edit-timelines/{timeline_id}/final-cut"
     clean = {"subtitles": "no_subtitles"}
 
     submitted = await final_cut_client.post(url, json=clean)
     again = await final_cut_client.post(url, json=clean)
     pinned = await final_cut_client.post(url, json={**clean, "revision": 1})
-    await EditTimelineService(timeline_project).edit(
-        "demo",
-        timeline_id,
-        base_revision=1,
-        summary="降低原声音量",
-        operations=[SetVolume(op="set_volume", clip="c1", volume=0.6)],
-        author=RevisionAuthor(kind="arcreel_agent"),
-    )
+    await lower_clip_volume(timeline_project, timeline_id)
     conflicting = await final_cut_client.post(url, json=clean)
     before = await final_cut_client.get(url, params=clean)
 
@@ -140,9 +122,8 @@ async def test_submit_queues_a_render_task_and_status_reads_missing_until_render
 async def test_omitted_options_follow_the_project_and_burn_subtitles_while_narration_needs_tts(
     tmp_path: Path, timeline_project: ProjectManager, final_cut_client: AsyncClient
 ) -> None:
-    _install(timeline_project, tmp_path, "E1U1")
-    _install(timeline_project, tmp_path, "E1U2")
-    timeline_id = await _timeline(timeline_project)
+    install_timeline_videos(timeline_project, tmp_path)
+    timeline_id = await create_timeline_from_script(timeline_project)
     url = f"/api/v1/projects/demo/edit-timelines/{timeline_id}/final-cut"
 
     defaulted = await final_cut_client.post(url)
@@ -159,8 +140,8 @@ async def test_omitted_options_follow_the_project_and_burn_subtitles_while_narra
 async def test_blocking_issues_answer_409_naming_the_units(
     tmp_path: Path, timeline_project: ProjectManager, final_cut_client: AsyncClient
 ) -> None:
-    _install(timeline_project, tmp_path, "E1U1")
-    timeline_id = await _timeline(timeline_project)
+    install_timeline_videos(timeline_project, tmp_path, ("E1U1",))
+    timeline_id = await create_timeline_from_script(timeline_project)
 
     response = await final_cut_client.post(f"/api/v1/projects/demo/edit-timelines/{timeline_id}/final-cut")
 
@@ -209,9 +190,8 @@ async def test_timelines_with_missing_bgm_or_no_clips_are_refused(
 ) -> None:
     from lib.edit_timeline.operations import DeleteClip
 
-    for unit_id in ("E1U1", "E1U2"):
-        _install(timeline_project, tmp_path, unit_id)
-    timeline_id = await _timeline(timeline_project)
+    install_timeline_videos(timeline_project, tmp_path)
+    timeline_id = await create_timeline_from_script(timeline_project)
     if content == "missing_bgm":
         _add_bgm(timeline_project, timeline_id)
     else:
@@ -276,16 +256,9 @@ async def _commit_boards(projects: ProjectManager, timeline: str, revision: int,
 async def test_storyboard_status_and_download_pin_the_actual_revision(
     timeline_project: ProjectManager, final_cut_client: AsyncClient, telemetry_events
 ) -> None:
-    timeline = await _timeline(timeline_project)
+    timeline = await create_timeline_from_script(timeline_project)
     url = f"/api/v1/projects/demo/edit-timelines/{timeline}/storyboards/images"
-    await EditTimelineService(timeline_project).edit(
-        "demo",
-        timeline,
-        base_revision=1,
-        summary="调整音量",
-        operations=[SetVolume(op="set_volume", clip="c1", volume=0.6)],
-        author=RevisionAuthor(kind="arcreel_agent"),
-    )
+    await lower_clip_volume(timeline_project, timeline)
     await _commit_boards(timeline_project, timeline, 2, b"second")
     older = (await final_cut_client.get(url, params={"revision": 1})).json()
     assert older["status"] == "stale"
@@ -308,7 +281,7 @@ async def test_storyboard_status_and_download_pin_the_actual_revision(
 async def test_animatic_status_lists_only_missing_boards(
     timeline_project: ProjectManager, final_cut_client: AsyncClient
 ) -> None:
-    timeline = await _timeline(timeline_project)
+    timeline = await create_timeline_from_script(timeline_project)
     _add_bgm(timeline_project, timeline)
 
     status = await final_cut_client.get(f"/api/v1/projects/demo/edit-timelines/{timeline}/storyboards/animatic")
@@ -319,7 +292,7 @@ async def test_animatic_status_lists_only_missing_boards(
 async def test_storyboard_download_expires_before_first_use(
     timeline_project: ProjectManager, final_cut_client: AsyncClient
 ) -> None:
-    timeline = await _timeline(timeline_project)
+    timeline = await create_timeline_from_script(timeline_project)
     await _commit_boards(timeline_project, timeline, 1, b"first")
     url = f"/api/v1/projects/demo/edit-timelines/{timeline}/storyboards/images/download"
     with time_machine.travel(datetime.now(UTC), tick=False) as clock:
@@ -333,7 +306,7 @@ async def test_storyboard_download_survives_replacement_before_response_opens_fi
 ) -> None:
     from fastapi.responses import FileResponse
 
-    timeline = await _timeline(timeline_project)
+    timeline = await create_timeline_from_script(timeline_project)
     url = f"/api/v1/projects/demo/edit-timelines/{timeline}/storyboards/images/download"
     await _commit_boards(timeline_project, timeline, 1, b"first")
     send_file = FileResponse.__call__
@@ -390,7 +363,7 @@ async def test_tool_copy_and_preflight_preserve_source(timeline_project, kind, m
     from server.services.presentation.timeline_export import ExportTimelineRequest, export_timeline
     from server.services.runtime import CallerContext, ProjectScope, Services, ToolRequest
 
-    original = await _timeline(timeline_project)
+    original = await create_timeline_from_script(timeline_project)
     monkeypatch.setattr(telemetry, "_enabled", True)
     monkeypatch.setattr(telemetry, "_queue", deque())
     scope = ProjectScope("demo", timeline_project.projects_dir)

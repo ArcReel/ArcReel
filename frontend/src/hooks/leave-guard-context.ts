@@ -15,6 +15,7 @@ export interface LeaveGuardOptions {
 export type LeaveAction = () => void | Promise<boolean>;
 
 export interface ConfirmLeaveOptions {
+  to?: string;
   scope?: string;
   saveLabel?: string;
 }

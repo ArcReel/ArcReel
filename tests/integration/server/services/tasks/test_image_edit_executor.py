@@ -54,15 +54,10 @@ class _FakeGenerator:
 
     def ensure_current_tracked(self, resource_type, resource_id, current_file, prompt, **metadata):
         self.tracked.append({"resource_type": resource_type, "resource_id": resource_id, "prompt": prompt})
-        return
 
 
-def _seed_edit_project(
-    tmp_path: Path,
-    *,
-    character_sheet: str = "characters/Alice.png",
-    register_artifacts: bool = True,
-) -> tuple[ProjectManager, Path]:
+def _seed_edit_project(tmp_path: Path) -> tuple[ProjectManager, Path]:
+    character_sheet = "characters/Alice.png"
     script = {
         "episode": 1,
         "content_mode": "narration",
@@ -99,9 +94,8 @@ def _seed_edit_project(
     sb_file = project_path / "storyboards" / "scene_E1S01_first.png"
     sb_file.parent.mkdir(parents=True, exist_ok=True)
     sb_file.write_bytes(b"png")
-    if register_artifacts:
-        register_current_artifact_if_provable(project_path, ArtifactKey.asset_sheet("character", "Alice"))
-        register_current_artifact_if_provable(project_path, ArtifactKey.episode_storyboard(1, "E1S01"))
+    register_current_artifact_if_provable(project_path, ArtifactKey.asset_sheet("character", "Alice"))
+    register_current_artifact_if_provable(project_path, ArtifactKey.episode_storyboard(1, "E1S01"))
     return pm, project_path
 
 
@@ -124,21 +118,26 @@ def _patch_common(monkeypatch, pm: ProjectManager, fake_generator):
     use_generation_context(monkeypatch, _fake_resolve)
 
 
+def _seed_character_sheet(tmp_path: Path, content: bytes) -> tuple[ProjectManager, Path, Path]:
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo", "Anime", "narration")
+    pm.add_character("demo", "Alice", "hero")
+    project_path = pm.get_project_path("demo")
+    current = project_path / "characters" / "Alice.png"
+    current.parent.mkdir(parents=True, exist_ok=True)
+    current.write_bytes(content)
+    pm.update_project_character_sheet("demo", "Alice", "characters/Alice.png")
+    return pm, project_path, current
+
+
 class TestExecuteImageEditTask:
     async def test_active_edit_rejects_same_claim_with_replaced_source_bytes_before_submit(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        pm = ProjectManager(tmp_path / "projects")
-        pm.create_project("demo")
-        pm.create_project_metadata("demo", "Demo", "Anime", "narration")
-        pm.add_character("demo", "Alice", "hero")
-        project_path = pm.get_project_path("demo")
-        current = project_path / "characters" / "Alice.png"
-        current.parent.mkdir(parents=True, exist_ok=True)
-        current.write_bytes(b"selected-image")
-        pm.update_project_character_sheet("demo", "Alice", "characters/Alice.png")
+        pm, project_path, current = _seed_character_sheet(tmp_path, b"selected-image")
         pm.update_project(
             "demo",
             lambda project: project.update(
@@ -157,14 +156,11 @@ class TestExecuteImageEditTask:
             artifact_path="characters/Alice.png",
             basis=ArtifactBasis.build("test/asset-sheet", kind_version=1, inputs={}),
         )
-        provider_reached = False
 
         class _ReplacingGenerator(_FakeGenerator):
             async def generate_image_async(self, **kwargs):
-                nonlocal provider_reached
                 await asyncio.to_thread(current.write_bytes, b"same-basis-replacement")
                 await kwargs["before_submit"]()
-                provider_reached = True
                 raise AssertionError("provider must not receive a replaced formal input")
 
         generator = _ReplacingGenerator()
@@ -173,21 +169,11 @@ class TestExecuteImageEditTask:
         with pytest.raises(ValueError, match="changed since it was selected"):
             await execute_image_edit_task("demo", "Alice", {"resource_type": "character", "prompt": "red hair"})
 
-        assert provider_reached is False
-
     async def test_registration_failure_never_exposes_an_edited_image(self, tmp_path, monkeypatch):
         from lib.artifacts.artifact_activation import register_current_artifact
         from lib.generation.media_generator import task_image_staging_path
 
-        pm = ProjectManager(tmp_path / "projects")
-        pm.create_project("demo")
-        pm.create_project_metadata("demo", "Demo", "Anime", "narration")
-        pm.add_character("demo", "Alice", "hero")
-        project_path = pm.get_project_path("demo")
-        current = project_path / "characters" / "Alice.png"
-        current.parent.mkdir(parents=True, exist_ok=True)
-        current.write_bytes(b"old-image")
-        pm.update_project_character_sheet("demo", "Alice", "characters/Alice.png")
+        pm, project_path, current = _seed_character_sheet(tmp_path, b"old-image")
         register_current_artifact(project_path, ArtifactKey.asset_sheet("character", "Alice"))
         versions = VersionManager(project_path)
 
@@ -234,7 +220,6 @@ class TestExecuteImageEditTask:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         from lib.artifacts.artifact_activation import ArtifactCurrencyResolver, register_current_artifact
-        from lib.artifacts.artifact_manifest import ArtifactKey, ArtifactStatus, ProjectArtifactManifestAdapter
         from lib.artifacts.artifact_version_provenance import parse_image_version_basis
         from lib.artifacts.visual_artifact_provenance import (
             VisualReference,

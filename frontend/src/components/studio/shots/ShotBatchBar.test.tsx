@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { useProjectsStore } from "@/stores/projects-store";
 import { StudioContext, type StudioContextValue } from "../studio-context";
+import { useAssistantStore } from "@/stores/assistant-store";
 import { useTasksStore } from "@/stores/tasks-store";
 import { useStudioStore } from "../studio-store";
 import { shotFacts, useShotsView } from "./episode-shots";
@@ -12,6 +13,7 @@ import { ShotBatchBar } from "./ShotBatchBar";
 
 afterEach(() => {
   vi.restoreAllMocks();
+  useAssistantStore.setState(useAssistantStore.getInitialState(), true);
   useStudioStore.setState(useStudioStore.getInitialState(), true);
   useTasksStore.setState(useTasksStore.getInitialState(), true);
   useShotDrafts.setState({ drafts: {} });
@@ -96,6 +98,7 @@ it("参考生视频也可选旁白，后期配音模式不请求估算或提交"
       narration_delivery: "post_production" },
   });
   const shots = [shotFacts({ unit_id: "A", voiceover: "日出" }, "video_units")];
+  const submit = vi.spyOn(API, "submitGeneration");
   const estimate = vi.spyOn(API, "estimateGeneration").mockResolvedValue({ targets: [], skipped: [], estimated_cost: null, unpriced_count: 0 });
   const context = { location: { project: "demo", episode: 1 } } as StudioContextValue;
   render(<StudioContext.Provider value={context}>
@@ -104,6 +107,7 @@ it("参考生视频也可选旁白，后期配音模式不请求估算或提交"
   fireEvent.click(screen.getByRole("button", { name: "旁白配音" }));
   expect(await screen.findByText("当前项目使用后期配音，无需批量生成")).toBeVisible();
   expect(screen.queryByRole("button", { name: /生成 .* 段旁白/ })).not.toBeInTheDocument();
+  expect(submit).not.toHaveBeenCalled();
   expect(estimate.mock.calls.some(([, req]) => req.action === "narration_audio")).toBe(false);
 });
 
@@ -172,7 +176,8 @@ it("支持样片转正片批量估算、目标分辨率切换与混合跳过原�
       ],
     },
   });
-  const context = { location: { project: "demo", episode: 1 } } as StudioContextValue;
+  const openFocus: StudioContextValue["openFocus"] = vi.fn();
+  const context = { openFocus, location: { project: "demo", episode: 1 } } as StudioContextValue;
   render(
     <StudioContext.Provider value={context}>
       <ShotBatchBar
@@ -182,6 +187,7 @@ it("支持样片转正片批量估算、目标分辨率切换与混合跳过原�
     </StudioContext.Provider>,
   );
 
+  fireEvent.click(screen.getByRole("button", { name: "重新生成" }));
   fireEvent.click(screen.getByRole("button", { name: "样片转正片" }));
   expect(screen.queryByLabelText("生成数量")).not.toBeInTheDocument();
   const user = userEvent.setup();
@@ -209,6 +215,10 @@ it("支持样片转正片批量估算、目标分辨率切换与混合跳过原�
     expect.anything(),
   );
 
+  fireEvent.click(screen.getByRole("button", { name: "交给 Agent" }));
+  expect(useAssistantStore.getState().input).toContain("样片转高清正片");
+  expect(useAssistantStore.getState().input).toContain("4K");
+  expect(useAssistantStore.getState().input).not.toContain("重新生成");
   fireEvent.click(screen.getByRole("button", { name: /1 镜转正片.*8.00/ }));
   expect(submit).toHaveBeenCalledWith("demo", {
     scope: "batch",
@@ -278,7 +288,8 @@ it("图片与视频共用分组跳过列表，批量样片与正片分别报价�
     skipped: ["S03", "S04"].map(unit_id => ({ unit_id, reason: "reuse" })),
     estimated_cost: { CNY: 5 }, unpriced_count: req.draft ? 1 : 0,
   }));
-  const context = { location: { project: "demo", episode: 1 } } as StudioContextValue;
+  const openFocus: StudioContextValue["openFocus"] = vi.fn();
+  const context = { openFocus, location: { project: "demo", episode: 1 } } as StudioContextValue;
   render(<StudioContext.Provider value={context}>
     <ShotBatchBar picked={["S01", "S02", "S03", "S04"]}
       read={{ kind: "scenes", shots: [], status: "ready", file: "episode_1.json", revision: 1 }} />
@@ -292,12 +303,18 @@ it("图片与视频共用分组跳过列表，批量样片与正片分别报价�
   expect(tabs[1]).toHaveAttribute("aria-pressed", "true");
   expect(await screen.findByRole("button", { name: "生成 2 镜正片 · CN¥5.00" })).toBeEnabled();
   expect(estimate).toHaveBeenLastCalledWith("demo", expect.objectContaining({ resolution: "1080p" }), expect.anything());
+  fireEvent.click(screen.getByRole("button", { name: "交给 Agent" }));
+  expect(useAssistantStore.getState().input).toContain("正片");
+  expect(useAssistantStore.getState().input).toContain("1080p");
   await user.click(tabs[0]);
   await user.click(screen.getByRole("combobox", { name: "生成数量" }));
   await user.click(await screen.findByRole("option", { name: "每镜 8 条" }));
   expect(await screen.findByRole("button", { name: "生成 2 镜样片" })).toBeEnabled();
   expect(estimate).toHaveBeenLastCalledWith("demo",
     expect.objectContaining({ draft: true, resolution: "480p", count: 8 }), expect.anything());
+  fireEvent.click(screen.getByRole("button", { name: "交给 Agent" }));
+  expect(useAssistantStore.getState().input).toContain("样片");
+  expect(useAssistantStore.getState().input).toContain("480p");
   expect(screen.getByTestId("shot-batch-summary")).toHaveTextContent("已选 4 镜 · 每镜 8 条");
   await user.click(screen.getByRole("button", { name: "跳过 2 镜" }));
   expect(screen.getByText("已有视频")).toBeVisible();

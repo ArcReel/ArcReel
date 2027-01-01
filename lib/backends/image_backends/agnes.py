@@ -19,7 +19,6 @@ from lib.backends.backend_runtime import (
     submit_post,
     with_artifact_retry,
 )
-from lib.backends.external_image_inputs import UrlImageInputMixin
 from lib.backends.http_status_errors import InvalidProviderResponseError
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
@@ -27,6 +26,7 @@ from lib.backends.image_backends.base import (
     ImageGenerationRequest,
     ImageGenerationResult,
     ImageRequestFacts,
+    StaticImageBackend,
     download_image_to_path,
     per_image_usage,
     write_base64_image,
@@ -72,7 +72,7 @@ def _safe_body_for_log(body: dict) -> dict:
     return view
 
 
-class AgnesImageBackend(UrlImageInputMixin):
+class AgnesImageBackend(StaticImageBackend):
     """Agnes 像素尺寸请求与按短边档位计量（网关仅收内联 data URI，不支持外部图片 URL）。"""
 
     DEFAULT_MODEL = "agnes-image-2.1-flash"
@@ -102,13 +102,6 @@ class AgnesImageBackend(UrlImageInputMixin):
     @property
     def model(self) -> str:
         return self._model
-
-    @property
-    def capabilities(self) -> set[ImageCapability]:
-        return set(self.CHANNEL_CAPABILITIES)
-
-    async def reference_image_limit(self) -> int | None:
-        return self.CHANNEL_REFERENCE_LIMIT
 
     @classmethod
     def _request_size(cls, image_size: str | None, aspect_ratio: str) -> str:

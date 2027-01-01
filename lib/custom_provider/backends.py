@@ -6,12 +6,14 @@
 from collections.abc import Awaitable, Callable
 from copy import copy
 from dataclasses import replace
-from typing import Literal, cast
+from typing import Literal, Self, cast
 
 from arcreel_catalog_core import CatalogEntry, VideoFacts
 from arcreel_market_core.video_backend_contract import (
+    DraftUpgradeableVideoBackend,
     VideoBackend,
     VideoCapabilities,
+    VideoDraftUpgradeRequest,
     VideoGenerationRequest,
     VideoGenerationResult,
 )
@@ -33,6 +35,7 @@ from lib.backends.provider_assets import InferenceCredentialRef, inference_crede
 from lib.backends.text_backends.base import TextBackend, TextCapability, TextGenerationRequest, TextGenerationResult
 from lib.backends.video_backends.metering import with_metering_capabilities
 from lib.backends.video_backends.name_family import catalog_entry_of
+from lib.backends.video_backends.registry import backend_metered_upgrade_usage
 from lib.backends.video_capabilities import effective_video_capabilities, projected_video_capabilities
 from lib.billing.metering import Usage
 from lib.capabilities.kernel import CapabilitySnapshot, RequestConditions
@@ -64,7 +67,35 @@ class CustomTextBackend:
         return await self._delegate.generate(request)
 
 
-class CustomImageBackend:
+class _ImageInputPreferences[Delegate]:
+    """图片和视频通道的输入偏好均由委托实现。重绑时保留包装层的模型及能力信息。"""
+
+    _delegate: Delegate
+
+    def image_input_uses_url(self, slot: str) -> bool:
+        probe = getattr(self._delegate, "image_input_uses_url", None)
+        return bool(probe(slot)) if callable(probe) else False
+
+    def image_input_skips_inline_compression(self, slot: str) -> bool:
+        probe = getattr(self._delegate, "image_input_skips_inline_compression", None)
+        if callable(probe):
+            return bool(probe(slot))
+        return self.image_input_uses_url(slot)
+
+    @property
+    def external_image_session_factory(self) -> object:
+        return getattr(self._delegate, "external_image_session_factory", None)
+
+    def with_prefer_image_url(self, prefer_image_url: bool) -> Self:
+        rebind = getattr(self._delegate, "with_prefer_image_url", None)
+        if not callable(rebind):
+            return self
+        backend = copy(self)
+        backend._delegate = cast(Delegate, rebind(prefer_image_url))
+        return backend
+
+
+class CustomImageBackend(_ImageInputPreferences[ImageBackend]):
     """自定义供应商图片生成后端包装类。
 
     ``capabilities`` 是调用通道声明（被包装 backend 实现了什么）。``model_capabilities`` 是模型事实一侧
@@ -99,7 +130,6 @@ class CustomImageBackend:
     def with_snapshot(self, snapshot: CapabilitySnapshot) -> CustomImageBackend:
         backend = copy(self)
         backend._snapshot = snapshot
-        backend._quality_options = tuple(snapshot.effective.get("qualities", ()))
         return backend
 
     @property
@@ -153,28 +183,6 @@ class CustomImageBackend:
         result = await self._delegate.generate(request)
         return replace(result, usage=with_image_counts(result.usage, len(request.reference_images)))
 
-    def image_input_uses_url(self, slot: str) -> bool:
-        probe = getattr(self._delegate, "image_input_uses_url", None)
-        return bool(probe(slot)) if callable(probe) else False
-
-    def image_input_skips_inline_compression(self, slot: str) -> bool:
-        probe = getattr(self._delegate, "image_input_skips_inline_compression", None)
-        if callable(probe):
-            return bool(probe(slot))
-        return self.image_input_uses_url(slot)
-
-    @property
-    def external_image_session_factory(self) -> object:
-        return getattr(self._delegate, "external_image_session_factory", None)
-
-    def with_prefer_image_url(self, prefer_image_url: bool) -> CustomImageBackend:
-        rebind = getattr(self._delegate, "with_prefer_image_url", None)
-        if not callable(rebind):
-            return self
-        backend = copy(self)
-        backend._delegate = cast("ImageBackend", rebind(prefer_image_url))
-        return backend
-
 
 class CustomAudioBackend:
     """自定义供应商语音合成后端包装类。"""
@@ -206,7 +214,7 @@ class CustomAudioBackend:
         return await self._delegate.synthesize(request)
 
 
-class CustomVideoBackend:
+class CustomVideoBackend(_ImageInputPreferences[VideoBackend]):
     """自定义供应商视频生成后端包装类。
 
     ``video_capabilities`` 可被工厂注入生效能力（系统判定与模型条目两侧求值 ⊕ 用户覆盖），此时不再转发
@@ -266,17 +274,10 @@ class CustomVideoBackend:
 
     def with_endpoint(self, endpoint: str, *, path_overrides: PathOverrides = NO_PATH_OVERRIDES) -> CustomVideoBackend:
         """返回记住构造 endpoint 与路径覆盖的新实例（不就地改写，包装器保持构造后不可变）。"""
-        return CustomVideoBackend(
-            provider_id=self._provider_id,
-            delegate=self._delegate,
-            model=self._model,
-            video_capabilities=self._video_capabilities,
-            capability_overrides=self._capability_overrides,
-            snapshot=self._snapshot,
-            entry_facts=self._entry_facts,
-            endpoint=endpoint,
-            path_overrides=path_overrides,
-        )
+        backend = copy(self)
+        backend._endpoint = endpoint
+        backend._path_overrides = path_overrides
+        return backend
 
     def with_catalog_entry(self, entry: CatalogEntry | None) -> CustomVideoBackend:
         """返回让被包装协议 backend 按 ``entry`` 认定通道能力与素材引用槽位的新实例；协议不按条目认定时原样返回。
@@ -288,44 +289,13 @@ class CustomVideoBackend:
         rebind = getattr(self._delegate, "with_catalog_entry", None)
         if not callable(rebind):
             return self
-        delegate = cast("VideoBackend", rebind(entry))
-        return CustomVideoBackend(
-            provider_id=self._provider_id,
-            delegate=delegate,
-            model=self._model,
-            video_capabilities=self._video_capabilities,
-            capability_overrides=self._capability_overrides,
-            snapshot=self._snapshot,
-            entry_facts=self._entry_facts,
-            endpoint=self._endpoint,
-            path_overrides=self._path_overrides,
-        )
+        backend = copy(self)
+        backend._delegate = cast(VideoBackend, rebind(entry))
+        return backend
 
     @property
     def requires_reference_audio_url(self) -> bool:
         return bool(getattr(self._delegate, "requires_reference_audio_url", False))
-
-    def image_input_uses_url(self, slot: str) -> bool:
-        probe = getattr(self._delegate, "image_input_uses_url", None)
-        return bool(probe(slot)) if callable(probe) else False
-
-    def image_input_skips_inline_compression(self, slot: str) -> bool:
-        probe = getattr(self._delegate, "image_input_skips_inline_compression", None)
-        if callable(probe):
-            return bool(probe(slot))
-        return self.image_input_uses_url(slot)
-
-    @property
-    def external_image_session_factory(self) -> object:
-        return getattr(self._delegate, "external_image_session_factory", None)
-
-    def with_prefer_image_url(self, prefer_image_url: bool) -> CustomVideoBackend:
-        rebind = getattr(self._delegate, "with_prefer_image_url", None)
-        if not callable(rebind):
-            return self
-        backend = copy(self)
-        backend._delegate = cast("VideoBackend", rebind(prefer_image_url))
-        return backend
 
     @property
     def name(self) -> str:
@@ -408,6 +378,24 @@ class CustomVideoBackend:
         if caps is not None and (result is None or caps.resolutions is not None):
             request = with_metering_capabilities(request, caps)
         return custom_video_usage(getattr(self._delegate, "metered_usage", None), model, request, result, entry=entry)
+
+    async def upgrade_draft(self, request: VideoDraftUpgradeRequest) -> VideoGenerationResult:
+        if not callable(getattr(self._delegate, "upgrade_draft", None)):
+            raise NotImplementedError(f"video backend {self.name!r} does not support draft upgrade")
+        if self._endpoint is not None:
+            request = replace(request, execution_endpoint=self._endpoint)
+        return await cast(DraftUpgradeableVideoBackend, self._delegate).upgrade_draft(request)
+
+    def metered_upgrade_usage(
+        self,
+        model: str,
+        request: VideoDraftUpgradeRequest,
+        result: VideoGenerationResult | None = None,
+        *,
+        entry: CatalogEntry | None = None,
+    ) -> Usage:
+        """转正片沿用实际通道的计量口径，包括供应商回报的 token 数。"""
+        return backend_metered_upgrade_usage(self._delegate, request, result)
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
         with replaying_base_url(request.submitted_base_url):

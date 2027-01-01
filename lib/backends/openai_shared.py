@@ -7,16 +7,12 @@ OpenAI 共享工具模块
 - create_openai_client — AsyncOpenAI 客户端工厂
 """
 
-import logging
-
 import httpx2
 from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 
 from lib.backends.transport_layer import TransportLayer, layer_async_client
 from lib.config.url_utils import OFFICIAL_OPENAI_BASE_URL
 from lib.infra.httpx_shared import default_ssl_context
-
-logger = logging.getLogger(__name__)
 
 OPENAI_TRANSPORT_ERRORS: tuple[type[Exception], ...] = ()
 

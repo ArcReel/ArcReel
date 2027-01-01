@@ -272,8 +272,7 @@ async def test_malformed_overflow_context_usage_does_not_fail_completed_session(
         async with asyncio.timeout(5), manager.stream_messages("overflow-usage") as stream:
             await service.meta_store.create("demo", "overflow-usage")
             await service.send_or_create("demo", "hello", session_id="overflow-usage")
-            status_msg = await wait_message(stream, "runtime_status", status="completed")
-            assert status_msg["status"] == "completed"
+            await wait_message(stream, "runtime_status", status="completed")
             assert await manager.get_status("overflow-usage") == "completed"
             assert "overflow-usage" in manager.sessions
     finally:

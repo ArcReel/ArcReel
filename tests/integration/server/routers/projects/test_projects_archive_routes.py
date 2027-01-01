@@ -284,12 +284,13 @@ def test_import_validation_errors_use_request_locale(tmp_path, monkeypatch):
 
     assert default.status_code == english.status_code == 400
     assert default.json()["detail"] == "导入包校验失败"
-    assert any("project.json" in error for error in default.json()["errors"])
+    assert default.json()["errors"] == ["ZIP 中未找到 project.json"]
     assert "diagnostics" in default.json()
 
     payload = english.json()
     assert payload["detail"] == "Import package validation failed"
     assert payload["errors"] == ["No project.json found in the ZIP"]
+    assert "diagnostics" in payload
     assert not _has_cjk(payload)
 
 
@@ -372,7 +373,6 @@ class TestPreparedExportReuseAndCleanup:
                 params={"download_token": tok.json()["download_token"], "scope": "full"},
             )
             assert dl.status_code == 200
-            # Reused the prepared ZIP: export_project_with_diagnostics still called only ONCE.
             assert export_calls == ["full"]
             assert len(store) == 0
             assert not created_zips[0].exists()
@@ -451,7 +451,7 @@ class TestPreparedExportReuseAndCleanup:
 
         project = {"project_name": "demo", "project_identity": (1, 2, None), "scope": "full"}
 
-        # 1. TTL expiry timer unlinks without requiring another request.
+        # TTL expiry timer unlinks without requiring another request.
         import time
 
         store.put("tok-exp", **project, archive_path=z_exp, download_name="a.zip", ttl_seconds=0.05)
@@ -462,7 +462,7 @@ class TestPreparedExportReuseAndCleanup:
         assert not z_exp.exists()
         assert len(store) == 0
 
-        # 2. LRU eviction unlinks oldest file when capacity exceeded.
+        # LRU eviction unlinks oldest file when capacity exceeded.
         store.put("tok-1", **project, archive_path=z1, download_name="1.zip")
         store.put("tok-2", **project, archive_path=z2, download_name="2.zip")
         store.put("tok-3", **project, archive_path=z3, download_name="3.zip")
@@ -470,7 +470,6 @@ class TestPreparedExportReuseAndCleanup:
         assert z2.exists()
         assert z3.exists()
 
-        # 3. Shutdown cleans all remaining temp archives.
         shutdown_prepared_exports()
         assert not z2.exists()
         assert not z3.exists()

@@ -293,7 +293,7 @@ describe("ShotReferencePromptEditor current reference images strip", () => {
     const viewer = await screen.findByRole("dialog", { name: "图 1 · 酒馆" });
     expect(within(viewer).getByRole("img", { name: "图 1 · 酒馆" })).toHaveAttribute(
       "src",
-      "/api/v1/files/proj/scenes/酒馆.png?v=34",
+      "/api/v1/files/proj/scenes/%E9%85%92%E9%A6%86.png?v=34",
     );
   });
 });
@@ -389,8 +389,9 @@ describe("MentionPicker", () => {
       />,
     );
     await user.keyboard("{ArrowDown}{ArrowDown}");
-    await user.keyboard("{Enter}");
-    expect(onSelect).toHaveBeenCalledWith({ type: "scene", name: "酒馆" });
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent("酒馆");
+    await user.keyboard("{ArrowUp}{Enter}");
+    expect(onSelect).toHaveBeenCalledWith({ type: "character", name: "张三" });
   });
 
   it("Shift+Tab does not trigger selection nor preventDefault (keeps a11y focus reversal)", () => {
@@ -439,7 +440,9 @@ it("highlights speech, keeps the source read-only and closes suggestions with Es
   const user = userEvent.setup();
   render(<ControlledCard unit={mkUnit({ text: '<say who="主角">到家了</say>', source_text: "旧城的傍晚" })} />);
   expect(screen.getByTitle("主角")).toHaveTextContent("到家了");
-  expect(screen.getByText("旧城的傍晚").closest("details")).not.toHaveAttribute("open");
+  const source = screen.getByText("旧城的傍晚");
+  expect(source.closest("details")).not.toHaveAttribute("open");
+  expect(source.closest('input, textarea, [contenteditable]:not([contenteditable="false"])')).toBeNull();
   await user.type(screen.getByRole("combobox"), " @");
   await screen.findByRole("listbox");
   await user.keyboard("{Escape}");
@@ -520,4 +523,18 @@ it("degrades pasted say tags to plain text when enableSpeech is false", () => {
   });
   expect(onChange).toHaveBeenLastCalledWith("镜头缓推 你好再见");
   expect(screen.queryByTestId("say-speaker-badge")).not.toBeInTheDocument();
+});
+
+
+it("refreshes the speaker warning when the first asset arrives or changes kind", () => {
+  const props = { value: '<say who="主角">到家了</say>', onChange: vi.fn(), ariaLabel: "视频提示词" };
+  const view = render(<RichPromptEditor {...props} />);
+  const badge = () => screen.getByTestId("say-speaker-badge");
+  expect(badge()).not.toHaveAttribute("data-invalid");
+  view.rerender(<RichPromptEditor {...props} lookup={{ 酒馆: "scene" }} />);
+  expect(badge()).toHaveAttribute("data-invalid", "true");
+  view.rerender(<RichPromptEditor {...props} lookup={{ 主角: "prop" }} />);
+  expect(badge()).toHaveAttribute("data-invalid", "true");
+  view.rerender(<RichPromptEditor {...props} lookup={{ 主角: "character" }} />);
+  expect(badge()).not.toHaveAttribute("data-invalid");
 });

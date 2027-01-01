@@ -45,9 +45,9 @@ class RuntimeDatabaseBinding:
     session_factory: AsyncSessionFactory | None = None
 
     def __post_init__(self) -> None:
-        if self.engine is None and self.session_factory is None:
-            raise ValueError("RuntimeDatabaseBinding requires at least one of engine or session_factory")
-        if self.session_factory is None and self.engine is not None:
+        if self.session_factory is None:
+            if self.engine is None:
+                raise ValueError("RuntimeDatabaseBinding requires at least one of engine or session_factory")
             object.__setattr__(
                 self,
                 "session_factory",

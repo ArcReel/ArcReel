@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { errMsg } from "@/utils/async";
+import { safeLocalStorageGet, safeLocalStorageSet } from "@/utils/storage";
 import { formatRelativeTime, isJustNow } from "@/utils/date-format";
 import type {
   JianyingVersion,
@@ -94,10 +95,10 @@ export function ExportCompositionDialog({
 }: ExportCompositionDialogProps) {
   const { t } = useTranslation("dashboard");
   const [kind, setKind] = useState<RenderKind>("final_cut");
-  const [draftPath, setDraftPath] = useState(() => localStorage.getItem(DRAFT_PATH_STORAGE_KEY) ?? "");
+  const [draftPath, setDraftPath] = useState(() => safeLocalStorageGet(DRAFT_PATH_STORAGE_KEY) ?? "");
   const desktop = getDesktopHost();
   useEffect(() => {
-    if (!open || !desktop?.capabilities.jianyingDirectExport || localStorage.getItem(DRAFT_PATH_STORAGE_KEY)) return;
+    if (!open || !desktop?.capabilities.jianyingDirectExport || safeLocalStorageGet(DRAFT_PATH_STORAGE_KEY)) return;
     let cancelled = false;
     void desktop.export.detectJianyingDraftDir().then(({ path }) => {
       if (!cancelled && path) setDraftPath(current => current || path);
@@ -105,7 +106,7 @@ export function ExportCompositionDialog({
     return () => { cancelled = true; };
   }, [desktop, open]);
   const [jianyingVersion, setJianyingVersion] = useState<JianyingVersion>(() =>
-    localStorage.getItem(JIANYING_VERSION_STORAGE_KEY) === "5" ? "5" : "6",
+    safeLocalStorageGet(JIANYING_VERSION_STORAGE_KEY) === "5" ? "5" : "6",
   );
   const [chosenNarration, setNarration] = useState<TimelineNarration>("with_narration");
   const [burnSubtitles, setBurnSubtitles] = useState(true);
@@ -113,7 +114,7 @@ export function ExportCompositionDialog({
   const narration: TimelineNarration = narrationAvailable ? chosenNarration : "without_narration";
   const subtitles: SubtitleMode = burnSubtitles ? "burned_subtitles" : "no_subtitles";
   const listed = exportIssues(issues, { kind, narration, narrationAvailable, subtitles });
-  const { reason: blockedReason } = useBlockedReason(isBoards(kind) ? listed : issues, narration);
+  const blockedReason = useBlockedReason(isBoards(kind) ? listed : issues, narration);
 
   return (
     <Dialog
@@ -280,8 +281,8 @@ function RenderPanel({
           (current.checkSelection && !await current.checkSelection()) ||
           downloadTarget.current?.artifact !== current.artifact) return failed();
       if (file.kind === "jianying_draft") {
-        localStorage.setItem(DRAFT_PATH_STORAGE_KEY, file.draft_path);
-        localStorage.setItem(JIANYING_VERSION_STORAGE_KEY, file.jianying_version);
+        safeLocalStorageSet(DRAFT_PATH_STORAGE_KEY, file.draft_path);
+        safeLocalStorageSet(JIANYING_VERSION_STORAGE_KEY, file.jianying_version);
       }
       const url = API.getRenderDownloadUrl(projectName, timelineId, file, token.download_token);
       if (direct && desktop && file.kind === "jianying_draft") {

@@ -374,6 +374,18 @@ describe("离开拦截", () => {
       return event;
     };
 
+    it("保存期间改回原值后刷新仍请求确认", async () => {
+      const user = userEvent.setup();
+      const saving = createDeferred<string | void>();
+      renderNotePage(<NoteEditor source="原始备注" save={() => saving.promise} />);
+      await user.type(note(), "，补充");
+      await user.click(screen.getByRole("button", { name: "保存" }));
+      await user.clear(note());
+      await user.type(note(), "原始备注");
+      expect(unload().defaultPrevented).toBe(true);
+      await act(async () => saving.resolve(undefined));
+    });
+
     it("有未保存修改时请求浏览器原生提示，放弃后不再提示", async () => {
       const user = userEvent.setup();
       renderNotePage(<NoteEditor source="原始备注" save={vi.fn<SaveNote>()} />);
@@ -422,6 +434,48 @@ describe("离开拦截", () => {
       await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
       expect(window.location.pathname).toBe("/notes");
       expect(note()).toHaveValue("原始备注，补充");
+    });
+
+    it("拦截前进后继续编辑，再次前进仍可到达原目标并保留其状态", async () => {
+      const user = userEvent.setup();
+      renderInBrowser();
+      act(() => window.history.pushState({ appLinkId: 21 }, "", "/elsewhere"));
+      expect(await screen.findByText("别处的页面")).toBeInTheDocument();
+      await goBack();
+      await user.type(await screen.findByRole("textbox", { name: "备注" }), "，补充");
+
+      await act(() => window.history.forward());
+      await user.click(within(await leaveDialog()).getByRole("button", { name: "继续编辑" }));
+      await waitFor(() => expect(window.location.pathname).toBe("/notes"));
+      expect(note()).toHaveValue("原始备注，补充");
+
+      await act(() => window.history.forward());
+      await user.click(within(await leaveDialog()).getByRole("button", { name: "放弃修改" }));
+      expect(await screen.findByText("别处的页面")).toBeInTheDocument();
+      expect(window.history.state).toMatchObject({ appLinkId: 21 });
+    });
+
+    it("跨多条历史后退时保留中间记录，放行后仍能前进到中间页", async () => {
+      const user = userEvent.setup();
+      const paths = ["/elsewhere", "/middle", "/notes"];
+      vi.stubGlobal("navigation", {
+        get currentEntry() {
+          return { index: paths.indexOf(window.location.pathname) };
+        },
+      });
+      try {
+        renderInBrowser(paths.slice(0, -1));
+        await user.type(note(), "，补充");
+        await act(() => window.history.go(-2));
+        const dialog = await leaveDialog();
+        expect(window.location.pathname).toBe("/notes");
+        await user.click(within(dialog).getByRole("button", { name: "放弃修改" }));
+        expect(await screen.findByText("别处的页面")).toBeInTheDocument();
+        await act(() => window.history.forward());
+        await waitFor(() => expect(window.location.pathname).toBe("/middle"));
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
 
     it("保存在途时把字段改回原值再后退：不放行，等保存落定后再询问", async () => {

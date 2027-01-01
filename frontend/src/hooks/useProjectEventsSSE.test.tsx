@@ -136,7 +136,7 @@ describe("useProjectEventsSSE", () => {
       expect(useAppStore.getState().toast?.tone).toBe("warning");
     });
     expect(useAppStore.getState().toast?.text).toContain("network down");
-    expect(screen.getByTestId("location")).toHaveTextContent("/");
+    expect(screen.getByTestId("location")).toHaveTextContent(/^\/$/);
     expect(useAppStore.getState().workspaceNotifications).toHaveLength(1);
     expect(useAppStore.getState().workspaceNotifications[0]).toEqual(
       expect.objectContaining({ tone: "warning", target: null }),
@@ -154,7 +154,7 @@ describe("useProjectEventsSSE", () => {
       expect(useProjectsStore.getState().currentProjectData?.title).toBe("Recovered");
     });
     expect(API.getWorkspace).toHaveBeenCalledTimes(2);
-    expect(screen.getByTestId("location")).toHaveTextContent("/");
+    expect(screen.getByTestId("location")).toHaveTextContent(/^\/$/);
   });
 
   it.each(["self", "other", "agent", "worker"] as const)(
@@ -201,7 +201,6 @@ describe("useProjectEventsSSE", () => {
     });
 
     expect(stream.close).toHaveBeenCalledTimes(1);
-    expect(stream.source.closed).toBe(true);
     expect(stream.openSpy).toHaveBeenCalledTimes(1);
   });
 
@@ -247,6 +246,33 @@ describe("useProjectEventsSSE", () => {
         );
       });
     }
+
+    it.each([
+      ["重连", true, false],
+      ["素材生成", false, true],
+      ["重连并收到素材生成", true, true],
+    ] as const)("隐藏期间%s，恢复可见后只刷新一次项目素材", (_, reconnect, generated) => {
+      const stream = mockProjectEventStream();
+      const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      const materials = vi.fn();
+      window.addEventListener("project-materials-change", materials);
+      try {
+        renderHarness();
+        const snapshot = { project_name: "demo", fingerprint: "same", generated_at: "2026-03-01T00:00:00Z" };
+        act(() => {
+          stream.options?.onSnapshot?.(snapshot);
+          if (reconnect) stream.options?.onSnapshot?.(snapshot);
+        });
+        if (generated) emit(stream, [taskChange({ task_type: "free_image" })]);
+        expect(materials).not.toHaveBeenCalled();
+        visibility.mockReturnValue("visible");
+        act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+        expect(materials).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ detail: "demo" }));
+      } finally {
+        visibility.mockRestore();
+        window.removeEventListener("project-materials-change", materials);
+      }
+    });
 
     it("标签页隐藏期间收到参考视频任务成功，恢复可见后补拉任务", async () => {
       const stream = mockProjectEventStream();

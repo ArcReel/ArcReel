@@ -14,8 +14,6 @@ interface Dependencies {
   preflight(): PreflightResult;
   spawn(report: (event: BootEvent) => void): RunningSidecar;
   publish(snapshot: BootStatusSnapshot): void;
-  stallMs?: number;
-  schedule?: (callback: () => void, ms: number) => () => void;
 }
 
 function schedule(callback: () => void, ms: number) {
@@ -100,13 +98,13 @@ export class BootStateMachine {
       };
       const arm = () => {
         this.cancelTimer?.();
-        this.cancelTimer = (this.deps.schedule ?? schedule)(() => {
+        this.cancelTimer = schedule(() => {
           if (generation === this.generation)
             fail(
               "Stage stall timeout: " +
                 (this.snapshot.stage ?? this.snapshot.state),
             );
-        }, this.deps.stallMs ?? 90_000);
+        }, 90_000);
       };
       try {
         this.publish("preflighting");

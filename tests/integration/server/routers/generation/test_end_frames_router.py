@@ -29,6 +29,7 @@ from server.services.currency import upload_finalize
 from server.services.project import end_frame as end_frame_service
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import use_project_manager
+from tests.integration.server.routers.upload_support import upload_image_bytes as _img_bytes
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -66,13 +67,6 @@ class _ScriptIOHooks:
             self.real_write(path, script)
 
 
-def _img_bytes(fmt="JPEG", size=(8, 8), color=(255, 0, 0)):
-    image = Image.new("RGB", size, color)
-    buf = BytesIO()
-    image.save(buf, format=fmt)
-    return buf.getvalue()
-
-
 def _seed_project(tmp_path, hooks: _ScriptIOHooks) -> ProjectManager:
     pm = ProjectManager(tmp_path / "projects", script_reader=hooks.reader, script_writer=hooks.writer)
     pm.create_project("demo")
@@ -105,7 +99,6 @@ def _seed_project(tmp_path, hooks: _ScriptIOHooks) -> ProjectManager:
 
 
 def _build_client(pm: ProjectManager, monkeypatch) -> TestClient:
-    """把给定 ProjectManager 接到尾帧路由上，返回可发请求的 TestClient。"""
     use_project_manager(monkeypatch, pm)
 
     app = FastAPI()
@@ -433,7 +426,6 @@ class TestPersistFailureRestoresSnapshot:
         assert resp.status_code == 500
 
         assert _segment(pm)["end_frame_image"] == END_FRAME_REL
-        assert snapshot.exists()
         assert snapshot.read_bytes() == before
 
     @pytest.mark.parametrize(

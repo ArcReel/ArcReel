@@ -22,7 +22,7 @@ from lib.custom_provider.comfyui.inference import BindingState, infer_bindings
 from lib.custom_provider.comfyui.request_builder import MediaInputs, build_workflow
 from lib.custom_provider.endpoint_test import EndpointTestAssets, EndpointTestParameters, preview_comfyui_request
 from lib.custom_provider.endpoints import comfyui_endpoint_spec
-from tests.factories import comfyui_endpoint_definition, comfyui_storyboard_voice_definition
+from tests.factories import comfyui_endpoint_definition, comfyui_storyboard_voice_definition, wav_bytes
 from tests.fakes import MP4_BYTES, captured_provider_job_ids
 from tests.http_capture import capture_http, only_request, request_json
 
@@ -88,25 +88,19 @@ def test_audio_capacity_and_pixel_resolution_are_derived_independently(definitio
 
 
 @pytest.mark.parametrize(
-    "fault",
+    ("fault", "expected", "code"),
     [
-        "unsupported",
-        "overflow",
-        "missing_mapping",
-        "required_audio",
-        "unbound_audio",
-        "reference_video",
+        ("unsupported", VideoCapabilityError, "video_reference_audio_unsupported"),
+        ("overflow", VideoCapabilityError, "video_reference_audio_exceeded"),
+        ("missing_mapping", ComfyuiError, "comfyui_aspect_ratio_unmapped"),
+        ("required_audio", ComfyuiError, "comfyui_reference_audio_invalid"),
+        ("unbound_audio", ComfyuiError, "comfyui_reference_audio_invalid"),
+        ("reference_video", ComfyuiError, "comfyui_reference_audio_invalid"),
     ],
 )
-async def test_invalid_requests_fail_before_any_upload(definition, tmp_path, fault):
-    count = 1
-    expected = ComfyuiError
+async def test_invalid_requests_fail_before_any_upload(definition, tmp_path, fault, expected, code):
     if fault == "unsupported":
         definition["bindings"]["reference_audio"] = []
-        expected = VideoCapabilityError
-    elif fault == "overflow":
-        count = 4
-        expected = VideoCapabilityError
     elif fault == "missing_mapping":
         del definition["bindings"]["aspect_ratio"][0]["values"]["9:16"]
     elif fault == "required_audio":
@@ -115,14 +109,18 @@ async def test_invalid_requests_fail_before_any_upload(definition, tmp_path, fau
         definition["bindings"]["reference_audio"].pop()
     elif fault == "reference_video":
         definition["workflow"]["136"]["inputs"]["ref_videos.ref_video_0"] = ["502", 0]
+    paths = [tmp_path / f"{i}.wav" for i in range(4 if fault == "overflow" else 1)]
+    for path in paths:
+        await asyncio.to_thread(path.write_bytes, wav_bytes(0.1))
     request = VideoGenerationRequest(
         prompt="<Audio 1>",
         output_path=tmp_path / "out.mp4",
         aspect_ratio="9:16",
-        reference_audio_files=[tmp_path / f"{i}.wav" for i in range(count)],
+        reference_audio_files=paths,
     )
-    with capture_http() as router, pytest.raises(expected):
+    with capture_http() as router, pytest.raises(expected) as caught:
         await backend(definition).generate(request)
+    assert caught.value.code == code
     assert not router.calls
 
 

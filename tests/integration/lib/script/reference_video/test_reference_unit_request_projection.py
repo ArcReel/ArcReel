@@ -230,26 +230,14 @@ async def test_projection_requires_confirmation_for_the_current_cross_tier_only(
     projector = ReferenceUnitRequestProjector(_FakeRequestFacts(), _FakeAssets(set()))
     unit = {"unit_id": "E1U1", "text": "空镜：海面翻涌。", "duration_seconds": 6}
 
-    missing = await projector.project_current(
-        project={},
-        script={"video_units": [unit]},
-        unit=unit,
-        resolved_assets=[],
-    )
-    wrong_tier = await projector.project_current(
-        project={},
-        script={"video_units": [unit]},
-        unit=unit,
-        resolved_assets=[],
-        options=ReferenceRequestOptions(confirmed_request_duration_seconds=16),
-    )
-    accepted = await projector.project_current(
-        project={},
-        script={"video_units": [unit]},
-        unit=unit,
-        resolved_assets=[],
-        options=ReferenceRequestOptions(confirmed_request_duration_seconds=8),
-    )
+    async def project_current(**options: ReferenceRequestOptions):
+        return await projector.project_current(
+            project={}, script={"video_units": [unit]}, unit=unit, resolved_assets=[], **options
+        )
+
+    missing = await project_current()
+    wrong_tier = await project_current(options=ReferenceRequestOptions(confirmed_request_duration_seconds=16))
+    accepted = await project_current(options=ReferenceRequestOptions(confirmed_request_duration_seconds=8))
 
     assert [problem.code for problem in missing.blocking_problems] == ["reference_duration_confirmation_required"]
     assert [problem.code for problem in wrong_tier.blocking_problems] == ["reference_duration_confirmation_required"]
@@ -416,9 +404,8 @@ def test_asset_adapter_falls_back_to_all_original_images_without_a_sheet(tmp_pat
     ]
 
 
-def test_unit_reference_declarations_follow_first_mention_order(tmp_path: Path) -> None:
+def test_unit_reference_declarations_follow_first_mention_order() -> None:
     """重复提及去重、保留首现顺序——顺序即执行期参考图编号。"""
-    del tmp_path
     project = {"products": {"手袋": {}}, "scenes": {"大厅": {}}, "characters": {"阿离": {}}}
     unit = {"text": "@[大厅] 内，@[阿离] 拿起 @[手袋]。\n@[阿离] 再看一眼 @[大厅]。"}
 

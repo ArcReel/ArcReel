@@ -35,8 +35,6 @@ def _no_jitter(_low: float, _high: float) -> float:
 
 
 class TestShouldRetry:
-    """should_retry 判断逻辑测试。"""
-
     def test_non_retryable_error_short_circuits_pattern_match(self):
         """NonRetryableError 即使消息文本偶然命中瞬态模式子串，也始终不重试。
 
@@ -124,6 +122,7 @@ class TestBoundClock:
             with bind_clock(clock):
                 entered.set()
                 await release.wait()
+                assert resolve_clock(None) is clock
 
         holder = asyncio.create_task(bound_holder())
         await entered.wait()

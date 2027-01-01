@@ -28,7 +28,7 @@ from lib.artifacts.rendered_artifact import (
 )
 from lib.artifacts.version_manager import VersionManager
 from lib.edit_timeline.errors import EditTimelineError
-from lib.edit_timeline.materials import prepare_images, project_sources, references
+from lib.edit_timeline.materials import prepare_images, project_sources
 from lib.edit_timeline.model import EditTimelineDocument, TimelineRevision
 from lib.edit_timeline.readout import (
     IssueScope,
@@ -36,7 +36,7 @@ from lib.edit_timeline.readout import (
     TimelineIssue,
     project_readout,
 )
-from lib.edit_timeline.sources import EpisodeScriptUnits, load_episode_script_units, load_episode_sources
+from lib.edit_timeline.sources import EpisodeScriptUnits, load_revision_sources
 from lib.edit_timeline.store import EditTimelineStore
 from lib.final_cut.basis import (
     FinalCutInputs,
@@ -202,14 +202,7 @@ class FinalCutService:
         document, target = await asyncio.to_thread(
             lambda: EditTimelineStore(self._projects, project_name).load(timeline_id, revision)
         )
-        script = await asyncio.to_thread(load_episode_script_units, self._projects, project_name, document.episode)
-        sources = await load_episode_sources(
-            self._projects,
-            project_name,
-            script,
-            {clip.unit_id for clip in target.content.clips if clip.unit_id},
-            material_ids={ref.material_id for ref in references(target.content)},
-        )
+        sources = await load_revision_sources(self._projects, project_name, document.episode, target)
         readout = project_readout(document, target, sources)
         applicable = [issue for issue in readout.issues if _applies(issue, variant)]
         blocking = [issue for issue in applicable if issue.severity is IssueSeverity.BLOCKING]
@@ -235,7 +228,7 @@ class FinalCutService:
             duration=readout.duration,
             warnings=tuple(issue for issue in applicable if issue.severity is IssueSeverity.WARNING),
         )
-        return _Checked(document=document, revision=target, script=script, check=check)
+        return _Checked(document=document, revision=target, script=sources.script, check=check)
 
     async def check(
         self,

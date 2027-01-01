@@ -99,6 +99,26 @@ def _client_info_name(ctx: ServerRequestContext[Any, Any]) -> str | None:
     return None
 
 
+def _record_tool_failure(
+    ctx: ServerRequestContext[Any, Any], client_name: str, started: float, exc: Exception | None = None
+) -> None:
+    raw_tool = ctx.params.get("name") if isinstance(ctx.params, Mapping) else None
+    tool_name = raw_tool if isinstance(raw_tool, str) and raw_tool in _DECLARED_REMOTE_TOOLS else None
+    if isinstance(exc, ValidationError) or (isinstance(exc, MCPError) and exc.error.code == INVALID_PARAMS):
+        error_code = "invalid_params"
+    elif tool_name is None:
+        error_code = "unknown_tool"
+    else:
+        error_code = "invalid_params" if exc is None else "unexpected_error"
+    telemetry.record_mcp_tool(
+        tool_name or "__unknown__",
+        ok=False,
+        error_code=error_code,
+        duration_ms=round((time.monotonic() - started) * 1000),
+        client_name=client_name,
+    )
+
+
 def _build_remote_observation_middleware() -> ServerMiddleware[Any]:
     by_token_ua: OrderedDict[tuple[str, str], str] = OrderedDict()
     by_token: OrderedDict[str, str] = OrderedDict()
@@ -143,22 +163,7 @@ def _build_remote_observation_middleware() -> ServerMiddleware[Any]:
             result = await call_next(ctx)
         except Exception as exc:
             if not obs.recorded:
-                raw_tool = ctx.params.get("name") if isinstance(ctx.params, Mapping) else None
-                known = isinstance(raw_tool, str) and raw_tool in _DECLARED_REMOTE_TOOLS
-                tool_name = raw_tool if isinstance(raw_tool, str) and known else "__unknown__"
-                is_invalid_params = isinstance(exc, ValidationError) or (
-                    isinstance(exc, MCPError) and exc.error.code == INVALID_PARAMS
-                )
-                error_code = (
-                    "invalid_params" if is_invalid_params else ("unexpected_error" if known else "unknown_tool")
-                )
-                telemetry.record_mcp_tool(
-                    tool_name,
-                    ok=False,
-                    error_code=error_code,
-                    duration_ms=round((time.monotonic() - started) * 1000),
-                    client_name=resolved,
-                )
+                _record_tool_failure(ctx, resolved, started, exc)
             raise
         finally:
             remote_mcp_call_observation.reset(reset_token)
@@ -172,16 +177,7 @@ def _build_remote_observation_middleware() -> ServerMiddleware[Any]:
                 isinstance(result, Mapping) and result.get("isError") is True
             )
             if is_error:
-                raw_tool = ctx.params.get("name") if isinstance(ctx.params, Mapping) else None
-                known = isinstance(raw_tool, str) and raw_tool in _DECLARED_REMOTE_TOOLS
-                tool_name = raw_tool if isinstance(raw_tool, str) and known else "__unknown__"
-                telemetry.record_mcp_tool(
-                    tool_name,
-                    ok=False,
-                    error_code="invalid_params" if known else "unknown_tool",
-                    duration_ms=round((time.monotonic() - started) * 1000),
-                    client_name=resolved,
-                )
+                _record_tool_failure(ctx, resolved, started)
         return result
 
     return observe

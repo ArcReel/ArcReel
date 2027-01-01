@@ -273,59 +273,38 @@ async def test_grid_planner_rejects_same_group_resolution_mismatch_and_isolates_
 
     monkeypatch.setattr(grid_submission, "resolve_large_grid_allowed", fake_gate)
 
-    async with grid_submission.grid_submission_section("demo") as section:
-        with pytest.raises(GridImageModelMismatch) as exc_info:
-            await grid_submission.plan_grid_submission(
+    async def plan_submission(scene_ids: list[str] | None = None):
+        async with grid_submission.grid_submission_section("demo") as section:
+            return await grid_submission.plan_grid_submission(
                 project=fake_ctx.pm.project_payload,
                 project_path=fake_ctx.project_path,
                 script=fake_ctx.pm.script_payload,
                 script_file="episode_1.json",
                 episode=1,
-                scene_ids=["E1S01", "E1S02"],
+                scene_ids=scene_ids,
                 missing_only=False,
                 section=section,
                 active_grid_tasks=no_active,
                 large_grid_gate=fake_gate,
             )
+
+    with pytest.raises(GridImageModelMismatch) as exc_info:
+        await plan_submission(["E1S01", "E1S02"])
     assert exc_info.value.key == "grid_image_config_mismatch"
 
     _enable_grid(fake_ctx, groups=1, per_group=10)
     for idx, seg in enumerate(fake_ctx.pm.script_payload["segments"]):
         seg["image_resolution"] = "2K" if idx < 9 else "4K"
 
-    async with grid_submission.grid_submission_section("demo") as section:
-        with pytest.raises(GridImageModelMismatch) as exc_9_plus_1:
-            await grid_submission.plan_grid_submission(
-                project=fake_ctx.pm.project_payload,
-                project_path=fake_ctx.project_path,
-                script=fake_ctx.pm.script_payload,
-                script_file="episode_1.json",
-                episode=1,
-                scene_ids=None,
-                missing_only=False,
-                section=section,
-                active_grid_tasks=no_active,
-                large_grid_gate=fake_gate,
-            )
+    with pytest.raises(GridImageModelMismatch) as exc_9_plus_1:
+        await plan_submission()
     assert exc_9_plus_1.value.key == "grid_image_config_mismatch"
 
     _enable_grid(fake_ctx, groups=2, per_group=10)
     for idx, seg in enumerate(fake_ctx.pm.script_payload["segments"]):
         seg["image_resolution"] = "4K" if idx < 10 else "2K"
 
-    async with grid_submission.grid_submission_section("demo") as section:
-        plan = await grid_submission.plan_grid_submission(
-            project=fake_ctx.pm.project_payload,
-            project_path=fake_ctx.project_path,
-            script=fake_ctx.pm.script_payload,
-            script_file="episode_1.json",
-            episode=1,
-            scene_ids=None,
-            missing_only=False,
-            section=section,
-            active_grid_tasks=no_active,
-            large_grid_gate=fake_gate,
-        )
+    plan = await plan_submission()
     chunk_sizes_by_group: dict[int, list[int]] = {}
     for chunk in plan.chunks:
         chunk_sizes_by_group.setdefault(chunk.group_index, []).append(len(chunk.scene_ids))
@@ -388,3 +367,21 @@ async def test_auto_grid_blocks_only_the_oversized_shot(fake_ctx: ToolHarness, m
     assert problem is not None
     assert problem.code == "image_reference_images_exceeded"
     assert (problem.params["count"], problem.params["limit"]) == (5, 4)
+
+
+async def test_grid_capabilities_split_only_the_group_using_references(fake_ctx: ToolHarness, monkeypatch):
+    from server.services.project import orientation
+
+    ids = _enable_grid(fake_ctx, groups=2, per_group=10)
+
+    async def resolution_gate(project, *, bucket="t2i"):
+        return bucket == "t2i"
+
+    monkeypatch.setattr(orientation, "resolve_large_grid_allowed", resolution_gate)
+    result = await run_declared_tool(
+        "get_model_capabilities", fake_ctx, {"media_type": "grid", "episode": 1, "script": "episode_1.json"}
+    )
+    assert result.problem is None
+    chunks = result.value["grid"]["reference_inputs"]
+    assert [chunk["scene_ids"] for chunk in chunks] == [ids[:10], ids[10:19], ids[19:]]
+    assert [chunk["count"] for chunk in chunks] == [0, 1, 1]

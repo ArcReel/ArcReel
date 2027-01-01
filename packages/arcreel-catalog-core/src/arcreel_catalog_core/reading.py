@@ -257,8 +257,8 @@ class CatalogReader:
             self.flag(path, "negative_number", "应为非负的有限数")
         return result
 
-    def items(self, value: object, path: str) -> list[object]:
-        if value is None:
+    def items(self, value: object, path: str, *, required: bool = False) -> list[object]:
+        if value is None and not required:
             return []
         if isinstance(value, list):
             return cast(list[object], value)
@@ -301,22 +301,25 @@ class CatalogReader:
         data = self.obj(raw, "")
         self.known_fields(data, "", _DATA_FIELDS)
         dataset_version = self.dataset_version(data, "")
-        entries = [
-            entry
-            for index, item in enumerate(self.items(data.get("entries"), "entries"))
-            if (entry := self.entry(item, f"entries[{index}]")) is not None
-        ]
         if "entries" not in data:
             self.reject("entries", "missing_field", "缺少条目列表")
+        entries: list[CatalogEntry] = []
+        # 未知媒体类型在实例侧跳过，构建诊断仍要指向未过滤的原始数组。
+        entry_paths: dict[int, str] = {}
+        for index, item in enumerate(self.items(data.get("entries", []), "entries", required=True)):
+            path = f"entries[{index}]"
+            if (entry := self.entry(item, path)) is not None:
+                entries.append(entry)
+                entry_paths[id(entry)] = path
         providers_raw = self.obj(data.get("builtin_providers", {}), "builtin_providers")
         providers = {
             provider_id: self.listing(listing, f"builtin_providers.{provider_id}")
             for provider_id, listing in providers_raw.items()
         }
         result = CatalogData(dataset_version, tuple(entries), providers)
-        self.check_entry_identities(result.entries)
-        self.check_successors(result.entries)
-        self.check_listings(result)
+        self.check_entry_identities(result.entries, entry_paths)
+        self.check_successors(result.entries, entry_paths)
+        self.check_listings(result, entry_paths)
         return result
 
     def dataset_version(self, raw: Mapping[str, object], path: str) -> str:
@@ -729,12 +732,12 @@ class CatalogReader:
             default_agent_protocol=default_agent_protocol,
         )
 
-    def check_entry_identities(self, entries: tuple[CatalogEntry, ...]) -> None:
+    def check_entry_identities(self, entries: tuple[CatalogEntry, ...], entry_paths: Mapping[int, str]) -> None:
         """条目身份唯一；同一媒体类型内，官方模型名与模型别名归一化后只能属于一个条目。"""
         seen: set[EntryKey] = set()
         owners: dict[tuple[str, str], EntryKey] = {}
-        for index, entry in enumerate(entries):
-            path = f"entries[{index}]"
+        for entry in entries:
+            path = entry_paths[id(entry)]
             if entry.key in seen:
                 self.flag(path, "duplicate_entry", f"条目 {entry.key.ref}（{entry.media_type}）重复")
                 continue
@@ -747,19 +750,18 @@ class CatalogReader:
                 if owner != entry.key:
                     self.flag(name_path, "name_conflict", f"「{name}」与条目 {owner.ref} 的名字冲突")
 
-    def check_successors(self, entries: tuple[CatalogEntry, ...]) -> None:
+    def check_successors(self, entries: tuple[CatalogEntry, ...], entry_paths: Mapping[int, str]) -> None:
         """后继模型指向已存在、且媒体类型与原条目相同的条目。只查直接后继，不查后继链。"""
-        for index, entry in enumerate(entries):
+        for entry in entries:
             if entry.successor is None or matching_entries(entries, entry.successor, entry.media_type):
                 continue
-            path = f"entries[{index}].successor"
+            path = _at(entry_paths[id(entry)], "successor")
             if matching_entries(entries, entry.successor, None):
                 self.flag(path, "successor_media_type_mismatch", "后继模型的媒体类型与原条目不同")
             else:
                 self.flag(path, "unknown_successor", "后继模型指向的条目不存在")
 
-    def check_listings(self, data: CatalogData) -> None:
-        entry_indices = {id(entry): index for index, entry in enumerate(data.entries)}
+    def check_listings(self, data: CatalogData, entry_paths: Mapping[int, str]) -> None:
         checked_token_rules: set[int] = set()
         for provider_id, listing in data.builtin_providers.items():
             path = f"builtin_providers.{provider_id}"
@@ -782,9 +784,7 @@ class CatalogReader:
                     and id(entry) not in checked_token_rules
                 ):
                     checked_token_rules.add(id(entry))
-                    self.check_output_token_rules(
-                        entry.price, entry.facts, f"entries[{entry_indices[id(entry)]}].facts"
-                    )
+                    self.check_output_token_rules(entry.price, entry.facts, _at(entry_paths[id(entry)], "facts"))
                 slot = (model.api_model_name, entry.media_type)
                 if slot in listed:
                     self.flag(model_path, "duplicate_provider_model", "同一供应商下 API 模型名与媒体类型重复")

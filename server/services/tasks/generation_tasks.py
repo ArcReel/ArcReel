@@ -79,7 +79,7 @@ from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transacti
 from lib.infra.path_safety import PathTraversalError, try_safe_join
 from lib.infra.thumbnail import extract_video_thumbnail
 from lib.material.formal_objects import formal_commit
-from lib.material.frozen_images import freeze_direct_images_sync, freeze_protection_scope
+from lib.material.frozen_images import freeze_protection_scope
 from lib.project.asset_derivatives import (
     DERIVATIVE_ASSET_TYPES,
     derivative_asset_type_for_task,
@@ -108,16 +108,9 @@ from lib.script.reference_video.execution_checkpoint import (
     ProviderMediaInput,
     StagedProviderMedia,
     StoryboardSubmissionCheckpoint,
-    checkpoint_version_metadata,
-    cleanup_staged_provider_media_async,
-    speaker_audio_inputs,
     stage_provider_media_for_task,
-    staged_frozen_images,
     staged_media_path,
-    staged_source_paths,
 )
-from lib.script.reference_video.prompt_render import resolve_reference_audio_paths
-from lib.script.reference_video.script_preview import derive_utterances, derive_voice_bindings
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
 from lib.script.script_editor import ScriptEditError, resolve_items
 from lib.script.script_models import is_pending_authoring, resolve_content_mode
@@ -149,6 +142,7 @@ from lib.speech.narration_delivery import (
 from lib.speech.speech_artifact_provenance import build_video_duration_basis, with_staged_reference_audio
 from lib.speech.speech_composition import SpeechAdmissionError, admit_script_unit
 from server.services.admission.reference_admission import input_refusal_error
+from server.services.admission.storyboard_voice import storyboard_voice_inputs
 from server.services.assets.voice_samples import sample_source
 from server.services.currency.video_artifact_currency import (
     VideoArtifactCommitter,
@@ -161,6 +155,7 @@ from server.services.tasks.formal_image_commit import (
     FormalImageCommitOutcome,
     FormalImagePlan,
     StagedImageCommit,
+    freeze_claimed_image,
     frozen_generation_input,
     get_aspect_ratio,
     grid_formal_image_callback,
@@ -175,8 +170,9 @@ from server.services.tasks.generation_context import (
     resolve_generation_context,
 )
 from server.services.tasks.image_edit_tasks import execute_image_edit_task
-from server.services.tasks.reference_video_tasks import execute_reference_video_task
+from server.services.tasks.reference_video_tasks import execute_reference_video_task, finalize_reference_video_unit
 from server.services.tasks.render_tasks import execute_render_task
+from server.services.tasks.video_submission import checkpoint_before_submit, cleanup_video_media, video_image_sources
 
 logger = logging.getLogger(__name__)
 
@@ -446,21 +442,8 @@ async def execute_storyboard_task(
     )
     ensure_dispatch_provider(claimed_provider_id, context.image.provider_model.provider_id)
 
-    def _bind_claims(
-        claims: Sequence[ArtifactInputClaim], content_digests: Mapping[str, str]
-    ) -> tuple[ArtifactInputClaim, ...]:
-        return bind_artifact_input_claims_to_content_digests(
-            resolver=inputs.currency_resolver,
-            claims=claims,
-            content_digests=content_digests,
-        )
-
     def _freeze() -> FrozenGenerationInput:
-        return inputs.generation_input.freeze(
-            max_reference_images=context.image.max_reference_images,
-            model=context.image.backend_model,
-            bind_claims=_bind_claims,
-        )
+        return freeze_claimed_image(inputs.generation_input, inputs.currency_resolver, context.image)
 
     artifact_path = f"storyboards/scene_{resource_id}.png"
     async with frozen_generation_input(_freeze, task_id=task_id) as frozen:
@@ -509,16 +492,20 @@ async def execute_storyboard_task(
         )
 
 
-def _resolve_tts_task_items(
-    script: dict[str, Any],
-    *,
-    reference_video_route: bool,
-) -> tuple[list[Any], str, str]:
-    """Resolve TTS units from the generation route fixed at task start."""
-
-    if not reference_video_route:
-        return resolve_items(script)
-    return resolve_items(script, kind="video_units")
+def _resolve_tts_task_item(
+    script: dict[str, Any], resource_id: str, *, reference_video_route: bool
+) -> tuple[dict[str, Any] | None, str]:
+    """按任务启动时确定的路线，在给定的剧本快照里查找配音条目。"""
+    items, id_field, kind = resolve_items(script, kind="video_units" if reference_video_route else None)
+    item = next(
+        (
+            candidate
+            for candidate in items
+            if isinstance(candidate, dict) and str(candidate.get(id_field)) == str(resource_id)
+        ),
+        None,
+    )
+    return item, kind
 
 
 async def execute_tts_task(
@@ -547,28 +534,15 @@ async def execute_tts_task(
                 script_filename=str(script_file),
             )
             episode = script_input.episode
-            items, id_field, kind = _resolve_tts_task_items(
-                script,
-                reference_video_route=reference_video_route,
-            )
-            item = next(
-                (
-                    candidate
-                    for candidate in items
-                    if isinstance(candidate, dict) and str(candidate.get(id_field)) == str(resource_id)
-                ),
-                None,
-            )
+            item, kind = _resolve_tts_task_item(script, resource_id, reference_video_route=reference_video_route)
             if item is None:
                 raise ValueError(f"segment not found: {resource_id}")
             admission = admit_script_unit(kind, item)
             text = canonical_narration_text(admission.preparation)
-            if not admission.allowed:
-                if not text:
-                    raise ValueError(f"segment {resource_id} 无可合成的旁白文本")
-                raise SpeechAdmissionError(admission)
             if not text:
                 raise ValueError(f"segment {resource_id} 无可合成的旁白文本")
+            if not admission.allowed:
+                raise SpeechAdmissionError(admission)
             return (
                 current_project,
                 project_path,
@@ -735,17 +709,8 @@ async def execute_tts_task(
             ) as current_script:
                 if not guarded_project:
                     raise RuntimeError("TTS commit guard did not expose the current project")
-                items, id_field, current_kind = _resolve_tts_task_items(
-                    current_script,
-                    reference_video_route=reference_video_route,
-                )
-                item = next(
-                    (
-                        candidate
-                        for candidate in items
-                        if isinstance(candidate, dict) and str(candidate.get(id_field)) == str(resource_id)
-                    ),
-                    None,
+                item, current_kind = _resolve_tts_task_item(
+                    current_script, resource_id, reference_video_route=reference_video_route
                 )
                 current_basis = None
                 if project_narration_delivery(guarded_project[-1]) == USE_TTS and item is not None:
@@ -819,9 +784,12 @@ async def execute_tts_task(
             (record for record in reversed(records) if record.get("version") == version),
             None,
         )
-        created_at = next(
-            (record.get("created_at") for record in reversed(records) if record.get("version") == version),
-            records[-1].get("created_at") if records else None,
+        created_at = (
+            version_record.get("created_at")
+            if version_record is not None
+            else records[-1].get("created_at")
+            if records
+            else None
         )
     except Exception:
         logger.warning("读取 TTS 版本入库时间失败 resource_id=%s", resource_id, exc_info=True)
@@ -1071,19 +1039,14 @@ async def execute_video_task(
     aspect_ratio = get_aspect_ratio(project, "videos")
     seed = payload.get("seed")
 
-    warnings: list[dict[str, Any]] = []
-    voice_characters = (
-        project.get("characters") if content_mode in ("drama", "ad") and not ctx.video.is_silent else None
+    voice_characters, audio_inputs, warnings = await asyncio.to_thread(
+        storyboard_voice_inputs,
+        project,
+        project_path,
+        content_mode,
+        prompt,
+        VoiceRenderSettings.from_request_facts(request_facts),
     )
-    audio_inputs: tuple[ProviderMediaInput, ...] = ()
-    if voice_characters and request_facts.voice_consistency == "native" and isinstance(prompt, str):
-        audio_paths = await asyncio.to_thread(resolve_reference_audio_paths, project, project_path)
-        utterances, _ = derive_utterances(prompt)
-        bindings = derive_voice_bindings(
-            utterances, voice_characters, VoiceRenderSettings.from_request_facts(request_facts, audio_ready=audio_paths)
-        )
-        warnings.extend(bindings.warnings)
-        audio_inputs = speaker_audio_inputs(bindings.audio_speakers, audio_paths)
     provider_audio = {entry.logical_name: entry.path for entry in audio_inputs}
 
     def _visual_basis_digest_for(
@@ -1109,11 +1072,6 @@ async def execute_video_task(
             voice_characters=voice_characters,
             reference_audio=provider_audio,
         ).digest
-
-    def _current_visual_basis_digest() -> str:
-        return _visual_basis_digest_for(storyboard_file, end_image)
-
-    visual_basis_digest = await asyncio.to_thread(_current_visual_basis_digest)
 
     prompt_text = render_storyboard_video_prompt(
         prompt,
@@ -1151,7 +1109,9 @@ async def execute_video_task(
 
     checkpoint_hook: Callable[[], Awaitable[Mapping[str, object] | None]] | None = _admit_before_submit
     staged_media: tuple[StagedProviderMedia, ...] = ()
-    if task_id is not None:
+    if task_id is None:
+        visual_basis_digest = await asyncio.to_thread(_visual_basis_digest_for, storyboard_file, end_image)
+    else:
         assert request_components is not None
         artifact_speech_preparation = admit_script_unit(script_kind, item).preparation
         artifact_duration_basis = build_video_duration_basis(duration_seconds)
@@ -1291,21 +1251,16 @@ async def execute_video_task(
                     reference_audio_targets=None,
                 )
 
-            async def _checkpoint_before_submit() -> Mapping[str, object]:
-                await asyncio.to_thread(assert_current_artifact_input_claims_usable, project_path, formal_input_claims)
-                checkpoint = await asyncio.to_thread(_build_checkpoint)
-                await get_generation_queue().persist_execution_checkpoint(
-                    checkpoint, project=project, request_basis=request_components.compose().digest
-                )
-                return checkpoint_version_metadata(checkpoint)
-
-            checkpoint_hook = _checkpoint_before_submit
-        except BaseException:
-            await cleanup_staged_provider_media_async(
+            checkpoint_hook = partial(
+                checkpoint_before_submit,
                 project_path,
-                task_id,
-                release_remote=any(media.storage is not None for media in staged_media),
+                project,
+                formal_input_claims,
+                request_components,
+                _build_checkpoint,
             )
+        except BaseException:
+            await cleanup_video_media(project_path, task_id, staged_media)
             raise
 
     artifact_committer = (
@@ -1323,13 +1278,16 @@ async def execute_video_task(
     )
     try:
         await asyncio.to_thread(assert_current_artifact_input_claims_usable, project_path, formal_input_claims)
-        if task_id is not None:
+        direct_paths = [provider_start_image]
+        if provider_end_image is not None:
+            direct_paths.append(provider_end_image)
+        async with video_image_sources(project_path, task_id, staged_media, direct_paths) as (sources, frozen_images):
             _output_path, version, _, video_uri = await generator.generate_video_async(
                 prompt=prompt_text,
                 resource_type="videos",
                 resource_id=resource_id,
-                reference_sources=staged_source_paths(project_path, staged_media),
-                frozen_images=staged_frozen_images(project_path, staged_media),
+                reference_sources=sources,
+                frozen_images=frozen_images,
                 start_image=provider_start_image,
                 reference_audio_files=list(provider_audio.values()) or None,
                 end_image=provider_end_image,
@@ -1338,7 +1296,7 @@ async def execute_video_task(
                 resolution=resolution,
                 task_id=task_id,
                 before_submit=checkpoint_hook,
-                formal_output=True,
+                formal_output=task_id is not None,
                 before_formal_commit=artifact_committer.prepare_selection if artifact_committer is not None else None,
                 commit_formal_output=artifact_committer,
                 seed=seed,
@@ -1351,39 +1309,6 @@ async def execute_video_task(
                 poll_timeout_seconds=poll_timeout_seconds,
                 warnings=warnings,
             )
-        else:
-            async with freeze_protection_scope():
-                direct_paths = [provider_start_image]
-                if provider_end_image is not None:
-                    direct_paths.append(provider_end_image)
-                direct_descriptors = await run_sync_transaction(freeze_direct_images_sync, direct_paths)
-                _output_path, version, _, video_uri = await generator.generate_video_async(
-                    prompt=prompt_text,
-                    resource_type="videos",
-                    resource_id=resource_id,
-                    reference_sources={str(path): path for path in direct_descriptors},
-                    frozen_images=direct_descriptors,
-                    start_image=provider_start_image,
-                    reference_audio_files=list(provider_audio.values()) or None,
-                    end_image=provider_end_image,
-                    aspect_ratio=aspect_ratio,
-                    duration_seconds=duration_seconds,
-                    resolution=resolution,
-                    task_id=None,
-                    before_submit=checkpoint_hook,
-                    formal_output=False,
-                    before_formal_commit=None,
-                    commit_formal_output=None,
-                    seed=seed,
-                    service_tier=service_tier,
-                    visual_basis_digest=visual_basis_digest,
-                    billed_audio=request_facts.generate_audio,
-                    generate_audio=requested_generate_audio,
-                    draft=draft_requested,
-                    draft_binding=ctx.video.draft_binding,
-                    poll_timeout_seconds=poll_timeout_seconds,
-                    warnings=warnings,
-                )
 
         async def _finalize() -> dict[str, Any]:
             return await finalize_video_task(
@@ -1411,11 +1336,45 @@ async def execute_video_task(
         if artifact_committer is not None:
             await artifact_committer.release_admission_guard()
         if task_id is not None:
-            await cleanup_staged_provider_media_async(
-                project_path,
-                task_id,
-                release_remote=any(media.storage is not None for media in staged_media),
-            )
+            await cleanup_video_media(project_path, task_id, staged_media)
+
+
+async def finalize_selected_video(
+    *,
+    resource_type: str,
+    project_name: str,
+    script_file: str,
+    project_path: Path,
+    resource_id: str,
+    output_path: Path,
+    version: int,
+    video_uri: str | None,
+    generator: Any,
+    warnings: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """续跑与样片转正片按已选资源类型回写对应剧本。"""
+    if resource_type == "reference_videos":
+        return await finalize_reference_video_unit(
+            project_name=project_name,
+            script_file=script_file,
+            project_path=project_path,
+            resource_id=resource_id,
+            output_path=output_path,
+            version=version,
+            video_uri=video_uri,
+            versions=generator.versions,
+            warnings=warnings,
+        )
+    return await finalize_video_task(
+        project_name=project_name,
+        script_file=script_file,
+        project_path=project_path,
+        resource_id=resource_id,
+        version=version,
+        video_uri=video_uri,
+        generator=generator,
+        warnings=warnings,
+    )
 
 
 async def finalize_video_task(
@@ -1435,38 +1394,23 @@ async def finalize_video_task(
     列表会让每一版都多出一个永远为空的形状。
     """
 
-    def _update_video_metadata():
-        get_project_manager().update_scene_asset(
-            project_name=project_name,
-            script_filename=script_file,
-            scene_id=resource_id,
-            asset_type="video_clip",
-            asset_path=f"videos/scene_{resource_id}.mp4",
-        )
-        if video_uri:
-            get_project_manager().update_scene_asset(
-                project_name=project_name,
-                script_filename=script_file,
-                scene_id=resource_id,
-                asset_type="video_uri",
-                asset_path=video_uri,
-            )
-
-    await run_noninterruptible_sync(_update_video_metadata)
-
-    video_file = project_path / f"videos/scene_{resource_id}.mp4"
-    thumbnail_file = project_path / f"thumbnails/scene_{resource_id}.jpg"
-    if await extract_video_thumbnail(video_file, thumbnail_file):
-        await run_noninterruptible_sync(
-            get_project_manager().update_scene_asset,
-            project_name=project_name,
-            script_filename=script_file,
-            scene_id=resource_id,
-            asset_type="video_thumbnail",
-            asset_path=f"thumbnails/scene_{resource_id}.jpg",
-        )
-    else:
+    video_rel = f"videos/scene_{resource_id}.mp4"
+    thumb_rel = f"thumbnails/scene_{resource_id}.jpg"
+    thumbnail_file = project_path / thumb_rel
+    has_thumbnail = await extract_video_thumbnail(project_path / video_rel, thumbnail_file)
+    if not has_thumbnail:
         await run_noninterruptible_sync(thumbnail_file.unlink, missing_ok=True)
+
+    await run_noninterruptible_sync(
+        get_project_manager().batch_update_scene_assets,
+        project_name=project_name,
+        script_filename=script_file,
+        updates=[
+            (resource_id, "video_clip", video_rel),
+            (resource_id, "video_uri", video_uri or None),
+            (resource_id, "video_thumbnail", thumb_rel if has_thumbnail else None),
+        ],
+    )
 
     created_at = await run_noninterruptible_sync(
         lambda: generator.versions.get_versions("videos", resource_id)["versions"][-1]["created_at"]

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { API, ApiRequestError } from "@/api";
 import { useAppStore } from "@/stores/app-store";
 import type { DurationExclusionReason, VideoCapabilities, VideoDraftCapabilities, VoiceConsistencyTier } from "@/types";
@@ -105,7 +105,6 @@ export function useModelCapabilities({
 }: ModelCapabilitiesInput): ModelCapabilities {
   const revision = useAppStore((s) => s.capabilitiesRevision);
   const [result, setResult] = useState<CapabilitiesResult | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
 
   const active = enabled && (Boolean(projectName || videoBackend));
   const key = active ? JSON.stringify([projectName ?? null, videoBackend ?? ""]) : null;
@@ -116,13 +115,8 @@ export function useModelCapabilities({
   ]);
 
   useEffect(() => {
-    abortRef.current?.abort();
-    if (key === null) {
-      abortRef.current = null;
-      return;
-    }
+    if (key === null) return;
     const controller = new AbortController();
-    abortRef.current = controller;
     const { signal } = controller;
     const query = {
       signal,

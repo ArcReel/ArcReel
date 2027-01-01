@@ -35,12 +35,12 @@ from server.agent_runtime.delegation_targets import (
 )
 from server.agent_runtime.driver import (
     DriverRegistry,
-    EngineError,
     EngineSessionSpec,
 )
 from server.agent_runtime.event_log import (
     SdkMessageNormalizer,
 )
+from server.agent_runtime.result_status import resolve_result_status
 from server.agent_runtime.session_models import (
     agent_model_call,
     build_process_env_overrides,
@@ -134,7 +134,7 @@ class DriverDelegatedSessionRunner:
         final_texts: list[str] = []
         result_text: str | None = None
         result_seen = False
-        is_error = False
+        status = CallStatus.FAILED
 
         try:
             await handle.start()
@@ -184,8 +184,11 @@ class DriverDelegatedSessionRunner:
                 elif msg_type == "result":
                     result_seen = True
                     result_model_usage = frame.get("model_usage")
-                    if frame.get("is_error"):
-                        is_error = True
+                    terminal = resolve_result_status(frame)
+                    if terminal == "interrupted":
+                        status = CallStatus.CANCELLED
+                    elif terminal == "completed":
+                        status = CallStatus.SUCCESS
                     raw_res = frame.get("result")
                     if isinstance(raw_res, str) and raw_res.strip():
                         result_text = raw_res.strip()
@@ -206,13 +209,12 @@ class DriverDelegatedSessionRunner:
                         )
             try:
                 await handle.close(interrupt_first=not result_seen)
-            except EngineError, OSError, TimeoutError, RuntimeError:
+            except OSError, RuntimeError:
                 logger.debug(
                     "delegated child handle close failed delegated_session_id=%s",
                     spec.delegated_session_id,
                     exc_info=True,
                 )
-            status = CallStatus.FAILED if is_error or not result_seen else CallStatus.SUCCESS
             await self._record_child_usage(spec, runtime_source, usage_meter, result_model_usage, status)
 
         summary = result_text or (final_texts[-1] if final_texts else "")
@@ -222,7 +224,9 @@ class DriverDelegatedSessionRunner:
                 summary="\n".join(final_texts) or "Delegated child session ended before its result",
                 error="Delegated child session ended before its result",
             )
-        if is_error:
+        if status == CallStatus.CANCELLED:
+            return DelegatedExecutionOutcome(status="interrupted", summary=summary)
+        if status == CallStatus.FAILED:
             return DelegatedExecutionOutcome(
                 status="failed",
                 summary=summary or "Delegated child session failed",

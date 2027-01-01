@@ -37,9 +37,7 @@ function versionSuffix(raw: string): string | null {
   return raw.match(VERSION_SUFFIX)?.[0] ?? null;
 }
 
-function hasVersionPrefixConflict(raw: string, request: EndpointRequest, override: string | undefined): boolean {
-  const suffix = versionSuffix(raw);
-  if (!suffix) return false;
+function hasVersionPrefixConflict(raw: string, suffix: string, request: EndpointRequest, override: string | undefined): boolean {
   if (override !== undefined) return true;
   if (request.base_url_rule === "ensure_api_v3" || request.base_url_rule === "ensure_ent_v2") return true;
   const { base } = normalizedBase(raw, request);
@@ -62,7 +60,7 @@ export function RequestAddresses({ requests, baseUrl, modelId, overrides, onChan
   const showPath = (path: string) => (modelId ? path.replace(MODEL_PLACEHOLDER, modelId) : path);
   const showVersionHint =
     trailingVersion !== null &&
-    (editingRequest !== null || requests.some((request) => hasVersionPrefixConflict(raw, request, overrides?.[request.name])));
+    (editingRequest !== null || requests.some((request) => hasVersionPrefixConflict(raw, trailingVersion, request, overrides?.[request.name])));
 
   const commit = (request: EndpointRequest, draft: string) => {
     const trimmed = draft.trim();

@@ -2,12 +2,21 @@
 
 import io
 import zipfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from pathlib import Path
 
 from arcreel_market_core.market.address import source_identity
 from arcreel_market_core.market.index import SkillIndexEntry
-from lib.agent.skill_files import Skill, checked_path, project_skills_dir, read_folder, read_lock, valid_name
+from lib.agent.skill_files import (
+    Skill,
+    SkillLockEntry,
+    checked_path,
+    project_skills_dir,
+    read_folder,
+    read_lock,
+    valid_name,
+)
 from lib.agent.skill_manager import SkillManager
 
 from .entries import SourcedEntry
@@ -29,6 +38,19 @@ def skill_entries(entries: Iterable[SourcedEntry]) -> dict[tuple[str, str], Skil
     }
 
 
+def _installed_skills(root: Path) -> Iterator[tuple[str, SkillLockEntry, Path]]:
+    """A stale or unsafe lock entry must not hide its siblings."""
+    for name, record in read_lock(root)["skills"].items():
+        if record.get("sourceType") != "market" or name != record.get("slug") or not valid_name(name):
+            continue
+        try:
+            manifest = checked_path(root, name, "SKILL.md")
+            if manifest.is_file():
+                yield name, record, manifest.parent
+        except ValueError, OSError:
+            continue
+
+
 def installed_scopes(manager: SkillManager) -> dict[tuple[str, str], set[str]]:
     """Read each lock once. Only the current destination needs a full content hash."""
     scopes: dict[tuple[str, str], set[str]] = {}
@@ -43,12 +65,9 @@ def installed_scopes(manager: SkillManager) -> dict[tuple[str, str], set[str]]:
             continue
     for root, scope in roots.items():
         try:
-            for name, record in read_lock(root)["skills"].items():
-                if record.get("sourceType") != "market" or name != record.get("slug") or not valid_name(name):
-                    continue
-                if checked_path(root, name, "SKILL.md").is_file():
-                    identity = source_identity(record.get("source", "")), name
-                    scopes.setdefault(identity, set()).add(scope)
+            for name, record, _folder in _installed_skills(root):
+                identity = source_identity(record.get("source", "")), name
+                scopes.setdefault(identity, set()).add(scope)
         except ValueError, OSError:
             continue
     return scopes
@@ -60,12 +79,7 @@ def skill_installations(
     root = manager.root
     available = skill_entries(entries)
     installations = {}
-    for name, record in read_lock(root)["skills"].items():
-        if record.get("sourceType") != "market" or not valid_name(name) or name != record.get("slug"):
-            continue
-        folder = checked_path(root, name)
-        if not folder.is_dir():
-            continue
+    for name, record, folder in _installed_skills(root):
         identity = (source_identity(record.get("source", "")), name)
         version = record.get("skillVersion", "")
         try:

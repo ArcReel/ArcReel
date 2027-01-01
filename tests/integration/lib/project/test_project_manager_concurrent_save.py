@@ -7,7 +7,6 @@
 import asyncio
 import json
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
@@ -248,36 +247,53 @@ class TestSaveScriptConcurrency:
         pm = ProjectManager(tmp_path)
         name = "proj-rw"
         _seed_project(pm, name)
-        pm.save_script(name, _make_script(1, payload_size=60), "episode_1.json")
+
+        def snapshot(size: int) -> dict:
+            return _make_script(1, payload_size=size) | {"title": f"snapshot-{size}"}
+
+        expected = {f"snapshot-{size}": snapshot(size)["segments"] for size in range(40, 70)}
+        pm.save_script(name, snapshot(60), "episode_1.json")
 
         stop = threading.Event()
         errors: list[Exception] = []
+        writes = 0
+        reads = [0, 0]
 
         def _writer() -> None:
-            i = 0
-            while not stop.is_set():
-                i += 1
-                try:
-                    pm.save_script(name, _make_script(1, payload_size=40 + (i % 30)), "episode_1.json")
-                except Exception as e:
-                    errors.append(e)
+            nonlocal writes
+            try:
+                while writes < 30 and not stop.is_set():
+                    pm.save_script(name, snapshot(40 + writes), "episode_1.json")
+                    writes += 1
+            except Exception as e:
+                errors.append(e)
+            finally:
+                stop.set()
 
-        def _reader() -> None:
-            while not stop.is_set():
-                try:
-                    pm.load_script(name, "episode_1.json")
-                except Exception as e:
-                    errors.append(e)
+        def _reader(index: int) -> None:
+            try:
+                while not stop.is_set():
+                    script = pm.load_script(name, "episode_1.json")
+                    assert script["episode"] == 1
+                    assert script["segments"] == expected[script["title"]]
+                    reads[index] += 1
+            except Exception as e:
+                errors.append(e)
+                stop.set()
 
-        threads = [threading.Thread(target=_writer), threading.Thread(target=_reader), threading.Thread(target=_reader)]
-        for t in threads:
-            t.start()
-        time.sleep(0.8)
+        readers = [threading.Thread(target=_reader, args=(i,)) for i in range(2)]
+        writer = threading.Thread(target=_writer)
+        for thread in [*readers, writer]:
+            thread.start()
+        writer.join(timeout=10)
         stop.set()
-        for t in threads:
-            t.join(timeout=5)
+        for thread in readers:
+            thread.join(timeout=5)
 
+        assert not any(thread.is_alive() for thread in [*readers, writer])
         assert errors == [], f"并发读写中出现异常：{errors[:3]}"
+        assert writes == 30
+        assert all(reads), reads
 
 
 class TestLockPathAliasing:
@@ -296,6 +312,13 @@ class TestLockPathAliasing:
                 hidden = [p for p in scripts_dir.iterdir() if p.name.startswith(".") and p.name.endswith(".lock")]
                 assert len(hidden) == 1, f"期望唯一锁文件，实际 {[p.name for p in hidden]}"
                 lock_paths.add(hidden[0].resolve())
+                with (
+                    pytest.raises(portalocker.AlreadyLocked),
+                    portalocker.Lock(
+                        scripts_dir / ".episode_1.json.lock", timeout=0, flags=portalocker.LOCK_EX | portalocker.LOCK_NB
+                    ),
+                ):
+                    pytest.fail(f"{alias} 未持有规范路径的剧本锁")
 
         assert len(lock_paths) == 1, f"别名应共享同一锁文件，实际产生 {lock_paths}"
         project_dir = pm.get_project_path(name)

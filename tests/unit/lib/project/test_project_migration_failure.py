@@ -59,3 +59,11 @@ def test_legacy_verdict_with_absolute_paths_is_read_project_relative(tmp_path: P
     assert record.reason == expected
     assert record.details[0].file == "scripts/episode_1.json"
     assert record.details[0].violation == expected
+
+
+def test_non_utf8_verdict_still_blocks_migration(tmp_path: Path) -> None:
+    migration_failure_path(tmp_path).write_bytes(b"\xff")
+    record = load_migration_failure(tmp_path)
+    assert record is not None
+    assert record.schema_version == -1
+    assert record.details[0].file == migration_failure_path(tmp_path).name

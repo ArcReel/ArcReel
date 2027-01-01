@@ -198,11 +198,6 @@ def _join(previous: PlannedClip, following: PlannedClip, profile: OutputProfile)
     )
 
 
-def _overlaps(planned: PlannedClip) -> bool:
-    transition = planned.clip.transition_to_next
-    return transition is not None and transition_preset(transition.type).overlaps
-
-
 def plan_render(clips: Sequence[PlacedClip], profile: OutputProfile) -> RenderPlan:
     """把片段首尾相接地排到帧网格上，展开转场，再按硬切边界分段；不足半帧的片段不进入成片。
 
@@ -217,11 +212,12 @@ def plan_render(clips: Sequence[PlacedClip], profile: OutputProfile) -> RenderPl
     for index, item in enumerate(planned):
         current.append(item)
         transition = item.clip.transition_to_next
-        if transition is not None and _overlaps(item) and index + 1 < len(planned):
+        preset = transition_preset(transition.type) if transition is not None else None
+        if preset is not None and preset.overlaps and index + 1 < len(planned):
             before, after = _window_frames(item.clip, profile)
             crossfades.append(
                 Crossfade(
-                    effect=transition_preset(transition.type).xfade,
+                    effect=preset.xfade,
                     offset_frames=item.end_frame - before - current[0].start_frame,
                     frames=before + after,
                 )

@@ -254,7 +254,9 @@ describe("rowOrigin", () => {
   });
 
   it("calls a row kept only when every one of its targets was", () => {
-    expect(rowOrigin([candidate(target, { origin: "kept" })], [target])).toBe("kept");
+    const kept = candidate(target, { origin: "kept" });
+    expect(rowOrigin([kept], [target])).toBe("kept");
+    expect(rowOrigin([kept], [target, other])).toBeNull();
   });
 
   it("reports a rematch even when the rest of the row was kept, since that is what wants a look", () => {

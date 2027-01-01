@@ -48,13 +48,14 @@ export function useShotOrder(read: EpisodeScriptRead) {
   const shot = read.shots[index];
   const { project, episode } = location;
   const draft = useShotDrafts((s) => shot && episode ? s.drafts[shotDraftKey({ project, episode, id: shot.id })] : undefined);
-  const disabled = busy || !episode || !read.file || read.revision === null || isDirty(draft) || isShotDraftPending(draft);
+  const { file, revision } = read;
+  const disabled = busy || !episode || !file || revision === null || isDirty(draft) || isShotDraftPending(draft);
   const write = async (operation: ScriptEditOperation) => {
-    if (disabled || !episode || !read.file || read.revision === null) return;
+    if (disabled) return;
     const originShotId = location.selection?.kind === "shot" ? location.selection.shot_id : null;
     setBusy(true);
     try {
-      const outcome = await editShotOrder(project, episode, read.file, read.revision, operation);
+      const outcome = await editShotOrder(project, episode, file, revision, operation);
       if (!outcome || outcome.refreshed === "failed" || operation.op === "move_after") return;
       const latest = locationRef.current;
       const latestShotId = latest.selection?.kind === "shot" ? latest.selection.shot_id : null;

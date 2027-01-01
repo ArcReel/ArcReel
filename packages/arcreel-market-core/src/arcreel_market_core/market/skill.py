@@ -29,10 +29,7 @@ _SECRET = re.compile(
     rb"|-----BEGIN [A-Z ]*PRIVATE KEY-----",
     re.IGNORECASE,
 )
-_PLACEHOLDER = re.compile(
-    rb"(?:\$\w+|\$\{\w+(?::?-)?\}|\{\{[^\"'\r\n}]*\}\}|\{[a-z_]\w*(?:\.[a-z_]\w*)*\}|<[^\"'\r\n>]*>|YOUR_\w+|REPLACE_ME|example|true|false|null|none)",
-    re.IGNORECASE,
-)
+_PLACEHOLDER = re.compile(rb"(?:YOUR_\w+|REPLACE_ME|example|true|false|null|none)", re.IGNORECASE)
 # Match Authorization header values or standalone quoted/line-delimited Basic/Bearer credentials.
 _AUTH_VALUE = re.compile(
     rb"""(?:(?:[fbur]{1,2})?(['"])(?:authorization["']?[ \t]*[:=][ \t]*)?|(?<![\w])authorization["']?[ \t]*[:=][ \t]*|^)(basic|bearer)[ \t]+([a-z0-9_~+./-]+={0,2})(?(1)\1|[ \t]*\r?$)""",
@@ -41,7 +38,6 @@ _AUTH_VALUE = re.compile(
 
 
 def contains_secret(content: bytes, *, path: str = "") -> bool:
-    _ = path
     if _SECRET.search(content):
         return True
     for match in _AUTH_VALUE.finditer(content):

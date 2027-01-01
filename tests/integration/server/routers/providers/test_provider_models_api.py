@@ -156,9 +156,11 @@ async def test_disabling_default_model_takes_effect_immediately(
 
 def test_builtin_model_survives_starter_seed_conflict(models_client, monkeypatch):
     conflict = IntegrityError(None, None, Exception("duplicate default"))
-    monkeypatch.setattr(provider_models, "seed_starter_agent", AsyncMock(side_effect=conflict))
+    seed = AsyncMock(side_effect=conflict)
+    monkeypatch.setattr(provider_models, "seed_starter_agent", seed)
     response = models_client.post("/api/v1/providers/ark/models", json={"model_id": "extra", "media_type": "text"})
     assert response.status_code == 201
+    seed.assert_awaited_once()
     assert "extra" in _models(models_client, "ark")
 
 
@@ -189,25 +191,20 @@ def test_official_model_cannot_be_removed_and_unsupported_media_type_is_rejected
 async def test_custom_provider_list_and_disable_clears_default(
     models_client: TestClient, db_factory: async_sessionmaker[AsyncSession]
 ) -> None:
-    async with db_factory() as session:
-        provider = await CustomProviderRepository(session).create_provider(
-            display_name="中转站",
-            discovery_format="openai",
-            base_url="https://relay.example.com/v1",
-            api_key="k",
-            models=[
-                {
-                    "model_id": "anthropic/gemini-3-flash-preview",
-                    "display_name": "anthropic/gemini-3-flash-preview",
-                    "endpoint": "openai-chat",
-                    "is_default": True,
-                    "is_enabled": True,
-                },
-                {"model_id": "house-model", "display_name": "自家模型", "endpoint": "openai-chat", "is_enabled": True},
-            ],
-        )
-        await session.commit()
-        provider_id = f"custom-{provider.id}"
+    db_id = await _custom_provider(
+        db_factory,
+        [
+            {
+                "model_id": "anthropic/gemini-3-flash-preview",
+                "display_name": "anthropic/gemini-3-flash-preview",
+                "endpoint": "openai-chat",
+                "is_default": True,
+                "is_enabled": True,
+            },
+            {"model_id": "house-model", "display_name": "自家模型", "endpoint": "openai-chat", "is_enabled": True},
+        ],
+    )
+    provider_id = f"custom-{db_id}"
 
     models = _models(models_client, provider_id)
     matched = models["anthropic/gemini-3-flash-preview"]
@@ -229,7 +226,7 @@ async def test_custom_provider_list_and_disable_clears_default(
     assert (resp.json()["enabled"], resp.json()["is_default"]) == (False, False)
     worker.reload_limits.assert_awaited_once()
     async with db_factory() as session:
-        row = await CustomProviderRepository(session).get_model_by_ids(provider.id, "anthropic/gemini-3-flash-preview")
+        row = await CustomProviderRepository(session).get_model_by_ids(db_id, "anthropic/gemini-3-flash-preview")
     assert row is not None
     assert (row.is_enabled, row.is_default) == (False, False)
 
@@ -600,15 +597,7 @@ def _model_list(*model_ids: str) -> dict:
 
 
 async def _create_relay(db_factory: async_sessionmaker[AsyncSession]) -> str:
-    async with db_factory() as session:
-        provider = await CustomProviderRepository(session).create_provider(
-            display_name="中转站",
-            discovery_format="openai",
-            base_url="https://relay.example.com/v1",
-            api_key="k",
-        )
-        await session.commit()
-        return f"custom-{provider.id}"
+    return f"custom-{await _custom_provider(db_factory, [])}"
 
 
 async def test_vertex_discovery_errors_hide_host_paths_and_tracebacks(models_client, db_factory, monkeypatch, tmp_path):
@@ -974,6 +963,18 @@ def test_builtin_resolutions_narrow_price_summary_and_unpriced_flag_without_alte
             ),
         ),
     )
+    model_4k_only = BuiltinProviderModel(
+        api_model_name="doubao-seedance-4k-only",
+        entry="bytedance/doubao-seedance-4k-only",
+        endpoint="ark-seedance-2-5",
+        resolutions=("480p",),
+    )
+    model_4k_aux = BuiltinProviderModel(
+        api_model_name="doubao-seedance-4k-aux",
+        entry="bytedance/doubao-seedance-4k-aux",
+        endpoint="ark-seedance-2-5",
+        resolutions=("480p",),
+    )
     install_catalog(
         monkeypatch,
         CatalogData(
@@ -987,12 +988,7 @@ def test_builtin_resolutions_narrow_price_summary_and_unpriced_flag_without_alte
                             entry="bytedance/doubao-seedance-2.5",
                             endpoint="ark-seedance-2-5",
                         ),
-                        BuiltinProviderModel(
-                            api_model_name="doubao-seedance-4k-only",
-                            entry="bytedance/doubao-seedance-4k-only",
-                            endpoint="ark-seedance-2-5",
-                            resolutions=("480p",),
-                        ),
+                        model_4k_only,
                         BuiltinProviderModel(
                             api_model_name="doubao-seedance-4k-free",
                             entry="bytedance/doubao-seedance-4k-only",
@@ -1000,12 +996,7 @@ def test_builtin_resolutions_narrow_price_summary_and_unpriced_flag_without_alte
                             resolutions=("480p",),
                             multiplier=0.0,
                         ),
-                        BuiltinProviderModel(
-                            api_model_name="doubao-seedance-4k-aux",
-                            entry="bytedance/doubao-seedance-4k-aux",
-                            endpoint="ark-seedance-2-5",
-                            resolutions=("480p",),
-                        ),
+                        model_4k_aux,
                     ),
                     defaults={"video": "doubao-seedance-2-5-260628"},
                 ),
@@ -1017,18 +1008,8 @@ def test_builtin_resolutions_narrow_price_summary_and_unpriced_flag_without_alte
                             endpoint="ark-seedance-2-5",
                             resolutions=("480p", "720p", "1080p"),
                         ),
-                        BuiltinProviderModel(
-                            api_model_name="doubao-seedance-4k-only",
-                            entry="bytedance/doubao-seedance-4k-only",
-                            endpoint="ark-seedance-2-5",
-                            resolutions=("480p",),
-                        ),
-                        BuiltinProviderModel(
-                            api_model_name="doubao-seedance-4k-aux",
-                            entry="bytedance/doubao-seedance-4k-aux",
-                            endpoint="ark-seedance-2-5",
-                            resolutions=("480p",),
-                        ),
+                        model_4k_only,
+                        model_4k_aux,
                     ),
                     defaults={"video": "doubao-seedance-2.5"},
                 ),
@@ -1173,7 +1154,8 @@ def test_batch_builtin_protection_and_sync_preserves_disabled(models_client, mon
     ids = ["new-chat", official]
     assert models_client.post(f"{path}/batch", json={"action": "delete", "model_ids": ids}).status_code == 422
     assert models_client.post(f"{path}/batch", json={"action": "enable", "model_ids": ids}).status_code == 204
-    assert all(_models(models_client, "agnes")[mid]["enabled"] for mid in ids)
+    enabled = _models(models_client, "agnes")
+    assert all(enabled[mid]["enabled"] for mid in ids)
     assert models_client.post(f"{path}/batch", json={"action": "delete", "model_ids": ids[:1]}).status_code == 204
     assert "new-chat" not in _models(models_client, "agnes")
 

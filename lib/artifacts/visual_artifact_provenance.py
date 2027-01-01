@@ -239,7 +239,8 @@ def build_storyboard_image_visual_basis(
 
     identity = _require_non_empty("resource_id", resource_id)
     _require_string("style", style)
-    _require_string("style_description", style_description)
+    inputs: dict[str, object] = {"resource_id": identity}
+    _add_style_description(inputs, style_description)
     prompt: object
     if image_prompt is None:
         if not absent:
@@ -247,15 +248,13 @@ def build_storyboard_image_visual_basis(
         prompt, style_input = None, style
     else:
         prompt, style_input = require_image_prompt(image_prompt), style
-    inputs: dict[str, object] = {
-        "resource_id": identity,
-        "image_prompt": prompt,
-        "canvas": {"aspect_ratio": _require_non_empty("aspect_ratio", aspect_ratio)},
-        "references": _reference_evidence(references),
-    }
+    inputs.update(
+        image_prompt=prompt,
+        canvas={"aspect_ratio": _require_non_empty("aspect_ratio", aspect_ratio)},
+        references=_reference_evidence(references),
+    )
     if style_input or not isinstance(prompt, str):
         inputs["style"] = style_input
-    _add_style_description(inputs, style_description)
     add_absent_inputs(inputs, absent)
     return _build_image_basis(_STORYBOARD_IMAGE_KIND, inputs, asset_names=asset_names)
 

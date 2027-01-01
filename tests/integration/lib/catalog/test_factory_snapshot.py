@@ -106,8 +106,21 @@ def test_snapshot_lists_exactly_the_registry_providers():
 
 @pytest.mark.parametrize("provider_id", list(PROVIDER_REGISTRY))
 def test_every_listed_model_resolves_to_an_entry(provider_id: str):
-    listing = catalog.factory_snapshot().builtin_providers[provider_id]
-    assert len(catalog.list_models(provider_id)) == len(listing.models)
+    snapshot = catalog.factory_snapshot()
+    listing = snapshot.builtin_providers[provider_id]
+    models = catalog.list_models(provider_id)
+    assert len(models) == len(listing.models)
+    # 同一个 API 名可同时提供图像与视频模型，目录键也可能保留旧别名。
+    resolved = {
+        (model.api_model_name or key, model.media_type): catalog.provider_model_entry(
+            provider_id, key, model.media_type
+        )
+        for key, model in models.items()
+    }
+    for listed in listing.models:
+        entry = snapshot.entry_of(listed)
+        assert entry is not None
+        assert resolved[listed.api_model_name, entry.media_type] == entry
 
 
 @pytest.mark.parametrize("provider_id", list(PROVIDER_REGISTRY))
@@ -165,7 +178,7 @@ async def test_every_recommended_model_is_callable_and_assembles(db_factory, tmp
         load.return_value.valid = True
         load.return_value.quota_project_id = None
         for provider_id in sorted(PROVIDER_REGISTRY):
-            for media_type in sorted(catalog.provider_media_types(provider_id)):
+            for media_type in catalog.provider_media_types(provider_id):
                 model = catalog.default_model(provider_id, media_type)
                 if model is None:
                     continue

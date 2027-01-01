@@ -2,7 +2,8 @@
 
 import os
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
 from lib.artifacts.manifest_read_cache import (
@@ -141,20 +142,8 @@ class ArtifactManifest:
             artifact_path=normalize_artifact_path(artifact_path),
             basis_digest=basis.digest,
         )
-        try:
+        with self._registration_rollback(key, previous, expected, "basis"):
             return self.register_descriptor(key, artifact_path=artifact_path, basis=basis)
-        except BaseException as original_error:
-            try:
-                current = self._adapter.get_entry(key)
-                if current == expected:
-                    if previous is None:
-                        self._adapter.delete_entry(key)
-                    else:
-                        self._adapter.put_entry(key, previous)
-            except BaseException as rollback_error:
-                rollback_error.__cause__ = original_error
-                raise RuntimeError("artifact basis registration failed and rollback was incomplete") from rollback_error
-            raise
 
     def register_entry_transactionally(
         self,
@@ -175,8 +164,19 @@ class ArtifactManifest:
             artifact_path=normalized_path, basis_digest=entry.basis_digest, content=content
         )
         previous = self._adapter.get_entry(key)
-        try:
+        with self._registration_rollback(key, previous, expected, "entry"):
             return self._adapter.put_entry(key, expected)
+
+    @contextmanager
+    def _registration_rollback(
+        self,
+        key: ArtifactKey,
+        previous: ArtifactManifestEntry | None,
+        expected: ArtifactManifestEntry,
+        operation: str,
+    ) -> Generator[None]:
+        try:
+            yield
         except BaseException as original_error:
             try:
                 current = self._adapter.get_entry(key)
@@ -187,7 +187,9 @@ class ArtifactManifest:
                         self._adapter.put_entry(key, previous)
             except BaseException as rollback_error:
                 rollback_error.__cause__ = original_error
-                raise RuntimeError("artifact entry registration failed and rollback was incomplete") from rollback_error
+                raise RuntimeError(
+                    f"artifact {operation} registration failed and rollback was incomplete"
+                ) from rollback_error
             raise
 
     def forget_entry_transactionally(self, key: ArtifactKey) -> bool:
@@ -333,9 +335,7 @@ class ArtifactManifest:
                 artifact_path=observation.artifact_path,
                 blocker=blocker,
             )
-        if entry is None:
-            return ArtifactComparison(status=ArtifactStatus.MISSING, artifact_path=observation.artifact_path)
-        if entry.artifact_path != observation.artifact_path:
+        if entry is None or entry.artifact_path != observation.artifact_path:
             return ArtifactComparison(status=ArtifactStatus.MISSING, artifact_path=observation.artifact_path)
         normalized_expected = (
             None

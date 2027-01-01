@@ -12,18 +12,16 @@
 - safe_body_for_log — 日志白名单视图（避免 base64 图片或长 prompt 进日志）
 """
 
-import logging
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from PIL import Image
 
 from lib.backends.data_uri import image_mime_from_bytes
 from lib.backends.data_uri import image_to_data_uri as _image_to_data_uri
+from lib.backends.response_fields import as_dict, rounded_billing_seconds
 from lib.db.repositories.usage_repo import MAX_BILLED_DURATION_SECONDS
 from lib.infra.heif import HEIF_MIME_TYPES, decode_heif_dimensions
-
-logger = logging.getLogger(__name__)
 
 DASHSCOPE_BASE_URL = "https://dashscope.aliyuncs.com"
 
@@ -115,17 +113,8 @@ def image_to_data_uri(image_path: Path) -> str:
     return _image_to_data_uri(image_path, _IMAGE_MIME_TYPES)
 
 
-def _as_dict(value: object) -> dict:
-    """把任意值归一化为 dict：非 dict（含 None / list / str 等异常上游结构）一律回空 dict。
-
-    DashScope 文档保证 output/usage 为对象，但代理中转或错误响应可能给出非 dict 真值，
-    用此 helper 统一兜底，避免对其调用 .get 抛 AttributeError。
-    """
-    return value if isinstance(value, dict) else {}
-
-
 def _task_status(payload: dict) -> str | None:
-    return _as_dict(payload.get("output")).get("task_status")
+    return as_dict(payload.get("output")).get("task_status")
 
 
 def is_dashscope_terminal(payload: dict) -> bool:
@@ -143,7 +132,7 @@ def dashscope_failure_reason(payload: dict) -> str | None:
 
     同时兜底提交阶段的顶层错误响应（``{code, message, request_id}`` 无 output）。
     """
-    output = _as_dict(payload.get("output"))
+    output = as_dict(payload.get("output"))
     status = output.get("task_status")
     if status in _FAILURE_STATES:
         code = output.get("code") or "unknown"
@@ -156,7 +145,7 @@ def dashscope_failure_reason(payload: dict) -> str | None:
 
 def extract_task_id(submit_payload: dict) -> str:
     """从提交响应提取 output.task_id。"""
-    task_id = _as_dict(submit_payload.get("output")).get("task_id")
+    task_id = as_dict(submit_payload.get("output")).get("task_id")
     if not task_id:
         reason = dashscope_failure_reason(submit_payload)
         raise RuntimeError(reason or f"DashScope 提交响应缺少 task_id: {submit_payload}")
@@ -165,7 +154,7 @@ def extract_task_id(submit_payload: dict) -> str:
 
 def extract_video_url(payload: dict) -> str:
     """从 SUCCEEDED 轮询响应提取 output.video_url。"""
-    url = _as_dict(payload.get("output")).get("video_url")
+    url = as_dict(payload.get("output")).get("video_url")
     if not url:
         raise RuntimeError(f"DashScope 任务完成但缺少 video_url: {payload}")
     return url
@@ -178,22 +167,13 @@ def extract_billing_duration(payload: dict, *, field: str = "duration") -> int |
     非正值（0 / 负 / 无法解析）与超出合理上限（24h，防超大数值写入 DB Integer 列溢出）
     一律回 None，由 caller 回落请求时长，不记 0 秒账。
     """
-    raw = _as_dict(payload.get("usage")).get(field)
-    if raw is None:
-        return None
-    try:
-        decimal_value = Decimal(str(raw))
-        if not 0 < decimal_value <= MAX_BILLED_DURATION_SECONDS:
-            return None
-        value = int(decimal_value.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-    except InvalidOperation, TypeError, ValueError:
-        return None
-    return value if value > 0 else None
+    raw = as_dict(payload.get("usage")).get(field)
+    return rounded_billing_seconds(raw)
 
 
 def extract_output_video_seconds(payload: dict, *, field: str = "output_video_duration") -> float | None:
     """按协议指定的用量字段读取输出秒数，保留供应商计量精度。"""
-    raw = _as_dict(payload.get("usage")).get(field)
+    raw = as_dict(payload.get("usage")).get(field)
     try:
         value = Decimal(str(raw))
         return float(value) if 0 < value <= MAX_BILLED_DURATION_SECONDS else None
@@ -203,10 +183,10 @@ def extract_output_video_seconds(payload: dict, *, field: str = "output_video_du
 
 def extract_image_url_or_none(payload: dict) -> str | None:
     """从图像响应 output.choices[0].message.content[*].image 提取首个 URL；缺失时返回 None。"""
-    choices = _as_dict(payload.get("output")).get("choices")
+    choices = as_dict(payload.get("output")).get("choices")
     if not isinstance(choices, list) or not choices:
         return None
-    content = _as_dict(_as_dict(choices[0]).get("message")).get("content")
+    content = as_dict(as_dict(choices[0]).get("message")).get("content")
     if isinstance(content, list):
         for item in content:
             if isinstance(item, dict) and isinstance((url := item.get("image")), str) and url:
@@ -216,7 +196,7 @@ def extract_image_url_or_none(payload: dict) -> str | None:
 
 def extract_image_url(payload: dict) -> str:
     """从同步图像响应 output.choices[0].message.content[*].image 提取首个 URL。"""
-    choices = _as_dict(payload.get("output")).get("choices")
+    choices = as_dict(payload.get("output")).get("choices")
     if not isinstance(choices, list) or not choices:
         reason = dashscope_failure_reason(payload)
         raise RuntimeError(reason or f"DashScope 图像响应缺少 choices: {payload}")
@@ -228,7 +208,7 @@ def extract_image_url(payload: dict) -> str:
 
 def extract_audio_url(payload: dict) -> str:
     """从同步语音合成响应 output.audio.url 提取音频文件 URL（wav，24h 有效）。"""
-    url = _as_dict(_as_dict(payload.get("output")).get("audio")).get("url")
+    url = as_dict(as_dict(payload.get("output")).get("audio")).get("url")
     if not url:
         reason = dashscope_failure_reason(payload)
         raise RuntimeError(reason or f"DashScope 语音合成响应缺少 audio.url: {payload}")
@@ -258,13 +238,13 @@ def safe_body_for_log(body: dict) -> dict:
     body 含 input.messages（图像）或 input.media（视频），内部嵌 base64/URL；
     一律不展开，避免敏感数据进日志（对齐 CodeQL clear-text-logging 约束）。
     """
-    params = _as_dict(body.get("parameters"))
+    params = as_dict(body.get("parameters"))
     view: dict = {"model": body.get("model")}
     for key in _SAFE_LOG_KEYS:
         if key in params:
             view[key] = params[key]
 
-    inp = _as_dict(body.get("input"))
+    inp = as_dict(body.get("input"))
     prompt = inp.get("prompt")
     if isinstance(prompt, str):
         view["prompt"] = prompt[:120] + ("…" if len(prompt) > 120 else "")

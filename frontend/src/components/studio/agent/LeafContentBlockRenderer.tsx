@@ -2,19 +2,18 @@ import { isSubagentBlock } from "@/utils/agent/subagent";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { ContentBlock } from "@/types";
-import { isPlanBlock } from "./model/display-items";
-import { AgentPlanCard } from "./AgentPlanCard";
 import { Marker, MarkerContent } from "@/components/ui/marker";
 import { ChatImage } from "./ChatImage";
 import { TextBlock } from "./TextBlock";
 import { ToolCallWithResult } from "./ToolCallWithResult";
 import { stringifyResult } from "./model/utils";
 import { WorkDetail, WorkRow } from "./WorkRow";
-import { TOOL_RESULT_ICON } from "./model/work-label";
+import { isPlanBlock, TOOL_RESULT_ICON } from "./model/work-label";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { SkillChip } from "./SkillChip";
 import { TaskProgressBlock } from "./TaskProgressBlock";
 import { AgentFailureCard } from "./AgentFailureCard";
+import { PlanStrip } from "./AgentPlanCard";
 import { CompactionMarker } from "./CompactionMarker";
 import { WakeupTerminalResultCard } from "./WakeupTerminalResultCard";
 
@@ -36,9 +35,7 @@ function renderToolUseBlock(
   if (isSubagentBlock(block) && renderSubagent) {
     return renderSubagent(block, index);
   }
-  if (isPlanBlock(block)) {
-    return <AgentPlanCard key={key} todos={block.input.todos} />;
-  }
+  if (isPlanBlock(block)) return <PlanStrip key={key} todos={block.input.todos} className="my-1" />;
   if (block.name === "Skill") {
     return (
       <SkillChip

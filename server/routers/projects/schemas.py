@@ -71,6 +71,15 @@ def validated_speech_rate(value: float, _t: Translator) -> float:
     return rate
 
 
+def _reject_invalid_duration_type(value: object) -> object:
+    if isinstance(value, (bool, float)):
+        raise ValueError("duration must be an integer")
+    return value
+
+
+PatchDuration = Annotated[int | None, BeforeValidator(_reject_invalid_duration_type)]
+
+
 class CreateProjectRequest(BaseModel):
     from_idea: bool = False
     source_type: Literal["novel", "screenplay", "idea", "brief", "blank"] | None = None
@@ -79,9 +88,9 @@ class CreateProjectRequest(BaseModel):
     style: str | None = ""
     content_mode: ContentMode | None = "narration"
     aspect_ratio: str | None = "9:16"
-    default_duration: int | None = None
-    episode_target_duration: int | None = None
-    target_duration: int | None = Field(default=None, gt=0)
+    default_duration: PatchDuration = Field(default=None, gt=0)
+    episode_target_duration: PatchDuration = None
+    target_duration: PatchDuration = Field(default=None, gt=0)
     brief: str | None = None
     generation_mode: Literal["storyboard", "reference_video"]
     speech_rate_units_per_second: SpeechRateOverride = None
@@ -97,7 +106,7 @@ class CreateProjectRequest(BaseModel):
     audio_backend: str | None = None
     narration_voice: str | None = None
     narration_direction: str | None = None
-    narration_speed: float | None = None
+    narration_speed: SpeechRateOverride = None
 
 
 class EpisodePatch(BaseModel):
@@ -106,15 +115,6 @@ class EpisodePatch(BaseModel):
     model_config = ConfigDict(extra="ignore")
     episode: int
     script_file: str | None = None
-
-
-def _reject_invalid_duration_type(value: object) -> object:
-    if isinstance(value, (bool, float)):
-        raise ValueError("duration must be an integer")
-    return value
-
-
-PatchDuration = Annotated[int | None, BeforeValidator(_reject_invalid_duration_type)]
 
 
 class UpdateProjectRequest(BaseModel):

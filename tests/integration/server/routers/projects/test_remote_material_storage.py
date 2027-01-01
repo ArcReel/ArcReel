@@ -8,7 +8,6 @@
 
 import asyncio
 import hashlib
-import io
 import json
 import shutil
 import threading
@@ -24,7 +23,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from starlette.types import Message, Receive, Scope, Send
 
 from lib.artifacts.version_manager import VersionManager
@@ -60,9 +58,8 @@ from server.routers.system import object_storage
 from server.services.project import project_retirement
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import export_exchange_history as use_legacy_history
-from tests.factories import read_version_history
+from tests.factories import read_version_history, solid_image_bytes
 from tests.fakes import (
-    bind_session_factory,
     s3_client_error,
     use_object_storage_sdk,
     use_upload_claim_registration,
@@ -71,6 +68,11 @@ from tests.integration.server.derivative_sheet_support import (
     solid_png_bytes,
 )
 from tests.integration.server.routers.projects_router_support import build_projects_client
+from tests.integration.server.routers.remote_storage_support import MemoryBucket
+from tests.integration.server.routers.remote_storage_support import cleanup as _cleanup
+from tests.integration.server.routers.remote_storage_support import objects as _objects
+from tests.integration.server.routers.remote_storage_support import refs as _refs
+from tests.integration.server.routers.remote_storage_support import upload as _upload
 from tests.integration.server.routers.storage_support import storage_projects
 
 TOS_SK = "TEST-S3-SECRET-0066"
@@ -84,46 +86,6 @@ CONNECTION = {
 }
 
 
-class MemoryBucket:
-    """S3 SDK 客户端替身：对象存在内存里；``fail`` 里列出的操作抛服务端错误。"""
-
-    def __init__(self) -> None:
-        self.objects: dict[tuple[str, str], bytes] = {}
-        self.fail: set[str] = set()
-        self.fail_delete_keys: set[str] = set()
-        self.calls: list[tuple[str, str]] = []
-
-    def _check(self, op: str, key: str) -> None:
-        self.calls.append((op, key))
-        if op in self.fail or (op == "delete" and key in self.fail_delete_keys):
-            raise s3_client_error(503, "ServiceUnavailable")
-
-    def put_object(self, *, Bucket: str, Key: str, Body: bytes, ContentType: str | None = None):
-        self._check("put", Key)
-        self.objects[(Bucket, Key)] = Body
-        return {"ETag": "etag"}
-
-    def head_object(self, *, Bucket: str, Key: str):
-        self._check("head", Key)
-        if (Bucket, Key) not in self.objects:
-            raise s3_client_error(404, "NoSuchKey")
-        return {"ContentLength": len(self.objects[(Bucket, Key)]), "ETag": "etag", "ContentType": None}
-
-    def get_object(self, *, Bucket: str, Key: str):
-        self._check("get", Key)
-        if (Bucket, Key) not in self.objects:
-            raise s3_client_error(404, "NoSuchKey")
-        return {"Body": io.BytesIO(self.objects[(Bucket, Key)])}
-
-    def delete_object(self, *, Bucket: str, Key: str):
-        self._check("delete", Key)
-        self.objects.pop((Bucket, Key), None)
-        return {}
-
-    def stored_keys(self, prefix: str = "") -> list[str]:
-        return sorted(key for _bucket, key in self.objects if key.startswith(prefix))
-
-
 @pytest.fixture
 def bucket(monkeypatch) -> MemoryBucket:
     memory = MemoryBucket()
@@ -131,22 +93,15 @@ def bucket(monkeypatch) -> MemoryBucket:
     return memory
 
 
-@pytest.fixture
-def sessions(db_engine: AsyncEngine, monkeypatch) -> async_sessionmaker[AsyncSession]:
-    factory = async_sessionmaker(db_engine, expire_on_commit=False)
-    bind_session_factory(monkeypatch, factory)
-    return factory
-
-
 project = pytest.fixture(storage_projects)
 
 
 @pytest.fixture
-def api(sessions, project) -> Generator[TestClient]:
+def api(bound_db_factory, project) -> Generator[TestClient]:
     app = FastAPI()
 
     async def _session():
-        async with sessions() as session:
+        async with bound_db_factory() as session:
             yield session
 
     app.dependency_overrides[get_async_session] = _session
@@ -187,13 +142,6 @@ async def _remote(sessions) -> None:
     await _target(sessions, "object_storage")
 
 
-def _upload(api: TestClient, content: bytes, project_name: str = "demo"):
-    return api.post(
-        f"/api/v1/projects/{project_name}/upload/character?name=Alice",
-        files={"file": ("alice.png", content, "image/png")},
-    )
-
-
 def _history(project: ProjectManager, project_name: str = "demo") -> dict[str, Any]:
     manager = VersionManager(project.get_project_path(project_name))
     if manager.sqlite.path.is_file():
@@ -212,35 +160,21 @@ def _durable_state(project: ProjectManager) -> tuple:
     )
 
 
-async def _objects(sessions) -> list[FormalObject]:
-    async with sessions() as session:
-        return list((await session.execute(select(FormalObject).order_by(FormalObject.id))).scalars())
-
-
-async def _refs(sessions) -> list[FormalObjectRef]:
-    async with sessions() as session:
-        return list((await session.execute(select(FormalObjectRef).order_by(FormalObjectRef.id))).scalars())
-
-
-def _cleanup(api: TestClient) -> dict[str, int]:
-    resp = api.post("/api/v1/object-storage/work-cache/cleanup", json={})
-    assert resp.status_code == 200, resp.text
-    return resp.json()
-
-
-async def test_remote_upload_survives_cache_cleanup_and_coexists_with_local_versions(api, sessions, project, bucket):
+async def test_remote_upload_survives_cache_cleanup_and_coexists_with_local_versions(
+    api, bound_db_factory, project, bucket
+):
     """本地版本 A → 启用远端后上传 B → 清理工作文件 → 预览、缩略图、历史快照与版本切换从远端取回，A 仍是本地版本。"""
     image_a = solid_png_bytes((200, 10, 10), size=(400, 400))
     image_b = solid_png_bytes((10, 200, 10), size=(400, 400))
     assert _upload(api, image_a).status_code == 200
-    await _remote(sessions)
+    await _remote(bound_db_factory)
     assert _upload(api, image_b).status_code == 200
 
     local_record, remote_record = _history(project)["versions"]
     assert "storage" not in local_record
     digest_b = hashlib.sha256(image_b).hexdigest()
     key_b = f"arcreel-materials/sha256/{digest_b[:2]}/{digest_b}.png"
-    async with sessions() as session:
+    async with bound_db_factory() as session:
         connection = await ObjectStorageConnectionRepository(session).get()
     assert connection is not None
     assert remote_record["storage"] == {
@@ -252,9 +186,9 @@ async def test_remote_upload_survives_cache_cleanup_and_coexists_with_local_vers
     assert remote_record["content_digest"] == digest_b
     assert bucket.stored_keys() == [key_b]
     assert bucket.objects[(BUCKET, key_b)] == image_b
-    [stored] = await _objects(sessions)
+    [stored] = await _objects(bound_db_factory)
     assert stored.state == "stored"
-    [ref] = await _refs(sessions)
+    [ref] = await _refs(bound_db_factory)
     assert (ref.state, ref.holder_id, ref.content_version_id) == (
         "active",
         "demo",
@@ -284,7 +218,7 @@ async def test_remote_upload_survives_cache_cleanup_and_coexists_with_local_vers
     history = api.get(f"/api/v1/files/demo/{remote_record['file']}")
     assert history.status_code == 200
     assert history.content == image_b
-    assert bucket.calls.count(("get", key_b)) == 2
+    assert bucket.calls.count(("get", BUCKET, key_b)) == 2
 
     restored = api.post("/api/v1/projects/demo/versions/characters/Alice/restore/1")
     assert restored.status_code == 200, restored.text
@@ -296,11 +230,11 @@ async def test_remote_upload_survives_cache_cleanup_and_coexists_with_local_vers
     assert formal.read_bytes() == image_b
 
 
-async def test_version_restore_holds_remote_snapshot_until_commit(api, sessions, project, bucket, monkeypatch):
-    await _remote(sessions)
+async def test_version_restore_holds_remote_snapshot_until_commit(api, bound_db_factory, project, bucket, monkeypatch):
+    await _remote(bound_db_factory)
     content = solid_png_bytes((30, 200, 30))
     assert _upload(api, content).status_code == 200
-    await _target(sessions, "local")
+    await _target(bound_db_factory, "local")
     assert _upload(api, solid_png_bytes((200, 30, 30))).status_code == 200
     restoring = threading.Event()
     allow_restore = threading.Event()
@@ -333,10 +267,10 @@ async def test_version_restore_holds_remote_snapshot_until_commit(api, sessions,
 @pytest.mark.parametrize("source", ["project", "library"])
 @pytest.mark.parametrize("cleanup_hash_started", [False, True])
 async def test_media_response_holds_remote_cache_until_the_body_is_sent(
-    api, sessions, bucket, project, monkeypatch, source, cleanup_hash_started
+    api, bound_db_factory, bucket, project, monkeypatch, source, cleanup_hash_started
 ):
     """响应头发出、FileResponse 尚未打开文件时清缓存，项目和全局库图片仍可读，响应后可清理。"""
-    await _remote(sessions)
+    await _remote(bound_db_factory)
     content = solid_png_bytes((20, 40, 60))
     if source == "project":
         assert _upload(api, content).status_code == 200
@@ -399,8 +333,8 @@ async def test_media_response_holds_remote_cache_until_the_body_is_sent(
     assert _cleanup(api)["removed"] > 0
 
 
-async def test_fetch_failure_and_tampered_object_give_explicit_errors(api, sessions, project, bucket):
-    await _remote(sessions)
+async def test_fetch_failure_and_tampered_object_give_explicit_errors(api, bound_db_factory, project, bucket):
+    await _remote(bound_db_factory)
     image = solid_png_bytes((90, 90, 90), size=(64, 64))
     assert _upload(api, image).status_code == 200
     _cleanup(api)
@@ -420,16 +354,17 @@ async def test_fetch_failure_and_tampered_object_give_explicit_errors(api, sessi
     assert not list(formal.parent.glob(".*fetch"))
 
 
+def _fail_manifest(*_args, **_kwargs):
+    raise RuntimeError("injected manifest failure")
+
+
 async def test_local_failed_commit_keeps_previous_version(api, project, monkeypatch):
     """正式提交失败不会覆盖本地的旧版本。"""
     image_a = solid_png_bytes((200, 100, 0), size=(64, 64))
     assert _upload(api, image_a).status_code == 200
     before = _durable_state(project)
 
-    def _fail(*_args, **_kwargs):
-        raise RuntimeError("injected manifest failure")
-
-    use_upload_claim_registration(monkeypatch, _fail)
+    use_upload_claim_registration(monkeypatch, _fail_manifest)
     assert _upload(api, solid_png_bytes((0, 100, 200), size=(64, 64))).status_code == 500
     assert _durable_state(project) == before
 
@@ -443,13 +378,8 @@ async def test_local_failed_commit_keeps_previous_version(api, project, monkeypa
     assert content_version.stored is None
 
 
-async def test_upload_confirmed_while_another_project_retakes_the_same_object_stays_stored(
-    api, sessions, project, bucket, monkeypatch
-):
-    """两个项目同时保存同一字节的新图片：后到的提交接手了上传与补偿，它上传失败时，先到那次已确认的对象仍记为已保存，
-    可以登记新的引用，项目照常持有它。"""
-    await _remote(sessions)
-    image = solid_png_bytes((30, 140, 60), size=(64, 64))
+async def _upload_while_other_project_fails(api, image: bytes, bucket, monkeypatch):
+    """先阻塞 demo 上传，等 other 上传相同内容返回 502 后再放行。"""
     uploading, release = threading.Event(), threading.Event()
     put = bucket.put_object
     puts = 0
@@ -471,21 +401,40 @@ async def test_upload_confirmed_while_another_project_retakes_the_same_object_st
         assert (await asyncio.to_thread(_upload, api, image, "other")).status_code == 502
     finally:
         release.set()
-    assert (await first).status_code == 200
+    return await first
 
-    [row] = await _objects(sessions)
+
+async def test_upload_confirmed_while_another_project_retakes_the_same_object_stays_stored(
+    api, bound_db_factory, project, bucket, monkeypatch
+):
+    """两个项目同时保存同一字节的新图片：后到的提交接手了上传与补偿，它上传失败时，先到那次已确认的对象仍记为已保存，
+    可以登记新的引用，项目照常持有它。"""
+    await _remote(bound_db_factory)
+    image = solid_png_bytes((30, 140, 60), size=(64, 64))
+    first = await _upload_while_other_project_fails(api, image, bucket, monkeypatch)
+    assert first.status_code == 200
+
+    [row] = await _objects(bound_db_factory)
     assert row.state == "stored"
-    assert {(ref.holder_id, ref.state) for ref in await _refs(sessions)} == {("demo", "active")}
+    assert {(ref.holder_id, ref.state) for ref in await _refs(bound_db_factory)} == {("demo", "active")}
     locator = ObjectLocator(row.connection_id, row.bucket, row.object_key)
-    assert await add_reference(locator, task_holder("ingest:1"), "content-version", session_factory=sessions)
+    assert await add_reference(locator, task_holder("ingest:1"), "content-version", session_factory=bound_db_factory)
+
+
+async def _assert_shared_object_reclaimed(sessions) -> None:
+    [row] = await _objects(sessions)
+    assert row.state == "deleted"
+    assert await _refs(sessions) == []
+    async with sessions() as session:
+        assert await holding_object_count(session, row.connection_id) == 0
 
 
 async def test_same_object_failed_by_both_concurrent_uploads_is_reclaimed_by_the_last_settlement(
-    api, sessions, project, bucket, monkeypatch
+    api, bound_db_factory, project, bucket, monkeypatch
 ):
     """两个项目同时保存同一字节的新图片且都上传失败：后到的提交先结算时先到那次的占用还在，最后结算的一次补偿删除，
     对象不停在上传中、不占用连接。"""
-    await _remote(sessions)
+    await _remote(bound_db_factory)
     image = solid_png_bytes((70, 20, 210), size=(64, 64))
     uploading, release = threading.Event(), threading.Event()
     puts = 0
@@ -503,65 +452,34 @@ async def test_same_object_failed_by_both_concurrent_uploads_is_reclaimed_by_the
     try:
         assert await asyncio.to_thread(uploading.wait, 10)
         assert (await asyncio.to_thread(_upload, api, image, "other")).status_code == 502
-        [pending] = await _objects(sessions)
+        [pending] = await _objects(bound_db_factory)
         assert pending.state == "uploading"
     finally:
         release.set()
     assert (await first).status_code == 502
 
-    [row] = await _objects(sessions)
-    assert row.state == "deleted"
-    assert await _refs(sessions) == []
-    async with sessions() as session:
-        assert await holding_object_count(session, row.connection_id) == 0
+    await _assert_shared_object_reclaimed(bound_db_factory)
 
 
 async def test_shared_object_confirmed_by_a_commit_that_then_fails_is_reclaimed_when_its_last_hold_goes(
-    api, sessions, project, bucket, monkeypatch
+    api, bound_db_factory, project, bucket, monkeypatch
 ):
     """两个项目同时保存同一字节的新图片：后到的提交接手后上传失败先结算，先到那次确认了上传却没能发布版本。
     最后一个占用撤下时对象没有任何引用，照常回收，不留下无人引用却占用连接的已保存对象。"""
-    await _remote(sessions)
+    await _remote(bound_db_factory)
     image = solid_png_bytes((90, 200, 30), size=(64, 64))
-    uploading, release = threading.Event(), threading.Event()
-    put = bucket.put_object
-    puts = 0
+    use_upload_claim_registration(monkeypatch, _fail_manifest)
+    first = await _upload_while_other_project_fails(api, image, bucket, monkeypatch)
+    assert first.status_code == 500
 
-    def put_object(*, Bucket: str, Key: str, Body: bytes, ContentType: str | None = None):
-        nonlocal puts
-        puts += 1
-        if puts == 1:
-            uploading.set()
-            release.wait(10)
-        elif puts == 2:
-            raise s3_client_error(503, "ServiceUnavailable")
-        return put(Bucket=Bucket, Key=Key, Body=Body, ContentType=ContentType)
-
-    def _fail(*_args, **_kwargs):
-        raise RuntimeError("injected manifest failure")
-
-    monkeypatch.setattr(bucket, "put_object", put_object)
-    use_upload_claim_registration(monkeypatch, _fail)
-    first = asyncio.create_task(asyncio.to_thread(_upload, api, image))
-    try:
-        assert await asyncio.to_thread(uploading.wait, 10)
-        assert (await asyncio.to_thread(_upload, api, image, "other")).status_code == 502
-    finally:
-        release.set()
-    assert (await first).status_code == 500
-
-    [row] = await _objects(sessions)
-    assert row.state == "deleted"
-    assert await _refs(sessions) == []
-    async with sessions() as session:
-        assert await holding_object_count(session, row.connection_id) == 0
+    await _assert_shared_object_reclaimed(bound_db_factory)
 
 
 async def test_startup_settlement_skips_a_commit_still_running_in_this_process(
-    api, sessions, project, bucket, monkeypatch
+    api, bound_db_factory, project, bucket, monkeypatch
 ):
     """启动补做在后台进行时，刚开始的远端上传还在传：补做不把它当作中断的提交，上传照常发布并持有对象。"""
-    await _remote(sessions)
+    await _remote(bound_db_factory)
     image = solid_png_bytes((200, 120, 40), size=(64, 64))
     uploading, release = threading.Event(), threading.Event()
     put = bucket.put_object
@@ -575,36 +493,35 @@ async def test_startup_settlement_skips_a_commit_still_running_in_this_process(
     upload = asyncio.create_task(asyncio.to_thread(_upload, api, image))
     try:
         assert await asyncio.to_thread(uploading.wait, 10)
-        assert await recover_formal_commits(sessions, project_path_of=project.get_project_path) == 0
-        assert _held(await _refs(sessions)) == {("demo", "pending")}
+        assert await recover_formal_commits(bound_db_factory, project_path_of=project.get_project_path) == 0
+        assert _held(await _refs(bound_db_factory)) == {("demo", "pending")}
     finally:
         release.set()
     assert (await upload).status_code == 200
 
-    [row] = await _objects(sessions)
+    [row] = await _objects(bound_db_factory)
     assert row.state == "stored"
-    assert _held(await _refs(sessions)) == {("demo", "active")}
+    assert _held(await _refs(bound_db_factory)) == {("demo", "active")}
     assert row.object_key in bucket.stored_keys()
 
 
 async def test_commit_failure_deletes_only_new_unreferenced_objects_and_retries(
-    api, sessions, project, bucket, monkeypatch
+    api, bound_db_factory, project, bucket, monkeypatch
 ):
     """正式提交失败：本次新建的对象删除失败时保留原因并重试；复用的共享对象不删。"""
-    await _remote(sessions)
+    await _remote(bound_db_factory)
     shared = solid_png_bytes((40, 80, 120), size=(64, 64))
     assert _upload(api, shared, project_name="other").status_code == 200
     original = solid_png_bytes((1, 1, 1), size=(64, 64))
     assert _upload(api, original).status_code == 200
     before = _durable_state(project)
 
-    def _fail(*_args, **_kwargs):
-        raise RuntimeError("injected manifest failure")
-
-    use_upload_claim_registration(monkeypatch, _fail)
+    use_upload_claim_registration(monkeypatch, _fail_manifest)
     assert _upload(api, shared).status_code == 500
     shared_key = next(
-        row.object_key for row in await _objects(sessions) if row.content_digest == hashlib.sha256(shared).hexdigest()
+        row.object_key
+        for row in await _objects(bound_db_factory)
+        if row.content_digest == hashlib.sha256(shared).hexdigest()
     )
     assert shared_key in bucket.stored_keys()
 
@@ -612,19 +529,24 @@ async def test_commit_failure_deletes_only_new_unreferenced_objects_and_retries(
     fresh = solid_png_bytes((210, 30, 90), size=(64, 64))
     assert _upload(api, fresh).status_code == 500
     assert _durable_state(project) == before
-    fresh_row = next(row for row in await _objects(sessions) if row.content_digest == hashlib.sha256(fresh).hexdigest())
+    fresh_row = next(
+        row for row in await _objects(bound_db_factory) if row.content_digest == hashlib.sha256(fresh).hexdigest()
+    )
     assert fresh_row.state == "orphaned"
     assert fresh_row.last_error == "provider:ServiceUnavailable"
     assert fresh_row.object_key in bucket.stored_keys()
 
     bucket.fail.clear()
-    assert await sweep_formal_objects(sessions, now=utc_now() + timedelta(days=1)) == 1
+    assert await sweep_formal_objects(bound_db_factory, now=utc_now() + timedelta(days=1)) == 1
     assert fresh_row.object_key not in bucket.stored_keys()
     assert shared_key in bucket.stored_keys()
-    states = {row.object_key: row.state for row in await _objects(sessions)}
+    states = {row.object_key: row.state for row in await _objects(bound_db_factory)}
     assert states[fresh_row.object_key] == "deleted"
     assert states[shared_key] == "stored"
-    assert all(ref.state == "active" for ref in await _refs(sessions))
+    assert sorted((ref.holder_id, ref.state) for ref in await _refs(bound_db_factory)) == [
+        ("demo", "active"),
+        ("other", "active"),
+    ]
 
     _cleanup(api)
     project_dir = project.get_project_path("demo")
@@ -635,11 +557,11 @@ async def test_commit_failure_deletes_only_new_unreferenced_objects_and_retries(
     assert (await ensure_content_version_file(project_dir, content_version)).read_bytes() == original
 
 
-async def test_interrupted_commit_is_settled_on_startup(sessions, project, bucket):
+async def test_interrupted_commit_is_settled_on_startup(bound_db_factory, project, bucket):
     """进程在上传后、写版本记录前退出：下次启动按版本历史结算，删除没有引用的新对象。"""
-    await _remote(sessions)
+    await _remote(bound_db_factory)
     key = "arcreel-materials/sha256/ab/abcdef.png"
-    async with sessions() as session:
+    async with bound_db_factory() as session:
         connection = await ObjectStorageConnectionRepository(session).get()
         assert connection is not None
         row = FormalObject(
@@ -663,18 +585,18 @@ async def test_interrupted_commit_is_settled_on_startup(sessions, project, bucke
         await session.commit()
     bucket.objects[(BUCKET, key)] = b"abc"
 
-    assert await recover_formal_commits(sessions, project_path_of=project.get_project_path) == 1
+    assert await recover_formal_commits(bound_db_factory, project_path_of=project.get_project_path) == 1
     assert bucket.stored_keys() == []
-    [settled] = await _objects(sessions)
+    [settled] = await _objects(bound_db_factory)
     assert settled.state == "deleted"
-    assert await _refs(sessions) == []
+    assert await _refs(bound_db_factory) == []
 
 
 @pytest.mark.parametrize("action", ["delete", "bucket", "endpoint"])
 @pytest.mark.parametrize("cleanup", [True, False])
-async def test_connection_departure_disposes_all_unprotected_records(api, sessions, bucket, action, cleanup):
+async def test_connection_departure_disposes_all_unprotected_records(api, bound_db_factory, bucket, action, cleanup):
     assert api.put("/api/v1/object-storage/connection", json=CONNECTION).is_success
-    async with sessions() as session:
+    async with bound_db_factory() as session:
         conn = await ObjectStorageConnectionRepository(session).get()
         assert conn is not None
         for i, state in enumerate(["stored", "orphaned", "stored", "deleted"]):
@@ -717,9 +639,9 @@ async def test_connection_departure_disposes_all_unprotected_records(api, sessio
         )
     assert response.status_code == 200, response.text
     assert response.json()["cleanup_failures"] == {}
-    assert await _objects(sessions) == []
-    assert await _refs(sessions) == []
-    async with sessions() as session:
+    assert await _objects(bound_db_factory) == []
+    assert await _refs(bound_db_factory) == []
+    async with bound_db_factory() as session:
         assert list((await session.execute(select(RelayObject))).scalars()) == []
     assert bucket.objects == (
         {(BUCKET, "user-owned.png"): b"untouched"}
@@ -736,10 +658,10 @@ async def test_connection_departure_disposes_all_unprotected_records(api, sessio
 
 @pytest.mark.parametrize("action", ["delete", "bucket"])
 async def test_connection_disposal_finishes_after_cancellation_during_remote_delete(
-    api, sessions, bucket, monkeypatch, action
+    api, bound_db_factory, bucket, monkeypatch, action
 ):
     assert api.put("/api/v1/object-storage/connection", json=CONNECTION).is_success
-    async with sessions() as session:
+    async with bound_db_factory() as session:
         conn = await ObjectStorageConnectionRepository(session).get()
         assert conn is not None
         session.add(
@@ -774,17 +696,19 @@ async def test_connection_disposal_finishes_after_cancellation_during_remote_del
     assert response.status_code == 200, response.text
     assert response.json()["cleanup_failures"] == {}
     assert bucket.objects == {}
-    async with sessions() as session:
+    async with bound_db_factory() as session:
         assert list((await session.execute(select(RelayObject))).scalars()) == []
     connection = api.get("/api/v1/object-storage/connection").json()["connection"]
     assert connection is None if action == "delete" else connection["bucket"] == "next-bucket"
 
 
 @pytest.mark.parametrize("kind", ["formal", "relay"])
-async def test_disposal_does_not_reinterpret_legacy_locations_against_the_current_bucket(api, sessions, bucket, kind):
+async def test_disposal_does_not_reinterpret_legacy_locations_against_the_current_bucket(
+    api, bound_db_factory, bucket, kind
+):
     assert api.put("/api/v1/object-storage/connection", json=CONNECTION).is_success
     key = "arcreel-materials/old" if kind == "formal" else "arcreel-relay/old"
-    async with sessions() as session:
+    async with bound_db_factory() as session:
         conn = await ObjectStorageConnectionRepository(session).get()
         assert conn is not None
         values = {"connection_id": conn.id, "endpoint": conn.endpoint, "bucket": "previous-bucket", "object_key": key}
@@ -800,16 +724,18 @@ async def test_disposal_does_not_reinterpret_legacy_locations_against_the_curren
     assert response.json() == {"cleanup_failures": {"unavailable": 1}}
     assert bucket.objects == {(BUCKET, key): b"belongs-to-current-bucket"}
     assert bucket.calls == []
-    assert await _objects(sessions) == []
-    async with sessions() as session:
+    assert await _objects(bound_db_factory) == []
+    async with bound_db_factory() as session:
         assert list((await session.execute(select(RelayObject))).scalars()) == []
 
 
 @pytest.mark.parametrize("held_by", ["uploading", "referenced_orphan"])
-async def test_objects_that_may_still_be_read_keep_blocking_connection_changes(api, sessions, project, bucket, held_by):
+async def test_objects_that_may_still_be_read_keep_blocking_connection_changes(
+    api, bound_db_factory, project, bucket, held_by
+):
     """进行中的提交（上传未确认）与仍有引用的待删除对象可能被读取，照旧挡住更换 Endpoint 与删除连接。"""
     assert api.put("/api/v1/object-storage/connection", json=CONNECTION).status_code == 200
-    async with sessions() as session:
+    async with bound_db_factory() as session:
         connection = await ObjectStorageConnectionRepository(session).get()
         assert connection is not None
         row = FormalObject(
@@ -841,16 +767,16 @@ async def test_objects_that_may_still_be_read_keep_blocking_connection_changes(a
     )
     assert moved.status_code == 409
     assert api.delete("/api/v1/object-storage/connection").status_code == 409
-    [kept] = await _objects(sessions)
+    [kept] = await _objects(bound_db_factory)
     assert kept.last_error is None
 
 
-async def test_old_locator_is_not_reinterpreted_against_another_bucket(api, sessions, project, bucket):
+async def test_old_locator_is_not_reinterpreted_against_another_bucket(api, bound_db_factory, project, bucket):
     """连接被绕过保护换成另一个桶时，旧定位明确不可读，不会去新桶里按同名 key 取图。"""
-    await _remote(sessions)
+    await _remote(bound_db_factory)
     assert _upload(api, solid_png_bytes((9, 9, 9), size=(64, 64))).status_code == 200
     _cleanup(api)
-    async with sessions() as session:
+    async with bound_db_factory() as session:
         connection = await ObjectStorageConnectionRepository(session).get()
         assert connection is not None
         connection.bucket = "another-bucket"
@@ -858,7 +784,7 @@ async def test_old_locator_is_not_reinterpreted_against_another_bucket(api, sess
 
     resp = api.get("/api/v1/files/demo/characters/Alice.png")
     assert resp.status_code == 409
-    assert not any(op == "get" for op, _key in bucket.calls)
+    assert not any(op == "get" for op, _, _key in bucket.calls)
 
 
 def _link(project_name: str, record: dict[str, Any], provider_asset_id: str) -> ProviderAssetLink:
@@ -890,12 +816,12 @@ async def _object_of(sessions, record: dict[str, Any]) -> FormalObject:
 
 @pytest.mark.parametrize("sqlite", [False, True])
 async def test_trashed_remote_version_keeps_its_object_until_the_record_is_purged(
-    api, sessions, project, bucket, sqlite
+    api, bound_db_factory, project, bucket, sqlite
 ):
     """删除远端历史版本：回收站持有引用，恢复回同一内容版本与对象；彻底删除后回收对象，删除失败可重试。"""
     if not sqlite:
         use_legacy_history(project.get_project_path("demo"))
-    await _remote(sessions)
+    await _remote(bound_db_factory)
     image_b = solid_png_bytes((10, 120, 10), size=(64, 64))
     assert _upload(api, image_b).status_code == 200
     assert _upload(api, solid_png_bytes((120, 10, 10), size=(64, 64))).status_code == 200
@@ -904,19 +830,19 @@ async def test_trashed_remote_version_keeps_its_object_until_the_record_is_purge
 
     deleted = api.delete("/api/v1/projects/demo/file-view", params={"path": record_b["file"]})
     assert deleted.status_code == 200, deleted.text
-    assert await reconcile_and_collect("demo", project_dir, sessions) == 0
-    assert {(ref.content_version_id, ref.state) for ref in await _refs(sessions)} == {
+    assert await reconcile_and_collect("demo", project_dir, bound_db_factory) == 0
+    assert {(ref.content_version_id, ref.state) for ref in await _refs(bound_db_factory)} == {
         (record_b["content_version_id"], "trashed"),
         (record_c["content_version_id"], "active"),
     }
     assert record_b["storage"]["key"] in bucket.stored_keys()
 
-    puts = bucket.calls.count(("put", record_b["storage"]["key"]))
+    puts = bucket.calls.count(("put", BUCKET, record_b["storage"]["key"]))
     restored = api.post(f"/api/v1/projects/demo/trash/{deleted.json()['record']['id']}/restore")
     assert restored.status_code == 200, restored.text
     back = _history(project)["versions"][-1]
     assert (back["content_version_id"], back["storage"]) == (record_b["content_version_id"], record_b["storage"])
-    assert bucket.calls.count(("put", record_b["storage"]["key"])) == puts
+    assert bucket.calls.count(("put", BUCKET, record_b["storage"]["key"])) == puts
 
     _cleanup(api)
     history = api.get(f"/api/v1/files/demo/{back['file']}")
@@ -927,28 +853,28 @@ async def test_trashed_remote_version_keeps_its_object_until_the_record_is_purge
     assert again.status_code == 200, again.text
     bucket.fail.add("delete")
     assert api.delete(f"/api/v1/projects/demo/trash/{again.json()['record']['id']}").status_code == 200
-    freed = await _object_of(sessions, record_b)
+    freed = await _object_of(bound_db_factory, record_b)
     assert (freed.state, freed.last_error) == ("orphaned", "provider:ServiceUnavailable")
     assert freed.object_key in bucket.stored_keys()
 
     bucket.fail.clear()
-    assert await sweep_formal_objects(sessions, now=utc_now() + timedelta(days=1)) == 1
+    assert await sweep_formal_objects(bound_db_factory, now=utc_now() + timedelta(days=1)) == 1
     assert bucket.stored_keys() == [record_c["storage"]["key"]]
-    assert (await _object_of(sessions, record_c)).state == "stored"
+    assert (await _object_of(bound_db_factory, record_c)).state == "stored"
 
 
 async def test_deleted_project_keeps_objects_until_purged_and_shared_objects_survive(
-    api, sessions, project, bucket, monkeypatch
+    api, bound_db_factory, project, bucket, monkeypatch
 ):
     """项目删除后对象仍保留、可整体恢复；彻底删除只回收没有其他引用的对象，供应商素材关联不受影响。"""
-    await _remote(sessions)
+    await _remote(bound_db_factory)
     shared = solid_png_bytes((90, 30, 160), size=(64, 64))
     assert _upload(api, shared, project_name="other").status_code == 200
     assert _upload(api, shared).status_code == 200
     assert _upload(api, solid_png_bytes((160, 90, 30), size=(64, 64))).status_code == 200
     record_shared, record_own = _history(project)["versions"]
-    shared_row = await _object_of(sessions, record_shared)
-    async with sessions() as session:
+    shared_row = await _object_of(bound_db_factory, record_shared)
+    async with bound_db_factory() as session:
         session.add(_link("demo", record_own, "asset-own"))
         session.add(
             FormalObjectRef(
@@ -961,12 +887,12 @@ async def test_deleted_project_keeps_objects_until_purged_and_shared_objects_sur
         )
         await session.commit()
 
-    with build_projects_client(monkeypatch, project, session_factory=sessions) as projects_api:
+    with build_projects_client(monkeypatch, project, session_factory=bound_db_factory) as projects_api:
         assert projects_api.delete("/api/v1/projects/demo").status_code == 200
         [entry] = projects_api.get("/api/v1/deleted-projects").json()["projects"]
         layout = project.layout
-        assert await retain_formal_objects(layout.projects_dir, layout.deleted_projects_dir, sessions) == 0
-        assert {(ref.holder_id, ref.state) for ref in await _refs(sessions)} == {
+        assert await retain_formal_objects(layout.projects_dir, layout.deleted_projects_dir, bound_db_factory) == 0
+        assert {(ref.holder_id, ref.state) for ref in await _refs(bound_db_factory)} == {
             ("other", "active"),
             (entry["id"], "active"),
             ("demo", "pending"),
@@ -975,11 +901,11 @@ async def test_deleted_project_keeps_objects_until_purged_and_shared_objects_sur
 
         assert projects_api.delete(f"/api/v1/deleted-projects/{quote(entry['id'], safe='')}").status_code == 200
     assert bucket.stored_keys() == [record_shared["storage"]["key"]]
-    assert {ref.holder_id for ref in await _refs(sessions)} == {"other", "demo"}
-    async with sessions() as session:
+    assert {ref.holder_id for ref in await _refs(bound_db_factory)} == {"other", "demo"}
+    async with bound_db_factory() as session:
         [link] = (await session.execute(select(ProviderAssetLink))).scalars()
     assert (link.provider_asset_id, link.project_name) == ("asset-own", entry["id"])
-    assert not any(op == "delete" and key == record_shared["storage"]["key"] for op, key in bucket.calls)
+    assert not any(op == "delete" and key == record_shared["storage"]["key"] for op, _, key in bucket.calls)
 
 
 class _PausedSettlement:
@@ -1011,17 +937,17 @@ def _held(refs: list[FormalObjectRef]) -> set[tuple[str, str]]:
 
 @pytest.mark.parametrize("settled_by", ["commit", "startup"])
 async def test_asset_trashed_before_its_upload_settles_keeps_the_object(
-    api, sessions, project, bucket, monkeypatch, settled_by
+    api, bound_db_factory, project, bucket, monkeypatch, settled_by
 ):
     """正式上传发布版本后、结算前，工作文件被清理、资产被删进回收站：结算（或启动补做）连同回收站一起记引用，
     对象不被补偿删除，恢复后预览从对象存储取回。"""
-    await _remote(sessions)
+    await _remote(bound_db_factory)
     paused = _PausedSettlement(monkeypatch, crash=settled_by == "startup")
     image = solid_png_bytes((60, 160, 200), size=(64, 64))
     upload = asyncio.create_task(asyncio.to_thread(_upload, api, image))
     try:
         await paused.wait()
-        assert _held(await _refs(sessions)) == {("demo", "pending")}
+        assert _held(await _refs(bound_db_factory)) == {("demo", "pending")}
         assert (await asyncio.to_thread(_cleanup, api))["removed"] == 2
         deleted = await asyncio.to_thread(api.delete, "/api/v1/projects/demo/characters/Alice")
         assert deleted.status_code == 200, deleted.text
@@ -1029,11 +955,11 @@ async def test_asset_trashed_before_its_upload_settles_keeps_the_object(
         paused.release.set()
     assert (await upload).status_code == 200
     if settled_by == "startup":
-        assert await recover_formal_commits(sessions, project_path_of=project.get_project_path, running=()) == 1
+        assert await recover_formal_commits(bound_db_factory, project_path_of=project.get_project_path, running=()) == 1
 
     key = formal_object_key(hashlib.sha256(image).hexdigest(), ".png")
     assert bucket.stored_keys() == [key]
-    assert _held(await _refs(sessions)) == {("demo", "trashed")}
+    assert _held(await _refs(bound_db_factory)) == {("demo", "trashed")}
     [record] = api.get("/api/v1/projects/demo/trash").json()["records"]
     restored = api.post(f"/api/v1/projects/demo/trash/{record['id']}/restore")
     assert restored.status_code == 200, restored.text
@@ -1053,13 +979,13 @@ def _export_archive(client: TestClient) -> bytes:
 
 
 async def test_overwrite_import_retires_the_old_projects_unsettled_version_with_the_tombstone(
-    api, sessions, project, bucket, monkeypatch
+    api, bound_db_factory, project, bucket, monkeypatch
 ):
     """旧项目刚发布、尚未结算的远端版本随墓碑保留；覆盖导入的新图片引用记在项目名下，彻底删除墓碑不影响它。"""
-    await _remote(sessions)
+    await _remote(bound_db_factory)
     kept = solid_png_bytes((20, 120, 60), size=(64, 64))
     assert _upload(api, kept).status_code == 200
-    with build_projects_client(monkeypatch, project, session_factory=sessions) as projects_api:
+    with build_projects_client(monkeypatch, project, session_factory=bound_db_factory) as projects_api:
         archive = _export_archive(projects_api)
         paused = _PausedSettlement(monkeypatch)
         unsettled = solid_png_bytes((200, 120, 20), size=(64, 64))
@@ -1082,18 +1008,18 @@ async def test_overwrite_import_retires_the_old_projects_unsettled_version_with_
         kept_key = formal_object_key(hashlib.sha256(kept).hexdigest(), ".png")
         unsettled_key = formal_object_key(hashlib.sha256(unsettled).hexdigest(), ".png")
         assert bucket.stored_keys() == sorted([kept_key, unsettled_key])
-        by_key = {row.id: row.object_key for row in await _objects(sessions)}
-        assert {(by_key[ref.object_id], ref.holder_id, ref.state) for ref in await _refs(sessions)} == {
+        by_key = {row.id: row.object_key for row in await _objects(bound_db_factory)}
+        assert {(by_key[ref.object_id], ref.holder_id, ref.state) for ref in await _refs(bound_db_factory)} == {
             (kept_key, tombstone, "active"),
             (unsettled_key, tombstone, "active"),
             (kept_key, "demo", "active"),
         }
         layout = project.layout
-        assert await retain_formal_objects(layout.projects_dir, layout.deleted_projects_dir, sessions) == 0
+        assert await retain_formal_objects(layout.projects_dir, layout.deleted_projects_dir, bound_db_factory) == 0
 
         assert projects_api.delete(f"/api/v1/deleted-projects/{quote(tombstone, safe='')}").status_code == 200
     assert bucket.stored_keys() == [kept_key]
-    assert _held(await _refs(sessions)) == {("demo", "active")}
+    assert _held(await _refs(bound_db_factory)) == {("demo", "active")}
     _cleanup(api)
     preview = api.get("/api/v1/files/demo/characters/Alice.png")
     assert preview.status_code == 200
@@ -1101,11 +1027,11 @@ async def test_overwrite_import_retires_the_old_projects_unsettled_version_with_
 
 
 async def test_remote_upload_published_while_the_project_is_being_deleted_is_refused(
-    api, sessions, project, bucket, monkeypatch
+    api, bound_db_factory, project, bucket, monkeypatch
 ):
     """项目删除补齐引用之后、目录移走之前，同项目的远端上传在上传前失败：墓碑里不会出现没被引用持有的远端版本。"""
     assert _upload(api, solid_png_bytes((200, 10, 10), size=(64, 64))).status_code == 200
-    await _remote(sessions)
+    await _remote(bound_db_factory)
     filled, allow_retire = asyncio.Event(), asyncio.Event()
     settling, allow_finish = asyncio.Event(), asyncio.Event()
     retire, finish = project_retirement.retire_project_records, ObjectContentStorage.finish
@@ -1122,7 +1048,7 @@ async def test_remote_upload_published_while_the_project_is_being_deleted_is_ref
 
     monkeypatch.setattr(project_retirement, "retire_project_records", _retire_after_fill)
     monkeypatch.setattr(ObjectContentStorage, "finish", _paused_finish)
-    projects_app = build_projects_client(monkeypatch, project, session_factory=sessions).app
+    projects_app = build_projects_client(monkeypatch, project, session_factory=bound_db_factory).app
     upload_url = "/api/v1/projects/demo/upload/character?name=Alice"
     image = solid_png_bytes((10, 200, 10), size=(64, 64))
     async with (
@@ -1146,16 +1072,16 @@ async def test_remote_upload_published_while_the_project_is_being_deleted_is_ref
     history = read_version_history(tombstone)
     assert [record.get("storage") for record in history["characters"]["Alice"]["versions"]] == [None]
     assert bucket.objects == {}
-    assert await _objects(sessions) == []
-    assert await _refs(sessions) == []
+    assert await _objects(bound_db_factory) == []
+    assert await _refs(bound_db_factory) == []
 
 
 async def test_choosing_remote_storage_and_deleting_the_connection_do_not_both_succeed(
-    api, sessions, bucket, monkeypatch
+    api, bound_db_factory, bucket, monkeypatch
 ):
     """把新增图片改为保存到对象存储与删除连接同时发生：两者串行，不会留下目标为对象存储而没有连接的状态。"""
-    await _remote(sessions)
-    await _target(sessions, "local")
+    await _remote(bound_db_factory)
+    await _target(bound_db_factory, "local")
     checked, proceed = asyncio.Event(), asyncio.Event()
     save_target = object_storage.set_new_content_target
 
@@ -1196,10 +1122,10 @@ async def test_choosing_remote_storage_and_deleting_the_connection_do_not_both_s
 
 
 async def test_connection_moved_before_the_first_object_is_registered_fails_the_commit(
-    api, sessions, project, bucket, monkeypatch
+    api, bound_db_factory, project, bucket, monkeypatch
 ):
     """提交取得连接后、登记首个对象前，另一位管理员把桶换掉：这次提交在上传前失败、不发布版本，之后的提交写新桶。"""
-    await _remote(sessions)
+    await _remote(bound_db_factory)
     entered, release = threading.Event(), threading.Event()
     original = ObjectContentStorage.persist
 
@@ -1223,13 +1149,13 @@ async def test_connection_moved_before_the_first_object_is_registered_fails_the_
     failed = await upload
     assert failed.status_code == 502, failed.text
     assert bucket.calls == []
-    assert await _objects(sessions) == []
+    assert await _objects(bound_db_factory) == []
     assert (project.get_project_path("demo") / "project.json").read_bytes() == before
     assert "Alice" not in read_version_history(project.get_project_path("demo")).get("characters", {})
 
     assert _upload(api, solid_png_bytes((5, 50, 150), size=(64, 64))).status_code == 200
     assert {location[0] for location in bucket.objects} == {"replacement-bucket"}
-    assert [row.bucket for row in await _objects(sessions)] == ["replacement-bucket"]
+    assert [row.bucket for row in await _objects(bound_db_factory)] == ["replacement-bucket"]
 
 
 ALICE_RGB = (200, 10, 10)
@@ -1248,13 +1174,13 @@ async def _remote_alice_with_evicted_cache(api: TestClient, sessions, project: P
 
 
 async def test_video_reference_staging_freezes_evicted_remote_sheet_without_fetch_and_materializes_on_demand(
-    api, sessions, project, bucket, tmp_path
+    api, bound_db_factory, project, bucket, tmp_path
 ):
     """视频任务冻结已淘汰远端参考图时不回源落盘（GET=0），只登记保护引用与不可变定位；仅在按需物化时回源。"""
     from lib.material.frozen_images import materialize_frozen_image
     from lib.script.reference_video.execution_checkpoint import cleanup_staged_provider_media_async
 
-    record = await _remote_alice_with_evicted_cache(api, sessions, project)
+    record = await _remote_alice_with_evicted_cache(api, bound_db_factory, project)
     project_dir = project.get_project_path("demo")
     reference = ProviderMediaInput(
         path=project_dir / "characters" / "Alice.png",
@@ -1263,26 +1189,25 @@ async def test_video_reference_staging_freezes_evicted_remote_sheet_without_fetc
         logical_name="Alice",
         kind="sheet",
     )
-    gets_before = sum(1 for op, _ in bucket.calls if op == "get")
+    gets_before = sum(1 for op, _, _ in bucket.calls if op == "get")
 
     [staged] = await stage_provider_media_for_task(project_dir, "task-1", (reference,))
 
-    assert sum(1 for op, _ in bucket.calls if op == "get") == gets_before
+    assert sum(1 for op, _, _ in bucket.calls if op == "get") == gets_before
     assert staged.sha256 == record["content_digest"]
     assert staged.staged_locator is None
     assert staged.storage is not None
     assert staged.content_version_id == record["content_version_id"]
 
     materialized = await materialize_frozen_image(staged.to_frozen_image_descriptor(project_dir), tmp_path / "mat")
-    assert sum(1 for op, _ in bucket.calls if op == "get") == gets_before + 1
+    assert sum(1 for op, _, _ in bucket.calls if op == "get") == gets_before + 1
     assert hashlib.sha256(materialized.read_bytes()).hexdigest() == record["content_digest"]
 
     await cleanup_staged_provider_media_async(project_dir, "task-1")
 
 
-async def test_owned_material_zero_fetch_trash_and_global_gc(api, project, sessions, bucket):
+async def test_owned_material_zero_fetch_trash_and_global_gc(api, project, bound_db_factory, bucket):
     from lib.db.models.material import GlobalMaterial
-    from lib.material.formal_objects import retain_formal_objects
     from lib.material.global_library import cleanup_global_work_files
     from lib.material.global_materials import (
         adopt_global_to_project,
@@ -1292,7 +1217,7 @@ async def test_owned_material_zero_fetch_trash_and_global_gc(api, project, sessi
     )
     from lib.material.materials import delete_project_material, get_project_material, restore_project_material
 
-    await _remote(sessions)
+    await _remote(bound_db_factory)
     root = project.get_project_path("demo")
     data = solid_png_bytes((10, 20, 30), size=(800, 400))
     source = await create_global_material_from_bytes(project.data_root, data, "test.png")
@@ -1304,7 +1229,7 @@ async def test_owned_material_zero_fetch_trash_and_global_gc(api, project, sessi
     assert not bucket.calls
     await delete_global_material(project.data_root, source.id)
     record = await delete_project_material(root, adopted.id)
-    assert {(ref.holder_kind, ref.state) for ref in await _refs(sessions)} == {
+    assert {(ref.holder_kind, ref.state) for ref in await _refs(bound_db_factory)} == {
         ("project", "trashed"),
         ("global_material", "active"),
     }
@@ -1332,14 +1257,33 @@ async def test_owned_material_zero_fetch_trash_and_global_gc(api, project, sessi
     assert api.get(url + "?w=160").headers["content-type"] == "image/webp"
     assert api.get(url, headers={"Range": "bytes=0-5"}).content == data[:6]
     orphan = await create_global_material_from_bytes(project.data_root, solid_png_bytes((90, 5, 40)), "unshared.png")
-    async with sessions() as session:
+    async with bound_db_factory() as session:
         await session.delete(await session.get_one(GlobalMaterial, orphan.id))
         await session.delete(await session.get_one(GlobalMaterial, promoted.id))
         await session.commit()
-    await retain_formal_objects(project.projects_dir, session_factory=sessions)
-    assert [(ref.holder_kind, ref.state) for ref in await _refs(sessions)] == [("project", "active")]
+    await retain_formal_objects(project.projects_dir, session_factory=bound_db_factory)
+    assert [(ref.holder_kind, ref.state) for ref in await _refs(bound_db_factory)] == [("project", "active")]
     assert source.storage
     assert bucket.stored_keys() == [source.storage["key"]]
+
+
+def test_material_upload_rejects_truncated_jpeg(api):
+    truncated = solid_image_bytes("JPEG", (0, 0, 255), size=(64, 64))[:-12]
+    response = api.post("/api/v1/projects/demo/materials/upload", files={"file": ("image.jpg", truncated)})
+    assert response.status_code == 422
+
+
+def test_save_from_target_refuses_replaced_snapshot(api, project):
+    assert _upload(api, solid_png_bytes((1, 2, 3), size=(400, 400))).is_success
+    record = _history(project)["versions"][0]
+    (project.get_project_path("demo") / record["file"]).write_bytes(solid_png_bytes((4, 5, 6)))
+    base = "/api/v1/projects/demo/materials"
+    response = api.post(
+        base + "/save-from-target",
+        json={"resource_type": "characters", "resource_id": "Alice", "version": record["version"]},
+    )
+    assert response.status_code == 409
+    assert api.get(base).json()["total"] == 0
 
 
 def test_owned_material_api_independent_copies_and_sources(api, project):
@@ -1391,10 +1335,10 @@ def test_owned_material_api_independent_copies_and_sources(api, project):
     )
 
 
-async def test_owned_material_local_av_and_legacy_bgm(api, project, sessions, tmp_path):
+async def test_owned_material_local_av_and_legacy_bgm(api, project, bound_db_factory, tmp_path):
     from tests.factories import make_test_clip, wav_bytes
 
-    await _remote(sessions)
+    await _remote(bound_db_factory)
     base = "/api/v1/projects/demo/materials"
     clip = tmp_path / "video.mp4"
     make_test_clip(clip, size="96x64", fps=20, seconds=0.5, tone=True)
@@ -1419,7 +1363,7 @@ async def test_owned_material_local_av_and_legacy_bgm(api, project, sessions, tm
     assert api.get("/api/v1/files/demo/" + item["relative_path"]).content == track
 
 
-async def test_owned_material_impact_separates_current_and_history(api, project, sessions):
+async def test_owned_material_impact_separates_current_and_history(api, project, bound_db_factory):
     from lib.db.models.task import Task
     from lib.project.reference_index import FileRole, ReferenceIndex
 
@@ -1440,15 +1384,15 @@ async def test_owned_material_impact_separates_current_and_history(api, project,
     )
     for number in (1, 2):
         (history / f"{number}.json").write_text(json.dumps({"clips": [ref]}))
-    async with sessions() as session:
-        for status in ("queued", "finished"):
+    async with bound_db_factory() as session:
+        for index, status in enumerate(("queued", "running", "succeeded", "failed", "cancelled"), start=1):
             session.add(
                 Task(
                     task_id=status,
                     project_name="demo",
                     task_type="video",
                     media_type="video",
-                    resource_id="E1S01",
+                    resource_id=f"E1S{index:02}",
                     payload_json={"refs": [ref]},
                     status=status,
                     queued_at=utc_now(),
@@ -1460,7 +1404,7 @@ async def test_owned_material_impact_separates_current_and_history(api, project,
     assert result["active_usages"] == [{"file": "scripts/ep.json", "path": "/shots/0/refs/0/material_id"}]
     assert [tl["name"] for tl in result["current_timelines"]] == ["Cut A"]
     assert [rev["revision"] for rev in result["historical_revisions"]] == [1]
-    assert [task["task_id"] for task in result["active_tasks"]] == ["queued"]
+    assert sorted(task["task_id"] for task in result["active_tasks"]) == ["queued", "running"]
     assert ReferenceIndex.build(root).role_of(item["relative_path"]) == FileRole.REFERENCED
 
 
@@ -1542,3 +1486,24 @@ def test_embedded_agent_cannot_delete_global_materials(api):
     assert api.get(glob).json()["items"][0]["name"] == "shared"
     assert api.delete(f"{glob}/{material_id}").status_code == 200
     assert api.delete(f"{proj}/{proj_material_id}").status_code == 200
+
+
+async def test_evaluation_recovers_evicted_snapshot_after_current_version_changes(
+    api, bound_db_factory, project, bucket, tmp_path
+):
+    from arcreel_catalog_core import DecisionFacts
+    from lib.db.models.task import Task
+    from server.services.media_evaluation.post_generation import SavedMedia
+
+    await _remote(bound_db_factory)
+    image = solid_png_bytes((30, 200, 30))
+    assert _upload(api, image).status_code == 200
+    assert _upload(api, solid_png_bytes((200, 30, 30))).status_code == 200
+    root = project.get_project_path("demo")
+    snapshot = root / _history(project)["versions"][0]["file"]
+    _cleanup(api)
+    assert not snapshot.exists()
+    target = tmp_path / "evaluation.png"
+    media = SavedMedia(root, Task(media_type="image"), "characters", "Alice", 1, None)
+    await media.snapshot(target, DecisionFacts(image_input=True))
+    assert target.read_bytes() == image

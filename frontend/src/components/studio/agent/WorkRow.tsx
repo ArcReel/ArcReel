@@ -39,76 +39,79 @@ interface WorkRowProps {
   icon: LucideIcon;
   name: string;
   summary?: string;
+  beside?: ReactNode;
+  trailing?: ReactNode;
   detail?: ReactNode;
-  status: WorkStatus;
+  status: WorkStatus | "warning";
+  shimmer?: boolean;
   children?: ReactNode;
-  /** 提供时整行是进入详情的按钮（新工作台的只读子会话），不再原地展开。 */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   onOpen?: () => void;
+  testId?: string;
 }
 
-export function WorkRow({ icon: Icon, name, summary, detail, status, children, onOpen }: WorkRowProps) {
-  const failed = status === "error";
-  const iconSize = children ? undefined : "size-3 shrink-0";
+export function WorkRow({
+  icon: Icon, name, summary, beside, trailing, detail, status, shimmer, children,
+  open, onOpenChange, onOpen, testId,
+}: WorkRowProps) {
+  const [expanded, setExpanded] = useState(false);
+  const isOpen = open ?? expanded;
+  const tone = status === "error" ? "text-destructive" : status === "warning" ? "text-warn" : undefined;
+  const interactive = Boolean(onOpen || children);
+  const className = cn(
+    "group/work flex w-full min-w-0 flex-col rounded-md px-1 text-left text-xs text-muted-foreground",
+    interactive && "cursor-pointer hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring",
+  );
   const head = (
     <>
-      <Icon data-icon="inline-start" aria-hidden className={cn(iconSize, failed && "text-destructive")} />
-      <span className={cn("max-w-2/3 shrink-0 truncate", failed ? "text-destructive" : "text-subtle-foreground")}>
-        {name}
+      <span className="flex min-h-[24px] w-full min-w-0 items-center gap-1">
+        <Icon aria-hidden className={cn("size-4 shrink-0", tone)} />
+        <span className={cn("truncate font-medium", summary && "max-w-2/3 shrink-0", tone ?? "text-subtle-foreground", shimmer && !tone && "sg-live-shimmer")}>
+          {name}
+        </span>
+        {summary && <span className={cn("min-w-0 truncate", shimmer && "sg-live-shimmer")}>{summary}</span>}
+        {beside}
+        <WorkStatusMark status={status} shimmer={shimmer} />
+        {trailing}
+        {interactive && (
+          <ChevronRight aria-hidden className="size-3.5 shrink-0 opacity-70 transition-transform group-aria-expanded/work:rotate-90" />
+        )}
       </span>
-      {summary && <span className="min-w-0 truncate font-normal">{summary}</span>}
-      <WorkStatusMark status={status} iconSize={iconSize} />
+      {detail && <span className="block w-full min-w-0 pb-1 pl-5">{detail}</span>}
     </>
   );
 
-  if (onOpen) {
-    return (
-      <Button variant="ghost" size="xs" className="h-auto max-w-full flex-col items-start gap-0 self-start py-0.5 text-muted-foreground" onClick={onOpen}>
-        <span className="flex max-w-full items-center gap-1">
-          {head}
-          <ChevronRight data-icon="inline-end" aria-hidden />
-        </span>
-        {detail}
-      </Button>
-    );
-  }
-
-  if (!children) {
-    return (
-      <div className="flex h-6 max-w-full min-w-0 items-center gap-1 text-xs font-medium text-muted-foreground">
-        {head}
-      </div>
-    );
-  }
-
+  if (onOpen) return <button type="button" data-testid={testId} className={className} onClick={onOpen}>{head}</button>;
+  if (!children) return <div data-testid={testId} className={className}>{head}</div>;
   return (
-    <Collapsible render={<div className="min-w-0 text-muted-foreground" />}>
-      <CollapsibleTrigger render={<Button variant="ghost" size="xs" className="-ml-2 max-w-full" />}>
-        {head}
-        <ChevronRight data-icon="inline-end" aria-hidden className="transition-transform group-aria-expanded/button:rotate-90" />
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <div className="mt-1 mb-1.5 ml-1.5 flex max-w-[40em] min-w-0 flex-col gap-2 border-l border-border pl-3">
-          {children}
+    <Collapsible data-testid={testId} open={isOpen} onOpenChange={onOpenChange ?? setExpanded} className="min-w-0">
+      <CollapsibleTrigger className={className}>{head}</CollapsibleTrigger>
+      <CollapsibleContent className="sg-agent-fold" inert={!isOpen}>
+        <div className="min-h-0 overflow-hidden">
+          <div className="my-1 ml-3 flex min-w-0 flex-col gap-1 border-l border-border pl-2">
+            {children}
+          </div>
         </div>
       </CollapsibleContent>
     </Collapsible>
   );
 }
 
-function WorkStatusMark({ status, iconSize }: { status: WorkStatus; iconSize?: string }) {
+function WorkStatusMark({ status, shimmer }: Pick<WorkRowProps, "status" | "shimmer">) {
   const { t } = useTranslation("dashboard");
   switch (status) {
     case "running":
       return (
         <>
-          <span aria-hidden className="size-1.5 shrink-0 animate-breath rounded-full bg-primary" />
+          {!shimmer && <span aria-hidden className="size-1.5 shrink-0 in-data-[sg-motion=full]:animate-breath rounded-full bg-primary" />}
           <span className="sr-only">{t("work_status_running")}</span>
         </>
       );
     case "error":
       return (
         <>
-          <CircleAlert aria-hidden className={cn(iconSize, "text-destructive")} />
+          <CircleAlert aria-hidden className="size-3.5 shrink-0 text-destructive" />
           <span className="sr-only">{t("work_status_failed")}</span>
         </>
       );
@@ -154,4 +157,12 @@ export function WorkDetail({ label, text, error = false }: { label: string; text
       )}
     </div>
   );
+}
+
+export function WorkDetails({ input, output, error }: { input: string; output: string; error: boolean }) {
+  const { t } = useTranslation("dashboard");
+  return <>
+    {input && <WorkDetail label={t("tool_call_input_label")} text={input} />}
+    {output && <WorkDetail label={t("tool_call_result_label")} text={output} error={error} />}
+  </>;
 }

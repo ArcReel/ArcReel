@@ -41,8 +41,6 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 
 class _Acceptance:
-    """一个已迁到 v9 的参考生视频项目，连同它的 REST 客户端。"""
-
     def __init__(
         self,
         *,

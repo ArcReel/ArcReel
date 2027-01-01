@@ -15,15 +15,9 @@ import { errMsg } from "@/utils/async";
 import { normalizeAssetName } from "@/utils/reference-mentions";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { createAsset, EMPTY_ASSET_FIELDS, type NewAssetFields } from "../model/asset-editor-model";
+import { DESCRIPTION_PLACEHOLDER } from "../model/description";
 
 const BLANK: NewAssetFields = { name: "", ...EMPTY_ASSET_FIELDS };
-
-const DESCRIPTION_PLACEHOLDER = {
-  character: "dashboard:character_desc_placeholder",
-  scene: "dashboard:scene_desc_placeholder",
-  prop: "dashboard:prop_desc_placeholder",
-  product: "dashboard:product_desc_placeholder",
-} as const satisfies Record<AssetSheetType, string>;
 
 async function restoreFromTrash(projectName: string, recordId: string, t: TFunction): Promise<void> {
   const { pushToast } = useAppStore.getState();

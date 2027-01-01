@@ -49,9 +49,7 @@ def finish_script_document(
             "title": project.get("title", ""),
             "chapter": episode_title(project, int(episode)),
         }
-    novel = script_data.get("novel")
-    if isinstance(novel, dict):
-        novel.pop("source_file", None)
+    script_data["novel"].pop("source_file", None)
 
     script_data.pop("generation_mode", None)
 

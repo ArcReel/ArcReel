@@ -40,15 +40,13 @@ def test_explicit_non_empty_env_wins_over_env_file(env_file: Path, monkeypatch: 
 
 
 def test_interpolation_preserves_explicit_environment_auth_setting(env_file: Path, monkeypatch: pytest.MonkeyPatch):
-    from server.http.auth import is_auth_enabled
-
     env_file.write_text("ARCREEL_TEST_FLAG=false\nAUTH_ENABLED=${ARCREEL_TEST_FLAG}\n", encoding="utf-8")
     monkeypatch.setenv("ARCREEL_TEST_FLAG", "true")
     monkeypatch.delenv("AUTH_ENABLED", raising=False)
 
     env_init.load_env_file(env_file)
 
-    assert is_auth_enabled()
+    assert os.environ["AUTH_ENABLED"] == "true"
 
 
 @pytest.mark.parametrize("value", ["true", "false"])

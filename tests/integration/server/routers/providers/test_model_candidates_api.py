@@ -19,11 +19,9 @@ from sqlalchemy import delete
 from lib.catalog import query as catalog
 from lib.catalog.errors import ModelDiscontinuedError
 from lib.db import get_async_session
-from lib.db.base import Base
 from lib.db.models.config import SystemSetting
 from lib.db.models.credential import ProviderCredential
 from lib.db.repositories.credential_repository import CredentialRepository
-from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.generation.task_failure import failure_message_key
 from lib.i18n import SUPPORTED_LOCALES, render_message
 from lib.i18n import _ as translate_message
@@ -38,6 +36,7 @@ from tests.catalog_support import (
 )
 from tests.factories import make_display_names
 from tests.fakes import use_project_manager
+from tests.integration.server.routers.providers.support import seed_provider_with_raw_models
 
 CANDIDATES_URL = "/api/v1/system/config/model-candidates"
 
@@ -57,21 +56,10 @@ DS_IMAGE_BOTH = "dashscope/qwen-image-2.0"
 DS_IMAGE_I2I_ONLY = "vidu/viduq1"
 
 
-@pytest.fixture
-def session_factory_and_engine(db_engine, db_factory):
-    return db_factory, db_engine
-
-
-def _make_app(
-    ready_providers: list[str],
-    engine,
-    factory,
-) -> FastAPI:
+def _make_app(ready_providers: list[str], db_factory) -> FastAPI:
     @asynccontextmanager
     async def _lifespan(_app: FastAPI):
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
-        async with factory() as session:
+        async with db_factory() as session:
             await session.execute(delete(ProviderCredential))
             await session.execute(delete(SystemSetting))
             cred_repo = CredentialRepository(session)
@@ -79,13 +67,12 @@ def _make_app(
                 await cred_repo.create(provider=name, name="default", api_key="test-key")
             await session.commit()
         yield
-        await engine.dispose()
 
     app = FastAPI(lifespan=_lifespan)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
 
     async def _override_session():
-        async with factory() as session:
+        async with db_factory() as session:
             yield session
 
     app.dependency_overrides[get_async_session] = _override_session
@@ -94,28 +81,14 @@ def _make_app(
 
 
 @pytest.fixture
-def make_client(session_factory_and_engine):
-    factory, engine = session_factory_and_engine
+def make_client(db_factory):
 
     def _make(
         ready_providers: list[str] | None = None,
     ) -> TestClient:
-        return TestClient(_make_app(ready_providers or [], engine, factory))
+        return TestClient(_make_app(ready_providers or [], db_factory))
 
     return _make
-
-
-async def _seed_custom_models(factory, models: list[dict]) -> None:
-    async with factory() as session:
-        repo = CustomProviderRepository(session)
-        await repo.create_provider(
-            display_name="Relay",
-            discovery_format="openai",
-            base_url="https://relay.test/v1",
-            api_key="sk-relay",
-            models=models,
-        )
-        await session.commit()
 
 
 class TestBuiltinBucketFiltering:
@@ -169,10 +142,9 @@ class TestBuiltinBucketFiltering:
 
 class TestCustomProviderBucketFiltering:
     async def test_custom_model_leaves_every_candidate_list_once_its_entry_is_discontinued(
-        self, make_client, session_factory_and_engine, monkeypatch
+        self, make_client, db_factory, monkeypatch
     ):
         """自定义模型所绑定的条目跨过关停日期：默认层与各任务类型桶都不再列出它，同供应商其余模型不受影响。"""
-        factory, _engine = session_factory_and_engine
         model_id = DS_R2V.split("/", 1)[1]
         install_catalog(
             monkeypatch,
@@ -182,8 +154,8 @@ class TestCustomProviderBucketFiltering:
         assert entry is not None
         set_catalog_today(monkeypatch, date(2026, 11, 23))
         with make_client([]) as client:
-            await _seed_custom_models(
-                factory,
+            await seed_provider_with_raw_models(
+                db_factory,
                 [
                     {
                         "model_id": "relay-wan",
@@ -212,11 +184,10 @@ class TestCustomProviderBucketFiltering:
         assert live in after["video"]["default"]
         assert live in after["video"]["buckets"]["i2v"]
 
-    async def test_disabled_custom_models_absent(self, make_client, session_factory_and_engine):
-        factory, _engine = session_factory_and_engine
+    async def test_disabled_custom_models_absent(self, make_client, db_factory):
         with make_client([]) as client:
-            await _seed_custom_models(
-                factory,
+            await seed_provider_with_raw_models(
+                db_factory,
                 [{"model_id": "relay-sora", "display_name": "Sora 2", "endpoint": "openai-video", "is_enabled": False}],
             )
             body = client.get(CANDIDATES_URL).json()
@@ -300,7 +271,6 @@ class TestUnlistedReferenceNotices:
         assert catalog.get_model("dashscope", model_id) is None
         assert (catalog.referenced_entry("dashscope", model_id, "video") is not None) is has_entry
         option = f"dashscope/{model_id}"
-        assert catalog.get_model("dashscope", model_id) is None
         _seed_projects(tmp_path, monkeypatch, {"p1": {"video_backend": option}})
         with make_client(["dashscope"]) as client:
             notice = client.get(CANDIDATES_URL).json()["lifecycle"][option]
@@ -314,13 +284,11 @@ class TestUnlistedReferenceNotices:
 
 
 class TestBrokenCustomEndpointResilience:
-    @pytest.mark.asyncio
     async def test_unresolvable_endpoint_skips_broken_model_without_dropping_later_models(
-        self, make_client, session_factory_and_engine, caplog
+        self, make_client, db_factory, caplog
     ):
-        factory, _engine = session_factory_and_engine
-        await _seed_custom_models(
-            factory,
+        await seed_provider_with_raw_models(
+            db_factory,
             [
                 {
                     "model_id": "broken-model",
@@ -348,10 +316,10 @@ class TestBrokenCustomEndpointResilience:
         assert any("ce-999999" in rec.message for rec in caplog.records)
 
 
-async def test_auxiliary_custom_model_with_internal_space(make_client, session_factory_and_engine):
-    factory, _ = session_factory_and_engine
-    await _seed_custom_models(
-        factory, [{"model_id": "local model", "display_name": "Local", "endpoint": "openai-chat", "is_enabled": True}]
+async def test_auxiliary_custom_model_with_internal_space(make_client, db_factory):
+    await seed_provider_with_raw_models(
+        db_factory,
+        [{"model_id": "local model", "display_name": "Local", "endpoint": "openai-chat", "is_enabled": True}],
     )
     with make_client([]) as client:
         url = "/api/v1/system/config"
@@ -375,18 +343,17 @@ def test_auxiliary_text_config_round_trip(make_client):
         assert client.patch(url, json={"text_generation_model": "agent:bad"}).status_code == 422
 
 
-async def test_get_all_providers_status_include_models_false_parity(session_factory_and_engine):
+async def test_get_all_providers_status_include_models_false_parity(db_factory):
     from dataclasses import replace
 
     from lib.config.service import ConfigService
     from server.services.model_candidates import enumerate_candidates
 
-    factory, _ = session_factory_and_engine
-    async with factory() as session:
+    async with db_factory() as session:
         await CredentialRepository(session).create(provider="dashscope", name="default", api_key="sk-test")
         await session.commit()
 
-    async with factory() as session:
+    async with db_factory() as session:
         svc = ConfigService(session)
         full = await svc.get_all_providers_status(include_models=True)
         slim = await svc.get_all_providers_status(include_models=False)

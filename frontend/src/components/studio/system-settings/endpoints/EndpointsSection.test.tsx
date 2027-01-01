@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createDeferred } from "@/test/deferred";
 import { descriptor } from "@/test/endpoints";
 import { API } from "@/api";
+import type { ComfyuiBindingTarget, ComfyuiEndpointDefinition, ComfyuiKeyInference } from "@/types";
 import { useAppStore } from "@/stores/app-store";
 import {
   MINE,
@@ -93,6 +94,20 @@ describe("EndpointsSection", () => {
     await userEvent.click(screen.getByRole("button", { name: "放弃修改" }));
     expect(JSON.parse((screen.getByRole("textbox", { name: "JSON" }) as HTMLTextAreaElement).value)).toEqual(MINE.definition);
     expect(screen.queryByRole("button", { name: "保存" })).not.toBeInTheDocument();
+  });
+
+  it("offers trial uploads only for inputs with a source while editing JSON", async () => {
+    renderSection("section=endpoints&endpoint=ce-7");
+    await userEvent.click(await screen.findByRole("button", { name: "JSON" }));
+    const inputs = {
+      incomplete: { encoding: "data_uri", required: true },
+      first: { source: "start_image", encoding: "data_uri", required: true },
+    };
+    const value = JSON.stringify({ ...MINE.definition, inputs });
+    fireEvent.change(screen.getByRole("textbox", { name: "JSON" }), { target: { value } });
+    await userEvent.click(screen.getByRole("button", { name: "表单" }));
+    expect(screen.getByDisplayValue("incomplete")).toBeVisible();
+    expect(screen.getByLabelText(/（必填）/)).toHaveAccessibleName("首帧图片（必填）");
   });
 
   it("restores the saved request body and clears parse errors on discard", async () => {
@@ -194,5 +209,111 @@ describe("EndpointsSection", () => {
       "abc",
     ]);
     expect(pushToast).toHaveBeenCalledWith("该名称已被使用，请换一个名称。", "error");
+  });
+});
+
+describe("Endpoint editor changes", () => {
+  beforeEach(stubEndpointsSection);
+
+  it("keeps a partial request body in the leave guard and refuses to save the previous body", async () => {
+    const update = vi.spyOn(API, "updateCustomEndpoint").mockResolvedValue(MINE);
+    renderSection("section=endpoints&endpoint=ce-7", { guarded: true });
+    const body = await screen.findByLabelText("请求体（JSON）");
+    fireEvent.change(body, { target: { value: "{" } });
+    await clickRail("新建端点");
+    const dialog = await screen.findByRole("alertdialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "继续编辑" }));
+    fireEvent.change(screen.getByDisplayValue("Example Video API"), { target: { value: "Draft" } });
+    await userEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(update).not.toHaveBeenCalled();
+    expect(body).toHaveValue("{");
+    fireEvent.change(body, { target: { value: '{"model": "new"}' } });
+    await userEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(update).toHaveBeenCalledWith(7, expect.objectContaining({
+      submit: expect.objectContaining({ body: { model: "new" } }),
+    }));
+  });
+
+  it("inserts into the last template field using the latest draft", async () => {
+    renderSection("section=endpoints&endpoint=ce-7");
+    const url = await screen.findByDisplayValue("{{ base_url }}/v1/videos");
+    const chip = screen.getByText("{{ prompt }}");
+    url.focus();
+    fireEvent.change(screen.getByDisplayValue("Example Video API"), { target: { value: "Renamed" } });
+    fireEvent.click(chip);
+    expect(screen.getByDisplayValue("Renamed")).toBeVisible();
+    expect(url).toHaveValue("{{ base_url }}/v1/videos{{ prompt }}");
+    const body = screen.getByLabelText("请求体（JSON）") as HTMLTextAreaElement;
+    fireEvent.change(body, { target: { value: '{"q":""}' } });
+    body.focus();
+    body.setSelectionRange(6, 6);
+    fireEvent.click(chip);
+    expect(body).toHaveValue('{"q":"{{ prompt }}"}');
+    expect(body).toBeValid();
+  });
+
+  it("leaves a built-in endpoint clean when a variable is clicked", async () => {
+    vi.spyOn(API, "getBuiltinEndpointDefinition").mockResolvedValue(makeDefinition());
+    renderSection("section=endpoints&endpoint=newapi-video", { guarded: true });
+    (await screen.findByDisplayValue("{{ base_url }}/v1/videos")).focus();
+    fireEvent.click(screen.getByText("{{ prompt }}"));
+    await clickRail("新建端点");
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(await screen.findByLabelText("示例模板")).toBeVisible();
+  });
+
+  it("returns the template picker to blank on discard", async () => {
+    renderSection("section=endpoints&endpoint=new");
+    const picker = await screen.findByLabelText("示例模板");
+    await userEvent.click(picker);
+    await userEvent.click(await screen.findByRole("option", { name: "图片：提交 + 轮询" }));
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+    expect(picker).toHaveTextContent("空白定义");
+  });
+
+  it("stays on a newly saved workflow while its endpoint list reloads", async () => {
+    const prompt = { node: "1", class_type: "CLIPTextEncode", input: "text" };
+    const output = { node: "2", class_type: "SaveVideo" };
+    const definition: ComfyuiEndpointDefinition = {
+      kind: "comfyui", schema_version: "1.0.0", media_type: "video",
+      meta: { ...MINE.definition.meta, name: "Workflow" },
+      workflow: { "1": { class_type: prompt.class_type, inputs: { text: "" } }, "2": { class_type: output.class_type } },
+      bindings: { prompt: [prompt], output: [output] },
+    };
+    const picked = (target: ComfyuiBindingTarget): ComfyuiKeyInference => ({
+      state: "auto_selected", notes: [],
+      candidates: [{ target, selected: true, score: 1, signals: [], origin: "kept", depth: null }],
+    });
+    vi.spyOn(API, "inferComfyuiBindings").mockResolvedValue({
+      media_type: "video", savable: true, notes: [], import_shape: "endpoint_definition", wrapped_definition: null,
+      bindings: { prompt: picked(prompt), output: picked(output) },
+    });
+    const saved = { ...MINE, id: 8, key: "ce-8", kind: "comfyui", definition, display_name: "Workflow" };
+    vi.spyOn(API, "createCustomEndpoint").mockResolvedValue(saved);
+    const { location } = renderSection("section=endpoints&endpoint=new");
+    await userEvent.click(await screen.findByRole("button", { name: "导入定义" }));
+    fireEvent.change(screen.getByLabelText("粘贴端点定义或 workflow"), { target: { value: JSON.stringify(definition) } });
+    await userEvent.click(screen.getByRole("button", { name: "识别" }));
+    await userEvent.click(await screen.findByRole("button", { name: "去绑定节点" }));
+    const list = createDeferred<{ endpoints: typeof MINE[] }>();
+    vi.mocked(API.listCustomEndpoints).mockReturnValueOnce(list.promise);
+    await userEvent.click(await screen.findByRole("button", { name: "保存" }));
+    expect(API.createCustomEndpoint).toHaveBeenCalledOnce();
+    expect(location.history.at(-1)).toBe("/app/settings?section=endpoints&endpoint=comfyui-new");
+    await act(async () => list.resolve({ endpoints: [MINE, saved] }));
+    expect(location.history.at(-1)).toBe("/app/settings?section=endpoints&endpoint=ce-8");
+  });
+
+  it("does not select the saved endpoint after the user navigated during refresh", async () => {
+    const list = createDeferred<{ endpoints: typeof MINE[] }>();
+    vi.spyOn(API, "updateCustomEndpoint").mockResolvedValue(MINE);
+    const { location } = renderSection("section=endpoints&endpoint=ce-7");
+    fireEvent.change(await screen.findByDisplayValue("Example Video API"), { target: { value: "New" } });
+    vi.mocked(API.listCustomEndpoints).mockReturnValueOnce(list.promise);
+    await userEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(API.listCustomEndpoints).toHaveBeenCalledTimes(2);
+    act(() => location.navigate("/app/settings?section=endpoints&endpoint=new"));
+    await act(async () => list.resolve({ endpoints: [MINE] }));
+    expect(location.history.at(-1)).toBe("/app/settings?section=endpoints&endpoint=new");
   });
 });

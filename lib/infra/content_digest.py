@@ -12,11 +12,12 @@ import json
 import os
 import re
 import stat
-import threading
 import time
-from collections import OrderedDict
 from collections.abc import Callable, Generator
 from pathlib import Path
+
+from lib.infra.lru_cache import LockedLRU
+from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
 
 HASH_ALGORITHM = "sha256-v1"
 CONTENT_DIGEST_RE = re.compile(r"[0-9a-f]{64}\Z")
@@ -105,7 +106,7 @@ FileIdentity = tuple[int, int, int, int]
 
 
 def file_identity(file_stat: os.stat_result) -> FileIdentity:
-    """文件摘要缓存的键：设备、inode、大小、纳秒 mtime。"""
+    """文件版本标识：设备、inode、大小、纳秒 mtime。"""
 
     return file_stat.st_dev, file_stat.st_ino, file_stat.st_size, file_stat.st_mtime_ns
 
@@ -115,54 +116,38 @@ def file_version(identity: FileIdentity) -> str:
     return "-".join(format(part, "x") for part in identity)
 
 
-class FileDigestCache:
-    """进程内、有容量上限的文件摘要缓存（LRU）；线程安全，调用方可能在工作线程里取摘要。"""
+type FileDigestKey = tuple[FileIdentity, int]
+
+
+def file_digest_key(file_stat: os.stat_result) -> FileDigestKey:
+    """按内容缓存时额外比较 ctime，识别保留 mtime 的等长覆盖；事件流的文件版本格式不变。"""
+    return file_identity(file_stat), file_stat.st_ctime_ns
+
+
+class FileDigestCache(LockedLRU[FileDigestKey, str]):
+    """进程内、有容量上限的文件摘要缓存。"""
 
     def __init__(self, capacity: int = FILE_DIGEST_CACHE_CAPACITY) -> None:
-        self._capacity = capacity
-        self._entries: OrderedDict[FileIdentity, str] = OrderedDict()
-        self._lock = threading.Lock()
+        super().__init__(capacity)
 
-    def get(self, identity: FileIdentity) -> str | None:
-        with self._lock:
-            hexdigest = self._entries.get(identity)
-            if hexdigest is not None:
-                self._entries.move_to_end(identity)
-            return hexdigest
+    def get(self, identity: FileDigestKey) -> str | None:
+        return self._lookup(identity)
 
-    def put(self, identity: FileIdentity, hexdigest: str) -> None:
-        with self._lock:
-            self._entries[identity] = hexdigest
-            self._entries.move_to_end(identity)
-            while len(self._entries) > self._capacity:
-                self._entries.popitem(last=False)
+    def put(self, identity: FileDigestKey, hexdigest: str) -> None:
+        self._store(identity, hexdigest)
 
-    def clear(self) -> None:
-        with self._lock:
-            self._entries.clear()
-
-    def __len__(self) -> int:
-        with self._lock:
-            return len(self._entries)
-
-
-from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
 
 _FILE_DIGEST_CACHE_SLOT = "file_digest_cache"
 
 
-def _default_file_digest_cache() -> FileDigestCache:
-    return FileDigestCache(FILE_DIGEST_CACHE_CAPACITY)
-
-
 def get_file_digest_cache() -> FileDigestCache:
     """Return the active :class:`FileDigestCache` container."""
-    return get_runtime_container(_FILE_DIGEST_CACHE_SLOT, _default_file_digest_cache)
+    return get_runtime_container(_FILE_DIGEST_CACHE_SLOT, FileDigestCache)
 
 
 def set_file_digest_cache(cache: FileDigestCache) -> FileDigestCache:
     """Install *cache* as the active file-digest cache and return the previous one."""
-    return set_runtime_container(_FILE_DIGEST_CACHE_SLOT, cache, _default_file_digest_cache)
+    return set_runtime_container(_FILE_DIGEST_CACHE_SLOT, cache, FileDigestCache)
 
 
 @contextlib.contextmanager
@@ -176,7 +161,7 @@ def bind_file_digest_cache(cache: FileDigestCache | None = None) -> Generator[Fi
 def cached_file_digest(file_stat: os.stat_result) -> str | None:
     """按 stat 标识取已缓存的内容摘要；标识没见过或已变则返回 ``None``。"""
 
-    return get_file_digest_cache().get(file_identity(file_stat))
+    return get_file_digest_cache().get(file_digest_key(file_stat))
 
 
 def remember_file_digest(file_stat: os.stat_result, hexdigest: str) -> None:
@@ -187,13 +172,13 @@ def remember_file_digest(file_stat: os.stat_result, hexdigest: str) -> None:
 
     if time.time_ns() - file_stat.st_mtime_ns < FILE_DIGEST_RACY_WINDOW_NS:
         return
-    get_file_digest_cache().put(file_identity(file_stat), hexdigest)
+    get_file_digest_cache().put(file_digest_key(file_stat), hexdigest)
 
 
 def sha256_file_with_size(path: Path) -> tuple[str, int]:
     """流式取文件摘要与字节数；路径不是常规文件时抛 ``FileNotFoundError``。
 
-    摘要按 stat 标识（设备、inode、大小、纳秒 mtime）缓存：标识不变直接复用，变了重新哈希。
+    摘要按 stat 标识（设备、inode、大小、纳秒 mtime 和 ctime）缓存：标识不变直接复用，变了重新哈希。
     摘要值始终是内容哈希，复制、导入、恢复改变 mtime 只会触发一次重算，内容相同则摘要相同。
     """
 
@@ -212,10 +197,7 @@ def sha256_file_with_size(path: Path) -> tuple[str, int]:
         opened_stat = os.fstat(handle.fileno())
         hexdigest, size, _ = digest_stream(handle.read)
         completed_stat = os.fstat(handle.fileno())
-    if (
-        file_identity(opened_stat) == file_identity(completed_stat)
-        and opened_stat.st_ctime_ns == completed_stat.st_ctime_ns
-    ):
+    if file_digest_key(opened_stat) == file_digest_key(completed_stat):
         remember_file_digest(opened_stat, hexdigest)
     return hexdigest, size
 
@@ -269,6 +251,7 @@ __all__ = [
     "HASH_ALGORITHM",
     "PREFIXED_DIGEST_RE",
     "FileDigestCache",
+    "FileDigestKey",
     "FileIdentity",
     "bind_file_digest_cache",
     "cached_file_digest",
@@ -276,6 +259,7 @@ __all__ = [
     "canonical_json_bytes",
     "canonical_json_digest",
     "digest_stream",
+    "file_digest_key",
     "file_identity",
     "get_file_digest_cache",
     "prefixed",

@@ -249,7 +249,7 @@ def referenced_asset_names(text: str) -> list[str]:
     for raw_line in split_prompt_lines(text):
         for part in split_speech_line(raw_line):
             if isinstance(part, SpeechMark):
-                if part.speaker and part.speaker not in seen:
+                if part.speaker not in seen:
                     seen.add(part.speaker)
                     result.append(part.speaker)
                 continue
@@ -266,7 +266,7 @@ def dialogue_speakers(text: str) -> list[str]:
     result: list[str] = []
     for line in split_prompt_lines(text):
         for mark in line_speech_marks(line):
-            if mark.speaker and mark.speaker not in seen:
+            if mark.speaker not in seen:
                 seen.add(mark.speaker)
                 result.append(mark.speaker)
     return result
@@ -324,13 +324,11 @@ def rewrite_mentions(text: str, old_name: str, new_name: str) -> tuple[str, int]
             raw_who = unescape_speech_xml(match.group(1) if match.group(1) is not None else (match.group(2) or ""))
             speaker_base = normalize_speaker_name(raw_who)
             who_span = match.span(1) if match.group(1) is not None else match.span(2)
-            if who_span[0] > 0 and speaker_base:
+            if speaker_base:
                 token_spans.append((who_span[0] - 1, who_span[1] + 1, speaker_base, "say"))
     token_spans.sort(key=lambda item: item[0])
 
     for start, end, name, token_kind in token_spans:
-        if start < last:
-            continue
         renamed = renamed_reference(name, old_name, new_name)
         if renamed is None:
             continue
@@ -364,7 +362,7 @@ def _remap_line(line: str, remap: Callable[[str, bool], str | None]) -> str | No
     out: list[str] = []
     for part in split_speech_line(line):
         if isinstance(part, SpeechMark):
-            replacement = remap(part.speaker, True) if part.speaker else None
+            replacement = remap(part.speaker, True)
             if replacement is not None:
                 unwrapped = normalize_speaker_name(_unwrap_mention_token(replacement))
                 out.append(format_say_tag(unwrapped, part.text) if unwrapped else part.text)
@@ -392,19 +390,7 @@ def derive_references_from_text(
 
 
 def render_mentions(text: str, render: Callable[[str], str]) -> str:
-    normalized = normalize_prompt_source(text)
-    if "@" not in normalized:
-        return text
-    parts: list[str] = []
-    last = 0
-    for span in _iter_mentions(normalized):
-        parts.append(normalized[last : span.start])
-        parts.append(render(asset_name_comparison_key(span.name)))
-        last = span.end
-    if last == 0:
-        return text
-    parts.append(normalized[last:])
-    return "".join(parts)
+    return render_matched_mentions(text, render)
 
 
 def render_matched_mentions(text: str, render: Callable[[str], str | None]) -> str:

@@ -188,7 +188,7 @@ function GridReview({ project, grid, shots, focus, disabled, busy, unavailable, 
   );
   const discard = (
     <Button size={focus ? "sm" : "default"} className={focus ? undefined : "mr-auto text-destructive"} variant="ghost"
-      disabled={blocked || (!loaded && !error)} onClick={() => commit({ type: "discard", digest: error ? undefined : preview?.digest })}>
+      disabled={blocked || (!loaded && !error)} onClick={() => commit({ type: "discard", digest: preview?.digest })}>
       {t(focus ? "shots_grid_discard" : "shots_grid_discard_full")}
     </Button>
   );

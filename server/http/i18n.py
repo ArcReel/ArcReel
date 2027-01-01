@@ -4,7 +4,6 @@
 这里只做把请求映射到语言的那一层。
 """
 
-import logging
 from collections.abc import Callable
 from typing import Annotated, Any
 
@@ -15,6 +14,7 @@ from lib.db import async_session_factory, get_async_session
 from lib.db.repositories.display_names import load_display_names
 from lib.i18n import DEFAULT_LOCALE, SUPPORTED_LOCALES, _
 from lib.i18n.display_names import DisplayNames
+from server.http.negotiation import weighted_tokens
 from server.services.system.display_names import (
     builtin_display_names as _builtin_display_names,
 )
@@ -22,21 +22,21 @@ from server.services.system.display_names import (
     load_display_names_or_builtin,
 )
 
-logger = logging.getLogger(__name__)
-
 
 def get_locale(request: Request) -> str:
-    """Get locale from Accept-Language header."""
-    accept_lang = request.headers.get("accept-language", "")
-    if not accept_lang:
-        return DEFAULT_LOCALE
+    """Prefer higher weights, preserving request order for ties between supported languages."""
+    weights: dict[str, float] = {}
+    for token, quality in weighted_tokens(request.headers.getlist("accept-language")):
+        lang = token.partition("-")[0]
+        if lang in SUPPORTED_LOCALES or lang == "*":
+            weights[lang] = max(quality, weights.get(lang, 0))
+    wildcard = weights.pop("*", 0)
+    if wildcard:
+        for lang in SUPPORTED_LOCALES:
+            weights.setdefault(lang, wildcard)
 
-    for lang_range in accept_lang.split(","):
-        lang = lang_range.split(";")[0].split("-")[0].strip().lower()
-        if lang in SUPPORTED_LOCALES:
-            return lang
-
-    return DEFAULT_LOCALE
+    preferred = max(weights, key=weights.__getitem__, default=DEFAULT_LOCALE)
+    return preferred if weights.get(preferred, 0) > 0 else DEFAULT_LOCALE
 
 
 def get_translator(request: Request) -> Callable[..., str]:

@@ -2,8 +2,6 @@ import type enCommon from "@/i18n/en/common";
 
 export default {
   'language': 'Ngôn ngữ',
-  'chinese': 'Tiếng Trung',
-  'english': 'Tiếng Anh',
   'settings': 'Cài đặt',
   'documentation': 'Tài liệu hướng dẫn',
   'logout': 'Đăng xuất',

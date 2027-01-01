@@ -279,12 +279,6 @@ def _render_form_declarations(groups: dict[str, list[str]], relationship: str) -
     return lines
 
 
-_MARK_JOINERS = "，,、；;：:"
-_MARK_TERMINATORS = "。.！!？?"
-_MARK_SEPARATORS = _MARK_JOINERS + _MARK_TERMINATORS
-_MARK_SPACES = " \t\u3000"
-
-
 def _render_segment_two(
     text: str,
     subjects: Collection[str],
@@ -293,7 +287,7 @@ def _render_segment_two(
 ) -> str:
     lines: list[str] = []
     for line in split_prompt_lines(text):
-        pieces: list[str | None] = []
+        pieces: list[str] = []
         for part in split_speech_line(line):
             if isinstance(part, str):
                 pieces.append(render_mentions_as_subjects(part, subjects))
@@ -301,41 +295,8 @@ def _render_segment_two(
                 pieces.append(f"<{_speaker_subject(part.speaker, character_forms)}>说：“{part.text}”")
             else:
                 pieces.append(f"{part.speaker}说：“{part.text}”")
-        lines.append(_join_line_pieces(pieces))
+        lines.append("".join(pieces))
     return "\n".join(line for line in lines if line.strip())
-
-
-def _join_line_pieces(pieces: list[str | None]) -> str:
-    """拼接一行的渲染片段；``None`` 是被丢弃的旁白记号，其两侧多出的分隔标点与空白在此合并。
-
-    作者把旁白写在两段描述之间时（``推门，{夜风灌进来}，他按住剑``），记号左右各有一个分隔
-    标点，直接拼接会留下「，，」。左侧已有分隔时丢掉右侧的，两侧都只是空白时并成一个。
-
-    记号写在行首或行尾时只有一侧有描述，留下的分隔标点没有另一头可接：行首（``{夜风灌进来}，
-    他按住剑``）丢掉记号右侧的分隔与空白，行尾（``推门，{夜风灌进来}``）丢掉左侧悬空的连接
-    标点；行尾的终止标点（``推门。{夜风灌进来}``）是合法收句，保留。
-    """
-    rendered = ""
-    dropped = False
-    for piece in pieces:
-        if piece is None:
-            dropped = True
-            continue
-        if dropped:
-            dropped = False
-            head = rendered.rstrip()
-            if not head or head[-1] in _MARK_SEPARATORS:
-                rendered = head
-                piece = piece.lstrip(_MARK_SEPARATORS + _MARK_SPACES)
-            elif rendered[-1:].isspace():
-                rendered = head
-                piece = piece.lstrip()
-                if piece and piece[0] not in _MARK_SEPARATORS:
-                    rendered += " "
-        rendered += piece
-    if dropped:
-        rendered = rendered.rstrip(_MARK_JOINERS + _MARK_SPACES)
-    return rendered
 
 
 def resolve_reference_audio_paths(project: dict, project_path: Path) -> dict[str, Path]:

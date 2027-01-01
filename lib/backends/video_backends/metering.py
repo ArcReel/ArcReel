@@ -36,7 +36,7 @@ def with_metering_capabilities(request: VideoGenerationRequest, fallback: VideoC
 
 
 def video_usage(
-    request: VideoGenerationRequest,
+    request: VideoGenerationRequest | VideoDraftUpgradeRequest,
     result: VideoGenerationResult | None,
     *,
     seconds: int,
@@ -62,19 +62,25 @@ def video_usage(
         else None
     )
     output_seconds = reported if reported is not None and 0 < reported <= MAX_BILLED_DURATION_SECONDS else seconds
-    if (
-        request.video_capabilities is not None
-        and not request.video_capabilities.audio_track_for_route(
-            "r2v" if request.reference_images else "i2v"
-        ).has_audio_track
-    ):
-        audio = False
+    if isinstance(request, VideoDraftUpgradeRequest):
+        stage = "draft_upgrade"
+        reference_images = 0
+        reference_to_video = False
+    else:
+        stage = "draft" if request.draft else "direct"
+        if reference_images is None:
+            reference_images = len(request.reference_images or ())
+        if (
+            request.video_capabilities is not None
+            and not request.video_capabilities.audio_track_for_route(
+                "r2v" if request.reference_images else "i2v"
+            ).has_audio_track
+        ):
+            audio = False
     if result is not None and result.generate_audio is not None:
         audio = result.generate_audio
     if request.billed_audio is not None:
         audio = request.billed_audio
-    if reference_images is None:
-        reference_images = len(request.reference_images or ())
     quantities: dict[str, float] = {
         "output_seconds": output_seconds,
         "input_images": reference_images,
@@ -87,7 +93,7 @@ def video_usage(
         "duration": seconds,
         "input_video": False,
         "reference_to_video": bool(reference_images) if reference_to_video is None else reference_to_video,
-        "video_stage": "draft" if request.draft else "direct",
+        "video_stage": stage,
         **(dimensions or {}),
     }
     if resolution is not None:
@@ -107,35 +113,13 @@ def video_upgrade_usage(
     dimensions: Mapping[str, object] | None = None,
 ) -> Usage:
     """按转正片请求与结果组装独立用量，固定标记 ``video_stage="draft_upgrade"``。"""
-    seconds = request.duration_seconds
-    reported = (
-        (result.usage_output_seconds if result.usage_output_seconds is not None else result.duration_seconds)
-        if result is not None
-        else None
-    )
-    output_seconds = reported if reported is not None and 0 < reported <= MAX_BILLED_DURATION_SECONDS else seconds
-    effective_audio = request.generate_audio if audio is None else audio
-    if result is not None and result.generate_audio is not None:
-        effective_audio = result.generate_audio
-    if request.billed_audio is not None:
-        effective_audio = request.billed_audio
-    quantities: dict[str, float] = {
-        "output_seconds": output_seconds,
-        "input_images": 0,
-        "input_video_seconds": 0,
-        "requests": 1,
-    }
-    if video_tokens is not None:
-        quantities["video_tokens"] = video_tokens
     effective_resolution = resolution if resolution is not None else request.target_resolution
-    dims: dict[str, object] = {
-        "duration": seconds,
-        "input_video": False,
-        "reference_to_video": False,
-        "video_stage": "draft_upgrade",
-        **(dimensions or {}),
-    }
-    if effective_resolution:
-        dims["resolution"] = effective_resolution
-    dims["audio"] = effective_audio
-    return Usage(quantities=quantities, dimensions=dims)
+    return video_usage(
+        request,
+        result,
+        seconds=request.duration_seconds,
+        resolution=effective_resolution or None,
+        audio=request.generate_audio if audio is None else audio,
+        video_tokens=video_tokens,
+        dimensions=dimensions,
+    )

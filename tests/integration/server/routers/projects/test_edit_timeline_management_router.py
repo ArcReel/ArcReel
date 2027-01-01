@@ -14,7 +14,7 @@ from lib.artifacts.artifact_manifest import ProjectArtifactManifestAdapter
 from lib.edit_timeline import EditTimelineService
 from lib.edit_timeline.trash import take_edit_timeline
 from lib.final_cut.basis import FinalCutVariant, final_cut_key
-from lib.final_cut.service import FinalCutService
+from lib.final_cut.service import FinalCutRender, FinalCutService
 from lib.generation.generation_queue import GenerationQueue, get_generation_queue
 from lib.infra.api_errors import ConflictError
 from lib.project.project_manager import ProjectManager
@@ -23,8 +23,9 @@ from server.http.error_handlers import register_error_handlers
 from server.routers.projects import edit_timelines
 from server.routers.projects import project_trash as trash_router
 from tests.auth_deps import override_auth
-from tests.factories import install_current_video, install_uploaded_video, make_test_clip
+from tests.factories import install_uploaded_video
 from tests.fakes import use_project_manager
+from tests.integration.server.routers.projects.timeline_support import install_timeline_videos
 
 
 @pytest.fixture
@@ -47,12 +48,6 @@ async def timeline_client(
     )
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
         yield http
-
-
-def _install(timeline_project: ProjectManager, tmp_path: Path, unit_id: str) -> None:
-    source = tmp_path / "media" / f"{unit_id}.mp4"
-    make_test_clip(source, size="160x90", fps=30, seconds=0.5, tone=True)
-    install_current_video(timeline_project.get_project_path("demo"), "reference_videos", unit_id, source)
 
 
 async def _create(timeline_client: AsyncClient, name: str = "完整版") -> str:
@@ -170,16 +165,23 @@ async def test_delete_removes_the_timeline_and_the_agent_listing_follows(
     assert [item.id for item in agent_listing] == [kept]
 
 
-async def test_delete_clears_the_rendered_final_cut_and_its_claim(
+@pytest.fixture
+async def rendered_timeline(
     tmp_path: Path, timeline_client: AsyncClient, timeline_project: ProjectManager
-) -> None:
-    for unit_id in ("E1U1", "E1U2"):
-        _install(timeline_project, tmp_path, unit_id)
+) -> tuple[Path, FinalCutService, FinalCutRender]:
+    install_timeline_videos(timeline_project, tmp_path)
     timeline_id = await _create(timeline_client)
-    rendered = await FinalCutService(timeline_project).render(
-        "demo", timeline_id, narration="without_narration", subtitles="no_subtitles"
-    )
-    project_dir = timeline_project.get_project_path("demo")
+    final_cut = FinalCutService(timeline_project)
+    rendered = await final_cut.render("demo", timeline_id, narration="without_narration", subtitles="no_subtitles")
+    assert rendered.timeline_id == timeline_id
+    return timeline_project.get_project_path("demo"), final_cut, rendered
+
+
+async def test_delete_clears_the_rendered_final_cut_and_its_claim(
+    timeline_client: AsyncClient, rendered_timeline
+) -> None:
+    project_dir, _, rendered = rendered_timeline
+    timeline_id = rendered.timeline_id
     adapter = ProjectArtifactManifestAdapter(project_dir)
     key = final_cut_key(1, timeline_id, FinalCutVariant())
     assert (project_dir / rendered.artifact_path).is_file()
@@ -195,8 +197,7 @@ async def test_delete_clears_the_rendered_final_cut_and_its_claim(
 async def test_delete_protects_queued_render_and_recovers_after_cancel_write_failure(
     tmp_path: Path, timeline_client: AsyncClient, timeline_project: ProjectManager, file_db_factory
 ) -> None:
-    for unit_id in ("E1U1", "E1U2"):
-        _install(timeline_project, tmp_path, unit_id)
+    install_timeline_videos(timeline_project, tmp_path)
     timeline_id = await _create(timeline_client)
     submitted = await timeline_client.post(_url(timeline_id, "/final-cut"))
     assert submitted.status_code == 202
@@ -220,17 +221,14 @@ async def _only_trash_record(timeline_client: AsyncClient) -> dict[str, Any]:
 
 
 async def test_a_deleted_timeline_comes_back_from_the_trash_with_its_final_cut(
-    tmp_path: Path, timeline_client: AsyncClient, timeline_project: ProjectManager
+    timeline_client: AsyncClient, rendered_timeline
 ) -> None:
-    for unit_id in ("E1U1", "E1U2"):
-        _install(timeline_project, tmp_path, unit_id)
-    timeline_id = await _create(timeline_client)
-    final_cut = FinalCutService(timeline_project)
-    rendered = await final_cut.render("demo", timeline_id, narration="without_narration", subtitles="no_subtitles")
-    project_dir = timeline_project.get_project_path("demo")
+    project_dir, final_cut, rendered = rendered_timeline
+    timeline_id = rendered.timeline_id
     adapter = ProjectArtifactManifestAdapter(project_dir)
     key = final_cut_key(1, timeline_id, FinalCutVariant())
     claim = adapter.get_entry(key)
+    assert claim is not None
     project_json = (project_dir / "project.json").read_bytes()
 
     assert (await timeline_client.delete(_url(timeline_id))).status_code == 204
@@ -280,15 +278,10 @@ def _drop_episode_1(projects: ProjectManager) -> None:
 
 
 async def test_a_timeline_whose_episode_was_deleted_restores_only_its_files(
-    tmp_path: Path, timeline_client: AsyncClient, timeline_project: ProjectManager
+    timeline_client: AsyncClient, rendered_timeline, timeline_project: ProjectManager
 ) -> None:
-    for unit_id in ("E1U1", "E1U2"):
-        _install(timeline_project, tmp_path, unit_id)
-    timeline_id = await _create(timeline_client)
-    rendered = await FinalCutService(timeline_project).render(
-        "demo", timeline_id, narration="without_narration", subtitles="no_subtitles"
-    )
-    project_dir = timeline_project.get_project_path("demo")
+    project_dir, _, rendered = rendered_timeline
+    timeline_id = rendered.timeline_id
     assert (await timeline_client.delete(_url(timeline_id))).status_code == 204
     record = await _only_trash_record(timeline_client)
     _drop_episode_1(timeline_project)
@@ -321,15 +314,10 @@ async def test_an_episode_deleted_before_landing_fails_the_timeline_landing(
 
 
 async def test_a_failed_timeline_restore_leaves_the_project_and_the_record_as_they_were(
-    tmp_path: Path, timeline_client: AsyncClient, timeline_project: ProjectManager
+    timeline_client: AsyncClient, rendered_timeline, tmp_path: Path
 ) -> None:
-    for unit_id in ("E1U1", "E1U2"):
-        _install(timeline_project, tmp_path, unit_id)
-    timeline_id = await _create(timeline_client)
-    await FinalCutService(timeline_project).render(
-        "demo", timeline_id, narration="without_narration", subtitles="no_subtitles"
-    )
-    project_dir = timeline_project.get_project_path("demo")
+    project_dir, _, rendered = rendered_timeline
+    timeline_id = rendered.timeline_id
     assert (await timeline_client.delete(_url(timeline_id))).status_code == 204
     record = await _only_trash_record(timeline_client)
     (tmp_path / "outside").mkdir()
@@ -349,19 +337,15 @@ async def test_a_failed_timeline_restore_leaves_the_project_and_the_record_as_th
 
 
 async def test_a_retry_after_a_failed_landing_keeps_the_timeline_id_and_its_final_cut(
-    tmp_path: Path, timeline_client: AsyncClient, timeline_project: ProjectManager, monkeypatch: pytest.MonkeyPatch
+    timeline_client: AsyncClient, rendered_timeline, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """落地中途失败时，本次新建的目录也一并撤掉；重试不会把空渲染目录当成身份冲突而换掉 ID、丢掉成片登记。"""
-    for unit_id in ("E1U1", "E1U2"):
-        _install(timeline_project, tmp_path, unit_id)
-    timeline_id = await _create(timeline_client)
-    await FinalCutService(timeline_project).render(
-        "demo", timeline_id, narration="without_narration", subtitles="no_subtitles"
-    )
-    project_dir = timeline_project.get_project_path("demo")
+    project_dir, _, rendered = rendered_timeline
+    timeline_id = rendered.timeline_id
     adapter = ProjectArtifactManifestAdapter(project_dir)
     key = final_cut_key(1, timeline_id, FinalCutVariant())
     claim = adapter.get_entry(key)
+    assert claim is not None
     assert (await timeline_client.delete(_url(timeline_id))).status_code == 204
     record = await _only_trash_record(timeline_client)
     restore = f"/api/v1/projects/demo/trash/{record['id']}/restore"
@@ -462,7 +446,8 @@ async def test_web_agent_material_history_gap_and_rebind(
         ],
     )
     assert repaired.value
-    assert repaired.value.clips[0].status == "ready"
+    [clip] = [clip for clip in repaired.value.clips if clip.id == "c3"]
+    assert (clip.status, clip.material_id) == ("ready", replacement.id)
     rebound = repaired.value.audio_clips[0]
     assert (rebound.status, rebound.role, rebound.source_out, rebound.content_version_id) == (
         "ready",
@@ -478,8 +463,7 @@ async def test_mcp_creates_copies_and_queues_both_exports(timeline_client, timel
     from server.services.runtime import CallerContext
     from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
 
-    for unit_id in ("E1U1", "E1U2"):
-        _install(timeline_project, tmp_path, unit_id)
+    install_timeline_videos(timeline_project, tmp_path)
     ctx = ToolHarness(
         "demo",
         timeline_project.data_root,

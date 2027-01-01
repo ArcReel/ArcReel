@@ -1,14 +1,15 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from lib.project.data_validator import DataValidator
 
 
-def _write(dir: Path, path: str, data: dict) -> Path:
+def _write(dir: Path, path: str, data: dict) -> None:
     full = dir / path
     full.parent.mkdir(parents=True, exist_ok=True)
     full.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    return full
 
 
 def _valid_reference_script(episode: int = 1) -> dict:
@@ -66,24 +67,13 @@ def test_validator_rejects_invalid_unit_duration(tmp_path: Path):
     assert any("duration_seconds" in e for e in result.errors)
 
 
-def test_validator_rejects_duplicate_reference_video_unit_ids(tmp_path: Path):
+@pytest.mark.parametrize("mode", ["narration", "ad"])
+def test_validator_rejects_duplicate_reference_video_unit_ids(tmp_path: Path, mode: str):
     project = _reference_project()
     script = _valid_reference_script()
-    script["video_units"].append({**script["video_units"][0]})
-    _write(tmp_path, "project.json", project)
-    _write(tmp_path, "scripts/episode_1.json", script)
-
-    result = DataValidator().validate_project_tree(tmp_path)
-
-    assert not result.valid
-    assert any("unit_id 重复 'E1U1'" in error for error in result.errors)
-
-
-def test_validator_rejects_duplicate_ad_reference_unit_ids(tmp_path: Path):
-    project = _reference_project()
-    project.update({"content_mode": "ad", "target_duration": 10})
-    script = _valid_reference_script()
-    script.update({"title": "Ad", "content_mode": "ad"})
+    if mode == "ad":
+        project.update(content_mode=mode, target_duration=10)
+        script.update(title="Ad", content_mode=mode)
     script["video_units"].append({**script["video_units"][0]})
     _write(tmp_path, "project.json", project)
     _write(tmp_path, "scripts/episode_1.json", script)

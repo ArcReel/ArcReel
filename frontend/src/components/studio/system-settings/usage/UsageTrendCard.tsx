@@ -31,13 +31,12 @@ export function UsageTrendCard({ summary }: { summary: UsageSummary | null }) {
   const daily = useMemo(() => summary?.daily ?? [], [summary]);
   const { buckets, weekly } = useMemo(() => buildTrendBuckets(daily), [daily]);
   const primary = summary?.primary_currency ?? null;
-  const metric = primary ? selectedMetric : "calls";
+  const costCurrency = selectedMetric === "cost" ? primary : null;
+  const metric = costCurrency ? "cost" : "calls";
   const excluded = costEntries(summary?.kpi.cost).filter(([currency]) => currency !== primary);
 
   const formatValue = (value: number) =>
-    metric === "calls"
-      ? formatCount(value, i18n.language)
-      : primary ? formatUsageAmount(primary, value) : "—";
+    costCurrency ? formatUsageAmount(costCurrency, value) : formatCount(value, i18n.language);
 
   const bucketLabel = (bucket: TrendBucket) =>
     bucket.days > 1
@@ -91,14 +90,14 @@ export function UsageTrendCard({ summary }: { summary: UsageSummary | null }) {
             </li>
           ))}
         </ul>
-        {metric === "cost" && primary && (
+        {costCurrency && (
           <p className="text-xs text-muted-foreground">
             {excluded.length > 0
               ? t("usage_trend_cost_footnote_excluded", {
-                  currency: primary,
+                  currency: costCurrency,
                   amounts: excluded.map(([currency, amount]) => formatUsageAmount(currency, amount)).join(" + "),
                 })
-              : t("usage_trend_cost_footnote", { currency: primary })}
+              : t("usage_trend_cost_footnote", { currency: costCurrency })}
           </p>
         )}
       </div>

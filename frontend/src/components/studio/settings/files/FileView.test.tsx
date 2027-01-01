@@ -21,20 +21,20 @@ it("previews a file in a mobile sheet and returns to the expanded directory", as
   onTestFinished(() => mobile.mockRestore());
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
     const path = new URL(String(input), "http://localhost").searchParams.get("path");
-    if (path === "scripts/notes.txt") return new Response("场景说明");
+    if (path === "constructor/notes.txt") return new Response("场景说明");
     const entry = path
-      ? { name: "notes.txt", path: "scripts/notes.txt", type: "file" }
-      : { name: "scripts", path: "scripts", type: "directory" };
+      ? { name: "notes.txt", path: "constructor/notes.txt", type: "file" }
+      : { name: "constructor", path: "constructor", type: "directory" };
     return Response.json({ path, entries: [{ ...entry, size: 10, modified_at: "2026-01-01T00:00:00Z" }] });
   });
   const user = userEvent.setup();
   render(<FileView projectName="demo" openOwner={() => null} />);
-  await user.click(await screen.findByRole("button", { name: /scripts/ }));
+  await user.click(await screen.findByRole("button", { name: /constructor/ }));
   await user.click(await screen.findByRole("button", { name: /notes.txt/ }));
   const sheet = await screen.findByRole("dialog", { name: "notes.txt" });
   expect(await within(sheet).findByText("场景说明")).toBeVisible();
   await user.click(within(sheet).getByRole("button", { name: "关闭" }));
-  expect(await screen.findByRole("button", { name: /scripts/ })).toHaveAttribute("aria-expanded", "true");
+  expect(await screen.findByRole("button", { name: /constructor/ })).toHaveAttribute("aria-expanded", "true");
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
 
@@ -96,6 +96,13 @@ it("deletes checked files individually, retains a failed selection and restores 
   await screen.findByRole("checkbox", { name: "选择 c.txt" });
   expect(restored).toEqual(["/api/v1/projects/demo/trash/record-c.txt/restore"]);
   expect(files.has("a.txt")).toBe(false);
+
+  await user.click(screen.getByRole("checkbox", { name: "选择 c.txt" }));
+  files.set("b.txt", entry("b.txt", "referenced"));
+  files.delete("c.txt");
+  await user.click(screen.getByRole("button", { name: "刷新" }));
+  await waitFor(() => expect(screen.queryByRole("checkbox", { name: "选择 b.txt" })).not.toBeInTheDocument());
+  expect(screen.queryByRole("button", { name: /移入项目回收站（/ })).not.toBeInTheDocument();
 });
 
 it("ignores an older directory response after refresh has taken over", async () => {

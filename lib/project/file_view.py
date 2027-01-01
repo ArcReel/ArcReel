@@ -115,8 +115,8 @@ def _iso(timestamp: float) -> str:
     return datetime.fromtimestamp(timestamp, tz=UTC).isoformat()
 
 
-def _visible_size(directory: Path, rel: str) -> int:
-    """目录下可见文件的总字节数；不进符号链接，不计基础设施文件。扫描途中被移走的条目不计。"""
+def _visible_size(directory: Path, rel: str, remote: dict[str, RemoteFile]) -> int:
+    """目录下可见文件的总字节数；不进符号链接，不计基础设施文件。已取回的文件以实际大小为准，从待计远端列表中移除。"""
     try:
         with os.scandir(directory) as scan:
             entries = list(scan)
@@ -128,10 +128,11 @@ def _visible_size(directory: Path, rel: str) -> int:
         if entry.is_symlink() or is_infrastructure_path(child):
             continue
         if entry.is_dir(follow_symlinks=False):
-            total += _visible_size(Path(entry.path), child)
+            total += _visible_size(Path(entry.path), child, remote)
         elif entry.is_file(follow_symlinks=False):
             with contextlib.suppress(FileNotFoundError):
                 total += entry.stat(follow_symlinks=False).st_size
+                remote.pop(child, None)
     return total
 
 
@@ -209,16 +210,13 @@ def list_directory(
     parts = _parts(rel)
     prefix = "".join(f"{part}/" for part in parts)
     remote_here: dict[str, RemoteFile] = {}
-    remote_below: dict[str, int] = {}
-    remote_below_time: dict[str, str] = {}
+    remote_below: dict[str, dict[str, RemoteFile]] = {}
     for item in remote:
         if not item.path.startswith(prefix):
             continue
         head, nested, _rest = item.path.removeprefix(prefix).partition("/")
         if nested:
-            remote_below[head] = remote_below.get(head, 0) + item.size
-            if head not in remote_below_time or item.modified_at > remote_below_time[head]:
-                remote_below_time[head] = item.modified_at
+            remote_below.setdefault(head, {})[item.path] = item
         elif head:
             remote_here[head] = item
 
@@ -255,7 +253,9 @@ def list_directory(
                 except FileNotFoundError:
                     continue
                 if entry.is_dir(follow_symlinks=False):
-                    size = _visible_size(Path(entry.path), child) + remote_below.get(entry.name, 0)
+                    remaining = remote_below.pop(entry.name, {})
+                    size = _visible_size(Path(entry.path), child, remaining)
+                    size += sum(item.size for item in remaining.values())
                     found.append(FileViewEntry(entry.name, child, True, size, _iso(info.st_mtime)))
                 elif stat.S_ISREG(info.st_mode):
                     found.append(
@@ -263,11 +263,13 @@ def list_directory(
                             entry.name, child, False, info.st_size, _iso(info.st_mtime), index.reference_of(child)
                         )
                     )
-    for name, size in remote_below.items():
+    for name, nested_files in remote_below.items():
         if name not in on_disk:
             child = "/".join((*parts, name))
             if not is_infrastructure_path(child):
-                found.append(FileViewEntry(name, child, True, size, remote_below_time[name]))
+                size = sum(item.size for item in nested_files.values())
+                modified_at = max(item.modified_at for item in nested_files.values())
+                found.append(FileViewEntry(name, child, True, size, modified_at))
     for name, item in remote_here.items():
         if name not in on_disk:
             reference = index.reference_of(item.path)
@@ -345,13 +347,18 @@ def open_project_file(project_dir: Path, rel: str) -> tuple[BinaryIO, os.stat_re
     parts = _parts(rel)
     if not parts:
         raise FileNotFoundError(rel)
+    check_path = None
     if os.open in os.supports_dir_fd and _O_NOFOLLOW:
         fd = _open_nofollow_posix(project_dir, parts)
     else:
-        fd = _open_checked(project_dir, parts)
+        # 无 dir_fd 或 O_NOFOLLOW 时，预检路径，打开后再核对文件身份。
+        check_path = _resolve(project_dir, parts)
+        fd = os.open(check_path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode):
+        if not stat.S_ISREG(info.st_mode) or (
+            check_path is not None and not os.path.samestat(info, os.lstat(check_path))
+        ):
             raise FileNotFoundError(rel)
         return os.fdopen(fd, "rb"), info
     except BaseException:
@@ -376,17 +383,6 @@ def _open_nofollow_posix(project_dir: Path, parts: tuple[str, ...]) -> int:
         raise FileNotFoundError("/".join(parts)) from exc
     finally:
         os.close(directory_fd)
-
-
-def _open_checked(project_dir: Path, parts: tuple[str, ...]) -> int:
-    """没有 ``dir_fd`` / ``O_NOFOLLOW`` 的平台：先逐段预检，打开后再比对文件身份。"""
-    path = _resolve(project_dir, parts)
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
-    opened, current = os.fstat(fd), os.lstat(path)
-    if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
-        os.close(fd)
-        raise FileNotFoundError("/".join(parts))
-    return fd
 
 
 def move_file_to_trash(project_dir: Path, rel: str) -> project_trash.TrashRecord:

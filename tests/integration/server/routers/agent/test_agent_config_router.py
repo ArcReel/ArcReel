@@ -196,8 +196,6 @@ async def test_legacy_api_key_create_is_rejected_without_echoing_secret(
 async def test_local_acp_connection_test_fails_when_session_handshake_fails(
     agent_config_app, agent_config_client
 ) -> None:
-    from server.agent_runtime.driver import EngineAuthProbe
-
     class FailingHandshakeAcpDriver(FakeEngineDriver):
         async def probe_auth(self, *args, **kwargs):
             return EngineAuthProbe(

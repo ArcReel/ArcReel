@@ -55,6 +55,8 @@ from server.services.project.project_archive import (
     ProjectArchiveValidationError,
 )
 from tests.factories import activate_project_manifest, wav_bytes
+from tests.integration.server.services.project.archive_support import write_bytes as _write_bytes
+from tests.integration.server.services.project.archive_support import write_json as _write_json
 
 
 class _RetireRecorder:
@@ -75,16 +77,6 @@ class _RetireRecorder:
 def _write_text(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
-
-
-def _write_bytes(path: Path, content: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(content)
-
-
-def _write_json(path: Path, payload: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def _build_episode_payload(*, video_uri: str | None = None) -> dict:
@@ -176,6 +168,14 @@ def _create_project(
     return project_dir
 
 
+def _create_current_project(pm: ProjectManager) -> Path:
+    project_dir = _create_project(pm)
+    project = pm.load_project("demo")
+    project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION
+    _write_json(project_dir / "project.json", project)
+    return project_dir
+
+
 def _add_agent_runtime_symlinks(project_dir: Path) -> None:
     """Simulate legacy production layout: create agent_runtime_profile and symlinks.
 
@@ -183,8 +183,6 @@ def _add_agent_runtime_symlinks(project_dir: Path) -> None:
     manifest，与本 helper 要测的"旧 symlink 部署遗留"场景冲突。这里先清理 dest 再
     symlink 模拟老版本 docker volume 持久化下来的旧项目目录形态。
     """
-    import shutil
-
     project_root = project_dir.parent.parent
     profile_claude = project_root / "agent_runtime_profile" / ".claude"
     profile_claude.mkdir(parents=True, exist_ok=True)
@@ -294,15 +292,18 @@ def _stage_legacy_narration_archive(pm: ProjectManager, project_dir: Path, archi
 class TestProjectArchiveService:
     def test_export_includes_full_snapshot_and_empty_dirs(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path / "projects")
-        _create_project(pm)
+        project_dir = _create_project(pm)
+        VersionManager(project_dir).add_version(
+            "storyboards", "E1S01", "sqlite-storyboard", source_file=project_dir / "storyboards/scene_E1S01.png"
+        )
         service = ProjectArchiveService(pm)
 
         def reject_bulk_read(*args):
             pytest.fail("export must stream history by resource")
 
-        _write_text(pm.get_project_path("demo") / "versions/versions.json.bak.v20-1", "old")
-        _write_text(pm.get_project_path("demo") / "versions/versions.json", "invalid stale history")
-        _write_text(pm.get_project_path("demo") / "source/history.sqlite3-notes.txt", "notes")
+        _write_text(project_dir / "versions/versions.json.bak.v20-1", "old")
+        _write_text(project_dir / "versions/versions.json", "invalid stale history")
+        _write_text(project_dir / "source/history.sqlite3-notes.txt", "notes")
         monkeypatch.setattr(SQLiteHistory, "snapshot", reject_bulk_read)
         archive_path, download_name = service.export_project("demo")
         assert download_name.startswith("demo-")
@@ -311,7 +312,9 @@ class TestProjectArchiveService:
         with zipfile.ZipFile(archive_path) as archive:
             names = set(archive.namelist())
             assert f"demo/{ARCHIVE_MANIFEST_NAME}" in names
-            assert "demo/versions/versions.json" in names
+            history = json.loads(archive.read("demo/versions/versions.json"))
+            (entry,) = history["storyboards"]["E1S01"]["versions"]
+            assert entry["prompt"] == "sqlite-storyboard"
             assert archive.read("demo/source/history.sqlite3-notes.txt") == b"notes"
             assert not any(
                 "demo/versions/history.sqlite3" in name or ".bak.v" in name or ".history-undo" in name for name in names
@@ -426,10 +429,7 @@ class TestProjectArchiveService:
 
     def test_import_official_export_round_trip(self, tmp_path):
         pm = ProjectManager(tmp_path / "projects")
-        project_dir = _create_project(pm)
-        project = pm.load_project("demo")
-        project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION
-        _write_json(project_dir / "project.json", project)
+        project_dir = _create_current_project(pm)
         (project_dir / MANIFEST_FILENAME).unlink(missing_ok=True)
         activate_project_manifest(project_dir)
         original = pm.load_script("demo", "episode_1.json")
@@ -462,10 +462,7 @@ class TestProjectArchiveService:
     @pytest.mark.parametrize("artifact", ["characters/Hero.png", "scripts/episode_1.json"])
     def test_import_rejects_official_manifest_claim_when_formal_bytes_were_replaced(self, tmp_path, artifact):
         pm = ProjectManager(tmp_path / "projects")
-        project_dir = _create_project(pm)
-        project = pm.load_project("demo")
-        project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION
-        _write_json(project_dir / "project.json", project)
+        project_dir = _create_current_project(pm)
         activate_project_manifest(project_dir)
 
         service = ProjectArchiveService(pm)
@@ -503,10 +500,7 @@ class TestProjectArchiveService:
 
     def test_official_round_trip_preserves_stale_asset_and_script_claims(self, tmp_path):
         pm = ProjectManager(tmp_path / "projects")
-        project_dir = _create_project(pm)
-        project = pm.load_project("demo")
-        project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION
-        _write_json(project_dir / "project.json", project)
+        project_dir = _create_current_project(pm)
         _write_text(project_dir / "source" / "episode_1.txt", "原文")
         activate_project_manifest(project_dir)
 
@@ -559,10 +553,7 @@ class TestProjectArchiveService:
         import server.services.project.archive.export_pipeline as export_pipeline_module
 
         pm = ProjectManager(tmp_path / "projects")
-        project_dir = _create_project(pm)
-        project = pm.load_project("demo")
-        project["schema_version"] = CURRENT_PROJECT_SCHEMA_VERSION
-        _write_json(project_dir / "project.json", project)
+        project_dir = _create_current_project(pm)
         activate_project_manifest(project_dir)
 
         key = ArtifactKey.asset_sheet("character", "Hero")
@@ -819,7 +810,7 @@ class TestProjectArchiveService:
 
     @pytest.mark.parametrize(
         "archive_builder",
-        ["absolute", "traversal", "symlink", "encrypted"],
+        ["absolute_path", "traversal", "symlink", "encrypted"],
     )
     def test_import_rejects_unsafe_zip_members(self, tmp_path, archive_builder):
         pm = ProjectManager(tmp_path / "projects")
@@ -828,7 +819,7 @@ class TestProjectArchiveService:
 
         with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("demo/project.json", json.dumps({"title": "Demo"}))
-            if archive_builder == "absolute":
+            if archive_builder == "absolute_path":
                 archive.writestr("/demo/scripts/episode_1.json", "{}")
             elif archive_builder == "traversal":
                 archive.writestr("../demo/scripts/episode_1.json", "{}")
@@ -838,12 +829,18 @@ class TestProjectArchiveService:
                 info.external_attr = (stat.S_IFLNK | 0o777) << 16
                 archive.writestr(info, "target")
             elif archive_builder == "encrypted":
-                info = zipfile.ZipInfo("demo/source/chapter.txt")
-                info.flag_bits |= 0x1
-                archive.writestr(info, "source")
+                archive.writestr("demo/source/chapter.txt", "source")
 
-        with pytest.raises(ProjectArchiveValidationError):
+        if archive_builder == "encrypted":
+            # writestr 会重置加密标志，写完再设置末条记录的本地头与中央目录标志。
+            data = bytearray(archive_path.read_bytes())
+            data[data.rindex(b"PK\x03\x04") + 6] |= 1
+            data[data.rindex(b"PK\x01\x02") + 8] |= 1
+            archive_path.write_bytes(data)
+
+        with pytest.raises(ProjectArchiveValidationError) as exc:
             service.import_project_archive(archive_path, uploaded_filename="unsafe.zip")
+        assert [error.key for error in exc.value.errors] == [f"arch_zip_{archive_builder}_entry"]
 
     def test_import_overwrite_replaces_existing_project(self, tmp_path):
         pm = ProjectManager(tmp_path / "projects")
@@ -1164,7 +1161,6 @@ class TestProjectArchiveService:
 
 class TestExportScope:
     def _create_project_with_versions(self, pm: ProjectManager) -> Path:
-        """创建带有 versions 历史的项目"""
         project_dir = _create_project(pm)
 
         _write_bytes(project_dir / "versions" / "storyboards" / "E1S01_v1.png", b"png-v1")
@@ -1367,3 +1363,24 @@ def test_import_keeps_scene_view_reference_without_creating_a_second_scene(tmp_p
     service.import_project_archive(archive, uploaded_filename="demo.zip")
     assert set(pm.load_project("demo")["scenes"]) == {"客厅"}
     assert pm.load_script("demo", "episode_1.json")["segments"][0]["scenes"] == ["客厅/反打"]
+
+
+@pytest.mark.parametrize("direct", [True, False])
+def test_import_restores_derivative_from_its_own_snapshot_directory(tmp_path, direct):
+    from tests.integration.server.derivative_sheet_support import seed_derivative_project, solid_png_bytes
+
+    pm, root = seed_derivative_project(tmp_path, owner="甲", derivative="冬装")
+    current = "characters/derivatives/甲/冬装.png"
+    snapshot = "versions/characters/derivatives/甲/冬装_v1_20260101.png"
+    pixels = solid_png_bytes((10, 20, 30))
+    _write_bytes(root / snapshot, pixels)
+    _write_bytes(root / snapshot.replace("甲", "乙"), solid_png_bytes((30, 20, 10)))
+    project = pm.load_project("demo")
+    project["characters"]["甲"]["derivatives"]["冬装"]["character_sheet"] = snapshot if direct else current
+    _write_json(root / "project.json", project)
+    archive = tmp_path / "demo.zip"
+    _make_manual_zip(root, archive)
+    shutil.rmtree(root)
+    result = ProjectArchiveService(pm).import_project_archive(archive, uploaded_filename="demo.zip")
+    assert (pm.get_project_path(result.project_name) / current).read_bytes() == pixels
+    assert result.project["characters"]["甲"]["derivatives"]["冬装"]["character_sheet"] == current

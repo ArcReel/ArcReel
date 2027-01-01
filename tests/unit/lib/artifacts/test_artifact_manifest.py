@@ -1,3 +1,4 @@
+import json
 import unicodedata
 
 import pytest
@@ -9,9 +10,11 @@ from lib.artifacts.artifact_manifest import (
     ArtifactKind,
     ArtifactManifest,
     ArtifactManifestEntry,
+    ArtifactManifestError,
     ArtifactStatus,
     InMemoryArtifactManifestAdapter,
 )
+from lib.artifacts.manifest_types import encode_artifact_key_parts, parse_manifest
 
 
 @pytest.mark.parametrize(
@@ -38,6 +41,23 @@ def test_artifact_key_round_trips_without_display_string_parsing(key: ArtifactKe
 
     assert encoded.startswith("artifact-key-v1:")
     assert ArtifactKey.decode(encoded) == key
+
+
+@pytest.mark.parametrize(
+    ("kind", "components"),
+    [
+        ("episode-subtitle", (1, "E1S01", [])),
+        ("episode-final-cut", (1, "tl-0a1b2c3d", {}, "no_subtitles")),
+        ("episode-final-cut", (1, "tl-0a1b2c3d", "with_narration", [])),
+        ("episode-jianying-draft", (1, "tl-0a1b2c3d", {})),
+    ],
+)
+def test_manifest_rejects_container_key_components(kind: str, components: tuple[object, ...]) -> None:
+    key = encode_artifact_key_parts(kind, components)
+    raw = json.dumps({"schema_version": 1, "hash_algorithm": "sha256-v1", "entries": {key: {}}})
+
+    with pytest.raises(ArtifactManifestError, match="invalid key"):
+        parse_manifest(raw.encode())
 
 
 def test_asset_sheet_key_uses_the_asset_name_equality_coordinate() -> None:
@@ -161,40 +181,25 @@ def test_transactional_descriptor_registration_preserves_original_and_rollback_f
 
 
 @pytest.mark.parametrize(
-    "artifact_path",
+    ("artifact_path", "inputs"),
     [
-        ".. /outside.json",
-        ". /episode.json",
-        "scripts /episode.json",
-        ".arcreel_artifacts.json::$DATA",
-        "episode.json:preview",
+        (".. /outside.json", {}),
+        (". /episode.json", {}),
+        ("scripts /episode.json", {}),
+        (".arcreel_artifacts.json::$DATA", {}),
+        ("episode.json:preview", {}),
+        (".ARCREEL_ARTIFACTS.JSON", {"script_plan": "source"}),
+        (".arcreel_artifacts.json.", {"script_plan": "source"}),
+        (".artifact_manifest.lock ", {"script_plan": "source"}),
     ],
 )
-def test_manifest_blocks_windows_normalized_artifact_path_components(artifact_path: str) -> None:
+def test_manifest_blocks_invalid_windows_components_and_runtime_aliases(artifact_path: str, inputs: dict) -> None:
     manifest = ArtifactManifest(InMemoryArtifactManifestAdapter())
 
     comparison = manifest.compare(
         ArtifactKey.episode_script(1),
         artifact_path=artifact_path,
-        basis=ArtifactBasis.build("test/script", kind_version=1, inputs={}),
-    )
-
-    assert comparison.status is ArtifactStatus.BLOCKED
-    assert comparison.blocker is not None
-    assert comparison.blocker.code == "artifact_path_invalid"
-
-
-@pytest.mark.parametrize(
-    "artifact_path",
-    [".ARCREEL_ARTIFACTS.JSON", ".arcreel_artifacts.json.", ".artifact_manifest.lock "],
-)
-def test_manifest_blocks_windows_aliases_of_runtime_paths(artifact_path: str) -> None:
-    manifest = ArtifactManifest(InMemoryArtifactManifestAdapter())
-
-    comparison = manifest.compare(
-        ArtifactKey.episode_script(1),
-        artifact_path=artifact_path,
-        basis=ArtifactBasis.build("test/script", kind_version=1, inputs={"script_plan": "source"}),
+        basis=ArtifactBasis.build("test/script", kind_version=1, inputs=inputs),
     )
 
     assert comparison.status is ArtifactStatus.BLOCKED

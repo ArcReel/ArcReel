@@ -1,5 +1,3 @@
-"""自定义调用端点 ORM model。"""
-
 from typing import Any
 
 from sqlalchemy import JSON, String

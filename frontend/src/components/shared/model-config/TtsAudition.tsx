@@ -13,7 +13,6 @@ interface Props {
   speed?: number | null;
   direction?: string | null;
   capabilities: TtsModelCapabilities | null;
-  readOnly?: boolean;
 }
 
 export function VoiceRefreshButton({

@@ -555,12 +555,11 @@ class ProjectArtifactManifestAdapter:
         for part in PurePosixPath(normalized).parts:
             cursor = cursor / part
             if _is_linkish(cursor):
-                blocker = ArtifactBlocker(
-                    code="artifact_symlink",
-                    path=normalized,
-                    detail=f"artifact path contains a symlink or junction: {normalized}",
+                return self._artifact_blocked(
+                    normalized,
+                    "artifact_symlink",
+                    f"artifact path contains a symlink or junction: {normalized}",
                 )
-                return ArtifactObservation(artifact_path=normalized, present=False, blocker=blocker)
             try:
                 component_stat = cursor.stat(follow_symlinks=False)
             except FileNotFoundError:
@@ -573,12 +572,11 @@ class ProjectArtifactManifestAdapter:
                 )
             checked_components.append((cursor, (component_stat.st_dev, component_stat.st_ino), component_stat.st_mode))
         if not stat.S_ISREG(checked_components[-1][2]):
-            blocker = ArtifactBlocker(
-                code="artifact_not_regular_file",
-                path=normalized,
-                detail=f"artifact path is not a regular file: {normalized}",
+            return self._artifact_blocked(
+                normalized,
+                "artifact_not_regular_file",
+                f"artifact path is not a regular file: {normalized}",
             )
-            return ArtifactObservation(artifact_path=normalized, present=False, blocker=blocker)
         flags = os.O_RDONLY | self._nofollow_flag | _binary_open_flag()
         try:
             fd = os.open(path, flags)
@@ -623,12 +621,11 @@ class ProjectArtifactManifestAdapter:
             finally:
                 os.close(fd)
         except OSError as exc:
-            blocker = ArtifactBlocker(
-                code="artifact_unreadable",
-                path=normalized,
-                detail=f"artifact is unreadable: {normalized}: {exc}",
+            return self._artifact_blocked(
+                normalized,
+                "artifact_unreadable",
+                f"artifact is unreadable: {normalized}: {exc}",
             )
-            return ArtifactObservation(artifact_path=normalized, present=False, blocker=blocker)
         return ArtifactObservation(
             artifact_path=normalized,
             present=True,
@@ -726,16 +723,13 @@ class ProjectArtifactManifestAdapter:
 
     def delete_entry(self, key: ArtifactKey) -> bool:
         with self._locked() as root_fd:
-            entries, original_bytes = self._load_unlocked(root_fd)
+            entries, _ = self._load_unlocked(root_fd)
             if entries.pop(key.encode(), None) is None:
                 return False
             if not entries:
                 self._remove_manifest_unlocked(root_fd)
                 return True
-            new_bytes = serialize_manifest(entries)
-            if original_bytes == new_bytes:
-                return False
-            self._atomic_replace(new_bytes, root_fd)
+            self._atomic_replace(serialize_manifest(entries), root_fd)
             return True
 
     def replace_entries_if_matches_atomically(
@@ -778,15 +772,13 @@ class ProjectArtifactManifestAdapter:
         encoded_replacement = encode_target_entries(replacement)
         new_bytes = serialize_manifest(encoded_replacement)
         with self._locked() as root_fd:
-            current, original_bytes = self._load_unlocked(root_fd)
+            current, _ = self._load_unlocked(root_fd)
             if current != encoded_expected:
                 return False
             if same_entry_records(current, encoded_replacement):
                 return True
             if not encoded_replacement:
                 self._remove_manifest_unlocked(root_fd)
-                return True
-            if original_bytes == new_bytes:
                 return True
             self._atomic_replace(new_bytes, root_fd)
             return True

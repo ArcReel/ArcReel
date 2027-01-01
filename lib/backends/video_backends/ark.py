@@ -34,7 +34,6 @@ from lib.backends.backend_runtime import (
     download_video,
     poll_with_retry,
     read_video_image_slots,
-    read_video_images,
     reference_audio_to_data_uri,
     should_retry_download,
     should_retry_poll,
@@ -46,7 +45,7 @@ from lib.backends.external_image_inputs import (
     UrlImageInputMixin,
     external_image_url_session,
 )
-from lib.backends.http_status_errors import ArtifactDownloadError, ProviderRejectedError, raise_for_status_redacted
+from lib.backends.http_status_errors import ProviderRejectedError, raise_for_status_redacted
 from lib.backends.provider_assets import (
     REFERENCE_IMAGE_ROLE,
     InferenceCredentialRef,
@@ -56,6 +55,7 @@ from lib.backends.provider_assets import (
 )
 from lib.backends.providers import PROVIDER_ARK
 from lib.backends.transport_layer import TransportLayer
+from lib.backends.video_backends.drafts import is_draft_expired, upgrade_poll_request
 from lib.backends.video_backends.metering import video_upgrade_usage, video_usage
 from lib.backends.video_capabilities import FRAME_AUDIO_EXCLUSIONS, VideoEndpointCapabilities
 from lib.billing.metering import Usage
@@ -149,6 +149,10 @@ SEEDANCE_2_5 = SeedanceEndpoint(
     first_frame_ratio_adaptive_only=True,
     draft_protocol=_SEEDANCE_2_5_DRAFT_PROTOCOL,
 )
+
+
+def _draft_resolution(requested: str | None, protocol: DraftProtocol) -> str:
+    return (requested or "").strip().lower() or protocol.draft_resolutions[0]
 
 
 def _retry_ark_download(exc: Exception) -> bool:
@@ -279,11 +283,7 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
         """
         del model, entry
         if request.draft and cls.endpoint.draft_protocol is not None:
-            resolution: str | None = (
-                request.resolution.strip().lower()
-                if request.resolution is not None and request.resolution.strip()
-                else cls.endpoint.draft_protocol.draft_resolutions[0]
-            )
+            resolution: str | None = _draft_resolution(request.resolution, cls.endpoint.draft_protocol)
         else:
             resolution = request.resolution.lower() if request.resolution is not None else None
         tokens = (
@@ -343,13 +343,15 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
             code=code,
         )
 
-    def _task_failure(self, task: dict, request: VideoGenerationRequest) -> str | None:
-        """轮询到的终态失败：输入图片被拒时抛结构化错误，其余失败返回原因文本，未失败返回 None。"""
+    def _task_failure(self, task: dict, request: VideoGenerationRequest, *, resume_job_id: str | None) -> str | None:
+        """输入图片被拒、续跑任务过期时抛结构化错误，其余失败返回原因文本。"""
         status = task["status"]
         if status not in ("failed", "expired"):
             return None
         error = task.get("error")
         self._raise_for_input_image_rejection(request, error)
+        if resume_job_id is not None and (status == "expired" or _ark_task_missing(str(error))):
+            raise ResumeExpiredError(job_id=resume_job_id, provider=PROVIDER_ARK)
         return f"Ark 视频生成失败(status={status}): {error or 'Unknown error'}"
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
@@ -362,36 +364,20 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
             await self._persist_provider_job_id(
                 request, provider_task_id, provider=PROVIDER_ARK, endpoint=self._base_url
             )
-            return await self._poll_until_done(provider_task_id, request)
+            return await self._poll_until_done(provider_task_id, request, url_session=url_session)
 
     async def resume_video(self, job_id: str, request: VideoGenerationRequest) -> VideoGenerationResult:
-        """接续已 submit 的 Ark task：仅 poll + 下载。
-
-        Ark 端 task 不存在/已过期通常表现为 HTTP 404 或返回 status='expired'；
-        本接口在 _poll_until_done 内识别后者，前者由本方法拦截转 ResumeExpiredError。
-        """
-        try:
-            return await self._poll_until_done(job_id, request)
-        except ProviderInputImageRejectedError, ArtifactDownloadError:
-            raise
-        except Exception as exc:
-            if _is_ark_not_found(exc):
-                raise ResumeExpiredError(job_id=job_id, provider=PROVIDER_ARK) from exc
-            raise
+        """只轮询已提交的任务并下载，任务失效的判断限于轮询阶段。"""
+        return await self._poll_until_done(job_id, request, is_resume=True)
 
     async def _create_task(
         self,
         request: VideoGenerationRequest,
         *,
-        image_content: list[dict[str, Any]] | None = None,
+        image_content: list[dict[str, Any]],
     ) -> str:
         """创建 Ark 视频生成任务（按共享提交语义重试）。"""
-        content: list[dict[str, Any]] = [{"type": "text", "text": request.prompt}]
-
-        if image_content is not None:
-            content.extend(image_content)
-        else:
-            content.extend(await asyncio.to_thread(self._build_image_content, request))
+        content: list[dict[str, Any]] = [{"type": "text", "text": request.prompt}, *image_content]
 
         if request.reference_audio_files:
             audio_data_uris = await asyncio.gather(
@@ -425,11 +411,7 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
         if request.draft:
             if self.endpoint.draft_protocol is None:
                 raise VideoCapabilityError("video_draft_unsupported", provider=self.name, model=self._model)
-            draft_res = (
-                request.resolution.strip().lower()
-                if request.resolution is not None and request.resolution.strip()
-                else self.endpoint.draft_protocol.draft_resolutions[0]
-            )
+            draft_res = _draft_resolution(request.resolution, self.endpoint.draft_protocol)
             if draft_res not in self.endpoint.draft_protocol.draft_resolutions:
                 raise VideoCapabilityError(
                     "video_draft_resolution_unsupported",
@@ -449,6 +431,13 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
         logger.info(
             "调用 %s 视频请求参数=%s", self.name, format_kwargs_for_log(_safe_create_params_for_log(create_params))
         )
+        task_id = await self._submit_task(create_params, request)
+        logger.info("Ark 任务已创建: %s", task_id)
+        return task_id
+
+    async def _submit_task(
+        self, create_params: dict[str, Any], request: VideoGenerationRequest | VideoDraftUpgradeRequest
+    ) -> str:
         body = await asyncio.to_thread(encode_ark_json_body, create_params)
         async with ark_http_client(self._base_url, self._api_key, self._transport_layer) as client:
             try:
@@ -458,16 +447,20 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
                     on_resubmit_unsafe=request.on_provider_resubmit_unsafe,
                     log_response_body=False,
                 )
-            except ProviderRejectedError as exc:
-                self._raise_for_input_image_rejection(request, _ark_error_details(exc.response))
+            except Exception as exc:
+                if isinstance(request, VideoDraftUpgradeRequest):
+                    if is_draft_expired(exc, extra_markers=("tasknotfound",)):
+                        raise DraftExpiredError(str(exc)) from exc
+                elif isinstance(exc, ProviderRejectedError):
+                    self._raise_for_input_image_rejection(request, _ark_error_details(exc.response))
                 raise
         if request.on_provider_resubmit_unsafe is not None:
             request.on_provider_resubmit_unsafe()
         payload = response.json()
         task_id = payload.get("id") if isinstance(payload, dict) else None
         if not isinstance(task_id, str) or not task_id:
-            raise ValueError("Ark 视频创建响应缺少任务 ID")
-        logger.info("Ark 任务已创建: %s", task_id)
+            operation = "样片转正片" if isinstance(request, VideoDraftUpgradeRequest) else "视频创建"
+            raise ValueError(f"Ark {operation}响应缺少任务 ID")
         return task_id
 
     @staticmethod
@@ -483,96 +476,54 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
         self, request: VideoGenerationRequest, url_session: ExternalImageUrlSession
     ) -> list[dict[str, Any]]:
         """首帧 / 尾帧 / 参考图 → image_url 条目；保持 ``asset://`` 优先于外部图片 URL。"""
-        asset_uris = _reference_asset_uris(request)
-        if any(asset_uris) and REFERENCE_IMAGE_ROLE not in self.provider_asset_roles:
+        ref_urls = _reference_asset_uris(request)
+        if any(ref_urls) and REFERENCE_IMAGE_ROLE not in self.provider_asset_roles:
             raise ValueError(f"model {self._model} does not accept provider asset references")
-        if not self.prefer_image_url:
-            return await asyncio.to_thread(self._build_image_content, request)
-
+        start, end = request.start_image, request.end_image
+        refs = list(request.reference_images or ())
         start_url = (
-            await url_session.issue_url(Path(request.start_image))
-            if request.start_image is not None and self.image_input_uses_url("start_image")
+            await url_session.issue_url(Path(start))
+            if start is not None and self.image_input_uses_url("start_image")
             else None
         )
         end_url = (
-            await url_session.issue_url(Path(request.end_image))
-            if request.end_image is not None and self.image_input_uses_url("end_image")
+            await url_session.issue_url(Path(end))
+            if end is not None and self.image_input_uses_url("end_image")
             else None
         )
-        ref_urls: list[str | None] = []
-        for path, uri in zip(request.reference_images or [], asset_uris, strict=True):
-            if uri is not None:
-                ref_urls.append(uri)
-            elif self.image_input_uses_url("reference_images"):
-                ref_urls.append(await url_session.issue_url(Path(path)))
-            else:
-                ref_urls.append(None)
+        if self.image_input_uses_url("reference_images"):
+            for index, path in enumerate(refs):
+                if ref_urls[index] is None:
+                    ref_urls[index] = await url_session.issue_url(Path(path))
 
-        inline_start = request.start_image if start_url is None else None
-        inline_end = request.end_image if end_url is None else None
-        inline_refs = request.reference_images if not self.image_input_uses_url("reference_images") else []
-        remote = frozenset(i for i, uri in enumerate(asset_uris, 1) if uri is not None)
-        images = (
-            await asyncio.to_thread(
-                read_video_image_slots,
-                Path(inline_start) if inline_start is not None else None,
-                Path(inline_end) if inline_end is not None else None,
-                inline_refs or [],
+        def build_content() -> list[dict[str, Any]]:
+            images = read_video_image_slots(
+                start if start_url is None else None,
+                end if end_url is None else None,
+                refs,
                 self._model,
-                remote_indices=remote,
+                remote_indices=frozenset(i for i, uri in enumerate(ref_urls, 1) if uri is not None),
             )
-            if (
-                inline_start is not None
-                or inline_end is not None
-                or (inline_refs and any(u is None for u in asset_uris))
-            )
-            else {}
-        )
+            content = []
+            for role, path, uri in (
+                ("first_frame", start, start_url),
+                ("last_frame", end, end_url),
+                *(("reference_image", path, uri) for path, uri in zip(refs, ref_urls, strict=True)),
+            ):
+                if path is not None:
+                    url = uri or images[Path(path)].data_uri()
+                    content.append({"type": "image_url", "image_url": {"url": url}, "role": role})
+            return content
 
-        content: list[dict[str, Any]] = []
-        if request.start_image is not None:
-            url = start_url or images[Path(request.start_image)].data_uri()
-            content.append({"type": "image_url", "image_url": {"url": url}, "role": "first_frame"})
-        if request.end_image is not None:
-            url = end_url or images[Path(request.end_image)].data_uri()
-            content.append({"type": "image_url", "image_url": {"url": url}, "role": "last_frame"})
-        for path, resolved in zip(request.reference_images or [], ref_urls, strict=True):
-            content.append(
-                {
-                    "type": "image_url",
-                    "image_url": {"url": resolved or images[Path(path)].data_uri()},
-                    "role": "reference_image",
-                }
-            )
-        return content
-
-    def _build_image_content(self, request: VideoGenerationRequest) -> list[dict[str, Any]]:
-        """首帧 / 尾帧 / 参考图 → image_url 条目（同步：读本地图片，调用方放线程里跑）。"""
-        asset_uris = _reference_asset_uris(request)
-        if any(asset_uris) and REFERENCE_IMAGE_ROLE not in self.provider_asset_roles:
-            raise ValueError(f"model {self._model} does not accept provider asset references")
-        remote = frozenset(i for i, uri in enumerate(asset_uris, 1) if uri is not None)
-        images = read_video_images(request, self._model, remote_indices=remote)
-        content = []
-        for role, path in (("first_frame", request.start_image), ("last_frame", request.end_image)):
-            if path is not None:
-                content.append({"type": "image_url", "image_url": {"url": images[Path(path)].data_uri()}, "role": role})
-        for path, uri in zip(request.reference_images or [], asset_uris, strict=True):
-            content.append(
-                {
-                    "type": "image_url",
-                    "image_url": {"url": uri or images[Path(path)].data_uri()},
-                    "role": "reference_image",
-                }
-            )
-        return content
+        return await asyncio.to_thread(build_content)
 
     async def _poll_until_done(
         self,
         task_id: str,
         request: VideoGenerationRequest,
         *,
-        capture_draft: bool = True,
+        url_session: ExternalImageUrlSession | None = None,
+        is_resume: bool = False,
     ) -> VideoGenerationResult:
         """轮询任务状态直到完成，瞬态错误仅重试当次轮询请求。"""
         base_url = ark_base_url(request.submitted_base_url or self._base_url)
@@ -582,13 +533,25 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
                 response = await client.get(f"{ARK_TASKS_PATH}/{task_id}")
                 if response.is_client_error:
                     self._raise_for_input_image_rejection(request, _ark_error_details(response))
+                if is_resume and (
+                    response.status_code == 404
+                    or (
+                        response.is_client_error
+                        and response.status_code not in (401, 403)
+                        and _ark_task_missing(response.text)
+                    )
+                ):
+                    raise ResumeExpiredError(job_id=task_id, provider=PROVIDER_ARK)
                 raise_for_status_redacted(response)
-                return response.json()
+                task = response.json()
+                if url_session is not None and task["status"] in ("succeeded", "failed", "expired"):
+                    url_session.mark_settled()
+                return task
 
             result = await poll_with_retry(
                 poll_fn=poll,
                 is_done=lambda r: r["status"] == "succeeded",
-                is_failed=lambda r: self._task_failure(r, request),
+                is_failed=lambda r: self._task_failure(r, request, resume_job_id=task_id if is_resume else None),
                 max_wait=request.poll_timeout_seconds,
                 retry_if=_should_retry_ark_poll,
                 label="Ark",
@@ -604,11 +567,11 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
         draft_output = (
             ProviderDraftOutput(
                 provider_draft_id=task_id,
-                draft_resolution=(request.resolution or "480p").strip().lower(),
+                draft_resolution=_draft_resolution(request.resolution, self.endpoint.draft_protocol),
                 expires_at=None,
                 expires_at_source="unknown",
             )
-            if capture_draft and request.draft and self.endpoint.draft_protocol is not None
+            if request.draft and self.endpoint.draft_protocol is not None
             else None
         )
         return VideoGenerationResult(
@@ -687,44 +650,11 @@ class Seedance25VideoBackend(ArkVideoBackend):
         logger.info(
             "调用 %s 样片转正片参数=%s", self.name, format_kwargs_for_log(_safe_create_params_for_log(create_params))
         )
-        poll_request = VideoGenerationRequest(
-            prompt="",
-            output_path=request.output_path,
-            aspect_ratio=request.aspect_ratio,
-            duration_seconds=request.duration_seconds,
-            resolution=target_res,
-            generate_audio=request.generate_audio,
-            poll_timeout_seconds=request.poll_timeout_seconds,
-            project_name=request.project_name,
-            task_id=request.task_id,
-            on_provider_resubmit_unsafe=request.on_provider_resubmit_unsafe,
-            on_provider_response=request.on_provider_response,
-            execution_endpoint=request.execution_endpoint,
-            submitted_base_url=request.submitted_base_url,
-            service_tier=request.service_tier,
-        )
-        body = await asyncio.to_thread(encode_ark_json_body, create_params)
-        async with ark_http_client(self._base_url, self._api_key, self._transport_layer) as client:
-            try:
-                response = await submit_post(
-                    lambda: client.post(ARK_TASKS_PATH, content=body, headers=ARK_JSON_HEADERS),
-                    provider=self.name,
-                    on_resubmit_unsafe=request.on_provider_resubmit_unsafe,
-                    log_response_body=False,
-                )
-            except Exception as exc:
-                if _is_ark_draft_expired(exc):
-                    raise DraftExpiredError(str(exc)) from exc
-                raise
-        if request.on_provider_resubmit_unsafe is not None:
-            request.on_provider_resubmit_unsafe()
-        payload = response.json()
-        task_id = payload.get("id") if isinstance(payload, dict) else None
-        if not isinstance(task_id, str) or not task_id:
-            raise ValueError("Ark 样片转正片响应缺少任务 ID")
+        poll_request = upgrade_poll_request(request, target_res)
+        task_id = await self._submit_task(create_params, request)
         logger.info("Ark 样片转正片任务已创建: %s", task_id)
         await self._persist_provider_job_id(poll_request, task_id, provider=PROVIDER_ARK, endpoint=self._base_url)
-        return await self._poll_until_done(task_id, poll_request, capture_draft=False)
+        return await self._poll_until_done(task_id, poll_request)
 
 
 SEEDANCE_BACKENDS: Mapping[str, type[ArkVideoBackend]] = {
@@ -748,46 +678,17 @@ def _should_retry_ark_poll(exc: Exception) -> bool:
     return should_retry_poll(exc, retry_not_found=False)
 
 
-def _is_ark_draft_expired(exc: BaseException) -> bool:
-    parts = [str(exc).lower()]
-    resp = getattr(exc, "response", None)
-    if resp is not None:
-        text = getattr(resp, "text", None)
-        if isinstance(text, str):
-            parts.append(text.lower())
-    haystack = " ".join(parts)
-    if "draft" not in haystack and "样片" not in haystack:
-        return False
+def _ark_task_missing(message: str) -> bool:
+    """仅识别任务本身失效，避免把凭证或输入 URL 过期当作任务过期。"""
+    text = message.lower()
     return any(
-        token in haystack
+        token in text
         for token in (
             "task_not_found",
             "tasknotfound",
-            "expired",
-            "not found",
-            "not_found",
-            "not exist",
-            "does not exist",
-            "deleted",
-            "过期",
-            "不存在",
-            "失效",
+            "task_expired",
+            "taskexpired",
+            "task expired",
+            "task has expired",
         )
     )
-
-
-def _is_ark_not_found(exc: BaseException) -> bool:
-    """识别 Ark 任务「不存在 / 已过期」响应。
-
-    精确匹配官方稳定 ``task_not_found`` 错误码；移除宽泛的 ``"not found"`` 子串兜底，
-    避免业务侧错误（如 reference image not found）被误判为 provider 端任务过期。
-    ``expired`` 字串保留：Ark 自身 ``_poll_until_done`` 把 status in (failed, expired)
-    转成 ``RuntimeError("Ark 任务失败 ... status=expired")``，要靠该字串识别回 ResumeExpiredError。
-    """
-    if isinstance(exc, httpx2.HTTPStatusError):
-        if exc.response.status_code == 404:
-            return True
-        msg = exc.response.text.lower()
-    else:
-        msg = str(exc).lower()
-    return "task_not_found" in msg or "tasknotfound" in msg or "expired" in msg

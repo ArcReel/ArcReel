@@ -159,14 +159,18 @@ it.each([
   expect(screen.getByText("保存改动后再生成")).toBeVisible();
 });
 
+async function openExport() {
+  const open = screen.getByRole("button", { name: "导出" });
+  await waitFor(() => expect(open).toBeEnabled());
+  fireEvent.click(open);
+}
+
 it("带旁白导出只补齐当前时间线缺口，切换为不带旁白时隐藏入口", async () => {
   const submit = vi.spyOn(API, "submitGeneration").mockResolvedValue({ generation_batch: {
     batch_id: "b", project: "demo", members: [], skipped: [{ unit_id: "E1S01" }], done: true,
   } });
   openTimeline({ surface: "export" });
-  const open = screen.getByRole("button", { name: "导出" });
-  await waitFor(() => expect(open).toBeEnabled());
-  fireEvent.click(open);
+  await openExport();
   expect(await screen.findByText("缺少 1 段旁白配音")).toBeVisible();
   fireEvent.click(screen.getByRole("radio", { name: "不带旁白" }));
   expect(screen.queryByText("缺少 1 段旁白配音")).not.toBeInTheDocument();
@@ -181,9 +185,7 @@ it("带旁白导出只补齐当前时间线缺口，切换为不带旁白时隐�
 it("项目继承的全局 TTS 为空时，从导出直接进入项目配音设置", async () => {
   const submit = vi.spyOn(API, "submitGeneration");
   openTimeline({ setup: "unconfigured", surface: "export" });
-  const open = screen.getByRole("button", { name: "导出" });
-  await waitFor(() => expect(open).toBeEnabled());
-  fireEvent.click(open);
+  await openExport();
   fireEvent.click(await screen.findByRole("button", { name: "去配音设置" }));
   expect(await screen.findByText("voice")).toBeVisible();
   expect(submit).not.toHaveBeenCalled();
@@ -192,9 +194,7 @@ it("项目继承的全局 TTS 为空时，从导出直接进入项目配音设�
 it("导出复核返回前切换为不带旁白时，取消本次补齐配音", async () => {
   const submit = vi.spyOn(API, "submitGeneration");
   const { getTimeline, readout } = openTimeline({ surface: "export" });
-  const open = screen.getByRole("button", { name: "导出" });
-  await waitFor(() => expect(open).toBeEnabled());
-  fireEvent.click(open);
+  await openExport();
   const fill = await screen.findByRole("button", { name: /补齐 1 段旁白/ });
   await waitFor(() => expect(fill).toBeEnabled());
   const recheck = createDeferred<EditTimelineReadout>();
@@ -219,9 +219,7 @@ it("导出补齐配音请求失败后提示原因并可重试", async () => {
   const toast = vi.spyOn(useAppStore.getState(), "pushToast").mockImplementation(() => {});
   vi.spyOn(API, "submitGeneration").mockRejectedValue(new Error("队列暂不可用"));
   openTimeline({ surface: "export" });
-  const open = screen.getByRole("button", { name: "导出" });
-  await waitFor(() => expect(open).toBeEnabled());
-  fireEvent.click(open);
+  await openExport();
   const fill = await screen.findByRole("button", { name: "补齐 1 段旁白" });
   await waitFor(() => expect(fill).toBeEnabled());
   fireEvent.click(fill);

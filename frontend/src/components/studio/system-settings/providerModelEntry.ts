@@ -28,3 +28,15 @@ export function providerNames(t: TFunction, entry: ProviderModelEntryInfo): stri
     .map((p) => t("pm_entry_provider_name", { name: p.display_name }))
     .join(t("pm_entry_provider_separator"));
 }
+
+export function sameJson(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+export function updateInvalidKeys(prev: ReadonlySet<string>, key: string, valid: boolean): ReadonlySet<string> {
+  if (prev.has(key) === !valid) return prev;
+  const next = new Set(prev);
+  if (valid) next.delete(key);
+  else next.add(key);
+  return next;
+}

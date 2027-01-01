@@ -8,13 +8,6 @@ import pytest
 import server.http.auth as auth_module
 
 
-@pytest.fixture(autouse=True)
-def isolated_auth_env():
-    """Bind a fresh auth runtime per test so env tweaks take effect cleanly."""
-    with auth_module.bind_auth_runtime():
-        yield
-
-
 class TestIsAuthEnabled:
     """``is_auth_enabled()`` 解析 AUTH_ENABLED env 值。"""
 

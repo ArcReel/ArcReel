@@ -214,7 +214,6 @@ def _raise_projection_blocker(
     if not blockers:
         return
     detail = projection.to_advisory_payload()
-    detail["allowed"] = False
     detail["problems"] = _problem_payload(projection, _t, names)
     raise HTTPException(
         status_code=400,
@@ -222,12 +221,10 @@ def _raise_projection_blocker(
     )
 
 
-def _require_unit_ready(unit: dict, *, ignore_marker: bool = False, allow_blank_draft: bool = False) -> None:
+def _require_unit_ready(unit: dict) -> None:
     if is_pending_authoring(unit):
         raise ConflictError(PROMPT_PENDING_CODE, segment_id=str(unit.get("unit_id") or ""))
-    if allow_blank_draft and not str(unit.get("text") or "").strip():
-        return
-    admission = admit_script_unit("video_units", unit, ignore_marker=ignore_marker)
+    admission = admit_script_unit("video_units", unit)
     if not admission.allowed:
         raise HTTPException(status_code=409, detail=admission.to_dict())
 
@@ -447,13 +444,7 @@ async def precheck_unit_duration(
             for problem in projection.problems
         ),
         "script_duration": projection.planned_duration,
-        "duration_input": projection.duration_input,
-        "request_duration": slot.seconds,
         "adjustment": slot.adjustment,
-        "declared_capability": projection.declared_generation_type,
-        "hydrated_capability": projection.hydrated_generation_type,
-        "provider_id": projection.provider_id,
-        "model_id": projection.model_id,
         "problems": _problem_payload(projection, _t, names),
     }
 
@@ -765,17 +756,17 @@ async def upload_unit_video(
 
         relative_path = resource_relative_path("reference_videos", unit_id)
 
-        def _validate_unit() -> tuple[Path, VersionManager, str]:
-            _, script, script_file = _load_episode_script(project_name, episode, _t)
+        def _validate_unit() -> tuple[Path, VersionManager]:
+            _, script, _ = _load_episode_script(project_name, episode, _t)
             _find_unit(script, unit_id, _t)
             project_path = get_project_manager().get_project_path(project_name)
             try:
                 safe_join(project_path, relative_path)
             except PathTraversalError as exc:
                 raise HTTPException(status_code=400, detail=_t("invalid_resource_id", resource_id=unit_id)) from exc
-            return project_path, VersionManager(project_path), script_file
+            return project_path, VersionManager(project_path)
 
-        project_path, versions, script_file = await run_sync_transaction(_validate_unit)
+        project_path, versions = await run_sync_transaction(_validate_unit)
         target = project_path / relative_path
 
         with project_change_source("webui"):

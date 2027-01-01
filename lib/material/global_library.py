@@ -32,15 +32,16 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+from weakref import WeakValueDictionary
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from lib.db.engine import AsyncSessionFactory
+from lib.db.engine import AsyncSessionFactory, async_session_factory
 from lib.db.models.asset import Asset, AssetDerivative
 from lib.db.models.material import GlobalMaterial
-from lib.infra.async_thread import run_noninterruptible_async
+from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
 from lib.infra.content_digest import sha256_file
 from lib.infra.data_root_layout import GLOBAL_ASSETS_DIRNAME, GLOBAL_MATERIALS_DIRNAME
 from lib.material.formal_objects import (
@@ -75,44 +76,25 @@ def library_holder(asset_id: str) -> str:
     return f"{LIBRARY_HOLDER_PREFIX}{asset_id}"
 
 
-_ENTRY_LOCKS: dict[tuple[int, str], list[Any]] = {}
+class _EntryLock(asyncio.Lock):
+    """应用到项目、收录素材等操作已持有条目锁，取图时复用当前任务的锁。"""
+
+    _owner: asyncio.Task[Any] | None = None
+
+    async def acquire(self) -> Literal[True]:
+        await super().acquire()
+        self._owner = asyncio.current_task()
+        return True
+
+    def release(self) -> None:
+        super().release()
+        self._owner = None
+
+    def for_fetch(self):
+        return contextlib.nullcontext() if self._owner is asyncio.current_task() else self
 
 
-class _EntryLock:
-    """Per-entry asyncio.Lock handle that evicts unused entries from ``_ENTRY_LOCKS``."""
-
-    def __init__(self, key: tuple[int, str]) -> None:
-        self._key = key
-
-    def locked(self) -> bool:
-        slot = _ENTRY_LOCKS.get(self._key)
-        return bool(slot[0].locked()) if slot is not None else False
-
-    async def __aenter__(self) -> asyncio.Lock:
-        slot = _ENTRY_LOCKS.get(self._key)
-        if slot is None:
-            slot = [asyncio.Lock(), 0]
-            _ENTRY_LOCKS[self._key] = slot
-        slot[1] += 1
-        try:
-            await slot[0].acquire()
-        except BaseException:
-            slot[1] -= 1
-            if slot[1] == 0 and _ENTRY_LOCKS.get(self._key) is slot:
-                del _ENTRY_LOCKS[self._key]
-            raise
-        return slot[0]
-
-    async def __aexit__(self, *_exc: object) -> None:
-        slot = _ENTRY_LOCKS.get(self._key)
-        if slot is None:
-            return
-        try:
-            slot[0].release()
-        finally:
-            slot[1] -= 1
-            if slot[1] == 0 and _ENTRY_LOCKS.get(self._key) is slot:
-                del _ENTRY_LOCKS[self._key]
+_ENTRY_LOCKS: WeakValueDictionary[tuple[int, str], _EntryLock] = WeakValueDictionary()
 
 
 def library_entry_lock(asset_id: str) -> _EntryLock:
@@ -121,7 +103,11 @@ def library_entry_lock(asset_id: str) -> _EntryLock:
     每次写入在锁内读取条目当前的图片、提交新图，再撤下被它换下的那张；并发的两次换图因此各自撤下真正被换下的图片，
     不会两次都撤同一张旧图、留下一张已不在条目上却仍持有引用的图片。无持有者或等待者时自动从注册表释放。
     """
-    return _EntryLock((id(asyncio.get_running_loop()), asset_id))
+    key = (id(asyncio.get_running_loop()), asset_id)
+    lock = _ENTRY_LOCKS.get(key)
+    if lock is None:
+        lock = _ENTRY_LOCKS[key] = _EntryLock()
+    return lock
 
 
 @dataclass(frozen=True)
@@ -291,33 +277,21 @@ def _delete_files(data_root: Path, rel_paths: Iterable[str]) -> None:
             logger.warning("delete global asset file failed: %s", rel_path)
 
 
-_FETCH_LOCKS: dict[tuple[int, str], asyncio.Lock] = {}
-
-
-def _fetch_lock(path: Path) -> asyncio.Lock:
-    key = (id(asyncio.get_running_loop()), os.path.abspath(path))
-    lock = _FETCH_LOCKS.get(key)
-    if lock is None:
-        lock = _FETCH_LOCKS[key] = asyncio.Lock()
-    return lock
-
-
-def _default_session_factory() -> AsyncSessionFactory:
-    from lib.db import async_session_factory
-
-    return async_session_factory
-
-
-async def _remote_image(session_factory: AsyncSessionFactory, rel_path: str) -> GlobalImage | None:
+async def _remote_image(session_factory: AsyncSessionFactory, rel_path: str) -> tuple[str, GlobalImage] | None:
     async with session_factory() as session:
         if rel_path.startswith(GLOBAL_MATERIALS_DIRNAME + "/"):
             material = await session.scalar(select(GlobalMaterial).where(GlobalMaterial.relative_path == rel_path))
-            return GlobalImage.of(material) if material else None
+            if material is None:
+                return None
+            image = GlobalImage.of(material)
+            return (material.id, image) if image else None
         for model in (Asset, AssetDerivative):
             stmt = select(model).where(model.image_path == rel_path, model.image_storage.is_not(None)).limit(1)
             row = (await session.execute(stmt)).scalars().first()
             if row is not None:
-                return GlobalImage.of(row)
+                image = GlobalImage.of(row)
+                if image is not None:
+                    return (row.id if isinstance(row, Asset) else row.asset_id, image)
     return None
 
 
@@ -351,15 +325,21 @@ async def ensure_global_image(
     target = Path(data_root) / rel_path
     if await asyncio.to_thread(target.is_file):
         return False
-    session_factory = session_factory or _default_session_factory()
-    image = await _remote_image(session_factory, rel_path)
-    if image is None or image.stored is None:
+    session_factory = session_factory or async_session_factory
+    entry = await _remote_image(session_factory, rel_path)
+    if entry is None:
         return False
-    async with _fetch_lock(target):
+    asset_id, image = entry
+    if image.stored is None:
+        return False
+    async with library_entry_lock(asset_id).for_fetch():
         if await asyncio.to_thread(target.is_file):
             return False
         data = await fetch_object_content(image.stored, session_factory=session_factory)
-        await asyncio.to_thread(_install, target, image.digest, data)
+        # 等待锁或下载期间，条目可能被换图、删除或已转回本地。
+        if await _remote_image(session_factory, rel_path) != entry:
+            return False
+        await run_sync_transaction(_install, target, image.digest, data)
     return True
 
 
@@ -398,7 +378,7 @@ async def cleanup_global_work_files(
     """
     from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
 
-    session_factory = session_factory or _default_session_factory()
+    session_factory = session_factory or async_session_factory
     idle_before = time.time() - min_idle.total_seconds()
     candidates: list[tuple[type[Asset] | type[AssetDerivative] | type[GlobalMaterial], str, str, GlobalImage]] = []
     async with session_factory() as session:

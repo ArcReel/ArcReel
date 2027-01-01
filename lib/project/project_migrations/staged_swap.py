@@ -58,8 +58,6 @@ def rollback_project_name(dir_name: str) -> str | None:
 
 def staging_project_name(dir_name: str) -> str | None:
     """staging 目录名 → 项目名；rollback 目录与非 staging 目录返回 None。"""
-    if rollback_project_name(dir_name) is not None:
-        return None
     return _project_name_from_swap_dir(dir_name, _STAGING_INFIX)
 
 

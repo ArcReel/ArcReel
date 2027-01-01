@@ -88,7 +88,6 @@ def test_array_step0_passthrough_small_jpeg():
 def test_array_step0_png_is_reencoded():
     raw = _solid_png_bytes(800, 600)
     out = compress_single_at_step(raw, RefRole.ARRAY, 0, single_max_bytes=DEFAULT_SINGLE_MAX_BYTES)
-    assert out != raw
     assert _fmt(out) == "JPEG"
 
 
@@ -125,6 +124,10 @@ def test_ladder_downgrades_when_over_total(budget_jpeg: bytes):
     assert landed >= 1
     assert len(out) == 2
     assert sum(len(b) for b in out) <= limits.total_max_bytes
+    for compressed in out:
+        with Image.open(BytesIO(compressed)) as image:
+            image.load()
+            assert image.format == "JPEG"
 
 
 def test_ladder_single_over_budget_raises_floor(budget_jpeg: bytes):
@@ -154,7 +157,6 @@ def test_ladder_frame_over_total_still_floors(budget_jpeg: bytes):
 def test_ladder_start_step_respected():
     raws = [_solid_jpeg_bytes(512, 512)]
     landed, _ = select_ladder_step(raws, [RefRole.ARRAY], PayloadLimits(), start_step=2)
-    assert landed >= 2
     assert landed == 2
 
 

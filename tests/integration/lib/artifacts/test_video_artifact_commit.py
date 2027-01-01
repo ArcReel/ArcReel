@@ -51,29 +51,37 @@ def _currency(label: str, *, parent_version: int, episode: int = 1) -> VideoArti
     )
 
 
-def _seed_current(project: Path, versions: VersionManager) -> tuple[Path, int]:
+def _seed_current(tmp_path: Path) -> tuple[Path, VersionManager, Path, int]:
+    project = tmp_path / "project"
+    project.mkdir()
+    versions = VersionManager(project)
     current = project / "videos" / "scene_E1S01.mp4"
     current.parent.mkdir(parents=True)
     current.write_bytes(b"old-current")
     version = versions.add_version("videos", "E1S01", "old", source_file=current)
-    return current, version
+    return project, versions, current, version
 
 
 def test_matching_typed_basis_selects_and_registers_inside_the_shared_guard(tmp_path: Path) -> None:
-    project = tmp_path / "project"
-    project.mkdir()
-    versions = VersionManager(project)
-    current, old_version = _seed_current(project, versions)
+    project, versions, current, old_version = _seed_current(tmp_path)
     staged = current.with_name(".scene_E1S01.new.mp4")
     staged.write_bytes(b"new-current")
     currency = _currency("new", parent_version=old_version)
     basis = currency.video_descriptor
     events: list[str] = []
 
+    def assert_selected_and_registered() -> None:
+        assert current.read_bytes() == b"new-current"
+        entry = ProjectArtifactManifestAdapter(project).get_entry(ArtifactKey.episode_video(1, "E1S01"))
+        assert entry is not None
+        assert entry.artifact_path == "videos/scene_E1S01.mp4"
+        assert entry.basis_digest == basis.digest
+
     @contextmanager
     def _guard() -> Generator[object]:
         events.append("guard-enter")
         yield object()
+        assert_selected_and_registered()
         events.append("guard-exit")
 
     def _current(_metadata: dict[str, object]) -> ArtifactBasisDescriptor:
@@ -95,12 +103,8 @@ def test_matching_typed_basis_selects_and_registers_inside_the_shared_guard(tmp_
     )
 
     assert outcome.selected is True
-    assert current.read_bytes() == b"new-current"
     assert events == ["guard-enter", "compare", "guard-exit"]
-    entry = ProjectArtifactManifestAdapter(project).get_entry(ArtifactKey.episode_video(1, "E1S01"))
-    assert entry is not None
-    assert entry.artifact_path == "videos/scene_E1S01.mp4"
-    assert entry.basis_digest == basis.digest
+    assert_selected_and_registered()
 
 
 @pytest.mark.parametrize(
@@ -115,10 +119,7 @@ def test_incomplete_or_malformed_typed_facts_are_history_only(
     tmp_path: Path,
     metadata: dict[str, object],
 ) -> None:
-    project = tmp_path / "project"
-    project.mkdir()
-    versions = VersionManager(project)
-    current, old_version = _seed_current(project, versions)
+    project, versions, current, old_version = _seed_current(tmp_path)
     staged = current.with_name(".scene_E1S01.late.mp4")
     staged.write_bytes(b"late-paid")
 
@@ -144,10 +145,7 @@ def test_incomplete_or_malformed_typed_facts_are_history_only(
 
 
 def test_late_basis_mismatch_preserves_paid_history_without_taking_current(tmp_path: Path) -> None:
-    project = tmp_path / "project"
-    project.mkdir()
-    versions = VersionManager(project)
-    current, old_version = _seed_current(project, versions)
+    project, versions, current, old_version = _seed_current(tmp_path)
     staged = current.with_name(".scene_E1S01.late.mp4")
     staged.write_bytes(b"late-paid")
     frozen = _currency("submitted", parent_version=old_version)
@@ -176,10 +174,7 @@ def test_manifest_failure_restores_old_selection_but_keeps_paid_history(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    project = tmp_path / "project"
-    project.mkdir()
-    versions = VersionManager(project)
-    current, old_version = _seed_current(project, versions)
+    project, versions, current, old_version = _seed_current(tmp_path)
     old_basis = _descriptor("old")
     key = ArtifactKey.episode_video(1, "E1S01")
     adapter = ProjectArtifactManifestAdapter(project)
@@ -231,10 +226,7 @@ def test_manifest_failure_restores_old_selection_but_keeps_paid_history(
 
 
 def test_cross_episode_path_collision_restores_the_first_owner_and_archives_paid_history(tmp_path: Path) -> None:
-    project = tmp_path / "project"
-    project.mkdir()
-    versions = VersionManager(project)
-    current, old_version = _seed_current(project, versions)
+    project, versions, current, old_version = _seed_current(tmp_path)
     first_key = ArtifactKey.episode_video(1, "E1S01")
     first_basis = _descriptor("episode-one")
     from lib.artifacts.artifact_manifest import ArtifactManifest
@@ -274,10 +266,7 @@ def test_cross_episode_path_collision_restores_the_first_owner_and_archives_paid
 
 
 def test_selection_guard_failure_still_archives_the_paid_video(tmp_path: Path) -> None:
-    project = tmp_path / "project"
-    project.mkdir()
-    versions = VersionManager(project)
-    current, old_version = _seed_current(project, versions)
+    project, versions, current, old_version = _seed_current(tmp_path)
     staged = current.with_name(".scene_E1S01.paid.mp4")
     staged.write_bytes(b"paid-before-project-read-failed")
     currency = _currency("submitted", parent_version=old_version)
@@ -309,10 +298,7 @@ def test_selection_guard_failure_still_archives_the_paid_video(tmp_path: Path) -
 
 
 def test_same_basis_late_result_cannot_replace_a_newer_user_selection(tmp_path: Path) -> None:
-    project = tmp_path / "project"
-    project.mkdir()
-    versions = VersionManager(project)
-    current, submitted_parent = _seed_current(project, versions)
+    project, versions, current, submitted_parent = _seed_current(tmp_path)
     currency = _currency("same", parent_version=submitted_parent)
     current.write_bytes(b"user-selection")
     user_version = versions.add_version("videos", "E1S01", "user", source_file=current)

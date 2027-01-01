@@ -1,5 +1,6 @@
 """KlingVideoBackend 契约测试（capture_http() 传输层拦截，公开边界验证）。"""
 
+import base64
 import logging
 import re
 from collections.abc import Generator
@@ -141,7 +142,6 @@ class TestConstructionAndCapabilities:
         with pytest.raises(ValueError, match=r"未知 Kling auth_mode"):
             KlingVideoBackend(auth_mode="oauth", api_key="k")
 
-        # Tier-aware last_frame gating
         assert b.video_capabilities_for_tier("pro").last_frame is True
         assert b.video_capabilities_for_tier("PRO").last_frame is True
         assert b.video_capabilities_for_tier("std").last_frame is False
@@ -221,7 +221,6 @@ class TestModeAudioAndSubpathWireContracts:
         assert usage.dimensions["resolution"] == "1080p"
 
     async def test_text_image_first_last_and_multi_image_wire_shapes_and_log_redaction(self, tmp_path: Path, caplog):
-        # Text-to-video
         sub_t, body_t, _ = await _run_submit(_jwt_backend(), _request(tmp_path))
         assert sub_t == "text2video"
         assert body_t["model_name"] == "kling-v2-5-turbo"
@@ -248,15 +247,13 @@ class TestModeAudioAndSubpathWireContracts:
         _, body_fl, _ = await _run_submit(
             _jwt_backend(), _request(tmp_path, start_image=first, end_image=last, service_tier="pro")
         )
-        assert "image" in body_fl
-        assert "image_tail" in body_fl
         _, body_v3_fl, _ = await _run_submit(
             _jwt_backend("kling-v3"), _request(tmp_path, start_image=first, end_image=last)
         )
-        assert "image" in body_v3_fl
-        assert "image_tail" in body_v3_fl
+        for payload in (body_fl, body_v3_fl):
+            assert base64.b64decode(payload["image"], validate=True) == first.read_bytes()
+            assert base64.b64decode(payload["image_tail"], validate=True) == last.read_bytes()
 
-        # kling-video-o1 i2v omits sound
         _, body_o1, res_o1 = await _run_submit(
             _jwt_backend("kling-video-o1"), _request(tmp_path, start_image=first, generate_audio=True)
         )
@@ -478,7 +475,9 @@ class TestGenerateAuthPersistenceAndResume:
 
             sent = only_request(routes.submit)
             assert sent.url.path == "/v1/videos/text2video"
-            token = sent.headers["Authorization"].removeprefix("Bearer ")
+            authorization = sent.headers["Authorization"]
+            assert authorization.startswith("Bearer ")
+            token = authorization.removeprefix("Bearer ")
             claims = jwt.decode(token, _SECRET, algorithms=["HS256"], options={"verify_exp": False})
             assert claims["iss"] == "ak-1"
             download = only_request(routes.download)

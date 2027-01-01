@@ -288,7 +288,8 @@ async def update_builtin_model(
     「模型厂商/官方模型名」关联到目录里的条目，传 ``None`` 解除，改回按名字对应；条目是否存在由调用方核对。
     """
     item = _find_item(await list_builtin_models(session, provider_id), model_id)
-    renamed = new_model_id is not None and new_model_id.strip() != model_id
+    target = new_model_id.strip() if new_model_id is not None else model_id
+    renamed = target != model_id
     normalized_image_mode: str | None = None
     if image_input_mode is not _UNCHANGED:
         normalized_image_mode = normalize_image_input_mode_for_storage(image_input_mode)
@@ -320,9 +321,7 @@ async def update_builtin_model(
     row = await repo.get(provider_id, model_id)
     if row is None:
         raise BuiltinModelError("provider_model_not_found", not_found=True, model=model_id)
-    target = model_id
-    if renamed and new_model_id is not None:
-        target = new_model_id.strip()
+    if renamed:
         if not target:
             raise BuiltinModelError("builtin_model_id_required")
         if has_dot_segment(target):

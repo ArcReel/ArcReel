@@ -9,11 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.models.task import BatchTask, GenerationBatch
 from lib.db.models.user import User
-from lib.generation.generation_batch import (
-    GenerationBatchBlockedItem,
-    GenerationBatchRequestedItem,
-    GenerationBatchRequestSnapshot,
-)
+from lib.generation.generation_batch import GenerationBatchBlockedItem
 from lib.generation.generation_queue import (
     GenerationBatchNotFound,
     GenerationQueue,
@@ -24,22 +20,15 @@ from lib.generation.generation_result import (
     GenerationItemResult,
     GenerationItemState,
     GenerationProblem,
-    GenerationSelectionMode,
 )
 from lib.project.focus import WindowSource
 from lib.project.project_change_hints import change_origin
+from tests.integration.lib.generation.batch_support import explicit_snapshot
 
 
 @pytest.fixture
 async def batch_queue(session_factory):
     return GenerationQueue(session_factory=session_factory)
-
-
-def _snapshot(*unit_ids: str) -> GenerationBatchRequestSnapshot:
-    return GenerationBatchRequestSnapshot(
-        selection=GenerationSelectionMode.EXPLICIT,
-        requested=[GenerationBatchRequestedItem(unit_id=unit_id) for unit_id in unit_ids],
-    )
 
 
 def _blocked(unit_id: str) -> GenerationBatchBlockedItem:
@@ -52,6 +41,26 @@ def _blocked(unit_id: str) -> GenerationBatchBlockedItem:
             ),
         ),
         admission={"unit_id": unit_id, "admitted": False, "projection": {"duration_seconds": 6}},
+    )
+
+
+async def _storyboard_batch(queue: GenerationQueue, *, block_second: bool = False) -> str:
+    return await queue.create_generation_batch(
+        project_name="demo",
+        operation="generate_storyboards",
+        requested=explicit_snapshot("E1S01", "E1S02") if block_second else explicit_snapshot("E1S01"),
+        blocked=[_blocked("E1S02")] if block_second else [],
+        source="mcp",
+    )
+
+
+async def _cleanup_cancelled_batch(batch_queue: GenerationQueue, batch_id: str) -> None:
+    await cleanup_fresh_generation_batch(
+        batch_queue,
+        project_name="demo",
+        batch_id=batch_id,
+        user_id=DEFAULT_USER_ID,
+        failure=asyncio.CancelledError(),
     )
 
 
@@ -75,7 +84,7 @@ async def test_commit_skip_preserves_preflight_skips_and_other_submissions(batch
         raise TargetNoLongerMissing
 
     reused = GenerationSkippedItem(unit_id="E1S03", artifact_path="videos/E1S03.mp4")
-    snapshot = _snapshot("E1S01", "E1S02").model_copy(update={"skipped": [reused]})
+    snapshot = explicit_snapshot("E1S01", "E1S02").model_copy(update={"skipped": [reused]})
     specs = [
         TaskSpec.from_request(
             task_type="video", media_type="video", resource_id=key, script_file="episode_1.json", prompt="推近"
@@ -104,23 +113,11 @@ async def test_commit_skip_preserves_preflight_skips_and_other_submissions(batch
 async def test_deduped_task_keeps_original_owner_and_belongs_to_both_batches(
     batch_queue: GenerationQueue,
 ) -> None:
-    first_batch = await batch_queue.create_generation_batch(
-        project_name="demo",
-        operation="generate_storyboards",
-        requested=_snapshot("E1S01", "E1S02"),
-        blocked=[_blocked("E1S02")],
-        source="mcp",
-    )
+    first_batch = await _storyboard_batch(batch_queue, block_second=True)
     first = await _enqueue(batch_queue, first_batch, "E1S01")
     await batch_queue.mark_generation_batch_submitted(project_name="demo", batch_id=first_batch)
 
-    second_batch = await batch_queue.create_generation_batch(
-        project_name="demo",
-        operation="generate_storyboards",
-        requested=_snapshot("E1S01"),
-        blocked=[],
-        source="mcp",
-    )
+    second_batch = await _storyboard_batch(batch_queue)
     second = await _enqueue(batch_queue, second_batch, "E1S01")
     await batch_queue.mark_generation_batch_submitted(project_name="demo", batch_id=second_batch)
 
@@ -154,7 +151,11 @@ async def test_reused_grid_keeps_the_window_that_started_the_task(batch_queue: G
     batches = []
     for window in ("first", "second"):
         batch_id = await batch_queue.create_generation_batch(
-            project_name="demo", operation="generate_grid", requested=_snapshot("E1S01"), blocked=[], source="webui"
+            project_name="demo",
+            operation="generate_grid",
+            requested=explicit_snapshot("E1S01"),
+            blocked=[],
+            source="webui",
         )
         with change_origin(WindowSource(window_id=window)):
             task = await batch_queue.enqueue_task(
@@ -179,16 +180,7 @@ async def test_reused_grid_keeps_the_window_that_started_the_task(batch_queue: G
 
 async def test_terminal_lookup_includes_batch_reusing_the_running_task(concurrent_session_factory) -> None:
     queue = GenerationQueue(session_factory=concurrent_session_factory)
-    first, second = [
-        await queue.create_generation_batch(
-            project_name="demo",
-            operation="generate_storyboards",
-            requested=_snapshot("E1S01"),
-            blocked=[],
-            source="mcp",
-        )
-        for _ in range(2)
-    ]
+    first, second = [await _storyboard_batch(queue) for _ in range(2)]
     task_id = (await _enqueue(queue, first, "E1S01"))["task_id"]
     await queue.mark_generation_batch_submitted(project_name="demo", batch_id=first)
     await queue.claim_next_task("image")
@@ -212,9 +204,22 @@ async def test_terminal_lookup_includes_batch_reusing_the_running_task(concurren
     async with asyncio.TaskGroup() as group:
         reuse = group.create_task(_enqueue(writer, second, "E1S01"))
         await asyncio.wait_for(selected.wait(), timeout=5)
-        lookup = group.create_task(finish_and_lookup())
-        await asyncio.wait({lookup}, timeout=0.25)
-        release.set()
+        engine = concurrent_session_factory.kw["bind"].sync_engine
+        updating = asyncio.Event()
+
+        def observe_terminal_update(_conn, _cursor, statement, _parameters, _context, _executemany):
+            if statement.lstrip().upper().startswith("UPDATE TASKS SET"):
+                updating.set()
+
+        event.listen(engine, "before_cursor_execute", observe_terminal_update)
+        try:
+            lookup = group.create_task(finish_and_lookup())
+            await asyncio.wait_for(updating.wait(), timeout=5)
+            done, _ = await asyncio.wait({lookup}, timeout=0.25)
+            assert not done, "成员写入提交前，终态更新应被阻塞"
+        finally:
+            event.remove(engine, "before_cursor_execute", observe_terminal_update)
+            release.set()
     assert reuse.result()["task_id"] == task_id
     assert set(lookup.result()) == {first, second}
 
@@ -224,18 +229,12 @@ async def test_fresh_batch_cleanup_waits_for_a_committing_membership(concurrent_
     historical_batch = await queue.create_generation_batch(
         project_name="demo",
         operation="historical",
-        requested=_snapshot("E1S01"),
+        requested=explicit_snapshot("E1S01"),
         blocked=[],
         source="mcp",
     )
     historical_task = await _enqueue(queue, historical_batch, "E1S01")
-    fresh_batch = await queue.create_generation_batch(
-        project_name="demo",
-        operation="generate_storyboards",
-        requested=_snapshot("E1S01"),
-        blocked=[],
-        source="mcp",
-    )
+    fresh_batch = await _storyboard_batch(queue)
     engine = concurrent_session_factory.kw["bind"]
     cleanup_started = asyncio.Event()
 
@@ -288,15 +287,7 @@ async def test_cancelled_batch_create_cleans_a_commit_before_return(concurrent_s
             expire_on_commit=False,
         )
     )
-    creating = asyncio.create_task(
-        queue.create_generation_batch(
-            project_name="demo",
-            operation="generate_storyboards",
-            requested=_snapshot("E1S01"),
-            blocked=[],
-            source="mcp",
-        )
-    )
+    creating = asyncio.create_task(_storyboard_batch(queue))
     await batch_committed.wait()
     creating.cancel()
 
@@ -312,7 +303,7 @@ async def test_one_paid_task_can_project_to_every_requested_unit(
     batch_id = await batch_queue.create_generation_batch(
         project_name="demo",
         operation="generate_grid",
-        requested=_snapshot("E1S01", "E1S02"),
+        requested=explicit_snapshot("E1S01", "E1S02"),
         blocked=[],
         source="mcp",
     )
@@ -362,13 +353,7 @@ async def test_one_paid_task_can_project_to_every_requested_unit(
 async def test_batch_membership_rejects_another_project_or_unrequested_unit(
     batch_queue: GenerationQueue,
 ) -> None:
-    batch_id = await batch_queue.create_generation_batch(
-        project_name="demo",
-        operation="generate_storyboards",
-        requested=_snapshot("E1S01", "E1S02"),
-        blocked=[_blocked("E1S02")],
-        source="mcp",
-    )
+    batch_id = await _storyboard_batch(batch_queue, block_second=True)
 
     for project_name, unit_id in (("other", "E1S01"), ("demo", "E1S02"), ("demo", "E1S03")):
         with pytest.raises(ValueError, match="does not own unit"):
@@ -393,7 +378,7 @@ async def test_batches_and_active_dedup_are_user_scoped(batch_queue: GenerationQ
     scoped_fresh_batch = await batch_queue.create_generation_batch(
         project_name="demo",
         operation="generate_storyboards",
-        requested=_snapshot("fresh"),
+        requested=explicit_snapshot("fresh"),
         blocked=[],
         source="embedded",
         user_id="other-user",
@@ -419,7 +404,7 @@ async def test_batches_and_active_dedup_are_user_scoped(batch_queue: GenerationQ
     first_batch = await batch_queue.create_generation_batch(
         project_name="demo",
         operation="render_final_cut",
-        requested=_snapshot("episode-1"),
+        requested=explicit_snapshot("episode-1"),
         blocked=[],
         source="embedded",
     )
@@ -435,7 +420,7 @@ async def test_batches_and_active_dedup_are_user_scoped(batch_queue: GenerationQ
     other_batch = await batch_queue.create_generation_batch(
         project_name="demo",
         operation="render_final_cut",
-        requested=_snapshot("episode-1"),
+        requested=explicit_snapshot("episode-1"),
         blocked=[],
         source="embedded",
         user_id="other-user",
@@ -466,19 +451,13 @@ async def test_interrupted_submission_with_enqueued_members_settles_and_reaches_
     batch_id = await batch_queue.create_generation_batch(
         project_name="demo",
         operation="generate_storyboards",
-        requested=_snapshot("E1S01", "E1S02"),
+        requested=explicit_snapshot("E1S01", "E1S02"),
         blocked=[],
         source="embedded",
     )
     task = await _enqueue(batch_queue, batch_id, "E1S01")
 
-    await cleanup_fresh_generation_batch(
-        batch_queue,
-        project_name="demo",
-        batch_id=batch_id,
-        user_id=DEFAULT_USER_ID,
-        failure=asyncio.CancelledError(),
-    )
+    await _cleanup_cancelled_batch(batch_queue, batch_id)
 
     settled = await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
     assert settled.submission_state == "submitted"
@@ -498,18 +477,12 @@ async def test_interrupted_submission_without_members_is_deleted(batch_queue: Ge
     batch_id = await batch_queue.create_generation_batch(
         project_name="demo",
         operation="generate_storyboards",
-        requested=_snapshot("E1S01"),
+        requested=explicit_snapshot("E1S01"),
         blocked=[],
         source="embedded",
     )
 
-    await cleanup_fresh_generation_batch(
-        batch_queue,
-        project_name="demo",
-        batch_id=batch_id,
-        user_id=DEFAULT_USER_ID,
-        failure=asyncio.CancelledError(),
-    )
+    await _cleanup_cancelled_batch(batch_queue, batch_id)
 
     with pytest.raises(GenerationBatchNotFound):
         await batch_queue.get_generation_batch(project_name="demo", batch_id=batch_id)
@@ -518,7 +491,11 @@ async def test_interrupted_submission_without_members_is_deleted(batch_queue: Ge
 async def test_batch_cancel_includes_member_requeued_after_snapshot(concurrent_session_factory, monkeypatch) -> None:
     queue = GenerationQueue(session_factory=concurrent_session_factory)
     batch_id = await queue.create_generation_batch(
-        project_name="demo", operation="generate_storyboards", requested=_snapshot("shot"), blocked=[], source="mcp"
+        project_name="demo",
+        operation="generate_storyboards",
+        requested=explicit_snapshot("shot"),
+        blocked=[],
+        source="mcp",
     )
     member = await _enqueue(queue, batch_id, "shot")
     await queue.mark_generation_batch_submitted(project_name="demo", batch_id=batch_id)
@@ -547,7 +524,7 @@ async def test_batch_cancel_cancels_queued_members_and_leaves_running_members_to
     batch_id = await batch_queue.create_generation_batch(
         project_name="demo",
         operation="generate_storyboards",
-        requested=_snapshot("running", "finished", "queued"),
+        requested=explicit_snapshot("running", "finished", "queued"),
         blocked=[],
         source="mcp",
     )

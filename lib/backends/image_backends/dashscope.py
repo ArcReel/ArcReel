@@ -46,7 +46,6 @@ from lib.backends.dashscope_shared import (
     safe_body_for_log,
 )
 from lib.backends.external_image_inputs import (
-    UrlImageInputMixin,
     external_image_extension_and_size,
     external_image_url_session,
 )
@@ -60,6 +59,7 @@ from lib.backends.image_backends.base import (
     ImageOutputMissingError,
     ImageRequestFacts,
     ImageTaskExpiredError,
+    StaticImageBackend,
     download_image_to_path,
     per_image_usage,
 )
@@ -139,7 +139,7 @@ def _extract_async_resolution_tier(payload: dict) -> str | None:
     return None
 
 
-class DashScopeImageBackend(UrlImageInputMixin):
+class DashScopeImageBackend(StaticImageBackend):
     """阿里百炼图像后端（同步 multimodal 端点）。"""
 
     DEFAULT_MODEL: ClassVar[str] = "qwen-image-2.1-pro"
@@ -195,13 +195,6 @@ class DashScopeImageBackend(UrlImageInputMixin):
     @property
     def model(self) -> str:
         return self._model
-
-    @property
-    def capabilities(self) -> set[ImageCapability]:
-        return set(self.CHANNEL_CAPABILITIES)
-
-    async def reference_image_limit(self) -> int | None:
-        return self.CHANNEL_REFERENCE_LIMIT
 
     @classmethod
     def estimate_usage(cls, facts: ImageRequestFacts) -> Usage:
@@ -585,9 +578,6 @@ class DashScopeAsyncImageBackend(DashScopeImageBackend):
 
             url = extract_image_url_or_none(final)
             if url is None:
-                reason = dashscope_failure_reason(final)
-                if reason is not None:
-                    raise RuntimeError(reason)
                 raise ImageOutputMissingError(model=self._model)
 
             await with_artifact_retry(

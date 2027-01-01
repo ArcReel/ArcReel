@@ -255,13 +255,14 @@ class TestWirePayloadAndValidation:
         assert path == f"image-to-video/{model}"
         assert [c["type"] for c in payload["contents"]] == ["prompt", "first_frame", "last_frame"]
         assert payload["contents"][0]["text"] == "a girl on the train"
-        assert payload["contents"][1]["url"]
-        assert payload["contents"][1]["url"] != payload["contents"][2]["url"]
+        frames = [item["url"] for item in payload["contents"][1:]]
+        assert [base64.b64decode(url, validate=True) for url in frames] == [first.read_bytes(), last.read_bytes()]
         assert payload["settings"] == {"resolution": "1080p", "duration": 12}
 
         log_text = "\n".join(r.getMessage() for r in caplog.records)
+        assert path in log_text
         assert "a girl on the train" not in log_text
-        assert payload["contents"][1]["url"] not in log_text
+        assert all(url not in log_text for url in frames)
 
     @pytest.mark.parametrize("count", range(1, 10))
     async def test_inline_reference_images_in_order(self, tmp_path: Path, count: int, caplog):

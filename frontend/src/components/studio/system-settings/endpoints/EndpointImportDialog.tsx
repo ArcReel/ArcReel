@@ -119,7 +119,7 @@ export function EndpointImportDialog({
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={busy || pending}
+                  disabled={busy}
                   onClick={() => fileRef.current?.click()}
                 >
                   <Upload aria-hidden data-icon="inline-start" />
@@ -165,7 +165,7 @@ export function EndpointImportDialog({
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={busy || pending || source.text.trim() === ""}
+                  disabled={busy || source.text.trim() === ""}
                   onClick={() => onSource(source.text, source.fileName)}
                 >
                   {t("ce_import_detect")}

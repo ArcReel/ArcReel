@@ -8,8 +8,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from lib.artifacts.version_manager import VersionManager
-from lib.backends.audio_backends.base import AudioCapability, AudioSynthesisResult
+from lib.backends.audio_backends.base import AudioCapabilities, AudioCapability, AudioSynthesisResult
 from lib.backends.voice_sources import PresetVoice
 from lib.billing.metering import Usage
 from lib.db.base import Base
@@ -26,11 +25,13 @@ class _FakeAudioBackend:
     model = "tts-model"
     capabilities: ClassVar[set[AudioCapability]] = {AudioCapability.TEXT_TO_SPEECH}
 
-    def __init__(self):
-        self.calls = []
+    def audio_capabilities(self) -> AudioCapabilities:
+        return AudioCapabilities()
+
+    async def list_voices(self):
+        return []
 
     async def synthesize(self, request):
-        self.calls.append(request)
         await write_backend_output(request.output_path, b"RIFFfakewav")
         return AudioSynthesisResult(
             provider=self.name, model=self.model, text=request.text, output_path=request.output_path
@@ -38,18 +39,9 @@ class _FakeAudioBackend:
 
 
 def _build_generator(tmp_path: Path) -> MediaGenerator:
-    gen = object.__new__(MediaGenerator)
-    gen.project_path = tmp_path / "projects" / "demo"
-    gen.project_path.mkdir(parents=True, exist_ok=True)
-    gen.project_name = "demo"
-    gen._rate_limiter = None
-    gen._image_backend = None
-    gen._video_backend = None
-    gen._audio_backend = _FakeAudioBackend()
-    gen._audio_provider_id = "fake-audio"
-    gen._user_id = "default"
-    gen._config = None
-    gen.versions = VersionManager(gen.project_path)
+    path = tmp_path / "projects" / "demo"
+    path.mkdir(parents=True, exist_ok=True)
+    gen = MediaGenerator(path, audio_backend=_FakeAudioBackend(), audio_provider_id="fake-audio")
     gen.ledger = FakeLedger()
     return gen
 
@@ -170,7 +162,7 @@ class TestAudioCallSettlement:
             await engine.dispose()
 
 
-@pytest.mark.usefixtures("worker_db")
+@pytest.mark.usefixtures("bound_db_factory")
 class TestAudioQueueAndWorkerLane:
     async def test_audio_lane_claims_projects_provider_and_respects_capacity(
         self, concurrent_session_factory, tmp_path, monkeypatch
@@ -255,8 +247,8 @@ class TestAudioQueueAndWorkerLane:
         assert claimed_calls == [("audio-1", "dashscope"), ("audio-2", "dashscope")]
         assert (await queue.get_task("audio-1"))["provider_id"] == "dashscope"
 
-    async def test_orphan_audio_running_marked_restart_lost(self, worker_db, monkeypatch):
-        queue = db_queue(worker_db)
+    async def test_orphan_audio_running_marked_restart_lost(self, bound_db_factory, monkeypatch):
+        queue = db_queue(bound_db_factory)
         orphan_failed = asyncio.Event()
         orig_mark_failed = queue.mark_task_failed
 
@@ -268,7 +260,7 @@ class TestAudioQueueAndWorkerLane:
 
         monkeypatch.setattr(queue, "mark_task_failed", _track_failed)
         await seed_running_task(
-            worker_db,
+            bound_db_factory,
             "A1",
             task_type="tts",
             media_type="audio",

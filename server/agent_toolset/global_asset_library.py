@@ -117,9 +117,7 @@ async def apply_global_assets(
             conflict_policy=value.conflict_policy,
             change_source="worker",
         )
-    except GlobalAssetInvalidError as exc:
-        return tool_problem(str(exc), code=exc.code)
-    except GlobalAssetNotFoundError as exc:
+    except (GlobalAssetInvalidError, GlobalAssetNotFoundError) as exc:
         return tool_problem(str(exc), code=exc.code)
     except ProjectAssetNameConflictError as exc:
         return tool_problem(str(exc), code="asset_name_conflict")

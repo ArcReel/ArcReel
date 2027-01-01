@@ -31,7 +31,6 @@ function makeBaseState(): ProjectsState {
   return {
     projects: [],
     projectsSessionVersion: null,
-    projectsLoading: false,
     currentProjectName: null,
     currentProjectData: null,
     migrationReport: null,
@@ -43,16 +42,11 @@ function makeBaseState(): ProjectsState {
     projectWideRevisions: {},
     episodeRevisions: {},
     assetRevisions: {},
-    showCreateModal: false,
-    creatingProject: false,
     assetFingerprints: {},
     hasLoadedAnyProject: false,
     setProjects: () => {},
-    setProjectsLoading: () => {},
     setCurrentProject: () => {},
     setProjectDetailLoading: () => {},
-    setShowCreateModal: () => {},
-    setCreatingProject: () => {},
     updateAssetFingerprints: () => {},
     getAssetFingerprint: () => null,
     loadEpisodeScript: async () => "cancelled",
@@ -145,7 +139,7 @@ describe("projects workspace-projection (zero-mock pure projections)", () => {
   });
 
   it("computes commit patches and scoped revision counters without mutating prior state", () => {
-    const base = makeBaseState();
+    const base = { ...makeBaseState(), currentProjectName: "old", assetFingerprints: { "old.png": 8 } };
     const project = makeProject("Demo");
 
     const nullPatch = buildCommitProjectPatch(base, {
@@ -158,6 +152,7 @@ describe("projects workspace-projection (zero-mock pure projections)", () => {
       scriptGeneration: 1,
     });
     expect(nullPatch.projectSnapshotRevisions).toBeUndefined();
+    expect(nullPatch.assetFingerprints).toEqual({});
     expect(nullPatch.hasLoadedAnyProject).toBe(true);
 
     const scopedPatch = buildCommitProjectPatch(base, {
@@ -188,6 +183,7 @@ describe("projects workspace-projection (zero-mock pure projections)", () => {
     );
     expect(widePatch.projectSnapshotRevisions).toEqual({ demo: 2 });
     expect(widePatch.projectWideRevisions).toEqual({ demo: 1 });
+    expect(widePatch.assetFingerprints).toEqual({ "a.png": 1 });
     expect(widePatch.assetRevisions).toEqual({ demo: 1 });
   });
 });

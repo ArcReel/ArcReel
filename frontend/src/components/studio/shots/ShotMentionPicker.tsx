@@ -318,7 +318,7 @@ export function MentionPicker({
       e.preventDefault();
       e.stopPropagation();
       const item = keyboardOptions[clampedActive];
-      if (item) onSelect({ type: item.type, name: item.name });
+      onSelect({ type: item.type, name: item.name });
     }
   });
 

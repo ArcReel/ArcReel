@@ -17,7 +17,7 @@ ArcReel 提供桌面版（macOS Apple Silicon 与 Windows x64）和 Docker 自�
 
 ### 默认登录账号是什么？忘记密码怎么办？ {#default-login}
 
-桌面版的「本机模式」无需登录。Docker 与源码部署默认用户名为 `admin`（由 `.env` 的 `AUTH_USERNAME` 控制）。`AUTH_PASSWORD` 留空时，首次启动会自动生成密码并回写到 `.env`，不会打印到日志；`AUTH_TOKEN_SECRET` 为可选项，留空会自动保存到 `projects/runtime/auth-token-secret`。
+桌面版的「本机模式」无需登录。Docker 与源码部署默认用户名为 `admin`（由 `.env` 的 `AUTH_USERNAME` 控制）。`AUTH_PASSWORD` 留空时，首次启动会自动生成密码并回写到 `.env`，不会打印到日志。Linux 和 macOS 会在回写前将文件权限收紧为仅所有者可读写（`0600`）。`AUTH_TOKEN_SECRET` 为可选项，留空会自动保存到 `projects/runtime/auth-token-secret`。
 
 忘记密码时，修改 `.env` 中的 `AUTH_PASSWORD`，然后在 Compose 目录重建容器以载入新环境变量（普通 `restart` 不会生效）：
 

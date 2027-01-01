@@ -1,6 +1,7 @@
 """内容摘要原语的口径测试。"""
 
 import hashlib
+import os
 from pathlib import Path
 
 import pytest
@@ -70,3 +71,15 @@ def test_rewrite_within_the_racy_window_is_never_served_stale(tmp_path: Path, ha
 
     assert len(hashed_files) == 3
     assert FILE_DIGEST_RACY_WINDOW_NS > 0
+
+
+def test_same_size_rewrite_preserving_mtime_invalidates_digest(tmp_path: Path) -> None:
+    target = tmp_path / "sheet.png"
+    target.write_bytes(b"new")
+    stamp = 1_700_000_000_000_000_000
+    os.utime(target, ns=(stamp, stamp))
+    current = target.stat()
+    # 模拟等长改写前的 stat，避免依赖测试文件系统的时间戳精度。
+    before = os.stat_result(current, {"st_mtime_ns": current.st_mtime_ns, "st_ctime_ns": current.st_ctime_ns - 1})
+    content_digest.remember_file_digest(before, hashlib.sha256(b"old").hexdigest())
+    assert sha256_file(target) == hashlib.sha256(b"new").hexdigest()

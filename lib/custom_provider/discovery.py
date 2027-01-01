@@ -1,7 +1,6 @@
 """自定义供应商模型发现（按 discovery_format 选 SDK；返回 endpoint）。"""
 
 import asyncio
-import logging
 from collections.abc import Mapping
 
 from arcreel_catalog_core import MEDIA_TYPES, CatalogEntry
@@ -19,8 +18,6 @@ from lib.config.sponsors import match_sponsor_preset_by_base_url
 from lib.config.url_utils import anthropic_auth_headers, anthropic_endpoint_url, validate_anthropic_base_url
 from lib.custom_provider.endpoints import endpoint_to_media_type, infer_endpoint, infer_media_type
 from lib.custom_provider.model_facts import matched_entry_summary
-
-logger = logging.getLogger(__name__)
 
 _DISCOVERY_TIMEOUT_SECONDS = 15.0
 

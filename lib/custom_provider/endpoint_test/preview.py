@@ -230,7 +230,7 @@ def _preview_section(
     rendered = _render(definition, section, context)
     return PreviewedRequest(
         method=rendered.method,
-        url=rendered.url.replace(_ENCODED_MASK, _MASK),
+        url=restore_mask_in_url(rendered.url),
         headers=dict(rendered.headers),
         body=rendered.body,
     )

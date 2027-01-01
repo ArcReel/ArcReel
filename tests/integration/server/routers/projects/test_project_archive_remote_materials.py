@@ -24,9 +24,8 @@ import aiosqlite
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from PIL import Image
 from sqlalchemy import event, select
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.artifacts.version_manager import VersionManager
 from lib.asset_library.bindings import account_scope, confirm_binding, get_bindable_credential
@@ -49,14 +48,14 @@ from server.routers.generation import end_frames
 from server.routers.projects import files, project_trash, projects, versions
 from server.routers.system import object_storage
 from tests.auth_deps import AUTH_DEPENDENCIES
-from tests.factories import read_version_history
+from tests.factories import read_version_history, solid_image_bytes
 from tests.fakes import (
     bind_session_factory,
     use_object_storage_sdk,
     use_project_manager,
 )
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
-from tests.integration.server.routers.projects.test_remote_material_storage import MemoryBucket
+from tests.integration.server.routers.remote_storage_support import MemoryBucket, cleanup, upload_sheet
 
 SOURCE_BUCKET = "source-bucket"
 TARGET_BUCKET = "target-bucket"
@@ -124,31 +123,12 @@ def _memory_tos(monkeypatch) -> MemoryBucket:
     return memory
 
 
-@pytest.fixture
-def source_sessions(db_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
-    return async_sessionmaker(db_engine, expire_on_commit=False)
-
-
 async def _use_storage(sessions, target: str, connection: dict[str, str] | None = None) -> None:
     async with sessions() as session:
         if connection is not None:
             await ObjectStorageConnectionRepository(session).save(kind="s3", **connection)
         await SystemSettingRepository(session).set(MATERIAL_STORAGE_TARGET_SETTING, target)
         await session.commit()
-
-
-def _upload(api: TestClient, content: bytes):
-    response = api.post(
-        "/api/v1/projects/demo/upload/character?name=Alice",
-        files={"file": ("alice.png", content, "image/png")},
-    )
-    assert response.status_code == 200, response.text
-
-
-def _cleanup(api: TestClient) -> int:
-    response = api.post("/api/v1/object-storage/work-cache/cleanup", json={})
-    assert response.status_code == 200, response.text
-    return response.json()["removed"]
 
 
 def _export(api: TestClient, scope: str):
@@ -172,9 +152,10 @@ def _history(pm: ProjectManager) -> list[dict[str, Any]]:
     return read_version_history(pm.get_project_path("demo"))["characters"]["Alice"]["versions"]
 
 
-def _key(content: bytes) -> str:
+def _key(content: bytes, ext: str = ".png") -> str:
     digest = hashlib.sha256(content).hexdigest()
-    return f"arcreel-materials/sha256/{digest[:2]}/{digest}.png"
+    normalized = ".jpg" if ext.lower() == ".jpeg" else ext.lower()
+    return f"arcreel-materials/sha256/{digest[:2]}/{digest}{normalized}"
 
 
 async def _create_account(sessions, access_key_id: str) -> AssetLibraryAccount:
@@ -283,21 +264,21 @@ IMAGE_B = solid_png_bytes((10, 200, 10), size=(96, 96))
 
 @pytest.mark.parametrize("target", ["local", "object_storage"])
 async def test_archive_carries_remote_content_and_imports_into_target_storage(
-    monkeypatch, tmp_path, source_sessions, file_db_factory, target
+    monkeypatch, tmp_path, db_factory, file_db_factory, target
 ):
     bucket = _memory_tos(monkeypatch)
-    with _source_instance(monkeypatch, tmp_path, source_sessions) as source:
-        _upload(source.api, IMAGE_A)
-        await _use_storage(source_sessions, "object_storage", _connection(SOURCE_BUCKET, SOURCE_SK))
-        _upload(source.api, IMAGE_B)
+    with _source_instance(monkeypatch, tmp_path, db_factory) as source:
+        upload_sheet(source.api, IMAGE_A)
+        await _use_storage(db_factory, "object_storage", _connection(SOURCE_BUCKET, SOURCE_SK))
+        upload_sheet(source.api, IMAGE_B)
         source_history = _history(source.projects)
         assert [record.get("storage", {}).get("bucket") for record in source_history] == [None, SOURCE_BUCKET]
-        account = await _create_account(source_sessions, ASSET_AK)
-        other_account = await _create_account(source_sessions, "TEST-ASSET-LIBRARY-AK-OTHER")
-        await _link(source_sessions, account, source_history[0], state="active", asset_id="asset-a")
-        await _link(source_sessions, account, source_history[1], state="active", asset_id="asset-b")
-        await _link(source_sessions, other_account, source_history[1], state="pending", asset_id=None)
-        assert _cleanup(source.api) == 2
+        account = await _create_account(db_factory, ASSET_AK)
+        other_account = await _create_account(db_factory, "TEST-ASSET-LIBRARY-AK-OTHER")
+        await _link(db_factory, account, source_history[0], state="active", asset_id="asset-a")
+        await _link(db_factory, account, source_history[1], state="active", asset_id="asset-b")
+        await _link(db_factory, other_account, source_history[1], state="pending", asset_id=None)
+        assert cleanup(source.api)["removed"] == 2
         source_dir = source.projects.get_project_path("demo")
         assert not (source_dir / "characters" / "Alice.png").exists()
 
@@ -328,7 +309,7 @@ async def test_archive_carries_remote_content_and_imports_into_target_storage(
             (link["account_identity"], link["site"], link["region"], link["provider_project_name"]) for link in carried
         } == {(account_scope(account).account_identity, "volcengine", "cn-beijing", "default")}
         assert all("account_id" not in link for link in carried)
-    assert [op for op, _key in bucket.calls].count("get") == 2
+    assert [op for op, _, _key in bucket.calls].count("get") == 2
 
     bucket.objects = {location: data for location, data in bucket.objects.items() if location[0] != SOURCE_BUCKET}
     bucket.calls.clear()
@@ -401,7 +382,7 @@ async def test_archive_carries_remote_content_and_imports_into_target_storage(
             assert sorted((ref.state, ref.holder_id, ref.content_version_id) for ref in refs) == sorted(
                 ("active", "demo", record["content_version_id"]) for record in imported
             )
-            assert _cleanup(other.api) == 3
+            assert cleanup(other.api)["removed"] == 3
 
         preview = other.api.get("/api/v1/files/demo/characters/Alice.png")
         assert preview.status_code == 200
@@ -481,8 +462,8 @@ async def test_export_fails_without_partial_archive_when_remote_content_is_unrea
     bucket = _memory_tos(monkeypatch)
     with _source_instance(monkeypatch, tmp_path, file_db_factory) as source:
         await _use_storage(file_db_factory, "object_storage", _connection(SOURCE_BUCKET, SOURCE_SK))
-        _upload(source.api, IMAGE_B)
-        assert _cleanup(source.api) == 2
+        upload_sheet(source.api, IMAGE_B)
+        assert cleanup(source.api)["removed"] == 2
 
         bucket.fail.add("get")
         with _get_during_connection_read(monkeypatch, bucket, file_db_factory):
@@ -495,30 +476,34 @@ async def test_export_fails_without_partial_archive_when_remote_content_is_unrea
         assert not (source.projects.get_project_path("demo") / "characters" / "Alice.png").exists()
 
 
+def _fail_from_second_put(monkeypatch, bucket: MemoryBucket) -> None:
+    put = bucket.put_object
+    attempts = 0
+
+    def put_object(**kwargs):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 2:
+            bucket.fail.add("put")
+        return put(**kwargs)
+
+    monkeypatch.setattr(bucket, "put_object", put_object)
+
+
 async def test_failed_remote_import_installs_nothing_and_removes_new_objects(
-    monkeypatch, tmp_path, source_sessions, file_db_factory
+    monkeypatch, tmp_path, db_factory, file_db_factory
 ):
     bucket = _memory_tos(monkeypatch)
-    with _source_instance(monkeypatch, tmp_path, source_sessions) as source:
-        _upload(source.api, IMAGE_A)
-        _upload(source.api, IMAGE_B)
+    with _source_instance(monkeypatch, tmp_path, db_factory) as source:
+        upload_sheet(source.api, IMAGE_A)
+        upload_sheet(source.api, IMAGE_B)
         response = _export(source.api, "full")
         assert response.status_code == 200, response.text
         archive = response.content
 
     with _serving(monkeypatch, tmp_path / "target", file_db_factory) as other:
         await _use_storage(file_db_factory, "object_storage", _connection(TARGET_BUCKET, TARGET_SK))
-        put = bucket.put_object
-        uploads: list[str] = []
-
-        def _second_put_fails(*, Bucket: str, Key: str, Body: bytes, ContentType: str | None = None):
-            uploads.append(Key)
-            if len(uploads) == 2:
-                memory.fail.add("put")
-            return put(Bucket=Bucket, Key=Key, Body=Body, ContentType=ContentType)
-
-        memory = bucket
-        monkeypatch.setattr(bucket, "put_object", _second_put_fails)
+        _fail_from_second_put(monkeypatch, bucket)
         failed = other.api.post(
             "/api/v1/projects/import",
             files={"file": ("demo.zip", archive, "application/zip")},
@@ -538,12 +523,12 @@ async def test_failed_remote_import_installs_nothing_and_removes_new_objects(
 
 @pytest.mark.parametrize("target", ["local", "object_storage"])
 async def test_current_archive_of_a_generated_image_follows_the_target_storage(
-    monkeypatch, tmp_path, source_sessions, file_db_factory, target
+    monkeypatch, tmp_path, db_factory, file_db_factory, target
 ):
     """仅当前版本的包裁掉了生成资产图的版本记录：导入到对象存储时补登内容版本并保存到目标桶；导入到本地时照旧不补登。"""
     bucket = _memory_tos(monkeypatch)
-    with _source_instance(monkeypatch, tmp_path, source_sessions) as source:
-        _upload(source.api, IMAGE_A)
+    with _source_instance(monkeypatch, tmp_path, db_factory) as source:
+        upload_sheet(source.api, IMAGE_A)
         source_dir = source.projects.get_project_path("demo")
         (source_dir / "characters" / "Alice.png").write_bytes(IMAGE_B)
         VersionManager(source_dir).add_version(
@@ -560,8 +545,10 @@ async def test_current_archive_of_a_generated_image_follows_the_target_storage(
             await _use_storage(file_db_factory, "object_storage", _connection(TARGET_BUCKET, TARGET_SK))
         imported = _import(other.api, archive)
         assert imported.status_code == 200, imported.text
-        versions = read_version_history(other.projects.get_project_path("demo"))
+        target_dir = other.projects.get_project_path("demo")
+        versions = read_version_history(target_dir)
         if target == "local":
+            assert (target_dir / "characters" / "Alice.png").read_bytes() == IMAGE_B
             assert "Alice" not in versions.get("characters", {})
             assert bucket.objects == {}
             return
@@ -575,16 +562,10 @@ async def test_current_archive_of_a_generated_image_follows_the_target_storage(
         assert [(ref.holder_id, ref.state, ref.content_version_id) for ref in refs] == [
             ("demo", "active", record["content_version_id"])
         ]
-        assert _cleanup(other.api) == 2
+        assert cleanup(other.api)["removed"] == 2
         preview = other.api.get("/api/v1/files/demo/characters/Alice.png")
         assert preview.status_code == 200
         assert preview.content == IMAGE_B
-
-
-def _encoded_image(fmt: str, color: tuple[int, int, int], size: tuple[int, int] = (32, 32)) -> bytes:
-    buf = io.BytesIO()
-    Image.new("RGB", size, color).save(buf, format=fmt)
-    return buf.getvalue()
 
 
 def _seed_unversioned_episode_script(pm: ProjectManager, project_name: str = "demo") -> None:
@@ -622,18 +603,12 @@ def _seed_unversioned_episode_script(pm: ProjectManager, project_name: str = "de
     )
 
 
-def _key_with_ext(content: bytes, ext: str) -> str:
-    digest = hashlib.sha256(content).hexdigest()
-    normalized = ".jpg" if ext.lower() == ".jpeg" else ext.lower()
-    return f"arcreel-materials/sha256/{digest[:2]}/{digest}{normalized}"
-
-
 @pytest.mark.parametrize("target", ["local", "object_storage"])
 @pytest.mark.parametrize("scope", ["current", "full"])
 async def test_mixed_unversioned_archive_export_and_cross_instance_import(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    source_sessions: async_sessionmaker[AsyncSession],
+    db_factory: async_sessionmaker[AsyncSession],
     file_db_factory: async_sessionmaker[AsyncSession],
     target: str,
     scope: str,
@@ -641,15 +616,15 @@ async def test_mixed_unversioned_archive_export_and_cross_instance_import(
     """混合本地与远端的 4 类无版本图片（尾帧、角色原图、多格式商品原图、风格图）支持 full/current 导出、摘要校验、定位剥离与跨实例重新提交。"""
     bucket = _memory_tos(monkeypatch)
 
-    end_frame_bytes = _encoded_image("PNG", (220, 30, 30))
-    trashed_end_frame_bytes = _encoded_image("PNG", (180, 90, 20))
-    char_ref_bytes = _encoded_image("PNG", (30, 180, 30))
-    prod_local_png = _encoded_image("PNG", (30, 30, 220))
-    prod_remote_jpg = _encoded_image("JPEG", (220, 220, 30))
-    prod_remote_webp = _encoded_image("WEBP", (180, 30, 220))
-    style_bytes = _encoded_image("PNG", (30, 200, 200))
+    end_frame_bytes = solid_png_bytes((220, 30, 30))
+    trashed_end_frame_bytes = solid_png_bytes((180, 90, 20))
+    char_ref_bytes = solid_png_bytes((30, 180, 30))
+    prod_local_png = solid_png_bytes((30, 30, 220))
+    prod_remote_jpg = solid_image_bytes("JPEG", size=(32, 32), color=(220, 220, 30))
+    prod_remote_webp = solid_image_bytes("WEBP", size=(32, 32), color=(180, 30, 220))
+    style_bytes = solid_png_bytes((30, 200, 200))
 
-    with _source_instance(monkeypatch, tmp_path, source_sessions) as source:
+    with _source_instance(monkeypatch, tmp_path, db_factory) as source:
         _seed_unversioned_episode_script(source.projects)
         source.projects.add_product("demo", "Phone", "Flagship smartphone")
 
@@ -660,7 +635,7 @@ async def test_mixed_unversioned_archive_export_and_cross_instance_import(
         assert r_local_prod.status_code == 200, r_local_prod.text
         local_prod_rel = r_local_prod.json()["path"]
 
-        await _use_storage(source_sessions, "object_storage", _connection(SOURCE_BUCKET, SOURCE_SK))
+        await _use_storage(db_factory, "object_storage", _connection(SOURCE_BUCKET, SOURCE_SK))
 
         r_ef1 = source.api.post(
             "/api/v1/projects/demo/shots/E1S01/end-frame/upload?script_file=episode_1.json",
@@ -714,7 +689,7 @@ async def test_mixed_unversioned_archive_export_and_cross_instance_import(
             style_rel: style_bytes,
         }
 
-        assert _cleanup(source.api) == 5
+        assert cleanup(source.api)["removed"] == 5
         source_dir = source.projects.get_project_path("demo")
         assert (source_dir / local_prod_rel).is_file()
         for remote_rel in (ef1_rel, char_ref_rel, remote_prod_jpg_rel, remote_prod_webp_rel, style_rel):
@@ -755,7 +730,7 @@ async def test_mixed_unversioned_archive_export_and_cross_instance_import(
             await _use_storage(file_db_factory, "object_storage", _connection(TARGET_BUCKET, TARGET_SK))
         imported = _import(other.api, injected_archive)
         assert imported.status_code == 200, imported.text
-        assert all(op != "get" for op, _key in bucket.calls)
+        assert all(op != "get" for op, _, _key in bucket.calls)
 
         target_dir = other.projects.get_project_path("demo")
         if target == "local":
@@ -770,7 +745,7 @@ async def test_mixed_unversioned_archive_export_and_cross_instance_import(
             assert set(locators) == set(expected_files)
             for rel, raw_bytes in expected_files.items():
                 loc = locators[rel]
-                expected_key = _key_with_ext(raw_bytes, Path(rel).suffix)
+                expected_key = _key(raw_bytes, Path(rel).suffix)
                 assert loc.stored is not None
                 assert (loc.stored.connection_id, loc.stored.bucket, loc.stored.key) == (
                     conn.id,
@@ -780,7 +755,7 @@ async def test_mixed_unversioned_archive_export_and_cross_instance_import(
                 assert bucket.objects[(TARGET_BUCKET, expected_key)] == raw_bytes
             assert {ref.state for ref in refs} == {"active"}
             assert len(refs) == len(expected_files)
-            assert _cleanup(other.api) == len(expected_files)
+            assert cleanup(other.api)["removed"] == len(expected_files)
 
         for rel, raw_bytes in expected_files.items():
             preview = other.api.get(f"/api/v1/files/demo/{rel}")
@@ -802,14 +777,14 @@ async def test_mixed_unversioned_archive_export_and_cross_instance_import(
 async def test_import_validates_product_reference_images_list_item_by_item(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    source_sessions: async_sessionmaker[AsyncSession],
+    db_factory: async_sessionmaker[AsyncSession],
     file_db_factory: async_sessionmaker[AsyncSession],
     bad_ref: str,
     extra_file: tuple[str, bytes] | None,
 ):
     """归档导入逐项校验商品原图列表：拒绝越界路径、目录外路径、不支持的扩展名、空路径与缺失文件。"""
     _memory_tos(monkeypatch)
-    with _source_instance(monkeypatch, tmp_path, source_sessions) as source:
+    with _source_instance(monkeypatch, tmp_path, db_factory) as source:
         source.projects.add_product("demo", "Phone", "Smartphone")
         exported = _export(source.api, "full")
         assert exported.status_code == 200, exported.text
@@ -837,18 +812,18 @@ async def test_import_validates_product_reference_images_list_item_by_item(
 async def test_overwrite_import_failure_preserves_existing_project_unversioned_media_and_trash_refs(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    source_sessions: async_sessionmaker[AsyncSession],
+    db_factory: async_sessionmaker[AsyncSession],
     file_db_factory: async_sessionmaker[AsyncSession],
 ):
     """覆盖导入远端保存失败时旧项目的无版本图片与回收站引用保持完好；成功覆盖后旧项目转墓碑并保留引用。"""
     bucket = _memory_tos(monkeypatch)
 
-    new_ef = _encoded_image("PNG", (10, 10, 240))
-    new_char_ref = _encoded_image("PNG", (240, 10, 240))
-    old_ef = _encoded_image("PNG", (10, 240, 10))
-    old_trashed_ef = _encoded_image("PNG", (240, 120, 10))
+    new_ef = solid_png_bytes((10, 10, 240))
+    new_char_ref = solid_png_bytes((240, 10, 240))
+    old_ef = solid_png_bytes((10, 240, 10))
+    old_trashed_ef = solid_png_bytes((240, 120, 10))
 
-    with _source_instance(monkeypatch, tmp_path, source_sessions) as source:
+    with _source_instance(monkeypatch, tmp_path, db_factory) as source:
         _seed_unversioned_episode_script(source.projects)
         r_ef = source.api.post(
             "/api/v1/projects/demo/shots/E1S01/end-frame/upload?script_file=episode_1.json",
@@ -880,37 +855,27 @@ async def test_overwrite_import_failure_preserves_existing_project_unversioned_m
             files={"file": ("old_trashed.png", old_trashed_ef, "image/png")},
         ).is_success
         assert target.api.delete("/api/v1/projects/demo/shots/E1S02/end-frame?script_file=episode_1.json").is_success
-        assert _cleanup(target.api) == 1
+        assert cleanup(target.api)["removed"] == 1
 
-        old_ef_key = _key_with_ext(old_ef, ".png")
-        old_trashed_key = _key_with_ext(old_trashed_ef, ".png")
+        old_ef_key = _key(old_ef)
+        old_trashed_key = _key(old_trashed_ef)
         assert (TARGET_BUCKET, old_ef_key) in bucket.objects
         assert (TARGET_BUCKET, old_trashed_key) in bucket.objects
 
-        orig_put = bucket.put_object
-        put_count = 0
-
-        def _fail_second_put(*, Bucket: str, Key: str, Body: bytes, ContentType: str | None = None):
-            nonlocal put_count
-            put_count += 1
-            if put_count == 2:
-                bucket.fail.add("put")
-            return orig_put(Bucket=Bucket, Key=Key, Body=Body, ContentType=ContentType)
-
         with monkeypatch.context() as patch:
-            patch.setattr(bucket, "put_object", _fail_second_put)
+            _fail_from_second_put(patch, bucket)
             failed = target.api.post(
                 "/api/v1/projects/import",
                 files={"file": ("demo.zip", incoming_archive, "application/zip")},
                 data={"conflict_policy": "overwrite", "confirm_report": "true"},
             )
             assert failed.status_code == 502, failed.text
-        bucket.fail.clear()
+        bucket.fail.remove("put")
 
         assert (TARGET_BUCKET, old_ef_key) in bucket.objects
         assert (TARGET_BUCKET, old_trashed_key) in bucket.objects
-        assert (TARGET_BUCKET, _key_with_ext(new_ef, ".png")) not in bucket.objects
-        assert (TARGET_BUCKET, _key_with_ext(new_char_ref, ".png")) not in bucket.objects
+        assert (TARGET_BUCKET, _key(new_ef)) not in bucket.objects
+        assert (TARGET_BUCKET, _key(new_char_ref)) not in bucket.objects
 
         target_dir = target.projects.get_project_path("demo")
         assert get_unversioned_media_locator(target_dir, "end_frames/scene_E1S01.png") is not None
@@ -927,8 +892,8 @@ async def test_overwrite_import_failure_preserves_existing_project_unversioned_m
         assert succeeded.json()["conflict_resolution"] == "overwritten"
         assert (TARGET_BUCKET, old_ef_key) in bucket.objects
         assert (TARGET_BUCKET, old_trashed_key) in bucket.objects
-        assert (TARGET_BUCKET, _key_with_ext(new_ef, ".png")) in bucket.objects
-        assert (TARGET_BUCKET, _key_with_ext(new_char_ref, ".png")) in bucket.objects
+        assert (TARGET_BUCKET, _key(new_ef)) in bucket.objects
+        assert (TARGET_BUCKET, _key(new_char_ref)) in bucket.objects
 
         async with file_db_factory() as session:
             refs = list((await session.execute(select(FormalObjectRef))).scalars())
@@ -939,14 +904,12 @@ async def test_overwrite_import_failure_preserves_existing_project_unversioned_m
 
 
 @pytest.mark.parametrize(("scope", "target"), [("current_only", "local"), ("full", "object_storage")])
-async def test_owned_material_archive_is_portable(
-    monkeypatch, tmp_path, source_sessions, file_db_factory, scope, target
-):
+async def test_owned_material_archive_is_portable(monkeypatch, tmp_path, db_factory, file_db_factory, scope, target):
     from lib.material.materials import create_project_material_from_bytes, get_project_material
 
     _memory_tos(monkeypatch)
-    with _source_instance(monkeypatch, tmp_path, source_sessions) as source:
-        await _use_storage(source_sessions, "object_storage", _connection(SOURCE_BUCKET, SOURCE_SK))
+    with _source_instance(monkeypatch, tmp_path, db_factory) as source:
+        await _use_storage(db_factory, "object_storage", _connection(SOURCE_BUCKET, SOURCE_SK))
         root = source.projects.get_project_path("demo")
         item = await create_project_material_from_bytes(root, IMAGE_A, "palette.png")
         (root / item.relative_path).unlink()

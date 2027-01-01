@@ -207,3 +207,25 @@ async def test_short_audio_track_still_counts_as_sound(tmp_path: Path):
     await asyncio.to_thread(make_test_video_with_audio_tail, path, video_duration_sec=5, audio_duration_sec=2)
     signals = await _signals(path)
     assert signals.audio_state == "sound"
+
+
+async def test_cut_between_milliseconds_marks_the_first_frame_of_the_new_shot(tmp_path: Path):
+    import asyncio
+
+    from lib.video_review.signals import frame_index_at
+    from tests.factories import run_bundled_ffmpeg
+
+    clip = tmp_path / "cut.mp4"
+    await asyncio.to_thread(
+        run_bundled_ffmpeg,
+        "-f",
+        "lavfi",
+        "-i",
+        "color=white:size=64x64:rate=30:duration=0.3,drawbox=color=black:t=fill:enable='gte(n,2)'",
+        str(clip),
+    )
+    times = await probe_video_frame_times(clip)
+    signals = await detect_signals(clip, times)
+    (cut,) = signals.cuts
+    assert frame_index_at(times, cut) == 2
+    assert signals.tags_at(times[2]) == (TAG_CUT, TAG_BLACK)

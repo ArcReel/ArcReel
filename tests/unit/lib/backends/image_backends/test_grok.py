@@ -29,7 +29,7 @@ class _FakeImageReply:
 
 @dataclass
 class _FakeGrokImageService:
-    reply: _FakeImageReply = field(default_factory=lambda: _FakeImageReply(url="https://example.com/generated.png"))
+    reply: _FakeImageReply
     calls: list[dict[str, Any]] = field(default_factory=list)
 
     async def sample(self, **kwargs: Any) -> _FakeImageReply:
@@ -44,10 +44,10 @@ class _FakeGrokImageClient:
 
 def _make_backend(
     *,
-    reply: _FakeImageReply | None = None,
+    reply: _FakeImageReply,
     model: str | None = None,
 ) -> tuple[GrokImageBackend, _FakeGrokImageService]:
-    service = _FakeGrokImageService(reply=reply or _FakeImageReply(url="https://example.com/generated.png"))
+    service = _FakeGrokImageService(reply=reply)
     with captured_grok_clients("lib.backends.image_backends.grok", _FakeGrokImageClient(service)):
         backend = GrokImageBackend(api_key="fake-xai-key", model=model)
     return backend, service

@@ -317,12 +317,11 @@ export function ShotReferencePromptEditor({
   }, [currentText, lookup, mentionedNames]);
 
   const unknownMentions = useMemo(
-    () => mentionedNames.filter((name) => Boolean(name) && !Object.hasOwn(lookup, name)),
+    () => mentionedNames.filter((name) => !Object.hasOwn(lookup, name)),
     [lookup, mentionedNames],
   );
 
   const currentReferences: DerivedReferenceItem[] = useMemo(() => {
-    if (mentionedNames.length === 0) return [];
     const items: DerivedReferenceItem[] = [];
     for (const name of mentionedNames) {
       const kind = Object.hasOwn(lookup, name) ? lookup[name] : "unknown";

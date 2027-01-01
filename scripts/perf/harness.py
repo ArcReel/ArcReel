@@ -464,9 +464,9 @@ def endpoint(name: str, episode: int) -> tuple[str, str, dict[str, Any] | None]:
     }[name]
 
 
-def pct(xs: list[float], p: float) -> float:
+def pct(xs: list[float], p: float) -> float | None:
     if not xs:
-        return float("nan")
+        return None
     xs = sorted(xs)
     return xs[min(len(xs) - 1, int(p / 100 * len(xs)))]
 
@@ -796,7 +796,7 @@ class StackSampler(threading.Thread):
     def summary(self, top: int = 25) -> dict[str, Any]:
         """自身（叶子帧）与累计（栈上出现过）占比最高的函数，以及同时忙的线程份数分布。"""
 
-        total = sum(self.stacks.values()) or 1
+        total = sum(self.stacks.values())
         self_counts: dict[str, int] = defaultdict(int)
         incl_counts: dict[str, int] = defaultdict(int)
         for stack, n in self.stacks.items():

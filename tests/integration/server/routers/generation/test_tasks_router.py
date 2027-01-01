@@ -59,14 +59,12 @@ class TestRetryArtifactDownload:
         queue = GenerationQueue(session_factory=db_factory)
         task_id = await _seed_failed_task(queue, resource_id="E1S01", error_message="download failed")
 
-        # 1) Unavailable worker -> 400, SQLite task unchanged
         app_none = _build_app(monkeypatch, queue, db_factory, worker=None)
         async with AsyncClient(transport=ASGITransport(app=app_none), base_url="http://test") as client:
             resp = await client.post(f"/api/v1/tasks/{task_id}/retry-download")
         assert resp.status_code == 400
         assert (await queue.get_task(task_id))["status"] == "failed"
 
-        # 2) Worker stopping -> 503, SQLite task unchanged
         stopping_worker = GenerationWorker(queue=queue, executor=None, resume_executor=None)
         stopping_worker.stop_admission()
         app_stopping = _build_app(monkeypatch, queue, db_factory, worker=stopping_worker)
@@ -77,7 +75,6 @@ class TestRetryArtifactDownload:
         assert task_id not in resp.json()["detail"]
         assert (await queue.get_task(task_id))["status"] == "failed"
 
-        # 3) Unresolvable poll timeout -> 500, SQLite task remains failed
         async def unavailable():
             raise RuntimeError("config database unavailable")
 
@@ -91,7 +88,6 @@ class TestRetryArtifactDownload:
         assert resp.status_code == 500
         assert (await queue.get_task(task_id))["status"] == "failed"
 
-        # 4) Reopen succeeds through worker boundary
         class _ReopeningWorker:
             async def retry_artifact_download(self, tid: str):
                 return {"task_id": tid, "status": "running", "error_message": None}
@@ -131,24 +127,14 @@ class TestTaskErrorLocalization:
         app = _build_app(monkeypatch, queue, db_factory)
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-            en_by_id = {
-                t["task_id"]: t
-                for t in (await client.get("/api/v1/tasks", headers={"Accept-Language": "en"})).json()["items"]
-            }
-            assert en_by_id[t_media]["error_message"] == "Provider Grok does not support image generation"
-
-            zh_by_id = {
-                t["task_id"]: t
-                for t in (await client.get("/api/v1/tasks", headers={"Accept-Language": "zh"})).json()["items"]
-            }
-            assert zh_by_id[t_media]["error_message"] == "供应商 Grok 不支持 image 生成"
-
-            vi_by_id = {
-                t["task_id"]: t
-                for t in (await client.get("/api/v1/tasks", headers={"Accept-Language": "vi"})).json()["items"]
-            }
-            assert "Grok" in vi_by_id[t_media]["error_message"]
-            assert vi_by_id[t_media]["error_message"] != en_by_id[t_media]["error_message"]
+            for language, expected in (
+                ("en", "Provider Grok does not support image generation"),
+                ("zh", "供应商 Grok 不支持 image 生成"),
+                ("vi", "Nhà cung cấp Grok không hỗ trợ tạo image"),
+            ):
+                response = await client.get("/api/v1/tasks", headers={"Accept-Language": language})
+                by_id = {task["task_id"]: task for task in response.json()["items"]}
+                assert by_id[t_media]["error_message"] == expected
 
             default_zh = {t["task_id"]: t for t in (await client.get("/api/v1/tasks")).json()["items"]}
             assert default_zh[t_restart]["error_message"].startswith("图片任务")
@@ -199,7 +185,6 @@ class TestTaskPollingEtag:
                 assert r304.status_code == 304, f"expected 304 on {url}"
                 assert r304.content == b""
 
-            # Enqueue a second task -> every endpoint must return 200 with a fresh ETag
             await queue.enqueue_task(
                 project_name="demo",
                 task_type="storyboard",

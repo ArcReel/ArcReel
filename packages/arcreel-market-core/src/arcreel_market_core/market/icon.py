@@ -94,7 +94,7 @@ def _svg_root_attributes(data: bytes) -> dict[str, str] | None:
     parser.StartDoctypeDeclHandler = start_doctype
     try:
         parser.Parse(data, True)
-    except expat.ExpatError, _DtdDeclared:
+    except expat.ExpatError, LookupError, ValueError, _DtdDeclared:
         return None
     root_name, attributes = elements[0]
     return attributes if root_name in _SVG_ROOT_NAMES else None

@@ -19,9 +19,12 @@ from arcreel_market_core.video_backend_contract import VideoGenerationRequest
 from lib.backends.backend_runtime import (
     VIDEO_POLL_INTERVAL_SECONDS,
     poll_with_retry,
+    recording_poll,
+    resume_expiry_gate,
     should_retry_poll,
     submit_post,
 )
+from lib.backends.external_image_inputs import ExternalImageUrlSession
 from lib.backends.http_status_errors import raise_for_status_redacted
 from lib.backends.kling_shared import (
     KLING_BASE_URL,
@@ -67,7 +70,6 @@ class KlingBackendBase:
         http_timeout: float,
         transport_layer: TransportLayer | None = None,
     ) -> None:
-        self._auth_mode = auth_mode
         self._model = model
         self._base_url = (normalize_base_url(base_url) or KLING_BASE_URL).rstrip("/")
         self._http_timeout = http_timeout
@@ -142,11 +144,26 @@ class KlingBackendBase:
         poll_fn: Callable[[], Awaitable[dict]],
         *,
         max_wait: float,
+        url_session: ExternalImageUrlSession | None,
+        request: VideoGenerationRequest | None = None,
+        resume_job_id: str | None = None,
         poll_interval: float = VIDEO_POLL_INTERVAL_SECONDS,
     ) -> dict:
         """轮询至终态（succeed/failed）：复用 base.poll_with_retry，注入 Kling 终态/失败/重试谓词。"""
+
+        async def poll_once() -> dict:
+            payload = await poll_fn()
+            if url_session is not None and self._is_terminal(payload):
+                url_session.mark_settled()
+            return payload
+
+        poll = poll_once
+        if request is not None:
+            poll = resume_expiry_gate(
+                recording_poll(poll_once, request), resume_job_id=resume_job_id, provider=PROVIDER_KLING
+            )
         return await poll_with_retry(
-            poll_fn=poll_fn,
+            poll_fn=poll,
             is_done=self._is_terminal,
             is_failed=self._failure_reason,
             poll_interval=poll_interval,

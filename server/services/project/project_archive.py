@@ -1,7 +1,6 @@
 """项目归档导出与导入服务门面。"""
 
 import json
-import logging
 import os
 import shutil
 import tempfile
@@ -60,8 +59,6 @@ from server.services.project.archive.models import (
     provider_asset_link_archive_on,
     take_placeholder_adjustments,
 )
-
-logger = logging.getLogger(__name__)
 
 
 class ProjectArchiveService(ProjectArchiveExporter):
@@ -148,19 +145,13 @@ class ProjectArchiveService(ProjectArchiveExporter):
             with zipfile.ZipFile(archive_path) as archive:
                 members = self._scan_archive_members(archive)
                 root_parts, manifest = self._locate_project_root(archive, members)
-                project_member = self._validate_archive_schema_version(archive, members, root_parts)
+                self._validate_archive_schema_version(archive, members, root_parts)
 
                 with tempfile.TemporaryDirectory(prefix="arcreel-import-") as temp_dir:
                     staging_dir = Path(temp_dir) / "project"
                     staging_dir.mkdir(parents=True, exist_ok=True)
 
-                    self._extract_archive_root(
-                        archive,
-                        members,
-                        root_parts,
-                        staging_dir,
-                        project_member=project_member,
-                    )
+                    self._extract_archive_root(archive, members, root_parts, staging_dir)
 
                     try:
                         preserved_manifest = (

@@ -282,9 +282,6 @@ class GrokVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, EntryBound
 class GrokClassicVideoBackend(GrokVideoBackend):
     """经典协议拒绝首帧与参考图混用。"""
 
-    endpoint_key = "grok-video-classic"
-    mixed_frames_and_references = False
-
 
 class GrokMixedVideoBackend(GrokVideoBackend):
     """允许首帧与参考图混用的请求契约。"""

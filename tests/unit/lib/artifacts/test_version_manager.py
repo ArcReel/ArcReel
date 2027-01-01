@@ -15,6 +15,17 @@ from lib.material.storage import VersionSnapshotCorruptedError
 from lib.project.project_activity import ACTIVITY_FILENAME, recorded_project_activity
 
 
+def _stage_paid_video(project: Path, name: str) -> tuple[VersionManager, Path, Path, int]:
+    vm = VersionManager(project)
+    current = project / "videos" / "scene_E1S01.mp4"
+    current.parent.mkdir()
+    current.write_bytes(b"selected-video")
+    selected = vm.add_version("videos", "E1S01", "selected", source_file=current)
+    staged = current.with_name(f".scene_E1S01.{name}.mp4")
+    staged.write_bytes(f"{name}-paid-video".encode())
+    return vm, current, staged, selected
+
+
 class TestVersionManager:
     @pytest.mark.parametrize(
         ("transaction", "message"),
@@ -124,15 +135,36 @@ class TestVersionManager:
         assert len(history["versions"]) == 2
         assert history["versions"][-1]["is_current"] is False
 
-    def test_commit_paid_version_can_append_history_without_exposing_it_as_current(self, tmp_path):
-        project = tmp_path / "demo"
-        vm = VersionManager(project)
-        current = project / "videos" / "scene_E1S01.mp4"
-        current.parent.mkdir(parents=True)
-        current.write_bytes(b"selected-video")
-        selected_version = vm.add_version("videos", "E1S01", "selected", source_file=current)
+    def test_unselected_first_paid_version_counts_as_history(self, tmp_path):
+        vm = VersionManager(tmp_path)
+        current = tmp_path / "videos" / "scene_E1S01.mp4"
+        current.parent.mkdir()
         staged = current.with_name(".scene_E1S01.late.mp4")
         staged.write_bytes(b"late-paid-video")
+        assert not vm.has_versions("videos", "E1S01")
+
+        vm.commit_staged_paid_version(
+            "videos", "E1S01", "late", staged_file=staged, current_file=current, select_current=False
+        )
+
+        assert vm.get_current_version("videos", "E1S01") == 0
+        assert vm.has_versions("videos", "E1S01")
+
+    def test_legacy_remote_rows_only_include_object_storage(self, tmp_path):
+        vm = VersionManager(tmp_path)
+        records = [{"version": 1}, {"version": 2, "storage": {}}, {"version": 3, "storage": "invalid"}]
+        vm.versions_file.parent.mkdir()
+        vm.versions_file.write_text(
+            json.dumps({"videos": {"E1S01": {"current_version": 1, "versions": records}}}), encoding="utf-8"
+        )
+
+        with vm.locked_rows(remote_only=True) as rows:
+            assert list(rows) == [("videos", "E1S01", 1, records[1])]
+        with vm.locked_rows() as rows:
+            assert [record for *_, record in rows] == records
+
+    def test_commit_paid_version_can_append_history_without_exposing_it_as_current(self, tmp_path):
+        vm, current, staged, selected_version = _stage_paid_video(tmp_path, "late")
 
         outcome = vm.commit_staged_paid_version(
             resource_type="videos",
@@ -152,7 +184,7 @@ class TestVersionManager:
         assert history["current_version"] == selected_version
         assert len(history["versions"]) == 2
         assert history["versions"][-1]["is_current"] is False
-        assert (project / history["versions"][-1]["file"]).read_bytes() == b"late-paid-video"
+        assert (vm.project_path / history["versions"][-1]["file"]).read_bytes() == b"late-paid-video"
 
     def test_paid_version_history_rollback_preserves_operation_and_cleanup_failures(self, tmp_path, monkeypatch):
         project = tmp_path / "demo"
@@ -164,11 +196,7 @@ class TestVersionManager:
         operation_failure = RuntimeError("versions persistence failed")
         cleanup_failure = OSError("staged cleanup failed")
         original_unlink = Path.unlink
-
         original_replace = os.replace
-
-        def _fail_save(*_args, **_kwargs):
-            raise operation_failure
 
         def _fail_versions_replace(src, dst):
             if Path(dst) == vm.versions_file:
@@ -180,7 +208,6 @@ class TestVersionManager:
                 raise cleanup_failure
             return original_unlink(path, missing_ok=missing_ok)
 
-        monkeypatch.setattr(vm.sqlite, "save", _fail_save)
         monkeypatch.setattr(os, "replace", _fail_versions_replace)
         monkeypatch.setattr(Path, "unlink", _fail_staged_cleanup)
 
@@ -198,14 +225,7 @@ class TestVersionManager:
         assert cleanup_failure.__cause__ is operation_failure
 
     def test_paid_version_selection_failure_keeps_history_and_old_current(self, tmp_path):
-        project = tmp_path / "demo"
-        vm = VersionManager(project)
-        current = project / "videos" / "scene_E1S01.mp4"
-        current.parent.mkdir(parents=True)
-        current.write_bytes(b"selected-video")
-        selected_version = vm.add_version("videos", "E1S01", "selected", source_file=current)
-        staged = current.with_name(".scene_E1S01.new.mp4")
-        staged.write_bytes(b"new-paid-video")
+        vm, current, staged, selected_version = _stage_paid_video(tmp_path, "new")
 
         def _registration_failure() -> None:
             raise RuntimeError("manifest registration failed")
@@ -226,17 +246,10 @@ class TestVersionManager:
         assert history["current_version"] == selected_version
         assert len(history["versions"]) == 2
         assert history["versions"][-1]["is_current"] is False
-        assert (project / history["versions"][-1]["file"]).read_bytes() == b"new-paid-video"
+        assert (vm.project_path / history["versions"][-1]["file"]).read_bytes() == b"new-paid-video"
 
     def test_paid_version_backup_copy_failure_keeps_the_selected_media_intact(self, tmp_path, monkeypatch):
-        project = tmp_path / "demo"
-        vm = VersionManager(project)
-        current = project / "videos" / "scene_E1S01.mp4"
-        current.parent.mkdir(parents=True)
-        current.write_bytes(b"selected-video")
-        vm.add_version("videos", "E1S01", "selected", source_file=current)
-        staged = current.with_name(".scene_E1S01.new.mp4")
-        staged.write_bytes(b"new-paid-video")
+        vm, current, staged, _ = _stage_paid_video(tmp_path, "new")
         real_copy2 = shutil.copy2
 
         def _fail_partial_backup(source, destination, *args, **kwargs):
@@ -262,14 +275,7 @@ class TestVersionManager:
         assert not list(current.parent.glob(".*.rollback"))
 
     def test_paid_version_selection_decision_runs_after_history_is_durable_under_the_version_lock(self, tmp_path):
-        project = tmp_path / "demo"
-        vm = VersionManager(project)
-        current = project / "videos" / "scene_E1S01.mp4"
-        current.parent.mkdir(parents=True)
-        current.write_bytes(b"selected-video")
-        selected_version = vm.add_version("videos", "E1S01", "selected", source_file=current)
-        staged = current.with_name(".scene_E1S01.late.mp4")
-        staged.write_bytes(b"late-paid-video")
+        vm, current, staged, selected_version = _stage_paid_video(tmp_path, "late")
         observed: list[tuple[int, int, bytes]] = []
 
         def _still_current() -> bool:

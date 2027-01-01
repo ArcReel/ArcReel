@@ -135,6 +135,24 @@ it("区分项目列表加载、失败和空列表，重试后清除失败信息"
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
+it("重命名请求未完成时锁定标题，失败后可继续修改", async () => {
+  vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [summary("old", "旧稿")] });
+  const update = createDeferred<Awaited<ReturnType<typeof API.updateProject>>>();
+  vi.spyOn(API, "updateProject").mockReturnValue(update.promise);
+  const user = userEvent.setup();
+  await openLobby();
+  await user.click(screen.getByRole("button", { name: "「旧稿」的更多操作" }));
+  await user.click(await screen.findByRole("menuitem", { name: "重命名" }));
+  const title = await screen.findByLabelText("项目标题");
+  fireEvent.change(title, { target: { value: "新稿" } });
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  expect(API.updateProject).toHaveBeenCalledWith("old", { title: "新稿" });
+  expect(title).toBeDisabled();
+  await act(async () => update.reject(new Error("offline")));
+  expect(title).toBeEnabled();
+  expect(title).toHaveValue("新稿");
+});
+
 it("删除已写入但列表超时时可以重试，迟到的旧卡片不会重新出现", async () => {
   const stale = createDeferred<{ projects: ProjectSummary[] }>();
   vi.spyOn(API, "listProjects")

@@ -446,35 +446,40 @@ class VersionManager:
             if self.sqlite.path.is_file():
                 yield self.sqlite.rows(remote_only=remote_only)
             else:
-                yield self._history_rows(self._load_versions())
+                yield self._history_rows(self._load_versions(), remote_only=remote_only)
 
     @staticmethod
-    def _history_rows(data: dict):
+    def _history_rows(data: dict, *, remote_only: bool = False):
         for kind, bucket in data.items():
             if isinstance(bucket, dict):
                 for name, history in bucket.items():
                     if isinstance(history, dict):
                         records = history.get("versions")
                         for record in records if isinstance(records, list) else ():
-                            if isinstance(record, dict):
+                            if isinstance(record, dict) and (not remote_only or isinstance(record.get(STORAGE), dict)):
                                 yield kind, name, history.get("current_version"), record
 
     def get_current_record(self, kind: str, name: str) -> dict | None:
         with self._read_lock():
             if self.sqlite.is_enabled():
                 return self.sqlite.current_record((kind, name))
-            bucket = self._load_versions().get(kind)
-            history = bucket.get(name) if isinstance(bucket, dict) else None
-            if not isinstance(history, dict):
-                return None
-            return next(
-                (
-                    r
-                    for r in history.get("versions", [])
-                    if isinstance(r, dict) and r.get("version") == history.get("current_version")
-                ),
-                None,
-            )
+            return self._current_json_record(self._load_versions(), kind, name)
+
+    @staticmethod
+    def _current_json_record(data: dict, kind: str, name: str) -> dict | None:
+        bucket = data.get(kind)
+        history = bucket.get(name) if isinstance(bucket, dict) else None
+        if not isinstance(history, dict):
+            return None
+        current_version = history.get("current_version")
+        return next(
+            (
+                record
+                for record in history.get("versions", [])
+                if isinstance(record, dict) and record.get("version") == current_version
+            ),
+            None,
+        )
 
     def get_current_records_bulk(self, keys: Iterable[tuple[str, str]]) -> dict[tuple[str, str], dict[str, Any]]:
         """批量读取多个资源的当前选中版本记录，避免逐条打开 SQLite 或重复解析 versions.json。"""
@@ -487,19 +492,7 @@ class VersionManager:
             data = self._load_versions()
             result: dict[tuple[str, str], dict[str, Any]] = {}
             for kind, name in unique_keys:
-                bucket = data.get(kind)
-                history = bucket.get(name) if isinstance(bucket, dict) else None
-                if not isinstance(history, dict):
-                    continue
-                current_version = history.get("current_version")
-                record = next(
-                    (
-                        r
-                        for r in history.get("versions", [])
-                        if isinstance(r, dict) and r.get("version") == current_version
-                    ),
-                    None,
-                )
+                record = self._current_json_record(data, kind, name)
                 if record is not None:
                     result[kind, name] = record
             return result
@@ -770,9 +763,10 @@ class VersionManager:
         resource_data: dict,
         source: Path,
         prompt: str,
-        metadata: dict,
+        metadata: Mapping[str, Any],
         created_snapshots: list[Path],
         *,
+        staged_batch: bool = False,
         content_version_id: str | None = None,
         retained: tuple[ObjectLocator, str] | None = None,
     ) -> int:
@@ -781,11 +775,16 @@ class VersionManager:
         The snapshot path is appended to ``created_snapshots`` before copying so
         the caller's rollback also removes a partially written snapshot. ``retained`` is the remote
         persistent locator and digest of a content version being added back (see :meth:`_retain_snapshot`).
+        Staged batches discard negative parent versions and never change the manual selection timestamp.
         """
 
         records = resource_data.setdefault("versions", [])
         previous_current_version = resource_data.get("current_version", 0)
-        if not isinstance(previous_current_version, int) or isinstance(previous_current_version, bool):
+        if (
+            not isinstance(previous_current_version, int)
+            or isinstance(previous_current_version, bool)
+            or (staged_batch and previous_current_version < 0)
+        ):
             previous_current_version = 0
         new_version = max((item.get("version", 0) for item in records), default=0) + 1
         rel_path = version_snapshot_relative_path(
@@ -812,7 +811,7 @@ class VersionManager:
             )
         )
         resource_data["current_version"] = new_version
-        if metadata.get("source") == MANUAL_UPLOAD_VERSION_SOURCE:
+        if not staged_batch and metadata.get("source") == MANUAL_UPLOAD_VERSION_SOURCE:
             resource_data["manual_selection_at"] = datetime.now(UTC).isoformat()
         return new_version
 
@@ -896,17 +895,7 @@ class VersionManager:
                     record_project_activity(self.project_path)
                 return result
             except BaseException as failure:
-                rollback_errors: list[OSError] = []
-                try:
-                    self._restore_legacy_snapshot(versions_snapshot)
-                except OSError as exc:
-                    rollback_errors.append(exc)
-                rollback_errors.extend(cleanup_failure for _path, cleanup_failure in _unlink_paths(*created_snapshots))
-                if rollback_errors:
-                    rollback_errors[0].__cause__ = failure
-                    raise RuntimeError(
-                        "installed version commit failed and durable rollback was incomplete"
-                    ) from rollback_errors[0]
+                self._rollback_version(failure, "installed version commit", (), versions_snapshot, created_snapshots)
                 raise
 
     def commit_staged_versions(
@@ -951,41 +940,6 @@ class VersionManager:
             result: dict[tuple[str, str], int] = {}
             activation_succeeded = False
 
-            def _append_version(
-                *,
-                commit: StagedVersionCommit,
-                resource_data: dict[str, Any],
-                source: Path,
-                prompt: str,
-                metadata: Mapping[str, Any],
-            ) -> int:
-                records = resource_data.setdefault("versions", [])
-                previous = resource_data.get("current_version", 0)
-                if not isinstance(previous, int) or isinstance(previous, bool) or previous < 0:
-                    previous = 0
-                version = max((item.get("version", 0) for item in records), default=0) + 1
-                timestamp = self._generate_timestamp()
-                rel_path = version_snapshot_relative_path(
-                    commit.resource_type, commit.resource_id, version=version, timestamp=timestamp
-                )
-                persisted = self._persist_snapshot(commit.resource_type, source, rel_path, created_snapshots)
-                records.append(
-                    _new_version_record(
-                        resource_type=commit.resource_type,
-                        source=source,
-                        version=version,
-                        rel_path=rel_path,
-                        digest=persisted.digest,
-                        stored=persisted.stored,
-                        prompt=prompt,
-                        created_at=self._generate_iso_timestamp(),
-                        metadata=metadata,
-                        previous_current_version=previous,
-                    )
-                )
-                resource_data["current_version"] = version
-                return version
-
             try:
                 for commit in batch:
                     staged_file = Path(commit.staged_file)
@@ -1000,15 +954,21 @@ class VersionManager:
                     backup = _create_rollback_backup(current_file) if current_existed else None
                     current_states.append((current_file, current_existed, backup))
                     if current_existed and not resource_data.get("current_version"):
-                        _append_version(
-                            commit=commit,
+                        self._append_selected_snapshot(
+                            resource_type=commit.resource_type,
+                            resource_id=commit.resource_id,
+                            created_snapshots=created_snapshots,
+                            staged_batch=True,
                             resource_data=resource_data,
                             source=current_file,
                             prompt="",
                             metadata={},
                         )
-                    version = _append_version(
-                        commit=commit,
+                    version = self._append_selected_snapshot(
+                        resource_type=commit.resource_type,
+                        resource_id=commit.resource_id,
+                        created_snapshots=created_snapshots,
+                        staged_batch=True,
                         resource_data=resource_data,
                         source=staged_file,
                         prompt=commit.prompt,
@@ -1994,7 +1954,7 @@ class VersionManager:
         Returns:
             是否有版本记录
         """
-        return self.get_current_version(resource_type, resource_id) > 0
+        return bool(self.get_versions(resource_type, resource_id)["versions"])
 
     def get_evaluation(self, resource_type: str, resource_id: str, version: int) -> MediaEvaluationRecord | None:
         value = self.get_version_metadata(resource_type, resource_id, version, "evaluation")

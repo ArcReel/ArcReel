@@ -30,6 +30,69 @@ async def queue(db_factory):
     return GenerationQueue(session_factory=db_factory)
 
 
+async def _enqueue_dependent_storyboards(queue: GenerationQueue):
+    first = await queue.enqueue_task(
+        project_name="demo",
+        task_type="storyboard",
+        media_type="image",
+        resource_id="E1S01",
+        payload={"prompt": "p1"},
+        script_file="episode_01.json",
+        source="skill",
+        dependency_group="episode_01.json:group:1",
+        dependency_index=0,
+    )
+    second = await queue.enqueue_task(
+        project_name="demo",
+        task_type="storyboard",
+        media_type="image",
+        resource_id="E1S02",
+        payload={"prompt": "p2"},
+        script_file="episode_01.json",
+        source="skill",
+        dependency_task_id=first["task_id"],
+        dependency_group="episode_01.json:group:1",
+        dependency_index=1,
+    )
+    return first, second
+
+
+async def _enqueue_storyboard(queue: GenerationQueue):
+    return await queue.enqueue_task(
+        project_name="demo",
+        task_type="storyboard",
+        media_type="image",
+        resource_id="E1S01",
+        payload={},
+        script_file="ep1.json",
+    )
+
+
+async def _enqueue_storyboard_and_video(queue: GenerationQueue):
+    parent = await _enqueue_storyboard(queue)
+    child = await queue.enqueue_task(
+        project_name="demo",
+        task_type="video",
+        media_type="video",
+        resource_id="E1S01",
+        payload={},
+        script_file="ep1.json",
+        dependency_task_id=parent["task_id"],
+    )
+    return parent, child
+
+
+async def _enqueue_video(queue: GenerationQueue):
+    return await queue.enqueue_task(
+        project_name="demo",
+        task_type="video",
+        media_type="video",
+        resource_id="r1",
+        payload={},
+        script_file="ep1.json",
+    )
+
+
 class TestGenerationQueue:
     async def test_narration_task_admission_waits_for_the_shared_restore_guard(
         self,
@@ -184,29 +247,7 @@ class TestGenerationQueue:
             assert takeover_ok
 
     async def test_claim_next_task_respects_dependencies_without_blocking_other_heads(self, queue):
-        head_one = await queue.enqueue_task(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="E1S01",
-            payload={"prompt": "p1"},
-            script_file="episode_01.json",
-            source="skill",
-            dependency_group="episode_01.json:group:1",
-            dependency_index=0,
-        )
-        await queue.enqueue_task(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="E1S02",
-            payload={"prompt": "p2"},
-            script_file="episode_01.json",
-            source="skill",
-            dependency_task_id=head_one["task_id"],
-            dependency_group="episode_01.json:group:1",
-            dependency_index=1,
-        )
+        head_one, _ = await _enqueue_dependent_storyboards(queue)
         head_two = await queue.enqueue_task(
             project_name="demo",
             task_type="storyboard",
@@ -240,29 +281,7 @@ class TestGenerationQueue:
         assert unblocked_claim["resource_id"] == "E1S02"
 
     async def test_mark_task_failed_cascades_to_queued_dependents(self, queue):
-        first = await queue.enqueue_task(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="E1S01",
-            payload={"prompt": "p1"},
-            script_file="episode_01.json",
-            source="skill",
-            dependency_group="episode_01.json:group:1",
-            dependency_index=0,
-        )
-        second = await queue.enqueue_task(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="E1S02",
-            payload={"prompt": "p2"},
-            script_file="episode_01.json",
-            source="skill",
-            dependency_task_id=first["task_id"],
-            dependency_group="episode_01.json:group:1",
-            dependency_index=1,
-        )
+        first, second = await _enqueue_dependent_storyboards(queue)
         third = await queue.enqueue_task(
             project_name="demo",
             task_type="storyboard",
@@ -354,14 +373,7 @@ class TestGenerationQueue:
         assert claimed_again["task_id"] == task["task_id"]
 
     async def test_cancel_all_queued(self, queue):
-        await queue.enqueue_task(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="E1S01",
-            payload={},
-            script_file="ep1.json",
-        )
+        await _enqueue_storyboard(queue)
         await queue.enqueue_task(
             project_name="demo",
             task_type="video",
@@ -391,15 +403,8 @@ class TestGenerationQueue:
         assert remaining["status"] == "queued"
 
     async def test_persist_provider_job_id_wrapper(self, queue):
-        """persist_provider_job_id 是 wrapper,只验证不抛(行为细节在 repo 层测过)。"""
-        enqueued = await queue.enqueue_task(
-            project_name="demo",
-            task_type="video",
-            media_type="video",
-            resource_id="r1",
-            payload={},
-            script_file="ep1.json",
-        )
+        """通过队列读回供应商任务 ID，端点等字段的写入细节由仓储层测试覆盖。"""
+        enqueued = await _enqueue_video(queue)
         await queue.persist_provider_job_id(enqueued["task_id"], "job-abc-123")
         task = await queue.get_task(enqueued["task_id"])
         assert task is not None
@@ -407,23 +412,7 @@ class TestGenerationQueue:
 
     async def test_mark_task_interrupted_finalizes_running_task_and_cascades_queued_dependents(self, queue):
         """进程级打断兜底：running 任务落 cancelled，排队中下游级联取消；终态再调返回 0。"""
-        parent = await queue.enqueue_task(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="E1S01",
-            payload={},
-            script_file="ep1.json",
-        )
-        child = await queue.enqueue_task(
-            project_name="demo",
-            task_type="video",
-            media_type="video",
-            resource_id="E1S01",
-            payload={},
-            script_file="ep1.json",
-            dependency_task_id=parent["task_id"],
-        )
+        parent, child = await _enqueue_storyboard_and_video(queue)
         assert await queue.claim_next_task(media_type="image") is not None
 
         assert await queue.mark_task_interrupted(parent["task_id"]) == 1
@@ -437,14 +426,7 @@ class TestGenerationQueue:
         assert await queue.mark_task_interrupted(parent["task_id"]) == 0
 
     async def test_cancel_running_task_is_rejected_and_task_runs_to_success(self, queue):
-        enqueued = await queue.enqueue_task(
-            project_name="demo",
-            task_type="video",
-            media_type="video",
-            resource_id="r1",
-            payload={},
-            script_file="ep1.json",
-        )
+        enqueued = await _enqueue_video(queue)
         assert await queue.claim_next_task("video") is not None
 
         with pytest.raises(TaskNotCancellableError) as exc_info:
@@ -463,23 +445,7 @@ class TestGenerationQueue:
         assert done["result"] == {"file_path": "videos/r1.mp4"}
 
     async def test_cancel_queued_task_cascades_to_queued_dependents(self, queue):
-        parent = await queue.enqueue_task(
-            project_name="demo",
-            task_type="storyboard",
-            media_type="image",
-            resource_id="E1S01",
-            payload={},
-            script_file="ep1.json",
-        )
-        child = await queue.enqueue_task(
-            project_name="demo",
-            task_type="video",
-            media_type="video",
-            resource_id="E1S01",
-            payload={},
-            script_file="ep1.json",
-            dependency_task_id=parent["task_id"],
-        )
+        parent, child = await _enqueue_storyboard_and_video(queue)
 
         preview = await queue.get_cancel_preview(parent["task_id"])
         assert [item["task_id"] for item in preview["cascaded"]] == [child["task_id"]]

@@ -190,7 +190,9 @@ async def test_cli_version_cache_hits_invalidates_on_stat_change_and_skips_failu
     assert probe_calls == 3
 
     # Binary replacement changing file size automatically invalidates cache.
+    st = bin_path.stat()
     bin_path.write_text("#!/bin/sh\necho 2.1.0-upgraded-binary-content\n", encoding="utf-8")
+    os.utime(bin_path, ns=(st.st_atime_ns, st.st_mtime_ns))
     upgraded = await manager.get_engine_status("claude_code", explicit_path=str(bin_path))
     upgraded_cached = await manager.get_engine_status("claude_code", explicit_path=str(bin_path))
     assert upgraded.version == "2.1.0-upgraded"
@@ -257,6 +259,10 @@ async def test_cli_version_cache_bounded_and_cleared_after_install_job(tmp_path:
     for path in paths:
         await manager.get_engine_status("codex", explicit_path=str(path))
     assert len(manager._version_cache) == limit
+    await manager.get_engine_status("codex", explicit_path=str(paths[-1]))
+    assert probe_calls == len(paths)
+    await manager.get_engine_status("codex", explicit_path=str(paths[0]))
+    assert probe_calls == len(paths) + 1
 
     # Job completion invalidates cached entries for that engine.
     async def fake_install(layout, engine, job, *, proxy_prefix=""):

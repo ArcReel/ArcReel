@@ -119,17 +119,20 @@ def _validate_projection(
             target = _projected_pointer(logical, pointer)
             if target is not None and target not in projected:
                 errors.append(f"{mode}:{source_rel}: missing Markdown pointer {pointer!r}")
-        tool_names = {match.rstrip(_MCP_SENTENCE_PUNCTUATION) for match in _MCP_RE.findall(text)}
-        errors.extend(
-            f"{mode}:{source_rel}: unregistered MCP tool mcp__arcreel__{tool_name}"
-            for tool_name in sorted(tool_names)
-            if tool_name != "*" and tool_name not in registered_tools
-        )
+        errors.extend(_tool_errors(f"{mode}:{source_rel}", text, registered_tools))
 
 
 def _skill_names(profile_dir: Path) -> set[str]:
-    skills_root = profile_dir / ".agents" / "skills"
-    return {path.parent.name for path in _metadata_files(profile_dir) if path.is_relative_to(skills_root)}
+    return {path.parent.name for path in _metadata_files(profile_dir)}
+
+
+def _tool_errors(label: str, text: str, tools: set[str]) -> list[str]:
+    names = {match.rstrip(_MCP_SENTENCE_PUNCTUATION) for match in _MCP_RE.findall(text)}
+    return [
+        f"{label}: unregistered MCP tool mcp__arcreel__{name}"
+        for name in sorted(names)
+        if name != "*" and name not in tools
+    ]
 
 
 def _validate_eval_targets(label: str, record: dict[str, object], skills: set[str], tools: set[str]) -> list[str]:
@@ -141,12 +144,7 @@ def _validate_eval_targets(label: str, record: dict[str, object], skills: set[st
     else:
         errors.append(f"{label}: target_skills must be a list")
     text = json.dumps(record, ensure_ascii=False)
-    tool_names = {match.rstrip(_MCP_SENTENCE_PUNCTUATION) for match in _MCP_RE.findall(text)}
-    errors.extend(
-        f"{label}: unregistered MCP tool mcp__arcreel__{tool_name}"
-        for tool_name in sorted(tool_names)
-        if tool_name != "*" and tool_name not in tools
-    )
+    errors.extend(_tool_errors(label, text, tools))
     return errors
 
 
@@ -192,7 +190,7 @@ def _validate_evals(profile_dir: Path, registered_tools: set[str], errors: list[
         label = path.relative_to(profile_dir.parent)
         try:
             payload = json.loads(path.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
-        except (OSError, UnicodeError, ValueError) as exc:
+        except (OSError, ValueError) as exc:
             errors.append(f"{label}: invalid eval JSON: {exc}")
             continue
         if path.name.endswith(_TRIGGER_EVAL_SUFFIX):

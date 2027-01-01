@@ -109,7 +109,6 @@ def test_result_is_cached_within_single_call_sequence(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """Confirm the @functools.cache wrapper; changing env after first call has no effect."""
     target_a = tmp_path / "a"
     target_b = tmp_path / "b"
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(target_a))

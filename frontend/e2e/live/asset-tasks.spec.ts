@@ -55,6 +55,7 @@ async function submit<T>(button: Locator, path: string): Promise<T> {
 }
 
 async function expectRunningTogether(request: APIRequestContext, projectApi: string, ids: string[]) {
+  expect(new Set(ids).size).toBe(ids.length);
   await expect.poll(async () => {
     const response = await request.get(`${projectApi}/tasks/active`);
     await expect(response).toBeOK();

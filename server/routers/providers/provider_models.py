@@ -54,7 +54,7 @@ from lib.catalog.user_entries import (
 from lib.config.model_setting_keys import GLOBAL_MODEL_SETTING_KEYS
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.config.service import ConfigService
-from lib.custom_provider import is_custom_provider, make_provider_id, parse_provider_id
+from lib.custom_provider import is_custom_provider, make_provider_id
 from lib.custom_provider.capability_view import (
     CapabilityView,
     OverrideRejected,
@@ -80,6 +80,7 @@ from lib.project.script_store import ModelReferenceUpdateError
 from lib.script.script_models import ShotModel
 from server.http.auth import reject_embedded_agent
 from server.http.i18n import Translator
+from server.routers.providers._provider_config import builtin_credential_config, require_custom_provider
 from server.routers.providers._usage import enabled_models, record_model_changes
 from server.routers.providers.catalog import NewEntryBody, build_new_entry
 from server.routers.providers.custom_providers import (
@@ -548,16 +549,6 @@ def _custom_item(
     )
 
 
-async def _custom_db_id(session: AsyncSession, provider_id: str, _t: Translator) -> int:
-    try:
-        db_id = parse_provider_id(provider_id)
-    except ValueError:
-        db_id = None
-    if db_id is None or await CustomProviderRepository(session).get_provider(db_id) is None:
-        raise HTTPException(status_code=404, detail=_t("provider_not_found"))
-    return db_id
-
-
 def _require_builtin(provider_id: str, _t: Translator) -> None:
     if provider_id not in PROVIDER_REGISTRY:
         raise HTTPException(status_code=404, detail=_t("provider_not_found"))
@@ -605,11 +596,10 @@ async def list_provider_models(
 ) -> ProviderModelsResponse:
     """供应商的全部供应商模型，带启用状态、状态标记与价格摘要。"""
     if is_custom_provider(provider_id):
-        db_id = await _custom_db_id(session, provider_id, _t)
-        provider = await CustomProviderRepository(session).get_provider(db_id)
+        provider = await require_custom_provider(session, provider_id, _t)
         return ProviderModelsResponse(
-            models=await _custom_items(session, provider_id, db_id),
-            discoverable=provider is not None and not is_comfyui_protocol(provider.discovery_format),
+            models=await _custom_items(session, provider_id, provider.id),
+            discoverable=not is_comfyui_protocol(provider.discovery_format),
         )
     _require_builtin(provider_id, _t)
     return ProviderModelsResponse(
@@ -641,7 +631,7 @@ async def set_provider_model_enabled(
     """
     before = await enabled_models(session, provider_id)
     if is_custom_provider(provider_id):
-        db_id = await _custom_db_id(session, provider_id, _t)
+        db_id = (await require_custom_provider(session, provider_id, _t)).id
         repo = CustomProviderRepository(session)
         row = await repo.get_model_by_ids(db_id, body.model_id)
         if row is None:
@@ -652,13 +642,7 @@ async def set_provider_model_enabled(
         else:
             await session.flush()
             await seed_starter_agent(session, provider_id)
-        await session.commit()
-        await record_model_changes(session, provider_id, before)
-        await invalidate_provider_caches(request)
-        item = next((i for i in await _custom_items(session, provider_id, db_id) if i.model_id == body.model_id), None)
-        if item is None:
-            raise HTTPException(status_code=404, detail=_t("provider_model_not_found", model=body.model_id))
-        return item
+        return await _commit_custom_model(session, provider_id, row, before, request, _t)
     _require_builtin(provider_id, _t)
     try:
         await builtin_models.set_builtin_model_enabled(session, provider_id, body.model_id, body.enabled)
@@ -670,6 +654,24 @@ async def set_provider_model_enabled(
     await record_model_changes(session, provider_id, before)
     await invalidate_provider_caches(request)
     return await _one_builtin_item(session, provider_id, body.model_id, _t)
+
+
+async def _commit_custom_model(
+    session: AsyncSession,
+    provider_id: str,
+    row: CustomProviderModel,
+    before: set[str] | None,
+    request: Request,
+    _t: Translator,
+) -> ProviderModelItem:
+    db_id, model_id = row.provider_id, row.model_id
+    await session.commit()
+    await record_model_changes(session, provider_id, before)
+    await invalidate_provider_caches(request)
+    item = next((i for i in await _custom_items(session, provider_id, db_id) if i.model_id == model_id), None)
+    if item is None:
+        raise HTTPException(status_code=404, detail=_t("provider_model_not_found", model=model_id))
+    return item
 
 
 async def _one_builtin_item(
@@ -701,7 +703,7 @@ async def add_provider_model(
     """
     before = await enabled_models(session, provider_id)
     if is_custom_provider(provider_id):
-        db_id = await _custom_db_id(session, provider_id, _t)
+        db_id = (await require_custom_provider(session, provider_id, _t)).id
         row = await add_custom_model(
             session,
             db_id,
@@ -711,14 +713,8 @@ async def add_provider_model(
             entry_binding=body.entry_binding,
             _t=_t,
         )
-        model_id = row.model_id
         await seed_starter_agent(session, provider_id)
-        await session.commit()
-        await record_model_changes(session, provider_id, before)
-        await invalidate_provider_caches(request)
-        item = next((i for i in await _custom_items(session, provider_id, db_id) if i.model_id == model_id), None)
-        if item is None:
-            raise HTTPException(status_code=404, detail=_t("provider_model_not_found", model=model_id))
+        item = await _commit_custom_model(session, provider_id, row, before, request, _t)
         return AddProviderModelResponse(model=item, official=False)
     _require_builtin(provider_id, _t)
     try:
@@ -772,7 +768,7 @@ async def discover_provider_models(
     模型是否可用。
     """
     if is_custom_provider(provider_id):
-        db_id = await _custom_db_id(session, provider_id, _t)
+        db_id = (await require_custom_provider(session, provider_id, _t)).id
         found = await discover_custom_provider_models(session, db_id, _t)
         return DiscoverProviderModelsResponse(
             models=[DiscoveredModelItem.model_validate(m) for m in found.models],
@@ -840,7 +836,7 @@ async def batch_provider_models(
     before = await enabled_models(session, provider_id) if not deleting else None
     db_id = None
     if is_custom_provider(provider_id):
-        db_id = await _custom_db_id(session, provider_id, _t)
+        db_id = (await require_custom_provider(session, provider_id, _t)).id
         rows = {r.model_id: r for r in await CustomProviderRepository(session).list_models(db_id)}
         if missing := ids.difference(rows):
             raise HTTPException(status_code=404, detail=_t("provider_model_not_found", model=min(missing)))
@@ -902,7 +898,7 @@ async def sync_provider_models(
     rows: dict[str, CustomProviderModel] = {}
     known: set[str] = set()
     if is_custom_provider(provider_id):
-        db_id = await _custom_db_id(session, provider_id, _t)
+        db_id = (await require_custom_provider(session, provider_id, _t)).id
         rows = {r.model_id: r for r in await CustomProviderRepository(session).list_models(db_id)}
         known.update(rows)
     else:
@@ -959,11 +955,7 @@ async def _builtin_discovery_config(session: AsyncSession, provider_id: str) -> 
     cred = await CredentialRepository(session).get_active(provider_id)
     if cred is None:
         return None
-    config = await ConfigService(session).get_provider_config(provider_id)
-    await asyncio.to_thread(cred.overlay_config, config)
-    if not config.get("base_url") and (meta := PROVIDER_REGISTRY.get(provider_id)) and meta.default_base_url:
-        config["base_url"] = meta.default_base_url
-    return config
+    return await builtin_credential_config(session, provider_id, cred)
 
 
 def _discovered_builtin_item(model: builtin_discovery.DiscoveredBuiltinModel) -> DiscoveredModelItem:
@@ -988,7 +980,7 @@ async def remove_provider_model(
     """移除用户负责的模型：自定义供应商的模型（同时清空全局设置与项目里指向它的引用），或内置供应商下用户添加的模型。
     官方收录的模型只能停用。"""
     if is_custom_provider(provider_id):
-        db_id = await _custom_db_id(session, provider_id, _t)
+        db_id = (await require_custom_provider(session, provider_id, _t)).id
         await remove_custom_model(session, db_id, model_id, _t)
         await session.commit()
         await invalidate_provider_caches(request)
@@ -1241,7 +1233,7 @@ async def get_provider_model(
 ) -> ProviderModelDetail:
     """读取单个供应商模型：列表行、供应商设置、对应条目，以及「这个供应商支持的参数」的生效值与原值。"""
     if is_custom_provider(provider_id):
-        db_id = await _custom_db_id(session, provider_id, _t)
+        db_id = (await require_custom_provider(session, provider_id, _t)).id
         return await _custom_detail(session, provider_id, db_id, model_id, _t)
     _require_builtin(provider_id, _t)
     return await _builtin_detail(session, provider_id, model_id, _t)
@@ -1265,7 +1257,7 @@ _BUILTIN_SETTING_FIELDS = frozenset(
 async def _current_entry(session: AsyncSession, provider_id: str, model_id: str, _t: Translator) -> CatalogEntry | None:
     """供应商模型当前对应到的条目（合成后）；供应商模型不存在时 404。"""
     if is_custom_provider(provider_id):
-        db_id = await _custom_db_id(session, provider_id, _t)
+        db_id = (await require_custom_provider(session, provider_id, _t)).id
         row = await CustomProviderRepository(session).get_model_by_ids(db_id, model_id)
         if row is None:
             raise HTTPException(status_code=404, detail=_t("provider_model_not_found", model=model_id))
@@ -1517,7 +1509,7 @@ async def _commit_provider_model(
     binding = _plan_binding(body, _t)
     pending = binding.created if binding and binding.created else entry_saved
     if is_custom_provider(provider_id):
-        db_id = await _custom_db_id(session, provider_id, _t)
+        db_id = (await require_custom_provider(session, provider_id, _t)).id
         renames = {"enabled": "is_enabled"}
         changes = {
             renames.get(name, name): getattr(body, name)
@@ -1568,7 +1560,7 @@ async def get_provider_model_references(
 ) -> ProviderModelReferences:
     """引用这个供应商模型的全局设置项与项目，供「从供应商移除」的确认框提示。"""
     if is_custom_provider(provider_id):
-        await _custom_db_id(session, provider_id, _t)
+        await require_custom_provider(session, provider_id, _t)
     else:
         _require_builtin(provider_id, _t)
     reference = f"{provider_id}/{model_id}"

@@ -47,7 +47,6 @@ beforeEach(() => {
   vi.spyOn(API, "estimateGeneration").mockResolvedValue({ targets: [], skipped: [], estimated_cost: null, unpriced_count: 0 });
 });
 afterEach(() => {
-  window.localStorage.removeItem("arcreel.video_draft_mode");
   vi.restoreAllMocks();
   useTasksStore.setState(useTasksStore.getInitialState(), true);
   useProjectsStore.setState({ currentProjectName: null, currentProjectData: null });
@@ -567,6 +566,14 @@ it("直接选择其他镜头的分镜图作为尾帧，构图参考只随分镜�
   expect(screen.getByRole("textbox",{name:"分镜图提示词"})).toHaveValue(original.image_prompt);
 });
 
+it("剪辑页分段镜头粘贴对白时仅保留文字", () => {
+  inspector({ ...read, shots: [{ ...read.shots[0], image: "a.png" }] }, target.id);
+  fireEvent.paste(screen.getByRole("textbox", { name: "视频提示词" }), {
+    clipboardData: { getData: (type: string) => type === "text/plain" ? '<say who="演员">你好</say>' : "" },
+  });
+  expect(useShotDrafts.getState().drafts[shotDraftKey(target)]?.patch.video_prompt).toBe("你好");
+});
+
 it.each([
   { resource: "storyboard", requested: 8 },
   { resource: "video", requested: 4 },
@@ -577,7 +584,10 @@ it.each([
     targets: [{ unit_id: target.id }], skipped: [], estimated_cost: { USD: 1 }, unpriced_count: 0,
   });
   const pending = createDeferred<Awaited<ReturnType<typeof API.submitGeneration>>>();
-  const submit = vi.spyOn(API, "submitGeneration").mockReturnValue(pending.promise);
+  const submit = vi.spyOn(API, "submitGeneration").mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ generation_batch: {
+    batch_id: "batch", project: target.project, done: false, skipped: [],
+    members: [{ unit_id: target.id, task_id: "1", task_type: resource, task: null, status: "queued", receipt: "submitted", deduped: false }],
+  } });
   const kind = resource === "reference_video" ? "video_units" : "segments";
   const shot = { ...read.shots[0], image: resource === "storyboard" ? null : "a.png", reference: kind === "video_units" };
   render(<StudioContext.Provider value={context}>
@@ -601,13 +611,14 @@ it.each([
   };
   expect(API.estimateGeneration).toHaveBeenCalledWith("demo", expect.objectContaining(selection), expect.anything());
   fireEvent.click(button);
-  expect(submit).toHaveBeenCalledWith("demo", expect.objectContaining(selection));
+  expect(submit).toHaveBeenNthCalledWith(1, "demo", expect.objectContaining(selection));
   expect(count).toHaveTextContent(selected);
-  await act(async () => pending.resolve({ generation_batch: {
-    batch_id: "batch", project: target.project, done: false, skipped: [],
-    members: [{ unit_id: target.id, task_id: "1", task_type: resource, task: null, status: "queued", receipt: "submitted", deduped: false }],
-  } }));
-  expect(count).toHaveTextContent("1 " + unit);
+  await act(async () => pending.reject(new Error("未接受")));
+  await waitFor(() => expect(button).toBeEnabled());
+  expect(count).toHaveTextContent(selected);
+  fireEvent.click(button);
+  expect(submit).toHaveBeenNthCalledWith(2, "demo", expect.objectContaining(selection));
+  await waitFor(() => expect(count).toHaveTextContent("1 " + unit));
 });
 
 it("分镜图过期时仅在行内编辑器显示评分，视频可用后仍能看到视频评分", () => {

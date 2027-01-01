@@ -11,12 +11,9 @@ import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/Le
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogBody,
-  AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
-  AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
@@ -39,6 +36,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { DeleteDialogFooter } from "./DeleteDialogFooter";
 import { BillingModeToggle } from "./BillingModeToggle";
 import { ConnectivityDiagnosticCard } from "@/components/studio/system-settings/ConnectivityDiagnosticCard";
 import type {
@@ -121,12 +119,9 @@ export function CredentialList({
   const headingId = useId();
   const isVertex = providerId === "gemini-vertex";
 
-  const scopeGenRef = useRef(0);
-  const testGenByIdRef = useRef<Map<number, number>>(new Map());
   const testAbortByIdRef = useRef<Map<number, AbortController>>(new Map());
 
   const invalidateTest = useCallback((credId: number) => {
-    testGenByIdRef.current.set(credId, (testGenByIdRef.current.get(credId) ?? 0) + 1);
     const active = testAbortByIdRef.current.get(credId);
     if (active) {
       active.abort();
@@ -143,9 +138,6 @@ export function CredentialList({
   const runTest = useCallback(
     async (credId: number, options: { auto?: boolean } = {}) => {
       const auto = Boolean(options.auto);
-      const scopeGen = scopeGenRef.current;
-      const nextGen = (testGenByIdRef.current.get(credId) ?? 0) + 1;
-      testGenByIdRef.current.set(credId, nextGen);
       testAbortByIdRef.current.get(credId)?.abort();
       const controller = new AbortController();
       testAbortByIdRef.current.set(credId, controller);
@@ -153,22 +145,10 @@ export function CredentialList({
       setTestStates((prev) => ({ ...prev, [credId]: { testing: true, auto, result: null } }));
       try {
         const result = await API.checkProviderConnectivity(providerId, credId, { signal: controller.signal });
-        if (
-          controller.signal.aborted ||
-          scopeGenRef.current !== scopeGen ||
-          testGenByIdRef.current.get(credId) !== nextGen
-        ) {
-          return;
-        }
+        if (controller.signal.aborted) return;
         setTestStates((prev) => ({ ...prev, [credId]: { testing: false, auto, result } }));
       } catch (err) {
-        if (
-          controller.signal.aborted ||
-          scopeGenRef.current !== scopeGen ||
-          testGenByIdRef.current.get(credId) !== nextGen
-        ) {
-          return;
-        }
+        if (controller.signal.aborted) return;
         setTestStates((prev) => ({
           ...prev,
           [credId]: {
@@ -194,12 +174,9 @@ export function CredentialList({
 
   useEffect(() => {
     const abortMap = testAbortByIdRef.current;
-    const genMap = testGenByIdRef.current;
     return () => {
-      scopeGenRef.current += 1;
       for (const controller of abortMap.values()) controller.abort();
       abortMap.clear();
-      genMap.clear();
     };
   }, [providerId]);
 
@@ -450,7 +427,7 @@ function CredentialRow({ cred, secretFields, testState, onTest, onActivate, onEd
             checking={testing}
             autoVerifying={autoVerifying}
             result={testResult}
-            onRetry={testResult && !testResult.success ? onTest : undefined}
+            onRetry={onTest}
           />
         </div>
       )}
@@ -756,7 +733,6 @@ function DeleteCredentialDialog({
   const [shown, setShown] = useState(cred);
   if (cred && cred !== shown) {
     setShown(cred);
-    setError(null);
   }
 
   const handleDelete = async () => {
@@ -777,7 +753,10 @@ function DeleteCredentialDialog({
     <AlertDialog
       open={cred !== null}
       onOpenChange={(open) => {
-        if (!open && !submitting) onClose();
+        if (!open && !submitting) {
+          setError(null);
+          onClose();
+        }
       }}
     >
       <AlertDialogContent>
@@ -796,13 +775,7 @@ function DeleteCredentialDialog({
             )}
           </div>
         </AlertDialogBody>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={submitting}>{t("common:cancel")}</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" disabled={submitting} onClick={() => void handleDelete()}>
-            {submitting && <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />}
-            {t("common:delete")}
-          </AlertDialogAction>
-        </AlertDialogFooter>
+        <DeleteDialogFooter submitting={submitting} onDelete={handleDelete} />
       </AlertDialogContent>
     </AlertDialog>
   );

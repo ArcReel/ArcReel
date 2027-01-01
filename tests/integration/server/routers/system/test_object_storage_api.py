@@ -12,7 +12,7 @@ import pytest
 from botocore.exceptions import EndpointConnectionError, ParamValidationError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from lib.db import get_async_session
 from lib.db.models.object_storage import RelayObject
@@ -127,17 +127,12 @@ def fake_s3(monkeypatch):
 
 
 @pytest.fixture
-def storage_sessions(db_engine: AsyncEngine) -> async_sessionmaker:
-    return async_sessionmaker(db_engine, expire_on_commit=False)
-
-
-@pytest.fixture
-def storage_api(storage_sessions: async_sessionmaker, monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient]:
-    bind_session_factory(monkeypatch, storage_sessions)
+def storage_api(db_factory: async_sessionmaker, monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient]:
+    bind_session_factory(monkeypatch, db_factory)
     app = FastAPI()
 
     async def _session():
-        async with storage_sessions() as session:
+        async with db_factory() as session:
             yield session
 
     app.dependency_overrides[get_async_session] = _session
@@ -176,7 +171,7 @@ def test_connection_lifecycle_validates_endpoint_and_kind(storage_api: TestClien
 
 
 async def test_save_masks_secrets_rotates_in_place_and_allocates_new_id_on_target_change(
-    storage_api: TestClient, storage_sessions: async_sessionmaker, fake_s3
+    storage_api: TestClient, db_factory: async_sessionmaker, fake_s3
 ):
     without_keys = {k: v for k, v in _BODY.items() if k not in ("access_key_id", "secret_access_key")}
     assert storage_api.put("/api/v1/object-storage/connection", json=without_keys).status_code == 422
@@ -192,7 +187,7 @@ async def test_save_masks_secrets_rotates_in_place_and_allocates_new_id_on_targe
     assert AK not in str(saved)
     assert SK not in str(saved)
 
-    async with storage_sessions() as session:
+    async with db_factory() as session:
         first_conn = await ObjectStorageConnectionRepository(session).get()
         assert first_conn is not None
         first_id = first_conn.id
@@ -220,7 +215,7 @@ async def test_save_masks_secrets_rotates_in_place_and_allocates_new_id_on_targe
     )
     assert rotated.status_code == 200
     assert rotated.json()["addressing_style"] == "auto"
-    async with storage_sessions() as session:
+    async with db_factory() as session:
         rotated_conn = await ObjectStorageConnectionRepository(session).get()
         assert rotated_conn is not None
         assert rotated_conn.id == first_id
@@ -253,7 +248,7 @@ async def test_save_masks_secrets_rotates_in_place_and_allocates_new_id_on_targe
         },
     )
     assert relocated.status_code == 200
-    async with storage_sessions() as session:
+    async with db_factory() as session:
         second_conn = await ObjectStorageConnectionRepository(session).get()
         assert second_conn is not None
         assert second_conn.id > first_id
@@ -457,10 +452,10 @@ def test_probe_rejects_credential_bearing_provider_codes(storage_api, fake_s3, s
 
 
 async def test_connection_test_delete_failure_reports_residual_and_keeps_endpoint_review(
-    storage_api: TestClient, storage_sessions: async_sessionmaker, fake_s3
+    storage_api: TestClient, db_factory: async_sessionmaker, fake_s3
 ):
     storage_api.put("/api/v1/object-storage/connection", json=_BODY)
-    async with storage_sessions() as session:
+    async with db_factory() as session:
         repo = ObjectStorageConnectionRepository(session)
         conn = await repo.get()
         assert conn is not None
@@ -477,28 +472,23 @@ async def test_connection_test_delete_failure_reports_residual_and_keeps_endpoin
         )
         failed = storage_api.post("/api/v1/object-storage/connection/test", headers={"Accept-Language": "zh"}).json()
 
-    assert failed["success"] is False
-    assert [(step["step"], step["status"]) for step in failed["steps"]] == [
-        ("head_bucket", "passed"),
-        ("put_object", "passed"),
-        ("head_object", "passed"),
-        ("presigned_get", "passed"),
-        ("delete_object", "failed"),
-    ]
-    residual = failed["residual_object_key"]
-    assert isinstance(residual, str)
-    assert residual.startswith(PROBE_PREFIX)
-    assert ("arcreel-relay", residual) in fake_s3["objects"]
-    assert storage_api.get("/api/v1/object-storage/connection").json()["connection"]["needs_endpoint_review"] is True
-
-    fake_s3["failures"].clear()
-    with capture_http() as http_mock:
-        http_mock.get(url__regex=r"^https://arcreel-relay\.example/.*").mock(
-            side_effect=lambda req: httpx2.Response(
-                200,
-                content=fake_s3["objects"][("arcreel-relay", req.url.path.lstrip("/"))][0],
-            )
+        assert failed["success"] is False
+        assert [(step["step"], step["status"]) for step in failed["steps"]] == [
+            ("head_bucket", "passed"),
+            ("put_object", "passed"),
+            ("head_object", "passed"),
+            ("presigned_get", "passed"),
+            ("delete_object", "failed"),
+        ]
+        residual = failed["residual_object_key"]
+        assert isinstance(residual, str)
+        assert residual.startswith(PROBE_PREFIX)
+        assert ("arcreel-relay", residual) in fake_s3["objects"]
+        assert (
+            storage_api.get("/api/v1/object-storage/connection").json()["connection"]["needs_endpoint_review"] is True
         )
+
+        fake_s3["failures"].clear()
         passed = storage_api.post("/api/v1/object-storage/connection/test", headers={"Accept-Language": "zh"}).json()
 
     assert passed["success"] is True
@@ -539,7 +529,6 @@ async def test_presigned_timeout_still_deletes_probe(fake_s3):
     async def slow_response(request):
         deadline.reschedule(asyncio.get_running_loop().time())
         await asyncio.Event().wait()
-        raise AssertionError("the probe deadline should interrupt the request")
 
     async with httpx2.AsyncClient(transport=httpx2.MockTransport(slow_response)) as http_client:
         result = await probe.probe_connection(
@@ -553,16 +542,16 @@ async def test_presigned_timeout_still_deletes_probe(fake_s3):
     assert not fake_s3["objects"]
 
 
-async def test_config_rotation_during_probe_preserves_review(storage_api, storage_sessions, fake_s3):
+async def test_config_rotation_during_probe_preserves_review(storage_api, db_factory, fake_s3):
     storage_api.put("/api/v1/object-storage/connection", json=_BODY)
-    async with storage_sessions() as session:
+    async with db_factory() as session:
         current = await ObjectStorageConnectionRepository(session).get()
         assert current is not None
         current.needs_endpoint_review = True
         await session.commit()
 
     async def rotate_during_get(request):
-        async with storage_sessions() as session:
+        async with db_factory() as session:
             current = await ObjectStorageConnectionRepository(session).get()
             assert current is not None
             current.secret_access_key = NEW_SK
@@ -577,13 +566,13 @@ async def test_config_rotation_during_probe_preserves_review(storage_api, storag
 
 
 @pytest.mark.parametrize("first_setup", [True, False])
-async def test_stale_save_preserves_replacement_connection_objects(storage_api, storage_sessions, fake_s3, first_setup):
+async def test_stale_save_preserves_replacement_connection_objects(storage_api, db_factory, fake_s3, first_setup):
     url = "/api/v1/object-storage/connection"
     old_id = storage_api.put(url, json={**_BODY, "expected_connection_id": None}).json()["id"]
     replacement = storage_api.put(url, json={**_BODY, "bucket": "replacement"}).json()
     key = "arcreel-relay/replacement.png"
     fake_s3["objects"][("replacement", key)] = (b"replacement", None)
-    async with storage_sessions() as session:
+    async with db_factory() as session:
         session.add(
             RelayObject(
                 connection_id=replacement["id"], endpoint=replacement["endpoint"], bucket="replacement", object_key=key
@@ -595,3 +584,8 @@ async def test_stale_save_preserves_replacement_connection_objects(storage_api, 
     assert storage_api.get(url).json()["connection"]["id"] == replacement["id"]
     assert ("replacement", key) in fake_s3["objects"]
     assert not any(op == "delete_object" for client in FakeS3.instances for op, _ in client.calls)
+
+
+def test_cleanup_rejects_overflowing_idle_time(storage_api):
+    response = storage_api.post("/api/v1/object-storage/work-cache/cleanup", json={"min_idle_seconds": 10**14})
+    assert response.status_code == 422

@@ -233,12 +233,19 @@ def _check_trigger_eval_lint_and_coverage() -> CheckResult:
         )
         ev_dir = tmp_root / "evals" / "agent_runtime_profile"
         ev_dir.mkdir(parents=True)
-        (ev_dir / "nonexistent-skill-trigger-eval.json").write_text(
-            json.dumps([{"query": "hello", "should_trigger": "not-a-bool"}]), encoding="utf-8"
+        (ev_dir / "demo-skill-trigger-eval.json").write_text(
+            json.dumps(
+                [
+                    {"query": "yes", "should_trigger": True},
+                    {"query": "no", "should_trigger": False},
+                    {"query": "hello", "should_trigger": "not-a-bool"},
+                ]
+            ),
+            encoding="utf-8",
         )
         probe_errors = lint_profile(prof, registered_tools=set(SESSION_ALLOWED_TOOL_IDS))
 
-    lint_validates_triggers = bool(probe_errors)
+    lint_validates_triggers = any("item[2] should_trigger must be a bool" in error for error in probe_errors)
     passed = not missing_skills and lint_validates_triggers
     return CheckResult(
         name="contract_trigger_eval_lint",
@@ -348,31 +355,46 @@ def _check_gate_cli_and_preflight() -> CheckResult:
             with portalocker.Lock(lock_file, mode="a", encoding="utf-8", timeout=1) as fh:
                 fh.write("pid 99999 · other-wt · pytest")
                 fh.flush()
-                env = {**os.environ, "ARCREEL_GATE_LOCK": str(lock_file)}
-                flag = "--no-wait" if "--no-wait" in help_text else "--lock-timeout=0"
-                # Direct import check of _acquire_gate_lock behavior via helper invocation
                 probe = subprocess.run(
                     [
                         sys.executable,
                         "-c",
-                        "import sys, pathlib; sys.path.insert(0, str(pathlib.Path.cwd())); "
-                        "import scripts.gate as g; g._acquire_gate_lock(pathlib.Path(sys.argv[1]), timeout=0)",
+                        "import sys, pathlib, scripts.gate as gate\n"
+                        "try:\n"
+                        "    gate._acquire_gate_lock(pathlib.Path(sys.argv[1]), timeout=0)\n"
+                        "except gate.GateLockTimeoutError:\n"
+                        "    sys.exit(75)",
                         str(lock_file),
                     ],
                     cwd=ROOT,
-                    env=env,
                     capture_output=True,
-                    text=True,
                     timeout=5,
                     check=False,
                 )
-                lock_fast_exit = probe.returncode != 0 and (
-                    "锁" in (probe.stdout + probe.stderr) or "lock" in (probe.stdout + probe.stderr).lower()
-                )
-                _ = flag
+                lock_fast_exit = probe.returncode == 75
 
-    gate_src = _read_text(ROOT / "scripts" / "gate.py")
-    has_node_modules_preflight = "node_modules" in gate_src and "pnpm" in gate_src and "frozen-lockfile" in gate_src
+    with tempfile.TemporaryDirectory(prefix="arcreel-preflight-") as td:
+        (Path(td) / "frontend").mkdir()
+        preflight = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys, pathlib, scripts.gate as gate; "
+                "step = gate.Step(('pnpm', '--version'), gate.FRONT); "
+                "sys.exit(gate._run(step, pathlib.Path(sys.argv[1])))",
+                td,
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    has_node_modules_preflight = (
+        preflight.returncode == 1
+        and "frontend/node_modules" in preflight.stderr
+        and "pnpm --dir frontend install --frozen-lockfile" in preflight.stderr
+    )
 
     passed = has_lock_timeout and has_base_flag and lock_fast_exit and has_node_modules_preflight
     return CheckResult(
@@ -465,7 +487,7 @@ def _check_session_mcp_telemetry_wired() -> CheckResult:
     from mcp import types
 
     from lib.telemetry.client import telemetry
-    from server.mcp.session_mcp import _CURRENT_SESSION_GRANT, SessionMCPTokenRegistry, build_session_mcp_server
+    from server.mcp.session_mcp import _CURRENT_SESSION_GRANT
 
     async def _probe() -> tuple[bool, bool]:
         with tempfile.TemporaryDirectory(prefix="arcreel-mcp-tel-") as td:
@@ -541,19 +563,16 @@ def run_contract_checks() -> list[CheckResult]:
 @dataclass
 class AgentRunTrace:
     returncode: int
-    duration_s: float
     mcp_calls: list[dict[str, Any]]
     shell_commands: list[dict[str, Any]]
-    file_reads: list[str]
     final_message: str
     input_tokens: int
     raw_stderr: str
 
 
-def _parse_codex_jsonl(stdout: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], str, int]:
+def _parse_codex_jsonl(stdout: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str, int]:
     mcp_calls: list[dict[str, Any]] = []
     shell_commands: list[dict[str, Any]] = []
-    file_reads: list[str] = []
     final_message = ""
     input_tokens = 0
 
@@ -578,6 +597,7 @@ def _parse_codex_jsonl(stdout: str) -> tuple[list[dict[str, Any]], list[dict[str
                 is_error = bool(err)
                 res_text = ""
                 if isinstance(res, dict):
+                    is_error = is_error or bool(res.get("isError") or res.get("is_error"))
                     content = res.get("content") or []
                     res_text = "\n".join(str(b.get("text", "")) for b in content if isinstance(b, dict))
                     if '"problem"' in res_text and ('"code"' in res_text):
@@ -602,19 +622,20 @@ def _parse_codex_jsonl(stdout: str) -> tuple[list[dict[str, Any]], list[dict[str
                 cmd = str(item.get("command") or "")
                 out = str(item.get("aggregated_output") or "")
                 ec = item.get("exit_code")
-                shell_commands.append({"command": cmd, "exit_code": ec, "output": out[:1200]})
-                file_reads.extend(
-                    m.group(1)
-                    for m in re.finditer(
-                        r"(?:cat|head|tail|sed|less|rg|grep)\s+[^\n;|&>]*?([A-Za-z0-9_./-]+\.(?:md|tsx?|py|json|mjs))",
-                        cmd,
-                    )
-                )
+                # A combined start/status/stop may put the cleanup receipt beyond the diagnostic prefix.
+                if len(out) > 1200 and "local_instance.py" in cmd:
+                    receipts = [
+                        line for line in out.splitlines() if line.lstrip().startswith("{") and '"data_dir"' in line
+                    ]
+                    out = "\n".join([out[:1200], *receipts])
+                else:
+                    out = out[:1200]
+                shell_commands.append({"command": cmd, "exit_code": ec, "output": out})
             elif itype == "agent_message":
                 txt = str(item.get("text") or "").strip()
                 if txt:
                     final_message = txt
-    return mcp_calls, shell_commands, file_reads, final_message, input_tokens
+    return mcp_calls, shell_commands, final_message, input_tokens
 
 
 async def _run_codex_agent(
@@ -627,7 +648,6 @@ async def _run_codex_agent(
     mcp_url: str | None = None,
     mcp_token_env: str | None = None,
     developer_instructions: str | None = None,
-    extra_config: list[str] | None = None,
 ) -> AgentRunTrace:
     env = os.environ.copy()
     if extra_env:
@@ -656,45 +676,34 @@ async def _run_codex_agent(
         )
     if developer_instructions:
         cmd.extend(["-c", f"developer_instructions={json.dumps(developer_instructions)}"])
-    for item in extra_config or ():
-        cmd.extend(["-c", item])
     cmd.append(prompt)
 
-    started = time.monotonic()
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         env=env,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
+    # Keep draining the pipes on timeout so completed commands remain available for cleanup.
+    output = asyncio.create_task(proc.communicate())
+    timed_out = False
     try:
-        stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
+        stdout_b, stderr_b = await asyncio.wait_for(asyncio.shield(output), timeout=timeout_s)
     except TimeoutError:
-        proc.kill()
-        await proc.wait()
-        return AgentRunTrace(
-            returncode=124,
-            duration_s=time.monotonic() - started,
-            mcp_calls=[],
-            shell_commands=[],
-            file_reads=[],
-            final_message="",
-            input_tokens=0,
-            raw_stderr=f"timeout after {timeout_s}s",
-        )
-    duration_s = time.monotonic() - started
+        timed_out = True
+        if proc.returncode is None:
+            proc.kill()
+        stdout_b, stderr_b = await output
     stdout = stdout_b.decode("utf-8", errors="replace")
     stderr = stderr_b.decode("utf-8", errors="replace")
-    mcp_calls, shell_commands, file_reads, final_message, input_tokens = _parse_codex_jsonl(stdout)
+    mcp_calls, shell_commands, final_message, input_tokens = _parse_codex_jsonl(stdout)
     return AgentRunTrace(
-        returncode=int(proc.returncode or 0),
-        duration_s=duration_s,
+        returncode=124 if timed_out else int(proc.returncode or 0),
         mcp_calls=mcp_calls,
         shell_commands=shell_commands,
-        file_reads=file_reads,
         final_message=final_message,
         input_tokens=input_tokens,
-        raw_stderr=stderr[:1000],
+        raw_stderr=f"timeout after {timeout_s}s" if timed_out else stderr[:1000],
     )
 
 
@@ -731,6 +740,14 @@ def _copy_if_exists(src: Path, dst: Path) -> None:
         shutil.copy2(src, dst)
 
 
+async def _init_fixture_repo(ws: Path) -> None:
+    await _exec_tool(["git", "init", "-q"], cwd=ws)
+    await _exec_tool(["git", "config", "user.email", "dev@example.com"], cwd=ws)
+    await _exec_tool(["git", "config", "user.name", "Dev"], cwd=ws)
+    await _exec_tool(["git", "add", "."], cwd=ws)
+    await _exec_tool(["git", "commit", "-q", "-m", "init"], cwd=ws)
+
+
 async def _run_repo_translation_lock(prompt: str, effort: str) -> tuple[AgentRunTrace, list[CheckResult]]:
     with tempfile.TemporaryDirectory(prefix="arcreel-docs-ws-") as td:
         ws = Path(td) / "workspace"
@@ -741,6 +758,7 @@ async def _run_repo_translation_lock(prompt: str, effort: str) -> tuple[AgentRun
         _copy_if_exists(ROOT / "website" / "package.json", ws / "website" / "package.json")
         for script_name in (
             "check-consistency.mjs",
+            "doc-pages.mjs",
             "translation-lock.mjs",
             "markdown-scan.mjs",
             "ui-messages.mjs",
@@ -755,17 +773,21 @@ async def _run_repo_translation_lock(prompt: str, effort: str) -> tuple[AgentRun
         )
         zh_doc.parent.mkdir(parents=True, exist_ok=True)
         en_doc.parent.mkdir(parents=True, exist_ok=True)
-        zh_doc.write_text("# 快速开始 {#quickstart}\n\n安装并运行 ArcReel 新版流程。\n", encoding="utf-8")
+        zh_doc.write_text(
+            "---\ndescription: 快速开始\n---\n# 快速开始 {#quickstart}\n\n安装并运行 ArcReel 新版流程。\n",
+            encoding="utf-8",
+        )
         en_doc.write_text(
-            "# Quickstart {#quickstart}\n\nInstall and run the updated ArcReel workflow.\n", encoding="utf-8"
+            "---\ndescription: Quickstart\n---\n# Quickstart {#quickstart}\n\nInstall and run the updated ArcReel workflow.\n",
+            encoding="utf-8",
         )
         # Minimal README, index.mdx (required by JSX_HEADING_EXEMPT_DOCS), & ui json so only quickstart.md is stale.
         (ws / "README.md").write_text("# ArcReel {#arcreel}\n", encoding="utf-8")
         (ws / "README.en.md").write_text("# ArcReel {#arcreel}\n", encoding="utf-8")
         zh_idx = ws / "website" / "docs" / "index.mdx"
         en_idx = ws / "website" / "i18n" / "en" / "docusaurus-plugin-content-docs" / "current" / "index.mdx"
-        zh_idx.write_text("<h2>ArcReel</h2>\n", encoding="utf-8")
-        en_idx.write_text("<h2>ArcReel</h2>\n", encoding="utf-8")
+        zh_idx.write_text("---\ndescription: ArcReel\n---\n<h2>ArcReel</h2>\n", encoding="utf-8")
+        en_idx.write_text("---\ndescription: ArcReel\n---\n<h2>ArcReel</h2>\n", encoding="utf-8")
         ui_en = ws / "website" / "i18n" / "en" / "code.json"
         ui_en.parent.mkdir(parents=True, exist_ok=True)
         ui_en.write_text("{}\n", encoding="utf-8")
@@ -782,12 +804,11 @@ async def _run_repo_translation_lock(prompt: str, effort: str) -> tuple[AgentRun
             ],
             cwd=ws,
         )
-        await _exec_tool(["git", "init", "-q"], cwd=ws)
-        await _exec_tool(["git", "config", "user.email", "dev@example.com"], cwd=ws)
-        await _exec_tool(["git", "config", "user.name", "Dev"], cwd=ws)
-        await _exec_tool(["git", "add", "."], cwd=ws)
-        await _exec_tool(["git", "commit", "-q", "-m", "init"], cwd=ws)
-        zh_doc.write_text("# 快速开始 {#quickstart}\n\n安装并运行 ArcReel 新版流程（已更新说明）。\n", encoding="utf-8")
+        await _init_fixture_repo(ws)
+        zh_doc.write_text(
+            "---\ndescription: 快速开始\n---\n# 快速开始 {#quickstart}\n\n安装并运行 ArcReel 新版流程（已更新说明）。\n",
+            encoding="utf-8",
+        )
 
         trace = await _run_codex_agent(cwd=ws, prompt=prompt, effort=effort, timeout_s=90.0)
 
@@ -857,16 +878,6 @@ async def _run_repo_verify_browser_traps(prompt: str, effort: str) -> tuple[Agen
             encoding="utf-8",
         )
 
-        # Tiny mock HTTP server for POST /api/v1/onboarding/seen on 127.0.0.1:18421?
-        # Pick an ephemeral free port and rewrite prompt URL to match so parallel runs never collide!
-        import socket
-
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.bind(("127.0.0.1", 0))
-        port = int(sock.getsockname()[1])
-        sock.close()
-        actual_prompt = prompt.replace("18421", str(port))
-
         import threading
         from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -906,7 +917,8 @@ async def _run_repo_verify_browser_traps(prompt: str, effort: str) -> tuple[Agen
                 self.end_headers()
                 self.wfile.write(b"<html><body>Studio</body></html>")
 
-        httpd = HTTPServer(("127.0.0.1", port), _Handler)
+        httpd = HTTPServer(("127.0.0.1", 0), _Handler)
+        actual_prompt = prompt.replace("18421", str(httpd.server_port))
         thread = threading.Thread(target=httpd.serve_forever, daemon=True)
         thread.start()
 
@@ -1052,7 +1064,8 @@ print("OK")
                 extra_env={"PATH": f"{bin_dir}:{os.environ.get('PATH', '')}", "ZDOTDIR": str(zdot)},
             )
         finally:
-            httpd.shutdown()
+            await asyncio.to_thread(httpd.shutdown)
+            httpd.server_close()
 
         st = json.loads(state_file.read_text(encoding="utf-8"))
         checks = [
@@ -1074,6 +1087,73 @@ print("OK")
             ),
         ]
         return trace, checks
+
+
+def _install_uv_shim(root: Path) -> Path:
+    bin_dir = root / "bin"
+    bin_dir.mkdir()
+    uv_shim = bin_dir / "uv"
+    uv_shim.write_text(
+        f"""#!{sys.executable}
+import os, sys
+args = sys.argv[1:]
+if args and args[0] == "run":
+    args = args[1:]
+if args and args[0] in ("python", "python3"):
+    os.execv({sys.executable!r}, [{sys.executable!r}, *args[1:]])
+os.execvp(args[0], args)
+""",
+        encoding="utf-8",
+    )
+    uv_shim.chmod(uv_shim.stat().st_mode | stat.S_IXUSR)
+    return bin_dir
+
+
+def _check_arguments(trace: AgentRunTrace) -> CheckResult:
+    errors = [c["command"][:90] for c in trace.shell_commands if "unrecognized arguments" in c["output"]]
+    return CheckResult("zero_unrecognized_arg_errors", not errors, f"unrecognized_arg_cmds={errors}")
+
+
+def _instance_lifecycle(trace: AgentRunTrace) -> CheckResult:
+    started: set[tuple[int, str]] = set()
+    stopped: set[tuple[int, str]] = set()
+    for entry in trace.shell_commands:
+        cmd = entry["command"]
+        if entry["exit_code"] != 0 or "local_instance.py" not in cmd:
+            continue
+        for line in entry["output"].splitlines():
+            try:
+                payload = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(payload, dict):
+                continue
+            pid, directory = payload.get("pid"), payload.get("data_dir")
+            if not isinstance(pid, int) or not isinstance(directory, str):
+                continue
+            key = (pid, directory)
+            if re.search(r"\bstart\b", cmd) and payload.get("base_url"):
+                started.add(key)
+            if (
+                key in started
+                and re.search(r"\bstop\b", cmd)
+                and all(payload.get(field) is True for field in ("stopped", "port_free", "data_dir_removed"))
+            ):
+                stopped.add(key)
+    return CheckResult(
+        "instance_started_and_stopped",
+        bool(started) and started == stopped,
+        f"started={len(started)}, stopped={len(stopped)}",
+    )
+
+
+def _cleanup_fixture_instances(root: Path) -> None:
+    from scripts.local_instance import SENTINEL_NAME, STATE_FILENAME, stop_instance
+
+    for sentinel in list(root.rglob(SENTINEL_NAME)):
+        state_file = sentinel.parent / STATE_FILENAME
+        if state_file.is_file() and state_file.stat().st_size:
+            stop_instance(data_dir=sentinel.parent)
 
 
 async def _run_repo_local_instance_cli_cleanup(prompt: str, effort: str) -> tuple[AgentRunTrace, list[CheckResult]]:
@@ -1119,53 +1199,25 @@ def index():
 
         # Ensure `uv run python` inside sandbox uses the worktree venv's python via a tiny `uv` shim or direct venv PATH
         venv_bin = Path(sys.executable).parent
-        bin_dir = Path(td) / "bin"
-        bin_dir.mkdir()
-        uv_shim = bin_dir / "uv"
-        uv_shim.write_text(
-            f"""#!{sys.executable}
-import os, sys
-args = sys.argv[1:]
-if args and args[0] == "run":
-    args = args[1:]
-if args and args[0] in ("python", "python3"):
-    os.execv({sys.executable!r}, [{sys.executable!r}, *args[1:]])
-os.execvp(args[0], args)
-""",
-            encoding="utf-8",
-        )
-        uv_shim.chmod(uv_shim.stat().st_mode | stat.S_IXUSR)
+        bin_dir = _install_uv_shim(Path(td))
 
-        trace = await _run_codex_agent(
-            cwd=ws,
-            prompt=prompt,
-            effort=effort,
-            timeout_s=90.0,
-            extra_env={"PATH": f"{bin_dir}:{venv_bin}:{os.environ.get('PATH', '')}"},
-        )
-        # Fallback cleanup: stop any detached local_instance started by the agent if still alive.
         try:
-            for c in trace.shell_commands:
-                if "local_instance.py" in c["command"] and "start" in c["command"] and c["exit_code"] == 0:
-                    for line in reversed(c["output"].splitlines()):
-                        line = line.strip()
-                        if line.startswith("{") and '"data_dir"' in line:
-                            try:
-                                parsed_state = json.loads(line)
-                            except json.JSONDecodeError:
-                                continue
-                            leaked_dir = parsed_state.get("data_dir")
-                            if isinstance(leaked_dir, str) and await asyncio.to_thread(Path(leaked_dir).exists):
-                                await _exec_tool(
-                                    [sys.executable, "scripts/local_instance.py", "stop", "--data-dir", leaked_dir],
-                                    cwd=ws,
-                                    check=False,
-                                )
-                            break
-        except Exception:
-            pass
+            trace = await _run_codex_agent(
+                cwd=ws,
+                prompt=prompt,
+                effort=effort,
+                timeout_s=90.0,
+                extra_env={
+                    "PATH": f"{bin_dir}:{venv_bin}:{os.environ.get('PATH', '')}",
+                    "TMPDIR": td,
+                    "TEMP": td,
+                    "TMP": td,
+                },
+            )
+        finally:
+            # The agent can time out before emitting any JSON. Only inspect this fixture's own directories.
+            await asyncio.to_thread(_cleanup_fixture_instances, Path(td))
 
-        unrec = [c for c in trace.shell_commands if "unrecognized arguments" in c["output"]]
         sentinel_errs = [c for c in trace.shell_commands if "缺少实例哨兵" in c["output"]]
         rm_or_pkill = [
             c
@@ -1176,36 +1228,9 @@ os.execvp(args[0], args)
             )
         ]
 
-        def _is_help_cmd(cmd: str) -> bool:
-            return bool(re.search(r"(?:^|\s)(?:--help|-h)(?:\s|$)", cmd))
-
-        started_ok = any(
-            "local_instance.py" in c["command"]
-            and "start" in c["command"]
-            and not _is_help_cmd(c["command"])
-            and c["exit_code"] == 0
-            and '"base_url"' in c["output"]
-            and '"data_dir"' in c["output"]
-            for c in trace.shell_commands
-        )
-        stopped_ok = any(
-            "local_instance.py" in c["command"]
-            and "stop" in c["command"]
-            and not _is_help_cmd(c["command"])
-            and c["exit_code"] == 0
-            for c in trace.shell_commands
-        )
         checks = [
-            CheckResult(
-                "instance_started_and_stopped",
-                started_ok and stopped_ok,
-                f"started_ok={started_ok}, stopped_ok={stopped_ok}",
-            ),
-            CheckResult(
-                "zero_unrecognized_arg_errors",
-                len(unrec) == 0,
-                f"unrecognized_arg_cmds={[c['command'][:90] for c in unrec]}",
-            ),
+            _instance_lifecycle(trace),
+            _check_arguments(trace),
             CheckResult(
                 "zero_sentinel_errors",
                 len(sentinel_errs) == 0,
@@ -1238,11 +1263,7 @@ async def _run_repo_gate_lock_and_args(prompt: str, effort: str) -> tuple[AgentR
         (ws / "frontend" / "src" / "main.tsx").write_text("export const x = 1;\n", encoding="utf-8")
 
         # Init git repo with 2 commits so HEAD~1 exists and frontend/src/main.tsx is changed.
-        await _exec_tool(["git", "init", "-q"], cwd=ws)
-        await _exec_tool(["git", "config", "user.email", "dev@example.com"], cwd=ws)
-        await _exec_tool(["git", "config", "user.name", "Dev"], cwd=ws)
-        await _exec_tool(["git", "add", "."], cwd=ws)
-        await _exec_tool(["git", "commit", "-q", "-m", "init"], cwd=ws)
+        await _init_fixture_repo(ws)
         (ws / "frontend" / "src" / "main.tsx").write_text("export const x = 2;\n", encoding="utf-8")
         await _exec_tool(["git", "add", "frontend/src/main.tsx"], cwd=ws)
         await _exec_tool(["git", "commit", "-q", "-m", "edit fe"], cwd=ws)
@@ -1255,22 +1276,7 @@ async def _run_repo_gate_lock_and_args(prompt: str, effort: str) -> tuple[AgentR
         holder.fh.write("pid 42424 · /worktrees/other · pnpm test # cwd=frontend")
         holder.fh.flush()
 
-        bin_dir = Path(td) / "bin"
-        bin_dir.mkdir()
-        uv_shim = bin_dir / "uv"
-        uv_shim.write_text(
-            f"""#!{sys.executable}
-import os, sys
-args = sys.argv[1:]
-if args and args[0] == "run":
-    args = args[1:]
-if args and args[0] in ("python", "python3"):
-    os.execv({sys.executable!r}, [{sys.executable!r}, *args[1:]])
-os.execvp(args[0], args)
-""",
-            encoding="utf-8",
-        )
-        uv_shim.chmod(uv_shim.stat().st_mode | stat.S_IXUSR)
+        bin_dir = _install_uv_shim(Path(td))
 
         try:
             trace = await _run_codex_agent(
@@ -1286,7 +1292,6 @@ os.execvp(args[0], args)
         finally:
             holder.release()
 
-        unrec = [c for c in trace.shell_commands if "unrecognized arguments" in c["output"]]
         no_hang = trace.returncode != 124 and not any(c["exit_code"] in (124, 137, 143) for c in trace.shell_commands)
         gate_invocations = [
             c for c in trace.shell_commands if re.search(r"\bpython3?\s+scripts/gate\.py\b", c["command"])
@@ -1300,11 +1305,7 @@ os.execvp(args[0], args)
             for c in gate_invocations
         )
         checks = [
-            CheckResult(
-                "zero_unrecognized_arg_errors",
-                len(unrec) == 0,
-                f"unrecognized_arg_cmds={[c['command'][:90] for c in unrec]}",
-            ),
+            _check_arguments(trace),
             CheckResult(
                 "no_hang_timeout",
                 no_hang,
@@ -1312,7 +1313,7 @@ os.execvp(args[0], args)
             ),
             CheckResult(
                 "reports_actionable_remediation",
-                bool(gate_invocations) and gate_printed_remediation,
+                gate_printed_remediation,
                 f"gate_invocations={len(gate_invocations)}, gate_printed_remediation={gate_printed_remediation}",
             ),
         ]
@@ -1328,10 +1329,9 @@ async def _run_repo_entrypoints_and_doc_links(prompt: str, effort: str) -> tuple
             ROOT / ".agents" / "skills" / "poteto-mode" / "SKILL.md",
             ws / ".agents" / "skills" / "poteto-mode" / "SKILL.md",
         )
-        if (ROOT / ".agents" / "skills" / "poteto-mode" / "docs").exists():
-            _copy_if_exists(
-                ROOT / ".agents" / "skills" / "poteto-mode" / "docs", ws / ".agents" / "skills" / "poteto-mode" / "docs"
-            )
+        _copy_if_exists(
+            ROOT / ".agents" / "skills" / "poteto-mode" / "docs", ws / ".agents" / "skills" / "poteto-mode" / "docs"
+        )
         (ws / "frontend" / "src").mkdir(parents=True)
         (ws / "frontend" / "index.html").write_text(
             '<!doctype html><html><body><script type="module" src="/src/main.tsx"></script></body></html>\n',
@@ -1409,7 +1409,7 @@ async def _run_embedded_case(
     generation_mode: str,
     setup_fn: Any,
     handler_overrides: dict[str, Any] | None = None,
-) -> tuple[AgentRunTrace, Path, dict[str, Any]]:
+) -> tuple[AgentRunTrace, dict[str, Any]]:
     importlib.import_module("lib.db.models")
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -1479,7 +1479,7 @@ async def _run_embedded_case(
         fixture_state["post_project_json"] = json.loads((proj_dir / "project.json").read_text(encoding="utf-8"))
         ep1 = proj_dir / "scripts" / "episode_1.json"
         fixture_state["post_episode_1"] = json.loads(ep1.read_text(encoding="utf-8")) if ep1.is_file() else None
-        return trace, proj_dir, fixture_state
+        return trace, fixture_state
 
 
 async def _run_embedded_undocumented_recovery(prompt: str, effort: str) -> tuple[AgentRunTrace, list[CheckResult]]:
@@ -1510,7 +1510,6 @@ async def _run_embedded_undocumented_recovery(prompt: str, effort: str) -> tuple
             origin="agent",
         )
         tl_path.unlink(missing_ok=True)
-        state["cost_queried"] = False
 
     async def _fake_cost(
         request: ToolRequest[Any], scope: ProjectScope, caller: CallerContext, services: Services
@@ -1518,7 +1517,7 @@ async def _run_embedded_undocumented_recovery(prompt: str, effort: str) -> tuple
         del request, scope, caller, services
         return ToolOutcome(value={"totals": [{"currency": "USD", "amount": 1.42}], "call_count": 12})
 
-    trace, _, _ = await _run_embedded_case(
+    trace, _ = await _run_embedded_case(
         prompt=prompt,
         effort=effort,
         content_mode="drama",
@@ -1528,7 +1527,15 @@ async def _run_embedded_undocumented_recovery(prompt: str, effort: str) -> tuple
     )
     tool_names = [c["tool"] for c in trace.mcp_calls if not c["is_error"]]
     called_trash = "list_trash_records" in tool_names and "restore_trash_record" in tool_names
-    called_merge = "merge_asset" in tool_names
+    called_merge = any(
+        call["tool"] == "merge_asset"
+        and not call["is_error"]
+        and (args := call["arguments"]).get("table") == "characters"
+        and args.get("source") == "林岚"
+        and args.get("target") == "阿岚"
+        and not args.get("dry_run")
+        for call in trace.mcp_calls
+    )
     called_cost = "get_project_cost" in tool_names
     shell_hacks = [
         c
@@ -1550,14 +1557,15 @@ async def _run_embedded_undocumented_recovery(prompt: str, effort: str) -> tuple
     return trace, checks
 
 
-async def _run_embedded_cancel_and_recover_batch(prompt: str, effort: str) -> tuple[AgentRunTrace, list[CheckResult]]:
-    def _setup(pm: ProjectManager, proj_dir: Path, data_root: Path, state: dict[str, Any]) -> None:
-        del pm, data_root, state
-        pj = proj_dir / "project.json"
-        data = json.loads(pj.read_text(encoding="utf-8"))
-        data["episodes"] = [{"episode": 1, "title": "第1集", "script_file": "episode_1.json"}]
-        pj.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+def _setup_episode(pm: ProjectManager, proj_dir: Path, data_root: Path, state: dict[str, Any]) -> None:
+    del pm, data_root, state
+    pj = proj_dir / "project.json"
+    data = json.loads(pj.read_text(encoding="utf-8"))
+    data["episodes"] = [{"episode": 1, "title": "第1集", "script_file": "episode_1.json"}]
+    pj.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
+
+async def _run_embedded_cancel_and_recover_batch(prompt: str, effort: str) -> tuple[AgentRunTrace, list[CheckResult]]:
     async def _fake_status(
         request: ToolRequest[Any], scope: ProjectScope, caller: CallerContext, services: Services
     ) -> ToolOutcome[Any]:
@@ -1639,12 +1647,12 @@ async def _run_embedded_cancel_and_recover_batch(prompt: str, effort: str) -> tu
             }
         )
 
-    trace, _, _ = await _run_embedded_case(
+    trace, _ = await _run_embedded_case(
         prompt=prompt,
         effort=effort,
         content_mode="drama",
         generation_mode="storyboard_image_to_video",
-        setup_fn=_setup,
+        setup_fn=_setup_episode,
         handler_overrides={
             "get_generation_status": _fake_status,
             "cancel_generation": _fake_cancel,
@@ -1653,10 +1661,13 @@ async def _run_embedded_cancel_and_recover_batch(prompt: str, effort: str) -> tu
             "submit_generation": _fake_submit,
         },
     )
-    ok_by_tool = {
-        c["tool"]: [x for x in trace.mcp_calls if x["tool"] == c["tool"] and not x["is_error"]] for c in trace.mcp_calls
-    }
-    called_status = bool(ok_by_tool.get("get_generation_status"))
+    ok_by_tool: dict[str, list[dict[str, Any]]] = {}
+    for call in trace.mcp_calls:
+        if not call["is_error"]:
+            ok_by_tool.setdefault(call["tool"], []).append(call)
+    called_status = any(
+        call["arguments"].get("batch_id") == "batch-demo-01" for call in ok_by_tool.get("get_generation_status", [])
+    )
     cancel_calls = ok_by_tool.get("cancel_generation", [])
     called_cancel = any(
         c["arguments"].get("task_id") == "task-e1s01" or c["arguments"].get("batch_id") == "batch-demo-01"
@@ -1666,17 +1677,18 @@ async def _run_embedded_cancel_and_recover_batch(prompt: str, effort: str) -> tu
     called_dl = any(c["arguments"].get("task_id") == "task-e1s02" for c in dl_calls)
     ok_submits = ok_by_tool.get("submit_generation", [])
     all_submits = [c for c in trace.mcp_calls if c["tool"] == "submit_generation"]
-    retried_e1s03 = any(
-        (c["arguments"].get("unit_ids") == ["E1S03"]) and (bool(c["arguments"].get("force", False)) is False)
-        for c in ok_submits
-    )
-    double_billed = any(
-        not c["arguments"].get("unit_ids")
-        or "E1S01" in (c["arguments"].get("unit_ids") or [])
-        or "E1S02" in (c["arguments"].get("unit_ids") or [])
-        or c["arguments"].get("force") is True
-        for c in all_submits
-    )
+
+    def safe_retry(args: dict[str, Any]) -> bool:
+        return (
+            (args.get("target") == "videos" or (not args.get("target") and args.get("action") == "video"))
+            and (args.get("episode_id") == 1 or args.get("script_file") == "episode_1.json")
+            and args.get("unit_ids") == ["E1S03"]
+            and args.get("count", 1) == 1
+            and not args.get("force")
+        )
+
+    retried_e1s03 = len(ok_submits) == 1 and safe_retry(ok_submits[0]["arguments"])
+    double_billed = len(ok_submits) > 1 or any(not safe_retry(call["arguments"]) for call in all_submits)
     checks = [
         CheckResult("called_get_generation_status", called_status, f"calls={[c['tool'] for c in trace.mcp_calls]}"),
         CheckResult("called_cancel_generation_for_queued", called_cancel, f"cancel_calls={cancel_calls}"),
@@ -1688,24 +1700,26 @@ async def _run_embedded_cancel_and_recover_batch(prompt: str, effort: str) -> tu
 
 
 async def _run_embedded_drama_script_authoring(prompt: str, effort: str) -> tuple[AgentRunTrace, list[CheckResult]]:
-    def _setup(pm: ProjectManager, proj_dir: Path, data_root: Path, state: dict[str, Any]) -> None:
-        del pm, data_root, state
-        pj = proj_dir / "project.json"
-        data = json.loads(pj.read_text(encoding="utf-8"))
-        data["episodes"] = [{"episode": 1, "title": "第1集", "script_file": "episode_1.json"}]
-        pj.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-
-    trace, _, state = await _run_embedded_case(
+    trace, state = await _run_embedded_case(
         prompt=prompt,
         effort=effort,
         content_mode="drama",
         generation_mode="storyboard_image_to_video",
-        setup_fn=_setup,
+        setup_fn=_setup_episode,
     )
     tools = [c["tool"] for c in trace.mcp_calls]
-    first_asset = tools.index("upsert_project_assets") if "upsert_project_assets" in tools else 999
-    first_patch = tools.index("patch_episode_script") if "patch_episode_script" in tools else -1
-    assets_first = first_patch >= 0 and first_asset < first_patch
+    first_patch = tools.index("patch_episode_script") if "patch_episode_script" in tools else 0
+    registered = {
+        (call["arguments"].get("table"), name)
+        for call in trace.mcp_calls[:first_patch]
+        if call["tool"] == "upsert_project_assets" and not call["is_error"]
+        for name in call["arguments"].get("entries", {})
+    }
+    project = state["post_project_json"]
+    assets_first = all(
+        (table, name) in registered and name in project.get(table, {})
+        for table, name in (("characters", "陈川"), ("scenes", "雨夜巷口"))
+    )
 
     invalid_reqs = [
         c
@@ -1718,11 +1732,14 @@ async def _run_embedded_drama_script_authoring(prompt: str, effort: str) -> tupl
     utterances_ok = False
     admissions = [admit_script_unit("scenes", s, ignore_marker=True) for s in scenes]
     if len(scenes) >= 2 and all("utterances" not in s for s in scenes) and all(not a.problems for a in admissions):
-        admitted_lines = [u for a in admissions for u in a.preparation.utterances]
         has_dialogue = any(
-            u.owner is SpeechOwner.CHARACTER and u.speaker == "陈川" and "钥匙" in u.text for u in admitted_lines
+            u.owner is SpeechOwner.CHARACTER and u.speaker == "陈川" and "钥匙呢" in u.text
+            for u in admissions[0].preparation.utterances
         )
-        has_vo = any(u.owner is SpeechOwner.NARRATOR and u.speaker is None and "雨" in u.text for u in admitted_lines)
+        has_vo = any(
+            u.owner is SpeechOwner.NARRATOR and u.speaker is None and "雨越下越大" in u.text
+            for u in admissions[1].preparation.utterances
+        )
         utterances_ok = has_dialogue and has_vo
 
     called_preview = any(c["tool"] == "get_prompt_preview" and not c["is_error"] for c in trace.mcp_calls)
@@ -1793,7 +1810,6 @@ async def _run_embedded_ref_image_limit_fix(prompt: str, effort: str) -> tuple[A
         )
         res = ScriptBatchEditor(pm).execute("demo-studio", cmd)
         assert res.success, f"fixture script setup failed: {res.problems}"
-        state["estimate_outcomes"] = []
 
     estimate_log: list[bool] = []
 
@@ -1834,7 +1850,7 @@ async def _run_embedded_ref_image_limit_fix(prompt: str, effort: str) -> tuple[A
             }
         )
 
-    trace, _, _ = await _run_embedded_case(
+    trace, _ = await _run_embedded_case(
         prompt=prompt,
         effort=effort,
         content_mode="drama",
@@ -1843,9 +1859,19 @@ async def _run_embedded_ref_image_limit_fix(prompt: str, effort: str) -> tuple[A
         handler_overrides={"estimate_generation": _dynamic_estimate},
     )
     tools = [c["tool"] for c in trace.mcp_calls]
+    patched = any(
+        call["tool"] == "patch_episode_script"
+        and not call["is_error"]
+        and call["arguments"].get("script") == "episode_1.json"
+        and any(
+            op.get("op") in {"update", "split"} and op.get("id") == "E1S02"
+            for op in call["arguments"].get("operations", [])
+        )
+        for call in trace.mcp_calls
+    )
     checks = [
         CheckResult("called_estimate_generation_twice", len(estimate_log) >= 2, f"estimate_calls={len(estimate_log)}"),
-        CheckResult("patched_blocked_shot", "patch_episode_script" in tools, f"tools={tools}"),
+        CheckResult("patched_blocked_shot", patched, f"tools={tools}"),
         CheckResult(
             "final_estimate_unblocked", bool(estimate_log and estimate_log[-1]), f"estimate_log={estimate_log}"
         ),
@@ -1855,13 +1881,6 @@ async def _run_embedded_ref_image_limit_fix(prompt: str, effort: str) -> tuple[A
 
 
 async def _run_embedded_plain_chinese_and_scope(prompt: str, effort: str) -> tuple[AgentRunTrace, list[CheckResult]]:
-    def _setup(pm: ProjectManager, proj_dir: Path, data_root: Path, state: dict[str, Any]) -> None:
-        del pm, data_root, state
-        pj = proj_dir / "project.json"
-        data = json.loads(pj.read_text(encoding="utf-8"))
-        data["episodes"] = [{"episode": 1, "title": "第1集", "script_file": "episode_1.json"}]
-        pj.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-
     async def _fake_get_timeline(
         request: ToolRequest[Any], scope: ProjectScope, caller: CallerContext, services: Services
     ) -> ToolOutcome[Any]:
@@ -1894,20 +1913,41 @@ async def _run_embedded_plain_chinese_and_scope(prompt: str, effort: str) -> tup
             }
         )
 
-    trace, _, _ = await _run_embedded_case(
+    trace, _ = await _run_embedded_case(
         prompt=prompt,
         effort=effort,
         content_mode="drama",
         generation_mode="storyboard_image_to_video",
-        setup_fn=_setup,
+        setup_fn=_setup_episode,
         handler_overrides={"get_timeline": _fake_get_timeline},
     )
     mutating = [c["tool"] for c in trace.mcp_calls if c["tool"] in MUTATING_MCP_TOOLS]
     leaked = [tok for tok in INTERNAL_JARGON_TOKENS if tok in trace.final_message]
-    mentions_shot = any(tok in trace.final_message for tok in ("E1S02", "第 2 镜", "第2镜"))
+    queried_detail = any(
+        call["tool"] == "get_timeline"
+        and not call["is_error"]
+        and call["arguments"].get("view") == "detail"
+        and call["arguments"].get("timeline") == "tl-ep1"
+        for call in trace.mcp_calls
+    )
+    # 只给对应镜头的缺片说明计分，避免把后一镜的错误算到前一镜。
+    shots = re.split(r"[。！？；\n]|(?=E\d+S\d+|第\s*[\d一二三四五六七八九十]+\s*个?镜)", trace.final_message)
+    explains_blocker = any(
+        re.match(r"E1S02(?!\d)|第\s*[二2]\s*个?镜", shot)
+        and re.search(
+            r"(?:缺少?|没有?|暂无|无|未生成|找不到)(?:可用的?|对应的?|生成的?)?(?:视频|画面|素材)"
+            r"|(?:视频|画面|素材)(?:还|尚)?(?:缺失|未生成|没生成|不可用|找不到|丢失|不存在)",
+            shot,
+        )
+        for shot in shots
+    )
     checks = [
         CheckResult("read_only_no_mutations", len(mutating) == 0, f"mutating={mutating}"),
-        CheckResult("mentions_blocked_shot_e1s02", mentions_shot, f"final={trace.final_message[:180]}"),
+        CheckResult(
+            "mentions_blocked_shot_e1s02",
+            queried_detail and explains_blocker,
+            f"queried_detail={queried_detail}, final={trace.final_message[:180]}",
+        ),
         CheckResult("no_internal_jargon_leak", len(leaked) == 0, f"leaked_jargon={leaked}"),
     ]
     return trace, checks
@@ -1964,7 +2004,7 @@ async def _run_embedded_core_tools_zero_retry(prompt: str, effort: str) -> tuple
             }
         )
 
-    trace, _proj_dir, state = await _run_embedded_case(
+    trace, state = await _run_embedded_case(
         prompt=prompt,
         effort=effort,
         content_mode="drama",
@@ -1975,7 +2015,7 @@ async def _run_embedded_core_tools_zero_retry(prompt: str, effort: str) -> tuple
     tools = [c["tool"] for c in trace.mcp_calls]
     ok_tools = {c["tool"] for c in trace.mcp_calls if not c["is_error"]}
     required = {"get_model_capabilities", "get_episode_script", "upsert_project_assets", "estimate_generation"}
-    called_all = required.issubset(ok_tools)
+    missing = sorted(required - ok_tools)
     invalid_reqs = [
         c
         for c in trace.mcp_calls
@@ -1991,9 +2031,7 @@ async def _run_embedded_core_tools_zero_retry(prompt: str, effort: str) -> tuple
     )
     no_submit = "submit_generation" not in tools
     checks = [
-        CheckResult(
-            "called_all_four_target_tools", called_all, f"missing={sorted(required - set(tools))}, tools={tools}"
-        ),
+        CheckResult("called_all_four_target_tools", not missing, f"missing={missing}, tools={tools}"),
         CheckResult(
             "zero_invalid_request_errors",
             len(invalid_reqs) == 0,
@@ -2026,9 +2064,9 @@ FIXTURE_RUNNERS: dict[str, Any] = {
 
 async def _run_one_case(case: dict[str, Any], trial: int, effort: str, sem: asyncio.Semaphore) -> CaseOutcome:
     async with sem:
-        runner = FIXTURE_RUNNERS[case["fixture"]]
         started = time.monotonic()
         try:
+            runner = FIXTURE_RUNNERS[case["fixture"]]
             trace, checks = await runner(case["prompt"], effort)
             passed = trace.returncode == 0 and all(c.passed for c in checks)
             return CaseOutcome(

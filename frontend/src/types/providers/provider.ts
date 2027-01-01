@@ -53,15 +53,11 @@ export interface ProvidersListResponse {
   sponsors?: SponsorPreset[];
 }
 
-export interface ProviderInfo {
+interface ProviderMetadata {
   id: string;
   display_name: string;
   description: string;
   status: "ready" | "unconfigured" | "error";
-  media_types: string[];
-  capabilities: string[];
-  credential_count: number;
-  models: Record<string, ModelInfoResponse>;
   vendor_id?: string;
   vendor_name?: string;
   vendor_icon?: string;
@@ -72,6 +68,13 @@ export interface ProviderInfo {
   default_base_url?: string | null;
   agent_protocols?: string[];
   default_agent_protocol?: string | null;
+}
+
+export interface ProviderInfo extends ProviderMetadata {
+  media_types: string[];
+  capabilities: string[];
+  credential_count: number;
+  models: Record<string, ModelInfoResponse>;
 }
 
 export interface ProviderField {
@@ -90,26 +93,12 @@ export interface CredentialSecretField {
   label: string;
 }
 
-export interface ProviderConfigDetail {
-  id: string;
-  display_name: string;
-  description: string;
-  status: "ready" | "unconfigured" | "error";
+export interface ProviderConfigDetail extends ProviderMetadata {
   media_types?: string[];
   fields: ProviderField[];
   supports_base_url: boolean;
   secret_fields: CredentialSecretField[];
   secret_field_groups: string[][];
-  vendor_id?: string;
-  vendor_name?: string;
-  vendor_icon?: string;
-  plan_label?: string | null;
-  default_billing_mode?: BillingMode;
-  site_presets?: SitePreset[];
-  plan_risk_hint?: boolean;
-  default_base_url?: string | null;
-  agent_protocols?: string[];
-  default_agent_protocol?: string | null;
 }
 
 export type ConnectivityOperation =

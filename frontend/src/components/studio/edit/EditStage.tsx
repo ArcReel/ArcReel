@@ -77,6 +77,10 @@ function NewTimelineDialog({ open, onClose }: { open: boolean; onClose: () => vo
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const cancel = () => {
+    setError(null);
+    onClose();
+  };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
@@ -91,7 +95,7 @@ function NewTimelineDialog({ open, onClose }: { open: boolean; onClose: () => vo
     }
   };
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && !busy && onClose()}>
+    <Dialog open={open} onOpenChange={(next) => !next && !busy && cancel()}>
       <DialogContent>
         <form onSubmit={(event) => void submit(event)}>
           <DialogHeader>
@@ -110,7 +114,7 @@ function NewTimelineDialog({ open, onClose }: { open: boolean; onClose: () => vo
             {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
           </DialogBody>
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+            <Button type="button" variant="outline" disabled={busy} onClick={cancel}>
               {t("common:cancel")}
             </Button>
             <Button type="submit" disabled={busy}>

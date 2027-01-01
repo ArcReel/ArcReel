@@ -6,7 +6,8 @@ import { memoryLocation } from "wouter/memory-location";
 
 import { API } from "@/api";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
-import type { AssetLibraryAccountList, AssetLibraryBindableCredential } from "@/types";
+import { createDeferred } from "@/test/deferred";
+import type { AssetLibraryAccount, AssetLibraryAccountList, AssetLibraryBindableCredential } from "@/types";
 
 import { AssetLibrarySection } from "./AssetLibrarySection";
 
@@ -56,6 +57,43 @@ describe("AssetLibrarySection", () => {
     vi.restoreAllMocks();
     vi.spyOn(API, "listAssetLibraryAccounts").mockResolvedValue(ACCOUNTS);
     vi.spyOn(API, "listAssetLibraryBindings").mockResolvedValue({ credentials: [STALE_BINDING] });
+  });
+
+  it("账号保存期间锁定草稿，失败后可以继续修改", async () => {
+    const user = userEvent.setup();
+    const pending = createDeferred<AssetLibraryAccount>();
+    vi.spyOn(API, "updateAssetLibraryAccount").mockReturnValue(pending.promise);
+    renderGuarded();
+    await user.click(await screen.findByRole("button", { name: "「主账号」的更多操作" }));
+    await user.click(await screen.findByRole("menuitem", { name: "编辑" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    const name = dialog.getByLabelText("名称");
+    await user.type(name, "2");
+    await user.click(dialog.getByRole("button", { name: "保存" }));
+    expect(name).toBeDisabled();
+    expect(dialog.getByDisplayValue("film")).toBeDisabled();
+    expect(dialog.getByRole("combobox")).toBeDisabled();
+    expect(dialog.getByLabelText("Access Key ID")).toBeDisabled();
+    expect(dialog.getByLabelText("Secret Access Key")).toBeDisabled();
+    pending.reject(new Error("保存失败"));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("保存失败");
+    expect(name).toBeEnabled();
+  });
+
+  it("重新打开同一账号的删除确认时清除上次失败信息", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(API, "deleteAssetLibraryAccount").mockRejectedValue(new Error("删除失败"));
+    renderGuarded();
+    const open = async () => {
+      await user.click(await screen.findByRole("button", { name: "「主账号」的更多操作" }));
+      await user.click(await screen.findByRole("menuitem", { name: "删除" }));
+      return within(await screen.findByRole("alertdialog"));
+    };
+    const dialog = await open();
+    await user.click(dialog.getByRole("button", { name: "删除" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("删除失败");
+    await user.click(dialog.getByRole("button", { name: "取消" }));
+    expect((await open()).queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("账号对话框有未填完的修改时，关闭先经离开拦截询问", async () => {

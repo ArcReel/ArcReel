@@ -85,12 +85,19 @@ it("rejects symlinks, traversal, external downloads and partial installs", async
     await expect(extractDraft(file, dir)).rejects.toThrow();
     expect(readdirSync(dir)).toEqual(["a.zip"]);
   }
+  const download = vi.fn();
+  vi.stubGlobal("fetch", download);
   await expect(
     installJianyingDraft(
-      { draftRootDir: dir, downloadUrl: "https://example.org" },
+      {
+        draftRootDir: dir,
+        downloadUrl:
+          "https://example.org/api/v1/projects/demo/edit-timelines/1/jianying-draft/download",
+      },
       "http://127.0.0.1:12",
     ),
-  ).rejects.toThrow();
+  ).rejects.toThrow("Invalid draft request");
+  expect(download).not.toHaveBeenCalled();
   writeFileSync(file, zipSync(draft));
   const { installedPath } = await extractDraft(file, dir);
   expect(readFileSync(join(installedPath, "draft_info.json"), "utf8")).toBe(
@@ -112,11 +119,19 @@ it.each([true, false])(
   async (available) => {
     const home = temporary(),
       log = join(home, "desktop.log");
-    writeFileSync(log, home + " Authorization: Bearer private");
+    const key = "arc-" + "a1".repeat(16);
+    writeFileSync(
+      log,
+      "Boot completed " + home + " Authorization: Bearer private\n" + key,
+    );
     vi.stubGlobal("fetch", async () =>
       available
         ? new Response(
-            Buffer.from(zipSync({ "logs/app.log": strToU8("token=private") })),
+            Buffer.from(
+              zipSync({
+                "logs/app.log": strToU8("Server started token=private\n" + key),
+              }),
+            ),
           )
         : Response.error(),
     );
@@ -130,20 +145,28 @@ it.each([true, false])(
       }),
     );
     expect(files["desktop-diagnostics.txt"]).toBeDefined();
-    expect(files["desktop.log"]).toBeDefined();
-    expect(Boolean(files["logs/app.log"])).toBe(available);
+    expect(strFromU8(files["desktop.log"])).toContain("Boot completed");
+    if (available)
+      expect(strFromU8(files["logs/app.log"])).toContain("Server started");
+    else expect(files["logs/app.log"]).toBeUndefined();
     for (const bytes of Object.values(files)) {
       expect(strFromU8(bytes)).not.toContain(home);
       expect(strFromU8(bytes)).not.toContain("private");
+      expect(strFromU8(bytes)).not.toContain(key);
     }
   },
 );
 it("downloads silently, publishes progress and gates restart", async () => {
   const driver = Object.assign(new EventEmitter(), {
+    autoDownload: false,
+    autoInstallOnAppQuit: true,
     quitAndInstall: vi.fn(),
     checkForUpdates: vi.fn(),
   });
-  const update = new DesktopUpdater(vi.fn(), driver as unknown as AppUpdater);
+  const publish = vi.fn();
+  const update = new DesktopUpdater(publish, driver as unknown as AppUpdater);
+  expect(driver.autoDownload).toBe(true);
+  expect(driver.autoInstallOnAppQuit).toBe(false);
   await update.check();
   expect(driver.checkForUpdates).toHaveBeenCalled();
   driver.emit("update-available", { version: "2", releaseNotes: "Notes" });
@@ -154,13 +177,21 @@ it("downloads silently, publishes progress and gates restart", async () => {
     progress: 47,
     releaseNotes: "Notes",
   });
+  expect(publish).toHaveBeenLastCalledWith(update.state);
   driver.emit("update-downloaded", { version: "2" });
-  const stop = vi.fn(async () => {});
+  const shutdown = Promise.withResolvers<void>();
+  const stop = vi.fn(() => shutdown.promise);
   expect(await update.restart(true, stop)).toEqual({
     blockedByActiveTasks: true,
   });
   expect(stop).not.toHaveBeenCalled();
-  await update.restart(false, stop);
+  expect(driver.quitAndInstall).not.toHaveBeenCalled();
+  const restart = update.restart(false, stop);
+  expect(stop).toHaveBeenCalledOnce();
+  expect(driver.quitAndInstall).not.toHaveBeenCalled();
+  shutdown.resolve();
+  expect(await restart).toEqual({ blockedByActiveTasks: false });
+  expect(driver.quitAndInstall).toHaveBeenCalledOnce();
   expect(driver.quitAndInstall).toHaveBeenCalledWith(true, true);
   expect(new DesktopUpdater(vi.fn()).state.status).toBe("unavailable");
   expect(new DesktopUpdater(vi.fn(), undefined, "ready").state.status).toBe(

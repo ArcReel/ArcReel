@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
 
-function toPosix(path) {
+export function toPosix(path) {
   return path.split(sep).join("/");
 }
 
@@ -33,6 +33,8 @@ export function walkMarkdownFiles(root, directory) {
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const CLOSING_FENCE = /^ {0,3}(`+|~+)\s*$/;
 const HEADING = /^ {0,3}(#{1,6})\s+(.*?)\s*$/;
+// 仅跳过由等长反引号串包围的行内代码，同一行仍可能有真正的 JSX 标题。
+const INLINE_CODE = /(?<![\\`])(`+)(?!`).*?(?<!`)\1(?!`)/g;
 const JSX_HEADING = /<h[1-6][\s/>]/i;
 const ANCHOR_SUFFIX = /\{#([a-z0-9-]+)\}$/;
 
@@ -65,7 +67,7 @@ export function* scanMarkdownLines(content) {
       hashes: heading ? heading[1] : null,
       text: heading ? heading[2] : null,
       anchor: heading ? (ANCHOR_SUFFIX.exec(heading[2])?.[1] ?? null) : null,
-      hasJsxHeading: JSX_HEADING.test(line),
+      hasJsxHeading: JSX_HEADING.test(line.replace(INLINE_CODE, " ")),
     };
   }
 }

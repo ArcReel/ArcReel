@@ -70,7 +70,7 @@ export function ModelTestConfirmDialog({ targets, hasUnsavedChanges = false, onC
           </div>
         </AlertDialogBody>
         <AlertDialogFooter>
-          <AlertDialogCancel onClick={onCancel}>{t("common:cancel")}</AlertDialogCancel>
+          <AlertDialogCancel>{t("common:cancel")}</AlertDialogCancel>
           <AlertDialogAction onClick={() => onConfirm(list)}>
             {t("pm_test_confirm_action")}
           </AlertDialogAction>

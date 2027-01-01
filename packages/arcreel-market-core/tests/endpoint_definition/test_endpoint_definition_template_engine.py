@@ -242,19 +242,19 @@ def test_empty_array_each_drops_its_parent_key():
 @pytest.mark.parametrize(
     ("assets", "expected"),
     [
-        ({"reference_images": [AssetData("image/png", b"a")]}, {"images": ["YQ=="]}),
+        ({"refs": ["YQ=="], "cover": "Yg=="}, {"images": ["YQ=="]}),
+        ({"refs": ["YQ=="]}, {}),
         ({}, {}),
     ],
 )
 def test_array_each_honours_sibling_when_guard(assets, expected):
-    inputs = encode_inputs({"refs": {"source": "reference_images", "encoding": "base64"}}, assets)
     request = render_request(
         {
             "method": "POST",
             "url": "https://example.test",
-            "body": {"images": [{"$when": "refs", "$each": {"in": "inputs.refs", "as": "ref", "item": "{{ ref }}"}}]},
+            "body": {"images": [{"$when": "cover", "$each": {"in": "inputs.refs", "as": "ref", "item": "{{ ref }}"}}]},
         },
-        build_context({}, inputs),
+        build_context({}, assets),
     )
 
     assert request.body == expected

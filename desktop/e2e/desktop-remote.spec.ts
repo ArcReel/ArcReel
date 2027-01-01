@@ -20,10 +20,10 @@ const output = join(
   "arcreel-phase4-e2e",
 );
 const password = "phase4-secret";
-mkdirSync(output, { recursive: true });
 test.setTimeout(240000);
 
 async function capture(app: ElectronApplication, page: Page, name: string) {
+  mkdirSync(output, { recursive: true });
   if (recordVideo) await page.waitForTimeout(800);
   const path = join(output, "phase4-" + name + ".png");
   if (process.platform === "darwin") {
@@ -38,6 +38,18 @@ async function capture(app: ElectronApplication, page: Page, name: string) {
 
 const isSwitcher = (page: Page) =>
   page.url().includes("/renderer/workspace.html");
+
+function launchSavedWorkspace(root: string) {
+  const env = {
+    ...(process.env as Record<string, string>),
+    ARCREEL_DESKTOP_USER_DATA_DIR: root,
+    ARCREEL_DATA_DIR: join(root, "local"),
+    ARCREEL_DESKTOP_ALLOW_MULTI_INSTANCE: "1",
+    ARCREEL_DESKTOP_PREFERRED_PORT: "0",
+  };
+  Reflect.deleteProperty(env, "ELECTRON_RUN_AS_NODE");
+  return _electron.launch({ args: ["."], env });
+}
 
 async function workspacePage(app: ElectronApplication, previous?: Page) {
   const find = () =>
@@ -289,7 +301,9 @@ test("local startup, authenticated remote workspace, direct export and offline r
       await expect(page.locator(selector)).toBeVisible();
     expect(await page.evaluate(() => !!window.arcreelDesktop)).toBe(false);
     await capture(app, page, "connection-error");
+    await expect(page.locator("#cause")).toContainText("ERR_");
     await page.locator("#reconnect").click();
+    await expect(page.locator("#cause")).not.toContainText("ERR_");
     await expect(page.locator("#reconnect")).toBeEnabled();
     await page.locator("#edit").click();
     await expect(page.locator("input")).toHaveValue(origin);
@@ -364,15 +378,7 @@ test("offline startup and native menu recovery with legacy servers and isolated 
       label: "Offline",
       baseUrl: "http://127.0.0.1:1",
     });
-    const env = {
-      ...(process.env as Record<string, string>),
-      ARCREEL_DESKTOP_USER_DATA_DIR: root,
-      ARCREEL_DATA_DIR: join(root, "local"),
-      ARCREEL_DESKTOP_ALLOW_MULTI_INSTANCE: "1",
-      ARCREEL_DESKTOP_PREFERRED_PORT: "0",
-    };
-    Reflect.deleteProperty(env, "ELECTRON_RUN_AS_NODE");
-    app = await _electron.launch({ args: ["."], env });
+    app = await launchSavedWorkspace(root);
     const offline = await workspacePage(app);
     await expect(offline.locator("#workspace")).toHaveText("Offline");
     const status = await offline.evaluate(() =>
@@ -492,6 +498,78 @@ test("offline startup and native menu recovery with legacy servers and isolated 
     await app?.close();
     server.closeAllConnections();
     server.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test("reconnects after recovery and isolates draft approvals when editing the address", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ArcReelApprovals-"));
+  const drafts = join(root, "drafts");
+  mkdirSync(drafts);
+  let online = false;
+  let downloads = 0;
+  const downloadUrl =
+    "/api/v1/projects/demo/edit-timelines/1/jianying-draft/download";
+  const server = createServer((req, res) => {
+    if (req.url?.endsWith("/health"))
+      return res.end(
+        JSON.stringify({ status: online ? "ok" : "offline", version: "1.2.0" }),
+      );
+    if (req.url?.endsWith("/api/v1/auth/status"))
+      return res.end('{"enabled":false}');
+    if (req.url === downloadUrl) {
+      downloads++;
+      return res.writeHead(404).end();
+    }
+    if (!online) return res.destroy();
+    res
+      .writeHead(200, { "Content-Type": "text/html" })
+      .end("<main>" + req.url + "</main>");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  let app: ElectronApplication | undefined;
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw Error("No listener");
+    const origin = "http://127.0.0.1:" + address.port;
+    const store = new TargetStore(root);
+    store.upsertAndActivate({ label: "Studio", baseUrl: origin + "/first" });
+    app = await launchSavedWorkspace(root);
+    const page = await workspacePage(app);
+    await expect(page.locator("#remote-error")).toBeVisible();
+    online = true;
+    await page.locator("#reconnect").click();
+    await expect(page.locator("main")).toHaveText("/first");
+    await app.evaluate(({ dialog }, dir) => {
+      Object.assign(dialog, {
+        showOpenDialog: async () => ({ canceled: false, filePaths: [dir] }),
+        showMessageBox: async () => ({ response: 0 }),
+      });
+    }, drafts);
+    expect(
+      await page.evaluate(() => window.arcreelDesktop.fs.pickDirectory()),
+    ).toBe(drafts);
+    const install = () =>
+      page.evaluate(
+        (params) => window.arcreelDesktop.export.installJianyingDraft(params),
+        { draftRootDir: drafts, downloadUrl },
+      );
+    await expect(install()).rejects.toThrow("Download failed (404)");
+    expect(downloads).toBe(1);
+    online = false;
+    await page.reload({ waitUntil: "commit" }).catch(() => {});
+    await expect(page.locator("#remote-error")).toBeVisible();
+    online = true;
+    await page.locator("#edit").click();
+    await page.locator("input").fill(origin + "/second");
+    await page.locator("#save").click();
+    await expect(page.locator("main")).toHaveText("/second");
+    await expect(install()).rejects.toThrow("Unapproved draft root directory");
+    expect(downloads).toBe(1);
+  } finally {
+    server.close();
+    server.closeAllConnections();
+    await app?.close();
     rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   }
 });

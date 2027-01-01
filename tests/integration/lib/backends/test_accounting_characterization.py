@@ -26,7 +26,7 @@ from typing import Any, cast
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from arcreel_catalog_core import CatalogEntry, ImageFacts, Meter, PriceRow, PriceTable, TextFacts, VideoFacts
 from arcreel_market_core.video_backend_contract import (
@@ -94,7 +94,6 @@ def frozen_clock(monkeypatch: pytest.MonkeyPatch) -> _SteppingClock:
 
 @dataclass
 class _AccountingDb:
-    engine: AsyncEngine
     factory: async_sessionmaker
 
     async def fetch_rows(self) -> list[dict[str, Any]]:
@@ -117,8 +116,8 @@ class _AccountingDb:
 
 
 @pytest.fixture
-async def acct(frozen_clock: _SteppingClock, db_engine: AsyncEngine, db_factory) -> Any:
-    return _AccountingDb(engine=db_engine, factory=db_factory)
+def acct(frozen_clock: _SteppingClock, db_factory: async_sessionmaker) -> _AccountingDb:
+    return _AccountingDb(factory=db_factory)
 
 
 def _assert_full_row(actual: dict[str, Any], expected: dict[str, Any]) -> None:
@@ -211,7 +210,21 @@ def _expected_pending_row(**overrides: Any) -> dict[str, Any]:
 _PNG_BYTES = b"\x89PNG\r\n\x1a\nfake"
 
 
-class _FakeImageBackend:
+class _FakeBackend:
+    def __init__(self, provider: str, model: str) -> None:
+        self._provider = provider
+        self._model = model
+
+    @property
+    def name(self) -> str:
+        return self._provider
+
+    @property
+    def model(self) -> str:
+        return self._model
+
+
+class _FakeImageBackend(_FakeBackend):
     def __init__(
         self,
         *,
@@ -221,19 +234,10 @@ class _FakeImageBackend:
         error: BaseException | None = None,
         usage_from_request: Callable[[ImageGenerationRequest], Usage] | None = None,
     ) -> None:
-        self._provider = provider
-        self._model = model
+        super().__init__(provider, model)
         self._result_fields = result_fields or {}
         self._error = error
         self._usage_from_request = usage_from_request
-
-    @property
-    def name(self) -> str:
-        return self._provider
-
-    @property
-    def model(self) -> str:
-        return self._model
 
     @property
     def capabilities(self) -> set[ImageCapability]:
@@ -253,7 +257,7 @@ class _FakeImageBackend:
         )
 
 
-class _FakeAudioBackend:
+class _FakeAudioBackend(_FakeBackend):
     def __init__(
         self,
         *,
@@ -262,18 +266,9 @@ class _FakeAudioBackend:
         input_tokens: int | None = None,
         audio_output_tokens: int | None = None,
     ) -> None:
-        self._provider = provider
-        self._model = model
+        super().__init__(provider, model)
         self._input_tokens = input_tokens
         self._audio_output_tokens = audio_output_tokens
-
-    @property
-    def name(self) -> str:
-        return self._provider
-
-    @property
-    def model(self) -> str:
-        return self._model
 
     @property
     def capabilities(self) -> set[AudioCapability]:
@@ -291,7 +286,7 @@ class _FakeAudioBackend:
         )
 
 
-class _FakeVideoBackend:
+class _FakeVideoBackend(_FakeBackend):
     def __init__(
         self,
         *,
@@ -302,21 +297,12 @@ class _FakeVideoBackend:
         resume_error: BaseException | None = None,
         metered: Callable[[VideoGenerationRequest, VideoGenerationResult | None], Usage] | None = None,
     ) -> None:
-        self._provider = provider
-        self._model = model
+        super().__init__(provider, model)
         self._result_fields = result_fields or {}
         self._error = error
         self._resume_error = resume_error
         if metered is not None:
             self.metered_usage = lambda _model, request, result=None, *, entry=None: metered(request, result)
-
-    @property
-    def name(self) -> str:
-        return self._provider
-
-    @property
-    def model(self) -> str:
-        return self._model
 
     @property
     def video_capabilities(self) -> VideoCapabilities:
@@ -349,7 +335,7 @@ class _FakeVideoBackend:
         return await self._build_result(request)
 
 
-class _FakeTextBackend:
+class _FakeTextBackend(_FakeBackend):
     def __init__(
         self,
         *,
@@ -359,19 +345,10 @@ class _FakeTextBackend:
         output_tokens: int | None = None,
         **cache_tokens: int,
     ) -> None:
-        self._provider = provider
-        self._model = model
+        super().__init__(provider, model)
         self._input_tokens = input_tokens
         self._output_tokens = output_tokens
         self._cache_tokens = cache_tokens
-
-    @property
-    def name(self) -> str:
-        return self._provider
-
-    @property
-    def model(self) -> str:
-        return self._model
 
     @property
     def capabilities(self) -> set[TextCapability]:
@@ -396,8 +373,6 @@ def _media_generator(
     video_backend: _FakeVideoBackend | None = None,
     audio_backend: _FakeAudioBackend | None = None,
     image_provider_id: str | None = None,
-    video_provider_id: str | None = None,
-    audio_provider_id: str | None = None,
 ) -> MediaGenerator:
     project_path = tmp_path / "projects" / "demo"
     project_path.mkdir(parents=True, exist_ok=True)
@@ -408,11 +383,23 @@ def _media_generator(
         audio_backend=audio_backend,
         config_resolver=cast(ConfigResolver, FakeConfigResolver()),
         image_provider_id=image_provider_id or (image_backend.name if image_backend else None),
-        video_provider_id=video_provider_id or (video_backend.name if video_backend else None),
-        audio_provider_id=audio_provider_id or (audio_backend.name if audio_backend else None),
+        video_provider_id=video_backend.name if video_backend else None,
+        audio_provider_id=audio_backend.name if audio_backend else None,
     )
     gen.ledger = Ledger(session_factory=db.factory)
     return gen
+
+
+def _gemini_image_backend(**result_fields: Any) -> _FakeImageBackend:
+    model = "gemini-3-pro-image"
+    return _FakeImageBackend(
+        provider="gemini-aistudio",
+        model=model,
+        result_fields=result_fields,
+        usage_from_request=lambda request: GeminiImageBackend.estimate_usage(
+            ImageRequestFacts(model=model, aspect_ratio=request.aspect_ratio, image_size=request.image_size)
+        ),
+    )
 
 
 class TestImageChannel:
@@ -420,16 +407,7 @@ class TestImageChannel:
         gen = _media_generator(
             tmp_path,
             acct,
-            image_backend=_FakeImageBackend(
-                provider="gemini-aistudio",
-                model="gemini-3-pro-image",
-                result_fields={"usage_tokens": 8},
-                usage_from_request=lambda request: GeminiImageBackend.estimate_usage(
-                    ImageRequestFacts(
-                        model="gemini-3-pro-image", aspect_ratio=request.aspect_ratio, image_size=request.image_size
-                    )
-                ),
-            ),
+            image_backend=_gemini_image_backend(usage_tokens=8),
         )
 
         await gen.generate_image_async(
@@ -508,15 +486,7 @@ class TestImageChannel:
         gen = _media_generator(
             tmp_path,
             acct,
-            image_backend=_FakeImageBackend(
-                provider="gemini-aistudio",
-                model="gemini-3-pro-image",
-                usage_from_request=lambda request: GeminiImageBackend.estimate_usage(
-                    ImageRequestFacts(
-                        model="gemini-3-pro-image", aspect_ratio=request.aspect_ratio, image_size=request.image_size
-                    )
-                ),
-            ),
+            image_backend=_gemini_image_backend(),
         )
 
         await gen.generate_image_async(
@@ -1258,7 +1228,7 @@ class TestCatalogPricedText:
             ),
         )
 
-    async def test_zero_multiplier_records_zero_without_pricing(
+    async def test_subscription_without_pricing_records_no_cost_amount(
         self, acct: _AccountingDb, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         entry = replace(_text_entry("subscription"), price=None)
@@ -1365,22 +1335,9 @@ async def _resume_video(gen: MediaGenerator, task_id: str | None = _RESUME_TASK_
 
 
 def _expected_resume_row(**overrides: Any) -> dict[str, Any]:
-    defaults: dict[str, Any] = {
-        "purpose": "generation_task",
-        "provider": "gemini-aistudio",
-        "task_id": _RESUME_TASK_ID,
-        "call_type": "video",
-        "model": "veo-3.1-generate-preview",
-        "prompt": "p",
-        "resolution": "720p",
-        "duration_seconds": 8,
-        "aspect_ratio": "9:16",
-        "generate_audio": True,
-        "segment_id": "E1S01",
-        "output_path": None,
-    }
+    defaults: dict[str, Any] = {"provider": "gemini-aistudio", "task_id": _RESUME_TASK_ID, "output_path": None}
     defaults.update(overrides)
-    return _expected_row(**defaults)
+    return _expected_video_row(**defaults)
 
 
 class TestResumeChannel:

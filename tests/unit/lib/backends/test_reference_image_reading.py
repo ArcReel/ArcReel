@@ -98,8 +98,22 @@ def test_generation_channels_read_reference_images_through_the_shared_boundary()
         if path.name != "base.py" and any(
             isinstance(node, ast.AsyncFunctionDef) and node.name == "generate" for node in ast.walk(tree)
         ):
-            required[path] = {"read_reference_images" if path.parent.name == "image_backends" else "read_video_images"}
-    required[root / "custom_provider/declarative_backend.py"] = {"read_reference_images", "read_video_image_slots"}
+            readers = (
+                {"read_reference_images", "reference_values", "image_url_parts"}
+                if path.parent.name == "image_backends"
+                else {"read_video_images", "read_video_image_slots"}
+            )
+            required[path] = {
+                alias.asname or alias.name
+                for node in ast.walk(tree)
+                if isinstance(node, ast.ImportFrom)
+                and node.module in {"lib.backends.backend_runtime", "lib.backends.image_backends.references"}
+                for alias in node.names
+                if alias.name in readers
+            }
+    required[root / "backends/image_backends/references.py"] = {"read_reference_images", "reference_values"}
+    required[root / "custom_provider/declarative_backend.py"] = {"prepare_declarative_inputs"}
+    required[root / "custom_provider/declarative_image_inputs.py"] = {"read_reference_images", "read_video_image_slots"}
     required[root / "custom_provider/comfyui/comfyui_backend.py"] = {"read_video_images"}
     required[root / "custom_provider/comfyui/comfyui_image_backend.py"] = {"read_reference_images"}
     # Files below also read credentials, outputs or audio. An additional path to the filesystem must be reviewed.
@@ -115,10 +129,16 @@ def test_generation_channels_read_reference_images_through_the_shared_boundary()
         },
         "backends/image_backends/openrouter.py": {"_ensure_png: output_path.read_bytes()"},
         "backends/video_backends/dashscope.py": {"_read_reference_audio_or_none: file_to_data_uri(path, mime)"},
-        "custom_provider/declarative_backend.py": {"_audio_assets: path.read_bytes()"},
+        "custom_provider/declarative_image_inputs.py": {"_audio_assets: path.read_bytes()"},
     }
     for path, readers in required.items():
         tree = ast.parse(path.read_text())
-        uses = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
-        assert readers <= uses, f"{path} must use the shared reference image reader"
+        calls = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                target = node.args[0] if ast.unparse(node.func) == "asyncio.to_thread" and node.args else node.func
+                if isinstance(target, ast.Name):
+                    calls.add(target.id)
+        assert readers, f"{path} must import a shared reference image reader"
+        assert readers <= calls, f"{path} must call the shared reference image reader: {readers - calls}"
         assert _direct_reads(tree) == non_reference_reads.get(str(path.relative_to(root)), set()), path

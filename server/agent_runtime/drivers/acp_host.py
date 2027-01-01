@@ -43,7 +43,7 @@ def _workspace_path(root: Path, raw: object) -> Path:
 def _read_text(root: Path, params: dict[str, Any]) -> str:
     path = _workspace_path(root, params.get("path"))
     line, limit = params.get("line", 1), params.get("limit")
-    if not isinstance(line, int) or line < 1 or (limit is not None and (not isinstance(limit, int) or limit < 0)):
+    if type(line) is not int or line < 1 or (limit is not None and (type(limit) is not int or limit < 0)):
         raise ValueError("Invalid line range")
     if not path.is_file():
         raise FileNotFoundError("Expected a regular file")
@@ -208,7 +208,7 @@ class AcpHost:
         if params.get("cwd") is not None and _workspace_path(self.root, params["cwd"]) != self.root:
             raise PermissionError("Terminal cwd must be the project workspace")
         limit = params.get("outputByteLimit", _MAX_OUTPUT_BYTES)
-        if not isinstance(limit, int) or limit < 0:
+        if type(limit) is not int or limit < 0:
             raise ValueError("Invalid outputByteLimit")
         extra = {item["name"]: item["value"] for item in params.get("env", [])}
         if not all(isinstance(k, str) and isinstance(v, str) for k, v in extra.items()):

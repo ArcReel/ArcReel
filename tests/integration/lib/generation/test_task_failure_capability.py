@@ -12,17 +12,7 @@ from lib.generation.task_failure import (
 )
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.i18n import MESSAGES
-from lib.i18n import _ as i18n_translate
-from tests.factories import make_display_names
-
-
-def _translator(locale: str):
-    """与 ``lib.i18n.get_translator`` 同构：把 locale 绑进去，读侧就是这么调的。"""
-
-    def translate(key: str, **params) -> str:
-        return i18n_translate(key, locale=locale, **params)
-
-    return translate
+from tests.factories import make_display_names, make_translator
 
 
 def test_artifact_download_failure_is_eligible_for_retry_download():
@@ -30,7 +20,7 @@ def test_artifact_download_failure_is_eligible_for_retry_download():
 
     assert stored == '[artifact_download_failed] {"detail": "cdn unavailable"}'
     for locale in ("zh", "en", "vi"):
-        assert render_failure(stored, _translator(locale), make_display_names(locale)) == MESSAGES[locale][
+        assert render_failure(stored, make_translator(locale), make_display_names(locale)) == MESSAGES[locale][
             "task_fail_artifact_download_failed"
         ].format(detail="cdn unavailable")
 
@@ -53,7 +43,7 @@ def test_provider_rejection_stores_status_and_reason_as_separate_params():
     }
     assert "SECRETKEY" not in stored
     for locale in ("zh", "en", "vi"):
-        rendered = render_failure(stored, _translator(locale), make_display_names(locale))
+        rendered = render_failure(stored, make_translator(locale), make_display_names(locale))
         assert rendered == MESSAGES[locale]["task_fail_provider_rejected"].format(status=400)
         assert "InvalidParameter" not in rendered
 
@@ -72,7 +62,7 @@ def test_provider_rejection_without_a_reason_still_stores_the_status():
     assert json.loads(stored.split("] ", 1)[1]) == {"status": 401}
     assert "SECRETKEY" not in stored
     for locale in ("zh", "en", "vi"):
-        assert render_failure(stored, _translator(locale), make_display_names(locale)) == MESSAGES[locale][
+        assert render_failure(stored, make_translator(locale), make_display_names(locale)) == MESSAGES[locale][
             "task_fail_provider_rejected"
         ].format(status=401)
 
@@ -90,7 +80,7 @@ def test_bound_reason_shrinks_oversized_non_string_params():
     bounded = bound_reason(stored, 2000)
 
     assert len(bounded) <= 2000
-    rendered = render_failure(bounded, _translator("en"), make_display_names("en"))
+    rendered = render_failure(bounded, make_translator("en"), make_display_names("en"))
     assert rendered is not None
     assert rendered != bounded
     assert "video_duration_invalid" not in rendered

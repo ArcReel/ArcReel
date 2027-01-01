@@ -144,7 +144,7 @@ async def test_concurrent_access_is_thread_safe_and_creates_once(
 
     cfg = _config()
 
-    # 1. Cold-cache simultaneous thread contention via Barrier.
+    # Cold-cache simultaneous thread contention via Barrier.
     barrier = threading.Barrier(8)
 
     def _fetch_sdk() -> Any:
@@ -157,7 +157,6 @@ async def test_concurrent_access_is_thread_safe_and_creates_once(
     assert len(spy_session_client) == 1
     assert all(sdk is spy_session_client[0] for sdk in thread_sdks)
 
-    # 2. Async Semaphore(4) batch get_bytes across 20 fresh ObjectStorageClient instances.
     sem = asyncio.Semaphore(4)
 
     async def _one_get(i: int) -> bytes:

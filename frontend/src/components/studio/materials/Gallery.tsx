@@ -31,6 +31,8 @@ import { errMsg } from "@/utils/async";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { LibraryHeader } from "../shared/LibraryHeader";
 import { StudioSelect } from "../shared/StudioSelect";
+import { galleryColumns, masonry, skeletonTiles } from "./gallery-layout";
+import { durationLabel } from "../shared/duration-label";
 import "./materials.css";
 
 const icons = { image: Image, video: Film, audio: Music };
@@ -45,8 +47,6 @@ function waveform(seed: string) {
     return Math.round(5 + envelope * (14 + (34 * state) / 2 ** 32));
   });
 }
-
-const skeletonRatios = [16 / 9, 3 / 4, 1, 4 / 3, 9 / 16, 4 / 3, 16 / 9, 1, 3 / 4, 16 / 9, 1, 4 / 3];
 
 type Tile = { ratio: number } & (
   | { item: LibraryItem }
@@ -67,26 +67,6 @@ function generatingTile(task: TaskItem): Tile {
   };
 }
 
-// All tiles share a grid row so changing columns never reparents a keyed preview.
-// Percentage margins resolve against column width. Audio and gaps use fixed rems.
-function masonry(tiles: Tile[], count: number) {
-  const columns = Array.from({ length: count }, (_, i) => ({ index: i + 1, height: 0, relative: 0, fixed: 0 }));
-  return tiles.map((tile) => {
-    const column = columns.reduce((a, b) => (a.height <= b.height ? a : b));
-    const style = {
-      gridColumn: column.index,
-      gridRow: 1,
-      marginTop: `calc(${column.relative * 100}% + ${column.fixed}rem)`,
-      aspectRatio: tile.ratio || undefined,
-    };
-    column.height += tile.ratio ? 1 / tile.ratio : 0.68;
-    if (tile.ratio) column.relative += 1 / tile.ratio;
-    else column.fixed += 11; // h-44 waveform
-    column.fixed += 0.875; // gap-3.5
-    return { tile, style };
-  });
-}
-
 function useGalleryColumns() {
   const grid = useRef<HTMLDivElement>(null);
   const [count, setCount] = useState(4);
@@ -94,7 +74,7 @@ function useGalleryColumns() {
     const node = grid.current;
     if (!node) return;
     function measure(width: number) {
-      if (width > 0) setCount(width >= 1280 ? 5 : width >= 980 ? 4 : width >= 680 ? 3 : width >= 420 ? 2 : 1);
+      if (width > 0) setCount(galleryColumns(width));
     }
     measure(node.clientWidth);
     if (typeof ResizeObserver === "undefined") return;
@@ -103,11 +83,6 @@ function useGalleryColumns() {
     return () => observer.disconnect();
   }, []);
   return { grid, count };
-}
-
-export function durationLabel(seconds: number) {
-  const total = Math.round(seconds);
-  return Math.floor(total / 60) + ":" + String(total % 60).padStart(2, "0");
 }
 
 const decodedMediaUrls = new Set<string>();
@@ -235,6 +210,7 @@ export function Gallery({
   types = ["image", "video", "audio"],
   revision,
   children,
+  renderPreview,
   toolbar,
   selection,
   leading,
@@ -251,7 +227,8 @@ export function Gallery({
   leading?: ReactNode;
   onUpload?: () => void;
   picker?: boolean;
-  children: (item: LibraryItem, items: LibraryItem[], preview: ReactNode) => ReactNode;
+  children: (item: LibraryItem, preview: ReactNode) => ReactNode;
+  renderPreview?: (items: LibraryItem[]) => ReactNode;
 }) {
   const { t } = useTranslation("dashboard");
   const [q, search] = useState("");
@@ -370,6 +347,7 @@ export function Gallery({
   }
   const tiles: Tile[] = [];
   for (const task of pending.values()) {
+    if (favorite || (origin && origin !== "generated")) continue;
     if (media && task.task_type !== "free_" + media) continue;
     if (
       task.candidate_group_id &&
@@ -381,7 +359,7 @@ export function Gallery({
     ) continue;
     tiles.push(generatingTile(task));
   }
-  if (!current) skeletonRatios.forEach((ratio, skeleton) => tiles.push({ ratio, skeleton }));
+  if (!current) tiles.push(...skeletonTiles);
   for (const item of items) {
     const ratio = "width" in item && item.width && item.height ? item.width / item.height : 1;
     tiles.push({ item, ratio: item.media_type === "audio" ? 0 : ratio });
@@ -573,7 +551,7 @@ export function Gallery({
                 data-audio={item.media_type === "audio" || undefined}
                 className="mat-tile relative w-full overflow-hidden rounded-2xl bg-muted/75 text-sm dark:bg-white/[0.05]"
               >
-                {children(item, items, <MediaPreview project={project} item={item} />)}
+                {children(item, <MediaPreview project={project} item={item} />)}
               </article>
             );
           })}
@@ -589,6 +567,7 @@ export function Gallery({
           </Button>
         )}
       </div>
+      {current && renderPreview?.(current.items)}
     </>
   );
 }

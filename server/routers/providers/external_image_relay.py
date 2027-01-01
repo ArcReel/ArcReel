@@ -7,7 +7,7 @@
 - ``GET /api/v1/external-image-relay/ping`` 仅响应本进程发起的一次性可达性探测 challenge，平时返回 404。
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.db import get_async_session
@@ -38,8 +38,9 @@ async def ping_external_image_relay(
     }
 
 
-@router.get("/{filename}", include_in_schema=False)
+@router.api_route("/{filename}", methods=["GET", "HEAD"], include_in_schema=False)
 async def get_external_image_relay_file(
+    request: Request,
     filename: str,
     token: str | None = Query(default=None, max_length=256),
     session: AsyncSession = Depends(get_async_session),
@@ -54,32 +55,7 @@ async def get_external_image_relay_file(
     if status != "ok" or payload is None:
         raise HTTPException(status_code=403, detail="Forbidden")
     return Response(
-        content=payload.data,
-        media_type=payload.content_type,
-        headers={
-            **_SECURITY_HEADERS,
-            "Content-Length": str(payload.size_bytes),
-        },
-    )
-
-
-@router.head("/{filename}", include_in_schema=False)
-async def head_external_image_relay_file(
-    filename: str,
-    token: str | None = Query(default=None, max_length=256),
-    session: AsyncSession = Depends(get_async_session),
-) -> Response:
-    """支持外部供应商在拉取前做 HEAD 探查，执行与 GET 完全一致的鉴权与完整性校验。"""
-    status, payload = await verify_and_read_public_relay(
-        session,
-        filename=filename,
-        token=token,
-        data_root=get_project_manager().data_root,
-    )
-    if status != "ok" or payload is None:
-        raise HTTPException(status_code=403, detail="Forbidden")
-    return Response(
-        content=b"",
+        content=b"" if request.method == "HEAD" else payload.data,
         media_type=payload.content_type,
         headers={
             **_SECURITY_HEADERS,

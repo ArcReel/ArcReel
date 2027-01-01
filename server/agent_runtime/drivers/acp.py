@@ -50,9 +50,7 @@ from server.agent_runtime.driver import (
     EngineCapabilities,
     EngineCLINotFoundError,
     EngineConnectionError,
-    EngineError,
     EngineInputNotSentError,
-    EngineProcessError,
     EngineSessionSpec,
     InputReceipt,
     OAuthLoginStart,
@@ -64,7 +62,9 @@ from server.agent_runtime.drivers.base import (
     OAuthLoginProcess,
     SubprocessSessionHandleBase,
     cancel_and_drain_tasks,
+    cli_token_count,
     fail_pending_futures,
+    has_unresolved_http_config,
     iter_json_object_lines,
     probe_cli_version,
     shutdown_subprocess,
@@ -72,7 +72,6 @@ from server.agent_runtime.drivers.base import (
     terminate_subprocess,
 )
 from server.agent_runtime.message_serialization import utc_now_iso
-from server.agent_runtime.oauth_callback import has_loopback_callback
 from server.agent_runtime.process_env import build_agent_cli_env
 from server.agent_runtime.skill_discovery import record_commands
 from server.agent_runtime.slash_commands import is_non_steerable_command, translate_skill_command
@@ -92,7 +91,6 @@ _RPC_CONTROL_TIMEOUT_S = 30.0
 _CANCEL_REPLY_TIMEOUT_S = 1.0
 _PROBE_TIMEOUT_S = 15.0
 _ANTIGRAVITY_FAST_PROBE_TIMEOUT_S = 5.0
-_URL_RE = re.compile(r"https://[^\s\"'<>]+")
 _ANTIGRAVITY_BINARY_STEMS = frozenset({"agy", "antigravity"})
 ACP_BASE_CAPABILITIES = EngineCapabilities(
     engine_kind="acp",
@@ -179,6 +177,26 @@ def _extract_dict(mapping: Mapping[str, Any], *keys: str) -> dict[str, Any]:
         if isinstance(val, dict):
             return val
     return {}
+
+
+def _require_session_id(result: Mapping[str, Any], method: str) -> str:
+    sid = result.get("sessionId")
+    if not isinstance(sid, str) or not sid.strip():
+        raise EngineConnectionError(f"ACP {method} response missing sessionId")
+    return sid.strip()
+
+
+def _reported_model(result: Mapping[str, Any], features: AcpNegotiatedFeatures) -> str | None:
+    models = _extract_dict(result, "models")
+    current = models.get("currentModelId") or models.get("current_model_id")
+    if isinstance(current, str) and current.strip():
+        return current.strip()
+    if features.model_config_id:
+        for option in features.config_options:
+            current = option.get("currentValue")
+            if option.get("id") == features.model_config_id and isinstance(current, str) and current.strip():
+                return current.strip()
+    return None
 
 
 def _extract_bool(mapping: Mapping[str, Any], *keys: str) -> bool | None:
@@ -287,8 +305,8 @@ def negotiate_acp_capabilities(
     meta = _extract_dict(agent_caps, "_meta")
     agent_info = _extract_dict(init_result, "agentInfo", "agent_info")
 
-    supports_http_mcp = bool(mcp_caps.get("http") is True)
-    supports_load_session = bool(
+    supports_http_mcp = mcp_caps.get("http") is True
+    supports_load_session = (
         agent_caps.get("loadSession") is True
         or agent_caps.get("load_session") is True
         or isinstance(session_caps.get("load"), dict)
@@ -509,8 +527,7 @@ def build_acp_mcp_servers(
             if not supports_http_mcp:
                 logger.warning("Skipping HTTP MCP server %s because ACP agent only supports stdio MCP", srv.name)
                 continue
-            if any("${" in value for value in (srv.url, *srv.headers, *srv.headers.values())):
-                logger.warning("Skipping MCP server %s with unresolved HTTP configuration", srv.name)
+            if has_unresolved_http_config(srv, logger):
                 continue
             servers.append(
                 {
@@ -711,9 +728,8 @@ def _normalize_usage_dict(raw: Any) -> dict[str, int] | None:
 
     def _int_val(*keys: str) -> int:
         for key in keys:
-            val = raw.get(key)
-            if isinstance(val, int | float) and not isinstance(val, bool) and val >= 0:
-                return int(val)
+            if (count := cli_token_count(raw.get(key))) is not None:
+                return count
         return 0
 
     inp = _int_val("input_tokens", "inputTokens", "prompt_tokens", "promptTokens")
@@ -931,13 +947,6 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                 prompt = prompt.replace(static, "")
         return prompt.strip()
 
-    async def start(self) -> None:
-        try:
-            await self._start()
-        except BaseException:
-            await self.close()
-            raise
-
     async def _start(self) -> None:
         executable, literal_args, is_antigravity = await run_sync_transaction(
             _resolve_acp_launch_argv,
@@ -950,6 +959,11 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         def build_env() -> dict[str, str]:
             env = build_agent_cli_env()
             env.update(self._spec.env_overrides)
+            # ACP agents can pass their entire environment to stdio MCP children.
+            if self._spec.role != "probe" and any(
+                srv.enabled and srv.transport == "stdio" for srv in self._spec.mcp_servers
+            ):
+                env.pop("SSH_AUTH_SOCK", None)
             if is_antigravity and self._spec.connection and (self._spec.connection.state_dir or "").strip():
                 env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
             env["PWD"] = str(self._spec.project_cwd)
@@ -995,10 +1009,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                 fork_params,
                 timeout_s=_RPC_INIT_TIMEOUT_S,
             )
-            sid = session_result.get("sessionId")
-            if not isinstance(sid, str) or not sid.strip():
-                raise EngineConnectionError("ACP session/fork response missing sessionId")
-            self._engine_thread_id = sid.strip()
+            self._engine_thread_id = _require_session_id(session_result, "session/fork")
         elif self._spec.resume_thread_id:
             if not self._capabilities.supports_cold_resume:
                 raise CapabilityUnsupportedError("cold_resume", engine_kind="acp")
@@ -1034,10 +1045,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                 new_params,
                 timeout_s=_RPC_INIT_TIMEOUT_S,
             )
-            sid = session_result.get("sessionId")
-            if not isinstance(sid, str) or not sid.strip():
-                raise EngineConnectionError("ACP session/new response missing sessionId")
-            self._engine_thread_id = sid.strip()
+            self._engine_thread_id = _require_session_id(session_result, "session/new")
 
         self._capabilities, self._features = negotiate_acp_capabilities(init_result, session_result)
         if self._is_antigravity:
@@ -1052,9 +1060,11 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         if acct_ref is not None:
             self._account_ref = acct_ref
 
-        if self._spec.model and self._spec.model.strip() and self._capabilities.supports_hot_model_switch:
+        if self._capabilities.supports_hot_model_switch:
+            # Only a successful switch supersedes the agent's reported model.
+            self._active_model = _reported_model(session_result, self._features)
             with contextlib.suppress(_AcpJsonRpcError):
-                await self.set_model(self._spec.model.strip())
+                await self.set_model(self._spec.model)
 
         effort = self._spec.reasoning_effort
         levels = self.capabilities.native_reasoning_efforts
@@ -1119,20 +1129,11 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
 
                 if frame.get("method") == "session/update":
                     self._handle_session_update(frame.get("params"))
-        except asyncio.CancelledError:
-            raise
         except Exception as exc:
             fail_pending_futures(self._pending_rpc, exc)
             self._event_queue.put_nowait(exc)
         finally:
-            rc = await proc.wait()
-            if rc not in (0, None) and not self._closed:
-                err = EngineProcessError(f"ACP agent exited with code {rc}", exit_code=rc)
-                fail_pending_futures(self._pending_rpc, err)
-                self._event_queue.put_nowait(err)
-            elif not self._closed:
-                fail_pending_futures(self._pending_rpc, EngineConnectionError("ACP agent closed stdout"))
-            self._event_queue.put_nowait(None)
+            self._finish_stdout(self._pending_rpc, await proc.wait(), label="ACP agent")
 
     def _forget_incoming(self, key: str, _task: asyncio.Task[None]) -> None:
         self._incoming_tasks.pop(key, None)
@@ -1180,13 +1181,13 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                 return
             await self._send_rpc_error(req_id, -32601, f"Method not supported by ArcReel ACP client: {method}")
         except asyncio.CancelledError:
-            with contextlib.suppress(EngineError, OSError, TimeoutError, RuntimeError):
+            with contextlib.suppress(OSError, RuntimeError):
                 if method == "session/request_permission":
                     async with asyncio.timeout(_CANCEL_REPLY_TIMEOUT_S):
                         await self._send_rpc_result(req_id, {"outcome": {"outcome": "cancelled"}})
             raise
         except Exception as exc:
-            with contextlib.suppress(EngineError, OSError, TimeoutError, RuntimeError):
+            with contextlib.suppress(OSError, RuntimeError):
                 await self._send_rpc_error(req_id, -32000, redact_diagnostic_text(exc))
 
     async def _handle_permission_request(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -1289,70 +1290,18 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
 
         if kind in ("agent_message_chunk", "agent_thought_chunk", "tool_call"):
             self._confirm_prompt(turn)
-        if kind == "agent_message_chunk":
+        if kind in ("agent_message_chunk", "agent_thought_chunk"):
             chunk = _extract_chunk_text(update)
             if not chunk:
                 return
             self._flush_pending_mcp_calls(turn)
             self._ensure_stream_started(turn)
-            if not turn.blocks or turn.blocks[-1].get("type") != "text":
-                idx = len(turn.blocks)
-                turn.blocks.append({"type": "text", "text": ""})
-                self._event_queue.put_nowait(
-                    {
-                        "type": "stream_event",
-                        "event": {
-                            "type": "content_block_start",
-                            "index": idx,
-                            "content_block": {"type": "text", "text": ""},
-                        },
-                    }
-                )
-            idx = len(turn.blocks) - 1
-            turn.blocks[idx]["text"] = f"{turn.blocks[idx].get('text', '')}{chunk}"
-            self._event_queue.put_nowait(
-                {
-                    "type": "stream_event",
-                    "event": {
-                        "type": "content_block_delta",
-                        "index": idx,
-                        "delta": {"type": "text_delta", "text": chunk},
-                    },
-                }
-            )
-            return
-
-        if kind == "agent_thought_chunk":
-            chunk = _extract_chunk_text(update)
-            if not chunk:
-                return
-            self._flush_pending_mcp_calls(turn)
-            self._ensure_stream_started(turn)
-            if not turn.blocks or turn.blocks[-1].get("type") != "thinking":
-                idx = len(turn.blocks)
-                turn.blocks.append({"type": "thinking", "thinking": ""})
-                self._event_queue.put_nowait(
-                    {
-                        "type": "stream_event",
-                        "event": {
-                            "type": "content_block_start",
-                            "index": idx,
-                            "content_block": {"type": "thinking", "thinking": ""},
-                        },
-                    }
-                )
-            idx = len(turn.blocks) - 1
-            turn.blocks[idx]["thinking"] = f"{turn.blocks[idx].get('thinking', '')}{chunk}"
-            self._event_queue.put_nowait(
-                {
-                    "type": "stream_event",
-                    "event": {
-                        "type": "content_block_delta",
-                        "index": idx,
-                        "delta": {"type": "thinking_delta", "thinking": chunk},
-                    },
-                }
-            )
+            block_type = "text" if kind == "agent_message_chunk" else "thinking"
+            if not turn.blocks or turn.blocks[-1].get("type") != block_type:
+                self._emit_content_block_start(len(turn.blocks), block_type)
+                turn.blocks.append({"type": block_type, block_type: ""})
+            turn.blocks[-1][block_type] += chunk
+            self._emit_content_block_delta(len(turn.blocks) - 1, block_type, chunk)
             return
 
         if kind in {"tool_call", "tool_call_update"}:
@@ -1428,14 +1377,10 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             (update.get(k) for k in ("size", "contextSize", "context_size", "maxTokens", "max_tokens") if k in update),
             None,
         )
-        if not isinstance(raw_used, int | float) or isinstance(raw_used, bool) or raw_used < 0:
+        used = cli_token_count(raw_used)
+        if used is None:
             return
-        used = int(raw_used)
-        max_tokens = (
-            int(raw_size)
-            if isinstance(raw_size, int | float) and not isinstance(raw_size, bool) and raw_size > 0
-            else None
-        )
+        max_tokens = cli_token_count(raw_size) or None
         percentage = round((used / max_tokens) * 100.0, 1) if max_tokens else None
         self._context_usage = {
             "totalTokens": used,
@@ -1528,14 +1473,16 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
 
             resp_usage = _normalize_usage_dict(resp.get("usage") or _extract_dict(resp, "_meta").get("usage"))
             final_usage = resp_usage or turn.usage
-            if not turn.blocks and isinstance(resp.get("output"), str) and resp["output"].strip():
-                turn.blocks.append({"type": "text", "text": resp["output"].strip()})
-
             final_text = "\n".join(
                 str(block.get("text") or "")
                 for block in turn.blocks
                 if block.get("type") == "text" and block.get("text")
             ).strip()
+
+            output = resp.get("output")
+            if not final_text and isinstance(output, str) and output.strip():
+                final_text = output.strip()
+                turn.blocks.append({"type": "text", "text": final_text})
 
             if turn.blocks:
                 assistant_frame: dict[str, Any] = {
@@ -1551,25 +1498,16 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                 self._event_queue.put_nowait(assistant_frame)
 
             stop_reason = str(resp.get("stopReason") or resp.get("stop_reason") or "end_turn").lower()
+            result_frame: dict[str, Any] = {
+                "type": "result",
+                "subtype": "success",
+                "is_error": False,
+                "result": final_text,
+                "session_id": self._engine_thread_id,
+                "timestamp": utc_now_iso(),
+            }
             if stop_reason == "cancelled":
-                result_frame: dict[str, Any] = {
-                    "type": "result",
-                    "subtype": "interrupted",
-                    "session_status": "interrupted",
-                    "is_error": False,
-                    "result": final_text,
-                    "session_id": self._engine_thread_id,
-                    "timestamp": utc_now_iso(),
-                }
-            else:
-                result_frame = {
-                    "type": "result",
-                    "subtype": "success",
-                    "is_error": False,
-                    "result": final_text,
-                    "session_id": self._engine_thread_id,
-                    "timestamp": utc_now_iso(),
-                }
+                result_frame.update(subtype="interrupted", session_status="interrupted")
             if final_usage is not None:
                 result_frame["model_usage"] = {
                     model_name: {
@@ -1724,8 +1662,11 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         await self._run_close_once(_do_close)
 
 
-class AcpEngineDriver(OAuthDriverBase[OAuthLoginProcess]):
+class AcpEngineDriver(OAuthDriverBase):
     """Shared ``AgentEngineDriver`` for Antigravity and custom local ACP agents."""
+
+    _oauth_verifying_message = "Authorization submitted; waiting for Antigravity confirmation."
+    _oauth_verify_timeout = 15.0
 
     def __init__(
         self,
@@ -1880,6 +1821,7 @@ class AcpEngineDriver(OAuthDriverBase[OAuthLoginProcess]):
 
                 raw_session_res = new_frame.get("result")
                 session_result: dict[str, Any] = raw_session_res if isinstance(raw_session_res, dict) else {}
+                _require_session_id(session_result, "session/new")
                 _, post_features = negotiate_acp_capabilities(init_result, session_result)
                 if is_ag:
                     _cache_antigravity_models(post_features)
@@ -1900,7 +1842,7 @@ class AcpEngineDriver(OAuthDriverBase[OAuthLoginProcess]):
                     state_dir=state_dir,
                     available_models=list(post_features.available_models),
                 )
-            except (OSError, TimeoutError, ValueError, RuntimeError, EngineError) as exc:
+            except (OSError, ValueError, RuntimeError) as exc:
                 logger.debug("ACP auth probe failed for %s: %s", resolved_exe, exc)
                 unchecked = is_ag and isinstance(exc, TimeoutError)
                 return EngineAuthProbe(
@@ -1926,19 +1868,10 @@ class AcpEngineDriver(OAuthDriverBase[OAuthLoginProcess]):
         timeout_s: float,
     ) -> dict[str, Any]:
         async with asyncio.timeout(timeout_s):
-            while True:
-                raw = await stdout.readline()
-                if not raw:
-                    raise EngineConnectionError("ACP process closed stdout during probe")
-                line = raw.decode("utf-8", errors="replace").strip()
-                if not line.startswith("{"):
-                    continue
-                try:
-                    frame = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(frame, dict) and frame.get("id") == target_id:
+            async for frame in iter_json_object_lines(stdout, logger=logger, label="ACP probe"):
+                if frame.get("id") == target_id:
                     return frame
+            raise EngineConnectionError("ACP process closed stdout during probe")
 
     async def start_oauth_login(
         self,
@@ -1989,24 +1922,7 @@ class AcpEngineDriver(OAuthDriverBase[OAuthLoginProcess]):
 
         async def _monitor() -> None:
             async with self._monitor_login(state, url_ready):
-                assert proc.stdout is not None
-                while True:
-                    raw = await proc.stdout.readline()
-                    if not raw:
-                        break
-                    text = raw.decode("utf-8", errors="replace").strip()
-                    if text:
-                        match = _URL_RE.search(text)
-                        if match and state.authorize_url is None:
-                            state.authorize_url = match.group(0).rstrip(").,]")
-                            if mode == "browser":
-                                state.interaction_kind = "browser_only"
-                            elif has_loopback_callback(state.authorize_url):
-                                state.interaction_kind = "paste_callback_url"
-                            else:
-                                state.interaction_kind = "paste_code"
-                            url_ready.set()
-                rc = await proc.wait()
+                rc = await self._read_login_output(state, url_ready)
                 if rc != 0:
                     state.status = "failed"
                     state.error = f"Antigravity login exited with code {rc}"
@@ -2030,19 +1946,9 @@ class AcpEngineDriver(OAuthDriverBase[OAuthLoginProcess]):
             await asyncio.wait_for(url_ready.wait(), timeout=5.0)
         return self._to_oauth_response(state)
 
-    async def complete_oauth_callback(
-        self,
-        login_id: str,
-        *,
-        callback_url: str | None = None,
-        code: str | None = None,
-    ) -> OAuthLoginStart:
-        state = self._oauth_logins.get(login_id)
-        if state is None:
-            raise KeyError(f"oauth login session not found: {login_id}")
-        if state.status not in ("pending", "verifying"):
-            return self._to_oauth_response(state)
-
+    async def _submit_oauth_callback(
+        self, state: OAuthLoginProcess, *, callback_url: str | None, code: str | None
+    ) -> None:
         submission = (callback_url or "").strip() or (code or "").strip()
         if not submission:
             raise EngineConnectionError("either callback_url or code is required")
@@ -2052,14 +1958,6 @@ class AcpEngineDriver(OAuthDriverBase[OAuthLoginProcess]):
             raise EngineConnectionError("Antigravity login process is no longer accepting input")
         proc.stdin.write((submission + "\n").encode("utf-8"))
         await proc.stdin.drain()
-
-        if state.status == "pending":
-            state.status = "verifying"
-            state.status_message = "Authorization submitted; waiting for Antigravity confirmation."
-        if state.reader_task is not None:
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(asyncio.shield(state.reader_task), timeout=15.0)
-        return await self.poll_oauth_login(login_id)
 
     async def get_account_limits(
         self,

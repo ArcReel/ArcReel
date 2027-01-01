@@ -1,4 +1,4 @@
-"""Tests for GenerationRequest draft/video_upgrades validation, mixed batch preflight, and MCP risk declarations."""
+"""Tests for GenerationRequest draft/video_upgrades validation and mixed batch preflight."""
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,6 +17,7 @@ from lib.artifacts.video_draft import (
     build_draft_stage_metadata,
     build_upgraded_stage_metadata,
     credential_fingerprint,
+    format_iso_utc,
 )
 from lib.project.project_manager import ProjectManager
 from server.services.admission.cost_estimation import VideoRequestQuote
@@ -26,7 +27,7 @@ from server.services.media.generation import GenerationRequest, estimate_generat
 from server.services.runtime import CallerContext, ProjectScope, ToolRequest
 
 
-def _make_project(tmp_path: Path) -> tuple[ProjectManager, Path]:
+def _make_project(tmp_path: Path) -> ProjectManager:
     pm = ProjectManager(data_root=tmp_path)
     project_path = tmp_path / "projects" / "demo"
     (project_path / "scripts").mkdir(parents=True)
@@ -45,18 +46,15 @@ def _make_project(tmp_path: Path) -> tuple[ProjectManager, Path]:
     vm = VersionManager(project_path)
     now = datetime.now(UTC)
 
-    for shot_id, draft_id, expires_at in (
-        ("E1S01", "d-valid", now + timedelta(days=10)),
-        ("E1S02", "d-expired", now - timedelta(hours=1)),
-        ("E1S03", "d-valid", now + timedelta(days=10)),
-    ):
-        video_file = project_path / "videos" / f"{shot_id}.mp4"
-        video_file.write_bytes(f"draft-{shot_id}".encode())
+    def add_draft(scene: int, draft_id: str, expires_at: datetime) -> Path:
+        unit_id = f"E1S{scene:02d}"
+        video = project_path / "videos" / f"{unit_id}.mp4"
+        video.write_bytes(f"draft-{scene}".encode())
         stage = build_draft_stage_metadata(
             draft_output=ProviderDraftOutput(
                 provider_draft_id=draft_id,
                 draft_resolution="480p",
-                expires_at=expires_at.replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+                expires_at=format_iso_utc(expires_at),
                 expires_at_source="provider",
             ),
             provider_id="kling",
@@ -70,10 +68,13 @@ def _make_project(tmp_path: Path) -> tuple[ProjectManager, Path]:
             generate_audio=True,
         )
         vm.add_version(
-            "videos", shot_id, "draft prompt", video_file, **{VIDEO_STAGE_METADATA_KEY: stage.model_dump(mode="json")}
+            "videos", unit_id, f"p{scene}", video, **{VIDEO_STAGE_METADATA_KEY: stage.model_dump(mode="json")}
         )
+        return video
 
-    v_file_3 = project_path / "videos" / "E1S03.mp4"
+    add_draft(1, "d-valid", now + timedelta(days=10))
+    add_draft(2, "d-expired", now - timedelta(hours=1))
+    v_file_3 = add_draft(3, "d-valid", now + timedelta(days=10))
     v_file_3.write_bytes(b"final-3")
     hd_stage = build_upgraded_stage_metadata(
         source_version=1,
@@ -83,7 +84,7 @@ def _make_project(tmp_path: Path) -> tuple[ProjectManager, Path]:
     )
     vm.add_version("videos", "E1S03", "p3", v_file_3, **{VIDEO_STAGE_METADATA_KEY: hd_stage.model_dump(mode="json")})
 
-    return pm, project_path
+    return pm
 
 
 def test_generation_request_draft_and_video_upgrades_validation() -> None:
@@ -108,7 +109,7 @@ def test_generation_request_draft_and_video_upgrades_validation() -> None:
 
 
 def test_episode_shot_status_exposes_draft_role_and_status(tmp_path: Path) -> None:
-    pm, _ = _make_project(tmp_path)
+    pm = _make_project(tmp_path)
     status = episode_shot_status(pm, "demo", 1)
     assert status is not None
     shots = status["shots"]
@@ -123,7 +124,7 @@ def test_episode_shot_status_exposes_draft_role_and_status(tmp_path: Path) -> No
 
 @pytest.mark.asyncio
 async def test_video_upgrades_mixed_batch_estimate_and_submit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    pm, _ = _make_project(tmp_path)
+    pm = _make_project(tmp_path)
     binding = DraftUpgradeBinding(
         provider_id="kling",
         endpoint_key="kling-video-model-path",
@@ -139,6 +140,13 @@ async def test_video_upgrades_mixed_batch_estimate_and_submit(tmp_path: Path, mo
     scope = ProjectScope(project_name="demo", data_root=tmp_path)
     caller = CallerContext(source="webui", user_id="default")
 
+    async def estimate(**options: object):
+        args = GenerationRequest.model_validate({"target": "video_upgrades", "episode_id": 1, **options})
+        outcome = await estimate_generation(ToolRequest(args), scope, caller, fake_services)
+        assert outcome.problem is None
+        assert isinstance(outcome.value, dict)
+        return outcome.value
+
     monkeypatch.setattr(video_upgrades, "resolve_draft_binding_for_ref", AsyncMock(return_value=binding))
     quote = AsyncMock(
         return_value=VideoRequestQuote(
@@ -150,63 +158,26 @@ async def test_video_upgrades_mixed_batch_estimate_and_submit(tmp_path: Path, mo
         )
     )
     monkeypatch.setattr(video_upgrades, "quote_video_upgrade", quote)
-    outcome = await estimate_generation(
-        ToolRequest(GenerationRequest.model_validate({"target": "video_upgrades", "episode_id": 1})),
-        scope,
-        caller,
-        fake_services,
-    )
-    assert outcome.problem is None
-    assert isinstance(outcome.value, dict)
-    assert [t["unit_id"] for t in outcome.value["targets"]] == ["E1S01"]
-    assert outcome.value["estimated_cost"] == {"CNY": 7.5}
-    assert outcome.value["unpriced_count"] == 0
-    skipped_by_unit = {s["unit_id"]: s["reason"] for s in outcome.value["skipped"]}
+
+    batch = await estimate()
+    assert [t["unit_id"] for t in batch["targets"]] == ["E1S01"]
+    assert batch["estimated_cost"] == {"CNY": 7.5}
+    assert batch["unpriced_count"] == 0
+    skipped_by_unit = {s["unit_id"]: s["reason"] for s in batch["skipped"]}
     assert skipped_by_unit == {
         "E1S02": "draft_expired",
         "E1S03": "already_final",
         "E1S04": "no_video",
     }
 
-    # Explicit source_version pointing to E1S03 v1 (already upgraded): skipped unless force=True
-    outcome_reused = await estimate_generation(
-        ToolRequest(
-            GenerationRequest.model_validate(
-                {
-                    "target": "video_upgrades",
-                    "episode_id": 1,
-                    "unit_ids": ["E1S03"],
-                    "source_versions": {"E1S03": 1},
-                }
-            )
-        ),
-        scope,
-        caller,
-        fake_services,
-    )
-    assert isinstance(outcome_reused.value, dict)
-    assert outcome_reused.value["targets"] == []
-    assert outcome_reused.value["skipped"] == [{"unit_id": "E1S03", "reason": "already_upgraded"}]
+    source = {"unit_ids": ["E1S03"], "source_versions": {"E1S03": 1}}
+    reused = await estimate(**source)
+    assert reused["targets"] == []
+    assert reused["skipped"] == [{"unit_id": "E1S03", "reason": "already_upgraded"}]
 
-    outcome_forced = await estimate_generation(
-        ToolRequest(
-            GenerationRequest.model_validate(
-                {
-                    "target": "video_upgrades",
-                    "episode_id": 1,
-                    "unit_ids": ["E1S03"],
-                    "source_versions": {"E1S03": 1},
-                    "force": True,
-                }
-            )
-        ),
-        scope,
-        caller,
-        fake_services,
-    )
-    assert isinstance(outcome_forced.value, dict)
-    assert [t["unit_id"] for t in outcome_forced.value["targets"]] == ["E1S03"]
-    assert outcome_forced.value["targets"][0]["kind"] == "redo"
+    forced = await estimate(**source, force=True)
+    assert [t["unit_id"] for t in forced["targets"]] == ["E1S03"]
+    assert forced["targets"][0]["kind"] == "redo"
 
     quote.return_value = VideoRequestQuote(
         amount=None,
@@ -216,17 +187,9 @@ async def test_video_upgrades_mixed_batch_estimate_and_submit(tmp_path: Path, mo
         request_duration_seconds=5,
         unpriced_reason="missing_rate",
     )
-    unpriced_out = await estimate_generation(
-        ToolRequest(
-            GenerationRequest.model_validate({"target": "video_upgrades", "episode_id": 1, "unit_ids": ["E1S01"]})
-        ),
-        scope,
-        caller,
-        fake_services,
-    )
-    assert isinstance(unpriced_out.value, dict)
-    assert unpriced_out.value["estimated_cost"] is None
-    assert unpriced_out.value["unpriced_count"] == 1
+    unpriced = await estimate(unit_ids=["E1S01"])
+    assert unpriced["estimated_cost"] is None
+    assert unpriced["unpriced_count"] == 1
 
     # Submit forwards exact draft_upgrade TaskSpec into submit_media_generation
     fake_batch = SimpleNamespace(batch_id="batch-up-1")

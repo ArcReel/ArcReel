@@ -111,12 +111,15 @@ def redact_url_credentials(value: str) -> str:
     return _SIGNED_QUERY_RE.sub(lambda match: f"{match.group(1)}{_MASKED}", cleaned)
 
 
-def redact_bearer_and_session_tokens(value: str) -> str:
-    """遮蔽日志中的 Authorization/Bearer 请求头与会话级 MCP 令牌。"""
+def _redact_authorization(value: str) -> str:
     cleaned = _AUTH_LINE_RE.sub(lambda match: f"{match.group(1)}{_MASKED}", value)
     cleaned = _INLINE_AUTH_RE.sub(lambda match: f"{match.group(1)}{_MASKED}", cleaned)
-    cleaned = _BEARER_RE.sub(lambda match: f"{match.group(1)}{_MASKED}", cleaned)
-    return _SESSION_MCP_TOKEN_RE.sub(_MASKED, cleaned)
+    return _BEARER_RE.sub(lambda match: f"{match.group(1)}{_MASKED}", cleaned)
+
+
+def redact_bearer_and_session_tokens(value: str) -> str:
+    """遮蔽日志中的 Authorization/Bearer 请求头与会话级 MCP 令牌。"""
+    return _SESSION_MCP_TOKEN_RE.sub(_MASKED, _redact_authorization(value))
 
 
 def redact_diagnostic_text(value: object) -> str:
@@ -127,9 +130,7 @@ def redact_diagnostic_text(value: object) -> str:
         rendered = f"<unprintable {type(value).__module__}.{type(value).__name__}>"
     rendered = _PEM_PRIVATE_KEY_RE.sub(_MASKED, rendered)
     rendered = _COOKIE_LINE_RE.sub(lambda match: f"{match.group(1)}{_MASKED}", rendered)
-    rendered = _AUTH_LINE_RE.sub(lambda match: f"{match.group(1)}{_MASKED}", rendered)
-    rendered = _INLINE_AUTH_RE.sub(lambda match: f"{match.group(1)}{_MASKED}", rendered)
-    rendered = _BEARER_RE.sub(lambda match: f"{match.group(1)}{_MASKED}", rendered)
+    rendered = _redact_authorization(rendered)
     rendered = _DOUBLE_QUOTED_SECRET_RE.sub(lambda match: f"{match.group(1)}{_MASKED}{match.group(3)}", rendered)
     rendered = _SINGLE_QUOTED_SECRET_RE.sub(lambda match: f"{match.group(1)}{_MASKED}{match.group(3)}", rendered)
     rendered = _INLINE_SECRET_RE.sub(lambda match: f"{match.group(1)}{_MASKED}", rendered)
@@ -269,7 +270,7 @@ def _to_safe(obj: Any, key_hint: str | None = None) -> Any:
         except Exception:
             pass
 
-    if isinstance(obj, Sequence) and not isinstance(obj, str | bytes | bytearray):
+    if isinstance(obj, Sequence):
         items = list(obj)
         if len(items) > _LIST_TRUNCATE_AT:
             head = [_to_safe(x) for x in items[:_LIST_HEAD]]

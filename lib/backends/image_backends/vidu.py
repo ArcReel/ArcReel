@@ -4,28 +4,27 @@ Vidu 图片 API 仅有一个端点 ``/reference2image``：images 为空时为 T2
 图片编辑。调用通道两者都实现；各型号接不接受文生图（如 ``viduq1`` 只接受图生图）是模型事实，记在模型条目上。
 """
 
-import asyncio
 import logging
-from pathlib import Path
 from typing import ClassVar
 
 from lib.backends.backend_runtime import (
     poll_with_retry,
-    read_reference_images,
     should_retry_poll,
     submit_post,
     with_artifact_retry,
 )
-from lib.backends.external_image_inputs import UrlImageInputMixin, external_image_url_session
+from lib.backends.external_image_inputs import external_image_url_session
 from lib.backends.image_backends.base import (
     BOTH_IMAGE_CAPABILITIES,
     ImageCapability,
     ImageGenerationRequest,
     ImageGenerationResult,
     ImageRequestFacts,
+    StaticImageBackend,
     download_image_to_path,
     per_image_usage,
 )
+from lib.backends.image_backends.references import reference_values
 from lib.backends.providers import PROVIDER_VIDU
 from lib.backends.vidu_shared import (
     assert_vidu_body_size,
@@ -53,7 +52,7 @@ _ASPECT_RATIO_WHITELIST: dict[str, list[str]] = {
 }
 
 
-class ViduImageBackend(UrlImageInputMixin):
+class ViduImageBackend(StaticImageBackend):
     """Vidu 图片生成后端。"""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
@@ -78,13 +77,6 @@ class ViduImageBackend(UrlImageInputMixin):
     @property
     def model(self) -> str:
         return self._model
-
-    @property
-    def capabilities(self) -> set[ImageCapability]:
-        return set(self.CHANNEL_CAPABILITIES)
-
-    async def reference_image_limit(self) -> int | None:
-        return self.CHANNEL_REFERENCE_LIMIT
 
     @staticmethod
     def estimate_usage(facts: ImageRequestFacts) -> Usage:
@@ -125,18 +117,9 @@ class ViduImageBackend(UrlImageInputMixin):
 
         async with external_image_url_session(task_id=request.task_id) as url_session:
             if refs:
-                if self.image_input_uses_url("reference_images"):
-                    body["images"] = [await url_session.issue_url(Path(ref.path)) for ref in refs]
-                else:
-                    body["images"] = await asyncio.to_thread(
-                        lambda: [
-                            image.data_uri()
-                            for image in read_reference_images(
-                                (ref.path for ref in request.reference_images), self.model
-                            )
-                        ]
-                    )
-
+                body["images"] = await reference_values(
+                    refs, self.model, url_session if self.image_input_uses_url("reference_images") else None
+                )
             async with create_vidu_client(api_key=self._api_key, base_url=self._base_url) as client:
                 url_session.mark_submitting()
                 payload = await self._create_task(client, body)
@@ -146,7 +129,7 @@ class ViduImageBackend(UrlImageInputMixin):
                 logger.info("Vidu 图片任务已创建: task_id=%s credits=%s", task_id, credits)
 
                 final = await poll_with_retry(
-                    poll_fn=lambda: fetch_vidu_task(client, task_id),
+                    poll_fn=lambda: fetch_vidu_task(client, task_id, url_session=url_session),
                     is_done=is_vidu_done,
                     is_failed=vidu_failure_reason,
                     poll_interval=_POLL_INTERVAL_SECONDS,
@@ -157,7 +140,6 @@ class ViduImageBackend(UrlImageInputMixin):
                         "Vidu 图片生成中... state=%s elapsed=%ds", v.get("state"), int(elapsed)
                     ),
                 )
-                url_session.mark_settled()
                 url = extract_vidu_url(final)
                 final_credits = final.get("credits")
                 actual_credits = final_credits if final_credits is not None else credits

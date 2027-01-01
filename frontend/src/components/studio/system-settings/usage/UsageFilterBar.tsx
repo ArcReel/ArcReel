@@ -12,6 +12,7 @@ import type { UsageRecordsFilters, UsageTimeRange } from "@/stores/usage-records
 import { episodeItemRefLabel } from "@/utils/episode-display";
 import { episodeItemKind, isPositionedItemId } from "@/utils/episode-item";
 import { MEDIA_META, projectTitleResolver, providerLabelResolver, usageProjectLabel } from "./usage-record-format";
+import { scopeLabelKey } from "./usage-summary-values";
 
 interface UsageFilterBarProps {
   filters: UsageRecordsFilters;
@@ -89,12 +90,7 @@ export function UsageFilterBar({
   if (filters.project !== null) {
     chips.push({ key: "project", label: projectLabel(filters.project), clear: { project: null } });
   } else if (filters.scopeKind !== null) {
-    const label =
-      filters.scopeKind === "global"
-        ? t("usage_scope_global")
-        : filters.scopeKind === "endpoint_trial"
-          ? t("usage_purpose_endpoint_trial")
-          : t("usage_project_untitled");
+    const label = t(scopeLabelKey(filters.scopeKind));
     chips.push({ key: "scope", label, clear: { scopeKind: null } });
   }
   if (filters.provider) {

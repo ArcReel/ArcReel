@@ -17,7 +17,6 @@ from lib.generation.video_request_facts import (
     VideoRequestFacts,
 )
 from lib.project.project_manager import ProjectManager
-from server.services.tasks import generation_context
 from server.services.tasks.generation_context import (
     VideoLaneRequest,
     resolve_generation_context,
@@ -40,13 +39,6 @@ def project_env(monkeypatch, tmp_path: Path):
     (tmp_path / "projects" / "demo").mkdir(parents=True)
     use_project_manager(monkeypatch, pm)
     return pm
-
-
-@pytest.fixture(autouse=True)
-def clean_backend_cache():
-    """每个用例使用独立的 BackendCache 容器，隔离实例与每事件循环的 per-key 锁。"""
-    with generation_context.bind_backend_cache():
-        yield
 
 
 async def test_video_execution_reads_one_configuration_through_provider_submission(

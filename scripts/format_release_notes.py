@@ -329,13 +329,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--apply", action="store_true", help="Update the GitHub Release body when it changes")
     args = parser.parse_args(argv)
 
-    assets: list[ReleaseAsset] = []
-    if args.input_file is not None:
-        current_body = args.input_file.read_text(encoding="utf-8")
-    else:
-        current_body, remote_assets = _gh_release_view(args.tag, args.repo)
-        if args.fetch_assets:
-            assets = remote_assets
+    remote_body, remote_assets = (
+        _gh_release_view(args.tag, args.repo) if args.input_file is None or args.fetch_assets else ("", [])
+    )
+    current_body = args.input_file.read_text(encoding="utf-8") if args.input_file is not None else remote_body
+    assets = remote_assets if args.fetch_assets else []
 
     if args.assets_dir is not None:
         assets = load_assets_from_dir(args.assets_dir, tag=args.tag, repo=args.repo)

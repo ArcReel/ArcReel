@@ -358,7 +358,6 @@ class DataValidator:
         self,
         project: dict[str, Any],
         errors: list[ValidationMessage],
-        warnings: list[ValidationMessage],
     ) -> None:
         if "title" not in project:
             errors.append(_m("val_missing_field", field="title"))
@@ -434,7 +433,7 @@ class DataValidator:
                     continue
 
                 episode_num = episode.get("episode")
-                if not isinstance(episode_num, int) or isinstance(episode_num, bool):
+                if type(episode_num) is not int:
                     errors.append(_m("val_episode_missing_num_at", prefix=prefix))
                 if not isinstance(episode.get("title"), str):
                     errors.append(_m("val_episode_missing_title_at", prefix=prefix))
@@ -472,7 +471,7 @@ class DataValidator:
         characters = project.get("characters", {})
         if isinstance(characters, dict):
             char_spec = ASSET_SPECS["character"]
-            char_extra_fields = char_spec.extra_string_fields
+            char_extra_fields = (*char_spec.extra_string_fields, "voice_updated_at")
             for char_name, char_data in characters.items():
                 if not isinstance(char_data, dict):
                     errors.append(_m("val_asset_format_object", asset_type=_asset("character"), name=char_name))
@@ -490,7 +489,11 @@ class DataValidator:
                                 actual=type(val).__name__,
                             )
                         )
-                    elif field_name == "voice_notice_dismissed_at" and val and not _is_parseable_iso_timestamp(val):
+                    elif (
+                        field_name in {"voice_notice_dismissed_at", "voice_updated_at"}
+                        and val
+                        and not _is_parseable_iso_timestamp(val)
+                    ):
                         errors.append(
                             _m(
                                 "val_asset_field_bad_timestamp",
@@ -500,27 +503,6 @@ class DataValidator:
                                 value=repr(val),
                             )
                         )
-                voice_updated_at = char_data.get("voice_updated_at")
-                if voice_updated_at is not None and not isinstance(voice_updated_at, str):
-                    errors.append(
-                        _m(
-                            "val_asset_field_must_be_string",
-                            asset_type=_asset("character"),
-                            name=char_name,
-                            field="voice_updated_at",
-                            actual=type(voice_updated_at).__name__,
-                        )
-                    )
-                elif voice_updated_at and not _is_parseable_iso_timestamp(voice_updated_at):
-                    errors.append(
-                        _m(
-                            "val_asset_field_bad_timestamp",
-                            asset_type=_asset("character"),
-                            name=char_name,
-                            field="voice_updated_at",
-                            value=repr(voice_updated_at),
-                        )
-                    )
                 self._validate_asset_list_fields(
                     char_data, char_spec.extra_list_fields, _asset("character"), char_name, errors
                 )
@@ -532,9 +514,8 @@ class DataValidator:
         if project.get("clues") is not None:
             errors.append(_m("val_deprecated_clues"))
 
-        self._validate_project_catalog(project.get("scenes", {}), errors, field_label="scenes")
-        self._validate_project_catalog(project.get("props", {}), errors, field_label="props")
-        self._validate_project_catalog(project.get("products", {}), errors, field_label="products")
+        for asset_type in ("scene", "prop", "product"):
+            self._validate_project_catalog(project, errors, asset_type)
 
     @staticmethod
     def _validate_asset_description(
@@ -641,27 +622,24 @@ class DataValidator:
 
     def _validate_project_catalog(
         self,
-        catalog: Any,
+        project: dict[str, Any],
         errors: list[ValidationMessage],
-        *,
-        field_label: str,
+        asset_type: str,
     ) -> None:
+        spec = ASSET_SPECS[asset_type]
+        catalog = project.get(spec.bucket_key, {})
         if not isinstance(catalog, dict):
-            errors.append(_m("val_field_must_be_object", field=field_label))
+            errors.append(_m("val_field_must_be_object", field=spec.bucket_key))
             return
-        asset_type = field_label.rstrip("s")
-        spec = ASSET_SPECS.get(asset_type)
-        extra_fields = spec.extra_string_fields if spec else ()
-        extra_list_fields = spec.extra_list_fields if spec else ()
         kind = _asset(asset_type)
         for name, data in catalog.items():
             if not isinstance(data, dict):
                 errors.append(_m("val_asset_format_object", asset_type=kind, name=name))
                 continue
             self._validate_asset_description(data, asset_type, name, errors)
-            if spec and spec.supports_derivatives:
+            if spec.supports_derivatives:
                 self._validate_derivatives(data, asset_type, name, errors)
-            for field_name in extra_fields:
+            for field_name in spec.extra_string_fields:
                 val = data.get(field_name)
                 if val is not None and not isinstance(val, str):
                     errors.append(
@@ -673,7 +651,7 @@ class DataValidator:
                             actual=type(val).__name__,
                         )
                     )
-            self._validate_asset_list_fields(data, extra_list_fields, kind, name, errors)
+            self._validate_asset_list_fields(data, spec.extra_list_fields, kind, name, errors)
 
     def _unregistered_refs(self, refs: list[Any], registered: Container[str]) -> list[Any]:
         """按 ``lib.project.asset_types`` 的比对坐标系（NFC）挑出未登记的资产引用。
@@ -685,35 +663,41 @@ class DataValidator:
         归一剧本一侧。资产引用的判等一律经此，不在各字段处按裸字符串做集合差。"""
         return [r for r in refs if not isinstance(r, str) or asset_name_comparison_key(r) not in registered]
 
-    def _validate_segment_refs(
+    def _validate_storyboard_refs(
         self,
+        item: dict[str, Any],
+        item_type: str,
         prefix: str,
-        refs: Any,
         catalog: ReferenceCatalog,
         errors: list[ValidationMessage],
         warnings: list[ValidationMessage],
-        *,
-        field_label: str,
-        asset_type: str,
     ) -> None:
-        """校验可缺省的分镜资产引用字段：缺失给 warning，非数组或引用未登记给 error。"""
-        if refs is None:
-            warnings.append(_m("val_missing_defaults_empty_array", prefix=prefix, field=field_label))
-            return
-        if not isinstance(refs, list):
-            errors.append(_m("val_field_must_be_array", field=f"{prefix}: {field_label}"))
-            return
-        invalid = self._unregistered_refs(refs, catalog.reference_names(asset_type))
-        if invalid:
-            errors.append(
-                _m(
-                    "val_refs_unregistered",
-                    prefix=prefix,
-                    field=field_label,
-                    asset_type=_asset(asset_type),
-                    names=invalid,
+        """分段和场景必填角色，镜头额外支持商品。可选字段缺失时报告默认空数组。"""
+        fields = [(f"characters_in_{item_type}", "character"), ("scenes", "scene"), ("props", "prop")]
+        if item_type == "shot":
+            fields.append(("products_in_shot", "product"))
+        for field, asset_type in fields:
+            refs = item.get(field)
+            if refs is None:
+                if asset_type == "character" and item_type != "shot":
+                    errors.append(_m("val_missing_field_at", prefix=prefix, field=field))
+                else:
+                    warnings.append(_m("val_missing_defaults_empty_array", prefix=prefix, field=field))
+                continue
+            if not isinstance(refs, list):
+                errors.append(_m("val_field_must_be_array", field=f"{prefix}: {field}"))
+                continue
+            invalid = self._unregistered_refs(refs, catalog.reference_names(asset_type))
+            if invalid:
+                errors.append(
+                    _m(
+                        "val_refs_unregistered",
+                        prefix=prefix,
+                        field=field,
+                        asset_type=_asset(asset_type),
+                        names=invalid,
+                    )
                 )
-            )
 
     def validate_project_payload(self, project: dict[str, Any]) -> ValidationResult:
         """对内存中的 project.json dict 做结构校验（不读盘）。
@@ -722,9 +706,8 @@ class DataValidator:
         落盘前调用本方法，非法则中止写入，避免「先写后验、失败仍留脏数据」。
         """
         errors: list[ValidationMessage] = []
-        warnings: list[ValidationMessage] = []
-        self._validate_project_payload(project, errors, warnings)
-        return ValidationResult(valid=len(errors) == 0, error_messages=errors, warning_messages=warnings)
+        self._validate_project_payload(project, errors)
+        return ValidationResult(valid=not errors, error_messages=errors)
 
     def validate_asset_definitions(self, project: dict[str, Any]) -> ValidationResult:
         """Validate the asset-entry subset of an in-memory project payload."""
@@ -738,19 +721,18 @@ class DataValidator:
 
     def validate_project_dir(self, project_dir: Path) -> ValidationResult:
         """验证指定目录中的 project.json。"""
-        errors: list[ValidationMessage] = []
-        warnings: list[ValidationMessage] = []
+        project = self._load_project_file(Path(project_dir))
+        if isinstance(project, ValidationResult):
+            return project
+        return self.validate_project_payload(project)
 
-        project_path = Path(project_dir) / "project.json"
+    @staticmethod
+    def _load_project_file(project_dir: Path) -> dict[str, Any] | ValidationResult:
+        project_path = project_dir / "project.json"
         project = load_json_or_none(project_path)
-        if project is None:
-            return ValidationResult(
-                valid=False,
-                error_messages=[_m("val_cannot_load_project_json", path=project_path)],
-            )
-
-        self._validate_project_payload(project, errors, warnings)
-        return ValidationResult(valid=len(errors) == 0, error_messages=errors, warning_messages=warnings)
+        if not isinstance(project, dict):
+            return ValidationResult(valid=False, error_messages=[_m("val_cannot_load_project_json", path=project_path)])
+        return project
 
     def _validate_generated_assets(
         self,
@@ -811,19 +793,17 @@ class DataValidator:
         elif video_generated_at and not _is_parseable_iso_timestamp(video_generated_at):
             errors.append(_m("val_field_bad_timestamp", field=field_name, value=repr(video_generated_at)))
 
-    def _validate_end_frame_image(
+    def _validate_storyboard_files(
         self,
-        project_dir: Path,
+        project_dir: Path | None,
         prefix: str,
         item: dict[str, Any],
         errors: list[ValidationMessage],
     ) -> None:
-        """校验分镜条目的尾帧快照路径：越界、缺失、目录外均报 error（缺失即悬空引用，不容忍）。
-
-        与 generated_assets 内的路径字段不同：尾帧字段只接受服务层写出的 `end_frames/`
-        快照路径（`confine_to_default_dir`），不接受指向 storyboards/scripts 等其它目录
-        内恰好存在的文件——否则字段等于绕过快照复制直接引用源图，废掉解耦设计。
-        """
+        """尾帧只接受服务层写入 end_frames/ 的快照，不能绕过复制直接引用源图。"""
+        if project_dir is None:
+            return
+        self._validate_generated_assets(project_dir, prefix, item.get("generated_assets"), errors)
         self._validate_local_reference(
             project_dir,
             item.get("end_frame_image"),
@@ -832,6 +812,39 @@ class DataValidator:
             default_dir="end_frames",
             confine_to_default_dir=True,
         )
+
+    def _validate_storyboard_id_and_duration(
+        self,
+        item: dict[str, Any],
+        item_type: str,
+        prefix: str,
+        errors: list[ValidationMessage],
+        warnings: list[ValidationMessage],
+    ) -> None:
+        field = f"{item_type}_id"
+        item_id = item.get(field)
+        if not item_id:
+            errors.append(_m("val_missing_field_at", prefix=prefix, field=field))
+        elif not isinstance(item_id, str) or not self.ID_PATTERN.match(item_id):
+            errors.append(_m("val_id_format", prefix=prefix, field=field, value=item_id))
+
+        duration = item.get("duration_seconds")
+        if duration is None:
+            if item_type == "shot":
+                warnings.append(_m("val_shot_duration_missing_zero", prefix=prefix))
+        elif type(duration) is not int or duration <= 0:
+            errors.append(_m("val_duration_invalid", prefix=prefix, value=duration))
+
+    @staticmethod
+    def _reject_utterances(item: dict[str, Any], prefix: str, errors: list[ValidationMessage]) -> None:
+        if "utterances" in item:
+            errors.append(
+                _m(
+                    "val_field_invalid",
+                    field=f"{prefix}: utterances",
+                    detail="utterances has been removed; use inline <say> or voiceover",
+                )
+            )
 
     def _validate_segments(
         self,
@@ -853,73 +866,15 @@ class DataValidator:
                 errors.append(_m("val_item_must_be_object", prefix=prefix))
                 continue
 
-            segment_id = segment.get("segment_id")
-            if not segment_id:
-                errors.append(_m("val_missing_field_at", prefix=prefix, field="segment_id"))
-            elif not self.ID_PATTERN.match(segment_id):
-                errors.append(_m("val_id_format", prefix=prefix, field="segment_id", value=segment_id))
-
-            duration = segment.get("duration_seconds")
-            if duration is not None and (type(duration) is not int or duration <= 0):
-                errors.append(_m("val_duration_invalid", prefix=prefix, value=duration))
+            self._validate_storyboard_id_and_duration(segment, "segment", prefix, errors, warnings)
 
             if not segment.get("novel_text"):
                 errors.append(_m("val_missing_field_at", prefix=prefix, field="novel_text"))
 
-            chars_in_segment = segment.get("characters_in_segment")
-            if chars_in_segment is None:
-                errors.append(_m("val_missing_field_at", prefix=prefix, field="characters_in_segment"))
-            elif not isinstance(chars_in_segment, list):
-                errors.append(_m("val_field_must_be_array", field=f"{prefix}: characters_in_segment"))
-            else:
-                invalid = self._unregistered_refs(chars_in_segment, catalog.reference_names("character"))
-                if invalid:
-                    errors.append(
-                        _m(
-                            "val_refs_unregistered",
-                            prefix=prefix,
-                            field="characters_in_segment",
-                            asset_type=_asset("character"),
-                            names=invalid,
-                        )
-                    )
+            self._validate_storyboard_refs(segment, "segment", prefix, catalog, errors, warnings)
+            self._reject_utterances(segment, prefix, errors)
 
-            self._validate_segment_refs(
-                prefix,
-                segment.get("scenes"),
-                catalog,
-                errors,
-                warnings,
-                field_label="scenes",
-                asset_type="scene",
-            )
-            self._validate_segment_refs(
-                prefix,
-                segment.get("props"),
-                catalog,
-                errors,
-                warnings,
-                field_label="props",
-                asset_type="prop",
-            )
-
-            if "utterances" in segment:
-                errors.append(
-                    _m(
-                        "val_field_invalid",
-                        field=f"{prefix}: utterances",
-                        detail="utterances has been removed; use inline <say> or voiceover",
-                    )
-                )
-
-            if project_dir is not None:
-                self._validate_generated_assets(
-                    project_dir,
-                    prefix,
-                    segment.get("generated_assets"),
-                    errors,
-                )
-                self._validate_end_frame_image(project_dir, prefix, segment, errors)
+            self._validate_storyboard_files(project_dir, prefix, segment, errors)
 
     def _validate_scenes(
         self,
@@ -947,61 +902,10 @@ class DataValidator:
                 errors.append(_m("val_item_must_be_object", prefix=prefix))
                 continue
 
-            scene_id = scene.get("scene_id")
-            if not scene_id:
-                errors.append(_m("val_missing_field_at", prefix=prefix, field="scene_id"))
-            elif not self.ID_PATTERN.match(scene_id):
-                errors.append(_m("val_id_format", prefix=prefix, field="scene_id", value=scene_id))
+            self._validate_storyboard_id_and_duration(scene, "scene", prefix, errors, warnings)
 
-            duration = scene.get("duration_seconds")
-            if duration is not None and (type(duration) is not int or duration <= 0):
-                errors.append(_m("val_duration_invalid", prefix=prefix, value=duration))
-
-            chars_in_scene = scene.get("characters_in_scene")
-            if chars_in_scene is None:
-                errors.append(_m("val_missing_field_at", prefix=prefix, field="characters_in_scene"))
-            elif not isinstance(chars_in_scene, list):
-                errors.append(_m("val_field_must_be_array", field=f"{prefix}: characters_in_scene"))
-            else:
-                invalid = self._unregistered_refs(chars_in_scene, catalog.reference_names("character"))
-                if invalid:
-                    errors.append(
-                        _m(
-                            "val_refs_unregistered",
-                            prefix=prefix,
-                            field="characters_in_scene",
-                            asset_type=_asset("character"),
-                            names=invalid,
-                        )
-                    )
-
-            self._validate_segment_refs(
-                prefix,
-                scene.get("scenes"),
-                catalog,
-                errors,
-                warnings,
-                field_label="scenes",
-                asset_type="scene",
-            )
-            self._validate_segment_refs(
-                prefix,
-                scene.get("props"),
-                catalog,
-                errors,
-                warnings,
-                field_label="props",
-                asset_type="prop",
-            )
-
-            if "utterances" in scene:
-                errors.append(
-                    _m(
-                        "val_field_invalid",
-                        field=f"{prefix}: utterances",
-                        detail="utterances has been removed; use inline <say> or voiceover",
-                    )
-                )
+            self._validate_storyboard_refs(scene, "scene", prefix, catalog, errors, warnings)
+            self._reject_utterances(scene, prefix, errors)
 
             self._warn_scene_speech_overflow(scene, prefix, language, speech_rate_override, warnings)
 
@@ -1011,14 +915,7 @@ class DataValidator:
                 if text_field in scene and not isinstance(scene[text_field], str)
             )
 
-            if project_dir is not None:
-                self._validate_generated_assets(
-                    project_dir,
-                    prefix,
-                    scene.get("generated_assets"),
-                    errors,
-                )
-                self._validate_end_frame_image(project_dir, prefix, scene, errors)
+            self._validate_storyboard_files(project_dir, prefix, scene, errors)
 
     @staticmethod
     def _warn_scene_speech_overflow(
@@ -1062,7 +959,7 @@ class DataValidator:
         storyboard 路径的时长成员校验在生成 schema 层（supported_durations 枚举，校验器
         拿不到供应商能力、只把关正整数）。参考生视频使用 ``video_units``，不经过本函数。
 
-        资产引用一律按 NFC 归一比对（见 ``_validate_segment_refs``），与两条生成路径的
+        资产引用一律按 NFC 归一比对（见 ``_validate_storyboard_refs``），与两条生成路径的
         各收集器同口径。
         """
         if not isinstance(shots, list):
@@ -1075,17 +972,7 @@ class DataValidator:
                 errors.append(_m("val_item_must_be_object", prefix=prefix))
                 continue
 
-            shot_id = shot.get("shot_id")
-            if not shot_id:
-                errors.append(_m("val_missing_field_at", prefix=prefix, field="shot_id"))
-            elif not isinstance(shot_id, str) or not self.ID_PATTERN.match(shot_id):
-                errors.append(_m("val_id_format", prefix=prefix, field="shot_id", value=shot_id))
-
-            duration = shot.get("duration_seconds")
-            if duration is None:
-                warnings.append(_m("val_shot_duration_missing_zero", prefix=prefix))
-            elif not isinstance(duration, int) or isinstance(duration, bool) or duration <= 0:
-                errors.append(_m("val_duration_invalid", prefix=prefix, value=duration))
+            self._validate_storyboard_id_and_duration(shot, "shot", prefix, errors, warnings)
 
             if "voiceover_text" not in shot:
                 errors.append(_m("val_shot_missing_voiceover_text", prefix=prefix))
@@ -1096,51 +983,8 @@ class DataValidator:
             if section is not None and not isinstance(section, str):
                 errors.append(_m("val_field_must_be_string", field=f"{prefix}: section"))
 
-            self._validate_segment_refs(
-                prefix,
-                shot.get("characters_in_shot"),
-                catalog,
-                errors,
-                warnings,
-                field_label="characters_in_shot",
-                asset_type="character",
-            )
-            self._validate_segment_refs(
-                prefix,
-                shot.get("scenes"),
-                catalog,
-                errors,
-                warnings,
-                field_label="scenes",
-                asset_type="scene",
-            )
-            self._validate_segment_refs(
-                prefix,
-                shot.get("props"),
-                catalog,
-                errors,
-                warnings,
-                field_label="props",
-                asset_type="prop",
-            )
-            self._validate_segment_refs(
-                prefix,
-                shot.get("products_in_shot"),
-                catalog,
-                errors,
-                warnings,
-                field_label="products_in_shot",
-                asset_type="product",
-            )
-
-            if "utterances" in shot:
-                errors.append(
-                    _m(
-                        "val_field_invalid",
-                        field=f"{prefix}: utterances",
-                        detail="utterances has been removed; use inline <say> or voiceover",
-                    )
-                )
+            self._validate_storyboard_refs(shot, "shot", prefix, catalog, errors, warnings)
+            self._reject_utterances(shot, prefix, errors)
 
             if shot.get("pending_authoring") is not True:
                 if not shot.get("image_prompt"):
@@ -1148,14 +992,7 @@ class DataValidator:
                 if not shot.get("video_prompt"):
                     errors.append(_m("val_missing_field_at", prefix=prefix, field="video_prompt"))
 
-            if project_dir is not None:
-                self._validate_generated_assets(
-                    project_dir,
-                    prefix,
-                    shot.get("generated_assets"),
-                    errors,
-                )
-                self._validate_end_frame_image(project_dir, prefix, shot, errors)
+            self._validate_storyboard_files(project_dir, prefix, shot, errors)
 
     @staticmethod
     def _warn_ad_target_duration_drift(
@@ -1191,10 +1028,7 @@ class DataValidator:
         *,
         missing_key: str,
     ) -> None:
-        """校验单个 unit_id 的存在性与唯一性。
-
-        统一校验 ``video_units`` 的 unit_id 存在性与唯一性。
-        """
+        """校验单个 unit_id 的存在性与唯一性。"""
         if not unit_id or not isinstance(unit_id, str):
             errors.append(_m(missing_key, prefix=prefix))
             return
@@ -1247,25 +1081,24 @@ class DataValidator:
                 errors.append(_m("val_field_must_be_string", field=f"{prefix}: source_text"))
             if "voiceover" in unit and not isinstance(unit["voiceover"], str):
                 errors.append(_m("val_field_must_be_string", field=f"{prefix}: voiceover"))
-            if "utterances" in unit:
-                errors.append(
-                    _m(
-                        "val_field_invalid",
-                        field=f"{prefix}: utterances",
-                        detail="utterances has been removed; use inline <say> or voiceover",
-                    )
-                )
+            self._reject_utterances(unit, prefix, errors)
 
-            blank_shell = needs_replan is True and not str(text or "").strip()
+            voiceover = unit.get("voiceover", "")
+            blank_shell = (
+                needs_replan is True
+                and isinstance(text, str)
+                and not text.strip()
+                and isinstance(voiceover, str)
+                and not voiceover.strip()
+            )
             if duration is not None and (
                 type(duration) is not int or (duration <= 0 and not (duration == 0 and blank_shell))
             ):
                 errors.append(_m("val_duration_invalid", prefix=prefix, value=duration))
             elif duration and isinstance(text, str):
-                voiceover_val = unit.get("voiceover")
                 utterances, _ = derive_utterances(
                     text,
-                    voiceover=voiceover_val if isinstance(voiceover_val, str) else "",
+                    voiceover=voiceover if isinstance(voiceover, str) else "",
                 )
                 if utterances:
                     spoken = sum(
@@ -1294,7 +1127,7 @@ class DataValidator:
         validate_route: bool = True,
         reference_catalog: Any | None = None,
     ) -> None:
-        if not isinstance(episode.get("episode"), int):
+        if type(episode.get("episode")) is not int:
             errors.append(_m("val_episode_missing_num"))
 
         if "title" not in episode:
@@ -1320,7 +1153,7 @@ class DataValidator:
 
         gen_mode = project.get("generation_mode")
         try:
-            kind = resolve_declared_kind(content_mode, gen_mode)
+            resolve_declared_kind(content_mode, gen_mode)
         except ValueError:
             errors.append(
                 _m("val_content_mode_invalid", value=content_mode, allowed=_allowed(self.VALID_CONTENT_MODES))
@@ -1419,13 +1252,9 @@ class DataValidator:
     ) -> ValidationResult:
         """验证指定目录中的剧本文件。"""
         project_dir = Path(project_dir)
-        project_path = project_dir / "project.json"
-        project = load_json_or_none(project_path)
-        if project is None:
-            return ValidationResult(
-                valid=False,
-                error_messages=[_m("val_cannot_load_project_json", path=project_path)],
-            )
+        project = self._load_project_file(project_dir)
+        if isinstance(project, ValidationResult):
+            return project
 
         resolved_episode_path, error = self._resolve_existing_path(
             project_dir,
@@ -1440,7 +1269,7 @@ class DataValidator:
 
         episode_path = project_dir / resolved_episode_path
         episode = load_json_or_none(episode_path)
-        if episode is None:
+        if not isinstance(episode, dict):
             return ValidationResult(
                 valid=False,
                 error_messages=[_m("val_cannot_load_script", path=episode_path)],
@@ -1455,14 +1284,12 @@ class DataValidator:
         除 project.json / episode 结构外，还会验证本地文件引用和顶层附加文件。
         """
         project_dir = Path(project_dir)
-        project_result = self.validate_project_dir(project_dir)
-        errors = list(project_result.error_messages)
-        warnings = list(project_result.warning_messages)
-
-        project_path = project_dir / "project.json"
-        project = load_json_or_none(project_path)
-        if project is None:
-            return ValidationResult(valid=False, error_messages=errors, warning_messages=warnings)
+        project = self._load_project_file(project_dir)
+        if isinstance(project, ValidationResult):
+            return project
+        errors: list[ValidationMessage] = []
+        warnings: list[ValidationMessage] = []
+        self._validate_project_payload(project, errors)
 
         self._validate_local_reference(
             project_dir,
@@ -1498,30 +1325,20 @@ class DataValidator:
                     default_dir="characters/refs_audio",
                 )
 
-        scenes_dict = project.get("scenes", {})
-        if isinstance(scenes_dict, dict):
-            for scene_name, scene_data in scenes_dict.items():
-                if not isinstance(scene_data, dict):
+        for asset_type in ("scene", "prop"):
+            spec = ASSET_SPECS[asset_type]
+            bucket = project.get(spec.bucket_key, {})
+            if not isinstance(bucket, dict):
+                continue
+            for name, data in bucket.items():
+                if not isinstance(data, dict):
                     continue
                 self._validate_local_reference(
                     project_dir,
-                    scene_data.get("scene_sheet"),
+                    data.get(spec.sheet_field),
                     errors,
-                    f"scenes[{scene_name}].scene_sheet",
-                    default_dir="scenes",
-                )
-
-        props_dict = project.get("props", {})
-        if isinstance(props_dict, dict):
-            for prop_name, prop_data in props_dict.items():
-                if not isinstance(prop_data, dict):
-                    continue
-                self._validate_local_reference(
-                    project_dir,
-                    prop_data.get("prop_sheet"),
-                    errors,
-                    f"props[{prop_name}].prop_sheet",
-                    default_dir="props",
+                    f"{spec.bucket_key}[{name}].{spec.sheet_field}",
+                    default_dir=spec.subdir,
                 )
 
         products_dict = project.get("products", {})
@@ -1577,22 +1394,18 @@ class DataValidator:
                     continue
 
                 episode = load_json_or_none(project_dir / resolved_path)
-                if episode is None:
+                if not isinstance(episode, dict):
                     errors.append(_m("val_cannot_load_script", path=project_dir / resolved_path))
                     continue
 
-                episode_errors: list[ValidationMessage] = []
-                episode_warnings: list[ValidationMessage] = []
                 self._validate_episode_payload(
                     project_dir,
                     project,
                     episode,
-                    episode_errors,
-                    episode_warnings,
+                    errors,
+                    warnings,
                     reference_catalog=reference_catalog,
                 )
-                errors.extend(episode_errors)
-                warnings.extend(episode_warnings)
 
         if project_dir.exists():
             for child in sorted(project_dir.iterdir(), key=lambda item: item.name):

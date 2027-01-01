@@ -15,7 +15,12 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/site.webmanifest" />
     <script>
-      var theme = localStorage.getItem("arcreel_theme");
+      var theme;
+      try {
+        theme = localStorage.getItem("arcreel_theme");
+      } catch {
+        // 站点存储被禁用时跟随系统。
+      }
       if (theme === "dark" || (theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches)) {
         document.documentElement.classList.add("dark");
       }

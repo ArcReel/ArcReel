@@ -340,14 +340,12 @@ async def _resolve_credentials(
         if body_credentials.base_url or body_credentials.api_key:
             raise BadRequestError("endpoint_test_credentials_ambiguous")
         provider = await _custom_provider(body_credentials.provider_id, session)
-        if (require_base_url and not provider.base_url) or (require_api_key and not provider.api_key):
-            return None
-        return EndpointTestCredentials(base_url=provider.base_url or "", api_key=provider.api_key or "")
-    if (body_credentials.base_url or not require_base_url) and (
-        body_credentials.api_key is not None or not require_api_key
-    ):
-        return EndpointTestCredentials(base_url=body_credentials.base_url or "", api_key=body_credentials.api_key or "")
-    return None
+        base_url, api_key = provider.base_url, provider.api_key
+    else:
+        base_url, api_key = body_credentials.base_url, body_credentials.api_key
+    if (require_base_url and not base_url) or (require_api_key and not api_key):
+        return None
+    return EndpointTestCredentials(base_url=base_url or "", api_key=api_key or "")
 
 
 async def _required_credentials(

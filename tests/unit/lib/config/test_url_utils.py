@@ -58,6 +58,7 @@ class TestValidateAnthropicBaseUrl:
             "x.example.com",
             "ftp://x/a",
             "https://x:notaport/a",
+            "https://[abc",
             "   ",
         ],
     )

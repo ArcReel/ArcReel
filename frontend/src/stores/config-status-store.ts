@@ -4,6 +4,7 @@ import { API } from "@/api";
 import type { CustomProviderInfo, ProviderInfo } from "@/types";
 import type { SettingsSection } from "@/app-routes";
 import { fallbackOnNonAbort, reportNonAbortError } from "@/utils/async";
+import { useAuthStore } from "./auth-store";
 import { useEndpointCatalogStore } from "./endpoint-catalog-store";
 
 
@@ -37,6 +38,7 @@ async function getConfigStatus(catalog?: ProviderSnapshot): Promise<{
 
   if (customProviders.length > 0) {
     await useEndpointCatalogStore.getState().fetch();
+    if (!useEndpointCatalogStore.getState().initialized) throw new Error("Endpoint catalog unavailable");
   }
   const endpointToMediaType = useEndpointCatalogStore.getState().endpointToMediaType;
 
@@ -113,14 +115,21 @@ interface ConfigStatusState {
   refresh: (catalog?: ProviderSnapshot) => Promise<void>;
 }
 
-export const useConfigStatusStore = create<ConfigStatusState>((set, get) => {
+export const useConfigStatusStore = create<ConfigStatusState>((set, get, store) => {
   let inflight: Promise<void> | null = null;
 
-  const run = async (catalog?: ProviderSnapshot): Promise<void> => {
+  useAuthStore.subscribe((state, previous) => {
+    if (state.sessionVersion === previous.sessionVersion) return;
+    inflight = null;
+    set(store.getInitialState(), true);
+  });
+
+  const run = async (sessionVersion: number, catalog?: ProviderSnapshot): Promise<void> => {
     for (;;) {
       set({ loading: true, pendingRefresh: false });
       try {
         const { issues, availableMediaTypes, isEmbeddedAgentConfigured } = await getConfigStatus(catalog);
+        if (sessionVersion !== useAuthStore.getState().sessionVersion) return;
         set({
           issues,
           availableMediaTypes,
@@ -129,6 +138,7 @@ export const useConfigStatusStore = create<ConfigStatusState>((set, get) => {
           initialized: true,
         });
       } catch (err) {
+        if (sessionVersion !== useAuthStore.getState().sessionVersion) return;
         reportNonAbortError("config-status:refresh", err);
         set({ initialized: false, availableMediaTypes: [], isEmbeddedAgentConfigured: false });
       }
@@ -160,8 +170,9 @@ export const useConfigStatusStore = create<ConfigStatusState>((set, get) => {
         set({ pendingRefresh: true });
         return inflight;
       }
-      inflight = run(catalog).finally(() => {
-        inflight = null;
+      const { sessionVersion } = useAuthStore.getState();
+      inflight = run(sessionVersion, catalog).finally(() => {
+        if (sessionVersion === useAuthStore.getState().sessionVersion) inflight = null;
       });
       return inflight;
     },

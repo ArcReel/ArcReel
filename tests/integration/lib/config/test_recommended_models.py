@@ -159,6 +159,34 @@ def _synced(data=None, *, dataset_version: str = NEWER_THAN_ALL_SNAPSHOTS):
 
 
 class TestSeedProviderRecommendations:
+    async def test_incomplete_pair_is_unconfigured(self, session_factory):
+        await _mark_frozen(session_factory)
+        async with session_factory() as session:
+            await ConfigService(session).set_setting("default_image_backend", "openai/")
+            await session.commit()
+        await _seed(session_factory, "ark")
+        assert (await _settings(session_factory))["default_image_backend"] == f"ark/{_recommended('ark', 'image')}"
+
+    async def test_first_configuration_preserves_defaults_committed_before_its_first_write(
+        self, concurrent_session_factory
+    ):
+        sessions = concurrent_session_factory
+        await _mark_frozen(sessions)
+
+        class InterleavedSession(AsyncSession):
+            started = False
+
+            async def execute(self, statement, *args, **kwargs):
+                if isinstance(statement, Insert) and not self.started:
+                    self.started = True
+                    await _seed(sessions, "ark")
+                return await super().execute(statement, *args, **kwargs)
+
+        await _seed(_sessions_like(sessions, InterleavedSession), "dashscope")
+        settings = await _settings(sessions)
+        for media in ("image", "video"):
+            assert settings[f"default_{media}_backend"] == f"ark/{_recommended('ark', media)}"
+
     async def test_first_configuration_writes_recommendations_into_empty_defaults(self, session_factory):
         await _mark_frozen(session_factory)
         async with session_factory() as session:
@@ -186,6 +214,12 @@ class TestSeedProviderRecommendations:
         assert settings["default_audio_backend"] == f"dashscope/{_recommended('dashscope', 'audio')}"
 
 
+def _install_new_ark_recommendation(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_catalog(
+        monkeypatch, with_entry_changes(catalog.factory_snapshot(), "ark", NEXT_IMAGE, release_date=NEW_RELEASE)
+    )
+
+
 class TestRecommendationChangesKeepGenerationModels:
     @pytest.fixture(autouse=True)
     async def ark_configured(self, session_factory):
@@ -200,18 +234,14 @@ class TestRecommendationChangesKeepGenerationModels:
         assert (await ImageRuntime(resolver).read_identity(None, "t2i"))[0] == ProviderModel("ark", before)
         assert await _changes(session_factory) == []
 
-        install_catalog(
-            monkeypatch, with_entry_changes(catalog.factory_snapshot(), "ark", NEXT_IMAGE, release_date=NEW_RELEASE)
-        )
+        _install_new_ark_recommendation(monkeypatch)
 
         assert (await ImageRuntime(resolver).read_identity(None, "t2i"))[0] == ProviderModel("ark", before)
         assert await _changes(session_factory) == [RecommendationChange("image", "ark", NEXT_IMAGE, f"ark/{before}")]
 
     async def test_keeping_the_current_model_dismisses_the_notice(self, session_factory, monkeypatch):
         before = _recommended("ark", "image")
-        install_catalog(
-            monkeypatch, with_entry_changes(catalog.factory_snapshot(), "ark", NEXT_IMAGE, release_date=NEW_RELEASE)
-        )
+        _install_new_ark_recommendation(monkeypatch)
 
         async with session_factory() as session:
             await acknowledge_recommendation(session, "ark", "image", NEXT_IMAGE, apply=False)
@@ -221,9 +251,7 @@ class TestRecommendationChangesKeepGenerationModels:
         assert (await _settings(session_factory))["default_image_backend"] == f"ark/{before}"
 
     async def test_switching_sets_the_global_default(self, session_factory, monkeypatch):
-        install_catalog(
-            monkeypatch, with_entry_changes(catalog.factory_snapshot(), "ark", NEXT_IMAGE, release_date=NEW_RELEASE)
-        )
+        _install_new_ark_recommendation(monkeypatch)
 
         async with session_factory() as session:
             await acknowledge_recommendation(session, "ark", "image", NEXT_IMAGE, apply=True)

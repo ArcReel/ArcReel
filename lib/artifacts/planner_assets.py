@@ -423,19 +423,22 @@ class AssetAndGridPlannerMixin(PlannerBase):
         if target is None:
             self._planned.add("storyboards")
 
+    def _grid_episode(self, grid: GridGeneration) -> EpisodeScriptInputs | None:
+        return next(
+            (
+                candidate
+                for candidate in self.episodes
+                if candidate.episode == grid.episode
+                and candidate.script_file == normalize_script_binding(grid.script_file)
+            ),
+            None,
+        )
+
     def _plan_grids(self, grid_id: str | None = None) -> None:
         if "grids" in self._planned:
             return
         for grid in self.load_grid_records(grid_id):
-            episode = next(
-                (
-                    candidate
-                    for candidate in self.episodes
-                    if candidate.episode == grid.episode
-                    and candidate.script_file == normalize_script_binding(grid.script_file)
-                ),
-                None,
-            )
+            episode = self._grid_episode(grid)
             if (
                 episode is None
                 or (grid.status != "completed" and not self.allow_stale_formal_targets)
@@ -483,15 +486,7 @@ class AssetAndGridPlannerMixin(PlannerBase):
         for grid in self.load_grid_records(grid_id):
             if grid.episode != episode_number or not grid.split_at or not grid.grid_image_path:
                 continue
-            episode = next(
-                (
-                    candidate
-                    for candidate in self.episodes
-                    if candidate.episode == grid.episode
-                    and candidate.script_file == normalize_script_binding(grid.script_file)
-                ),
-                None,
-            )
+            episode = self._grid_episode(grid)
             if episode is None:
                 continue
             members = self._grid_visual_members(grid, episode)
@@ -555,7 +550,6 @@ class AssetAndGridPlannerMixin(PlannerBase):
                     GridStoryboardVisual(
                         resource_id=resource_id,
                         image_prompt=item.get("image_prompt"),
-                        video_prompt=item.get("video_prompt"),
                     )
                 )
             except TypeError, ValueError:

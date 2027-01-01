@@ -8,7 +8,6 @@ import { endpointSettingsPath } from "@/app-routes";
 import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import { SaveBar } from "@/components/shared/edit-unit/SaveBar";
 import { useEditUnit } from "@/components/shared/edit-unit/useEditUnit";
-import { ResolutionPicker } from "@/components/shared/model-config/ResolutionPicker";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import {
   AlertDialog,
@@ -41,7 +40,7 @@ import type {
 } from "@/types";
 import { errMsg, voidCall } from "@/utils/async";
 import { parseMultiplier } from "@/utils/providers/multiplier";
-import { IMAGE_STANDARD_RESOLUTIONS, VIDEO_STANDARD_RESOLUTIONS, resolutionPlaceholder } from "@/utils/providers/provider-models";
+import { ModelResolutionField } from "./ModelResolutionField";
 import { BuiltinEndpointSelect } from "./BuiltinEndpointSelect";
 import { FieldHint, FieldRow } from "./CustomProviderFieldRow";
 import { EndpointSelect } from "./EndpointSelect";
@@ -49,7 +48,7 @@ import { ModelTestStatusBadge } from "./ModelTestStatusBadge";
 import { ProviderCapabilityOverrides } from "./ProviderCapabilityOverrides";
 import { priceForSave, samePrice } from "./price-editor/priceTable";
 import { ENTRY_INVALID_PREFIX, ProviderModelEntryInfo, type PendingEntryChange } from "./ProviderModelEntryInfo";
-import { entryDraftOf, providerNames, type EntryDraft } from "./providerModelEntry";
+import { entryDraftOf, providerNames, sameJson, updateInvalidKeys, type EntryDraft } from "./providerModelEntry";
 import { ProviderModelFlags } from "./ProviderModelFlags";
 import { RequestAddresses } from "./RequestAddresses";
 import type { ModelTestRowState } from "./useModelConnectionTests";
@@ -236,10 +235,6 @@ function draftOf(detail: ProviderModelDetail): Draft {
   };
 }
 
-function sameJson(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
-}
-
 function sameDraft(a: Draft, b: Draft): boolean {
   return sameJson({ ...a, entry: null }, { ...b, entry: null }) && sameEntryDraft(a.entry, b.entry);
 }
@@ -281,13 +276,7 @@ function ModelSheetForm({
   const [overrideEpoch, setOverrideEpoch] = useState(0);
   const [invalidKeys, setInvalidKeys] = useState<ReadonlySet<string>>(new Set());
   const setValidity = useCallback((key: string, valid: boolean) => {
-    setInvalidKeys((prev) => {
-      if (prev.has(key) === !valid) return prev;
-      const next = new Set(prev);
-      if (valid) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+    setInvalidKeys((prev) => updateInvalidKeys(prev, key, valid));
   }, []);
   const entryInvalid = [...invalidKeys].some((key) => key.startsWith(ENTRY_INVALID_PREFIX));
   const providerInvalid = [...invalidKeys].some((key) => !key.startsWith(ENTRY_INVALID_PREFIX));
@@ -405,7 +394,6 @@ function ModelSheetForm({
   const name = detail.model.display_name ?? detail.model.model_id;
   const titleFlags = detail.model.flags.filter((flag) => flag !== "modified");
   const entryDirty = !draft.pending && !sameEntryDraft(draft.entry, unit.savedValue.entry);
-  const stopsFollowing = entryDirty && detail.entry?.source === "official";
   const testMessage = detail.model.media_type === "text" || detail.model.media_type === "decision";
   const currentTestState = testStates[detail.model.model_id];
   const isThisTestRunning =
@@ -637,20 +625,12 @@ function ModelSheetForm({
               )}
 
               {isCustom && (media === "image" || media === "video") && (
-                <FieldRow
-                  label={t("resolution_label")}
-                  hint={endpointConstraints?.sizeFixed ? <FieldHint>{t("resolution_fixed_hint")}</FieldHint> : undefined}
-                >
-                  <ResolutionPicker
-                    mode="combobox"
-                    options={media === "image" ? IMAGE_STANDARD_RESOLUTIONS : VIDEO_STANDARD_RESOLUTIONS}
-                    value={draft.resolution || null}
-                    onChange={(v) => setDraft({ resolution: v ?? "" })}
-                    placeholder={resolutionPlaceholder(endpointConstraints, t)}
-                    aria-label={t("resolution_label")}
-                    disabled={endpointConstraints?.sizeFixed ?? false}
-                  />
-                </FieldRow>
+                <ModelResolutionField
+                  media={media}
+                  constraints={endpointConstraints}
+                  value={draft.resolution}
+                  onChange={(resolution) => setDraft({ resolution })}
+                />
               )}
 
               {(media === "image" || media === "video") && (
@@ -740,7 +720,7 @@ function ModelSheetForm({
       </SheetBody>
 
       <SheetFooter className="flex-col items-stretch">
-        {stopsFollowing && detail.entry && (
+        {entryDirty && detail.entry?.source === "official" && (
           <p className="text-xs text-warn">
             {t("pm_entry_save_stops_following")}
             {detail.entry.shared_with.length > 0 &&

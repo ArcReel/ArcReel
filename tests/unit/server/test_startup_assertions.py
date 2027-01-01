@@ -30,7 +30,6 @@ def test_any_single_secret_triggers_raise(monkeypatch: pytest.MonkeyPatch, leake
 
 
 def test_empty_string_value_not_treated_as_leak(monkeypatch: pytest.MonkeyPatch) -> None:
-    """空字符串不算泄漏。"""
     _clear_secret_envs(monkeypatch)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "")
     assert_no_provider_secrets_in_environ()

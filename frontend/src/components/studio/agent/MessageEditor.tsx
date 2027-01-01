@@ -11,7 +11,7 @@ import {
   imagePayloadToAttachment,
   MAX_ATTACHED_IMAGES,
 } from "@/hooks/useImageAttachments";
-import { CHAT_FILE_TYPES, isChatFile, useChatAttachments } from "@/hooks/useChatAttachments";
+import { CHAT_FILE_TYPES, useChatAttachments } from "@/hooks/useChatAttachments";
 import { ChatMedia } from "./ChatMedia";
 
 
@@ -41,7 +41,7 @@ export function MessageEditor({
     images, media, uploads, count, removeMedia,
     error: attachError,
     isReading,
-    addFiles,
+    addFiles, handlePaste,
     removeImage,
     invalidatePendingTranscodes,
   } = useChatAttachments(() => initialImages.map(imagePayloadToAttachment), initialMedia);
@@ -64,17 +64,6 @@ export function MessageEditor({
     invalidatePendingTranscodes();
     onSubmit(text, [...images.map(attachmentToImagePayload), ...media.map(({ attachment_id }) => ({ attachment_id }))]);
   }, [text, images, media, hasContent, isReading, submitting, canSubmit, onSubmit, invalidatePendingTranscodes]);
-
-  const handlePaste = useCallback((event: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    if (attachDisabled) return;
-    const files = Array.from(event.clipboardData.items)
-      .filter((item) => isChatFile(item))
-      .map((item) => item.getAsFile())
-      .filter((file): file is File => file !== null);
-    if (files.length === 0) return;
-    event.preventDefault();
-    addFiles(files);
-  }, [addFiles, attachDisabled]);
 
   return (
     <Message align="end">
@@ -148,7 +137,7 @@ export function MessageEditor({
                 disabled={submitting}
                 aria-label={t("message_edit_textarea_label")}
                 onChange={(event) => setText(event.target.value)}
-                onPaste={handlePaste}
+                onPaste={attachDisabled ? undefined : handlePaste}
                 onCompositionStart={() => {
                   isComposingRef.current = true;
                 }}

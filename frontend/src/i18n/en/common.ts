@@ -1,8 +1,6 @@
 
 export default {
   'language': 'Language',
-  'chinese': 'Chinese',
-  'english': 'English',
   'settings': 'Settings',
   'documentation': 'Documentation',
   'logout': 'Logout',

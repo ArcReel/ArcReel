@@ -100,10 +100,12 @@ describe("LoginPage first-login guidance", () => {
       Object.values(LANGUAGE_DISPLAY_LABELS),
     );
     await user.type(screen.getByLabelText("用户名"), "alice");
+    await user.type(screen.getByLabelText("密码"), "secret");
     for (const lang of ["en", "vi", "ru", "zh"] as const) {
       await user.selectOptions(selector, lang);
       await waitFor(() => expect(selector).toHaveValue(lang));
       expect(screen.getByLabelText(i18n.t("auth:username", { lng: lang }))).toHaveValue("alice");
+      expect(screen.getByLabelText(i18n.t("auth:password", { lng: lang }))).toHaveValue("secret");
       expect(screen.getByRole("link")).toHaveAttribute(
         "href",
         `${BRAND.docsUrl}${lang === "zh" ? "" : "/en"}/guide/faq#default-login`,

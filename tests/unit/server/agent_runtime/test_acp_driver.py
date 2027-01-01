@@ -230,8 +230,7 @@ async def test_cancelled_permission_request_does_not_hang_on_a_stalled_stdin(
         assert current is not None
         approval_tasks.append(current)
         entered.set()
-        await asyncio.Event().wait()
-        return ApprovalResolution(decision="deny")
+        return await asyncio.Future[ApprovalResolution]()
 
     exe = _make_executable(tmp_path / "bin" / "fake-acp")
     spec = _make_spec(

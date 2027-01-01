@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from definition_factories import comfyui_endpoint_definition, custom_endpoint_definition
+from definition_factories import comfyui_endpoint_definition, market_definition
 from PIL import Image
 
 from arcreel_market_core.market import INDEX_FILENAME, check_source
@@ -46,12 +46,6 @@ def _svg_with_dtd(encoding: str) -> bytes:
     return document.encode(encoding)
 
 
-def _definition(**meta: Any) -> dict[str, Any]:
-    definition = custom_endpoint_definition()
-    definition["meta"] = {"name": "演示视频", "author": "ArcReel", "version": "1.0.0", **meta}
-    return definition
-
-
 def _entry_for(slug: str, definition: dict[str, Any], **overrides: Any) -> dict[str, Any]:
     meta = definition["meta"]
     entry: dict[str, Any] = {
@@ -79,7 +73,7 @@ class _Source:
     def add(
         self, slug: str, definition: object | None = None, *, icon: tuple[str, bytes] | None = None, **overrides: Any
     ):
-        definition = _definition() if definition is None else definition
+        definition = market_definition() if definition is None else definition
         directory = self.root / "endpoints" / slug
         directory.mkdir(parents=True, exist_ok=True)
         (directory / "definition.json").write_text(json.dumps(definition, ensure_ascii=False), encoding="utf-8")
@@ -89,7 +83,9 @@ class _Source:
             (directory / name).write_bytes(data)
             extra["icon"] = f"endpoints/{slug}/{name}"
         base = (
-            definition if isinstance(definition, dict) and isinstance(definition.get("meta"), dict) else _definition()
+            definition
+            if isinstance(definition, dict) and isinstance(definition.get("meta"), dict)
+            else market_definition()
         )
         self.entries.append(_entry_for(slug, base, **extra, **overrides))
         return self
@@ -115,7 +111,7 @@ class TestCompliantSource:
         source.add("webp-icon", icon=("icon.webp", _png(fmt="WEBP")))
         source.add("svg-icon", icon=("icon.svg", _svg('viewBox="0 0 24 24"')))
         source.add(
-            "full-meta", _definition(description="说明", homepage="https://example.com", min_app_version="0.30.0")
+            "full-meta", market_definition(description="说明", homepage="https://example.com", min_app_version="0.30.0")
         )
 
         assert check_source(source.write()) == []
@@ -208,7 +204,7 @@ class TestReferencedFilesRule:
 
     def test_symlink_escaping_the_source_is_rejected(self, source: _Source, tmp_path_factory: pytest.TempPathFactory):
         outside = tmp_path_factory.mktemp("outside") / "definition.json"
-        outside.write_text(json.dumps(_definition()), encoding="utf-8")
+        outside.write_text(json.dumps(market_definition()), encoding="utf-8")
         source.add("demo")
         target = source.root / "endpoints" / "demo" / "definition.json"
         target.unlink()
@@ -248,7 +244,7 @@ class TestReferencedFilesRule:
     def test_symlinked_entry_directory_is_rejected(self, source: _Source):
         source.add("real")
         (source.root / "endpoints" / "demo").symlink_to("real", target_is_directory=True)
-        source.entries[0] = _entry_for("demo", _definition())
+        source.entries[0] = _entry_for("demo", market_definition())
 
         issues = check_source(source.write())
 
@@ -304,6 +300,7 @@ class TestReferencedFilesRule:
             ("icon.svg", _svg('viewBox="0 0 inf inf"')),
             ("icon.svg", _svg('width="0" height="0"')),
             ("icon.svg", _svg(f'width="{"9" * 400}" height="{"9" * 400}"')),
+            ("icon.svg", b'<?xml version="1.0" encoding="no-such-encoding"?><svg width="8" height="8"/>'),
             ("icon.svg", _svg_with_dtd("utf-16")),
             ("icon.svg", _svg_with_dtd("utf-8")),
             ("icon.svg", b"<html></html>"),
@@ -324,7 +321,7 @@ class TestDefinitionRule:
         assert _codes(source.write()) == [("endpoints/demo/definition.json", "$", "definition_unreadable")]
 
     def test_definition_errors_carry_their_own_code_and_location(self, source: _Source):
-        definition = _definition()
+        definition = market_definition()
         definition["status_map"]["pending"] = "expired"
         source.add("demo", definition)
 
@@ -345,7 +342,7 @@ class TestProjectionRule:
         assert _codes(source.write()) == [(INDEX_FILENAME, "entries[0].version", "projection_mismatch")]
 
     def test_meta_field_absent_from_index_is_reported(self, source: _Source):
-        source.add("demo", _definition(min_app_version="0.30.0"))
+        source.add("demo", market_definition(min_app_version="0.30.0"))
         del source.entries[0]["min_app_version"]
 
         assert _codes(source.write()) == [(INDEX_FILENAME, "entries[0].min_app_version", "projection_mismatch")]

@@ -389,7 +389,6 @@ def _resolve_mapping(
 
 @dataclass
 class _MergeState:
-    name: str
     display_name: str | None
     transport: McpTransport
     enabled: bool
@@ -484,7 +483,6 @@ def resolve_effective_mcp_servers(
                 if row.override_mode == "toggle" and not row.command and not row.url:
                     continue
                 merged_by_name[name] = _MergeState(
-                    name=name,
                     display_name=row.display_name,
                     transport=normalize_transport(row.transport),
                     enabled=bool(row.enabled),

@@ -7,28 +7,18 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, Query
 
-from lib.infra.api_errors import BadRequestError, NotFoundError
+from lib.infra.api_errors import NotFoundError
 from lib.infra.async_thread import run_sync_transaction
 from lib.material.formal_objects import reconcile_and_collect, reconcile_project_references
 from lib.material.work_files import fetch_archived_file
 from lib.project import project_trash
 from lib.project.project_change_hints import project_change_source
-from lib.project.project_manager import get_project_manager
 from server.http.auth import reject_embedded_agent
-from server.routers.projects.file_view import content_media_type, stream_file
+from server.routers.projects.file_view import content_media_type, resolve_project_dir, stream_file
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/projects/{project_name}/trash")
-
-
-def _project_dir(project_name: str) -> Path:
-    try:
-        return get_project_manager().get_project_path(project_name)
-    except ValueError as exc:
-        raise BadRequestError("invalid_project_name", name=project_name) from exc
-    except FileNotFoundError as exc:
-        raise NotFoundError("project_not_found", name=project_name) from exc
 
 
 async def _collect_released_objects(project_name: str) -> None:
@@ -37,7 +27,7 @@ async def _collect_released_objects(project_name: str) -> None:
     失败只记日志：记录已删除，引用多留只会让对象晚些回收，维护循环会再重算一次。
     """
     try:
-        await reconcile_and_collect(project_name, await asyncio.to_thread(_project_dir, project_name))
+        await reconcile_and_collect(project_name, await asyncio.to_thread(resolve_project_dir, project_name))
     except Exception:
         logger.warning("回收站清除后回收正式对象失败 project=%s", project_name, exc_info=True)
 
@@ -45,7 +35,7 @@ async def _collect_released_objects(project_name: str) -> None:
 @router.get("")
 async def list_trash(project_name: str):
     def _sync() -> dict[str, object]:
-        records = project_trash.list_records(_project_dir(project_name))
+        records = project_trash.list_records(resolve_project_dir(project_name))
         return {
             "records": [record.to_dict() for record in records],
             "total_size": sum(record.size for record in records),
@@ -59,7 +49,7 @@ async def list_trash(project_name: str):
 async def restore_trash_record(project_name: str, record_id: str):
     def _sync() -> tuple[Path, dict[str, object]]:
         with project_change_source("webui"):
-            project_dir = _project_dir(project_name)
+            project_dir = resolve_project_dir(project_name)
             return project_dir, project_trash.restore(project_dir, record_id).to_dict()
 
     project_dir, result = await run_sync_transaction(_sync)
@@ -76,7 +66,7 @@ async def download_trash_record_file(project_name: str, record_id: str, path: st
     name = Path(path).name
 
     def _sync():
-        directory = _project_dir(project_name)
+        directory = resolve_project_dir(project_name)
         media_type = content_media_type(name)
         try:
             handle, info = project_trash.open_record_file(directory, record_id, path)
@@ -99,7 +89,7 @@ async def download_trash_record_file(project_name: str, record_id: str, path: st
 async def purge_trash_record(project_name: str, record_id: str):
     def _sync() -> None:
         with project_change_source("webui"):
-            project_trash.purge(_project_dir(project_name), record_id)
+            project_trash.purge(resolve_project_dir(project_name), record_id)
 
     await run_sync_transaction(_sync)
     await _collect_released_objects(project_name)
@@ -110,7 +100,7 @@ async def purge_trash_record(project_name: str, record_id: str):
 async def empty_trash(project_name: str):
     def _sync() -> int:
         with project_change_source("webui"):
-            return project_trash.empty(_project_dir(project_name))
+            return project_trash.empty(resolve_project_dir(project_name))
 
     purged = await run_sync_transaction(_sync)
     await _collect_released_objects(project_name)

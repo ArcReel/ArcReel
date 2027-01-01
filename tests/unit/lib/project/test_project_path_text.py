@@ -39,7 +39,6 @@ def test_relativize_rewrites_windows_paths_quoted_by_os_errors() -> None:
     rewritten = relativize_project_paths(text, project_path_spellings(project_dir))
 
     assert rewritten == str(FileNotFoundError(2, "No such file or directory", r"scripts\episode_1.json"))
-    assert "C:" not in rewritten
 
 
 def test_relativize_rewrites_plain_and_forward_slash_windows_paths() -> None:

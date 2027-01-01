@@ -162,10 +162,11 @@ def test_stage_provider_media_copies_only_declared_inputs_with_digest_and_identi
     assert [item.logical_name for item in staged] == ["Alice", "Alice"]
     assert [item.target_index for item in staged] == [None, 0]
     assert [item.size_bytes for item in staged] == [15, 15]
-    assert all(len(item.sha256) == 64 for item in staged)
-    assert all(item.staged_locator.startswith(".arcreel/tasks/task-1/provider_media/") for item in staged)
-    assert (project_path / staged[0].staged_locator).read_bytes() == b"immutable-image"
-    assert (project_path / staged[1].staged_locator).read_bytes() == b"immutable-audio"
+    for item, content in zip(staged, (b"immutable-image", b"immutable-audio"), strict=True):
+        assert item.sha256 == hashlib.sha256(content).hexdigest()
+        assert item.staged_locator is not None
+        assert item.staged_locator.startswith(".arcreel/tasks/task-1/provider_media/")
+        assert (project_path / item.staged_locator).read_bytes() == content
 
 
 def test_stage_provider_media_rejects_escape_and_does_not_publish_partial_directory(tmp_path: Path) -> None:
@@ -344,8 +345,6 @@ def test_legacy_checkpoint_remains_resumable_without_inventing_artifact_basis(tm
 
 def test_checkpoint_rejects_noncanonical_staged_locator_and_wrong_identity(tmp_path: Path) -> None:
     checkpoint = _checkpoint(tmp_path / "demo")
-    artifact_visual_basis = checkpoint.artifact_visual_basis
-    assert artifact_visual_basis is not None
     assert checkpoint.artifact_currency is not None
     with pytest.raises(ValueError, match="staged_locator"):
         replace(checkpoint.media[0], staged_locator="../outside.png")
@@ -356,26 +355,10 @@ def test_checkpoint_rejects_noncanonical_staged_locator_and_wrong_identity(tmp_p
     )
     with pytest.raises(ValueError, match="staged_locator"):
         ReferenceSubmissionCheckpoint.create(
-            task_id=checkpoint.task_id,
-            project_name=checkpoint.project_name,
-            script_file=checkpoint.script_file,
-            unit_id=checkpoint.unit_id,
+            **{name: getattr(checkpoint, name) for name in _CREATE_FIELDS if name != "media"},
             generation_type=checkpoint.generation_type,
-            provider_id=checkpoint.provider_id,
-            provider_model_id=checkpoint.provider_model_id,
-            backend_model_id=checkpoint.backend_model_id,
-            endpoint_guard=checkpoint.endpoint_guard,
-            prompt=checkpoint.prompt,
-            duration_seconds=checkpoint.duration_seconds,
-            aspect_ratio=checkpoint.aspect_ratio,
-            resolution=checkpoint.resolution,
-            generate_audio=checkpoint.generate_audio,
-            service_tier=checkpoint.service_tier,
-            seed=checkpoint.seed,
-            visual_basis_digest=checkpoint.visual_basis_digest,
             artifact_currency=checkpoint.artifact_currency,
             media=(wrong_task, *checkpoint.media[1:]),
-            reference_audio_targets=checkpoint.reference_audio_targets,
         )
 
     with pytest.raises(ReferenceExecutionIdentityError, match="script_file"):
@@ -553,8 +536,6 @@ _CREATE_FIELDS = (
 
 @pytest.mark.parametrize("audio_track", ["always_off", "always_on", "controllable"])
 def test_checkpoint_freezes_audio_track_and_authenticates_it(tmp_path, audio_track):
-    from dataclasses import replace
-
     from arcreel_market_core.video_backend_contract import VideoAudioMode
 
     original = _checkpoint(tmp_path / "demo")

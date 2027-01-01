@@ -74,6 +74,21 @@ def _terminal_task_change(task_id: str) -> dict:
     }
 
 
+async def _collect_changes(stream, *, required_batches: int, batch_timeout: float) -> list[dict]:
+    broadcast_changes = []
+    for _ in range(required_batches):
+        event_name, payload = await _next_event(stream, timeout=batch_timeout)
+        assert event_name == "changes"
+        broadcast_changes.extend(payload["changes"])
+    while True:
+        try:
+            event_name, payload = await _next_event(stream, timeout=0.5)
+        except TimeoutError:
+            return broadcast_changes
+        assert event_name == "changes"
+        broadcast_changes.extend(payload["changes"])
+
+
 async def _next_event(stream, *, timeout: float) -> tuple[str, dict]:  # noqa: ASYNC109 -- 测试轮询 helper 的等待上限，非生产取消语义
     """Pull the next real (event_name, payload) tuple, skipping ``_idle`` sentinels."""
 
@@ -264,7 +279,6 @@ class TestProjectEventService:
 
         await service.shutdown()
 
-    @pytest.mark.asyncio
     async def test_stale_rebuild_does_not_broadcast_reverse_diff(self, tmp_path):
         """两次显式重建读盘耗时不同而乱序结算时，先读到旧盘的一方不广播反向变更。
 
@@ -323,19 +337,7 @@ class TestProjectEventService:
                     await asyncio.wait_for(second_read_done.wait(), timeout=1.0)
                 release_first.set()
 
-                broadcast_changes = []
-                for _ in range(2):
-                    event_name, payload = await _next_event(stream, timeout=5.0)
-                    assert event_name == "changes"
-                    broadcast_changes.extend(payload["changes"])
-                while True:
-                    try:
-                        event_name, payload = await _next_event(stream, timeout=0.5)
-                    except TimeoutError:
-                        break
-                    assert event_name == "changes"
-                    broadcast_changes.extend(payload["changes"])
-
+                broadcast_changes = await _collect_changes(stream, required_batches=2, batch_timeout=5.0)
                 character_changes = [change for change in broadcast_changes if change["entity_type"] == "character"]
                 assert [change["action"] for change in character_changes] == ["created"]
         finally:
@@ -344,7 +346,6 @@ class TestProjectEventService:
             release_first.set()
             await service.shutdown()
 
-    @pytest.mark.asyncio
     async def test_emitted_batch_does_not_duplicate_change_it_already_describes(self, tmp_path):
         """资产已落盘再发本批事件（worker 成功路径的真实次序）时，补扫不重复广播同一条变更。"""
         pm = ProjectManager(tmp_path / "projects")
@@ -399,18 +400,7 @@ class TestProjectEventService:
                     source="worker",
                 )
 
-                broadcast_changes = []
-                event_name, payload = await _next_event(stream, timeout=2.0)
-                assert event_name == "changes"
-                broadcast_changes.extend(payload["changes"])
-                while True:
-                    try:
-                        event_name, payload = await _next_event(stream, timeout=0.5)
-                    except TimeoutError:
-                        break
-                    assert event_name == "changes"
-                    broadcast_changes.extend(payload["changes"])
-
+                broadcast_changes = await _collect_changes(stream, required_batches=1, batch_timeout=2.0)
                 ready = [
                     change
                     for change in broadcast_changes
@@ -688,7 +678,6 @@ class TestProjectEventService:
         finally:
             await service.shutdown()
 
-    @pytest.mark.asyncio
     async def test_hint_of_a_write_the_scan_read_missed_settles_the_next_scan(self, tmp_path):
         """多步 Web 写入的后一步落在扫描读盘之后、hint 在这轮结算前送达：下一轮扫描读到它，仍按 webui 广播。
 
@@ -800,11 +789,8 @@ class TestProjectEventService:
         finally:
             await service.shutdown()
 
-    @pytest.mark.asyncio
     async def test_subscribe_cancellation_cleans_up_subscriber(self, tmp_path, monkeypatch):
         """客户端在首次扫描期间断开 → _subscribe 被取消 → 订阅者与 watch task 不泄漏。"""
-        import threading
-
         import server.services.project.project_events as project_events_module
 
         pm = ProjectManager(tmp_path / "projects")
@@ -851,7 +837,6 @@ class TestProjectEventService:
             await asyncio.gather(task, return_exceptions=True)
             await service.shutdown()
 
-    @pytest.mark.asyncio
     async def test_new_subscriber_entering_during_stop_watch_stays_registered(self, tmp_path, monkeypatch):
         """末订阅者收尾挂起在 watch task 收尾等待点时，并发进入的新订阅者归属注册表现行通道，
         收得到经注册表路由的 hint 广播，且旧 watch task 退役、无脱离注册表的 task。"""
@@ -923,7 +908,6 @@ class TestProjectEventService:
                 await asyncio.gather(stop_task, return_exceptions=True)
             await service.shutdown()
 
-    @pytest.mark.asyncio
     async def test_new_subscriber_after_project_recreated_gets_fresh_channel(self, tmp_path):
         """项目删除后原通道终止；同名项目重建后新订阅走全新通道，行为与现在一致。"""
         pm = ProjectManager(tmp_path / "projects")
@@ -1076,7 +1060,6 @@ async def test_incremental_script_cache_reads_only_changed_script_and_handles_de
             assert len(read_files) == 10
             read_files.clear()
 
-            # Edit only episode_3.json
             ep3_path = pm.get_project_path("demo") / "scripts" / "episode_3.json"
             ep3 = json.loads(ep3_path.read_text(encoding="utf-8"))
             ep3["segments"][0]["narration_text"] = "修改后的第三集台词，长度发生变化"

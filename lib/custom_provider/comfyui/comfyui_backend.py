@@ -18,7 +18,6 @@
 """
 
 import asyncio
-import logging
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, ClassVar
@@ -26,6 +25,7 @@ from uuid import uuid4
 
 import httpx2
 
+from arcreel_market_core.comfyui.bindings import targets_of
 from arcreel_market_core.video_backend_contract import (
     ResumeExpiredError,
     VideoCapabilities,
@@ -46,8 +46,6 @@ from lib.custom_provider.comfyui.capabilities import derive_video_capabilities
 from lib.custom_provider.comfyui.comfyui_client import ComfyuiClient, client_id_for, upload_filename
 from lib.custom_provider.comfyui.comfyui_execution import HTTP_TIMEOUT_SECONDS, ComfyuiExecution, PickedArtifact
 from lib.custom_provider.comfyui.request_builder import BuiltWorkflow, MediaInputs, build_workflow
-
-logger = logging.getLogger(__name__)
 
 MEDIA_TYPE = "video"
 
@@ -103,9 +101,9 @@ class ComfyuiVideoBackend(UrlImageInputMixin, ProviderJobIdPersistenceMixin):
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:
         bindings = self._definition.get("bindings") or {}
-        if request.start_image is not None and not _targets(bindings.get("start_image")):
+        if request.start_image is not None and not targets_of(bindings.get("start_image")):
             raise VideoCapabilityError("video_first_frame_unsupported", provider=self.name, model=self.model)
-        if request.end_image is not None and not _targets(bindings.get("end_image")):
+        if request.end_image is not None and not targets_of(bindings.get("end_image")):
             raise VideoCapabilityError("video_last_frame_unsupported", provider=self.name, model=self.model)
         count = len(request.reference_images or [])
         slots = derive_video_capabilities(self._definition).max_reference_images
@@ -278,10 +276,6 @@ class ComfyuiVideoBackend(UrlImageInputMixin, ProviderJobIdPersistenceMixin):
         return await self._client.upload_media(
             http, path, image=images[Path(path)], filename=upload_filename(job_label, key, path)
         )
-
-
-def _targets(raw: object) -> list[Mapping[str, Any]]:
-    return [target for target in raw if isinstance(target, Mapping)] if isinstance(raw, list) else []
 
 
 def binding_video_capabilities(definition: Mapping[str, Any]) -> VideoCapabilities:

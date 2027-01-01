@@ -1,27 +1,20 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { makeEntriesResponse, makeSession, mockIdleSession, userEntry } from "@/test/assistant-session";
 import { createDeferred } from "@/test/deferred";
-import { FakeSseStream } from "@/test/fakeSseStream";
-import { useAssistantSession } from "./useAssistantSession";
-
-async function openSession() {
-  const hook = renderHook(() => useAssistantSession("demo"));
-  await act(async () => { await hook.result.current.switchSession("session-1"); });
-  return hook;
-}
+import { openSession, setupAssistantSession } from "./assistant-session-test-utils";
 
 describe("useAssistantSession summary branch", () => {
   beforeEach(() => {
-    useAssistantStore.setState(useAssistantStore.getInitialState(), true);
-    FakeSseStream.reset();
-    localStorage.clear();
-    vi.restoreAllMocks();
-    vi.spyOn(API, "openAssistantEntriesStream").mockImplementation((options) => new FakeSseStream(options.onEvent));
-    vi.spyOn(API, "listAssistantSkills").mockResolvedValue({ skills: [] });
+    setupAssistantSession();
   });
+
+  function mockIdleHistory() {
+    vi.spyOn(API, "getAssistantSession").mockImplementation(async (_, id) => ({ session: makeSession(id, "idle") }));
+    vi.spyOn(API, "listAssistantEntries").mockImplementation(async (_, id) => makeEntriesResponse({ session_id: id }));
+  }
 
   it("reuses a summary branch key for retries of an unfinished attempt and mints a fresh key after completion", async () => {
     mockIdleSession();
@@ -63,8 +56,7 @@ describe("useAssistantSession summary branch", () => {
   it.each(["accepted", "lost"])("refreshes the list after a stale summary branch response (%s)", async (response) => {
     const original = [makeSession("session-1", "idle"), makeSession("session-3", "idle")];
     const list = vi.spyOn(API, "listAssistantSessions").mockResolvedValue({ sessions: original });
-    vi.spyOn(API, "getAssistantSession").mockImplementation(async (_, id) => ({ session: makeSession(id, "idle") }));
-    vi.spyOn(API, "listAssistantEntries").mockImplementation(async (_, id) => makeEntriesResponse({ session_id: id }));
+    mockIdleHistory();
     const deferred = createDeferred<Awaited<ReturnType<typeof API.branchAssistantSessionFromSummary>>>();
     vi.spyOn(API, "branchAssistantSessionFromSummary").mockReturnValue(deferred.promise);
 
@@ -103,8 +95,7 @@ describe("useAssistantSession summary branch", () => {
   it("keeps unfinished summary branch client keys isolated per origin session even for identical prompts", async () => {
     const sessions = [makeSession("session-1", "idle"), makeSession("session-2", "idle")];
     vi.spyOn(API, "listAssistantSessions").mockResolvedValue({ sessions });
-    vi.spyOn(API, "getAssistantSession").mockImplementation(async (_, id) => ({ session: makeSession(id, "idle") }));
-    vi.spyOn(API, "listAssistantEntries").mockImplementation(async (_, id) => makeEntriesResponse({ session_id: id }));
+    mockIdleHistory();
     const branch = vi.spyOn(API, "branchAssistantSessionFromSummary").mockRejectedValue(new Error("network offline"));
     const { result } = await openSession();
     await waitFor(() => expect(useAssistantStore.getState().currentSessionId).toBe("session-1"));
@@ -127,8 +118,7 @@ describe("useAssistantSession summary branch", () => {
   it("preserves a newer retry attempt key when an earlier stale branch request resolves", async () => {
     const sessions = [makeSession("session-1", "idle"), makeSession("session-2", "idle")];
     vi.spyOn(API, "listAssistantSessions").mockResolvedValue({ sessions });
-    vi.spyOn(API, "getAssistantSession").mockImplementation(async (_, id) => ({ session: makeSession(id, "idle") }));
-    vi.spyOn(API, "listAssistantEntries").mockImplementation(async (_, id) => makeEntriesResponse({ session_id: id }));
+    mockIdleHistory();
     const firstDeferred = createDeferred<Awaited<ReturnType<typeof API.branchAssistantSessionFromSummary>>>();
     const secondDeferred = createDeferred<Awaited<ReturnType<typeof API.branchAssistantSessionFromSummary>>>();
     const branch = vi

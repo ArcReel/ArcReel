@@ -8,7 +8,7 @@ import pytest
 from lib.edit_timeline import EditTimelineError, EditTimelineService, RevisionAuthor
 from lib.edit_timeline.readout import TimelineIssue
 from lib.project.project_manager import ProjectManager
-from tests.integration.lib.edit_timeline.edit_support import edit_timeline
+from tests.integration.lib.edit_timeline.edit_support import create_timeline, edit_timeline
 
 type InstallMedia = Callable[[str, float], None]
 
@@ -35,9 +35,7 @@ def four_units(pm: ProjectManager, install_video: InstallMedia, install_narratio
     install_narration("E1U4", 1.5)
 
 
-async def _create(service: EditTimelineService) -> str:
-    created = await service.create_from_script("demo", episode=1, name="初剪", author=AGENT)
-    return created.timeline.id
+_create = partial(create_timeline, author=AGENT)
 
 
 _edit = partial(edit_timeline, summary="调整旁白", author=AGENT)
@@ -58,9 +56,11 @@ async def test_overlap_past_end_and_unlowered_source_are_reported(pm: ProjectMan
 
     readout = await service.read("demo", timeline_id)
 
-    assert [(clip.id, clip.narration) for clip in readout.clips if clip.narration is not None] == [
-        ("c2", readout.clips[1].narration),
-        ("c4", readout.clips[3].narration),
+    assert [
+        (clip.id, clip.narration.start, clip.narration.end) for clip in readout.clips if clip.narration is not None
+    ] == [
+        ("c2", 1.0, 3.5),
+        ("c4", 3.0, 4.5),
     ]
     assert _narration_issues(readout.issues) == [
         (
@@ -112,11 +112,11 @@ async def test_place_narration_moves_the_carrier_within_the_unit(pm: ProjectMana
 
     assert [(clip.id, clip.carries_narration) for clip in result.clips] == [("c2", False), ("c5", True)]
     readout = await service.read("demo", timeline_id)
-    assert [(clip.id, clip.narration) for clip in readout.clips if clip.carries_narration and clip.narration] == [
-        ("c4", readout.clips[3].narration),
-        ("c5", readout.clips[4].narration),
-    ]
-    assert (readout.clips[4].narration.start, readout.clips[4].narration.end) == (4.0, 6.5)
+    assert [
+        (clip.id, clip.narration.start, clip.narration.end)
+        for clip in readout.clips
+        if clip.carries_narration and clip.narration is not None
+    ] == [("c4", 3.0, 4.5), ("c5", 4.0, 6.5)]
     history = await service.list_revisions("demo", timeline_id)
     assert history.revisions[-1].changed_clip_ids == ("c2", "c5")
     assert [(issue[0], issue[3]) for issue in _narration_issues(readout.issues)] == [
@@ -167,7 +167,6 @@ async def test_post_production_projects_report_no_narration_issues(pm: ProjectMa
     _use_delivery(pm, "post_production")
     timeline_id = await _create(service)
     await _edit(service, timeline_id, 1, {"op": "move", "clip": "c1", "after": "c2"})
-    pm.update_project("demo", lambda project: project.update({"narration_delivery": "post_production"}))
 
     readout = await service.read("demo", timeline_id)
 

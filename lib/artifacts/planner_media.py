@@ -143,7 +143,6 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
                     )
                     if video_path == resource_relative_path(resource_type, resource_id):
                         media_keys.append((resource_type, resource_id))
-        versions: Mapping[tuple[str, str], Mapping[str, Any] | None] = {}
         if media_keys:
             missing_keys = [key for key in dict.fromkeys(media_keys) if key not in self._selected_versions_cache]
             if missing_keys:
@@ -152,7 +151,6 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
                     bucket = loaded.get(res_type)
                     entry = bucket.get(res_id) if isinstance(bucket, Mapping) else None
                     self._selected_versions_cache[res_type, res_id] = entry if isinstance(entry, Mapping) else None
-            versions = self._selected_versions_cache
         for episode, item, resource_id, resource_type, artifact_path, artifact_key in planned_items:
             self._plan_one_typed_media(
                 episode=episode,
@@ -161,8 +159,6 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
                 resource_type=resource_type,
                 artifact_path=artifact_path,
                 key=artifact_key,
-                preloaded_resource=versions.get((resource_type, resource_id)),
-                has_preloaded=(resource_type, resource_id) in versions,
             )
         if target is None:
             self._planned.add("typed-media")
@@ -176,18 +172,12 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
         resource_type: str,
         artifact_path: str,
         key: ArtifactKey,
-        preloaded_resource: Mapping[str, Any] | None = None,
-        has_preloaded: bool = False,
     ) -> None:
         if artifact_path != resource_relative_path(resource_type, resource_id):
             self._skip(key, artifact_path, "script points at a non-canonical media path")
             return
-        if has_preloaded:
-            resource = preloaded_resource
-        else:
-            resource_bucket = self._load_versions([(resource_type, resource_id)], selected_only=True).get(resource_type)
-            resource = resource_bucket.get(resource_id) if isinstance(resource_bucket, Mapping) else None
-        if not isinstance(resource, Mapping):
+        resource = self._selected_versions_cache[resource_type, resource_id]
+        if resource is None:
             self._skip(key, artifact_path, "version history has no record for this media")
             return
         record = selected_media_record(resource)
@@ -256,8 +246,7 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
                     version_metadata=record,
                 )
         except KeyError, OSError, TypeError, ValueError:
-            self._skip(key, artifact_path, "current basis cannot be projected from the script")
-            return
+            current_basis = None
         if current_basis is None:
             self._skip(key, artifact_path, "current basis cannot be projected from the script")
             return
@@ -626,7 +615,7 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
         self._plan_persisted_presentations()
         resource_type = "reference_videos" if episode.kind == "video_units" else "videos"
         items = episode.by_id
-        versions = self._load_versions((kind, name) for name in items for kind in ("audio", resource_type))
+        versions = self._load_versions(("audio", name) for name in items)
         units = [
             self._draft_unit_basis(
                 episode=episode,
@@ -906,7 +895,7 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
         if evidence.content_digest != content_digest:
             return None
         frozen_currency = raw.get("currency")
-        if frozen_currency not in {"current", "stale"}:
+        if frozen_currency not in ("current", "stale"):
             return None
         frozen = PresentationMedia(
             artifact_path=cast(str, snapshot_path),
@@ -915,12 +904,9 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
             currency=cast(Any, frozen_currency),
             evidence=evidence,
         )
-        current = PresentationMedia(
-            artifact_path=frozen.artifact_path,
-            version=frozen.version,
-            selection=frozen.selection,
+        current = replace(
+            frozen,
             currency="current" if planned is not None and planned.basis_digest == embedded_basis.digest else "stale",
-            evidence=evidence,
         )
         return frozen, current
 
@@ -977,7 +963,7 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
             if self.runtime is None and self.dependencies.setdefault(path, raw) != raw:
                 raise RuntimeError(f"artifact activation dependency changed during preflight: {path}")
             parsed = json.loads(raw.decode("utf-8"))
-        except OSError, UnicodeDecodeError, ValueError:
+        except OSError, ValueError:
             return None
         if not isinstance(parsed, Mapping):
             return None

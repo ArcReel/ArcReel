@@ -75,7 +75,10 @@ test("custom endpoint CRUD, edit reload readback, and real trial run over relay 
 
   const artifactResp = await request.get(`${API}/custom-endpoints/trial-runs/${trialStart.id}/artifact`);
   await expect(artifactResp).toBeOK();
-  expect((await artifactResp.body()).byteLength).toBeGreaterThan(16);
+  expect(artifactResp.headers()["content-type"]).toBe("video/mp4");
+  expect(await artifactResp.body()).toEqual(
+    Buffer.from("00000018667479706d703432000000006d70343269736f6d0000000866726565", "hex"),
+  );
 
   // Delete the custom endpoint via UI and verify persistence after reload.
   await page.getByRole("button", { name: "更多操作" }).click();

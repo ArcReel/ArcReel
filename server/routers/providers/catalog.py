@@ -65,19 +65,19 @@ async def get_new_entry_hints(
     media_type: Annotated[MediaType, Query(description="准备填写的媒体类型")],
 ) -> NewEntryHints:
     entry = catalog.find_entry(name.strip(), media_type=media_type) if name.strip() else None
-    hit = (
-        CatalogEntryHit(
-            maker=entry.maker,
-            name=entry.name,
-            media_type=entry.media_type,
-            display_name=entry.display_name,
-            discontinued=entry_lifecycle(entry).discontinued,
-        )
-        if entry is not None
-        else None
-    )
+    hit = _entry_hit(entry) if entry is not None else None
     durations = infer_supported_durations(name.strip()) if media_type == "video" and name.strip() else None
     return NewEntryHints(existing=hit, durations=durations)
+
+
+def _entry_hit(entry: CatalogEntry) -> CatalogEntryHit:
+    return CatalogEntryHit(
+        maker=entry.maker,
+        name=entry.name,
+        media_type=entry.media_type,
+        display_name=entry.display_name,
+        discontinued=entry_lifecycle(entry).discontinued,
+    )
 
 
 class CatalogEntryKey(BaseModel):
@@ -133,13 +133,7 @@ async def create_catalog_entry(
     await session.commit()
     await reload_user_entries(session)
     await invalidate_provider_caches(request)
-    return CatalogEntryHit(
-        maker=entry.maker,
-        name=entry.name,
-        media_type=entry.media_type,
-        display_name=entry.display_name,
-        discontinued=entry_lifecycle(entry).discontinued,
-    )
+    return _entry_hit(entry)
 
 
 @router.post("/entries/restore-official", status_code=204)

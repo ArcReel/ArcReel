@@ -43,6 +43,7 @@ from server.http.auth import CurrentUserInfo, get_current_user
 from server.http.error_handlers import register_error_handlers
 from server.routers.agent import assistant
 from tests.fakes import bind_session_factory
+from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env, _wait_idle
 
 
 def _write_executable(path: Path, body: str) -> Path:
@@ -134,7 +135,11 @@ for line in sys.stdin:
         send({{"id": 9001, "method": "mcpServer/elicitation/request", "params": {{"serverName": "arcreel", "message": "Confirm MCP elicitation?"}}}})
         elicitation_resp = json.loads(sys.stdin.readline())
         record["rpc"].append(elicitation_resp)
-        send({{"id": 9002, "method": "item/tool/requestUserInput", "params": {{"questions": [{{"id": "q1", "header": "Style", "question": "Pick style", "options": [{{"label": "Anime", "description": "2D"}}]}}]}}}})
+        send({{"id": 9002, "method": "item/tool/requestUserInput", "params": {{"questions": [
+            {{"id": "first", "header": "Intro", "question": "Pick style", "options": [{{"label": "Anime", "description": "2D"}}]}},
+            {{"id": "second", "header": "Outro", "question": "Pick style"}},
+            {{"id": "third", "header": "Outro", "question": " Pick style "}},
+        ]}}}})
         q_resp = json.loads(sys.stdin.readline())
         record["rpc"].append(q_resp)
         flush_record()
@@ -316,6 +321,21 @@ def test_codex_independent_policy_mapping_and_fail_closed(tmp_path: Path) -> Non
         )
 
 
+async def _assert_successful_turn(handle: CodexSessionHandle | PiSessionHandle, *, max_tokens: int) -> None:
+    frames: list[dict[str, Any]] = []
+    async for frame in handle.events():
+        frames.append(frame)
+        if frame.get("subtype") == "session_state_changed" and frame.get("state") == "idle":
+            break
+    else:
+        pytest.fail("Event stream ended before idle")
+    assert any(f.get("type") == "assistant" for f in frames)
+    assert any(f.get("type") == "result" and not f.get("is_error") for f in frames)
+    ctx = await handle.get_context_usage()
+    assert ctx is not None
+    assert ctx["maxTokens"] == max_tokens
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("mode", "reviewer"), [("full-access", "user"), ("auto", "auto_review")])
 async def test_codex_driver_api_isolation_and_elicitation(
@@ -351,7 +371,11 @@ async def test_codex_driver_api_isolation_and_elicitation(
 
     async def on_question(payload: dict[str, Any]) -> dict[str, str]:
         questions.append(payload)
-        return {"Pick style": "Anime"}
+        # The questionnaire keys answers by trimmed display text, even for repeated prompts.
+        return {
+            q["question"].strip(): value
+            for q, value in zip(payload["questions"], ("Anime", "Film", "Ink"), strict=True)
+        }
 
     driver = CodexDriver(default_cli_path=str(fake_codex))
     assert driver.capabilities.supports_hot_effort_switch is True
@@ -390,16 +414,7 @@ async def test_codex_driver_api_isolation_and_elicitation(
         assert handle.engine_thread_id == "codex-thread-1"
         await handle.set_reasoning_effort("high")
         await handle.send_message("hello codex", message_uuid="u-1")
-        frames: list[dict[str, Any]] = []
-        async for frame in handle.events():
-            frames.append(frame)
-            if frame.get("subtype") == "session_state_changed" and frame.get("state") == "idle":
-                break
-        assert any(f.get("type") == "assistant" for f in frames)
-        assert any(f.get("type") == "result" and not f.get("is_error") for f in frames)
-        ctx = await handle.get_context_usage()
-        assert ctx is not None
-        assert ctx["maxTokens"] == 200000
+        await _assert_successful_turn(handle, max_tokens=200000)
     finally:
         await handle.close()
 
@@ -428,6 +443,12 @@ async def test_codex_driver_api_isolation_and_elicitation(
     tool_approval_reply = next(r for r in captured["rpc"] if r.get("id") == 9000)
     assert tool_approval_reply["result"] == {"action": "accept"}
     assert len(questions) == 1
+    question_reply = next(r for r in captured["rpc"] if r.get("id") == 9002)
+    assert question_reply["result"]["answers"] == {
+        "first": {"answers": ["Anime"]},
+        "second": {"answers": ["Film"]},
+        "third": {"answers": ["Ink"]},
+    }
 
 
 async def test_codex_probe_auth_and_mcp_isolation(tmp_path: Path) -> None:
@@ -667,16 +688,7 @@ async def test_pi_driver_extension_injection_anti_shadowing_and_isolation(
         with pytest.raises(EngineConnectionError, match="unsupported thinking level"):
             await handle.set_reasoning_effort("xhigh")
         assert (await handle.send_message("hello pi", message_uuid="u-pi-1")).accepted_by_engine
-        frames: list[dict[str, Any]] = []
-        async for frame in handle.events():
-            frames.append(frame)
-            if frame.get("subtype") == "session_state_changed" and frame.get("state") == "idle":
-                break
-        assert any(f.get("type") == "assistant" for f in frames)
-        assert any(f.get("type") == "result" and not f.get("is_error") for f in frames)
-        ctx = await handle.get_context_usage()
-        assert ctx is not None
-        assert ctx["maxTokens"] == 128000
+        await _assert_successful_turn(handle, max_tokens=128000)
     finally:
         await handle.close()
 
@@ -800,11 +812,7 @@ def _codex_usage_turn(handle: CodexSessionHandle, turn_id: str, *, last_input: i
     handle._handle_notification(
         {"method": "turn/completed", "params": {"turn": {"id": turn_id, "status": "completed"}}}
     )
-    frames: list[dict[str, Any]] = []
-    while not handle._event_queue.empty():
-        frame = handle._event_queue.get_nowait()
-        assert isinstance(frame, dict)
-        frames.append(frame)
+    frames = _drain(handle)
     return {"frames": frames, "result": next(f for f in frames if f.get("type") == "result")}
 
 
@@ -1127,17 +1135,26 @@ const server = http.createServer((req, res) => {{
       return;
     }}
     if (msg.method === "notifications/initialized") {{
+      if (req.url === "/broken") {{
+        res.writeHead(500);
+        res.end("not initialized");
+        return;
+      }}
       res.writeHead(200, {{ "content-type": "application/json" }});
       res.end(JSON.stringify({{ jsonrpc: "2.0", result: {{}} }}));
       return;
     }}
     if (msg.method === "tools/list") {{
-      res.writeHead(200, {{ "content-type": "application/json" }});
-      res.end(JSON.stringify({{
+      res.writeHead(200, {{ "content-type": "text/event-stream" }});
+      res.write('data: {{"id": 999, "result": {{}}}}\\r\\n\\r\\n');
+      const reply = JSON.stringify({{
         jsonrpc: "2.0",
         id: msg.id,
         result: {{ tools: [{{ name: "slow_tool", description: "slow", inputSchema: {{ type: "object" }} }}] }},
-      }}));
+      }});
+      // The server leaves SSE open after the response.
+      res.write("data: " + reply.slice(0, 8));
+      setImmediate(() => res.write(reply.slice(8) + "\\r\\n\\r\\n"));
       return;
     }}
     if (msg.method === "tools/call") {{
@@ -1168,6 +1185,7 @@ fs.writeFileSync(cfgPath, JSON.stringify({{
   arcreelMcpToken: "tok",
   thirdPartyServers: [
     {{ name: "ext_http", transport: "http", url: `http://127.0.0.1:${{port}}/third` }},
+    {{ name: "broken", transport: "http", url: `http://127.0.0.1:${{port}}/broken` }},
     {{ name: "missing_stdio", transport: "stdio", command: "/nonexistent/arcreel-missing-mcp-bin", args: [] }},
   ],
 }}));
@@ -1183,6 +1201,7 @@ const fakePi = {{
 const mod = await import(pathToFileURL({json.dumps(str(ext_path))}).href);
 await mod.default(fakePi);
 
+if (tools.has("mcp__broken__slow_tool")) throw new Error("handshake failure ignored");
 const thirdTool = tools.get("mcp__ext_http__slow_tool");
 if (!thirdTool) throw new Error("third-party HTTP tool not registered");
 
@@ -1195,8 +1214,9 @@ controller.abort();
 let aborted = false;
 try {{
   await execPromise;
-}} catch {{
-  aborted = true;
+}} catch (error) {{
+  if (error !== controller.signal.reason && error?.name !== "AbortError") throw error;
+  aborted = controller.signal.aborted;
 }}
 if (holdRes) holdRes.destroy();
 server.close();
@@ -1350,7 +1370,6 @@ async def test_codex_compaction_rpc_and_summary(tmp_path, summary):
 @pytest.mark.parametrize("instructions", [None, "keep shot table"])
 async def test_pi_compact_while_streaming_waits_for_idle(tmp_path, monkeypatch, instructions):
     from lib.infra.api_errors import ConflictError
-    from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env
 
     calls = asyncio.Queue()
 
@@ -1526,7 +1545,6 @@ async def test_pi_compact_rpc_result_and_interrupt(tmp_path, abort, summary):
 @pytest.fixture
 async def codex_service(tmp_path):
     from lib.db.repositories.agent_repo import AgentRepository
-    from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env
 
     capture = tmp_path / "codex.json"
     stub = _make_codex_stub(tmp_path, capture, hold_turn=True)
@@ -1654,63 +1672,58 @@ async def test_codex_skill_wire_and_history(codex_service):
     assert inputs == [{"type": "text", "text": "$compact 精简第一集\n@episode/1"}]
 
 
-async def test_pi_stuck_compact_interrupt_resumes_session_with_native_skill(tmp_path):
-    from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env, _wait_idle
-
+@pytest.fixture
+async def pi_runtime(tmp_path: Path):
     capture = tmp_path / "pi.json"
     driver = PiDriver(default_cli_path=str(_make_pi_stub(tmp_path, capture)))
     engine, _, service, _, _ = await _make_env(tmp_path, driver)
-    manager = service.session_manager
-    manager.drivers.register(driver)
     try:
-        sid = await manager.send_new_session("demo", "/compact", engine_kind="pi")
-        consumer = manager.sessions[sid]._event_task
-        async with asyncio.timeout(3.5):
-            await manager.interrupt_session(sid)
-            await asyncio.shield(consumer)
-        assert sid not in manager.sessions
-        meta = await manager.meta_store.get(sid)
-        assert meta.status == "interrupted"
-        assert meta.engine_thread_id == "/tmp/pi-sess-1.jsonl"
-        prompt = "/skill:compact 精简第一集\n@episode/1"
-        await manager.send_message(sid, prompt, meta=meta)
-        await _wait_idle(service, sid)
-        record = json.loads(capture.read_text())
-        assert record["args"][record["args"].index("--session") + 1] == meta.engine_thread_id
-        assert any(c.get("message") == prompt for c in record["commands"])
-        assert await manager.get_status(sid) == "completed"
+        service.session_manager.drivers.register(driver)
+        yield service, driver, capture
     finally:
         await service.shutdown()
         await engine.dispose()
 
 
-async def test_pi_rewrite_forks_before_selected_native_user_entry(tmp_path):
-    from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env, _wait_idle
-
-    capture = tmp_path / "pi.json"
-    driver = PiDriver(default_cli_path=str(_make_pi_stub(tmp_path, capture)))
-    engine, _, service, _, _ = await _make_env(tmp_path, driver)
+async def test_pi_stuck_compact_interrupt_resumes_session_with_native_skill(pi_runtime):
+    service, _driver, capture = pi_runtime
     manager = service.session_manager
-    manager.drivers.register(driver)
-    try:
-        assert driver.capabilities.supports_native_fork
-        sid = await manager.send_new_session("demo", "same prompt", engine_kind="pi")
-        await _wait_idle(service, sid)
-        await manager.send_message(sid, "same prompt", meta=await manager.meta_store.get(sid))
-        await _wait_idle(service, sid)
-        first, second = [e for e in await service.event_log.list_entries(sid) if e["type"] == "user"]
-        assert await service.event_log.resolve_user_message_anchor(sid, first["uuid"]) == "native-1"
-        branch = await service.rewrite_message("demo", sid, anchor_entry_uuid=second["uuid"], content="changed prompt")
-        await _wait_idle(service, branch["session_id"])
-        meta = await manager.meta_store.get(branch["session_id"])
-        assert meta.engine_thread_id == "/tmp/pi-forked.jsonl"
-        record = json.loads(capture.read_text())
-        assert record["args"][record["args"].index("--session") + 1] == "/tmp/pi-sess-1.jsonl"
-        assert [c["entryId"] for c in record["commands"] if c["type"] == "fork"] == ["native-2"]
-        assert [c["message"] for c in record["commands"] if c["type"] == "prompt"] == ["changed prompt"]
-    finally:
-        await service.shutdown()
-        await engine.dispose()
+    sid = await manager.send_new_session("demo", "/compact", engine_kind="pi")
+    consumer = manager.sessions[sid]._event_task
+    async with asyncio.timeout(3.5):
+        await manager.interrupt_session(sid)
+        await asyncio.shield(consumer)
+    assert sid not in manager.sessions
+    meta = await manager.meta_store.get(sid)
+    assert meta.status == "interrupted"
+    assert meta.engine_thread_id == "/tmp/pi-sess-1.jsonl"
+    prompt = "/skill:compact 精简第一集\n@episode/1"
+    await manager.send_message(sid, prompt, meta=meta)
+    await _wait_idle(service, sid)
+    record = json.loads(capture.read_text())
+    assert record["args"][record["args"].index("--session") + 1] == meta.engine_thread_id
+    assert any(c.get("message") == prompt for c in record["commands"])
+    assert await manager.get_status(sid) == "completed"
+
+
+async def test_pi_rewrite_forks_before_selected_native_user_entry(pi_runtime):
+    service, driver, capture = pi_runtime
+    manager = service.session_manager
+    assert driver.capabilities.supports_native_fork
+    sid = await manager.send_new_session("demo", "same prompt", engine_kind="pi")
+    await _wait_idle(service, sid)
+    await manager.send_message(sid, "same prompt", meta=await manager.meta_store.get(sid))
+    await _wait_idle(service, sid)
+    first, second = [e for e in await service.event_log.list_entries(sid) if e["type"] == "user"]
+    assert await service.event_log.resolve_user_message_anchor(sid, first["uuid"]) == "native-1"
+    branch = await service.rewrite_message("demo", sid, anchor_entry_uuid=second["uuid"], content="changed prompt")
+    await _wait_idle(service, branch["session_id"])
+    meta = await manager.meta_store.get(branch["session_id"])
+    assert meta.engine_thread_id == "/tmp/pi-forked.jsonl"
+    record = json.loads(capture.read_text())
+    assert record["args"][record["args"].index("--session") + 1] == "/tmp/pi-sess-1.jsonl"
+    assert [c["entryId"] for c in record["commands"] if c["type"] == "fork"] == ["native-2"]
+    assert [c["message"] for c in record["commands"] if c["type"] == "prompt"] == ["changed prompt"]
 
 
 async def test_pi_extension_prompt_modes_and_reserved_tool_source(tmp_path):
@@ -1762,8 +1775,6 @@ for (const mode of ["auto", "auto-accept-edits", "approval-required", "full-acce
 
 
 async def test_pi_local_uuid_is_not_a_native_anchor(tmp_path):
-    from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env
-
     engine, _, service, _, _ = await _make_env(tmp_path, PiDriver())
     try:
         sid = "pi-compact-anchor"
@@ -1788,3 +1799,103 @@ async def test_pi_local_uuid_is_not_a_native_anchor(tmp_path):
     finally:
         await service.shutdown()
         await engine.dispose()
+
+
+@pytest.fixture
+def codex_protocol_spec(tmp_path: Path) -> EngineSessionSpec:
+    return EngineSessionSpec(
+        session_id="codex-protocol",
+        project_name="demo",
+        project_cwd=tmp_path,
+        data_root=tmp_path,
+        user_id="default",
+        verified_account_ref="verified",
+        model="model-a",
+    )
+
+
+@pytest.mark.asyncio
+async def test_codex_clean_exit_fails_outstanding_initialize(
+    tmp_path: Path, codex_protocol_spec: EngineSessionSpec
+) -> None:
+    cli = _write_executable(tmp_path / "fake-codex", f"#!{sys.executable}\nimport sys\nsys.stdin.readline()\n")
+    handle = await CodexDriver(default_cli_path=str(cli)).open_session(codex_protocol_spec)
+    with pytest.raises(EngineConnectionError, match="Codex CLI closed stdout"):
+        await asyncio.wait_for(handle.start(), timeout=5)
+
+
+@pytest.mark.asyncio
+async def test_codex_oauth_stops_after_initialize_error(tmp_path: Path) -> None:
+    requests = tmp_path / "requests"
+    cli = _write_executable(
+        tmp_path / "fake-codex",
+        f"""#!{sys.executable}
+import json, sys
+for line in sys.stdin:
+    req = json.loads(line)
+    with open({str(requests)!r}, "a") as log:
+        print(req["method"], file=log)
+    if req["method"] == "initialize":
+        print(json.dumps({{"id": req["id"], "error": {{"message": "Initialization denied for Bearer sk-test-secret"}}}}), flush=True)
+    if req["method"] == "account/login/start":
+        print(json.dumps({{"id": req["id"], "error": {{"message": "Unexpected login"}}}}), flush=True)
+        break
+""",
+    )
+    driver = CodexDriver(default_cli_path=str(cli))
+    login = await driver.start_oauth_login(mode="remote_callback", state_dir=str(tmp_path / "codex-home"))
+    assert login.status == "failed"
+    assert login.error is not None
+    assert "Initialization denied" in login.error
+    assert "sk-test-secret" not in login.error
+    assert (await asyncio.to_thread(requests.read_text)).splitlines() == ["initialize"]
+
+
+@pytest.mark.asyncio
+async def test_codex_invalid_reset_does_not_drop_rate_limits(codex_protocol_spec: EngineSessionSpec) -> None:
+    driver = CodexDriver(default_cli_path=str(codex_protocol_spec.project_cwd / "absent-cli"))
+    handle = await driver.open_session(codex_protocol_spec)
+    handle._handle_notification(
+        {
+            "method": "account/rateLimits/updated",
+            "params": {
+                "rateLimits": {
+                    "primary": {"usedPercent": 95, "resetsAt": 1700000000000},
+                    "secondary": {"windowDurationMins": 60, "resetsAt": 1700000000},
+                }
+            },
+        }
+    )
+    primary, secondary = await driver.get_account_limits(account_ref="verified")
+    assert (primary.label, primary.status, primary.resets_at) == ("primary", "warning", None)
+    assert (secondary.label, secondary.resets_at) == ("1h", "2023-11-14T22:13:20+00:00")
+
+
+def test_codex_tool_completion_without_id_pairs_synthesized_call(codex_protocol_spec: EngineSessionSpec) -> None:
+    handle = CodexSessionHandle(spec=codex_protocol_spec, cli_path=None, limits_cache={})
+    handle._handle_notification(
+        {
+            "method": "item/completed",
+            "params": {"item": {"type": "mcpToolCall", "tool": "lookup", "arguments": {"id": 1}}},
+        }
+    )
+    call, result = _drain(handle)
+    assert call["content"][0]["input"] == {"id": 1}
+    assert result["content"][0]["tool_use_id"] == call["content"][0]["id"]
+
+
+@pytest.mark.asyncio
+async def test_codex_hot_switch_clears_only_previous_model_window(codex_protocol_spec: EngineSessionSpec) -> None:
+    handle = await CodexDriver().open_session(codex_protocol_spec)
+    handle._handle_notification(
+        {
+            "method": "thread/tokenUsage/updated",
+            "params": {"tokenUsage": {"modelContextWindow": 200000, "last": {"inputTokens": 50}}},
+        }
+    )
+    await handle.set_model(" model-a ")
+    assert await handle.get_context_usage() is not None
+    await handle.set_model("model-b")
+    turn = _codex_usage_turn(handle, "turn-b", last_input=30, total_input=80)
+    assert "contextWindow" not in turn["result"]["model_usage"]["model-b"]
+    assert await handle.get_context_usage() is None

@@ -133,9 +133,12 @@ def test_public_endpoints_stay_reachable(auth_coverage_client):
         ).status_code
         == 200
     )
-    assert auth_coverage_client.get("/api/v1/files/demo/x.png").status_code != 401
-    assert auth_coverage_client.get("/api/v1/global-assets/characters/x.png").status_code != 401
-    assert auth_coverage_client.get("/api/v1/global-materials/images/x.png").status_code != 401
+    for path in (
+        "/api/v1/files/missing-project/characters/missing.png",
+        "/api/v1/global-assets/character/missing.png",
+        "/api/v1/global-materials/images/missing.png",
+    ):
+        assert auth_coverage_client.get(path).status_code == 404, path
 
 
 def _login_token(client: TestClient) -> str:
@@ -187,10 +190,7 @@ def test_sse_endpoints_allow_anonymous_when_auth_disabled(auth_coverage_client, 
 
 def test_trial_artifact_rejects_query_token(auth_coverage_client):
     """试跑产物不应让可复用的会话凭据出现在 URL 里。"""
-    token = auth_coverage_client.post(
-        "/api/v1/auth/token",
-        data={"username": "testuser", "password": "testpass"},
-    ).json()["access_token"]
+    token = _login_token(auth_coverage_client)
     response = auth_coverage_client.get(
         "/api/v1/custom-endpoints/trial-runs/missing/artifact",
         params={"token": token},
@@ -199,10 +199,7 @@ def test_trial_artifact_rejects_query_token(auth_coverage_client):
 
 
 def test_trial_artifact_accepts_bearer_token(auth_coverage_client):
-    token = auth_coverage_client.post(
-        "/api/v1/auth/token",
-        data={"username": "testuser", "password": "testpass"},
-    ).json()["access_token"]
+    token = _login_token(auth_coverage_client)
     response = auth_coverage_client.get(
         "/api/v1/custom-endpoints/trial-runs/missing/artifact",
         headers={"Authorization": f"Bearer {token}"},
@@ -228,10 +225,7 @@ def test_export_endpoints_reject_forged_token(auth_coverage_client, path):
 
 def test_authenticated_request_passes(auth_coverage_client):
     """带合法 token 时 router 级依赖放行。"""
-    token = auth_coverage_client.post(
-        "/api/v1/auth/token",
-        data={"username": "testuser", "password": "testpass"},
-    ).json()["access_token"]
+    token = _login_token(auth_coverage_client)
     assert auth_coverage_client.get(_PROBE_ENDPOINT, headers={"Authorization": f"Bearer {token}"}).status_code == 200
 
 

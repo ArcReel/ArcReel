@@ -164,7 +164,7 @@ export function detectPresetForEndpoint(endpoint: string | undefined): ObjectSto
   if (hostMatchesDomain(hostname, "amazonaws.com") || hostMatchesDomain(hostname, "amazonaws.com.cn")) {
     return "aws-s3";
   }
-  if (hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]" || hostname === "::1") {
+  if (hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]") {
     return "minio";
   }
   return "custom";

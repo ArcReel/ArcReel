@@ -214,12 +214,11 @@ async def read_resource_versions(project_name: str, resource_type: str, resource
             vm = get_version_manager(canonical)
             versions_info = vm.get_versions(resource_type, resource_id)
             for record in versions_info.get("versions", []):
-                if isinstance(record, dict):
-                    if resource_type == "storyboards":
-                        record["generation_prompt"] = generation_prompt(resource_id, record)
-                        record["kept_from_older_prompt"] = bool(record.get(KEPT_SHEET_BASIS_DIGEST))
-                    record["restorable"] = is_typed_media_version_restorable(resource_type, record)
-                    record["presentation_available"] = is_presentation_version_available(resource_type, record)
+                if resource_type == "storyboards":
+                    record["generation_prompt"] = generation_prompt(resource_id, record)
+                    record["kept_from_older_prompt"] = bool(record.get(KEPT_SHEET_BASIS_DIGEST))
+                record["restorable"] = is_typed_media_version_restorable(resource_type, record)
+                record["presentation_available"] = is_presentation_version_available(resource_type, record)
             return canonical, {"resource_type": resource_type, "resource_id": resource_id, **versions_info}
 
         canonical_project, result = await asyncio.to_thread(_sync)
@@ -228,13 +227,11 @@ async def read_resource_versions(project_name: str, resource_type: str, resource
         for row in records:
             if not row.get("evaluation") and (resource_type, resource_id, row.get("version")) in pending:
                 row["evaluation_state"] = "pending"
-        groups = {
-            row["candidate_group_id"] for row in records if isinstance(row, dict) and row.get("candidate_group_id")
-        }
+        groups = {row["candidate_group_id"] for row in records if row.get("candidate_group_id")}
         if groups:
             failures = await get_generation_queue().candidate_failures(canonical_project, groups)
             for row in records:
-                if isinstance(row, dict) and (group := row.get("candidate_group_id")):
+                if group := row.get("candidate_group_id"):
                     row["candidate_failed_count"] = failures.get(group, 0)
         if resource_type in ("videos", "reference_videos"):
             from lib.artifacts.video_draft import (
@@ -247,8 +244,6 @@ async def read_resource_versions(project_name: str, resource_type: str, resource
 
             bindings: dict[tuple[str, str], DraftUpgradeBinding | None] = {}
             for row in records:
-                if not isinstance(row, dict):
-                    continue
                 stage = parse_video_stage(row)
                 binding: DraftUpgradeBinding | None = None
                 if stage.role == "draft" and stage.draft_ref is not None:

@@ -6,20 +6,28 @@ Manifest registration commit together, and a failed commit never leaves the new 
 """
 
 import asyncio
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from lib.artifacts.artifact_activation import (
+    ArtifactCurrencyResolver,
+    ArtifactInputClaim,
+    bind_artifact_input_claims_to_content_digests,
     register_current_resource_artifact,
     register_task_current_resource_artifact,
     resolve_current_resource_artifact_basis,
 )
 from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactBasisDescriptor
 from lib.artifacts.artifact_version_provenance import IMAGE_ARTIFACT_BASIS_FIELD
-from lib.artifacts.generation_input import ASSET_SHEET_CANVAS_RATIO, FrozenGenerationInput
+from lib.artifacts.generation_input import (
+    ASSET_SHEET_CANVAS_RATIO,
+    DerivativeSheetInput,
+    FrozenGenerationInput,
+    StoryboardImageInput,
+)
 from lib.artifacts.image_reference_snapshot import FrozenImageReferences
 from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
 from lib.generation.generation_queue import ensure_dispatch_provider, get_generation_queue
@@ -31,7 +39,12 @@ from lib.project.asset_derivatives import DERIVATIVE_RESOURCE_TYPES
 from lib.project.asset_types import ASSET_SPECS, BUCKET_KEY, AssetSpec, resolve_asset_key
 from lib.project.project_manager import ProjectManager
 from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items
-from server.services.tasks.generation_context import GenerationContext, ImageLaneRequest, resolve_generation_context
+from server.services.tasks.generation_context import (
+    GenerationContext,
+    ImageLaneRequest,
+    ImageLaneResult,
+    resolve_generation_context,
+)
 
 
 def register_formal_task_artifact(
@@ -234,7 +247,6 @@ def _commit_staged_formal_image(
     commit_metadata(_activate)
     if (
         len(version_box) != 1
-        or len(registered_version_box) != 1
         or version_box != registered_version_box
         or len(created_at_box) != 1
         or len(resolved_basis_box) != 1
@@ -424,6 +436,25 @@ def storyboard_formal_image_callback(
     )
 
 
+def freeze_claimed_image(
+    generation_input: StoryboardImageInput | DerivativeSheetInput,
+    resolver: ArtifactCurrencyResolver,
+    lane: ImageLaneResult,
+) -> FrozenGenerationInput:
+    def _bind_claims(
+        claims: Sequence[ArtifactInputClaim], content_digests: Mapping[str, str]
+    ) -> tuple[ArtifactInputClaim, ...]:
+        return bind_artifact_input_claims_to_content_digests(
+            resolver=resolver,
+            claims=claims,
+            content_digests=content_digests,
+        )
+
+    return generation_input.freeze(
+        max_reference_images=lane.max_reference_images, model=lane.backend_model, bind_claims=_bind_claims
+    )
+
+
 @asynccontextmanager
 async def frozen_generation_input(
     freeze: Callable[[], FrozenGenerationInput],
@@ -480,7 +511,7 @@ async def run_formal_image_task(
     context: GenerationContext | None = None,
     claimed_provider_id: str | None = None,
 ) -> dict[str, Any]:
-    """Submit one formal image and return the outcome its staged activation recorded.
+    """Submit one formal image. The caller owns the frozen references until its freeze scope exits.
 
     ``context`` 供已经解析过 image lane 的调用方复用同一次解析——提示词里的参考图编号按
     backend 的上限裁剪过，重解析可能落到别的 backend、让编号与实发张数错位。不传则在提交
@@ -491,7 +522,7 @@ async def run_formal_image_task(
     reference_images = frozen_references.reference_images
     formal_outcomes: list[FormalImageCommitOutcome] = []
 
-    async def _submit() -> None:
+    async with formal_commit(project_name):
         ctx = context or await resolve_generation_context(
             project_name,
             payload,
@@ -526,12 +557,6 @@ async def run_formal_image_task(
             **optional,
             **plan.version_metadata,
         )
-
-    try:
-        async with formal_commit(project_name):
-            await _submit()
-    finally:
-        await frozen_references.acleanup()
 
     outcome = formal_outcomes[0]
     result: dict[str, Any] = {

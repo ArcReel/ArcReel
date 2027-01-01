@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { createDeferred } from "@/test/deferred";
 import { API } from "@/api";
-import * as providerModels from "@/utils/providers/provider-models";
 import { useAppStore } from "@/stores/app-store";
 import { SettingsBody } from "./SettingsBody";
 import { MediaModelSection } from "./MediaModelSection";
@@ -58,8 +57,8 @@ describe("MediaModelSection", () => {
     vi.spyOn(API, "getModelCandidates").mockResolvedValue(
       CANDIDATES as unknown as Awaited<ReturnType<typeof API.getModelCandidates>>,
     );
-    vi.spyOn(providerModels, "getProviderModels").mockResolvedValue([]);
-    vi.spyOn(providerModels, "getCustomProviderModels").mockResolvedValue([]);
+    vi.spyOn(API, "getProviders").mockResolvedValue({ providers: [] });
+    vi.spyOn(API, "listCustomProviders").mockResolvedValue({ providers: [] });
   });
 
   it("auditions unsaved settings, refreshes personal voices and stops playback without saving", async () => {
@@ -186,6 +185,21 @@ describe("MediaModelSection", () => {
     await user.click(menu.getByText("自动（推荐）"));
     expect(trigger).toHaveTextContent("没有可用的供应商");
     await waitFor(() => expect(reveal).toHaveBeenCalledWith({ block: "nearest" }));
+  });
+
+  it("prevents a second acknowledgement and reports a failed recommendation refresh", async () => {
+    const change = { media_type: "video" as const, provider_id: "ark", recommended: "ark/seedance", current: "gemini/veo-3" };
+    vi.mocked(API.getRecommendationChanges).mockResolvedValueOnce({ changes: [change] });
+    vi.spyOn(API, "acknowledgeRecommendation").mockResolvedValue();
+    render(<MediaModelSection />);
+    const apply = await screen.findByRole("button", { name: "切换到 seedance" });
+    const refresh = createDeferred<Awaited<ReturnType<typeof API.getSystemConfig>>>();
+    vi.mocked(API.getSystemConfig).mockReturnValueOnce(refresh.promise);
+    await userEvent.click(apply);
+    expect(apply).toBeDisabled();
+    await act(async () => refresh.reject(new Error("刷新配置失败")));
+    expect(useAppStore.getState().toast).toMatchObject({ text: "刷新配置失败", tone: "error" });
+    expect(screen.queryByRole("button", { name: "切换到 seedance" })).not.toBeInTheDocument();
   });
 
   it("preserves audio edits made while an applied recommendation refreshes", async () => {

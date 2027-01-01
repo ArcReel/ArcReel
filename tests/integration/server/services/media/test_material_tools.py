@@ -194,7 +194,7 @@ async def test_video_signal_cache_shared_by_snapshots_and_tools(library, clip, t
     service.decide.return_value = DecisionResponse({"integrity": ScoreAnswer(4)}, DecisionUsage())
     for name in ("first.mp4", "retry.mp4"):
         path = tmp_path / name
-        grounding = await asyncio.to_thread(media.snapshot, path, target.capabilities)
+        grounding = await media.snapshot(path, target.capabilities)
         record = await evaluate_media(
             service, target, path, video=True, grounding=grounding, task=task, mark_sending=AsyncMock(return_value=True)
         )
@@ -335,3 +335,10 @@ async def test_scene_view_material_can_be_applied_discovered_and_inspected(libra
         {"targets": [{"kind": "target", "resource_type": "scene_derivative", "resource_id": "客厅/反打"}]},
     )
     assert inspected.value.images
+
+
+@pytest.mark.parametrize("scope", ["project", "global"])
+async def test_owned_materials_reject_blank_source_category(library, scope):
+    outcome = await run_declared_tool("list_materials", library, {"scope": scope, "source_category": "  "})
+    assert outcome.problem
+    assert outcome.problem.code == "invalid_request"

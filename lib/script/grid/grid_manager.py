@@ -75,9 +75,7 @@ class GridManager:
             except Exception:
                 if not ignore_invalid:
                     raise
-                if on_miss is not None:
-                    on_miss()
-                return None
+                grid = None
             if grid is None:
                 if on_miss is not None:
                     on_miss()
@@ -137,7 +135,7 @@ class GridManager:
                 return False
             try:
                 grid = self._get_unlocked(path)
-            except OSError, UnicodeDecodeError, ValueError, KeyError, TypeError:
+            except OSError, ValueError, KeyError, TypeError:
                 grid = None
             from lib.project.media_trash import trash_grid
 
@@ -151,7 +149,7 @@ class GridManager:
         for p in self._dir.glob("grid_*.json"):
             try:
                 grids.append(GridGeneration.from_dict(json.loads(p.read_text(encoding="utf-8"))))
-            except (json.JSONDecodeError, KeyError) as e:
+            except (ValueError, KeyError, TypeError) as e:
                 logger.warning("Skipping invalid grid file %s: %s", p.name, e)
         return sorted(grids, key=lambda g: g.created_at)
 

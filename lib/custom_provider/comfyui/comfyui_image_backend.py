@@ -16,7 +16,6 @@
 """
 
 import asyncio
-import logging
 from collections.abc import Mapping
 from typing import Any, ClassVar
 from uuid import uuid4
@@ -39,8 +38,6 @@ from lib.custom_provider.comfyui.capabilities import takes_reference_images
 from lib.custom_provider.comfyui.comfyui_client import ComfyuiClient, client_id_for, upload_filename
 from lib.custom_provider.comfyui.comfyui_execution import HTTP_TIMEOUT_SECONDS, ComfyuiExecution
 from lib.custom_provider.comfyui.request_builder import MediaInputs, build_workflow
-
-logger = logging.getLogger(__name__)
 
 MEDIA_TYPE = "image"
 

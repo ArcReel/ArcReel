@@ -34,7 +34,6 @@ from server.services.tasks.generation_context import VideoLaneRequest, resolve_g
 from server.services.tasks.generation_tasks import execute_generation_task
 from server.services.tasks.resume_executor import execute_resume_video_task
 from tests.catalog_support import install_catalog, set_catalog_today, with_entry_changes
-from tests.fakes import bind_session_factory
 from tests.http_capture import capture_http
 from tests.integration.server.services.tasks.video_recovery_support import (
     configure_chain_project,
@@ -48,13 +47,6 @@ from tests.integration.server.services.tasks.video_recovery_support import (
 from tests.integration.server.services.tasks.video_recovery_support import (
     storyboard_checkpoint_json as _storyboard_checkpoint_json,
 )
-
-
-@pytest.fixture(autouse=True)
-def clean_backend_cache():
-    """每个用例使用独立的 BackendCache 容器，保证实例与事件循环锁不跨用例泄漏。"""
-    with generation_context.bind_backend_cache():
-        yield
 
 
 @pytest.fixture
@@ -79,6 +71,13 @@ async def _run_orphan_recovery(session_factory) -> None:
     await worker.reload_limits()
     await worker._recovery.handle_orphans()
     await asyncio.wait_for(worker._recovery.wait_dispatchers(), timeout=10)
+
+
+async def _assert_resumed_once(session_factory, task_id: str, submit, poll, download) -> None:
+    assert submit.call_count == 0
+    assert (poll.call_count, download.call_count) == (1, 1)
+    row = await _load_task_row(session_factory, task_id)
+    assert row.status == "succeeded", row.error_message
 
 
 async def _disable_only_model_with_pending_call(session_factory, provider_id: str, task_id: str) -> int:
@@ -143,9 +142,8 @@ async def test_ce_orphan_resumes_end_to_end_without_resubmitting(chain_project: 
     assert poll.call_count == 1
     assert download.call_count == 1
 
-    row = await _load_task_row(session_factory, "T-ce-resume")
-    assert row.status == "succeeded"
-    result = row.result_json or {}
+    assert restored.status == "succeeded"
+    result = restored.result_json or {}
     assert result["resource_id"] == "E1S01"
     from lib.artifacts.version_manager import VersionManager
 
@@ -190,13 +188,12 @@ async def test_ce_orphan_rejects_a_changed_protocol_before_http(chain_project: P
     assert not (chain_project / "versions" / "videos").exists()
 
 
-async def test_disabled_custom_video_model_rejects_new_submission(chain_project, session_factory, monkeypatch):
+async def test_disabled_custom_video_model_rejects_new_submission(chain_project, session_factory):
     rows = await _seed_custom_video_rows(session_factory)
     provider_id = rows["provider_id"]
     project_file = chain_project / "project.json"
     project = json.loads(project_file.read_text())
     project_file.write_text(json.dumps({**project, "video_provider_i2v": f"{provider_id}/video-x"}))
-    bind_session_factory(monkeypatch, session_factory)
     async with session_factory() as session:
         await session.execute(update(CustomProviderModel).values(is_enabled=False))
         await session.commit()
@@ -315,10 +312,7 @@ async def test_builtin_job_submitted_before_shutdown_still_resumes_after_it(
 
         await _run_orphan_recovery(session_factory)
 
-    assert submit.call_count == 0
-    assert (poll.call_count, download.call_count) == (1, 1)
-    row = await _load_task_row(session_factory, "T-agnes-retired")
-    assert row.status == "succeeded", row.error_message
+    await _assert_resumed_once(session_factory, "T-agnes-retired", submit, poll, download)
     paid_files = sorted((chain_project / "versions" / "videos").glob("E1S01_v*.mp4"))
     assert [path.read_bytes() for path in paid_files] == [b"resumed"]
 
@@ -355,10 +349,7 @@ async def test_custom_job_submitted_before_shutdown_still_resumes_after_it(
 
         await _run_orphan_recovery(session_factory)
 
-    assert submit.call_count == 0
-    assert (poll.call_count, download.call_count) == (1, 1)
-    row = await _load_task_row(session_factory, "T-ce-retired")
-    assert row.status == "succeeded", row.error_message
+    await _assert_resumed_once(session_factory, "T-ce-retired", submit, poll, download)
 
     await _assert_new_submission_rejected(rows["provider_id"])
 
@@ -436,10 +427,7 @@ async def test_seedance_job_submitted_before_endpoint_split_resumes(chain_projec
 
         await _run_orphan_recovery(session_factory)
 
-    assert submit.call_count == 0
-    assert (poll.call_count, download.call_count) == (1, 1)
-    row = await _load_task_row(session_factory, "T-seedance-legacy")
-    assert row.status == "succeeded", row.error_message
+    await _assert_resumed_once(session_factory, "T-seedance-legacy", submit, poll, download)
     paid_files = sorted((chain_project / "versions" / "videos").glob("E1S01_v*.mp4"))
     assert [path.read_bytes() for path in paid_files] == [b"resumed"]
 
@@ -506,10 +494,7 @@ async def test_kling_job_submitted_before_split_resumes(chain_project: Path, ses
         )
         await _run_orphan_recovery(session_factory)
 
-    assert submit.call_count == 0
-    assert (poll.call_count, download.call_count) == (1, 1)
-    row = await _load_task_row(session_factory, "T-kling-legacy")
-    assert row.status == "succeeded", row.error_message
+    await _assert_resumed_once(session_factory, "T-kling-legacy", submit, poll, download)
     paid_files = sorted((chain_project / "versions" / "videos").glob("E1S01_v*.mp4"))
     assert [path.read_bytes() for path in paid_files] == [b"resumed-kling"]
 

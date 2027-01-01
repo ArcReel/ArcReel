@@ -1,4 +1,6 @@
+import { createInstance } from "i18next";
 import { describe, expect, it } from "vitest";
+import workflow from "./ru/workflow";
 
 type Messages = Record<string, unknown>;
 const en = import.meta.glob<Messages>("./en/*.ts", { eager: true, import: "default" });
@@ -60,5 +62,16 @@ describe("Russian locale", () => {
       }
     }
     expect(mismatches).toEqual([]);
+  });
+
+  it("selects Russian plural forms and interpolates unpriced shot counts", async () => {
+    const instance = createInstance();
+    await instance.init({ lng: "ru", resources: { ru: { workflow } }, defaultNS: "workflow" });
+
+    for (const [count, category] of [[1, "one"], [2, "few"], [5, "many"], [21, "one"], [1.5, "other"]] as const) {
+      const key = `tier_unpriced_${category}` as const;
+      expect(instance.t("tier_unpriced", { count }))
+        .toBe(workflow[key].replace("{{count}}", String(count)));
+    }
   });
 });

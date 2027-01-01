@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { planStudioLayout, type StudioLayoutInput } from "./plan-layout";
 
-const ROOT_FONT: Record<number, number> = { 1100: 14, 1179: 14, 1180: 14, 1279: 14, 1280: 14, 1440: 14, 1920: 15, 2560: 16 };
+const ROOT_FONT: Record<number, number> = { 1920: 15, 2560: 16 };
 
 function plan(viewportWidth: number, patch: Partial<StudioLayoutInput> = {}) {
   return planStudioLayout({

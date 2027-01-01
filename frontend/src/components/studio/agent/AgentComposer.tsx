@@ -76,8 +76,8 @@ function findSlashToken(value: string, cursor: number, skills: readonly SkillInf
   const filter = before.slice(pos + 1);
   if (!atBoundary || /^\s|[\r\n]/.test(filter)) return null;
   if (isCommittedSlashCommand(filter, skills)) return null;
-  const suffix = value.slice(cursor).match(/^\S* ?/);
-  return { pos, end: cursor + (suffix?.[0].length ?? 0), filter };
+  const suffix = value.slice(cursor).match(/^\S* ?/)!;
+  return { pos, end: cursor + suffix[0].length, filter };
 }
 
 export function AgentComposer({
@@ -133,7 +133,7 @@ export function AgentComposer({
     images, media, uploads, count, removeMedia,
     error: attachError,
     isReading,
-    addFiles,
+    addFiles, handlePaste,
     removeImage,
     removeImages, clearMedia,
     invalidatePendingTranscodes,
@@ -169,10 +169,9 @@ export function AgentComposer({
   const switchDisabled = switchBlocked || switchingConfig;
   const attachDisabled = !!feedbackId || disabled || isReading || count >= MAX_ATTACHED_IMAGES;
   const hasContent = text.trim().length > 0 || (!feedbackId && count > 0);
-  const tooManyImages = images.length > MAX_ATTACHED_IMAGES;
   const canSend = !disabled && hasContent && (feedbackId
     ? !!onFeedback
-    : !switchingConfig && !connectionMissing && !isReading && !tooManyImages);
+    : !switchingConfig && !connectionMissing && !isReading);
   const previewImage = previewIndex === null ? undefined : images[previewIndex];
 
   const selectReference = (ref: DraftRef) => {
@@ -322,17 +321,6 @@ export function AgentComposer({
     if (!token || token.filter !== slash?.filter) setSlashActive(undefined);
   };
 
-  const handlePaste = (event: React.ClipboardEvent) => {
-    if (attachDisabled) return;
-    const files = Array.from(event.clipboardData.items)
-      .filter((item) => isChatFile(item))
-      .map((item) => item.getAsFile())
-      .filter((file): file is File => file !== null);
-    if (files.length === 0) return;
-    event.preventDefault();
-    addFiles(files);
-  };
-
   const handleDragOver = (event: React.DragEvent) => {
     if (attachDisabled || !Array.from(event.dataTransfer.items).some((item) => item.kind === "file")) return;
     event.preventDefault();
@@ -379,9 +367,9 @@ export function AgentComposer({
             <InlineWarning message={t("agent_account_changed_banner")} />
           </div>
         )}
-        {!feedbackId && (attachError || tooManyImages) && (
+        {!feedbackId && attachError && (
           <p role="alert" className="mb-2 text-xs text-destructive">
-            {tooManyImages ? t("composer_too_many_images_hint", { count: MAX_ATTACHED_IMAGES }) : attachError}
+            {attachError}
           </p>
         )}
         <div
@@ -453,7 +441,7 @@ export function AgentComposer({
               onCompositionEnd={() => {
                 composingRef.current = false;
               }}
-              onPaste={handlePaste}
+              onPaste={attachDisabled ? undefined : handlePaste}
               onBlur={closeMenus}
               onSelect={event => {
                 if (mention.token && event.currentTarget.selectionStart !== mention.token.cursor) mention.setToken(null);

@@ -227,6 +227,13 @@ def _invalid(index: int, message: str, *, clip_id: str | None = None, **params: 
     )
 
 
+def _operation_time(index: int, field: str, value: float) -> int:
+    try:
+        return seconds_to_microseconds(value)
+    except OverflowError as exc:
+        raise _invalid(index, "时间超出可表示范围", field=field) from exc
+
+
 class _Batch:
     def __init__(
         self, content: EditTimelineContent, next_clip_number: int, next_audio_number: int, sources: EpisodeSources
@@ -261,7 +268,7 @@ class _Batch:
     def _insertion_point(self, index: int, after: str | None) -> int:
         return 0 if after is None else self._position(index, after, field="after") + 1
 
-    def _touch(self, index: int, clip: EditClip) -> EditClip:
+    def _touch[T: (EditClip, AudioClip)](self, index: int, clip: T) -> T:
         self.last_operation[clip.id] = index
         return clip
 
@@ -396,7 +403,7 @@ class _Batch:
             case AddAudio() | UpdateAudio():
                 self._audio(index, operation)
             case DeleteAudio(clip=clip_id):
-                self._touch_audio(index, self.audio_clips.pop(self._audio_position(index, clip_id)))
+                self._touch(index, self.audio_clips.pop(self._audio_position(index, clip_id)))
             case SetSubtitle():
                 self._set_subtitle(index, operation)
 
@@ -588,10 +595,6 @@ class _Batch:
             allowed="当前修订里的音频片段 ID",
         )
 
-    def _touch_audio(self, index: int, clip: AudioClip) -> AudioClip:
-        self.last_operation[clip.id] = index
-        return clip
-
     def _material(self, index: int, key: str) -> MaterialRecord:
         item = self.sources.materials.get(key)
         if not item:
@@ -613,14 +616,15 @@ class _Batch:
         image = item.media_type == "image"
         if duration is not None and (not image or spec):
             raise _invalid(index, "duration 仅用于未指定 trim 的静图", field="duration")
-        end = seconds_to_microseconds(3 if duration is None else duration) if image else duration_us(item)
+        end = _operation_time(index, "duration", 3 if duration is None else duration) if image else duration_us(item)
         return self._range(index, item, spec, 0, end, MIN_TRIM_MICROSECONDS)
 
     def _range(
         self, index: int, item: MaterialRecord, spec: TrimSpec | None, start: int, end: int, minimum: int
     ) -> ClipTrim:
         if spec:
-            start, end = seconds_to_microseconds(spec.source_in), seconds_to_microseconds(spec.source_out)
+            start = _operation_time(index, "trim", spec.source_in)
+            end = _operation_time(index, "trim", spec.source_out)
         image = item.media_type == "image"
         limit = 60_000_000 if image else duration_us(item)
         if spec and not image and limit < end <= limit + 500:
@@ -669,7 +673,7 @@ class _Batch:
             if value is not None:
                 if value < 0:
                     raise _invalid(index, "时间不能为负", field=field)
-                changes[field + "_us"] = seconds_to_microseconds(value)
+                changes[field + "_us"] = _operation_time(index, field, value)
         if operation.volume is not None:
             if not 0 <= operation.volume <= 1:
                 raise _invalid(index, "音量超出范围", field="volume", allowed="0–1")
@@ -684,10 +688,10 @@ class _Batch:
         )
         clip = AudioClip.model_validate(changes)
         if pos is None:
-            self.audio_clips.append(self._touch_audio(index, clip))
+            self.audio_clips.append(self._touch(index, clip))
             self.next_audio_number += 1
         elif old != clip:
-            self.audio_clips[pos] = self._touch_audio(index, clip)
+            self.audio_clips[pos] = self._touch(index, clip)
 
     def check_transition_windows(self) -> None:
         """被本批改动过的片段须容得下两侧转场各占的一半；已删除单元与素材未知的片段不查。"""

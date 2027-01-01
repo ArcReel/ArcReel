@@ -335,7 +335,22 @@ describe("API", () => {
         "/providers/video-capabilities?video_backend=ark%2Fseedance",
         "/providers/video-capabilities?video_backend=ark%2Fseedance&resolution=720p",
       ]);
-      for (const path of paths) expect(path).not.toContain("episode");
+    });
+
+    it("limits record-specific filters to usage records and preserves shared session filters", async () => {
+      const request = vi.spyOn(apiTransport, "request").mockResolvedValue({} as never);
+      const { signal } = new AbortController();
+      const query = {
+        projectName: "", scopeKind: "global", providers: ["a", "b"], models: ["a/m"],
+        mediaTypes: ["video"], statuses: ["failed"], segmentIds: ["1", "2"],
+        since: "2026-01-01", until: "2026-02-01", limit: 0, cursor: "s+", view: "generation",
+      } as const;
+      await API.getUsageRecords(query, { signal });
+      await API.getUsageSessions(query, { signal });
+      expect(request.mock.calls).toEqual([
+        ["/usage/records?project_name=&scope_kind=global&provider=a%2Cb&model=a%2Fm&media_type=video&status=failed&segment_id=1%2C2&since=2026-01-01&until=2026-02-01&limit=0&cursor=s%2B&view=generation", { signal }],
+        ["/usage/sessions?project_name=&provider=a%2Cb&model=a%2Fm&since=2026-01-01&until=2026-02-01&limit=0&cursor=s%2B", { signal }],
+      ]);
     });
 
     it("encodes workspace filters, asset/script queries, task filters, and forwards AbortSignal", async () => {
@@ -374,8 +389,11 @@ describe("API", () => {
       await expect(API.updateProject("demo", { content_mode: "drama" } as never)).rejects.toThrow("项目创建后不支持修改 content_mode");
       expect(requestSpy).not.toHaveBeenCalled();
 
-      await expect(API.updateProject("demo", { aspect_ratio: "16:9" })).resolves.not.toThrow();
-      expect(requestSpy).toHaveBeenCalledOnce();
+      await API.updateProject("demo", { aspect_ratio: "16:9" });
+      expect(requestSpy).toHaveBeenCalledExactlyOnceWith("/projects/demo", {
+        method: "PATCH",
+        body: JSON.stringify({ aspect_ratio: "16:9" }),
+      });
     });
 
     it.each([
@@ -433,6 +451,9 @@ describe("API", () => {
     });
 
     it("builds static file, global asset, and stream URLs", () => {
+      expect(API.getFileUrl("my project", "characters/A#1/50%?.png", "x&y", { width: 160 })).toBe(
+        "/api/v1/files/my%20project/characters/A%231/50%25%3F.png?v=x%26y&w=160",
+      );
       expect(API.getFileUrl("my project", "source/a.txt", null)).toBe("/api/v1/files/my%20project/source/a.txt");
       expect(API.getFileUrl("my project", "source/a.txt", "")).toBe("/api/v1/files/my%20project/source/a.txt");
       expect(API.getFileUrl("demo", "storyboards/E1S1.png", 1712345678901, { width: 320 })).toBe(
@@ -488,7 +509,9 @@ describe("API", () => {
       expect(fetchMock.mock.calls[0][0]).toBe(
         "/api/v1/projects/my%20project/upload/source?name=x%20y&on_conflict=rename&role=whole_source",
       );
-      expect((fetchMock.mock.calls[0][1] as RequestInit).body).toBeInstanceOf(FormData);
+      const form = fetchMock.mock.calls[0][1].body;
+      expect(form).toBeInstanceOf(FormData);
+      expect(form.get("file")).toBe(file);
 
       const conflictCall = API.uploadFile("p", "source", file);
       await expect(conflictCall).rejects.toBeInstanceOf(ConflictError);
@@ -707,7 +730,6 @@ describe("API", () => {
       await flushStream();
 
       expect(fake.latest.url).toBe("/api/v1/projects/my%20project/events/stream");
-      expect(fake.latest.url).not.toContain("token=");
       expect(fake.latest.headers.get("Authorization")).toBe("Bearer jwt-1");
       expect(fake.latest.headers.get("Accept")).toBe("text/event-stream");
 

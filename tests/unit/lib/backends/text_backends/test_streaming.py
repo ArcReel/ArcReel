@@ -36,9 +36,8 @@ async def test_status_retries_obey_total_deadline(status, limit, expected):
         )
     assert len(calls) == expected
     assert all(t < limit for t in calls)
-    assert [(p.attempt, p.max_attempts) for p in progress if p.phase == "waiting"] == [
-        (attempt, 3) for attempt in range(1, expected + 1)
-    ]
+    assert [p.attempt for p in progress if p.phase == "waiting"] == list(range(1, expected + 1))
+    assert all(p.max_attempts == 3 for p in progress)
 
 
 @pytest.mark.parametrize("kind", ["empty", "thinking", "body", "disconnect", "read", "silent"])

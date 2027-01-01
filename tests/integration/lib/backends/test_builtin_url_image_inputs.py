@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import logging
+from collections.abc import AsyncIterator
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, ClassVar
@@ -29,6 +30,7 @@ from lib.backends.external_image_inputs import (
     external_image_lease_context,
     external_image_url_session,
 )
+from lib.backends.http_status_errors import ArtifactDownloadError, ProviderTaskFailedError
 from lib.backends.image_backends.ark import ArkImageBackend
 from lib.backends.image_backends.base import (
     ImageGenerationRequest,
@@ -48,6 +50,7 @@ from lib.billing.ledger import Ledger
 from lib.custom_provider.builtin_definitions import builtin_definitions
 from lib.custom_provider.declarative_backend import DeclarativeVideoBackend
 from lib.db import get_async_session
+from lib.db.models.api_call import ApiCall
 from lib.db.models.asset_library import AssetLibraryAccount, ProviderAssetLink
 from lib.db.models.external_image_lease import ExternalImageLease
 from lib.db.models.object_storage import FormalObject, FormalObjectRef
@@ -186,7 +189,6 @@ async def _seed_formal_project_image(
     *,
     conn_id: int,
     object_key: str = "arcreel-materials/formal-shot-1.png",
-    evict_local: bool = True,
 ) -> tuple[Path, Path]:
     project_path = tmp_path / "demo_project"
     project_path.mkdir(parents=True, exist_ok=True)
@@ -241,9 +243,6 @@ async def _seed_formal_project_image(
         encoding="utf-8",
     )
     img_path = project_path / "versions/storyboards/E1S01/v1.png"
-    if not evict_local:
-        img_path.parent.mkdir(parents=True, exist_ok=True)
-        img_path.write_bytes(PNG_BYTES)
     return project_path, img_path
 
 
@@ -260,6 +259,36 @@ def _write_over_8mib_png(path: Path) -> bytes:
     return data
 
 
+async def _configure_public_url(db_factory: async_sessionmaker[AsyncSession]) -> None:
+    async with db_factory() as session:
+        await set_public_base_url(session, PUBLIC_BASE_URL)
+        await session.commit()
+
+
+async def _public_data_root(tmp_path: Path, db_factory: async_sessionmaker[AsyncSession]) -> Path:
+    data_root = tmp_path / "data_root"
+    data_root.mkdir(parents=True, exist_ok=True)
+    await _configure_public_url(db_factory)
+    return data_root
+
+
+@pytest.fixture
+async def lease_reference(tmp_path: Path, db_factory: async_sessionmaker[AsyncSession]) -> AsyncIterator[Path]:
+    await _configure_public_url(db_factory)
+    ref = tmp_path / "ref.png"
+    ref.write_bytes(PNG_BYTES)
+    with external_image_lease_context(
+        holder_kind="task", holder_id="input-lease", session_factory=db_factory, data_root=tmp_path
+    ):
+        yield ref
+
+
+def _image_request(reference: Path) -> ImageGenerationRequest:
+    return ImageGenerationRequest(
+        prompt="p", output_path=reference.with_name("out.png"), reference_images=[ReferenceImage(path=str(reference))]
+    )
+
+
 async def test_minimax_h3_json_url_variant_frozen_fetch_after_delete_and_log_redaction(
     tmp_path: Path,
     db_factory: async_sessionmaker[AsyncSession],
@@ -267,11 +296,7 @@ async def test_minimax_h3_json_url_variant_frozen_fetch_after_delete_and_log_red
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """MiniMax H3 默认走 multipart，开启 URL 偏好后走 JSON images[].image_url；删原图后无 Cookie 独立拉取 SHA-256 一致且日志脱敏。"""
-    data_root = tmp_path / "data_root"
-    data_root.mkdir(parents=True, exist_ok=True)
-    async with db_factory() as session:
-        await set_public_base_url(session, PUBLIC_BASE_URL)
-        await session.commit()
+    data_root = await _public_data_root(tmp_path, db_factory)
 
     ref_path = tmp_path / "project" / "hero.png"
     ref_path.parent.mkdir(parents=True, exist_ok=True)
@@ -399,9 +424,7 @@ async def test_kling_preview_signed_references(tmp_path, db_factory, bucket_stor
 async def test_kling_invalid_references_fail_before_read_or_lease(
     tmp_path, db_factory, prefer_image_url, frame, count, limit, error
 ):
-    async with db_factory() as session:
-        await set_public_base_url(session, PUBLIC_BASE_URL)
-        await session.commit()
+    await _configure_public_url(db_factory)
     backend = KlingModelPathVideoBackend(api_key="key", model="kling-4.5-preview").with_prefer_image_url(
         prefer_image_url
     )
@@ -446,11 +469,7 @@ async def test_grok_video_sdk_url_params_and_frozen_fetch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Grok 视频 SDK 在 URL 偏好下向 image_url / last_frame_url / reference_image_urls 传入冻结 URL，删原图后无 Cookie 可取。"""
-    data_root = tmp_path / "data_root"
-    data_root.mkdir(parents=True, exist_ok=True)
-    async with db_factory() as session:
-        await set_public_base_url(session, PUBLIC_BASE_URL)
-        await session.commit()
+    data_root = await _public_data_root(tmp_path, db_factory)
 
     start_img = tmp_path / "start.png"
     end_img = tmp_path / "end.png"
@@ -544,7 +563,7 @@ async def test_builtin_high_frequency_json_channels_send_urls_and_direct_presign
     bind_session_factory(monkeypatch, db_factory)
     conn_id = await _configure_s3(db_factory)
     _project_path, evicted_formal = await _seed_formal_project_image(
-        tmp_path, db_factory, bucket_store, conn_id=conn_id, evict_local=True
+        tmp_path, db_factory, bucket_store, conn_id=conn_id
     )
     assert not evicted_formal.exists()
     local_img = tmp_path / "local.png"
@@ -817,12 +836,20 @@ async def test_builtin_high_frequency_json_channels_send_urls_and_direct_presign
             mm_first_frame = next(item for item in mm_vid_body["content"] if item.get("role") == "first_frame")
             assert mm_first_frame["image_url"]["url"].startswith(f"https://{BUCKET}.s3.example/")
 
+    assert [op for op, _, _ in bucket_store.calls if op in ("get", "put")] == []
+    assert "top-secret-sig" not in "\n".join(rec.getMessage() for rec in caplog.records)
+
 
 async def test_admission_skips_t2i_t2v_all_asset_and_blocks_processing_asset_or_unready_url(
     tmp_path: Path,
     db_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     """外部供给未就绪时：纯文生图/文生视频/全命中 asset:// 放行；处理中 asset:// 阻断不回退；实际需 URL 槽位准入失败不建账。"""
+
+    async def billed_calls() -> list[int]:
+        async with db_factory() as session:
+            return list(await session.scalars(select(ApiCall.id).order_by(ApiCall.id)))
+
     project_path = tmp_path / "adm_project"
     project_path.mkdir(parents=True, exist_ok=True)
     (project_path / "project.json").write_text(json.dumps({"name": "adm_project"}), encoding="utf-8")
@@ -854,6 +881,8 @@ async def test_admission_skips_t2i_t2v_all_asset_and_blocks_processing_asset_or_
         )
         assert out.is_file()
         assert t2i_route.call_count == 1
+        after_image = await billed_calls()
+        assert len(after_image) == 1
 
         edit_route = router.post("https://api.minimax.test/v1/images/edits").mock(
             return_value=httpx2.Response(200, json={"data": [{"url": "https://cdn.test/never.png"}]})
@@ -866,6 +895,7 @@ async def test_admission_skips_t2i_t2v_all_asset_and_blocks_processing_asset_or_
                 reference_images=[ref1],
             )
         assert edit_route.call_count == 0
+        assert await billed_calls() == after_image
 
     with (
         external_image_lease_context(
@@ -903,6 +933,8 @@ async def test_admission_skips_t2i_t2v_all_asset_and_blocks_processing_asset_or_
         )
         assert asset_out.is_file()
         assert submit.call_count == 2
+        after_videos = await billed_calls()
+        assert len(after_videos) == 3
 
         with pytest.raises(ExternalImageSupplyUnavailableError):
             await vid_gen.generate_video_async(
@@ -915,6 +947,7 @@ async def test_admission_skips_t2i_t2v_all_asset_and_blocks_processing_asset_or_
                 duration_seconds=5,
             )
         assert submit.call_count == 2
+        assert await billed_calls() == after_videos
 
     async with db_factory() as session:
         acct = AssetLibraryAccount(
@@ -1037,11 +1070,7 @@ async def test_per_slot_8mib_compression_skip_and_413_downshift_boundary(
     db_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     """混合槽位按槽位跳过 8 MiB 内联压缩；仅在仍含可压缩内联图且未受理时保留 413 降档重提，全 URL 不重试 413。"""
-    data_root = tmp_path / "data_root"
-    data_root.mkdir(parents=True, exist_ok=True)
-    async with db_factory() as session:
-        await set_public_base_url(session, PUBLIC_BASE_URL)
-        await session.commit()
+    data_root = await _public_data_root(tmp_path, db_factory)
 
     project_path = tmp_path / "comp_project"
     project_path.mkdir(parents=True, exist_ok=True)
@@ -1164,11 +1193,7 @@ async def test_ambiguous_submit_and_resume_retains_lease_without_readmission(
     db_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     """超时耗尽单层提交重试后租约标记 ambiguous；已取任务号的 resume 删图且清空公网地址仍不重提、不重准入。"""
-    data_root = tmp_path / "data_root"
-    data_root.mkdir(parents=True, exist_ok=True)
-    async with db_factory() as session:
-        await set_public_base_url(session, PUBLIC_BASE_URL)
-        await session.commit()
+    data_root = await _public_data_root(tmp_path, db_factory)
 
     project_path = tmp_path / "resume_project"
     project_path.mkdir(parents=True, exist_ok=True)
@@ -1248,12 +1273,15 @@ async def test_ambiguous_submit_and_resume_retains_lease_without_readmission(
             prompt="resumed",
             resource_type="videos",
             resource_id="E1S05",
-            duration=5,
+            duration_seconds=5,
             aspect_ratio="16:9",
         )
 
     assert out_path.is_file()
     assert out_path.read_bytes() == b"mp4-resumed"
+    resumed = gen_res.versions.get_current_record("videos", "E1S05")
+    assert resumed is not None
+    assert resumed["duration_seconds"] == 5
     assert version >= 1
     assert submit.call_count == 1
 
@@ -1266,9 +1294,7 @@ async def test_async_polling_failure_after_submit_marks_lease_ambiguous(
     """异步视频后端已提交成功后，若轮询或任务号持久化阶段抛异常，租约应记为 ambiguous 而非 settled。"""
     bind_session_factory(monkeypatch, db_factory)
     data_root = tmp_path / "data"
-    async with db_factory() as session:
-        await set_public_base_url(session, PUBLIC_BASE_URL)
-        await session.commit()
+    await _configure_public_url(db_factory)
 
     frame = tmp_path / "start.png"
     frame.write_bytes(PNG_BYTES)
@@ -1304,28 +1330,14 @@ async def test_async_polling_failure_after_submit_marks_lease_ambiguous(
 
 
 @pytest.mark.parametrize("channel", ["minimax", "dashscope"])
-async def test_unreadable_success_keeps_lease_ambiguous(tmp_path, db_factory, channel):
-    async with db_factory() as session:
-        await set_public_base_url(session, PUBLIC_BASE_URL)
-        await session.commit()
-    ref = tmp_path / "ref.png"
-    ref.write_bytes(PNG_BYTES)
+async def test_unreadable_success_keeps_lease_ambiguous(db_factory, lease_reference, channel):
     backend = (MiniMaxH3ImageBackend if channel == "minimax" else DashScopeImageBackend)(
         api_key="fixture", base_url="https://image.test/api/v1"
     ).with_prefer_image_url(True)
-    with (
-        external_image_lease_context(
-            holder_kind="task", holder_id="parse", session_factory=db_factory, data_root=tmp_path
-        ),
-        capture_http() as router,
-    ):
+    with capture_http() as router:
         post = router.post().mock(return_value=httpx2.Response(200, text="unreadable"))
         with pytest.raises(json.JSONDecodeError):
-            await backend.generate(
-                ImageGenerationRequest(
-                    prompt="p", output_path=tmp_path / "out.png", reference_images=[ReferenceImage(path=str(ref))]
-                )
-            )
+            await backend.generate(_image_request(lease_reference))
     assert post.call_count == 1
     async with db_factory() as session:
         assert (await session.scalars(select(ExternalImageLease.outcome))).one() == "ambiguous"
@@ -1338,26 +1350,12 @@ async def test_unreadable_success_keeps_lease_ambiguous(tmp_path, db_factory, ch
         (httpx2.Response(200, json=["not", "a", "dict"]), r"不是 JSON 对象"),
     ],
 )
-async def test_ark_unreadable_or_non_dict_200_keeps_lease_ambiguous(tmp_path, db_factory, response, exc_match):
-    async with db_factory() as session:
-        await set_public_base_url(session, PUBLIC_BASE_URL)
-        await session.commit()
-    ref = tmp_path / "ref.png"
-    ref.write_bytes(PNG_BYTES)
+async def test_ark_unreadable_or_non_dict_200_keeps_lease_ambiguous(db_factory, lease_reference, response, exc_match):
     backend = ArkImageBackend(api_key="fixture").with_prefer_image_url(True)
-    with (
-        external_image_lease_context(
-            holder_kind="task", holder_id="ark-parse", session_factory=db_factory, data_root=tmp_path
-        ),
-        capture_http() as router,
-    ):
+    with capture_http() as router:
         post = router.post(_ARK_IMAGES).mock(return_value=response)
         with pytest.raises(ValueError, match=exc_match):
-            await backend.generate(
-                ImageGenerationRequest(
-                    prompt="p", output_path=tmp_path / "out.png", reference_images=[ReferenceImage(path=str(ref))]
-                )
-            )
+            await backend.generate(_image_request(lease_reference))
     assert post.call_count == 1
     async with db_factory() as session:
         assert (await session.scalars(select(ExternalImageLease.outcome))).one() == "ambiguous"
@@ -1366,18 +1364,12 @@ async def test_ark_unreadable_or_non_dict_200_keeps_lease_ambiguous(tmp_path, db
 @pytest.mark.parametrize(
     ("phase", "expected"), [("preparing", "rejected"), ("submitting", "ambiguous"), ("settled", "settled")]
 )
-async def test_cancelled_image_lease_uses_submit_phase(tmp_path, db_factory, phase, expected):
+async def test_cancelled_image_lease_uses_submit_phase(db_factory, lease_reference, phase, expected):
     import asyncio
-
-    async with db_factory() as session:
-        await set_public_base_url(session, PUBLIC_BASE_URL)
-        await session.commit()
-    ref = tmp_path / "ref.png"
-    ref.write_bytes(PNG_BYTES)
 
     async def cancel():
         async with external_image_url_session() as urls:
-            await urls.issue_url(ref)
+            await urls.issue_url(lease_reference)
             if phase != "preparing":
                 urls.mark_submitting()
             if phase == "settled":
@@ -1385,86 +1377,27 @@ async def test_cancelled_image_lease_uses_submit_phase(tmp_path, db_factory, pha
                 urls.mark_settled()
             raise asyncio.CancelledError()
 
-    with (
-        external_image_lease_context(
-            holder_kind="task", holder_id="cancel", session_factory=db_factory, data_root=tmp_path
-        ),
-        pytest.raises(asyncio.CancelledError),
-    ):
+    with pytest.raises(asyncio.CancelledError):
         await cancel()
     async with db_factory() as session:
         assert (await session.scalars(select(ExternalImageLease.outcome))).one() == expected
 
 
 @pytest.mark.parametrize("error", [TimeoutError("timed out"), httpx2.ReadTimeout("read timeout")])
-async def test_ark_image_read_timeout_retries_single_layer_and_keeps_lease_ambiguous(tmp_path, db_factory, error):
-    async with db_factory() as session:
-        await set_public_base_url(session, PUBLIC_BASE_URL)
-        await session.commit()
-    ref = tmp_path / "ref.png"
-    ref.write_bytes(PNG_BYTES)
+async def test_ark_image_read_timeout_retries_single_layer_and_keeps_lease_ambiguous(
+    db_factory, lease_reference, error
+):
     with (
         bounded_poll_clock(),
         capture_http() as router,
-        external_image_lease_context(
-            holder_kind="task", holder_id="timeout", session_factory=db_factory, data_root=tmp_path
-        ),
     ):
         submit = router.post(_ARK_IMAGES).mock(side_effect=error)
         backend = ArkImageBackend(api_key="fixture").with_prefer_image_url(True)
         with pytest.raises(type(error)):
-            await backend.generate(
-                ImageGenerationRequest(
-                    prompt="p", output_path=tmp_path / "out.png", reference_images=[ReferenceImage(path=str(ref))]
-                )
-            )
+            await backend.generate(_image_request(lease_reference))
     assert submit.call_count == 3
     async with db_factory() as session:
         assert (await session.scalars(select(ExternalImageLease.outcome))).one() == "ambiguous"
-
-
-async def test_kling_download_failure_preserves_terminal_lease(tmp_path, db_factory):
-    from lib.backends.image_backends.kling import KlingImageBackend
-
-    async with db_factory() as session:
-        await set_public_base_url(session, PUBLIC_BASE_URL)
-        await session.commit()
-    ref = tmp_path / "ref.png"
-    ref.write_bytes(PNG_BYTES)
-    backend = KlingImageBackend(
-        auth_mode="bearer", api_key="fixture", base_url="https://kling.test/v1"
-    ).with_prefer_image_url(True)
-    with (
-        external_image_lease_context(
-            holder_kind="task", holder_id="download", session_factory=db_factory, data_root=tmp_path
-        ),
-        capture_http() as router,
-    ):
-        submit = router.post("https://kling.test/v1/images/generations").mock(
-            return_value=httpx2.Response(200, json={"code": 0, "data": {"task_id": "job"}})
-        )
-        router.get("https://kling.test/v1/images/generations/job").mock(
-            return_value=httpx2.Response(
-                200,
-                json={
-                    "code": 0,
-                    "data": {
-                        "task_status": "succeed",
-                        "task_result": {"images": [{"url": "https://cdn.test/out.png"}]},
-                    },
-                },
-            )
-        )
-        download = router.get("https://cdn.test/out.png").mock(return_value=httpx2.Response(400))
-        with pytest.raises(httpx2.HTTPStatusError):
-            await backend.generate(
-                ImageGenerationRequest(
-                    prompt="p", output_path=tmp_path / "out.png", reference_images=[ReferenceImage(path=str(ref))]
-                )
-            )
-        assert submit.call_count == download.call_count == 1
-    async with db_factory() as session:
-        assert (await session.scalars(select(ExternalImageLease.outcome))).one() == "settled"
 
 
 @pytest.mark.parametrize("channel", ["ark", "dashscope"])
@@ -1472,12 +1405,7 @@ async def test_kling_download_failure_preserves_terminal_lease(tmp_path, db_fact
     ("timed_out", "status", "expected"),
     [(True, 400, "ambiguous"), (True, 200, "ambiguous"), (False, 400, "rejected"), (False, 200, "settled")],
 )
-async def test_builtin_cross_attempt_lease(tmp_path, db_factory, channel, timed_out, status, expected):
-    async with db_factory() as session:
-        await set_public_base_url(session, PUBLIC_BASE_URL)
-        await session.commit()
-    ref = tmp_path / "ref.png"
-    ref.write_bytes(PNG_BYTES)
+async def test_builtin_cross_attempt_lease(db_factory, lease_reference, channel, timed_out, status, expected):
     cdn = "https://cdn.example/out.png"
     if channel == "ark":
         backend = ArkImageBackend(api_key="fixture", base_url="https://ark.test/api/v3")
@@ -1486,9 +1414,6 @@ async def test_builtin_cross_attempt_lease(tmp_path, db_factory, channel, timed_
         backend = DashScopeImageBackend(api_key="fixture", base_url="https://ds.test/api/v1")
         payload = {"output": {"choices": [{"message": {"content": [{"image": cdn}]}}]}}
     with (
-        external_image_lease_context(
-            holder_kind="task", holder_id="cross-attempt", session_factory=db_factory, data_root=tmp_path
-        ),
         capture_http() as router,
         bounded_poll_clock(),
     ):
@@ -1498,11 +1423,7 @@ async def test_builtin_cross_attempt_lease(tmp_path, db_factory, channel, timed_
         )
         if status == 200:
             router.get(cdn).mock(return_value=httpx2.Response(200, content=PNG_BYTES))
-        call = backend.with_prefer_image_url(True).generate(
-            ImageGenerationRequest(
-                prompt="cat", output_path=tmp_path / "out.png", reference_images=[ReferenceImage(path=str(ref))]
-            )
-        )
+        call = backend.with_prefer_image_url(True).generate(_image_request(lease_reference))
         if status == 400:
             with pytest.raises(httpx2.HTTPStatusError):
                 await call
@@ -1618,69 +1539,59 @@ async def test_413_after_submit_attempt(tmp_path, db_factory, channel, mode):
         assert post.call_count == 2
 
 
-@pytest.mark.parametrize("channel", ["kling-model-path", "vidu"])
-async def test_image_terminal_poll_settles_lease_before_download(tmp_path, db_factory, channel):
+@pytest.mark.parametrize("channel", ["kling", "kling-model-path", "vidu"])
+@pytest.mark.parametrize("failure_stage", ["poll", "download"])
+async def test_image_terminal_poll_settles_lease(db_factory, lease_reference, channel, failure_stage):
+    from lib.backends.image_backends.kling import KlingImageBackend
     from lib.backends.image_backends.kling_model_path import KlingModelPathImageBackend
     from lib.backends.image_backends.vidu import ViduImageBackend
 
-    async with db_factory() as session:
-        await set_public_base_url(session, PUBLIC_BASE_URL)
-        await session.commit()
-    ref = tmp_path / "ref.png"
-    ref.write_bytes(PNG_BYTES)
     url = "https://cdn.test/out.png"
-    with (
-        external_image_lease_context(
-            holder_kind="task", holder_id="download", session_factory=db_factory, data_root=tmp_path
-        ),
-        capture_http() as router,
-    ):
+    failed = failure_stage == "poll"
+    with capture_http() as router:
         if channel == "vidu":
             backend = ViduImageBackend(api_key="key", model="viduq2", base_url="https://vidu.test/ent/v2")
-            router.post("https://vidu.test/ent/v2/reference2image").respond(json={"task_id": "job"})
-            router.get("https://vidu.test/ent/v2/tasks/job/creations").respond(
-                json={"state": "success", "creations": [{"url": url}]}
+            submit = router.post("https://vidu.test/ent/v2/reference2image").respond(json={"task_id": "job"})
+            poll = router.get("https://vidu.test/ent/v2/tasks/job/creations").respond(
+                json={"state": "failed"} if failed else {"state": "success", "creations": [{"url": url}]}
             )
+        elif channel == "kling":
+            backend = KlingImageBackend(auth_mode="bearer", api_key="key", base_url="https://kling.test/v1")
+            submit = router.post("https://kling.test/v1/images/generations").respond(
+                json={"code": 0, "data": {"task_id": "job"}}
+            )
+            data = (
+                {"task_status": "failed"}
+                if failed
+                else {"task_status": "succeed", "task_result": {"images": [{"url": url}]}}
+            )
+            poll = router.get("https://kling.test/v1/images/generations/job").respond(json={"code": 0, "data": data})
         else:
             backend = KlingModelPathImageBackend(api_key="key", model="kling-4.0", base_url="https://kling.test")
-            router.post("https://kling.test/image-generation/kling-4.0").respond(
+            submit = router.post("https://kling.test/image-generation/kling-4.0").respond(
                 json={"code": 0, "data": {"id": "job", "status": "submitted"}}
             )
-            router.get("https://kling.test/tasks").respond(
-                json={
-                    "code": 0,
-                    "data": [{"id": "job", "status": "succeeded", "outputs": [{"type": "image", "url": url}]}],
-                }
+            job = (
+                {"id": "job", "status": "failed"}
+                if failed
+                else {"id": "job", "status": "succeeded", "outputs": [{"type": "image", "url": url}]}
             )
-        download = router.get(url).mock(return_value=httpx2.Response(400))
-        with pytest.raises(httpx2.HTTPStatusError):
-            await backend.with_prefer_image_url(True).generate(
-                ImageGenerationRequest(
-                    prompt="p", output_path=tmp_path / "out.png", reference_images=[ReferenceImage(path=str(ref))]
-                )
-            )
-        assert download.call_count == 1
+            poll = router.get("https://kling.test/tasks").respond(json={"code": 0, "data": [job]})
+        download = router.get(url).respond(400)
+        with pytest.raises(ProviderTaskFailedError if failed else httpx2.HTTPStatusError):
+            await backend.with_prefer_image_url(True).generate(_image_request(lease_reference))
+        assert submit.call_count == poll.call_count == 1
+        assert download.call_count == (0 if failed else 1)
     async with db_factory() as session:
         assert (await session.scalars(select(ExternalImageLease.outcome))).one() == "settled"
 
 
 @pytest.mark.parametrize("media", ["video", "image"])
-async def test_declarative_terminal_failure_settles_input_lease(tmp_path, db_factory, media):
-    from lib.backends.http_status_errors import ProviderTaskFailedError
+async def test_declarative_terminal_failure_settles_input_lease(db_factory, lease_reference, media):
     from lib.custom_provider.declarative_image_backend import DeclarativeImageBackend
     from tests.factories import custom_endpoint_definition, image_endpoint_definition
 
-    async with db_factory() as session:
-        await set_public_base_url(session, PUBLIC_BASE_URL)
-        await session.commit()
-    ref = tmp_path / "ref.png"
-    ref.write_bytes(PNG_BYTES)
-    with (
-        external_image_lease_context(
-            holder_kind="task", holder_id="failed", session_factory=db_factory, data_root=tmp_path
-        ),
-        capture_http() as router,
-    ):
+    with capture_http() as router:
         if media == "video":
             definition = custom_endpoint_definition(
                 inputs={"first_frame": {"source": "start_image", "encoding": "url"}}
@@ -1692,7 +1603,10 @@ async def test_declarative_terminal_failure_settles_input_lease(tmp_path, db_fac
                     api_key="key", base_url="https://relay.test", model="m", definition=definition, provider="custom-1"
                 ).generate(
                     VideoGenerationRequest(
-                        prompt="p", output_path=tmp_path / "out.mp4", start_image=ref, duration_seconds=5
+                        prompt="p",
+                        output_path=lease_reference.with_name("out.mp4"),
+                        start_image=lease_reference,
+                        duration_seconds=5,
                     )
                 )
         else:
@@ -1705,10 +1619,50 @@ async def test_declarative_terminal_failure_settles_input_lease(tmp_path, db_fac
             with pytest.raises(ProviderTaskFailedError):
                 await DeclarativeImageBackend(
                     api_key="key", base_url="https://relay.test", model="m", definition=definition, provider="custom-1"
-                ).generate(
-                    ImageGenerationRequest(
-                        prompt="p", output_path=tmp_path / "out.png", reference_images=[ReferenceImage(path=str(ref))]
-                    )
+                ).generate(_image_request(lease_reference))
+    async with db_factory() as session:
+        assert (await session.scalars(select(ExternalImageLease.outcome))).one() == "settled"
+
+
+@pytest.mark.parametrize("channel", ["ark", "kling", "kling-model-path", "vidu"])
+async def test_video_terminal_poll_settles_input_lease_before_failed_download(db_factory, lease_reference, channel):
+    url = "https://cdn.test/out.mp4"
+    with capture_http() as router:
+        if channel == "ark":
+            backend = Seedance2VideoBackend(api_key="key", model="doubao-seedance-2-0")
+            ark_video_routes(router, "job", url)
+        elif channel == "kling":
+            backend = KlingVideoBackend(auth_mode="bearer", api_key="key", base_url="https://kling.test/v1")
+            router.post("https://kling.test/v1/videos/image2video").respond(
+                json={"code": 0, "data": {"task_id": "job"}}
+            )
+            router.get("https://kling.test/v1/videos/image2video/job").respond(
+                json={"code": 0, "data": {"task_status": "succeed", "task_result": {"videos": [{"url": url}]}}}
+            )
+        elif channel == "kling-model-path":
+            backend = KlingModelPathVideoBackend(api_key="key", model="kling-4.0", base_url="https://kling.test")
+            router.post("https://kling.test/image-to-video/kling-4.0").respond(
+                json={"code": 0, "data": {"id": "job", "status": "submitted"}}
+            )
+            router.get("https://kling.test/tasks").respond(
+                json={
+                    "code": 0,
+                    "data": [{"id": "job", "status": "succeeded", "outputs": [{"type": "video", "url": url}]}],
+                }
+            )
+        else:
+            backend = ViduVideoBackend(api_key="key", base_url="https://vidu.test/ent/v2")
+            router.post("https://vidu.test/ent/v2/img2video").respond(json={"task_id": "job"})
+            router.get("https://vidu.test/ent/v2/tasks/job/creations").respond(
+                json={"state": "success", "creations": [{"url": url}]}
+            )
+        download = router.get(url).respond(400)
+        with pytest.raises(ArtifactDownloadError if channel.startswith("kling") else httpx2.HTTPStatusError):
+            await backend.with_prefer_image_url(True).generate(
+                VideoGenerationRequest(
+                    prompt="p", output_path=lease_reference.with_name("out.mp4"), start_image=lease_reference
                 )
+            )
+        assert download.call_count == 1
     async with db_factory() as session:
         assert (await session.scalars(select(ExternalImageLease.outcome))).one() == "settled"

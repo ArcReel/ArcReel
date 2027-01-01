@@ -60,6 +60,7 @@ def migrate_project(pm: ProjectManager, project_name: str, dry_run: bool = False
         return True
 
     scripts_dir = project_dir / "scripts"
+    project_title = project_name
     all_characters = {}
     episodes = []
     seen_episodes: dict[int, str] = {}
@@ -90,6 +91,8 @@ def migrate_project(pm: ProjectManager, project_name: str, dry_run: bool = False
                     print(f"      👤 更新角色: {name} (有资产图)")
 
         novel_info = script.get("novel", {})
+        if script_file == script_files[0]:
+            project_title = novel_info.get("title", project_name)
         scenes_count = len(script.get("scenes", []))
 
         episodes.append(
@@ -102,12 +105,6 @@ def migrate_project(pm: ProjectManager, project_name: str, dry_run: bool = False
         print(f"      📺 剧集 {episode_num}: {scenes_count} 个场景")
 
     episodes.sort(key=lambda ep: ep["episode"])
-
-    project_title = project_name
-    if script_files:
-        with open(script_files[0], encoding="utf-8") as f:
-            first_script = json.load(f)
-            project_title = first_script.get("novel", {}).get("title", project_name)
 
     project_data = {
         "title": project_title,

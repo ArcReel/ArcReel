@@ -208,6 +208,14 @@ class TaskRepository(BaseRepository):
                 }
             )
 
+    async def _record_terminal_events(self, task_ids: list[str], status: str) -> None:
+        await self.session.flush()
+        for start in range(0, len(task_ids), _SQL_IN_CHUNK):
+            chunk = task_ids[start : start + _SQL_IN_CHUNK]
+            rows = await self.session.execute(select(Task).where(Task.task_id.in_(chunk)))
+            for task in rows.scalars():
+                self._record_terminal_event(task, status)
+
     async def candidate_failures(self, project: str, groups: set[str]) -> dict[str, int]:
         rows = await self.session.execute(
             select(Task.candidate_group_id, func.count())
@@ -220,6 +228,16 @@ class TaskRepository(BaseRepository):
         )
         return {group: count for group, count in rows if group}
 
+    async def _find_batch(self, *, project_name: str | None, batch_id: str, user_id: str) -> GenerationBatch | None:
+        result = await self.session.execute(
+            select(GenerationBatch).where(
+                GenerationBatch.batch_id == batch_id,
+                GenerationBatch.project_name == project_name,
+                GenerationBatch.user_id == user_id,
+            )
+        )
+        return result.scalar_one_or_none()
+
     async def _require_batch_units(
         self,
         *,
@@ -228,14 +246,7 @@ class TaskRepository(BaseRepository):
         unit_ids: tuple[str, ...],
         user_id: str,
     ) -> None:
-        result = await self.session.execute(
-            select(GenerationBatch).where(
-                GenerationBatch.batch_id == batch_id,
-                GenerationBatch.project_name == project_name,
-                GenerationBatch.user_id == user_id,
-            )
-        )
-        batch = result.scalar_one_or_none()
+        batch = await self._find_batch(project_name=project_name, batch_id=batch_id, user_id=user_id)
         requested = _as_dict(batch.requested_json) if batch is not None else {}
         requested_ids = {item.get("unit_id") for item in requested.get("requested", []) if isinstance(item, dict)}
         blocked_ids = {
@@ -833,14 +844,7 @@ class TaskRepository(BaseRepository):
     async def get_batch(
         self, *, project_name: str | None, batch_id: str, user_id: str = DEFAULT_USER_ID
     ) -> dict[str, Any] | None:
-        result = await self.session.execute(
-            select(GenerationBatch).where(
-                GenerationBatch.batch_id == batch_id,
-                GenerationBatch.project_name == project_name,
-                GenerationBatch.user_id == user_id,
-            )
-        )
-        batch = result.scalar_one_or_none()
+        batch = await self._find_batch(project_name=project_name, batch_id=batch_id, user_id=user_id)
         if batch is None:
             return None
 
@@ -1215,13 +1219,7 @@ class TaskRepository(BaseRepository):
                             next_frontier[cid] = root_map[cid]
             frontier = next_frontier
 
-        await self.session.flush()
-        for start in range(0, len(all_failed_ids), _SQL_IN_CHUNK):
-            chunk = all_failed_ids[start : start + _SQL_IN_CHUNK]
-            rows = await self.session.execute(select(Task).where(Task.task_id.in_(chunk)))
-            for failed_task in rows.scalars().all():
-                self._record_terminal_event(failed_task, "failed")
-
+        await self._record_terminal_events(all_failed_ids, "failed")
         await self.session.commit()
         return len(root_error_by_task)
 
@@ -1419,14 +1417,7 @@ class TaskRepository(BaseRepository):
         user_id: str = DEFAULT_USER_ID,
     ) -> dict[str, list[str]] | None:
         """Bulk-cancel all queued members of a batch (and queued dependents) in one transaction."""
-        batch_row = await self.session.execute(
-            select(GenerationBatch).where(
-                GenerationBatch.batch_id == batch_id,
-                GenerationBatch.project_name == project_name,
-                GenerationBatch.user_id == user_id,
-            )
-        )
-        batch = batch_row.scalar_one_or_none()
+        batch = await self._find_batch(project_name=project_name, batch_id=batch_id, user_id=user_id)
         if batch is None:
             return None
 
@@ -1519,17 +1510,10 @@ class TaskRepository(BaseRepository):
                             visited_cancelled.add(cid)
                             newly_cancelled_ids.append(cid)
                             next_frontier.append(cid)
-                if not next_frontier:
-                    break
                 frontier = next_frontier
 
             if newly_cancelled_ids:
-                await self.session.flush()
-                for start in range(0, len(newly_cancelled_ids), _SQL_IN_CHUNK):
-                    chunk = newly_cancelled_ids[start : start + _SQL_IN_CHUNK]
-                    refreshed = await self.session.execute(select(Task).where(Task.task_id.in_(chunk)))
-                    for cancelled_task in refreshed.scalars().all():
-                        self._record_terminal_event(cancelled_task, "cancelled")
+                await self._record_terminal_events(newly_cancelled_ids, "cancelled")
 
         remaining_ids = [tid for tid in active_ids if tid not in visited_cancelled]
         current_statuses: dict[str, str] = dict.fromkeys(visited_cancelled, "cancelled")
@@ -1890,7 +1874,7 @@ class TaskRepository(BaseRepository):
         items_stmt = (
             select(Task)
             .where(*filters)
-            .order_by(Task.updated_at.desc(), Task.queued_at.desc())
+            .order_by(Task.updated_at.desc(), Task.queued_at.desc(), Task.task_id.desc())
             .limit(page_size)
             .offset(offset)
         )

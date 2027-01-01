@@ -2,7 +2,6 @@
 
 import asyncio
 import itertools
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +31,7 @@ from lib.generation.task_failure_encoding import encode_task_failure_message
 from tests.factories import comfyui_endpoint_definition, image_bytes, make_display_names, make_translator
 from tests.fakes import MP4_BYTES, bounded_poll_clock, captured_provider_job_ids
 from tests.http_capture import capture_http, only_request, request_json
+from tests.unit.lib.custom_provider.comfyui.responses import completed_history, queue_snapshot
 
 BASE_URL = "https://comfy.test"
 
@@ -64,29 +64,8 @@ def _request(tmp_path: Path, **overrides: Any) -> VideoGenerationRequest:
     return VideoGenerationRequest(**values)
 
 
-def _history(outputs: dict[str, Any], *, completed: bool = True) -> dict[str, Any]:
-    return {"status": {"completed": completed, "status_str": "success"}, "outputs": outputs}
-
-
 def _video_output(filename: str = "final_00001.mp4") -> dict[str, Any]:
     return {"images": [], "gifs": [{"filename": filename, "subfolder": "video", "type": "output"}]}
-
-
-def _cancel_here(_request: httpx2.Request) -> httpx2.Response:
-    """让这一条路由的请求撞上一次任务取消。
-
-    ``CancelledError`` 继承 ``BaseException``，capture_http() 的异常型 ``side_effect`` 只收 ``Exception``，
-    故经可调用的那一路抛。
-    """
-    raise asyncio.CancelledError
-
-
-def _queue(*, running: Sequence[str] = (), pending: Sequence[str] = ()) -> dict[str, Any]:
-    """``/queue`` 的形状：条目是 ``[序号, prompt_id, prompt, 待执行节点, 额外数据]``。"""
-    return {
-        "queue_running": [[index, job, {}, [], {}] for index, job in enumerate(running)],
-        "queue_pending": [[index, job, {}, [], {}] for index, job in enumerate(pending)],
-    }
 
 
 def _with_image_bindings() -> dict[str, Any]:
@@ -126,11 +105,11 @@ class TestGenerate:
             history = router.get(f"{BASE_URL}/history/p-1").mock(
                 side_effect=[
                     httpx2.Response(200, json={}),
-                    httpx2.Response(200, json={"p-1": _history({"9": _video_output()})}),
+                    httpx2.Response(200, json={"p-1": completed_history({"9": _video_output()})}),
                 ]
             )
             queue = router.get(f"{BASE_URL}/queue").mock(
-                return_value=httpx2.Response(200, json=_queue(pending=["p-1"]))
+                return_value=httpx2.Response(200, json=queue_snapshot(pending=["p-1"]))
             )
             view = router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
 
@@ -159,39 +138,27 @@ class TestGenerate:
             }
         ]
 
-    async def test_the_version_metadata_gets_the_actual_seed_and_the_workflow_fingerprint(self, tmp_path: Path):
-        """两者都只有生成过一次才知道：种子是提交那一刻现随机的，指纹是那份实发 workflow 的。"""
+    async def test_root_level_history_returns_artifact_and_submitted_workflow_metadata(self, tmp_path: Path):
+        """部分代理直接返回根级 history，省略 prompt_id 包裹层。"""
+        definition = _definition()
+        definition["workflow"]["5"]["inputs"]["length"] = 49
         with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
             submit = router.post(f"{BASE_URL}/prompt").mock(
                 return_value=httpx2.Response(200, json={"prompt_id": "p-1"})
             )
             router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _video_output()}))
+                return_value=httpx2.Response(200, json=completed_history({"9": _video_output()}))
             )
             router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
 
-            result = await _backend().generate(_request(tmp_path))
+            result = await _backend(definition).generate(_request(tmp_path, duration_seconds=5))
 
-        sent = request_json(submit.calls.last.request)["prompt"]
+        assert result.video_path.read_bytes() == MP4_BYTES
+        sent = request_json(only_request(submit))["prompt"]
+        assert sent["5"]["inputs"]["length"] == 49
+        assert sent["9"]["inputs"]["fps"] == 16
         assert result.seed == sent["3"]["inputs"]["seed"]
         assert result.provenance == {"workflow_sha256": workflow_sha256(sent)}
-
-    async def test_an_unbound_duration_is_forwarded_untouched(self, tmp_path: Path):
-        """``frames`` 未绑定即时长不由 ArcReel 驱动：照常提交，帧数保持 workflow 字面值。"""
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            submit = router.post(f"{BASE_URL}/prompt").mock(
-                return_value=httpx2.Response(200, json={"prompt_id": "p-1"})
-            )
-            router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _video_output()}))
-            )
-            router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
-
-            result = await _backend().generate(_request(tmp_path, duration_seconds=5))
-
-        assert "frames" not in _definition()["bindings"]
-        assert result.video_path.exists()
-        assert request_json(submit.calls.last.request)["prompt"]["9"]["inputs"]["fps"] == 16
 
     async def test_excess_references_rejected_before_upload_or_submit(self, tmp_path: Path):
         references = [tmp_path / f"ref{i}.png" for i in range(4)]
@@ -219,19 +186,6 @@ class TestGenerate:
         assert exc.value.params["count"] == 4
         assert not router.calls
 
-    async def test_a_root_level_history_entry_is_accepted(self, tmp_path: Path):
-        """两种形状都得认：不同版本与代理各回一种，只认包裹那种会让另一半部署永远等不到终态。"""
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _video_output()}))
-            )
-            router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
-
-            result = await _backend().generate(_request(tmp_path))
-
-        assert result.video_path.read_bytes() == MP4_BYTES
-
     async def test_credentials_render_once_and_ride_every_route(self, tmp_path: Path):
         definition = _with_image_bindings()
         definition["auth"] = {"headers": {"Authorization": "Bearer {{api_key}}"}}
@@ -247,7 +201,7 @@ class TestGenerate:
                 return_value=httpx2.Response(200, json={"prompt_id": "p-1"})
             )
             history = router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _video_output()}))
+                return_value=httpx2.Response(200, json=completed_history({"9": _video_output()}))
             )
             view = router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
 
@@ -265,7 +219,7 @@ class TestGenerate:
                 return_value=httpx2.Response(200, json={"prompt_id": "p-1"})
             )
             history = router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _video_output()}))
+                return_value=httpx2.Response(200, json=completed_history({"9": _video_output()}))
             )
             view = router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
 
@@ -309,13 +263,13 @@ class TestGenerate:
             router.get(f"{BASE_URL}/history/p-1").mock(
                 return_value=redirect
                 if route == "history"
-                else httpx2.Response(200, json=_history({"9": _video_output()}))
+                else httpx2.Response(200, json=completed_history({"9": _video_output()}))
             )
             router.get(f"{BASE_URL}/view").mock(
                 return_value=redirect if route == "view" else httpx2.Response(200, content=MP4_BYTES)
             )
             moved_get.mock(
-                return_value=httpx2.Response(200, json=_history({"9": _video_output()}))
+                return_value=httpx2.Response(200, json=completed_history({"9": _video_output()}))
                 if route == "history"
                 else httpx2.Response(200, content=MP4_BYTES)
             )
@@ -332,7 +286,7 @@ class TestGenerate:
         with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
             router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
             router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _video_output()}))
+                return_value=httpx2.Response(200, json=completed_history({"9": _video_output()}))
             )
             view = router.get(f"{BASE_URL}/view").mock(
                 return_value=httpx2.Response(302, headers={"location": metadata})
@@ -351,7 +305,7 @@ class TestGenerate:
         with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
             router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
             router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _video_output()}))
+                return_value=httpx2.Response(200, json=completed_history({"9": _video_output()}))
             )
             view = router.get(f"{BASE_URL}/view").mock(
                 return_value=httpx2.Response(200, headers=oversized, content=b"")
@@ -370,7 +324,7 @@ class TestGenerate:
         with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
             router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
             router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _video_output()}))
+                return_value=httpx2.Response(200, json=completed_history({"9": _video_output()}))
             )
             router.get(f"{BASE_URL}/view").mock(
                 return_value=httpx2.Response(302, headers={"location": f"{BASE_URL}/files/final.mp4"})
@@ -390,7 +344,7 @@ class TestGenerate:
                 return_value=httpx2.Response(200, json={"prompt_id": "p-1"})
             )
             router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _video_output()}))
+                return_value=httpx2.Response(200, json=completed_history({"9": _video_output()}))
             )
             router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
 
@@ -474,7 +428,7 @@ class TestFailures:
         with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
             router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
             router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _video_output()}))
+                return_value=httpx2.Response(200, json=completed_history({"9": _video_output()}))
             )
             router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=b"\x1a\x45\xdf\xa3webm"))
 
@@ -497,7 +451,9 @@ class TestJobLost:
         with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
             router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
             history = router.get(f"{BASE_URL}/history/p-1").mock(return_value=httpx2.Response(200, json={}))
-            router.get(f"{BASE_URL}/queue").mock(return_value=httpx2.Response(200, json=_queue(running=["other"])))
+            router.get(f"{BASE_URL}/queue").mock(
+                return_value=httpx2.Response(200, json=queue_snapshot(running=["other"]))
+            )
 
             with pytest.raises(ComfyuiError) as caught:
                 await _backend().generate(_request(tmp_path))
@@ -506,17 +462,27 @@ class TestJobLost:
         assert caught.value.params == {"prompt_id": "p-1"}
         assert history.call_count == 2
 
-    @pytest.mark.parametrize("lane", ["running", "pending"])
-    async def test_an_id_still_on_the_queue_keeps_polling(self, tmp_path: Path, lane: str):
+    @pytest.mark.parametrize(
+        "response",
+        [
+            pytest.param(httpx2.Response(200, json=queue_snapshot(running=["p-1"])), id="running"),
+            pytest.param(httpx2.Response(200, json=queue_snapshot(pending=["p-1"])), id="pending"),
+            pytest.param(httpx2.Response(200, html="<html>502</html>"), id="html"),
+            pytest.param(httpx2.Response(200, json={"error": "restarting"}), id="missing-lists"),
+        ],
+    )
+    async def test_present_job_or_unreadable_queue_keeps_polling(self, tmp_path: Path, response: httpx2.Response):
+        """连续两次空 history，避免把误判丢失时的补查当成正常轮询。"""
         with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
             router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
             router.get(f"{BASE_URL}/history/p-1").mock(
                 side_effect=[
                     httpx2.Response(200, json={}),
-                    httpx2.Response(200, json=_history({"9": _video_output()})),
+                    httpx2.Response(200, json={}),
+                    httpx2.Response(200, json=completed_history({"9": _video_output()})),
                 ]
             )
-            router.get(f"{BASE_URL}/queue").mock(return_value=httpx2.Response(200, json=_queue(**{lane: ["p-1"]})))
+            router.get(f"{BASE_URL}/queue").mock(return_value=response)
             router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
 
             result = await _backend().generate(_request(tmp_path))
@@ -530,10 +496,10 @@ class TestJobLost:
             router.get(f"{BASE_URL}/history/p-1").mock(
                 side_effect=[
                     httpx2.Response(200, json={}),
-                    httpx2.Response(200, json=_history({"9": _video_output()})),
+                    httpx2.Response(200, json=completed_history({"9": _video_output()})),
                 ]
             )
-            router.get(f"{BASE_URL}/queue").mock(return_value=httpx2.Response(200, json=_queue()))
+            router.get(f"{BASE_URL}/queue").mock(return_value=httpx2.Response(200, json=queue_snapshot()))
             router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
 
             result = await _backend().generate(_request(tmp_path))
@@ -547,47 +513,12 @@ class TestJobLost:
         def _history_route(_request: httpx2.Request) -> httpx2.Response:
             if next(rounds) < VIDEO_POLL_MAX_CONSECUTIVE_FAILURES:
                 return httpx2.Response(200, json={})
-            return httpx2.Response(200, json=_history({"9": _video_output()}))
+            return httpx2.Response(200, json=completed_history({"9": _video_output()}))
 
         with capture_http() as router, bounded_poll_clock(step=1.0), captured_provider_job_ids():
             router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
             router.get(f"{BASE_URL}/history/p-1").mock(side_effect=_history_route)
             router.get(f"{BASE_URL}/queue").mock(return_value=httpx2.Response(503, text="bad gateway"))
-            router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
-
-            result = await _backend().generate(_request(tmp_path))
-
-        assert result.video_path.read_bytes() == MP4_BYTES
-
-    async def test_an_unreadable_queue_never_declares_a_loss(self, tmp_path: Path):
-        """代理重启期回一页 HTML：读不出这张表不等于队列是空的。"""
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(
-                side_effect=[
-                    httpx2.Response(200, json={}),
-                    httpx2.Response(200, json=_history({"9": _video_output()})),
-                ]
-            )
-            router.get(f"{BASE_URL}/queue").mock(return_value=httpx2.Response(200, html="<html>502</html>"))
-            router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
-
-            result = await _backend().generate(_request(tmp_path))
-
-        assert result.video_path.read_bytes() == MP4_BYTES
-
-    async def test_a_json_body_without_the_two_lists_is_unreadable_too(self, tmp_path: Path):
-        """代理重启期回 ``{"error": "restarting"}``：解得出 JSON 不代表读得到队列。"""
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(
-                side_effect=[
-                    httpx2.Response(200, json={}),
-                    httpx2.Response(200, json={}),
-                    httpx2.Response(200, json=_history({"9": _video_output()})),
-                ]
-            )
-            router.get(f"{BASE_URL}/queue").mock(return_value=httpx2.Response(200, json={"error": "restarting"}))
             router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
 
             result = await _backend().generate(_request(tmp_path))
@@ -604,7 +535,7 @@ class TestResume:
             upload = router.post(f"{BASE_URL}/upload/image")
             submit = router.post(f"{BASE_URL}/prompt")
             router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _video_output()}))
+                return_value=httpx2.Response(200, json=completed_history({"9": _video_output()}))
             )
             router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
 
@@ -634,7 +565,7 @@ class TestResume:
         with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
             current = router.get(f"{BASE_URL}/history/p-1")
             router.get(f"{submitted}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=_history({"9": _video_output()}))
+                return_value=httpx2.Response(200, json=completed_history({"9": _video_output()}))
             )
             view = router.get(f"{submitted}/view").mock(return_value=httpx2.Response(200, content=MP4_BYTES))
 
@@ -648,7 +579,7 @@ class TestResume:
         """续跑期的丢失归 resume_expired：worker 据此标失败并结算那条 pending 的调用行。"""
         with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
             router.get(f"{BASE_URL}/history/p-1").mock(return_value=httpx2.Response(200, json={}))
-            router.get(f"{BASE_URL}/queue").mock(return_value=httpx2.Response(200, json=_queue()))
+            router.get(f"{BASE_URL}/queue").mock(return_value=httpx2.Response(200, json=queue_snapshot()))
 
             with pytest.raises(ResumeExpiredError) as caught:
                 await _backend().resume_video("p-1", _request(tmp_path))
@@ -662,7 +593,7 @@ class TestStoppingTheRemote:
     @staticmethod
     def _polling_cancelled(router: Any) -> None:
         router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
-        router.get(f"{BASE_URL}/history/p-1").mock(side_effect=_cancel_here)
+        router.get(f"{BASE_URL}/history/p-1").mock(side_effect=asyncio.CancelledError())
 
     @staticmethod
     def _version(router: Any, version: str | None) -> None:
@@ -686,7 +617,9 @@ class TestStoppingTheRemote:
         with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
             self._polling_cancelled(router)
             self._version(router, "0.25.14")
-            router.get(f"{BASE_URL}/queue").mock(return_value=httpx2.Response(200, json=_queue(pending=["p-1"])))
+            router.get(f"{BASE_URL}/queue").mock(
+                return_value=httpx2.Response(200, json=queue_snapshot(pending=["p-1"]))
+            )
             drop = router.post(f"{BASE_URL}/queue").mock(return_value=httpx2.Response(200, json={}))
             interrupt = router.post(f"{BASE_URL}/interrupt")
 
@@ -700,7 +633,9 @@ class TestStoppingTheRemote:
         with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
             self._polling_cancelled(router)
             self._version(router, "0.25.14")
-            router.get(f"{BASE_URL}/queue").mock(return_value=httpx2.Response(200, json=_queue(running=["p-1"])))
+            router.get(f"{BASE_URL}/queue").mock(
+                return_value=httpx2.Response(200, json=queue_snapshot(running=["p-1"]))
+            )
             drop = router.post(f"{BASE_URL}/queue")
             interrupt = router.post(f"{BASE_URL}/interrupt").mock(return_value=httpx2.Response(200, json={}))
 
@@ -715,7 +650,9 @@ class TestStoppingTheRemote:
         with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
             self._polling_cancelled(router)
             self._version(router, "0.25.14")
-            router.get(f"{BASE_URL}/queue").mock(return_value=httpx2.Response(200, json=_queue(running=["other"])))
+            router.get(f"{BASE_URL}/queue").mock(
+                return_value=httpx2.Response(200, json=queue_snapshot(running=["other"]))
+            )
             drop = router.post(f"{BASE_URL}/queue")
             interrupt = router.post(f"{BASE_URL}/interrupt")
 
@@ -734,7 +671,9 @@ class TestStoppingTheRemote:
         with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
             self._polling_cancelled(router)
             router.get(f"{BASE_URL}/system_stats").mock(return_value=httpx2.Response(status, json=body))
-            router.get(f"{BASE_URL}/queue").mock(return_value=httpx2.Response(200, json=_queue(pending=["p-1"])))
+            router.get(f"{BASE_URL}/queue").mock(
+                return_value=httpx2.Response(200, json=queue_snapshot(pending=["p-1"]))
+            )
             drop = router.post(f"{BASE_URL}/queue").mock(return_value=httpx2.Response(200, json={}))
 
             with pytest.raises(asyncio.CancelledError):
@@ -759,7 +698,9 @@ class TestStoppingTheRemote:
         with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
             router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
             router.get(f"{BASE_URL}/history/p-1").mock(return_value=httpx2.Response(200, json={}))
-            router.get(f"{BASE_URL}/queue").mock(return_value=httpx2.Response(200, json=_queue(running=["p-1"])))
+            router.get(f"{BASE_URL}/queue").mock(
+                return_value=httpx2.Response(200, json=queue_snapshot(running=["p-1"]))
+            )
             self._version(router, "0.26.0")
             cancel = router.post(f"{BASE_URL}/api/jobs/p-1/cancel").mock(return_value=httpx2.Response(200, json={}))
 
@@ -771,7 +712,7 @@ class TestStoppingTheRemote:
     async def test_nothing_is_stopped_when_the_job_was_never_submitted(self, tmp_path: Path):
         """提交之前没有 prompt_id 可停，也没有任何执行在跑。"""
         with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            router.post(f"{BASE_URL}/prompt").mock(side_effect=_cancel_here)
+            router.post(f"{BASE_URL}/prompt").mock(side_effect=asyncio.CancelledError())
             stats = router.get(f"{BASE_URL}/system_stats")
 
             with pytest.raises(asyncio.CancelledError):

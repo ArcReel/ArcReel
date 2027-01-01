@@ -80,7 +80,6 @@ def do_run_migrations(connection, known_revisions: frozenset[str]) -> None:
 
 
 async def run_async_migrations(known_revisions: frozenset[str]) -> None:
-    """Run migrations using an async engine."""
     explicit_url = config.attributes.get("database_url")
     sqlite_target = peek_sqlite_target_without_adoption(explicit_url)
     if sqlite_target is not None and not sqlite_target.is_memory and sqlite_target.path is not None:
@@ -109,7 +108,6 @@ async def run_async_migrations(known_revisions: frozenset[str]) -> None:
 
 
 def run_migrations_online() -> None:
-    """Run migrations in 'online' mode."""
     known_revisions = load_known_revisions(config)
     asyncio.run(run_async_migrations(known_revisions))
 

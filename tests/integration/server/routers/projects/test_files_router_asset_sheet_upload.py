@@ -21,6 +21,7 @@ from server.services.tasks import generation_tasks
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import use_generation_context, use_project_manager
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
+from tests.integration.server.routers.remote_storage_support import upload
 from tests.integration.server.services.tasks.generation_tasks_support import SheetGenerator, fake_resolve_ctx
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
@@ -43,18 +44,14 @@ def _client(monkeypatch, tmp_path: Path, *, description: str) -> tuple[TestClien
 
 
 def _upload(client: TestClient, content: bytes) -> str:
-    response = client.post(
-        "/api/v1/projects/demo/upload/character?name=Alice",
-        files={"file": ("alice.png", content, "image/png")},
-    )
+    response = upload(client, content)
     assert response.status_code == 200, response.text
     return response.json()["path"]
 
 
-def _serve_generation(monkeypatch, pm: ProjectManager, generator: SheetGenerator) -> None:
-    resolve_ctx = fake_resolve_ctx(generator)
-    use_project_manager(monkeypatch, pm)
-    use_generation_context(monkeypatch, resolve_ctx)
+def _serve_generation(monkeypatch, project_dir: Path) -> None:
+    generator = SheetGenerator(project_dir, solid_png_bytes((90, 90, 90)))
+    use_generation_context(monkeypatch, fake_resolve_ctx(generator))
 
 
 def _status(project_dir: Path, sheet_path: str) -> ArtifactStatus:
@@ -115,7 +112,7 @@ async def test_generating_after_upload_returns_the_sheet_to_its_generation_basis
     client, pm, project_dir = _client(monkeypatch, tmp_path, description="银发少女")
     with client:
         _upload(client, solid_png_bytes((10, 10, 200)))
-    _serve_generation(monkeypatch, pm, SheetGenerator(project_dir, solid_png_bytes((90, 90, 90))))
+    _serve_generation(monkeypatch, project_dir)
 
     result = await generation_tasks.execute_asset_sheet_task("character", "demo", "Alice", {})
 
@@ -127,10 +124,10 @@ async def test_generating_after_upload_returns_the_sheet_to_its_generation_basis
 
 
 async def test_generating_a_sheet_without_description_is_still_refused_after_an_upload(tmp_path, monkeypatch):
-    client, pm, project_dir = _client(monkeypatch, tmp_path, description="")
+    client, _, project_dir = _client(monkeypatch, tmp_path, description="")
     with client:
         sheet_path = _upload(client, solid_png_bytes((120, 30, 30)))
-    _serve_generation(monkeypatch, pm, SheetGenerator(project_dir, solid_png_bytes((90, 90, 90))))
+    _serve_generation(monkeypatch, project_dir)
 
     with pytest.raises(BadRequestError) as excinfo:
         await generation_tasks.execute_asset_sheet_task("character", "demo", "Alice", {})
@@ -155,9 +152,8 @@ async def test_restoring_the_uploaded_version_claims_it_by_the_upload_again(tmp_
     uploaded = solid_png_bytes((200, 200, 10))
     with client:
         _upload(client, uploaded)
-    _serve_generation(monkeypatch, pm, SheetGenerator(project_dir, solid_png_bytes((90, 90, 90))))
+    _serve_generation(monkeypatch, project_dir)
     await generation_tasks.execute_asset_sheet_task("character", "demo", "Alice", {})
-    use_project_manager(monkeypatch, pm)
     [upload_version] = [
         record["version"]
         for record in VersionManager(project_dir).get_versions("characters", "Alice")["versions"]
@@ -196,9 +192,8 @@ async def test_switching_back_to_an_uploaded_sheet_keeps_its_content_version(tmp
     with client:
         _upload(client, uploaded)
     [upload_record] = _history(project_dir)["versions"]
-    _serve_generation(monkeypatch, pm, SheetGenerator(project_dir, solid_png_bytes((90, 90, 90))))
+    _serve_generation(monkeypatch, project_dir)
     await generation_tasks.execute_asset_sheet_task("character", "demo", "Alice", {})
-    use_project_manager(monkeypatch, pm)
     generated_record = next(record for record in _history(project_dir)["versions"] if record["is_current"])
 
     await versions.restore_resource_version("demo", "characters", "Alice", upload_record["version"])
@@ -223,10 +218,7 @@ def test_same_bytes_uploaded_to_two_projects_are_separate_content_versions(tmp_p
     content = solid_png_bytes((200, 120, 40))
     with client:
         _upload(client, content)
-        response = client.post(
-            "/api/v1/projects/other/upload/character?name=Alice",
-            files={"file": ("alice.png", content, "image/png")},
-        )
+        response = upload(client, content, project_name="other")
         assert response.status_code == 200, response.text
 
     [mine] = _history(project_dir)["versions"]

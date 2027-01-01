@@ -1,6 +1,5 @@
 """序列化声明、组装视频请求和抽取负向约束。"""
 
-import logging
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -18,8 +17,6 @@ from lib.script.reference_video.text_parser import (
     split_speech_line,
     unescape_speech_xml,
 )
-
-logger = logging.getLogger(__name__)
 
 _PROMPT_YAML_WIDTH = 1_000_000
 

@@ -15,7 +15,6 @@ _SCHEMA_VERSION = 1
 _STORYBOARD_VISUAL_KIND = "artifact-visual/video-storyboard"
 _REFERENCE_VISUAL_KIND = "artifact-visual/video-reference"
 _SPEECH_KIND = "artifact-speech/video"
-_VIDEO_KIND = "artifact-components/video"
 VIDEO_ARTIFACT_RESTORE_BLOCKER_FIELD = "artifact_video_restore_blocker"
 
 
@@ -84,7 +83,7 @@ class VideoArtifactCurrencyFacts:
             speech=self.speech_basis,
             duration=self.duration_basis,
         )
-        if self.video_basis != expected_video or self.video_basis.kind != _VIDEO_KIND:
+        if self.video_basis != expected_video:
             raise ValueError("video_basis does not compose the frozen video components")
         if any(
             not is_str(speaker) or not speaker or asset_name_comparison_key(speaker) != speaker
@@ -248,8 +247,7 @@ def _validate_visual_inputs(basis: ArtifactBasis) -> None:
             and len(roles) == len(frames)
             and roles in allowed_roles
             and all(
-                isinstance(frame, Mapping)
-                and set(frame) == {"role", "sha256"}
+                set(frame) == {"role", "sha256"}
                 and isinstance(frame["sha256"], str)
                 and CONTENT_DIGEST_RE.fullmatch(frame["sha256"]) is not None
                 for frame in frames

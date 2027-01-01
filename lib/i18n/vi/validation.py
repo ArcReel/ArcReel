@@ -1,5 +1,16 @@
 """Thông báo kiểm tra dữ liệu và chẩn đoán gói lưu trữ (tiếng Việt)."""
 
+_MISMATCH_KNOWN = (
+    "Khung xương kịch bản không khớp chế độ tạo video của dự án: chế độ là {route}, yêu cầu khung "
+    "{expected} ({expected_noun}), nhưng kịch bản hiện dùng {actual} ({actual_noun}). "
+    "Kịch bản vẫn có thể xem, sửa và xuất."
+)
+_MISMATCH_NONE = (
+    "Khung xương kịch bản không khớp chế độ tạo video của dự án: chế độ là {route}, yêu cầu khung "
+    "{expected} ({expected_noun}), nhưng kịch bản không có mảng khung xương nào. "
+    "Kịch bản vẫn có thể xem, sửa và xuất."
+)
+
 MESSAGES = {
     "val_literal": "{text}",
     "val_missing_field": "Thiếu trường bắt buộc: {field}",
@@ -12,7 +23,6 @@ MESSAGES = {
     "val_field_must_be_string": "{field} phải là chuỗi",
     "val_field_must_be_string_typed": "{field} phải là chuỗi, hiện là {actual}",
     "val_field_must_be_array": "{field} phải là mảng",
-    "val_field_must_be_nonempty_array": "{field} phải là mảng không rỗng",
     "val_field_must_be_nonempty_string": "{field} phải là chuỗi không rỗng",
     "val_field_must_be_object": "{field} phải là đối tượng",
     "val_field_invalid": "{field} không hợp lệ: {detail}",
@@ -73,14 +83,7 @@ MESSAGES = {
     "val_refs_unregistered": "{prefix}: {field} tham chiếu {asset_type} không có trong project.json: {names}",
     "val_missing_defaults_empty_array": "{prefix}: thiếu {field}, sẽ dùng mảng rỗng mặc định",
     "val_id_format": "{prefix}: {field} sai định dạng '{value}', phải là E{{n}}S{{nn}}",
-    "val_missing_duration_default": "{prefix}: thiếu duration_seconds, sẽ dùng giá trị mặc định {default}",
     "val_duration_invalid": "{prefix}: duration_seconds không hợp lệ '{value}', phải là số nguyên dương",
-    "val_utterance_must_be_object": "{prefix} phải là đối tượng",
-    "val_utterance_kind_invalid": "{prefix} kind phải là dialogue hoặc voiceover",
-    "val_utterance_text_invalid": "{prefix} text phải là chuỗi không rỗng",
-    "val_utterance_speaker_type": "{prefix} speaker phải là chuỗi hoặc null",
-    "val_utterance_dialogue_speaker": "{prefix} dialogue phải có speaker không rỗng",
-    "val_utterance_voiceover_speaker": "{prefix} voiceover không được có speaker",
     "val_unit_speech_overflow": "Lời thoại trong {prefix} ước tính dài {spoken:.1f} giây, vượt quá thời lượng cảnh {duration} giây.",
     "val_scene_speech_overflow": (
         "{prefix}: thời lượng thoại ước tính {spoken:.1f} giây vượt thời lượng cảnh {duration} giây quá "
@@ -88,44 +91,22 @@ MESSAGES = {
         "(chỉ là thông báo, không chặn lưu)"
     ),
     "val_shot_duration_missing_zero": "{prefix}: thiếu duration_seconds, sẽ tính 0 vào tổng thời lượng",
-    "val_shot_duration_out_of_range": (
-        "{prefix}: duration_seconds không hợp lệ '{value}', chế độ reference_video yêu cầu số nguyên "
-        "trong khoảng {low}-{high}"
-    ),
     "val_shot_missing_voiceover_text": (
         "{prefix}: thiếu trường bắt buộc voiceover_text (lời thuyết minh, có thể là chuỗi rỗng)"
     ),
     "val_unit_id_missing": "{prefix}: thiếu unit_id",
-    "val_unit_id_missing_required": "{prefix}: thiếu trường bắt buộc unit_id",
     "val_unit_id_duplicate": "{prefix}: unit_id trùng lặp '{value}'",
     "val_video_units_missing": "Kịch bản reference_video thiếu mảng video_units",
-    "val_unit_duration_range": "{prefix}: duration_seconds phải là số nguyên trong khoảng {low}-{high}",
     "val_skeleton_noun_segments": "phân cảnh",
     "val_skeleton_noun_scenes": "cảnh",
     "val_skeleton_noun_shots": "cảnh quay",
     "val_skeleton_noun_video_units": "đơn vị video",
     "val_route_reference_video": "sinh video từ ảnh tham chiếu (reference_video)",
     "val_route_storyboard": "sinh video từ storyboard (storyboard)",
-    "val_skeleton_mismatch_reference_known": (
-        "Khung xương kịch bản không khớp chế độ tạo video của dự án: chế độ là {route}, yêu cầu khung "
-        "{expected} ({expected_noun}), nhưng kịch bản hiện dùng {actual} ({actual_noun}). "
-        "Kịch bản vẫn có thể xem, sửa và xuất."
-    ),
-    "val_skeleton_mismatch_reference_none": (
-        "Khung xương kịch bản không khớp chế độ tạo video của dự án: chế độ là {route}, yêu cầu khung "
-        "{expected} ({expected_noun}), nhưng kịch bản không có mảng khung xương nào. "
-        "Kịch bản vẫn có thể xem, sửa và xuất."
-    ),
-    "val_skeleton_mismatch_storyboard_known": (
-        "Khung xương kịch bản không khớp chế độ tạo video của dự án: chế độ là {route}, yêu cầu khung "
-        "{expected} ({expected_noun}), nhưng kịch bản hiện dùng {actual} ({actual_noun}). "
-        "Kịch bản vẫn có thể xem, sửa và xuất."
-    ),
-    "val_skeleton_mismatch_storyboard_none": (
-        "Khung xương kịch bản không khớp chế độ tạo video của dự án: chế độ là {route}, yêu cầu khung "
-        "{expected} ({expected_noun}), nhưng kịch bản không có mảng khung xương nào. "
-        "Kịch bản vẫn có thể xem, sửa và xuất."
-    ),
+    "val_skeleton_mismatch_reference_known": _MISMATCH_KNOWN,
+    "val_skeleton_mismatch_reference_none": _MISMATCH_NONE,
+    "val_skeleton_mismatch_storyboard_known": _MISMATCH_KNOWN,
+    "val_skeleton_mismatch_storyboard_none": _MISMATCH_NONE,
     "val_unit_duration_clamped": (
         "unit {unit_id} có thời lượng {target}s nằm ngoài khoảng hợp lý {low}-{high}s; đã cắt về {clamped}s"
     ),
@@ -450,34 +431,4 @@ MESSAGES = {
     "val_market_cli_check_failed": "Kiểm tra nguồn chợ không đạt: {count} vấn đề",
     "val_market_cli_generate_written": "Đã ghi {path} ({count} mục)",
     "val_market_cli_generate_failed": "Không tạo được chỉ mục: {count} vấn đề",
-    "draft_schema_narration_dialogue_forbidden": "phân đoạn thuyết minh không được chứa lời thoại; thuật lại lời nhân vật trong nội dung thuyết minh",
-    "draft_schema_dialogue_speaker_required": "lượt lời dialogue phải có speaker không trống",
-    "draft_schema_voiceover_speaker_forbidden": "lượt lời voiceover không được có speaker",
-    "draft_schema_empty_video_unit_replan": "đơn vị video trống yêu cầu needs_replan=true và duration_seconds=0",
-    "draft_schema_non_empty_video_unit_duration": "đơn vị video không trống yêu cầu duration_seconds là số nguyên dương",
-    "draft_schema_missing": "thiếu trường bắt buộc",
-    "draft_schema_extra_forbidden": "không hỗ trợ trường này",
-    "draft_schema_literal_error": "phải là một trong các giá trị: {expected}",
-    "draft_schema_less_than_equal": "không được lớn hơn {le}",
-    "draft_schema_greater_than_equal": "không được nhỏ hơn {ge}",
-    "draft_schema_less_than": "phải nhỏ hơn {lt}",
-    "draft_schema_greater_than": "phải lớn hơn {gt}",
-    "draft_schema_string_too_short": "phải có ít nhất {min_length} ký tự",
-    "draft_schema_string_too_long": "chỉ được có tối đa {max_length} ký tự",
-    "draft_schema_too_short": "phải có ít nhất {min_length} phần tử",
-    "draft_schema_too_long": "chỉ được có tối đa {max_length} phần tử",
-    "draft_schema_string_pattern_mismatch": "phải khớp mẫu {pattern}",
-    "draft_schema_string_type": "phải là chuỗi",
-    "draft_schema_int_type": "phải là số nguyên",
-    "draft_schema_int_parsing": "phải là số nguyên",
-    "draft_schema_int_from_float": "phải là số nguyên",
-    "draft_schema_bool_type": "phải là boolean",
-    "draft_schema_bool_parsing": "phải là boolean",
-    "draft_schema_list_type": "phải là mảng",
-    "draft_schema_model_type": "phải là đối tượng",
-    "draft_schema_dict_type": "phải là đối tượng",
-    "draft_schema_non_empty_list": "phải là mảng không rỗng",
-    "draft_schema_prompt_authoring_unreadable": "không đọc được theo cấu trúc kết quả viết lời nhắc",
-    "draft_schema_with_value": "{reason} (giá trị hiện tại: {value})",
-    "draft_schema_choice_separator": ", ",
 }

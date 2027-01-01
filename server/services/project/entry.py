@@ -276,7 +276,6 @@ async def upload_source(
             with tempfile.NamedTemporaryFile(suffix=Path(value.filename).suffix, delete=False) as source:
                 source_path = Path(source.name)
                 source.write(value.content.encode("utf-8"))
-                source.flush()
             yield source_path
         finally:
             if source_path is not None:

@@ -1,3 +1,4 @@
+import { durationLabel } from "./duration-label";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pause, Play } from "lucide-react";
@@ -7,10 +8,7 @@ import { useAppStore } from "@/stores/app-store";
 
 function formatAudioDuration(seconds: number | null): string {
   if (seconds == null || !Number.isFinite(seconds)) return "--:--";
-  const total = Math.round(seconds);
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return `${m}:${s.toString().padStart(2, "0")}`;
+  return durationLabel(seconds);
 }
 
 export function InlineAudioPlayer({ src, label, description }: { src: string; label: string; description?: string }) {

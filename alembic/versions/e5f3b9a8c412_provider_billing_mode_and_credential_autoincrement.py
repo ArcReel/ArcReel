@@ -76,7 +76,6 @@ def _rebuild_provider_credential_sqlite(*, include_billing_mode: bool) -> None:
 
 
 def upgrade() -> None:
-    """Upgrade schema."""
     bind = op.get_bind()
     if bind.dialect.name == "sqlite":
         _rebuild_provider_credential_sqlite(include_billing_mode=True)

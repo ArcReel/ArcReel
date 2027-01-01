@@ -205,9 +205,6 @@ async def test_rejected_acp_probe_falls_back_without_relaxing_permissions(db_fac
 
 
 async def test_style_image_removed_during_analysis_is_an_input_conflict(tmp_path, monkeypatch):
-    import asyncio
-
-    from lib.infra.api_errors import ConflictError
     from lib.project.project_manager import ProjectManager
     from server.services.project.style_reference import AuxiliaryTextService, describe_style
 

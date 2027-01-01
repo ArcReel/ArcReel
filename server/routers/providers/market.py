@@ -589,6 +589,24 @@ async def get_entry_icon(source_id: int, slug: str, service: EntryService) -> Re
     )
 
 
+def _report_install(
+    background_tasks: BackgroundTasks,
+    official: OfficialService,
+    source: MarketSource,
+    entry: MarketIndexEntry,
+    app_version: str | None,
+    *,
+    first_install: bool,
+) -> None:
+    if first_install and source.kind == OFFICIAL_KIND and app_version:
+        background_tasks.add_task(
+            official.report_install,
+            EntryRef(type=entry.type, source=source.canonical_key, slug=entry.slug),
+            version=entry.version,
+            app_version=app_version,
+        )
+
+
 class InstallMarketEntryRequest(BaseModel):
     definition_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
     overwrite_endpoint_id: int | None = Field(default=None, gt=0)
@@ -649,13 +667,7 @@ async def install_entry(
     if installation is None:
         raise NotFoundError("custom_endpoint_not_found")
     app_version = _app_version(read_app_version)
-    if first_install and source.kind == OFFICIAL_KIND and app_version:
-        background_tasks.add_task(
-            official.report_install,
-            EntryRef(type=entry.type, source=source.canonical_key, slug=entry.slug),
-            version=entry.version,
-            app_version=app_version,
-        )
+    _report_install(background_tasks, official, source, entry, app_version, first_install=first_install)
     return InstallMarketEntryResponse(
         endpoint=endpoint_response(endpoint, await endpoint_installation(session, endpoint.id)),
         installation=installation,
@@ -798,11 +810,5 @@ async def install_market_skill(
         return first_install
 
     first_install = await run_skill_action(body.project, install)
-    if first_install and source.kind == OFFICIAL_KIND and app_version:
-        background_tasks.add_task(
-            official.report_install,
-            EntryRef(type=entry.type, source=source.canonical_key, slug=slug),
-            version=entry.version,
-            app_version=app_version,
-        )
+    _report_install(background_tasks, official, source, entry, app_version, first_install=first_install)
     return SkillInstallation(entry.version, InstallationState.CURRENT, False)

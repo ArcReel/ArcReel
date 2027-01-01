@@ -122,13 +122,15 @@ describe("useProviderCatalog", () => {
     });
     await waitFor(() => expect(result.current.providers.map((p) => p.id)).toEqual(["a"]));
 
+    vi.mocked(API.getProviders).mockClear();
     failing = true;
     await act(async () => {
       rerender({ lang: "en" });
       await Promise.resolve();
     });
 
-    await waitFor(() => expect(result.current.error).toBeNull());
+    expect(API.getProviders).toHaveBeenCalledTimes(1);
+    expect(result.current.error).toBeNull();
     expect(result.current.providers.map((p) => p.id)).toEqual(["a"]);
   });
 

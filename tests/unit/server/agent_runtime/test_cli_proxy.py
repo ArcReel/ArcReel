@@ -1,3 +1,5 @@
+import os
+
 from server.agent_runtime.cli_proxy import (
     merge_no_proxy,
     normalize_cli_proxy_url,
@@ -70,17 +72,10 @@ def test_resolve_cli_proxy_env_reads_live_system_proxy_and_skips_dead_loopback_p
 def test_default_os_proxy_reader_is_not_short_circuited_by_no_proxy_env(monkeypatch) -> None:
     import urllib.request
 
+    for key in list(os.environ):
+        if key.lower() in {"http_proxy", "https_proxy", "all_proxy", "no_proxy", "arcreel_cli_proxy"}:
+            monkeypatch.delenv(key)
     monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost,::1")
-    for key in (
-        "HTTP_PROXY",
-        "HTTPS_PROXY",
-        "ALL_PROXY",
-        "http_proxy",
-        "https_proxy",
-        "all_proxy",
-        "ARCREEL_CLI_PROXY",
-    ):
-        monkeypatch.delenv(key, raising=False)
     attr = "getproxies_registry" if hasattr(urllib.request, "getproxies_registry") else "getproxies_macosx_sysconf"
     monkeypatch.setattr(urllib.request, attr, lambda: {"https": "http://proxy.corp.example:8080"}, raising=False)
     env, from_system = resolve_cli_proxy_env(probe=lambda _host, _port: True)

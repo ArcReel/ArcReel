@@ -77,6 +77,8 @@ class TestVideoQuote:
             resolver=ConfigResolver(db_factory),
         )
         assert isinstance(executed, VideoRequestFacts)
+        if resolution is not None:
+            assert executed.resolution == resolution
         quote = await quote_video_request(
             VideoRequestCostFacts(executed, duration, "9:16", has_first_frame=generation_mode == "storyboard"),
             db_factory,
@@ -184,6 +186,22 @@ class TestVideoQuote:
         assert (quote.amount, quote.currency, quote.unpriced_reason) == (None, None, "no_usage_estimate")
 
 
+_QUALITY_TOKEN_BASES = {"low": 16, "medium": 48, "high": 96}
+
+
+async def _estimate_two_openai_images(db_factory):
+    project = {
+        "title": "T",
+        "content_mode": "narration",
+        "image_provider_t2i": "openai/gpt-image-2",
+        "model_settings": {"openai/gpt-image-2": {"resolution": "1K"}},
+    }
+
+    return await estimate_image_batch_cost(
+        project, ["t2i", "t2i"], aspect_ratio="1:1", resolver=ConfigResolver(db_factory), session_factory=db_factory
+    )
+
+
 class TestImageBatchEstimate:
     """整批图片预估与结算同一个目录查询与计算器：用量由调用通道按请求事实推出。"""
 
@@ -191,7 +209,7 @@ class TestImageBatchEstimate:
         ("fixed_bases", "scaled_bases", "total", "unpriced_count"),
         [
             pytest.param(
-                {"low": 16, "medium": 48, "high": 96},
+                _QUALITY_TOKEN_BASES,
                 {},
                 {"USD": pytest.approx(2 * 1756 * 30 / 1_000_000)},
                 0,
@@ -235,16 +253,7 @@ class TestImageBatchEstimate:
                 output_token_scaled_bases=scaled_bases,
             ),
         )
-        project = {
-            "title": "T",
-            "content_mode": "narration",
-            "image_provider_t2i": "openai/gpt-image-2",
-            "model_settings": {"openai/gpt-image-2": {"resolution": "1K"}},
-        }
-
-        estimated = await estimate_image_batch_cost(
-            project, ["t2i", "t2i"], aspect_ratio="1:1", resolver=ConfigResolver(db_factory), session_factory=db_factory
-        )
+        estimated = await _estimate_two_openai_images(db_factory)
 
         assert estimated.total == total
         assert estimated.unpriced_count == unpriced_count
@@ -293,7 +302,6 @@ class TestImageBatchEstimate:
         self, db_factory, monkeypatch
     ):
         from lib.video_runtime.image_resolution import ImageRuntime
-        from server.services.admission.cost_estimation import estimate_image_batch_cost
         from tests.fakes import use_image_read_identity
 
         real = ImageRuntime.read_identity
@@ -327,9 +335,6 @@ class TestImageBatchEstimate:
         )
 
         assert (estimated.total, estimated.unpriced_count) == ({}, 0)
-
-
-_QUALITY_TOKEN_BASES = {"low": 16, "medium": 48, "high": 96}
 
 
 class TestSelectedImageQuality:

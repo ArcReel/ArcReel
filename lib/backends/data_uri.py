@@ -12,26 +12,17 @@ import base64
 from collections.abc import Mapping
 from pathlib import Path
 
+from lib.backends.container_sniff import sniff_container
+
 _DEFAULT_IMAGE_MIME = "image/png"
 
 
 def image_mime_from_bytes(content: bytes) -> str | None:
     """从常见图片格式的文件头识别 MIME，无法识别时交由扩展名兼容回退。"""
-    if content.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "image/png"
-    if content.startswith(b"\xff\xd8\xff"):
-        return "image/jpeg"
     if content.startswith((b"GIF87a", b"GIF89a")):
         return "image/gif"
-    if len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP":
-        return "image/webp"
-    if len(content) >= 12 and content[4:8] == b"ftyp":
-        brand = content[8:12]
-        if brand in {b"heic", b"heix", b"hevc", b"hevx"}:
-            return "image/heic"
-        if brand in {b"mif1", b"msf1"}:
-            return "image/heif"
-    return None
+    mime = sniff_container(content)
+    return mime if mime in {"image/png", "image/jpeg", "image/webp", "image/heic", "image/heif"} else None
 
 
 def file_to_data_uri(path: Path, mime: str) -> str:

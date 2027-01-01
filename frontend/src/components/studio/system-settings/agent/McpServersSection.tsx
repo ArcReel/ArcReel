@@ -277,128 +277,60 @@ export function McpServersSection({ scope = "instance", scopeId = "" }: McpServe
             const isOverridden = item.effective_scope === "project" && item.inherited_from_scope === "instance";
             const isProjectOnly = item.effective_scope === "project" && item.inherited_from_scope === null;
             const isBusy = busyNames.has(item.name);
-            const secretCount = item.secret_env_keys.length + item.secret_header_keys.length;
 
             return (
               <div key={item.name} className="flex flex-col gap-2.5 surface-raised ring-1 ring-border/60 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <TruncatedText className="font-medium" text={item.display_name || item.name} />
-                      {item.display_name && (
-                        <TruncatedText className="text-xs text-muted-foreground" text={item.name} />
-                      )}
-                      <Badge variant="secondary">{item.transport}</Badge>
-                      {isOverridden ? (
-                        <Badge variant="outline">{t("dashboard:mcp_scope_project_override")}</Badge>
-                      ) : isProjectOnly ? (
-                        <Badge variant="outline">{t("dashboard:mcp_scope_project")}</Badge>
-                      ) : (
-                          <Badge variant="outline">{t("dashboard:mcp_scope_inherited")}</Badge>
-                        )}
-                        {secretCount > 0 && (
-                          <Badge variant="outline">
-                            <Lock aria-hidden />
-                            {t("dashboard:mcp_secret_count", { count: secretCount })}
-                          </Badge>
-                        )}
-                        {item.needs_secrets && (
-                          <Badge variant="destructive">
-                            <AlertTriangle aria-hidden />
-                            {t("dashboard:mcp_needs_secrets_badge")}
-                          </Badge>
-                        )}
-                      </div>
-                      <TruncatedText
-                        text={
-                          item.transport === "http" ? (item.url ?? "") : [item.command ?? "", ...item.args].join(" ")
-                        }
-                        className="text-xs text-muted-foreground"
-                      />
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Switch
-                        aria-label={t("dashboard:mcp_toggle_aria", { name: item.name })}
-                        checked={item.enabled}
-                        onCheckedChange={(checked) => void handleToggleProjectEffective(item, checked)}
+                  <ServerSummary
+                    server={item}
+                    scopeLabel={isOverridden
+                      ? t("dashboard:mcp_scope_project_override")
+                      : isProjectOnly ? t("dashboard:mcp_scope_project") : t("dashboard:mcp_scope_inherited")}
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Switch
+                      aria-label={t("dashboard:mcp_toggle_aria", { name: item.name })}
+                      checked={item.enabled}
+                      onCheckedChange={(checked) => void handleToggleProjectEffective(item, checked)}
+                      disabled={isBusy}
+                    />
+                    {isOverridden && local && (
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        onClick={() => void handleResetProjectOverride(local)}
                         disabled={isBusy}
-                      />
-                      {isOverridden && local && (
-                        <Button
-                          variant="outline"
-                          size="xs"
-                          onClick={() => void handleResetProjectOverride(local)}
-                          disabled={isBusy}
-                        >
-                          <RotateCcw aria-hidden data-icon="inline-start" />
-                          {t("dashboard:mcp_reset_override")}
-                        </Button>
-                      )}
-                      {local?.override_mode === "define" && (
-                        <Button variant="outline" size="xs" onClick={() => openEditDialog(local)} disabled={isBusy}>
-                          <Edit3 aria-hidden data-icon="inline-start" />
-                          {t("common:edit")}
-                        </Button>
-                      )}
-                      {isProjectOnly && local && (
-                        <Button variant="outline" size="xs" onClick={() => setDeleteTarget(local)} disabled={isBusy}>
-                          <Trash2 aria-hidden data-icon="inline-start" />
-                          {t("common:delete")}
-                        </Button>
-                      )}
-                    </div>
+                      >
+                        <RotateCcw aria-hidden data-icon="inline-start" />
+                        {t("dashboard:mcp_reset_override")}
+                      </Button>
+                    )}
+                    {local?.override_mode === "define" && (
+                      <Button variant="outline" size="xs" onClick={() => openEditDialog(local)} disabled={isBusy}>
+                        <Edit3 aria-hidden data-icon="inline-start" />
+                        {t("common:edit")}
+                      </Button>
+                    )}
+                    {isProjectOnly && local && (
+                      <Button variant="outline" size="xs" onClick={() => setDeleteTarget(local)} disabled={isBusy}>
+                        <Trash2 aria-hidden data-icon="inline-start" />
+                        {t("common:delete")}
+                      </Button>
+                    )}
                   </div>
                 </div>
-              );
-            })}
-          </div>
+              </div>
+            );
+          })}
+        </div>
       ) : (
         <div className="flex flex-col gap-3">
           {servers.map((server) => {
             const isBusy = busyNames.has(server.name);
-            const secretCount = server.secret_env_keys.length + server.secret_header_keys.length;
             return (
               <div key={server.id} className="flex flex-col gap-2.5 surface-raised ring-1 ring-border/60 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <TruncatedText className="font-medium" text={server.display_name || server.name} />
-                      {server.display_name && (
-                        <TruncatedText className="text-xs text-muted-foreground" text={server.name} />
-                      )}
-                      <Badge variant="secondary">{server.transport}</Badge>
-                      {server.oauth.enabled && <Badge variant="outline">OAuth</Badge>}
-                      {secretCount > 0 && (
-                        <Badge variant="outline">
-                          <Lock aria-hidden />
-                          {t("dashboard:mcp_secret_count", { count: secretCount })}
-                        </Badge>
-                      )}
-                      {server.needs_secrets && (
-                        <Badge variant="destructive">
-                          <AlertTriangle aria-hidden />
-                          {t("dashboard:mcp_needs_secrets_badge")}
-                        </Badge>
-                      )}
-                    </div>
-                    <TruncatedText
-                      text={
-                        server.transport === "http"
-                          ? (server.url ?? "")
-                          : [server.command ?? "", ...server.args].join(" ")
-                      }
-                      className="text-xs text-muted-foreground"
-                    />
-                    {server.needs_secrets && server.missing_secret_keys.length > 0 && (
-                      <p className="text-xs text-warn wrap-break-word">
-                        {t("dashboard:mcp_missing_secrets_hint", {
-                          keys: server.missing_secret_keys.join(", "),
-                        })}
-                      </p>
-                    )}
-                  </div>
-
+                  <ServerSummary server={server} />
                   <div className="flex flex-wrap items-center gap-2">
                     <Switch
                       aria-label={t("dashboard:mcp_toggle_aria", { name: server.name })}
@@ -463,5 +395,52 @@ export function McpServersSection({ scope = "instance", scopeId = "" }: McpServe
         </AlertDialogContent>
       </AlertDialog>
     </section>
+  );
+}
+
+function ServerSummary({ server, scopeLabel }: {
+  server: McpServerItem | EffectiveMcpServerItem;
+  scopeLabel?: string;
+}) {
+  const { t } = useTranslation("dashboard");
+  const secretCount = server.secret_env_keys.length + server.secret_header_keys.length;
+  return (
+    <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <TruncatedText className="font-medium" text={server.display_name || server.name} />
+        {server.display_name && (
+          <TruncatedText className="text-xs text-muted-foreground" text={server.name} />
+        )}
+        <Badge variant="secondary">{server.transport}</Badge>
+        {scopeLabel ? <Badge variant="outline">{scopeLabel}</Badge> : server.oauth.enabled && <Badge variant="outline">OAuth</Badge>}
+        {secretCount > 0 && (
+          <Badge variant="outline">
+            <Lock aria-hidden />
+            {t("dashboard:mcp_secret_count", { count: secretCount })}
+          </Badge>
+        )}
+        {server.needs_secrets && (
+          <Badge variant="destructive">
+            <AlertTriangle aria-hidden />
+            {t("dashboard:mcp_needs_secrets_badge")}
+          </Badge>
+        )}
+      </div>
+      <TruncatedText
+        text={
+          server.transport === "http"
+            ? (server.url ?? "")
+            : [server.command ?? "", ...server.args].join(" ")
+        }
+        className="text-xs text-muted-foreground"
+      />
+      {!scopeLabel && server.needs_secrets && server.missing_secret_keys.length > 0 && (
+        <p className="text-xs text-warn wrap-break-word">
+          {t("dashboard:mcp_missing_secrets_hint", {
+            keys: server.missing_secret_keys.join(", "),
+          })}
+        </p>
+      )}
+    </div>
   );
 }

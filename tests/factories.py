@@ -38,10 +38,14 @@ def make_display_names(
 
 def image_bytes(shade: int = 0, *, fmt: str = "PNG") -> bytes:
     """A decodable image; shades distinguish ordered references in requests."""
+    return solid_image_bytes(fmt, (shade % 256, 0, 0), size=(2, 2))
+
+
+def solid_image_bytes(fmt: str, color: tuple[int, int, int], size: tuple[int, int] = (8, 8)) -> bytes:
     from PIL import Image
 
     output = BytesIO()
-    Image.new("RGB", (2, 2), (shade % 256, 0, 0)).save(output, format=fmt)
+    Image.new("RGB", size, color).save(output, format=fmt)
     return output.getvalue()
 
 

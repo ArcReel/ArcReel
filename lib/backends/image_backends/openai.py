@@ -113,8 +113,7 @@ def estimate_output_tokens(
     if width <= 0 or height <= 0:
         return None
     scaled = base / (max(width, height) / min(width, height))
-    floor = math.floor(scaled)
-    short_blocks = floor + floor % 2 if scaled - floor == 0.5 else _round_half_up(scaled)
+    short_blocks = round(scaled)
     tokens = math.ceil(base * short_blocks * (2_000_000 + width * height) / 4_000_000)
     return tokens if scaled_base is None else _round_half_up(tokens * scaled_base.multiplier)
 
@@ -299,8 +298,8 @@ class OpenAIImageBackend(UrlImageInputMixin):
         if usage is not None:
             try:
                 in_details = getattr(usage, "input_tokens_details", None)
-                in_image = getattr(in_details, "image_tokens", None) if in_details is not None else None
-                in_text = getattr(in_details, "text_tokens", None) if in_details is not None else None
+                in_image = getattr(in_details, "image_tokens", None)
+                in_text = getattr(in_details, "text_tokens", None)
                 if in_image is not None or in_text is not None:
                     img_in = in_image
                     txt_in = in_text

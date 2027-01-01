@@ -3,7 +3,6 @@ import { Check, ChevronDown, ChevronRight, ExternalLink, Search, Store, Trash2 }
 import { useTranslation } from "react-i18next";
 import { Link } from "wouter";
 import { endpointSettingsPath, marketSettingsPath } from "@/app-routes";
-import { ResolutionPicker } from "@/components/shared/model-config/ResolutionPicker";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -16,24 +15,18 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import type { DiscoveryFormat, MatchedCatalogEntry, MediaType } from "@/types";
 import { parseMultiplier } from "@/utils/providers/multiplier";
-import { IMAGE_STANDARD_RESOLUTIONS, VIDEO_STANDARD_RESOLUTIONS, resolutionPlaceholder } from "@/utils/providers/provider-models";
+import { ModelResolutionField } from "./ModelResolutionField";
 import { CapabilityOverrideRow } from "./CapabilityOverrideRow";
 import { durationsError } from "./durationErrors";
 import { FieldHint, FieldRow } from "./CustomProviderFieldRow";
 import { isComfyuiProtocol, isComfyuiVideoEndpoint, withLastFrameOverride } from "./customProviderHelpers";
 import { matchedEntryFor, type ModelRow } from "./customProviderFormState";
 import { EndpointSelect } from "./EndpointSelect";
+import { MEDIA_LABEL_KEY } from "./providerModelDisplay";
 import { RequestAddresses } from "./RequestAddresses";
 
 const FILTER_THRESHOLD = 5;
 
-const MEDIA_LABEL_KEY: Record<MediaType, string> = {
-  text: "media_type_text",
-  image: "media_type_image",
-  video: "media_type_video",
-  audio: "media_type_audio",
-  decision: "media_type_decision",
-};
 const MEDIA_ORDER = Object.keys(MEDIA_LABEL_KEY) as MediaType[];
 
 type MediaFilter = "all" | MediaType;
@@ -279,11 +272,11 @@ interface ModelFieldsProps {
 
 function ModelFields({ row, protocol, baseUrl, onUpdate, onRemove }: ModelFieldsProps) {
   const { t } = useTranslation(["dashboard", "common"]);
-  const requests = useEndpointCatalogStore((s) => s.endpoints.find((e) => e.key === row.endpoint)?.requests);
   const media = useEndpointCatalogStore((s) => s.endpointToMediaType[row.endpoint]);
   const constraints = useEndpointCatalogStore((s) => s.endpointConstraints[row.endpoint]);
   const endImageCapable = useEndpointCatalogStore((s) => s.endpointToEndImageCapable[row.endpoint] ?? false);
   const descriptor = useEndpointCatalogStore((s) => s.endpoints.find((e) => e.key === row.endpoint));
+  const requests = descriptor?.requests;
   const editsDurations = descriptor !== undefined && isComfyuiVideoEndpoint(descriptor);
   const idPrefix = `cp-model-${row.key}`;
   const tierEmpty = constraints?.durationTierEmpty ?? false;
@@ -392,20 +385,12 @@ function ModelFields({ row, protocol, baseUrl, onUpdate, onRemove }: ModelFields
       </FieldRow>
 
       {(media === "image" || media === "video") && (
-        <FieldRow
-          label={t("resolution_label")}
-          hint={constraints?.sizeFixed ? <FieldHint>{t("resolution_fixed_hint")}</FieldHint> : undefined}
-        >
-          <ResolutionPicker
-            mode="combobox"
-            options={media === "image" ? IMAGE_STANDARD_RESOLUTIONS : VIDEO_STANDARD_RESOLUTIONS}
-            value={row.resolution || null}
-            onChange={(v) => onUpdate({ resolution: v ?? "" })}
-            placeholder={resolutionPlaceholder(constraints, t)}
-            aria-label={t("resolution_label")}
-            disabled={constraints?.sizeFixed ?? false}
-          />
-        </FieldRow>
+        <ModelResolutionField
+          media={media}
+          constraints={constraints}
+          value={row.resolution}
+          onChange={(resolution) => onUpdate({ resolution })}
+        />
       )}
 
       {editsDurations && (
@@ -437,8 +422,6 @@ function ModelFields({ row, protocol, baseUrl, onUpdate, onRemove }: ModelFields
         <FieldRow label={t("cap_override_last_frame_label")}>
           <CapabilityOverrideRow
             override={row.capability_overrides?.last_frame}
-            systemValue={null}
-            endImageCapable={endImageCapable}
             onChange={(next) => onUpdate({ capability_overrides: withLastFrameOverride(row.capability_overrides, next) })}
           />
         </FieldRow>

@@ -43,7 +43,11 @@ def parse_deleted_project_name(tombstone: str) -> tuple[str, datetime] | None:
     match = _DELETED_NAME_RE.fullmatch(tombstone)
     if match is None:
         return None
-    return match[1], datetime.strptime(match[2], "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+    try:
+        deleted_at = datetime.strptime(match[2], "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+    except ValueError:
+        return None
+    return match[1], deleted_at
 
 
 async def _move_project_mcp(session: AsyncSession, source: str, target: str) -> None:

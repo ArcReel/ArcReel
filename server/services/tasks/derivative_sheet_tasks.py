@@ -14,16 +14,14 @@ i2i，与 ``image_edit`` 同属入队即知任务类型的例外。
 """
 
 import asyncio
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from lib.artifacts.artifact_activation import (
-    ArtifactInputClaim,
     active_artifact_currency_resolver,
     assert_current_artifact_input_claims_usable,
-    bind_artifact_input_claims_to_content_digests,
 )
 from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactBasisDescriptor
 from lib.artifacts.generation_input import (
@@ -47,6 +45,7 @@ from server.services.tasks.formal_image_commit import (
     FormalImageCommitOutcome,
     FormalImagePlan,
     StagedImageCommit,
+    freeze_claimed_image,
     frozen_generation_input,
     get_aspect_ratio,
     run_formal_image_task,
@@ -230,21 +229,8 @@ async def execute_derivative_sheet_task(
     ensure_dispatch_provider(claimed_provider_id, context.image.provider_model.provider_id)
     currency_resolver = await asyncio.to_thread(active_artifact_currency_resolver, project_path, project)
 
-    def _bind_claims(
-        claims: Sequence[ArtifactInputClaim], content_digests: Mapping[str, str]
-    ) -> tuple[ArtifactInputClaim, ...]:
-        return bind_artifact_input_claims_to_content_digests(
-            resolver=currency_resolver,
-            claims=claims,
-            content_digests=content_digests,
-        )
-
     def _freeze() -> FrozenGenerationInput:
-        return inputs.generation_input.freeze(
-            max_reference_images=context.image.max_reference_images,
-            model=context.image.backend_model,
-            bind_claims=_bind_claims,
-        )
+        return freeze_claimed_image(inputs.generation_input, currency_resolver, context.image)
 
     pm = get_project_manager()
     async with frozen_generation_input(_freeze, task_id=task_id) as frozen:

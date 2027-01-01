@@ -13,6 +13,7 @@
 import argparse
 import asyncio
 import sys
+import tempfile
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -98,18 +99,20 @@ async def generate_one(
     tpl_id: str,
     out_path: Path,
 ) -> tuple[str, bool, str]:
-    out_path.unlink(missing_ok=True)  # noqa: ASYNC240 -- 一次性脚本清理输出文件，本地元数据
     prompt = build_prompt(tpl_id)
     async with sem:
         try:
-            await backend.generate(
-                ImageGenerationRequest(
-                    prompt=prompt,
-                    output_path=out_path,
-                    aspect_ratio="1:1",
-                    image_size="1K",
+            with tempfile.TemporaryDirectory(dir=out_path.parent) as temp_dir:
+                generated = Path(temp_dir) / out_path.name
+                await backend.generate(
+                    ImageGenerationRequest(
+                        prompt=prompt,
+                        output_path=generated,
+                        aspect_ratio="1:1",
+                        image_size="1K",
+                    )
                 )
-            )
+                await asyncio.to_thread(generated.replace, out_path)
             return (tpl_id, True, "ok")
         except Exception as exc:
             return (tpl_id, False, f"{type(exc).__name__}: {exc}")

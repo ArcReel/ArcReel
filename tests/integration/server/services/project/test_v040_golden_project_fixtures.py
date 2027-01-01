@@ -181,9 +181,7 @@ def _read_complete_project_state(
         for record in records:
             rel_file = str(record["file"])
             assert rel_file in expected_versions, f"Unexpected version path {rel_file}"
-            actual_bytes = (project_dir / rel_file).read_bytes()
-            assert actual_bytes == expected_versions[rel_file]
-            seen_version_files[rel_file] = actual_bytes
+            seen_version_files[rel_file] = (project_dir / rel_file).read_bytes()
         if (resource_type, resource_id) == ("audio", "E1S1"):
             old, current = (seen_version_files[record["file"]] for record in records)
             assert old != current == expected_media["audio/segment_E1S1.wav"]

@@ -248,10 +248,7 @@ def build_upgraded_stage_metadata(
 def _pick_default_upgrade_resolution(resolutions: tuple[str, ...]) -> str | None:
     if not resolutions:
         return None
-    lowered = tuple(r.strip().lower() for r in resolutions if r.strip())
-    if "1080p" in lowered:
-        return "1080p"
-    return lowered[0] if lowered else None
+    return "1080p" if "1080p" in resolutions else resolutions[0]
 
 
 def evaluate_draft_eligibility(
@@ -314,73 +311,33 @@ def evaluate_draft_eligibility(
             available_upgrade_resolutions=(),
         )
 
-    if binding is None:
+    def incompatible(reason: DraftIneligibilityReason) -> DraftEligibility:
         return DraftEligibility(
             eligible=False,
             status="incompatible",
-            reason="draft_provider_mismatch",
+            reason=reason,
             expires_at=ref.expires_at,
             remaining_seconds=remaining_seconds,
             resolved_target_resolution=None,
             available_upgrade_resolutions=(),
         )
 
-    if binding.provider_id != ref.provider_id:
-        return DraftEligibility(
-            eligible=False,
-            status="incompatible",
-            reason="draft_provider_mismatch",
-            expires_at=ref.expires_at,
-            remaining_seconds=remaining_seconds,
-            resolved_target_resolution=None,
-            available_upgrade_resolutions=(),
-        )
+    if binding is None or binding.provider_id != ref.provider_id:
+        return incompatible("draft_provider_mismatch")
     if binding.endpoint_key != ref.endpoint_key:
-        return DraftEligibility(
-            eligible=False,
-            status="incompatible",
-            reason="draft_endpoint_mismatch",
-            expires_at=ref.expires_at,
-            remaining_seconds=remaining_seconds,
-            resolved_target_resolution=None,
-            available_upgrade_resolutions=(),
-        )
+        return incompatible("draft_endpoint_mismatch")
     if binding.backend_model_id != ref.backend_model_id:
-        return DraftEligibility(
-            eligible=False,
-            status="incompatible",
-            reason="draft_model_mismatch",
-            expires_at=ref.expires_at,
-            remaining_seconds=remaining_seconds,
-            resolved_target_resolution=None,
-            available_upgrade_resolutions=(),
-        )
+        return incompatible("draft_model_mismatch")
     ref_base = normalize_base_url(ref.submitted_base_url)
     binding_base = normalize_base_url(binding.base_url)
     if ref_base and binding_base and ref_base != binding_base:
-        return DraftEligibility(
-            eligible=False,
-            status="incompatible",
-            reason="draft_base_url_mismatch",
-            expires_at=ref.expires_at,
-            remaining_seconds=remaining_seconds,
-            resolved_target_resolution=None,
-            available_upgrade_resolutions=(),
-        )
+        return incompatible("draft_base_url_mismatch")
     if (
         ref.credential_fingerprint is not None
         and binding.credential_fingerprint is not None
         and not hmac.compare_digest(ref.credential_fingerprint, binding.credential_fingerprint)
     ):
-        return DraftEligibility(
-            eligible=False,
-            status="incompatible",
-            reason="draft_credential_mismatch",
-            expires_at=ref.expires_at,
-            remaining_seconds=remaining_seconds,
-            resolved_target_resolution=None,
-            available_upgrade_resolutions=(),
-        )
+        return incompatible("draft_credential_mismatch")
     if not binding.can_upgrade or not binding.upgrade_resolutions:
         return DraftEligibility(
             eligible=False,
@@ -472,11 +429,10 @@ def find_existing_upgrade_version(
             continue
         if provenance.target_resolution.strip().lower() != normalized_target:
             continue
-        same_source = (
-            source_content_version_id is not None
-            and provenance.source_content_version_id is not None
-            and provenance.source_content_version_id == source_content_version_id
-        ) or provenance.source_version == source_version
+        if source_content_version_id is not None and provenance.source_content_version_id is not None:
+            same_source = provenance.source_content_version_id == source_content_version_id
+        else:
+            same_source = provenance.source_version == source_version
         if same_source and isinstance(record.get("version"), int):
             return record["version"]
     return None

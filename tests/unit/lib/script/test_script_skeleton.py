@@ -13,7 +13,7 @@ from lib.script.script_skeleton import (
 class TestDeclaredResolver:
     """规范解析：(content_mode, generation_mode) → kind。"""
 
-    @pytest.mark.parametrize("generation_mode", [None, "storyboard", "grid_9"])
+    @pytest.mark.parametrize("generation_mode", [None, "storyboard", "grid_4", "grid_6", "grid_9"])
     def test_storyboard_and_grid_paths(self, generation_mode):
         assert resolve_declared_kind("narration", generation_mode) == "segments"
         assert resolve_declared_kind("drama", generation_mode) == "scenes"

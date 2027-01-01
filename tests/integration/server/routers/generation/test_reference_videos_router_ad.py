@@ -171,13 +171,14 @@ def test_empty_migration_shell_can_repair_body_and_duration_atomically(ad_client
     )
 
     assert repaired.status_code == 200, repaired.text
-    assert "needs_replan" not in repaired.json()["unit"]
+    unit = repaired.json()["unit"]
+    assert "needs_replan" not in unit
+    assert unit["text"] == "@[按摩仪] 正面朝向镜头"
+    assert unit["duration_seconds"] == 6
+    assert _script(ad_client)["video_units"] == [unit]
 
 
-def test_precheck_uses_unit_orchestration_duration(ad_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    from tests.fakes import fake_reference_request_projector
-
-    use_reference_projection(monkeypatch, fake_reference_request_projector(durations=(4, 8, 12)))
+def test_precheck_uses_unit_orchestration_duration(ad_client: TestClient) -> None:
     body = ad_client.get("/api/v1/projects/ad-demo/reference-videos/episodes/1/units/E1U1/duration-precheck").json()
     assert body["needs_confirmation"] is True
     assert body["script_duration"] == 5

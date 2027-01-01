@@ -95,7 +95,7 @@ def channel_usage_estimator(name: str) -> ImageUsageEstimator:
 def url_image_slots_of(backend_class: object) -> frozenset[str]:
     """调用通道类显式声明的外部图片 URL 支持槽位集合；未声明时抛 ``ValueError``。"""
     declared = getattr(backend_class, "URL_IMAGE_SLOTS", _UNDECLARED)
-    if declared is _UNDECLARED or not isinstance(declared, frozenset):
+    if not isinstance(declared, frozenset):
         raise ValueError(f"image backend {backend_class!r} does not declare URL_IMAGE_SLOTS")
     return declared
 

@@ -130,25 +130,19 @@ def _require_optional_string(value: object, field: str) -> str | None:
     return _require_nonempty_string(value, field)
 
 
-def _require_digest(value: object, field: str, *, optional: bool = False) -> str | None:
-    if optional and value is None:
-        return None
+def _require_digest(value: object, field: str) -> str:
     if not isinstance(value, str) or not _HEX_DIGEST_RE.fullmatch(value):
         raise ValueError(f"{field} must be a lowercase sha256 digest")
     return value
 
 
-def _require_basis_digest(value: object, field: str, *, optional: bool = False) -> str | None:
-    if optional and value is None:
-        return None
+def _require_basis_digest(value: object, field: str) -> str:
     if not isinstance(value, str) or not _BASIS_DIGEST_RE.fullmatch(value):
         raise ValueError(f"{field} must be a supported basis digest")
     return value
 
 
-def _require_relative_locator(value: object, field: str, *, allow_empty: bool = False) -> str:
-    if allow_empty and value == "":
-        return ""
+def _require_relative_locator(value: object, field: str) -> str:
     locator = _require_nonempty_string(value, field)
     path = PurePosixPath(locator)
     if (
@@ -170,6 +164,21 @@ def _require_exact_keys(value: dict[str, Any], expected: frozenset[str], descrip
         raise ValueError(f"missing {description} fields: {sorted(missing)}")
 
 
+def _validate_media_identity(media: ProviderMediaInput | StagedProviderMedia) -> None:
+    if media.role not in ("reference_image", "reference_audio", "start_image", "end_image"):
+        raise ValueError(f"unsupported provider media role: {media.role!r}")
+    _require_nonempty_string(media.logical_type, "logical_type")
+    _require_nonempty_string(media.logical_name, "logical_name")
+    _require_nonempty_string(media.kind, "kind")
+
+
+def _validate_media_target(media: ProviderMediaInput | StagedProviderMedia) -> None:
+    if media.target_index is not None and not is_int(media.target_index, minimum=0):
+        raise ValueError("target_index must be a non-negative integer or null")
+    if media.role != "reference_audio" and media.target_index is not None:
+        raise ValueError(f"{media.role} cannot have target_index")
+
+
 @dataclass(frozen=True, slots=True)
 class ProviderMediaInput:
     """One local file that will actually be attached to the provider request."""
@@ -182,15 +191,8 @@ class ProviderMediaInput:
     target_index: int | None = None
 
     def __post_init__(self) -> None:
-        if self.role not in ("reference_image", "reference_audio", "start_image", "end_image"):
-            raise ValueError(f"unsupported provider media role: {self.role!r}")
-        _require_nonempty_string(self.logical_type, "logical_type")
-        _require_nonempty_string(self.logical_name, "logical_name")
-        _require_nonempty_string(self.kind, "kind")
-        if self.target_index is not None and not is_int(self.target_index, minimum=0):
-            raise ValueError("target_index must be a non-negative integer or null")
-        if self.role != "reference_audio" and self.target_index is not None:
-            raise ValueError(f"{self.role} cannot have target_index")
+        _validate_media_identity(self)
+        _validate_media_target(self)
 
 
 def speaker_audio_inputs(
@@ -250,21 +252,14 @@ class StagedProviderMedia:
     def __post_init__(self) -> None:
         if not is_int(self.index, minimum=0):
             raise ValueError("media index must be a non-negative integer")
-        if self.role not in ("reference_image", "reference_audio", "start_image", "end_image"):
-            raise ValueError(f"unsupported provider media role: {self.role!r}")
-        _require_nonempty_string(self.logical_type, "logical_type")
-        _require_nonempty_string(self.logical_name, "logical_name")
-        _require_nonempty_string(self.kind, "kind")
+        _validate_media_identity(self)
         _require_relative_locator(self.source_locator, "source_locator")
         if self.staged_locator is not None:
             _require_relative_locator(self.staged_locator, "staged_locator")
         _require_digest(self.sha256, "sha256")
         if not is_int(self.size_bytes, minimum=0):
             raise ValueError("size_bytes must be a non-negative integer")
-        if self.target_index is not None and not is_int(self.target_index, minimum=0):
-            raise ValueError("target_index must be a non-negative integer or null")
-        if self.role != "reference_audio" and self.target_index is not None:
-            raise ValueError(f"{self.role} cannot have target_index")
+        _validate_media_target(self)
         _require_optional_string(self.content_version_id, "content_version_id")
         if self.storage is not None:
             if not is_shape(self.storage, ObjectLocator):
@@ -381,13 +376,8 @@ class ProviderAssetReference:
         )
 
 
-def _is_junction(path: Path) -> bool:
-    isjunction = getattr(os.path, "isjunction", None)
-    return bool(isjunction is not None and isjunction(path))
-
-
 def _is_link_or_junction(path: Path) -> bool:
-    return path.is_symlink() or _is_junction(path)
+    return path.is_symlink() or path.is_junction()
 
 
 def _lexical_staging_root(project_path: Path, task_id: str) -> Path:
@@ -656,7 +646,7 @@ def cleanup_staged_provider_media(project_path: Path, task_id: str) -> None:
             return
     if final_dir.is_symlink():
         final_dir.unlink(missing_ok=True)
-    elif _is_junction(final_dir):
+    elif final_dir.is_junction():
         # Windows directory junctions are directory reparse points: remove the entry with rmdir so neither
         # pathlib.unlink nor recursive deletion can follow or reject the linked directory.
         # Idempotent cleanup can race with another remover of the same junction entry.
@@ -717,6 +707,24 @@ def staged_frozen_images(project_path: Path, media: Sequence[StagedProviderMedia
         descriptor = item.to_frozen_image_descriptor(project_path)
         descriptors[descriptor.handle_path] = descriptor
     return descriptors
+
+
+class _NewRequestDigest(str):
+    """仅 create 传入的身份哨兵。反序列化得到的空串、null 等仍须严格验算。"""
+
+
+_NEW_REQUEST_DIGEST = _NewRequestDigest()
+
+
+def _bind_request_digest(
+    checkpoint: _VideoSubmissionCheckpoint | DraftUpgradeSubmissionCheckpoint,
+    payload: dict[str, object],
+    mismatch: str,
+) -> None:
+    if checkpoint.request_digest is _NEW_REQUEST_DIGEST:
+        object.__setattr__(checkpoint, "request_digest", canonical_json_digest(payload))
+    elif _require_digest(checkpoint.request_digest, "request_digest") != canonical_json_digest(payload):
+        raise ValueError(mismatch)
 
 
 @dataclass(frozen=True, slots=True)
@@ -885,9 +893,7 @@ class _VideoSubmissionCheckpoint:
                 raise ValueError("storyboard checkpoint contains reference images")
             if self.reference_audio_targets is not None or any(item.target_index is not None for item in self.media):
                 raise ValueError("storyboard checkpoint cannot have reference_audio_targets")
-        _require_digest(self.request_digest, "request_digest")
-        if self.request_digest != canonical_json_digest(self._request_digest_payload()):
-            raise ValueError("request_digest does not match checkpoint request")
+        _bind_request_digest(self, self._request_digest_payload(), "request_digest does not match checkpoint request")
 
     def _validate_provider_asset_references(self) -> None:
         refs = self.provider_asset_references
@@ -987,34 +993,6 @@ class _VideoSubmissionCheckpoint:
         audio_track: VideoAudioMode | None = None,
     ) -> Self:
         prompt_sha256 = _sha256_bytes(prompt.encode("utf-8"))
-        values: dict[str, object] = {
-            "schema_version": _SCHEMA_VERSION,
-            "kind": cls.CHECKPOINT_KIND,
-            "task_id": task_id,
-            "project_name": project_name,
-            "script_file": script_file,
-            "unit_id": unit_id,
-            "capability": generation_type,
-            "provider_id": provider_id,
-            "provider_model_id": provider_model_id,
-            "backend_model_id": backend_model_id,
-            "endpoint_guard": endpoint_guard,
-            "prompt": prompt,
-            "prompt_sha256": prompt_sha256,
-            "duration_seconds": duration_seconds,
-            "aspect_ratio": aspect_ratio,
-            "resolution": resolution,
-            "generate_audio": generate_audio,
-            "audio_track": audio_track.value if audio_track is not None else None,
-            "service_tier": service_tier,
-            "seed": seed,
-            "visual_basis_digest": visual_basis_digest,
-            "artifact_currency": artifact_currency.to_dict(),
-            "media": [item.to_dict() for item in media],
-            "reference_audio_targets": list(reference_audio_targets) if reference_audio_targets is not None else None,
-            "provider_asset_references": [ref.to_dict() for ref in provider_asset_references],
-        }
-        request_digest = canonical_json_digest(values)
         return cls(
             schema_version=_SCHEMA_VERSION,
             kind=cls.CHECKPOINT_KIND,
@@ -1043,7 +1021,7 @@ class _VideoSubmissionCheckpoint:
             media=media,
             reference_audio_targets=reference_audio_targets,
             provider_asset_references=provider_asset_references,
-            request_digest=request_digest,
+            request_digest=_NEW_REQUEST_DIGEST,
         )
 
     @classmethod
@@ -1294,9 +1272,9 @@ class DraftUpgradeSubmissionCheckpoint:
         _require_nonempty_string(self.service_tier, "service_tier")
         if self.audio_track is not None and type(self.audio_track) is not VideoAudioMode:
             raise ValueError("audio_track must be a video audio mode or null")
-        _require_digest(self.request_digest, "request_digest")
-        if self.request_digest != self._computed_digest():
-            raise ValueError("draft upgrade checkpoint request_digest does not match checkpoint contents")
+        _bind_request_digest(
+            self, self._digest_payload(), "draft upgrade checkpoint request_digest does not match checkpoint contents"
+        )
 
     def _digest_payload(self) -> dict[str, Any]:
         return {
@@ -1325,9 +1303,6 @@ class DraftUpgradeSubmissionCheckpoint:
             "audio_track": self.audio_track.value if self.audio_track is not None else None,
         }
 
-    def _computed_digest(self) -> str:
-        return canonical_json_digest(self._digest_payload())
-
     @classmethod
     def create(
         cls,
@@ -1354,31 +1329,6 @@ class DraftUpgradeSubmissionCheckpoint:
         artifact_currency: VideoArtifactCurrencyFacts | None = None,
         audio_track: VideoAudioMode | None = None,
     ) -> Self:
-        payload = {
-            "schema_version": _DRAFT_UPGRADE_SCHEMA_VERSION,
-            "kind": cls.CHECKPOINT_KIND,
-            "task_id": task_id,
-            "project_name": project_name,
-            "script_file": script_file,
-            "unit_id": unit_id,
-            "resource_type": resource_type,
-            "provider_id": provider_id,
-            "endpoint_key": endpoint_key,
-            "provider_model_id": provider_model_id,
-            "backend_model_id": backend_model_id,
-            "endpoint_guard": endpoint_guard,
-            "source_version": source_version,
-            "source_content_version_id": source_content_version_id,
-            "provider_draft_id": provider_draft_id,
-            "target_resolution": target_resolution.strip().lower(),
-            "duration_seconds": duration_seconds,
-            "aspect_ratio": aspect_ratio,
-            "generate_audio": generate_audio,
-            "service_tier": service_tier,
-            "prompt": prompt,
-            "artifact_currency": artifact_currency.to_dict() if artifact_currency is not None else None,
-            "audio_track": audio_track.value if audio_track is not None else None,
-        }
         return cls(
             schema_version=_DRAFT_UPGRADE_SCHEMA_VERSION,
             kind=cls.CHECKPOINT_KIND,
@@ -1403,7 +1353,7 @@ class DraftUpgradeSubmissionCheckpoint:
             prompt=prompt,
             artifact_currency=artifact_currency,
             audio_track=audio_track,
-            request_digest=canonical_json_digest(payload),
+            request_digest=_NEW_REQUEST_DIGEST,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -1447,11 +1397,10 @@ class DraftUpgradeSubmissionCheckpoint:
         )
 
 
-def draft_upgrade_checkpoint_version_metadata(checkpoint: DraftUpgradeSubmissionCheckpoint) -> dict[str, object]:
-    """正常转正片与续跑转正片共用的版本元数据。"""
-    from lib.artifacts.video_draft import VIDEO_STAGE_METADATA_KEY, build_upgraded_stage_metadata
-
-    metadata: dict[str, object] = {
+def _execution_metadata(
+    checkpoint: FormalVideoSubmissionCheckpoint | DraftUpgradeSubmissionCheckpoint,
+) -> dict[str, object]:
+    return {
         "execution_checkpoint_schema_version": checkpoint.schema_version,
         "execution_task_id": checkpoint.task_id,
         "execution_script_file": checkpoint.script_file,
@@ -1462,9 +1411,18 @@ def draft_upgrade_checkpoint_version_metadata(checkpoint: DraftUpgradeSubmission
         "execution_endpoint_guard": checkpoint.endpoint_guard,
         "execution_duration_seconds": checkpoint.duration_seconds,
         "execution_aspect_ratio": checkpoint.aspect_ratio,
-        "execution_resolution": checkpoint.target_resolution,
         "execution_generate_audio": checkpoint.generate_audio,
         "execution_service_tier": checkpoint.service_tier,
+    }
+
+
+def draft_upgrade_checkpoint_version_metadata(checkpoint: DraftUpgradeSubmissionCheckpoint) -> dict[str, object]:
+    """正常转正片与续跑转正片共用的版本元数据。"""
+    from lib.artifacts.video_draft import VIDEO_STAGE_METADATA_KEY, build_upgraded_stage_metadata
+
+    metadata: dict[str, object] = {
+        **_execution_metadata(checkpoint),
+        "execution_resolution": checkpoint.target_resolution,
         VIDEO_STAGE_METADATA_KEY: build_upgraded_stage_metadata(
             source_version=checkpoint.source_version,
             source_content_version_id=checkpoint.source_content_version_id,
@@ -1486,21 +1444,10 @@ def checkpoint_version_metadata(checkpoint: FormalVideoSubmissionCheckpoint) -> 
     """Source facts shared by normal and resumed paid-version registration."""
 
     metadata: dict[str, object] = {
-        "execution_checkpoint_schema_version": checkpoint.schema_version,
-        "execution_task_id": checkpoint.task_id,
-        "execution_script_file": checkpoint.script_file,
-        "execution_request_digest": checkpoint.request_digest,
+        **_execution_metadata(checkpoint),
         "execution_capability": checkpoint.generation_type,
-        "execution_provider_id": checkpoint.provider_id,
-        "execution_provider_model_id": checkpoint.provider_model_id,
-        "execution_backend_model_id": checkpoint.backend_model_id,
-        "execution_endpoint_guard": checkpoint.endpoint_guard,
         "execution_prompt_sha256": checkpoint.prompt_sha256,
-        "execution_duration_seconds": checkpoint.duration_seconds,
-        "execution_aspect_ratio": checkpoint.aspect_ratio,
         "execution_resolution": checkpoint.resolution,
-        "execution_generate_audio": checkpoint.generate_audio,
-        "execution_service_tier": checkpoint.service_tier,
         "execution_seed": checkpoint.seed,
         "execution_visual_basis_digest": checkpoint.visual_basis_digest,
         "execution_provider_media": [
@@ -1533,34 +1480,16 @@ def load_task_video_checkpoint(task: dict[str, Any]) -> VideoSubmissionCheckpoin
     if kind == "free_video_submit":
         return FreeVideoSubmissionCheckpoint.load(task)
     if kind == _DRAFT_UPGRADE_CHECKPOINT_KIND:
-        upgrade_cp = DraftUpgradeSubmissionCheckpoint.from_dict(raw)
-        expected_task_type = "reference_video" if upgrade_cp.resource_type == "reference_videos" else "video"
-        row_task_type = task.get("task_type")
-        if row_task_type is not None and row_task_type != expected_task_type:
-            raise ReferenceExecutionIdentityError(
-                f"checkpoint kind={upgrade_cp.kind!r} does not match task type {row_task_type!r}"
-            )
-        for field, frozen, row_value in (
-            ("task_id", upgrade_cp.task_id, task.get("task_id")),
-            ("project_name", upgrade_cp.project_name, task.get("project_name")),
-            ("script_file", upgrade_cp.script_file, task.get("script_file")),
-            ("unit_id", upgrade_cp.unit_id, str(task.get("resource_id"))),
-        ):
-            if frozen != row_value:
-                raise ReferenceExecutionIdentityError(
-                    f"checkpoint {field}={frozen!r} does not match task row {row_value!r}"
-                )
-        return upgrade_cp
-    checkpoint_type: type[ReferenceSubmissionCheckpoint] | type[StoryboardSubmissionCheckpoint]
-    if kind == _CHECKPOINT_KIND:
-        checkpoint_type = ReferenceSubmissionCheckpoint
+        checkpoint = DraftUpgradeSubmissionCheckpoint.from_dict(raw)
+        expected_task_type = "reference_video" if checkpoint.resource_type == "reference_videos" else "video"
+    elif kind == _CHECKPOINT_KIND:
+        checkpoint = ReferenceSubmissionCheckpoint.from_dict(raw)
         expected_task_type = "reference_video"
     elif kind == _STORYBOARD_CHECKPOINT_KIND:
-        checkpoint_type = StoryboardSubmissionCheckpoint
+        checkpoint = StoryboardSubmissionCheckpoint.from_dict(raw)
         expected_task_type = "video"
     else:
         raise ValueError("unsupported video submission checkpoint kind")
-    checkpoint = checkpoint_type.from_dict(raw)
     row_task_type = task.get("task_type")
     if row_task_type is not None and row_task_type != expected_task_type:
         raise ReferenceExecutionIdentityError(

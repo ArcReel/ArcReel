@@ -6,6 +6,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
 
@@ -69,14 +70,7 @@ async def parity_env(
     async with httpx2.AsyncClient(
         transport=httpx2.ASGITransport(app=app, raise_app_exceptions=False), base_url="http://test"
     ) as client:
-        yield {
-            "client": client,
-            "app": app,
-            "pm": pm,
-            "services": services,
-            "queue": queue,
-            "sessions": file_db_factory,
-        }
+        yield {"client": client, "pm": pm, "services": services}
 
 
 def _seed_project(pm: ProjectManager, name: str) -> Path:
@@ -382,12 +376,10 @@ async def test_concurrent_library_delete_does_not_abort_unrelated_asset_in_batch
         image_bytes=solid_png_bytes((40, 200, 40)),
     )
 
+    entered = asyncio.Event()
+    release = asyncio.Event()
     if delete_timing == "before_stage":
-        entered = asyncio.Event()
-        release = asyncio.Event()
         orig_lock = global_library.library_entry_lock
-
-        from contextlib import asynccontextmanager
 
         @asynccontextmanager
         async def _pause_before_first(asset_id: str):
@@ -398,54 +390,43 @@ async def test_concurrent_library_delete_does_not_abort_unrelated_asset_in_batch
                 yield
 
         monkeypatch.setattr(global_library, "library_entry_lock", _pause_before_first)
-        apply_task = asyncio.create_task(
+    else:
+        # 源快照暂存完毕后、进入目标项目事务前删除第一条资产。
+        orig_locks = global_library.asset_admission_locks
+
+        @asynccontextmanager
+        async def _pause_before_commit(project_name: str, *targets: Any):
+            entered.set()
+            await release.wait()
+            async with orig_locks(project_name, *targets):
+                yield
+
+        monkeypatch.setattr(global_library, "asset_admission_locks", _pause_before_commit)
+
+    async with asyncio.TaskGroup() as tasks:
+        apply_task = tasks.create_task(
             client.post(
                 "/api/v1/assets/apply-to-project",
                 json={"asset_ids": [first["id"], second["id"]], "target_project": "target"},
             )
         )
-        await entered.wait()
+        await asyncio.wait_for(entered.wait(), timeout=10)
         del_resp = await client.delete(f"/api/v1/assets/{first['id']}")
         assert del_resp.status_code == 204
+        assert not (pm.data_root / first["image_path"]).exists()
         release.set()
-        apply_resp = await apply_task
-        assert apply_resp.status_code == 200, apply_resp.text
+
+    apply_resp = apply_task.result()
+    assert apply_resp.status_code == 200, apply_resp.text
+    assert (pm.get_project_path("target") / "characters/SecondChar.png").is_file()
+    if delete_timing == "before_stage":
         assert apply_resp.json() == {
             "succeeded": [{"id": second["id"], "name": "SecondChar"}],
             "skipped": [],
             "failed": [{"id": first["id"], "reason": "not_found"}],
         }
-        assert (pm.get_project_path("target") / "characters/SecondChar.png").is_file()
         return
 
-    # after_stage：在所有源快照暂存完毕后、进入目标项目事务前删除第一条资产，快照已冻结不受影响
-    entered = asyncio.Event()
-    release = asyncio.Event()
-    orig_locks = global_library.asset_admission_locks
-
-    from contextlib import asynccontextmanager
-
-    @asynccontextmanager
-    async def _pause_before_commit(project_name: str, *targets: Any):
-        entered.set()
-        await release.wait()
-        async with orig_locks(project_name, *targets):
-            yield
-
-    monkeypatch.setattr(global_library, "asset_admission_locks", _pause_before_commit)
-    apply_task = asyncio.create_task(
-        client.post(
-            "/api/v1/assets/apply-to-project",
-            json={"asset_ids": [first["id"], second["id"]], "target_project": "target"},
-        )
-    )
-    await entered.wait()
-    del_resp = await client.delete(f"/api/v1/assets/{first['id']}")
-    assert del_resp.status_code == 204
-    assert not (pm.data_root / first["image_path"]).exists()
-    release.set()
-    apply_resp = await apply_task
-    assert apply_resp.status_code == 200, apply_resp.text
     assert apply_resp.json() == {
         "succeeded": [
             {"id": first["id"], "name": "FirstChar"},
@@ -455,7 +436,6 @@ async def test_concurrent_library_delete_does_not_abort_unrelated_asset_in_batch
         "failed": [],
     }
     assert (pm.get_project_path("target") / "characters/FirstChar.png").is_file()
-    assert (pm.get_project_path("target") / "characters/SecondChar.png").is_file()
 
 
 async def test_replace_image_cleans_up_old_file_when_refresh_fails_after_commit(
@@ -516,6 +496,12 @@ async def test_apply_isolates_remote_fetch_and_unreadable_source_failures(
         name="RemoteFail",
         image_bytes=solid_png_bytes((220, 40, 40)),
     )
+    unreadable = await _create_library_asset(
+        client,
+        asset_type="character",
+        name="Unreadable",
+        image_bytes=solid_png_bytes((40, 40, 220)),
+    )
     good_asset = await _create_library_asset(
         client,
         asset_type="character",
@@ -530,15 +516,31 @@ async def test_apply_isolates_remote_fetch_and_unreadable_source_failures(
             raise MaterialFetchFailedError("s3_read_error")
         return await orig_ensure(data_root, rel_path, session_factory=session_factory)
 
+    orig_open = Path.open
+    unreadable_path = pm.data_root / unreadable["image_path"]
+    read_attempted = False
+
+    def _deny_source_read(path: Path, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+        nonlocal read_attempted
+        if path == unreadable_path and mode == "rb":
+            read_attempted = True
+            raise PermissionError("source read denied")
+        return orig_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", _deny_source_read)
     monkeypatch.setattr(global_library, "ensure_global_image", _fail_remote_for_one)
     resp = await client.post(
         "/api/v1/assets/apply-to-project",
-        json={"asset_ids": [bad_fetch["id"], good_asset["id"]], "target_project": "target"},
+        json={"asset_ids": [bad_fetch["id"], unreadable["id"], good_asset["id"]], "target_project": "target"},
     )
     assert resp.status_code == 200, resp.text
+    assert read_attempted
     assert resp.json() == {
         "succeeded": [{"id": good_asset["id"], "name": "HealthyHero"}],
         "skipped": [],
-        "failed": [{"id": bad_fetch["id"], "reason": "image_missing"}],
+        "failed": [
+            {"id": bad_fetch["id"], "reason": "image_missing"},
+            {"id": unreadable["id"], "reason": "image_missing"},
+        ],
     }
     assert (pm.get_project_path("target") / "characters/HealthyHero.png").is_file()

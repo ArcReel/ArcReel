@@ -1,5 +1,3 @@
-"""API Key ORM model."""
-
 from datetime import datetime
 
 from sqlalchemy import DateTime, Integer, String

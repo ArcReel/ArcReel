@@ -116,7 +116,7 @@
       ]
     },
     "eachDirective": {
-      "description": "唯一的铺字段构造。数组位置写 item（展开为若干元素）；对象位置写 key 与 value（展开为若干键值对并入所在对象）。循环体内可用 as 命名的元素变量与 index（0 起）。展开为零项时删除所在键或数组元素。",
+      "description": "唯一的铺字段构造。在数组中用 item 定义每个元素，只有 $when 可以与 $each 并列。对象位置写 key 与 value（展开为若干键值对并入所在对象）。循环体内可用 as 命名的元素变量与 index（0 起）。as 不能使用保留名 inputs 或 index。展开为零项时删除所在键或数组元素。",
       "type": "object",
       "$comment": "each_shape",
       "required": ["in", "as"],

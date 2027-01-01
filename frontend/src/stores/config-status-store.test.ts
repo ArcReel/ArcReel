@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createDeferred } from "@/test/deferred";
+import { descriptor } from "@/test/endpoints";
+import { useAuthStore } from "./auth-store";
 import { API } from "@/api";
 import type { GetSystemConfigResponse, ProviderInfo } from "@/types";
 import { useConfigStatusStore } from "./config-status-store";
@@ -137,6 +140,25 @@ describe("config-status-store", () => {
     expect(useConfigStatusStore.getState().isEmbeddedAgentConfigured).toBe(false);
   });
 
+  it("discards cached configuration and in-flight responses on session change", async () => {
+    const stale = createDeferred<ReturnType<typeof makeProviders>>();
+    vi.spyOn(API, "getProviders")
+      .mockResolvedValueOnce(makeProviders())
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce(makeProviders([{ status: "ready" }]));
+    vi.spyOn(API, "listCustomProviders").mockResolvedValue({ providers: [] });
+    const store = useConfigStatusStore.getState();
+    await store.fetch();
+    const refresh = store.refresh();
+    useAuthStore.setState((state) => ({ sessionVersion: state.sessionVersion + 1 }));
+    const cached = useConfigStatusStore.getState().initialized;
+    await store.fetch();
+    stale.resolve(makeProviders());
+    await refresh;
+    expect(cached).toBe(false);
+    expect(useConfigStatusStore.getState().availableMediaTypes).toContain("image");
+  });
+
   it("detects audio capability from an enabled custom provider model", async () => {
     vi.spyOn(API, "getProviders").mockResolvedValue(
       makeProviders([
@@ -185,11 +207,11 @@ describe("config-status-store", () => {
         },
       ],
     });
-    useEndpointCatalogStore.setState({
-      initialized: true,
-      endpointToMediaType: { "openai-tts": "audio" },
-    });
-
+    vi.spyOn(API, "listEndpointCatalog")
+      .mockRejectedValueOnce(new Error("catalog unavailable"))
+      .mockResolvedValueOnce({ endpoints: [descriptor({ key: "openai-tts", media_type: "audio" })] });
+    await useConfigStatusStore.getState().fetch();
+    expect(useConfigStatusStore.getState().initialized).toBe(false);
     await useConfigStatusStore.getState().fetch();
 
     const state = useConfigStatusStore.getState();
@@ -242,15 +264,12 @@ describe("config-status-store", () => {
   });
 
   it("coalesces a refresh requested while one is in flight instead of dropping it", async () => {
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const gate = createDeferred<void>();
     let providersCall = 0;
     vi.spyOn(API, "getProviders").mockImplementation(async () => {
       providersCall += 1;
       if (providersCall === 1) {
-        await gate;
+        await gate.promise;
         return makeProviders();
       }
       return makeProviders([
@@ -272,7 +291,7 @@ describe("config-status-store", () => {
     const second = store.refresh();
     expect(useConfigStatusStore.getState().pendingRefresh).toBe(true);
 
-    release();
+    gate.resolve();
     await first;
     await second;
 

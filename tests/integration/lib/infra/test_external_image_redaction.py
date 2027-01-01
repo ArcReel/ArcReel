@@ -81,6 +81,12 @@ def test_http_and_s3_sdk_debug_loggers_redact_presigned_and_relay_tokens(monkeyp
             sdk_logger.setLevel(prev_level)
             sdk_logger.propagate = prev_propagate
 
+        assert len(records) == 4, logger_name
+        assert records[0].startswith("HTTP Request: GET ")
+        assert records[1].startswith("GET /download")
+        assert records[2].startswith("raw url=")
+        assert "relay=" in records[2]
+        assert records[3].startswith("send_request_headers target=")
         joined = "\n".join(records)
         assert "download-fixture" not in joined
         assert _SAMPLE_SIG not in joined, f"{logger_name} leaked S3 presigned signature"

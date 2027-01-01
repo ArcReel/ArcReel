@@ -37,7 +37,6 @@ class _FakeService:
         self.config_fields = None
         self.sessions = {
             "session-1": make_session_meta(id="session-1", project_name=PROJECT),
-            "bad": make_session_meta(id="bad", project_name=PROJECT),
         }
 
     async def send_or_create(
@@ -324,3 +323,12 @@ class TestAssistantRouter:
             )
             assert approval_ok.status_code == 200
             assert approval_ok.json()["decision"] == "allow_once"
+
+
+def test_queue_reorder_rejects_images_without_text(monkeypatch):
+    with _client(monkeypatch) as client:
+        response = client.patch(
+            f"{PREFIX}/sessions/session-1/queued-messages/item",
+            json={"revision": 1, "position": 0, "images": [{"media_type": "image/png", "data": "YWJj"}]},
+        )
+    assert response.status_code == 400

@@ -1,5 +1,3 @@
-"""Tests for reference_image_numbering."""
-
 from pathlib import Path
 
 import pytest

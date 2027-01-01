@@ -22,6 +22,7 @@ import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import chain
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal, Protocol
 
@@ -193,7 +194,10 @@ def _checked_rel(rel: object) -> str:
     return rel
 
 
-def _load_trash_record_strict(record_dir: Path, project_label: str) -> tuple[project_trash.TrashRecord, dict[str, Any]]:
+def _load_trash_record_strict(
+    record_dir: Path,
+    project_label: str,
+) -> tuple[project_trash.TrashRecord, dict[str, Any], tuple[MediaLocator, ...]]:
     if record_dir.is_symlink() or not record_dir.is_dir():
         raise CorruptedTrashRecordError(project_label, record_dir.name)
     record_file = record_dir / _RECORD_FILE
@@ -210,7 +214,7 @@ def _load_trash_record_strict(record_dir: Path, project_label: str) -> tuple[pro
         if not isinstance(files_raw, list):
             raise ValueError("record.files must be a list")
         media_locators_raw = raw.get("media_locators")
-        parsed_media_locators: list[dict[str, Any]] = []
+        parsed_media_locators: list[MediaLocator] = []
         if media_locators_raw is not None:
             if not isinstance(media_locators_raw, list):
                 raise ValueError("record.media_locators must be a list")
@@ -218,7 +222,7 @@ def _load_trash_record_strict(record_dir: Path, project_label: str) -> tuple[pro
                 parsed = MediaLocator.from_record(entry)
                 if parsed is None:
                     raise ValueError("record.media_locators contains an invalid entry")
-                parsed_media_locators.append(parsed.to_record())
+                parsed_media_locators.append(parsed)
         record = project_trash.TrashRecord(
             id=record_dir.name,
             object=obj,
@@ -229,11 +233,11 @@ def _load_trash_record_strict(record_dir: Path, project_label: str) -> tuple[pro
             size=int(raw["size"]),
             has_snapshot=bool(raw.get("has_snapshot", False)),
             download_only=bool(raw.get("download_only", False)),
-            media_locators=tuple(parsed_media_locators),
+            media_locators=tuple(loc.to_record() for loc in parsed_media_locators),
         )
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise CorruptedTrashRecordError(project_label, record_dir.name) from exc
-    return record, raw
+    return record, raw, tuple(parsed_media_locators)
 
 
 def _read_json_dict_strict(path: Path, project_label: str, record_id: str) -> dict[str, Any]:
@@ -250,7 +254,7 @@ def _read_json_dict_strict(path: Path, project_label: str, record_id: str) -> di
 
 def _list_trash_records(
     project_dir: Path, project_label: str, *, strict: bool
-) -> list[tuple[project_trash.TrashRecord, Path]]:
+) -> list[tuple[project_trash.TrashRecord, Path, tuple[MediaLocator, ...]]]:
     root = project_trash.trash_dir(project_dir)
     if root.is_symlink():
         if strict:
@@ -258,17 +262,17 @@ def _list_trash_records(
         return []
     if not root.is_dir():
         return []
-    entries: list[tuple[project_trash.TrashRecord, Path]] = []
+    entries: list[tuple[project_trash.TrashRecord, Path, tuple[MediaLocator, ...]]] = []
     for entry in sorted(root.iterdir(), key=lambda p: p.name):
         if entry.name.startswith("."):
             continue
         try:
-            record, _raw = _load_trash_record_strict(entry, project_label)
+            record, _raw, locators = _load_trash_record_strict(entry, project_label)
         except CorruptedTrashRecordError:
             if strict:
                 raise
             continue
-        entries.append((record, entry))
+        entries.append((record, entry, locators))
     return entries
 
 
@@ -366,6 +370,72 @@ def _enumerate_project_directory(
     trash_overwrite_kind = "deleted_project_trash_script_overwrite" if is_deleted else "project_trash_script_overwrite"
 
     items: list[RemoteContentItem] = []
+
+    def add_trash_versions(
+        snapshot_versions: dict[str, Any],
+        *,
+        snapshot_project: Mapping[str, Any] | None,
+        record: project_trash.TrashRecord,
+        files_root: Path,
+        trash_locator_paths: set[str],
+    ) -> None:
+        """脚本覆盖携带独立版本清单，结构快照还需判断版本归属。"""
+        for resource_type, resource_id, ver_rec in iter_version_records(snapshot_versions):
+            locator = ObjectLocator.from_record(ver_rec.get(STORAGE))
+            if not _matches_connection(locator, connection_id, bucket):
+                continue
+            assert locator is not None
+            digest = ver_rec.get(CONTENT_DIGEST)
+            file_rel = ver_rec.get("file")
+            version_num = ver_rec.get("version")
+            content_version_id = ver_rec.get(CONTENT_VERSION_ID)
+            if (
+                not isinstance(digest, str)
+                or not isinstance(file_rel, str)
+                or not digest.strip()
+                or not file_rel.strip()
+                or type(version_num) is not int
+            ):
+                if strict_trash:
+                    raise CorruptedTrashRecordError(display_prefix, record.id)
+                continue
+            owned = snapshot_project is None or _snapshot_owns_resource(
+                record, resource_type, resource_id, file_rel, snapshot_project, trash_locator_paths
+            )
+            bucket_map = snapshot_versions.get(resource_type, {})
+            res_history = bucket_map.get(resource_id, {}) if isinstance(bucket_map, dict) else {}
+            is_current = isinstance(res_history, dict) and res_history.get("current_version") == version_num
+            local_candidates = [files_root / file_rel]
+            formal_rel = None
+            if owned and is_current:
+                formal_rel = _trash_formal_path(
+                    record, snapshot_project, resource_type, resource_id, trash_locator_paths
+                )
+                if formal_rel is not None:
+                    local_candidates.append(files_root / formal_rel)
+            items.append(
+                RemoteContentItem(
+                    holder_kind=trash_snapshot_kind if snapshot_project is not None else trash_overwrite_kind,
+                    holder_key=holder_key,
+                    display_label=(f"{display_prefix} / {record.id} / {resource_type}/{resource_id} (v{version_num})"),
+                    path=file_rel,
+                    locator=locator,
+                    digest=digest,
+                    content_version_id=content_version_id if isinstance(content_version_id, str) else None,
+                    local_paths=tuple(local_candidates),
+                    metadata={
+                        "project_dir": str(project_dir),
+                        "record_id": record.id,
+                        "resource_type": resource_type,
+                        "resource_id": resource_id,
+                        "version": version_num,
+                        "file_rel": file_rel,
+                        "formal_rel": formal_rel,
+                        **({"owned": owned} if snapshot_project is not None else {}),
+                    },
+                )
+            )
+
     with project_metadata_lock(project_dir):
         project_data = load_project_json(project_dir)
         manager = VersionManager(project_dir)
@@ -465,17 +535,12 @@ def _enumerate_project_directory(
                 )
             )
 
-        for record, record_dir in _list_trash_records(project_dir, display_prefix, strict=strict_trash):
+        for record, record_dir, locators in _list_trash_records(project_dir, display_prefix, strict=strict_trash):
             files_root = record_dir / project_trash.FILES_DIRNAME
             is_script_overwrite_record = record.object.get("kind") == project_trash.SCRIPT_OVERWRITE_KIND
 
-            trash_locator_paths = {entry["path"] for entry in record.media_locators}
-            for raw_loc in record.media_locators:
-                media_loc = MediaLocator.from_record(raw_loc)
-                if media_loc is None:
-                    if strict_trash:
-                        raise CorruptedTrashRecordError(display_prefix, record.id)
-                    continue
+            trash_locator_paths = {loc.path for loc in locators}
+            for media_loc in locators:
                 if not _matches_connection(media_loc.stored, connection_id, bucket):
                     continue
                 assert media_loc.stored is not None
@@ -511,57 +576,13 @@ def _enumerate_project_directory(
                     if strict_trash:
                         raise
                     continue
-                for resource_type, resource_id, ver_rec in iter_version_records(archived_versions):
-                    locator = ObjectLocator.from_record(ver_rec.get(STORAGE))
-                    if not _matches_connection(locator, connection_id, bucket):
-                        continue
-                    assert locator is not None
-                    digest = ver_rec.get(CONTENT_DIGEST)
-                    file_rel = ver_rec.get("file")
-                    version_num = ver_rec.get("version")
-                    content_version_id = ver_rec.get(CONTENT_VERSION_ID)
-                    if (
-                        not isinstance(digest, str)
-                        or not digest.strip()
-                        or not isinstance(file_rel, str)
-                        or not file_rel.strip()
-                        or type(version_num) is not int
-                    ):
-                        if strict_trash:
-                            raise CorruptedTrashRecordError(display_prefix, record.id)
-                        continue
-                    bucket_map = archived_versions.get(resource_type, {})
-                    res_history = bucket_map.get(resource_id, {}) if isinstance(bucket_map, dict) else {}
-                    is_current = isinstance(res_history, dict) and res_history.get("current_version") == version_num
-                    local_candidates = [files_root / file_rel]
-                    formal_rel = None
-                    if is_current:
-                        formal_rel = _trash_formal_path(record, None, resource_type, resource_id, trash_locator_paths)
-                        if formal_rel is not None:
-                            local_candidates.append(files_root / formal_rel)
-                    items.append(
-                        RemoteContentItem(
-                            holder_kind=trash_overwrite_kind,
-                            holder_key=holder_key,
-                            display_label=(
-                                f"{display_prefix} / {record.id} / {resource_type}/{resource_id} (v{version_num})"
-                            ),
-                            path=file_rel,
-                            locator=locator,
-                            digest=digest,
-                            content_version_id=content_version_id if isinstance(content_version_id, str) else None,
-                            local_paths=tuple(local_candidates),
-                            metadata={
-                                "project_dir": str(project_dir),
-                                "record_id": record.id,
-                                "resource_type": resource_type,
-                                "resource_id": resource_id,
-                                "version": version_num,
-                                "file_rel": file_rel,
-                                "formal_rel": formal_rel,
-                            },
-                        )
-                    )
+                add_trash_versions(
+                    archived_versions,
+                    snapshot_project=None,
+                    record=record,
+                    files_root=files_root,
+                    trash_locator_paths=trash_locator_paths,
+                )
 
             if record.download_only:
                 continue
@@ -621,63 +642,13 @@ def _enumerate_project_directory(
                             raise
                         continue
                     snapshot_project = load_project_json(snapshot_dir)
-                    for resource_type, resource_id, ver_rec in iter_version_records(snapshot_versions):
-                        locator = ObjectLocator.from_record(ver_rec.get(STORAGE))
-                        if not _matches_connection(locator, connection_id, bucket):
-                            continue
-                        assert locator is not None
-                        digest = ver_rec.get(CONTENT_DIGEST)
-                        file_rel = ver_rec.get("file")
-                        version_num = ver_rec.get("version")
-                        content_version_id = ver_rec.get(CONTENT_VERSION_ID)
-                        if (
-                            not isinstance(digest, str)
-                            or not isinstance(file_rel, str)
-                            or not digest.strip()
-                            or not file_rel.strip()
-                            or type(version_num) is not int
-                        ):
-                            if strict_trash:
-                                raise CorruptedTrashRecordError(display_prefix, record.id)
-                            continue
-                        owned = _snapshot_owns_resource(
-                            record, resource_type, resource_id, file_rel, snapshot_project, trash_locator_paths
-                        )
-                        bucket_map = snapshot_versions.get(resource_type, {})
-                        res_history = bucket_map.get(resource_id, {}) if isinstance(bucket_map, dict) else {}
-                        is_current = isinstance(res_history, dict) and res_history.get("current_version") == version_num
-                        local_candidates = [files_root / file_rel]
-                        formal_rel = None
-                        if owned and is_current:
-                            formal_rel = _trash_formal_path(
-                                record, snapshot_project, resource_type, resource_id, trash_locator_paths
-                            )
-                            if formal_rel is not None:
-                                local_candidates.append(files_root / formal_rel)
-                        items.append(
-                            RemoteContentItem(
-                                holder_kind=trash_snapshot_kind,
-                                holder_key=holder_key,
-                                display_label=(
-                                    f"{display_prefix} / {record.id} / {resource_type}/{resource_id} (v{version_num})"
-                                ),
-                                path=file_rel,
-                                locator=locator,
-                                digest=digest,
-                                content_version_id=content_version_id if isinstance(content_version_id, str) else None,
-                                local_paths=tuple(local_candidates),
-                                metadata={
-                                    "project_dir": str(project_dir),
-                                    "record_id": record.id,
-                                    "resource_type": resource_type,
-                                    "resource_id": resource_id,
-                                    "version": version_num,
-                                    "file_rel": file_rel,
-                                    "formal_rel": formal_rel,
-                                    "owned": owned,
-                                },
-                            )
-                        )
+                    add_trash_versions(
+                        snapshot_versions,
+                        snapshot_project=snapshot_project,
+                        record=record,
+                        files_root=files_root,
+                        trash_locator_paths=trash_locator_paths,
+                    )
     return items
 
 
@@ -691,6 +662,29 @@ def _place_verified_bytes(target: Path, data: bytes, digest: str) -> tuple[bool,
         return _place_from_staged(staged, target, digest)
     finally:
         staged.unlink(missing_ok=True)
+
+
+def _matching_version(res_data: dict[str, Any], version_num: int, item: RemoteContentItem) -> dict[str, Any] | None:
+    versions = res_data.get("versions")
+    if not isinstance(versions, list):
+        return None
+    target_rec = next(
+        (
+            rec
+            for rec in versions
+            if isinstance(rec, dict)
+            and rec.get("version") == version_num
+            and rec.get(CONTENT_VERSION_ID) == item.content_version_id
+        ),
+        None,
+    )
+    if target_rec is None:
+        return None
+    if ObjectLocator.from_record(target_rec.get(STORAGE)) != item.locator:
+        return None
+    if target_rec.get(CONTENT_DIGEST) != item.digest:
+        return None
+    return target_rec
 
 
 def _promote_project_version_sync(item: RemoteContentItem, data: bytes) -> PromoteResult:
@@ -720,24 +714,8 @@ def _promote_project_version_sync(item: RemoteContentItem, data: bytes) -> Promo
                 batch = None
             if not isinstance(res_data, dict):
                 return PromoteResult(promoted=False)
-            versions = res_data.get("versions")
-            if not isinstance(versions, list):
-                return PromoteResult(promoted=False)
-            target_rec = next(
-                (
-                    rec
-                    for rec in versions
-                    if isinstance(rec, dict)
-                    and rec.get("version") == version_num
-                    and rec.get(CONTENT_VERSION_ID) == item.content_version_id
-                ),
-                None,
-            )
+            target_rec = _matching_version(res_data, version_num, item)
             if target_rec is None:
-                return PromoteResult(promoted=False)
-            if ObjectLocator.from_record(target_rec.get(STORAGE)) != item.locator:
-                return PromoteResult(promoted=False)
-            if target_rec.get(CONTENT_DIGEST) != item.digest:
                 return PromoteResult(promoted=False)
 
             with hold_work_file(snapshot_path):
@@ -887,29 +865,13 @@ def _promote_trash_versions_manifest_sync(
         res_data = bucket_map.get(resource_id) if isinstance(bucket_map, dict) else None
         if not isinstance(res_data, dict):
             return PromoteResult(promoted=False)
-        records = res_data.get("versions")
-        if not isinstance(records, list):
-            return PromoteResult(promoted=False)
-        target_rec = next(
-            (
-                rec
-                for rec in records
-                if isinstance(rec, dict)
-                and rec.get("version") == version_num
-                and rec.get(CONTENT_VERSION_ID) == item.content_version_id
-            ),
-            None,
-        )
+        target_rec = _matching_version(res_data, version_num, item)
         if target_rec is None:
             return PromoteResult(promoted=False)
-        if ObjectLocator.from_record(target_rec.get(STORAGE)) != item.locator:
-            return PromoteResult(promoted=False)
-        if target_rec.get(CONTENT_DIGEST) != item.digest:
-            return PromoteResult(promoted=False)
 
-        record, raw = _load_trash_record_strict(record_dir, item.holder_key)
+        record, raw, locators = _load_trash_record_strict(record_dir, item.holder_key)
         project = None if is_script_overwrite else load_project_json(record_dir / project_trash.SNAPSHOT_DIRNAME)
-        locator_paths = {entry["path"] for entry in record.media_locators}
+        locator_paths = {loc.path for loc in locators}
         owned = project is None or _snapshot_owns_resource(
             record, resource_type, resource_id, file_rel, project, locator_paths
         )
@@ -1082,18 +1044,16 @@ class _BaseProjectDirectoryHolder:
                         and media_loc.digest in missing
                         and _safe_candidate(directory, media_loc.path)
                     )
-                    for trash, folder in _list_trash_records(directory, label, strict=True):
+                    for trash, folder, locators in _list_trash_records(directory, label, strict=True):
                         files = folder / project_trash.FILES_DIRNAME
-                        for raw_loc in trash.media_locators:
-                            media_loc = MediaLocator.from_record(raw_loc)
-                            if (
-                                media_loc is not None
-                                and media_loc.stored is None
-                                and media_loc.digest in missing
-                                and media_loc.path in trash.files
-                                and _safe_candidate(files, media_loc.path)
-                            ):
-                                candidates.append((media_loc.digest, files / media_loc.path))
+                        candidates.extend(
+                            (media_loc.digest, files / media_loc.path)
+                            for media_loc in locators
+                            if media_loc.stored is None
+                            and media_loc.digest in missing
+                            and media_loc.path in trash.files
+                            and _safe_candidate(files, media_loc.path)
+                        )
                         meta = trash.object.get("metadata")
                         if trash.object.get("kind") == "version" and isinstance(meta, Mapping):
                             file = trash.object.get("path") or next(iter(trash.files), None)
@@ -1116,7 +1076,7 @@ class _BaseProjectDirectoryHolder:
                                 if manifest == files / _VERSIONS_FILE
                                 else load_project_json(folder / project_trash.SNAPSHOT_DIRNAME)
                             )
-                            trash_locator_paths = {entry["path"] for entry in trash.media_locators}
+                            trash_locator_paths = {loc.path for loc in locators}
                             for kind, name, rec in iter_version_records(history):
                                 digest = rec.get(CONTENT_DIGEST)
                                 if not isinstance(digest, str) or digest not in missing or rec.get(STORAGE) is not None:
@@ -1161,17 +1121,12 @@ class _BaseProjectDirectoryHolder:
             return await run_sync_transaction(_promote_project_media_locator_sync, item, data)
         if item.holder_kind in ("project_trash_version", "deleted_project_trash_version"):
             return await run_sync_transaction(_promote_trash_version_sync, item, data)
-        if item.holder_kind in ("project_trash_snapshot", "deleted_project_trash_snapshot"):
+        overwrite = item.holder_kind in ("project_trash_script_overwrite", "deleted_project_trash_script_overwrite")
+        if overwrite or item.holder_kind in ("project_trash_snapshot", "deleted_project_trash_snapshot"):
             if "media_locator_path" in item.metadata:
                 return await run_sync_transaction(_promote_trash_media_locator_sync, item, data)
             return await run_sync_transaction(
-                _promote_trash_versions_manifest_sync, item, data, is_script_overwrite=False
-            )
-        if item.holder_kind in ("project_trash_script_overwrite", "deleted_project_trash_script_overwrite"):
-            if "media_locator_path" in item.metadata:
-                return await run_sync_transaction(_promote_trash_media_locator_sync, item, data)
-            return await run_sync_transaction(
-                _promote_trash_versions_manifest_sync, item, data, is_script_overwrite=True
+                _promote_trash_versions_manifest_sync, item, data, is_script_overwrite=overwrite
             )
         raise ValueError(f"unsupported project holder kind: {item.holder_kind}")
 
@@ -1261,29 +1216,6 @@ class GlobalAssetLibraryHolder:
                     )
             assets = list((await session.execute(select(Asset).where(Asset.image_storage.is_not(None)))).scalars())
             asset_names = {asset.id: asset.name for asset in assets}
-            for asset in assets:
-                image = GlobalImage.of(asset)
-                if (
-                    image is None
-                    or not _matches_connection(image.stored, connection_id, bucket)
-                    or image.digest is None
-                ):
-                    continue
-                assert image.stored is not None
-                items.append(
-                    RemoteContentItem(
-                        holder_kind="global_asset",
-                        holder_key=library_holder(asset.id),
-                        display_label=asset.name,
-                        path=image.path,
-                        locator=image.stored,
-                        digest=image.digest,
-                        content_version_id=image.content_id,
-                        local_paths=(self._data_root / image.path,),
-                        metadata={"model": "asset", "row_id": asset.id, "asset_id": asset.id},
-                    )
-                )
-
             derivatives = list(
                 (
                     await session.execute(select(AssetDerivative).where(AssetDerivative.image_storage.is_not(None)))
@@ -1295,8 +1227,8 @@ class GlobalAssetLibraryHolder:
                     await session.execute(select(Asset.id, Asset.name).where(Asset.id.in_(missing_parent_ids)))
                 ).all()
                 asset_names.update((pid, pname) for pid, pname in parents)
-            for deriv in derivatives:
-                image = GlobalImage.of(deriv)
+            for row in chain(assets, derivatives):
+                image = GlobalImage.of(row)
                 if (
                     image is None
                     or not _matches_connection(image.stored, connection_id, bucket)
@@ -1304,18 +1236,22 @@ class GlobalAssetLibraryHolder:
                 ):
                     continue
                 assert image.stored is not None
-                parent_name = asset_names.get(deriv.asset_id, deriv.asset_id)
+                if isinstance(row, Asset):
+                    asset_id, model, label = row.id, "asset", row.name
+                else:
+                    asset_id, model = row.asset_id, "derivative"
+                    label = f"{asset_names.get(asset_id, asset_id)} / {row.name}"
                 items.append(
                     RemoteContentItem(
-                        holder_kind="global_derivative",
-                        holder_key=library_holder(deriv.asset_id),
-                        display_label=f"{parent_name} / {deriv.name}",
+                        holder_kind=f"global_{model}",
+                        holder_key=library_holder(asset_id),
+                        display_label=label,
                         path=image.path,
                         locator=image.stored,
                         digest=image.digest,
                         content_version_id=image.content_id,
                         local_paths=(self._data_root / image.path,),
-                        metadata={"model": "derivative", "row_id": deriv.id, "asset_id": deriv.asset_id},
+                        metadata={"model": model, "row_id": row.id, "asset_id": asset_id},
                     )
                 )
         return items

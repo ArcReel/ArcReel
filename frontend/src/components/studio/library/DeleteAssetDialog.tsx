@@ -53,6 +53,7 @@ export function DeleteAssetDialog({
     }
   };
 
+  const title = t("delete_title", { type: shown ? t(`type.${shown.type}`) : "", name: shown?.name ?? "" });
   return (
     <AlertDialog
       open={asset !== null}
@@ -62,11 +63,9 @@ export function DeleteAssetDialog({
     >
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>
-            {t("delete_title", { type: shown ? t(`type.${shown.type}`) : "", name: shown?.name ?? "" })}
-          </AlertDialogTitle>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
         </AlertDialogHeader>
-        <AlertDialogBody tabIndex={0} role="region" aria-label={t("delete_title", { type: shown ? t(`type.${shown.type}`) : "", name: shown?.name ?? "" })}>
+        <AlertDialogBody tabIndex={0} role="region" aria-label={title}>
           <div className="flex flex-col gap-3">
             <AlertDialogDescription>
               {t(shown?.audio_path ? "delete_description_with_audio" : "delete_description")}

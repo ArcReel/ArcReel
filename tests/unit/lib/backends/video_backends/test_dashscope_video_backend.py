@@ -77,9 +77,9 @@ async def _submit_payload(
     return req, request_json(req)
 
 
-def _ref(tmp_path: Path, name: str) -> Path:
+def _ref(tmp_path: Path, name: str, *, shade: int = 0) -> Path:
     p = tmp_path / name
-    p.write_bytes(image_bytes())
+    p.write_bytes(image_bytes(shade))
     return p
 
 
@@ -308,14 +308,8 @@ class TestWan27ReferenceVoice:
         assert refs[1]["reference_voice"].startswith("data:audio/mpeg;base64,")
 
     async def test_fewer_or_no_audios_leaves_unvoiced_refs_untouched(self, tmp_path: Path):
-        references = []
-        expected_urls = []
-        for index in range(3):
-            path = tmp_path / f"ref{index}.png"
-            image = image_bytes(index)
-            path.write_bytes(image)
-            references.append(path)
-            expected_urls.append("data:image/png;base64," + base64.b64encode(image).decode())
+        references = [_ref(tmp_path, f"ref{index}.png", shade=index) for index in range(3)]
+        expected_urls = ["data:image/png;base64," + base64.b64encode(path.read_bytes()).decode() for path in references]
 
         _, one_voice = await _submit_payload(
             self._backend(),
@@ -326,10 +320,10 @@ class TestWan27ReferenceVoice:
                 reference_audio_files=[_audio(tmp_path, "a.mp3")],
             ),
         )
-        refs = [m for m in one_voice["input"]["media"] if m["type"] == "reference_image"]
+        refs = one_voice["input"]["media"]
+        assert [ref["type"] for ref in refs] == ["reference_image"] * 3
         assert [ref["url"] for ref in refs] == expected_urls
-        assert "reference_voice" in refs[0]
-        assert all("reference_voice" not in r for r in refs[1:])
+        assert ["reference_voice" in ref for ref in refs] == [True, False, False]
 
         _, no_voice = await _submit_payload(
             self._backend(),
@@ -339,7 +333,8 @@ class TestWan27ReferenceVoice:
                 reference_images=references[:2],
             ),
         )
-        refs = [m for m in no_voice["input"]["media"] if m["type"] == "reference_image"]
+        refs = no_voice["input"]["media"]
+        assert [ref["type"] for ref in refs] == ["reference_image"] * 2
         assert [ref["url"] for ref in refs] == expected_urls[:2]
         assert all("reference_voice" not in r for r in refs)
 
@@ -447,10 +442,13 @@ class TestWan3:
                 prompt="p",
                 output_path=tmp_path / "o.mp4",
                 start_image=_ref(tmp_path, "s.png"),
-                end_image=_ref(tmp_path, "e.png"),
+                end_image=_ref(tmp_path, "e.png", shade=1),
             ),
         )
-        assert [m["type"] for m in payload["input"]["media"]] == ["first_frame", "last_frame"]
+        assert payload["input"]["media"] == [
+            {"type": "first_frame", "url": "data:image/png;base64," + base64.b64encode(image_bytes()).decode()},
+            {"type": "last_frame", "url": "data:image/png;base64," + base64.b64encode(image_bytes(1)).decode()},
+        ]
         assert "ratio" not in payload["parameters"]
 
     async def test_reference_audio_is_standalone_media_item(self, tmp_path: Path):

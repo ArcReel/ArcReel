@@ -125,6 +125,7 @@ describe("MemoryWorkspace", () => {
     render(<MemoryWorkspace scope={{ level: "user" }} />);
     fireEvent.click(await screen.findByRole("button", { name: "归档" }));
     const archive = await screen.findByRole("button", { name: "已归档 (1)" });
+    expect(API.deleteMemoryFact).toHaveBeenCalledWith({ level: "user" }, fact.id);
     expect(screen.queryByRole("article")).not.toBeInTheDocument();
     expect(screen.getByText(/在对话中直接说/)).toBeInTheDocument();
     expect(screen.queryByText("清除筛选")).not.toBeInTheDocument();
@@ -151,6 +152,7 @@ describe("MemoryWorkspace", () => {
     fireEvent.change(screen.getByLabelText("记忆内容"), { target: { value: "固定机位" } });
     fireEvent.click(screen.getByText("保存"));
     await waitFor(() => expect(screen.getByRole("article")).toHaveTextContent("固定机位"));
+    expect(API.saveMemoryFact).toHaveBeenLastCalledWith({ level: "user" }, { text: "固定机位", kind: fact.kind, why: fact.why }, fact.id);
   });
 
   it("全局与项目空状态给出匹配作用域的引导示例", async () => {
@@ -172,6 +174,8 @@ describe("MemoryWorkspace", () => {
     const search = await screen.findByRole("searchbox");
     fireEvent.click(screen.getByRole("button", { name: "归档" }));
     fireEvent.change(search, { target: { value: "夜景" } });
+    await waitFor(() => expect(getFacts).toHaveBeenLastCalledWith({ level: "user" }, expect.objectContaining({ q: "夜景" })));
+    getFacts.mockClear();
     finishArchive();
     await waitFor(() => expect(getFacts).toHaveBeenLastCalledWith({ level: "user" }, expect.objectContaining({ q: "夜景" })));
   });

@@ -62,7 +62,7 @@ export function AgentFailureCard({ failure, engineKind, announce = false, onRetr
   const startup = failure.phase === "startup";
   const key = failureConclusionKey(failure);
   const sessionKind = useAssistantStore(s => s.sessionConfig?.engine_kind);
-  const relevantKind = startup || key === "process_failed" || key === "turn_failed" ? engineKind ?? sessionKind : undefined;
+  const relevantKind = startup || key === "turn_failed" ? engineKind ?? sessionKind : undefined;
   const availableUpdate = useHarnessUpdateForEngine(relevantKind);
   useEffect(() => {
     if (relevantKind) void useHarnessStatusStore.getState().checkUpdates({ force: false });

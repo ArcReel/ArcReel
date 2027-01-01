@@ -8,7 +8,7 @@ import { useTaskCancellation } from "./use-task-cancellation";
 afterEach(() => vi.restoreAllMocks());
 
 describe("useTaskCancellation", () => {
-  it("clears the confirmation on a scope switch and keeps it cleared on return", async () => {
+  it("drops the pending confirmation on a scope change and keeps it dismissed on return", async () => {
     vi.spyOn(API, "cancelAllPreview").mockResolvedValue({ queued_count: 2 });
     const { result, rerender } = renderHook(({ scope }) => useTaskCancellation(scope), {
       initialProps: { scope: "a" },

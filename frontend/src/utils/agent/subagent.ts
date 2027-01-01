@@ -52,16 +52,17 @@ export function delegationInfo(block: ContentBlock, outcome?: ContentBlock, chil
   };
 }
 
-const DELEGATED_WAKEUP_PREFIX = "[Async Delegated Task Completed]";
+const DELEGATED_WAKEUP_HEADER = /^\[Async Delegated Task Completed\] operation=(delegate_task(?::\S+)?) delegated_session_id=(\S+)\r?\n/;
 
 export function parseDelegatedTaskWakeup(entry: TimelineEntry, rawText: string): ContentBlock | null {
   const trimmed = rawText.trim();
-  if (!trimmed.startsWith(DELEGATED_WAKEUP_PREFIX)) return null;
-  const newline = trimmed.indexOf("\n");
-  if (newline === -1) return null;
-  const payload = object(trimmed.slice(newline + 1).trim());
-  if (payload.kind !== "delegated_task") return null;
+  const header = DELEGATED_WAKEUP_HEADER.exec(trimmed);
+  if (!header) return null;
+  const payload = object(trimmed.slice(header[0].length));
   const taskId = text(payload.task_id) ?? text(payload.delegated_session_id);
+  if (payload.kind !== "delegated_task" || taskId !== header[2]) return null;
+  if (payload.operation !== undefined && payload.operation !== header[1]) return null;
+  if (payload.delegated_session_id !== undefined && payload.delegated_session_id !== taskId) return null;
   const status = text(payload.status) ?? (payload.ok === false ? "failed" : "completed");
   return {
     type: "delegated_task_report",

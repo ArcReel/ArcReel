@@ -1,6 +1,8 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { API } from "@/api";
+import { useProjectsStore } from "@/stores/projects-store";
+import * as episode from "../shots/episode-shots";
 import type { EditTimelineSummary } from "@/types/edit-timeline";
 import { StudioContext, type StudioContextValue } from "../studio-context";
 import { EditInspector } from "./EditInspector";
@@ -110,4 +112,23 @@ it("触摸滑过轨道和片段保留原播放位置，拖动标尺和鼠标点�
   expect(head).toHaveStyle({transform:scrubbed});
   drag(canvas, "mouse", 50);
   expect(head).not.toHaveStyle({transform:scrubbed});
+});
+
+it("脚本未变时轨道缩略图跟随同路径的指纹更新", async () => {
+  const path = "thumbnails/clip.png";
+  const previous = useProjectsStore.getState().assetFingerprints;
+  vi.spyOn(episode, "useEpisodeScript").mockReturnValue({
+    kind: "segments", file: "episode.json", revision: 1, status: "ready",
+    shots: [episode.shotFacts({ segment_id: "E1S01", generated_assets: { video_thumbnail: path } }, "segments")],
+  });
+  try {
+    useProjectsStore.getState().updateAssetFingerprints({ [path]: 1 });
+    const clip = await renderTracks();
+    const tile = () => clip.querySelector<HTMLElement>(".edit-strip")?.style.getPropertyValue("--tile");
+    expect(tile()).toContain("clip.png?v=1");
+    act(() => useProjectsStore.getState().updateAssetFingerprints({ [path]: 2 }));
+    expect(tile()).toContain("clip.png?v=2");
+  } finally {
+    act(() => useProjectsStore.setState({ assetFingerprints: previous }));
+  }
 });

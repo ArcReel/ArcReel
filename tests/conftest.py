@@ -596,16 +596,18 @@ async def make_test_engine(*, dialect_aware: bool = True, file_path: Path | None
     if pg_url:
         schema = f"test_{_uuid.uuid4().hex[:12]}"
         engine = create_async_engine(pg_url, connect_args={"server_settings": {"search_path": schema}})
-        async with engine.begin() as conn:
-            await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
-            _register_models()
-            await conn.run_sync(Base.metadata.create_all, checkfirst=False)
-        await _seed_pg_users(engine)
         try:
-            yield engine
-        finally:
             async with engine.begin() as conn:
-                await conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+                await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+                _register_models()
+                await conn.run_sync(Base.metadata.create_all, checkfirst=False)
+            try:
+                await _seed_pg_users(engine)
+                yield engine
+            finally:
+                async with engine.begin() as conn:
+                    await conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        finally:
             await engine.dispose()
         return
 
@@ -709,9 +711,11 @@ def bound_db_factory(
 
 
 @pytest.fixture
-async def custom_providers_app_session_factory(db_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
+def custom_providers_app_session_factory(
+    db_factory: async_sessionmaker[AsyncSession],
+) -> async_sessionmaker[AsyncSession]:
     """``custom_providers_app`` 绑定的 session factory；用例也直接用它预置端点与模型行。"""
-    return async_sessionmaker(db_engine, expire_on_commit=False)
+    return db_factory
 
 
 @pytest.fixture
@@ -760,7 +764,7 @@ async def concurrent_session_factory(tmp_path: Path) -> AsyncIterator[async_sess
 
 
 @pytest.fixture
-async def file_session_factory(tmp_path: Path) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+def file_session_factory(file_db_factory: async_sessionmaker[AsyncSession]) -> async_sessionmaker[AsyncSession]:
     """File-backed SQLite with the standard async queue pool — each concurrent session gets an independent connection.
 
     Required for concurrency tests that must NOT serialize via StaticPool
@@ -769,8 +773,7 @@ async def file_session_factory(tmp_path: Path) -> AsyncIterator[async_sessionmak
     Always SQLite regardless of ``DATABASE_URL`` — tests that depend on this
     fixture are SQLite-specific edge cases marked ``@pytest.mark.sqlite_only``.
     """
-    async with make_test_engine(dialect_aware=False, file_path=tmp_path / "concurrency.db") as engine:
-        yield async_sessionmaker(engine, expire_on_commit=False)
+    return file_db_factory
 
 
 @pytest.fixture

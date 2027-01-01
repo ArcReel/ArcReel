@@ -219,7 +219,25 @@ it("删除造型后刷新失败仍停留在原选择", async () => {
   expect(screen.getByRole("button", { name: "便装", pressed: true })).toBeInTheDocument();
 });
 
-async function startImport() {
+it("提交局部修改期间锁定指令，失败后可继续编辑", async () => {
+  const response = createDeferred<Awaited<ReturnType<typeof API.editImage>>>();
+  vi.spyOn(API, "editImage").mockReturnValue(response.promise);
+  await openStage();
+  await userEvent.click(screen.getByRole("button", { name: "「便装」的更多操作" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "局部修改" }));
+  const field = await screen.findByRole("textbox", { name: "编辑指令" });
+  fireEvent.change(field, { target: { value: "换成蓝衣" } });
+  fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+  try {
+    expect(field).toBeDisabled();
+  } finally {
+    await act(async () => response.reject(new Error("offline")));
+  }
+  expect(field).toBeEnabled();
+  expect(field).toHaveValue("换成蓝衣");
+});
+
+async function selectImports() {
   const items = ["小雨", "小风", "小雪"].map((name, index) => ({ name, id: `asset-${index}`, type: "character" as const,
     description: "", voice_style: "", image_path: null, audio_path: null, source_project: null, updated_at: null, derivatives: [] }));
   vi.spyOn(API, "listAssets").mockResolvedValue({ items, total: 3, counts: { character: 3, scene: 0, prop: 0 } });
@@ -229,9 +247,32 @@ async function startImport() {
   const open = () => fireEvent.click(group.getByRole("button", { name: "从库导入" }));
   open();
   for (const { name } of items) fireEvent.click(await screen.findByRole("button", { name }));
-  fireEvent.click(screen.getByRole("button", { name: "导入 3 个" }));
   const succeeded = items.map(({ name, id }) => ({ name, id }));
   return { group, open, response, succeeded };
+}
+
+async function startImport() {
+  const selection = await selectImports();
+  fireEvent.click(screen.getByRole("button", { name: "导入 3 个" }));
+  return selection;
+}
+
+it("选择后同名资产由其他操作加入项目，导入只提交剩余项", async () => {
+  const project = await openStage();
+  await selectImports();
+  project.characters.小雨 = { description: "" };
+  act(() => useProjectsStore.setState({ currentProjectData: project }));
+  expect(screen.getByRole("button", { name: /小雨.*已在项目/, pressed: false })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "导入 2 个" }));
+  expect(API.applyAssetsToProject).toHaveBeenCalledWith(expect.objectContaining({ asset_ids: ["asset-1", "asset-2"] }));
+});
+
+function expectReturnToAssets() {
+  const previous = window.location.href;
+  onTestFinished(() => window.history.replaceState(null, "", previous));
+  useAppStore.getState().toast?.action?.onClick();
+  expect(window.location.pathname).toBe("/app/studio/demo/assets");
+  expect(new URLSearchParams(window.location.search).get("asset")).toBe("character:林夕/便装");
 }
 
 it("离开资产页后，全成功的导入也能从通知返回提交项目", async () => {
@@ -241,11 +282,11 @@ it("离开资产页后，全成功的导入也能从通知返回提交项目", a
   useProjectsStore.getState().setCurrentProject("other", project);
   const refresh = vi.spyOn(API, "getWorkspace").mockResolvedValue(makeWorkspaceResponse(project));
   await act(async () => response.resolve({ succeeded, skipped: [], failed: [] }));
-  const { toast, workspaceNotifications } = useAppStore.getState();
+  const { workspaceNotifications } = useAppStore.getState();
   expect(workspaceNotifications[0]?.text).toContain("小雨");
-  expect(toast?.action).toBeDefined();
   expect(refresh).not.toHaveBeenCalled();
   expect(useProjectsStore.getState().currentProjectName).toBe("other");
+  expectReturnToAssets();
 });
 
 it("导入刷新已更新资产后切集，通知仍列出成功项并可返回", async () => {
@@ -263,9 +304,9 @@ it("导入刷新已更新资产后切集，通知仍列出成功项并可返回"
   expect(useProjectsStore.getState().currentProjectData?.characters.小雨).toBeDefined();
   await store.loadEpisodeScript("demo", 2, "episode_2.json");
   await act(async () => reread.resolve(null));
-  const { toast, workspaceNotifications } = useAppStore.getState();
+  const { workspaceNotifications } = useAppStore.getState();
   expect(workspaceNotifications[0]?.text).toContain("小雨");
-  expect(toast?.action).toBeDefined();
+  expectReturnToAssets();
 });
 
 it("部分导入时显示跳过项与失败原因，重新选择时已导入项不可再选", async () => {
@@ -388,7 +429,7 @@ it("从已就绪的分集切换到全部分集时，按项目统计、估价和�
   await userEvent.click(screen.getByRole("combobox", { name: "分集" }));
   await userEvent.click(await screen.findByRole("option", { name: /开场/ }));
   expect(await screen.findByText("本集已就绪")).toBeVisible();
-  vi.mocked(API.estimateGeneration).mockResolvedValue({
+  vi.mocked(API.estimateGeneration).mockClear().mockResolvedValue({
     targets: [{ unit_id: "character/苏白" }], skipped: [], estimated_cost: null, unpriced_count: 1,
   });
   const submit = vi.spyOn(API, "submitGeneration").mockRejectedValue(new Error("offline"));

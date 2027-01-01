@@ -56,6 +56,11 @@ function endpointPicker() {
   return screen.getByRole("combobox", { name: "调用端点" });
 }
 
+function fillProviderAndModel() {
+  fireEvent.change(screen.getByLabelText("名称"), { target: { value: "我的 ComfyUI" } });
+  fireEvent.change(screen.getByLabelText("接口地址"), { target: { value: "http://comfy.invalid:8188" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "模型 ID" }), { target: { value: "wan-t2v" } });
+}
 
 async function saveError() {
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
@@ -82,9 +87,7 @@ describe("CustomProviderForm（comfyui 协议）", () => {
 
     expect(endpointPicker()).toHaveTextContent("未选择端点");
     expect(screen.getByText(/有模型行还没选 ComfyUI 端点/)).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("名称"), { target: { value: "我的 ComfyUI" } });
-    fireEvent.change(screen.getByLabelText("接口地址"), { target: { value: "http://comfy.invalid:8188" } });
-    fireEvent.change(screen.getByRole("textbox", { name: "模型 ID" }), { target: { value: "wan-t2v" } });
+    fillProviderAndModel();
     expect(await saveError()).toHaveTextContent("有模型行还没选 ComfyUI 端点");
     expect(API.createCustomProvider).not.toHaveBeenCalled();
   });
@@ -96,9 +99,7 @@ describe("CustomProviderForm（comfyui 协议）", () => {
     await waitFor(() => expect(useEndpointCatalogStore.getState().initialized).toBe(true));
     await selectProtocol("comfyui");
     fireEvent.click(screen.getByRole("button", { name: "手动添加模型" }));
-    fireEvent.change(screen.getByLabelText("名称"), { target: { value: "我的 ComfyUI" } });
-    fireEvent.change(screen.getByLabelText("接口地址"), { target: { value: "http://comfy.invalid:8188" } });
-    fireEvent.change(screen.getByRole("textbox", { name: "模型 ID" }), { target: { value: "wan-t2v" } });
+    fillProviderAndModel();
     const multiplierInput = screen.getByRole("textbox", { name: "供应商倍率" });
     expect(multiplierInput).toHaveAttribute("placeholder", "默认 0");
     fireEvent.change(multiplierInput, { target: { value: "1" } });

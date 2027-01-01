@@ -170,8 +170,8 @@ def resolve_cli_proxy_env(
     out = {}
     if http_url:
         _assign_proxy_pair(out, "http_proxy", http_url)
-    if https_url or http_url:
-        _assign_proxy_pair(out, "https_proxy", https_url or http_url or "")
+    if secure_proxy := https_url or http_url:
+        _assign_proxy_pair(out, "https_proxy", secure_proxy)
     if all_url:
         _assign_proxy_pair(out, "all_proxy", all_url)
         if "https_proxy" not in out:

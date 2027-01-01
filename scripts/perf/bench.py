@@ -193,8 +193,8 @@ def cmd_idle(a: argparse.Namespace) -> dict[str, Any]:
             "memory": {key: first[name][key] for key in ("rss", "trace") if key in first[name]},
             "response_bytes": last["response_bytes"],
             "reads": last["reads"],
-            "first_open_s": first.get(name, {}).get("t"),
-            "first_open_media": first.get(name, {}).get("media"),
+            "first_open_s": first[name]["t"],
+            "first_open_media": first[name]["media"],
             "cache_cleared_s": r["cache_cleared"]["t"],
             "warm_s": warm_t,
             "p50": pct(warm_t, 50),
@@ -210,7 +210,7 @@ def cmd_idle(a: argparse.Namespace) -> dict[str, Any]:
             f"manifest_lock_acq={last['lock_acq']} media_read={last['media']} {last.get('err', '')}",
             flush=True,
         )
-    (_out_dir() / f"idle-{a.tag}.json").write_text(json.dumps(result, indent=1))
+    (_out_dir() / f"idle-{a.tag}.json").write_text(json.dumps(result, indent=1, allow_nan=False))
     return result
 
 
@@ -283,11 +283,8 @@ async def _peak(a: argparse.Namespace) -> dict[str, Any]:
     stop = asyncio.Event()
     drained = asyncio.Event()
     tasks: set[asyncio.Task] = set()
-    media_url = f"{h.API}/files/{h.PROJECT}/" + next(
-        p.relative_to(h.project_path()).as_posix()
-        for p in sorted((h.project_path() / "reference_videos").glob("*.mp4"))
-        if not p.name.startswith(".")
-    )
+    project = h.project_path()
+    video = next((p for p in sorted((project / "reference_videos").glob("*.mp4")) if not p.name.startswith(".")), None)
 
     async with _client(h.build_app()) as c:
         print("warming up (one request per endpoint, not counted) ...", flush=True)
@@ -341,7 +338,7 @@ async def _peak(a: argparse.Namespace) -> dict[str, Any]:
                 task.add_done_callback(tasks.discard)
 
             def on_video_done(self, episode: int) -> None:
-                for name in ("workspace", "project", "units"):
+                for name in ENDPOINTS:
                     if name in names:
                         self.fire(name, episode)
 
@@ -388,9 +385,13 @@ async def _peak(a: argparse.Namespace) -> dict[str, Any]:
 
         bg = [
             asyncio.create_task(writer()),
-            asyncio.create_task(light("media_range", "GET", media_url, {"Range": "bytes=0-65535"}, 206)),
             asyncio.create_task(light("auth_verify", "GET", f"{h.API}/auth/verify", {}, 200)),
         ]
+        if video is not None:
+            media_url = f"{h.API}/files/{h.PROJECT}/{video.relative_to(project).as_posix()}"
+            bg.append(asyncio.create_task(light("media_range", "GET", media_url, {"Range": "bytes=0-65535"}, 206)))
+        else:
+            print("No initial video available, skipping media_range probe.", flush=True)
         smp = asyncio.create_task(sampler())
         stacks = h.StackSampler(1 / a.sample_hz) if a.sample_hz else None
         if stacks is not None:
@@ -431,17 +432,18 @@ async def _peak(a: argparse.Namespace) -> dict[str, Any]:
         all_s = [r["server_s"] for r in rs]
         delivered = [r["server_s"] for r in rs if not r["abandoned"] and not r.get("unfinished")]
         computing_max = probe.computing_max.get(name) if name in h.COMPUTE_MARKERS else inflight_max.get(name, 0)
+        abandoned = sum(r["abandoned"] for r in rs)
         endpoints[name] = {
             "n": len(rs),
             "response_bytes": sum(r.get("response_bytes", 0) for r in rs),
             "reads": {k: sum(r["reads"][k] for r in rs) for k in ("project", "script", "history")},
-            "abandon_rate": sum(r["abandoned"] for r in rs) / len(rs) if rs else 0,
-            "abandoned": sum(r["abandoned"] for r in rs),
+            "abandon_rate": abandoned / len(rs) if rs else 0,
+            "abandoned": abandoned,
             "unfinished": sum(1 for r in rs if r.get("unfinished")),
             "errors": sum(1 for r in rs if not r.get("unfinished") and r.get("status") != 200),
             "p50": pct(all_s, 50),
             "p95": pct(all_s, 95),
-            "max": max(all_s, default=float("nan")),
+            "max": max(all_s, default=None),
             "delivered_p95": pct(delivered, 95),
             "inflight_max": inflight_max.get(name, 0),
             "computing_max": computing_max,
@@ -486,10 +488,14 @@ def cmd_peak(a: argparse.Namespace) -> dict[str, Any]:
         f"video_facts_after={result['video_facts_after']} "
         f"cpu_cores mean={result['cpu_cores_mean']:.2f} max={result['cpu_cores_max']:.2f}"
     )
+
+    def latency(value: float | None) -> str:
+        return f"{value:7.2f}s" if value is not None else "       -"
+
     for name, e in result["endpoints"].items():
         print(
-            f"  {name:10s} n={e['n']:4d} p50={e['p50']:7.2f}s p95={e['p95']:7.2f}s max={e['max']:7.2f}s "
-            f"delivered_p95={e['delivered_p95']:7.2f}s abandoned={e['abandoned']} unfinished={e['unfinished']} errors={e['errors']} "
+            f"  {name:10s} n={e['n']:4d} p50={latency(e['p50'])} p95={latency(e['p95'])} max={latency(e['max'])} "
+            f"delivered_p95={latency(e['delivered_p95'])} abandoned={e['abandoned']} unfinished={e['unfinished']} errors={e['errors']} "
             f"inflight_max={e['inflight_max']} computing_max={e['computing_max']} "
             f"hops={e['mean_thread_hops']:.0f} qwait={e['mean_thread_qwait_s']:.2f}s lock_wait={e['mean_lock_wait_s']:.2f}s "
             f"thread_run={e['mean_thread_run_s']:.2f}s thread_cpu={e['mean_thread_cpu_s']:.2f}s"
@@ -503,7 +509,7 @@ def cmd_peak(a: argparse.Namespace) -> dict[str, Any]:
         print(f"  stack samples: busy threads per tick {st['busy_threads_hist']}")
         for label, share in st["self"][:15]:
             print(f"    self {share:6.1%} {label}")
-    (_out_dir() / f"peak-{a.tag}.json").write_text(json.dumps(result, indent=1))
+    (_out_dir() / f"peak-{a.tag}.json").write_text(json.dumps(result, indent=1, allow_nan=False))
     sys.stdout.flush()
     os._exit(0)
 
@@ -635,6 +641,8 @@ def main() -> None:
     first.add_argument("--ep", type=int, required=True)
     first.add_argument("--data-root", type=Path, required=True)
     a = ap.parse_args()
+    if a.cmd in ("idle", "all") and a.reps < 1:
+        ap.error("--reps 必须为正整数")
     if a.cmd != "_first-open":
         a.units = a.units or (19 if a.episodes >= 300 else 28)
         a.assets = a.assets or (400 if a.episodes >= 300 else 30)

@@ -1,5 +1,13 @@
 import { expect, test } from "./live-fixture.ts";
 
+function selectContents(node: Element) {
+  const range = document.createRange();
+  range.selectNodeContents(node);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
 test("原文选段建镜后保留本地草稿，核对另一窗口的修订再保存", async ({ page, request }) => {
   const name = "live-manuscript";
   const project = `/api/v1/projects/${name}`;
@@ -41,12 +49,7 @@ test("原文选段建镜后保留本地草稿，核对另一窗口的修订再�
   await expect(stage.locator("mark")).toHaveCount(2);
   await click("下一处");
   await expect(stage.getByText("2 / 2")).toBeVisible();
-  await stage.locator("[data-offset]").last().evaluate(node => {
-    const range = document.createRange();
-    range.selectNodeContents(node);
-    window.getSelection()!.removeAllRanges();
-    window.getSelection()!.addRange(range);
-  });
+  await stage.locator("[data-offset]").last().evaluate(selectContents);
   await click("用选段建镜");
   const box = (name: string) => stage.getByRole("textbox", { name });
   await expect(box("旁白原文")).toHaveValue(excerpt);
@@ -198,12 +201,7 @@ test("整本续切只复制选定原文，保留出处和后续进度", async ({
   await expect(cut).toBeDisabled();
   await stage.getByRole("searchbox").fill("雨");
   await expect(stage.locator("mark")).toHaveText("雨");
-  const selectFirst = () => stage.locator("[data-offset]").first().evaluate(node => {
-    const range = document.createRange();
-    range.selectNodeContents(node);
-    window.getSelection()!.removeAllRanges();
-    window.getSelection()!.addRange(range);
-  });
+  const selectFirst = () => stage.locator("[data-offset]").first().evaluate(selectContents);
   await selectFirst();
   await expect(stage.getByText("已选至切点（约 4 字）")).toBeVisible();
   await page.getByTestId("studio-session-new").click();
