@@ -67,7 +67,7 @@ def test_changed_testmon_environment_rebuilds_once_under_lock(tmp_path, monkeypa
     source.touch()
     index = tmp_path / ".testmondata"
     packages = drop_patch_version(get_system_packages())
-    version = sys.version.split()[0]
+    version = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
     with contextlib.closing(sqlite3.connect(index)) as db:
         _write_wal_testmondata(db, "local")
         db.execute(
@@ -76,7 +76,10 @@ def test_changed_testmon_environment_rebuilds_once_under_lock(tmp_path, monkeypa
         )
         db.commit()
         paths = ["server/ordinary.py"]
-        (warm,) = gate.select_tests("backend", paths, tmp_path)
+        # testmon 的索引只记录三段数字，预发布后缀不能触发重建。
+        with monkeypatch.context() as preview:
+            preview.setattr(sys, "version", f"{version}rc1")
+            (warm,) = gate.select_tests("backend", paths, tmp_path)
         assert warm.argv == (*gate.PYTEST, "--testmon")
         db.execute(
             "UPDATE environment SET python_version = ?, system_packages = ?",

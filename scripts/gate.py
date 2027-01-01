@@ -403,7 +403,8 @@ def _testmon_environment_changed(index: Path) -> bool:
             return False
         from testmon.common import drop_patch_version, get_system_packages  # deptry: ignore[DEP004]
 
-        return row != (sys.version.split()[0], drop_patch_version(get_system_packages()))
+        version = ".".join(map(str, sys.version_info[:3]))
+        return row != (version, drop_patch_version(get_system_packages()))
     except ImportError, OSError, ValueError, sqlite3.Error:
         return False
 
