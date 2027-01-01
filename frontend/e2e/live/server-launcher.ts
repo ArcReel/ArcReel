@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..", "..");
 export const WORKER_FIXTURE_TIMEOUT_MS = 60_000;
@@ -87,13 +88,14 @@ async function stopChildBounded(child: ChildProcess): Promise<void> {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
   const exited = once(child, "exit");
   child.kill("SIGTERM");
+  // Once the backend exits, the deadline must not keep the Playwright worker alive.
   const graceful = await Promise.race([
     exited,
-    new Promise<false>((done) => setTimeout(() => done(false), SHUTDOWN_GRACE_MS)),
+    delay(SHUTDOWN_GRACE_MS, false, { ref: false }),
   ]);
   if (graceful) return;
   child.kill("SIGKILL");
-  await Promise.race([exited, new Promise<void>((done) => setTimeout(done, KILL_GRACE_MS))]);
+  await Promise.race([exited, delay(KILL_GRACE_MS, undefined, { ref: false })]);
 }
 
 export async function withLiveServer(

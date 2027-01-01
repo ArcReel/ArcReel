@@ -12,7 +12,12 @@ test("object storage config persists across reload, passes 5-step S3 probe, swit
 }) => {
   await post(request, `${API}/onboarding/seen`, {});
 
-  await page.goto("/app/settings?section=media-storage");
+  async function openStorage(reload = false) {
+    if (reload) await page.reload();
+    else await page.goto("/app/settings?section=media-storage");
+    await page.waitForFunction(() => !!document.querySelector('[role="radiogroup"]'), undefined, { timeout: 5000 });
+  }
+  await openStorage();
 
   const targets = page.getByRole("radiogroup", { name: "新增图片保存位置" });
   await expect(targets.getByRole("radio", { name: /^本地/ })).toBeChecked();
@@ -43,7 +48,7 @@ test("object storage config persists across reload, passes 5-step S3 probe, swit
     expect((await saveReply).ok()).toBe(true);
     await expect(dialog).toBeHidden();
 
-    await page.reload();
+    await openStorage(true);
     const connection = await request.get(`${API}/object-storage/connection`);
     await expect(connection).toBeOK();
     const settings: unknown = await connection.json();
@@ -91,7 +96,7 @@ test("object storage config persists across reload, passes 5-step S3 probe, swit
     expect((await targetReply).ok()).toBe(true);
     await expect(targets.getByRole("radio", { name: /^对象存储/ })).toBeChecked();
 
-    await page.reload();
+    await openStorage(true);
     await expect(targets.getByRole("radio", { name: /^对象存储/ })).toBeChecked();
 
     // 5. Switch back to local, delete the object storage connection, and verify reload shows clean unconfigured state.
@@ -109,7 +114,7 @@ test("object storage config persists across reload, passes 5-step S3 probe, swit
     await deleteDialog.getByRole("button", { name: "删除", exact: true }).click();
     expect((await deleteReply).ok()).toBe(true);
 
-    await page.reload();
+    await openStorage(true);
     await expect(page.getByText(bucketName)).toHaveCount(0);
     await expect(targets.getByRole("radio", { name: /^对象存储/ })).toHaveAttribute("aria-disabled", "true");
   } finally {

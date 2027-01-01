@@ -929,9 +929,8 @@ async def _all_links(sessions) -> list[ProviderAssetLink]:
         return list((await session.execute(select(ProviderAssetLink))).scalars())
 
 
-@pytest.mark.parametrize("large_original", [False, True])
 async def test_import_saves_provider_image_as_uploaded_version_with_active_link(
-    api, bound_db_factory, project, public_dns, caplog, monkeypatch, large_original
+    api, bound_db_factory, project, public_dns, caplog, monkeypatch
 ):
     """导入闭环：取回素材原图保存为成品新版本，关联属于这个版本且可用；切回旧版本不继承关联。"""
     httpx_logger = logging.getLogger("httpx2")
@@ -945,12 +944,10 @@ async def test_import_saves_provider_image_as_uploaded_version_with_active_link(
     caplog.set_level(logging.INFO)
     account_id = await _configure(bound_db_factory, object_storage=False)
     image_a = solid_png_bytes((200, 10, 10), size=(400, 400))
-    image_b = solid_png_bytes((10, 10, 200), size=(400, 400))
-    if large_original:
-        buffer = BytesIO()
-        Image.new("RGB", (900, 900), (10, 10, 200)).save(buffer, format="PNG", compress_level=0)
-        image_b = buffer.getvalue()
-        assert len(image_b) > 2 * 1024 * 1024
+    buffer = BytesIO()
+    Image.new("RGB", (900, 900), (10, 10, 200)).save(buffer, format="PNG", compress_level=0)
+    image_b = buffer.getvalue()
+    assert len(image_b) > 2 * 1024 * 1024
     _upload_sheet(api, image_a)
     version_a = _panel(api)["content_version"]
 

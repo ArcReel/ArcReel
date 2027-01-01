@@ -22,16 +22,13 @@ describe("SpeechRateField", () => {
     expect(screen.getByRole("alert")).toBeInTheDocument();
   });
 
-  it("accepts the whole range 0 < x <= 20, empty included", () => {
+  it("accepts empty and values from 0.001 through 20", () => {
     expect(isValidSpeechRate(null)).toBe(true);
     expect(isValidSpeechRate(20)).toBe(true);
     expect(isValidSpeechRate(0.1)).toBe(true);
     expect(isValidSpeechRate(0)).toBe(false);
     expect(isValidSpeechRate(-1)).toBe(false);
     expect(isValidSpeechRate(20.5)).toBe(false);
-  });
-
-  it("rejects rates below the lower bound", () => {
     expect(isValidSpeechRate(0.001)).toBe(true);
     expect(isValidSpeechRate(0.0009)).toBe(false);
     expect(isValidSpeechRate(1e-308)).toBe(false);

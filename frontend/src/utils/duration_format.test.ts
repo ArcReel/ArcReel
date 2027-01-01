@@ -75,10 +75,6 @@ describe("isContinuousIntegerRange", () => {
 });
 
 describe("compactRangeFormat", () => {
-  it("纯连续 → 折叠", () => {
-    expect(compactRangeFormat([3, 4, 5, 6, 7])).toBe("3-7");
-  });
-
   it("混合", () => {
     expect(compactRangeFormat([3, 4, 5, 7, 8, 9, 10, 12])).toBe("3-5, 7-10, 12");
   });

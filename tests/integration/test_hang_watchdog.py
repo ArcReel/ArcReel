@@ -30,6 +30,8 @@ def _run(
     env = {**os.environ, "PYTHONPATH": str(_REPO_ROOT), "ARCREEL_TEST_HANG_IDLE_SECONDS": idle_seconds}
     env.pop("ARCREEL_TEST_HANG_DUMP_DIR", None)
     env.pop("PYTEST_XDIST_WORKER", None)
+    env.pop("PYTEST_ADDOPTS", None)
+    env.pop("PYTEST_PLUGINS", None)
     if dump_dir is not None:
         env["ARCREEL_TEST_HANG_DUMP_DIR"] = str(dump_dir)
     return subprocess.run(
@@ -37,6 +39,7 @@ def _run(
             sys.executable,
             "-m",
             "pytest",
+            "--disable-plugin-autoload",
             "-p",
             "tests.hang_watchdog",
             "-p",
@@ -185,7 +188,7 @@ def test_controller_records_how_crashed_worker_died(tmp_path: Path) -> None:
             os.kill(os.getpid(), signal.SIGKILL)
         """,
         dump_dir=dump_dir,
-        extra_args=("-n", "1", "--max-worker-restart=0"),
+        extra_args=("-p", "xdist.plugin", "-n", "1", "--max-worker-restart=0"),
     )
 
     assert result.returncode == 1, result.stdout + result.stderr

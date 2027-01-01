@@ -80,15 +80,6 @@ async def test_model_options_requires_auth(unauth_client) -> None:
 
 
 @pytest.mark.asyncio
-async def test_create_rejects_legacy_api_key_auth_mode(agent_config_client) -> None:
-    resp = await agent_config_client.post(
-        "/api/v1/agent/agents",
-        json={"source_kind": "api_key", "display_name": "Legacy API"},
-    )
-    assert resp.status_code == 422
-
-
-@pytest.mark.asyncio
 async def test_oauth_uses_instance_cli_path_without_request_override(
     agent_config_client, agent_config_app, db_factory, monkeypatch, tmp_path
 ) -> None:
@@ -184,17 +175,21 @@ async def test_invalid_fallback_cli_path_during_probe_is_422_not_500(agent_confi
 
 
 @pytest.mark.asyncio
-async def test_legacy_api_key_create_without_auth_mode_is_rejected_without_echoing_secret(
+async def test_legacy_api_key_create_is_rejected_without_echoing_secret(
     agent_config_client,
 ) -> None:
+    url = "/api/v1/agent/agents"
+    legacy_mode = await agent_config_client.post(url, json={"source_kind": "api_key", "display_name": "Legacy API"})
+    assert legacy_mode.status_code == 422
+
     secret = "sk-legacy-secret-do-not-echo"
     resp = await agent_config_client.post(
-        "/api/v1/agent/agents",
+        url,
         json={"preset_id": "deepseek", "api_key": secret, "base_url": "https://api.deepseek.com/anthropic"},
     )
     assert resp.status_code == 422
     assert secret not in resp.text
-    assert (await agent_config_client.get("/api/v1/agent/agents")).json()["agents"] == []
+    assert (await agent_config_client.get(url)).json()["agents"] == []
 
 
 @pytest.mark.asyncio

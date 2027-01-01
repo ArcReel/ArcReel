@@ -86,7 +86,6 @@ class RequestCaptured(BaseException):
     """Stop at the transport without depending on SDK-specific response parsing."""
 
 
-@pytest.mark.parametrize("sunset", [False, True], ids=["sponsored", "sunset"])
 @pytest.mark.parametrize(
     ("media", "model", "path", "auth"),
     [
@@ -104,8 +103,8 @@ class RequestCaptured(BaseException):
         ("video", "MiniMax-H3", "/minimax/v2/video_generation", "authorization"),
     ],
 )
-async def test_saved_modelgo_models_send_modelgo_requests(
-    monkeypatch, tmp_path: Path, media: str, model: str, path: str, auth: str, sunset: bool
+async def test_saved_modelgo_models_send_modelgo_requests_after_sunset(
+    monkeypatch, tmp_path: Path, media: str, model: str, path: str, auth: str
 ):
     (item,) = await _discover([model])
     provider = CustomProvider(
@@ -117,8 +116,7 @@ async def test_saved_modelgo_models_send_modelgo_requests(
         endpoint=item["endpoint"],
         path_overrides=item["path_overrides"],
     )
-    if sunset:
-        monkeypatch.setattr(sponsors, "SPONSOR_PRESETS", {})
+    monkeypatch.setattr(sponsors, "SPONSOR_PRESETS", {})
     # Use the SDK's httpx2 transport for Gemini too, so capture_http sees the final wire request.
     client = None
     if row.endpoint == "gemini-image":

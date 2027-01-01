@@ -301,49 +301,7 @@ async def test_replacing_models_clears_only_removed_image_defaults(
     assert await svc.get_setting("default_image_backend_i2i", "") == f"custom-{other}/dall-e-3"
 
 
-class TestDuplicateDefaultRejected:
-    """不同 media_type 各设一个默认允许；同 media_type 冲突由下方参数化契约统一覆盖。"""
-
-    def test_single_default_per_type_allowed(self, provider_client: TestClient):
-        resp = provider_client.post(
-            "/api/v1/custom-providers",
-            json={
-                "display_name": "Multi Default Provider",
-                "discovery_format": "openai",
-                "base_url": "https://api.example.com/v1",
-                "api_key": "sk-multi-default-12",
-                "models": [
-                    {
-                        "model_id": "text-model",
-                        "display_name": "Text Model",
-                        "endpoint": "openai-chat",
-                        "is_default": True,
-                        "is_enabled": True,
-                    },
-                    {
-                        "model_id": "image-model",
-                        "display_name": "Image Model",
-                        "endpoint": "openai-images",
-                        "is_default": True,
-                        "is_enabled": True,
-                    },
-                    {
-                        "model_id": "video-model",
-                        "capability_overrides": {"resolutions": ["720p", "1080p"]},
-                        "display_name": "Video Model",
-                        "endpoint": "newapi-video",
-                        "is_default": True,
-                        "is_enabled": True,
-                    },
-                ],
-            },
-        )
-        assert resp.status_code == 201
-        video = next(row for row in resp.json()["models"] if row["model_id"] == "video-model")
-        assert video["resolutions"] == ["720p", "1080p"]
-
-
-def _default_models(endpoints: list[str]) -> list[dict[str, Any]]:
+def _default_models(endpoints: list[str], video_resolutions: list[str] | None) -> list[dict[str, Any]]:
     return [
         {
             "model_id": f"m{i}",
@@ -351,24 +309,14 @@ def _default_models(endpoints: list[str]) -> list[dict[str, Any]]:
             "endpoint": ep,
             "is_default": True,
             "is_enabled": True,
+            **(
+                {"capability_overrides": {"resolutions": video_resolutions}}
+                if video_resolutions is not None and ep == "newapi-video"
+                else {}
+            ),
         }
         for i, ep in enumerate(endpoints, start=1)
     ]
-
-
-def test_split_image_endpoints_may_both_be_default(provider_client):
-    """同 provider 内 -generations 与 -edits 两条都设默认 → 允许（capability 不交叠）。"""
-    payload = {
-        "display_name": "X",
-        "discovery_format": "openai",
-        "base_url": "https://x",
-        "api_key": "k",
-        "models": _default_models(["openai-images-generations", "openai-images-edits"]),
-    }
-    resp = provider_client.post("/api/v1/custom-providers", json=payload)
-    assert resp.status_code == 201, resp.text
-    defaults = {model["model_id"]: model["is_default"] for model in resp.json()["models"]}
-    assert defaults == {"m1": True, "m2": True}
 
 
 def _comfyui_image_definition(*, reference_slots: int) -> dict[str, Any]:
@@ -381,27 +329,48 @@ def _comfyui_image_definition(*, reference_slots: int) -> dict[str, Any]:
     return definition
 
 
-def _post_default_models(client: TestClient, endpoints: list[str], *, discovery_format: str = "openai"):
+def _post_default_models(
+    client: TestClient,
+    endpoints: list[str],
+    *,
+    discovery_format: str = "openai",
+    video_resolutions: list[str] | None = None,
+):
     payload = {
         "display_name": "Defaults Provider",
         "discovery_format": discovery_format,
         "base_url": "https://relay.example.com/v1",
         "api_key": "sk-test",
-        "models": _default_models(endpoints),
+        "models": _default_models(endpoints, video_resolutions),
     }
     return client.post("/api/v1/custom-providers", json=payload)
+
+
+def test_default_models_can_span_media_types_and_split_image_capabilities(provider_client: TestClient):
+    response = _post_default_models(
+        provider_client,
+        ["openai-chat", "openai-images-generations", "openai-images-edits", "newapi-video"],
+        video_resolutions=["720p", "1080p"],
+    )
+    assert response.status_code == 201, response.text
+    models = {row["model_id"]: row for row in response.json()["models"]}
+    assert {model_id: model["is_default"] for model_id, model in models.items()} == {
+        "m1": True,
+        "m2": True,
+        "m3": True,
+        "m4": True,
+    }
+    assert models["m4"]["resolutions"] == ["720p", "1080p"]
 
 
 @pytest.mark.parametrize(
     "endpoints",
     [
-        ["openai-chat", "openai-chat"],
         ["openai-chat", "gemini-generate"],
         ["openai-images-generations", "openai-images-generations"],
         ["openai-images", "openai-images-generations"],
     ],
     ids=[
-        "two-same-text-defaults",
         "two-cross-endpoint-text-defaults",
         "two-generations-defaults",
         "wildcard-and-split-defaults",

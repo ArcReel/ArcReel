@@ -262,6 +262,26 @@ async def test_remote_image_through_global_library_survives_source_deletion(
     assert preview.status_code == 200
     assert preview.content == image
 
+    # Startup recovery settles an interrupted claim for an existing library entry.
+    [row] = await _objects(bound_db_factory)
+    async with bound_db_factory() as session:
+        session.add(
+            FormalObjectRef(
+                object_id=row.id,
+                holder_kind="asset_library",
+                holder_id=entry.id,
+                attempt_id="crashed-attempt",
+                state="pending",
+            )
+        )
+        await session.commit()
+
+    assert await recover_formal_commits(bound_db_factory, project_path_of=library_projects.get_project_path) == 1
+    assert {(ref.holder_kind, ref.holder_id, ref.state) for ref in await _refs(bound_db_factory)} == {
+        ("asset_library", entry.id, "active"),
+        ("project", "demo", "active"),
+    }
+
     assert _cleanup(library_api)["removed"] == 1
     applied = _apply(library_api, entry.id)
     assert applied.status_code == 200, applied.text
@@ -298,6 +318,8 @@ async def test_remote_image_through_global_library_survives_source_deletion(
     )
     await sweep_formal_objects(bound_db_factory, now=utc_now() + timedelta(days=1))
     assert library_bucket.stored_keys() == [key]
+    [kept] = await _objects(bound_db_factory)
+    assert kept.state == "stored"
     holders = {(ref.holder_kind, ref.holder_id, ref.state) for ref in await _refs(bound_db_factory)}
     assert holders == {("asset_library", entry.id, "active"), ("project", "other", "active")}
 
@@ -316,41 +338,6 @@ async def test_remote_image_through_global_library_survives_source_deletion(
     }
     assert library_bucket.stored_keys() == [key]
     assert not [op for op, _, _key in library_bucket.calls if op == "delete"]
-
-
-async def test_startup_settlement_keeps_the_library_reference(
-    library_api, bound_db_factory, library_projects, library_bucket
-):
-    """启动结算遇到全局资产库名下中断的占用时，不把它当作缺失的项目而撤下库已登记的引用。"""
-    await _remote(bound_db_factory)
-    assert _upload(library_api, solid_png_bytes((120, 60, 30), size=(64, 64))).status_code == 200
-    assert _save_to_library(library_api).status_code == 200
-    asset_id = (await _library_asset(bound_db_factory)).id
-    [row] = await _objects(bound_db_factory)
-    async with bound_db_factory() as session:
-        session.add(
-            FormalObjectRef(
-                object_id=row.id,
-                holder_kind="asset_library",
-                holder_id=asset_id,
-                attempt_id="crashed-attempt",
-                state="pending",
-            )
-        )
-        await session.commit()
-
-    assert await recover_formal_commits(bound_db_factory, project_path_of=library_projects.get_project_path) == 1
-    await retain_formal_objects(
-        library_projects.layout.projects_dir,
-        library_projects.layout.deleted_projects_dir,
-        bound_db_factory,
-        now=utc_now() + timedelta(days=30),
-    )
-    await sweep_formal_objects(bound_db_factory, now=utc_now() + timedelta(days=1))
-    refs = {(ref.holder_kind, ref.holder_id, ref.state) for ref in await _refs(bound_db_factory)}
-    assert refs == {("asset_library", asset_id, "active"), ("project", "demo", "active")}
-    [kept] = await _objects(bound_db_factory)
-    assert kept.state == "stored"
 
 
 async def test_local_library_image_applied_under_remote_storage_fails_without_partial_target(

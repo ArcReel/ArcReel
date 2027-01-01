@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -27,7 +27,6 @@ const missing = {
 
 describe("AddCredentialModal", () => {
   it("订阅登录可在原弹窗安装，完成后自动重新检测已有账号", async () => {
-    const user = userEvent.setup();
     vi.spyOn(API, "probeAgentOAuth").mockResolvedValueOnce(missingProbe).mockResolvedValue({
       ...missingProbe, cli_installed: true, logged_in: true, account_label: "Creator",
     });
@@ -39,11 +38,14 @@ describe("AddCredentialModal", () => {
     const close = vi.fn();
     render(<AddCredentialModal open onSubmit={vi.fn()} onClose={close} />);
 
-    await user.click(await screen.findByRole("button", { name: "安装 Claude Code" }));
+    const install = await screen.findByRole("button", { name: "安装 Claude Code" });
+    vi.useFakeTimers();
+    await act(async () => { fireEvent.click(install); });
     expect(start).toHaveBeenCalledWith("claude_code", "install");
-    expect(await screen.findByText("正在下载")).toBeVisible();
+    expect(screen.getByText("正在下载")).toBeVisible();
     expect(screen.getByRole("button", { name: "添加" })).toBeDisabled();
-    expect(await screen.findByText(/Creator/, {}, { timeout: 3000 })).toBeVisible();
+    await act(async () => vi.runOnlyPendingTimersAsync());
+    expect(screen.getByText(/Creator/)).toBeVisible();
     expect(screen.getByRole("button", { name: "添加" })).toBeEnabled();
     expect(close).not.toHaveBeenCalled();
   });

@@ -299,10 +299,11 @@ def test_size_enum_with_only_auto_sends_auto(tmp_path: Path):
 )
 def test_listed_model_without_reference_support_rejects_i2i_before_submit(tmp_path: Path, model: dict):
     with capture_http() as router:
-        router.get(_MODELS_URL).mock(return_value=_models_response(model))
+        models = router.get(_MODELS_URL).mock(return_value=_models_response(model))
         route = router.post(_IMAGES_URL).mock(return_value=_ok_response())
         with pytest.raises(ImageCapabilityError) as ei:
             _run(_request(tmp_path, refs=[_make_ref(tmp_path)]), model=model["id"])
+    assert models.call_count == 1
     assert ei.value.code == "image_endpoint_mismatch_no_i2i"
     assert not route.called
 

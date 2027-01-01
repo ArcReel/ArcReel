@@ -486,6 +486,7 @@ async def test_checkpoint_malformed_whitespace_double_encoded_guard_and_lossless
         assert json.loads(await checkpoint("cp-non-str-val")) == {"__legacy_malformed_text__": 123}
 
 
+@pytest.mark.sqlite_only
 async def test_sqlite_json_migration_batches_over_500_rows(isolated_db: _IsolatedDb) -> None:
     """SQLite JSON sanitization and downgrade unwrapping process multiple keyset batches (> 500 rows)."""
     if isolated_db.postgres:
@@ -543,6 +544,7 @@ async def test_sqlite_json_migration_batches_over_500_rows(isolated_db: _Isolate
             assert raw_cp == f"{{broken-{idx}"
 
 
+@pytest.mark.sqlite_only
 def test_sqlite_parity_guard_catches_injected_schema_regressions(
     tmp_path: Path, migration_snapshot_cache: MigrationSnapshotCache
 ) -> None:

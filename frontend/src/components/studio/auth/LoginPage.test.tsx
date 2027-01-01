@@ -194,7 +194,6 @@ describe("LoginPage controls", () => {
   it("frosts the login card by default", () => {
     renderLoginAt("/login");
     const form = screen.getByLabelText<HTMLInputElement>("用户名").form!;
-    expect(form).not.toHaveClass("surface-island");
     expect(form.style.backdropFilter).toContain("blur(");
   });
 

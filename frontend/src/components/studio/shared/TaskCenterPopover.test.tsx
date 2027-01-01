@@ -69,7 +69,6 @@ it("按项目分组，只有排队项可取消，确认后移除", async () => {
   expect(panel).not.toHaveTextContent("outside");
   expect(panel).toHaveTextContent("超时");
   expect(within(panel).queryByRole("progressbar")).not.toBeInTheDocument();
-  expect(within(panel).getByTitle("取消任务")).toHaveClass("size-6");
   expect(panel.querySelector("button button")).toBeNull();
   vi.spyOn(API, "cancelPreview").mockResolvedValue({ task: queued, cascaded: [] });
   const cancel = vi.spyOn(API, "cancelTask").mockResolvedValue({
@@ -156,7 +155,6 @@ it.each(["queued", "running", "failed", "succeeded"] as const)("大厅 %s 任务
   expect(screen.getByText("雾城")).toBeVisible();
   expect(screen.getByText(status === "failed" ? "请求超时" : "雨夜的街角")).toBeVisible();
   expect(screen.queryByText(status === "failed" ? "雨夜的街角" : "请求超时")).not.toBeInTheDocument();
-  expect(row).toHaveClass("after:inset-0");
   await user.click(row);
   expect(router.history.at(-1)).toBe("/app/studio/proj/episodes/1/shots?shot=E1S03");
   expect(screen.getByTestId("lobby-tasks")).toHaveAttribute("aria-expanded", "false");

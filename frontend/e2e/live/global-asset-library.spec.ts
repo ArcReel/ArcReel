@@ -70,9 +70,12 @@ test("global asset library CRUD persists across reload, applies to a project, an
   await expect(applyDialog).toBeHidden();
 
   // Verify applied character and sheet persisted in the target project across reload.
-  await page.goto(`/app/studio/${targetProject}/assets`);
+  const waitForWorkspace = () => page.waitForResponse(
+    resp => new URL(resp.url()).pathname === `${API}/projects/${targetProject}/workspace` && resp.ok(),
+  );
+  await Promise.all([waitForWorkspace(), page.goto(`/app/studio/${targetProject}/assets`)]);
   await expect(page.getByRole("button", { name: assetName, exact: true })).toBeVisible();
-  await page.reload();
+  await Promise.all([waitForWorkspace(), page.reload()]);
   await expect(page.getByRole("button", { name: assetName, exact: true })).toBeVisible();
 
   const verifyProjectCopy = () =>

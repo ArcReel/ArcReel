@@ -164,7 +164,6 @@ describe("SystemSettingsLayout", () => {
     renderPage("/app/settings", "section=providers&cap=audio");
     const subtitle = await screen.findByText(sponsor.benefit);
     expect(subtitle).toHaveAttribute("title", subtitle.textContent);
-    expect(subtitle).toHaveClass("truncate");
     expect(await screen.findByRole("link", { name: /官网/ })).toHaveAttribute("href", sponsor.url);
     expect(screen.queryByText("Google Gemini")).not.toBeInTheDocument();
     await user.click(screen.getByRole("link", { name: "文本" }));

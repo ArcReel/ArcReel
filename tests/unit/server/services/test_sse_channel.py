@@ -70,7 +70,7 @@ class TestDropSubscriberOverflow:
             overflow=DropSubscriber(on_removed=removed_counts.append),
             queue_maxsize=1,
         )
-        channel.subscribe()
+        stale = channel.subscribe()
         healthy = channel.subscribe()
         channel.broadcast(("changes", {"batch_id": "b1"}))
         healthy.get_nowait()
@@ -80,14 +80,6 @@ class TestDropSubscriberOverflow:
         assert channel.subscriber_count == 1
         assert removed_counts == [1]
         assert healthy.get_nowait() == ("changes", {"batch_id": "b2"})
-
-    async def test_removed_subscriber_stream_ends(self):
-        """流不结束的话客户端只收到空闲心跳，不会重连，此后的一次性事件全部静默丢失。"""
-        channel = SseChannel(overflow=DropSubscriber(), queue_maxsize=1)
-        stale = channel.subscribe()
-        channel.broadcast(("changes", {"batch_id": "b1"}))
-        channel.broadcast(("changes", {"batch_id": "b2"}))
-        assert channel.subscriber_count == 0
 
         async def _drain() -> list:
             return [item async for item in channel.iterate(stale, idle_timeout=0.02)]

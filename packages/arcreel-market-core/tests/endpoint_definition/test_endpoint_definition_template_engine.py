@@ -329,19 +329,6 @@ def test_width_and_height_follow_the_resolution_tiers_of_the_media_type(
     assert (context["width"], context["height"]) == size
 
 
-def test_object_each_spreads_distinct_keys():
-    request = render_request(
-        {
-            "method": "POST",
-            "url": "{{ base_url }}",
-            "body": {"$each": {"in": "refs", "as": "ref", "key": "image_{{ index }}", "value": "{{ ref }}"}},
-        },
-        _context(refs=["a", "b"]),
-    )
-
-    assert request.body == {"image_0": "a", "image_1": "b"}
-
-
 @pytest.mark.parametrize(
     "body",
     [

@@ -138,34 +138,45 @@ function filterBy(label: string) {
   fireEvent.click(within(screen.getByRole("group", { name: "全部类型" })).getByRole("button", { name: label }));
 }
 
+function renderGallery() {
+  return render(<Gallery>{(_item, preview) => preview}</Gallery>);
+}
+
 it.each([
   { items: [photo], label: "月色" },
   { items: [], label: "上传素材，或在下方生成图片和视频" },
 ])("restores $label immediately while refreshing the gallery", async ({ items, label }) => {
-  vi.mocked(materialsApi.list).mockResolvedValueOnce(page(...items)).mockResolvedValueOnce(page({ ...photo, name: "新图" }));
-  const first = render(<MaterialLibrary />);
+  const refresh = createDeferred<ReturnType<typeof page<MaterialRecord>>>();
+  vi.mocked(materialsApi.list).mockResolvedValueOnce(page(...items)).mockReturnValueOnce(refresh.promise);
+  const first = renderGallery();
   await screen.findByText(label);
   first.unmount();
 
-  render(<MaterialLibrary />);
-  const gallery = within(screen.getByRole("region", { name: "素材" }));
-  expect(gallery.getByText(label)).toBeInTheDocument();
+  renderGallery();
+  const region = screen.getByRole("region", { name: "素材" });
+  const gallery = within(region);
+  expect(gallery.getByText(label)).toBeVisible();
+  expect(region).toHaveAttribute("aria-busy", "true");
   expect(gallery.queryByRole("status")).not.toBeInTheDocument();
-  expect(await gallery.findByText("新图")).toBeInTheDocument();
+  await act(async () => refresh.resolve(page({ ...photo, name: "新图" })));
+  expect(gallery.getByText("新图")).toBeVisible();
 });
 
 it("does not show the previous session's gallery during a new session's first request", async () => {
-  const first = render(<MaterialLibrary />);
+  const first = renderGallery();
   await screen.findByText("月色");
   first.unmount();
 
   const { sessionVersion } = useAuthStore.getState();
+  const request = createDeferred<ReturnType<typeof page<MaterialRecord>>>();
   try {
     useAuthStore.setState({ sessionVersion: sessionVersion + 1 });
-    vi.mocked(materialsApi.list).mockResolvedValueOnce(page<MaterialRecord>());
-    render(<MaterialLibrary />);
+    vi.mocked(materialsApi.list).mockReturnValueOnce(request.promise);
+    renderGallery();
+    expect(screen.getByRole("region", { name: "素材" })).toHaveAttribute("aria-busy", "true");
     expect(screen.queryByText("月色")).not.toBeInTheDocument();
-    expect(await screen.findByText("上传素材，或在下方生成图片和视频")).toBeVisible();
+    await act(async () => request.resolve(page<MaterialRecord>()));
+    expect(screen.getByText("上传素材，或在下方生成图片和视频")).toBeVisible();
   } finally {
     useAuthStore.setState({ sessionVersion });
   }
@@ -203,16 +214,13 @@ it("shows a masonry skeleton once and keeps shared cards through slow filtering 
   const first = createDeferred<ReturnType<typeof page<MaterialRecord>>>();
   const next = createDeferred<ReturnType<typeof page<MaterialRecord>>>();
   vi.mocked(materialsApi.list).mockReturnValueOnce(first.promise).mockReturnValueOnce(next.promise);
-  render(<MaterialLibrary />);
+  renderGallery();
   const region = screen.getByRole("region", { name: "素材" });
-  const loading = within(region).getByRole("status", { name: "加载中…" });
-  expect(loading).toHaveAttribute("aria-busy", "true");
-  expect(loading).not.toHaveTextContent("加载中…");
-  expect(loading.querySelectorAll("[style*='aspect-ratio']").length).toBeGreaterThanOrEqual(10);
+  expect(within(region).getByRole("status", { name: "加载中…" })).toHaveAttribute("aria-busy", "true");
   await act(async () => {
     first.resolve(page({ ...photo, relative_path: "other.mp4", media_type: "video", name: "视频一" }, photo));
   });
-  const card = within(region).getByRole("button", { name: /^月色/ });
+  const card = within(region).getByText("月色").closest("article");
   region.scrollTop = 350;
   filterBy("图片");
   expect(region).toHaveAttribute("aria-busy", "true");
@@ -222,7 +230,7 @@ it("shows a masonry skeleton once and keeps shared cards through slow filtering 
   await act(async () => next.resolve(page(photo)));
   expect(region).toHaveAttribute("aria-busy", "false");
   expect(within(region).queryByText("视频一")).not.toBeInTheDocument();
-  expect(within(region).getByRole("button", { name: /^月色/ })).toBe(card);
+  expect(within(region).getByText("月色").closest("article")).toBe(card);
 });
 
 it("reuses decoded thumbnails and replaces a failed load with a visible fallback", async () => {
@@ -230,7 +238,7 @@ it("reuses decoded thumbnails and replaces a failed load with a visible fallback
   vi.mocked(materialsApi.list).mockImplementation(async (_, params) =>
     params.get("media_type") === "audio" ? page<MaterialRecord>() : page(image),
   );
-  render(<MaterialLibrary />);
+  renderGallery();
   const thumbnail = async () => (await screen.findByRole("article")).querySelector("img")!;
   const first = await thumbnail();
   expect(first).toHaveAttribute("data-ready", "false");
@@ -333,7 +341,7 @@ it("fills the first row then places each new card below the shortest stack", asy
     height,
   }));
   vi.mocked(materialsApi.list).mockResolvedValue(page(...items));
-  render(<MaterialLibrary />);
+  renderGallery();
   const cards = await screen.findAllByRole("article");
   expect(cards).toHaveLength(6);
   const columns = Array.from({ length: 4 }, (_, index) =>
@@ -400,9 +408,12 @@ it("filters owned items by prompt and reports timeline impact before trashing", 
     historical_revisions: [{ episode: 4, timeline_id: "t", name: "初剪", revision: 7, paths: ["/clips"] }],
   });
   render(<MaterialLibrary projectName="demo" />);
-  await user.type(screen.getByRole("searchbox"), "月光");
-  await user.click(within(screen.getByRole("group", { name: "全部类型" })).getByRole("button", { name: "图片" }));
-  await waitFor(() => expect(vi.mocked(materialsApi.list).mock.lastCall?.[1].get("q")).toBe("月光"));
+  vi.useFakeTimers();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "月光" } });
+  filterBy("图片");
+  await act(() => vi.runOnlyPendingTimersAsync());
+  vi.useRealTimers();
+  expect(vi.mocked(materialsApi.list).mock.lastCall?.[1].get("q")).toBe("月光");
   expect(vi.mocked(materialsApi.list).mock.lastCall?.[1].get("media_type")).toBe("image");
   await user.click(await screen.findByRole("button", { name: /更多操作 · 月色/ }));
   await user.click(screen.getByRole("button", { name: "删除" }));
@@ -420,7 +431,7 @@ it("preserves gallery position and draft when a preview model is unavailable", a
   render(<MaterialLibrary projectName="demo" />);
   await user.click(await screen.findByRole("button", { name: "用作参考" }));
   const prompt = screen.getByRole("textbox");
-  await user.type(prompt, "我的草稿");
+  fireEvent.change(prompt, { target: { value: "我的草稿" } });
   const region = screen.getByRole("region", { name: "素材" });
   region.scrollTop = 138;
   await user.click(within(region).getByRole("button", { name: /^月色/ }));
@@ -439,20 +450,22 @@ it("locks in-flight generation, retries the same intent and assigns a fresh id a
     .spyOn(materialsApi, "generate")
     .mockImplementationOnce(() => first.promise)
     .mockResolvedValue({} as FreeGenerationResponse);
-  render(<MaterialLibrary />);
+  vi.useFakeTimers();
+  await act(async () => { render(<MaterialLibrary />); });
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "a moon" } });
   const button = screen.getByRole("button", { name: "开始生成" });
-  await waitFor(() => expect(button).toBeEnabled());
+  await act(() => vi.runOnlyPendingTimersAsync());
+  expect(button).toBeEnabled();
   expect(screen.getByText("预计 1 次 · $2.00")).toBeVisible();
   expect(screen.queryByRole("combobox", { name: "分辨率" })).not.toBeInTheDocument();
   fireEvent.click(button);
-  fireEvent.click(button);
-  await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+  await act(async () => { fireEvent.click(button); });
+  expect(submit).toHaveBeenCalledOnce();
   await act(async () => first.reject(new Error("network")));
-  fireEvent.click(button);
-  await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
-  fireEvent.click(button);
-  await waitFor(() => expect(submit).toHaveBeenCalledTimes(3));
+  await act(async () => { fireEvent.click(button); });
+  expect(submit).toHaveBeenCalledTimes(2);
+  await act(async () => { fireEvent.click(button); });
+  expect(submit).toHaveBeenCalledTimes(3);
   const ids = submit.mock.calls.map(([, body]) => body.client_request_id);
   expect(ids[0]).toBeTruthy();
   expect(ids[0]).toBe(ids[1]);
@@ -487,7 +500,7 @@ it("refreshes global candidates, compares siblings and restores the draft after 
     window.dispatchEvent(new Event("global-materials-change"));
   });
   expect(await screen.findByRole("button", { name: /^夜色/ })).toBeVisible();
-  await user.type(screen.getByRole("textbox"), "海浪");
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "海浪" } });
   await user.click(screen.getByRole("button", { name: /^月色/ }));
   const dialog = within(await screen.findByRole("dialog"));
   const compare = dialog.getByRole("combobox", { name: "对比候选 (1)" });
@@ -534,16 +547,18 @@ it("refreshes global candidates, compares siblings and restores the draft after 
 
 it("only submits a quoted prompt by shortcut, ignoring composition and held keys", async () => {
   const submit = vi.spyOn(materialsApi, "generate").mockResolvedValue({} as FreeGenerationResponse);
-  render(<MaterialLibrary />);
+  vi.useFakeTimers();
+  await act(async () => { render(<MaterialLibrary />); });
   const prompt = screen.getByRole("textbox");
   fireEvent.change(prompt, { target: { value: "月色" } });
   fireEvent.keyDown(prompt, { key: "Enter", ctrlKey: true });
-  await waitFor(() => expect(screen.getByRole("button", { name: "开始生成" })).toBeEnabled());
+  await act(() => vi.runOnlyPendingTimersAsync());
+  expect(screen.getByRole("button", { name: "开始生成" })).toBeEnabled();
   fireEvent.keyDown(prompt, { key: "Enter", ctrlKey: true, isComposing: true });
   fireEvent.keyDown(prompt, { key: "Enter", metaKey: true, repeat: true });
   expect(submit).not.toHaveBeenCalled();
-  fireEvent.keyDown(prompt, { key: "Enter", metaKey: true });
-  await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+  await act(async () => { fireEvent.keyDown(prompt, { key: "Enter", metaKey: true }); });
+  expect(submit).toHaveBeenCalledOnce();
 });
 
 it("clears an empty favorites filter and resets batch selection without leaving selection mode", async () => {

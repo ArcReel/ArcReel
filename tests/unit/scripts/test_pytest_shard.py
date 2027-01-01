@@ -8,11 +8,11 @@ _INTEGRATION = Path(__file__).resolve().parents[2] / "integration"
 
 
 def test_integration_shards_cover_each_file_once() -> None:
-    first = shard_files(_INTEGRATION, 1, 2)
-    second = shard_files(_INTEGRATION, 2, 2)
+    shards = [shard_files(_INTEGRATION, index, 3) for index in range(1, 4)]
     expected = {p for pattern in ("test_*.py", "*_test.py") for p in _INTEGRATION.rglob(pattern) if p.is_file()}
-    assert sorted(first + second) == sorted(expected)
-    assert abs(len(first) - len(second)) <= 1
+    assert sorted(path for shard in shards for path in shard) == sorted(expected)
+    sizes = [len(shard) for shard in shards]
+    assert max(sizes) - min(sizes) <= 1
 
 
 def test_round_robin_by_relative_posix_path(tmp_path: Path) -> None:

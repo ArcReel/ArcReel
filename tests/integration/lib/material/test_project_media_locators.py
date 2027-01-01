@@ -642,6 +642,14 @@ async def test_failed_batch_holds_fetch_lock_until_install_finishes(bound_db_fac
     project = layout.projects_dir / "demo"
     installing = asyncio.Event()
     allow_failure = threading.Event()
+    metadata_ready = asyncio.Barrier(3)
+    download = work_files._download
+
+    async def download_after_all_lookups(stored, session_factory):
+        await asyncio.wait_for(metadata_ready.wait(), timeout=10)
+        return await download(stored, session_factory)
+
+    monkeypatch.setattr(work_files, "_download", download_after_all_lookups)
     pending_download = threading.Event()
     sibling_started = asyncio.Event()
     sibling_finished = asyncio.Event()

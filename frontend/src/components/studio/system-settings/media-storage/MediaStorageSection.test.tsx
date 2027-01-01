@@ -97,13 +97,13 @@ describe("MediaStorageSection", () => {
     const dialog = await screen.findByRole("dialog", { name: "配置对象存储" });
     expect(within(dialog).getByText(/受管前缀独占提醒/)).toBeInTheDocument();
     expect(within(dialog).getByText(/arcreel-materials\//)).toBeInTheDocument();
-    await user.type(within(dialog).getByLabelText("区域"), "cn-beijing");
-    await user.type(within(dialog).getByLabelText("Endpoint"), "https://tos-s3-cn-beijing.volces.com");
-    await user.type(within(dialog).getByLabelText("桶名"), "arcreel-relay");
+    fireEvent.change(within(dialog).getByLabelText("区域"), { target: { value: "cn-beijing" } });
+    fireEvent.change(within(dialog).getByLabelText("Endpoint"), { target: { value: "https://tos-s3-cn-beijing.volces.com" } });
+    fireEvent.change(within(dialog).getByLabelText("桶名"), { target: { value: "arcreel-relay" } });
     const save = within(dialog).getByRole("button", { name: "保存" });
     expect(save).toBeDisabled();
-    await user.type(within(dialog).getByLabelText("Access Key ID"), "TEST-TOS-AK-0001");
-    await user.type(within(dialog).getByLabelText("Secret Access Key"), "tos-secret-0001");
+    fireEvent.change(within(dialog).getByLabelText("Access Key ID"), { target: { value: "TEST-TOS-AK-0001" } });
+    fireEvent.change(within(dialog).getByLabelText("Secret Access Key"), { target: { value: "tos-secret-0001" } });
     vi.mocked(API.getObjectStorageConnection).mockResolvedValue({
       ...LOCAL_ONLY,
       connection: { ...CONNECTION, bucket: "arcreel-relay" },
@@ -144,8 +144,8 @@ describe("MediaStorageSection", () => {
     const dialog = await screen.findByRole("dialog", { name: "编辑对象存储" });
     await user.type(within(dialog).getByLabelText("桶名"), "-2");
     expect(within(dialog).getByRole("button", { name: "保存" })).toBeDisabled();
-    await user.type(within(dialog).getByLabelText("Access Key ID"), "TEST-S3-AK-NEW");
-    await user.type(within(dialog).getByLabelText("Secret Access Key"), "TEST-S3-SK-NEW");
+    fireEvent.change(within(dialog).getByLabelText("Access Key ID"), { target: { value: "TEST-S3-AK-NEW" } });
+    fireEvent.change(within(dialog).getByLabelText("Secret Access Key"), { target: { value: "TEST-S3-SK-NEW" } });
     return dialog;
   }
 
@@ -233,8 +233,8 @@ describe("MediaStorageSection", () => {
     const bucket = within(dialog).getByLabelText("桶名");
     await user.clear(bucket);
     await user.type(bucket, "new-relay");
-    await user.type(within(dialog).getByLabelText("Access Key ID"), "TEST-S3-AK-NEW");
-    await user.type(within(dialog).getByLabelText("Secret Access Key"), "TEST-S3-SK-NEW");
+    fireEvent.change(within(dialog).getByLabelText("Access Key ID"), { target: { value: "TEST-S3-AK-NEW" } });
+    fireEvent.change(within(dialog).getByLabelText("Secret Access Key"), { target: { value: "TEST-S3-SK-NEW" } });
     await user.click(within(dialog).getByRole("checkbox"));
     vi.mocked(API.getObjectStorageConnection).mockResolvedValue({
       ...LOCAL_ONLY,
@@ -298,8 +298,8 @@ describe("MediaStorageSection", () => {
     const bucketInput = within(editDialog).getByLabelText("桶名");
     await user.clear(bucketInput);
     await user.type(bucketInput, "next-bucket");
-    await user.type(within(editDialog).getByLabelText("Access Key ID"), "NEW-AK");
-    await user.type(within(editDialog).getByLabelText("Secret Access Key"), "NEW-SK");
+    fireEvent.change(within(editDialog).getByLabelText("Access Key ID"), { target: { value: "NEW-AK" } });
+    fireEvent.change(within(editDialog).getByLabelText("Secret Access Key"), { target: { value: "NEW-SK" } });
     await user.click(within(editDialog).getByRole("button", { name: "保存" }));
 
     const preview = await screen.findByRole("alertdialog");

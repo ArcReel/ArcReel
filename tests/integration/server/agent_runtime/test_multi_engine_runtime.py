@@ -8,7 +8,7 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from lib.agent.session_config import CrossEngineSwitchUnsupportedError, MissingAgentError
 from lib.billing.usage_summary import UsageFilterOptions, build_summary
@@ -52,7 +52,17 @@ async def _make_env(tmp_path: Path, driver: AgentEngineDriver, *, admission_lock
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     factory = async_sessionmaker(engine, expire_on_commit=False)
+    service, queue, data_root = _make_runtime(tmp_path, driver, factory, admission_locks=admission_locks)
+    return engine, factory, service, queue, data_root
 
+
+def _make_runtime(
+    tmp_path: Path,
+    driver: AgentEngineDriver,
+    factory: async_sessionmaker[AsyncSession],
+    *,
+    admission_locks: KeyedLocks | None = None,
+) -> tuple[AssistantService, GenerationQueue, Path]:
     data_root = tmp_path / "data"
     project_dir = data_root / "projects" / "demo"
     project_dir.mkdir(parents=True, exist_ok=True)
@@ -83,7 +93,7 @@ async def _make_env(tmp_path: Path, driver: AgentEngineDriver, *, admission_lock
         held_by_engine=service.session_manager.holds_queued_message,
     )
     service.session_manager.set_wakeup_reconcile_listener(service.wakeup_coordinator.schedule_session_reconcile)
-    return engine, factory, service, queue, data_root
+    return service, queue, data_root
 
 
 async def _wait_idle(service: AssistantService, session_id: str) -> None:

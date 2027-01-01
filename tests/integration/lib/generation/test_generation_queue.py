@@ -326,7 +326,8 @@ class TestGenerationQueue:
             await queue.claim_next_task("image")
             await queue.mark_task_failed(parent_id, "boom")
         else:
-            await queue.cancel_task(parent_id)
+            result = await queue.cancel_task(parent_id)
+            assert [(row["task_id"], row["status"]) for row in result["cancelled"]] == [(parent_id, "cancelled")]
 
         child = await queue.enqueue_task(
             project_name="demo",
@@ -370,13 +371,6 @@ class TestGenerationQueue:
         claimed_again = await queue.claim_next_task(media_type="video")
         assert claimed_again is not None
         assert claimed_again["task_id"] == task["task_id"]
-
-    async def test_cancel_task(self, queue):
-        result = await _enqueue_storyboard(queue)
-
-        cancel_result = await queue.cancel_task(result["task_id"])
-        assert len(cancel_result["cancelled"]) == 1
-        assert cancel_result["cancelled"][0]["status"] == "cancelled"
 
     async def test_cancel_all_queued(self, queue):
         await _enqueue_storyboard(queue)

@@ -643,9 +643,10 @@ async def test_disabled_snapshot_model_blocks_tts_before_paid_synthesis(db_facto
     use_project_manager(monkeypatch, manager)
     generation_context.invalidate_backend_cache()
     try:
-        with capture_http(), pytest.raises(NarrationConfigError) as caught:
+        with capture_http() as router, pytest.raises(NarrationConfigError) as caught:
             await generation_tasks.execute_tts_task("demo", "E1S01", {"text": "旁白"})
         assert caught.value.code == "narration_tts_model_invalid"
+        assert not router.calls
         assert manager.load_project("demo") == original
         assert not (manager.get_project_path("demo") / "audio" / "segment_E1S01.wav").exists()
     finally:

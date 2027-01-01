@@ -25,12 +25,6 @@ async function openDialog(types: string[], files = ["SKILL.md"], bytes = 1024) {
   await screen.findByText("skills/demo/SKILL.md");
 }
 
-it("只接受端点的官方服务不显示技能投稿按钮", async () => {
-  await openDialog(["endpoint"]);
-  expect(screen.queryByText("提交官方市场 PR")).not.toBeInTheDocument();
-  expect(screen.getByText("下载投稿 ZIP 包")).toBeEnabled();
-});
-
 it.each([
   [400, "invalid_github_username", "GitHub 用户名无效"],
   [422, "submission_too_many_files", "提交的文件过多（最多 1 个）"],

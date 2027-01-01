@@ -165,36 +165,39 @@ class BlockingGuard:
         return predicate
 
     def _inspect(self, call: str, allowed_frames: Iterable[tuple[str, Iterable[str]]], frame: FrameType | None) -> None:
+        # 拦截点也覆盖 pytest、事件循环和第三方库本身。先找归属，避免给无业务帧的
+        # 调用逐帧查白名单。异步路径取最近的业务协程，同步回调取最外层业务帧。
+        owner: FrameType | None = None
+        candidate = frame
+        while candidate is not None:
+            if (
+                candidate.f_code.co_filename.startswith(self.scanned_prefixes)
+                and not _is_guard_frame(candidate)
+                and not self._is_tests_frame(candidate)
+            ):
+                owner = candidate
+                if candidate.f_code.co_flags & _ASYNC_CODE_FLAGS:
+                    break
+            candidate = candidate.f_back
+        if owner is None:
+            return
+
+        # 同步业务代码被测试直接驱动时不计。任何层级的放行帧都要生效，包括归属帧之外。
+        synchronous = not owner.f_code.co_flags & _ASYNC_CODE_FLAGS
         frames: list[FrameType] = []
         while frame is not None:
-            filename = frame.f_code.co_filename
-            if _frame_allowed(filename, frame.f_code.co_name, allowed_frames) or _runs_once_per_process(frame):
+            if synchronous and self._is_tests_frame(frame) and not _is_guard_frame(frame):
+                return
+            if _frame_allowed(frame.f_code.co_filename, frame.f_code.co_name, allowed_frames) or _runs_once_per_process(
+                frame
+            ):
                 return
             frames.append(frame)
             frame = frame.f_back
 
-        key: str | None = None
-        outermost_scanned: FrameType | None = None
-        driven_by_tests = False
-        for candidate in frames:
-            filename = candidate.f_code.co_filename
-            if _is_guard_frame(candidate):
-                continue
-            if self._is_tests_frame(candidate):
-                driven_by_tests = True
-                continue
-            if filename.startswith(self.scanned_prefixes):
-                if candidate.f_code.co_flags & _ASYNC_CODE_FLAGS:
-                    key = self._key(candidate)
-                    break
-                outermost_scanned = candidate
-        if key is None:
-            # （测试直接调同步 lib 代码），不计；否则是事件循环直接回调的同步函数，取最外层。
-            if outermost_scanned is None or driven_by_tests:
-                return
-            key = self._key(outermost_scanned)
-
-        self.pending.append(Violation(key, call, threading.current_thread().name, self._stack_preview(frames)))
+        self.pending.append(
+            Violation(self._key(owner), call, threading.current_thread().name, self._stack_preview(frames))
+        )
 
     def _stack_preview(self, frames: list[FrameType]) -> tuple[str, ...]:
         """由内向外的栈预览：拦截点到第一个仓库帧之间最内层的非仓库帧，接着是仓库帧。"""

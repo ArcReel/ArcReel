@@ -355,18 +355,16 @@ class TestShotVideoUpload:
         info = vm.get_versions("videos", "E1S01")
         assert info["versions"][0]["source"] == "manual_upload"
 
-    def test_bad_extension_rejected(self, tmp_path, monkeypatch):
+    def test_unsupported_video_extensions_are_rejected(self, tmp_path, monkeypatch):
         client, _ = _client(monkeypatch, tmp_path)
+        # WebM cannot be stored as a canonical MP4 usable in Safari or Jianying.
         with client:
-            resp = _upload(client, "video", "clip.avi", b"\x00" * 16)
-            assert resp.status_code == 400
-
-    def test_webm_rejected(self, tmp_path, monkeypatch):
-        """webm 明确不收：字节按 canonical .mp4 存储，VP8/VP9 在 Safari/剪映侧不可解码"""
-        client, _ = _client(monkeypatch, tmp_path)
-        with client:
-            resp = _upload(client, "video", "clip.webm", b"\x00" * 16)
-            assert resp.status_code == 400
+            for ext in (".avi", ".webm"):
+                response = _upload(client, "video", "clip" + ext, b"\x00" * 16)
+                assert response.status_code == 400, response.text
+                assert response.json()["detail"] == zh_errors.MESSAGES["unsupported_video_type"].format(
+                    ext=ext, allowed=".mp4, .mov, .m4v"
+                )
 
     def test_oversized_upload_413(self, tmp_path, monkeypatch):
         client, _ = _client(monkeypatch, tmp_path)
@@ -384,10 +382,20 @@ class TestSaveUploadedVideoStream:
         assert not target.exists()
         assert list(target.parent.iterdir()) == []
 
-    def test_writes_via_tmp_then_replace(self, tmp_path, monkeypatch):
+    async def test_concurrent_uploads_stage_independently_and_save_replaces_atomically(self, tmp_path, monkeypatch):
         target = tmp_path / "videos" / "scene_X.mp4"
         target.parent.mkdir()
         target.write_bytes(b"old")
+        first, second = await asyncio.gather(
+            upload_finalize.stage_uploaded_video_stream(BytesIO(b"first"), target, max_bytes=16),
+            upload_finalize.stage_uploaded_video_stream(BytesIO(b"second"), target, max_bytes=16),
+        )
+        assert first != second
+        assert first.read_bytes() == b"first"
+        assert second.read_bytes() == b"second"
+        assert target.read_bytes() == b"old"
+        assert set(target.parent.iterdir()) == {target, first, second}
+
         replace = Path.replace
         replacements = []
 
@@ -397,15 +405,10 @@ class TestSaveUploadedVideoStream:
             return replace(source, destination)
 
         monkeypatch.setattr(Path, "replace", observe_replace)
-        asyncio.run(upload_finalize.save_uploaded_video_stream(BytesIO(b"abc"), target, max_bytes=16))
+        await upload_finalize.save_uploaded_video_stream(BytesIO(b"abc"), target, max_bytes=16)
         assert replacements == [(target.parent, b"abc", b"old")]
         assert target.read_bytes() == b"abc"
-        assert list(target.parent.iterdir()) == [target]
-
-    def test_tmp_paths_unique_per_call(self, tmp_path):
-        """tmp 文件名每次调用唯一：并发上传同一目标不会交错写同一个 tmp 文件。"""
-        target = tmp_path / "videos" / "scene_X.mp4"
-        assert upload_finalize._upload_tmp_path(target) != upload_finalize._upload_tmp_path(target)
+        assert set(target.parent.iterdir()) == {target, first, second}
 
 
 def _seed_reference_project(tmp_path) -> ProjectManager:

@@ -1,10 +1,10 @@
-"""Tests for GenerationRequest draft/video_upgrades validation, mixed batch preflight, and MCP risk declarations."""
+"""Tests for GenerationRequest draft/video_upgrades validation and mixed batch preflight."""
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import ValidationError
@@ -20,10 +20,9 @@ from lib.artifacts.video_draft import (
     format_iso_utc,
 )
 from lib.project.project_manager import ProjectManager
-from server.agent_toolset.declaration import ToolRisk
-from server.agent_toolset.media_generation import ESTIMATE_GENERATION, SUBMIT_GENERATION
 from server.services.admission.cost_estimation import VideoRequestQuote
 from server.services.currency.shot_currency import episode_shot_status
+from server.services.media import video_upgrades
 from server.services.media.generation import GenerationRequest, estimate_generation, submit_generation
 from server.services.runtime import CallerContext, ProjectScope, ToolRequest
 
@@ -108,9 +107,6 @@ def test_generation_request_draft_and_video_upgrades_validation() -> None:
     with pytest.raises(ValidationError):
         GenerationRequest.model_validate({"target": "videos", "episode_id": 1, "source_versions": {"E1S01": 1}})
 
-    assert ESTIMATE_GENERATION.risk is ToolRisk.READ_ONLY
-    assert SUBMIT_GENERATION.risk is ToolRisk.GENERATE
-
 
 def test_episode_shot_status_exposes_draft_role_and_status(tmp_path: Path) -> None:
     pm = _make_project(tmp_path)
@@ -127,7 +123,7 @@ def test_episode_shot_status_exposes_draft_role_and_status(tmp_path: Path) -> No
 
 
 @pytest.mark.asyncio
-async def test_video_upgrades_mixed_batch_estimate_and_submit(tmp_path: Path) -> None:
+async def test_video_upgrades_mixed_batch_estimate_and_submit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pm = _make_project(tmp_path)
     binding = DraftUpgradeBinding(
         provider_id="kling",
@@ -151,89 +147,74 @@ async def test_video_upgrades_mixed_batch_estimate_and_submit(tmp_path: Path) ->
         assert isinstance(outcome.value, dict)
         return outcome.value
 
-    with (
-        patch("server.services.media.video_upgrades.resolve_draft_binding_for_ref", AsyncMock(return_value=binding)),
-        patch(
-            "server.services.media.video_upgrades.quote_video_upgrade",
-            AsyncMock(
-                return_value=VideoRequestQuote(
-                    amount=7.5,
-                    currency="CNY",
-                    provider_id="kling",
-                    model_id="kling-4.5-preview",
-                    request_duration_seconds=5,
-                )
-            ),
-        ),
-    ):
-        batch = await estimate()
-        assert [t["unit_id"] for t in batch["targets"]] == ["E1S01"]
-        assert batch["estimated_cost"] == {"CNY": 7.5}
-        assert batch["unpriced_count"] == 0
-        skipped_by_unit = {s["unit_id"]: s["reason"] for s in batch["skipped"]}
-        assert skipped_by_unit == {
-            "E1S02": "draft_expired",
-            "E1S03": "already_final",
-            "E1S04": "no_video",
-        }
+    monkeypatch.setattr(video_upgrades, "resolve_draft_binding_for_ref", AsyncMock(return_value=binding))
+    quote = AsyncMock(
+        return_value=VideoRequestQuote(
+            amount=7.5,
+            currency="CNY",
+            provider_id="kling",
+            model_id="kling-4.5-preview",
+            request_duration_seconds=5,
+        )
+    )
+    monkeypatch.setattr(video_upgrades, "quote_video_upgrade", quote)
 
-        source = {"unit_ids": ["E1S03"], "source_versions": {"E1S03": 1}}
-        reused = await estimate(**source)
-        assert reused["targets"] == []
-        assert reused["skipped"] == [{"unit_id": "E1S03", "reason": "already_upgraded"}]
+    batch = await estimate()
+    assert [t["unit_id"] for t in batch["targets"]] == ["E1S01"]
+    assert batch["estimated_cost"] == {"CNY": 7.5}
+    assert batch["unpriced_count"] == 0
+    skipped_by_unit = {s["unit_id"]: s["reason"] for s in batch["skipped"]}
+    assert skipped_by_unit == {
+        "E1S02": "draft_expired",
+        "E1S03": "already_final",
+        "E1S04": "no_video",
+    }
 
-        forced = await estimate(**source, force=True)
-        assert [t["unit_id"] for t in forced["targets"]] == ["E1S03"]
-        assert forced["targets"][0]["kind"] == "redo"
+    source = {"unit_ids": ["E1S03"], "source_versions": {"E1S03": 1}}
+    reused = await estimate(**source)
+    assert reused["targets"] == []
+    assert reused["skipped"] == [{"unit_id": "E1S03", "reason": "already_upgraded"}]
 
-    # Unpriced quote keeps unpriced_count=1 and estimated_cost=None (never 0)
-    with (
-        patch("server.services.media.video_upgrades.resolve_draft_binding_for_ref", AsyncMock(return_value=binding)),
-        patch(
-            "server.services.media.video_upgrades.quote_video_upgrade",
-            AsyncMock(
-                return_value=VideoRequestQuote(
-                    amount=None,
-                    currency=None,
-                    provider_id="kling",
-                    model_id="kling-4.5-preview",
-                    request_duration_seconds=5,
-                    unpriced_reason="missing_rate",
-                )
-            ),
-        ),
-    ):
-        unpriced = await estimate(unit_ids=["E1S01"])
-        assert unpriced["estimated_cost"] is None
-        assert unpriced["unpriced_count"] == 1
+    forced = await estimate(**source, force=True)
+    assert [t["unit_id"] for t in forced["targets"]] == ["E1S03"]
+    assert forced["targets"][0]["kind"] == "redo"
+
+    quote.return_value = VideoRequestQuote(
+        amount=None,
+        currency=None,
+        provider_id="kling",
+        model_id="kling-4.5-preview",
+        request_duration_seconds=5,
+        unpriced_reason="missing_rate",
+    )
+    unpriced = await estimate(unit_ids=["E1S01"])
+    assert unpriced["estimated_cost"] is None
+    assert unpriced["unpriced_count"] == 1
 
     # Submit forwards exact draft_upgrade TaskSpec into submit_media_generation
     fake_batch = SimpleNamespace(batch_id="batch-up-1")
     submit_mock = AsyncMock(return_value=SimpleNamespace(batch=fake_batch, successes=None, failures=None))
-    with (
-        patch("server.services.media.video_upgrades.resolve_draft_binding_for_ref", AsyncMock(return_value=binding)),
-        patch("server.services.media.video_upgrades.quote_video_upgrade", AsyncMock(return_value=None)),
-        patch("server.services.media.video_upgrades.submit_media_generation", submit_mock),
-    ):
-        submitted = await submit_generation(
-            ToolRequest(
-                GenerationRequest.model_validate({"target": "video_upgrades", "episode_id": 1, "unit_ids": ["E1S01"]})
-            ),
-            scope,
-            caller,
-            fake_services,
-        )
-        assert submitted.problem is None
-        assert submit_mock.await_count == 1
-        kwargs = submit_mock.await_args.kwargs
-        assert kwargs["operation"] == "upgrade_video_drafts"
-        assert len(kwargs["specs"]) == 1
-        spec = kwargs["specs"][0]
-        assert spec.task_type == "video"
-        assert spec.resource_id == "E1S01"
-        assert spec.payload["video_operation"] == "draft_upgrade"
-        assert spec.payload["source_version"] == 1
-        assert spec.payload["target_resolution"] == "1080p"
+    quote.return_value = None
+    monkeypatch.setattr(video_upgrades, "submit_media_generation", submit_mock)
+    submitted = await submit_generation(
+        ToolRequest(
+            GenerationRequest.model_validate({"target": "video_upgrades", "episode_id": 1, "unit_ids": ["E1S01"]})
+        ),
+        scope,
+        caller,
+        fake_services,
+    )
+    assert submitted.problem is None
+    assert submit_mock.await_count == 1
+    kwargs = submit_mock.await_args.kwargs
+    assert kwargs["operation"] == "upgrade_video_drafts"
+    assert len(kwargs["specs"]) == 1
+    spec = kwargs["specs"][0]
+    assert spec.task_type == "video"
+    assert spec.resource_id == "E1S01"
+    assert spec.payload["video_operation"] == "draft_upgrade"
+    assert spec.payload["source_version"] == 1
+    assert spec.payload["target_resolution"] == "1080p"
 
 
 def test_reference_video_enqueue_payload_preserves_draft_upgrade_fields() -> None:

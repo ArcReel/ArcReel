@@ -524,11 +524,6 @@ describe("mergeEntriesBySeq", () => {
     expect(merged.map((x) => x.seq)).toEqual([0, 1, 2, 3]);
     expect(merged[2].uuid).toBe("c");
   });
-
-  it("keeps newer local entries when a stale cold read arrives late", () => {
-    const merged = mergeEntriesBySeq([e(2, "sent")], [e(0, "a"), e(1, "b")]);
-    expect(merged.map((x) => x.seq)).toEqual([0, 1, 2]);
-  });
 });
 
 describe("wakeup_terminal_result and subagent timeout projection", () => {

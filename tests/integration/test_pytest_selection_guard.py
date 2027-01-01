@@ -25,13 +25,33 @@ _USAGE_ERROR_EXIT = 4
 
 
 def _run_pytest(*args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    # 子进程只加载根配置声明与普通、xdist 两种选择模式需要的插件。
+    child_env = os.environ.copy()
+    child_env.update(env or {})
+    child_env.pop("PYTEST_ADDOPTS", None)
+    child_env.pop("PYTEST_PLUGINS", None)
     return subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *args],
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "--disable-plugin-autoload",
+            "-p",
+            "pytest_asyncio.plugin",
+            "-p",
+            "pytest_timeout",
+            "-p",
+            "xdist.plugin",
+            "-p",
+            "no:cacheprovider",
+            *args,
+        ],
         cwd=_REPO_ROOT,
         capture_output=True,
         text=True,
         check=False,
-        env=None if env is None else {**os.environ, **env},
+        env=child_env,
     )
 
 
@@ -39,6 +59,7 @@ def test_pyargs_existing_module_is_collected():
     completed = _run_pytest("--pyargs", _EXISTING_MODULE, "--collect-only")
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert f"{_EXISTING}::test_video_backend_contract_first_import_stays_light" in completed.stdout.splitlines()
 
 
 def _assert_rejected(completed: subprocess.CompletedProcess[str], selector: str) -> None:

@@ -206,9 +206,13 @@ describe("openSseStream", () => {
       await flushStream();
       fake.latest.fail();
       await flushStream();
+      expect(failures).toHaveBeenCalledTimes(1);
       expect((failures.mock.calls[0][0] as SseStreamError).message).toBe("Event stream interrupted");
-      await vi.advanceTimersByTimeAsync(1000);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(fake.connections).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
       await flushStream();
+      expect(fake.connections).toHaveLength(2);
       fake.latest.end();
       await flushStream();
       expect((failures.mock.calls[1][0] as SseStreamError).message).toBe("Event stream ended");
@@ -216,21 +220,6 @@ describe("openSseStream", () => {
     } finally {
       await i18n.changeLanguage("zh");
     }
-  });
-
-  it("retries after a transport failure", async () => {
-    const fake = stubSseFetch();
-    const onError = vi.fn();
-    const handle = openSseStream({ url: "/api/v1/stream", onMessage: () => {}, onError });
-    await flushStream();
-    fake.latest.fail();
-    await flushStream();
-
-    expect(onError).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(1000);
-    await flushStream();
-    expect(fake.connections).toHaveLength(2);
-    handle.close();
   });
 
   it("close aborts the in-flight connection and cancels a pending reconnect", async () => {

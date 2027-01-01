@@ -14,7 +14,6 @@ from lib.references.reference_compression import (
     DEFAULT_SINGLE_MAX_BYTES,
     DEFAULT_TOTAL_MAX_BYTES,
     LADDER_STEPS,
-    CompressedRef,
     PayloadLimits,
     ReferencePayloadFloorError,
     ReferenceSpec,
@@ -26,19 +25,14 @@ from lib.references.reference_compression import (
 from tests.fakes import use_private_tempdir
 
 
-def _noise_jpeg_bytes(w: int, h: int) -> bytes:
-    """高熵噪声图（压缩体积随分辨率变化），存为 JPEG。"""
-    img = Image.effect_noise((w, h), 80).convert("RGB")
-    buf = BytesIO()
-    img.save(buf, format="JPEG", quality=95)
-    return buf.getvalue()
+@pytest.fixture(scope="module")
+def wide_jpeg() -> bytes:
+    return _solid_jpeg_bytes(3000, 96)
 
 
-def _noise_png_bytes(w: int, h: int) -> bytes:
-    img = Image.effect_noise((w, h), 80).convert("RGB")
-    buf = BytesIO()
-    img.save(buf, format="PNG")
-    return buf.getvalue()
+@pytest.fixture(scope="module")
+def budget_jpeg() -> bytes:
+    return _solid_jpeg_bytes(2048, 96)
 
 
 def _solid_jpeg_bytes(w: int, h: int, color=(200, 100, 50)) -> bytes:
@@ -72,15 +66,15 @@ def test_default_constants_match_service():
     assert DEFAULT_SINGLE_MAX_BYTES == service.DEFAULT_REFERENCE_SINGLE_MAX_BYTES
 
 
-def test_array_step0_scales_to_2048():
-    raw = _noise_jpeg_bytes(3000, 3000)
+def test_array_step0_scales_to_2048(wide_jpeg: bytes):
+    raw = wide_jpeg
     out = compress_single_at_step(raw, RefRole.ARRAY, 0, single_max_bytes=DEFAULT_SINGLE_MAX_BYTES)
     assert max(_dims(out)) == 2048
     assert _fmt(out) == "JPEG"
 
 
-def test_array_floor_step_scales_to_1024():
-    raw = _noise_jpeg_bytes(3000, 3000)
+def test_array_floor_step_scales_to_1024(wide_jpeg: bytes):
+    raw = wide_jpeg
     out = compress_single_at_step(raw, RefRole.ARRAY, LADDER_STEPS, single_max_bytes=DEFAULT_SINGLE_MAX_BYTES)
     assert max(_dims(out)) == 1024
 
@@ -98,9 +92,9 @@ def test_array_step0_png_is_reencoded():
 
 
 def test_frame_never_resizes_even_above_2048():
-    raw = _noise_png_bytes(3000, 2000)
-    out = compress_single_at_step(raw, RefRole.FRAME, 0, single_max_bytes=DEFAULT_SINGLE_MAX_BYTES)
-    assert _dims(out) == (3000, 2000)
+    raw = _solid_png_bytes(3000, 96)
+    out = compress_single_at_step(raw, RefRole.FRAME, 0, single_max_bytes=len(raw) - 1)
+    assert _dims(out) == (3000, 96)
     assert _fmt(out) == "JPEG"
 
 
@@ -116,14 +110,6 @@ def test_frame_small_heavy_format_passthrough():
     assert out is raw
 
 
-def test_frame_over_single_budget_reencoded_no_resize():
-    raw = _solid_jpeg_bytes(2048, 2048)
-    out = compress_single_at_step(raw, RefRole.FRAME, 0, single_max_bytes=len(raw) - 1)
-    assert out != raw
-    assert _fmt(out) == "JPEG"
-    assert _dims(out) == (2048, 2048)
-
-
 def test_ladder_fits_at_step0():
     raws = [_solid_jpeg_bytes(512, 512)]
     landed, out = select_ladder_step(raws, [RefRole.ARRAY], PayloadLimits(), start_step=0)
@@ -131,51 +117,38 @@ def test_ladder_fits_at_step0():
     assert len(out) == 1
 
 
-def test_ladder_downgrades_when_over_total():
-    raw = _noise_jpeg_bytes(2048, 2048)
-    size0 = len(compress_single_at_step(raw, RefRole.ARRAY, 0, single_max_bytes=DEFAULT_SINGLE_MAX_BYTES))
-    limits = PayloadLimits(total_max_bytes=size0 - 1, single_max_bytes=DEFAULT_SINGLE_MAX_BYTES)
-    landed, out = select_ladder_step([raw], [RefRole.ARRAY], limits, start_step=0)
+def test_ladder_downgrades_when_over_total(budget_jpeg: bytes):
+    other = _solid_jpeg_bytes(2048, 96, color=(50, 100, 200))
+    limits = PayloadLimits(total_max_bytes=len(budget_jpeg) + len(other) - 1, single_max_bytes=DEFAULT_SINGLE_MAX_BYTES)
+    landed, out = select_ladder_step([budget_jpeg, other], [RefRole.ARRAY, RefRole.ARRAY], limits, start_step=0)
     assert landed >= 1
-    [compressed] = out
-    assert len(compressed) <= limits.total_max_bytes
-    with Image.open(BytesIO(compressed)) as image:
-        image.load()
-        assert image.format == "JPEG"
+    assert len(out) == 2
+    assert sum(len(b) for b in out) <= limits.total_max_bytes
+    for compressed in out:
+        with Image.open(BytesIO(compressed)) as image:
+            image.load()
+            assert image.format == "JPEG"
 
 
-def test_ladder_floor_still_over_raises():
-    raw = _noise_jpeg_bytes(2048, 2048)
-    limits = PayloadLimits(total_max_bytes=1, single_max_bytes=1)
-    with pytest.raises(ReferencePayloadFloorError):
-        select_ladder_step([raw], [RefRole.ARRAY], limits, start_step=0)
-
-
-def test_ladder_floor_error_has_code():
-    err = ReferencePayloadFloorError()
-    assert err.code == "ref_payload_floor_exceeded"
-    assert err.params == {}
-
-
-def test_ladder_single_over_budget_raises_floor():
-    raw = _noise_jpeg_bytes(2048, 2048)
+def test_ladder_single_over_budget_raises_floor(budget_jpeg: bytes):
     limits = PayloadLimits(total_max_bytes=DEFAULT_TOTAL_MAX_BYTES, single_max_bytes=1)
-    with pytest.raises(ReferencePayloadFloorError):
-        select_ladder_step([raw], [RefRole.ARRAY], limits, start_step=0)
+    with pytest.raises(ReferencePayloadFloorError) as caught:
+        select_ladder_step([budget_jpeg], [RefRole.ARRAY], limits, start_step=0)
+    assert caught.value.code == "ref_payload_floor_exceeded"
+    assert caught.value.params == {}
 
 
-def test_ladder_frame_over_single_does_not_floor():
-    raw = _noise_jpeg_bytes(2048, 2048)
-    single = len(raw) - 1
-    limits = PayloadLimits(total_max_bytes=DEFAULT_TOTAL_MAX_BYTES, single_max_bytes=single)
-    landed, out = select_ladder_step([raw], [RefRole.FRAME], limits, start_step=0)
+def test_ladder_frame_over_single_does_not_floor(budget_jpeg: bytes):
+    limits = PayloadLimits(total_max_bytes=DEFAULT_TOTAL_MAX_BYTES, single_max_bytes=1)
+    landed, out = select_ladder_step([budget_jpeg], [RefRole.FRAME], limits, start_step=0)
     assert landed == 0
     assert len(out) == 1
-    assert _dims(out[0]) == (2048, 2048)
+    assert len(out[0]) > limits.single_max_bytes
+    assert _dims(out[0]) == (2048, 96)
 
 
-def test_ladder_frame_over_total_still_floors():
-    raw = _noise_jpeg_bytes(2048, 2048)
+def test_ladder_frame_over_total_still_floors(budget_jpeg: bytes):
+    raw = budget_jpeg
     limits = PayloadLimits(total_max_bytes=1, single_max_bytes=DEFAULT_SINGLE_MAX_BYTES)
     with pytest.raises(ReferencePayloadFloorError):
         select_ladder_step([raw], [RefRole.FRAME], limits, start_step=0)
@@ -199,32 +172,21 @@ def _write(tmp_path: Path, name: str, data: bytes) -> Path:
     return p
 
 
-def test_payload_writes_and_cleans_tempfiles(tmp_path: Path):
-    a = _write(tmp_path, "a.png", _solid_png_bytes(800, 600))
-    b = _write(tmp_path, "b.png", _solid_png_bytes(800, 600))
-    specs = [
-        ReferenceSpec(source=a, role=RefRole.ARRAY),
-        ReferenceSpec(source=b, role=RefRole.ARRAY),
-    ]
-    written: list[Path] = []
+def test_payload_writes_and_cleans_ordered_copies(tmp_path: Path):
+    names = ["张三", "b", "c"]
+    source_bytes = _solid_png_bytes(800, 600)
+    originals = [_write(tmp_path, f"{name}.png", source_bytes) for name in names]
+    specs = [ReferenceSpec(source=source, role=RefRole.ARRAY) for source in originals]
+
     with compressed_reference_payload(specs, limits=PayloadLimits()) as (landed, refs):
         assert landed == 0
-        assert [r.role for r in refs] == [RefRole.ARRAY, RefRole.ARRAY]
-        assert all(isinstance(r, CompressedRef) for r in refs)
-        for r in refs:
-            assert r.path.exists()
-            written.append(r.path)
-    for p in written:
-        assert not p.exists()
-    assert a.exists()
-    assert b.exists()
+        assert [ref.role for ref in refs] == [RefRole.ARRAY] * len(names)
+        copies = [ref.path for ref in refs]
+        assert [copy.name for copy in copies] == [f"{name}.jpg" for name in names]
+        assert all(copy not in originals and copy.is_file() for copy in copies)
 
-
-def test_payload_preserves_order_and_count(tmp_path: Path):
-    paths = [_write(tmp_path, f"r{i}.png", _solid_png_bytes(400, 400)) for i in range(5)]
-    specs = [ReferenceSpec(source=p, role=RefRole.ARRAY) for p in paths]
-    with compressed_reference_payload(specs, limits=PayloadLimits()) as (_landed, refs):
-        assert [r.path.stem for r in refs] == [f"r{i}" for i in range(5)]
+    assert all(not copy.exists() for copy in copies)
+    assert [source.read_bytes() for source in originals] == [source_bytes] * len(names)
 
 
 def test_payload_empty_noop():
@@ -265,10 +227,10 @@ def test_payload_passthrough_excluded_from_budget(tmp_path: Path):
         assert refs[0].path == missing
 
 
-def test_payload_tempfiles_cleaned_on_floor_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_payload_tempfiles_cleaned_on_floor_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, budget_jpeg: bytes):
     # 临时根指向本用例私有目录：进程共享的系统 tempdir 会被并行用例/其他 worktree 写入 refcomp-*。
     temp_root = use_private_tempdir(monkeypatch, tmp_path / "tmp")
-    real = _write(tmp_path, "big.jpg", _noise_jpeg_bytes(2048, 2048))
+    real = _write(tmp_path, "big.jpg", budget_jpeg)
     specs = [ReferenceSpec(source=real, role=RefRole.ARRAY)]
     with (
         pytest.raises(ReferencePayloadFloorError),
@@ -279,14 +241,6 @@ def test_payload_tempfiles_cleaned_on_floor_error(tmp_path: Path, monkeypatch: p
     ):
         pass
     assert list(temp_root.glob("refcomp-*")) == []
-
-
-def test_payload_reencoded_tempfile_preserves_source_stem(tmp_path: Path):
-    src = _write(tmp_path, "张三.png", _solid_png_bytes(800, 600))
-    specs = [ReferenceSpec(source=src, role=RefRole.ARRAY)]
-    with compressed_reference_payload(specs, limits=PayloadLimits()) as (_landed, refs):
-        assert refs[0].path.stem == "张三"
-        assert refs[0].path.suffix == ".jpg"
 
 
 def test_payload_passthrough_uses_original_path_not_copy(tmp_path: Path):

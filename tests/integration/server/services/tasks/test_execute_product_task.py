@@ -48,7 +48,7 @@ class TestGenerationTasks:
         assert fake_generator.image_calls == []
         assert pm.load_project("demo")["products"]["保温杯"]["product_sheet"] == ""
 
-    async def test_product_references_are_clamped_to_the_provider_limit(self, tmp_path, monkeypatch):
+    async def test_excess_product_references_are_rejected_before_submission(self, tmp_path, monkeypatch):
         pm, project_path = seed_real_task_project(tmp_path)
         (project_path / "products" / "refs" / "保温杯_2.jpg").write_bytes(b"jpg2")
         mutate_project_json(
@@ -65,5 +65,6 @@ class TestGenerationTasks:
         with pytest.raises(ImageCapabilityError) as exc:
             await generation_tasks.execute_asset_sheet_task("product", "demo", "保温杯", {})
         assert exc.value.code == "image_reference_images_exceeded"
+        assert exc.value.params["limit"] == 1
         assert exc.value.params["count"] == 2
         assert not fake_generator.image_calls

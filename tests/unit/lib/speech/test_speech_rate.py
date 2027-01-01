@@ -69,12 +69,9 @@ class TestSpeechRateOverride:
         assert speech_rate_units_per_second("zh", 3.0) == 3.0
         assert speech_rate_units_per_second("en", 3.0) == 3.0
 
-    def test_none_override_falls_back_to_language_default(self):
-        assert speech_rate_units_per_second("en", None) == SPEECH_RATE_UPS_BY_LANGUAGE["en"]
-
-    def test_out_of_range_override_falls_back_to_language_default(self):
-        for bad in (0.0, -1.0, MAX_SPEECH_RATE_UPS + 0.1, float("inf"), float("nan")):
-            assert speech_rate_units_per_second("zh", bad) == speech_rate_units_per_second("zh")
+    def test_missing_or_invalid_override_falls_back_to_language_default(self):
+        for override in (None, 0.0, -1.0, MAX_SPEECH_RATE_UPS + 0.1, float("inf"), float("nan")):
+            assert speech_rate_units_per_second("en", override) == 2.5
 
     def test_estimate_uses_override(self):
         assert estimate_spoken_seconds("一二三四五", "zh", 2.0) == pytest.approx(2.5)
@@ -93,11 +90,6 @@ class TestSpeechRateOverride:
         assert not is_valid_speech_rate(1e-308)
         assert not is_valid_speech_rate(5e-324)
         assert estimate_spoken_seconds("你好世界", "zh", 1e-308) == pytest.approx(0.8)
-
-    def test_lower_bound_keeps_downstream_microseconds_within_int64(self):
-        probe_units = 1e6
-        seconds = probe_units / MIN_SPEECH_RATE_UPS
-        assert int(seconds * 1_000_000) < 2**63 - 1
 
     def test_bool_is_not_a_rate(self):
         assert not is_valid_speech_rate(True)

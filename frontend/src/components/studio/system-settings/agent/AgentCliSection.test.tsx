@@ -158,6 +158,7 @@ it("finishes the remount probe without rolling back a faster job poll", async ()
 });
 
 it("resumes polling after remount and refreshes the version after publication", async () => {
+  vi.useFakeTimers();
   const job = { action: "update", id: "two", phase: "verify", error: null } as const;
   const current = engine("codex", { can_install: true, installed: true, job, version: "1.0", checked_at: new Date().toISOString() });
   const completed = { ...job, phase: "completed" } as const;
@@ -166,10 +167,12 @@ it("resumes polling after remount and refreshes the version after publication", 
     .mockResolvedValue({ engines: [{ ...current, version: "2.0", job: completed }] });
   vi.spyOn(API, "getAgentCliJob").mockResolvedValue(completed);
   const first = render(<AgentCliSection />);
-  expect(await screen.findByText("正在验证")).toBeVisible();
+  await act(async () => {});
+  expect(screen.getByText("正在验证")).toBeVisible();
   first.unmount();
   render(<><StudioToastOverlay /><AgentCliSection /></>);
-  expect(await screen.findByText("2.0", {}, { timeout: 3000 })).toBeVisible();
+  await act(async () => vi.advanceTimersByTimeAsync(800));
+  expect(screen.getByText("2.0")).toBeVisible();
   expect(screen.queryByRole("button", { name: "更新" })).not.toBeInTheDocument();
   expect(screen.getByText("codex 已更新")).toBeVisible();
 });
@@ -184,16 +187,6 @@ it("explains timeouts and permits an update retry", async () => {
   fireEvent.click(screen.getByRole("button", { name: "重试" }));
   expect(await screen.findByText("正在安装")).toBeVisible();
   expect(retry).toHaveBeenCalledWith("acp", "update");
-});
-
-it("shows Harness configuration without fetching or rendering obsolete runtime limits", async () => {
-  vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [engine("codex")] });
-  const config = vi.spyOn(API, "getSystemConfig");
-  render(<AgentCliSection />);
-  expect(await screen.findByText("codex")).toBeVisible();
-  expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
-  expect(screen.queryByText("运行设置")).not.toBeInTheDocument();
-  expect(config).not.toHaveBeenCalled();
 });
 
 it("checks upstream on demand and only offers an update when a newer version exists", async () => {
@@ -252,7 +245,6 @@ it("keeps the auxiliary model card separate from the last Harness", async () => 
   const list = screen.getByRole("region", { name: "Harness 状态" });
   expect(await within(list).findByRole("article", { name: "Pi" })).toBeVisible();
   const auxiliary = screen.getByRole("region", { name: "辅助文本模型" });
-  expect(list.parentElement).toHaveClass("flex", "flex-col", "gap-6");
   expect(list.nextElementSibling).toBe(auxiliary);
   expect(within(auxiliary).getByRole("link")).toHaveAttribute("href", "/app/settings?section=default-models");
 });

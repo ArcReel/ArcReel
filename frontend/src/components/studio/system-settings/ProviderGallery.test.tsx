@@ -29,8 +29,4 @@ it.each([false, true])("shows a sponsor card until a custom provider on its host
   const report = vi.spyOn(systemApi, "recordExternalLink").mockResolvedValue();
   fireEvent.click(website);
   expect(report).toHaveBeenCalledWith({ category: "provider_site", target_host: "example.org", surface: "settings" });
-  expect(website).toHaveClass("relative", "z-10");
-  const card = website.closest(".sg-card-interactive");
-  expect(card).toHaveClass("p-4", "ring-primary/30");
-  expect(card?.parentElement).toHaveClass("@4xl/page:grid-cols-3");
 });

@@ -143,21 +143,23 @@ class TestUsageRecordsList:
         assert second["total"] == 6
         assert second["next_cursor"] is None
 
-    @pytest.mark.parametrize("cursor", ["not-base64!!", "e30"])
-    def test_undecodable_cursor_rejected(self, records_client, cursor):
-        assert records_client.get(f"/api/v1/usage/records?cursor={cursor}").status_code == 422
+    def test_invalid_cursors_are_rejected(self, records_client):
+        payloads = {
+            "missing-fields": {},
+            "utc-underflow": {"started_at": "0001-01-01T00:00:00+14:00", "id": 1},
+            "out-of-range-id": {"started_at": BASE_TIME.isoformat(), "id": 10**100},
+        }
+        cursors = {
+            "bad-base64": "not-base64!!",
+            **{
+                case: base64.urlsafe_b64encode(json.dumps(payload).encode()).decode()
+                for case, payload in payloads.items()
+            },
+        }
 
-    def test_cursor_instant_overflowing_utc_rejected(self, records_client):
-        """游标里的时刻带极端偏移、换算 UTC 越界时同样 422，不让它溢出成 500。"""
-        cursor = base64.urlsafe_b64encode(
-            json.dumps({"started_at": "0001-01-01T00:00:00+14:00", "id": 1}).encode()
-        ).decode()
-
-        assert records_client.get(f"/api/v1/usage/records?cursor={cursor}").status_code == 422
-
-    def test_out_of_range_cursor_id_rejected(self, records_client):
-        cursor = base64.urlsafe_b64encode(
-            json.dumps({"started_at": BASE_TIME.isoformat(), "id": 10**100}).encode()
-        ).decode()
-
-        assert records_client.get(f"/api/v1/usage/records?cursor={cursor}").status_code == 422
+        for case, cursor in cursors.items():
+            response = records_client.get(
+                "/api/v1/usage/records", params={"cursor": cursor}, headers={"Accept-Language": "zh"}
+            )
+            assert response.status_code == 422, (case, response.text)
+            assert response.json()["detail"] == "分页游标无效，请回到第一页重新翻阅", case

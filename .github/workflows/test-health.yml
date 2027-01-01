@@ -1,0 +1,52 @@
+name: Monthly test health
+
+on:
+  schedule:
+    - cron: "25 6 1 * *"
+  workflow_dispatch:
+    inputs:
+      month:
+        description: "UTC month (YYYY-MM). Defaults to the previous month."
+        type: string
+        required: false
+      through:
+        description: "Report 30 days through this UTC date (YYYY-MM-DD). Leave month blank."
+        type: string
+        required: false
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: monthly-test-health
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Summarize PR test health
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT_MONTH: ${{ inputs.month }}
+          REPORT_THROUGH: ${{ inputs.through }}
+        run: |
+          args=()
+          if [[ -n "$REPORT_MONTH" ]]; then
+            args+=(--month "$REPORT_MONTH")
+          fi
+          if [[ -n "$REPORT_THROUGH" ]]; then
+            args+=(--through "$REPORT_THROUGH")
+          fi
+          python3.12 scripts/ci_test_health.py "${args[@]}" > test-health.md
+          cat test-health.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-health-report
+          path: test-health.md
+          retention-days: 90

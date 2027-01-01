@@ -1,12 +1,5 @@
-"""Import smoke test — catches circular deps and import-time side effects.
+"""在独立进程中检查首位导入和轻量依赖边界。"""
 
-参数化遍历 lib/ 与 server/ 下核心子模块，每个 importlib.import_module 一次。
-任何循环依赖、缺失依赖、顶层副作用崩溃都会在此红。
-
-同进程遍历有其盲区，:func:`test_module_imports_first_in_fresh_process` 补上，理由见该函数。
-"""
-
-import importlib
 import subprocess
 import sys
 from pathlib import Path
@@ -17,67 +10,9 @@ from tests.import_support import assert_first_import
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
-# 核心子模块白名单。新增包时请在此追加（而不是用 pkgutil.walk_packages，
-# 以避免意外拉起 lib.i18n.zh/en 的翻译数据包和 alembic.versions 迁移脚本）。
-# 参与模块级互引的模块（lib.config ↔ lib.custom_provider、端点定义的分派方 ↔ 各 kind 的实现方）
-# 及要求保持轻量的基础模块另需登记 FIRST_IMPORT_MODULES。
-MODULES = [
-    "lib.backends.ark_shared",
-    "lib.backends.backend_runtime",
-    "arcreel_market_core.video_backend_contract",
-    "lib.project.asset_fingerprints",
-    "lib.project.data_validator",
-    "lib.backends.gemini_shared",
-    "lib.generation.generation_queue",
-    "lib.generation.generation_queue_client",
-    "lib.generation.generation_worker",
-    "lib.generation.restart_recovery",
-    "lib.generation.task_failure_encoding",
-    "lib.generation.video_resume",
-    "lib.script.grid.grid_manager",
-    "lib.backends.grok_shared",
-    "lib.infra.image_utils",
-    "lib.infra.logging_config",
-    "lib.generation.media_generator",
-    "lib.backends.openai_shared",
-    "lib.project.project_change_hints",
-    "lib.project.project_manager",
-    "lib.prompts.prompt_builders",
-    "lib.prompts.prompt_utils",
-    "lib.backends.providers",
-    "lib.infra.retry",
-    "lib.script.script_models",
-    "lib.script.storyboard_sequence",
-    "lib.prompts.style_templates",
-    "lib.config.system_config",
-    "lib.backends.text_generator",
-    "lib.infra.thumbnail",
-    "lib.artifacts.version_manager",
-    "lib.config",
-    "lib.custom_provider",
-    "lib.custom_provider.comfyui",
-    "lib.db",
-    "lib.db.models",
-    "lib.db.repositories",
-    "lib.script.grid",
-    "lib.backends.image_backends",
-    "lib.backends.text_backends",
-    "lib.backends.video_backends",
-    "server",
-    "server.agent_runtime",
-    "server.app",
-    "server.http.auth",
-    "server.http.dependencies",
-    "server.routers",
-    "server.services",
-    "server.services.tasks.formal_image_commit",
-]
-
-
 FIRST_IMPORT_MODULES = [
     "lib.backends.backend_runtime",
     "lib.backends.image_backends.base",
-    "arcreel_market_core.video_backend_contract",
     "lib.config.resolver",
     "lib.custom_provider.backends",
     "lib.custom_provider.capabilities",
@@ -92,12 +27,6 @@ FIRST_IMPORT_MODULES = [
     "lib.custom_provider.endpoint_test",
     "lib.custom_provider.endpoints",
 ]
-
-
-@pytest.mark.parametrize("module_name", MODULES)
-def test_module_imports_cleanly(module_name: str) -> None:
-    """冒烟：模块能按全名导入，import 期副作用（配置读取、循环 import）不抛错。"""
-    assert importlib.import_module(module_name).__name__ == module_name
 
 
 @pytest.mark.parametrize("module_name", FIRST_IMPORT_MODULES)

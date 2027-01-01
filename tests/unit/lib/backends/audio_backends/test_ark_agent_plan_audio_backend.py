@@ -10,7 +10,6 @@ import pytest
 
 from arcreel_catalog_core import endpoint_version_floor
 from lib.backends.audio_backends import AudioCapability, AudioSynthesisRequest
-from lib.backends.audio_backends.ark_agent_plan import ArkAgentPlanAudioBackend
 from lib.backends.backend_assembly.loaded_config import LoadedConfig
 from lib.backends.backend_assembly.specs import builtin_model_spec
 from lib.backends.builtin_endpoints import PROVIDER_ONLY_ENDPOINTS
@@ -36,13 +35,8 @@ def _backend(credentials: dict[str, str]):
     )
 
 
-def test_reuses_the_plan_api_key_and_ignores_the_plan_base_url():
-    backend = _backend({"api_key": " plan-key ", "base_url": "https://ark.example/api/plan/v3"})
-    assert isinstance(backend, ArkAgentPlanAudioBackend)
-    assert (backend.name, backend.model) == ("ark-agent-plan", "seed-tts-2.0")
-
-
 async def test_assembled_backend_posts_to_the_plan_tts_url_with_the_plan_key(tmp_path: Path):
+    backend = _backend({"api_key": " plan-key ", "base_url": "https://ark.example/api/plan/v3"})
     body = (
         json.dumps({"code": 0, "message": "", "data": base64.b64encode(b"\x00\x00").decode()})
         + "\n"
@@ -52,7 +46,7 @@ async def test_assembled_backend_posts_to_the_plan_tts_url_with_the_plan_key(tmp
         route = router.post("https://openspeech.bytedance.com/api/v3/plan/tts/unidirectional").mock(
             return_value=httpx2.Response(200, text=body, headers={"Content-Type": "application/json"})
         )
-        result = await _backend({"api_key": "plan-key"}).synthesize(
+        result = await backend.synthesize(
             AudioSynthesisRequest(
                 text="你好", output_path=tmp_path / "o.wav", voice_source=PresetVoice("zh_female_vv_uranus_bigtts")
             )

@@ -3,6 +3,7 @@ import hashlib
 import os
 import sqlite3
 import subprocess
+import threading
 from array import array
 from fnmatch import fnmatchcase
 from functools import partial
@@ -54,10 +55,7 @@ def test_triggers_only_name_known_domains() -> None:
             "packages/arcreel-catalog-core/src/x.py",
             ["backend", "catalog-core", "e2e-live"],
         ),
-        (
-            "frontend/src/i18n/zh/dashboard.ts",
-            ["backend", "frontend", "e2e-live"],
-        ),
+        ("frontend/src/i18n/zh/dashboard.ts", ["frontend", "e2e-live"]),
         ("frontend/e2e/live/backend.py", ["frontend", "e2e-live"]),
         ("frontend/src/a.tsx", ["frontend", "e2e-live"]),
         (
@@ -90,9 +88,15 @@ def test_select_domains_merges_paths() -> None:
 
 
 def test_shared_request_contract_triggers_backend_in_ci_and_locally() -> None:
-    path = "frontend/src/test/contracts/reference-unit-add-requests.json"
-    assert "backend" in select_domains([path])
-    assert any(fnmatchcase(path, pattern) for pattern in _ci_filters()["backend"])
+    patterns = _ci_filters()["backend"]
+    for path, shared in [
+        ("frontend/src/test/contracts/comfyui-artifact-suffixes.json", True),
+        ("frontend/src/data/example-templates/example.json", True),
+        ("frontend/src/i18n/en/dashboard.ts", False),
+        ("frontend/src/types/workflow.ts", False),
+    ]:
+        assert ("backend" in select_domains([path])) == shared
+        assert any(fnmatchcase(path, pattern) for pattern in patterns) == shared
 
 
 @pytest.mark.parametrize(
@@ -188,7 +192,7 @@ def test_missing_node_modules_reports_install_command(domain, tmp_path, capsys, 
         ("scripts/entry.py", {"backend"}),
         ("agent_runtime_profile/tools/entry.py", {"backend"}),
         ("lib/pkg/__init__.py", {"backend"}),
-        ("frontend/src/types/workflow.ts", {"backend", "frontend"}),
+        ("frontend/src/types/workflow.ts", {"frontend"}),
         ("frontend/src/test/contracts/example.json", {"backend", "frontend"}),
         ("frontend/src/test/setup.ts", {"frontend"}),
         ("frontend/pnpm-lock.yaml", {"frontend"}),
@@ -363,15 +367,13 @@ def test_zero_hits_upgrade_and_assertion_failures_stop(code, expected, full, tmp
 def test_frontend_source_and_changed_test_both_run_at_limited_concurrency(commands):
     paths = ["frontend/src/theme.ts", "frontend/src/api.test.ts"]
     assert gate.run_domains(["frontend"], paths, set()) == 0
-    assert commands[:4] == [
+    assert commands[:2] == [
         ("pnpm", "typecheck"),
         ("pnpm", "exec", "eslint", "src/theme.ts", "src/api.test.ts"),
-        ("pnpm", "knip"),
-        ("pnpm", "lint:deps"),
     ]
     assert ("pnpm", "check:static") not in commands
     assert any(
-        argv[:7] == ("pnpm", "exec", "vitest", "related", "--run", "--maxWorkers=1", "src/theme.ts")
+        argv[:7] == ("pnpm", "exec", "vitest", "related", "--run", "--maxWorkers=3", "src/theme.ts")
         for argv in commands
     )
     assert any(argv[:6] == ("pnpm", "exec", "vitest", "run", "--maxWorkers=1", "src/api.test.ts") for argv in commands)
@@ -399,7 +401,7 @@ def test_cold_warm_and_deleted_python_source(tmp_path):
         ("docs/guide.md", True),
         ("frontend/src/App.tsx", True),
         ("frontend/package.json", False),
-        ("frontend/src/i18n/zh/dashboard.ts", False),
+        ("frontend/src/i18n/zh/dashboard.ts", True),
         ("frontend/src/test/contracts/request.json", False),
         ("tests/fixtures/data.json", False),
         ("unknown/input", False),
@@ -446,11 +448,6 @@ def test_restore_seed_falls_back_to_cold_start_without_git(tmp_path, monkeypatch
     monkeypatch.setattr(gate, "_vcs", unavailable)
     assert not gate._restore_testmon_seed(tmp_path, "a" * 40, tmp_path)
     assert not (tmp_path / ".testmondata").exists()
-
-
-def test_testmon_schema_version() -> None:
-    assert DATA_VERSION == 17
-    assert DEPS_ARRAY_TYPE == "I"
 
 
 def _write_testmondata(db_path: Path, fsha: str, mutation: str = "") -> None:
@@ -520,10 +517,13 @@ def test_frontend_static_checks_finish_before_backend_lock(tmp_path, monkeypatch
     lock = tmp_path / "machine.lock"
     domains = ["backend", "frontend", "e2e-live"]
     paths = ["server/app.py", "frontend/src/theme.ts"]
-    last_check = ("pnpm", "check:static" if full else "lint:deps")
+    last_check = ("pnpm", "check:static") if full else ("pnpm", "exec", "eslint", "src/theme.ts")
     calls = []
+    scans = threading.Barrier(2, timeout=5)
 
     def run(step, root):
+        if full and step.argv in {last_check, gate.BACKEND_TYPECHECK.argv}:
+            scans.wait()
         if step.argv == last_check:
             assert not lock.exists()
         calls.append(step.argv)
@@ -533,7 +533,8 @@ def test_frontend_static_checks_finish_before_backend_lock(tmp_path, monkeypatch
     assert gate.run_domains(domains, paths, set(domains) if full else set(), lock_path=lock, cache=False) == exit_code
     if exit_code:
         assert not lock.exists()
-        assert calls[-1] == last_check
+        assert gate.BACKEND_SUITE.argv not in calls
+        assert gate.FRONTEND_SUITE.argv not in calls
     else:
         assert calls.index(last_check) < calls.index(gate.BACKEND_SUITE.argv)
         assert lock.exists()
@@ -582,8 +583,6 @@ def test_only_live_specs_keep_static_checks_and_targeted_playwright_without_vite
     assert commands == [
         ("pnpm", "typecheck"),
         ("pnpm", "exec", "eslint", *specs),
-        ("pnpm", "knip"),
-        ("pnpm", "lint:deps"),
         ("pnpm", "exec", "vite", "build"),
         ("env", "E2E_PREBUILT=1", "pnpm", "e2e:live", *specs),
     ]
@@ -657,13 +656,21 @@ def test_package_source_uses_testmon_but_shared_files_run_full_suite(tmp_path):
     assert gate.select_tests("backend", [source, shared], tmp_path) == [gate.BACKEND_SUITE]
 
 
-@pytest.mark.parametrize("extra", ["lib/infra/content_digest.py", "tests/unit/deleted/test_gone.py", "unknown/file"])
-def test_backend_mixed_or_deleted_files_keep_full_typecheck(extra, commands):
+def test_quick_typecheck_covers_changed_sources_and_tests(commands):
+    paths = ["lib/infra/content_digest.py", "tests/unit/scripts/test_gate.py"]
+    assert gate.run_domains(["backend"], paths, set()) == 0
+    assert (*gate.BACKEND_TYPECHECK.argv, *paths) in commands
+
+
+@pytest.mark.parametrize("extra", ["server/app.py", "tests/unit/deleted/test_gone.py", "unknown/file"])
+def test_backend_shared_or_deleted_files_keep_full_typecheck(extra, commands):
     assert gate.run_domains(["backend"], ["tests/unit/scripts/test_gate.py", extra], set()) == 0
     assert (*gate.UV, "basedpyright", "--warnings") in commands
 
 
-@pytest.mark.parametrize("extra", ["frontend/package.json", "frontend/src/deleted.ts", "unknown/file"])
+@pytest.mark.parametrize(
+    "extra", ["frontend/package.json", "frontend/src/main.tsx", "frontend/src/deleted.ts", "unknown/file"]
+)
 def test_frontend_config_or_deleted_files_keep_static_checks(extra, commands):
     assert gate.run_domains(["frontend"], ["frontend/src/theme.ts", extra], set()) == 0
     assert ("pnpm", "check:static") in commands
@@ -772,6 +779,7 @@ def gate_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for path in (
         "server/app.py",
         "frontend/src/types/workflow.ts",
+        "frontend/src/test/contracts/example.json",
         "frontend/src/theme.ts",
         "frontend/pnpm-lock.yaml",
         "scripts/gate.py",
@@ -811,6 +819,79 @@ def test_repeat_pass_skips_static_tests_and_lock(gate_repo, gate_steps, capsys):
     assert not gate_steps
     assert not gate.LOCK_PATH.exists()
     assert "[gate] frontend 输入未变，复用已通过结果" in capsys.readouterr().out
+
+
+def test_default_quick_requires_full_proof_of_committed_inputs(gate_repo, gate_steps, monkeypatch):
+    vcs = gate._vcs
+    monkeypatch.setattr(gate, "_vcs", lambda root, *args: vcs(gate_repo, *args))
+    monkeypatch.setattr(gate, "run_domains", partial(gate.run_domains, root=gate_repo))
+
+    def selected(step, root):
+        gate_steps.append(step)
+        return 0, True
+
+    monkeypatch.setattr(gate, "_run_selected", selected)
+
+    def git(*args):
+        subprocess.run(
+            ["git", "-c", "user.name=test", "-c", "user.email=test@example.com", *args], cwd=gate_repo, check=True
+        )
+
+    git("branch", "origin/main")
+    lockfile = gate_repo / "frontend/pnpm-lock.yaml"
+    lockfile.write_bytes(b"changed")
+    git("commit", "-qam", "lockfile")
+    # 只做快检不足以证明提交完整通过。
+    assert gate.main([]) == 0
+    test = gate_repo / "frontend/src/theme.test.ts"
+    test.write_bytes(b"edit")
+    gate_steps.clear()
+    assert gate.main([]) == 0
+    assert gate.FRONTEND_SUITE in gate_steps
+    test.unlink()
+    assert gate.main(["--changed", "--full"]) == 0
+    test.write_bytes(b"another edit")
+    gate_steps.clear()
+    assert gate.main(["--changed"]) == 0
+    assert any("src/theme.test.ts" in step.argv for step in gate_steps)
+    assert gate.FRONTEND_SUITE not in gate_steps
+    assert DOMAINS["e2e-live"][-1] not in gate_steps
+    # 显式基线、禁用缓存、完整模式均不得被自动缩小。
+    for args in (["--changed", "origin/main"], ["--base", "origin/main"], ["--no-cache"], ["--full"]):
+        test.write_bytes(str(args).encode())
+        gate_steps.clear()
+        assert gate.main(args) == 0
+        assert gate.FRONTEND_SUITE in gate_steps
+    lockfile.write_bytes(b"unverified")
+    git("commit", "-qam", "new dependency")
+    gate_steps.clear()
+    assert gate.main([]) == 0
+    assert gate.FRONTEND_SUITE in gate_steps
+
+
+def test_staging_the_same_worktree_does_not_repeat_the_full_gate(gate_repo, gate_steps):
+    source = gate_repo / "frontend/src/theme.ts"
+    source.write_bytes(b"changed")
+    (gate_repo / "frontend/src/types/workflow.ts").unlink()
+    (gate_repo / "frontend/src/新增 文件.ts").write_bytes(b"added")
+    assert gate.run_domains(["frontend"], [], {"frontend"}, gate_repo) == 0
+    assert gate_steps == list(DOMAINS["frontend"])
+
+    subprocess.run(["git", "add", "-A", "frontend"], cwd=gate_repo, check=True)
+    gate_steps.clear()
+    assert gate.run_domains(["frontend"], [], {"frontend"}, gate_repo) == 0
+    assert not gate_steps
+
+
+def test_new_workflow_runs_again_once_pre_commit_can_see_it(gate_repo, gate_steps):
+    workflow = gate_repo / ".github/workflows/check.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text("name: check")
+    assert gate.run_domains(["workflows"], [], {"workflows"}, gate_repo) == 0
+    subprocess.run(["git", "add", str(workflow)], cwd=gate_repo, check=True)
+    gate_steps.clear()
+    assert gate.run_domains(["workflows"], [], {"workflows"}, gate_repo) == 0
+    assert gate_steps == list(DOMAINS["workflows"])
 
 
 def test_cache_tracks_staged_unstaged_deleted_and_untracked_bytes(gate_repo, gate_steps):
@@ -866,13 +947,35 @@ def test_cache_includes_domain_inputs(domain, path, gate_repo, gate_steps):
     assert gate_steps == list(DOMAINS[domain])
 
 
+def test_only_pytest_reruns_when_a_backend_test_changes(gate_repo, gate_steps):
+    test_file = "tests/unit/lib/test_cost.py"
+    (gate_repo / test_file).parent.mkdir(parents=True)
+    domains = gate.select_domains([test_file])
+    assert domains == ["backend", "e2e-live"]
+    assert gate.run_domains(domains, [test_file], set(domains), gate_repo) == 0
+    assert DOMAINS["e2e-live"][-1] in gate_steps
+
+    for path, expected in [
+        (test_file, ["backend"]),
+        ("tests/unit/lib/support.py", domains),
+        ("frontend/e2e/live/backend.py", ["e2e-live"]),
+    ]:
+        source = gate_repo / path
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(b"changed")
+        gate_steps.clear()
+        assert gate.run_domains(domains, [path], set(domains), gate_repo) == 0
+        assert [step for step in gate_steps if step.heavy] == [DOMAINS[name][-1] for name in expected]
+
+
 def test_cache_isolates_domains_except_shared_contract(gate_repo, gate_steps):
     domains = ["backend", "frontend"]
     assert gate.run_domains(domains, [], set(domains), gate_repo) == 0
     for path, expected in [
         ("server/app.py", ["backend"]),
         ("frontend/src/theme.ts", ["frontend"]),
-        ("frontend/src/types/workflow.ts", domains),
+        ("frontend/src/types/workflow.ts", ["frontend"]),
+        ("frontend/src/test/contracts/example.json", domains),
     ]:
         (gate_repo / path).write_bytes(b"changed")
         gate_steps.clear()
@@ -880,20 +983,39 @@ def test_cache_isolates_domains_except_shared_contract(gate_repo, gate_steps):
         assert {step for step in gate_steps if step.heavy} == {gate.FULL_SUITES[name] for name in expected}
 
 
-def test_quick_pass_depends_on_changed_paths_and_only_full_covers_both_modes(gate_repo, gate_steps):
-    paths = ["frontend/pnpm-lock.yaml"]
+def test_quick_pass_depends_on_changed_paths_and_only_full_covers_both_modes(gate_repo, gate_steps, monkeypatch):
+    def selected(step, root):
+        gate_steps.append(step)
+        return 0, True
+
+    monkeypatch.setattr(gate, "_run_selected", selected)
+    paths = ["frontend/src/theme.ts"]
+    (gate_repo / "frontend/src/theme.test.ts").write_bytes(b"test")
     assert gate.run_domains(["frontend"], paths, set(), gate_repo) == 0
     gate_steps.clear()
     assert gate.run_domains(["frontend"], [*paths, "server/app.py"], set(), gate_repo) == 0
     assert not gate_steps
-    assert gate.run_domains(["frontend"], ["frontend/src/types/workflow.ts"], set(), gate_repo) == 0
-    assert gate.FRONTEND_SUITE in gate_steps
+    assert gate.run_domains(["frontend"], ["frontend/src/theme.test.ts"], set(), gate_repo) == 0
+    assert any("src/theme.test.ts" in step.argv and "vitest" in step.argv for step in gate_steps)
     gate_steps.clear()
     assert gate.run_domains(["frontend"], paths, {"frontend"}, gate_repo) == 0
     assert gate_steps == list(DOMAINS["frontend"])
     gate_steps.clear()
-    assert gate.run_domains(["frontend"], ["frontend/src/theme.ts"], set(), gate_repo) == 0
+    assert gate.run_domains(["frontend"], ["frontend/src/types/workflow.ts"], set(), gate_repo) == 0
     assert not gate_steps
+
+
+def test_shared_edit_reuses_full_checks_but_still_runs_live_before_push(gate_repo, gate_steps):
+    paths = ["server/app.py", "frontend/pnpm-lock.yaml", "desktop/package.json"]
+    (gate_repo / "desktop").mkdir()
+    (gate_repo / "desktop/package.json").write_text("{}")
+    domains = gate.select_domains(paths)
+    assert gate.run_domains(domains, paths, set(), gate_repo) == 0
+    assert [step for step in gate_steps if step.heavy] == [gate.BACKEND_SUITE, gate.FRONTEND_SUITE]
+    assert DOMAINS["desktop"][-1] in gate_steps
+    gate_steps.clear()
+    assert gate.run_domains(domains, paths, set(domains), gate_repo) == 0
+    assert gate_steps == list(DOMAINS["e2e-live"])
 
 
 @pytest.mark.parametrize("bypass", ["--no-cache", "CI"])

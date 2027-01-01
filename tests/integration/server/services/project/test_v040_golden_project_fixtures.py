@@ -157,11 +157,11 @@ def _assert_media_decodable(project_dir: Path) -> None:
         ), f"Unexpected ffprobe streams for {rel}: {streams}"
 
 
-def _assert_complete_project_state(
+def _read_complete_project_state(
     project_dir: Path,
     expected_media: dict[str, bytes],
     expected_versions: dict[str, bytes],
-) -> None:
+) -> dict[str, Any]:
     project = _read_json(project_dir / "project.json")
     assert project["schema_version"] == CURRENT_PROJECT_SCHEMA_VERSION
     assert set(project["characters"]) == {"Lin", "Chen"}
@@ -170,7 +170,6 @@ def _assert_complete_project_state(
 
     actual_media = {rel: (project_dir / rel).read_bytes() for rel in _EXPECTED_MEDIA_PATHS}
     assert actual_media == expected_media
-    _assert_media_decodable(project_dir)
 
     versions = VersionManager(project_dir)
     seen_version_files: dict[str, bytes] = {}
@@ -183,15 +182,10 @@ def _assert_complete_project_state(
             rel_file = str(record["file"])
             assert rel_file in expected_versions, f"Unexpected version path {rel_file}"
             seen_version_files[rel_file] = (project_dir / rel_file).read_bytes()
+        if (resource_type, resource_id) == ("audio", "E1S1"):
+            old, current = (seen_version_files[record["file"]] for record in records)
+            assert old != current == expected_media["audio/segment_E1S1.wav"]
     assert seen_version_files == expected_versions
-
-    audio_history = versions.get_versions("audio", "E1S1")
-    v1, v2 = sorted(audio_history["versions"], key=lambda record: record["version"])
-    v1_bytes = (project_dir / v1["file"]).read_bytes()
-    v2_bytes = (project_dir / v2["file"]).read_bytes()
-    assert v1_bytes == expected_versions[v1["file"]]
-    assert v2_bytes == expected_versions[v2["file"]] == expected_media["audio/segment_E1S1.wav"]
-    assert v1_bytes != v2_bytes
 
     entries = ProjectArtifactManifestAdapter(project_dir).snapshot_entries()
     resolver = ArtifactCurrencyResolver(project_dir)
@@ -202,35 +196,48 @@ def _assert_complete_project_state(
     manager = ProjectManager(project_dir.parent.parent)
     loaded = manager.load_project(project_dir.name)
     assert loaded["title"] == "Golden v0.40.0 Fixture"
-    episode = ProjectSummaryService(manager).get_project_summary(project_dir.name).episodes[0]
-    assert episode.script_status == "generated"
-    assert episode.storyboards.available == episode.videos.available == 1
-    assert episode.storyboards.stale == episode.videos.stale == 0
-    assert manager.load_script_readonly(project_dir.name, "episode_1.json")["segments"][0]["segment_id"] == "E1S1"
+    episodes = ProjectSummaryService(manager).get_project_summary(project_dir.name).episodes
+    assert [episode.script_status for episode in episodes] == ["generated", "generated"]
+    assert [episode.storyboards.available for episode in episodes] == [1, 1]
+    assert [episode.videos.available for episode in episodes] == [1, 0]
+    assert all(episode.storyboards.stale == episode.videos.stale == 0 for episode in episodes)
+
+    scripts = {}
+    for episode in loaded["episodes"]:
+        script = manager.load_script_readonly(project_dir.name, Path(episode["script_file"]).name)
+        scripts[episode["episode"]] = {
+            "title": episode["title"],
+            "segments": [
+                {
+                    **{
+                        key: segment[key]
+                        for key in (
+                            "segment_id",
+                            "duration_seconds",
+                            "novel_text",
+                            "characters_in_segment",
+                            "scenes",
+                            "image_prompt",
+                            "video_prompt",
+                        )
+                    },
+                    # ZIP 导入会将可选媒体字段补成 null，三条入口的实际素材引用应一致。
+                    "media": {
+                        key: segment["generated_assets"].get(key)
+                        for key in ("storyboard_image", "narration_audio", "video_clip")
+                    },
+                }
+                for segment in script["segments"]
+            ],
+        }
+    assert scripts[1]["segments"][0]["segment_id"] == "E1S1"
+    assert scripts[2]["title"] == "Lantern by the Ferry"
+    assert scripts[2]["segments"][0]["novel_text"] == "A warm lantern glows beside the departing ferry."
+    assert scripts[2]["segments"][0]["characters_in_segment"] == ["Chen"]
+    return {"episodes": episodes, "scripts": scripts}
 
 
-def test_v040_project_dir_startup_load_and_idempotent_migration(tmp_path: Path) -> None:
-    _assert_profile_manifest_complete(_PROJECT_DIR_SNAPSHOT)
-    projects_dir = tmp_path / "projects"
-    project_dir = _extract_snapshot(_PROJECT_DIR_SNAPSHOT, projects_dir / "golden-v040")
-    assert _read_json(project_dir / "project.json")["schema_version"] == 22
-    expected_media = _snapshot_media_bytes(_PROJECT_DIR_SNAPSHOT)
-    expected_versions = _snapshot_version_bytes(_PROJECT_DIR_SNAPSHOT)
-
-    first = run_project_migrations(projects_dir)
-    assert first.failed == []
-    assert first.migrated == ["golden-v040"]
-    _assert_complete_project_state(project_dir, expected_media, expected_versions)
-
-    before_jsons = {p.relative_to(project_dir): p.read_bytes() for p in project_dir.rglob("*.json")}
-    second = run_project_migrations(projects_dir)
-    assert second.failed == []
-    assert second.migrated == []
-    assert second.skipped == ["golden-v040"]
-    assert {p.relative_to(project_dir): p.read_bytes() for p in project_dir.rglob("*.json")} == before_jsons
-
-
-def test_v040_exported_zip_archive_imports_losslessly(tmp_path: Path) -> None:
+def _import_v040_archive(tmp_path: Path) -> Path:
     assert hashlib.sha256(_EXPORT_ARCHIVE.read_bytes()).hexdigest() == _EXPECTED_SHA256[_EXPORT_ARCHIVE]
     with zipfile.ZipFile(_EXPORT_ARCHIVE) as zf:
         envelope = json.loads(zf.read(f"golden-v040/{ARCHIVE_MANIFEST_NAME}"))
@@ -238,8 +245,6 @@ def test_v040_exported_zip_archive_imports_losslessly(tmp_path: Path) -> None:
         assert envelope["scope"] == "full"
         assert json.loads(zf.read("golden-v040/project.json"))["schema_version"] == 22
 
-    expected_media = _snapshot_media_bytes(_EXPORT_ARCHIVE, strip_prefix="golden-v040/")
-    expected_versions = _snapshot_version_bytes(_EXPORT_ARCHIVE, strip_prefix="golden-v040/")
     manager = ProjectManager(tmp_path)
     service = ProjectArchiveService(manager)
     with time_machine.travel("2026-12-01T00:00:00Z", tick=False) as clock:
@@ -252,18 +257,16 @@ def test_v040_exported_zip_archive_imports_losslessly(tmp_path: Path) -> None:
         imported = service.import_project_archive(_EXPORT_ARCHIVE, confirm_report=True)
     root = manager.get_project_path(imported.project_name)
 
-    _assert_complete_project_state(root, expected_media, expected_versions)
     assert not migrate_project_dir(root)
     with zipfile.ZipFile(_EXPORT_ARCHIVE) as zf:
         for source in ("source/episode_1.txt", "source/episode_2.txt"):
             assert (root / copies[source]).read_bytes() == zf.read(f"golden-v040/{source}")
+    return root
 
 
-def test_v040_trash_snapshot_restores_deleted_asset_and_episode(tmp_path: Path) -> None:
+def _restore_v040_trash(tmp_path: Path) -> Path:
     _assert_profile_manifest_complete(_TRASH_SNAPSHOT)
     project_dir = _extract_snapshot(_TRASH_SNAPSHOT, tmp_path / "projects" / "golden-v040")
-    expected_media = _snapshot_media_bytes(_PROJECT_DIR_SNAPSHOT)
-    expected_versions = _snapshot_version_bytes(_PROJECT_DIR_SNAPSHOT)
 
     before_project = _read_json(project_dir / "project.json")
     assert before_project["schema_version"] == 22
@@ -284,16 +287,40 @@ def test_v040_trash_snapshot_restores_deleted_asset_and_episode(tmp_path: Path) 
     assert restored_episode.object.get("id") == 2
 
     assert project_trash.list_records(project_dir) == []
-    _assert_complete_project_state(project_dir, expected_media, expected_versions)
-    with zipfile.ZipFile(_PROJECT_DIR_SNAPSHOT) as zf:
-        expected_ep2_title = next(
-            ep["title"] for ep in json.loads(zf.read("project.json"))["episodes"] if ep["episode"] == 2
-        )
-    restored_ep2 = next(ep for ep in _read_json(project_dir / "project.json")["episodes"] if ep["episode"] == 2)
-    assert restored_ep2["title"] == expected_ep2_title == "Lantern by the Ferry"
     assert (project_dir / "source/episode_2.txt").read_text(encoding="utf-8") == (
         "Chen lights the dockside lantern and points toward the departing ferry.\n"
     )
+    return project_dir
+
+
+def test_v040_project_upgrade_entries_preserve_same_content(tmp_path: Path) -> None:
+    _assert_profile_manifest_complete(_PROJECT_DIR_SNAPSHOT)
+    projects_dir = tmp_path / "startup" / "projects"
+    project_dir = _extract_snapshot(_PROJECT_DIR_SNAPSHOT, projects_dir / "golden-v040")
+    assert _read_json(project_dir / "project.json")["schema_version"] == 22
+
+    expected_media = _snapshot_media_bytes(_PROJECT_DIR_SNAPSHOT)
+    expected_versions = _snapshot_version_bytes(_PROJECT_DIR_SNAPSHOT)
+    assert _snapshot_media_bytes(_EXPORT_ARCHIVE, strip_prefix="golden-v040/") == expected_media
+    assert _snapshot_version_bytes(_EXPORT_ARCHIVE, strip_prefix="golden-v040/") == expected_versions
+
+    first = run_project_migrations(projects_dir)
+    assert first.failed == []
+    assert first.migrated == ["golden-v040"]
+    startup = _read_complete_project_state(project_dir, expected_media, expected_versions)
+    _assert_media_decodable(project_dir)  # 三条入口都逐字节核对同一份媒体。
+
+    before_jsons = {p.relative_to(project_dir): p.read_bytes() for p in project_dir.rglob("*.json")}
+    second = run_project_migrations(projects_dir)
+    assert second.failed == []
+    assert second.migrated == []
+    assert second.skipped == ["golden-v040"]
+    assert {p.relative_to(project_dir): p.read_bytes() for p in project_dir.rglob("*.json")} == before_jsons
+
+    imported = _import_v040_archive(tmp_path / "import")
+    assert _read_complete_project_state(imported, expected_media, expected_versions) == startup, "ZIP 导入"
+    restored = _restore_v040_trash(tmp_path / "restore")
+    assert _read_complete_project_state(restored, expected_media, expected_versions) == startup, "回收站恢复"
 
 
 @pytest.mark.parametrize("route", ["startup", "zip", "development-v23", "development-v23-zip"])

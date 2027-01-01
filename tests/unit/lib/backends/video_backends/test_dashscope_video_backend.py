@@ -308,33 +308,35 @@ class TestWan27ReferenceVoice:
         assert refs[1]["reference_voice"].startswith("data:audio/mpeg;base64,")
 
     async def test_fewer_or_no_audios_leaves_unvoiced_refs_untouched(self, tmp_path: Path):
+        references = [_ref(tmp_path, f"ref{index}.png", shade=index) for index in range(3)]
+        expected_urls = ["data:image/png;base64," + base64.b64encode(path.read_bytes()).decode() for path in references]
+
         _, one_voice = await _submit_payload(
             self._backend(),
             VideoGenerationRequest(
                 prompt="一人说话",
                 output_path=tmp_path / "o.mp4",
-                reference_images=self._refs(tmp_path, 3),
+                reference_images=references,
                 reference_audio_files=[_audio(tmp_path, "a.mp3")],
             ),
         )
-        assert [(m["type"], "reference_voice" in m) for m in one_voice["input"]["media"]] == [
-            ("reference_image", True),
-            ("reference_image", False),
-            ("reference_image", False),
-        ]
+        refs = one_voice["input"]["media"]
+        assert [ref["type"] for ref in refs] == ["reference_image"] * 3
+        assert [ref["url"] for ref in refs] == expected_urls
+        assert ["reference_voice" in ref for ref in refs] == [True, False, False]
 
         _, no_voice = await _submit_payload(
             self._backend(),
             VideoGenerationRequest(
                 prompt="无对白",
                 output_path=tmp_path / "o.mp4",
-                reference_images=self._refs(tmp_path, 2),
+                reference_images=references[:2],
             ),
         )
-        assert [(m["type"], "reference_voice" in m) for m in no_voice["input"]["media"]] == [
-            ("reference_image", False),
-            ("reference_image", False),
-        ]
+        refs = no_voice["input"]["media"]
+        assert [ref["type"] for ref in refs] == ["reference_image"] * 2
+        assert [ref["url"] for ref in refs] == expected_urls[:2]
+        assert all("reference_voice" not in r for r in refs)
 
     @pytest.mark.parametrize(
         ("ref_count", "audio_names", "targets", "expected_code"),

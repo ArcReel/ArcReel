@@ -19,50 +19,38 @@ def auth_router_client(monkeypatch):
         yield client
 
 
-class TestLoginRoute:
-    def test_login_success(self, auth_router_client):
-        resp = auth_router_client.post(
-            "/api/v1/auth/token",
-            data={"username": "testuser", "password": "testpass"},
-        )
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["token_type"] == "bearer"
-        assert len(data["access_token"]) > 0
-
-    @pytest.mark.parametrize(
-        ("username", "password"),
-        [("testuser", "wrongpass"), ("wronguser", "testpass")],
+@pytest.mark.parametrize(
+    ("username", "password"),
+    [("testuser", "wrongpass"), ("wronguser", "testpass")],
+)
+def test_login_rejects_invalid_credentials(auth_router_client, username, password):
+    response = auth_router_client.post(
+        "/api/v1/auth/token",
+        data={"username": username, "password": password},
     )
-    def test_login_rejects_wrong_credentials(self, auth_router_client, username, password):
-        resp = auth_router_client.post("/api/v1/auth/token", data={"username": username, "password": password})
-        assert resp.status_code == 401
+    assert response.status_code == 401
 
 
-class TestVerifyRoute:
-    def test_verify_valid_token(self, auth_router_client):
-        login_resp = auth_router_client.post(
-            "/api/v1/auth/token",
-            data={"username": "testuser", "password": "testpass"},
-        )
-        token = login_resp.json()["access_token"]
+def test_login_token_verifies(auth_router_client):
+    login_resp = auth_router_client.post(
+        "/api/v1/auth/token",
+        data={"username": "testuser", "password": "testpass"},
+    )
+    assert login_resp.status_code == 200
+    assert login_resp.json()["token_type"] == "bearer"
+    token = login_resp.json()["access_token"]
+    assert token
 
-        resp = auth_router_client.get(
-            "/api/v1/auth/verify",
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["valid"] is True
-        assert data["username"] == "testuser"
+    resp = auth_router_client.get(
+        "/api/v1/auth/verify",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["valid"] is True
+    assert data["username"] == "testuser"
 
-    def test_verify_no_token(self, auth_router_client):
-        resp = auth_router_client.get("/api/v1/auth/verify")
-        assert resp.status_code == 401
 
-    def test_verify_invalid_token(self, auth_router_client):
-        resp = auth_router_client.get(
-            "/api/v1/auth/verify",
-            headers={"Authorization": "Bearer invalid-token"},
-        )
-        assert resp.status_code == 401
+@pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer invalid-token"}])
+def test_verify_rejects_missing_or_invalid_token(auth_router_client, headers):
+    assert auth_router_client.get("/api/v1/auth/verify", headers=headers).status_code == 401

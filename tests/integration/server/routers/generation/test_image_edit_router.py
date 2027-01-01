@@ -10,10 +10,13 @@ from PIL import Image
 
 from lib.artifacts.artifact_activation import forget_current_resource_artifact
 from lib.backends.image_capabilities import builtin_image_snapshot
-from lib.catalog.errors import ModelNotInCatalogError
+from lib.catalog import query as catalog_query
+from lib.custom_provider import make_provider_id
+from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 from lib.generation.generation_queue import GenerationQueue
 from lib.i18n import _ as i18n_message
 from lib.project.project_manager import ProjectManager
+from tests.catalog_support import install_catalog, with_entry_facts
 from tests.factories import activate_project_manifest
 from tests.fakes import use_image_read_bucket
 from tests.integration.server.routers.generation.app_support import build_generation_app
@@ -93,12 +96,9 @@ def _build_app(
     db_factory,
     *,
     i2i_ready: bool = True,
-    resolve_error: Exception | None = None,
 ) -> tuple[FastAPI, GenerationQueue]:
     async def _resolve(self, project, bucket, *, payload=None):
         assert bucket == "i2i"
-        if resolve_error is not None:
-            raise resolve_error
         if not i2i_ready:
             raise ValueError("未找到可用的 image 供应商")
         return builtin_image_snapshot("gemini-aistudio", "gemini-3-pro-image")
@@ -252,28 +252,107 @@ class TestEditImageValidation:
         assert response.status_code == 400
         assert (await queue.list_tasks(project_name="demo"))["items"] == []
 
-    async def test_i2i_unavailable_and_retired_catalog_model_reject_with_zero_tasks(
-        self, tmp_path, monkeypatch, db_factory
-    ):
-        pm, _project_path = _prepare_project(tmp_path)
-        app_unavail, queue = _build_app(monkeypatch, pm, db_factory, i2i_ready=False)
+    async def test_unavailable_i2i_provider_rejects_before_enqueue(self, tmp_path, monkeypatch, db_factory):
+        pm, _ = _prepare_project(tmp_path)
+        app, queue = _build_app(monkeypatch, pm, db_factory, i2i_ready=False)
 
-        async with AsyncClient(transport=ASGITransport(app=app_unavail), base_url="http://test") as client:
-            resp = await client.post(
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(
                 "/api/v1/projects/demo/edit/image",
                 json={"resource_type": "character", "resource_id": "Alice", "instruction": "x"},
             )
-            assert resp.status_code == 400, resp.text
+        assert response.status_code == 400, response.text
+        assert response.json()["detail"] == i18n_message("image_edit_i2i_unavailable")
+        assert (await queue.list_tasks(project_name="demo"))["items"] == []
 
-        error = ModelNotInCatalogError(provider_id="openai", model_id="gpt-image-retired", media_type="image")
-        app_retired, queue = _build_app(monkeypatch, pm, db_factory, resolve_error=error)
-        async with AsyncClient(transport=ASGITransport(app=app_retired), base_url="http://test") as client:
-            resp = await client.post(
+
+class TestEditImageProviderPreflight:
+    @pytest.mark.parametrize(
+        ("model", "detail"),
+        [
+            ("retired-image-model", "re-select a model"),
+            ("doubao-seedream-4-5-251128", "does not support image-to-image"),
+        ],
+    )
+    async def test_builtin_models_rejected_before_enqueue(
+        self, tmp_path, monkeypatch, concurrent_session_factory, model, detail
+    ):
+        if model == "doubao-seedream-4-5-251128":
+            install_catalog(
+                monkeypatch,
+                with_entry_facts(catalog_query.factory_snapshot(), "ark", model, image_to_image=False),
+            )
+        pm, _ = _prepare_project(tmp_path)
+        pm.update_project("demo", lambda p: p.update(default_image_backend=f"ark/{model}"))
+        app, queue = build_generation_app(monkeypatch, pm, concurrent_session_factory)
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(
                 "/api/v1/projects/demo/edit/image",
-                json={"resource_type": "character", "resource_id": "Alice", "instruction": "x"},
+                json={"resource_type": "character", "resource_id": "Alice", "instruction": "换发色"},
                 headers={"Accept-Language": "en"},
             )
-            assert resp.status_code == 400, resp.text
-            assert "re-select a model" in resp.json()["detail"]
 
+        assert response.status_code == 400, response.text
+        assert detail in response.json()["detail"]
         assert (await queue.list_tasks(project_name="demo"))["items"] == []
+
+    async def test_custom_provider_i2i_allowed_and_t2i_only_rejected(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        concurrent_session_factory,
+    ) -> None:
+        async with concurrent_session_factory() as session:
+            provider = CustomProvider(
+                display_name="Relay",
+                discovery_format="openai",
+                base_url="https://relay.example.com",
+                api_key="",
+            )
+            session.add(provider)
+            await session.flush()
+            session.add_all(
+                [
+                    CustomProviderModel(
+                        provider_id=provider.id,
+                        model_id="custom-edit-model",
+                        display_name="Custom Edit",
+                        endpoint="openai-images-edits",
+                        is_default=True,
+                        is_enabled=True,
+                    ),
+                    CustomProviderModel(
+                        provider_id=provider.id,
+                        model_id="custom-t2i-only",
+                        display_name="Custom T2I Only",
+                        endpoint="openai-images-generations",
+                        is_default=False,
+                        is_enabled=True,
+                    ),
+                ]
+            )
+            await session.commit()
+            provider_id = make_provider_id(provider.id)
+
+        pm, _ = _prepare_project(tmp_path)
+        pm.update_project("demo", lambda p: p.update(image_provider_i2i=f"{provider_id}/custom-t2i-only"))
+        app, queue = build_generation_app(monkeypatch, pm, concurrent_session_factory)
+        request = {"resource_type": "character", "resource_id": "Alice", "instruction": "换发色"}
+
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            rejected = await client.post(
+                "/api/v1/projects/demo/edit/image", json=request, headers={"Accept-Language": "en"}
+            )
+            assert rejected.status_code == 400, rejected.text
+            assert "does not support image-to-image" in rejected.json()["detail"]
+            assert (await queue.list_tasks(project_name="demo"))["items"] == []
+
+            pm.update_project("demo", lambda p: p.update(image_provider_i2i=f"{provider_id}/custom-edit-model"))
+            accepted = await client.post("/api/v1/projects/demo/edit/image", json=request)
+
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json()["deduped"] is False
+        stored = await queue.get_task(accepted.json()["task_id"])
+        assert stored is not None
+        assert stored["provider_id"] == provider_id

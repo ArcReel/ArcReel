@@ -211,55 +211,39 @@ def test_grid_routes_rejected_for_reference_video_or_ad_project(
     assert _list_tasks(queue) == []
 
 
-@pytest.mark.parametrize(
-    ("method", "path", "json_body"),
-    [
-        ("GET", "/api/v1/projects/demo/grids/grid-missing", None),
-        ("POST", "/api/v1/projects/demo/grids/grid-missing/regenerate", None),
-        ("POST", "/api/v1/projects/demo/grids/grid-missing/split", None),
-    ],
-)
-def test_grid_not_found_returns_404_with_zero_tasks(monkeypatch, tmp_path, bound_db_factory, method, path, json_body):
+def test_grid_not_found_returns_404_with_zero_tasks(monkeypatch, tmp_path, bound_db_factory):
     _, _, queue, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
+    path = "/api/v1/projects/demo/grids/grid-missing"
     with client:
-        resp = client.request(method, path, json=json_body)
-    assert resp.status_code == 404, resp.text
+        for response in (client.get(path), client.post(f"{path}/regenerate"), client.post(f"{path}/split")):
+            assert response.status_code == 404, response.text
     assert _list_tasks(queue) == []
 
 
-@pytest.mark.parametrize(
-    ("method", "path", "json_body"),
-    [
-        ("POST", "/api/v1/projects/bad_name/generate/grid/1", {"script_file": "episode_1.json"}),
-        ("GET", "/api/v1/projects/bad_name/grids", None),
-        ("GET", "/api/v1/projects/bad_name/grids/grid-123", None),
-        ("POST", "/api/v1/projects/bad_name/grids/grid-123/regenerate", None),
-    ],
-)
-def test_grid_routes_reject_invalid_project_name(monkeypatch, tmp_path, bound_db_factory, method, path, json_body):
+def test_grid_routes_reject_invalid_project_name(monkeypatch, tmp_path, bound_db_factory):
     _, _, queue, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
+    path = "/api/v1/projects/bad_name"
     with client:
-        resp = client.request(method, path, json=json_body)
-    assert resp.status_code == 400, resp.text
+        for response in (
+            client.post(f"{path}/generate/grid/1", json={"script_file": "episode_1.json"}),
+            client.get(f"{path}/grids"),
+            client.get(f"{path}/grids/grid-123"),
+            client.post(f"{path}/grids/grid-123/regenerate"),
+        ):
+            assert response.status_code == 400, response.text
     assert _list_tasks(queue) == []
 
 
-@pytest.mark.parametrize(
-    ("path", "json_body"),
-    [
-        ("/api/v1/projects/demo/generate/grid/1", {"script_file": "episode_1.json"}),
-        ("/api/v1/projects/demo/grids/grid-123/regenerate", None),
-    ],
-)
-def test_grid_routes_corrupted_project_maps_to_500_not_invalid_name(
-    monkeypatch, tmp_path, bound_db_factory, path, json_body
-):
+def test_grid_routes_corrupted_project_maps_to_500_not_invalid_name(monkeypatch, tmp_path, bound_db_factory):
     _, project_path, queue, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
     (project_path / "project.json").write_text("{corrupted json", encoding="utf-8")
     with client:
-        resp = client.post(path, json=json_body)
-    assert resp.status_code == 500, resp.text
-    assert "非法项目名称" not in resp.text
+        for response in (
+            client.post("/api/v1/projects/demo/generate/grid/1", json={"script_file": "episode_1.json"}),
+            client.post("/api/v1/projects/demo/grids/grid-123/regenerate"),
+        ):
+            assert response.status_code == 500, response.text
+            assert "非法项目名称" not in response.text
     assert _list_tasks(queue) == []
 
 

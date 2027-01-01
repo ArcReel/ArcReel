@@ -19,7 +19,7 @@ import { useStudioStore } from "../studio-store";
 import { shotFacts, ShotReadContext, shotsViewKey, type EpisodeScriptRead } from "./episode-shots";
 import { shotDraftKey, useShotDrafts } from "./shot-draft";
 import { ShotAssetRefsStrip } from "./ShotAssetRefsStrip";
-import { ShotInspector, ShotInspectorTitle } from "./ShotInspector";
+import { ShotInspector } from "./ShotInspector";
 
 const target = { project: "demo", episode: 1, id: "E1S01" };
 const context = { location: { ...target, view: "workbench", stage: "shots", selection: { kind: "shot", shot_id: target.id } }, go: vi.fn() } as unknown as StudioContextValue;
@@ -27,15 +27,16 @@ const original = { segment_id: target.id, novel_text: "旧文", image_prompt: "�
 const read: EpisodeScriptRead = { kind: "segments", file: "episode_1.json", revision: 3, status: "ready",
   shots: [shotFacts(original, "segments"), shotFacts({ segment_id: "E1S02" }, "segments")] };
 
-function inspector(script = read, inlineId?: string) {
-  const router = memoryLocation({ path: "/app/studio/demo/episodes/1/shots?shot=E1S01", record: true });
-  const view = (value: EpisodeScriptRead, id = target.id) => <Router hook={router.hook}><StudioContext.Provider value={{
+function inspector(script = read, inlineId?: string, navigation?: ReturnType<typeof memoryLocation>) {
+  const view = (value: EpisodeScriptRead, id = target.id) => <StudioContext.Provider value={{
     ...context, location: { ...context.location, selection: { kind: "shot", shot_id: id } },
   }}>
-    <ShotReadContext.Provider value={value}><ShotInspectorTitle /><ShotInspector inlineId={inlineId} /></ShotReadContext.Provider>
-  </StudioContext.Provider></Router>;
-  const { rerender } = render(view(script));
-  return { router, update: (value: EpisodeScriptRead, id?: string) => rerender(view(value, id)) };
+    <ShotReadContext.Provider value={value}><ShotInspector inlineId={inlineId} /></ShotReadContext.Provider>
+  </StudioContext.Provider>;
+  const { rerender } = render(view(script), {
+    wrapper: navigation ? ({ children }) => <Router hook={navigation.hook}>{children}</Router> : undefined,
+  });
+  return { update: (value: EpisodeScriptRead, id?: string) => rerender(view(value, id)) };
 }
 
 beforeEach(() => {
@@ -66,10 +67,10 @@ it("分镜引用栏按场景变体加载缩略图，点击定位变体，添加�
   </StudioContext.Provider>);
   const linked = screen.getByRole("button", { name: "客厅/夜景" });
   expect(within(linked).getByRole("presentation")).toHaveAttribute("src", expect.stringContaining("night.png"));
-  await userEvent.click(linked);
+  fireEvent.click(linked);
   expect(openFocus).toHaveBeenCalledWith({ kind: "asset", asset_type: "scene", asset_id: "客厅/夜景" });
-  await userEvent.click(screen.getByRole("button", { name: "添加引用资产" }));
-  await userEvent.click(await screen.findByRole("button", { name: "客厅/反打" }));
+  fireEvent.click(screen.getByRole("button", { name: "添加引用资产" }));
+  fireEvent.click(screen.getByRole("button", { name: "客厅/反打" }));
   expect(patch).toHaveBeenCalledWith({ scenes: ["客厅/夜景", "客厅/反打"] });
 });
 
@@ -118,7 +119,6 @@ it("protects a filtered-out shot until the editor explicitly resumes", async () 
 it("counts narration as speech even without a dialogue row", async () => {
   vi.spyOn(episodesApi, "estimateScriptTiming").mockResolvedValue({ draft: 8 });
   inspector();
-  expect(screen.getByPlaceholderText("分镜标题")).toHaveValue("");
   expect(await screen.findByText(/旁白约 8s/)).toBeVisible();
   expect(screen.queryByText(/纯画面/)).not.toBeInTheDocument();
 });
@@ -169,13 +169,17 @@ it("用当前集脚本和镜号提交分镜图片编辑，提示词未保存或�
   fireEvent.click(trigger);
   const dialog = within(await screen.findByRole("dialog"));
   fireEvent.change(dialog.getByRole("textbox"), { target: { value: "  去掉路人  " } });
-  fireEvent.click(dialog.getByRole("button", { name: "提交编辑" }));
+  await act(async () => { fireEvent.click(dialog.getByRole("button", { name: "提交编辑" })); });
   expect(edit).toHaveBeenCalledWith("demo", {
     resourceType: "storyboard", resourceId: target.id, scriptFile: read.file, instruction: "去掉路人",
   });
-  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(trigger).toBeDisabled();
 });
+
+const scoredVideo = {
+  resource_type: "videos", version: 2, score: 64, confidence: 1, auto_selected: false,
+} as const;
 
 function staleStoryboard(inlineId?: string) {
   useProjectsStore.setState({ currentProjectName: target.project });
@@ -183,8 +187,8 @@ function staleStoryboard(inlineId?: string) {
     targets: [{ unit_id: target.id }], skipped: [], estimated_cost: { USD: 1 }, unpriced_count: 0,
   });
   const retryStatus = vi.fn();
-  inspector({ ...withPreview, retryStatus, shots: [{ ...withPreview.shots[0], status: {
-    storyboard_status: "stale", video_status: "current", storyboard_version_count: 1, video_version_count: 1,
+  inspector({ ...withPreview, retryStatus, shots: [{ ...withPreview.shots[0], flags: [scoredVideo], status: {
+    storyboard_status: "stale", video_status: "current", storyboard_version_count: 1, video_version_count: 2,
     kept_from_older_prompt: false, storyboard_stale_diff: {
       previous_text: "原提示词", current_text: "旧画面", reasons: ["prompt_changed"], snapshot: "a.png", keep_token: "seen",
     },
@@ -215,6 +219,7 @@ it("only blocks storyboard writes for edits that affect the storyboard", async (
   staleStoryboard();
   expect(screen.getByRole("button", { name: /重新生成视频/ })).toBeDisabled();
   expect(screen.getByText("需先更新或保留分镜图")).toBeVisible();
+  expect(screen.queryByText("视频 64分")).not.toBeInTheDocument();
   const board = within(screen.getByRole("region", { name: "分镜图" }));
   const keep = board.getByRole("button", { name: "沿用旧图" });
   const editTrigger = board.getByRole("button", { name: "图片编辑" });
@@ -279,7 +284,8 @@ it("keeps disabled actions during loading and links missing providers to global 
     expect(screen.getByRole("button", { name: /重新生成视频/ })).toBeDisabled();
     expect(screen.queryByLabelText("生成数量")).not.toBeInTheDocument();
   };
-  const { router } = inspector(withPreview);
+  const router = memoryLocation({ path: "/app/studio/demo/episodes/1/shots?shot=E1S01", record: true });
+  inspector(withPreview, undefined, router);
   expectDisabledActions();
   expect(await screen.findByText("需要配置图像和视频模型")).toBeVisible();
   expectDisabledActions();
@@ -405,7 +411,8 @@ it("shows resolved project default models and effective project params in the me
   expect(screen.getByRole("button", { name: "生成视频" })).toBeDisabled();
   expect(screen.getByText("需先生成分镜图")).toBeVisible();
   const user = userEvent.setup();
-  const boardAction = await screen.findByRole("button", { name: /生成分镜图/ });
+  const board = within(screen.getByRole("region", { name: "分镜图" }));
+  const boardAction = board.getByRole("button", { name: /生成分镜图/ });
   await waitFor(() => expect(boardAction).toBeEnabled());
   await user.type(screen.getByRole("textbox", { name: "视频提示词" }), "推近");
   expect(boardAction).toBeEnabled();
@@ -570,87 +577,80 @@ it("剪辑页分段镜头粘贴对白时仅保留文字", () => {
   expect(useShotDrafts.getState().drafts[shotDraftKey(target)]?.patch.video_prompt).toBe("你好");
 });
 
-it.each(["storyboard", "video", "reference_video"] as const)("quotes and submits several candidates for %s and resets only after acceptance", async (resource) => {
+it.each([
+  { resource: "storyboard", requested: 8 },
+  { resource: "video", requested: 4 },
+  { resource: "reference_video", requested: 4 },
+] as const)("quotes and submits $requested candidates for $resource and resets only after acceptance", async ({ resource, requested }) => {
   useProjectsStore.setState({ currentProjectName: target.project });
   vi.mocked(API.estimateGeneration).mockResolvedValue({
     targets: [{ unit_id: target.id }], skipped: [], estimated_cost: { USD: 1 }, unpriced_count: 0,
   });
   const pending = createDeferred<Awaited<ReturnType<typeof API.submitGeneration>>>();
-  const submit = vi.spyOn(API, "submitGeneration").mockReturnValueOnce(pending.promise).mockResolvedValue({ generation_batch: {
+  const submit = vi.spyOn(API, "submitGeneration").mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ generation_batch: {
     batch_id: "batch", project: target.project, done: false, skipped: [],
-    members: [{ unit_id: target.id, task_id: "1", task_type: "storyboard", task: null, status: "queued", receipt: "submitted", deduped: false }],
+    members: [{ unit_id: target.id, task_id: "1", task_type: resource, task: null, status: "queued", receipt: "submitted", deduped: false }],
   } });
   const kind = resource === "reference_video" ? "video_units" : "segments";
   const shot = { ...read.shots[0], image: resource === "storyboard" ? null : "a.png", reference: kind === "video_units" };
-  render(<StudioContext.Provider value={context}>
-    <ShotReadContext.Provider value={{ ...read, kind, shots: [shot] }}>
-      <ShotInspector inlineId={target.id} />
-    </ShotReadContext.Provider>
-  </StudioContext.Provider>);
+  await act(async () => {
+    inspector({ ...read, kind, shots: [shot] }, target.id);
+  });
   const user = userEvent.setup();
-  const count = await screen.findByRole("combobox", { name: "生成数量" });
+  const count = screen.getByRole("combobox", { name: "生成数量" });
   const unit = resource === "storyboard" ? "张" : "条";
   expect(count).toHaveTextContent("1 " + unit);
   await user.click(count);
-  const options = await screen.findAllByRole("option");
-  expect(options.map(o => o.textContent)).toEqual(Array.from({ length: 8 }, (_, i) => (i + 1) + " " + unit));
-  await user.click(options[3]);
+  const selected = requested + " " + unit;
+  const options = within(await screen.findByRole("listbox"));
+  expect(options.queryByRole("option", { name: "9 " + unit })).not.toBeInTheDocument();
+  await user.click(options.getByRole("option", { name: selected }));
   const button = await screen.findByRole("button", { name: resource === "storyboard" ? /生成分镜图 · .*1.00/ : /生成 4 条视频 · .*1.00/ });
-  await waitFor(() => expect(button).toBeEnabled());
+  expect(button).toBeEnabled();
+  const selection = {
+    count: requested, action: resource === "storyboard" ? "storyboard" : "video", scope: "single", unit_ids: [target.id],
+  };
+  expect(API.estimateGeneration).toHaveBeenCalledWith("demo", expect.objectContaining(selection), expect.anything());
+  vi.useFakeTimers();
   fireEvent.click(button);
-  expect(submit).toHaveBeenCalledWith("demo", expect.objectContaining({
-    count: 4, action: resource === "storyboard" ? "storyboard" : "video", scope: "single",
-  }));
-  expect(count).toHaveTextContent("4 " + unit);
+  expect(submit).toHaveBeenNthCalledWith(1, "demo", expect.objectContaining(selection));
+  expect(count).toHaveTextContent(selected);
   await act(async () => pending.reject(new Error("未接受")));
-  await waitFor(() => expect(button).toBeEnabled());
-  expect(count).toHaveTextContent("4 " + unit);
-  fireEvent.click(button);
-  await waitFor(() => expect(count).toHaveTextContent("1 " + unit));
+  await act(() => vi.runOnlyPendingTimersAsync());
+  expect(button).toBeEnabled();
+  expect(count).toHaveTextContent(selected);
+  await act(async () => { fireEvent.click(button); });
+  expect(submit).toHaveBeenNthCalledWith(2, "demo", expect.objectContaining(selection));
+  expect(count).toHaveTextContent("1 " + unit);
 });
 
-it("分镜图和视频提示词表单不重复显示预览区的评分状态", () => {
-  const shot = shotFacts({ ...original, generated_assets: { storyboard_image: "board.png", video_clip: "clip.mp4" } }, "segments");
-  inspector({ ...read, shots: [{ ...shot, flags: [
+it("分镜图过期时仅在行内编辑器显示评分，视频可用后仍能看到视频评分", () => {
+  catalogWithoutDefaults();
+  const shot = { ...read.shots[0], image: "board.png", video: "clip.mp4" };
+  const view = (current: typeof read.shots[number], inlineId?: string) =>
+    <StudioContext.Provider value={context}>
+      <ShotReadContext.Provider value={{ ...read, shots: [current] }}><ShotInspector inlineId={inlineId} /></ShotReadContext.Provider>
+    </StudioContext.Provider>;
+  const { rerender } = render(view({ ...shot, flags: [
     { resource_type: "videos", version: 2, evaluation_state: "pending" },
     { resource_type: "storyboards", version: 1, score: 31, confidence: 1, auto_selected: false },
-  ] }] });
+  ] }));
   expect(screen.getByLabelText("分镜图提示词")).toBeVisible();
   expect(screen.getByRole("textbox", { name: "视频提示词" })).toBeVisible();
-  expect(screen.queryByText("31分")).not.toBeInTheDocument();
-  expect(screen.queryByText(/评估中…/)).not.toBeInTheDocument();
-});
+  expect(screen.queryByText(/31分|评估中…/)).not.toBeInTheDocument();
 
-function evaluatedVideo(): EpisodeScriptRead {
-  catalogWithoutDefaults();
-  return { ...read, shots: [{
-    ...read.shots[0], image: "board.png", video: "clip.mp4", status: {
-      storyboard_status: "stale", video_status: "current", storyboard_version_count: 1, video_version_count: 2,
-      kept_from_older_prompt: false, storyboard_stale_diff: null,
-    },
-    flags: [{ resource_type: "videos", version: 2, score: 64, confidence: 1, auto_selected: false }],
-  }] };
-}
-
-it("分镜图过期时禁用视频重生成，评分提示留在预览区", () => {
-  inspector(evaluatedVideo());
-  expect(screen.getByRole("button", { name: /重新生成视频/ })).toBeDisabled();
-  expect(screen.queryByText("视频 64分")).not.toBeInTheDocument();
-});
-
-it("分镜图过期时，行内编辑器显示分镜评分，视频可用后仍能看到视频评分", () => {
-  const script = evaluatedVideo();
-  const { flags = [], ...shot } = script.shots[0];
   const board = { resource_type: "storyboards", version: 1, evaluation_state: "pending" } as const;
-  const { update } = inspector({ ...script, shots: [{ ...shot, video: null, flags: [board] }] }, target.id);
+  const stale = {
+    storyboard_status: "stale", video_status: "current", storyboard_version_count: 1, video_version_count: 2,
+    kept_from_older_prompt: false, storyboard_stale_diff: null,
+  } as const;
+  rerender(view({ ...shot, video: null, status: stale, flags: [board] }, target.id));
   expect(screen.getByText("分镜图 评估中…")).toBeVisible();
-
-  update({ ...script, shots: [{ ...shot, flags: [board, ...flags] }] });
+  rerender(view({ ...shot, status: stale, flags: [board, scoredVideo] }, target.id));
   expect(screen.getByText("视频 64分")).toBeVisible();
 });
 
-it("renders a dedicated voiceover box and warns while speech is mixed in reference_video", async () => {
-  const user = userEvent.setup();
+it("updates the mixed-speech warning when editing the dedicated reference-video voiceover", () => {
   useProjectsStore.setState({
     currentProjectName: target.project,
     currentProjectData: {
@@ -678,10 +678,10 @@ it("renders a dedicated voiceover box and warns while speech is mixed in referen
 
   expect(screen.queryByTestId("mixed-speech-alert")).not.toBeInTheDocument();
   const voBox = screen.getByRole("textbox", { name: "画外音" });
-  await user.type(voBox, "夜色渐沉。");
+  fireEvent.change(voBox, { target: { value: "夜色渐沉。" } });
   expect(screen.getByTestId("mixed-speech-alert")).toBeVisible();
 
-  await user.clear(voBox);
+  fireEvent.change(voBox, { target: { value: "" } });
   expect(screen.queryByTestId("mixed-speech-alert")).not.toBeInTheDocument();
 });
 
@@ -1023,17 +1023,18 @@ it("Kling 将 480p 留给样片，正片固定 1080p，切镜记住样片偏好"
   await waitFor(() => expect(estimate).toHaveBeenCalledWith("demo",
     expect.objectContaining({ action: "video", resolution: "1080p" }), expect.anything()));
   const user = userEvent.setup();
-  await user.click(screen.getByRole("button", { name: /kling.*1080p/ }));
+  const video = within(screen.getByRole("region", { name: "视频" }));
+  fireEvent.click(video.getByRole("button", { name: /kling.*1080p/ }));
   expect(await screen.findByText("1080p")).toBeVisible();
   expect(screen.queryByRole("combobox", { name: "分辨率" })).not.toBeInTheDocument();
   await user.keyboard("{Escape}");
-  await user.click(tabs[0]);
-  expect(screen.getByText(/样片固定 480p，生成后 14 天内/)).toBeVisible();
+  await act(async () => { fireEvent.click(tabs[0]); });
+  expect(video.getByText(/样片固定 480p，生成后 14 天内/)).toBeVisible();
   expect(window.localStorage.getItem("arcreel.video_draft_mode")).toBe("draft");
-  await waitFor(() => expect(estimate).toHaveBeenCalledWith("demo",
-    expect.objectContaining({ action: "video", unit_ids: [target.id], draft: true, resolution: "480p" }), expect.anything()));
+  expect(estimate).toHaveBeenCalledWith("demo",
+    expect.objectContaining({ action: "video", unit_ids: [target.id], draft: true, resolution: "480p" }), expect.anything());
   update(plain, "E1S02");
-  expect(await screen.findByRole("button", { name: /重新生成样片/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: /重新生成样片/ })).toBeVisible();
 });
 
 it("Seedance 正片支持 480p，样片锁定 480p 并保留正片分辨率", async () => {
@@ -1046,13 +1047,13 @@ it("Seedance 正片支持 480p，样片锁定 480p 并保留正片分辨率", as
   expect(await screen.findByRole("option", { name: "沿用项目默认 · 1080p" })).toBeVisible();
   expect(screen.getByRole("option", { name: "480p" })).toBeVisible();
   await user.keyboard("{Escape}{Escape}");
-  await user.click(screen.getByRole("button", { name: "样片 480p" }));
-  await user.click(screen.getByRole("button", { name: /seedance.*480p/ }));
+  fireEvent.click(screen.getByRole("button", { name: "样片 480p" }));
+  fireEvent.click(screen.getByRole("button", { name: /seedance.*480p/ }));
   expect(await screen.findByText("固定 480p")).toBeVisible();
   expect(screen.queryByRole("button", { name: "恢复项目默认" })).not.toBeInTheDocument();
   await waitFor(() => expect(estimate).toHaveBeenCalledWith("demo", expect.objectContaining({ action: "video", draft: true }), expect.anything()));
   await user.keyboard("{Escape}");
-  await user.click(screen.getByRole("button", { name: "正片" }));
+  fireEvent.click(screen.getByRole("button", { name: "正片" }));
   expect(screen.getByRole("button", { name: /seedance.*720p/ })).toBeVisible();
   expect(window.localStorage.getItem("arcreel.video_draft_mode")).toBe("final");
   expect(useShotDrafts.getState().drafts[shotDraftKey(target)]).toBeUndefined();

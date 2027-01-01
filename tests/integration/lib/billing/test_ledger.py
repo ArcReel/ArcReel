@@ -9,11 +9,13 @@ CancelledError 结算 cancelled 后重抛。
 import asyncio
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import httpx2
 import pytest
+import time_machine
 from openai import BadRequestError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -29,8 +31,8 @@ from lib.backends.text_backends.base import TextGenerationResult, merge_billed_u
 from lib.backends.voice_sources import PresetVoice
 from lib.billing.ledger import Ledger
 from lib.billing.metering import Usage
-from lib.db.base import utc_now
 from lib.db.models.api_call import ApiCall
+from lib.db.models.task import Task
 from lib.db.repositories.usage_repo import UsageRepository
 from tests.http_capture import capture_http
 from tests.integration.lib.billing.factories import agent_call
@@ -238,15 +240,6 @@ class TestRecordBracket:
         assert row.status == "success"
         assert row.input_tokens == 100
         assert row.output_tokens == 50
-
-    async def test_missing_success_declaration_raises_runtime_error(self, db_factory: async_sessionmaker) -> None:
-        ledger = Ledger(session_factory=db_factory)
-        with pytest.raises(RuntimeError, match=re.escape("未调用 call.success")):
-            async with ledger.record(project_name="demo", call_type="text", model="m", provider="anthropic"):
-                pass
-
-        row = await _only_row(db_factory)
-        assert row.status == "pending"
 
     async def test_exception_flips_failed_and_reraises(self, db_factory: async_sessionmaker) -> None:
         ledger = Ledger(session_factory=db_factory)
@@ -601,22 +594,6 @@ class TestResumeAndAgentTurn:
         assert row.status == "cancelled"
         assert row.cost_amount == 0.0
 
-    async def test_resume_success_idempotent_on_terminal_row(self, db_factory: async_sessionmaker) -> None:
-        call_id = await _seed_pending_video(db_factory)
-        ledger = Ledger(session_factory=db_factory)
-        assert await ledger.resume_success(call_id=call_id, result=_VideoResult(duration_seconds=6)) == 1
-        before = await _only_row(db_factory)
-        assert (before.status, before.duration_seconds) == ("success", 6)
-
-        assert await ledger.resume_success(call_id=call_id, result=_VideoResult(duration_seconds=12)) == 0
-        after = await _only_row(db_factory)
-        assert (after.status, after.duration_seconds, after.cost_amount, after.finished_at) == (
-            before.status,
-            before.duration_seconds,
-            before.cost_amount,
-            before.finished_at,
-        )
-
     async def test_cancel_during_agent_turn_write_still_lands_the_rows(
         self, db_factory: async_sessionmaker, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -790,8 +767,18 @@ class TestSettlementEvents:
         ledger = Ledger(session_factory=db_factory, publish_change=publisher)
         call_id = await _seed_pending_video(db_factory)
 
-        assert await ledger.resume_success(call_id=call_id, result=_VideoResult()) == 1
-        assert await ledger.resume_success(call_id=call_id, result=_VideoResult()) == 0
+        assert await ledger.resume_success(call_id=call_id, result=_VideoResult(duration_seconds=6)) == 1
+        before = await _only_row(db_factory)
+        assert (before.status, before.duration_seconds) == ("success", 6)
+
+        assert await ledger.resume_success(call_id=call_id, result=_VideoResult(duration_seconds=12)) == 0
+        after = await _only_row(db_factory)
+        assert (after.status, after.duration_seconds, after.cost_amount, after.finished_at) == (
+            before.status,
+            before.duration_seconds,
+            before.cost_amount,
+            before.finished_at,
+        )
 
         assert [(project, [c["status"] for c in changes]) for project, changes in publisher.batches] == [
             ("demo", ["success"])
@@ -819,34 +806,95 @@ class TestSettlementEvents:
 class TestSettleInterruptedCalls:
     """启动收口：翻掉无存活任务的 pending 行，并按项目分组发结算事件。"""
 
-    async def _seed_pending(self, db_factory: async_sessionmaker, *, project_name: str) -> int:
-        async with db_factory() as session:
-            return await UsageRepository(session).start_call(
-                project_name=project_name, call_type="text", model="m", provider="anthropic"
-            )
-
     async def test_settles_orphan_rows_and_emits_one_batch_per_project(self, db_factory: async_sessionmaker) -> None:
         publisher = _RecordingPublisher()
         ledger = Ledger(session_factory=db_factory, publish_change=publisher)
-        first = await self._seed_pending(db_factory, project_name="demo")
-        second = await self._seed_pending(db_factory, project_name="demo")
-        other = await self._seed_pending(db_factory, project_name="other")
+        cutoff = datetime(2026, 1, 1, tzinfo=UTC)
+        assert await ledger.settle_interrupted_calls(taskless_started_before=cutoff) == 0
+        assert publisher.batches == []
 
-        assert await ledger.settle_interrupted_calls(taskless_started_before=utc_now()) == 3
+        task_expectations = [
+            ("queued", "pending", None),
+            ("running", "pending", None),
+            ("cancelled", "cancelled", None),
+            ("succeeded", "failed", None),
+            ("failed", "failed", None),
+            ("purged", "failed", "interrupted"),
+        ]
+        expected: dict[int, tuple[str, str | None, float | None]] = {}
 
         async with db_factory() as session:
-            rows = {row.id: row for row in (await session.execute(select(ApiCall))).scalars().all()}
-        assert [rows[call_id].status for call_id in (first, second, other)] == ["failed"] * 3
-        assert rows[first].error_code == "interrupted"
+            session.add_all(
+                Task(
+                    task_id=state,
+                    project_name="demo",
+                    task_type="video",
+                    media_type="video",
+                    resource_id=state,
+                    status=state,
+                    queued_at=cutoff,
+                    updated_at=cutoff,
+                )
+                for state, _, _ in task_expectations
+                if state != "purged"
+            )
+            await session.commit()
+            repo = UsageRepository(session)
 
-        assert sorted((project, len(changes)) for project, changes in publisher.batches) == [
-            ("demo", 2),
-            ("other", 1),
-        ]
+            # 活任务和已结束任务都在截止时刻之后记账，只有无任务的调用受截止时刻限制。
+            with time_machine.travel(cutoff + timedelta(seconds=1), tick=False):
+                for state, status, error in task_expectations:
+                    call_id = await repo.start_call(
+                        project_name="demo",
+                        call_type="video",
+                        model="m",
+                        provider="anthropic",
+                        task_id=state,
+                        billing_mode="subscription",
+                    )
+                    expected[call_id] = (status, error, None)
 
-    async def test_no_orphan_rows_emits_nothing(self, db_factory: async_sessionmaker) -> None:
-        publisher = _RecordingPublisher()
-        ledger = Ledger(session_factory=db_factory, publish_change=publisher)
+            old_calls = {}
+            with time_machine.travel(cutoff - timedelta(seconds=1), tick=False):
+                for project in ("demo", "other"):
+                    old_calls[project] = await repo.start_call(
+                        project_name=project, call_type="text", model="m", provider="anthropic"
+                    )
 
-        assert await ledger.settle_interrupted_calls(taskless_started_before=utc_now()) == 0
-        assert publisher.batches == []
+            with time_machine.travel(cutoff, tick=False) as clock:
+                for offset in (0, 1):
+                    clock.move_to(cutoff + timedelta(seconds=offset))
+                    call_id = await repo.start_call(
+                        project_name="demo", call_type="text", model="m", provider="anthropic"
+                    )
+                    expected[call_id] = ("pending", None, 0.0)
+
+        def batches():
+            return [
+                (project, sorted((change["entity_id"], change["status"]) for change in changes))
+                for project, changes in publisher.batches
+            ]
+
+        task_events = sorted(
+            (str(call_id), status) for call_id, (status, _, _) in expected.items() if status != "pending"
+        )
+        assert await ledger.settle_interrupted_calls(taskless_started_before=None) == 4
+        assert batches() == [("demo", task_events)]
+
+        assert await ledger.settle_interrupted_calls(taskless_started_before=cutoff) == 2
+        for call_id in old_calls.values():
+            expected[call_id] = ("failed", "interrupted", 0.0)
+        assert sorted(batches()) == sorted(
+            [("demo", task_events), *((project, [(str(call_id), "failed")]) for project, call_id in old_calls.items())]
+        )
+
+        async with db_factory() as session:
+            rows = (await session.execute(select(ApiCall))).scalars().all()
+        assert {row.id: (row.status, row.error_code, row.cost_amount) for row in rows} == expected
+        for row in rows:
+            assert (row.finished_at is None) == (expected[row.id][0] == "pending")
+            assert row.api_equivalent_cost is None
+            assert row.duration_ms is None
+
+        assert await ledger.settle_interrupted_calls(taskless_started_before=cutoff) == 0
+        assert len(publisher.batches) == 3

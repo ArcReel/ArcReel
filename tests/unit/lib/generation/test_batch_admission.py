@@ -120,6 +120,7 @@ def test_confirmation_tiers_group_by_request_duration_with_totals():
     ]
     assert tiers[0].unit_ids == ("E1U1", "E1U2")
     assert tiers[0].cost_currency == "USD"
+    assert [tier.unpriced_count for tier in tiers] == [0, 0]
 
 
 def test_a_tier_totals_the_quoted_members_and_counts_the_unquoted_ones():
@@ -150,12 +151,6 @@ def test_a_tier_without_any_quoted_member_reports_no_total():
     tier = admission.confirmation_tiers()[0]
 
     assert (tier.unit_count, tier.cost_amount, tier.cost_currency, tier.unpriced_count) == (2, None, None, 2)
-
-
-def test_a_fully_quoted_tier_has_no_unpriced_members():
-    admission = _admission(_confirmation_ticket("E1U1", request=8, amount=0.8))
-
-    assert admission.confirmation_tiers()[0].unpriced_count == 0
 
 
 def test_quoted_total_sums_every_unit_by_currency_and_counts_the_unquoted():

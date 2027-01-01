@@ -1,5 +1,9 @@
 name: Prepare desktop build
 description: Install locked dependencies, test the shell and bundle the frontend and native runtime.
+inputs:
+  prepare-runtime:
+    description: Run shell checks and build the runtime after installing dependencies.
+    default: "true"
 runs:
   using: composite
   steps:
@@ -14,14 +18,35 @@ runs:
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: "26"
-        cache: pnpm
+        # On native smoke runners, unpacking the store costs more than it saves on install.
+        # Keep release builds on their existing cache policy.
+        package-manager-cache: ${{ inputs.prepare-runtime }}
+        cache: ${{ inputs.prepare-runtime == 'true' && 'pnpm' || '' }}
         cache-dependency-path: |
           desktop/pnpm-lock.yaml
           frontend/pnpm-lock.yaml
-    - shell: bash
+    - name: Install locked dependencies
+      shell: bash
+      env:
+        PREPARE_RUNTIME: ${{ inputs.prepare-runtime }}
       run: |
-        pnpm --dir frontend install --frozen-lockfile
-        pnpm --dir desktop install --frozen-lockfile
+        # The smoke build has independent lockfiles and node_modules directories.
+        # Keep release builds on their existing serial path.
+        if [[ "$PREPARE_RUNTIME" == true ]]; then
+          pnpm --dir frontend install --frozen-lockfile
+          pnpm --dir desktop install --frozen-lockfile
+        else
+          pnpm --dir frontend install --frozen-lockfile &
+          frontend=$!
+          status=0
+          pnpm --dir desktop install --frozen-lockfile || status=$?
+          wait "$frontend" || status=$?
+          exit "$status"
+        fi
+    - name: Check the shell and build the runtime
+      if: inputs.prepare-runtime == 'true'
+      shell: bash
+      run: |
         pnpm --dir desktop typecheck
         pnpm --dir desktop test
         pnpm --dir desktop package:runtime

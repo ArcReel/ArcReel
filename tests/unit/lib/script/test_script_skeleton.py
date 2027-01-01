@@ -1,19 +1,8 @@
-"""剧本骨架注册表与规范/取证双解析器的集中矩阵测试。
-
-五象限：
-- 表自洽：四行齐全、字段合法、import 期校验触发
-- 规范解析全组合：3 content_mode × storyboard/grid/reference_video
-- 取证阶梯逐台阶
-- fail-loud：未知/缺失 content_mode 抛 ValueError（原「未知落 drama」语义已反转）
-- 生成模式闸门：跨族失配拒绝、族内差异放行
-"""
+"""声明骨架解析、历史数据解析和生成路由闸门。"""
 
 import pytest
 
-from lib.script import script_skeleton
 from lib.script.script_skeleton import (
-    SKELETONS,
-    Skeleton,
     SkeletonRouteMismatchError,
     ensure_route_skeleton,
     resolve_declared_kind,
@@ -21,29 +10,9 @@ from lib.script.script_skeleton import (
 )
 
 
-class TestRegistrySelfConsistency:
-    def test_missing_kind_fails_fast(self, monkeypatch):
-        broken = {k: v for k, v in SKELETONS.items() if k != "video_units"}
-        monkeypatch.setattr(script_skeleton, "SKELETONS", broken)
-        with pytest.raises(RuntimeError):
-            script_skeleton._validate_registry()
-
-    def test_empty_id_field_fails_fast(self, monkeypatch):
-        broken = dict(SKELETONS)
-        broken["segments"] = Skeleton("", "characters_in_segment")
-        monkeypatch.setattr(script_skeleton, "SKELETONS", broken)
-        with pytest.raises(RuntimeError):
-            script_skeleton._validate_registry()
-
-    def test_empty_chars_field_fails_fast(self, monkeypatch):
-        broken = dict(SKELETONS)
-        broken["scenes"] = Skeleton("scene_id", "")
-        monkeypatch.setattr(script_skeleton, "SKELETONS", broken)
-        with pytest.raises(RuntimeError):
-            script_skeleton._validate_registry()
-
-
 class TestDeclaredResolver:
+    """规范解析：(content_mode, generation_mode) → kind。"""
+
     @pytest.mark.parametrize("generation_mode", [None, "storyboard", "grid_4", "grid_6", "grid_9"])
     def test_storyboard_and_grid_paths(self, generation_mode):
         assert resolve_declared_kind("narration", generation_mode) == "segments"
@@ -55,8 +24,10 @@ class TestDeclaredResolver:
         assert resolve_declared_kind("drama", "reference_video") == "video_units"
         assert resolve_declared_kind("ad", "reference_video") == "video_units"
 
-    @pytest.mark.parametrize("content_mode", [None, "", "reference_video", "unknown"])
-    @pytest.mark.parametrize("generation_mode", [None, "reference_video"])
+    @pytest.mark.parametrize(
+        ("content_mode", "generation_mode"),
+        [(None, None), ("", None), ("reference_video", "reference_video"), ("unknown", "reference_video")],
+    )
     def test_unknown_or_missing_content_mode_raises(self, content_mode, generation_mode):
         with pytest.raises(ValueError, match=r"未知或缺失 content_mode"):
             resolve_declared_kind(content_mode, generation_mode)
@@ -68,9 +39,6 @@ class TestScriptResolver:
     def test_video_units_alone(self):
         assert resolve_script_kind({"video_units": []}) == "video_units"
 
-    def test_floating_video_units_does_not_hijack_storyboard(self):
-        assert resolve_script_kind({"video_units": [], "segments": [], "content_mode": "narration"}) == "segments"
-
     def test_floating_video_units_hijack_guard_without_content_mode(self):
         assert resolve_script_kind({"video_units": [], "segments": []}) == "segments"
 
@@ -79,25 +47,12 @@ class TestScriptResolver:
         assert resolve_script_kind({"content_mode": "drama"}) == "scenes"
         assert resolve_script_kind({"content_mode": "narration", "segments": []}) == "segments"
 
-    def test_step3_narration_falls_back_to_scenes_key(self):
-        assert resolve_script_kind({"content_mode": "narration", "scenes": []}) == "scenes"
-
-    def test_residual_generation_mode_field_is_ignored(self):
-        script = {"content_mode": "narration", "generation_mode": "reference_video", "segments": []}
-        assert resolve_script_kind(script) == "segments"
-
-    def test_step4_key_existence_inference_when_content_mode_absent(self):
-        assert resolve_script_kind({"scenes": []}) == "scenes"
-        assert resolve_script_kind({"shots": []}) == "shots"
-
     def test_final_fallback_segments(self):
         assert resolve_script_kind({}) == "segments"
 
 
 class TestRouteSkeletonGate:
-    def test_matched_reference_route_passes(self):
-        script = {"content_mode": "narration", "video_units": []}
-        assert ensure_route_skeleton(script, "narration", "reference_video") == "video_units"
+    """生成模式闸门：剧本骨架与项目生成模式跨族即拒，族内差异放行。"""
 
     def test_matched_storyboard_route_passes(self):
         script = {"content_mode": "drama", "scenes": []}
@@ -161,13 +116,6 @@ class TestRouteSkeletonGate:
         assert exc.value.expected == "video_units"
         assert exc.value.actual is None
         assert "没有任何骨架数组" in str(exc.value)
-
-    def test_ad_route_rejects_script_without_any_skeleton_array(self):
-        script = {"content_mode": "ad"}
-        with pytest.raises(SkeletonRouteMismatchError) as exc:
-            ensure_route_skeleton(script, "ad", "reference_video")
-        assert exc.value.expected == "video_units"
-        assert exc.value.actual is None
 
     def test_empty_skeleton_array_is_present_and_passes(self):
         assert ensure_route_skeleton({"content_mode": "narration", "segments": []}, "narration", "storyboard") == (

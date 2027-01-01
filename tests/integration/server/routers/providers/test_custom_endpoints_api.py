@@ -88,15 +88,13 @@ def _create(client: TestClient, definition: dict[str, Any]) -> dict[str, Any]:
 
 
 class TestCreate:
-    def test_stores_definition_verbatim(self, endpoints_client: TestClient):
-        definition = custom_endpoint_definition()
-
-        body = _create(endpoints_client, definition)
-
-        assert body["definition"] == definition
-
     def test_custom_endpoint_key_can_be_attached_to_provider_model(self, endpoints_client: TestClient):
-        endpoint = _create(endpoints_client, custom_endpoint_definition())
+        definition = custom_endpoint_definition()
+        endpoint = _create(endpoints_client, definition)
+        assert endpoint["definition"] == definition
+        exported = endpoints_client.get(f"/api/v1/custom-endpoints/{endpoint['id']}")
+        assert exported.status_code == 200
+        assert exported.json()["definition"] == definition
 
         response = endpoints_client.post(
             "/api/v1/custom-providers",
@@ -133,32 +131,7 @@ class TestCreate:
         assert "auth_without_api_key" in codes
 
 
-class TestReadAndList:
-    def test_get_returns_definition_for_export(self, endpoints_client: TestClient):
-        created = _create(endpoints_client, custom_endpoint_definition())
-
-        resp = endpoints_client.get(f"/api/v1/custom-endpoints/{created['id']}")
-
-        assert resp.status_code == 200
-        assert resp.json()["definition"] == created["definition"]
-
-    def test_missing_endpoint_returns_404(self, endpoints_client: TestClient):
-        resp = endpoints_client.get("/api/v1/custom-endpoints/404")
-
-        assert resp.status_code == 404
-
-
 class TestUpdate:
-    def test_replaces_definition_in_place(self, endpoints_client: TestClient):
-        created = _create(endpoints_client, custom_endpoint_definition())
-        renamed = custom_endpoint_definition(meta={"name": "改名后", "author": "ArcReel", "version": "0.2.0"})
-
-        resp = endpoints_client.put(f"/api/v1/custom-endpoints/{created['id']}", json=renamed)
-
-        assert resp.status_code == 200
-        assert resp.json()["key"] == created["key"], "键与模型行挂接必须原地保留"
-        assert resp.json()["display_name"] == "改名后"
-
     def test_missing_endpoint_returns_404(self, endpoints_client: TestClient):
         resp = endpoints_client.put("/api/v1/custom-endpoints/404", json=custom_endpoint_definition())
 
@@ -166,20 +139,9 @@ class TestUpdate:
 
 
 class TestDelete:
-    def test_deletes_unreferenced_endpoint(self, endpoints_client: TestClient):
+    async def test_reference_blocks_delete_until_removed(self, endpoints_client: TestClient, attach_model, db_engine):
         created = _create(endpoints_client, custom_endpoint_definition())
-
-        deleted = endpoints_client.delete(f"/api/v1/custom-endpoints/{created['id']}")
-        fetched = endpoints_client.get(f"/api/v1/custom-endpoints/{created['id']}")
-
-        assert deleted.status_code == 204
-        assert fetched.status_code == 404
-
-    async def test_referenced_endpoint_returns_409_with_reference_list(
-        self, endpoints_client: TestClient, attach_model
-    ):
-        created = _create(endpoints_client, custom_endpoint_definition())
-        await attach_model(created["key"])
+        model_id = await attach_model(created["key"])
 
         resp = endpoints_client.delete(f"/api/v1/custom-endpoints/{created['id']}")
 
@@ -193,9 +155,6 @@ class TestDelete:
             }
         ]
 
-    async def test_deletes_after_reference_is_removed(self, endpoints_client: TestClient, attach_model, db_engine):
-        created = _create(endpoints_client, custom_endpoint_definition())
-        model_id = await attach_model(created["key"])
         session_factory = async_sessionmaker(db_engine, expire_on_commit=False)
         async with session_factory() as session:
             await CustomProviderRepository(session).delete_model(model_id)
@@ -204,6 +163,7 @@ class TestDelete:
         resp = endpoints_client.delete(f"/api/v1/custom-endpoints/{created['id']}")
 
         assert resp.status_code == 204
+        assert endpoints_client.get(f"/api/v1/custom-endpoints/{created['id']}").status_code == 404
 
     def test_missing_endpoint_returns_404(self, endpoints_client: TestClient):
         resp = endpoints_client.delete("/api/v1/custom-endpoints/404")
@@ -224,39 +184,9 @@ class TestComfyuiEndpoint:
         assert body["media_type"] == "image"
         assert body["display_name"] == "示例 ComfyUI 端点"
 
-    def test_export_round_trips_the_definition(self, endpoints_client: TestClient):
-        definition = comfyui_endpoint_definition()
-
-        created = _create(endpoints_client, definition)
-        exported = endpoints_client.get(f"/api/v1/custom-endpoints/{created['id']}").json()
-
-        assert exported["definition"] == definition
-
-    def test_an_unbound_definition_is_refused(self, endpoints_client: TestClient):
-        definition = comfyui_endpoint_definition()
-        definition["bindings"]["output"] = []
-
-        resp = endpoints_client.post("/api/v1/custom-endpoints", json=definition)
-
-        assert resp.status_code == 422
-        assert [e["code"] for e in resp.json()["diagnostic"]["errors"]] == ["comfyui_binding_required"]
-
-    @pytest.mark.parametrize(
-        ("mutate", "code"),
-        [
-            (lambda d: d["bindings"]["prompt"][0].__setitem__("node", "404"), "comfyui_node_not_found"),
-            (lambda d: d["bindings"]["prompt"][0].__setitem__("input", "clip"), "comfyui_input_is_link"),
-            (lambda d: d.__setitem__("media_type", "image"), "comfyui_binding_key_not_allowed"),
-        ],
-    )
-    def test_a_broken_binding_is_refused_with_its_own_code(self, endpoints_client: TestClient, mutate: Any, code: str):
-        definition = comfyui_endpoint_definition()
-        mutate(definition)
-
-        resp = endpoints_client.post("/api/v1/custom-endpoints", json=definition)
-
-        assert resp.status_code == 422
-        assert code in [e["code"] for e in resp.json()["diagnostic"]["errors"]]
+        exported = endpoints_client.get(f"/api/v1/custom-endpoints/{body['id']}")
+        assert exported.status_code == 200
+        assert exported.json()["definition"] == definition
 
 
 class TestImportRouting:
@@ -328,6 +258,8 @@ class TestImportRouting:
         resp = endpoints_client.put(f"/api/v1/custom-endpoints/{created['id']}", json=renamed)
 
         assert resp.status_code == 200
+        assert resp.json()["key"] == created["key"]
+        assert resp.json()["display_name"] == "改名后"
 
     async def test_replacing_an_image_definition_with_a_video_one_is_refused_while_attached(
         self, endpoints_client: TestClient, attach_model

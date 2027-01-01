@@ -126,32 +126,9 @@ class TestScriptModels:
             for err in exc_info.value.errors()
         )
 
-    def test_duration_rejects_zero(self):
-        with pytest.raises(ValidationError):
-            NarrationSegment(
-                segment_id="E1S01",
-                duration_seconds=0,
-                novel_text="原文",
-                characters_in_segment=["姜月茴"],
-                image_prompt="场景",
-                video_prompt="转身",
-            )
-
 
 class TestAdScriptModels:
     """广告/短片剧本骨架：平铺 shots[]，口播文案一等。"""
-
-    def test_ad_shot_requires_voiceover_text_field(self):
-        with pytest.raises(ValidationError):
-            AdShot.model_validate(
-                {
-                    "shot_id": "E1S01",
-                    "section": "hook",
-                    "duration_seconds": 3,
-                    "image_prompt": "场景",
-                    "video_prompt": "转身",
-                }
-            )
 
     def test_ad_response_schema_still_requires_prompts(self):
         required = AdEpisodeScript.model_json_schema()["$defs"]["AdShot"]["required"]
@@ -160,7 +137,6 @@ class TestAdScriptModels:
 
 
 class TestItemDurationCoercion:
-    @pytest.mark.parametrize(("kind", "expected"), [("segments", 4), ("scenes", 8), ("shots", 0), ("video_units", 0)])
     @pytest.mark.parametrize(
         "dirty",
         [
@@ -175,8 +151,13 @@ class TestItemDurationCoercion:
             {"duration_seconds": 4.5},
         ],
     )
-    def test_dirty_values_fall_back_by_kind(self, kind: str, expected: int, dirty: dict):
-        assert item_duration(kind, dirty) == expected
+    def test_dirty_values_fall_back(self, dirty: dict):
+        assert item_duration("segments", dirty) == 4
+
+    def test_fallback_depends_on_skeleton(self):
+        assert item_duration("scenes", {}) == 8
+        assert item_duration("shots", {}) == 0
+        assert item_duration("video_units", {}) == 0
 
     def test_script_total_sums_mixed_dirty_items(self):
         items = [

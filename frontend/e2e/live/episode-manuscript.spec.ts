@@ -57,21 +57,31 @@ test("原文选段建镜后保留本地草稿，核对另一窗口的修订再�
   await box("视频提示词").fill("缓推");
   await click("保存");
   const card = stage.getByRole("article", { name: "E1S01" });
-  await expect(card).toBeVisible();
-  await box("分镜图提示词").fill("雾中的窗户");
+  const addShot = stage.getByRole("button", { name: "添加一镜", exact: true });
+  await expect(addShot).toBeEnabled();
+
+  // Start the conflict from the persisted shot, after the insert's workspace refresh.
+  await page.reload();
+  const imagePrompt = card.getByRole("textbox", { name: "分镜图提示词" });
+  await expect(imagePrompt).toHaveValue("窗前");
+  await imagePrompt.fill("雾中的窗户");
+  await expect(imagePrompt).toHaveValue("雾中的窗户");
+  await expect(stage.getByRole("button", { name: "保存", exact: true })).toBeEnabled();
   const { revision } = await (await request.get(`${project}/scripts/episode_1.json`)).json() as { revision: number };
   await post(`${project}/script-edits`, {
     episode: 1, expected_revision: revision,
     operations: [{ op: "update", id: "E1S01", fields: { image_prompt: "另一扇窗", video_prompt: "手持跟拍" } }],
   });
-  const reply = page.waitForResponse(r => r.url().endsWith(`${project}/script-edits`));
-  await click("保存");
-  expect((await reply).status()).toBe(409);
+  const [reply] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith(`${project}/script-edits`)),
+    click("保存"),
+  ]);
+  expect(reply.status()).toBe(409);
   await expect(box("分镜图提示词")).toHaveValue("雾中的窗户");
   await click(/基于此版/);
   await expect(box("视频提示词")).toHaveText("手持跟拍");
   await click("保存");
-  await expect(stage.getByRole("button", { name: "添加一镜" })).toBeEnabled();
+  await expect(addShot).toBeEnabled();
   await page.reload();
   await expect(box("分镜图提示词")).toHaveValue("雾中的窗户");
   await expect(box("视频提示词")).toHaveText("手持跟拍");

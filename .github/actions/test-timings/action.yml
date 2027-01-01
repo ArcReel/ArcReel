@@ -1,0 +1,40 @@
+name: Publish test timings
+description: Keep testcase identifiers, outcomes and elapsed times for the monthly report.
+inputs:
+  suite:
+    required: true
+    description: Stable suite name across attempts
+runs:
+  using: composite
+  steps:
+    - name: Strip messages, captured output and environment data
+      id: strip
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |
+        if [[ ! -f "$RUNNER_TEMP/junit.xml" ]]; then
+          echo "::notice::No test timings available for this attempt"
+          exit 0
+        fi
+        python3 - <<'PY'
+        import os
+        import xml.etree.ElementTree as ET
+        from pathlib import Path
+
+        temp = Path(os.environ["RUNNER_TEMP"])
+        raw = temp / "junit.xml"
+        suite = ET.Element("testsuite")
+        for case in ET.parse(raw).iter("testcase"):
+            row = ET.SubElement(suite, "testcase", {k: case.get(k, "") for k in ("classname", "name", "time")})
+            for tag in ("failure", "error", "skipped"):
+                if case.find(tag) is not None:
+                    ET.SubElement(row, tag)
+        ET.ElementTree(suite).write(temp / "timings.xml", encoding="utf-8")
+        PY
+        echo "ready=true" >> "$GITHUB_OUTPUT"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: ${{ !cancelled() && steps.strip.outputs.ready == 'true' }}
+      with:
+        name: test-timings-${{ inputs.suite }}-attempt-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/timings.xml
+        retention-days: 45

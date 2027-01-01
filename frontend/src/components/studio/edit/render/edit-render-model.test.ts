@@ -17,14 +17,6 @@ describe("blocking issues", () => {
     unit_id: "E1S04",
   };
 
-  it("只取阻断级 issue", () => {
-    expect(blockingIssues(issues).map((issue) => issue.code)).toEqual([
-      "video_missing",
-      "video_missing",
-      "video_missing",
-    ]);
-  });
-
   it("只阻断带旁白版本的 issue 只在选了带旁白版本时算作阻断", () => {
     expect(blockingIssues([narrationMissing])).toEqual([]);
     expect(blockingIssues([narrationMissing], "without_narration")).toEqual([]);
@@ -32,7 +24,9 @@ describe("blocking issues", () => {
   });
 
   it("涉及的视频单元去重并保持顺序", () => {
-    expect(issueUnitIds(blockingIssues(issues))).toEqual(["E1S03", "E1S05"]);
+    const blocking = blockingIssues(issues);
+    expect(blocking).toEqual([issues[1], issues[3], issues[4]]);
+    expect(issueUnitIds(blocking)).toEqual(["E1S03", "E1S05"]);
   });
 });
 

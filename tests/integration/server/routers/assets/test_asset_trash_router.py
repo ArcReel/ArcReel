@@ -93,22 +93,6 @@ def _record_ids(asset_client: TestClient) -> set[str]:
     return {record["id"] for record in asset_client.get(TRASH).json()["records"]}
 
 
-def test_deleting_an_asset_moves_its_sheet_and_history_into_one_record(asset_client, asset_pm, asset_dir):
-    _create(asset_client, "阿岚")
-    _with_sheet(asset_pm, asset_dir, "阿岚", b"sheet")
-
-    assert asset_client.delete(f"{CHARACTERS}/阿岚").status_code == 200
-
-    record = _only_record(asset_client)
-    assert record["object"] == {"kind": "asset", "asset_type": "character", "name": "阿岚"}
-    assert record["has_snapshot"] is True
-    assert "characters/阿岚.png" in record["files"]
-    assert sum(rel.startswith("versions/characters/") for rel in record["files"]) == 2
-    assert not (asset_dir / "characters/阿岚.png").exists()
-    assert not VersionManager(asset_dir).has_versions("characters", "阿岚")
-    assert "阿岚" not in _project(asset_dir)["characters"]
-
-
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows 把反斜杠当作路径分隔符，文件名里不会有它")
 def test_a_source_file_with_a_backslash_in_its_name_does_not_block_deletion_or_restore(
     asset_client, asset_pm, asset_dir
@@ -181,41 +165,6 @@ def test_an_asset_sheet_cannot_point_at_files_of_another_asset(asset_client, ass
         f"{CHARACTERS}/阿岚", json={"description": "新的", "character_sheet": "characters/阿岚.png"}
     )
     assert unchanged.status_code == 200, unchanged.text
-
-
-def test_deleting_a_character_takes_its_own_reference_files(asset_client, asset_pm, asset_dir):
-    _create(asset_client, "阿岚")
-    files = _with_reference_files(asset_pm, asset_dir, "阿岚")
-
-    assert asset_client.delete(f"{CHARACTERS}/阿岚").status_code == 200
-
-    assert set(files.values()) <= set(_only_record(asset_client)["files"])
-    assert not any((asset_dir / rel).exists() for rel in files.values())
-
-
-def test_a_character_restored_under_a_new_name_points_at_files_that_exist(asset_client, asset_pm, asset_dir):
-    """删除、新建同名、再恢复：换名恢复的资产，每个文件字段都指向随它改名加回的文件。"""
-    _create(asset_client, "阿岚", "旧的")
-    _with_sheet(asset_pm, asset_dir, "阿岚", b"sheet")
-    shared = _with_reference_files(asset_pm, asset_dir, "阿岚")
-    asset_client.delete(f"{CHARACTERS}/阿岚")
-    record = _only_record(asset_client)["id"]
-    _create(asset_client, "阿岚", "新的")
-
-    restored = asset_client.post(f"{TRASH}/{record}/restore")
-
-    assert restored.status_code == 200, restored.text
-    assert restored.json()["object"]["name"] == "阿岚 (1)"
-    characters = _project(asset_dir)["characters"]
-    entry = characters["阿岚 (1)"]
-    assert (entry["character_sheet"], entry["reference_image"], entry["reference_audio"]) == (
-        "characters/阿岚 (1).png",
-        "characters/refs/阿岚 (1).png",
-        "characters/refs_audio/阿岚 (1).wav",
-    )
-    assert (asset_dir / entry["character_sheet"]).read_bytes() == b"sheet"
-    for field in shared:
-        assert (asset_dir / entry[field]).read_bytes() == f"阿岚:{field}".encode()
 
 
 @pytest.mark.parametrize("sheet_state", ["current", "stale", "uploaded"])
@@ -322,9 +271,21 @@ def test_deleting_a_legacy_kelvin_sign_by_its_ascii_name(asset_pm, asset_dir):
 def test_recreating_a_deleted_name_points_at_the_trash_and_restore_takes_a_suffix(asset_client, asset_pm, asset_dir):
     _create(asset_client, "阿岚")
     _with_sheet(asset_pm, asset_dir, "阿岚", b"old")
-    asset_client.delete(f"{CHARACTERS}/阿岚")
-    record_id = _only_record(asset_client)["id"]
+    shared = _with_reference_files(asset_pm, asset_dir, "阿岚")
+    assert asset_client.delete(f"{CHARACTERS}/阿岚").status_code == 200
 
+    record = _only_record(asset_client)
+    assert record["object"] == {"kind": "asset", "asset_type": "character", "name": "阿岚"}
+    assert record["has_snapshot"] is True
+    assert "characters/阿岚.png" in record["files"]
+    assert sum(rel.startswith("versions/characters/") for rel in record["files"]) == 2
+    assert not (asset_dir / "characters/阿岚.png").exists()
+    assert not VersionManager(asset_dir).has_versions("characters", "阿岚")
+    assert "阿岚" not in _project(asset_dir)["characters"]
+    assert set(shared.values()) <= set(record["files"])
+    assert not any((asset_dir / rel).exists() for rel in shared.values())
+
+    record_id = record["id"]
     recreated = _create(asset_client, "阿岚", description="新的阿岚")
     _with_sheet(asset_pm, asset_dir, "阿岚", b"new")
     assert recreated["trash_record_id"] == record_id
@@ -340,6 +301,12 @@ def test_recreating_a_deleted_name_points_at_the_trash_and_restore_takes_a_suffi
     assert VersionManager(asset_dir).get_versions("characters", "阿岚") == current_before
     renamed = bucket["阿岚 (1)"]
     assert (renamed["description"], renamed["character_sheet"]) == ("少女", "characters/阿岚 (1).png")
+    assert (renamed["reference_image"], renamed["reference_audio"]) == (
+        "characters/refs/阿岚 (1).png",
+        "characters/refs_audio/阿岚 (1).wav",
+    )
+    for field in shared:
+        assert (asset_dir / renamed[field]).read_bytes() == f"阿岚:{field}".encode()
     assert "阿岚" not in renamed.get("aliases", [])
     assert (asset_dir / "characters/阿岚 (1).png").read_bytes() == b"old"
     history = VersionManager(asset_dir).get_versions("characters", "阿岚 (1)")

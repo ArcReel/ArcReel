@@ -8,6 +8,7 @@ import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
+from unittest.mock import AsyncMock
 
 import psutil
 import pytest
@@ -62,10 +63,6 @@ def _write_acp_stub(path: Path) -> Path:
             sys.stdout.write(json.dumps(obj) + "\\n")
             sys.stdout.flush()
 
-        # Simulate `agy --version` and `agy acp --login` when invoked in Antigravity CLI shape
-        if "--version" in sys.argv[1:]:
-            print("1.5.16-stub")
-            sys.exit(0)
         if "--login" in sys.argv[1:]:
             if state_file:
                 with open(state_file + ".login.json", "w", encoding="utf-8") as fh:
@@ -986,14 +983,19 @@ async def test_acp_stdio_only_agent_uses_live_stdio_to_http_bridge_and_isolates_
 
 
 @pytest.mark.parametrize(
-    "submission",
+    ("submission", "cli_version", "expected_version"),
     [
-        {"code": "stub-code-123"},
-        {"callback_url": "https://antigravity.google/oauth-callback?code=stub-code-123"},
+        ({"code": "stub-code-123"}, "1.5.16-stub", "1.5.16-stub"),
+        ({"callback_url": "https://antigravity.google/oauth-callback?code=stub-code-123"}, None, "1.5.16"),
     ],
 )
 async def test_antigravity_shared_acp_oauth_managed_lease_and_process_per_session(
-    session_factory: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, submission: dict[str, str]
+    session_factory: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    submission: dict[str, str],
+    cli_version: str | None,
+    expected_version: str,
 ) -> None:
     from tests.fakes import bind_session_factory
 
@@ -1019,11 +1021,12 @@ async def test_antigravity_shared_acp_oauth_managed_lease_and_process_per_sessio
     isolated_state_dir = str(tmp_path / "isolated-ag-state")
 
     monkeypatch.setattr(session_config, "_ACP_CACHED_MODELS", {})
+    monkeypatch.setattr(acp, "probe_cli_version", AsyncMock(return_value=cli_version))
     before = await driver.probe_auth(state_dir=isolated_state_dir)
     assert before.cli_installed is True
     assert before.logged_in is False
     assert before.auth_status == "unauthenticated"
-    assert before.cli_version == "1.5.16-stub"
+    assert before.cli_version == expected_version
 
     started = await driver.start_oauth_login(mode="remote_callback", state_dir=isolated_state_dir)
     assert started.status == "pending"
@@ -1293,8 +1296,8 @@ async def test_acp_native_compact_only_runs_as_a_prompt(tmp_path: Path) -> None:
     ]
 
 
-async def test_acp_skill_wire_and_history(tmp_path, monkeypatch):
-    from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env, _wait_idle
+async def test_acp_skill_wire_and_history(tmp_path, monkeypatch, file_db_factory):
+    from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_runtime, _wait_idle
 
     stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
     state = tmp_path / "state.json"
@@ -1306,7 +1309,7 @@ async def test_acp_skill_wire_and_history(tmp_path, monkeypatch):
         return await open_session(spec)
 
     monkeypatch.setattr(driver, "open_session", open_stub)
-    engine, _, service, _, _ = await _make_env(tmp_path, driver)
+    service, _, _ = _make_runtime(tmp_path, driver, file_db_factory)
     try:
         prompt = "/skill:compact 精简第一集\n@episode/1"
         sid = await service.session_manager.send_new_session("demo", prompt)
@@ -1326,7 +1329,6 @@ async def test_acp_skill_wire_and_history(tmp_path, monkeypatch):
         ]
     finally:
         await service.shutdown()
-        await engine.dispose()
 
 
 @pytest.mark.parametrize("role", ["main", "probe"])

@@ -1,16 +1,12 @@
 import { describe, it, expect } from "vitest";
 import { isTerminalStatus } from "./task";
-import type { TaskStatus } from "./task";
 
 describe("isTerminalStatus", () => {
-  it("counts succeeded/failed/cancelled as terminal", () => {
+  it("distinguishes terminal states from queued and running", () => {
     expect(isTerminalStatus("succeeded")).toBe(true);
     expect(isTerminalStatus("failed")).toBe(true);
     expect(isTerminalStatus("cancelled")).toBe(true);
-  });
-
-  it("counts in-flight statuses as non-terminal", () => {
-    const live: TaskStatus[] = ["queued", "running"];
-    for (const status of live) expect(isTerminalStatus(status)).toBe(false);
+    expect(isTerminalStatus("queued")).toBe(false);
+    expect(isTerminalStatus("running")).toBe(false);
   });
 });

@@ -232,8 +232,7 @@ async def test_http_error_status_is_unreachable(raw_client: httpx2.AsyncClient, 
 
 
 async def test_oversized_response_is_invalid_index(raw_client: httpx2.AsyncClient, http: _MarketTransport) -> None:
-    padding = "x" * MAX_INDEX_BYTES
-    http.get(INDEX_URL, httpx2.Response(200, json=_index(description=padding)))
+    http.get(INDEX_URL, httpx2.Response(200, headers={"Content-Length": str(MAX_INDEX_BYTES + 1)}, json=_index()))
 
     error = await _fetch_error(raw_client)
 
@@ -246,14 +245,15 @@ async def test_oversized_streamed_response_without_length_is_invalid_index(
 ) -> None:
     async def chunks() -> AsyncGenerator[bytes]:
         yield json.dumps(_index()).encode()
-        for _ in range(MAX_INDEX_BYTES // 4096 + 2):
-            yield b" " * 4096
+        yield b" " * MAX_INDEX_BYTES
+        pytest.fail("continued reading after exceeding the byte limit")
 
     http.get(INDEX_URL, httpx2.Response(200, content=chunks()))
 
     error = await _fetch_error(raw_client)
 
     assert error.status is SourceStatus.INVALID_INDEX
+    assert str(MAX_INDEX_BYTES) in error.detail
 
 
 async def test_excessive_json_nesting_is_invalid_index(raw_client: httpx2.AsyncClient, http: _MarketTransport) -> None:

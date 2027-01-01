@@ -294,11 +294,11 @@ async def test_stateless_remote_mcp_rejects_authenticated_get(remote_server) -> 
 
 @pytest.mark.parametrize("path", ["/mcp", "/mcp/"])
 async def test_remote_mcp_serves_endpoint_without_redirect(remote_server, path: str) -> None:
-    """规范端点 ``/mcp`` 与兼容入口 ``/mcp/`` 都直接处理：不跟随 POST 重定向的客户端也能接入。"""
+    """公开 Host 上的 ``/mcp`` 与 ``/mcp/`` 直接接受 API Key 认证请求。"""
     app = _mounted(remote_server)
     async with (
         remote_server.session_manager.run(),
-        httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://localhost") as client,
+        httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="https://arcreel.example.com") as client,
     ):
         response = await client.post(
             path,
@@ -337,29 +337,6 @@ _INITIALIZE_REQUEST = {
         "clientInfo": {"name": "test", "version": "1"},
     },
 }
-
-
-async def test_remote_mcp_accepts_non_loopback_host_header(remote_server) -> None:
-    """任意 Host 都能到达端点：边界由每请求强制的 arc- API Key 承担，不由 Host 白名单承担。"""
-    app = _mounted(remote_server)
-    async with (
-        remote_server.session_manager.run(),
-        httpx2.AsyncClient(
-            transport=httpx2.ASGITransport(app=app),
-            base_url="https://arcreel.example.com",
-            follow_redirects=True,
-        ) as client,
-    ):
-        response = await client.post(
-            "/mcp",
-            headers={
-                "Accept": "application/json, text/event-stream",
-                "Authorization": "Bearer arc-valid",
-            },
-            json=_INITIALIZE_REQUEST,
-        )
-
-    assert response.status_code == 200
 
 
 @pytest.mark.parametrize(
@@ -416,11 +393,11 @@ async def test_remote_mcp_rejects_non_api_key_bearer_tokens(remote_server, token
     assert response.status_code == 401
 
 
-async def test_remote_media_submission_returns_complete_durable_batch_and_dedupes(
+async def test_remote_media_batches_share_durable_tasks_across_api_keys(
     remote_batch_server,
     remote_projects: ProjectManager,
 ) -> None:
-    remote_batch_server, queue = remote_batch_server
+    server, queue = remote_batch_server
     project = remote_projects.load_project("demo")
     project["characters"] = {
         "张三": {"description": "黑衣剑客"},
@@ -429,46 +406,52 @@ async def test_remote_media_submission_returns_complete_durable_batch_and_dedupe
     remote_projects.save_project("demo", project)
     assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="test-worker", ttl_seconds=60)
 
-    app = _mounted(remote_batch_server)
+    app = _mounted(server)
+    arguments = {
+        "project": "demo",
+        "target": "asset_sheets",
+        "force": True,
+        "unit_ids": ["character/张三", "character/李四"],
+    }
     async with (
-        remote_batch_server.session_manager.run(),
-        _remote_session(app) as session,
+        server.session_manager.run(),
+        _remote_session(app, "arc-user-a") as key_a,
+        _remote_session(app, "arc-user-b") as key_b,
     ):
-        arguments = {
-            "project": "demo",
-            "target": "asset_sheets",
-            "force": True,
-            "unit_ids": ["character/张三", "character/李四"],
-        }
-        estimate = await session.call_tool("estimate_generation", arguments)
+        estimate = await key_a.call_tool("estimate_generation", arguments)
         assert estimate.structured_content["submit_arguments"] == arguments
-        first = await session.call_tool("submit_generation", estimate.structured_content["submit_arguments"])
-        second = await session.call_tool("submit_generation", arguments)
+        first = await key_a.call_tool("submit_generation", estimate.structured_content["submit_arguments"])
+        assert not first.is_error
         first_batch = first.structured_content["generation_batch"]
+        assert first_batch["poll_after_seconds"] > 0
+        assert [(member["unit_id"], member["status"]) for member in first_batch["members"]] == [
+            ("character/张三", "queued"),
+            ("character/李四", "blocked"),
+        ]
+        assert first_batch["members"][0]["deduped"] is False
+
+        first_args = {"project": "demo", "batch_id": first_batch["batch_id"]}
+        foreign_read = await key_b.call_tool("get_generation_status", first_args)
+        assert not foreign_read.is_error
+        assert foreign_read.structured_content["generation_batch"]["batch_id"] == first_batch["batch_id"]
+
+        second = await key_b.call_tool("submit_generation", arguments)
+        assert not second.is_error
         second_batch = second.structured_content["generation_batch"]
-        cancelled = await session.call_tool(
-            "cancel_generation",
+        assert first_batch["batch_id"] != second_batch["batch_id"]
+        assert first_batch["members"][0]["task_id"] == second_batch["members"][0]["task_id"]
+        assert second_batch["members"][0]["deduped"] is True
+
+        cancelled = await key_b.call_tool("cancel_generation", first_args)
+        assert not cancelled.is_error
+        reread = await key_a.call_tool(
+            "get_generation_status",
             {"project": "demo", "batch_id": second_batch["batch_id"]},
         )
-        reread = await session.call_tool(
-            "get_generation_status",
-            {"project": "demo", "batch_id": first_batch["batch_id"]},
-        )
+        assert not reread.is_error
+        assert reread.structured_content["generation_batch"]["members"][0]["status"] == "cancelled"
 
-    assert not first.is_error
-    assert not second.is_error
-    assert first_batch["batch_id"] != second_batch["batch_id"]
-    assert first_batch["poll_after_seconds"] > 0
-    assert [(member["unit_id"], member["status"]) for member in first_batch["members"]] == [
-        ("character/张三", "queued"),
-        ("character/李四", "blocked"),
-    ]
-    assert first_batch["members"][0]["task_id"] == second_batch["members"][0]["task_id"]
-    assert second_batch["members"][0]["deduped"] is True
     assert len((await queue.list_tasks(project_name="demo"))["items"]) == 1
-    assert not cancelled.is_error
-    assert not reread.is_error
-    assert reread.structured_content["generation_batch"]["members"][0]["status"] == "cancelled"
 
 
 async def test_remote_asset_batch_keeps_busy_reason_through_terminal_read(remote_batch_server, remote_projects):
@@ -555,56 +538,6 @@ async def test_remote_batch_submission_reads_migration_verdict_from_fixture_root
         )
 
     assert raised.value.key == MIGRATION_FAILURE_CODE
-
-
-async def test_remote_api_keys_share_the_persisted_single_operator_owner(
-    remote_batch_server,
-    remote_projects: ProjectManager,
-) -> None:
-    remote_batch_server, queue = remote_batch_server
-    project = remote_projects.load_project("demo")
-    project["characters"] = {"张三": {"description": "黑衣剑客"}}
-    remote_projects.save_project("demo", project)
-    assert await queue.acquire_or_renew_worker_lease(name="default", owner_id="test-worker", ttl_seconds=60)
-
-    app = _mounted(remote_batch_server)
-
-    async def call_as(token: str, tool: str, args: dict[str, object]):
-        async with _remote_session(app, token) as session:
-            return await session.call_tool(tool, args)
-
-    async with remote_batch_server.session_manager.run():
-        first = await call_as(
-            "arc-user-a",
-            "submit_generation",
-            {"project": "demo", "target": "asset_sheets", "force": True, "unit_ids": ["character/张三"]},
-        )
-        first_batch = first.structured_content["generation_batch"]
-        foreign_read = await call_as(
-            "arc-user-b",
-            "get_generation_status",
-            {"project": "demo", "batch_id": first_batch["batch_id"]},
-        )
-        second = await call_as(
-            "arc-user-b",
-            "submit_generation",
-            {"project": "demo", "target": "asset_sheets", "force": True, "unit_ids": ["character/张三"]},
-        )
-        foreign_cancel = await call_as(
-            "arc-user-b",
-            "cancel_generation",
-            {"project": "demo", "batch_id": first_batch["batch_id"]},
-        )
-
-    second_batch = second.structured_content["generation_batch"]
-    assert not first.is_error
-    assert not second.is_error
-    assert not foreign_read.is_error
-    assert not foreign_cancel.is_error
-    assert first_batch["members"][0]["deduped"] is False
-    assert second_batch["members"][0]["deduped"] is True
-    assert first_batch["members"][0]["task_id"] == second_batch["members"][0]["task_id"]
-    assert len((await queue.list_tasks(project_name="demo"))["items"]) == 1
 
 
 async def test_remote_mcp_host_initializes_first_request_and_can_restart() -> None:

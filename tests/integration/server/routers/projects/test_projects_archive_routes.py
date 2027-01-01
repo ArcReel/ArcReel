@@ -120,26 +120,6 @@ class TestProjectArchiveRoutes:
             pm.update_project(copy, lambda project: project.update(title="Changed"))
             assert pm.load_project("demo")["title"] == "Demo"
 
-    def test_export_route_streams_zip(self, tmp_path, monkeypatch):
-        pm = ProjectManager(tmp_path / "projects")
-        _create_demo_project(pm)
-        client = _client(monkeypatch, pm)
-
-        with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
-            token = create_download_token("testuser", "demo")
-            with client:
-                response = client.get(f"/api/v1/projects/demo/export?download_token={token}")
-
-        assert response.status_code == 200
-        assert response.headers["content-type"] == "application/zip"
-        assert 'filename="demo-' in response.headers["content-disposition"]
-
-        archive_path = tmp_path / "download.zip"
-        archive_path.write_bytes(response.content)
-        with zipfile.ZipFile(archive_path) as archive:
-            assert "demo/project.json" in archive.namelist()
-            assert "demo/arcreel-export.json" in archive.namelist()
-
     @pytest.mark.parametrize(("scope", "cleared"), [("full", False), ("current", True)])
     def test_missing_sheet_round_trips_without_changing_source(self, tmp_path, monkeypatch, scope, cleared):
         pm = ProjectManager(tmp_path)
@@ -234,66 +214,6 @@ class TestProjectArchiveRoutes:
                     client.request(method, f"/api/v1/projects/demo/{route}", params={"download_token": token})
                 assert key.encode() in str(exc.value)
 
-    @pytest.mark.parametrize(
-        ("headers", "detail", "error"),
-        [
-            ({}, "导入包校验失败", "ZIP 中未找到 project.json"),
-            (
-                {"Accept-Language": "en-US,en;q=0.9"},
-                "Import package validation failed",
-                "No project.json found in the ZIP",
-            ),
-        ],
-    )
-    def test_import_validation_errors_follow_request_locale(self, tmp_path, monkeypatch, headers, detail, error):
-        data = io.BytesIO()
-        with zipfile.ZipFile(data, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("demo/source/chapter.txt", "source")
-
-        with _client(monkeypatch, ProjectManager(tmp_path / "projects")) as client:
-            response = client.post(
-                "/api/v1/projects/import",
-                data={"conflict_policy": "rename"},
-                files={"file": ("broken.zip", data.getvalue(), "application/zip")},
-                headers=headers,
-            )
-
-        assert response.status_code == 400
-        payload = response.json()
-        assert payload["detail"] == detail
-        assert "diagnostics" in payload
-        assert payload["errors"] == [error]
-        if "Accept-Language" in headers:
-            assert not _has_cjk(payload)
-
-    def test_import_route_returns_conflict_payload_for_secondary_confirmation(
-        self,
-        tmp_path,
-        monkeypatch,
-    ):
-        pm = ProjectManager(tmp_path / "projects")
-        _create_demo_project(pm)
-        client = _client(monkeypatch, pm)
-
-        with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
-            token = create_download_token("testuser", "demo")
-            with client:
-                export_response = client.get(f"/api/v1/projects/demo/export?download_token={token}")
-                response = client.post(
-                    "/api/v1/projects/import",
-                    files={
-                        "file": (
-                            "demo.zip",
-                            export_response.content,
-                            "application/zip",
-                        )
-                    },
-                )
-
-        assert response.status_code == 409
-        assert response.json()["detail"] == "检测到项目编号冲突"
-        assert response.json()["conflict_project_name"] == "demo"
-
     def test_import_route_asks_for_confirmation_before_the_project_appears(self, tmp_path, monkeypatch):
         pm = ProjectManager(tmp_path / "projects")
         _create_demo_project(pm)
@@ -344,6 +264,34 @@ class TestProjectArchiveRoutes:
 def _has_cjk(payload: object) -> bool:
     """响应体里是否残留中日韩表意文字——en/vi 请求下的诊断文案不应命中。"""
     return bool(re.search(r"[一-鿿]", json.dumps(payload, ensure_ascii=False)))
+
+
+def test_import_validation_errors_use_request_locale(tmp_path, monkeypatch):
+    pm = ProjectManager(tmp_path / "projects")
+    broken_zip = io.BytesIO()
+    with zipfile.ZipFile(broken_zip, "w") as archive:
+        archive.writestr("demo/source/chapter.txt", "source")
+    upload = {"file": ("broken.zip", broken_zip.getvalue(), "application/zip")}
+
+    with _client(monkeypatch, pm) as client:
+        default = client.post("/api/v1/projects/import", data={"conflict_policy": "rename"}, files=upload)
+        english = client.post(
+            "/api/v1/projects/import",
+            data={"conflict_policy": "rename"},
+            files=upload,
+            headers={"Accept-Language": "en-US,en;q=0.9"},
+        )
+
+    assert default.status_code == english.status_code == 400
+    assert default.json()["detail"] == "导入包校验失败"
+    assert default.json()["errors"] == ["ZIP 中未找到 project.json"]
+    assert "diagnostics" in default.json()
+
+    payload = english.json()
+    assert payload["detail"] == "Import package validation failed"
+    assert payload["errors"] == ["No project.json found in the ZIP"]
+    assert "diagnostics" in payload
+    assert not _has_cjk(payload)
 
 
 async def test_export_cancelled_while_packing_leaves_no_archive(tmp_path, monkeypatch):
@@ -439,6 +387,18 @@ class TestPreparedExportReuseAndCleanup:
             assert dl2.status_code == 200
             assert len(export_calls) == 2
             assert not created_zips[1].exists()
+            assert dl2.headers["content-type"] == "application/zip"
+            assert 'filename="demo-' in dl2.headers["content-disposition"]
+            with zipfile.ZipFile(io.BytesIO(dl2.content)) as package:
+                assert {"demo/project.json", "demo/arcreel-export.json"} <= set(package.namelist())
+
+            conflict = client.post(
+                "/api/v1/projects/import",
+                files={"file": ("demo.zip", dl2.content, "application/zip")},
+            )
+            assert conflict.status_code == 409
+            assert conflict.json()["detail"] == "检测到项目编号冲突"
+            assert conflict.json()["conflict_project_name"] == "demo"
 
     @pytest.mark.parametrize("recreate", [False, True])
     def test_scope_mismatch_and_deleted_project_do_not_serve_stale_prepared_zip(

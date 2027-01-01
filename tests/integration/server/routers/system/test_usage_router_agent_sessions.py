@@ -122,13 +122,7 @@ class TestSessionList:
         assert a["first_started_at"] == "2026-03-01T12:01:00+00:00"
         assert a["last_started_at"] == "2026-03-01T12:08:00+00:00"
 
-    def test_session_with_unpriced_record_is_flagged_and_excludes_it_from_cost(self, agent_client):
-        b = next(
-            item
-            for item in agent_client.get("/api/v1/usage/sessions").json()["items"]
-            if item["session_id"] == "sess-b"
-        )
-
+        b = sessions["sess-b"]
         assert b["unpriced_calls"] == 1
         assert b["cost"] == {"CNY": 2.0}
         assert b["models"] == ["glm-5", "deepseek-chat"]

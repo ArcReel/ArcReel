@@ -662,11 +662,15 @@ class TestStoppingTheRemote:
         assert interrupt.call_count == 0
         assert drop.call_count == 0
 
-    async def test_an_unreadable_version_takes_the_older_path(self, tmp_path: Path):
+    @pytest.mark.parametrize(
+        ("status", "body"),
+        [pytest.param(500, {"error": "boom"}, id="unreadable"), pytest.param(200, {"system": {}}, id="missing")],
+    )
+    async def test_an_unknown_server_version_takes_the_older_path(self, tmp_path: Path, status: int, body: dict):
         """老版本与部分代理不回这一字段；据此走新路会打在一个 404 上、什么都没停掉。"""
         with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
             self._polling_cancelled(router)
-            router.get(f"{BASE_URL}/system_stats").mock(return_value=httpx2.Response(500, text="boom"))
+            router.get(f"{BASE_URL}/system_stats").mock(return_value=httpx2.Response(status, json=body))
             router.get(f"{BASE_URL}/queue").mock(
                 return_value=httpx2.Response(200, json=queue_snapshot(pending=["p-1"]))
             )
@@ -715,21 +719,6 @@ class TestStoppingTheRemote:
                 await _backend().generate(_request(tmp_path))
 
         assert stats.call_count == 0
-
-    async def test_a_missing_version_field_takes_the_older_path(self, tmp_path: Path):
-        """``/system_stats`` 可达但不回版本号：与读不到同一处置。"""
-        with capture_http() as router, bounded_poll_clock(), captured_provider_job_ids():
-            self._polling_cancelled(router)
-            self._version(router, None)
-            router.get(f"{BASE_URL}/queue").mock(
-                return_value=httpx2.Response(200, json=queue_snapshot(pending=["p-1"]))
-            )
-            drop = router.post(f"{BASE_URL}/queue").mock(return_value=httpx2.Response(200, json={}))
-
-            with pytest.raises(asyncio.CancelledError):
-                await _backend().generate(_request(tmp_path))
-
-        assert drop.call_count == 1
 
 
 async def test_unbound_frame_is_rejected_before_upload_or_submit(tmp_path):

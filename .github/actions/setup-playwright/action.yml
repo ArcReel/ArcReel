@@ -10,12 +10,14 @@ runs:
       run: |
         echo "version=$(node -p "require('./node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
 
-    - name: Cache Chromium headless shell
+    - name: Cache Chromium headless shell and CJK fonts
       id: cache
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ~/.cache/ms-playwright
-        key: playwright-chromium-shell-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+        path: |
+          ~/.cache/ms-playwright
+          ~/.local/share/fonts/playwright
+        key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
 
     - name: Install browser and backend dependencies
       shell: bash
@@ -23,9 +25,15 @@ runs:
       env:
         CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
       run: |
-        if [[ "$CACHE_HIT" == "true" ]]; then
-          node node_modules/@playwright/test/cli.js install-deps chromium-headless-shell
-        else
+        if [[ "$CACHE_HIT" != "true" ]] || [[ -z "$(fc-list :lang=zh)" ]] ||
+          ! node -e 'require("@playwright/test").chromium.launch().then(browser => browser.close())'; then
           node node_modules/@playwright/test/cli.js install --with-deps --only-shell chromium
+          fonts="$HOME/.local/share/fonts/playwright"
+          mkdir -p "$fonts"
+          fc-list -f '%{file}\n' :lang=zh | sort -u | while IFS= read -r file; do
+            if [[ "$file" == /usr/share/fonts/* ]]; then
+              cp "$file" "$fonts/"
+            fi
+          done
         fi
         uv sync --frozen

@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { test as base, expect } from "@playwright/test";
+import { test as base, expect } from "./live-fixture.ts";
 import { HEALTH_FETCH_TIMEOUT_MS, type LiveServer, withLiveServer, WORKER_FIXTURE_TIMEOUT_MS } from "./server-launcher.ts";
 
 interface LiveAuthServer extends LiveServer {
@@ -19,9 +19,13 @@ function createSignedJwt(payload: Record<string, unknown>, secret: string): stri
   return `${header}.${body}.${sig}`;
 }
 
-export const authTest = base.extend<object, { authServer: LiveAuthServer }>({
+export const authTest = base.extend<{ authServer: LiveAuthServer }>({
+  // Keep the authenticated backend isolated, but let this one test use an existing browser worker.
+  baseURL: async ({ authServer }, provide) => {
+    await provide(authServer.baseURL);
+  },
   authServer: [
-    // eslint-disable-next-line no-empty-pattern -- Playwright worker fixtures require destructured first parameter
+    // eslint-disable-next-line no-empty-pattern -- Playwright fixtures require destructured first parameter
     async ({}, provide) => {
       const username = "e2e-admin";
       const password = "e2e-live-secret-password";
@@ -59,7 +63,7 @@ export const authTest = base.extend<object, { authServer: LiveAuthServer }>({
         });
       });
     },
-    { scope: "worker", timeout: WORKER_FIXTURE_TIMEOUT_MS },
+    { scope: "test", timeout: WORKER_FIXTURE_TIMEOUT_MS },
   ],
 });
 

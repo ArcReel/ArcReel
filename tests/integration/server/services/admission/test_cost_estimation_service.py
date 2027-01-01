@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from arcreel_catalog_core import ScaledOutputTokenBase
 from arcreel_market_core.video_backend_contract import VideoGenerationRequest, VideoGenerationResult
 from lib.backends.video_backends.ark import Seedance2VideoBackend
 from lib.billing.usage_summary import aggregate_usage
@@ -204,56 +205,58 @@ async def _estimate_two_openai_images(db_factory):
 class TestImageBatchEstimate:
     """整批图片预估与结算同一个目录查询与计算器：用量由调用通道按请求事实推出。"""
 
-    async def test_openai_output_tokens_estimated_from_size_and_quality(self, db_factory, monkeypatch):
-        install_catalog(
-            monkeypatch,
-            with_entry_facts(
-                catalog.factory_snapshot(), "openai", "gpt-image-2", output_token_bases=_QUALITY_TOKEN_BASES
+    @pytest.mark.parametrize(
+        ("fixed_bases", "scaled_bases", "total", "unpriced_count"),
+        [
+            pytest.param(
+                _QUALITY_TOKEN_BASES,
+                {},
+                {"USD": pytest.approx(2 * 1756 * 30 / 1_000_000)},
+                0,
+                id="fixed-1k-medium",
             ),
-        )
-
-        estimated = await _estimate_two_openai_images(db_factory)
-
-        assert estimated.total == {"USD": pytest.approx(2 * 1756 * 30 / 1_000_000)}
-        assert estimated.unpriced_count == 0
-
-    async def test_openai_scaled_output_tokens_flow_into_the_batch_estimate(self, db_factory, monkeypatch):
-        from arcreel_catalog_core import ScaledOutputTokenBase
-
-        install_catalog(
-            monkeypatch,
-            with_entry_facts(
-                catalog.factory_snapshot(),
-                "openai",
-                "gpt-image-2",
-                output_token_bases={"high": 48, "xhigh": 64, "max": 96},
-                output_token_scaled_bases={
+            pytest.param(
+                {"high": 48, "xhigh": 64, "max": 96},
+                {
                     "low": ScaledOutputTokenBase(base=16, multiplier=4.2),
                     "medium": ScaledOutputTokenBase(base=24, multiplier=3.3),
                 },
+                {"USD": pytest.approx(2 * 1449 * 30 / 1_000_000)},
+                0,
+                id="scaled-1k-medium",
             ),
-        )
-        estimated = await _estimate_two_openai_images(db_factory)
-
-        assert estimated.total == {"USD": pytest.approx(2 * 1449 * 30 / 1_000_000)}
-        assert estimated.unpriced_count == 0
-
-    async def test_openai_quality_without_any_base_stays_unpriced(self, db_factory, monkeypatch):
-        """旧实例看到的 2.6 条目只有 high/xhigh/max 基数：1K（medium）记为未定价，不按 0 估。"""
-
+            pytest.param(
+                {"high": 48, "xhigh": 64, "max": 96},
+                {},
+                {},
+                2,
+                id="missing-1k-medium",
+            ),
+        ],
+    )
+    async def test_openai_batch_estimate_uses_catalog_token_bases(
+        self,
+        db_factory,
+        monkeypatch,
+        fixed_bases,
+        scaled_bases,
+        total,
+        unpriced_count,
+    ):
         install_catalog(
             monkeypatch,
             with_entry_facts(
                 catalog.factory_snapshot(),
                 "openai",
                 "gpt-image-2",
-                output_token_bases={"high": 48, "xhigh": 64, "max": 96},
+                output_token_bases=fixed_bases,
+                output_token_scaled_bases=scaled_bases,
             ),
         )
         estimated = await _estimate_two_openai_images(db_factory)
 
-        assert estimated.total == {}
-        assert estimated.unpriced_count == 2
+        assert estimated.total == total
+        assert estimated.unpriced_count == unpriced_count
 
     async def test_unknown_reference_count_is_unpriced_when_references_are_billed(self, db_factory):
         project = {
@@ -276,7 +279,6 @@ class TestImageBatchEstimate:
 
     async def test_batch_totals_the_priced_images_and_counts_the_unpriced_ones(self, db_factory):
         """一批里文生图能定价、图生图算不出价：合计只含文生图，图生图的张数列入未定价。"""
-
         project = {
             "title": "T",
             "content_mode": "narration",
@@ -355,16 +357,17 @@ class TestSelectedImageQuality:
         return tokens * 30 / 1_000_000
 
     @pytest.mark.parametrize(
-        ("resolution", "quality", "qualities", "tokens"),
+        ("resolution", "quality", "qualities", "total", "unpriced_count"),
         [
-            ("1K", "low", ("low", "medium", "high"), 138),
-            ("2K", "low", ("low", "medium", "high"), 205),
-            ("1K", None, ("low", "medium", "high"), 1234),
-            ("1K", "low", (), 1234),
+            ("1K", "low", ("low", "medium", "high"), {"USD": pytest.approx(138 * 30 / 1_000_000)}, 0),
+            ("2K", "low", ("low", "medium", "high"), {"USD": pytest.approx(205 * 30 / 1_000_000)}, 0),
+            ("1K", None, ("low", "medium", "high"), {"USD": pytest.approx(1234 * 30 / 1_000_000)}, 0),
+            ("1K", "low", (), {"USD": pytest.approx(1234 * 30 / 1_000_000)}, 0),
+            ("1K", "LOW", ("low", "medium", "high"), {}, 1),
         ],
     )
     async def test_batch_estimate_uses_the_effective_quality(
-        self, db_factory, monkeypatch, resolution, quality, qualities, tokens
+        self, db_factory, monkeypatch, resolution, quality, qualities, total, unpriced_count
     ):
         self._install(monkeypatch, qualities=qualities)
         settings: dict[str, str] = {"resolution": resolution}
@@ -381,8 +384,7 @@ class TestSelectedImageQuality:
             project, ["t2i"], aspect_ratio="9:16", resolver=ConfigResolver(db_factory), session_factory=db_factory
         )
 
-        assert estimated.total == {"USD": pytest.approx(self._usd(tokens))}
-        assert estimated.unpriced_count == 0
+        assert (estimated.total, estimated.unpriced_count) == (total, unpriced_count)
 
     @pytest.mark.parametrize("endpoint", ["openai-images", "openrouter-images"])
     async def test_custom_provider_estimate_follows_the_endpoint_channel_fact(self, db_factory, monkeypatch, endpoint):
@@ -418,18 +420,3 @@ class TestSelectedImageQuality:
             assert unselected.total == {"USD": pytest.approx(self._usd(1234))}
         else:
             assert (selected.total, selected.unpriced_count) == (unselected.total, unselected.unpriced_count)
-
-    async def test_case_differing_quality_is_sent_but_has_no_output_estimate(self, db_factory, monkeypatch):
-        self._install(monkeypatch, qualities=("low", "medium", "high"))
-        project = {
-            "title": "T",
-            "content_mode": "narration",
-            "image_provider_t2i": "openai/gpt-image-2",
-            "model_settings": {"openai/gpt-image-2": {"resolution": "1K", "quality": "LOW"}},
-        }
-
-        estimated = await estimate_image_batch_cost(
-            project, ["t2i"], aspect_ratio="9:16", resolver=ConfigResolver(db_factory), session_factory=db_factory
-        )
-
-        assert (estimated.total, estimated.unpriced_count) == ({}, 1)

@@ -102,7 +102,9 @@ it.each([undefined, "demo"])("自建技能通过预检后可离线下载投稿 Z
   vi.spyOn(skillsApi, "list").mockResolvedValue({ skills: [
     { ...skill, scope: project ? "project" : "global", source_type: "local" },
   ] });
-  vi.spyOn(providersApi, "getSubmissionCapabilities").mockResolvedValue({ supported_types: [], limits: {} });
+  vi.spyOn(providersApi, "getSubmissionCapabilities").mockResolvedValue(project
+    ? { supported_types: [], limits: {} }
+    : { supported_types: ["endpoint"], limits: { skill: { max_files: 1, max_total_bytes: 1024 } } });
   const check = vi.spyOn(skillsApi, "checkShare").mockResolvedValue({
     diagnostics: [], digest: "checked", files: ["SKILL.md"],
   });
@@ -113,7 +115,9 @@ it.each([undefined, "demo"])("自建技能通过预检后可离线下载投稿 Z
   expect(await screen.findByText("skills/dialogue/SKILL.md")).toBeVisible();
   expect(check).toHaveBeenCalledWith(project, "dialogue", expect.objectContaining({ title: "dialogue", description: "Dialogue" }), expect.any(AbortSignal));
   expect(screen.queryByText("提交官方市场 PR")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByText("下载投稿 ZIP 包"));
+  const exportButton = screen.getByText("下载投稿 ZIP 包");
+  expect(exportButton).toBeEnabled();
+  fireEvent.click(exportButton);
   expect(download).toHaveBeenCalledWith(project, "dialogue", "checked", expect.any(Object));
 });
 

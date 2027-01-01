@@ -34,6 +34,9 @@ from lib.db.models.object_storage import FormalObjectRef
 from lib.db.repositories.builtin_provider_model_repo import BuiltinProviderModelRepository
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.generation.generation_queue import GenerationQueue
+from lib.generation.task_failure import render_failure
+from lib.generation.task_failure_encoding import encode_task_failure_message
+from lib.i18n import _
 from lib.material.formal_objects import (
     FREEZE_REF_PREFIX,
     REF_ACTIVE,
@@ -66,6 +69,7 @@ from server.routers.projects import file_view, files, project_trash, projects, v
 from server.routers.system import object_storage
 from server.services.tasks import generation_tasks, image_edit_tasks, reference_video_tasks, resume_executor
 from tests.auth_deps import AUTH_DEPENDENCIES
+from tests.factories import make_display_names
 from tests.fakes import (
     MP4_BYTES,
     ark_video_routes,
@@ -576,67 +580,50 @@ async def _seed_ark_inputs(env: _Harness, mode: str, *, ready: bool = True) -> t
     return alice_record["storage"]["key"], tavern_record["storage"]["key"]
 
 
-async def _submit_ark_reference_video(env: _Harness, job_id: str, download_url: str) -> tuple[str, int, list[str]]:
+@pytest.mark.parametrize("mode", ["url", "inline"])
+async def test_reference_video_uses_asset_uri_and_only_fetches_the_inline_slot(
+    remote_freeze_env: _Harness, mode: str
+) -> None:
+    env = remote_freeze_env
+    alice_key, tavern_key = await _seed_ark_inputs(env, mode)
     task_id = await env.enqueue_running_video_task(task_type="reference_video", resource_id="E1U1", provider_id="ark")
 
     mark = len(env.s3.calls)
+    video_url = "https://ark-cdn.test/r2v.mp4"
     with capture_http() as router:
-        submit = ark_video_routes(router, job_id, download_url, tokens=40)
-        router.get(download_url).mock(return_value=httpx2.Response(200, content=MP4_BYTES))
+        submit = ark_video_routes(router, f"cgt-r2v-{mode}-1", video_url, tokens=40)
+        router.get(video_url).mock(return_value=httpx2.Response(200, content=MP4_BYTES))
         await reference_video_tasks.execute_reference_video_task(
-            "demo",
-            "E1U1",
-            {"script_file": "episode_1.json"},
-            task_id=task_id,
+            "demo", "E1U1", {"script_file": "episode_1.json"}, task_id=task_id
         )
 
+    assert env.s3.op_keys("put", since=mark) == []
     sent_refs = [
         item["image_url"]["url"]
         for item in request_json(only_request(submit))["content"]
         if item.get("type") == "image_url" and item.get("role") == "reference_image"
     ]
-    return task_id, mark, sent_refs
-
-
-async def test_reference_video_submits_asset_uri_and_signed_url_without_fetch(remote_freeze_env: _Harness) -> None:
-    env = remote_freeze_env
-    alice_key, tavern_key = await _seed_ark_inputs(env, "url")
-
-    task_url, mark, sent_refs = await _submit_ark_reference_video(
-        env, "cgt-r2v-url-1", "https://ark-cdn.test/r2v-1.mp4"
-    )
-    assert env.s3.op_keys("get", since=mark) == []
-    assert env.s3.op_keys("put", since=mark) == []
-    assert env.s3.op_keys("presign", since=mark) == [tavern_key]
-    assert alice_key not in env.s3.op_keys("presign", since=mark)
-
-    assert sent_refs == ["asset://asset-alice-ready-1", env.s3.issued_urls[tavern_key]]
-
-    row = await env.queue.get_task(task_url)
-    assert row is not None
-    assert row["execution_checkpoint_json"]
-    checkpoint = ReferenceSubmissionCheckpoint.from_json(row["execution_checkpoint_json"])
-    assert checkpoint.schema_version == 7
-    assert len(checkpoint.media) == 2
-    assert all(m.staged_locator is None and m.storage is not None for m in checkpoint.media)
-    assert len(checkpoint.provider_asset_references) == 1
-    assert checkpoint.provider_asset_references[0].asset_uri == "asset://asset-alice-ready-1"
-    assert await env.active_freeze_refs() == []
-
-
-async def test_reference_video_only_fetches_inline_slot(remote_freeze_env: _Harness) -> None:
-    env = remote_freeze_env
-    _, tavern_key = await _seed_ark_inputs(env, "inline")
-
-    _, mark_inline, inline_refs = await _submit_ark_reference_video(
-        env, "cgt-r2v-inline-1", "https://ark-cdn.test/r2v-2.mp4"
-    )
-    assert env.s3.op_keys("get", since=mark_inline) == [tavern_key]
-    assert env.s3.op_keys("put", since=mark_inline) == []
-    assert len(inline_refs) == 2
-    assert inline_refs[0] == "asset://asset-alice-ready-1"
-    assert inline_refs[1].startswith("data:image/")
-    assert close_to(decode_data_url_image(inline_refs[1]).convert("RGB").getpixel((8, 8)), TAVERN_RGB)
+    asset_uri = "asset://asset-alice-ready-1"
+    if mode == "url":
+        assert env.s3.op_keys("get", since=mark) == []
+        assert env.s3.op_keys("presign", since=mark) == [tavern_key]
+        assert alice_key not in env.s3.op_keys("presign", since=mark)
+        assert sent_refs == [asset_uri, env.s3.issued_urls[tavern_key]]
+        row = await env.queue.get_task(task_id)
+        assert row is not None
+        assert row["execution_checkpoint_json"]
+        checkpoint = ReferenceSubmissionCheckpoint.from_json(row["execution_checkpoint_json"])
+        assert checkpoint.schema_version == 7
+        assert len(checkpoint.media) == 2
+        assert all(m.staged_locator is None and m.storage is not None for m in checkpoint.media)
+        assert len(checkpoint.provider_asset_references) == 1
+        assert checkpoint.provider_asset_references[0].asset_uri == asset_uri
+    else:
+        assert env.s3.op_keys("get", since=mark) == [tavern_key]
+        asset, inline_image = sent_refs
+        assert asset == asset_uri
+        assert inline_image.startswith("data:image/")
+        assert close_to(decode_data_url_image(inline_image).convert("RGB").getpixel((8, 8)), TAVERN_RGB)
     assert await env.active_freeze_refs() == []
 
 
@@ -661,6 +648,14 @@ async def test_reference_video_processing_link_blocks_submission(remote_freeze_e
         )
 
     assert exc_info.value.problem.code == "provider_asset_link_processing"
+    row = await env.queue.get_task(task_blocked)
+    assert row is not None
+    assert row["execution_checkpoint_json"] is None
+    assert not (env.project_dir / ".arcreel" / "tasks" / task_blocked / "provider_media").exists()
+    rendered = render_failure(encode_task_failure_message(exc_info.value), _, make_display_names())
+    assert rendered is not None
+    assert "图片1（Alice）" in rendered
+    assert "解除关联" in rendered
     assert not router.calls
     assert env.s3.op_keys("get", since=mark_blocked) == []
     assert env.s3.op_keys("put", since=mark_blocked) == []

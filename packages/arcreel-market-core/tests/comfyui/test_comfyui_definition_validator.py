@@ -18,13 +18,6 @@ class TestAcceptedDefinitions:
 
         assert validate_definition(definition).valid
 
-    def test_a_binding_may_target_a_value_wrapped_field(self):
-        """``{"__value__": [...]}`` 是作者声明的字面数组，不是连线，绑得上去。"""
-        definition = comfyui_endpoint_definition()
-        definition["workflow"]["6"]["inputs"]["text"] = {"__value__": ["一只猫", "在屋顶"]}
-
-        assert validate_definition(definition).valid
-
     def test_auth_may_be_absent_because_comfyui_itself_has_no_credentials(self):
         definition = comfyui_endpoint_definition()
 

@@ -54,9 +54,6 @@ runs:
             - 'uv.lock'
             - '.python-version'
             # 后端契约测试直接读取这些前端源文件；它们同时命中 frontend 域。
-            - 'frontend/src/i18n/*/dashboard.ts'
-            - 'frontend/src/i18n/*/events.ts'
-            - 'frontend/src/types/workflow.ts'
             - 'frontend/src/data/example-templates/**'
             - 'frontend/src/test/contracts/**'
           frontend:

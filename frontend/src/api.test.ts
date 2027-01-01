@@ -245,12 +245,31 @@ describe("API", () => {
       expect(location.href).toBe(expectedHref);
     });
 
-    it("falls back to messages in the current language when the server gives no reason", async () => {
+    it("preserves JSON and proxy errors and uses localized messages when detail is absent", async () => {
       await i18n.changeLanguage("en");
       try {
-        vi.stubGlobal("fetch", vi.fn().mockResolvedValue(mockResponse({ ok: false, status: 500, jsonData: {} })));
-        await expect(API.request("/projects")).rejects.toThrow("Request failed");
-        await expect(API.uploadFile("demo", "source", new File(["x"], "a.txt"))).rejects.toThrow("Upload failed");
+        const file = new File(["x"], "a.txt");
+        const failures = [
+          { body: "{}", statusText: "", requestMessage: "Request failed", uploadMessage: "Upload failed" },
+          {
+            body: "<html>Gateway Timeout</html>",
+            statusText: "",
+            requestMessage: "Request failed (504)",
+            uploadMessage: "Upload failed (504)",
+          },
+          { body: "Bad gateway", statusText: "Gateway Timeout", requestMessage: "Gateway Timeout", uploadMessage: "Gateway Timeout" },
+          {
+            body: JSON.stringify({ detail: "Account unavailable" }),
+            statusText: "",
+            requestMessage: "Account unavailable",
+            uploadMessage: "Account unavailable",
+          },
+        ];
+        for (const { body, statusText, requestMessage, uploadMessage } of failures) {
+          vi.stubGlobal("fetch", async () => new Response(body, { status: 504, statusText }));
+          await expect(API.request("/projects")).rejects.toMatchObject({ status: 504, message: requestMessage });
+          await expect(API.uploadFile("demo", "source", file)).rejects.toMatchObject({ status: 504, message: uploadMessage });
+        }
 
         vi.stubGlobal(
           "fetch",

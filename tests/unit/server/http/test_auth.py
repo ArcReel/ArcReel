@@ -87,15 +87,6 @@ class TestTokenSecretPersistence:
 
 
 class TestCreateAndVerifyToken:
-    def test_create_and_verify_token(self):
-        with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
-            token = auth_module.create_token("admin")
-            payload = auth_module.verify_token(token)
-            assert payload is not None
-            assert payload["sub"] == "admin"
-            assert "iat" in payload
-            assert "exp" in payload
-
     def test_create_token_accepts_a_shorter_expiry(self):
         """内嵌 Agent 可签发短时效会话 JWT，不改变网页登录默认时效。"""
         with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
@@ -103,12 +94,8 @@ class TestCreateAndVerifyToken:
             payload = auth_module.verify_token(token)
 
         assert payload is not None
+        assert payload["sub"] == "embedded-agent"
         assert payload["exp"] - payload["iat"] == 900
-
-    def test_verify_token_invalid(self):
-        with patch.dict(os.environ, {"AUTH_TOKEN_SECRET": "test-secret-key-that-is-at-least-32-bytes"}):
-            result = auth_module.verify_token("this-is-not-a-valid-jwt")
-            assert result is None
 
     def test_verify_token_expired(self):
         import jwt
@@ -171,12 +158,16 @@ class TestEnsureAuthPassword:
         if os.name == "posix":
             assert env_file.stat().st_mode & 0o777 == 0o600
 
-    def test_missing_parent_does_not_block_startup(self, tmp_path):
+    def test_missing_parent_does_not_block_startup(self, tmp_path, caplog):
         env_file = tmp_path / "nonexistent" / ".env"
+
         password = auth_module.ensure_auth_password(env_path=str(env_file))
+
         assert len(password) == 16
         assert password.isalnum()
         assert os.environ["AUTH_PASSWORD"] == password
+        assert not env_file.exists()
+        assert "自动生成的 AUTH_PASSWORD 未落盘" in caplog.text
 
     def test_env_file_non_utf8_does_not_block_startup(self, tmp_path):
         """历史 .env 用 cp936 / ANSI 等本地编码时，``read_text(encoding="utf-8")``

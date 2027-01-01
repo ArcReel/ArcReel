@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 DOMAINS = {"backend", "frontend", "workflow", "website", "docker"}
-SUITES = ("unit", "integration-1", "integration-2", "market-core", "catalog-core")
+SUITES = ("unit", "integration-1", "integration-2", "integration-3", "market-core", "catalog-core")
 PR_CHECKOUT_STEP_PREFIX = "PR checkout"
 FAILURE_ONLY_OPTIONAL_STEPS = frozenset(
     {"Hang and crash diagnostics", "Upload Playwright report", "Upload live diagnostics"}
@@ -36,7 +36,7 @@ def required_job_ids(domains: dict[str, str], *, full: bool = False) -> set[str]
     if full:
         jobs.add("release-integrity")
     if enabled & {"backend", "frontend"}:
-        jobs.update({"browser-build", "e2e-live"})
+        jobs.add("e2e-live")
     if "backend" in enabled:
         jobs.update({"backend-static", "postgres-compat", "backend-tests"})
     if "frontend" in enabled:
@@ -50,7 +50,8 @@ def required_job_ids(domains: dict[str, str], *, full: bool = False) -> set[str]
 def required_jobs(domains: dict[str, str]) -> set[str]:
     display_names = {
         "backend-tests": [f"Backend tests ({suite})" for suite in SUITES],
-        "postgres-compat": ["postgres-compat (16)"],
+        "e2e-live": ["e2e-live (1/2)", "e2e-live (2/2)"],
+        "postgres-compat": ["postgres-compat (16, lib)", "postgres-compat (16, application)"],
     }
     names = {"ci-required"}
     for job in required_job_ids(domains):
@@ -62,8 +63,6 @@ def optional_steps_for_job(job_name: str) -> set[str]:
     optional = set(FAILURE_ONLY_OPTIONAL_STEPS)
     if job_name == "changes":
         optional.add("Verify equivalent PR checks")
-    if job_name.startswith("Backend tests (") and not job_name.startswith("Backend tests (integration"):
-        optional.add("Install system dependencies")
     return optional
 
 
@@ -76,7 +75,11 @@ def successful_attempt(jobs: list[dict[str, Any]], domains: dict[str, str]) -> b
     allowed_skips = required_jobs(dict.fromkeys(DOMAINS, "true")) - expected
     allowed_skips.add("release-integrity")
     if "backend" not in enabled:
-        allowed_skips.update({"Backend tests (${{ matrix.suite }})", "postgres-compat (${{ matrix.postgres }})"})
+        allowed_skips.update(
+            {"Backend tests (${{ matrix.suite }})", "postgres-compat (${{ matrix.postgres }}, ${{ matrix.suite }})"}
+        )
+    if not enabled & {"backend", "frontend"}:
+        allowed_skips.add("e2e-live (${{ matrix.shard }}/2)")
     for name in by_name.keys() - expected:
         conclusion = by_name[name]["conclusion"]
         if conclusion != "success" and (conclusion != "skipped" or name not in allowed_skips):

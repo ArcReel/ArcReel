@@ -4,7 +4,7 @@ import json
 import shutil
 import zipfile
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import pytest
 from PIL import Image
@@ -241,8 +241,21 @@ def test_nine_overlapping_landscape_subtitle_tracks_stay_on_canvas(tmp_path: Pat
     assert positions == pytest.approx([-0.8, -0.59375, -0.3875, -0.18125, 0.025, 0.23125, 0.4375, 0.64375, 0.85])
 
 
-async def test_download_substitutes_local_draft_directory_and_jianying_version(tmp_path: Path) -> None:
-    pm, project_path = setup_project(tmp_path)
+async def test_download_packages_local_paths_and_home_card_for_each_jianying_version(tmp_path: Path) -> None:
+    first_video = tmp_path / "opening.mp4"
+    # 仅第一段裁剪入点（0.5 秒）那一帧为红色，源片首帧、出点和第二段都是黑色。
+    run_bundled_ffmpeg(
+        "-f",
+        "lavfi",
+        "-i",
+        "color=black:size=64x64:duration=2:rate=10",
+        "-vf",
+        "drawbox=color=red:t=fill:enable='eq(n,5)'",
+        "-c:v",
+        "libx264",
+        str(first_video),
+    )
+    pm, project_path = setup_project(tmp_path, first_video=first_video)
     timeline_id = await edited_timeline(pm)
     service = TimelineJianyingDraftService(pm)
     exported = await service.render("demo", timeline_id, narration="with_narration")
@@ -269,6 +282,10 @@ async def test_download_substitutes_local_draft_directory_and_jianying_version(t
             with zipfile.ZipFile(package) as archive:
                 names = set(archive.namelist())
                 content = json.loads(archive.read(f"{name}/{content_name}"))
+                assert json.loads(archive.read(f"{name}/draft_meta_info.json"))["tm_duration"] == 3_000_000
+                with archive.open(f"{name}/draft_cover.jpg") as file, Image.open(file) as cover:
+                    assert cover.format == "JPEG"
+                    assert cover.convert("RGB").resize((1, 1)).getpixel((0, 0)) == pytest.approx((255, 0, 0), abs=10)
             paths = [material["path"] for group in ("videos", "audios") for material in content["materials"][group]]
             assert len(paths) == 5
             assert all(path.startswith(assets_dir) for path in paths)
@@ -445,42 +462,3 @@ async def test_bgm_track_maps_placement_trim_gain_volume_and_fades_and_cuts_at_t
         )
         for segment in segments
     ] == [(300_000, 200_000), (500_000, 1_000_000)]
-
-
-@pytest.mark.parametrize("jianying_version", ["5", "6"])
-async def test_downloaded_draft_carries_home_card_duration_and_opening_frame(
-    tmp_path: Path, jianying_version: Literal["5", "6"]
-) -> None:
-    """剪映首页在草稿打开前只读 ``tm_duration`` 与同目录的 ``draft_cover.jpg``。"""
-    first_video = tmp_path / "opening.mp4"
-    # 仅第一段裁剪入点（0.5 秒）那一帧为红色，源片首帧、出点和第二段都是黑色。
-    run_bundled_ffmpeg(
-        "-f",
-        "lavfi",
-        "-i",
-        "color=black:size=64x64:duration=2:rate=10",
-        "-vf",
-        "drawbox=color=red:t=fill:enable='eq(n,5)'",
-        "-c:v",
-        "libx264",
-        str(first_video),
-    )
-    pm, _ = setup_project(tmp_path, first_video=first_video)
-    timeline_id = await edited_timeline(pm)
-    service = TimelineJianyingDraftService(pm)
-    await service.render("demo", timeline_id, narration="with_narration")
-
-    package, name = await service.package_download(
-        "demo",
-        timeline_id,
-        directory=tmp_path,
-        narration="with_narration",
-        draft_root="/drafts",
-        jianying_version=jianying_version,
-    )
-
-    with zipfile.ZipFile(package) as archive:
-        assert json.loads(archive.read(f"{name}/draft_meta_info.json"))["tm_duration"] == 3_000_000
-        with archive.open(f"{name}/draft_cover.jpg") as file, Image.open(file) as cover:
-            assert cover.format == "JPEG"
-            assert cover.convert("RGB").resize((1, 1)).getpixel((0, 0)) == pytest.approx((255, 0, 0), abs=10)

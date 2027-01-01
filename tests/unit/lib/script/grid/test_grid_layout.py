@@ -7,7 +7,6 @@ from lib.script.grid.layout import (
     calculate_grid_layout,
     grid_aspect_ratio_for,
     large_grid_allowed,
-    max_cell_count,
     plan_grid_chunks,
     video_aspect_ratio_of,
 )
@@ -16,104 +15,46 @@ from lib.script.grid.prompt_builder import build_grid_prompt
 
 
 class TestCalculateGridLayout:
-    @pytest.mark.parametrize("aspect_ratio", ["16:9", "9:16"])
-    def test_4_scenes(self, aspect_ratio: str):
-        layout = calculate_grid_layout(4, aspect_ratio)
+    @pytest.mark.parametrize(
+        ("count", "aspect", "allow_large_grid", "size", "side", "placeholders"),
+        [
+            (1, "16:9", False, "grid_4", 2, 3),
+            (4, "16:9", False, "grid_4", 2, 0),
+            (4, "9:16", False, "grid_4", 2, 0),
+            (5, "9:16", False, "grid_9", 3, 4),
+            (6, "9:16", False, "grid_9", 3, 3),
+            (9, "16:9", False, "grid_9", 3, 0),
+            (10, "16:9", False, "grid_9", 3, 0),
+            (10, "16:9", True, "grid_16", 4, 6),
+            (16, "9:16", True, "grid_16", 4, 0),
+            (17, "16:9", True, "grid_25", 5, 8),
+            (25, "9:16", True, "grid_25", 5, 0),
+            (40, "16:9", True, "grid_25", 5, 0),
+        ],
+    )
+    def test_layout_tiers(self, count, aspect, allow_large_grid, size, side, placeholders):
+        layout = calculate_grid_layout(count, aspect, allow_large_grid=allow_large_grid)
         assert layout is not None
-        assert layout.grid_size == "grid_4"
-        assert layout.rows == 2
-        assert layout.cols == 2
-        assert layout.grid_aspect_ratio == aspect_ratio
-        assert layout.cell_count == 4
-        assert layout.placeholder_count == 0
+        assert layout.grid_size == size
+        assert (layout.rows, layout.cols) == (side, side)
+        assert layout.cell_count == side * side
+        assert layout.placeholder_count == placeholders
+        assert layout.grid_aspect_ratio == aspect
 
-    @pytest.mark.parametrize("n", [5, 6])
-    def test_5_and_6_scenes_fall_into_grid_9_with_placeholders(self, n: int):
-        layout = calculate_grid_layout(n, "9:16")
+    def test_large_grid_is_disabled_by_default(self):
+        layout = calculate_grid_layout(12, "16:9")
         assert layout is not None
-        assert layout.grid_size == "grid_9"
-        assert layout.rows == 3
-        assert layout.cols == 3
-        assert layout.grid_aspect_ratio == "9:16"
-        assert layout.cell_count == 9
-        assert layout.placeholder_count == 9 - n
-
-    def test_7_scenes_uses_grid_9(self):
-        layout = calculate_grid_layout(7, "16:9")
-        assert layout is not None
-        assert layout.grid_size == "grid_9"
-        assert layout.rows == 3
-        assert layout.cols == 3
-        assert layout.cell_count == 9
-        assert layout.placeholder_count == 2
-
-    def test_9_scenes(self):
-        layout = calculate_grid_layout(9, "16:9")
-        assert layout is not None
-        assert layout.grid_size == "grid_9"
-        assert layout.cell_count == 9
-        assert layout.placeholder_count == 0
-
-    def test_below_4_uses_grid_4_with_placeholders(self):
-        for n in (1, 2, 3):
-            layout = calculate_grid_layout(n, "16:9")
-            assert layout is not None
-            assert layout.grid_size == "grid_4"
-            assert layout.cell_count == 4
-            assert layout.placeholder_count == 4 - n
+        assert (layout.grid_size, layout.cell_count) == ("grid_9", 9)
 
     def test_zero_returns_none(self):
         assert calculate_grid_layout(0, "16:9") is None
 
-    def test_above_9_caps_at_grid_9_without_large_grid(self):
-        layout = calculate_grid_layout(12, "16:9")
+    @pytest.mark.parametrize(("count", "aspect"), [(4, "16:9"), (25, "9:16")])
+    def test_prompt_uses_the_layout_aspect(self, count, aspect):
+        layout = calculate_grid_layout(count, aspect, allow_large_grid=True)
         assert layout is not None
-        assert layout.grid_size == "grid_9"
-        assert layout.cell_count == 9
-
-    @pytest.mark.parametrize(
-        ("n", "grid_size", "side"),
-        [
-            (4, "grid_4", 2),
-            (9, "grid_9", 3),
-            (10, "grid_16", 4),
-            (16, "grid_16", 4),
-            (17, "grid_25", 5),
-            (25, "grid_25", 5),
-        ],
-    )
-    def test_large_grid_ladder(self, n: int, grid_size: str, side: int):
-        layout = calculate_grid_layout(n, "16:9", allow_large_grid=True)
-        assert layout is not None
-        assert layout.grid_size == grid_size
-        assert (layout.rows, layout.cols) == (side, side)
-        assert layout.cell_count == side * side
-        assert layout.placeholder_count == side * side - n
-
-    def test_above_25_caps_at_grid_25(self):
-        layout = calculate_grid_layout(40, "16:9", allow_large_grid=True)
-        assert layout is not None
-        assert layout.grid_size == "grid_25"
-        assert layout.cell_count == 25
-        assert layout.placeholder_count == 0
-
-    @pytest.mark.parametrize("n", [10, 17, 40])
-    def test_large_grid_gated_off_never_exceeds_grid_9(self, n: int):
-        layout = calculate_grid_layout(n, "16:9", allow_large_grid=False)
-        assert layout is not None
-        assert layout.grid_size == "grid_9"
-        assert layout.cell_count == 9
-
-    @pytest.mark.parametrize("aspect_ratio", ["16:9", "9:16"])
-    @pytest.mark.parametrize("n", [4, 9, 16, 25])
-    def test_square_grid_aspect_equals_video_aspect(self, n: int, aspect_ratio: str):
-        layout = calculate_grid_layout(n, aspect_ratio, allow_large_grid=True)
-        assert layout is not None
-        assert layout.rows == layout.cols
-        assert layout.grid_aspect_ratio == aspect_ratio
-        scenes = [{"scene_id": "S1", "image_prompt": "s1", "video_prompt": "a1"}]
         prompt = build_grid_prompt(
-            scenes=scenes,
+            scenes=[{"scene_id": "S1", "image_prompt": "s1", "video_prompt": "a1"}],
             id_field="scene_id",
             rows=layout.rows,
             cols=layout.cols,
@@ -121,7 +62,7 @@ class TestCalculateGridLayout:
             style_description="",
             grid_aspect_ratio=layout.grid_aspect_ratio,
         )
-        assert f"每个画格比例：{aspect_ratio}" in prompt
+        assert f"每个画格比例：{aspect}" in prompt
 
     def test_non_canonical_aspect_maps_to_orientation(self):
         layout = calculate_grid_layout(4, "4:3")
@@ -186,16 +127,11 @@ class TestLargeGridGate:
     def test_fallback_resolution_is_not_4k(self):
         assert large_grid_allowed(GRID_FALLBACK_RESOLUTION) is False
 
-    def test_max_cell_count(self):
-        assert max_cell_count(allow_large_grid=True) == 25
-        assert max_cell_count(allow_large_grid=False) == 9
-
 
 class TestGridAspectRatioFor:
-    @pytest.mark.parametrize("side", [2, 3, 4, 5])
-    def test_square_records_keep_video_aspect(self, side: int):
-        assert grid_aspect_ratio_for(side, side, "16:9") == "16:9"
-        assert grid_aspect_ratio_for(side, side, "9:16") == "9:16"
+    def test_square_records_keep_video_aspect(self):
+        assert grid_aspect_ratio_for(2, 2, "16:9") == "16:9"
+        assert grid_aspect_ratio_for(5, 5, "9:16") == "9:16"
 
     def test_legacy_non_square_record_keeps_original_aspect(self):
         assert grid_aspect_ratio_for(3, 2, "16:9") == "4:3"

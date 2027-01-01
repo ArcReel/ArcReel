@@ -1,4 +1,4 @@
-import type { APIRequestContext } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { post } from "./request.ts";
 
 export async function seedEditProject(request: APIRequestContext, name: string) {
@@ -13,4 +13,10 @@ export async function seedEditProject(request: APIRequestContext, name: string) 
     request, `${project}/episodes/1/edit-timelines`, { from: "script", name: "初剪" },
   );
   return { project, created, timeline: `${project}/edit-timelines/${created.timeline.id}` };
+}
+
+export async function openEditTimeline(page: Page, name: string, timelineId: string, query = "") {
+  await page.goto(`/app/studio/${name}/episodes/1/edit?tl=${timelineId}${query}`);
+  // 等待实际轨道挂载，避免首个操作反复在尚未加载的工作台中查找控件。
+  await page.waitForFunction(() => !!document.querySelector('[data-testid="edit-tracks"]'), undefined, { timeout: 5000 });
 }

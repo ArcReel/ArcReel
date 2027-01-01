@@ -118,19 +118,6 @@ class TestGenerate:
     async def test_a_text_to_image_generation_uploads_nothing(self, tmp_path: Path):
         with capture_http() as router:
             upload = router.post(f"{BASE_URL}/upload/image")
-            router.post(f"{BASE_URL}/prompt").mock(return_value=httpx2.Response(200, json={"prompt_id": "p-1"}))
-            router.get(f"{BASE_URL}/history/p-1").mock(
-                return_value=httpx2.Response(200, json=completed_history({"9": _image_output()}))
-            )
-            router.get(f"{BASE_URL}/view").mock(return_value=httpx2.Response(200, content=PNG_BYTES))
-
-            await _backend().generate(_request(tmp_path))
-
-        assert upload.call_count == 0
-
-    async def test_the_requested_size_is_derived_on_the_image_tier_table(self, tmp_path: Path):
-        """图像与视频的分辨率档位短边表不是同一张；构造层按定义的 media_type 选表。"""
-        with capture_http() as router:
             submit = router.post(f"{BASE_URL}/prompt").mock(
                 return_value=httpx2.Response(200, json={"prompt_id": "p-1"})
             )
@@ -141,9 +128,9 @@ class TestGenerate:
 
             await _backend().generate(_request(tmp_path, aspect_ratio="1:1", image_size="1k"))
 
+        assert upload.call_count == 0
         latent = request_json(only_request(submit))["prompt"]["5"]["inputs"]
-        assert latent["width"] == latent["height"]
-        assert latent["width"] > 832
+        assert (latent["width"], latent["height"]) == (1024, 1024)
 
     async def test_the_credentials_ride_every_route(self, tmp_path: Path):
         definition = _definition(reference_slots=1)

@@ -23,11 +23,9 @@ from lib.db.models.api_call import ApiCall
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.db.repositories.usage_repo import SettlementInput, UsageRepository
-from lib.generation.batch_admission import BatchAdmission
 from lib.generation.video_request_facts import VideoRequestCostFacts, VideoRequestFacts
 from server.services.admission.cost_estimation import (
     VideoPriceSource,
-    quote_video_request,
     quote_video_request_from_price,
     resolve_provider_billing_mode,
 )
@@ -295,75 +293,107 @@ def _video_facts(provider_id: str, model_id: str) -> VideoRequestCostFacts:
     )
 
 
-async def test_video_quote_and_batch_admission_recognize_subscription_plane(session_factory) -> None:
-    from lib.generation.batch_admission import DURATION_CONFIRMATION_CODE, UnitAdmissionTicket
-    from lib.generation.generation_result import (
-        GenerationAction,
-        GenerationProblem,
-        GenerationSelectionMode,
-    )
+async def test_video_quote_and_batch_admission_recognize_subscription_plane(
+    session_factory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from lib.generation.generation_queue import GenerationQueue
+    from lib.generation.generation_result import GenerationSelectionMode
+    from lib.script.reference_video.request_projection import ReferenceRequestOptions
+    from server.services.admission.video_batch_admission import admit_reference_video_batch
     from server.services.admission.video_quote import quote_sheet
+    from tests.factories import activate_reference_project
+    from tests.fakes import bind_session_factory
 
+    bind_session_factory(monkeypatch, session_factory)
+    model = "relay-video-alias"
+    providers = {}
     async with session_factory() as db:
-        cp = await CustomProviderRepository(db).create_provider(
-            display_name="Plan",
-            discovery_format="openai",
-            base_url="https://relay.example",
-            api_key="fixture",
-            billing_mode="subscription",
-            models=[
-                {
-                    "model_id": "plan-video-alias",
-                    "display_name": "Video",
-                    "endpoint": "openai-video",
-                    "is_default": True,
-                    "is_enabled": True,
-                    "entry_binding": "openai/sora-2-pro",
-                }
-            ],
-        )
+        for mode in ("subscription", "metered"):
+            provider = await CustomProviderRepository(db).create_provider(
+                display_name=mode,
+                discovery_format="openai",
+                base_url=f"https://{mode}.example",
+                api_key="fixture",
+                billing_mode=mode,
+                models=[
+                    {
+                        "model_id": model,
+                        "display_name": "Video",
+                        "endpoint": "vidu-video-q3-turbo",
+                        "is_default": True,
+                        "is_enabled": True,
+                        "entry_binding": "shengshu/viduq3-turbo",
+                        "capability_overrides": {"durations": [4, 8]},
+                        "multiplier": 3.0,
+                    }
+                ],
+            )
+            providers[mode] = f"custom-{provider.id}"
+            await set_provider_multiplier(db, providers[mode], 2.0)
         await db.commit()
-    facts = _video_facts(f"custom-{cp.id}", "plan-video-alias")
-    quote = await quote_video_request(facts, session_factory)
-    assert quote is not None
-    assert quote.billing_mode == "subscription"
-    assert quote.amount is None
-    assert quote.unpriced_reason is None
-    assert quote.api_equivalent_amount is not None
-    assert quote.api_equivalent_amount > 0
-
-    ticket = UnitAdmissionTicket(
-        unit_id="u-1",
-        problems=(
-            GenerationProblem(
-                code=DURATION_CONFIRMATION_CODE,
-                detail="Confirm duration tier",
-                action=GenerationAction.CONFIRM_REQUEST_DURATION,
-            ),
-        ),
-        request_duration_seconds=4,
-        request_cost=quote.to_payload(),
-    )
-    admission = BatchAdmission(
+    project = activate_reference_project(tmp_path, {})
+    units = [
+        {
+            "unit_id": f"E1U{i}",
+            "duration_seconds": 3,
+            "text": "A street in the rain.",
+            "video_model": f"{provider}/{model}",
+            "video_resolution": "720p",
+        }
+        for i, provider in enumerate(providers.values(), 1)
+    ]
+    admission = await admit_reference_video_batch(
+        project_name="demo",
+        project=project,
+        project_path=tmp_path,
+        script={"episode": 1, "generation_mode": "reference_video", "video_units": units},
+        script_file="scripts/episode_1.json",
+        units=units,
+        request_options=ReferenceRequestOptions(),
         operation="generate_video",
         selection=GenerationSelectionMode.EXPLICIT,
-        tickets=(ticket,),
+        queue=GenerationQueue(session_factory=session_factory),
     )
-    totals, unpriced = admission.quoted_total()
-    assert totals == {}
-    assert unpriced == 0
-    tiers = admission.confirmation_tiers()
-    assert len(tiers) == 1
-    assert tiers[0].unpriced_count == 0
-    assert tiers[0].cost_amount is None
 
-    tier = tiers[0].to_payload()
-    assert tier["subscription_count"] == 1
-    assert tier["api_equivalent_amount"] == quote.api_equivalent_amount
-    assert tier["api_equivalent_currency"] == quote.currency
+    # 720p 每秒 ¥0.375，剧本 3 秒需确认实际请求的 4 秒。只有按量侧乘以两级倍率。
+    assert admission.decision == "confirmation_required", admission.tickets
+    (subscription, metered) = admission.tickets
+    assert subscription.request_cost == {
+        "provider_id": providers["subscription"],
+        "model_id": model,
+        "billing_mode": "subscription",
+        "amount": None,
+        "currency": "CNY",
+        "request_duration_seconds": 4,
+        "api_equivalent_amount": 1.5,
+        "unpriced_reason": None,
+    }
+    assert metered.request_cost == {
+        "provider_id": providers["metered"],
+        "model_id": model,
+        "billing_mode": "metered",
+        "amount": 9.0,
+        "currency": "CNY",
+        "request_duration_seconds": 4,
+        "api_equivalent_amount": None,
+        "unpriced_reason": None,
+    }
+    (tier,) = admission.confirmation_tiers()
+    assert tier.to_payload() == {
+        "request_duration_seconds": 4,
+        "unit_count": 2,
+        "unit_ids": ["E1U1", "E1U2"],
+        "cost_amount": 9.0,
+        "cost_currency": "CNY",
+        "unpriced_count": 0,
+        "subscription_count": 1,
+        "api_equivalent_amount": 1.5,
+        "api_equivalent_currency": "CNY",
+    }
+    assert admission.quoted_total() == ({"CNY": 9.0}, 0)
     sheet = quote_sheet(admission)
     assert sheet.unpriced_count == 0
-    assert sheet.estimated_total == {}
+    assert sheet.estimated_total == {"CNY": 9.0}
     assert "套餐包含" in sheet.summary()
 
 

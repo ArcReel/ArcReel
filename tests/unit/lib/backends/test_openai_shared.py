@@ -12,23 +12,25 @@ from tests.http_capture import capture_http, only_request
 class TestCreateOpenAIClientBaseURL:
     """base_url 与 api_key 唯一来源为 DB 配置：环境变量不得静默覆盖路由或泄漏凭据。"""
 
-    def test_empty_base_url_ignores_env_var(self, monkeypatch):
+    @pytest.mark.parametrize(
+        ("base_url", "expected"),
+        [
+            (None, OFFICIAL_OPENAI_BASE_URL),
+            ("   ", OFFICIAL_OPENAI_BASE_URL),
+            ("https://vllm.internal:8000/v1", "https://vllm.internal:8000/v1"),
+        ],
+    )
+    def test_base_url_uses_configuration(self, monkeypatch, base_url, expected):
         monkeypatch.setenv("OPENAI_BASE_URL", "https://relay.example.com/v1")
-        client = create_openai_client(api_key="x", base_url=None)
-        assert str(client.base_url).rstrip("/") == OFFICIAL_OPENAI_BASE_URL.rstrip("/")
+        client = create_openai_client(api_key="x", base_url=base_url)
+        assert str(client.base_url).rstrip("/") == expected.rstrip("/")
 
-    def test_whitespace_base_url_ignores_env_var(self, monkeypatch):
-        monkeypatch.setenv("OPENAI_BASE_URL", "https://relay.example.com/v1")
-        client = create_openai_client(api_key="x", base_url="   ")
-        assert str(client.base_url).rstrip("/") == OFFICIAL_OPENAI_BASE_URL.rstrip("/")
-
-    def test_explicit_base_url_preserved(self, monkeypatch):
-        monkeypatch.setenv("OPENAI_BASE_URL", "https://relay.example.com/v1")
-        client = create_openai_client(api_key="x", base_url="https://vllm.internal:8000/v1")
-        assert str(client.base_url).rstrip("/") == "https://vllm.internal:8000/v1"
-
-    @pytest.mark.parametrize(("api_key", "env_key"), [("", "sk-host-secret-must-not-leak"), ("   ", None)])
-    async def test_empty_api_key_omits_authorization_header(self, monkeypatch, api_key, env_key):
+    @pytest.mark.parametrize(
+        ("api_key", "env_key"),
+        [("", "sk-host-secret-must-not-leak"), ("   ", None)],
+        ids=["empty-with-host-key", "whitespace-without-host-key"],
+    )
+    async def test_blank_api_key_omits_authorization_header(self, monkeypatch, api_key, env_key):
         if env_key is None:
             monkeypatch.delenv("OPENAI_API_KEY", raising=False)
         else:
@@ -44,7 +46,7 @@ class TestCreateOpenAIClientBaseURL:
                 await client.close()
 
         req = only_request(route)
-        assert "authorization" not in {k.lower() for k in req.headers}
+        assert "authorization" not in req.headers
 
     async def test_custom_headers_env_cannot_override_selected_api_key(self, monkeypatch):
         monkeypatch.setenv(

@@ -35,7 +35,7 @@ def test_sync_layer_rewrites_path() -> None:
 
 
 async def test_destination_guard_checks_the_rewritten_request() -> None:
-    original = "http://203.0.113.7/latest/meta-data"
+    original = "https://93.184.216.34/artifact.mp4"
     seen = []
 
     class RewriteHost(httpx2.AsyncBaseTransport, httpx2.BaseTransport):

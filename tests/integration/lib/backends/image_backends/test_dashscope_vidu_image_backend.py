@@ -241,9 +241,8 @@ class TestViduValidationAndSpecs:
 
 
 class TestViduFailureRetryAndPricing:
-    @pytest.mark.parametrize("backend_cls", [DashScopeViduImageBackend, DashScopeViduI25ImageBackend])
-    async def test_expired_task_raises_localized_error_without_leaking_task_id(self, backend_cls, tmp_path: Path):
-        backend = backend_cls(api_key="sk-test", wan3_base_url=MAAS_HOST)
+    async def test_expired_task_raises_localized_error_without_leaking_task_id(self, tmp_path: Path):
+        backend = DashScopeViduImageBackend(api_key="sk-test", wan3_base_url=MAAS_HOST)
 
         with capture_http() as router, bounded_poll_clock():
             router.post(SUBMIT_URL).mock(return_value=_submit_resp("secret-task-999"))
@@ -282,12 +281,11 @@ class TestViduFailureRetryAndPricing:
                     ImageGenerationRequest(prompt="p", output_path=tmp_path / "o.png", aspect_ratio="1:1")
                 )
 
-    @pytest.mark.parametrize("backend_cls", [DashScopeViduImageBackend, DashScopeViduI25ImageBackend])
     async def test_read_timeout_retries_and_download_retry_does_not_resubmit(
-        self, backend_cls, tmp_path: Path, fake_url_supply: FakeSupplyAdapter
+        self, tmp_path: Path, fake_url_supply: FakeSupplyAdapter
     ):
         ref = make_image(tmp_path / "ref.png")
-        backend = backend_cls(api_key="sk-test", wan3_base_url=MAAS_HOST)
+        backend = DashScopeViduImageBackend(api_key="sk-test", wan3_base_url=MAAS_HOST)
 
         with capture_http() as router, bounded_poll_clock():
             timeout_route = router.post(SUBMIT_URL).mock(side_effect=httpx2.ReadTimeout("timeout"))

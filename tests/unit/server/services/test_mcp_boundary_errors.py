@@ -63,11 +63,15 @@ async def test_patch_episode_meta_maps_missing_and_invalid_scripts_to_domain_pro
     assert missing.problem is not None
     assert missing.problem.code == "file_not_found"
 
-    non_json = await patch_episode_meta(
-        ToolRequest(value=PatchEpisodeMetaRequest(script="episode_1", field="title", value="新标题")),
+    script = project_dir / "scripts" / "episode_1.json"
+    original = '{"episode": 2, "title": "原始标题"}'
+    script.write_text(original, encoding="utf-8")
+    invalid = await patch_episode_meta(
+        ToolRequest(value=PatchEpisodeMetaRequest(script=script.name, field="title", value="新标题")),
         scope,
         caller,
         services,
     )
-    assert non_json.problem is not None
-    assert non_json.problem.code in {"invalid_input", "file_not_found"}
+    assert invalid.problem is not None
+    assert invalid.problem.code == "invalid_input"
+    assert script.read_text(encoding="utf-8") == original

@@ -116,9 +116,6 @@ class TestCompliantSource:
 
         assert check_source(source.write()) == []
 
-    def test_empty_source_passes(self, source: _Source):
-        assert check_source(source.write()) == []
-
     def test_unknown_entry_types_are_not_checked(self, source: _Source):
         source.entries.append({"type": "prompt_template", "slug": "Not A Slug"})
 

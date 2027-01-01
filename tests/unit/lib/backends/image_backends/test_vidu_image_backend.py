@@ -177,21 +177,21 @@ class TestViduImageCreateTaskHttpErrors:
     async def test_rejection_body_becomes_a_redacted_provider_reason(self, tmp_path: Path):
         """4xx 与视频侧同路：消息去掉查询串，拒因摘要单独挂在异常上。"""
         with capture_http() as router:
-            router.post(_CREATE_URL).mock(
-                return_value=httpx2.Response(
-                    400,
-                    json={
-                        "code": 1013,
-                        "message": "reference image is not readable https://cdn.test/a.png?ticket=secret",
-                    },
-                )
+            submit = router.post(_CREATE_URL).respond(
+                400,
+                json={
+                    "code": 1013,
+                    "message": "reference image is not readable: https://cdn.example/ref.png?ticket=private-signature",
+                },
             )
             backend = ViduImageBackend(api_key="k", model="viduq2", base_url=_BASE_URL)
             with pytest.raises(ProviderRejectedError) as ei:
                 await backend.generate(ImageGenerationRequest(prompt="x", output_path=tmp_path / "out.png"))
 
         assert ei.value.response.status_code == 400
-        assert ei.value.provider_reason == "1013: reference image is not readable https://cdn.test/a.png"
+        assert submit.call_count == 1
+        assert ei.value.provider_reason == "1013: reference image is not readable: https://cdn.example/ref.png"
+        assert "private-signature" not in str(ei.value)
 
     async def test_corrupt_and_missing_references_are_reported_before_submission(self, tmp_path: Path):
         backend = ViduImageBackend(api_key="test", model="viduq2", base_url=_BASE_URL)

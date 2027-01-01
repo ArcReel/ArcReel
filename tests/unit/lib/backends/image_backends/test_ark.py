@@ -66,10 +66,13 @@ class TestArkImageBackendReferenceLimitIsAModelFact:
         monkeypatch.delenv("ARK_API_KEY", raising=False)
         backend = ArkImageBackend(api_key="k", model=model)
         refs = []
+        expected_data_uris = []
         for index in range(16):
             ref_file = tmp_path / f"ref{index}.png"
-            ref_file.write_bytes(image_bytes(index))
+            ref_bytes = image_bytes(index)
+            ref_file.write_bytes(ref_bytes)
             refs.append(ReferenceImage(path=str(ref_file)))
+            expected_data_uris.append("data:image/png;base64," + base64.b64encode(ref_bytes).decode())
 
         with capture_http() as router:
             route = router.post(f"{ARK_BASE_URL}/images/generations").mock(
@@ -80,9 +83,7 @@ class TestArkImageBackendReferenceLimitIsAModelFact:
             )
 
         assert await backend.reference_image_limit() is None
-        assert request_json(only_request(route))["image"] == [
-            "data:image/png;base64," + base64.b64encode(image_bytes(i)).decode() for i in range(16)
-        ]
+        assert request_json(only_request(route))["image"] == expected_data_uris
         assert result.usage.quantities["input_images"] == 16
 
     def test_estimate_reports_the_references_that_will_be_sent(self):
@@ -129,31 +130,6 @@ class TestArkImageBackendGenerate:
         call_kwargs = request_json(generate_route.calls.last.request)
         assert call_kwargs["image"] == expected_data_uri
         assert call_kwargs["watermark"] is False
-
-    async def test_i2i_multiple_refs(self, backend, generate_route, tmp_path: Path):
-
-        ref1 = tmp_path / "a.png"
-        ref2 = tmp_path / "b.png"
-        ref1.write_bytes(image_bytes())
-        ref2.write_bytes(image_bytes(1))
-
-        output = tmp_path / "out.png"
-        request = ImageGenerationRequest(
-            prompt="merge",
-            output_path=output,
-            reference_images=[
-                ReferenceImage(path=str(ref1)),
-                ReferenceImage(path=str(ref2)),
-            ],
-        )
-
-        await backend.generate(request)
-
-        call_kwargs = request_json(generate_route.calls.last.request)
-        assert call_kwargs["image"] == [
-            "data:image/png;base64," + base64.b64encode(image_bytes()).decode(),
-            "data:image/png;base64," + base64.b64encode(image_bytes(1)).decode(),
-        ]
 
     async def test_t2i_url_download_retries_without_resubmitting_post(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

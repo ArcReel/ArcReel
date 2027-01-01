@@ -92,31 +92,17 @@ describe("toggleDefaultReducer", () => {
     expect(result.find((r) => r.key === "b")?.is_default).toBe(true);
   });
 
-  it("toggling already-default row turns it off", () => {
-    const rows = [{ key: "a", endpoint: "openai-chat", is_default: true }];
-    expect(toggleDefaultReducer(rows, "a", ENDPOINT_TO_MEDIA)[0].is_default).toBe(false);
-  });
-
-  it("falls back to single-row toggle when catalog map is empty (catalog not loaded)", () => {
+  it.each([
+    { source: "catalog not loaded", media: {}, endpoint: "openai-images", selected: true },
+    { source: "endpoint missing from catalog", media: ENDPOINT_TO_MEDIA, endpoint: "acme-unknown", selected: false },
+  ])("toggles only the target when $source", ({ media, endpoint, selected }) => {
     const rows = [
       { key: "a", endpoint: "openai-chat", is_default: true },
-      { key: "b", endpoint: "openai-images", is_default: true },
+      { key: "b", endpoint, is_default: selected },
       { key: "c", endpoint: "newapi-video", is_default: true },
     ];
-    const result = toggleDefaultReducer(rows, "b", {});
-    expect(result.find((r) => r.key === "a")?.is_default).toBe(true);
-    expect(result.find((r) => r.key === "b")?.is_default).toBe(false);
-    expect(result.find((r) => r.key === "c")?.is_default).toBe(true);
-  });
-
-  it("falls back to single-row toggle when target endpoint is not in catalog", () => {
-    const rows = [
-      { key: "a", endpoint: "openai-chat", is_default: true },
-      { key: "b", endpoint: "acme-unknown", is_default: false },
-    ];
-    const result = toggleDefaultReducer(rows, "b", ENDPOINT_TO_MEDIA);
-    expect(result.find((r) => r.key === "a")?.is_default).toBe(true);
-    expect(result.find((r) => r.key === "b")?.is_default).toBe(true);
+    const result = toggleDefaultReducer(rows, "b", media);
+    expect(result.map((row) => row.is_default)).toEqual([true, !selected, true]);
   });
 
   it("split image endpoints with disjoint caps coexist as defaults", () => {
@@ -221,16 +207,6 @@ describe("mergeDiscoveredModels", () => {
     expect(merged.find((m) => m.model_id === "w")?.is_default).toBe(false);
   });
 
-  it("leaves create-mode (empty prev) discovery defaults intact", () => {
-    const discovered = [
-      row("a-chat", "openai-chat", true),
-      row("b-chat", "openai-chat", false),
-      row("v1", "newapi-video", true),
-    ];
-    const merged = mergeDiscoveredModels([], discovered, ENDPOINT_TO_MEDIA);
-    expect(merged.filter((m) => m.is_default).map((m) => m.model_id)).toEqual(["a-chat", "v1"]);
-  });
-
   it("does not reconcile when catalog is unloaded (unknown endpoints never claim slots)", () => {
     const prev = [row("z-chat", "openai-chat", true)];
     const discovered = [row("a-chat", "openai-chat", true), row("z-chat", "openai-chat", false)];
@@ -260,9 +236,13 @@ describe("mergeDiscoveredModels", () => {
   });
 
   it("create-mode passthrough does not reconcile discovery defaults", () => {
-    const discovered = [row("w", "openai-images", true), row("e", "openai-images-edits", true)];
+    const discovered = [
+      row("w", "openai-images", true),
+      row("g", "openai-images-generations", false),
+      row("e", "openai-images-edits", true),
+    ];
     const merged = mergeDiscoveredModels([], discovered, ENDPOINT_TO_MEDIA, ENDPOINT_TO_CAPS);
-    expect(merged.filter((m) => m.is_default).map((m) => m.model_id)).toEqual(["w", "e"]);
+    expect(merged).toEqual(discovered);
   });
 });
 

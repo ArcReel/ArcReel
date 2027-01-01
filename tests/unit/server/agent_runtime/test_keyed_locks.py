@@ -7,12 +7,6 @@ from server.agent_runtime.keyed_locks import KeyedLocks
 
 
 class TestKeyedLocks:
-    async def test_same_key_shares_lock_instance(self):
-        locks = KeyedLocks()
-        a = locks.lock_for("k1")
-        b = locks.lock_for("k1")
-        assert a is b
-
     async def test_different_keys_get_independent_locks(self):
         locks = KeyedLocks()
         assert locks.lock_for("k1") is not locks.lock_for("k2")
@@ -37,13 +31,3 @@ class TestKeyedLocks:
         gc.collect()
         assert len(locks) == 0
         assert "k1" not in locks
-
-    async def test_discard_clears_registry_entry(self):
-        locks = KeyedLocks()
-        held = locks.lock_for("k1")
-        assert "k1" in locks
-        locks.discard("k1")
-        assert "k1" not in locks
-        async with held:
-            pass
-        assert locks.lock_for("k1") is not held

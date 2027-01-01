@@ -121,8 +121,9 @@ class TestRequest:
     async def test_speed_outside_range_is_rejected(self, tmp_path: Path, speed: float):
         from lib.infra.api_errors import UnprocessableError
 
-        with pytest.raises(UnprocessableError, match="narration_tts_speed_out_of_range"):
+        with _routes() as routes, pytest.raises(UnprocessableError, match="narration_tts_speed_out_of_range"):
             await DashScopeSpeechSynthesizerBackend(api_key="sk").synthesize(_request(tmp_path, speed=speed))
+        assert routes.synthesize.call_count == 0
 
     async def test_reports_characters_alongside_token_usage_of_31_models(self, tmp_path: Path):
         usage = {"characters": 15, "input_tokens": 12, "output_tokens": 340, "total_tokens": 352}

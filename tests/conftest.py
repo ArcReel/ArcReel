@@ -29,12 +29,13 @@ import threading
 import urllib.request
 import uuid as _uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator, Mapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock
 
+import aiosqlite
 import pytest
 from _pytest.main import resolve_collection_argument
 from sqlalchemy import create_mock_engine, event, text
@@ -101,6 +102,11 @@ pytest_plugins = ["tests.blocking_guard", "tests.hang_watchdog", "tests.invarian
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    # 常规和夜间配置都关闭了反例数据库。源码常量和 Unicode 表可按内容跨 worker
+    # 复用，避免每个进程都解析并写入同一批模块。无缓存时保留独立临时目录。
+    if cache := getattr(config, "cache", None):
+        with suppress(OSError):
+            os.environ["HYPOTHESIS_STORAGE_DIRECTORY"] = str(cache.mkdir("hypothesis"))
     if hasattr(urllib.request, "getproxies_macosx_sysconf"):
         patch = pytest.MonkeyPatch()
         patch.setattr(urllib.request, "getproxies_macosx_sysconf", dict)
@@ -558,6 +564,26 @@ def _worker_sqlite_template() -> Path:
         return _SQLITE_TEMPLATE_PATH
 
 
+@functools.cache
+def _worker_sqlite_template_bytes() -> bytes:
+    return _worker_sqlite_template().read_bytes()
+
+
+async def _open_memory_sqlite_connection() -> aiosqlite.Connection:
+    """在 aiosqlite 工作线程中将空库模板装入新的内存连接。"""
+
+    def connect() -> sqlite3.Connection:
+        connection = sqlite3.connect(":memory:")
+        try:
+            connection.deserialize(_worker_sqlite_template_bytes())
+        except BaseException:
+            connection.close()
+            raise
+        return connection
+
+    return await aiosqlite.Connection(connect, iter_chunk_size=64)
+
+
 @asynccontextmanager
 async def make_test_engine(*, dialect_aware: bool = True, file_path: Path | None = None) -> AsyncGenerator[AsyncEngine]:
     """DB fixture 的 engine 构造点。
@@ -566,8 +592,8 @@ async def make_test_engine(*, dialect_aware: bool = True, file_path: Path | None
     并按 search_path 建表、播种 FK 依赖的 user 行，退出时 ``DROP SCHEMA CASCADE``——
     方言相关代码路径（partial unique index + ON CONFLICT、SELECT ... FOR UPDATE）由此被真实覆盖。
 
-    其余情况建 SQLite：``file_path`` 为 None 时用内存库并挂 ``tests.memory_db_guard``
-    的并发写检查；给了路径则从 worker 级只读空库模板复制起步，使用对齐生产的标准异步队列连接池
+    其余情况建 SQLite：``file_path`` 为 None 时在独立内存连接中加载空库模板并挂
+    ``tests.memory_db_guard`` 的并发写检查。给了路径则从 worker 级只读空库模板复制起步，使用对齐生产的标准异步队列连接池
     （用例结束统一 dispose）与 ``PRAGMA synchronous=OFF``，供必须绕开 StaticPool 串行化的并发用例。
     ``dialect_aware=False`` 固定走 SQLite，postgres-compat job 里也不改道——unit 档用例不该被拉去跑 PG。
     """
@@ -577,11 +603,10 @@ async def make_test_engine(*, dialect_aware: bool = True, file_path: Path | None
         engine = create_async_engine(pg_url, connect_args={"server_settings": {"search_path": schema}})
         try:
             async with engine.begin() as conn:
-                await conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{schema}"'))
+                await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+                _register_models()
+                await conn.run_sync(Base.metadata.create_all, checkfirst=False)
             try:
-                async with engine.begin() as conn:
-                    _register_models()
-                    await conn.run_sync(Base.metadata.create_all)
                 await _seed_pg_users(engine)
                 yield engine
             finally:
@@ -592,8 +617,13 @@ async def make_test_engine(*, dialect_aware: bool = True, file_path: Path | None
         return
 
     write_guard = None
+    # 部分 Python 发行版链接的 SQLite 没有反序列化 API，保留逐库建表的路径。
+    use_memory_template = file_path is None and hasattr(sqlite3.Connection, "deserialize")
     if file_path is None:
-        engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+        engine = create_async_engine(
+            "sqlite+aiosqlite:///:memory:",
+            async_creator=_open_memory_sqlite_connection if use_memory_template else None,
+        )
         # 内存库所有 session 共用一个连接，多个任务并发写时直接失败并指向对应的文件库夹具。
         write_guard = install_shared_connection_write_guard(
             engine, file_fixture="concurrent_session_factory" if dialect_aware else "file_db_factory"
@@ -617,9 +647,11 @@ async def make_test_engine(*, dialect_aware: bool = True, file_path: Path | None
 
     try:
         if file_path is None:
+            # 先初始化 StaticPool 的唯一连接，避免并发 session 争抢首次连接。
             async with engine.connect() as conn:
-                raw = await conn.get_raw_connection()
-                await raw.driver_connection.executescript("BEGIN;\n" + _sqlite_schema_ddl() + "\nCOMMIT;")
+                if not use_memory_template:
+                    raw = await conn.get_raw_connection()
+                    await raw.driver_connection.executescript("BEGIN;\n" + _sqlite_schema_ddl() + "\nCOMMIT;")
         yield engine
     finally:
         await engine.dispose()
@@ -944,11 +976,12 @@ def poll_clock():
         yield
 
 
-@pytest.fixture
-def timeline_project(tmp_path: Path):
-    """参考生视频模式的项目 ``demo``：第 1 集含 E1U1、E1U2 两个视频单元，尚无视频；返回其 ProjectManager。"""
+@pytest.fixture(scope="session")
+def _timeline_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """参考生视频模式的项目 ``demo``：第 1 集含 E1U1、E1U2 两个视频单元，尚无视频。"""
     from lib.project.project_manager import ProjectManager
 
+    tmp_path = tmp_path_factory.mktemp("timeline-template")
     manager = ProjectManager(tmp_path / "projects")
     manager.create_project("demo")
     manager.create_project_metadata("demo", "Demo", "Anime", "narration")
@@ -968,4 +1001,14 @@ def timeline_project(tmp_path: Path):
         },
         "episode_1.json",
     )
+    return manager.get_project_path("demo")
+
+
+@pytest.fixture
+def timeline_project(tmp_path: Path, _timeline_template: Path):
+    """给每个用例完整的磁盘副本，后续读写和历史记录互不影响。"""
+    from lib.project.project_manager import ProjectManager
+
+    manager = ProjectManager(tmp_path / "projects")
+    shutil.copytree(_timeline_template, manager.projects_dir / "demo")
     return manager
