@@ -62,6 +62,7 @@ from lib.custom_provider.capability_view import (
     check_user_added_overrides,
     user_added_runtime_overrides,
 )
+from lib.custom_provider.default_models import seed_custom_provider_defaults
 from lib.custom_provider.discovery_formats import is_comfyui_protocol
 from lib.custom_provider.duration_presets import infer_supported_durations
 from lib.custom_provider.endpoint_resolution import resolve_endpoint_spec
@@ -663,6 +664,8 @@ async def _commit_custom_model(
     _t: Translator,
 ) -> ProviderModelItem:
     db_id, model_id = row.provider_id, row.model_id
+    if row.is_enabled:
+        await seed_custom_provider_defaults(session, db_id)
     await session.commit()
     await record_model_changes(session, provider_id, before)
     await invalidate_provider_caches(request)
@@ -860,6 +863,8 @@ async def batch_provider_models(
                 await repo.set_enabled(provider_id, mid, enabled)
     if enabled:
         await session.flush()
+        if db_id is not None:
+            await seed_custom_provider_defaults(session, db_id)
         await seed_starter_agent(session, provider_id)
     await session.commit()
     if deleting and db_id is None:
@@ -938,6 +943,8 @@ async def sync_provider_models(
             continue
         result.added += 1
     if result.added or result.updated:
+        if db_id is not None and result.added:
+            await seed_custom_provider_defaults(session, db_id)
         await session.commit()
         if db_id is None:
             await reload_user_added_models(session)
@@ -1523,6 +1530,8 @@ async def _commit_provider_model(
         if binding is not None:
             media_type = (await resolve_endpoint_spec(row.endpoint, CustomEndpointRepository(session).get)).media_type
             await _apply_binding(session, binding, media_type, _t)
+        if row.is_enabled and (body.enabled or body.is_default):
+            await seed_custom_provider_defaults(session, db_id)
     else:
         db_id = None
         saved_model_id = await _save_builtin_settings(session, provider_id, model_id, body, binding, _t, pending)

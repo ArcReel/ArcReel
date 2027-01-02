@@ -47,6 +47,7 @@ from lib.custom_provider.capability_view import (
     overridable_keys,
     validate_snapshot_overrides,
 )
+from lib.custom_provider.default_models import seed_custom_provider_defaults
 from lib.custom_provider.discovery_formats import endpoint_attachment_holds, is_comfyui_protocol
 from lib.custom_provider.endpoint_resolution import endpoint_spec_from_row, resolve_endpoint_spec
 from lib.custom_provider.endpoints import (
@@ -1313,6 +1314,8 @@ async def create_provider(
         video_max_workers=body.video_max_workers,
         audio_max_workers=body.audio_max_workers,
     )
+    if body.models:
+        await seed_custom_provider_defaults(session, provider.id)
     await seed_starter_agent(session, provider.provider_id)
     await session.commit()
     await invalidate_provider_caches(request)
@@ -1440,6 +1443,8 @@ async def full_update_provider(
     changed = configuration_changed(provider, kwargs.keys() - {"display_name"})
     if models is not None:
         await repo.replace_models(provider_id, [m.to_db_dict(specs[m.endpoint]) for m in models])
+        # 在清理引用前补缺，避免把本次删除的默认模型静默替换成另一个。
+        await seed_custom_provider_defaults(session, provider_id)
         removed_model_ids = stored_models.keys() - {m.model_id for m in models}
         await _clear_global_provider_refs(session, provider_id, removed_model_ids)
     await seed_starter_agent(session, provider.provider_id)

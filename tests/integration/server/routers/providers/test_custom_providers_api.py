@@ -12,8 +12,11 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from lib.catalog import query as catalog
+from lib.config.recommended_models import FROZEN_SETTING_KEY
 from lib.config.service import ConfigService
 from lib.project.project_manager import ProjectManager
+from tests.catalog_support import install_catalog, with_entry_changes
 from tests.factories import comfyui_endpoint_definition, custom_endpoint_definition
 from tests.fakes import use_project_manager
 from tests.http_capture import capture_http, only_request
@@ -208,6 +211,44 @@ _PROVIDER_PAYLOAD = {
 }
 
 
+async def test_custom_defaults_prefer_enabled_callable_models_and_preserve_prior_choices(
+    provider_client, db_session, monkeypatch
+):
+    install_catalog(
+        monkeypatch, with_entry_changes(catalog.factory_snapshot(), "dashscope", "wan2.7-r2v", discontinued=True)
+    )
+    svc = ConfigService(db_session)
+    await svc.set_setting(FROZEN_SETTING_KEY, "[]")
+    await db_session.commit()
+    models = [
+        {"model_id": "first", "display_name": "First", "endpoint": "openai-images"},
+        {"model_id": "preferred", "display_name": "Preferred", "endpoint": "openai-images", "is_default": True},
+        {"model_id": "wan2.7-r2v", "display_name": "Retired", "endpoint": "openai-video", "is_default": True},
+        {"model_id": "disabled", "display_name": "Disabled", "endpoint": "newapi-video", "is_enabled": False},
+        {"model_id": "clip", "display_name": "Clip", "endpoint": "newapi-video"},
+        {"model_id": "later", "display_name": "Later", "endpoint": "newapi-video"},
+        {"model_id": "reader", "display_name": "Reader", "endpoint": "openai-tts", "is_enabled": False},
+        {"model_id": "chat", "display_name": "Chat", "endpoint": "openai-chat"},
+    ]
+    created = provider_client.post("/api/v1/custom-providers", json={**_PROVIDER_PAYLOAD, "models": models})
+    assert created.status_code == 201, created.text
+    pid = created.json()["id"]
+    assert await svc.get_setting("default_image_backend") == f"custom-{pid}/preferred"
+    assert await svc.get_setting("default_video_backend") == f"custom-{pid}/clip"
+    assert not await svc.get_setting("default_audio_backend")
+    assert not await svc.get_setting("default_text_backend")
+    assert not await svc.get_setting("default_decision_backend")
+
+    by_id = {model["model_id"]: model for model in models}
+    by_id["first"]["is_default"] = True
+    by_id["preferred"]["is_default"] = False
+    by_id["reader"]["is_enabled"] = True
+    updated = provider_client.put(f"/api/v1/custom-providers/{pid}", json={**_PROVIDER_PAYLOAD, "models": models})
+    assert updated.status_code == 200, updated.text
+    assert await svc.get_setting("default_audio_backend") == f"custom-{pid}/reader"
+    assert await svc.get_setting("default_image_backend") == f"custom-{pid}/preferred"
+
+
 class TestDeleteProviderCleansGlobalSettings:
     """删除 provider 时应清理全局 DB 中引用该 provider 的 default_*_backend。"""
 
@@ -280,11 +321,13 @@ class TestDeleteProviderCleansProjectRefs:
 async def test_replacing_models_clears_only_removed_image_defaults(
     provider_client: TestClient, db_session: AsyncSession
 ):
+    svc = ConfigService(db_session)
+    await svc.set_setting(FROZEN_SETTING_KEY, "[]")
+    await db_session.commit()
     retained = {"model_id": "retained", "display_name": "Retained", "endpoint": "openai-images"}
     payload = {**_PROVIDER_PAYLOAD, "models": [*_PROVIDER_PAYLOAD["models"], retained]}
     pid = provider_client.post("/api/v1/custom-providers", json=payload).json()["id"]
     other = provider_client.post("/api/v1/custom-providers", json=_PROVIDER_PAYLOAD).json()["id"]
-    svc = ConfigService(db_session)
     await svc.set_setting("default_image_backend", f"custom-{pid}/dall-e-3")
     await svc.set_setting("default_image_backend_t2i", f"custom-{pid}/retained")
     await svc.set_setting("default_image_backend_i2i", f"custom-{other}/dall-e-3")
