@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from lib.infra.json_io import atomic_write_bytes
+from lib.infra.time_utils import parse_iso_utc
 
 logger = logging.getLogger(__name__)
 
@@ -37,13 +38,7 @@ def recorded_project_activity(project_dir: Path) -> datetime | None:
         raw = (project_dir / ACTIVITY_FILENAME).read_text(encoding="utf-8")
     except OSError, UnicodeDecodeError:
         return None
-    try:
-        parsed = datetime.fromisoformat(raw.strip())
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        return None
-    return parsed.astimezone(UTC)
+    return parse_iso_utc(raw, assume_utc=False)
 
 
 __all__ = ["ACTIVITY_FILENAME", "record_project_activity", "recorded_project_activity"]

@@ -290,6 +290,7 @@ def build_current_video_artifact_basis(
     resource_id: str,
     version_metadata: Mapping[str, Any],
     item_index: int | None = None,
+    record_gaps: bool | None = None,
 ) -> ArtifactBasisDescriptor | None:
     """Rebuild current video inputs using only frozen execution dependency shape."""
 
@@ -335,7 +336,7 @@ def build_current_video_artifact_basis(
             resource_type=resource_type,
             resource_id=resource_id,
             shape=shape,
-            record_gaps=project_basis_records_gaps(project),
+            record_gaps=project_basis_records_gaps(project) if record_gaps is None else record_gaps,
         )
     except KeyError, OSError, TypeError, ValueError:
         return None

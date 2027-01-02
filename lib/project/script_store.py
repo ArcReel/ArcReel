@@ -291,7 +291,7 @@ class ProjectScriptStore(ProjectStore):
         output_path = Path(self._safe_subpath(scripts_dir, filename))
         project_file = self._get_project_file_path(project_name)
         project_exists = project_file.is_file()
-        sync_project = project_exists and isinstance(script.get("episode"), int)
+        sync_project = project_exists and is_episode_number(script.get("episode"))
         lock_project = project_exists and (sync_project or prepare_on_commit is not None)
         if project_update is not None and not sync_project:
             raise ValueError("project_update requires an episode script of an existing project")
@@ -446,7 +446,7 @@ class ProjectScriptStore(ProjectStore):
         mutate_fn(script)
         self._write_script_unlocked(project_name, script, norm, validate=True, before=before, emit_change=False)
         project = self._read_project_raw_unlocked(project_name)
-        if isinstance(script.get("episode"), int):
+        if is_episode_number(script.get("episode")):
             self._apply_episode_sync(project, script, norm)
         self._touch_metadata(project)
         atomic_write_json(self._get_project_file_path(project_name), project)
@@ -561,7 +561,7 @@ class ProjectScriptStore(ProjectStore):
                     change=change,
                     emit_change=False,
                 )
-                if isinstance(script.get("episode"), int):
+                if is_episode_number(script.get("episode")):
                     self._apply_episode_sync(project, script, norm)
                 self._write_synced_project(project_path, project)
                 if on_commit is not None:
@@ -605,7 +605,7 @@ class ProjectScriptStore(ProjectStore):
         """校验文件名是某一集的规范名，且脚本内 `episode` 字段与之一致；否则 raise ValueError。
 
         非规范名的剧本不属于任何一集，一律拒绝，不按脚本内 `episode` 写盘或登记为集绑定。
-        脚本内无 `episode` int 时只要求文件名是规范名。
+        脚本内无 `episode` 时只要求文件名是规范名，显式集号必须为正整数。
         """
         ProjectScriptStore._checked_script_episode(script, script_filename)
 
@@ -618,7 +618,9 @@ class ProjectScriptStore(ProjectStore):
                 f"脚本 {base_name} 的文件名不是规范名（应为 episode_N.json），拒绝操作以避免污染 project.json"
             )
         script_episode = script.get("episode")
-        if is_episode_number(script_episode) and script_episode != owner_episode:
+        if script_episode is not None and not is_episode_number(script_episode):
+            raise ValueError(f"脚本 {base_name} 的 episode 必须是正整数")
+        if script_episode is not None and script_episode != owner_episode:
             raise ValueError(
                 f"脚本 {base_name} 内部 episode={script_episode} 与它归属的 "
                 f"episode={owner_episode} 不一致，拒绝操作以避免污染 project.json"
@@ -669,8 +671,8 @@ class ProjectScriptStore(ProjectStore):
             return
         raise ScriptStructureValidationError(after_result)
 
-    @staticmethod
-    def resolve_episode_from_script(script: dict, script_filename: str) -> int:
+    @classmethod
+    def resolve_episode_from_script(cls, script: dict, script_filename: str) -> int:
         """从剧本解析集号。
 
         优先使用 script 顶层 `episode` 字段（真相源），fallback 到文件名正则
@@ -682,11 +684,11 @@ class ProjectScriptStore(ProjectStore):
         不静默当成第 1 集。
         """
         ep = script.get("episode")
-        if isinstance(ep, int) and not isinstance(ep, bool):
+        if is_episode_number(ep):
             return ep
-        match = re.search(r"episode[-_\s]*(\d+)", script_filename, re.IGNORECASE)
-        if match:
-            return int(match.group(1))
+        inferred = cls.filename_episode(script_filename)
+        if inferred is not None:
+            return inferred
         raise ValueError(f"无法确定集号：剧本缺少 episode 字段且文件名 {script_filename} 不含 episodeN 模式")
 
     def sync_episode_from_script(self, project_name: str, script_filename: str) -> dict:
@@ -1071,7 +1073,7 @@ class ProjectScriptStore(ProjectStore):
                         emit_change=False,
                     )
                     script_episode = script.get("episode")
-                    if isinstance(script_episode, int) and resolve_episode_script_binding(
+                    if is_episode_number(script_episode) and resolve_episode_script_binding(
                         project, script_episode, name, require_indexed=True
                     ):
                         self._apply_episode_sync(project, script, name)

@@ -158,20 +158,22 @@ class TestProjectManager:
 
     @pytest.mark.parametrize("bogus_episode", [True, 0, -1])
     def test_malformed_script_episode_does_not_reach_the_ledger(self, tmp_path, bogus_episode):
-        """剧本 JSON 也是裸读进来的：内部 episode 不是正整数时按「没记集号」处理，归属仍看文件名。
-
-        认它作集号会让集元数据同步往账本里写一条 `episode: True` / `0`，而账本的集号判据只认
-        正整数，那条条目此后既不被任何一集认领，又让目标态规划整体拒绝这个项目。
-        """
         pm = ProjectManager(tmp_path / "projects")
         pm.create_project("demo")
         pm.create_project_metadata("demo", "Demo", "Anime", "narration")
         script = {**_narration_script("E1S01"), "episode": bogus_episode}
 
-        pm.save_script("demo", script, "episode_1.json", validate=False)
+        root = pm.get_project_path("demo")
+        before = (root / "project.json").read_bytes()
+        with pytest.raises(ValueError, match="正整数"):
+            pm.save_script("demo", script, "episode_1.json", validate=False)
+        assert (root / "project.json").read_bytes() == before
+        assert not (root / "scripts/episode_1.json").exists()
 
-        [entry] = pm.load_project("demo")["episodes"]
-        assert (type(entry["episode"]), entry["episode"], entry["script_file"]) == (int, 1, "scripts/episode_1.json")
+    def test_resolve_positive_episode(self):
+        assert ProjectManager.resolve_episode_from_script({"episode": -1}, "episode-2.json") == 2
+        with pytest.raises(ValueError, match="无法确定集号"):
+            ProjectManager.resolve_episode_from_script({"episode": True}, "episode_0.json")
 
     @pytest.mark.parametrize(
         "filename", ["custom.json", "scripts/ep1.json", "episode_1_old.json", "scripts/drafts/episode_1.json"]

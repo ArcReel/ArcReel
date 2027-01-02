@@ -1165,6 +1165,7 @@ async def test_force_disconnect_blocks_in_flight_uploads(convergence_api, bound_
         f"{url}/relocation/run", json={"expected_connection_id": conn_id, "mode": "delete"}
     ).json()
     assert convergence_api.get(f"{url}/relocation-status").json()["failed_objects"] == result["failed_objects"] == 1
+    assert result["error_detail"] == "1 in-flight uploads"
 
 
 async def test_invalid_trash_snapshot_blocks_scan_and_purged_record_stays_absent(

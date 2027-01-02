@@ -35,6 +35,7 @@ from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.json_io import atomic_write_json
 from lib.infra.project_write_journal import is_history_database_name
 from lib.material.project_media import (
+    ensure_project_media_store,
     list_unversioned_media_locators,
     project_media_path_occupied,
     restore_unversioned_media_locator,
@@ -341,7 +342,9 @@ def restore_material(project_dir: Path, record: TrashRecord) -> RestoreResult:
     from lib.material.materials import INDEX, MaterialRecord, material_path, new_id, read_index, write_index
     from lib.project.project_change_hints import emit_project_change_hint
 
-    with project_metadata_lock(project_dir), formal_write_transaction(project_dir / INDEX):
+    ensure_project_media_store(project_dir)
+    project_path = project_dir / "project.json"
+    with project_metadata_lock(project_dir), formal_write_transaction(project_dir / INDEX, project_path):
         project_trash.require_unchanged_record(project_dir, record)
         item = MaterialRecord.model_validate(record.object["material"])
         original = item.relative_path
@@ -349,12 +352,17 @@ def restore_material(project_dir: Path, record: TrashRecord) -> RestoreResult:
             raise ValueError("invalid trashed material")
         items = read_index(project_dir)
         landing = Landing(project_dir)
-        if any(m.id == item.id for m in items) or not landing.free(original):
+        project = load_json(project_path) if item.source_kind == "legacy_bgm" else None
+        bgm = project.setdefault("bgm", {}) if project is not None else {}
+        key = (item.source_detail or {}).get("bgm_id")
+        if any(m.id == item.id for m in items) or not landing.free(original) or (project is not None and key in bgm):
             id_ = new_id()
-            if item.source_kind == "legacy_bgm":
+            if project is not None:
                 import secrets
 
                 key = "bgm-" + secrets.token_hex(4)
+                while key in bgm:
+                    key = "bgm-" + secrets.token_hex(4)
                 item = item.changed(
                     id=id_, relative_path=bgm_file_path(key, item.extension), source_detail={"bgm_id": key}
                 )
@@ -363,34 +371,35 @@ def restore_material(project_dir: Path, record: TrashRecord) -> RestoreResult:
                     id=id_, relative_path=material_path("project", item.media_type, id_, item.extension)
                 )
         source = project_trash.trash_dir(project_dir) / record.id / project_trash.FILES_DIRNAME / original
-        if source.is_file() and not source.is_symlink():
-            from lib.infra.project_write_journal import track_write
-
-            track_write(source)
         locator = next(
             (MediaLocator.from_record(raw) for raw in record.media_locators if raw.get("path") == original), None
         )
-        landing.place_media(source, item.relative_path, original=original, locator=locator)
-        if locator:
-            restored = SQLiteHistory(project_dir).get_media_locator(item.relative_path)
-            if restored is None:
-                raise ValueError("missing restored locator")
-            item = item.changed(
-                storage=restored.stored.to_record() if restored.stored else None,
-                content_digest=restored.digest,
-                content_version_id=restored.content_id,
-            )
-        if item.source_kind == "legacy_bgm":
-            project = load_json(project_dir / "project.json")
-            key = (item.source_detail or {})["bgm_id"]
-            if key in project.setdefault("bgm", {}):
-                raise FileExistsError(key)
-            project["bgm"][key] = {**record.object["bgm"], "file": item.relative_path}
-            atomic_write_json(project_dir / "project.json", project)
-            register_current_artifact(
-                project_dir, bgm_key(key), artifact_path=item.relative_path, basis=bgm_basis(item.content_digest)
-            )
-        write_index(project_dir, [*items, item])
-        project_trash.consume(project_dir, record.id)
+        try:
+            with tempfile.TemporaryDirectory(prefix=".restore-", dir=project_trash.trash_dir(project_dir)) as tmp:
+                staged = Path(tmp) / source.name
+                if source.is_file() and not source.is_symlink():
+                    _link_or_copy(str(source), str(staged))
+                landing.place_media(staged, item.relative_path, original=original, locator=locator)
+            if locator:
+                restored = SQLiteHistory(project_dir).get_media_locator(item.relative_path)
+                if restored is None:
+                    raise ValueError("missing restored locator")
+                item = item.changed(
+                    storage=restored.stored.to_record() if restored.stored else None,
+                    content_digest=restored.digest,
+                    content_version_id=restored.content_id,
+                )
+            if project is not None:
+                assert isinstance(key, str)
+                bgm[key] = {**record.object["bgm"], "file": item.relative_path}
+                atomic_write_json(project_path, project)
+                register_current_artifact(
+                    project_dir, bgm_key(key), artifact_path=item.relative_path, basis=bgm_basis(item.content_digest)
+                )
+            write_index(project_dir, [*items, item])
+            project_trash.consume(project_dir, record.id)
+        except BaseException:
+            landing.rollback()
+            raise
     emit_project_change_hint(project_dir.name, changed_paths=[INDEX, "project.json"])
     return RestoreResult({**record.object, "material": item.model_dump(mode="json")}, landing.restored)

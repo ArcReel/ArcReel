@@ -629,3 +629,32 @@ async def test_wait_dispatchers_returns_when_tracked_task_finished_before_callba
     worker._recovery._track(done_task)
     await worker._recovery.wait_dispatchers()
     assert not worker._recovery._dispatchers
+
+
+@pytest.mark.parametrize(("kind", "media"), [("free_image", "image"), ("free_video", "video"), ("video", "video")])
+async def test_retired_project_orphans_reach_terminal_state(bound_db_factory, staged_project, kind, media):
+    from lib.db.repositories.project_records import retire_project_records
+    from lib.generation.result_sink import MaterialSink
+    from lib.infra.data_root_layout import DataRootLayout
+    from lib.project import deleted_projects
+
+    await seed_running_task(bound_db_factory, "orphan", task_type=kind, media_type=media)
+    async with bound_db_factory() as session:
+        tombstone, _ = await retire_project_records(session, "demo")
+        await session.commit()
+    stage = ".arcreel/video_staging/orphan" if kind.startswith("free_") else ".arcreel/tasks/orphan/provider_media"
+    (staged_project / stage).mkdir(parents=True)
+    retired = deleted_projects.move_in(DataRootLayout(staged_project.parents[1]), staged_project, tombstone)
+    (staged_project / stage).mkdir(parents=True)
+    queue = db_queue(bound_db_factory)
+    worker = GenerationWorker(
+        queue=queue, executor=stub_executors.execute, resume_executor=stub_executors.execute_resume
+    )
+    await worker._recovery.handle_orphans()
+    row = await queue.get_task("orphan")
+    assert (row["status"], row["error_message"]) == ("failed", "[project_deleted_during_task]")
+    assert await queue.list_orphan_tasks_on_start() == []
+    assert not (retired / stage).exists()
+    assert (staged_project / stage).is_dir()
+    if kind.startswith("free_"):
+        assert await MaterialSink.committed(row) is None

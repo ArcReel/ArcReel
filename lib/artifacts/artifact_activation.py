@@ -77,6 +77,7 @@ from lib.artifacts.artifact_registration import (
     resolve_current_resource_artifact_basis,
 )
 from lib.artifacts.formal_write import project_metadata_lock
+from lib.artifacts.input_gap import project_basis_records_gaps
 from lib.infra.content_digest import TextModeDigest
 from lib.infra.json_io import atomic_write_bytes, atomic_write_json
 from lib.material.work_files import material_file_digest
@@ -195,17 +196,7 @@ def ensure_imported_artifact_target_state(
                 invalid = [key.encode() for key, archived in preserved_entries.items() if rebased[key] != archived]
                 if invalid:
                     raise ValueError(f"archive Artifact Manifest contains unprovable formal claims: {sorted(invalid)}")
-                needs_gap_backfill = bool(plan.entries.keys() - preserved_entries.keys())
-                gaps_refused = (
-                    plan_artifact_target_state_by_gap_rule(project_dir, project, record_gaps=False)
-                    if needs_gap_backfill
-                    else None
-                )
-                gaps_recorded = (
-                    plan_artifact_target_state_by_gap_rule(project_dir, project, record_gaps=True)
-                    if needs_gap_backfill
-                    else None
-                )
+                plans = [plan]
                 restored: dict[ArtifactKey, ArtifactManifestEntry] = {}
                 replaced: list[str] = []
                 for key, entry in preserved_entries.items():
@@ -228,17 +219,15 @@ def ensure_imported_artifact_target_state(
                     raise ValueError(
                         f"archive Artifact Manifest formal artifact content does not match its claims: {sorted(replaced)}"
                     )
-                if gaps_refused is not None and gaps_recorded is not None:
+                if project_basis_records_gaps(project) and (plan.entries.keys() - preserved_entries.keys()):
+                    gaps_refused = plan_artifact_target_state_by_gap_rule(project_dir, project, record_gaps=False)
+                    gaps_recorded = plan_artifact_target_state_by_gap_rule(project_dir, project, record_gaps=True)
+                    plans.extend((gaps_refused, gaps_recorded))
                     restored.update(
                         gap_backfill_entries(preserved_entries, gaps_refused.entries, gaps_recorded.entries)
                     )
-            # TOCTOU 复核须在 batch_inspect 作用域之外执行，确保连远端工作文件摘要也重新核验实时状态。
-            if gaps_refused is not None and gaps_recorded is not None:
-                _assert_artifact_target_state_plans_unchanged(
-                    project_dir, (plan, gaps_refused, gaps_recorded), expected_project_bytes=raw
-                )
-            else:
-                assert_artifact_target_state_plan_unchanged(project_dir, plan, expected_project_bytes=raw)
+            # 在 batch_inspect 之外重新核验依赖，包括远端工作文件摘要。
+            _assert_artifact_target_state_plans_unchanged(project_dir, plans, expected_project_bytes=raw)
             adapter.replace_entries_atomically(restored)
             registered = {skipped_artifact_identity(key) for key in restored}
             return tuple(item for item in plan.skipped if item.identity not in registered)

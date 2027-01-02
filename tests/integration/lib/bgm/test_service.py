@@ -114,3 +114,59 @@ async def test_v22_bgm_keeps_playback_path_and_material_identity_on_repeated_loa
     assert await service.list("demo") == (track,)
     assert not migrate_project_dir(root)
     assert read_index(root) == [item]
+
+
+def test_restore_bgm_after_failed_consumption_preserves_track_and_reassigns_taken_key(tmp_path, monkeypatch):
+    import shutil
+
+    from lib.material.materials import prepare_legacy_bgm, read_index
+    from lib.project import project_trash
+
+    key = "bgm-12345678"
+    rel = f"bgm/{key}.wav"
+    track = {
+        "name": "Rain",
+        "file": rel,
+        "duration_us": 1000000,
+        "integrated_lufs": -16,
+        "gain_db": 0,
+        "content_digest": "a" * 64,
+        "uploaded_at": "2026-01-01T00:00:00Z",
+    }
+    (tmp_path / "bgm").mkdir()
+    (tmp_path / rel).write_bytes(b"audio")
+    items = prepare_legacy_bgm(tmp_path, {"bgm": {key: track}})
+    assert items
+    obj = {"kind": "project_material", "material": items[0].model_dump(mode="json"), "bgm": track}
+    project = tmp_path / "project.json"
+    project.write_text("{}")
+    record = project_trash.record_deletion(tmp_path, obj, [rel])
+    record_dir = project_trash.trash_dir(tmp_path) / record.id
+    remove = shutil.rmtree
+
+    def fail_consume(directory, *, ignore_errors=False, onexc=None, dir_fd=None):
+        if Path(directory) == record_dir:
+            archived = record_dir / project_trash.FILES_DIRNAME / rel
+            assert archived.read_bytes() == b"audio"
+            archived.unlink()
+            raise OSError("consume failed")
+        return remove(directory, ignore_errors=ignore_errors, onexc=onexc, dir_fd=dir_fd)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "rmtree", fail_consume)
+        with pytest.raises(OSError, match="consume failed"):
+            project_trash.restore(tmp_path, record.id)
+    assert (record_dir / project_trash.FILES_DIRNAME / rel).read_bytes() == b"audio"
+    assert not (tmp_path / rel).exists()
+    assert project.read_text() == "{}"
+    assert read_index(tmp_path) == []
+    occupied = {**track, "file": f"bgm/{key}.mp3"}
+    project.write_text(json.dumps({"bgm": {key: occupied}}))
+    project_trash.restore(tmp_path, record.id)
+    [item] = read_index(tmp_path)
+    tracks = json.loads(project.read_text())["bgm"]
+    assert tracks[key] == occupied
+    assert item.relative_path != rel
+    assert tracks[item.source_detail["bgm_id"]]["file"] == item.relative_path
+    assert (tmp_path / item.relative_path).read_bytes() == b"audio"
+    assert not record_dir.exists()

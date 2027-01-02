@@ -25,6 +25,7 @@ from lib.artifacts.version_manager import VersionManager
 from lib.db.engine import AsyncSessionFactory
 from lib.infra.api_errors import ConflictError
 from lib.infra.path_safety import PathTraversalError, safe_join
+from lib.infra.time_utils import parse_iso_utc
 from lib.material.formal_objects import formal_object_sizes
 from lib.material.storage import ObjectLocator
 from lib.material.work_files import ensure_work_file, hold_work_file, remote_work_file_digests, remote_work_files
@@ -137,11 +138,8 @@ def _visible_size(directory: Path, rel: str, remote: dict[str, RemoteFile]) -> i
 
 
 def _record_time(value: object, fallback: float) -> str:
-    if isinstance(value, str):
-        with contextlib.suppress(ValueError):
-            parsed = datetime.fromisoformat(value)
-            return (parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)).astimezone(UTC).isoformat()
-    return _iso(fallback)
+    parsed = parse_iso_utc(value)
+    return parsed.isoformat() if parsed else _iso(fallback)
 
 
 def _read_object(path: Path) -> Any:

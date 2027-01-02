@@ -1367,3 +1367,31 @@ def test_import_restores_derivative_from_its_own_snapshot_directory(tmp_path, di
     result = ProjectArchiveService(pm).import_project_archive(archive, uploaded_filename="demo.zip")
     assert (pm.get_project_path(result.project_name) / current).read_bytes() == pixels
     assert result.project["characters"]["甲"]["derivatives"]["冬装"]["character_sheet"] == current
+
+
+@pytest.mark.parametrize(
+    ("raw", "existing"),
+    [
+        (" old\\style.webp ", "style_reference.webp"),
+        ("missing", "style_reference.jpg"),
+    ],
+)
+def test_repair_normalizes_style_reference(tmp_path, raw, existing):
+    manager = ProjectManager(tmp_path)
+    staging = manager.projects_dir / "staging"
+    _write_json(staging / "project.json", {"style_image": raw})
+    _write_bytes(staging / existing, b"style")
+    ProjectArchiveService(manager)._repair_project_tree(staging)
+    assert json.loads((staging / "project.json").read_text())["style_image"] == existing
+
+
+@pytest.mark.parametrize("path", ["characters/Hero.png", "custom/Hero.png"])
+def test_repair_normalizes_resolved_sheet(tmp_path, path):
+    manager = ProjectManager(tmp_path)
+    staging = manager.projects_dir / "staging"
+    raw = " " + path.replace("/", "\\") + " "
+    _write_json(staging / "project.json", {"characters": {"Hero": {"character_sheet": raw}}})
+    _write_bytes(staging / path, b"sheet")
+    ProjectArchiveService(manager)._repair_project_tree(staging)
+    project = json.loads((staging / "project.json").read_text())
+    assert project["characters"]["Hero"]["character_sheet"] == path

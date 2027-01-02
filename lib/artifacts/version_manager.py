@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -204,20 +205,23 @@ def _get_versions_file_lock(versions_file: Path) -> threading.RLock:
         return lock
 
 
-def _restore_current_files(states: Sequence[tuple[Path, bool, Path | None]]) -> list[OSError]:
-    errors: list[OSError] = []
+_PERSISTENCE_ERRORS = (OSError, sqlite3.Error)
+
+
+def _restore_current_files(states: Sequence[tuple[Path, bool, Path | None]]) -> list[Exception]:
+    errors: list[Exception] = []
     for current_file, existed, backup in reversed(states):
         try:
             if backup is not None:
                 os.replace(backup, current_file)
             elif not existed:
                 current_file.unlink(missing_ok=True)
-        except OSError as exc:
+        except _PERSISTENCE_ERRORS as exc:
             errors.append(exc)
     return errors
 
 
-def _check_rollback(failure: BaseException, operation: str, errors: list[OSError]) -> None:
+def _check_rollback(failure: BaseException, operation: str, errors: Sequence[Exception]) -> None:
     if errors:
         errors[0].__cause__ = failure
         raise RuntimeError(f"{operation} failed and durable rollback was incomplete") from errors[0]
@@ -343,6 +347,16 @@ class VersionManager:
         self.versions_dir.mkdir(parents=True, exist_ok=True)
         for resource_type in self.RESOURCE_TYPES:
             (self.project_path / version_snapshot_dir(resource_type)).mkdir(parents=True, exist_ok=True)
+
+    @staticmethod
+    @contextmanager
+    def _snapshot_cleanup_scope() -> Generator[list[Path]]:
+        created: list[Path] = []
+        try:
+            yield created
+        except BaseException as failure:
+            _check_rollback(failure, "add version", [error for _, error in _unlink_paths(*created)])
+            raise
 
     def _persist_snapshot(
         self, resource_type: str, source: Path, rel_path: str, created_snapshots: list[Path]
@@ -507,7 +521,7 @@ class VersionManager:
         errors = _restore_current_files(states)
         try:
             self._restore_legacy_snapshot(versions_snapshot)
-        except OSError as exc:
+        except _PERSISTENCE_ERRORS as exc:
             errors.append(exc)
         errors.extend(exc for _, exc in _unlink_paths(*created_snapshots))
         _check_rollback(failure, operation, errors)
@@ -608,31 +622,34 @@ class VersionManager:
                 resource_type, resource_id, version=new_version, timestamp=timestamp
             )
 
-            persisted: PersistedContent | None = None
-            if source_file and Path(source_file).exists():
-                persisted = self._persist_snapshot(resource_type, Path(source_file), version_rel_path, [])
+            with self._snapshot_cleanup_scope() as created_snapshots:
+                persisted: PersistedContent | None = None
+                if source_file and Path(source_file).exists():
+                    persisted = self._persist_snapshot(
+                        resource_type, Path(source_file), version_rel_path, created_snapshots
+                    )
 
-            version_record = _new_version_record(
-                resource_type=resource_type,
-                source=source_file,
-                version=new_version,
-                rel_path=version_rel_path,
-                digest=persisted.digest if persisted else None,
-                stored=persisted.stored if persisted else None,
-                prompt=prompt,
-                created_at=self._generate_iso_timestamp(),
-                metadata=metadata,
-                previous_current_version=previous_current_version,
-            )
+                version_record = _new_version_record(
+                    resource_type=resource_type,
+                    source=source_file,
+                    version=new_version,
+                    rel_path=version_rel_path,
+                    digest=persisted.digest if persisted else None,
+                    stored=persisted.stored if persisted else None,
+                    prompt=prompt,
+                    created_at=self._generate_iso_timestamp(),
+                    metadata=metadata,
+                    previous_current_version=previous_current_version,
+                )
 
-            if data is None:
-                self.sqlite.append_selected((resource_type, resource_id), version_record)
-            else:
-                resource_data = data[resource_type][resource_id]
-                resource_data["versions"].append(version_record)
-                resource_data["current_version"] = new_version
+                if data is None:
+                    self.sqlite.append_selected((resource_type, resource_id), version_record)
+                else:
+                    resource_data = data[resource_type][resource_id]
+                    resource_data["versions"].append(version_record)
+                    resource_data["current_version"] = new_version
 
-                self._save_versions(data)
+                    self._save_versions(data)
             record_project_activity(self.project_path)
             return new_version
 
@@ -1050,10 +1067,10 @@ class VersionManager:
                 else:
                     self._save_versions(data)
             except BaseException as failure:
-                history_rollback_errors: list[OSError] = []
+                history_rollback_errors: list[Exception] = []
                 try:
                     self._restore_legacy_snapshot(versions_snapshot)
-                except OSError as exc:
+                except _PERSISTENCE_ERRORS as exc:
                     history_rollback_errors.append(exc)
                 history_rollback_errors.extend(
                     cleanup_failure for _path, cleanup_failure in _unlink_paths(*created_snapshots, staged_file)
@@ -1087,6 +1104,7 @@ class VersionManager:
             current_backup: Path | None = None
             current_existed = current_file.is_file()
             selection_succeeded = False
+            versions_committed = False
             added_auto_group = False
             try:
                 current_file.parent.mkdir(parents=True, exist_ok=True)
@@ -1105,6 +1123,7 @@ class VersionManager:
                         groups.append(sink.candidate_group_id)
                         added_auto_group = True
                 self._save_versions(data)
+                versions_committed = True
                 if on_select is not None:
                     on_select()
                 selection_succeeded = True
@@ -1119,10 +1138,11 @@ class VersionManager:
                         groups.remove(sink.candidate_group_id)
                         if not groups:
                             resource_data.pop("auto_selected_groups", None)
-                try:
-                    self._save_versions(data)
-                except OSError as exc:
-                    selection_rollback_errors.append(exc)
+                if versions_committed:
+                    try:
+                        self._save_versions(data)
+                    except _PERSISTENCE_ERRORS as exc:
+                        selection_rollback_errors.append(exc)
                 _check_rollback(failure, "paid version selection", selection_rollback_errors)
                 raise
             finally:

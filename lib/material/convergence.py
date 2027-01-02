@@ -456,7 +456,6 @@ async def run_relocation(
             *,
             connection: ObjectStorageConnection | None = None,
             cleanup_failures: dict[str, int] | None = None,
-            error_message: str | None = None,
             unrecoverable_items: tuple[UnrecoverableItem, ...] = (),
         ) -> RelocationRunResult:
             return RelocationRunResult(
@@ -475,7 +474,7 @@ async def run_relocation(
                 conflicts_preserved=progress.conflicts_preserved,
                 failed_objects=progress.failed_objects,
                 error_kind=progress.last_error_kind,
-                error_message=error_message,
+                error_message=progress.last_error_message,
                 unreachable=progress.unreachable,
                 unrecoverable_items=unrecoverable_items,
             )
@@ -589,7 +588,6 @@ async def run_relocation(
                 return result(
                     "incomplete",
                     current_target,
-                    error_message=progress.last_error_message,
                     unrecoverable_items=unrecoverable,
                 )
 
@@ -601,7 +599,7 @@ async def run_relocation(
                 progress.phase = "failed"
                 progress.last_error_kind = "remaining_references"
                 progress.last_error_message = f"{len(remaining_after)} remote references remain"
-                return result("incomplete", current_target, error_message=progress.last_error_message)
+                return result("incomplete", current_target)
 
             async def _finalize() -> tuple[ObjectStorageConnection | None, NewContentTarget, dict[str, int], int]:
                 async with connection_change_lock(), AsyncExitStack() as stack, session_factory() as session:
@@ -647,7 +645,7 @@ async def run_relocation(
                 progress.phase = "failed"
                 progress.last_error_kind = "remaining_references"
                 progress.last_error_message = f"{remaining_db} formal objects remain held"
-                return result("incomplete", final_target, error_message=progress.last_error_message)
+                return result("incomplete", final_target)
 
             progress.phase = "completed"
             return result("completed", final_target, connection=final_conn, cleanup_failures=cleanup_failures)
