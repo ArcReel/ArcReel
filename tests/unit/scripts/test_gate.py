@@ -388,6 +388,7 @@ def test_cold_backend_needs_a_test_for_each_changed_module_or_its_caller(tmp_pat
         "tests/integration/test_view.py": "from server import clock as c",
         "tests/integration/test_route.py": "def client():\n    from server import clock as router",
         "tests/unit/test_nested.py": "class TestTime:\n    async def test_clock(self):\n        import server.clock",
+        "tests/integration/test_image.py": "def test_image():\n    with capture_http():\n        from server import clock",
         "tests/integration/test_other.py": "import server.clock as clock",
         "tests/unit/test_decoy.py": "if False:\n    import server.clock",
         edited: "pass",

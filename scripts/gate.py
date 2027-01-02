@@ -573,7 +573,7 @@ def _run_selected(step: Step, root: Path = ROOT) -> tuple[int, bool]:
         return 0, ran_tests
 
 
-def _absolute_imports(body: list[ast.stmt]) -> set[str]:
+def _absolute_imports(body: Iterable[ast.AST]) -> set[str]:
     imports: set[str] = set()
     for node in body:
         if isinstance(node, ast.Import):
@@ -599,7 +599,7 @@ def _importers(
         for module in modules & _absolute_imports(tree.body):
             targets[module].add(path)
         if extra_tests is not None and any(
-            not modules.isdisjoint(_absolute_imports(node.body))
+            not modules.isdisjoint(_absolute_imports(ast.walk(node)))
             for node in ast.walk(tree)
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         ):
