@@ -5,10 +5,7 @@ Do NOT re-implement production business logic here; use real collaborators
 (ProjectManager, ConfigService, SQLite DB) and stub only external boundaries.
 """
 
-import ast
 import asyncio
-import functools
-import importlib
 import itertools
 import json
 import tempfile
@@ -561,48 +558,11 @@ def observe_file_lock_contention(monkeypatch) -> asyncio.Event:
     return contended
 
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent
+def use_project_manager(monkeypatch: pytest.MonkeyPatch, pm: Any) -> None:
+    """只替换当前作用域的项目管理器。已导入的访问器和新导入的访问器都从同一个容器读取。"""
+    from lib.project.project_manager import get_project_manager_store
 
-
-@functools.cache
-def _project_manager_consumers() -> tuple[tuple[str, str], ...]:
-    consumers: list[tuple[str, str]] = []
-    for root in ("lib", "server"):
-        for path in sorted((_REPO_ROOT / root).rglob("*.py")):
-            text = path.read_text(encoding="utf-8")
-            if "get_project_manager" not in text:
-                continue
-            tree = ast.parse(text, filename=str(path))
-            parts = path.relative_to(_REPO_ROOT).with_suffix("").parts
-            if parts[-1] == "__init__":
-                parts = parts[:-1]
-            module_name = ".".join(parts)
-            if module_name == "lib.project.project_manager":
-                continue
-            for node in tree.body:
-                if not isinstance(node, ast.ImportFrom):
-                    continue
-                consumers.extend(
-                    (module_name, alias.asname or alias.name)
-                    for alias in node.names
-                    if alias.name == "get_project_manager"
-                )
-    return tuple(consumers)
-
-
-def use_project_manager(monkeypatch, pm: Any) -> None:
-    """Bind *pm* across lib.project.project_manager and all top-level importers."""
-
-    def _for_pm() -> Any:
-        return pm
-
-    consumers = [(importlib.import_module(name), attr) for name, attr in _project_manager_consumers()]
-    source = importlib.import_module("lib.project.project_manager")
-    store = importlib.import_module("lib.project.project_store")
-    for module, attr in consumers:
-        monkeypatch.setattr(module, attr, _for_pm)
-    monkeypatch.setattr(store, "get_project_manager", _for_pm)
-    monkeypatch.setattr(source, "get_project_manager", _for_pm)
+    monkeypatch.setattr(get_project_manager_store(), "get", lambda: pm)
 
 
 def use_generation_context(monkeypatch, resolve: Callable[..., Any]) -> None:
