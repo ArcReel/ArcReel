@@ -5,6 +5,7 @@
 """
 
 import json
+import weakref
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -158,6 +159,7 @@ class ArtifactCurrencyResolver:
         self._history = history if history.path.is_file() else None
         self._manifest = ArtifactManifest(self._adapter)
         self._all_sheets_preloaded = False
+        self._runtime.currency_resolver_ref = weakref.ref(self)
 
     def batch_inspect(self) -> AbstractContextManager[None]:
         return self._adapter.batch_inspect()

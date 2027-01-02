@@ -737,3 +737,213 @@ def test_switching_to_prompt_voice_binding_makes_a_reference_video_stale(tmp_pat
     absent = deepcopy(project)
     del absent["character_voice_binding"]
     assert _reference_video_basis(project_path, absent, script, metadata) != before
+
+
+def test_reference_video_planner_and_currency_cache_reuses_resolver_and_matches_uncached(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Planner 与 shot_currency 复用 ReferenceExpansionCache 与 MemoizedReferenceAssets，且与无缓存逐条计算完全一致。"""
+    import json
+
+    from lib.artifacts.artifact_activation import (
+        ArtifactCurrencyResolver,
+        TargetStatePlanner,
+        activate_artifact_target_state,
+    )
+    from lib.artifacts.media_artifact_currency import (
+        VideoExecutionShape,
+        project_video_basis_components,
+    )
+    from lib.project.asset_views import AssetViewTarget
+    from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
+    from lib.project.resource_paths import resource_relative_path
+    from lib.references import reference_catalog as ref_cat_mod
+    from lib.script.reference_video import reference_assets as ref_assets_mod
+    from lib.script.reference_video.artifact_selection import CurrentReferenceAssets
+    from lib.script.reference_video.execution_checkpoint import CURRENCY_CHECKPOINT_SCHEMA_VERSIONS
+    from lib.script.reference_video.reference_assets import (
+        MemoizedReferenceAssets,
+        ReferenceExpansionCache,
+    )
+    from server.services.currency.shot_currency import episode_shot_status
+
+    pm = ProjectManager(tmp_path / "projects")
+    pdir = pm.create_project("demo")
+    characters: dict[str, dict[str, object]] = {}
+    for idx in range(15):
+        cname = f"Char{idx:02d}"
+        sheet_rel = resource_relative_path("characters", cname)
+        sheet_path = pdir / sheet_rel
+        sheet_path.parent.mkdir(parents=True, exist_ok=True)
+        sheet_path.write_bytes(f"sheet-{cname}".encode())
+        entry: dict[str, object] = {"description": f"Character {cname}", "character_sheet": sheet_rel}
+        if idx < 8:
+            side_rel = AssetViewTarget("character", cname, None, "side").path
+            side_path = pdir / side_rel
+            side_path.parent.mkdir(parents=True, exist_ok=True)
+            side_path.write_bytes(f"side-{cname}".encode())
+            entry["views"] = {"side": side_rel}
+        characters[cname] = entry
+
+    project = pm.load_project("demo")
+    project.update(
+        {
+            "schema_version": CURRENT_PROJECT_SCHEMA_VERSION,
+            "generation_mode": "reference_video",
+            "content_mode": "narration",
+            "style": "cinematic",
+            "default_duration": 5,
+            "characters": characters,
+            "episodes": [{"episode": 1, "title": "Ep1", "script_file": "scripts/episode_1.json"}],
+        }
+    )
+    (pdir / "project.json").write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
+
+    # Register sheets and views for Char00..Char07 first; then add an unregistered view on Char08.
+    activate_artifact_target_state(pdir, bump_schema=False)
+    unreg_rel = AssetViewTarget("character", "Char08", None, "side").path
+    unreg_path = pdir / unreg_rel
+    unreg_path.parent.mkdir(parents=True, exist_ok=True)
+    unreg_path.write_bytes(b"unregistered-side-view")
+    project["characters"]["Char08"]["views"] = {"side": unreg_rel}
+    (pdir / "project.json").write_text(json.dumps(project, ensure_ascii=False), encoding="utf-8")
+
+    units: list[dict[str, object]] = []
+    for i in range(1, 26):
+        uid = f"E1U{i:03d}"
+        if i == 1:
+            # Explicit unregistered view: CurrentReferenceAssets must fall back to Char08's front sheet.
+            text = "@[Char08] turns around"
+            ref_views: dict[str, list[str]] = {"Char08": ["side"]}
+        elif i <= 15:
+            cname = f"Char{(i - 2) % 8:02d}"
+            text = f"@[{cname}] steps forward in {uid}"
+            ref_views = {cname: ["side"]}
+        else:
+            cname = f"Char{9 + (i % 6):02d}"
+            text = f"@[{cname}] observes in {uid}"
+            ref_views = {}
+        units.append(
+            {
+                "unit_id": uid,
+                "text": text,
+                "narration_text": f"Narration {uid}",
+                "duration_seconds": 5,
+                "reference_views": ref_views,
+                "generated_assets": {"video_clip": f"reference_videos/{uid}.mp4", "status": "done"},
+            }
+        )
+    script = {"episode": 1, "title": "Ep1", "content_mode": "narration", "video_units": units}
+    scripts_dir = pdir / "scripts"
+    scripts_dir.mkdir(exist_ok=True)
+    (scripts_dir / "episode_1.json").write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
+
+    shape = VideoExecutionShape(
+        voice_style_speakers=(),
+        reference_audio_speakers=(),
+        reference_image_limit=None,
+        duration_tiers=(5,),
+    )
+    versions = VersionManager(pdir)
+    shared_expansion = ReferenceExpansionCache(project, pdir)
+    shared_resolver = ArtifactCurrencyResolver(pdir)
+    shared_current = MemoizedReferenceAssets(CurrentReferenceAssets(pdir, project, resolver=shared_resolver))
+    shared_fs = MemoizedReferenceAssets(FilesystemReferenceAssets(pdir))
+
+    with shared_resolver.batch_inspect():
+        for unit in units:
+            uid = str(unit["unit_id"])
+            vid_path = pdir / "reference_videos" / f"{uid}.mp4"
+            vid_path.parent.mkdir(parents=True, exist_ok=True)
+            vid_path.write_bytes(f"video-{uid}".encode())
+
+            uncached = project_video_basis_components(
+                project_path=pdir,
+                project=project,
+                item=unit,
+                skeleton_kind="video_units",
+                resource_type="reference_videos",
+                resource_id=uid,
+                shape=shape,
+                record_gaps=True,
+            )
+            has_views = bool(unit.get("reference_views"))
+            cached = project_video_basis_components(
+                project_path=pdir,
+                project=project,
+                item=unit,
+                skeleton_kind="video_units",
+                resource_type="reference_videos",
+                resource_id=uid,
+                shape=shape,
+                record_gaps=True,
+                expansion=shared_expansion,
+                availability=shared_current if has_views else shared_fs,
+            )
+            assert cached.compose().digest == uncached.compose().digest
+            assert cached.visual.digest == uncached.visual.digest
+
+            facts = VideoArtifactCurrencyFacts(
+                episode=1,
+                request_duration_seconds=5,
+                visual_basis=uncached.visual,
+                speech_basis=uncached.speech,
+                duration_basis=uncached.duration,
+                video_basis=uncached.compose(),
+                voice_style_speakers=(),
+                duration_tiers=(5,),
+                reference_image_limit=None,
+                parent_version=0,
+            )
+            versions.add_version(
+                "reference_videos",
+                uid,
+                str(unit["text"]),
+                source_file=vid_path,
+                execution_checkpoint_schema_version=max(CURRENCY_CHECKPOINT_SCHEMA_VERSIONS),
+                execution_duration_seconds=5,
+                execution_request_digest="b" * 64,
+                execution_script_file="scripts/episode_1.json",
+                execution_provider_media=[],
+                artifact_video_currency=facts.to_dict(),
+            )
+
+    activate_artifact_target_state(pdir, bump_schema=False)
+
+    counts = {"resolver": 0, "catalog": 0}
+    orig_resolver_init = ArtifactCurrencyResolver.__init__
+    orig_build_catalog = ref_cat_mod.build_reference_catalog
+
+    def _count_resolver(self: object, *a: object, **kw: object) -> None:
+        counts["resolver"] += 1
+        orig_resolver_init(self, *a, **kw)  # type: ignore[arg-type]
+
+    def _count_catalog(*a: object, **kw: object) -> object:
+        counts["catalog"] += 1
+        return orig_build_catalog(*a, **kw)
+
+    monkeypatch.setattr(ArtifactCurrencyResolver, "__init__", _count_resolver)
+    monkeypatch.setattr(ref_cat_mod, "build_reference_catalog", _count_catalog)
+    monkeypatch.setattr(ref_assets_mod, "build_reference_catalog", _count_catalog)
+
+    # 1. TargetStatePlanner.plan() reuses 1 resolver + 1 catalog build across all 25 units.
+    plan = TargetStatePlanner(pdir).plan()
+    assert len(plan.entries) >= 25
+    assert counts["resolver"] == 1
+    assert counts["catalog"] == 1
+
+    # 2. episode_shot_status() reuses 1 resolver + 1 catalog build across all 25 units.
+    from lib.artifacts.artifact_manifest import ArtifactStatus
+
+    counts["resolver"] = 0
+    counts["catalog"] = 0
+    statuses = episode_shot_status(pm, "demo", 1)
+    assert statuses is not None
+    shots = statuses["shots"]
+    assert len(shots) == 25
+    # E1U001 was built before Char08/side was registered in the manifest (fell back to front sheet),
+    # so once activate_artifact_target_state registers Char08/side, E1U001 becomes STALE while E1U002..E1U025 are CURRENT.
+    assert shots["E1U001"]["video_status"] == ArtifactStatus.STALE
+    assert all(shots[f"E1U{i:03d}"]["video_status"] == ArtifactStatus.CURRENT for i in range(2, 26))
+    assert counts["resolver"] == 1
+    assert counts["catalog"] == 1

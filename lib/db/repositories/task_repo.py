@@ -3,12 +3,13 @@
 import logging
 import sqlite3
 import uuid
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Literal
 
-from sqlalchemy import ColumnElement, String, case, cast, func, literal, select, update
+from sqlalchemy import ColumnElement, String, case, cast, column, func, literal, select, update, values
 from sqlalchemy import delete as sa_delete
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,6 +36,54 @@ ACTIVE_TASK_STATUSES = ("queued", "running")
 ACTIVE_TASK_SNAPSHOT_LIMIT = 5000
 _PRIVATE_TASK_FIELDS = ("_request_identity", "_origin_window_id")
 _SQL_IN_CHUNK = 500
+_FORMAL_TASK_TYPES = frozenset(
+    {
+        "storyboard",
+        "grid",
+        "character",
+        "character_derivative",
+        "character_view",
+        "character_view_pack",
+        "scene_derivative",
+        "scene",
+        "prop",
+        "product",
+        "video",
+        "reference_video",
+    }
+)
+
+
+class ChunkIntegrityConflict(Exception):
+    """Chunked batch insert hit an IntegrityError; caller should fall back to single-task enqueue."""
+
+
+@dataclass(frozen=True, slots=True)
+class BatchEnqueueItem:
+    index: int
+    task_type: str
+    media_type: str
+    resource_id: str
+    payload: dict[str, Any]
+    script_file: str | None
+    resource_type: str | None
+    source: str
+    dependency_resource_id: str | None
+    dependency_task_id: str | None
+    dependency_group: str | None
+    dependency_index: int | None
+    provider_id: str | None
+    unit_ids: tuple[str, ...]
+    dedupe_matches: Callable[[dict[str, Any]], bool]
+
+
+@dataclass(frozen=True, slots=True)
+class BatchEnqueueOutcome:
+    index: int
+    receipt: dict[str, Any] | None = None
+    conflict_task_id: str | None = None
+    conflict_payload: dict[str, Any] | None = None
+    dependency_failed_resource_id: str | None = None
 
 
 class DuplicateClientRequestBatch(Exception):
@@ -212,7 +261,9 @@ class TaskRepository(BaseRepository):
         await self.session.flush()
         for start in range(0, len(task_ids), _SQL_IN_CHUNK):
             chunk = task_ids[start : start + _SQL_IN_CHUNK]
-            rows = await self.session.execute(select(Task).where(Task.task_id.in_(chunk)))
+            rows = await self.session.execute(
+                select(Task).where(Task.task_id.in_(chunk)).execution_options(populate_existing=True)
+            )
             for task in rows.scalars():
                 self._record_terminal_event(task, status)
 
@@ -238,6 +289,32 @@ class TaskRepository(BaseRepository):
         )
         return result.scalar_one_or_none()
 
+    async def load_batch_unit_bounds(
+        self,
+        *,
+        project_name: str,
+        batch_id: str,
+        user_id: str,
+    ) -> tuple[frozenset[str], frozenset[str]] | None:
+        """Load and parse a batch's requested/blocked unit sets once for whole-batch validation."""
+        batch = await self._find_batch(project_name=project_name, batch_id=batch_id, user_id=user_id)
+        if batch is None:
+            return None
+        requested = _as_dict(batch.requested_json)
+        requested_ids = frozenset(
+            str(uid)
+            for item in requested.get("requested", [])
+            if isinstance(item, dict) and isinstance((uid := item.get("unit_id")), str)
+        )
+        blocked_ids = frozenset(
+            str(uid)
+            for item in _as_list(batch.blocked_json)
+            if isinstance(item, dict)
+            and isinstance(item.get("item"), dict)
+            and isinstance((uid := item["item"].get("unit_id")), str)
+        )
+        return requested_ids, blocked_ids
+
     async def _require_batch_units(
         self,
         *,
@@ -246,20 +323,15 @@ class TaskRepository(BaseRepository):
         unit_ids: tuple[str, ...],
         user_id: str,
     ) -> None:
-        batch = await self._find_batch(project_name=project_name, batch_id=batch_id, user_id=user_id)
-        requested = _as_dict(batch.requested_json) if batch is not None else {}
-        requested_ids = {item.get("unit_id") for item in requested.get("requested", []) if isinstance(item, dict)}
-        blocked_ids = {
-            item["item"].get("unit_id")
-            for item in (_as_list(batch.blocked_json) if batch is not None else [])
-            if isinstance(item, dict) and isinstance(item.get("item"), dict)
-        }
+        bounds = await self.load_batch_unit_bounds(project_name=project_name, batch_id=batch_id, user_id=user_id)
+        if bounds is None:
+            raise ValueError(f"batch '{batch_id}' does not own unit '{unit_ids[0]}' in project '{project_name}'")
+        requested_ids, blocked_ids = bounds
         invalid = next(
             (unit_id for unit_id in unit_ids if unit_id not in requested_ids or unit_id in blocked_ids), None
         )
-        if batch is None or invalid is not None:
-            unit_id = invalid or unit_ids[0]
-            raise ValueError(f"batch '{batch_id}' does not own unit '{unit_id}' in project '{project_name}'")
+        if invalid is not None:
+            raise ValueError(f"batch '{batch_id}' does not own unit '{invalid}' in project '{project_name}'")
 
     async def _try_sqlite_writer(self) -> bool:
         # 只尝试一次。编辑或删除不能等在途入队提交，归还连接前恢复原先的等待配置。
@@ -488,20 +560,7 @@ class TaskRepository(BaseRepository):
                 )
                 await self.session.flush()
 
-        formal = task_type in (
-            "storyboard",
-            "grid",
-            "character",
-            "character_derivative",
-            "character_view",
-            "character_view_pack",
-            "scene_derivative",
-            "scene",
-            "prop",
-            "product",
-            "video",
-            "reference_video",
-        )
+        formal = task_type in _FORMAL_TASK_TYPES
         group = "cg_" + uuid.uuid4().hex[:16] if count > 1 or (formal and batch_id) else None
         task_id = uuid.uuid4().hex
         task = Task(
@@ -648,6 +707,386 @@ class TaskRepository(BaseRepository):
             "existing_task_id": existing_task_id,
             "_existing_payload": existing_payload,
         }
+
+    async def enqueue_batch_chunk(
+        self,
+        *,
+        project_name: str,
+        user_id: str,
+        batch_id: str | None,
+        items: Sequence[BatchEnqueueItem],
+        dependency_task_ids: Mapping[str, str],
+        failed_resource_ids: Collection[str] = (),
+        any_enqueued_before: bool = False,
+        abort_on_first_candidate_conflict: bool = False,
+    ) -> list[BatchEnqueueOutcome]:
+        """Insert a chunk of single-candidate tasks in one transaction with batched dedupe & conflict checks.
+
+        Preconditions enforced by the caller:
+        - Every item has ``count == 1``, no ``commit_guard``, no ``new_task_guard``.
+        - Items within the chunk have distinct dedupe keys ``(task_type, script_file, resource_type, resource_id)``.
+        - If ``batch_id`` is not None, all ``unit_ids`` have already been validated against batch bounds.
+        Raises :class:`ChunkIntegrityConflict` on ``IntegrityError`` after rolling back so the caller
+        can fall back cleanly to single-task enqueue.
+        """
+        if not items:
+            return []
+
+        dialect_name = self.session.get_bind().dialect.name
+        is_pg = dialect_name == "postgresql"
+
+        # 1. Acquire DB-level write / advisory locks for the chunk.
+        if is_pg:
+            slot_keys = sorted(
+                {
+                    repr(
+                        (
+                            project_name,
+                            user_id,
+                            item.task_type,
+                            item.script_file or "",
+                            item.resource_type or "",
+                            item.resource_id,
+                        )
+                    )
+                    for item in items
+                    if item.media_type in ("image", "video")
+                }
+            )
+            if slot_keys:
+                key_values = values(column("k", String), name="slot_keys").data([(k,) for k in slot_keys])
+                lock_id_expr = func.hashtext(key_values.c.k)
+                ordered_locks = select(lock_id_expr.label("lock_id")).distinct().order_by(lock_id_expr).subquery()
+                await self.session.execute(select(func.pg_advisory_xact_lock(ordered_locks.c.lock_id)))
+        else:
+            # Acquires SQLite RESERVED write lock for the whole chunk transaction so dedupe
+            # checks and BatchTask membership inserts serialize cleanly with terminal updates.
+            await self.session.execute(update(Task).where(literal(False)).values(status="queued"))
+
+        # 2. Batched cross-type conflict check for storyboard <-> image_edit(resource_type="storyboard").
+        cross_conflicts: dict[int, tuple[str, dict[str, Any]]] = {}
+        cross_groups: dict[tuple[str, str, str | None], list[BatchEnqueueItem]] = {}
+        for item in items:
+            if item.script_file and (
+                item.task_type == "storyboard"
+                or (item.task_type == "image_edit" and item.resource_type == "storyboard")
+            ):
+                editing = item.task_type == "image_edit"
+                other_key = (
+                    "storyboard" if editing else "image_edit",
+                    item.script_file,
+                    None if editing else "storyboard",
+                )
+                cross_groups.setdefault(other_key, []).append(item)
+        for (other_task_type, script_file, other_resource_type), group_items in cross_groups.items():
+            rids = list(dict.fromkeys(item.resource_id for item in group_items))
+            found: dict[str, tuple[str, dict[str, Any]]] = {}
+            for start in range(0, len(rids), _SQL_IN_CHUNK):
+                chunk_rids = rids[start : start + _SQL_IN_CHUNK]
+                rows = (
+                    await self.session.execute(
+                        select(Task.resource_id, Task.task_id, Task.payload_json)
+                        .where(
+                            *_active_dedupe_clauses(
+                                project_name=project_name,
+                                user_id=user_id,
+                                task_type=other_task_type,
+                                script_file=script_file,
+                                resource_type=other_resource_type,
+                            ),
+                            Task.resource_id.in_(chunk_rids),
+                        )
+                        .order_by(Task.queued_at, Task.task_id)
+                    )
+                ).all()
+                for rid, tid, payload_json in rows:
+                    found.setdefault(rid, (tid, _as_dict(payload_json)))
+            for item in group_items:
+                if hit := found.get(item.resource_id):
+                    cross_conflicts[item.index] = hit
+
+        # 3. Batched active-slot lookup for dedupe / request conflict detection.
+        active_by_key: dict[tuple[str, str, str, str], Task] = {}
+        lookup_groups: dict[tuple[str, str | None, str | None], list[str]] = {}
+        for item in items:
+            if item.index in cross_conflicts:
+                continue
+            lookup_groups.setdefault((item.task_type, item.script_file, item.resource_type), []).append(
+                item.resource_id
+            )
+        for (t_type, s_file, r_type), rids in lookup_groups.items():
+            unique_rids = list(dict.fromkeys(rids))
+            for start in range(0, len(unique_rids), _SQL_IN_CHUNK):
+                chunk_rids = unique_rids[start : start + _SQL_IN_CHUNK]
+                stmt = (
+                    select(Task)
+                    .where(
+                        *_active_dedupe_clauses(
+                            project_name=project_name,
+                            user_id=user_id,
+                            task_type=t_type,
+                            script_file=s_file,
+                            resource_type=r_type,
+                        ),
+                        Task.resource_id.in_(chunk_rids),
+                    )
+                    .order_by(Task.queued_at.desc())
+                )
+                if is_pg:
+                    stmt = stmt.with_for_update()
+                for active_row in (await self.session.scalars(stmt)).all():
+                    key = (t_type, s_file or "", r_type or "", active_row.resource_id)
+                    active_by_key.setdefault(key, active_row)
+
+        # Fetch candidate groups for any matched active image/video tasks with candidate_group_id.
+        cand_group_ids = list(
+            dict.fromkeys(
+                row.candidate_group_id
+                for row in active_by_key.values()
+                if row.candidate_group_id is not None and row.media_type in ("image", "video")
+            )
+        )
+        candidates_by_group: dict[str, list[Task]] = {}
+        for start in range(0, len(cand_group_ids), _SQL_IN_CHUNK):
+            chunk_gids = cand_group_ids[start : start + _SQL_IN_CHUNK]
+            c_rows = (
+                await self.session.scalars(
+                    select(Task)
+                    .where(Task.candidate_group_id.in_(chunk_gids))
+                    .order_by(Task.candidate_group_id, Task.candidate_index)
+                )
+            ).all()
+            for crow in c_rows:
+                if crow.candidate_group_id is not None:
+                    candidates_by_group.setdefault(crow.candidate_group_id, []).append(crow)
+
+        # 4. Batched lookup of external dependency task statuses.
+        external_dep_ids = list(
+            dict.fromkeys(
+                dep_tid
+                for item in items
+                if (
+                    dep_tid := item.dependency_task_id
+                    or (dependency_task_ids.get(item.dependency_resource_id) if item.dependency_resource_id else None)
+                )
+                is not None
+            )
+        )
+        task_statuses: dict[str, tuple[str, str | None]] = {}
+        for start in range(0, len(external_dep_ids), _SQL_IN_CHUNK):
+            chunk_deps = external_dep_ids[start : start + _SQL_IN_CHUNK]
+            dep_stmt = select(Task.task_id, Task.status, Task.error_message).where(
+                Task.task_id.in_(chunk_deps),
+                Task.project_name == project_name,
+                Task.user_id == user_id,
+            )
+            if is_pg:
+                dep_stmt = dep_stmt.with_for_update(read=True)
+            for dep_tid, dep_status, dep_err in (await self.session.execute(dep_stmt)).all():
+                task_statuses[dep_tid] = (dep_status, dep_err)
+
+        # 5. Assemble new Task and BatchTask rows in exact spec order.
+        now = utc_now()
+        chunk_task_ids: dict[str, str] = dict(dependency_task_ids)
+        chunk_failed: set[str] = set(failed_resource_ids)
+        new_tasks: list[Task] = []
+        batch_tasks: list[BatchTask] = []
+        terminal_new_tasks: list[tuple[Task, str]] = []
+        outcomes: list[BatchEnqueueOutcome] = []
+        enqueued_any = any_enqueued_before
+
+        for item in items:
+            if item.dependency_resource_id and item.dependency_resource_id in chunk_failed:
+                outcomes.append(
+                    BatchEnqueueOutcome(
+                        index=item.index,
+                        dependency_failed_resource_id=item.dependency_resource_id,
+                    )
+                )
+                chunk_failed.add(item.resource_id)
+                continue
+
+            if conflict := cross_conflicts.get(item.index):
+                conflict_tid, conflict_payload = conflict
+                if not enqueued_any and (abort_on_first_candidate_conflict or conflict_payload.get("count", 1) > 1):
+                    await self.session.rollback()
+                    return [
+                        BatchEnqueueOutcome(
+                            index=item.index,
+                            conflict_task_id=conflict_tid,
+                            conflict_payload=conflict_payload,
+                        )
+                    ]
+                outcomes.append(
+                    BatchEnqueueOutcome(
+                        index=item.index,
+                        conflict_task_id=conflict_tid,
+                        conflict_payload=conflict_payload,
+                    )
+                )
+                chunk_failed.add(item.resource_id)
+                continue
+
+            dedupe_key = (item.task_type, item.script_file or "", item.resource_type or "", item.resource_id)
+            active = active_by_key.get(dedupe_key)
+            if active is not None:
+                loaded_payload = _as_dict(active.payload_json)
+                if not item.dedupe_matches(loaded_payload):
+                    if not enqueued_any and (abort_on_first_candidate_conflict or loaded_payload.get("count", 1) > 1):
+                        await self.session.rollback()
+                        return [
+                            BatchEnqueueOutcome(
+                                index=item.index,
+                                conflict_task_id=active.task_id,
+                                conflict_payload=loaded_payload,
+                            )
+                        ]
+                    outcomes.append(
+                        BatchEnqueueOutcome(
+                            index=item.index,
+                            conflict_task_id=active.task_id,
+                            conflict_payload=loaded_payload,
+                        )
+                    )
+                    chunk_failed.add(item.resource_id)
+                    continue
+
+                receipt: dict[str, Any]
+                if item.media_type in ("image", "video") and active.candidate_group_id:
+                    candidates = candidates_by_group.get(active.candidate_group_id) or [active]
+                    receipt = _receipt(candidates, True)
+                    resolved_task_id = candidates[0].task_id
+                    if batch_id and batch_id != active.batch_id:
+                        batch_tasks.extend(
+                            BatchTask(
+                                batch_id=batch_id,
+                                task_id=cand.task_id,
+                                unit_id=item.unit_ids[0],
+                                additional_unit_ids=list(item.unit_ids[1:]),
+                                candidate_index=cand.candidate_index,
+                                deduped=True,
+                            )
+                            for cand in candidates
+                        )
+                else:
+                    receipt = {
+                        "task_id": active.task_id,
+                        "status": active.status,
+                        "deduped": True,
+                        "existing_task_id": active.task_id,
+                    }
+                    resolved_task_id = active.task_id
+                    if batch_id is not None:
+                        batch_tasks.append(
+                            BatchTask(
+                                batch_id=batch_id,
+                                task_id=active.task_id,
+                                unit_id=item.unit_ids[0],
+                                additional_unit_ids=list(item.unit_ids[1:]),
+                                candidate_index=0,
+                                deduped=True,
+                            )
+                        )
+                chunk_task_ids[item.resource_id] = resolved_task_id
+                enqueued_any = True
+                outcomes.append(BatchEnqueueOutcome(index=item.index, receipt=receipt))
+                continue
+
+            dep_tid = (
+                chunk_task_ids.get(item.dependency_resource_id, item.dependency_task_id)
+                if item.dependency_resource_id
+                else item.dependency_task_id
+            )
+            group = "cg_" + uuid.uuid4().hex[:16] if (item.task_type in _FORMAL_TASK_TYPES and batch_id) else None
+            task_id = uuid.uuid4().hex
+            status = "queued"
+            finished_at = None
+            error_message = None
+            cancelled_by = None
+            if dep_tid and (parent := task_statuses.get(dep_tid)):
+                parent_status, parent_err = parent
+                if parent_status in ("failed", "cancelled"):
+                    status = parent_status
+                    finished_at = now
+                    if parent_status == "failed":
+                        error_message = _encode_bounded_cascade_failure(
+                            dependency_task_id=dep_tid, reason=parent_err or ""
+                        )
+                    else:
+                        cancelled_by = "cascade"
+
+            task = Task(
+                candidate_group_id=group,
+                candidate_index=0 if group else None,
+                pick_state=None,
+                task_id=task_id,
+                batch_id=batch_id,
+                project_name=project_name,
+                task_type=item.task_type,
+                media_type=item.media_type,
+                resource_id=item.resource_id,
+                script_file=item.script_file,
+                resource_type=item.resource_type,
+                payload_json=item.payload,
+                status=status,
+                error_message=error_message,
+                cancelled_by=cancelled_by,
+                source=item.source,
+                dependency_task_id=dep_tid,
+                dependency_group=item.dependency_group,
+                dependency_index=item.dependency_index,
+                provider_id=item.provider_id,
+                queued_at=now,
+                finished_at=finished_at,
+                updated_at=now,
+                user_id=user_id,
+            )
+            new_tasks.append(task)
+            chunk_task_ids[item.resource_id] = task_id
+            task_statuses[task_id] = (status, error_message)
+            if status in TERMINAL_TASK_STATUSES:
+                terminal_new_tasks.append((task, status))
+            if batch_id is not None:
+                batch_tasks.append(
+                    BatchTask(
+                        batch_id=batch_id,
+                        task_id=task_id,
+                        unit_id=item.unit_ids[0],
+                        additional_unit_ids=list(item.unit_ids[1:]),
+                        candidate_index=0,
+                        deduped=False,
+                    )
+                )
+            receipt = (
+                _receipt([task], False)
+                if group
+                else {
+                    "task_id": task_id,
+                    "status": status,
+                    "deduped": False,
+                    "existing_task_id": None,
+                }
+            )
+            enqueued_any = True
+            outcomes.append(BatchEnqueueOutcome(index=item.index, receipt=receipt))
+
+        # 6. Bulk flush and commit (safe rollback + IntegrityError signal for single-task fallback).
+        try:
+            if new_tasks:
+                self.session.add_all(new_tasks)
+                await self.session.flush()
+            if batch_tasks:
+                self.session.add_all(batch_tasks)
+                await self.session.flush()
+            for task, term_status in terminal_new_tasks:
+                self._record_terminal_event(task, term_status)
+            if new_tasks or batch_tasks:
+                await self.session.commit()
+        except IntegrityError as exc:
+            await self.session.rollback()
+            raise ChunkIntegrityConflict from exc
+
+        return outcomes
 
     async def formal_request_batch(self, project_name: str, user_id: str, client_request_id: str) -> str | None:
         return await self.session.scalar(
@@ -1294,31 +1733,72 @@ class TaskRepository(BaseRepository):
         return affected
 
     async def _cascade_failed_queued(self, *, task_id: str, error_message: str) -> int:
-        """按依赖链级联标失败。`error_message` 沿链条原样传递（根因，不随层数重新嵌套），
+        """按依赖链以分块 BFS 级联标失败。`error_message` 沿链条原样传递（根因，不随层数重新嵌套），
         每层只把自己的直接阻塞方 `task_id` 写入编码——避免深层依赖链把上一层的完整编码串
         再嵌套进新一层 JSON 造成的近指数增长与落库截断损坏。
         """
-        result = await self.session.execute(
-            select(Task.task_id)
-            .where(
-                Task.dependency_task_id == task_id,
-                Task.status == "queued",
-            )
-            .order_by(Task.queued_at.asc())
-        )
-        dependent_ids = [row[0] for row in result.all()]
+        visited: set[str] = {task_id}
+        frontier: list[str] = [task_id]
+        cascaded_ids: list[str] = []
+        cascade_now = utc_now()
 
-        cascaded = 0
-        for dep_id in dependent_ids:
-            blocked_message = _encode_bounded_cascade_failure(dependency_task_id=task_id, reason=error_message)
-            affected = await self._mark_failed_from_status(
-                task_id=dep_id, error_message=blocked_message, expected_status="queued"
-            )
-            if affected == 0:
-                continue
-            cascaded += affected
-            cascaded += await self._cascade_failed_queued(task_id=dep_id, error_message=error_message)
-        return cascaded
+        while frontier:
+            dependents: list[tuple[str, str]] = []
+            max_dep_updated: Any = None
+            for start in range(0, len(frontier), _SQL_IN_CHUNK):
+                chunk = frontier[start : start + _SQL_IN_CHUNK]
+                dep_rows = await self.session.execute(
+                    select(Task.task_id, Task.dependency_task_id, Task.updated_at)
+                    .where(Task.dependency_task_id.in_(chunk), Task.status == "queued")
+                    .order_by(Task.queued_at.asc())
+                )
+                for dep_id, parent_id, dep_updated in dep_rows.all():
+                    if parent_id is not None and dep_id not in visited:
+                        dependents.append((dep_id, parent_id))
+                        if dep_updated is not None:
+                            dep_utc = as_utc(dep_updated)
+                            if max_dep_updated is None or dep_utc > max_dep_updated:
+                                max_dep_updated = dep_utc
+            if not dependents:
+                break
+
+            cascade_now = max(utc_now(), cascade_now + timedelta(microseconds=1))
+            if max_dep_updated is not None and max_dep_updated >= cascade_now:
+                cascade_now = max_dep_updated + timedelta(microseconds=1)
+
+            by_cascade_msg: dict[str, list[str]] = {}
+            for dep_id, parent_id in dependents:
+                msg = bound_reason(
+                    _encode_bounded_cascade_failure(dependency_task_id=parent_id, reason=error_message),
+                    FAILURE_MESSAGE_LIMIT,
+                )
+                by_cascade_msg.setdefault(msg, []).append(dep_id)
+
+            next_frontier: list[str] = []
+            for msg, dep_ids in by_cascade_msg.items():
+                for start in range(0, len(dep_ids), _SQL_IN_CHUNK):
+                    chunk = dep_ids[start : start + _SQL_IN_CHUNK]
+                    upd = await self.session.execute(
+                        update(Task)
+                        .where(Task.task_id.in_(chunk), Task.status == "queued")
+                        .values(
+                            status="failed",
+                            error_message=msg,
+                            finished_at=cascade_now,
+                            updated_at=cascade_now,
+                        )
+                        .returning(Task.task_id)
+                    )
+                    for (cid,) in upd.all():
+                        if cid not in visited:
+                            visited.add(cid)
+                            cascaded_ids.append(cid)
+                            next_frontier.append(cid)
+            frontier = next_frontier
+
+        if cascaded_ids:
+            await self._record_terminal_events(cascaded_ids, "failed")
+        return len(cascaded_ids)
 
     async def get_cancel_preview(self, task_id: str) -> dict[str, Any]:
         """预览取消某个排队中任务的影响范围：列出会被一并取消的排队中下游。
@@ -1345,20 +1825,32 @@ class TaskRepository(BaseRepository):
         return {"task": task_summary, "cascaded": cascaded}
 
     async def _collect_queued_dependents(self, task_id: str) -> list[dict[str, Any]]:
-        """递归收集依赖于 task_id 的所有 queued 任务摘要。"""
-        result = await self.session.execute(
-            select(Task.task_id, Task.task_type, Task.resource_id, Task.project_name)
-            .where(
-                Task.dependency_task_id == task_id,
-                Task.status == "queued",
-            )
-            .order_by(Task.queued_at.asc())
-        )
-        dependents = []
-        for row in result.all():
-            summary = {"task_id": row[0], "task_type": row[1], "resource_id": row[2], "project_name": row[3]}
-            dependents.append(summary)
-            dependents.extend(await self._collect_queued_dependents(row[0]))
+        """以分块 BFS 收集依赖于 task_id 的所有 queued 任务摘要（防环）。"""
+        visited: set[str] = {task_id}
+        frontier: list[str] = [task_id]
+        dependents: list[dict[str, Any]] = []
+
+        while frontier:
+            next_frontier: list[str] = []
+            for start in range(0, len(frontier), _SQL_IN_CHUNK):
+                chunk = frontier[start : start + _SQL_IN_CHUNK]
+                result = await self.session.execute(
+                    select(Task.task_id, Task.task_type, Task.resource_id, Task.project_name)
+                    .where(
+                        Task.dependency_task_id.in_(chunk),
+                        Task.status == "queued",
+                    )
+                    .order_by(Task.queued_at.asc())
+                )
+                for row in result.all():
+                    dep_id = row[0]
+                    if dep_id not in visited:
+                        visited.add(dep_id)
+                        dependents.append(
+                            {"task_id": dep_id, "task_type": row[1], "resource_id": row[2], "project_name": row[3]}
+                        )
+                        next_frontier.append(dep_id)
+            frontier = next_frontier
         return dependents
 
     async def cancel_task(self, task_id: str) -> dict[str, Any]:
@@ -1557,19 +2049,79 @@ class TaskRepository(BaseRepository):
             return None
 
         await self.session.flush()
-        res = await self.session.execute(select(Task).where(Task.task_id == task_id))
+        res = await self.session.execute(
+            select(Task).where(Task.task_id == task_id).execution_options(populate_existing=True)
+        )
         cancelled_task = res.scalar_one()
         task_data = _task_to_dict(cancelled_task)
         self._record_terminal_event(cancelled_task, "cancelled")
-
         cancelled.append(task_data)
-        dependents = await self.session.execute(
-            select(Task.task_id)
-            .where(Task.dependency_task_id == task_id, Task.status == "queued")
-            .order_by(Task.queued_at.asc())
-        )
-        for dep_task_id in dependents.scalars().all():
-            await self._mark_cancelled(dep_task_id, cancelled_by="cascade", cancelled=cancelled)
+
+        visited: set[str] = {task_id}
+        frontier: list[str] = [task_id]
+        cascaded_ids: list[str] = []
+        cascade_now = now
+        while frontier:
+            dep_ids_to_cancel: list[str] = []
+            max_dep_updated: Any = None
+            for start in range(0, len(frontier), _SQL_IN_CHUNK):
+                chunk = frontier[start : start + _SQL_IN_CHUNK]
+                dep_rows = await self.session.execute(
+                    select(Task.task_id, Task.updated_at)
+                    .where(Task.dependency_task_id.in_(chunk), Task.status == "queued")
+                    .order_by(Task.queued_at.asc())
+                )
+                for dep_id, dep_updated in dep_rows.all():
+                    if dep_id not in visited:
+                        dep_ids_to_cancel.append(dep_id)
+                        if dep_updated is not None:
+                            dep_utc = as_utc(dep_updated)
+                            if max_dep_updated is None or dep_utc > max_dep_updated:
+                                max_dep_updated = dep_utc
+            if not dep_ids_to_cancel:
+                break
+
+            cascade_now = max(utc_now(), cascade_now + timedelta(microseconds=1))
+            if max_dep_updated is not None and max_dep_updated >= cascade_now:
+                cascade_now = max_dep_updated + timedelta(microseconds=1)
+
+            next_frontier: list[str] = []
+            for start in range(0, len(dep_ids_to_cancel), _SQL_IN_CHUNK):
+                chunk = dep_ids_to_cancel[start : start + _SQL_IN_CHUNK]
+                dep_res = await self.session.execute(
+                    update(Task)
+                    .where(Task.task_id.in_(chunk), Task.status == "queued")
+                    .values(
+                        status="cancelled",
+                        cancelled_by="cascade",
+                        finished_at=cascade_now,
+                        updated_at=cascade_now,
+                    )
+                    .returning(Task.task_id)
+                )
+                for (cid,) in dep_res.all():
+                    if cid not in visited:
+                        visited.add(cid)
+                        cascaded_ids.append(cid)
+                        next_frontier.append(cid)
+            frontier = next_frontier
+
+        if cascaded_ids:
+            await self.session.flush()
+            fetched: dict[str, Task] = {}
+            for start in range(0, len(cascaded_ids), _SQL_IN_CHUNK):
+                chunk = cascaded_ids[start : start + _SQL_IN_CHUNK]
+                rows = await self.session.execute(
+                    select(Task).where(Task.task_id.in_(chunk)).execution_options(populate_existing=True)
+                )
+                for dep_task in rows.scalars():
+                    fetched[dep_task.task_id] = dep_task
+            for cid in cascaded_ids:
+                dep_task = fetched.get(cid)
+                if dep_task is not None:
+                    self._record_terminal_event(dep_task, "cancelled")
+                    cancelled.append(_task_to_dict(dep_task))
+
         return task_data
 
     async def persist_provider_job_id(
