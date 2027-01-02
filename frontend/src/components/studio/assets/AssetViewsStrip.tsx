@@ -406,93 +406,99 @@ function AssetViewCard({
         src ? "border-border bg-muted/30" : "border-dashed border-border/80 bg-transparent",
       )}
     >
-      {src ? (
-        <button
-          type="button"
-          className="focus-ring relative flex aspect-[3/4] w-full items-center justify-center bg-muted/50"
-          aria-label={t("assets:view_image", { name: caption })}
-          onClick={() => setLightboxOpen(true)}
-        >
-          <img
-            className="size-full object-contain"
-            alt={caption}
-            src={API.getFileUrl(owner.projectName, src, fingerprint, { width: 320 })}
+      <div className={cn("relative aspect-[3/4] w-full", src ? "bg-muted/50" : "bg-transparent")}>
+        {src ? (
+          <button
+            type="button"
+            className="focus-ring flex size-full items-center justify-center"
+            aria-label={t("assets:view_image", { name: caption })}
+            onClick={() => setLightboxOpen(true)}
+          >
+            <img
+              className="size-full object-contain"
+              alt={caption}
+              src={API.getFileUrl(owner.projectName, src, fingerprint, { width: 320 })}
+            />
+          </button>
+        ) : (
+          <EmptySlotCardAction
+            owner={owner}
+            slot={slot}
+            caption={caption}
+            enabled={enabled}
+            locked={locked}
+            working={working}
+            onGenerate={onGenerate}
+            onUpload={onUpload}
           />
-          {working ? (
-            <span className="absolute inset-0 grid place-items-center bg-background/60">
-              <Loader2 className="size-4 animate-spin" aria-label={t("assets:gallery_generating")} />
-            </span>
-          ) : (
-            <span className="pointer-events-none absolute inset-x-1 top-1 flex flex-wrap items-start justify-between gap-1">
-              {stale && (
-                <span className="rounded bg-background/95 px-1 py-0.5 text-[11px] leading-none text-warn">
-                  {t("assets:sheet_filter_stale")}
-                </span>
-              )}
-              {(activeEvaluation || evalPending) && (
-                <span className="ml-auto rounded-md bg-background/95">
-                  <MediaScoreBadge evaluation={activeEvaluation} pending={evalPending} />
-                </span>
-              )}
-            </span>
-          )}
-        </button>
-      ) : (
-        <EmptySlotCardAction
-          owner={owner}
-          slot={slot}
-          caption={caption}
-          enabled={enabled}
-          locked={locked}
-          working={working}
-          onGenerate={onGenerate}
-          onUpload={onUpload}
-        />
-      )}
-      <div className="flex items-center justify-between gap-0.5 py-0.5 pr-0.5 pl-1.5">
+        )}
+        {working && src && (
+          <span className="pointer-events-none absolute inset-0 grid place-items-center bg-background/60">
+            <Loader2 className="size-4 animate-spin" aria-label={t("assets:gallery_generating")} />
+          </span>
+        )}
+        {!working && src && (
+          <span className="pointer-events-none absolute inset-x-1 top-1 flex flex-wrap items-start justify-between gap-1">
+            {stale && (
+              <span className="rounded bg-background/95 px-1 py-0.5 text-[11px] leading-none text-warn">
+                {t("assets:sheet_filter_stale")}
+              </span>
+            )}
+            {(activeEvaluation || evalPending) && (
+              <span className="ml-auto rounded-md bg-background/95">
+                <MediaScoreBadge evaluation={activeEvaluation} pending={evalPending} />
+              </span>
+            )}
+          </span>
+        )}
+        {!working && (
+          <div className="absolute right-1 bottom-1">
+            <AssetViewVersionPopover
+              projectName={owner.projectName}
+              ownerName={owner.name}
+              slot={slot}
+              caption={caption}
+              resourceId={resourceId}
+              history={history}
+              busy={locked}
+              className="rounded-md border border-border/70 bg-background/90 shadow-xs backdrop-blur-sm hover:bg-background"
+            />
+          </div>
+        )}
+      </div>
+      <div className="flex items-center justify-between gap-1 py-0.5 pr-0.5 pl-1.5">
         <span className={cn("truncate text-xs", !src && "text-muted-foreground")} title={caption}>
           {caption}
         </span>
-        <div className="flex shrink-0 items-center">
-          <AssetViewVersionPopover
-            projectName={owner.projectName}
-            ownerName={owner.name}
-            slot={slot}
-            caption={caption}
-            resourceId={resourceId}
-            history={history}
-            busy={locked}
-          />
-          <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-            <DropdownMenuTrigger
-              render={<Button variant="ghost" size="icon-xs" className="shrink-0" />}
-              aria-label={t("assets:derivative_menu_label", { name: caption })}
-            >
-              <MoreHorizontal aria-hidden />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-44">
-              <DropdownMenuItem disabled={!enabled} onClick={onGenerate}>
-                <Sparkles />
-                <span className="flex-1">
-                  {src ? t("assets:views_regenerate_slot") : t("assets:views_generate_slot", { name: caption })}
-                </span>
-                {singlePrice && <span className="text-xs text-muted-foreground tabular-nums">{singlePrice}</span>}
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={locked || !src} onClick={onEdit}>
-                <PenLine />
-                {t("assets:sheet_edit_action")}
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={locked} onClick={onUpload}>
-                <Upload />
-                {t("assets:sheet_upload_action")}
-              </DropdownMenuItem>
-              <DropdownMenuItem variant="destructive" disabled={locked || !src} onClick={onDelete}>
-                <Trash2 />
-                {t("assets:delete")}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+        <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+          <DropdownMenuTrigger
+            render={<Button variant="ghost" size="icon-xs" className="shrink-0" />}
+            aria-label={t("assets:derivative_menu_label", { name: caption })}
+          >
+            <MoreHorizontal aria-hidden />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-44">
+            <DropdownMenuItem disabled={!enabled} onClick={onGenerate}>
+              <Sparkles />
+              <span className="flex-1">
+                {src ? t("assets:views_regenerate_slot") : t("assets:views_generate_slot", { name: caption })}
+              </span>
+              {singlePrice && <span className="text-xs text-muted-foreground tabular-nums">{singlePrice}</span>}
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={locked || !src} onClick={onEdit}>
+              <PenLine />
+              {t("assets:sheet_edit_action")}
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={locked} onClick={onUpload}>
+              <Upload />
+              {t("assets:sheet_upload_action")}
+            </DropdownMenuItem>
+            <DropdownMenuItem variant="destructive" disabled={locked || !src} onClick={onDelete}>
+              <Trash2 />
+              {t("assets:delete")}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
       <AssetViewLightbox
         open={lightboxOpen}

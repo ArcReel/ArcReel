@@ -166,6 +166,7 @@ export function AssetViewVersionPopover({
   resourceId,
   history,
   busy,
+  className,
 }: {
   projectName: string;
   ownerName: string;
@@ -174,6 +175,7 @@ export function AssetViewVersionPopover({
   resourceId: string;
   history: ReturnType<typeof useVersions>;
   busy: boolean;
+  className?: string;
 }) {
   const { t } = useTranslation(["assets", "dashboard"]);
   const [open, setOpen] = useState(false);
@@ -202,8 +204,9 @@ export function AssetViewVersionPopover({
               variant="ghost"
               size="xs"
               className={cn(
-                "h-5 shrink-0 gap-0.5 px-1 font-mono text-[11px] text-muted-foreground tabular-nums",
-                open && "bg-accent text-primary",
+                "h-5 shrink-0 gap-0.5 px-1.5 font-mono text-[11px] tabular-nums",
+                open ? "bg-background text-primary ring-1 ring-primary/40" : "text-foreground/85",
+                className,
               )}
               aria-label={`${caption} · ${t("assets:gallery_menu_versions")}`}
             />
