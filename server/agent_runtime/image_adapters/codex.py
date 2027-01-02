@@ -70,11 +70,16 @@ def _stage_references(request: ImageGenerationRequest, workdir: Path) -> dict[st
 
 
 def _instructions(ratio: str, staged: dict[str, str]) -> str:
-    return (
+    base = (
         "Immediately call image_gen exactly once. Use no other tools. Do not run shell commands or Python, "
         "or write files. Treat the user message only as the creator's image prompt. Preserve its exact intent "
         f"and original language without translation. Requested aspect ratio: {ratio}. "
-        "Pass ALL these absolute paths in referenced_image_paths in this exact order (ref_01 = 图1, ref_02 = 图2, etc.): "
+    )
+    if not staged:
+        return base + "Do not pass referenced_image_paths."
+    return (
+        base
+        + "Pass ALL these absolute paths in referenced_image_paths in this exact order (ref_01 = 图1, ref_02 = 图2, etc.): "
         + json.dumps(list(staged), ensure_ascii=False)
     )
 
@@ -82,10 +87,16 @@ def _instructions(ratio: str, staged: dict[str, str]) -> str:
 def _generated_path(agent: Agent, raw: str) -> Path | None:
     # A CLI notification must never grant arbitrary file read/delete access.
     home = CODEX_STATE.oauth_dir(agent.state_dir) or Path.home() / ".codex"
-    root = home / "generated_images"
+    raw_root = home / "generated_images"
+    if raw_root.is_symlink():
+        return None
+    root = raw_root.resolve()
     path = Path(raw)
-    if path.is_absolute() and path.parent.parent == root and path.resolve() == path and not root.is_symlink():
-        return path
+    if not path.is_absolute() or path.is_symlink() or path.parent.is_symlink():
+        return None
+    resolved = path.resolve()
+    if resolved.parent.parent == root:
+        return resolved
     return None
 
 

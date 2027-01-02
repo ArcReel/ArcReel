@@ -74,11 +74,31 @@ async def test_bitmap_usage_and_cleanup(tmp_path, agent, saved, inline):
     assert result.usage == per_image_usage(output_images=1, input_images=0, dimensions={"aspect_ratio": "4:3"})
     spec = driver.open_session.await_args.args[0]
     assert "4:3" in spec.append_system_prompt
+    assert "Do not pass referenced_image_paths." in spec.append_system_prompt
     assert spec.role == "image_gen"
     assert handle.send_message.await_args.args[0] == request.prompt
     handle.close.assert_awaited_once_with(interrupt_first=True)
     assert not saved.parent.exists()
     assert not spec.project_cwd.exists()
+
+
+async def test_generated_path_accepts_resolved_symlinked_parent(tmp_path):
+    real_home = tmp_path / "real_home"
+    link_home = tmp_path / "link_home"
+    real_home.mkdir()
+    link_home.symlink_to(real_home)
+    saved_file = real_home / "generated_images" / "thread1" / "img.png"
+    saved_file.parent.mkdir(parents=True)
+    Image.new("RGB", (8, 8), "green").save(saved_file)
+    symlinked_agent = Agent(
+        id=9,
+        engine_kind="codex",
+        source_kind="oauth",
+        billing_mode="subscription",
+        user_id="test",
+        state_dir=str(link_home),
+    )
+    assert codex._generated_path(symlinked_agent, str(saved_file.resolve())) == saved_file.resolve()
 
 
 @pytest.mark.parametrize("mode", ["ok", "missing", "mismatch", "reversed"])
