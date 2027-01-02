@@ -766,9 +766,11 @@ export function RichPromptEditor({
   );
 
   const isInline = variant === "inline";
+  // Keep the script card height stable when focus moves from the prompt to Save.
+  const inlineMention = isInline && enableMentions && !enableSpeech;
   const showActions =
     (enableMentions || enableSpeech) &&
-    (!isInline || isFocused || Boolean(selectionRange) || Boolean(speakerMenu));
+    (!isInline || inlineMention || isFocused || Boolean(selectionRange) || Boolean(speakerMenu));
 
   return (
     <div
@@ -780,14 +782,15 @@ export function RichPromptEditor({
         }
       }}
       className={cn(
-        "relative flex flex-col transition-colors duration-fast",
+        "relative flex transition-colors duration-fast",
+        inlineMention ? "flex-row items-start" : "flex-col",
         isInline
           ? "rounded-lg border border-transparent bg-transparent focus-within:border-input focus-within:bg-muted"
           : "rounded-xl border border-border/55 bg-card shadow-2xs focus-within:border-primary/55 dark:bg-background/75",
         className,
       )}
     >
-      <EditorContent editor={editor} className="relative flex-1" />
+      <EditorContent editor={editor} className="relative min-w-0 flex-1" />
 
       {showActions && (
         <div
@@ -806,7 +809,7 @@ export function RichPromptEditor({
               className="inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-muted/85 hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
             >
               <AtSign className="size-3 opacity-75" />
-              {t("rich_prompt_insert_mention")}
+              <span className={inlineMention ? "sr-only" : undefined}>{t("rich_prompt_insert_mention")}</span>
             </button>
           )}
           {enableSpeech &&
