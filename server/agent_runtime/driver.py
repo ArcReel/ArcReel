@@ -193,6 +193,7 @@ class EngineAuthProbe(BaseModel):
     cli_path: str | None = None
     cli_version: str | None = None
     logged_in: bool = False
+    supports_image_generation: bool | None = None
     auth_status: Literal["authenticated", "unauthenticated", "unchecked"] | None = None
     auth_method: str | None = None
     account_ref: str | None = None
@@ -249,7 +250,7 @@ class EngineSessionSpec:
     project_cwd: Path
     data_root: Path
     user_id: str
-    role: Literal["main", "general", "probe"] = "main"
+    role: Literal["main", "general", "probe", "image_gen"] = "main"
     connection: Agent | None = None
     api_binding: UpstreamApiBinding | None = None
     model: str | None = None
@@ -277,7 +278,7 @@ class EngineSessionSpec:
     on_approval: Callable[[ApprovalRequest], Awaitable[ApprovalResolution]] | None = None
 
     def __post_init__(self) -> None:
-        if self.role == "probe":
+        if self.role in ("probe", "image_gen"):
             self.mcp_servers = ()
             self.mcp_url = self.mcp_bearer_token = None
             self.permission_mode = "approval-required"

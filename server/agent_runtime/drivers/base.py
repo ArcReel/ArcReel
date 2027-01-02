@@ -272,6 +272,8 @@ async def probe_cli_version(
 
 
 CLI_STDOUT_BUFFER_LIMIT = 32 * 1024 * 1024
+# A 32 MiB bitmap expands to over 42 MiB inside a single base64 JSON-RPC frame.
+CLI_IMAGE_STDOUT_BUFFER_LIMIT = 64 * 1024 * 1024
 
 
 @dataclass
@@ -488,7 +490,7 @@ class SubprocessSessionHandleBase(EngineSessionHandle):
                 stderr=asyncio.subprocess.PIPE,
                 cwd=str(self._spec.project_cwd),
                 env=env,
-                limit=CLI_STDOUT_BUFFER_LIMIT,
+                limit=CLI_IMAGE_STDOUT_BUFFER_LIMIT if self._spec.role == "image_gen" else CLI_STDOUT_BUFFER_LIMIT,
             )
         except FileNotFoundError as exc:
             label = "ACP executable" if engine == "acp" else f"{self.engine_label} CLI"
