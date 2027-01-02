@@ -90,6 +90,10 @@ class FromTarget(Rename):
     version: int | None = Field(None, ge=1)
 
 
+class GlobalFromTarget(FromTarget, extra="forbid"):
+    operation_id: str = Field(min_length=1, max_length=128, pattern=r"^\S+$")
+
+
 class Adopt(Rename):
     material_id: str
 
@@ -204,6 +208,11 @@ async def upload_global(root: Root, file: UploadFile, user: User, name: str | No
 @router.post(PROJECT + "/save-from-target")
 async def save_target(project: Project, body: FromTarget):
     return await save_target_version_as_material(project, **body.model_dump())
+
+
+@router.post(PROJECT + "/save-to-global")
+async def save_to_global(project: Project, root: Root, user: User, body: GlobalFromTarget):
+    return await global_materials.save_target_to_global(root, project, created_by_user_id=user.id, **body.model_dump())
 
 
 @router.post(PROJECT + "/adopt-global")

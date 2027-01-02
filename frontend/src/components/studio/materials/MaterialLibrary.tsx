@@ -1,3 +1,4 @@
+import { SaveToGlobal } from "../shared/SaveToGlobal";
 import { useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useTranslation } from "react-i18next";
@@ -240,6 +241,10 @@ export function MaterialLibrary({ projectName: project, leading }: { projectName
                       {project &&
                         !("id" in item) &&
                         button(t("mat_save"), () => write(materialsApi.save(project, item)))}
+                      {project && !("id" in item) && item.relative_path && (
+                        <SaveToGlobal project={project} resource={item.resource_type} id={item.resource_id}
+                          version={item.version} variant="popover" close={() => open("")} />
+                      )}
                       {owned && (
                         <>
                           {project && image && button(t("mat_apply"), () => ask({ kind: "apply", item: owned }))}

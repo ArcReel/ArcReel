@@ -18,6 +18,11 @@ Open **Project assets** in the left sidebar to create and manage characters, sce
 - **Remove a reference image.** Click × in the top right of a character or product reference thumbnail. Other product photos, generated sheets, and files in **Materials** stay intact.
 - **Review description edits.** When **Description changed** appears below a sheet, look, or variant, click **Review changes** to compare the original description with the saved one. The comparison excludes unsaved edits. If the image still fits, save your edits and click **Keep existing image** at no cost. You can also keep the image after style or reference changes.
 - **Custom visual style.** Under **Project settings**, **Style**, choose **Preset templates** or write a **Custom style** description with an optional reference image. With a vision-capable **Auxiliary text model** configured, click **Extract style from image** to draft the description from the reference image.
+- **Save one image or clip.** Choose **Save to global materials** to reuse it across projects. Saving leaves the current version and **My materials** unchanged. The global copy remains available after you delete the source project.
+  - **Asset sheets.** Select an asset, character look, or scene variant and open **Save** below the preview in the right inspector. To keep the copy in this project only, choose **Save to project materials**.
+  - **Shots.** Select a shot and open **Shot actions** (···) in the inspector header. Choose the entry for the storyboard, end frame, grid awaiting a split, or shot video.
+  - **Past versions.** Expand the version history for the sheet or shot and choose **Save to global materials** on the version you want. For a past sheet, click its thumbnail first to preview it.
+  - **From project.** Open **Materials → From project** and use the menu on the image or video card.
 - **Cross-project reuse and sandbox generation.** Choose **Add to Library** to copy an asset's sheet, description, and looks or variants into the **Global asset library**, then use **Import from library** in another project. To experiment with prompts outside a shot, open **Materials** to generate candidate images or clips, then click **Use as reference** or **Apply to** a shot.
 
 ### Character looks {#character-looks}

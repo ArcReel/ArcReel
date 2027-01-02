@@ -1,11 +1,13 @@
+import { SaveToGlobal } from "./SaveToGlobal";
 import { useContext, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { BookmarkPlus, FlaskConical } from "lucide-react";
+import { BookmarkPlus, ChevronDown, FlaskConical } from "lucide-react";
 import { MediaScoreBadge } from "./MediaScoreBadge";
 import type { VersionInfo } from "@/api";
 import { materialsApi } from "@/api/materials";
 import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useAppStore } from "@/stores/app-store";
 import type { FreeGenerationEstimateRequest, ReferenceInput } from "@/types/materials";
 import { errMsg } from "@/utils/async";
@@ -56,8 +58,12 @@ function historicalDraft(info: VersionInfo, resource: string): FreeGenerationEst
   };
 }
 
-interface VersionActionProps {
-  project: string; resource: string; id: string; info: VersionInfo; compact?: boolean;
+interface VersionTarget {
+  project: string; resource: string; id: string;
+}
+
+interface VersionActionProps extends VersionTarget {
+  info: VersionInfo; compact?: boolean;
 }
 
 export function VersionActions(props: VersionActionProps) {
@@ -68,12 +74,13 @@ export function VersionActions(props: VersionActionProps) {
   </div>;
 }
 
-export function VersionButtons({ project, resource, id, info, compact }: VersionActionProps) {
+function useVersionActions({ project, resource, id }: VersionTarget, info?: VersionInfo) {
   const { t } = useTranslation("dashboard");
   const studio = useContext(StudioContext);
   const confirmLeave = useConfirmLeave();
   const [busy, setBusy] = useState(false);
   const save = async () => {
+    if (!info) return;
     setBusy(true);
     const toast = useAppStore.getState().pushToast;
     try {
@@ -85,15 +92,44 @@ export function VersionButtons({ project, resource, id, info, compact }: Version
       setBusy(false);
     }
   };
-  const continueInMaterials = studio && (() => confirmLeave(() => {
+  const continueInMaterials = info && studio && (() => confirmLeave(() => {
     const draft = historicalDraft(info, resource);
     useStudioStore.setState({ materialDraft: { project, draft } });
     studio.go({ ...studio.location, view: "materials", selection: null, review: undefined });
   }));
+  return { busy, save, continueInMaterials };
+}
+
+export function SheetSaveMenu({ info, hasMedia, ...target }: VersionTarget & { info?: VersionInfo; hasMedia: boolean }) {
+  const { t } = useTranslation("dashboard");
+  const { busy, save, continueInMaterials } = useVersionActions(target, info);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<Button variant="outline" size="xs" />} aria-label={t("mat_save_sheet")}>
+        {t("common:save")}<ChevronDown aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-auto">
+        {hasMedia && <SaveToGlobal {...target} version={info?.version} />}
+        {info && <DropdownMenuItem disabled={busy} onClick={() => void save()}>
+          <BookmarkPlus aria-hidden />{t("mat_save")}
+        </DropdownMenuItem>}
+        {continueInMaterials && <DropdownMenuItem onClick={continueInMaterials}>
+          <FlaskConical aria-hidden />{t("candidate_continue")}
+        </DropdownMenuItem>}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+export function VersionButtons({ info, compact, ...target }: VersionActionProps) {
+  const { t } = useTranslation("dashboard");
+  const { busy, save, continueInMaterials } = useVersionActions(target, info);
   const size = compact ? "icon-sm" : "xs";
   return <>
     <Button size={size} variant="ghost" title={t("mat_save")} aria-label={t("mat_save") + " · v" + info.version}
       disabled={busy} onClick={() => void save()}><BookmarkPlus aria-hidden />{!compact && t("mat_save")}</Button>
+    {(info.file_url || info.file) && <SaveToGlobal {...target}
+      version={info.version} variant={compact ? "compact" : "button"} />}
     {continueInMaterials && <Button size={size} variant="ghost" title={t("candidate_continue")} aria-label={t("candidate_continue") + " · v" + info.version}
       className="h-auto min-h-7 whitespace-normal" onClick={continueInMaterials}>
       <FlaskConical aria-hidden />{!compact && t("candidate_continue")}</Button>}

@@ -1273,6 +1273,146 @@ def test_material_upload_rejects_truncated_jpeg(api):
     assert response.status_code == 422
 
 
+SAVE_GLOBAL = "/api/v1/projects/demo/materials/save-to-global"
+GLOBAL_LIST = "/api/v1/materials/global"
+ALICE_SAVE = {"resource_type": "characters", "resource_id": "Alice", "operation_id": "first"}
+
+
+def _save_global(api, **changes):
+    response = api.post(SAVE_GLOBAL, json=ALICE_SAVE | changes)
+    assert response.is_success, response.text
+    return response.json()
+
+
+def _preview_global(api, item):
+    return api.get("/api/v1/global-materials/" + item["relative_path"].split("/", 1)[1]).content
+
+
+@pytest.mark.parametrize("remote", [False, True])
+async def test_direct_global_copy_survives_project_purge_and_can_be_adopted(
+    api, project, bound_db_factory, bucket, monkeypatch, remote
+):
+    image = solid_png_bytes(ALICE_RGB, size=(400, 400))
+    if remote:
+        original = await _remote_alice_with_evicted_cache(api, bound_db_factory, project)
+    else:
+        assert _upload(api, image).is_success
+        original = _history(project)["versions"][0]
+    item = _save_global(api)
+    assert (item["scope"], item["name"], item["media_type"], item["width"], item["height"]) == (
+        "global",
+        "Alice",
+        "image",
+        400,
+        400,
+    )
+    assert item["content_digest"] == hashlib.sha256(image).hexdigest()
+    assert item["content_version_id"] != original["content_version_id"]
+    assert item["storage"] == original.get("storage")
+    assert item["source_detail"] == {
+        "project_name": "demo",
+        "resource_type": "characters",
+        "resource_id": "Alice",
+        "version": 1,
+    }
+    duplicate = _save_global(api, operation_id="second")
+    assert duplicate["id"] != item["id"]
+    assert duplicate["content_version_id"] != item["content_version_id"]
+    assert api.delete(GLOBAL_LIST + "/" + duplicate["id"]).is_success
+    assert api.get("/api/v1/files/demo/characters/Alice.png").content == image
+    assert api.get("/api/v1/projects/demo/materials").json()["total"] == 0
+
+    with build_projects_client(monkeypatch, project, session_factory=bound_db_factory) as projects_api:
+        assert projects_api.delete("/api/v1/projects/demo").is_success
+        [entry] = projects_api.get("/api/v1/deleted-projects").json()["projects"]
+        assert projects_api.delete(f"/api/v1/deleted-projects/{quote(entry['id'], safe='')}").is_success
+    assert api.get(GLOBAL_LIST).json()["items"] == [item]
+    assert _preview_global(api, item) == image
+    adopted = api.post("/api/v1/projects/other/materials/adopt-global", json={"material_id": item["id"]}).json()
+    assert api.delete(GLOBAL_LIST + "/" + item["id"]).is_success
+    assert api.get("/api/v1/files/other/" + adopted["relative_path"]).content == image
+
+
+async def test_direct_save_replays_one_operation_and_preserves_selected_snapshot(api, project):
+    first, second = (solid_png_bytes(rgb, size=(400, 400)) for rgb in [ALICE_RGB, (1, 2, 3)])
+    assert _upload(api, first).is_success
+    one, replay = await asyncio.gather(*(asyncio.to_thread(_save_global, api) for _ in range(2)))
+    assert one == replay
+    assert api.get(GLOBAL_LIST).json()["total"] == 1
+    assert _upload(api, second).is_success
+    assert _save_global(api) == one
+    assert _preview_global(api, one) == first
+    history = _history(project)
+    past = _save_global(api, operation_id="past", version=1, name="Original")
+    assert past["name"] == "Original"
+    assert past["source_detail"]["version"] == 1
+    assert _preview_global(api, past) == first
+    assert _history(project) == history
+    assert api.get("/api/v1/files/demo/characters/Alice.png").content == second
+    assert api.get("/api/v1/projects/demo/materials").json()["total"] == 0
+
+
+async def test_direct_save_unversioned_tail_frame_and_local_video(api, project, bound_db_factory):
+    from tests.factories import make_test_clip
+
+    root = project.get_project_path("demo")
+    tail = root / "end_frames/scene_S1.png"
+    tail.parent.mkdir(exist_ok=True)
+    tail.write_bytes(solid_png_bytes(ALICE_RGB))
+    item = _save_global(api, resource_type="end_frames", resource_id="S1")
+    assert item["source_detail"]["version"] is None
+    assert _preview_global(api, item) == tail.read_bytes()
+
+    await _remote(bound_db_factory)
+    clip = root / "videos/scene_S1.mp4"
+    make_test_clip(clip, size="96x64", fps=20, seconds=0.5, tone=True)
+    VersionManager(root).add_version("videos", "S1", "Pan left", clip)
+    video = _save_global(api, resource_type="videos", resource_id="S1")
+    assert (video["media_type"], video["prompt"], video["storage"]) == ("video", "Pan left", None)
+    assert video["duration_seconds"] == pytest.approx(0.5, abs=0.1)
+    assert _preview_global(api, video) == clip.read_bytes()
+
+
+def test_direct_save_rejects_missing_unsafe_and_corrupt_sources(api, project, monkeypatch):
+    assert _upload(api, solid_png_bytes(ALICE_RGB, size=(400, 400))).is_success
+    for invalid in (
+        {"resource_type": "audio"},
+        {"resource_id": "../other"},
+        {"url": "https://example.org"},
+        {"resource_type": "scene_derivatives", "resource_id": "../Alice"},
+        {"version": 0},
+        {"operation_id": ""},
+    ):
+        assert api.post(SAVE_GLOBAL, json=ALICE_SAVE | invalid).status_code == 422
+    for missing in ({"version": 2}, {"resource_id": "nobody"}):
+        assert api.post(SAVE_GLOBAL, json=ALICE_SAVE | missing).status_code == 404
+    snapshot = project.get_project_path("demo") / _history(project)["versions"][0]["file"]
+    snapshot.write_bytes(b"corrupt")
+    assert api.post(SAVE_GLOBAL, json=ALICE_SAVE).status_code == 409
+    snapshot.unlink()
+    assert api.post(SAVE_GLOBAL, json=ALICE_SAVE).status_code == 404
+    assert api.get(GLOBAL_LIST).json()["total"] == 0
+    monkeypatch.setenv("AUTH_ENABLED", "true")
+    api.app.dependency_overrides.pop(get_current_user)
+    assert api.post(SAVE_GLOBAL, json=ALICE_SAVE).status_code == 401
+
+
+async def test_direct_save_failed_upload_cleans_files_and_refs_before_retry(api, project, bound_db_factory, bucket):
+    from lib.infra.data_root_layout import GLOBAL_MATERIALS_DIRNAME
+
+    image = solid_png_bytes(ALICE_RGB, size=(400, 400))
+    assert _upload(api, image).is_success
+    await _remote(bound_db_factory)
+    bucket.fail.add("put")
+    assert api.post(SAVE_GLOBAL, json=ALICE_SAVE).status_code == 502
+    assert api.get(GLOBAL_LIST).json()["total"] == 0
+    assert not await _refs(bound_db_factory)
+    assert not bucket.stored_keys()
+    assert not any(path.is_file() for path in (project.data_root / GLOBAL_MATERIALS_DIRNAME).rglob("*"))
+    bucket.fail.clear()
+    assert _preview_global(api, _save_global(api)) == image
+
+
 def test_save_from_target_refuses_replaced_snapshot(api, project):
     assert _upload(api, solid_png_bytes((1, 2, 3), size=(400, 400))).is_success
     record = _history(project)["versions"][0]
@@ -1473,6 +1613,7 @@ def test_embedded_agent_cannot_delete_global_materials(api):
         assert api.delete(f"{glob}/{material_id}").status_code == 403
         assert api.post(f"{glob}/batch-delete", json={"material_ids": [material_id]}).status_code == 403
         assert api.post(glob + "/generate", json={"media_type": "image", "prompt": "p"}).status_code == 403
+        assert api.post(proj + "/save-to-global", json=ALICE_SAVE).status_code == 403
         assert api.post(proj + "/generate", json={"media_type": "image", "prompt": "p"}).status_code == 403
         assert api.delete(f"{proj}/{proj_material_id}").status_code == 403
         assert api.post(f"{proj}/batch-delete", json={"material_ids": [proj_material_id]}).status_code == 403
