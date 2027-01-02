@@ -111,11 +111,15 @@ jobs:
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
           retention-days: 1
+          overwrite: true
 
       # 逐平台扫描本次构建的 digest（分支标签可变，digest 才与推送内容严格一致）；
       # Trivy 默认启用 vuln,secret，anthropic SDK 文档字符串里的 {"type": "service_account"}
       # 会误报 CRITICAL gcp-service-account。密钥扫描留给源码和 PR，避免扫描第三方 site-packages。
+      # 报告性质扫描与 SARIF 上传不得阻断 merge 作业更新 main / sha-* 标签。
       - name: Trivy vulnerability scan ${{ matrix.arch }} (report only)
+        id: trivy
+        continue-on-error: true
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db
@@ -131,11 +135,17 @@ jobs:
           exit-code: "0"
 
       - name: Upload Trivy SARIF ${{ matrix.arch }}
+        id: sarif
+        continue-on-error: true
         if: always() && hashFiles(format('trivy-{0}.sarif', matrix.arch)) != ''
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: trivy-${{ matrix.arch }}.sarif
           category: trivy-image-${{ matrix.arch }}
+
+      - name: Warn if report-only scan or SARIF upload failed
+        if: always() && (steps.trivy.outcome == 'failure' || steps.sarif.outcome == 'failure')
+        run: echo "::warning::Report-only Trivy scan or SARIF upload failed for ${{ matrix.arch }}; continuing manifest publish."
 
   merge:
     name: Create multi-arch manifest
