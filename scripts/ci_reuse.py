@@ -18,7 +18,6 @@ SUITES = (
     "integration-4",
     "integration-5",
     "integration-6",
-    "packages",
 )
 PR_CHECKOUT_STEP_PREFIX = "PR checkout"
 FAILURE_ONLY_OPTIONAL_STEPS = frozenset(

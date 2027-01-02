@@ -162,6 +162,7 @@ jobs:
           - suite: unit
             path: tests/unit
             extra_args: --blocking-guard-expect-all-exemptions
+            extra_paths: packages/arcreel-market-core/tests,packages/arcreel-catalog-core/tests
           - suite: integration-1
             path: tests/integration
             shard: "1/6"
@@ -180,8 +181,6 @@ jobs:
           - suite: integration-6
             path: tests/integration
             shard: "6/6"
-          - suite: packages
-            path: packages/arcreel-market-core/tests,packages/arcreel-catalog-core/tests
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -210,18 +209,21 @@ jobs:
         env:
           ARCREEL_TEST_HANG_DUMP_DIR: ${{ runner.temp }}/pytest-hang
           TEST_PATH: ${{ matrix.path }}
+          EXTRA_PATHS: ${{ matrix.extra_paths }}
           SHARD: ${{ matrix.shard }}
           EXTRA_ARGS: ${{ matrix.extra_args }}
         run: |
+          base_args=(-n 4 --dist loadfile --max-worker-restart=0)
           read -r -a args <<< "$EXTRA_ARGS"
-          args+=(-n 4 --dist loadfile --max-worker-restart=0)
+          args+=("${base_args[@]}")
           if [[ -n "$SHARD" ]]; then
-            uv run python scripts/pytest_shard.py "$TEST_PATH" "$SHARD" -- "${args[@]}" --junitxml="$RUNNER_TEMP/junit.xml"
-          elif [[ "$TEST_PATH" == *,* ]]; then
-            IFS=',' read -r -a paths <<< "$TEST_PATH"
+            uv run --no-sync python scripts/pytest_shard.py "$TEST_PATH" "$SHARD" -- "${args[@]}" --junitxml="$RUNNER_TEMP/junit.xml"
+          elif [[ -n "$EXTRA_PATHS" ]]; then
             status=0
-            for idx in "${!paths[@]}"; do
-              uv run --no-sync python -m pytest "${paths[$idx]}" "${args[@]}" --junitxml="$RUNNER_TEMP/junit-${idx}.xml" || status=$?
+            uv run --no-sync python -m pytest "$TEST_PATH" "${args[@]}" --junitxml="$RUNNER_TEMP/junit-0.xml" || status=$?
+            IFS=',' read -r -a extra_paths <<< "$EXTRA_PATHS"
+            for idx in "${!extra_paths[@]}"; do
+              uv run --no-sync python -m pytest "${extra_paths[$idx]}" "${base_args[@]}" --junitxml="$RUNNER_TEMP/junit-$((idx + 1)).xml" || status=$?
             done
             python3 - <<'PY'
           import os
@@ -237,7 +239,7 @@ jobs:
           PY
             exit "$status"
           else
-            uv run python -m pytest "$TEST_PATH" "${args[@]}" --junitxml="$RUNNER_TEMP/junit.xml"
+            uv run --no-sync python -m pytest "$TEST_PATH" "${args[@]}" --junitxml="$RUNNER_TEMP/junit.xml"
           fi
 
       - name: Hang and crash diagnostics
