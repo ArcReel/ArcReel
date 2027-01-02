@@ -9,6 +9,7 @@ from lib.artifacts.visual_artifact_provenance import VisualReference
 from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD, resolve_asset_key, validate_asset_name
 from lib.project.resource_paths import resource_relative_path
 
+VIEW_TASK_TYPES = frozenset({"character_view", "character_view_pack"})
 VIEWS_FIELD = "views"
 VIEW_RESOURCE_TYPES = {f"{kind}_views": kind for kind, spec in ASSET_SPECS.items() if spec.view_slots}
 
@@ -59,6 +60,9 @@ class AssetViewTarget:
     def from_subject(cls, asset_type: str, subject_id: str, slot: str) -> AssetViewTarget:
         owner, sep, look = subject_id.partition("/")
         return cls(asset_type, owner, look if sep else None, slot)
+
+    def select(self, project: dict[str, Any]) -> None:
+        self.entry(project).setdefault(VIEWS_FIELD, {})[self.view_slot] = self.path
 
     def entry(self, project: Mapping[str, Any]) -> dict[str, Any]:
         bucket = project.get(ASSET_SPECS[self.asset_type].bucket_key, {})

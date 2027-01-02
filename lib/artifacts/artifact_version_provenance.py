@@ -248,6 +248,8 @@ def _image_basis_matches_resource(
     basis_kind: str,
     inputs: Mapping[str, object],
 ) -> bool:
+    if resource_type == "character_views":
+        return inputs.get("slot") == resource_id.rpartition("/")[2] and inputs.get("type") == "character"
     asset_type = _IMAGE_ASSET_TYPES.get(resource_type)
     if asset_type is not None:
         asset = inputs.get("asset")

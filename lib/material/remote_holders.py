@@ -77,6 +77,7 @@ HolderKind = Literal[
     "global_material",
     "global_asset",
     "global_derivative",
+    "global_view",
 ]
 
 

@@ -62,11 +62,12 @@ _LABEL_ZH: dict[str, str] = {
     "product": "商品",
     "storyboard": "分镜图",
     "character_derivative": "角色衍生图",
+    "character_view": "角色参考图",
     "scene_derivative": "场景变体图",
 }
 
 EditableResourceType = Literal[
-    "character", "scene", "prop", "product", "storyboard", "character_derivative", "scene_derivative"
+    "character", "scene", "prop", "product", "storyboard", "character_derivative", "scene_derivative", "character_view"
 ]
 if get_args(EditableResourceType) != EDITABLE_RESOURCE_TYPES:
     raise RuntimeError("EditableResourceType 须与 EDITABLE_RESOURCE_TYPES 逐项一致")

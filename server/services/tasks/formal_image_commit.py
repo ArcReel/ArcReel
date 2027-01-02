@@ -84,6 +84,8 @@ def get_aspect_ratio(project: dict, resource_type: str) -> str:
 
     if ratio := generation_options.get().get("aspect_ratio"):
         return str(ratio)
+    if resource_type == "character_views":
+        return ASSET_SPECS["character"].primary_canvas_ratio
     if asset_type := derivative_asset_type_for_resource(resource_type):
         return ASSET_SPECS[asset_type].primary_canvas_ratio
     if resource_type in BUCKET_KEY.values():
@@ -530,7 +532,9 @@ async def run_formal_image_task(
             payload,
             project=project,
             user_id=user_id,
-            image=ImageLaneRequest(generation_type="i2i" if reference_images else "t2i"),
+            image=ImageLaneRequest(
+                generation_type="i2i" if reference_images else "t2i", asset=plan.resource_type == "character_views"
+            ),
         )
         ensure_dispatch_provider(claimed_provider_id, ctx.image.provider_model.provider_id)
         generator = ctx.generator

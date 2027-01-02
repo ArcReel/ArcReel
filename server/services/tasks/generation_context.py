@@ -223,6 +223,7 @@ class ImageLaneResult:
     resolution: str | None
     max_reference_images: int | None
     quality: str | None = None
+    resolutions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -499,6 +500,7 @@ async def resolve_generation_context(
             resolution=image_resolution,
             max_reference_images=(await resolved_image_reference_limit(image_target.snapshot, image_backend)).to_json(),
             quality=image_quality,
+            resolutions=tuple(image_target.snapshot.effective.get("resolutions", ())),
         )
 
     generator = MediaGenerator(

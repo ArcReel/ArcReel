@@ -600,12 +600,18 @@ async def _images(
         for key in plan.new_task_ids:
             view = views[key]
             lane = lanes[key]
-            slot = (lane, view.get("image_provider_" + lane), view.get("_target_image_resolution"))
-            if slot not in prices:
-                prices[slot] = await estimate_image_batch_cost(
-                    view, [lane], aspect_ratio=ratio, resolver=services.capabilities, session_factory=services.sessions
+            asset_ratio = args.aspect_ratio or get_aspect_ratio(view, plan.units[key].resource_type)
+            price_key = (lane, view.get("image_provider_" + lane), view.get("_target_image_resolution"), asset_ratio)
+            if price_key not in prices:
+                prices[price_key] = await estimate_image_batch_cost(
+                    view,
+                    [lane],
+                    asset=True,
+                    aspect_ratio=asset_ratio,
+                    resolver=services.capabilities,
+                    session_factory=services.sessions,
                 )
-            cost = prices[slot]
+            cost = prices[price_key]
             asset_prices[key] = cost.image_price(lane)
             unknown += cost.unpriced_count
             for currency, amount in cost.total.items():

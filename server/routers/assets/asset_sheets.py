@@ -18,6 +18,7 @@ from lib.config.resolver import ConfigResolver
 from lib.db import async_session_factory
 from lib.generation.asset_admission import ASSET_RESOURCE_BUSY_CODE
 from lib.generation.generation_queue import get_generation_queue
+from lib.generation.spec import asset_settings
 from lib.infra.api_errors import ApiError, NotFoundError
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.asset_derivatives import split_derivative_artifact_id
@@ -151,28 +152,29 @@ async def preview_asset_sheet_batch(project_name: str, request: AssetSheetBatchR
         {**_unit_view(plan, item.unit_id), "reason": _skip_reason(item.problem.code if item.problem else "")}
         for item in plan.preflight.items
     )
-    estimated = BatchCostEstimate(total={}, unpriced_count=0)
-    units = [plan.units[key] for key in new_ids]
-    for ratio in sorted({ASSET_SPECS[unit.asset_type].primary_canvas_ratio for unit in units}):
-        price = await estimate_image_batch_cost(
-            project,
-            [
-                "i2i" if unit.image_to_image else "t2i"
-                for unit in units
-                if ASSET_SPECS[unit.asset_type].primary_canvas_ratio == ratio
-            ],
-            asset=True,
-            aspect_ratio=ratio,
-            resolver=ConfigResolver(async_session_factory),
-            session_factory=async_session_factory,
-        )
-        estimated = BatchCostEstimate(
-            total={
-                currency: estimated.total.get(currency, 0) + price.total.get(currency, 0)
-                for currency in estimated.total.keys() | price.total.keys()
-            },
-            unpriced_count=estimated.unpriced_count + price.unpriced_count,
-        )
+    estimates = {}
+    total: dict[str, float] = {}
+    unpriced = 0
+    for key in new_ids:
+        unit = plan.units[key]
+        effective = asset_settings(project, unit.task_type, unit.name)
+        ratio = ASSET_SPECS[unit.asset_type].primary_canvas_ratio
+        lane = "i2i" if unit.image_to_image else "t2i"
+        group = (lane, ratio, effective.get(f"image_provider_{lane}"), effective.get("_target_image_resolution"))
+        if group not in estimates:
+            estimates[group] = await estimate_image_batch_cost(
+                effective,
+                [lane],
+                asset=True,
+                aspect_ratio=ratio,
+                resolver=ConfigResolver(async_session_factory),
+                session_factory=async_session_factory,
+            )
+        estimate = estimates[group]
+        unpriced += estimate.unpriced_count
+        for currency, amount in estimate.total.items():
+            total[currency] = round(total.get(currency, 0) + amount, 6)
+    estimated = BatchCostEstimate(total=total, unpriced_count=unpriced)
     return {
         "targets": [{**_unit_view(plan, unit_id), "depends_on": plan.dependencies.get(unit_id)} for unit_id in new_ids],
         "skipped": skipped,

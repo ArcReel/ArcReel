@@ -35,6 +35,7 @@ from lib.project.asset_derivatives import (
     derivative_asset_type_for_resource,
     split_derivative_artifact_id,
 )
+from lib.project.asset_views import AssetViewTarget
 from lib.project.project_change_hints import ProjectChangeSource, project_change_source
 from lib.project.project_manager import ProjectManager
 from lib.script.grid.grid_access import ensure_grid_writable
@@ -62,6 +63,7 @@ NON_TYPED_RESTORABLE_RESOURCE_TYPES = frozenset(
         "products",
         "grids",
         *DERIVATIVE_RESOURCE_TYPES,
+        "character_views",
     }
 )
 
@@ -109,7 +111,10 @@ def _commit_non_typed_restore_claim(
             )
         return
 
-    if resource_type in _UPLOAD_CLAIMED_RESOURCE_TYPES and (record or {}).get("source") == MANUAL_UPLOAD_VERSION_SOURCE:
+    if (
+        resource_type in _UPLOAD_CLAIMED_RESOURCE_TYPES
+        or (resource_type == "character_views" and not (record or {}).get("artifact_image_basis"))
+    ) and (record or {}).get("source") == MANUAL_UPLOAD_VERSION_SOURCE:
         register_current_resource_artifact(
             project_path,
             resource_type=resource_type,
@@ -195,6 +200,12 @@ def restore_non_typed_version(
                 file_path,
                 on_commit=lambda: _restore(owner_present=True),
                 on_miss=lambda: _restore(owner_present=False),
+            )
+    elif resource_type == "character_views":
+        view = AssetViewTarget.from_resource(resource_type, resource_id)
+        with project_change_source(change_source):
+            project_manager.update_project(
+                project_name, view.select, on_commit=lambda _file: _restore(owner_present=True)
             )
     elif derivative_type := derivative_asset_type_for_resource(resource_type):
         owner_key, derivative_key = split_derivative_artifact_id(resource_id)
@@ -311,7 +322,14 @@ async def restore_non_typed_media_resource(
         }
 
     targets: list[AssetTarget] = []
-    if derivative_type := derivative_asset_type_for_resource(resource_type):
+    if resource_type == "character_views":
+        view = AssetViewTarget.from_resource(resource_type, resource_id)
+        targets.append(
+            AssetTarget(
+                "character", view.owner_key, "derivative_image" if view.derivative_key else "image", view.derivative_key
+            )
+        )
+    elif derivative_type := derivative_asset_type_for_resource(resource_type):
         owner, derivative = split_derivative_artifact_id(resource_id)
         targets.append(AssetTarget(derivative_type, owner, "derivative_image", derivative))
     elif (asset_type := _RESOURCE_TO_ASSET_TYPE.get(resource_type)) is not None:

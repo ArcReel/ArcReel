@@ -15,6 +15,7 @@ from sqlalchemy import select
 from lib.db import async_session_factory
 from lib.db.models.task import PENDING_EVALUATIONS, Task
 from lib.project.asset_derivatives import DERIVATIVE_RESOURCE_TYPES, derivative_asset_type_for_resource
+from lib.project.asset_views import AssetViewTarget
 from server.services.admission.asset_sheet_batch import project_asset_sheet_units
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,7 @@ _RESTORABLE_RESOURCE_TYPES = frozenset(
         "reference_videos",
         "grids",
         *DERIVATIVE_RESOURCE_TYPES,
+        "character_views",
     }
 )
 
@@ -140,6 +142,23 @@ async def get_versions(
         resource_id: 资源 ID
     """
     return await read_resource_versions(project_name, resource_type, resource_id)
+
+
+def _view_id(owner: str, look: str, slot: str) -> str:
+    try:
+        return AssetViewTarget.from_resource("character_views", f"{owner}/{look}/{slot}").resource_id
+    except ValueError as exc:
+        raise BadRequestError("request_invalid") from exc
+
+
+@router.get("/projects/{project_name}/versions/character_views/{owner}/{look}/{slot}")
+async def get_view_versions(project_name: str, owner: str, look: str, slot: str):
+    return await read_resource_versions(project_name, "character_views", _view_id(owner, look, slot))
+
+
+@router.post("/projects/{project_name}/versions/character_views/{owner}/{look}/{slot}/restore/{version}")
+async def restore_view_version(project_name: str, owner: str, look: str, slot: str, version: int):
+    return await restore_resource_version(project_name, "character_views", _view_id(owner, look, slot), version)
 
 
 @router.get("/projects/{project_name}/versions/character-derivative/{owner_name}/{derivative_name}")
@@ -398,7 +417,17 @@ async def restore_resource_version(
             }
 
         targets = []
-        if derivative_type := derivative_asset_type_for_resource(resource_type):
+        if resource_type == "character_views":
+            view = AssetViewTarget.from_resource(resource_type, resource_id)
+            targets.append(
+                AssetTarget(
+                    "character",
+                    view.owner_key,
+                    "derivative_image" if view.derivative_key else "image",
+                    view.derivative_key,
+                )
+            )
+        elif derivative_type := derivative_asset_type_for_resource(resource_type):
             owner, derivative = split_derivative_artifact_id(resource_id)
             targets.append(AssetTarget(derivative_type, owner, "derivative_image", derivative))
         elif (asset_type := _RESOURCE_TO_ASSET_TYPE.get(resource_type)) is not None:

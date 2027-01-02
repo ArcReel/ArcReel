@@ -5,6 +5,7 @@ from typing import Any
 
 from lib.artifacts.generation_input import (
     asset_sheet_input,
+    asset_view_input,
     derivative_sheet_input,
     grid_references,
     project_input_observation,
@@ -30,6 +31,7 @@ from lib.project.asset_derivatives import (
     split_derivative_artifact_id,
 )
 from lib.project.asset_types import ASSET_SPECS, normalize_asset_bucket
+from lib.project.asset_views import VIEW_TASK_TYPES, AssetViewTarget
 from lib.project.project_manager import ProjectManager, get_project_manager
 from lib.project.resource_paths import resource_relative_path
 from lib.script.script_editor import resolve_items
@@ -40,6 +42,7 @@ from lib.speech.speech_composition import admit_script_unit
 _RESOURCES = {
     **{name: spec.bucket_key for name, spec in ASSET_SPECS.items()},
     **{derivative_task_type(t): derivative_resource_type(t) for t in DERIVATIVE_ASSET_TYPES},
+    **dict.fromkeys(VIEW_TASK_TYPES, "character_views"),
     "storyboard": "storyboards",
     "grid": "grids",
     "tts": "audio",
@@ -81,6 +84,12 @@ def request_input(
             projects.load_project(project_name),
             script,
             resource_id=resource_id,
+            observation=project_input_observation(path),
+        )
+    elif task_type in VIEW_TASK_TYPES:
+        image_input = asset_view_input(
+            projects.load_project(project_name),
+            target=AssetViewTarget.from_resource("character_views", resource_id),
             observation=project_input_observation(path),
         )
     elif task_type in ASSET_SPECS:

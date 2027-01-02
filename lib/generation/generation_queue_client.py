@@ -309,6 +309,8 @@ def _expected_resource_id_segments(task_type: str, extra_payload: Mapping[str, A
     指明；其余任务类型自身即资源类型。
     """
     resource = str((extra_payload or {}).get("resource_type") or "") if task_type == "image_edit" else task_type
+    if resource in ("character_view", "character_view_pack"):
+        return resource_id_segments("character_views")
     return _HIERARCHICAL_RESOURCE_ID_SEGMENTS.get(resource, 1)
 
 

@@ -40,6 +40,7 @@ from lib.generation.usage_events import record_batch, record_terminal_tasks
 from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
 from lib.project.asset_derivatives import DERIVATIVE_TASK_TYPES
 from lib.project.asset_types import ASSET_SPECS
+from lib.project.asset_views import VIEW_TASK_TYPES
 from lib.project.focus import WindowSource
 from lib.project.project_change_hints import current_origin
 from lib.project.project_manager import ProjectManager, get_project_manager
@@ -109,6 +110,8 @@ class TaskType(StrEnum):
     SCENE = "scene"
     PROP = "prop"
     PRODUCT = "product"
+    CHARACTER_VIEW = "character_view"
+    CHARACTER_VIEW_PACK = "character_view_pack"
     CHARACTER_DERIVATIVE = "character_derivative"
     SCENE_DERIVATIVE = "scene_derivative"
     IMAGE_EDIT = "image_edit"
@@ -133,6 +136,8 @@ DEDUPE_FACT_EXTRACTORS: Mapping[TaskType, DedupeFactExtractor] = {
     TaskType.PROP: _media_request_facts,
     TaskType.PRODUCT: _media_request_facts,
     TaskType.SCENE_DERIVATIVE: _media_request_facts,
+    TaskType.CHARACTER_VIEW: _media_request_facts,
+    TaskType.CHARACTER_VIEW_PACK: _media_request_facts,
     TaskType.CHARACTER_DERIVATIVE: _media_request_facts,
     TaskType.IMAGE_EDIT: _media_request_facts,
     TaskType.VOICE_SAMPLE: _media_request_facts,
@@ -426,7 +431,7 @@ def load_queued_task_project(
     pm = projects or get_project_manager()
     project = pm.load_project(project_name)
     options = (payload or {}).get("generation_options", {})
-    if resource_id and (task_type in ASSET_SPECS or task_type in DERIVATIVE_TASK_TYPES):
+    if resource_id and (task_type in ASSET_SPECS or task_type in DERIVATIVE_TASK_TYPES or task_type in VIEW_TASK_TYPES):
         from lib.generation.spec import asset_settings
 
         return request_settings(asset_settings(project, task_type, resource_id), options)
@@ -518,7 +523,7 @@ async def _derive_execution_model_for_enqueue(
     return resolved, settings
 
 
-I2I_ONLY_TASK_TYPES: frozenset[str] = frozenset({"image_edit", *DERIVATIVE_TASK_TYPES})
+I2I_ONLY_TASK_TYPES: frozenset[str] = frozenset({"image_edit", *DERIVATIVE_TASK_TYPES, *VIEW_TASK_TYPES})
 
 ACTIVE_TASK_STATUSES = ("queued", "running")
 TASK_WORKER_LEASE_TTL_SEC = 10.0

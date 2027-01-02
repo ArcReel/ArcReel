@@ -51,6 +51,7 @@ from lib.project.asset_derivatives import (
     split_derivative_artifact_id,
 )
 from lib.project.asset_types import ASSET_SPECS, asset_name_comparison_key, normalize_asset_name
+from lib.project.asset_views import VIEWS_FIELD, view_targets
 from lib.project.episode_asset_references import (
     EpisodeAssetReferenceIndex,
     build_episode_asset_reference_index,
@@ -600,6 +601,17 @@ def asset_sheet_statuses(
             if record:
                 diff = stale_basis_diff(resolver, unit.candidate.artifact_key, unit.resource_type, unit.name, record)
                 row.update(asdict(diff), description=diff.current_text)
+        if ASSET_SPECS[unit.asset_type].view_slots:
+            views = {}
+            for target in view_targets(unit.asset_type, owner, derivative):
+                path = target.entry(project).get(VIEWS_FIELD, {}).get(target.view_slot)
+                state = (
+                    observe_artifact_status(resolver=resolver, key=target.artifact_key, artifact_path=path)[0]
+                    if resolver
+                    else ArtifactStatus.BLOCKED
+                )
+                views[target.view_slot] = {"path": path, "status": (state or ArtifactStatus.MISSING).value}
+            row[VIEWS_FIELD] = views
         rows.append(row)
     return rows
 

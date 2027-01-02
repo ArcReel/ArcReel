@@ -15,7 +15,7 @@ from lib.generation.generation_queue import GenerationQueue
 from lib.project.project_manager import ProjectManager
 from lib.telemetry.client import telemetry
 from server.http.error_handlers import register_error_handlers
-from server.routers.assets import asset_sheets
+from server.routers.assets import asset_sheets, asset_views
 from server.routers.generation import storyboard_batches
 from server.routers.projects import versions as version_routes
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
@@ -49,6 +49,7 @@ async def sheet_client(
     register_error_handlers(app)
     override_auth(app)
     app.include_router(version_routes.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    app.include_router(asset_views.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     app.include_router(asset_sheets.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     app.include_router(storyboard_batches.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as http:
@@ -362,3 +363,42 @@ def test_keep_derivative_after_owner_sheet_changes(
     assert derivative()["status"] == "current"
     owner.unlink()
     assert not derivative().get("keep_token")
+
+
+async def test_view_preview_queue_and_busy_lock(sheet_client, sheet_projects):
+    from server.services.tasks.generation_context import ImageLaneRequest, resolve_generation_context
+    from tests.integration.server.derivative_sheet_support import solid_png_bytes
+
+    sheet_projects.add_character(PROJECT, "Alice", "hero")
+    base = "/api/v1/projects/demo/characters/Alice/views"
+    response = await sheet_client.post(base + "/generate-pack", json={})
+    assert response.status_code == 400, response.text
+    content = solid_png_bytes((22, 31, 42))
+    sheet_projects.install_asset_sheet_bytes("character", PROJECT, "Alice", "characters/Alice.png", content)
+    from lib.artifacts.artifact_activation import register_current_resource_artifact
+
+    register_current_resource_artifact(
+        sheet_projects.get_project_path(PROJECT), resource_type="characters", resource_id="Alice"
+    )
+    project = sheet_projects.load_project(PROJECT)
+    context = await resolve_generation_context(
+        PROJECT,
+        None,
+        project=project,
+        project_path=sheet_projects.get_project_path(PROJECT),
+        image=ImageLaneRequest(generation_type="i2i", asset=True),
+    )
+    assert context.image.resolution == "2K"
+    preview = await sheet_client.post(base + "/preview", json={"slots": ["back", "side"]})
+    assert preview.status_code == 200, preview.text
+    data = preview.json()
+    assert data["calls"] == 2
+    assert len(data["prompts"]) == 2
+    assert data["estimated_cost"]["CNY"] > 0
+    single = await sheet_client.post(base + "/preview?slot=side", json={})
+    assert single.json()["estimated_cost"]["CNY"] * 2 == pytest.approx(data["estimated_cost"]["CNY"])
+    submitted = await sheet_client.post(base + "/generate-pack", json={"slots": ["side", "back"]})
+    assert submitted.status_code == 200, submitted.text
+    assert submitted.json()["task_id"], submitted.text
+    busy = await sheet_client.post(base + "/side/upload", files={"file": ("side.png", content, "image/png")})
+    assert busy.status_code == 409, busy.text
