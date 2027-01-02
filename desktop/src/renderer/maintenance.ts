@@ -1,5 +1,42 @@
 import type { LocalStatusSnapshot } from "../shared/desktop-bridge";
 
+export const RETRY_COOLDOWN_MS = 2500;
+
+export function createRetryGate(
+  cooldownMs = RETRY_COOLDOWN_MS,
+  now: () => number = Date.now,
+) {
+  let pending = false;
+  let cooldownUntil = 0;
+  return {
+    begin(ts = now()) {
+      if (pending || ts < cooldownUntil) return false;
+      pending = true;
+      cooldownUntil = ts + cooldownMs;
+      return true;
+    },
+    settle() {
+      pending = false;
+    },
+    reset() {
+      pending = false;
+      cooldownUntil = 0;
+    },
+    remainingMs(ts = now()) {
+      return Math.max(0, cooldownUntil - ts);
+    },
+    disabled(ts = now()) {
+      return pending || ts < cooldownUntil;
+    },
+  };
+}
+
+export function retryButtonLabel(base: string, remainingMs: number) {
+  return remainingMs > 0
+    ? `${base} (${Math.ceil(remainingMs / 1000)}s)`
+    : base;
+}
+
 export function maintenance(state: LocalStatusSnapshot, zh: boolean) {
   const text = (cn: string, en: string) => (zh ? cn : en);
   const folder = state.failureCause === "data_dir";
@@ -16,6 +53,7 @@ export function maintenance(state: LocalStatusSnapshot, zh: boolean) {
     installer: [
       "missing_runtime",
       "missing_module",
+      "dll_load_failed",
       "blocked_spawn",
       "early_exit",
     ].includes(state.failureCause ?? ""),

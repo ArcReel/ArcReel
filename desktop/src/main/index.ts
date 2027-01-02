@@ -918,11 +918,18 @@ function registerIPC() {
     },
     "status",
   );
+  let retrying = false;
   handle(
     "retry",
     async () => {
       if (remote) return connect(remote);
-      if (machine.snapshot.state === "maintenance") await machine.retry();
+      if (retrying || machine.snapshot.state !== "maintenance") return;
+      retrying = true;
+      try {
+        await machine.retry();
+      } finally {
+        retrying = false;
+      }
     },
     "status",
   );

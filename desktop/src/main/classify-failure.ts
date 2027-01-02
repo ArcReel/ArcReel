@@ -5,6 +5,7 @@ type Cause =
   | "data_dir"
   | "provider_secret"
   | "missing_runtime"
+  | "dll_load_failed"
   | "missing_module"
   | "port_in_use"
   | "db_locked"
@@ -12,6 +13,41 @@ type Cause =
   | "migration_failed"
   | "stall_timeout"
   | "blocked_spawn";
+
+export type FailureDetail =
+  | "manifest_missing"
+  | "manifest_invalid"
+  | "python_missing"
+  | "entry_missing"
+  | "dll_access_denied"
+  | "dll_not_found"
+  | "dll_entrypoint_not_found"
+  | "dll_init_failed"
+  | "dll_blocked_av"
+  | "dll_bad_image"
+  | "dll_paging_file"
+  | "stdlib_missing"
+  | "app_module_missing"
+  | "module_missing"
+  | "import_symbol_error"
+  | "import_error"
+  | "ntstatus_dll_not_found"
+  | "ntstatus_dll_init_failed"
+  | "ntstatus_entrypoint_not_found"
+  | "ntstatus_access_denied"
+  | "ntstatus_access_violation"
+  | "python_init_error";
+
+const DLL_CONCLUSION = {
+  zh: "内置 Python 无法加载所需的动态库，可能被安全软件拦截或隔离。请检查安全软件的隔离记录并信任 ArcReel，再点击「重新启动」；如仍无法启动，请下载安装包重新安装。",
+  en: "The bundled Python runtime could not load a required library. Security software may have blocked or quarantined it. Check quarantine records, allow ArcReel, and click Restart, or reinstall it.",
+};
+
+const MODULE_CONCLUSION = {
+  zh: "内置 Python 无法加载所需模块。请下载安装包，退出 ArcReel 后重新安装。",
+  en: "The bundled Python runtime could not load a required module. Download the installer, quit ArcReel and reinstall it.",
+};
+
 const causes: [RegExp, Cause, Kind, string, string][] = [
   [
     /Data directory:|readonly database/i,
@@ -28,11 +64,18 @@ const causes: [RegExp, Cause, Kind, string, string][] = [
     "A conflicting model API key was found in the environment. Clear it and restart.",
   ],
   [
+    /\bDLL load failed\b/i,
+    "dll_load_failed",
+    "persistent",
+    DLL_CONCLUSION.zh,
+    DLL_CONCLUSION.en,
+  ],
+  [
     /^(?:ModuleNotFoundError|ImportError)\b|no module named/im,
     "missing_module",
     "persistent",
-    "内置 Python 无法加载所需模块。请下载安装包，退出 ArcReel 后重新安装。",
-    "The bundled Python runtime could not load a required module. Download the installer, quit ArcReel and reinstall it.",
+    MODULE_CONCLUSION.zh,
+    MODULE_CONCLUSION.en,
   ],
   [
     /missing runtime|invalid runtime|runtime-manifest/i,
@@ -99,27 +142,165 @@ const migrationCauses = [
   [/FileExistsError: 数据根布局迁移/, "data_layout_conflict"],
 ] as const;
 
+const dllDetails: ReadonlyArray<readonly [RegExp, FailureDetail]> = [
+  [
+    /\[WinError 225\]|virus|potentially unwanted|包含病毒|潜在垃圾软件/i,
+    "dll_blocked_av",
+  ],
+  [/\[WinError 5\]|access is denied|拒绝访问/i, "dll_access_denied"],
+  [
+    /\[WinError 126\]|specified module could not be found|找不到指定的模块/i,
+    "dll_not_found",
+  ],
+  [
+    /\[WinError 127\]|specified procedure could not be found|找不到指定的程序/i,
+    "dll_entrypoint_not_found",
+  ],
+  [
+    /\[WinError 1114\]|initialization routine failed|初始化例程失败/i,
+    "dll_init_failed",
+  ],
+  [
+    /\[WinError 193\]|not a valid Win32 application|不是有效的 Win32 应用程序/i,
+    "dll_bad_image",
+  ],
+  [
+    /\[WinError 1455\]|paging file is too small|页面文件太小/i,
+    "dll_paging_file",
+  ],
+];
+
+const ntstatusDetails: Readonly<Record<string, FailureDetail>> = {
+  "3221225781": "ntstatus_dll_not_found",
+  "-1073741515": "ntstatus_dll_not_found",
+  "3221225794": "ntstatus_dll_init_failed",
+  "-1073741502": "ntstatus_dll_init_failed",
+  "3221225785": "ntstatus_entrypoint_not_found",
+  "-1073741511": "ntstatus_entrypoint_not_found",
+  "3221225506": "ntstatus_access_denied",
+  "-1073741790": "ntstatus_access_denied",
+  "3221225477": "ntstatus_access_violation",
+  "-1073741819": "ntstatus_access_violation",
+};
+
+const BOOT_STDLIB_MODULES = new Set([
+  "encodings",
+  "codecs",
+  "io",
+  "os",
+  "sys",
+  "site",
+  "importlib",
+  "argparse",
+  "asyncio",
+  "json",
+  "re",
+  "signal",
+  "socket",
+  "threading",
+  "collections",
+  "contextlib",
+  "pathlib",
+  "typing",
+  "ctypes",
+]);
+
+function lastImportLine(message: string): string | undefined {
+  let last: string | undefined;
+  for (const match of message.matchAll(/^(?:ModuleNotFoundError|ImportError):(.*)$/gm))
+    last = match[0];
+  return last;
+}
+
+function classifyDllDetail(line: string): FailureDetail | undefined {
+  return dllDetails.find(([pattern]) => pattern.test(line))?.[1];
+}
+
+function classifyModuleDetail(line: string): FailureDetail | undefined {
+  const named = line.match(/no module named ['"]?([A-Za-z0-9_.]+)/i);
+  if (named) {
+    const top = named[1].split(".")[0];
+    if (BOOT_STDLIB_MODULES.has(top)) return "stdlib_missing";
+    if (top === "server" || top === "lib") return "app_module_missing";
+    return "module_missing";
+  }
+  if (/cannot import name\b/i.test(line)) return "import_symbol_error";
+  if (/^ImportError\b/i.test(line)) return "import_error";
+  return undefined;
+}
+
+function classifyImportLine(line: string) {
+  if (/\bDLL load failed\b/i.test(line)) {
+    return {
+      cause: "dll_load_failed" as const,
+      detail: classifyDllDetail(line),
+      kind: "persistent" as const,
+      errno: undefined,
+      op: undefined,
+      retry: false,
+      conclusion: DLL_CONCLUSION,
+    };
+  }
+  return {
+    cause: "missing_module" as const,
+    detail: classifyModuleDetail(line),
+    kind: "persistent" as const,
+    errno: undefined,
+    op: undefined,
+    retry: false,
+    conclusion: MODULE_CONCLUSION,
+  };
+}
+
+function classifyEarlyExitDetail(message: string): FailureDetail | undefined {
+  const code = message.match(/^Sidecar exited \((-?\d+)\)/)?.[1];
+  if (code && ntstatusDetails[code]) return ntstatusDetails[code];
+  if (/^Fatal Python error:/m.test(message)) return "python_init_error";
+  return undefined;
+}
+
+function classifyRuntimeDetail(
+  message: string,
+  errno?: string,
+): FailureDetail | undefined {
+  if (/Invalid runtime/i.test(message)) return "manifest_invalid";
+  if (errno && errno !== "ENOENT") return undefined;
+  if (/Missing runtime python:/i.test(message)) return "python_missing";
+  if (/Missing runtime entry:/i.test(message)) return "entry_missing";
+  if (/runtime-manifest\.json/i.test(message)) return "manifest_missing";
+  return undefined;
+}
+
 export function classifyFailure(
   message: string,
   exitedBeforeBoot = false,
   stage?: BootStage,
 ) {
+  const importLine = lastImportLine(message);
   if (exitedBeforeBoot) {
-    const exception = message.match(/^(ModuleNotFoundError|ImportError):/m);
-    if (!exception)
+    if (!importLine)
       return {
         cause: "early_exit" as const,
+        detail: classifyEarlyExitDetail(message),
         kind: "unknown" as const,
+        errno: undefined,
+        op: undefined,
         retry: false,
         conclusion: {
           zh: "内置 Python 在本地服务启动前退出。请点击「重新启动」。若问题持续，请复制诊断信息并重新安装 ArcReel。",
           en: "The bundled Python runtime exited before local services started. Click Restart. If this keeps happening, copy diagnostics and reinstall ArcReel.",
         },
       };
-    message = exception[1];
+    return classifyImportLine(importLine);
   }
+  const matchSource = importLine ?? message;
   const [, cause, kind, zh, en] = causes.find(([pattern]) =>
-    pattern.test(message),
+    pattern.test(
+      pattern.source.includes("DLL load failed") ||
+        pattern.source.includes("ModuleNotFoundError")
+        ? matchSource
+        : message,
+    ),
   ) ?? [
     null,
     "unknown" as const,
@@ -145,8 +326,17 @@ export function classifyFailure(
       ? (migrationCauses.find(([pattern]) => pattern.test(message))?.[1] ??
         (cause === "unknown" ? "migration_failed" : cause))
       : cause;
+  const detail =
+    migrationCause === "dll_load_failed"
+      ? classifyDllDetail(matchSource)
+      : migrationCause === "missing_module"
+        ? classifyModuleDetail(matchSource)
+        : migrationCause === "missing_runtime"
+          ? classifyRuntimeDetail(message, errno)
+          : undefined;
   return {
     cause: migrationCause,
+    detail,
     kind,
     errno,
     op,

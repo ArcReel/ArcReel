@@ -156,10 +156,11 @@ it.each([true, false])(
     }
   },
 );
-it("downloads silently, publishes progress and gates restart", async () => {
+it("downloads silently, publishes progress, shows installer UI on restart and guards re-entry", async () => {
   const driver = Object.assign(new EventEmitter(), {
     autoDownload: false,
     autoInstallOnAppQuit: true,
+    autoRunAppAfterInstall: false,
     quitAndInstall: vi.fn(),
     checkForUpdates: vi.fn(),
   });
@@ -167,6 +168,7 @@ it("downloads silently, publishes progress and gates restart", async () => {
   const update = new DesktopUpdater(publish, driver as unknown as AppUpdater);
   expect(driver.autoDownload).toBe(true);
   expect(driver.autoInstallOnAppQuit).toBe(false);
+  expect(driver.autoRunAppAfterInstall).toBe(true);
   await update.check();
   expect(driver.checkForUpdates).toHaveBeenCalled();
   driver.emit("update-available", { version: "2", releaseNotes: "Notes" });
@@ -187,12 +189,16 @@ it("downloads silently, publishes progress and gates restart", async () => {
   expect(stop).not.toHaveBeenCalled();
   expect(driver.quitAndInstall).not.toHaveBeenCalled();
   const restart = update.restart(false, stop);
+  const duplicate = update.restart(false, stop);
   expect(stop).toHaveBeenCalledOnce();
   expect(driver.quitAndInstall).not.toHaveBeenCalled();
   shutdown.resolve();
-  expect(await restart).toEqual({ blockedByActiveTasks: false });
+  expect(await Promise.all([restart, duplicate])).toEqual([
+    { blockedByActiveTasks: false },
+    { blockedByActiveTasks: false },
+  ]);
   expect(driver.quitAndInstall).toHaveBeenCalledOnce();
-  expect(driver.quitAndInstall).toHaveBeenCalledWith(true, true);
+  expect(driver.quitAndInstall).toHaveBeenCalledWith(false, true);
   expect(new DesktopUpdater(vi.fn()).state.status).toBe("unavailable");
   expect(new DesktopUpdater(vi.fn(), undefined, "ready").state.status).toBe(
     "ready",

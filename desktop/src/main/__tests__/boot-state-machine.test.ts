@@ -56,23 +56,31 @@ it.each([
   expect(machine.snapshot.state).toBe("maintenance");
 });
 it.each([
-  [undefined, "Sidecar exited (3221225781)", "early_exit"],
+  [undefined, "Sidecar exited (3221225781)", "early_exit", "ntstatus_dll_not_found"],
   [
     undefined,
     "Sidecar exited (1)\nModuleNotFoundError: No module named 'encodings'",
     "missing_module",
+    "stdlib_missing",
   ],
-  [undefined, "Sidecar exited (1)\nC:\\API_KEY\\runtime", "early_exit"],
-  ["boot", "Sidecar exited (1)", "unknown"],
+  [
+    undefined,
+    "Sidecar exited (1)\nImportError: DLL load failed while importing _ssl: Access is denied.",
+    "dll_load_failed",
+    "dll_access_denied",
+  ],
+  [undefined, "Sidecar exited (1)\nC:\\API_KEY\\runtime", "early_exit", undefined],
+  ["boot", "Sidecar exited (1)", "unknown", undefined],
   [
     "boot",
     "Sidecar exited (1)\nTraceback (most recent call last):\nImportError: DLL load failed",
-    "missing_module",
+    "dll_load_failed",
+    undefined,
   ],
-  ["ready", "Sidecar exited (1)", "unknown"],
+  ["ready", "Sidecar exited (1)", "unknown", undefined],
 ] as const)(
   "classifies an exit after %s with %s",
-  async (stage, message, cause) => {
+  async (stage, message, cause, detail) => {
     const { machine, events } = setup();
     await machine.start();
     if (stage === "boot") events[0]({ stage });
@@ -83,6 +91,7 @@ it.each([
     expect(machine.snapshot).toMatchObject({
       state: "maintenance",
       failureCause: cause,
+      failureDetail: detail,
       failedStage: stage ?? "spawning",
     });
   },

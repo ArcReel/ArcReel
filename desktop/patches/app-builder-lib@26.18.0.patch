@@ -1,18 +1,102 @@
 diff --git a/templates/nsis/include/extractAppPackage.nsh b/templates/nsis/include/extractAppPackage.nsh
-index f5470bf52e923dc47266cea4684c76ef78ced451..1b9812e33beb7aac1dae6dcca6476db29931dee8 100644
+index f5470bf..cdeb721 100644
 --- a/templates/nsis/include/extractAppPackage.nsh
 +++ b/templates/nsis/include/extractAppPackage.nsh
-@@ -98,5 +98,12 @@
+@@ -91,23 +91,66 @@
+ 
+ !macro extractUsing7za FILE
+   Push $OUTDIR
+-  CreateDirectory "$PLUGINSDIR\7z-out"
++  RMDir /r "$OUTDIR\_s"
++  RMDir /r "$OUTDIR\_old_r"
++  Delete "$OUTDIR\_app.tmp"
++  CreateDirectory "$OUTDIR\_s"
+   ClearErrors
+-  SetOutPath "$PLUGINSDIR\7z-out"
++  SetOutPath "$OUTDIR\_s"
+   Nsis7z::Extract "${FILE}"
    Pop $R0
    SetOutPath $R0
--
+ 
++  # Hold the executable off its final path until runtime and Electron files are in place.
++  StrCpy $R1 0
++  StageExe7za:
++    ${if} ${FileExists} "$OUTDIR\_s\${APP_EXECUTABLE_FILENAME}"
++      ClearErrors
++      Rename "$OUTDIR\_s\${APP_EXECUTABLE_FILENAME}" "$OUTDIR\_app.tmp"
++      ${if} ${errors}
++        IntOp $R1 $R1 + 1
++        ${if} $R1 < 5
++          Sleep 200
++          Goto StageExe7za
++        ${endif}
++        Goto AbortExtract7za
++      ${endif}
++    ${endif}
 +
-+  # Keep the copy fallback for other volumes and existing installations.
-+  ${if} $installMode == "CurrentUser"
-+    IfFileExists "$OUTDIR\resources" +3
-+    Rename "$PLUGINSDIR\7z-out\resources" "$OUTDIR\resources"
++  # Stage on the target volume so directory moves stay atomic across volumes and install modes.
++  ${if} ${FileExists} "$OUTDIR\resources\*.*"
++    Rename "$OUTDIR\resources" "$OUTDIR\_old_r"
++    ClearErrors
++  ${endif}
++  ${ifNot} ${FileExists} "$OUTDIR\resources\*.*"
++    Rename "$OUTDIR\_s\resources" "$OUTDIR\resources"
++    ClearErrors
++  ${endif}
++  ${ifNot} ${FileExists} "$OUTDIR\locales\*.*"
++    Rename "$OUTDIR\_s\locales" "$OUTDIR\locales"
 +    ClearErrors
 +  ${endif}
 +
    # Retry counter
    StrCpy $R1 0
+ 
+   LoopExtract7za:
+     IntOp $R1 $R1 + 1
+ 
+-    # Attempt to copy files in atomic way
+-    CopyFiles /SILENT "$PLUGINSDIR\7z-out\*" $OUTDIR
+-    IfErrors 0 DoneExtract7za
++    # Copy remaining top-level files, then publish the executable last.
++    ClearErrors
++    CopyFiles /SILENT "$OUTDIR\_s\*" $OUTDIR
++    IfErrors Extract7zaError
++
++    ${if} ${FileExists} "$OUTDIR\_app.tmp"
++      Delete "$OUTDIR\${APP_EXECUTABLE_FILENAME}"
++      ClearErrors
++      Rename "$OUTDIR\_app.tmp" "$OUTDIR\${APP_EXECUTABLE_FILENAME}"
++      IfErrors Extract7zaError
++    ${endif}
++    Goto DoneExtract7za
+ 
++  Extract7zaError:
+     DetailPrint `Can't modify "${PRODUCT_NAME}"'s files.`
+     ${if} $R1 < 5
+       # Try copying a few times before asking for a user action.
+@@ -122,12 +165,17 @@
+ 
+     # Clear the temporary folder first to make sure we don't use twice as
+     # much disk space.
+-    RMDir /r "$PLUGINSDIR\7z-out"
++    RMDir /r "$OUTDIR\_s"
++    RMDir /r "$OUTDIR\_old_r"
++    Delete "$OUTDIR\_app.tmp"
+ 
+     Nsis7z::Extract "${FILE}"
+     Goto DoneExtract7za
+ 
+   AbortExtract7za:
++    RMDir /r "$OUTDIR\_s"
++    RMDir /r "$OUTDIR\_old_r"
++    Delete "$OUTDIR\_app.tmp"
+     Quit
+ 
+   RetryExtract7za:
+@@ -135,4 +183,6 @@
+     Goto LoopExtract7za
+ 
+   DoneExtract7za:
++    RMDir /r "$OUTDIR\_s"
++    RMDir /r "$OUTDIR\_old_r"
+ !macroend

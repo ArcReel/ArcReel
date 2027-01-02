@@ -79,6 +79,7 @@ export class BootStateMachine {
         const { failure, message } = action;
         return this.publish("maintenance", {
           failureCause: failure.cause,
+          failureDetail: failure.detail,
           failureErrno: failure.errno,
           failureOp: failure.op,
           failedStage,

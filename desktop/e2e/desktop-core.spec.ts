@@ -282,6 +282,18 @@ test("opens the official installer page outside the app when runtime files are m
     )
     .toBe("https://github.com/ArcReel/ArcReel/releases/latest");
   await expect(page.locator("#retry")).toBeEnabled();
+  expect(
+    await page.evaluate(() => window.__arcreelDesktopInternal.getBootState()),
+  ).toMatchObject({
+    state: "maintenance",
+    failureCause: "missing_runtime",
+    failureDetail: "manifest_missing",
+  });
+  await page.locator("#retry").click();
+  await expect(page.locator("#retry")).toBeDisabled();
+  await expect(page.locator("#retry")).toHaveText(/\(\d+s\)/);
+  await expect(page.locator("#retry")).toBeEnabled({ timeout: 5000 });
+  await expect(page.locator("#retry")).toHaveText(/^(重新启动|Restart)$/);
 });
 test("diagnose invalid data folder and recover on retry", async () => {
   writeFileSync(data(), "unwritable");

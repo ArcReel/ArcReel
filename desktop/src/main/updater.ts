@@ -25,6 +25,7 @@ export class DesktopUpdater {
     }
     driver.autoDownload = true;
     driver.autoInstallOnAppQuit = false;
+    driver.autoRunAppAfterInstall = true;
     driver.on("checking-for-update", () => this.set({ status: "checking" }));
     driver.on("update-not-available", () => this.set({ status: "idle" }));
     for (const event of ["update-available", "update-downloaded"] as const) {
@@ -73,11 +74,19 @@ export class DesktopUpdater {
       this.fail(error);
     }
   }
+  private installing = false;
   async restart(busy: boolean, stop: () => Promise<void>) {
-    if (!busy && this.driver && this.state.status === "ready") {
+    if (busy) return { blockedByActiveTasks: true };
+    if (this.installing || !this.driver || this.state.status !== "ready")
+      return { blockedByActiveTasks: false };
+    this.installing = true;
+    try {
       await stop();
-      this.driver.quitAndInstall(true, true);
+      this.driver.quitAndInstall(false, true);
+    } catch (error) {
+      this.installing = false;
+      throw error;
     }
-    return { blockedByActiveTasks: busy };
+    return { blockedByActiveTasks: false };
   }
 }

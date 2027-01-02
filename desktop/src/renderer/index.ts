@@ -1,4 +1,8 @@
-import { maintenance } from "./maintenance";
+import {
+  createRetryGate,
+  maintenance,
+  retryButtonLabel,
+} from "./maintenance";
 import {
   probeErrors,
   type StatusBridge,
@@ -29,12 +33,40 @@ function expandDetails(open: boolean) {
   el("#technical").hidden = !open;
 }
 el("#details").onclick = () => expandDetails(!!el("#technical").hidden);
-el("#retry").textContent = text("重新启动", "Restart");
+const retryLabel = text("重新启动", "Restart");
+const retryButton = document.querySelector<HTMLButtonElement>("#retry")!;
+const retryGate = createRetryGate();
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+function clearRetryTimer() {
+  if (retryTimer !== undefined) {
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+  }
+}
+function syncRetryButton() {
+  clearRetryTimer();
+  const remaining = retryGate.remainingMs();
+  retryButton.disabled = retryGate.disabled();
+  retryButton.textContent = retryButtonLabel(retryLabel, remaining);
+  if (remaining > 0) {
+    retryTimer = setTimeout(syncRetryButton, Math.min(250, remaining));
+  }
+}
+retryButton.textContent = retryLabel;
 el("#installer").textContent = text("下载安装包", "Download Installer");
 el("#logs").textContent = text("打开日志目录", "Open Logs");
 const copy = text("复制诊断信息", "Copy Diagnostics");
 el("#copy").textContent = copy;
-el("#retry").onclick = () => api.retry();
+retryButton.onclick = async () => {
+  if (!retryGate.begin()) return;
+  syncRetryButton();
+  try {
+    await api.retry();
+  } catch {
+    retryGate.settle();
+    syncRetryButton();
+  }
+};
 el("#logs").onclick = () => api.openLogsDir();
 el("#copy").onclick = async () => {
   await api.copyDiagnostics();
@@ -62,6 +94,7 @@ async function recover(action: "choose" | "reset") {
     );
   } finally {
     buttons.forEach((button) => (button.disabled = false));
+    syncRetryButton();
   }
 }
 el("#choose-folder").onclick = () => recover("choose");
@@ -133,7 +166,13 @@ function render(state: StatusSnapshot) {
     state.state === "retrying"
       ? text("正在重新启动本地服务", "Restarting local services")
       : stages[state.stage ?? "boot"];
-  if (!failed) return;
+  if (!failed) {
+    clearRetryTimer();
+    if (state.state === "ready") retryGate.reset();
+    return;
+  }
+  retryGate.settle();
+  syncRetryButton();
   const info = maintenance(state, zh);
   el("#failure-title").textContent = info.title;
   el("#reason").textContent = info.reason;

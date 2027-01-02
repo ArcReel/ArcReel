@@ -17,9 +17,15 @@ export function locateRuntime(
   const root = resolve(override || join(resources, "runtime"));
   const manifest = join(root, "runtime-manifest.json");
   if (override || packaged || existsSync(manifest)) {
-    const { target } = JSON.parse(readFileSync(manifest, "utf8"));
+    const raw = readFileSync(manifest, "utf8");
+    let target: unknown;
+    try {
+      target = JSON.parse(raw)?.target;
+    } catch (error) {
+      throw Error("Invalid runtime-manifest.json: " + String(error));
+    }
     if (target !== process.platform + "-" + process.arch)
-      throw Error("Invalid runtime target: " + target);
+      throw Error("Invalid runtime target: " + String(target));
     const cwd = join(root, "backend");
     return {
       cwd,
