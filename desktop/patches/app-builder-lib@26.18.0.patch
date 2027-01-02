@@ -1,8 +1,8 @@
 diff --git a/templates/nsis/include/extractAppPackage.nsh b/templates/nsis/include/extractAppPackage.nsh
-index f5470bf..7c19131 100644
+index f5470bf..cdeb721 100644
 --- a/templates/nsis/include/extractAppPackage.nsh
 +++ b/templates/nsis/include/extractAppPackage.nsh
-@@ -91,23 +91,54 @@
+@@ -91,23 +91,66 @@
  
  !macro extractUsing7za FILE
    Push $OUTDIR
@@ -19,8 +19,20 @@ index f5470bf..7c19131 100644
    SetOutPath $R0
  
 +  # Hold the executable off its final path until runtime and Electron files are in place.
-+  Rename "$OUTDIR\_s\${APP_EXECUTABLE_FILENAME}" "$OUTDIR\_app.tmp"
-+  ClearErrors
++  StrCpy $R1 0
++  StageExe7za:
++    ${if} ${FileExists} "$OUTDIR\_s\${APP_EXECUTABLE_FILENAME}"
++      ClearErrors
++      Rename "$OUTDIR\_s\${APP_EXECUTABLE_FILENAME}" "$OUTDIR\_app.tmp"
++      ${if} ${errors}
++        IntOp $R1 $R1 + 1
++        ${if} $R1 < 5
++          Sleep 200
++          Goto StageExe7za
++        ${endif}
++        Goto AbortExtract7za
++      ${endif}
++    ${endif}
 +
 +  # Stage on the target volume so directory moves stay atomic across volumes and install modes.
 +  ${if} ${FileExists} "$OUTDIR\resources\*.*"
@@ -62,7 +74,7 @@ index f5470bf..7c19131 100644
      DetailPrint `Can't modify "${PRODUCT_NAME}"'s files.`
      ${if} $R1 < 5
        # Try copying a few times before asking for a user action.
-@@ -122,12 +153,17 @@
+@@ -122,12 +165,17 @@
  
      # Clear the temporary folder first to make sure we don't use twice as
      # much disk space.
@@ -81,7 +93,7 @@ index f5470bf..7c19131 100644
      Quit
  
    RetryExtract7za:
-@@ -135,4 +171,6 @@
+@@ -135,4 +183,6 @@
      Goto LoopExtract7za
  
    DoneExtract7za:

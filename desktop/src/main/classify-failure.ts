@@ -28,7 +28,7 @@ export type FailureDetail =
   | "dll_paging_file"
   | "stdlib_missing"
   | "app_module_missing"
-  | "third_party_missing"
+  | "module_missing"
   | "import_symbol_error"
   | "import_error"
   | "ntstatus_dll_not_found"
@@ -183,7 +183,7 @@ const ntstatusDetails: Readonly<Record<string, FailureDetail>> = {
   "-1073741819": "ntstatus_access_violation",
 };
 
-const CORE_STDLIB_MODULES = new Set([
+const BOOT_STDLIB_MODULES = new Set([
   "encodings",
   "codecs",
   "io",
@@ -191,7 +191,26 @@ const CORE_STDLIB_MODULES = new Set([
   "sys",
   "site",
   "importlib",
+  "argparse",
+  "asyncio",
+  "json",
+  "re",
+  "signal",
+  "socket",
+  "threading",
+  "collections",
+  "contextlib",
+  "pathlib",
+  "typing",
+  "ctypes",
 ]);
+
+function lastImportLine(message: string): string | undefined {
+  let last: string | undefined;
+  for (const match of message.matchAll(/^(?:ModuleNotFoundError|ImportError):(.*)$/gm))
+    last = match[0];
+  return last;
+}
 
 function classifyDllDetail(line: string): FailureDetail | undefined {
   return dllDetails.find(([pattern]) => pattern.test(line))?.[1];
@@ -201,9 +220,9 @@ function classifyModuleDetail(line: string): FailureDetail | undefined {
   const named = line.match(/no module named ['"]?([A-Za-z0-9_.]+)/i);
   if (named) {
     const top = named[1].split(".")[0];
-    if (CORE_STDLIB_MODULES.has(top)) return "stdlib_missing";
+    if (BOOT_STDLIB_MODULES.has(top)) return "stdlib_missing";
     if (top === "server" || top === "lib") return "app_module_missing";
-    return "third_party_missing";
+    return "module_missing";
   }
   if (/cannot import name\b/i.test(line)) return "import_symbol_error";
   if (/^ImportError\b/i.test(line)) return "import_error";
@@ -240,10 +259,14 @@ function classifyEarlyExitDetail(message: string): FailureDetail | undefined {
   return undefined;
 }
 
-function classifyRuntimeDetail(message: string): FailureDetail | undefined {
+function classifyRuntimeDetail(
+  message: string,
+  errno?: string,
+): FailureDetail | undefined {
+  if (/Invalid runtime/i.test(message)) return "manifest_invalid";
+  if (errno && errno !== "ENOENT") return undefined;
   if (/Missing runtime python:/i.test(message)) return "python_missing";
   if (/Missing runtime entry:/i.test(message)) return "entry_missing";
-  if (/Invalid runtime/i.test(message)) return "manifest_invalid";
   if (/runtime-manifest\.json/i.test(message)) return "manifest_missing";
   return undefined;
 }
@@ -253,9 +276,9 @@ export function classifyFailure(
   exitedBeforeBoot = false,
   stage?: BootStage,
 ) {
+  const importLine = lastImportLine(message);
   if (exitedBeforeBoot) {
-    const exception = message.match(/^(ModuleNotFoundError|ImportError):(.*)$/m);
-    if (!exception)
+    if (!importLine)
       return {
         cause: "early_exit" as const,
         detail: classifyEarlyExitDetail(message),
@@ -268,10 +291,16 @@ export function classifyFailure(
           en: "The bundled Python runtime exited before local services started. Click Restart. If this keeps happening, copy diagnostics and reinstall ArcReel.",
         },
       };
-    return classifyImportLine(exception[0]);
+    return classifyImportLine(importLine);
   }
+  const matchSource = importLine ?? message;
   const [, cause, kind, zh, en] = causes.find(([pattern]) =>
-    pattern.test(message),
+    pattern.test(
+      pattern.source.includes("DLL load failed") ||
+        pattern.source.includes("ModuleNotFoundError")
+        ? matchSource
+        : message,
+    ),
   ) ?? [
     null,
     "unknown" as const,
@@ -297,15 +326,13 @@ export function classifyFailure(
       ? (migrationCauses.find(([pattern]) => pattern.test(message))?.[1] ??
         (cause === "unknown" ? "migration_failed" : cause))
       : cause;
-  const importLine =
-    message.match(/^(ModuleNotFoundError|ImportError):(.*)$/m)?.[0] ?? message;
   const detail =
     migrationCause === "dll_load_failed"
-      ? classifyDllDetail(importLine)
+      ? classifyDllDetail(matchSource)
       : migrationCause === "missing_module"
-        ? classifyModuleDetail(importLine)
+        ? classifyModuleDetail(matchSource)
         : migrationCause === "missing_runtime"
-          ? classifyRuntimeDetail(message)
+          ? classifyRuntimeDetail(message, errno)
           : undefined;
   return {
     cause: migrationCause,

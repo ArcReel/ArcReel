@@ -94,6 +94,7 @@ async function recover(action: "choose" | "reset") {
     );
   } finally {
     buttons.forEach((button) => (button.disabled = false));
+    syncRetryButton();
   }
 }
 el("#choose-folder").onclick = () => recover("choose");

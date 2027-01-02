@@ -114,10 +114,17 @@ it.each([
     "missing_module",
     undefined,
     undefined,
-    "third_party_missing",
+    "module_missing",
   ],
   [
     "ModuleNotFoundError: No module named 'encodings'",
+    "missing_module",
+    undefined,
+    undefined,
+    "stdlib_missing",
+  ],
+  [
+    "ModuleNotFoundError: No module named 'asyncio'",
     "missing_module",
     undefined,
     undefined,
@@ -164,6 +171,13 @@ it.each([
     "ENOENT",
     "stat",
     "python_missing",
+  ],
+  [
+    "Missing runtime python: Error: EACCES: permission denied, stat '/private/python.exe'",
+    "missing_runtime",
+    "EACCES",
+    "stat",
+    undefined,
   ],
   [
     "Missing runtime entry: Error: ENOENT: no such file, stat '/private/desktop_entry.py'",
@@ -241,6 +255,16 @@ it.each([
   ],
   ["Sidecar exited (3221225781)", "early_exit", "ntstatus_dll_not_found"],
   ["Sidecar exited (3221225506)", "early_exit", "ntstatus_access_denied"],
+  [
+    "Sidecar exited (1)\nImportError: DLL load failed while importing _ssl: Access is denied.\nDuring handling of the above exception, another exception occurred:\nModuleNotFoundError: No module named 'uvicorn'",
+    "missing_module",
+    "module_missing",
+  ],
+  [
+    "Sidecar exited (1)\nModuleNotFoundError: No module named 'uvicorn'\nDuring handling of the above exception, another exception occurred:\nImportError: DLL load failed while importing _ssl: Access is denied.",
+    "dll_load_failed",
+    "dll_access_denied",
+  ],
   ["Sidecar exited (1)\nC:\\Users\\alice\\API_KEY\\runtime", "early_exit", undefined],
 ] as const)(
   "classifies pre-boot exit without leaking paths or matching traceback text: %s",
@@ -250,3 +274,18 @@ it.each([
     expect(JSON.stringify(result)).not.toMatch(/alice|API_KEY|_ssl|encodings/);
   },
 );
+
+it("uses the final chained import exception consistently for both cause and detail", () => {
+  const dllThenModule =
+    "Sidecar exited (1)\nImportError: DLL load failed while importing _ssl: Access is denied.\nDuring handling of the above exception, another exception occurred:\nModuleNotFoundError: No module named 'uvicorn'";
+  expect(classifyFailure(dllThenModule, false, "boot")).toMatchObject({
+    cause: "missing_module",
+    detail: "module_missing",
+  });
+  const moduleThenDll =
+    "Sidecar exited (1)\nModuleNotFoundError: No module named 'uvicorn'\nDuring handling of the above exception, another exception occurred:\nImportError: DLL load failed while importing _ssl: Access is denied.";
+  expect(classifyFailure(moduleThenDll, false, "boot")).toMatchObject({
+    cause: "dll_load_failed",
+    detail: "dll_access_denied",
+  });
+});
