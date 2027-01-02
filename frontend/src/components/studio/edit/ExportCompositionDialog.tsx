@@ -227,6 +227,7 @@ function RenderPanel({
     refresh,
   );
   const { artifact, submitting, requesting } = state;
+  const submissionMessage = state.conflict ?? state.submitError;
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
 
@@ -445,11 +446,11 @@ function RenderPanel({
           {!boards && gaps?.(narration === "with_narration")}
           {otherTask ? (
             <p role="status" className="text-sm text-warn">{t("export_other_revision_running")}</p>
-          ) : !requesting && !state.submitError && (
+          ) : !requesting && !submissionMessage && (
             <TaskProgress kind={kind} submitting={submitting}
               task={state.task?.status === "succeeded" && !downloadIsPrimary ? null : state.task} />
           )}
-          {state.submitError && <ErrorLine text={t("edit_render_submit_failed", { message: state.submitError })} />}
+          {submissionMessage && <ErrorLine text={t("edit_render_submit_failed", { message: submissionMessage })} />}
           {installed && desktop && <RevealFile desktop={desktop} path={installed} />}
           {downloadError !== null && <ErrorLine text={t("edit_render_download_failed", { message: downloadError })} />}
         </div>

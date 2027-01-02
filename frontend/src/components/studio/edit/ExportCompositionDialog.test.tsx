@@ -13,6 +13,7 @@ import { createDeferred } from "@/test/deferred";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { EpisodeScript, FinalCutStatus, JianyingDraftStatus, TaskItem } from "@/types";
+import { useRenderArtifact } from "./render/useRenderArtifact";
 import { ExportCompositionDialog } from "./ExportCompositionDialog";
 
 function finalCut(overrides: Partial<FinalCutStatus> = {}): FinalCutStatus {
@@ -175,7 +176,8 @@ describe("ExportCompositionDialog", () => {
         },
       }] },
     });
-    const getTask = vi.spyOn(API, "getTask").mockResolvedValue(task("running", { task_id: "original" }));
+    const poll = createDeferred<TaskItem>();
+    const getTask = vi.spyOn(API, "getTask").mockReturnValue(poll.promise);
 
     renderDialog();
     const button = await screen.findByRole("button", { name: "渲染成片" });
@@ -186,6 +188,31 @@ describe("ExportCompositionDialog", () => {
     expect(screen.queryByText("正在渲染成片…")).not.toBeInTheDocument();
     expect(button).toBeDisabled();
     expect(submit).toHaveBeenCalledTimes(1);
+
+    await act(async () => poll.resolve(task("succeeded", { task_id: "original" })));
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(screen.queryByText(/无法提交：已有其他任务/)).not.toBeInTheDocument();
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  it("轮询失败后刷新继续跟踪，旧任务列表不能重新占用已结束的产物", async () => {
+    const running = task("running");
+    const status = vi.spyOn(API, "getFinalCutStatus").mockResolvedValue(finalCut());
+    vi.mocked(API.listTasks).mockResolvedValue({ items: [running], total: 1, page: 1, page_size: 1 });
+    const poll = vi.spyOn(API, "getTask").mockRejectedValueOnce(new Error("断线"))
+      .mockResolvedValue(task("succeeded"));
+    const { result, rerender } = renderHook((refresh) => useRenderArtifact(
+      "demo", "tl-1", "final_cut", "without_narration", "burned_subtitles", 1, refresh,
+    ), { initialProps: 0 });
+    await waitFor(() => expect(result.current.loadError).toBe("断线"));
+    expect(result.current.submitting).toBe(true);
+    status.mockResolvedValue(finalCut({ status: "current", version: 2 }));
+    rerender(1);
+    await waitFor(() => expect(result.current.task?.status).toBe("succeeded"));
+    rerender(2);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current).toMatchObject({ submitting: false, loadError: null, artifact: { version: 2 } });
+    expect(poll).toHaveBeenCalledTimes(2);
   });
 
   it("提交被入队前检查拒绝时显示原因", async () => {
