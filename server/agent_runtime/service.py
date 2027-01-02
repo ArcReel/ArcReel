@@ -40,6 +40,7 @@ from server.agent_runtime.driver import (
     ApprovalResolution,
     DriverRegistry,
     EngineAccountMismatchError,
+    SkillReference,
 )
 from server.agent_runtime.event_log import (
     EventLogService,
@@ -149,6 +150,7 @@ class AssistantService:
             data_root=self.data_root,
             event_log_store=self.event_log_store,
             drivers=drivers,
+            skill_lookup=self._fresh_skills,
         )
         self.event_log = EventLogService(self.event_log_store)
         self.session_branch = SessionBranchService(
@@ -609,9 +611,13 @@ class AssistantService:
 
     @staticmethod
     def _build_user_log_entry(
-        content: str | list[dict[str, Any]], batch: AttachmentBatch | None = None
+        content: str | list[dict[str, Any]],
+        batch: AttachmentBatch | None = None,
+        skill_refs: list[SkillReference] | None = None,
     ) -> dict[str, Any]:
         entry = build_user_entry([{"type": "text", "text": content}] if isinstance(content, str) else content)
+        if skill_refs:
+            entry["skill_refs"] = [ref.model_dump() for ref in skill_refs]
         if batch is not None:
             batch.entry = entry
         return entry
@@ -629,6 +635,7 @@ class AssistantService:
         client_key: str | None = None,
         episode_id: int | None = None,
         references: list[EpisodeTarget | ShotTarget | AssetTarget] | None = None,
+        skill_refs: list[SkillReference] | None = None,
         agent_id_provided: bool = False,
         agent_id: int | None = None,
         model_provided: bool = False,
@@ -660,7 +667,7 @@ class AssistantService:
                         title=explicit_title or extract_title_from_content(content),
                         meta=meta,
                         locale=locale,
-                        user_entry=self._build_user_log_entry(prompt, batch),
+                        user_entry=self._build_user_log_entry(prompt, batch, skill_refs),
                         episode_id=episode_id,
                         client_key=client_key,
                     )
@@ -681,6 +688,7 @@ class AssistantService:
                 title=title,
                 episode_id=episode_id,
                 references=references,
+                skill_refs=skill_refs,
                 agent_id_provided=agent_id_provided,
                 agent_id=agent_id,
                 model_provided=model_provided,
@@ -786,6 +794,7 @@ class AssistantService:
         title: str | None = None,
         episode_id: int | None = None,
         references: list[EpisodeTarget | ShotTarget | AssetTarget] | None = None,
+        skill_refs: list[SkillReference] | None = None,
         agent_id_provided: bool = False,
         agent_id: int | None = None,
         model_provided: bool = False,
@@ -815,7 +824,7 @@ class AssistantService:
                 prompt,
                 locale=locale,
                 title=explicit_title or extract_title_from_content(content),
-                user_entry=self._build_user_log_entry(prompt, batch),
+                user_entry=self._build_user_log_entry(prompt, batch, skill_refs),
                 episode_id=episode_id,
                 client_key=client_key,
                 source_kind=config.source_kind,
@@ -1240,6 +1249,7 @@ class AssistantService:
         message_id: str,
         *,
         text: str | None = None,
+        skill_refs: list[SkillReference] | None = None,
         images: list[ImageAttachment] | None = None,
         attachments: list[MediaAttachmentRef] | None = None,
         position: int | None = None,
@@ -1247,15 +1257,24 @@ class AssistantService:
         revision: int | None = None,
     ) -> dict[str, Any]:
         async with self._admission_locks.lock_for(session_id):
-            await self._require_editable_session(project_name, session_id, superseded_as_archived=True)
+            meta = await self._require_editable_session(project_name, session_id, superseded_as_archived=True)
             async with self._media(project_name, session_id, attachments) as batch:
                 blocks = None
                 if text is not None:
-                    entry = self._build_user_log_entry(self._prepare_content(text, images, media=batch.blocks), batch)
+                    entry = self._build_user_log_entry(
+                        self._prepare_content(text, images, media=batch.blocks), batch, skill_refs
+                    )
+                    await self.session_manager.resolve_skills(project_name, meta.agent_id, meta.engine_kind, entry)
                     entry["uuid"] = message_id
                     blocks = entry["content"]
                 await self.session_manager.inputs.change(
-                    session_id, message_id, blocks=blocks, position=position, remove=delete, revision=revision
+                    session_id,
+                    message_id,
+                    blocks=blocks,
+                    skill_refs=[r.model_dump() for r in skill_refs or []],
+                    position=position,
+                    remove=delete,
+                    revision=revision,
                 )
             if delete and (managed := self.session_manager.sessions.get(session_id)):
                 managed.queued_episodes.pop(message_id, None)
@@ -1729,6 +1748,9 @@ class AssistantService:
             self._startup_done = False
             await self.wakeup_coordinator.stop()
             await self.session_manager.shutdown_gracefully()
+
+    async def _fresh_skills(self, project_name: str, agent_id: int) -> list[dict[str, Any]]:
+        return await self.list_available_skills(project_name, agent_id=agent_id, fresh=True)
 
     async def list_available_skills(
         self, project_name: str, *, agent_id: int | None = None, fresh: bool = False

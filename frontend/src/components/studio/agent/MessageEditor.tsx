@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Paperclip, TriangleAlert, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { ImagePayload, MediaAttachment, MessageAttachment } from "@/types";
+import { editSkillRefs, submittedSkillRefs } from "@/utils/agent/slash-commands";
+import type { SkillReference, ImagePayload, MediaAttachment, MessageAttachment } from "@/types";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
 import { Message, MessageContent } from "@/components/ui/message";
@@ -18,17 +19,18 @@ import { ChatMedia } from "./ChatMedia";
 interface MessageEditorProps {
   queued?: boolean;
   initialText: string;
+  initialSkillRefs?: SkillReference[];
   initialImages: ImagePayload[];
   initialMedia: MediaAttachment[];
   submitting: boolean;
   canSubmit: boolean;
   onCancel: () => void;
-  onSubmit: (text: string, files: MessageAttachment[]) => void;
+  onSubmit: (text: string, files: MessageAttachment[], skillRefs?: SkillReference[]) => void;
 }
 
 export function MessageEditor({
   queued = false,
-  initialText,
+  initialText, initialSkillRefs,
   initialImages, initialMedia,
   submitting,
   canSubmit,
@@ -36,6 +38,7 @@ export function MessageEditor({
   onSubmit,
 }: MessageEditorProps) {
   const { t } = useTranslation("dashboard");
+  const [skillRefs, setSkillRefs] = useState(initialSkillRefs);
   const [text, setText] = useState(initialText);
   const {
     images, media, uploads, count, removeMedia,
@@ -62,8 +65,10 @@ export function MessageEditor({
   const submit = useCallback(() => {
     if (submitting || !canSubmit || !hasContent || isReading) return;
     invalidatePendingTranscodes();
-    onSubmit(text, [...images.map(attachmentToImagePayload), ...media.map(({ attachment_id }) => ({ attachment_id }))]);
-  }, [text, images, media, hasContent, isReading, submitting, canSubmit, onSubmit, invalidatePendingTranscodes]);
+    const files = [...images.map(attachmentToImagePayload), ...media.map(({ attachment_id }) => ({ attachment_id }))];
+    if (skillRefs?.length) onSubmit(text.trim(), files, submittedSkillRefs(text, skillRefs));
+    else onSubmit(text, files);
+  }, [text, skillRefs, images, media, hasContent, isReading, submitting, canSubmit, onSubmit, invalidatePendingTranscodes]);
 
   return (
     <Message align="end">
@@ -136,7 +141,10 @@ export function MessageEditor({
                 rows={2}
                 disabled={submitting}
                 aria-label={t("message_edit_textarea_label")}
-                onChange={(event) => setText(event.target.value)}
+                onChange={({ target }) => {
+                  if (skillRefs?.length) setSkillRefs(editSkillRefs(text, target.value, skillRefs, target.selectionStart));
+                  setText(target.value);
+                }}
                 onPaste={attachDisabled ? undefined : handlePaste}
                 onCompositionStart={() => {
                   isComposingRef.current = true;

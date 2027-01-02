@@ -70,11 +70,11 @@ interface SlashToken {
 
 function findSlashToken(value: string, cursor: number, skills: readonly SkillInfo[]): SlashToken | null {
   const before = value.slice(0, cursor);
-  const pos = before.lastIndexOf("/");
+  let pos = before.lastIndexOf("/");
+  while (pos > 0 && !/\s/.test(before[pos - 1])) pos = before.lastIndexOf("/", pos - 1);
   if (pos < 0) return null;
-  const atBoundary = pos === 0 || /\s/.test(before[pos - 1]);
   const filter = before.slice(pos + 1);
-  if (!atBoundary || /^\s|[\r\n]/.test(filter)) return null;
+  if (/^\s|[\r\n]/.test(filter)) return null;
   if (isCommittedSlashCommand(filter, skills)) return null;
   const suffix = value.slice(cursor).match(/^\S* ?/)!;
   return { pos, end: cursor + suffix[0].length, filter };
@@ -243,14 +243,20 @@ export function AgentComposer({
   }, [draftKey, input, setText]);
 
   const selectSlashCommand = useCallback(
-    (command: string) => {
+    (skill: SkillInfo) => {
       if (slash) {
-        setText(`${text.slice(0, slash.pos)}${command} ${text.slice(slash.end)}`);
+        const command = slashTriggerOf(skill);
+        const end = slash.pos + command.length;
+        const value = `${text.slice(0, slash.pos)}${command} ${text.slice(slash.end)}`;
+        const selection = skill.skill_id && skill.kind !== "command"
+          ? { skill_id: skill.skill_id, start: slash.pos, end } : undefined;
+        useAssistantStore.getState().setComposerDraft(draftKey, value, selection, end + 1);
+        requestAnimationFrame(() => textareaRef.current?.setSelectionRange(end + 1, end + 1));
       }
       closeSlash();
       textareaRef.current?.focus();
     },
-    [closeSlash, setText, slash, text],
+    [closeSlash, draftKey, slash, text],
   );
 
   const manageSkills = () => {
@@ -296,7 +302,7 @@ export function AgentComposer({
         event.preventDefault();
         if (slashActive === MANAGE_SKILLS) return manageSkills();
         const skill = slashSkills.find((item) => slashKeyOf(item) === slashActive) ?? slashSkills[0];
-        selectSlashCommand(slashTriggerOf(skill));
+        selectSlashCommand(skill);
         return;
       }
       if (event.key === "Escape") {
@@ -314,8 +320,8 @@ export function AgentComposer({
   const handleChange = (event: React.ChangeEvent<HTMLTextAreaElement>) => {
     const value = event.target.value;
     if (feedbackId) return setFeedback({ id: feedbackId, text: value });
-    setText(value);
     const cursor = event.target.selectionStart;
+    useAssistantStore.getState().setComposerDraft(draftKey, value, undefined, cursor);
     const token = mention.update(value, cursor) ? null : findSlashToken(value, cursor, useAssistantStore.getState().skills);
     setSlash(token);
     if (!token || token.filter !== slash?.filter) setSlashActive(undefined);

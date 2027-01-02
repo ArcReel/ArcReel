@@ -27,6 +27,7 @@ from server.agent_runtime.driver import (
     EngineConnectionError,
     EngineInputNotSentError,
     EngineSessionSpec,
+    SkillInvocation,
 )
 from server.agent_runtime.drivers import acp
 from server.agent_runtime.drivers.acp import AcpEngineDriver
@@ -191,6 +192,17 @@ def _write_acp_stub(path: Path) -> Path:
                 prompt_text = " ".join(
                     b.get("text", "") for b in (params.get("prompt") or []) if isinstance(b, dict)
                 )
+                if "read_file" in prompt_text and mode in ("read_selected", "read_other"):
+                    path=os.path.join(os.getcwd(), ".agents", "skills", "demo" if mode=="read_selected" else "other","SKILL.md")
+                    with open(path, encoding="utf8") as skill:
+                        update={"sessionUpdate":"tool_call_update","toolCallId":"read","name":"read_file","rawInput":{"Path":path},"status":"completed","rawOutput":skill.read()}
+                    send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":sid,"update":update}})
+                if 'activate_skill' in prompt_text and mode in ("activated","denied"):
+                    call={"toolCallId":"activate-1","title":'"demo": Example'}
+                    for stage,status in [("tool_call","pending"),("tool_call_update","completed" if mode=="activated" else "failed")]:
+                        output="Skill **demo** activated. GEMINI_MARK_4819" if status=="completed" else "denied"
+                        update={**call,"sessionUpdate":stage,"status":status,"content":[{"type":"content","content":{"type":"text","text":output}}]}
+                        send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":sid,"update":update}})
                 if mode == "host":
                     request = json.loads(prompt_text)
                     request["params"].setdefault("sessionId", sid)
@@ -1296,7 +1308,7 @@ async def test_acp_native_compact_only_runs_as_a_prompt(tmp_path: Path) -> None:
     ]
 
 
-async def test_acp_skill_wire_and_history(tmp_path, monkeypatch, file_db_factory):
+async def test_acp_unselected_skill_example_and_history(tmp_path, monkeypatch, file_db_factory):
     from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_runtime, _wait_idle
 
     stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
@@ -1318,15 +1330,7 @@ async def test_acp_skill_wire_and_history(tmp_path, monkeypatch, file_db_factory
         assert [e["content"] for e in entries if e["type"] == "user"] == [[{"type": "text", "text": prompt}]]
         methods = json.loads(state.read_text())["methods"]
         [blocks] = [m["params"]["prompt"] for m in methods if m["method"] == "session/prompt"]
-        assert blocks == [
-            {
-                "type": "text",
-                "text": (
-                    '精简第一集\n@episode/1\n\n[The user invoked the "compact" skill. '
-                    'Invoke the Skill tool for "compact" and follow its instructions.]'
-                ),
-            }
-        ]
+        assert blocks == [{"type": "text", "text": prompt}]
     finally:
         await service.shutdown()
 
@@ -1426,14 +1430,19 @@ async def test_acp_negotiates_prompt_channel_and_omits_duplicate_workspace_instr
     handle = await AcpEngineDriver().open_session(spec)
     try:
         await handle.start()
-        for text in ("first", "next"):
+        handle._handle_session_update(
+            {"sessionUpdate": "available_commands_update", "availableCommands": [{"name": "review"}]}
+        )
+        for text in ("/review first\nsecond", "first", "next", "/review last"):
             await handle.send_message(text, message_uuid=text)
             await _collect_until_idle(handle)
     finally:
         await handle.close()
     methods = json.loads(state.read_text())["methods"]
     new = next(m["params"] for m in methods if m["method"] == "session/new")
-    first, second = [m["params"]["prompt"] for m in methods if m["method"] == "session/prompt"]
+    command, first, second, last = [m["params"]["prompt"] for m in methods if m["method"] == "session/prompt"]
+    assert command == [{"type": "text", "text": "/review first\nsecond"}]
+    assert last == [{"type": "text", "text": "/review last"}]
     if mode == "deferred":
         assert "_meta" not in new
         assert first.pop(0) == {"type": "text", "text": "Runtime context"}
@@ -1492,3 +1501,32 @@ async def test_acp_host_static_auto_and_detached_stdout_grandchild(tmp_path):
                 psutil.Process(grandchild_pid).kill()
     finally:
         await host.close()
+
+
+@pytest.mark.parametrize("mode", ["activated", "denied", "missing", "read_selected", "read_other"])
+async def test_acp_requires_matching_activation_result(tmp_path, mode):
+    state = tmp_path / "state.json"
+    spec = _make_spec(tmp_path, _write_acp_stub(tmp_path / "stub.py"), state_file=state, stub_mode=mode)
+    root = spec.project_cwd / ".agents/skills"
+    for name in ("demo", "other"):
+        (root / name).mkdir(parents=True)
+        (root / name / "SKILL.md").write_text("AGY_MARK_4819" if name == "demo" else "other")
+    skill = SkillInvocation(
+        "demo",
+        "demo",
+        7,
+        12,
+        str(root / "demo/SKILL.md"),
+        "read_file" if mode.startswith("read_") else "activate_skill",
+    )
+    handle = await AcpEngineDriver().open_session(spec)
+    try:
+        await handle.start()
+        await handle.send_message("Please /demo first\nsecond", message_uuid="a", skills=(skill,))
+        frames = await _collect_until_idle(handle)
+    finally:
+        await handle.close()
+    result = next(f for f in frames if f["type"] == "result")
+    assert result["is_error"] is (mode not in ("activated", "read_selected"))
+    assert ("AGY_MARK_4819" in str(frames)) is (mode == "read_selected")
+    assert ("GEMINI_MARK_4819" in str(frames)) is (mode == "activated")

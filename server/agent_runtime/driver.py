@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from arcreel_catalog_core import ReasoningEffort
 from lib.agent.permissions import (
@@ -43,6 +43,10 @@ class EngineCLIVersionUnknownError(EngineConnectionError):
 
 class EngineInputNotSentError(EngineConnectionError):
     """Input failed before any byte reached the engine transport."""
+
+
+class SkillUnavailableError(EngineInputNotSentError):
+    """The live engine cannot expand the selected skill."""
 
 
 class EngineProcessError(EngineError):
@@ -280,6 +284,25 @@ class EngineSessionSpec:
             self.on_question = _decline_probe_question
 
 
+class SkillReference(BaseModel):
+    """UTF-16 offsets in the submitted text, as used by textarea selections."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    skill_id: str = Field(min_length=1, max_length=128)
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+
+
+@dataclass(frozen=True, slots=True)
+class SkillInvocation:
+    name: str
+    native_name: str
+    start: int
+    end: int
+    path: str
+    activation: Literal["activate_skill", "read_file"] | None = None
+
+
 class EngineSessionHandle(Protocol):
     """Live session handle owned by ``SessionManager``."""
 
@@ -300,6 +323,7 @@ class EngineSessionHandle(Protocol):
         *,
         message_uuid: str,
         priority: Literal["now"] | None = None,
+        skills: tuple[SkillInvocation, ...] = (),
     ) -> InputReceipt: ...
 
     async def interrupt(self) -> None: ...
