@@ -80,9 +80,11 @@ export function ModelBatchBar({ visible, selected, disabled, onSelect, onApply, 
           </AlertDialogHeader>
           <AlertDialogBody>
             <AlertDialogDescription>{t("pm_batch_delete_warning")}</AlertDialogDescription>
-            <ul className="mt-3 text-sm wrap-anywhere">
-              {deletable.map((m) => <li key={m.model_id}>{m.model_id}</li>)}
-            </ul>
+            {confirming && (
+              <ul className="mt-3 text-sm wrap-anywhere">
+                {deletable.map((m) => <li key={m.model_id}>{m.model_id}</li>)}
+              </ul>
+            )}
           </AlertDialogBody>
           <AlertDialogFooter>
             <AlertDialogCancel>{t("common:cancel")}</AlertDialogCancel>

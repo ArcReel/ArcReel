@@ -46,11 +46,24 @@ type FrameHandle =
   | { kind: "raf"; id: number }
   | { kind: "timeout"; id: ReturnType<typeof setTimeout> };
 
+const FAST_COMMIT_MS = 24;
+const MAX_COOLDOWN_MS = 250;
+const COOLDOWN_MULTIPLIER = 4;
+const COMMIT_EMA_ALPHA = 0.5;
+
+function nowMs(): number {
+  return typeof performance !== "undefined" ? performance.now() : Date.now();
+}
+
 function scheduleFrame(callback: () => void): FrameHandle {
   if (typeof globalThis.requestAnimationFrame === "function") {
     return { kind: "raf", id: globalThis.requestAnimationFrame(() => callback()) };
   }
   return { kind: "timeout", id: setTimeout(callback, 0) };
+}
+
+function scheduleTimeout(callback: () => void, delayMs: number): FrameHandle {
+  return { kind: "timeout", id: setTimeout(callback, delayMs) };
 }
 
 function cancelFrame(handle: FrameHandle): void {
@@ -75,6 +88,30 @@ export function createAssistantStreamController(deps: {
   let statusCursor: StreamStatusCursor | null = null;
   let pendingDeltas: DraftDeltaPayload[] = [];
   let deltaFrame: FrameHandle | null = null;
+  let smoothedCommitMs = 0;
+  let nextFlushAt = 0;
+  let flushEpoch = 0;
+
+  const resetFlushBudget = () => {
+    smoothedCommitMs = 0;
+    nextFlushAt = 0;
+    flushEpoch += 1;
+  };
+
+  const updateFlushBudget = (baseSmoothed: number, finishedAt: number, durationMs: number) => {
+    const clamped = Math.max(0, durationMs);
+    const nextSmoothed =
+      baseSmoothed === 0
+        ? clamped
+        : baseSmoothed * (1 - COMMIT_EMA_ALPHA) + clamped * COMMIT_EMA_ALPHA;
+    smoothedCommitMs = nextSmoothed;
+    if (nextSmoothed >= FAST_COMMIT_MS) {
+      const cooldown = Math.min(MAX_COOLDOWN_MS, Math.round(nextSmoothed * COOLDOWN_MULTIPLIER));
+      nextFlushAt = Math.max(nextFlushAt, finishedAt + cooldown);
+    } else {
+      nextFlushAt = 0;
+    }
+  };
 
   const cancelPendingDeltas = () => {
     if (deltaFrame !== null) {
@@ -84,21 +121,49 @@ export function createAssistantStreamController(deps: {
     pendingDeltas = [];
   };
 
-  const flushPendingDeltas = () => {
+  const flushPendingDeltas = (measureBudget = false) => {
     const batch = pendingDeltas;
     cancelPendingDeltas();
     if (batch.length === 0) return;
     if (streamSessionId && store.getState().currentSessionId === streamSessionId) {
+      if (!measureBudget) {
+        store.getState().applyDeltas(batch);
+        return;
+      }
+      const baseSmoothed = smoothedCommitMs;
+      const epoch = ++flushEpoch;
+      const startedAt = nowMs();
       store.getState().applyDeltas(batch);
+      const syncEnd = nowMs();
+      const syncDuration = syncEnd - startedAt;
+      updateFlushBudget(baseSmoothed, syncEnd, syncDuration);
+      // React 19 useSyncExternalStore flushes SyncLane commits in a microtask queued during
+      // applyDeltas. Sampling in a subsequent microtask captures the real post-commit duration
+      // without delaying fast (<16ms) frames or waiting on idle gaps between tokens.
+      queueMicrotask(() => {
+        if (flushEpoch !== epoch) return;
+        const postCommitEnd = nowMs();
+        const totalDuration = postCommitEnd - startedAt;
+        if (totalDuration > syncDuration) {
+          updateFlushBudget(baseSmoothed, postCommitEnd, totalDuration);
+        }
+      });
     }
   };
 
   const enqueueDelta = (payload: DraftDeltaPayload) => {
     pendingDeltas.push(payload);
-    if (deltaFrame === null) {
+    if (deltaFrame !== null) return;
+    const delayMs = Math.max(0, nextFlushAt - nowMs());
+    if (delayMs > 0) {
+      deltaFrame = scheduleTimeout(() => {
+        deltaFrame = null;
+        flushPendingDeltas(true);
+      }, delayMs);
+    } else {
       deltaFrame = scheduleFrame(() => {
         deltaFrame = null;
-        flushPendingDeltas();
+        flushPendingDeltas(true);
       });
     }
   };
@@ -120,6 +185,7 @@ export function createAssistantStreamController(deps: {
 
   const close = () => {
     flushPendingDeltas();
+    resetFlushBudget();
     if (stream) {
       stream.close();
       stream = null;
@@ -134,12 +200,14 @@ export function createAssistantStreamController(deps: {
   ): Record<string, (payload: Record<string, unknown>) => void> => ({
     entry(entry) {
       flushPendingDeltas();
+      resetFlushBudget();
       if (typeof entry.seq === "number" && typeof entry.type === "string") {
         store.getState().appendEntry(entry as unknown as TimelineEntry);
       }
     },
     draft(payload) {
       cancelPendingDeltas();
+      resetFlushBudget();
       const draft = (payload.draft ?? null) as DraftState | null;
       const rev = typeof payload.rev === "number" ? payload.rev : 0;
       store.getState().setDraftSnapshot(draft, rev);
@@ -171,6 +239,7 @@ export function createAssistantStreamController(deps: {
       }
 
       if (TERMINAL_SESSION_STATUSES.has(nextStatus)) {
+        resetFlushBudget();
         store.getState().setInterrupting(false);
         clearPendingInteractions();
         if (nextStatus !== "interrupted") {

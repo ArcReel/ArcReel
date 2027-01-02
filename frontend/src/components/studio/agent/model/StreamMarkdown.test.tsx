@@ -63,27 +63,55 @@ describe("StreamMarkdown 混合 HTML 和 Markdown", () => {
   });
 });
 
-it("StreamMarkdown 放行 app-link 时仍会过滤脚本、事件属性和危险链接", async () => {
+it("StreamMarkdown 放行 app-link 时仍会过滤脚本、iframe、事件属性和危险链接", async () => {
   const { container } = await renderLoaded(
     '<script>alert(1)</script>\n\n' +
+      '<iframe src="https://evil.example/embed"></iframe>\n\n' +
+      '<img src="https://example.com/a.png" onerror="alert(1)" alt="pic" />\n\n' +
       '<b onclick="alert(1)">正文</b> ' +
       '<app-link href="javascript:alert(1)" onclick="alert(1)">链接</app-link>',
   );
   expect(container).toHaveTextContent("正文 链接");
-  expect(container.querySelector("script, [onclick], [href], a, button")).toBeNull();
+  expect(container.querySelector("script, iframe, [onclick], [onerror], [href], a, button")).toBeNull();
 });
 
-describe("StreamMarkdown 应用内链接", () => {
+describe("StreamMarkdown 应用内链接与流式切换", () => {
   afterEach(() => {
     window.history.replaceState(null, "", "/");
   });
 
-  it("历史消息中的镜头链接可复制，也可在工作台内定位到视频时间点", async () => {
-    const { container } = await renderLoaded("[E2U3](/app/projects/demo/episodes/2?unit=E2U3&t=4.5)");
+  it.each([false, true])("历史与流式消息中的镜头链接均可跳转 (streaming=%s)", async (streaming) => {
+    const { container } = await renderLoaded(
+      "[E2U3](/app/projects/demo/episodes/2?unit=E2U3&t=4.5)",
+      streaming,
+    );
     const link = container.querySelector("a")!;
     expect(link).toHaveAttribute("href", "/app/studio/demo/episodes/2/shots?t=4.5&shot=E2U3&preview=video");
     fireEvent.click(link);
     expect(window.location.href).toBe(link.href);
+  });
+
+  it("流式结束后关闭不完整补全并原地保留链接、表格与代码区域", async () => {
+    const md =
+      "见 [E2U3](/app/projects/demo/episodes/2?unit=E2U3&t=4.5)\n\n" +
+      "```ts\nconst ok = true;\n```\n\n| A |\n| --- |\n| B |";
+    const view = await renderLoaded(md, true);
+    const code = screen.getByRole("region", { name: "代码块" });
+    const table = screen.getByRole("table", { name: "表格" });
+    expect(view.container.querySelector("a")).toHaveAttribute(
+      "href",
+      "/app/studio/demo/episodes/2/shots?t=4.5&shot=E2U3&preview=video",
+    );
+
+    view.rerender(<StreamMarkdown content={md} streaming={false} />);
+    await waitFor(() => {
+      expect(view.container.querySelector("a")).toHaveAttribute(
+        "href",
+        "/app/studio/demo/episodes/2/shots?t=4.5&shot=E2U3&preview=video",
+      );
+    });
+    expect(screen.getByRole("region", { name: "代码块" })).toBe(code);
+    expect(screen.getByRole("table", { name: "表格" })).toBe(table);
   });
 
   it.each(["//example.com/app/projects/x", "/api/v1/projects/x/export"])(

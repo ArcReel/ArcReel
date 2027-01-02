@@ -211,4 +211,144 @@ describe("createAssistantStreamController rAF batching and flush guarantees", ()
     expect(scheduledFrames.size).toBe(0);
     expect(useAssistantStore.getState().draftTurn).toBeNull();
   });
+
+  it("keeps 1-rAF cadence on fast commits and backs off adaptively on heavy commits", () => {
+    vi.useFakeTimers();
+    try {
+      let clockMs = 1000;
+      vi.spyOn(performance, "now").mockImplementation(() => clockMs);
+
+      const controller = createAssistantStreamController({
+        store: useAssistantStore,
+        onTerminalFromRunning: vi.fn(),
+      });
+      controller.connect("demo", "s-1");
+      const stream = streams[0];
+
+      // Fast commit (< 16ms): next delta still uses requestAnimationFrame with zero cooldown.
+      let simulatedCommitMs = 4;
+      const unsub = useAssistantStore.subscribe(() => {
+        clockMs += simulatedCommitMs;
+      });
+
+      stream.emit("delta", { message_id: "m1", delta_type: "text_delta", block_index: 0, rev: 1, text: "a" });
+      expect(scheduledFrames.size).toBe(1);
+      flushRaf();
+      expect(useAssistantStore.getState().draftTurn?.content[0].text).toBe("a");
+
+      stream.emit("delta", { message_id: "m1", delta_type: "text_delta", block_index: 0, rev: 2, text: "b" });
+      expect(scheduledFrames.size).toBe(1);
+
+      // Heavy commit (50ms -> smoothed ~27ms >= 16ms -> cooldown = max(120, 27*4) = 120ms).
+      simulatedCommitMs = 50;
+      flushRaf();
+      expect(useAssistantStore.getState().draftTurn?.content[0].text).toBe("ab");
+
+      // Deltas arriving during cooldown are batched onto a timer instead of rAF.
+      clockMs += 10;
+      stream.emit("delta", { message_id: "m1", delta_type: "text_delta", block_index: 0, rev: 3, text: "c" });
+      stream.emit("delta", { message_id: "m1", delta_type: "text_delta", block_index: 0, rev: 4, text: "d" });
+      expect(scheduledFrames.size).toBe(0);
+      expect(useAssistantStore.getState().draftTurn?.content[0].text).toBe("ab");
+
+      // Advance past cooldown: single timer flush applies both deltas together.
+      simulatedCommitMs = 2;
+      clockMs += 120;
+      vi.advanceTimersByTime(120);
+      expect(useAssistantStore.getState().draftTurn?.content[0].text).toBe("abcd");
+
+      unsub();
+      controller.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("flushes immediately on terminal events even during an active adaptive cooldown and resets budget", () => {
+    vi.useFakeTimers();
+    try {
+      let clockMs = 5000;
+      vi.spyOn(performance, "now").mockImplementation(() => clockMs);
+
+      const controller = createAssistantStreamController({
+        store: useAssistantStore,
+        onTerminalFromRunning: vi.fn(),
+      });
+      controller.connect("demo", "s-1");
+      const stream = streams[0];
+
+      const unsub = useAssistantStore.subscribe(() => {
+        clockMs += 80;
+      });
+
+      stream.emit("status", { status: "running" });
+      stream.emit("delta", { message_id: "m1", delta_type: "text_delta", block_index: 0, rev: 1, text: "big-" });
+      flushRaf(); // 80ms commit -> 250ms max cooldown
+
+      clockMs += 10;
+      stream.emit("delta", { message_id: "m1", delta_type: "text_delta", block_index: 0, rev: 2, text: "tail" });
+      expect(scheduledFrames.size).toBe(0);
+      expect(useAssistantStore.getState().draftTurn?.content[0].text).toBe("big-");
+
+      // Interrupted terminal status flushes pending deltas synchronously without waiting for cooldown.
+      stream.emit("status", { status: "interrupted" });
+      expect(useAssistantStore.getState().draftTurn?.content[0].text).toBe("big-tail");
+
+      // Budget was reset on terminal status, so a fresh turn immediately uses 1-rAF again.
+      unsub();
+      stream.emit("status", { status: "running" });
+      stream.emit("delta", { message_id: "m2", delta_type: "text_delta", block_index: 0, rev: 3, text: "fresh" });
+      expect(scheduledFrames.size).toBe(1);
+      flushRaf();
+      expect(useAssistantStore.getState().draftTurn?.content[0].text).toBe("fresh");
+
+      controller.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("samples React-style microtask commit work after applyDeltas to trigger adaptive cooldown", async () => {
+    vi.useFakeTimers();
+    try {
+      let clockMs = 8000;
+      vi.spyOn(performance, "now").mockImplementation(() => clockMs);
+
+      const controller = createAssistantStreamController({
+        store: useAssistantStore,
+        onTerminalFromRunning: vi.fn(),
+      });
+      controller.connect("demo", "s-1");
+      const stream = streams[0];
+
+      // Simulate React 19 useSyncExternalStore: applyDeltas returns fast synchronously,
+      // while the heavy commit executes inside a microtask queued during store notification.
+      const unsub = useAssistantStore.subscribe(() => {
+        queueMicrotask(() => {
+          clockMs += 45;
+        });
+      });
+
+      stream.emit("delta", { message_id: "m1", delta_type: "text_delta", block_index: 0, rev: 1, text: "row1\n" });
+      flushRaf();
+      // Drain microtasks (React commit microtask runs before controller's post-commit sampler).
+      await Promise.resolve();
+      await Promise.resolve();
+
+      // Next delta arrives 10ms after commit -> must enter adaptive cooldown timer, not immediate rAF.
+      clockMs += 10;
+      stream.emit("delta", { message_id: "m1", delta_type: "text_delta", block_index: 0, rev: 2, text: "row2\n" });
+      expect(scheduledFrames.size).toBe(0);
+      expect(useAssistantStore.getState().draftTurn?.content[0].text).toBe("row1\n");
+
+      clockMs += 180;
+      vi.advanceTimersByTime(180);
+      expect(useAssistantStore.getState().draftTurn?.content[0].text).toBe("row1\nrow2\n");
+
+      unsub();
+      controller.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
