@@ -1,5 +1,6 @@
 """Project and instance skill management, including the effective runtime view."""
 
+import builtins
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -76,7 +77,7 @@ class SkillManager:
                 result[path.name] = Skill(path.name, read_folder(path), scope, entry)
         return result
 
-    def list(self, *, effective_only: bool = False, detail: bool = False) -> list[dict[str, Any]]:
+    def list(self, *, effective_only: bool = False, detail: bool = False) -> builtins.list[dict[str, Any]]:
         sources = self._catalog()
         runtime = self._runtime(sources)
         skills = sources.skills
@@ -89,6 +90,7 @@ class SkillManager:
             if effective_only and not effective:
                 continue
             skill = actual if effective and actual else source
+            item: dict[str, Any]
             try:
                 item = skill.describe(detail=detail)
             except ValueError:
@@ -166,9 +168,9 @@ class SkillManager:
         self,
         action: Action,
         scope: Scope,
-        names: list[str],
+        names: builtins.list[str],
         *,
-        packages: list[Skill] | None = None,
+        packages: builtins.list[Skill] | None = None,
         enabled: bool | None = None,
         confirm_overwrite: bool = False,
     ) -> None:

@@ -1,5 +1,6 @@
 """Async session metadata storage wrapping SessionRepository."""
 
+import builtins
 import logging
 from datetime import datetime
 from typing import Any, NamedTuple, cast
@@ -21,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 def _parse_reasoning_effort(raw: object) -> ReasoningEffort | None:
     if isinstance(raw, str) and raw in REASONING_EFFORTS:
-        return cast(ReasoningEffort, raw)
+        return raw
     return None
 
 
@@ -151,7 +152,7 @@ class SessionMetaStore:
             return None
         return _dict_to_session(d)
 
-    async def active_candidates(self, user_id: str, session_ids: list[str]) -> list[SessionCandidate]:
+    async def active_candidates(self, user_id: str, session_ids: builtins.list[str]) -> builtins.list[SessionCandidate]:
         """仅在当前用户仍可继续的会话中查找驻留 ID，避免逐个读取或截断到历史列表首页。"""
         if not session_ids:
             return []
@@ -176,7 +177,7 @@ class SessionMetaStore:
         status: SessionStatus | None = None,
         limit: int = 50,
         offset: int = 0,
-    ) -> list[SessionMeta]:
+    ) -> builtins.list[SessionMeta]:
         async with self._session_factory() as session:
             repo = SessionRepository(session)
             result = await repo.list(

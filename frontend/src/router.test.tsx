@@ -179,13 +179,14 @@ describe("AppRoutes", () => {
     const broad = createDeferred<typeof ws>();
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, options) => {
       expect(options?.signal).toBeInstanceOf(AbortSignal);
-      switch (String(input)) {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      switch (url) {
         case "/api/v1/projects/demo/workspace?episodes=1": return Response.json(episodeProjection(ws, 1));
         case "/api/v1/projects/demo/workspace?episodes=2": return Response.json(episodeProjection(ws, 2));
         case "/api/v1/projects/demo/workspace": return Response.json(await broad.promise);
         case "/api/v1/projects/demo/scripts/episode_1.json":
           return Response.json({ script: { episode: 1, segments: [] }, revision: 1 });
-        default: throw new Error(`Unexpected request ${input}`);
+        default: throw new Error(`Unexpected request ${url}`);
       }
     });
 
@@ -225,12 +226,13 @@ describe("AppRoutes", () => {
     const broad = createDeferred<typeof ws>();
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, options) => {
       expect(options?.signal).toBeInstanceOf(AbortSignal);
-      switch (String(input)) {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      switch (url) {
         case "/api/v1/projects/demo/workspace?episodes=1": return Response.json(await partial.promise);
         case "/api/v1/projects/demo/workspace": return Response.json(await broad.promise);
         case "/api/v1/projects/demo/scripts/episode_1.json":
           return Response.json({ script: { episode: 1, segments: [] }, revision: 1 });
-        default: throw new Error(`Unexpected request ${input}`);
+        default: throw new Error(`Unexpected request ${url}`);
       }
     });
 

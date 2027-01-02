@@ -61,7 +61,7 @@ BACKEND_SUITE = Step(
     (*PYTEST, "-n", _BACKEND_WORKERS, "--dist", "loadfile", "--no-loadscope-reorder", "--max-worker-restart=0"),
     heavy=True,
 )
-BACKEND_TYPECHECK = Step((*UV, "basedpyright", "--warnings"))
+BACKEND_TYPECHECK = Step((*UV, "ty", "check", "--error-on-warning"))
 FRONT = ROOT / "frontend"
 FRONTEND_SUITE = Step(("pnpm", "test"), FRONT, heavy=True)
 FULL_SUITES: dict[str, Step] = {
@@ -90,7 +90,13 @@ DOMAINS: dict[str, tuple[Step, ...]] = {
         Step((*UV, "--project", ".github/hooks", "--locked", "pre-commit", "run", "--all-files", "actionlint")),
         Step((*UV, "--project", ".github/hooks", "--locked", "pre-commit", "run", "--all-files", "zizmor")),
     ),
-    "frontend": (Step(("pnpm", "check:static"), FRONT), FRONTEND_SUITE),
+    "frontend": (
+        Step(("pnpm", "typecheck"), FRONT),
+        Step(("pnpm", "lint"), FRONT),
+        Step(("pnpm", "knip"), FRONT),
+        Step(("pnpm", "lint:deps"), FRONT),
+        FRONTEND_SUITE,
+    ),
     "desktop": (Step(("pnpm", "typecheck"), ROOT / "desktop"), Step(("pnpm", "test"), ROOT / "desktop")),
     "website": (Step(("pnpm", "check"), ROOT / "website"),),
     "e2e-live": (
@@ -392,10 +398,25 @@ def _is_hex_sha(value: str) -> bool:
     return len(value) in {40, 64} and all(ch in _HEX_DIGITS for ch in value)
 
 
-def _seed_path(seed_dir: Path, merge_base: str) -> Path | None:
+def _is_seed_stem(stem: str) -> bool:
+    if _is_hex_sha(stem):
+        return True
+    sha, sep, tag = stem.partition("-")
+    return bool(sep) and _is_hex_sha(sha) and len(tag) == 12 and all(ch in _HEX_DIGITS for ch in tag)
+
+
+def _testmon_env_tag(root: Path) -> str:
+    """结合 Python 版本与 uv.lock 计算环境指纹，避免跨依赖版本复用种子触发全量重采。"""
+    digest = hashlib.sha256(repr(sys.version_info[:3]).encode())
+    with contextlib.suppress(OSError):
+        digest.update((root / "uv.lock").read_bytes())
+    return digest.hexdigest()[:12]
+
+
+def _seed_path(seed_dir: Path, merge_base: str, *, env_tag: str) -> Path | None:
     if not _is_hex_sha(merge_base):
         return None
-    return seed_dir / f"{merge_base}{_TESTMON_SEED_SUFFIX}"
+    return seed_dir / f"{merge_base}-{env_tag}{_TESTMON_SEED_SUFFIX}"
 
 
 @contextlib.contextmanager
@@ -438,7 +459,7 @@ def _prune_testmon_seeds(seed_dir: Path, *, keep: int = TESTMON_SEED_KEEP, prese
         return
     candidates: list[tuple[int, str, Path]] = []
     for entry in seed_dir.glob(f"*{_TESTMON_SEED_SUFFIX}"):
-        if not _is_hex_sha(entry.name.removesuffix(_TESTMON_SEED_SUFFIX)):
+        if not _is_seed_stem(entry.name.removesuffix(_TESTMON_SEED_SUFFIX)):
             continue
         if preserve is not None and entry == preserve:
             continue
@@ -457,7 +478,8 @@ def _prune_testmon_seeds(seed_dir: Path, *, keep: int = TESTMON_SEED_KEEP, prese
 def _restore_testmon_seed(root: Path, merge_base: str | None, seed_dir: Path) -> bool:
     if not merge_base:
         return False
-    seed = _seed_path(seed_dir, merge_base)
+    env_tag = _testmon_env_tag(root)
+    seed = _seed_path(seed_dir, merge_base, env_tag=env_tag)
     if seed is None or not seed_dir.is_dir():
         return False
     if not seed.is_file():
@@ -466,7 +488,7 @@ def _restore_testmon_seed(root: Path, merge_base: str | None, seed_dir: Path) ->
         except subprocess.CalledProcessError, OSError:
             return False
         for sha in history.splitlines():
-            candidate = _seed_path(seed_dir, sha)
+            candidate = _seed_path(seed_dir, sha, env_tag=env_tag)
             if candidate is None or not candidate.is_file():
                 continue
             if sha != merge_base:
@@ -506,7 +528,7 @@ def _publish_testmon_seed(
     if not merge_base:
         return None
     source = root / ".testmondata"
-    seed = _seed_path(seed_dir, merge_base)
+    seed = _seed_path(seed_dir, merge_base, env_tag=_testmon_env_tag(root))
     if seed is None or not source.is_file():
         return None
     try:
@@ -570,28 +592,6 @@ def _run_quick_tests(
             return _execute(FULL_SUITES[name], root, lock_path=lock_path, lock_timeout=lock_timeout)
         return code
     return 0
-
-
-def _quick_static_steps(name: str, paths: list[str], root: Path) -> tuple[Step, ...]:
-    steps = tuple(step for step in DOMAINS[name] if not step.heavy)
-    changed = [p for p in paths if name in select_domains([p])]
-    if not changed:
-        return steps
-    if name == "backend":
-        if not all(_is_backend_seed_safe_path(p, root) for p in changed):
-            return steps
-        scoped = Step((*BACKEND_TYPECHECK.argv, *changed))
-        return tuple(scoped if step == BACKEND_TYPECHECK else step for step in steps)
-    if not all(
-        _matches(p, FRONTEND_LINT) and not _matches(p, FRONTEND_SHARED) and (root / p).is_file() for p in changed
-    ):
-        return steps
-    # 依赖图与未使用导出由完整闸门和 CI 统一检查。
-    files = (p.removeprefix("frontend/") for p in changed)
-    return (
-        Step(("pnpm", "typecheck"), FRONT),
-        Step(("pnpm", "exec", "eslint", *files), FRONT),
-    )
 
 
 def _website_doc_subdirs(path: str) -> tuple[str, ...]:
@@ -771,24 +771,32 @@ def _record_pass(directory: Path, key: str) -> None:
 
 
 def _run_static(checks: dict[str, list[Step]], complete: set[str], root: Path) -> int:
-    def run_steps(steps: list[Step]) -> int:
-        for step in steps:
+    del complete
+    tasks: list[list[Step]] = []
+    for domain, domain_steps in checks.items():
+        if not domain_steps:
+            continue
+        # pre-commit 钩子共享本机 pre-commit 缓存库，同域串行避免并发建环境竞争。
+        if domain == "workflows":
+            tasks.append(domain_steps)
+        else:
+            tasks.extend([step] for step in domain_steps)
+    if len(tasks) <= 1:
+        for step in tasks[0] if tasks else ():
             if code := _run(step, root):
                 return code
         return 0
 
-    # 两个全仓扫描互不依赖。只重叠这两组，其他域和需要机器锁的测试仍串行。
-    if {"frontend", "backend"} <= complete and checks.get("frontend") and checks.get("backend"):
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            frontend = pool.submit(run_steps, checks.pop("frontend"))
-            backend = run_steps(checks.pop("backend"))
-            frontend_code = frontend.result()
-        if backend or frontend_code:
-            return backend or frontend_code
-    for steps in checks.values():
-        if code := run_steps(steps):
-            return code
-    return 0
+    def run_group(group: list[Step]) -> int:
+        for step in group:
+            if code := _run(step, root):
+                return code
+        return 0
+
+    with ThreadPoolExecutor(max_workers=min(8, len(tasks))) as pool:
+        futures = [pool.submit(run_group, group) for group in tasks]
+        codes = [future.result() for future in futures]
+    return next((code for code in codes if code), 0)
 
 
 def run_domains(
@@ -821,9 +829,9 @@ def run_domains(
                 print("[gate] 快检跳过 e2e-live", flush=True)
                 continue
         elif name in FULL_SUITES and name not in complete:
-            steps = _quick_static_steps(name, paths, root)
+            steps = tuple(step for step in DOMAINS[name] if not step.heavy)
             suite = FULL_SUITES[name]
-            if (*steps, suite) == DOMAINS[name] and select_tests(name, paths, root) == [suite]:
+            if select_tests(name, paths, root) == [suite]:
                 steps = DOMAINS[name]
         # 快检可能实际执行完整域。按执行步骤复用，定向选测和部分静态检查仍只记快检。
         if steps == DOMAINS[name]:

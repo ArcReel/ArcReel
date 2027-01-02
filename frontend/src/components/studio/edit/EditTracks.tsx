@@ -432,9 +432,8 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
         remove={remove}
         locate={(clip) => activate(clip, true)}
       />
-      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Delete 与 S 只是快捷键，工具栏里有同名按钮 */}
       <div
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 可滚动的轨道区需能用键盘聚焦
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 可滚动的轨道区需能用键盘聚焦
         tabIndex={0}
         role="group"
         aria-label={t("edit_tracks_keys")}

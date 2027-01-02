@@ -63,13 +63,17 @@ it("分镜引用栏按场景变体加载缩略图，点击定位变体，添加�
     } } },
   } });
   render(<StudioContext.Provider value={{ ...context, openFocus }}>
-    <ShotAssetRefsStrip kind="segments" value={{ scenes: ["客厅/夜景"] }} patch={patch} disabled={false} />
+    <ShotReadContext.Provider value={read}>
+      <ShotAssetRefsStrip id={target.id} kind="segments" value={{ scenes: ["客厅/夜景"] }} patch={patch} disabled={false} extra={[]} setExtra={vi.fn()} />
+    </ShotReadContext.Provider>
   </StudioContext.Provider>);
   const linked = screen.getByRole("button", { name: "客厅/夜景" });
   expect(within(linked).getByRole("presentation")).toHaveAttribute("src", expect.stringContaining("night.png"));
   fireEvent.click(linked);
   expect(openFocus).toHaveBeenCalledWith({ kind: "asset", asset_type: "scene", asset_id: "客厅/夜景" });
-  fireEvent.click(screen.getByRole("button", { name: "添加引用资产" }));
+  fireEvent.click(screen.getByRole("button", { name: "添加参考图" }));
+  expect(screen.getByRole("button", { name: "资产", pressed: true })).toBeInTheDocument();
+  fireEvent.change(screen.getByRole("textbox", { name: "搜索资产" }), { target: { value: "反打" } });
   fireEvent.click(screen.getByRole("button", { name: "客厅/反打" }));
   expect(patch).toHaveBeenCalledWith({ scenes: ["客厅/夜景", "客厅/反打"] });
 });
@@ -547,7 +551,7 @@ it("直接选择其他镜头的分镜图作为尾帧，构图参考只随分镜�
     resource_id:"E1S02",name:"E1S02",current:true,version:2,relative_path:"storyboards/scene_E1S02.png"} as const;
   vi.spyOn(materialsApi,"sources").mockResolvedValue({items:[image],total:1,limit:50,offset:0});
   vi.spyOn(materialsApi,"list").mockResolvedValue({items:[],total:0,limit:50,offset:0});
-  const save = vi.spyOn(materialsApi,"save").mockResolvedValue({id:"mat_ref",name:"样张"} as Awaited<ReturnType<typeof materialsApi.save>>);
+  const save = vi.spyOn(materialsApi,"save").mockResolvedValue({id:"mat_ref",name:"样张",relative_path:"materials/ref.png",media_type:"image"} as Awaited<ReturnType<typeof materialsApi.save>>);
   const end = vi.spyOn(materialsApi,"selectEnd").mockResolvedValue({});
   inspector();
   async function choose(label:string) {
@@ -559,13 +563,20 @@ it("直接选择其他镜头的分镜图作为尾帧，构图参考只随分镜�
   await waitFor(()=>expect(end).toHaveBeenCalledWith("demo",target.id,read.file,image.relative_path));
   expect(save).not.toHaveBeenCalled();
   await waitFor(()=>expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  await choose("构图参考");
+  fireEvent.click(screen.getByRole("button", { name: "添加参考图" }));
+  await choose("素材图");
   vi.mocked(API.estimateGeneration).mockRejectedValue(new Error("参考图超出模型限制"));
   fireEvent.click(screen.getByRole("button",{name:"选择 · 1"}));
   await waitFor(()=>expect(API.estimateGeneration).toHaveBeenCalledWith("demo",expect.objectContaining({
     action:"storyboard",unit_ids:[target.id],extra_ref_material_ids:["mat_ref"],
   }),expect.anything()));
   expect(await screen.findByText(/参考图超出模型限制/)).toBeVisible();
+  const references = within(screen.getByRole("region", { name: "参考图" }));
+  expect(references.getByText("样张")).toBeVisible();
+  expect(references.getByRole("presentation")).toHaveAttribute("src", expect.stringContaining("materials/ref.png"));
+  fireEvent.click(references.getByRole("button", { name: "移除参考图 · 样张" }));
+  expect(references.queryByText("样张")).not.toBeInTheDocument();
+  expect(useShotDrafts.getState().drafts).toEqual({});
   expect(screen.getByRole("textbox",{name:"分镜图提示词"})).toHaveValue(original.image_prompt);
 });
 
@@ -1118,4 +1129,74 @@ it("分镜图未定价时按钮仅显示动作，规格弹层显示计费提示�
   expect(screen.queryByRole("button", { name: "恢复项目默认" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: /16:9 · 项目设置/ }));
   expect(context.go).toHaveBeenCalledWith(expect.objectContaining({ view: "settings", settingsTab: "models" }));
+});
+
+it("按脚本顺序引用上一镜，跨集换镜后显示缺图并能清除", async () => {
+  const user = userEvent.setup();
+  catalogWithoutDefaults();
+  useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: {
+    title: "Demo", content_mode: "narration", style: "", characters: {},
+    episodes: [
+      { episode: 1, title: "雨夜", script_file: "episode_1.json" },
+      { episode: 2, title: "未写稿", script_file: "episode_2.json", script_status: "none" },
+      { episode: 3, title: "清晨", script_file: "episode_3.json" },
+    ],
+  } });
+  const getScript = vi.spyOn(API, "getScript").mockResolvedValue({ revision: 1, script: {
+    episode: 3, title: "清晨", content_mode: "narration", novel: { title: "", chapter: "" },
+    segments: [{ episode: 3, segment_id: "E3S01", novel_text: "天亮", characters_in_segment: [],
+      duration_seconds: 4, image_prompt: "晨光", video_prompt: null }],
+  } });
+  const view = inspector();
+  const previous = () => screen.queryByRole("button", { name: "上一镜" });
+  expect(previous()).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "添加参考图" }));
+  await user.click(screen.getByRole("button", { name: "镜头" }));
+  expect(screen.queryByRole("button", { name: /引用上一镜/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /E1S01.*旧文/ })).not.toBeInTheDocument();
+  await user.keyboard("{Escape}");
+  view.update({ ...read, shots: [{ ...read.shots[0], image: "previous.png" }, read.shots[1]] }, "E1S02");
+  await user.click(screen.getByRole("button", { name: "上一镜" }));
+  expect(previous()).not.toBeInTheDocument();
+  const chip = screen.getByRole("button", { name: "连戏 · E1S01" });
+  expect(within(chip).getByRole("presentation")).toHaveAttribute("src", expect.stringContaining("previous.png"));
+  await user.click(chip);
+  expect(screen.getByRole("button", { name: "镜头", pressed: true })).toBeVisible();
+  expect(screen.getByRole("button", { name: /E1S01.*旧文/ })).toBeVisible();
+  await user.click(screen.getByRole("combobox", { name: "分集" }));
+  await user.click(await screen.findByRole("option", { name: /清晨/ }));
+  await user.click(await screen.findByRole("button", { name: /E3S01.*天亮/ }));
+  const crossEpisode = screen.getByRole("button", { name: "连戏 · 第 3 集 · E3S01" });
+  expect(getScript).toHaveBeenCalledWith("demo", "episode_3.json", expect.objectContaining({ speculative: true }));
+  expect(await screen.findByText("引用镜头尚无分镜图")).toHaveAttribute("role", "status");
+  await user.click(crossEpisode);
+  expect(screen.getByRole("combobox", { name: "分集" })).toHaveTextContent(/清晨/);
+  await user.click(screen.getByRole("combobox", { name: "分集" }));
+  await user.click(await screen.findByRole("option", { name: /未写稿/ }));
+  expect(screen.getByText("本集没有其他可选镜头")).toBeVisible();
+  expect(screen.getByText("引用镜头尚无分镜图")).toBeVisible();
+  expect(getScript).not.toHaveBeenCalledWith("demo", "episode_2.json", expect.anything());
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "清除镜头引用" }));
+  expect(crossEpisode).not.toBeInTheDocument();
+  expect(previous()).toBeVisible();
+  expect(screen.queryByText("引用镜头尚无分镜图")).not.toBeInTheDocument();
+});
+
+it("剪辑页可以从添加参考图的镜头页直接引用脚本中的上一镜", async () => {
+  const user = userEvent.setup();
+  catalogWithoutDefaults();
+  inspector({ ...read, shots: [shotFacts({ segment_id: "E1S09" }, "segments"), read.shots[0]] }, target.id);
+  await user.click(screen.getByRole("button", { name: "添加参考图" }));
+  await user.click(screen.getByRole("button", { name: "镜头" }));
+  await user.click(screen.getByRole("button", { name: "引用上一镜 E1S09" }));
+  expect(screen.getByRole("button", { name: "连戏 · E1S09" })).toBeVisible();
+  expect(useShotDrafts.getState().drafts[shotDraftKey(target)]?.patch.shot_reference).toEqual({ episode: 1, shot_id: "E1S09" });
+});
+
+it("镜头已删除时仍可从参考图中清除已保存的连戏引用", async () => {
+  inspector({ ...read, shots: [shotFacts({ ...original, shot_reference: { episode: 1, shot_id: "E1S99" } }, "segments")] });
+  expect(screen.getByText("引用的镜头不存在，请更换或清除引用")).toHaveAttribute("role", "status");
+  fireEvent.click(screen.getByRole("button", { name: "清除镜头引用" }));
+  expect(useShotDrafts.getState().drafts[shotDraftKey(target)]?.patch.shot_reference).toBeNull();
 });

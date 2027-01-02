@@ -181,7 +181,7 @@ export function StudioSidebar() {
           {cover && failedCover !== cover ? <img src={cover} alt="" onError={() => setFailedCover(cover)}
             className="size-[2.714rem] shrink-0 rounded-xl object-cover" /> :
             <span aria-hidden className="grid size-[2.714rem] shrink-0 place-items-center rounded-xl bg-linear-to-br from-primary/25 to-primary/5 text-lg font-semibold text-primary">
-              {rail ? <Clapperboard aria-hidden className="size-4" /> : [...title][0]}
+              {rail ? <Clapperboard aria-hidden className="size-4" /> : Array.from(title)[0]}
             </span>}
           {!rail && <div className="min-w-0">
             <h1 className="truncate font-semibold">{title}</h1>

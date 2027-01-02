@@ -8,5 +8,5 @@ export const SOURCE_FILE_FORMATS_LABEL = SOURCE_FILE_EXTENSIONS.map((e) =>
 ).join(" · ");
 
 export function episodeSourceCharCount(text: string): number {
-  return [...text].length;
+  return Array.from(text).length;
 }

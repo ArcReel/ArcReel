@@ -150,7 +150,8 @@ def _collect_nav_links(nav: ET.Element, toc_path: str, by_path: dict[str, str]) 
 
 
 def _nav_types(nav: ET.Element) -> list[str]:
-    return (nav.get(f"{{{_OPS_NS}}}type") or "").split()
+    raw = nav.get(f"{{{_OPS_NS}}}type")
+    return raw.split() if raw else []
 
 
 def _titles_from_nav_toc(archive: _Archive, toc_path: str, by_path: dict[str, str]) -> None:

@@ -266,7 +266,7 @@ class AuxiliaryTextService:
             spec = EngineSessionSpec(
                 session_id=str(uuid4()),
                 project_name=name,
-                project_cwd=Path(tmp.name),
+                project_cwd=Path(str(tmp.name)),
                 data_root=(await asyncio.to_thread(DataRootLayout.current)).root,
                 user_id=DEFAULT_USER_ID,
                 role="probe",
@@ -275,7 +275,7 @@ class AuxiliaryTextService:
                 model=model,
                 reasoning_effort=effort,
                 pricing=source.pricing,
-                explicit_cli_path=(source.connection and source.connection.cli_path)
+                explicit_cli_path=(source.connection.cli_path if source.connection is not None else None)
                 or get_explicit_cli_paths_from_settings(settings).get(engine),
                 env_overrides=isolated_env_overrides(source.api_binding, model),
             )

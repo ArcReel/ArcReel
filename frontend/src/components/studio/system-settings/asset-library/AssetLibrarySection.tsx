@@ -32,7 +32,7 @@ export function AssetLibrarySection() {
   }, []);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 挂载时拉取素材库账号后回写，属于受控的初始化加载
+    // oxlint-disable-next-line react/set-state-in-effect -- 挂载时拉取素材库账号后回写，属于受控的初始化加载
     void fetchAccounts();
     return () => loadController.current?.abort();
   }, [fetchAccounts]);

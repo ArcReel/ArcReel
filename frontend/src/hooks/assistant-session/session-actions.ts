@@ -11,7 +11,7 @@ import type {
   QueuedMessageAction,
 } from "@/types";
 import { errMsg, fallbackOnNonAbort } from "@/utils/async";
-import { isCompactCommand } from "@/utils/agent/slash-commands";
+import { isCompactCommand, submittedSkillRefs } from "@/utils/agent/slash-commands";
 import { uid } from "@/utils/id";
 import {
   buildDraftSessionConfigArg,
@@ -121,7 +121,8 @@ export function createAssistantSessionActions(deps: {
     if (draftKey && draftKey !== composerDraftKey(projectName, sessionId)) return false;
     const draft = draftKey ? store.getState().composerDrafts[draftKey] : undefined;
     const engineKind = store.getState().sessionConfig?.engine_kind;
-    const compact = !files?.length && isCompactCommand(content, engineKind);
+    const skillRefs = draft && draft.text.trim() === content.trim() ? submittedSkillRefs(draft.text, draft.skillRefs) : undefined;
+    const compact = !skillRefs?.length && !files?.length && isCompactCommand(content, engineKind);
     const references = compact ? [] : episodeId === undefined
       ? draft?.references ?? []
       : [{ kind: "episode" as const, episode_id: episodeId }];
@@ -130,7 +131,7 @@ export function createAssistantSessionActions(deps: {
     store.getState().setStartupFailure(null);
 
     const filePayload = toMessageAttachments(files);
-    const signature = JSON.stringify([projectName, sessionId, content.trim(), filePayload ?? [], references, title]);
+    const signature = JSON.stringify([projectName, sessionId, content.trim(), filePayload ?? [], references, title, skillRefs]);
     const clientKey = failedSend?.signature === signature ? failedSend.clientKey : uid();
 
     const draftConfig = !sessionId ? store.getState().sessionConfig : null;
@@ -138,7 +139,7 @@ export function createAssistantSessionActions(deps: {
 
     try {
       const result = await API.sendAssistantMessage(
-        projectName, content, sessionId, filePayload, clientKey, sessionConfigArg, references, title,
+        projectName, content, sessionId, filePayload, clientKey, sessionConfigArg, references, title, ...(skillRefs?.length ? [skillRefs] : []),
       );
 
       const current = operation.isCurrent(sessionId);

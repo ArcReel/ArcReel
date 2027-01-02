@@ -542,7 +542,42 @@ async def _images(
         )
         project = loaded.project
         lanes = dict.fromkeys(plan.target_ids, "i2i") if args.references else dict(plan.lanes)
-        dependencies = None
+        dependencies = plan.dependencies
+        # 估算不会提交正在生成的上游镜头，依赖它的下游镜头也不能单独勾选。
+        if preview and dependencies and plan.generating:
+            builder = GenerationResultBuilder.from_preflight(plan.preflight)
+            accepted = []
+            for target in plan.targets:
+                key = target.unit_id
+                parent = dependencies.get(key)
+                if parent and (
+                    parent in builder.recorded_ids or (parent in plan.generating and key not in plan.generating)
+                ):
+                    builder.block(
+                        key,
+                        problem=GenerationProblem(
+                            code=GenerationProblemCode.DEPENDENCY_FAILED,
+                            detail=f"引用镜头 {parent} 正在生成，请待完成后再试",
+                            action=GenerationAction.GENERATE_DEPENDENCY,
+                            params={"dependency": parent},
+                        ),
+                        artifact_key=target.artifact_key,
+                        artifact_path=target.artifact_path,
+                        artifact_status=target.status,
+                    )
+                else:
+                    accepted.append(target)
+            plan = replace(
+                plan,
+                targets=tuple(accepted),
+                preflight=builder.build(),
+                dependencies={t.unit_id: dependencies[t.unit_id] for t in accepted if t.unit_id in dependencies},
+                lanes={t.unit_id: plan.lanes[t.unit_id] for t in accepted},
+                models={t.unit_id: plan.models.get(t.unit_id) for t in accepted},
+                generating=plan.generating.intersection(t.unit_id for t in accepted),
+            )
+            lanes = dict.fromkeys(plan.target_ids, "i2i") if args.references else dict(plan.lanes)
+            dependencies = plan.dependencies
     if not preview:
         submitted = await submit_media_generation(
             scope=scope,

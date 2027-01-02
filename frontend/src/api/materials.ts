@@ -54,6 +54,9 @@ export const materialsApi = {
   remove: (project: Project, id: string) => apiTransport.request(root(project) + "/" + id, { method: "DELETE" }),
   batchDelete: (project: Project, ids: string[]) => post(root(project) + "/batch-delete", { material_ids: ids }),
   impact: (project: string, id: string) => apiTransport.request<MaterialImpact>(root(project) + "/" + id + "/impact"),
+  saveToGlobal: (project: string, source: Pick<ProjectSourceItem, "resource_type" | "resource_id"> & {
+    version?: number | null; name?: string; operation_id: string;
+  }) => post<MaterialRecord>(root(project) + "/save-to-global", source),
   saveFromTarget: (project: string, { resource_type, resource_id, version }: Pick<ProjectSourceItem, "resource_type" | "resource_id" | "version">) =>
     post<MaterialRecord>(root(project) + "/save-from-target", { resource_type, resource_id, version }),
   save: (project: string, source: ProjectSourceItem): Promise<MaterialRecord> => materialsApi.saveFromTarget(project, source),

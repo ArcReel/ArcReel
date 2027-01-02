@@ -100,7 +100,7 @@ export function McpServersSection({ scope = "instance", scopeId = "" }: McpServe
   }, [isProjectScope, scopeId]);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- mount 或切换作用域时拉取 MCP 服务列表
+    // oxlint-disable-next-line react/set-state-in-effect -- mount 或切换作用域时拉取 MCP 服务列表
     void loadServers();
     return () => loadController.current?.abort();
   }, [loadServers]);

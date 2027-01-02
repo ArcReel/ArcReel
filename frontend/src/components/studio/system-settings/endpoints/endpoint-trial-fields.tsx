@@ -95,7 +95,6 @@ export function TrialArtifact({ url, mediaType }: { url: string; mediaType: Tria
       className="w-full rounded-lg border border-border bg-black object-contain"
     />
   ) : (
-    // eslint-disable-next-line jsx-a11y/media-has-caption -- 试生成产物没有可用的字幕源
     <video
       controls
       preload="metadata"

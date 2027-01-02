@@ -59,6 +59,78 @@ afterEach(() => {
   useStudioStore.setState(useStudioStore.getInitialState(), true);
 });
 
+it.each([
+  ["character", "characters", "林夕"],
+  ["character", "character_derivatives", "林夕/便装"],
+  ["scene", "scene_derivatives", "客厅/夜景"],
+])("从设定图下的保存菜单直接保存 %s 的 %s 当前版本", async (kind, resource_type, resource_id) => {
+  const save = vi.spyOn(materialsApi, "saveToGlobal").mockResolvedValue({} as Awaited<ReturnType<typeof materialsApi.saveToGlobal>>);
+  vi.mocked(API.getVersions).mockResolvedValue({
+    resource_type, resource_id, current_version: 2,
+    versions: [{ version: 2, filename: "a.png", file_size: 1, file_url: "/2", created_at: "2026-02-01", is_current: true }],
+  });
+  await openStage({ scenes: { 客厅: { description: "客厅", scene_sheet: "base.png", derivatives: {
+    夜景: { description: "月光", scene_sheet: "night.png" },
+  } } } }, [], `?asset=${kind}:${resource_id}`);
+  expect(screen.queryByRole("button", { name: "更多操作 · 林夕" })).not.toBeInTheDocument();
+  const sheet = within(screen.getByRole("region", { name: "设定图" }));
+  expect(sheet.queryByRole("button", { name: /素材库.*v2/ })).not.toBeInTheDocument();
+  const menu = sheet.getByRole("button", { name: "保存与复用设定图" });
+  expect(menu).toHaveTextContent("保存");
+  await userEvent.click(menu);
+  expect(await screen.findByRole("menuitem", { name: "保存到项目素材库" })).toBeVisible();
+  expect(screen.getByRole("menuitem", { name: "带参数到素材库继续生成" })).toBeVisible();
+  await userEvent.click(screen.getByRole("menuitem", { name: "保存到全局素材库" }));
+  expect(save).toHaveBeenCalledWith("demo", { resource_type, resource_id, version: 2, operation_id: expect.any(String) });
+  expect(menu).toHaveAttribute("aria-expanded", "false");
+});
+
+it("无版本记录仍可保存当前图，缺图时隐藏保存入口", async () => {
+  const save = vi.spyOn(materialsApi, "saveToGlobal").mockResolvedValue({} as Awaited<ReturnType<typeof materialsApi.saveToGlobal>>);
+  await openStage();
+  await userEvent.click(screen.getByRole("button", { name: "保存与复用设定图" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "保存到全局素材库" }));
+  expect(save).toHaveBeenCalledWith("demo", { resource_type: "character_derivatives", resource_id: "林夕/便装", operation_id: expect.any(String) });
+  await userEvent.click(screen.getByRole("button", { name: "战甲" }));
+  expect(screen.queryByRole("button", { name: "保存与复用设定图" })).not.toBeInTheDocument();
+});
+
+it("当前预览加载失败时隐藏全局保存，仍可按版本保存到项目或复用参数", async () => {
+  const save = vi.spyOn(materialsApi, "saveFromTarget").mockResolvedValue({} as Awaited<ReturnType<typeof materialsApi.saveFromTarget>>);
+  vi.mocked(API.getVersions).mockResolvedValue({
+    resource_type: "characters", resource_id: "林夕", current_version: 2,
+    versions: [{ version: 2, filename: "a.png", file_size: 1, file_url: "/2", created_at: "2026-02-01", is_current: true }],
+  });
+  await openStage({}, [], "?asset=character:林夕");
+  const sheet = within(screen.getByRole("region", { name: "设定图" }));
+  fireEvent.error(sheet.getByRole("img"));
+  await userEvent.click(sheet.getByRole("button", { name: "保存与复用设定图" }));
+  expect(await screen.findByRole("menuitem", { name: "带参数到素材库继续生成" })).toBeVisible();
+  expect(screen.queryByRole("menuitem", { name: "保存到全局素材库" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("menuitem", { name: "保存到项目素材库" }));
+  expect(save).toHaveBeenCalledWith("demo", { resource_type: "characters", resource_id: "林夕", version: 2 });
+});
+
+it("预览并保存历史设定图时保留当前版本", async () => {
+  const save = vi.spyOn(materialsApi, "saveToGlobal").mockResolvedValue({} as Awaited<ReturnType<typeof materialsApi.saveToGlobal>>);
+  const restore = vi.spyOn(API, "restoreVersion");
+  vi.mocked(API.getVersions).mockResolvedValue({
+    resource_type: "characters", resource_id: "林夕", current_version: 2,
+    versions: [1, 2].map(version => ({
+      version, filename: "a.png", file_size: 1, file_url: "/" + version, created_at: "2026-02-01", is_current: version === 2,
+    })),
+  });
+  await openStage({}, [], "?asset=character:林夕");
+  await userEvent.click(await screen.findByRole("button", { name: /v2.*共2版/ }));
+  await userEvent.click(screen.getByRole("button", { name: "v1" }));
+  await userEvent.click(screen.getByRole("button", { name: "保存到全局素材库 · v1" }));
+  expect(save).toHaveBeenCalledWith("demo", {
+    resource_type: "characters", resource_id: "林夕", version: 1, operation_id: expect.any(String),
+  });
+  expect(restore).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "v2", current: true })).toBeVisible();
+});
+
 it("场景变体单独加载设定图、评分、历史和出场镜头，切换回基础场景", async () => {
   vi.spyOn(apiTransport, "request").mockImplementation(async path => {
     if (path.endsWith("/asset-evaluations")) return {
@@ -85,7 +157,7 @@ it("场景变体单独加载设定图、评分、历史和出场镜头，切换�
   expect(screen.getByText("@[客厅/夜景]")).toBeVisible();
   expect(screen.getByText("脚本中已引用")).toBeVisible();
   expect(await screen.findByText("81分")).toBeVisible();
-  expect(screen.getByRole("textbox", { name: "「夜景」的场景变化" })).toHaveValue("月光");
+  expect(screen.getByRole("textbox", { name: "变体描述" })).toHaveValue("月光");
   expect(screen.getByRole("img", { name: "变体「客厅/夜景」的设定图" })).toHaveAttribute("src", expect.stringContaining("night.png"));
   expect(screen.getByRole("button", { name: "第 1 集 · S1" })).toBeVisible();
   expect(API.getVersions).toHaveBeenCalledWith("demo", "scene_derivatives", "客厅/夜景", expect.anything());
@@ -102,7 +174,7 @@ it("从基础场景新增变体，按场景名和变体名保存", async () => {
   const dialog = within(screen.getByRole("dialog"));
   expect(dialog.getByText(/反打视角/)).toBeInTheDocument();
   fireEvent.change(dialog.getByRole("textbox", { name: "变体名" }), { target: { value: "夜景" } });
-  fireEvent.change(dialog.getByRole("textbox", { name: "场景变化" }), { target: { value: "月光" } });
+  fireEvent.change(dialog.getByRole("textbox", { name: "变体描述" }), { target: { value: "月光" } });
   await act(async () => { fireEvent.click(dialog.getByRole("button", { name: "添加" })); });
   expect(add).toHaveBeenCalledWith("demo", "scene", "客厅", "夜景", "月光");
 });
@@ -120,7 +192,7 @@ it("生成变体设定图时只提交所选场景变体", async () => {
 
 const staleSheets = [
   { derivative: null, description: "少女", field: "描述", generate: /重新生成设定图 ·/ },
-  { derivative: "便装", description: "白衣", field: "「便装」的外观变化", generate: /重新生成 ·/ },
+  { derivative: "便装", description: "白衣", field: "造型描述", generate: /重新生成 ·/ },
 ];
 
 async function openStaleSheet({ derivative, description }: typeof staleSheets[number]) {
@@ -553,7 +625,7 @@ it("设定图和造型共用项目评分，版本历史尚未刷新时显示同�
 
 it.each([
   { id: "林夕", field: "描述", label: "上传设定图" },
-  { id: "林夕/便装", field: "「便装」的外观变化", label: "上传「林夕/便装」的造型设定图" },
+  { id: "林夕/便装", field: "造型描述", label: "上传「林夕/便装」的造型设定图" },
 ])("编辑区按图、描述、生成排序，直接上传和编辑当前图 $id", async ({ id, field, label }) => {
   const base = vi.spyOn(API, "uploadFile").mockResolvedValue({ success: true });
   const look = vi.spyOn(API, "uploadAssetDerivativeSheet").mockResolvedValue({
@@ -585,7 +657,7 @@ it("切换造型前可取消离开，保存时将描述写入造型并将声音�
   const owner = vi.spyOn(API, "updateCharacter").mockResolvedValue({ success: true });
   vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
   await openStage();
-  const input = screen.getByRole("textbox", { name: "「便装」的外观变化" });
+  const input = screen.getByRole("textbox", { name: "造型描述" });
   fireEvent.change(input, { target: { value: "外套" } });
   fireEvent.change(screen.getByRole("textbox", { name: "声音风格" }), { target: { value: "沙哑" } });
   await userEvent.click(screen.getByRole("button", { name: "基础造型" }));
@@ -600,7 +672,7 @@ it("切换造型前可取消离开，保存时将描述写入造型并将声音�
 
 it("外部删除造型保留草稿，放弃后可返回基础造型", async () => {
   const project = await openStage();
-  const input = screen.getByRole("textbox", { name: "「便装」的外观变化" });
+  const input = screen.getByRole("textbox", { name: "造型描述" });
   fireEvent.change(input, { target: { value: "未保存" } });
   delete project.characters.林夕.derivatives!.便装;
   act(() => useProjectsStore.setState({ currentProjectData: project }));

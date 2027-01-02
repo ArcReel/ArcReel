@@ -176,11 +176,12 @@ async def generate_storyboard(
 
         return (
             resolve_target_settings(project, resolved[0]),
+            resolved[0].get("shot_reference"),
             script,
             pm_local.get_project_path(project_name),
         )
 
-    project, script, path = await run_sync_transaction(_sync)
+    project, shot_reference, script, path = await run_sync_transaction(_sync)
     queue = get_generation_queue()
     maximum, model = await reference_image_limit(project_name, project, path)
 
@@ -199,6 +200,7 @@ async def generate_storyboard(
 
     spec = TaskSpec.from_request(
         task_type="storyboard",
+        extra_payload={"shot_reference": shot_reference},
         media_type="image",
         resource_id=segment_id,
         prompt=req.prompt,

@@ -43,7 +43,7 @@ export function useSegmentThumb<T extends HTMLElement>(value: string, count: num
       indicator.style.width = `${width}px`;
       if (initial) {
         // 在恢复弹簧过渡前提交初始位置，避免首帧从最左侧滑入。
-        void indicator.offsetWidth;
+        indicator.getBoundingClientRect();
         indicator.style.removeProperty("transition");
       }
     };

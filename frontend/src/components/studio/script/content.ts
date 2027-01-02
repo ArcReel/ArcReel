@@ -8,6 +8,7 @@ import {
   splitScriptLines,
   splitSpeechLine,
 } from "@/utils/reference-mentions";
+import type { ShotReference } from "@/types/projects/script";
 import type { SourceAnchor } from "@/types/projects/script-shared";
 import type { AssetSheetType, EpisodeScript, ProjectData } from "@/types";
 
@@ -15,6 +16,7 @@ export type Kind = "segments" | "scenes" | "shots" | "video_units";
 export type Shot = Record<string, unknown> & {
   duration_seconds?: number | null;
   voiceover?: string;
+  shot_reference?: ShotReference | null;
   end_frame_image?: string | null;
   section?: string;
   note?: string | null;

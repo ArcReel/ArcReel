@@ -33,7 +33,7 @@ function page(items: Asset[], overrides: Partial<AssetListPage> = {}): AssetList
 /** jsdom 没有 IntersectionObserver：记下观察者，由用例模拟哨兵进入可视区。 */
 class FakeIntersectionObserver {
   static instances: FakeIntersectionObserver[] = [];
-  private readonly callback: IntersectionObserverCallback;
+  readonly callback: IntersectionObserverCallback;
   connected = true;
   constructor(callback: IntersectionObserverCallback) {
     this.callback = callback;

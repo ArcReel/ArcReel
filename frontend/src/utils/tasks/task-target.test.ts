@@ -36,7 +36,7 @@ const projectData = {
   ],
 } as unknown as ProjectData;
 
-const t = ((key: string, params?: Record<string, unknown>) =>
+const t = ((key: string, params?: Record<string, string | number | undefined>) =>
   key === "common:episode_unlisted_name" ? "未命名集" : `${key}|${params?.id ?? params?.unitId ?? params?.episode ?? ""}|${params?.reason ?? ""}`) as unknown as TFunction;
 
 const SCRIPTS = {

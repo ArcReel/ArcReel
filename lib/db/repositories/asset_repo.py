@@ -1,5 +1,6 @@
 """AssetRepository: 全局资产库条目与其衍生子表的异步 CRUD。"""
 
+import builtins
 import uuid
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -61,7 +62,7 @@ class AssetRepository(BaseRepository):
             await self.session.execute(select(Asset).where(Asset.type == type, Asset.name == name))
         ).scalar_one_or_none()
 
-    async def get_by_ids(self, asset_ids: list[str]) -> list[Asset]:
+    async def get_by_ids(self, asset_ids: builtins.list[str]) -> builtins.list[Asset]:
         if not asset_ids:
             return []
         return list((await self.session.execute(select(Asset).where(Asset.id.in_(asset_ids)))).scalars())
@@ -73,7 +74,7 @@ class AssetRepository(BaseRepository):
         q: str | None,
         limit: int = 100,
         offset: int = 0,
-    ) -> list[Asset]:
+    ) -> builtins.list[Asset]:
         stmt = _match_name(select(Asset), q)
         if type:
             stmt = stmt.where(Asset.type == type)
@@ -106,12 +107,14 @@ class AssetRepository(BaseRepository):
     async def exists(self, type: str, name: str) -> bool:
         return await self.get_by_type_name(type, name) is not None
 
-    async def list_derivatives(self, asset_id: str) -> list[AssetDerivative]:
+    async def list_derivatives(self, asset_id: str) -> builtins.list[AssetDerivative]:
         """按登记名排序读出一条资产的全部衍生。"""
         stmt = select(AssetDerivative).where(AssetDerivative.asset_id == asset_id).order_by(AssetDerivative.name)
         return list((await self.session.execute(stmt)).scalars())
 
-    async def list_derivatives_by_asset_ids(self, asset_ids: Sequence[str]) -> dict[str, list[AssetDerivative]]:
+    async def list_derivatives_by_asset_ids(
+        self, asset_ids: Sequence[str]
+    ) -> dict[str, builtins.list[AssetDerivative]]:
         """一次查出多条资产的衍生，按 ``asset_id`` 归组；没有衍生的资产不出现在结果里。
 
         列表页一屏可能有上百条资产，逐条查会退化成 N+1 次往返。
@@ -133,7 +136,7 @@ class AssetRepository(BaseRepository):
         asset_id: str,
         derivatives: Sequence[tuple[str, str, str | None]],
         image_fields: Mapping[str, Mapping[str, Any]] | None = None,
-    ) -> list[AssetDerivative]:
+    ) -> builtins.list[AssetDerivative]:
         """把一条资产的衍生整表换成给定的 ``(名, 描述, 图片相对路径)`` 序列。
 
         ``image_fields`` 按衍生名给出图片路径之外的图片内容列（摘要、内容身份、远端定位）。

@@ -26,6 +26,7 @@ _TYPE_DESCRIPTIONS: dict[str, str] = {
     "character": "角色参考图",
     "scene": "场景参考图",
     "prop": "道具参考图",
+    "storyboard": "连戏参考图，仅用于保持光影、色调、服装妆容、道具状态与空间关系连续。构图与机位以本镜描述为准，不要照搬参考图的构图或拍摄角度",
 }
 _EXTRA_DESCRIPTION = "补充参考图"
 

@@ -255,7 +255,7 @@ describe("preview player", () => {
     const preview = transitionPreview("dissolve", "U1.mp4");
     preview.seek(4);
     const videos = [...preview.stage.querySelectorAll("video")];
-    expect(videos.map((video) => video.currentTime).sort()).toEqual([1, 6]);
+    expect(videos.map((video) => video.currentTime).sort((a, b) => a - b)).toEqual([1, 6]);
     expect(videos.every((video) => video.muted)).toBe(true);
     preview.unmount();
   });
@@ -267,24 +267,40 @@ describe("preview player", () => {
     const ready = (video: HTMLVideoElement, value: number) => Object.defineProperty(video, "readyState", { configurable: true, value });
     ready(outgoing, 4);
     ready(incoming, 4);
-    const expectMix = (weight: number) => {
+    const expectIncoming = (weight: number) => {
       expect(incoming).not.toHaveClass("invisible");
       expect(Number(incoming.style.opacity)).toBeCloseTo(weight);
-      if (weight < 1) {
-        expect(outgoing).not.toHaveClass("invisible");
-        expect(outgoing).toHaveStyle({ opacity: "1" });
-        expect(Number(incoming.style.zIndex)).toBeGreaterThan(Number(outgoing.style.zIndex));
-      }
     };
-    return { ...preview, outgoing, incoming, ready, expectMix };
+    const expectMix = (weight: number) => {
+      expectIncoming(weight);
+      expect(outgoing).not.toHaveClass("invisible");
+      expect(outgoing).toHaveStyle({ opacity: "1" });
+      expect(Number(incoming.style.zIndex)).toBeGreaterThan(Number(outgoing.style.zIndex));
+    };
+    return { ...preview, outgoing, incoming, ready, expectIncoming, expectMix };
   }
 
   it("keeps the decoded pictures blended in both scrub directions while seeks lower readyState", () => {
-    const { seek, incoming, outgoing, ready, expectMix, unmount } = dissolvePreview();
+    const { seek, incoming, outgoing, ready, expectIncoming, expectMix, unmount } = dissolvePreview();
     seek(3.744);
     expectMix(0);
     for (const [at, weight, seeking] of [
-      [3.872, 0.25, outgoing], [4, 0.5, incoming], [4.128, 0.75, incoming], [4.256, 1, outgoing],
+      [3.872, 0.25, outgoing], [4, 0.5, incoming], [4.128, 0.75, incoming],
+    ] as const) {
+      ready(seeking, 1);
+      seek(at);
+      expectMix(weight);
+      ready(seeking, 4);
+      seeking.dispatchEvent(new Event("seeked"));
+      expectMix(weight);
+    }
+    ready(outgoing, 1);
+    seek(4.256);
+    expectIncoming(1);
+    ready(outgoing, 4);
+    outgoing.dispatchEvent(new Event("seeked"));
+    expectIncoming(1);
+    for (const [at, weight, seeking] of [
       [4.128, 0.75, outgoing], [4, 0.5, outgoing], [3.872, 0.25, incoming], [3.744, 0, incoming],
     ] as const) {
       ready(seeking, 1);
@@ -299,24 +315,27 @@ describe("preview player", () => {
 
   it("plays through both halves of a dissolve without dropping the preloaded frame during a seek", () => {
     vi.useFakeTimers();
-    const { seek, result, outgoing, incoming, ready, expectMix, unmount } = dissolvePreview();
+    const { seek, result, outgoing, incoming, ready, expectIncoming, expectMix, unmount } = dissolvePreview();
     act(() => result.current.setPlaybackRate(2));
     expect(incoming.playbackRate).toBe(2);
     seek(3.744);
     act(() => result.current.play());
-    act(() => vi.advanceTimersByTime(16));
+    act(() => { vi.advanceTimersByTime(16); });
     expectMix(0);
     expect(outgoing.playbackRate).toBe(2);
     expect(incoming.playbackRate).toBe(2);
     ready(incoming, 1);
-    act(() => vi.advanceTimersByTime(64));
+    act(() => { vi.advanceTimersByTime(64); });
     expectMix(0.25);
     ready(incoming, 4);
-    for (const weight of [0.5, 0.75, 1]) {
-      act(() => vi.advanceTimersByTime(64));
+    for (const weight of [0.5, 0.75]) {
+      act(() => { vi.advanceTimersByTime(64); });
       expectMix(weight);
       expect(incoming.playbackRate).toBe(2);
     }
+    act(() => { vi.advanceTimersByTime(64); });
+    expectIncoming(1);
+    expect(incoming.playbackRate).toBe(2);
     unmount();
   });
 
@@ -326,12 +345,12 @@ describe("preview player", () => {
     const video = stage.querySelector("video")!;
     seek(4);
     act(() => result.current.play());
-    act(() => vi.advanceTimersByTime(64));
+    act(() => { vi.advanceTimersByTime(64); });
     expect(result.current.buffering).toBe(true);
     expect(video.paused).toBe(true);
 
     stage.querySelector("img")!.dispatchEvent(new Event("load"));
-    act(() => vi.advanceTimersByTime(16));
+    act(() => { vi.advanceTimersByTime(16); });
     expect(video.paused).toBe(false);
     expect(result.current.getTime()).toBeGreaterThan(4);
     unmount();
@@ -404,7 +423,7 @@ describe("preview player", () => {
     const video = stage.querySelector("video")!;
     Object.defineProperty(video, "readyState", { configurable: true, value: 4 });
     act(() => preview.result.current.play());
-    act(() => vi.advanceTimersByTime(16));
+    act(() => { vi.advanceTimersByTime(16); });
     return { ...preview, video, audio: preview.elements[0] };
   }
 
@@ -436,7 +455,7 @@ describe("preview player", () => {
     const { result, video, audio, unmount } = playingPreview();
     expect(result.current.playbackRate).toBe(1);
     act(() => result.current.setPlaybackRate(0.75));
-    act(() => vi.advanceTimersByTime(16));
+    act(() => { vi.advanceTimersByTime(16); });
     expect(result.current.getTime()).toBeCloseTo(1.028, 4);
     expect(video.playbackRate).toBe(0.75);
     expect(audio.playbackRate).toBe(0.75);
@@ -450,11 +469,11 @@ describe("preview player", () => {
     expect(audio.playbackRate).toBe(2);
     const ahead = result.current.getTime() + 0.1;
     audio.currentTime = ahead;
-    act(() => vi.advanceTimersByTime(16));
+    act(() => { vi.advanceTimersByTime(16); });
     expect(audio.playbackRate).toBeCloseTo(1.9);
     expect(audio.currentTime).toBe(ahead);
     audio.currentTime = result.current.getTime();
-    act(() => vi.advanceTimersByTime(16));
+    act(() => { vi.advanceTimersByTime(16); });
     expect(audio.playbackRate).toBe(2);
     unmount();
   });
@@ -465,7 +484,7 @@ describe("preview player", () => {
     video.playbackRate = 1;
     const withinWallClockTolerance = 2 + result.current.getTime() + 0.4;
     video.currentTime = withinWallClockTolerance;
-    act(() => vi.advanceTimersByTime(16));
+    act(() => { vi.advanceTimersByTime(16); });
     expect(video.playbackRate).toBe(2);
     expect(video.defaultPlaybackRate).toBe(2);
     expect(video.currentTime).toBe(withinWallClockTolerance);
@@ -478,14 +497,14 @@ describe("preview player", () => {
     act(() => result.current.setPlaybackRate(2));
     const frozen = result.current.getTime();
     Object.defineProperty(video, "readyState", { value: 2 });
-    act(() => vi.advanceTimersByTime(500));
+    act(() => { vi.advanceTimersByTime(500); });
     expect(result.current.buffering).toBe(true);
     expect(result.current.getTime()).toBe(frozen);
     expect(audio.paused).toBe(true);
     expect(audio.muted).toBe(true);
 
     Object.defineProperty(video, "readyState", { value: 4 });
-    act(() => vi.advanceTimersByTime(16));
+    act(() => { vi.advanceTimersByTime(16); });
     expect(result.current.buffering).toBe(false);
     expect(result.current.getTime()).toBeCloseTo(frozen + 0.032, 4);
     expect(audio.playbackRate).toBe(2);
@@ -517,7 +536,7 @@ describe("preview player", () => {
     revise(Array.from({ length: 6 }, (_, i) => voice(i + 3, i / 2, 1)));
     expect(elements).toHaveLength(1);
     seek(3);
-    expect(elements.map((element) => element.currentTime).sort()).toEqual([0.5, 1, 1.5, 2, 2.5, 3]);
+    expect(elements.map((element) => element.currentTime).sort((a, b) => a - b)).toEqual([0.5, 1, 1.5, 2, 2.5, 3]);
     seek(10);
     expect(elements.filter((element) => element.hasAttribute("src")).length).toBeLessThanOrEqual(4);
     unmount();

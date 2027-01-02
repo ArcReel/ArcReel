@@ -61,6 +61,7 @@ import { ShotPresence } from "./ShotPresence";
 import { ImageEditDialog } from "../assets/dialogs/ImageEditDialog";
 import { useAssetDialog } from "../assets/dialogs/useAssetDialog";
 import { ShotGridSplit, useReviewableGrids } from "./ShotGridSplit";
+import { SaveToGlobal } from "../shared/SaveToGlobal";
 import { MediaScoreBadge } from "../shared/MediaScoreBadge";
 import { DraftBadge, isDraftUpgradable } from "../shared/DraftBadge";
 import { DraftRecoveryNotice, DraftUpgradeDock, VideoIntentControl, type VideoDockIntent } from "./DraftUpgradeControls";
@@ -114,6 +115,7 @@ export function ShotInspectorTitle() {
           {shot.image && <a className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 hover:bg-muted" download href={API.getFileUrl(location.project, shot.image, null)}>
             <Download className="size-4" />{t("shots_download")}
           </a>}
+          <ShotSaveActions project={location.project} shot={shot} close={() => setOpen(false)} />
           <hr className="my-1" />
           <Button variant="ghost" disabled={disabled || readOnly} className="justify-start text-destructive" onClick={() => { setOpen(false); setConfirm(true); }}>
             <Trash2 />{t("shots_delete")}
@@ -135,6 +137,22 @@ export function ShotInspectorTitle() {
   </>;
 }
 
+function ShotSaveActions({ project, shot, close }: { project: string; shot: ShotFacts; close: () => void }) {
+  const { t } = useTranslation("dashboard");
+  const grids = useReviewableGrids(shot);
+  const action = (resource: string, media: string, id = shot.id) => (
+    <SaveToGlobal key={resource + id} project={project} resource={resource} id={id}
+      media={media} variant="popover" close={close} />
+  );
+  return <>
+    {shot.image && shot.status?.storyboard_status !== "missing" && action("storyboards", t("mat_storyboard"))}
+    {shot.row.end_frame_image && action("end_frames", t("mat_end_frame"))}
+    {grids.map(grid => action("grids", grids.length > 1 ? t("mat_grid") + " · " + grid.id : t("mat_grid"), grid.id))}
+    {shot.video && shot.status?.video_status !== "missing" &&
+      action(shot.reference ? "reference_videos" : "videos", t("mat_shot_video"))}
+  </>;
+}
+
 const storyboardImageFields = new Set([
   "image_prompt",
   "image_model",
@@ -146,6 +164,7 @@ const storyboardImageFields = new Set([
   "props",
   "products_in_shot",
   "extra_reference_materials",
+  "shot_reference",
 ]);
 
 function VoiceoverField({
@@ -198,7 +217,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
     (castKey ? refList(value[castKey]) : false) ||
     refList(value.scenes) ||
     refList(value.props) ||
-    refList(value.extra_reference_materials) ||
+    refList(value.extra_reference_materials) || !!value.shot_reference ||
     refList(value.products_in_shot)
   );
   const defaultImage = defaultMediaModel("image", project, settings, reference, hasRefs);
@@ -341,9 +360,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
             {t("shots_only_this")}
           </p>
         )}
-        {(reference || inlineId) && <ModelSetupStrip
-          image={inlineId && needsBoard ? modelSetup(value.image_model || defaultImage, options?.image_backends) : undefined}
-          video={needsBoard ? undefined : modelMeta.videoSetup} />}
+        {(reference || (inlineId && !needsBoard)) && <ModelSetupStrip video={modelMeta.videoSetup} />}
         {inlineId ? (
           <div className="flex flex-col gap-3 px-2 py-1">
             <div className="flex flex-wrap items-center gap-1 empty:hidden">
@@ -352,15 +369,8 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
             </div>
             {needsBoard && <ShotStaleBanner shot={shot} disabled={readOnly || pending} dirty={storyboardDirty}
               onRefresh={read.retryStatus} onKeepingChange={setKeeping} />}
-            {needsBoard && <>
-              <label className="grid gap-2 text-sm font-medium">
-                {t("script_image_prompt")}
-                <Textarea disabled={readOnly || pending} className="min-h-36 leading-relaxed" value={value.image_prompt ?? ""}
-                  onChange={(event) => patch({ image_prompt: event.target.value || null })} />
-              </label>
-              <MediaActionDock {...modelMeta} media="image" shot={shot} value={value} patch={patch}
-                disabled={readOnly || pending || keeping} dirty={storyboardDirty} videoReady={videoReady} caps={caps} />
-            </>}
+            {needsBoard && <InlineStoryboard key={shotDraftKey(target)} {...fields} {...modelMeta} shot={shot}
+              disabled={readOnly || pending} keeping={keeping} dirty={storyboardDirty} videoReady={videoReady} />}
             {(!needsBoard || shot.status?.current_video_role === "draft") && (
               <VideoCard key={shotDraftKey(target)} {...modelMeta} inline shot={shot} file={target.file} kind={read.kind} value={value} patch={patch}
                 disabled={readOnly || pending} dirty={dirty} videoReady={videoReady} caps={caps} reference={reference}>
@@ -438,6 +448,33 @@ type ModelProps = {
   voiceFallback: string | null;
 };
 
+// Temporary composition images belong to this shot's generation request, never to its script draft.
+function useStoryboardReferences(model: ModelProps) {
+  const [extra, setExtra] = useState<MaterialRecord[]>([]);
+  const extraIds = useMemo(() => extra.map(item => item.id), [extra]);
+  const defaultImage = extraIds.length
+    ? defaultMediaModel("image", model.project, model.settings, false, true) : model.defaultImage;
+  return { extra, setExtra, extraIds, defaultImage };
+}
+
+function InlineStoryboard({ kind, keeping, ...dock }: DockProps & { kind: EditorProps["kind"]; keeping: boolean }) {
+  const { t } = useTranslation("dashboard");
+  const { shot, value, patch, disabled, options } = dock;
+  const { extra, setExtra, extraIds, defaultImage } = useStoryboardReferences(dock);
+  return <>
+    <ModelSetupStrip image={modelSetup(value.image_model || defaultImage, options?.image_backends)} />
+    <label className="grid gap-2 text-sm font-medium">
+      {t("script_image_prompt")}
+      <Textarea disabled={disabled} className="min-h-36 leading-relaxed" value={value.image_prompt ?? ""}
+        onChange={(event) => patch({ image_prompt: event.target.value || null })} />
+    </label>
+    <fieldset disabled={disabled} className="min-w-0">
+      <ShotAssetRefsStrip id={shot.id} kind={kind} value={value} patch={patch} disabled={disabled} extra={extra} setExtra={setExtra} />
+    </fieldset>
+    <MediaActionDock {...dock} media="image" extraIds={extraIds} defaultImage={defaultImage} disabled={disabled || keeping} />
+  </>;
+}
+
 function StoryboardFields({
   file, narration, lookup, characterOptions, kind, value, patch, disabled, caps, shot, dirty, storyboardDirty, videoReady, statusFailed, onRefreshStatus, ...modelMeta
 }: EditorProps & ModelProps & Pick<RichPromptEditorProps, "lookup" | "characterOptions"> & {
@@ -452,12 +489,9 @@ function StoryboardFields({
   const well = "rounded-xl border border-border/55 bg-card leading-relaxed shadow-2xs focus-visible:border-primary/55 dark:bg-background/75";
   const { location } = useStudio();
   const [keeping, setKeeping] = useState(false);
-  const [extra, setExtra] = useState<MaterialRecord[]>([]);
-  const extraIds = useMemo(() => extra.map(item => item.id), [extra]);
   const project = location.project;
   const apply = useShotMaterial(shot.id, file);
-  const defaultImage = extraIds.length
-    ? defaultMediaModel("image", modelMeta.project, modelMeta.settings, false, true) : modelMeta.defaultImage;
+  const { extra, setExtra, extraIds, defaultImage } = useStoryboardReferences(modelMeta);
   const dock = { ...modelMeta, defaultImage, value, patch, shot, disabled, videoReady, caps };
   const bodyText = value[body] ?? "";
   const hasInlineDialogue = promptHasCharacterSpeech(value.video_prompt);
@@ -501,16 +535,7 @@ function StoryboardFields({
       <fieldset disabled={disabled} className="min-w-0 space-y-2.5">
         <Textarea aria-label={t("script_image_prompt")} placeholder={t("script_image_prompt")} className={`${well} min-h-24`}
           value={value.image_prompt ?? ""} onChange={(e) => patch({ image_prompt: e.target.value || null })} />
-        <ShotAssetRefsStrip kind={kind} value={value} patch={patch} disabled={disabled}>
-          {extra.map((item, i) => <Button key={i} size="xs" variant="secondary"
-            className="h-7 max-w-full rounded-full border border-dashed border-primary/40 px-2 text-xs" disabled={disabled}
-            onClick={() => setExtra(extra.filter((_, j) => j !== i))}><span className="truncate">{item.name}</span> ×</Button>)}
-          <PickerButton dashed projectName={project} purpose="extra_ref" label={t("shots_add_comp_ref")} multiple disabled={disabled}
-            onPick={items => {
-              if (!items.every((item): item is MaterialRecord => "id" in item)) throw new Error(t("mat_invalid"));
-              setExtra(previous => [...previous, ...items]);
-            }} />
-        </ShotAssetRefsStrip>
+        <ShotAssetRefsStrip id={shot.id} kind={kind} value={value} patch={patch} disabled={disabled} extra={extra} setExtra={setExtra} />
       </fieldset>
       <MediaActionDock extraIds={extraIds} media="image" {...dock} dirty={storyboardDirty} disabled={disabled || keeping} secondary={hasGrid}
         library={<PickerButton compact projectName={project} purpose="storyboard" label={t("shots_pick_storyboard_short")}
@@ -699,7 +724,7 @@ function modelSetup(model: string, backends?: string[]): ModelSetup {
   return backends.length ? "select" : "providers";
 }
 
-function ModelSetupStrip({ image, video }: { image: ModelSetup; video: ModelSetup }) {
+function ModelSetupStrip({ image, video }: { image?: ModelSetup; video?: ModelSetup }) {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
   const [, navigate] = useLocation();

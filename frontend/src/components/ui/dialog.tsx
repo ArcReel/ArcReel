@@ -57,7 +57,13 @@ function DialogContent({
       <DialogOverlay style={chromeStyle} />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
-        style={chromeStyle ? { ...chromeStyle, ...style } : style}
+        style={
+          chromeStyle
+            ? typeof style === "function"
+              ? (state) => ({ ...chromeStyle, ...style(state) })
+              : { ...chromeStyle, ...style }
+            : style
+        }
         data-size={size}
         className={cn(
           "fixed top-[calc(50%+var(--desktop-chrome-top,0px)/2)] left-1/2 z-overlay flex max-h-[calc(100dvh-var(--desktop-chrome-top,0px)-2rem)] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl bg-popover text-sm text-popover-foreground shadow-overlay sg-popup origin-center outline-none data-[size=default]:max-w-lg data-[size=lg]:max-w-2xl data-[size=sm]:max-w-sm data-[size=xl]:max-w-4xl data-[size=wizard]:h-[min(760px,calc(100dvh-var(--desktop-chrome-top,0px)-48px))] data-[size=wizard]:max-w-180 data-[size=viewer]:h-[calc(100dvh-var(--desktop-chrome-top,0px)-2rem)]",

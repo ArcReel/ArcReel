@@ -93,7 +93,7 @@ def normalize_wire_protocol(raw: str | None, *, default: WireProtocol = "anthrop
     cleaned = raw.strip().lower()
     if cleaned not in PROTOCOL_ROUTES:
         raise ValueError(f"invalid protocol: {raw!r}")
-    return cast(WireProtocol, cleaned)
+    return cleaned
 
 
 def available_engines_for_protocol(

@@ -226,7 +226,7 @@ def cmd_profile(a: argparse.Namespace) -> None:
             return func(*args, **kwargs)
 
         # 让 cProfile 看见线程里的同步核心：剖析时线程调用改为在事件循环线程内联执行。
-        asyncio.to_thread = inline
+        asyncio.to_thread = inline  # ty: ignore[invalid-assignment]
         async with _client(h.build_app()) as c:
             for name in a.only or ENDPOINTS:
                 method, url, body = h.endpoint(name, a.ep)

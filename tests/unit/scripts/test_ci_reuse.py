@@ -27,9 +27,7 @@ def test_workflow_contract(jobs: dict[str, Any]) -> None:
     matrix = jobs["backend-tests"]["strategy"]["matrix"]
     assert tuple(row["suite"] for row in matrix["include"]) == ci_reuse.SUITES
     assert {row["suite"]: row["shard"] for row in matrix["include"] if row["path"] == "tests/integration"} == {
-        "integration-1": "1/3",
-        "integration-2": "2/3",
-        "integration-3": "3/3",
+        f"integration-{index}": f"{index}/6" for index in range(1, 7)
     }
     assert set(jobs["ci-required"]["needs"]) == ci_reuse.required_job_ids(_domains(*ci_reuse.DOMAINS), full=True)
     assert "PR checkout ${{ github.event.number }} ${{ github.sha }}" in {
@@ -93,8 +91,10 @@ def evidence() -> dict[str, Any]:
         *(f"Backend tests ({suite})" for suite in ci_reuse.SUITES),
         "postgres-compat (16, lib)",
         "postgres-compat (16, application)",
-        "e2e-live (1/2)",
-        "e2e-live (2/2)",
+        "e2e-live (1/4)",
+        "e2e-live (2/4)",
+        "e2e-live (3/4)",
+        "e2e-live (4/4)",
         "website-checks",
         "ci-required",
     ):
@@ -195,7 +195,7 @@ def test_reject_incomplete_or_mismatched_evidence(evidence: dict[str, Any], case
         case "marker":
             jobs["changes"]["steps"][1]["name"] = "Checkout"
         case "skipped-job":
-            jobs["e2e-live (2/2)"]["conclusion"] = "skipped"
+            jobs["e2e-live (2/4)"]["conclusion"] = "skipped"
         case "skipped-step":
             jobs["backend-static"]["steps"][1]["conclusion"] = "skipped"
         case "missing-pg-lib" | "missing-pg-application":

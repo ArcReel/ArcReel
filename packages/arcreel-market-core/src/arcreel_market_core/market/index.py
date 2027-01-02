@@ -14,6 +14,7 @@ from typing import Any, cast
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
+from jsonschema.protocols import Validator
 
 from arcreel_market_core.endpoint_definition import parse_semver
 
@@ -106,7 +107,7 @@ def load_index_schema() -> dict[str, Any]:
 
 
 @cache
-def _index_validator() -> Draft202012Validator:
+def _index_validator() -> Validator:
     schema = load_index_schema()
     Draft202012Validator.check_schema(schema)
     return Draft202012Validator(schema)

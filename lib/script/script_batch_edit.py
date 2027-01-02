@@ -90,6 +90,7 @@ from lib.script.script_history import (
 from lib.script.script_models import PENDING_AUTHORING_FIELD
 from lib.script.script_skeleton import SKELETON_ENTITY_TYPES, SKELETON_ITEM_LABEL_KEYS
 from lib.script.script_structure_validator import validate_script_structure
+from lib.script.shot_references import ShotReferenceError, validate_shot_references
 from lib.script.storyboard_mentions import storyboard_mention_warnings
 from lib.speech.speech_composition import (
     SpeechProblemCode,
@@ -237,7 +238,7 @@ def _shot_changes(
                 shot_id=item_id, before=before.get(item_id, {}), after=after.get(item_id, {}), fields=visible
             )
         action = "deleted" if item_id not in after else "created" if item_id not in before else "updated"
-        if action == "updated" and set(fields).intersection(VISUAL_LAYER_FIELDS[kind]):
+        if action == "updated" and set(fields).intersection((*VISUAL_LAYER_FIELDS[kind], "shot_reference")):
             regeneration.append(item_id)
         changes.append(
             {
@@ -558,6 +559,26 @@ class ScriptBatchEditor:
                         failure.model_copy(update={"changes": public_history(changes or history[-1:])})
                     ) from exc
                 affected_ids = change.changed_ids
+                project_dir = self._pm.get_project_path(project_name)
+                try:
+                    validate_shot_references(project, project_dir, original, candidate)
+                except ShotReferenceError as exc:
+                    rows, key, kind = resolve_items(candidate)
+                    row_index = next((i for i, row in enumerate(rows) if row.get(key) == exc.shot_id), 0)
+                    raise _AbortEdit(
+                        self._failure(
+                            script=resolved_script,
+                            episode=episode_number,
+                            revision=before_revision,
+                            code=exc.code,
+                            reason=default_translate(exc.code, missing_text=exc.shot_id),
+                            action="请选择同项目内其他镜头或清除引用",
+                            unit_id=exc.shot_id,
+                            operation_index=_responsible_operation(
+                                exc.shot_id, (kind, row_index, "shot_reference"), operations, created_by
+                            ),
+                        )
+                    ) from exc
                 structure = validate_script_structure(copy.deepcopy(candidate))
                 if not structure.valid:
                     message = structure.error_messages[0]
@@ -583,7 +604,6 @@ class ScriptBatchEditor:
                         )
                     )
 
-                project_dir = self._pm.get_project_path(project_name)
                 missing = _unregistered_assets(project, candidate, affected_ids)
                 if missing:
                     unit_id, path = next(iter(missing.values()))

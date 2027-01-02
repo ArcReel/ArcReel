@@ -1,15 +1,16 @@
 """Read-only media picker entries. Saving creates a separate owned record."""
 
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from lib.artifacts.version_manager import VersionManager
 from lib.infra.path_safety import safe_join
-from lib.material.materials import MaterialRecord, append_project_material, probe_record
-from lib.material.project_media import list_project_media
-from lib.material.storage import CONTENT_DIGEST, VersionSnapshotCorruptedError
+from lib.material.materials import MaterialRecord, Scope, append_project_material, probe_record
+from lib.material.project_media import get_unversioned_media_locator, list_project_media
+from lib.material.storage import CONTENT_DIGEST, STORAGE, ObjectLocator
 from lib.material.work_files import ensure_work_file, hold_work_file
 from lib.project.asset_derivatives import DERIVATIVE_RESOURCE_TYPES
 from lib.project.resource_paths import resource_of_path, resource_relative_path
@@ -114,40 +115,75 @@ def list_project_sources(
     return {"items": items[offset : offset + limit], "total": len(items), "limit": limit, "offset": offset}
 
 
-async def save_target_version_as_material(
-    project_dir: Path, resource_type: str, resource_id: str, *, version: int | None = None, name: str | None = None
-) -> MaterialRecord:
+@asynccontextmanager
+async def prepare_target_material(
+    project_dir: Path,
+    resource_type: str,
+    resource_id: str,
+    *,
+    scope: Scope,
+    version: int | None,
+    name: str | None,
+    material_id: str | None = None,
+    created_by_user_id: str | None = None,
+):
     def resolve():
         if resource_type not in _CATEGORIES:
             raise ValueError("unknown resource")
+        rel = resource_relative_path(resource_type, resource_id)
+        if (
+            resource_of_path(rel) != (resource_type, resource_id)
+            or "\\" in resource_id
+            or "\x00" in resource_id
+            or any(part.strip() in {"", ".", ".."} for part in resource_id.split("/"))
+        ):
+            raise ValueError("invalid resource id")
         manager = VersionManager(project_dir)
         history = manager.get_versions(resource_type, resource_id)
         number = version if version is not None else history.get("current_version")
-        for record in history.get("versions", []):
+        for record in history["versions"]:
             if record["version"] == number:
-                return (
-                    manager.resolve_snapshot_path(project_dir, resource_type, record["file"]),
-                    number,
-                    record,
-                )
-        rel = resource_relative_path(resource_type, resource_id)
-        if version is not None or resource_of_path(rel) != (resource_type, resource_id) or ".." in rel.split("/"):
+                path = manager.resolve_snapshot_path(project_dir, resource_type, record["file"])
+                return path, number, record
+        if number or history["versions"]:
             raise FileNotFoundError(resource_id)
-        return safe_join(project_dir, rel), None, None
+        path = safe_join(project_dir, rel)
+        if path != project_dir / rel:
+            raise ValueError("invalid resource path")
+        locator = get_unversioned_media_locator(project_dir, rel)
+        return path, None, locator.to_record() if locator else {}
 
     path, number, record = await asyncio.to_thread(resolve)
-    prompt = record.get("prompt") if record else None
+    detail = {"resource_type": resource_type, "resource_id": resource_id, "version": number}
+    if scope == "global":
+        detail["project_name"] = project_dir.name
+    prompt = record.get("prompt") or record.get("generation_prompt")
     with hold_work_file(path):
         await ensure_work_file(project_dir, path.relative_to(project_dir).as_posix())
         item = await probe_record(
-            "project",
+            scope,
             path,
+            material_id=material_id,
+            created_by_user_id=created_by_user_id,
             name=name or resource_id,
             source_kind="saved_from_target",
-            source_detail={"resource_type": resource_type, "resource_id": resource_id, "version": number},
+            source_detail=detail,
             prompt=prompt if isinstance(prompt, str) else None,
+            expected_digest=record.get(CONTENT_DIGEST),
         )
-        expected = record.get(CONTENT_DIGEST) if record else None
-        if isinstance(expected, str) and item.content_digest != expected:
-            raise VersionSnapshotCorruptedError(resource_type, resource_id, number)
+        if (
+            scope == "global"
+            and item.media_type == "image"
+            and (stored := ObjectLocator.from_record(record.get(STORAGE)))
+        ):
+            item = item.changed(storage=stored.to_record())
+        yield item, path
+
+
+async def save_target_version_as_material(
+    project_dir: Path, resource_type: str, resource_id: str, *, version: int | None = None, name: str | None = None
+) -> MaterialRecord:
+    async with prepare_target_material(
+        project_dir, resource_type, resource_id, scope="project", version=version, name=name
+    ) as (item, path):
         return await append_project_material(project_dir, item, path)

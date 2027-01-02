@@ -1,5 +1,6 @@
 """Async repository for agent sessions."""
 
+import builtins
 import uuid
 from typing import Any
 
@@ -118,7 +119,7 @@ class SessionRepository(BaseRepository):
         status: str | None = None,
         limit: int = 50,
         offset: int = 0,
-    ) -> list[dict[str, Any]]:
+    ) -> builtins.list[dict[str, Any]]:
         stmt = select(AgentSession)
         if project_name:
             stmt = stmt.where(AgentSession.project_name == project_name)

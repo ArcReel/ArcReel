@@ -242,7 +242,7 @@ export function MediaModelSection() {
 
   useEffect(() => {
     const controller = new AbortController();
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 依赖变更时异步拉取配置后回写
+    // oxlint-disable-next-line react/set-state-in-effect -- 依赖变更时异步拉取配置后回写
     void fetchConfig(controller.signal).catch((error: unknown) => {
       if (!controller.signal.aborted) setLoadError(errMsg(error));
     });

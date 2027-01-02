@@ -14,9 +14,9 @@ interface LoadedStreamdown {
 let cachedStreamdown: LoadedStreamdown | null = null;
 let streamdownPromise: Promise<LoadedStreamdown | null> | null = null;
 
-const CJK_ATTENTION_PUNCTUATION_CODES = [
-  ..."「」『』（）【】《》“”‘’：，。、；！？—…·〔〕〈〉～«»",
-].map((ch) => ch.charCodeAt(0));
+const CJK_ATTENTION_PUNCTUATION_CODES = Array.from(
+  "「」『』（）【】《》“”‘’：，。、；！？—…·〔〕〈〉～«»",
+).map((ch) => ch.charCodeAt(0));
 
 function remarkCjkAttention(this: { data: () => Record<string, unknown> }) {
   const data = this.data();

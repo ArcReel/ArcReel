@@ -41,6 +41,7 @@ from server.agent_runtime.driver import (
     EngineSessionSpec,
     InputReceipt,
     OAuthLoginStart,
+    SkillInvocation,
 )
 from server.agent_runtime.drivers.base import (
     CliStateHome,
@@ -59,7 +60,7 @@ from server.agent_runtime.drivers.base import (
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.oauth_callback import forward_callback
 from server.agent_runtime.skill_discovery import record_commands
-from server.agent_runtime.slash_commands import is_non_steerable_command, translate_skill_command
+from server.agent_runtime.slash_commands import is_non_steerable_command, split_skill_content
 
 logger = logging.getLogger(__name__)
 
@@ -590,7 +591,10 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
                 frame_type = frame.get("type")
                 if frame_type == "system" and frame.get("subtype") == "init":
                     record_commands(
-                        self._spec, frame.get("slash_commands") or frame.get("commands", []), engine="claude_code"
+                        self._spec,
+                        frame.get("slash_commands") or frame.get("commands", []),
+                        engine="claude_code",
+                        claude_skills=frame.get("skills"),
                     )
                 if frame_type == "control_response":
                     self._handle_control_response(frame)
@@ -721,10 +725,18 @@ class ClaudeCodeSessionHandle(SubprocessSessionHandleBase):
         *,
         message_uuid: str,
         priority: Literal["now"] | None = None,
+        skills: tuple[SkillInvocation, ...] = (),
     ) -> InputReceipt:
         if priority == "now" and is_non_steerable_command(content):
             raise EngineInputNotSentError("Claude Code /compact cannot steer into an active turn")
-        wire_content = translate_skill_command(content, engine_kind="claude_code")
+        wire_content = content
+        if skills:
+            (skill,) = skills
+            text, blocks = split_skill_content(content)
+            if skill.start:
+                blocks.append({"type": "text", "text": text[: skill.start]})
+            blocks.append({"type": "text", "text": f"/{skill.native_name}{text[skill.end :]}"})
+            wire_content = blocks
         if isinstance(wire_content, list):
             wire_content = [
                 {"type": "text", "text": media_reference(block)} if block.get("type") in ("audio", "video") else block

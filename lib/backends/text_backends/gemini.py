@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import AsyncExitStack, ExitStack, asynccontextmanager
 from dataclasses import asdict
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import httpx2
 from PIL import Image
@@ -31,6 +31,7 @@ from .streaming import CONNECT_TIMEOUT, NativeSchemaRejected, TextDelta, execute
 if TYPE_CHECKING:
     from google import genai
     from google.genai import types
+    from pydantic import BaseModel
 
 DEFAULT_MODEL = "gemini-3.8-flash"
 
@@ -83,7 +84,7 @@ def _const_to_enum(node: object, *, in_subschema_map: bool = False) -> object:
     return out
 
 
-def _to_response_schema(schema: dict | type) -> dict:
+def _to_response_schema(schema: dict | type[BaseModel]) -> dict:
     """把 response_schema 统一转成 Gemini ``response_schema``（``types.Schema``）可消费的 dict。
 
     Gemini 有两条结构化输出通道：``response_schema``（wire 字段 ``responseSchema``，OpenAPI 子集，
@@ -145,7 +146,7 @@ class GeminiTextBackend:
 
     def _build_config(
         self,
-        response_schema: dict | type | None,
+        response_schema: dict | type[BaseModel] | None,
         system_prompt: str | None,
         max_output_tokens: int | None = None,
         reasoning_effort: ReasoningEffort | None = None,
@@ -173,7 +174,7 @@ class GeminiTextBackend:
     def _build_contents(self, request: TextGenerationRequest) -> types.UserContent:
         from google.genai import types
 
-        parts = []
+        parts: list[Any] = []
         with ExitStack() as images:
             for image in request.images or []:
                 if image.path is not None:

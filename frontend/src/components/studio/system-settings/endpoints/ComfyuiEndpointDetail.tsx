@@ -166,7 +166,7 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
   const [mountDefinition] = useState(initialDefinition);
   useEffect(() => {
     if (initialInference !== null) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- mount-only 初始化，load 在首个 await 前不写 state
+    // oxlint-disable-next-line react/set-state-in-effect -- mount-only 初始化，load 在首个 await 前不写 state
     voidCall(load(mountDefinition));
   }, [initialInference, mountDefinition, load]);
 
@@ -446,7 +446,7 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
               <div className="flex flex-col gap-1.5">
                 <pre
                   role="region"
-                  // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 只读的滚动区域需要键盘聚焦才能滚动
+                  // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 只读的滚动区域需要键盘聚焦才能滚动
                   tabIndex={0}
                   aria-label={t("ce_cf_auth_label")}
                   className="relative overflow-x-auto rounded-md border border-border bg-muted/40 p-3 font-mono text-xs text-subtle-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50"

@@ -194,7 +194,6 @@ function MaterialLibrary({ narrow, visible, show }: { narrow: boolean; visible: 
       {loadError ? <p role="status" className="mb-1 wrap-anywhere text-xs text-muted-foreground">{loadError}</p> : null}
       {message ? <p role="status" className="mb-1 wrap-anywhere text-xs text-muted-foreground">{message}</p> : null}
       {tracks?.length === 0 ? <p className="text-xs text-muted-foreground">{t("edit_no_materials")}</p> : null}
-      {/* eslint-disable-next-line jsx-a11y/media-has-caption -- 仅用于试听用户上传的背景音乐，没有字幕轨。 */}
       <audio ref={audio} onPause={() => setPlaying(undefined)} onEnded={() => setPlaying(undefined)} />
       {tracks?.some(item => item.media_type === "audio") && <AudioRoleSelect value={role} onChange={setRole} />}
       <ul className="divide-y divide-border/50">

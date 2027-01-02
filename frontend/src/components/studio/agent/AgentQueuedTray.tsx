@@ -56,7 +56,7 @@ export function AgentQueuedTray(props: AgentQueuedTrayProps) {
       <ul
         ref={listRef}
         aria-label={t("queued_messages_label")}
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 只读的滚动区域需要键盘聚焦才能滚动
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 只读的滚动区域需要键盘聚焦才能滚动
         tabIndex={0}
         className={cn(
           "surface-well relative flex flex-col gap-1 overflow-y-auto rounded-xl p-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
@@ -121,11 +121,12 @@ function QueuedMessageItem({
         <MessageEditor
           queued
           initialText={turnPlainText(turn)}
+          initialSkillRefs={editing.skill_refs}
           initialImages={turnImageAttachments(turn)}
           initialMedia={turnMediaAttachments(turn)}
           submitting={busy}
           canSubmit={editing.revision === message.revision}
-          onSubmit={(text, files) => act({ text, ...messageFiles(files) })}
+          onSubmit={(text, files, skill_refs) => act({ text, ...(skill_refs ? { skill_refs } : {}), ...messageFiles(files) })}
           onCancel={() => setEditing(null)}
         />
         {editing.revision !== message.revision && <p role="alert" className="text-xs text-warn">{t("queued_message_changed")}</p>}
@@ -137,6 +138,7 @@ function QueuedMessageItem({
       {pending && <span className="sr-only">{t("queued_message_state_queued")}</span>}
       <Clock aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
       <div className="min-w-20 flex-1">
+        {message.skill_invalid && <p role="alert" className="text-warn">{t("queued_skill_invalid")}</p>}
         {text && <p className="line-clamp-2 whitespace-pre-wrap break-words">{text}</p>}
         <ChatMedia media={media} />
         {imageCount > 0 && <p className="text-muted-foreground">{t("queued_message_images", { count: imageCount })}</p>}

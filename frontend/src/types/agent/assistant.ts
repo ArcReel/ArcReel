@@ -358,7 +358,15 @@ export interface TimelineEntry {
 
 export type QueuedMessageState = "queued" | "delivering" | "unknown" | "accepted";
 
+export interface SkillReference {
+  skill_id: string;
+  start: number;
+  end: number;
+}
+
 export interface QueuedMessage {
+  skill_refs?: SkillReference[];
+  skill_invalid?: boolean;
   id: string;
   content: ContentBlock[];
   timestamp?: string | null;
@@ -366,7 +374,7 @@ export interface QueuedMessage {
   revision: number;
 }
 
-export type QueuedMessageAction = "send" | "delete" | { position: number } | { text: string; images: ImagePayload[]; attachments?: MediaAttachmentRef[] };
+export type QueuedMessageAction = "send" | "delete" | { position: number } | { text: string; skill_refs?: SkillReference[]; images: ImagePayload[]; attachments?: MediaAttachmentRef[] };
 
 export interface AcceptedMessageResponse {
   status: string;
@@ -404,6 +412,10 @@ export interface EntriesResponse {
 }
 
 export interface SkillInfo {
+  skill_id?: string;
+  native_name?: string;
+  native_scope?: string;
+  user_only?: boolean;
   trigger?: string;
   kind?: "command" | "skill";
   argument_hint?: string;

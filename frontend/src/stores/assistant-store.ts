@@ -1,3 +1,4 @@
+import { editSkillRefs } from "@/utils/agent/slash-commands";
 import { create } from "zustand";
 import type {
   AgentSessionConfig,
@@ -13,6 +14,7 @@ import type {
   SessionMeta,
   SessionStatus,
   SkillInfo,
+  SkillReference,
   TimelineEntry,
   Turn,
 } from "@/types";
@@ -42,6 +44,7 @@ export function draftRefKey(ref: DraftRef) {
 }
 
 interface ComposerDraft {
+  skillRefs?: SkillReference[];
   text: string;
   references: DraftRef[];
   title?: string;
@@ -111,7 +114,7 @@ interface AssistantState {
   upsertQueuedMessage: (message: QueuedMessage) => void;
   removeQueuedMessage: (id: string) => void;
   setInput: (input: string) => void;
-  setComposerDraft: (key: string, text: string) => void;
+  setComposerDraft: (key: string, text: string, selection?: SkillReference, cursor?: number) => void;
   prefillComposerDraft: (key: string, prompt: string, options?: { reference?: DraftRef; title?: string }) => void;
   acceptComposerDraft: (key: string, submitted: ComposerDraft, target: string) => void;
   setComposerReference: (key: string, reference: DraftRef) => void;
@@ -340,13 +343,16 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
       if (queuedMessages !== get().queuedMessages) set({ queuedMessages });
     },
     setInput: (input) => set({ input }),
-    setComposerDraft: (key, text) => {
+    setComposerDraft: (key, text, selection, cursor) => {
       const drafts = get().composerDrafts;
       const next = { ...drafts };
       const references = drafts[key]?.references ?? [];
+      const skillRefs = editSkillRefs(drafts[key]?.text ?? "", text, drafts[key]?.skillRefs, cursor)
+        .filter(ref => !selection || ref.end <= selection.start || ref.start >= selection.end);
+      if (selection) skillRefs.push(selection);
       const title = text.trim() ? drafts[key]?.title : undefined;
       if (!text && !references.length) delete next[key];
-      else next[key] = { text, references, ...(title ? { title } : {}) };
+      else next[key] = { text, references, ...(skillRefs.length ? { skillRefs } : {}), ...(title ? { title } : {}) };
       set({ composerDrafts: next });
     },
     prefillComposerDraft: (key, prompt, options) => {
@@ -362,7 +368,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
         ? [...baseRefs, ref] : baseRefs;
       const title = options?.title ?? prev?.title;
       set({
-        composerDrafts: { ...drafts, [key]: { text: nextText, references: nextRefs, ...(title ? { title } : {}) } },
+        composerDrafts: { ...drafts, [key]: { ...prev, text: nextText, references: nextRefs, ...(title ? { title } : {}) } },
         composerFocus: { key, seq: (get().composerFocus?.seq ?? 0) + 1 },
       });
     },
@@ -379,7 +385,8 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
       // 目标已有独立草稿时，保留两份各自的引用。
       const destination = drafts[target] ? key : target;
       const references = draft.references.filter(ref => !submitted.references.includes(ref));
-      if (text || references.length) next[destination] = { references, text };
+      const skillRefs = editSkillRefs(draft.text, text, draft.skillRefs, 0);
+      if (text || references.length) next[destination] = { references, text, ...(skillRefs.length ? { skillRefs } : {}) };
       set({ composerDrafts: next });
     },
     setComposerReference: (key, reference) => {

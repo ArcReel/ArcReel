@@ -209,7 +209,7 @@ class TextGenerationRequest:
     """通用文本生成请求。"""
 
     prompt: str
-    response_schema: dict | type | None = None
+    response_schema: dict | type[BaseModel] | None = None
     images: list[ImageInput] | None = None
     system_prompt: str | None = None
     max_output_tokens: int | None = None

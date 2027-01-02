@@ -181,6 +181,7 @@ function AddressBar({ request, rawBase, override, display, onEditingChange, onCo
         <InfoTip>
           <InfoTipTrigger
             render={
+              // oxlint-disable-next-line jsx-a11y/control-has-associated-label -- Base UI render 继承 InfoTipTrigger 的子文本
               <button
                 type="button"
                 className="mx-0.5 shrink-0 rounded-sm border border-dashed border-border px-0.5 text-muted-foreground"

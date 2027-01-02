@@ -12,20 +12,32 @@ concurrency:
   cancel-in-progress: false
   queue: max
 
+permissions: {}
+
 env:
   REGISTRY: ghcr.io
 
 jobs:
-  build-and-release:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
+  build-and-gate:
+    name: Build, smoke & scan (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
 
       # Docker Hub 命名空间与 GitHub 组织同名，两个 registry 共用这一份小写仓库名；
@@ -35,17 +47,143 @@ jobs:
           image_lc="${REPO,,}"
           {
             echo "IMAGE_NAME_LC=${image_lc}"
-            echo "SCAN_IMAGE_AMD64=${REGISTRY}/${image_lc}:scan-amd64-${GITHUB_SHA}"
-            echo "SCAN_IMAGE_ARM64=${REGISTRY}/${image_lc}:scan-arm64-${GITHUB_SHA}"
+            echo "SCAN_IMAGE=${REGISTRY}/${image_lc}:scan-${ARCH}-${GITHUB_SHA}"
           } >> "$GITHUB_ENV"
         env:
           REPO: ${{ github.repository }}
+          ARCH: ${{ matrix.arch }}
 
       - name: Compute apt refresh key
         id: apt
         run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
 
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # 逐架构在原生硬件上构建并扫描（无需 QEMU）：架构间基础镜像层与二进制包可能不同，
+      # 两个架构同时执行离线冒烟与 Trivy 闸门，全部通过后才按 digest 推送带 SBOM/provenance 的镜像。
+      - name: Build native image for release gate scan
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          build-args: |
+            APT_REFRESH=${{ steps.apt.outputs.week }}
+            BUILD_COMMIT=${{ github.sha }}
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: ${{ env.SCAN_IMAGE }}
+          cache-from: type=gha,scope=release-${{ matrix.arch }}
+          cache-to: type=gha,scope=release-${{ matrix.arch }},mode=max,ignore-error=true
+
+      - name: Smoke test ${{ matrix.arch }} image offline
+        uses: ./.github/actions/docker-smoke
+        with:
+          image: ${{ env.SCAN_IMAGE }}
+
+      # Trivy 默认启用 vuln,secret，anthropic SDK 文档字符串里的 {"type": "service_account"}
+      # 会误报 CRITICAL gcp-service-account。密钥扫描留给源码和 PR，避免扫描第三方 site-packages。
+      - name: Trivy release gate ${{ matrix.arch }} (CRITICAL with fix available blocks release)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db
+        with:
+          scanners: vuln
+          image-ref: ${{ env.SCAN_IMAGE }}
+          format: table
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Trivy HIGH report ${{ matrix.arch }} (non-blocking)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db
+        with:
+          skip-setup-trivy: true
+          scanners: vuln
+          image-ref: ${{ env.SCAN_IMAGE }}
+          format: table
+          severity: HIGH
+          ignore-unfixed: true
+          exit-code: "0"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LC }}
+            docker.io/${{ env.IMAGE_NAME_LC }}
+
+      - name: Push ${{ matrix.arch }} image by digest with SBOM and provenance
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          build-args: |
+            APT_REFRESH=${{ steps.apt.outputs.week }}
+            BUILD_COMMIT=${{ github.sha }}
+          platforms: ${{ matrix.platform }}
+          labels: ${{ steps.meta.outputs.labels }}
+          sbom: true
+          provenance: mode=max
+          outputs: |
+            type=image,"name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LC }},docker.io/${{ env.IMAGE_NAME_LC }}",push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=release-${{ matrix.arch }}
+
+      - name: Export image digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/digests"
+          touch "${RUNNER_TEMP}/digests/${DIGEST#sha256:}"
+
+      - name: Upload image digest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digests-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  publish-manifest:
+    name: Publish multi-arch manifest
+    needs: build-and-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Compute lowercase image name
+        run: echo "IMAGE_NAME_LC=${REPO,,}" >> "$GITHUB_ENV"
+        env:
+          REPO: ${{ github.repository }}
+
+      - name: Download digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digests-*
+          merge-multiple: true
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -61,93 +199,6 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      # 闸门逐架构构建并扫描：架构间基础镜像层与二进制包可能不同，
-      # 只扫 amd64 会放过仅存在于 arm64 变体的可修复漏洞。构建层进
-      # gha 缓存，最终推送步骤直接复用
-      - name: Build amd64 image for release gate scan
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          build-args: |
-            APT_REFRESH=${{ steps.apt.outputs.week }}
-            BUILD_COMMIT=${{ github.sha }}
-          platforms: linux/amd64
-          load: true
-          tags: ${{ env.SCAN_IMAGE_AMD64 }}
-          cache-from: type=gha,scope=release-amd64
-          cache-to: type=gha,scope=release-amd64,mode=max,ignore-error=true
-
-      - name: Smoke test amd64 image offline
-        uses: ./.github/actions/docker-smoke
-        with:
-          image: ${{ env.SCAN_IMAGE_AMD64 }}
-
-      - name: Build arm64 image for release gate scan
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          build-args: |
-            APT_REFRESH=${{ steps.apt.outputs.week }}
-            BUILD_COMMIT=${{ github.sha }}
-          platforms: linux/arm64
-          load: true
-          tags: ${{ env.SCAN_IMAGE_ARM64 }}
-          cache-from: type=gha,scope=release-arm64
-          cache-to: type=gha,scope=release-arm64,mode=max,ignore-error=true
-
-      # Trivy 默认启用 vuln,secret，anthropic SDK 文档字符串里的 {"type": "service_account"}
-      # 会误报 CRITICAL gcp-service-account。密钥扫描留给源码和 PR，避免扫描第三方 site-packages。
-      - name: Trivy release gate amd64 (CRITICAL with fix available blocks release)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        env:
-          TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db
-        with:
-          scanners: vuln
-          image-ref: ${{ env.SCAN_IMAGE_AMD64 }}
-          format: table
-          severity: CRITICAL
-          ignore-unfixed: true
-          exit-code: "1"
-
-      - name: Trivy release gate arm64 (CRITICAL with fix available blocks release)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        env:
-          TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db
-        with:
-          skip-setup-trivy: true
-          scanners: vuln
-          image-ref: ${{ env.SCAN_IMAGE_ARM64 }}
-          format: table
-          severity: CRITICAL
-          ignore-unfixed: true
-          exit-code: "1"
-
-      - name: Trivy HIGH report amd64 (non-blocking)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        env:
-          TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db
-        with:
-          skip-setup-trivy: true
-          scanners: vuln
-          image-ref: ${{ env.SCAN_IMAGE_AMD64 }}
-          format: table
-          severity: HIGH
-          ignore-unfixed: true
-          exit-code: "0"
-
-      - name: Trivy HIGH report arm64 (non-blocking)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        env:
-          TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db
-        with:
-          skip-setup-trivy: true
-          scanners: vuln
-          image-ref: ${{ env.SCAN_IMAGE_ARM64 }}
-          format: table
-          severity: HIGH
-          ignore-unfixed: true
-          exit-code: "0"
 
       # 维护分支仍发布各级版本标签，只有最高稳定版能更新 latest。
       - id: version_guard
@@ -165,31 +216,51 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
 
-      - name: Build & push multi-arch image with SBOM and provenance
-        id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          build-args: |
-            APT_REFRESH=${{ steps.apt.outputs.week }}
-            BUILD_COMMIT=${{ github.sha }}
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          sbom: true
-          provenance: mode=max
-          cache-from: |
-            type=gha,scope=release-amd64
-            type=gha,scope=release-arm64
+      - name: Create and push multi-arch manifests to GHCR and Docker Hub
+        id: manifest
+        env:
+          REGISTRY_HOST: ${{ env.REGISTRY }}
+          IMAGE_NAME: ${{ env.IMAGE_NAME_LC }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          digests=()
+          for file in "${RUNNER_TEMP}/digests"/*; do
+            [ -f "$file" ] && digests+=("sha256:$(basename "$file")")
+          done
+          test "${#digests[@]}" -eq 2
 
-      # 双推是同一次构建的产物，digest 理论上必然相同；这一步是「同步确实发生了」
-      # 的唯一凭证，逐一核对 metadata-action 产出的每个标签——只验版本标签会放过
-      # latest / {{major}} 在某个 registry 未落地的情况，而 latest 正是默认拉取入口
+          ghcr_tags=()
+          hub_tags=()
+          while IFS= read -r tag; do
+            [ -n "$tag" ] || continue
+            if [[ "$tag" == "${REGISTRY_HOST}/"* ]]; then
+              ghcr_tags+=(-t "$tag")
+            else
+              hub_tags+=(-t "$tag")
+            fi
+          done <<< "$TAGS"
+
+          ghcr_sources=()
+          hub_sources=()
+          for d in "${digests[@]}"; do
+            ghcr_sources+=("${REGISTRY_HOST}/${IMAGE_NAME}@${d}")
+            hub_sources+=("docker.io/${IMAGE_NAME}@${d}")
+          done
+
+          docker buildx imagetools create "${ghcr_tags[@]}" "${ghcr_sources[@]}"
+          docker buildx imagetools create "${hub_tags[@]}" "${hub_sources[@]}"
+
+          first_tag="${ghcr_tags[1]}"
+          build_digest="$(docker buildx imagetools inspect "$first_tag" --format '{{.Manifest.Digest}}')"
+          echo "digest=${build_digest}" >> "$GITHUB_OUTPUT"
+
+      # 双推是同一对原生 digest 组装的产物，manifest list digest 必然相同；这一步逐一核对
+      # metadata-action 产出的每个标签——只验版本标签会放过 latest / {{major}} 未落地的情况
       - name: Assert every pushed tag resolves to the build digest
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
-          BUILD_DIGEST: ${{ steps.build.outputs.digest }}
+          BUILD_DIGEST: ${{ steps.manifest.outputs.digest }}
         run: |
           set -euo pipefail
           echo "build digest: ${BUILD_DIGEST}"
@@ -208,4 +279,3 @@ jobs:
             echo "::error::pushed tags diverge from the build digest"
             exit 1
           fi
-

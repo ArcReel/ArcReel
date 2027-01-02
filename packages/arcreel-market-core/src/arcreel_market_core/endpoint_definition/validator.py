@@ -21,6 +21,7 @@ from typing import Any
 from urllib.parse import parse_qsl
 
 from jsonschema import Draft202012Validator
+from jsonschema.protocols import Validator
 
 from arcreel_market_core.auth_section import (
     check_auth_section,
@@ -181,7 +182,7 @@ def load_schema() -> dict[str, Any]:
 
 
 @cache
-def _schema_validator() -> Draft202012Validator:
+def _schema_validator() -> Validator:
     schema = load_schema()
     Draft202012Validator.check_schema(schema)
     return Draft202012Validator(schema)
@@ -235,7 +236,7 @@ def current_schema_version(document: object) -> str:
 
 
 @cache
-def _container_validator() -> Draft202012Validator:
+def _container_validator() -> Validator:
     schema = {
         "type": "object",
         "required": ["kind"],

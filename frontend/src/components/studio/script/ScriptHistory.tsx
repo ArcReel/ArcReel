@@ -7,6 +7,7 @@ import type { EpisodeScriptSnapshot, ScriptRevision } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { useNowTick } from "@/hooks/useNowTick";
 import { formatClockTime, formatShortDateTime, parseIsoTimestamp } from "@/utils/date-format";
 import { humanizePromptText } from "@/utils/reference-mentions";
 import { HistorySkeleton, ScriptCardsSkeleton } from "../shared/StudioSkeleton";
@@ -76,8 +77,9 @@ function ChangedFields({ before, after, kind }: { before: Shot; after: Shot; kin
 }
 
 function RevisionTime({ stamp }: { stamp: string }) {
+  const now = useNowTick();
   const date = parseIsoTimestamp(stamp);
-  const today = date.toDateString() === new Date().toDateString();
+  const today = date.toDateString() === new Date(now).toDateString();
   return (
     <time className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums" dateTime={stamp} title={date.toLocaleString()}>
       {today ? formatClockTime(stamp) : formatShortDateTime(stamp)}

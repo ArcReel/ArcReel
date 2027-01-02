@@ -64,7 +64,7 @@ export function PlanStrip({ todos, onDismiss, className }: {
         <div className="min-h-0 overflow-hidden">
           <div
             role="region"
-            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 只读的滚动区域需要键盘聚焦才能滚动
+            // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 只读的滚动区域需要键盘聚焦才能滚动
             tabIndex={0}
             aria-label={t("todo_list_label")}
             className="max-h-36 overflow-y-auto rounded-md py-1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"

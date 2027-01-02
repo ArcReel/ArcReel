@@ -428,7 +428,7 @@ describe("离开拦截", () => {
       renderInBrowser();
       await user.type(note(), "，补充");
 
-      await goBack();
+      goBack();
       await user.click(within(await leaveDialog()).getByRole("button", { name: "继续编辑" }));
 
       await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
@@ -441,15 +441,15 @@ describe("离开拦截", () => {
       renderInBrowser();
       act(() => window.history.pushState({ appLinkId: 21 }, "", "/elsewhere"));
       expect(await screen.findByText("别处的页面")).toBeInTheDocument();
-      await goBack();
+      goBack();
       await user.type(await screen.findByRole("textbox", { name: "备注" }), "，补充");
 
-      await act(() => window.history.forward());
+      act(() => window.history.forward());
       await user.click(within(await leaveDialog()).getByRole("button", { name: "继续编辑" }));
       await waitFor(() => expect(window.location.pathname).toBe("/notes"));
       expect(note()).toHaveValue("原始备注，补充");
 
-      await act(() => window.history.forward());
+      act(() => window.history.forward());
       await user.click(within(await leaveDialog()).getByRole("button", { name: "放弃修改" }));
       expect(await screen.findByText("别处的页面")).toBeInTheDocument();
       expect(window.history.state).toMatchObject({ appLinkId: 21 });
@@ -466,12 +466,12 @@ describe("离开拦截", () => {
       try {
         renderInBrowser(paths.slice(0, -1));
         await user.type(note(), "，补充");
-        await act(() => window.history.go(-2));
+        act(() => window.history.go(-2));
         const dialog = await leaveDialog();
         expect(window.location.pathname).toBe("/notes");
         await user.click(within(dialog).getByRole("button", { name: "放弃修改" }));
         expect(await screen.findByText("别处的页面")).toBeInTheDocument();
-        await act(() => window.history.forward());
+        act(() => window.history.forward());
         await waitFor(() => expect(window.location.pathname).toBe("/middle"));
       } finally {
         vi.unstubAllGlobals();
@@ -510,12 +510,12 @@ describe("离开拦截", () => {
       renderInBrowser(["/start", "/elsewhere"]);
       await user.type(note(), "，补充");
 
-      await goBack();
+      goBack();
       await user.click(within(await leaveDialog()).getByRole("button", { name: "放弃修改" }));
       expect(await screen.findByText("别处的页面")).toBeInTheDocument();
       expect(window.location.pathname).toBe("/elsewhere");
 
-      await act(() => window.history.back());
+      act(() => window.history.back());
       await waitFor(() => expect(window.location.pathname).toBe("/start"));
     });
   });

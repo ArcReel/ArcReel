@@ -50,6 +50,7 @@ function toggleMember<T>(current: ReadonlySet<T>, id: T) {
 function HintedText({ hint, children }: { hint: string; children: ReactNode }) {
   return (
     <InfoTip>
+      {/* oxlint-disable-next-line jsx-a11y/control-has-associated-label -- Base UI render 继承 InfoTipTrigger 的子文本 */}
       <InfoTipTrigger render={<button type="button" className="cursor-help underline decoration-dotted underline-offset-4" />}>{children}</InfoTipTrigger>
       <InfoTipContent title={children}>{hint}</InfoTipContent>
     </InfoTip>

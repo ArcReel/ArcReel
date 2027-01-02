@@ -314,10 +314,10 @@ def snapshot_video_request_facts(
             "video_reference_images_with_frames_unsupported", (("model", model),), action="fix_input"
         )
     values = req_snapshot.effective
-    raw_durations = values.get("durations") or ()
+    raw_durations: Any = values.get("durations") or ()
     if any(isinstance(d, bool) or not isinstance(d, int) or d <= 0 for d in raw_durations):
         return VideoRequestFactsFailure(_ROUTE_FAILURE_CODES[route]["invalid"], identity_params)
-    supported = tuple(sorted(set(raw_durations)))
+    supported: tuple[int, ...] = tuple(sorted(set(raw_durations)))
     fixed = isinstance(req_snapshot.duration, FixedDuration)
     if not supported and not fixed:
         return VideoRequestFactsFailure(_ROUTE_FAILURE_CODES[route]["missing"], identity_params)

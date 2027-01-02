@@ -70,6 +70,40 @@ describe("useAssistantSession", () => {
   });
 
   describe("timeline, streaming, and terminal lifecycle", () => {
+    it.each([false, true])("submits only the selected source after edits (deleted=%s)", async deleted => {
+      mockIdleSession();
+      const { result } = await openSession();
+      vi.spyOn(API, "getAgentModelOptions").mockResolvedValue({ agents: [], provider_groups: [], favorites: [] });
+      const request = vi.spyOn(apiTransport, "request").mockResolvedValue({
+        status: "accepted", session_id: "session-1", entry: null, queued_message: null,
+      });
+      const key = "demo:session-1";
+      act(() => useAssistantStore.getState().setSkills(["repo", "user"].map(scope => ({
+        name: "org:pack/demo", description: scope, kind: "skill", scope: "engine", skill_id: scope, path: "",
+      }))));
+      render(<AgentDock agent={result.current} draftKey={key} currentRef={null} onNewSession={vi.fn()} />);
+      const input = screen.getByRole("combobox", { name: "Agent 输入" });
+      const change = (value: string, selectionStart = value.length) =>
+        fireEvent.change(input, { target: { value, selectionStart } });
+      change("  🎬 /org:pack/de");
+      fireEvent.click(await screen.findByText("user"));
+      change("  🎬 /org:pack/demo first\nsecond");
+      change("  🎬 check /org:pack/demo first\nsecond", 11);
+      if (deleted) {
+        change("  🎬 check first\nsecond", 11);
+        change("  🎬 check /org:pack/demo first\nsecond");
+      } else {
+        // Pasting an identical plain-text token before the selected ref keeps the ref on the original token.
+        change("  🎬 /org:pack/demo check /org:pack/demo first\nsecond", 20);
+        change("  🎬 check /org:pack/demo first\nsecond", 5);
+      }
+      await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
+      const options = request.mock.calls.find(([path]) => path === "/projects/demo/assistant/sessions/send")?.[1];
+      const body = JSON.parse(options?.body as string);
+      expect(body.content).toBe("🎬 check /org:pack/demo first\nsecond");
+      expect(body.skill_refs).toEqual(deleted ? undefined : [{ skill_id: "user", start: 9, end: 23 }]);
+    });
+
     it("sends the episode reference and applies a generated title on the live stream", async () => {
       mockIdleSession();
       const send = vi.spyOn(API, "sendAssistantMessage").mockResolvedValue({
@@ -119,7 +153,7 @@ describe("useAssistantSession", () => {
         await result.current.sendMessage("请切分", undefined, undefined, undefined, "切分剩余原文");
       });
       const options = request.mock.calls.find(([path]) => path === "/projects/demo/assistant/sessions/send")?.[1];
-      expect(JSON.parse(String(options?.body))).toMatchObject({ content: "请切分", title: "切分剩余原文" });
+      expect(JSON.parse(options?.body as string)).toMatchObject({ content: "请切分", title: "切分剩余原文" });
       expect(useAssistantStore.getState().sessions[0]).toMatchObject({ id: "new-id", title: "切分剩余原文" });
     });
 
@@ -395,7 +429,7 @@ describe("useAssistantSession", () => {
           disabled={false} running={false} sending={false} placeholder=""
           onSend={(text, images) => result.current.sendMessage(text, images, draftKey)}
           onQueueAction={result.current.updateQueuedMessage}
-          onInterrupt={result.current.interrupt}
+          onInterrupt={() => { void result.current.interrupt(); }}
           onSwitchConfig={result.current.updateSessionConfig}
         />
       );

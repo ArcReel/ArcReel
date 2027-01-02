@@ -19,7 +19,7 @@ interface PickerProps {
   onClose: () => void;
 }
 
-function MaterialPickerDialog({ projectName, purpose, multiple, onPick, onClose }: PickerProps) {
+export function MaterialPickerDialog({ projectName, purpose, multiple, onPick, onClose }: PickerProps) {
   const { t } = useTranslation("dashboard");
   const [tab, select] = useState(projectName ? "project" : "global");
   const [chosen, choose] = useState<LibraryItem[]>([]);
