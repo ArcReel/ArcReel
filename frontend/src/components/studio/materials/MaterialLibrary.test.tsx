@@ -697,3 +697,46 @@ it("shows subscription coverage in the material composer instead of a zero price
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "海面" } });
   expect(await screen.findByText("预计 1 次 · 订阅内")).toBeVisible();
 });
+
+it("defers Gallery video element mounting until the tile intersects the viewport", async () => {
+  const callbacks: IntersectionObserverCallback[] = [];
+  class MockObserver {
+    callback: IntersectionObserverCallback;
+    constructor(callback: IntersectionObserverCallback) {
+      this.callback = callback;
+      callbacks.push(callback);
+    }
+    observe() {}
+    disconnect() {}
+  }
+  vi.stubGlobal("IntersectionObserver", MockObserver);
+  try {
+    const clip: MaterialRecord = {
+      ...photo,
+      id: "mat_video_001",
+      media_type: "video",
+      name: "海浪片段",
+      relative_path: "materials/videos/wave.mp4",
+      extension: ".mp4",
+      duration_seconds: 5,
+    };
+    vi.mocked(materialsApi.list).mockResolvedValue(page(clip));
+    renderGallery();
+    const label = await screen.findByText("海浪片段");
+    const tile = label.closest("article")!;
+    expect(tile.querySelector("video")).toBeNull();
+    await waitFor(() => expect(callbacks.length).toBeGreaterThan(0));
+    act(() => {
+      for (const cb of callbacks) {
+        cb([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+      }
+    });
+    const video = tile.querySelector("video");
+    expect(video).not.toBeNull();
+    expect(video).toHaveAttribute("preload", "metadata");
+    fireEvent.loadedData(video!);
+    expect(video).toHaveAttribute("data-ready", "true");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

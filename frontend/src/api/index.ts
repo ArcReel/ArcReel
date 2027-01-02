@@ -23,6 +23,8 @@ export type {
   AssetMergeEpisodeImpact,
   AssetMergeResult,
   AssetRenameResult,
+  FileUrlOptions,
+  FileUrlWidth,
   LoginResponse,
   MergeableAssetType,
   ProjectAssetType,

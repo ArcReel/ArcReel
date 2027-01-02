@@ -95,6 +95,12 @@ export interface EpisodeScriptSnapshot {
   revision: number;
 }
 
+export type FileUrlWidth = 160 | 320 | 640 | 1280;
+
+export interface FileUrlOptions {
+  width?: FileUrlWidth;
+}
+
 export interface VersionInfo {
   candidate_group_id?: string | null;
   candidate_index?: number | null;

@@ -65,6 +65,7 @@ import {
 import type {
   AgentProfileStatus,
   CreateProjectPayload,
+  FileUrlOptions,
   ProjectEventStreamOptions,
   SuccessResponse,
   VersionInfo,
@@ -84,12 +85,6 @@ interface UploadFileResponse {
   original_filename?: string;
   used_encoding?: string | null;
   chapter_count?: number;
-}
-
-export type FileUrlWidth = 160 | 320 | 640 | 1280;
-
-export interface FileUrlOptions {
-  width?: FileUrlWidth;
 }
 
 function parseSessionActivity(

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { cn } from "cn";
 import type { AssetSheetType } from "@/types";
 import { assetAspect, sheetPreviewStyle } from "./model/asset-type-icons";
@@ -25,12 +25,15 @@ export function AssetThumb({
   preview?: boolean;
 }) {
   const imageUrl = safeImageUrl(source);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const showImage = !!imageUrl && failedSrc !== imageUrl;
   return (
     <div style={preview ? sheetPreviewStyle(type) : { aspectRatio: assetAspect[type] }}
       className={cn("relative grid w-full place-items-center overflow-hidden text-muted-foreground",
-        preview && "mx-auto max-h-[300px] shrink-0", (!preview || !imageUrl) && "bg-muted", className)}>
-      {imageUrl ? (
+        preview && "mx-auto max-h-[300px] shrink-0", (!preview || !showImage) && "bg-muted", className)}>
+      {showImage ? (
         <img src={imageUrl} alt={alt} loading={eager ? "eager" : "lazy"} decoding={eager ? "sync" : "async"}
+          onError={() => setFailedSrc(imageUrl)}
           className={cn("absolute inset-0 size-full", preview ? "object-contain" : "object-cover")} />
       ) : fallback}
     </div>

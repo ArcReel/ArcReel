@@ -115,7 +115,7 @@ export function AssetPickerModal({ type, existingNames, onClose, onImport }: Pro
                         )}
                       >
                         <AssetThumb type={asset.type}
-                          imageUrl={API.getGlobalAssetUrl(asset.image_path, asset.updated_at)}
+                          imageUrl={API.getGlobalAssetUrl(asset.image_path, asset.updated_at, { width: 320 })}
                           alt=""
                           fallback={<Icon aria-hidden className="size-6" />}
                           className="rounded-md"

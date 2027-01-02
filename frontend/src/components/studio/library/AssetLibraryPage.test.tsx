@@ -81,18 +81,45 @@ describe("AssetLibraryPage", { timeout: 15_000 }, () => {
   });
 
   it("shows scene variant counts and landscape sheets in the library", async () => {
-    const scene = makeAsset({ type: "scene", name: "客厅", derivatives: [
+    const scene = makeAsset({ type: "scene", name: "客厅", image_path: "global_assets/scene/living.png", derivatives: [
       { name: "夜景", description: "月光", image_path: "global_assets/scene/night.png" },
       { name: "反打", description: "", image_path: null },
     ] });
     vi.spyOn(API, "listAssets").mockResolvedValue(page([scene], { counts: { character: 0, scene: 1, prop: 0 } }));
     renderPage();
     expect(await screen.findByText("2 个变体")).toBeVisible();
+    const cardImg = document.querySelector("article img");
+    expect(cardImg).toHaveAttribute("src", expect.stringContaining("/api/v1/global-assets/scene/living.png?"));
+    expect(cardImg).toHaveAttribute("src", expect.stringContaining("w=320"));
     await userEvent.click(screen.getByRole("button", { name: "客厅" }));
     expect(await screen.findByText("变体（2）")).toBeVisible();
     expect(screen.getByText("还没有变体设定图")).toBeVisible();
+    const inspectorPreview = screen.getByRole("img", { name: "「客厅」的设定图" });
+    expect(inspectorPreview).toHaveAttribute("src", expect.stringContaining("w=1280"));
     const thumb = screen.getByRole("img", { name: "变体「夜景」的设定图" });
+    expect(thumb).toHaveAttribute("src", expect.stringContaining("w=320"));
     expect(thumb.parentElement).toHaveStyle({ aspectRatio: "16 / 9" });
+  });
+
+  it("uses 320px thumbnails for character views and preserves full resolution in the zoom dialog", async () => {
+    const hero = makeAsset({
+      id: "hero",
+      name: "阿岚",
+      image_path: "global_assets/character/hero.png",
+      views: { closeup: "global_assets/character/hero_closeup.png" },
+    });
+    vi.spyOn(API, "listAssets").mockResolvedValue(page([hero]));
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "阿岚" }));
+    const viewImg = await screen.findByRole("img", { name: "正脸特写" });
+    expect(viewImg).toHaveAttribute("src", expect.stringContaining("/api/v1/global-assets/character/hero_closeup.png?"));
+    expect(viewImg).toHaveAttribute("src", expect.stringContaining("w=320"));
+    await user.click(viewImg.closest("button")!);
+    const dialog = await screen.findByRole("dialog");
+    const fullImg = within(dialog).getByRole("img", { name: "正脸特写" });
+    expect(fullImg).toHaveAttribute("src", expect.stringContaining("/api/v1/global-assets/character/hero_closeup.png?fp="));
+    expect(fullImg.getAttribute("src")).not.toContain("w=");
   });
 
   it("opens a mobile inspector and guards unsaved changes when dismissing the sheet", async () => {

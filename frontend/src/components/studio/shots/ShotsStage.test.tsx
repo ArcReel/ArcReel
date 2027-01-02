@@ -42,11 +42,14 @@ it("compares current media and falls back per shot without losing the comparison
     </StudioContext.Provider>;
   }
   const { rerender, container } = render(stage("both"));
+  const stageImg = container.querySelector('[data-preview-media] img');
+  expect(stageImg).toHaveAttribute("src", expect.stringContaining("/api/v1/files/demo/storyboards/a.png?w=1280"));
   const modes = within(screen.getByRole("group", { name: "预览内容" }));
   const compare = modes.getByRole("button", { name: "对照" });
   fireEvent.click(compare);
   expect(screen.getByRole("button", { name: "查看 both" })).toBeVisible();
   expect(container.querySelector("video")).toHaveAttribute("src", expect.stringContaining("videos/a.mp4"));
+  expect(container.querySelector("video")?.getAttribute("src")).not.toContain("w=");
 
   rerender(stage("image"));
   expect(compare).toBeDisabled();
