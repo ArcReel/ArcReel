@@ -270,7 +270,7 @@ function StudioProject({
   if (mobile && agentOpen && !mobileAgentMounted) setMobileAgentMounted(true);
 
   if (missing) return <NotFoundPage />;
-  const agentFallback = (drawer = false) => (
+  const agentFallback = (drawer: boolean) => (
     <aside
       aria-busy="true"
       className={

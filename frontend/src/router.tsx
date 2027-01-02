@@ -9,14 +9,14 @@ import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { LoadingState } from "@/components/shared/LoadingState";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { useTrackReturnTo } from "@/components/studio/shared/return-to";
-import { onboardingSurface } from "@/onboarding/milestones";
+import { OnboardingTour } from "@/onboarding/OnboardingTour";
 import { useAuthStore } from "@/stores/auth-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
-import { useOnboardingStore } from "@/stores/onboarding-store";
 import { useStudioGlassScope } from "@/studio-glass";
 import {
   LibraryPage,
   LoginPage,
+  preloadGlobalRoute,
   StudioLobby,
   SystemSettingsLayout,
 } from "@/route-chunks";
@@ -33,28 +33,17 @@ import {
 } from "@/app-routes";
 
 const GlobalShell = lazyNamed(() => import("@/components/studio/shared/GlobalShell"), "GlobalShell");
-const OnboardingTour = lazyNamed(() => import("@/onboarding/OnboardingTour"), "OnboardingTour");
 
-/** 在 i18n 和鉴权初始化期间并行预取当前路由分块，避免首屏串行瀑布。 */
 export function preloadInitialRoute(pathname: string, search: string) {
   const clean = pathname.replace(/\/$/, "") || "/";
   if (clean === "/login") {
     LoginPage.preload();
     return;
   }
-  if (clean === "/" || clean === ROUTE_APP || clean === ROUTE_APP_STUDIO) {
+  const globalPath = clean === "/" || clean === ROUTE_APP ? ROUTE_APP_STUDIO : clean;
+  if (globalPath === ROUTE_APP_STUDIO || globalPath === ROUTE_APP_ASSETS || globalPath === ROUTE_APP_SETTINGS) {
     GlobalShell.preload();
-    StudioLobby.preload();
-    return;
-  }
-  if (clean === ROUTE_APP_ASSETS) {
-    GlobalShell.preload();
-    LibraryPage.preload();
-    return;
-  }
-  if (clean === ROUTE_APP_SETTINGS) {
-    GlobalShell.preload();
-    SystemSettingsLayout.preload();
+    preloadGlobalRoute(globalPath);
     return;
   }
   const studio = parseStudioLocation(pathname, search);
@@ -67,30 +56,6 @@ export function preloadInitialRoute(pathname: string, search: string) {
     }
     if (studio.session !== null) warmAgentPanel();
   }
-}
-
-function OnboardingTourGate() {
-  const [path] = useLocation();
-  const authenticated = useAuthStore((s) => s.isAuthenticated);
-  const surface = authenticated ? onboardingSurface(path) : null;
-  const seen = useOnboardingStore((s) => s.seen);
-  const active = useOnboardingStore((s) => s.active);
-  const loadStatus = useOnboardingStore((s) => s.loadStatus);
-
-  useEffect(() => {
-    if (!authenticated || seen !== null) return;
-    const controller = new AbortController();
-    void loadStatus({ signal: controller.signal });
-    return () => controller.abort();
-  }, [authenticated, loadStatus, seen]);
-
-  // 仅在需要展示新手清单（未看过或主动回放）且位于受支持页面时再加载 driver.js 及其样式。
-  if (!surface || (!active && seen !== false)) return null;
-  return (
-    <LazyBoundary variant="none">
-      <OnboardingTour />
-    </LazyBoundary>
-  );
 }
 
 function ReturnToTracker() {
@@ -161,7 +126,7 @@ export function AppRoutes({ initializing = false }: { initializing?: boolean }) 
     <LeaveGuardProvider>
       <ConfigStatusLoader />
       <ReturnToTracker />
-      <OnboardingTourGate />
+      <OnboardingTour />
       <LazyBoundary variant="screen" fallback={<RouteLoading />}>
         <Switch>
           <Route path="/login" component={LoginPage} />

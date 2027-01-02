@@ -9,23 +9,10 @@ import { isResourceBusy, useActiveResourceIds } from "@/stores/tasks-store";
 import type { GenerationEstimateRequest } from "@/types";
 import { errMsg } from "@/utils/async";
 import { estimateButtonCostText, memberReceiptText, skipReasonText, shotSkipReasonText } from "@/components/shared/generation/generation-text";
-import { StudioSelect } from "../shared/StudioSelect";
+import { ShotCountSelect } from "./ShotCountSelect";
 import { useStudio } from "../studio-context";
 import type { ShotFacts } from "./episode-shots";
 import { NEEDS_VIDEO_MODEL, ShotDurationConfirmation, ShotEstimateFailure, ShotSubmitButton, useShotEstimate } from "./ShotEstimate";
-
-type CountUnit = "shots_count_images" | "shots_count_videos" | "shots_batch_count_images" | "shots_batch_count_grid" | "shots_batch_count_videos";
-
-function InlineShotCountSelect({ unit, count, change, disabled }: {
-  unit: CountUnit; count: number; change: (count: number) => void; disabled: boolean;
-}) {
-  const { t } = useTranslation("dashboard");
-  return <StudioSelect label={t("shots_count_label")} value={String(count)} onChange={v => change(Number(v))}
-    className="shrink-0 rounded-lg border-border/70 px-2 tabular-nums data-[size=default]:h-7"
-    disabled={disabled} options={Array.from({ length: 8 }, (_, i) => ({
-      value: String(i + 1), label: t(unit, { count: i + 1 }),
-    }))} />;
-}
 
 export function GenerateButton({
   renderSpec,
@@ -77,7 +64,6 @@ export function GenerateButton({
   const draftMode = videoMode === "draft";
   const stale = shot.status?.storyboard_status === "stale";
   const needsFreshImage = resource === "video" && stale;
-  // 估算与提交共用这一份请求；换镜后键变化，旧镜的报价不会显示在新镜上。
   const selection = useMemo<GenerationEstimateRequest | null>(
     () => (episode === null || disabled || dirty || needsFreshImage ? null : { scope: "single", action, episode_id: episode, unit_ids: [shot.id], force: existing, ...(count > 1 ? { count } : {}),
       ...(draftMode ? { draft: true } : {}),
@@ -139,7 +125,7 @@ export function GenerateButton({
     {estimateFailure}
     {skipHint && <p className="text-xs text-muted-foreground wrap-anywhere">{skipHint}</p>}
   </>;
-  const countPicker = !retry && !setupHint && (footer || !disabled || running || hasSpecOptions) && <InlineShotCountSelect unit={unit} count={count}
+  const countPicker = !retry && !setupHint && (footer || !disabled || running || hasSpecOptions) && <ShotCountSelect unit={unit} count={count}
     change={setCount} disabled={disabled || running || busy} />;
   const unpriced = !!estimate?.targets.length && !cost &&
     !estimate.targets.every(target => target.billing_mode === "subscription");

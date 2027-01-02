@@ -15,10 +15,6 @@ import {
   StudioProjectSource,
 } from "./studio-stage-chunks";
 
-/**
- * 工作区：顶栏 + 中区（素材库 | 舞台 | 检查器）。宽度全部来自列宽方案，挂载内容不自行测量视口。
- * 各舞台与视图按需分块加载，悬停或聚焦导航入口时预取对应分块。
- */
 function StageLoading({ source = false }: { source?: boolean }) {
   const { layout } = useStudio();
   return <StageColumns stage={source || layout.mode === "mobile" ? <SourceDeskSkeleton /> : <ShotsStageSkeleton />} title={<div className="sg-skeleton-delayed sg-skeleton-pulse h-4 w-20 rounded-lg bg-foreground/10" />}

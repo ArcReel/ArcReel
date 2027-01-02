@@ -114,7 +114,6 @@ function InspectorOverlay({ children, title }: { children: ReactNode; title?: Re
   const open = useStudioStore(s => s.inspectorDrawerOpen);
   const setOverlay = useStudioStore(s => s.setMobileOverlay);
   const preview = useContext(PreviewActions);
-  // 收起抽屉时保留资产草稿和取景框正在使用的生成操作。
   const keepMounted = isAsset || Boolean(preview?.image || preview?.video);
   const mobile = layout.mode === "mobile";
   const overlay = layout.mode === "drawers";

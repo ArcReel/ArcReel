@@ -1,6 +1,6 @@
 import { isDraftUpgradable } from "../shared/DraftBadge";
 import { quotedUpgradeSources, UpgradeResolutionSelect, VideoIntentControl } from "./DraftUpgradeControls";
-import { ShotCountSelect } from "./MediaSpecControl";
+import { ShotCountSelect } from "./ShotCountSelect";
 import { NarrationSetup, narrationText, useNarrationSetup } from "./NarrationAction";
 import { useShotsView, type EpisodeScriptRead } from "./episode-shots";
 import type { WorkflowAdmission } from "@/types/workflow";
