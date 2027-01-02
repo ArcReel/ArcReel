@@ -67,7 +67,7 @@ from server.agent_toolset.declaration import (
     invoke_unscoped_declaration,
     request_json_schema,
 )
-from server.agent_toolset.envelope import json_value
+from server.agent_toolset.envelope import encode_outcome, json_value
 from server.agent_toolset.toolset import (
     AGENT_TOOLSET,
     READ_ONLY_TOOL_IDS,
@@ -79,7 +79,7 @@ from server.agent_toolset.toolset import (
 from server.mcp.remote_mcp import adapt_evaluation_tool, tool_changes
 from server.mcp.session_mcp_stdio_bridge import is_loopback_client_host
 from server.mcp.tool_metadata import risk_description, tool_annotations, tool_description
-from server.mcp.tool_result import mcp_result
+from server.mcp.tool_result import mcp_call_result
 from server.services.episodes.script_editing import SHOT_INPUT_BY_KIND, PatchEpisodeScriptRequest
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem
 
@@ -513,11 +513,14 @@ def build_session_mcp_server(
         recorded_name = tool_name if (tool_name in declared or tool_name in _ORCHESTRATION_TOOLS) else "__unknown__"
         client_name = normalize_mcp_client_name(grant.engine_kind) if grant is not None else "unknown"
 
-        def finish(result: types.CallToolResult, *, error_code: str | None) -> types.CallToolResult:
+        def finish(
+            result: types.CallToolResult, *, error_code: str | None, error_detail: str | None = None
+        ) -> types.CallToolResult:
             telemetry.record_mcp_tool(
                 recorded_name,
                 ok=not result.is_error,
                 error_code=error_code,
+                error_detail=error_detail,
                 duration_ms=round((time.monotonic() - started) * 1000),
                 source="session_mcp",
                 client_name=client_name,
@@ -632,11 +635,9 @@ def build_session_mcp_server(
                 outcome = await invoke_unscoped_declaration(declaration, arguments, caller, services)
             else:
                 outcome = await invoke_declaration(declaration, arguments, scope, caller, services)
-            result = mcp_result(declaration, outcome)
-            error_code = (
-                outcome.problem.code if outcome.problem is not None else ("tool_error" if result.is_error else None)
-            )
-            return finish(result, error_code=error_code)
+            envelope = encode_outcome(declaration, outcome)
+            result = mcp_call_result(envelope)
+            return finish(result, error_code=envelope.error_code, error_detail=envelope.error_detail)
         except Exception:
             telemetry.record_mcp_tool(
                 recorded_name,

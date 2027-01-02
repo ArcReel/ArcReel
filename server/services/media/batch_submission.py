@@ -22,11 +22,13 @@ from lib.generation.generation_queue_client import (
 from lib.generation.generation_result import (
     GenerationBatchResult,
     GenerationProblem,
+    GenerationProblemCode,
     GenerationResultBuilder,
     GenerationSelectionMode,
     GenerationTargetState,
     render_generation_result,
 )
+from lib.generation.task_failure import CASCADE_FAILURE_CODE
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_failure import ProjectMigrationError
 from server.services.runtime import (
@@ -102,18 +104,41 @@ def generation_summary(value: GenerationToolValue) -> str | None:
     return None if isinstance(value, GenerationBatchReadModel) else value.get("summary")
 
 
-def generation_is_error(value: GenerationToolValue) -> bool:
-    """批次到达终态后按逐项结果判错，等待用户确认的准入仍不算失败。"""
+def _failed_generation_result(value: GenerationToolValue) -> GenerationBatchResult | None:
     if isinstance(value, dict):
         admission = value.get("batch_admission")
         if isinstance(admission, dict) and admission.get("decision") == "confirmation_required":
-            return False
+            return None
         batch = value.get("generation_batch")
         if not isinstance(batch, GenerationBatchReadModel):
             result = value.get("generation_result")
-            return isinstance(result, GenerationBatchResult) and not result.ok
+            return result if isinstance(result, GenerationBatchResult) and not result.ok else None
         value = batch
-    return value.done and value.generation_result is not None and not value.generation_result.ok
+    result = value.generation_result
+    return result if value.done and result is not None and not result.ok else None
+
+
+def generation_is_error(value: GenerationToolValue) -> bool:
+    return _failed_generation_result(value) is not None
+
+
+def generation_error_code(value: GenerationToolValue) -> str | None:
+    result = _failed_generation_result(value)
+    if result is None:
+        return None
+    secondary = {
+        GenerationProblemCode.BATCH_ADMISSION_WITHHELD,
+        GenerationProblemCode.DEPENDENCY_FAILED,
+        CASCADE_FAILURE_CODE,
+    }
+    first = None
+    for item in result.items:
+        if item.problem is not None:
+            code = item.problem.code
+            if code not in secondary:
+                return code
+            first = first or code
+    return first or "tool_error"
 
 
 class GenerationBatchToolRequest(BaseModel):
@@ -335,6 +360,7 @@ __all__ = [
     "cancel_generation_batch",
     "estimate_skip",
     "generation_batch_submission_outcome",
+    "generation_error_code",
     "generation_is_error",
     "generation_result_outcome",
     "generation_structured",

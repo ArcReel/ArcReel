@@ -9,6 +9,7 @@ from server.services.assets.asset_sheets import (
     keep_sheet,
 )
 from server.services.media.batch_submission import (
+    generation_error_code,
     generation_is_error,
     generation_structured,
     generation_summary,
@@ -77,6 +78,7 @@ SUBMIT_GENERATION = ToolDeclaration(
     summary=generation_summary,
     projection=generation_structured,
     is_error=generation_is_error,
+    error_code=generation_error_code,
     name="submit_generation",
     description="提交付费生成。可直接传入 estimate_generation 返回的 submit_arguments 中的字段。支持样片的视频模型可先传 draft=true 生成低成本样片，审片通过后再以 target=video_upgrades 将指定或当前样片版本一键转为高清正片（独立计费）。free_image/free_video 进入当前项目素材库。按目标返回任务和提交回执。force 只用于点名重做。批量出图用 storyboard_method=grid 生成联合图，经审阅后用 split_grids 切分。",
     request_model=GenerationRequest,
