@@ -1122,6 +1122,33 @@ def test_regenerate_restores_grid_when_no_task_submitted(monkeypatch, tmp_path, 
     assert not _list_tasks(queue)
 
 
+def test_regenerate_keeps_pending_when_post_enqueue_failure_leaves_active_task(monkeypatch, tmp_path, bound_db_factory):
+    from server.services.media import batch_submission
+
+    _, project, queue, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
+    grid = _create_grid(project, status="completed")
+
+    async def fail_after_enqueue(**kwargs):
+        await queue.enqueue_task(
+            project_name="demo",
+            task_type="grid",
+            media_type="image",
+            resource_id=grid.id,
+            script_file=grid.script_file,
+            payload={"grid_id": grid.id},
+        )
+        raise RuntimeError("batch readback failed")
+
+    monkeypatch.setattr(batch_submission, "submit_generation_batch", fail_after_enqueue)
+    with client:
+        response = client.post(f"/api/v1/projects/demo/grids/{grid.id}/regenerate")
+    assert response.status_code == 500
+    saved = GridManager(project).get(grid.id)
+    assert saved is not None
+    assert saved.status == "pending"
+    assert len(_list_tasks(queue)) == 1
+
+
 def test_corrupt_grid_is_not_reported_as_missing(monkeypatch, tmp_path, bound_db_factory):
     _, project, _, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
     grid = _create_grid(project)

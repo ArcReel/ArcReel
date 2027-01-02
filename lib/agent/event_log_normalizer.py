@@ -29,6 +29,7 @@ _INTERRUPT_ECHO_PREFIX = "[Request interrupted"
 _COMPACT_SUMMARY_PREFIX = "This session is being continued from a previous conversation"
 
 _TASK_NOTIFICATION_RE = re.compile(r"<task-notification>\s*.*?</task-notification>", re.DOTALL)
+_TASK_NOTIFICATION_TRAILER_RE = re.compile(r"Read the output file to retrieve the result:\s*\S+")
 
 _MODEL_COMMAND_RE = re.compile(
     r"<command-name>/model</command-name>\s*"
@@ -126,7 +127,10 @@ def _whole_task_notifications(blocks: list[dict[str, Any]]) -> list[ElementTree.
     text = blocks_text(blocks).strip()
     if not text.startswith("<task-notification>") or any(b.get("type") != "text" for b in blocks):
         return []
-    if _TASK_NOTIFICATION_RE.sub("", text).strip():
+    remainder = _TASK_NOTIFICATION_RE.sub("", text).strip()
+    if remainder and not all(
+        _TASK_NOTIFICATION_TRAILER_RE.fullmatch(line.strip()) for line in remainder.splitlines() if line.strip()
+    ):
         return []
     try:
         notices = [ElementTree.fromstring(xml) for xml in _TASK_NOTIFICATION_RE.findall(text)]

@@ -572,6 +572,11 @@ async def seed_starter_agent(session: AsyncSession, provider_id: str) -> None:
     repo = AgentRepository(session)
     # Flush pending caller writes before begin_nested so a savepoint rollback cannot undo them.
     await session.flush()
+    if session.get_bind().dialect.name == "sqlite":
+        conn = await session.connection()
+        raw = await conn.get_raw_connection()
+        if not getattr(raw.driver_connection, "in_transaction", True):
+            await conn.exec_driver_sql("BEGIN IMMEDIATE")
     try:
         async with session.begin_nested():
             if await repo.list_for_user():

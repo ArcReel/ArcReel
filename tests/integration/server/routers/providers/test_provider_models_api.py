@@ -173,6 +173,40 @@ async def test_builtin_model_survives_starter_seed_conflict(db_factory, monkeypa
             assert _models(models_client, "openai")[model]["enabled"]
 
 
+async def test_concurrent_starter_seed_after_commit_avoids_sqlite_read_upgrade_lock(file_db_factory, monkeypatch):
+    import asyncio
+
+    from sqlalchemy import text
+
+    from lib.agent.session_config import seed_starter_agent
+    from lib.db.repositories.agent_repo import AgentRepository
+
+    async with file_db_factory() as session:
+        await CredentialRepository(session).create(provider="openai", name="primary", api_key="test")
+        await session.commit()
+
+    original_list = AgentRepository.list_for_user
+
+    async def slow_list(self, *args, **kwargs):
+        result = await original_list(self, *args, **kwargs)
+        await asyncio.sleep(0.05)
+        return result
+
+    monkeypatch.setattr(AgentRepository, "list_for_user", slow_list)
+
+    async def worker():
+        async with file_db_factory() as session:
+            await session.execute(text("SELECT 1"))
+            await seed_starter_agent(session, "openai")
+            await session.commit()
+
+    await asyncio.gather(worker(), worker())
+    async with file_db_factory() as verify_session:
+        agents = await AgentRepository(verify_session).list_for_user()
+        assert len(agents) == 1
+        assert agents[0].is_default is True
+
+
 def test_add_unlisted_model_as_user_added_then_remove(models_client: TestClient) -> None:
     resp = models_client.post("/api/v1/providers/ark/models", json={"model_id": "my-private-ep", "media_type": "text"})
 

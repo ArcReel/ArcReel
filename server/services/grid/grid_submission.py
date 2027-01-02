@@ -211,7 +211,17 @@ async def submit_grid_regeneration(
             return result
         finally:
             if not result or not result.get("task_id"):
-                await asyncio.to_thread(manager.save, grid)
+                try:
+                    active = await queue_active_grid_tasks(
+                        queue,
+                        project_name=project_name,
+                        script_file=grid.script_file,
+                        user_id=user_id,
+                    )([grid.id])
+                except Exception:
+                    active = [grid.id]
+                if grid.id not in active:
+                    await asyncio.to_thread(manager.save, grid)
 
     return await settle_transaction(submit())
 
