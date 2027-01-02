@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.agent.cli_lifecycle import (
+    MANAGED_ENGINE_KINDS,
     CliPathInvalidError,
     CliResolutionSource,
     get_engine_cli_spec,
@@ -18,6 +19,7 @@ from lib.db import get_async_session
 from lib.db.repositories.agent_repo import AgentRepository
 from lib.infra.api_errors import ConflictError, NotFoundError, UnprocessableError
 from lib.market.sources import PROXY_PREFIX_SETTING
+from server.agent_runtime.auth_probe_cache import invalidate_driver_auth_probe
 from server.agent_runtime.cli_installer import CliJob, supports_install
 from server.agent_runtime.cli_manager import (
     CliEngineStatus,
@@ -27,6 +29,7 @@ from server.agent_runtime.cli_manager import (
 )
 from server.agent_runtime.cli_updates import CliUpdateStatus
 from server.http.auth import reject_embedded_agent
+from server.routers.agent.agent_config import RegistryDep
 
 router = APIRouter(prefix="/agent/cli", tags=["Agent CLI 生命周期"])
 
@@ -106,8 +109,12 @@ async def list_cli_statuses(db: DbDep, manager: CliManagerDep) -> CliStatusListR
 async def check_cli_updates(
     db: DbDep,
     manager: CliManagerDep,
+    registry: RegistryDep,
     req: CheckCliUpdatesRequest = Body(default_factory=CheckCliUpdatesRequest),
 ) -> CliStatusListResponse:
+    if req.force:
+        for engine_kind in MANAGED_ENGINE_KINDS:
+            invalidate_driver_auth_probe(registry, engine_kind)
     settings = await SystemSettingRepository(db).get_all()
     statuses = await manager.check_updates(
         explicit_paths=get_explicit_cli_paths_from_settings(settings),
@@ -126,6 +133,7 @@ async def set_explicit_cli_path(
     req: SetExplicitCliPathRequest,
     db: DbDep,
     manager: CliManagerDep,
+    registry: RegistryDep,
 ) -> CliEngineStatusResponse:
     spec = _require_engine_spec(engine_kind)
     cleaned = (req.cli_path or "").strip()
@@ -135,6 +143,7 @@ async def set_explicit_cli_path(
         if exc.message_key == "cli_path_missing":
             raise UnprocessableError("cli_path_missing", path=exc.path or cleaned) from exc
         raise UnprocessableError("cli_path_absolute") from exc
+    invalidate_driver_auth_probe(registry, engine_kind)
 
     refreshed = await manager.get_engine_status(
         engine_kind,
@@ -147,7 +156,11 @@ async def set_explicit_cli_path(
 
 @router.post("/{engine_kind}/jobs/{action}", status_code=202, dependencies=[Depends(reject_embedded_agent)])
 async def start_cli_job(
-    engine_kind: str, action: Literal["install", "update"], db: DbDep, manager: CliManagerDep
+    engine_kind: str,
+    action: Literal["install", "update"],
+    db: DbDep,
+    manager: CliManagerDep,
+    registry: RegistryDep,
 ) -> CliJob:
     _require_engine_spec(engine_kind)
     settings = await SystemSettingRepository(db).get_all()
@@ -163,6 +176,8 @@ async def start_cli_job(
     job = manager.start_job(engine_kind, action, proxy_prefix=settings.get(PROXY_PREFIX_SETTING, ""))
     if not job:
         raise ConflictError("cli_job_conflict")
+    invalidate_driver_auth_probe(registry, engine_kind)
+    manager.add_job_done_callback(engine_kind, lambda: invalidate_driver_auth_probe(registry, engine_kind))
     return job
 
 

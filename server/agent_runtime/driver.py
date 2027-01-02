@@ -23,6 +23,7 @@ from lib.i18n import DEFAULT_LOCALE
 if TYPE_CHECKING:
     from lib.db.models.agent import Agent
     from lib.mcp_registry.models import ResolvedMcpServer
+    from server.agent_runtime.auth_probe_cache import AuthProbeCache
 
 
 class EngineError(RuntimeError):
@@ -394,9 +395,23 @@ class DriverRegistry:
 
     def __init__(self, drivers: dict[str, AgentEngineDriver] | None = None) -> None:
         self._drivers: dict[str, AgentEngineDriver] = dict(drivers or {})
+        self._auth_probe_cache: AuthProbeCache | None = None
+
+    @property
+    def auth_probe_cache(self) -> AuthProbeCache:
+        if self._auth_probe_cache is None:
+            from server.agent_runtime.auth_probe_cache import AuthProbeCache
+
+            self._auth_probe_cache = AuthProbeCache()
+        return self._auth_probe_cache
+
+    def invalidate_auth_probe(self, engine_kind: str | None = None) -> None:
+        if self._auth_probe_cache is not None:
+            self._auth_probe_cache.invalidate(engine_kind)
 
     def register(self, driver: AgentEngineDriver) -> None:
         self._drivers[driver.engine_kind] = driver
+        self.invalidate_auth_probe(driver.engine_kind)
 
     def get(self, engine_kind: str) -> AgentEngineDriver | None:
         return self._drivers.get(engine_kind)

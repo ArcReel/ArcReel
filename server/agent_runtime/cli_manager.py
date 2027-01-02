@@ -5,7 +5,7 @@ import logging
 import os
 import shutil
 from collections import Counter, OrderedDict
-from collections.abc import Awaitable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -265,6 +265,16 @@ class CliLifecycleManager:
         task.add_done_callback(lambda _t, kind=engine: self._invalidate_version_cache(kind))
         self._tasks[engine] = task
         return job
+
+    def add_job_done_callback(self, engine: str, callback: Callable[[], None]) -> None:
+        """Invoke ``callback`` once the active install/update task for ``engine`` completes."""
+        task = self._tasks.get(engine)
+        if task is None:
+            return
+        if task.done():
+            callback()
+        else:
+            task.add_done_callback(lambda _t: callback())
 
     async def cancel_job(self, engine: str, job_id: str) -> CliJob | None:
         job = self.jobs.get(engine)

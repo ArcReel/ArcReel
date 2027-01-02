@@ -869,6 +869,7 @@ class ClaudeCodeDriver(OAuthDriverBase):
         *,
         cli_path: str | None = None,
         state_dir: str | None = None,
+        include_version: bool = True,
     ) -> EngineAuthProbe:
         resolved = await asyncio.to_thread(resolve_claude_cli_path, cli_path or self._default_cli_path)
         if not resolved:
@@ -877,11 +878,12 @@ class ClaudeCodeDriver(OAuthDriverBase):
         env = await asyncio.to_thread(_oauth_env, state_dir)
 
         cli_version: str | None = None
-        try:
-            ver_out = await _probe_output(resolved, "--version", env=env, deadline_seconds=5)
-            cli_version = ver_out.decode("utf-8", errors="replace").strip() or None
-        except (OSError, EngineError, ValueError) as exc:
-            logger.debug("Claude CLI --version probe failed for %s: %s", resolved, exc)
+        if include_version:
+            try:
+                ver_out = await _probe_output(resolved, "--version", env=env, deadline_seconds=5)
+                cli_version = ver_out.decode("utf-8", errors="replace").strip() or None
+            except (OSError, EngineError, ValueError) as exc:
+                logger.debug("Claude CLI --version probe failed for %s: %s", resolved, exc)
 
         try:
             stdout = await _probe_output(resolved, "auth", "status", "--json", env=env, deadline_seconds=10)

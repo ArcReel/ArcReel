@@ -89,6 +89,11 @@ from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.telemetry.client import telemetry
 from lib.video_runtime.model_test import classify_model_test_exception
+from server.agent_runtime.auth_probe_cache import (
+    get_driver_account_limits,
+    invalidate_driver_auth_probe,
+    probe_driver_auth,
+)
 from server.agent_runtime.cli_manager import get_explicit_cli_paths_from_settings
 from server.agent_runtime.driver import (
     AccountLimitWindow,
@@ -786,8 +791,14 @@ async def create_agent(
                 driver = registry.get(engine_kind)
                 if driver is not None:
                     with _cli_path_errors_as_422(_t):
-                        probe = await driver.probe_auth(
-                            cli_path=cli_path or cli_paths.get(engine_kind), state_dir=state_dir
+                        probe = await probe_driver_auth(
+                            registry,
+                            driver,
+                            cli_path=cli_path or cli_paths.get(engine_kind),
+                            state_dir=state_dir,
+                            require_metadata=True,
+                            require_rate_limits=False,
+                            require_version=False,
                         )
                     account_ref = account_ref or probe.account_ref
                     account_label = account_label or probe.account_label
@@ -870,7 +881,9 @@ async def update_agent(
     conn = await repo.update(agent_id, **fields)
     if conn is None:
         raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
-    return await _commit_agent(session, registry, agent_id)
+    result = await _commit_agent(session, registry, agent_id)
+    invalidate_driver_auth_probe(registry, existing.engine_kind)
+    return result
 
 
 @router.post("/agents/{agent_id}/clone", status_code=201, dependencies=[Depends(reject_embedded_agent)])
@@ -930,6 +943,7 @@ async def delete_agent(
                 await repo.set_default(option.agent.id)
                 break
     await session.commit()
+    invalidate_driver_auth_probe(registry, agent.engine_kind)
     await _refresh_agent_images()
 
 
@@ -1002,7 +1016,16 @@ async def probe_oauth(
     if driver is None:
         return EngineAuthProbe(engine_kind=engine_kind, cli_installed=False)
     with _cli_path_errors_as_422(_t):
-        return await driver.probe_auth(cli_path=validated_cli_path or cli_paths.get(engine_kind), state_dir=state_dir)
+        return await probe_driver_auth(
+            registry,
+            driver,
+            cli_path=validated_cli_path or cli_paths.get(engine_kind),
+            state_dir=state_dir,
+            fresh=True,
+            require_metadata=True,
+            require_rate_limits=True,
+            require_version=True,
+        )
 
 
 @router.post("/oauth/login", response_model=OAuthLoginStart, dependencies=[Depends(reject_embedded_agent)])
@@ -1015,6 +1038,7 @@ async def start_oauth_login(
     )
     try:
         driver = registry.require(body.engine_kind)
+        invalidate_driver_auth_probe(registry, body.engine_kind)
         with _cli_path_errors_as_422(_t):
             login = await driver.start_oauth_login(
                 # The web client owns navigation even on loopback (Docker can also look local).
@@ -1023,6 +1047,7 @@ async def start_oauth_login(
                 state_dir=state_dir,
             )
         if login.status == "completed":
+            invalidate_driver_auth_probe(registry, body.engine_kind)
             await _refresh_agent_images()
         return login
     except EngineError as exc:
@@ -1038,6 +1063,8 @@ async def poll_oauth_login(
     try:
         driver = registry.require(engine_kind)
         login = await driver.poll_oauth_login(login_id)
+        if login.status in ("completed", "failed"):
+            invalidate_driver_auth_probe(registry, engine_kind)
         if login.status == "completed":
             await _refresh_agent_images()
         return login
@@ -1060,6 +1087,7 @@ async def complete_oauth_callback(
             callback_url=body.callback_url,
             code=body.code,
         )
+        invalidate_driver_auth_probe(registry, body.engine_kind)
         if login.status == "completed":
             await _refresh_agent_images()
         return login
@@ -1094,18 +1122,47 @@ class AccountLimitsResponse(BaseModel):
     accounts: list[ConnectionLimitsEntry]
 
 
+@dataclass(frozen=True, slots=True)
+class _LimitsTarget:
+    agent_id: int
+    display_name: str
+    source_kind: str
+    engine_kind: str
+    account_ref: str | None
+    account_label: str | None
+    plan_tier: str | None
+    cli_path: str | None
+    state_dir: str | None
+
+
+def _limits_target(conn: Agent) -> _LimitsTarget:
+    return _LimitsTarget(
+        agent_id=conn.id,
+        display_name=conn.display_name,
+        source_kind=conn.source_kind,
+        engine_kind=conn.engine_kind,
+        account_ref=conn.account_ref,
+        account_label=conn.account_label,
+        plan_tier=conn.plan_tier,
+        cli_path=conn.cli_path,
+        state_dir=conn.state_dir,
+    )
+
+
 async def _connection_account_limits(
-    conn: Agent, registry: DriverRegistry, cli_paths: dict[str, str]
+    target: _LimitsTarget, registry: DriverRegistry, cli_paths: dict[str, str]
 ) -> list[AccountLimitWindow]:
-    if conn.source_kind != "oauth" and not conn.account_ref:
+    if target.source_kind != "oauth" and not target.account_ref:
         return []
-    driver = registry.get(conn.engine_kind)
+    driver = registry.get(target.engine_kind)
     if driver is None:
         return []
-    return await driver.get_account_limits(
-        account_ref=conn.account_ref,
-        cli_path=conn.cli_path or cli_paths.get(conn.engine_kind),
-        state_dir=conn.state_dir,
+    return await get_driver_account_limits(
+        registry,
+        driver,
+        account_ref=target.account_ref,
+        cli_path=target.cli_path or cli_paths.get(target.engine_kind),
+        state_dir=target.state_dir,
     )
 
 
@@ -1116,16 +1173,18 @@ async def get_all_account_limits(
     session: AsyncSession = Depends(get_async_session),
 ) -> AccountLimitsResponse:
     conns = await AgentRepository(session).list_for_user()
-    accounts: list[ConnectionLimitsEntry] = []
-    for conn in conns:
-        if conn.source_kind != "oauth":
-            continue
+    # Materialize immutable scalar snapshots before fanning out so AsyncSession is never touched concurrently.
+    targets = [_limits_target(conn) for conn in conns if conn.source_kind == "oauth"]
+
+    async def _fetch_target(target: _LimitsTarget) -> ConnectionLimitsEntry:
         try:
-            windows = await _connection_account_limits(conn, registry, cli_paths)
+            windows = await _connection_account_limits(target, registry, cli_paths)
         except Exception:
-            logger.debug("获取账号额度窗口失败 agent_id=%s", conn.id, exc_info=True)
+            logger.debug("获取账号额度窗口失败 agent_id=%s", target.agent_id, exc_info=True)
             windows = []
-        accounts.append(_limits_entry(conn, windows))
+        return _limits_entry(target, windows)
+
+    accounts = list(await asyncio.gather(*(_fetch_target(target) for target in targets)))
     return AccountLimitsResponse(accounts=accounts)
 
 
@@ -1142,18 +1201,19 @@ async def get_connection_limits(
     conn = await AgentRepository(session).get(agent_id)
     if conn is None:
         raise HTTPException(status_code=404, detail=_t("agent_connection_not_found"))
-    windows = await _connection_account_limits(conn, registry, cli_paths)
-    return _limits_entry(conn, windows)
+    target = _limits_target(conn)
+    windows = await _connection_account_limits(target, registry, cli_paths)
+    return _limits_entry(target, windows)
 
 
-def _limits_entry(conn: Agent, windows: list[AccountLimitWindow]) -> ConnectionLimitsEntry:
+def _limits_entry(target: _LimitsTarget, windows: list[AccountLimitWindow]) -> ConnectionLimitsEntry:
     return ConnectionLimitsEntry(
-        agent_id=conn.id,
-        display_name=conn.display_name,
-        engine_kind=conn.engine_kind,
-        account_ref=conn.account_ref,
-        account_label=conn.account_label,
-        plan_tier=conn.plan_tier,
+        agent_id=target.agent_id,
+        display_name=target.display_name,
+        engine_kind=target.engine_kind,
+        account_ref=target.account_ref,
+        account_label=target.account_label,
+        plan_tier=target.plan_tier,
         windows=windows,
     )
 
@@ -1335,6 +1395,7 @@ type _ProbeEvent = tuple[str, dict[str, str]] | _ProbeDone
 class _ProbeTarget:
     connection: Agent
     source: ResolvedAgentSwitch
+    registry: DriverRegistry
     driver: AgentEngineDriver
     cli_path: str | None
 
@@ -1366,7 +1427,7 @@ async def _resolve_probe(session: AsyncSession, registry: DriverRegistry, conn: 
     path = conn.cli_path or (await _instance_cli_paths(session)).get(engine)
     # Agent has only eagerly loaded scalar columns. Drivers receive a detached snapshot.
     session.expunge(conn)
-    return _ProbeTarget(conn, source, driver, path)
+    return _ProbeTarget(conn, source, registry, driver, path)
 
 
 class _MessageProbe:
@@ -1382,10 +1443,18 @@ class _MessageProbe:
 
     async def verify_login(self, target: _ProbeTarget) -> str | None:
         conn, driver, path = target.connection, target.driver, target.cli_path
-        if isinstance(driver, AcpEngineDriver) and conn.cli_args is not None:
-            auth = await driver.probe_auth(cli_path=path, state_dir=conn.state_dir, cli_args=conn.cli_args)
-        else:
-            auth = await driver.probe_auth(cli_path=path, state_dir=conn.state_dir)
+        cli_args = conn.cli_args if isinstance(driver, AcpEngineDriver) and conn.cli_args is not None else None
+        auth = await probe_driver_auth(
+            target.registry,
+            driver,
+            cli_path=path,
+            state_dir=conn.state_dir,
+            cli_args=cli_args,
+            fresh=True,
+            require_metadata=True,
+            require_rate_limits=False,
+            require_version=False,
+        )
         self.messages_url = auth.cli_path or ""
         if not auth.cli_installed:
             raise _ProbeFailure("cli_missing", "CLI executable not found")

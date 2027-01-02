@@ -1793,6 +1793,7 @@ class AcpEngineDriver(OAuthDriverBase):
         state_dir: str | None = None,
         cli_args: Sequence[str] | None = None,
         fast_probe: bool = True,
+        include_version: bool = True,
     ) -> EngineAuthProbe:
         data_root = (await asyncio.to_thread(DataRootLayout.current)).root
         target_cli = (cli_path or "").strip() or self._default_cli_path
@@ -1829,7 +1830,8 @@ class AcpEngineDriver(OAuthDriverBase):
         cli_version: str | None = None
         if is_ag:
             _configure_antigravity_env(env, state_dir)
-            cli_version = await probe_cli_version(resolved_exe, env, timeout_seconds=2.0)
+            if include_version:
+                cli_version = await probe_cli_version(resolved_exe, env, timeout_seconds=2.0)
 
         tmp_dir_holder: list[str] = []
 

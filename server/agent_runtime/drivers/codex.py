@@ -1444,19 +1444,20 @@ async def _run_codex_rpc_probe(
     *,
     env: dict[str, str],
     deadline_seconds: float = _PROBE_TIMEOUT_S,
+    include_rate_limits: bool = True,
 ) -> tuple[dict[str, Any], dict[str, Any], str | None, bool | None]:
     """Run a short-lived ``codex app-server`` handshake to read account and rate-limit windows."""
     async with _codex_probe_session(cli_path, env, deadline_seconds) as (send, wait_id, init_res):
         await send({"jsonrpc": "2.0", "id": 2, "method": "account/read", "params": {"refreshToken": False}})
         acct_res = await wait_id(2)
         limits_res: dict[str, Any] = {}
-        if isinstance(acct_res.get("account"), Mapping):
+        account = acct_res.get("account")
+        if include_rate_limits and isinstance(account, Mapping):
             await send({"jsonrpc": "2.0", "id": 3, "method": "account/rateLimits/read"})
             limits_res = await wait_id(3)
         codex_home = str(init_res.get("codexHome") or "") or None
-        account = acct_res.get("account")
         image_generation = None
-        if isinstance(account, Mapping) and account.get("type") == "chatgpt":
+        if include_rate_limits and isinstance(account, Mapping) and account.get("type") == "chatgpt":
             # Older versions return method-not-found (empty result) or ignore the request.
             with contextlib.suppress(TimeoutError, EngineError, OSError):
                 async with asyncio.timeout(1):
@@ -1513,6 +1514,8 @@ class CodexDriver(OAuthDriverBase):
         *,
         cli_path: str | None = None,
         state_dir: str | None = None,
+        include_rate_limits: bool = True,
+        include_version: bool = True,
     ) -> EngineAuthProbe:
         try:
             resolved = (
@@ -1527,8 +1530,10 @@ class CodexDriver(OAuthDriverBase):
 
         codex_home = await asyncio.to_thread(CODEX_STATE.oauth_dir, state_dir)
         if codex_home is not None and not await asyncio.to_thread(codex_home.is_dir):
-            env = await asyncio.to_thread(CODEX_STATE.env, None)
-            cli_version = await probe_cli_version(resolved, env, timeout_seconds=5.0)
+            cli_version = None
+            if include_version:
+                env = await asyncio.to_thread(CODEX_STATE.env, None)
+                cli_version = await probe_cli_version(resolved, env, timeout_seconds=5.0)
             return EngineAuthProbe(
                 engine_kind="codex",
                 cli_installed=True,
@@ -1539,9 +1544,13 @@ class CodexDriver(OAuthDriverBase):
             )
 
         env = await asyncio.to_thread(CODEX_STATE.env, codex_home)
-        cli_version = await probe_cli_version(resolved, env, timeout_seconds=5.0)
+        cli_version = await probe_cli_version(resolved, env, timeout_seconds=5.0) if include_version else None
         try:
-            acct_res, limits_res, reported_home, image_generation = await _run_codex_rpc_probe(resolved, env=env)
+            acct_res, limits_res, reported_home, image_generation = await _run_codex_rpc_probe(
+                resolved,
+                env=env,
+                include_rate_limits=include_rate_limits,
+            )
         except (OSError, ValueError, RuntimeError) as exc:
             logger.debug("Codex RPC auth probe failed for %s: %s", resolved, exc)
             return EngineAuthProbe(
