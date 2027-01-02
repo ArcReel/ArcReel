@@ -17,6 +17,7 @@ from lib.db.repositories.material_repo import MaterialRepository
 from lib.generation.result_sink import CandidatePick, MaterialSink, SelectionSuperseded, candidate_pick
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES
 from lib.generation.user_events import emit_user_event
+from lib.infra.api_errors import BadRequestError
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.ffmpeg import ffmpeg_executable, local_file_input
 from lib.infra.media_probe import probe_video_frame_times
@@ -70,6 +71,18 @@ class CommittedViewEntry:
     resource_type: str
     resource_id: str
     version: int
+
+
+def _version_record_from_histories(
+    histories: dict[str, dict[str, Any]],
+    resource_type: str,
+    resource_id: str,
+    version: int,
+) -> dict[str, Any] | None:
+    resource_data = histories.get(resource_type, {}).get(resource_id)
+    if not resource_data:
+        return None
+    return next((row for row in resource_data.get("versions", []) if row.get("version") == version), None)
 
 
 def committed_view_entries(task: Task) -> list[CommittedViewEntry]:
@@ -129,12 +142,24 @@ class SavedMedia:
         if self.material is None:
             entries = committed_view_entries(self.task)
             if len(entries) > 1:
-                vm = VersionManager(self.root)
-                return await asyncio.to_thread(
-                    lambda: all(
-                        vm.get_evaluation(e.resource_type, e.resource_id, e.version) is not None for e in entries
-                    )
-                )
+
+                def _all_recorded() -> bool:
+                    vm = VersionManager(self.root)
+                    for entry in entries:
+                        if entry.resource_type not in vm.RESOURCE_TYPES:
+                            raise BadRequestError("unsupported_resource_type", resource_type=entry.resource_type)
+                    histories = vm.resource_records((e.resource_type, e.resource_id) for e in entries)
+                    for entry in entries:
+                        row = _version_record_from_histories(
+                            histories, entry.resource_type, entry.resource_id, entry.version
+                        )
+                        raw = row.get("evaluation") if row else None
+                        if raw is None:
+                            return False
+                        MediaEvaluationRecord.model_validate(raw)
+                    return True
+
+                return await asyncio.to_thread(_all_recorded)
             return (
                 await asyncio.to_thread(
                     VersionManager(self.root).get_evaluation, self.kind, self.resource_id, self.version
@@ -403,28 +428,35 @@ async def snapshot_asset_view_pack(
 
     def locate() -> tuple[list[tuple[CommittedViewEntry, Path]], tuple[str, str, bytes] | None, str, str | None]:
         vm = VersionManager(root)
+        for entry in entries:
+            if entry.resource_type not in vm.RESOURCE_TYPES:
+                raise BadRequestError("unsupported_resource_type", resource_type=entry.resource_type)
         pending: list[tuple[CommittedViewEntry, Path]] = []
         anchor: tuple[str, str, bytes] | None = None
         description = ""
         aspect_ratio: str | None = None
         can_attach_anchor = _reference_limit(caps, native_video=False) > 0
-        for entry in entries:
-            if vm.get_evaluation(entry.resource_type, entry.resource_id, entry.version) is not None:
-                continue
-            rows = vm.get_versions(entry.resource_type, entry.resource_id)["versions"]
-            record = next((row for row in rows if row["version"] == entry.version), None)
-            if record is None:
-                continue
-            source = vm.resolve_snapshot_path(root, entry.resource_type, record["file"])
-            basis = record.get(IMAGE_ARTIFACT_BASIS_FIELD) or {}
-            inputs = basis.get("inputs") or {}
-            if not description and isinstance(inputs.get("description"), str):
-                description = inputs["description"]
-            if not aspect_ratio and isinstance(inputs.get("aspect_ratio"), str):
-                aspect_ratio = inputs["aspect_ratio"]
-            if can_attach_anchor and anchor is None:
-                anchor = asset_view_anchor(vm, entry.resource_id, inputs.get("source"))
-            pending.append((entry, source))
+        with vm.sqlite.read_session():
+            histories = vm.resource_records((e.resource_type, e.resource_id) for e in entries)
+            for entry in entries:
+                record = _version_record_from_histories(
+                    histories, entry.resource_type, entry.resource_id, entry.version
+                )
+                if record is None:
+                    continue
+                if record.get("evaluation") is not None:
+                    MediaEvaluationRecord.model_validate(record["evaluation"])
+                    continue
+                source = vm.resolve_snapshot_path(root, entry.resource_type, record["file"])
+                basis = record.get(IMAGE_ARTIFACT_BASIS_FIELD) or {}
+                inputs = basis.get("inputs") or {}
+                if not description and isinstance(inputs.get("description"), str):
+                    description = inputs["description"]
+                if not aspect_ratio and isinstance(inputs.get("aspect_ratio"), str):
+                    aspect_ratio = inputs["aspect_ratio"]
+                if can_attach_anchor and anchor is None:
+                    anchor = asset_view_anchor(vm, entry.resource_id, inputs.get("source"))
+                pending.append((entry, source))
         return pending, anchor, description, aspect_ratio
 
     located, anchor, description, aspect_ratio = await run_sync_transaction(locate)

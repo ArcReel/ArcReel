@@ -20,7 +20,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
-from sqlalchemy import case, select, update
+from sqlalchemy import case, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.artifacts.version_manager import VersionManager
@@ -85,6 +85,7 @@ UNCERTAIN_LOOKUP_WINDOW = RELAY_URL_TTL + timedelta(hours=1)
 LOOP_INTERVAL_SECONDS = 10.0
 
 _MESSAGE_LIMIT = 500
+_SQL_IN_CHUNK = 500
 
 
 def ingest_holder(link_id: int) -> str:
@@ -427,21 +428,36 @@ async def release_ingest_holds(session_factory: AsyncSessionFactory, *, now: dat
     async with session_factory() as session:
         rows = (
             await session.execute(
-                select(FormalObjectRef.holder_id, FormalObjectRef.updated_at).where(
+                select(FormalObjectRef.holder_id, func.max(FormalObjectRef.updated_at))
+                .where(
                     FormalObjectRef.holder_kind == "task",
                     FormalObjectRef.holder_id.startswith(INGEST_HOLDER_PREFIX),
                     FormalObjectRef.state == REF_ACTIVE,
                 )
+                .group_by(FormalObjectRef.holder_id)
             )
         ).all()
-        signed: dict[str, datetime] = {}
-        for holder, held_at in rows:
-            held_at = _aware(held_at) or now
-            signed[holder] = max(signed.get(holder, held_at), held_at)
+        if not rows:
+            return 0
+        link_ids = list(
+            dict.fromkeys(
+                int(link_id)
+                for holder, _ in rows
+                if (link_id := holder.removeprefix(INGEST_HOLDER_PREFIX)).isascii() and link_id.isdigit()
+            )
+        )
+        links_by_id: dict[int, ProviderAssetLink] = {}
+        for start in range(0, len(link_ids), _SQL_IN_CHUNK):
+            chunk = link_ids[start : start + _SQL_IN_CHUNK]
+            for link in (
+                await session.execute(select(ProviderAssetLink).where(ProviderAssetLink.id.in_(chunk)))
+            ).scalars():
+                links_by_id[link.id] = link
         expired: list[str] = []
-        for holder, signed_at in signed.items():
+        for holder, held_at in rows:
+            signed_at = _aware(held_at) or now
             link_id = holder.removeprefix(INGEST_HOLDER_PREFIX)
-            link = await session.get(ProviderAssetLink, int(link_id)) if link_id.isdigit() else None
+            link = links_by_id.get(int(link_id)) if link_id.isascii() and link_id.isdigit() else None
             if signed_content_retained_until(signed_at, signed_at + RELAY_URL_TTL, link) <= now:
                 expired.append(holder)
     deleted = 0

@@ -18,6 +18,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Callable, Collection
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
@@ -47,7 +48,7 @@ from lib.generation.generation_result import (
     observe_artifact_status,
     provider_checkpoint_from_task,
 )
-from lib.infra.api_errors import ApiError
+from lib.infra.api_errors import ApiError, BadRequestError
 from lib.material.materials import get_project_material
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_failure import ProjectMigrationError
@@ -210,68 +211,117 @@ def _attach_evaluations(
             ):
                 candidates[group, result["resource_type"], result["resource_id"], result["version"]] = task
     resolver = _currency_resolver(projects, project)
+    needed_keys: list[tuple[str, str]] = []
+    seen_keys: set[tuple[str, str]] = set()
+
+    def _collect_key(kind: object, resource: object) -> None:
+        if isinstance(kind, str) and isinstance(resource, str) and resource and kind in versions.RESOURCE_TYPES:
+            key = (kind, resource)
+            if key not in seen_keys:
+                seen_keys.add(key)
+                needed_keys.append(key)
+
+    def _collect_views(result_obj: dict[str, Any]) -> None:
+        committed = result_obj.get("committed_views")
+        if not isinstance(committed, list):
+            return
+        for entry in committed:
+            if isinstance(entry, dict):
+                _collect_key(entry.get("resource_type"), entry.get("resource_id"))
+
     for item in items:
         task = tasks.get(item["task_id"], {})
         result = task.get("result") or {}
-        group = task.get("candidate_group_id")
-        record = None
+        if not result.get("material_id") and result.get("version"):
+            _collect_key(result.get("resource_type"), result.get("resource_id"))
+        _collect_views(result)
+    for candidate_task in candidates.values():
+        candidate_result = candidate_task.get("result") or {}
+        _collect_views(candidate_result)
+
+    histories: dict[str, dict[str, Any]] | None = None
+    if needed_keys:
         try:
-            if material := result.get("material_id"):
-                params = get_project_material(root, material).generation_params or {}
-                if params.get("evaluation"):
-                    record = MediaEvaluationRecord.model_validate(params["evaluation"])
-            elif result.get("version") and result.get("resource_type") and result.get("resource_id"):
-                kind, resource = result["resource_type"], result["resource_id"]
-                history = versions.get_versions(kind, resource)
-                # A newer batch or a manual switch outside this group must not replace this receipt.
-                if group:
-                    task = candidates.get((group, kind, resource, history["current_version"]), task)
-                    result = task["result"]
-                row = next((v for v in history["versions"] if v["version"] == result["version"]), None)
-                if result["version"] == history["current_version"]:
-                    artifact_path = result.get("file_path") or item["artifact_path"]
-                else:
-                    artifact_path = row.get("file") if row else None
-                _use_selected_candidate(item, task, artifact_path, resolver)
-                if row and row.get("evaluation"):
-                    record = MediaEvaluationRecord.model_validate(row["evaluation"])
+            histories = versions.resource_records(needed_keys)
         except OSError, ValueError, LookupError, ApiError:
-            logger.warning("Skipping unavailable evaluation for task %s", item["task_id"])
-        item.update(
-            evaluation_fields(record, task.get("eval_state"), picks.get(group) if group else None, summary=True)
-        )
-        if record is not None:
-            item["evaluation"]["version"] = result.get("version", 1)
-        if committed_views := result.get("committed_views"):
-            per_slot: dict[str, Any] = {}
-            for entry in committed_views:
-                if not isinstance(entry, dict):
-                    continue
-                slot = entry.get("slot")
-                v_kind = entry.get("resource_type")
-                v_id = entry.get("resource_id")
-                v_num = entry.get("version")
-                if not (
-                    isinstance(slot, str)
-                    and isinstance(v_kind, str)
-                    and isinstance(v_id, str)
-                    and isinstance(v_num, int)
-                ):
-                    continue
-                v_record = None
-                try:
-                    v_history = versions.get_versions(v_kind, v_id)
-                    v_row = next((v for v in v_history["versions"] if v["version"] == v_num), None)
-                    if v_row and v_row.get("evaluation"):
-                        v_record = MediaEvaluationRecord.model_validate(v_row["evaluation"])
-                except OSError, ValueError, LookupError, ApiError:
-                    logger.warning("Skipping unavailable view evaluation for %s/%s", task.get("task_id"), slot)
-                fields = evaluation_fields(v_record, task.get("eval_state"), None, summary=True)
-                if v_record is not None:
-                    fields["evaluation"]["version"] = v_num
-                per_slot[slot] = fields
-            if per_slot:
-                item["view_evaluations"] = per_slot
+            histories = None
+
+    def _lookup_history(kind: str, resource: str) -> dict[str, Any]:
+        if kind not in versions.RESOURCE_TYPES:
+            raise BadRequestError("unsupported_resource_type", resource_type=kind)
+        if histories is not None and (kind, resource) in seen_keys:
+            record_data = histories.get(kind, {}).get(resource)
+            if not record_data:
+                return {"current_version": 0, "versions": []}
+            return {
+                "current_version": record_data.get("current_version", 0),
+                "versions": record_data.get("versions", []),
+            }
+        return versions.get_versions(kind, resource)
+
+    with resolver.batch_inspect() if resolver is not None else nullcontext():
+        for item in items:
+            task = tasks.get(item["task_id"], {})
+            result = task.get("result") or {}
+            group = task.get("candidate_group_id")
+            record = None
+            try:
+                if material := result.get("material_id"):
+                    params = get_project_material(root, material).generation_params or {}
+                    if params.get("evaluation"):
+                        record = MediaEvaluationRecord.model_validate(params["evaluation"])
+                elif result.get("version") and result.get("resource_type") and result.get("resource_id"):
+                    kind, resource = result["resource_type"], result["resource_id"]
+                    history = _lookup_history(kind, resource)
+                    # A newer batch or a manual switch outside this group must not replace this receipt.
+                    if group:
+                        task = candidates.get((group, kind, resource, history["current_version"]), task)
+                        result = task["result"]
+                    row = next((v for v in history["versions"] if v["version"] == result["version"]), None)
+                    if result["version"] == history["current_version"]:
+                        artifact_path = result.get("file_path") or item["artifact_path"]
+                    else:
+                        artifact_path = row.get("file") if row else None
+                    _use_selected_candidate(item, task, artifact_path, resolver)
+                    if row and row.get("evaluation"):
+                        record = MediaEvaluationRecord.model_validate(row["evaluation"])
+            except OSError, ValueError, LookupError, ApiError:
+                logger.warning("Skipping unavailable evaluation for task %s", item["task_id"])
+            item.update(
+                evaluation_fields(record, task.get("eval_state"), picks.get(group) if group else None, summary=True)
+            )
+            if record is not None:
+                item["evaluation"]["version"] = result.get("version", 1)
+            if committed_views := result.get("committed_views"):
+                per_slot: dict[str, Any] = {}
+                for entry in committed_views:
+                    if not isinstance(entry, dict):
+                        continue
+                    slot = entry.get("slot")
+                    v_kind = entry.get("resource_type")
+                    v_id = entry.get("resource_id")
+                    v_num = entry.get("version")
+                    if not (
+                        isinstance(slot, str)
+                        and isinstance(v_kind, str)
+                        and isinstance(v_id, str)
+                        and isinstance(v_num, int)
+                    ):
+                        continue
+                    v_record = None
+                    try:
+                        v_history = _lookup_history(v_kind, v_id)
+                        v_row = next((v for v in v_history["versions"] if v["version"] == v_num), None)
+                        if v_row and v_row.get("evaluation"):
+                            v_record = MediaEvaluationRecord.model_validate(v_row["evaluation"])
+                    except OSError, ValueError, LookupError, ApiError:
+                        logger.warning("Skipping unavailable view evaluation for %s/%s", task.get("task_id"), slot)
+                    fields = evaluation_fields(v_record, task.get("eval_state"), None, summary=True)
+                    if v_record is not None:
+                        fields["evaluation"]["version"] = v_num
+                    per_slot[slot] = fields
+                if per_slot:
+                    item["view_evaluations"] = per_slot
 
 
 @dataclass

@@ -226,8 +226,7 @@ def _project_file_if_present(project_dir: Path, rel_path: str) -> Path | None:
     return candidate if candidate.is_file() else None
 
 
-def _selected_content_id(project_dir: Path, resource_type: str, resource_id: str) -> str | None:
-    record = VersionManager(project_dir).get_current_record(resource_type, resource_id)
+def _content_id_from_record(record: dict[str, Any] | None) -> str | None:
     if record:
         content_version_id, digest = record.get(CONTENT_VERSION_ID), record.get(CONTENT_DIGEST)
         if isinstance(content_version_id, str) and isinstance(digest, str):
@@ -265,17 +264,19 @@ def _locate_sources(
 ) -> _LocatedSources:
     sheet_key = SHEET_KEY[resource_type]
     bucket_key = BUCKET_KEY[resource_type]
+    needed_keys: list[tuple[str, str]] = []
 
-    def _source(rel: object, version_type: str, version_id: str) -> _Source:
+    def _resolve_path(rel: object, version_type: str, version_id: str) -> tuple[Path | None, str, str]:
         if not isinstance(rel, str):
-            return _Source(None, None)
+            return None, version_type, version_id
         path = _project_file_if_present(source_project_dir, rel)
-        content_id = _selected_content_id(source_project_dir, version_type, version_id) if path is not None else None
-        return _Source(path, content_id)
+        if path is not None:
+            needed_keys.append((version_type, version_id))
+        return path, version_type, version_id
 
-    sheet = _source(resource.get(sheet_key) or "", bucket_key, resource_key)
+    sheet_spec = _resolve_path(resource.get(sheet_key) or "", bucket_key, resource_key)
 
-    derivative_sources: list[tuple[str, str, _Source]] = []
+    derivative_specs: list[tuple[str, str, tuple[Path | None, str, str]]] = []
     if ASSET_SPECS[resource_type].supports_derivatives:
         for raw_name, raw_derivative in derivative_table(resource).items():
             if not isinstance(raw_derivative, dict):
@@ -286,11 +287,11 @@ def _locate_sources(
                 logger.warning("save_asset_to_global_library: skip derivative with unsafe name: %r", raw_name)
                 continue
             raw_description = raw_derivative.get("description")
-            derivative_sources.append(
+            derivative_specs.append(
                 (
                     derivative_name,
                     raw_description if isinstance(raw_description, str) else "",
-                    _source(
+                    _resolve_path(
                         raw_derivative.get(sheet_key),
                         derivative_resource_type(resource_type),
                         derivative_artifact_id(resource_key, raw_name),
@@ -305,10 +306,26 @@ def _locate_sources(
         audio_refs_dir = source_project_dir / "characters" / "refs_audio"
         if candidate is not None and os.path.realpath(candidate.parent) == os.path.realpath(audio_refs_dir):
             source_audio_path = candidate
-    views = [
-        (v, _source(v.path, v.resource_type, v.resource_id))
+
+    view_specs = [
+        (v, _resolve_path(v.path, v.resource_type, v.resource_id))
         for v in _declared_views(resource_type, resource_key, resource)
     ]
+
+    current_records = VersionManager(source_project_dir).get_current_records_bulk(needed_keys) if needed_keys else {}
+
+    def _build_source(spec: tuple[Path | None, str, str]) -> _Source:
+        path, version_type, version_id = spec
+        if path is None:
+            return _Source(None, None)
+        return _Source(path, _content_id_from_record(current_records.get((version_type, version_id))))
+
+    sheet = _build_source(sheet_spec)
+    derivative_sources = [
+        (derivative_name, derivative_description, _build_source(spec))
+        for derivative_name, derivative_description, spec in derivative_specs
+    ]
+    views = [(v, _build_source(spec)) for v, spec in view_specs]
     return sheet, derivative_sources, source_audio_path, views
 
 
