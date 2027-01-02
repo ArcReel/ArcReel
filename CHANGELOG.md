@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.4.0](https://github.com/ArcReel/ArcReel/compare/v1.3.0...v1.4.0) (2027-01-02)
+
+
+### ✨ 新功能
+
+* **assets:** add 3:4 character anchors and multi-angle AssetViewTarget views ([#4864](https://github.com/ArcReel/ArcReel/issues/4864)) ([1bff80a](https://github.com/ArcReel/ArcReel/commit/1bff80a71e77413a6fec8e44c87a124ce2c7b361))
+* **assets:** 放宽场景变体默认约束并交由描述主导机位与光影 ([#4837](https://github.com/ArcReel/ArcReel/issues/4837)) ([fb51281](https://github.com/ArcReel/ArcReel/commit/fb51281c4a0fae43f5675d4199263cba11cf8efa))
+* **images:** 支持将 Codex 与 Antigravity 订阅 Agent 作为图片生成后端 ([#4863](https://github.com/ArcReel/ArcReel/issues/4863)) ([f1f6d84](https://github.com/ArcReel/ArcReel/commit/f1f6d842aaf9689083399e4fd30f6af4771f6e29))
+* **materials:** 支持项目已有产物及历史版本一步直存全局素材库 ([#4838](https://github.com/ArcReel/ArcReel/issues/4838)) ([6296cb8](https://github.com/ArcReel/ArcReel/commit/6296cb8402cbb02b36839f9664bc365f6cbc379a))
+* **storyboard:** unify @ mentions with numbered reference strip and prompt preview ([#4872](https://github.com/ArcReel/ArcReel/issues/4872)) ([69d6fe9](https://github.com/ArcReel/ArcReel/commit/69d6fe90155ac8fbd71a0e73e9855b9fa8ac5d32))
+* **storyboard:** 支持同项目镜头连戏引用与按依赖逐张生成分镜图 ([#4839](https://github.com/ArcReel/ArcReel/issues/4839)) ([d2df401](https://github.com/ArcReel/ArcReel/commit/d2df401fa5f34da77a2ced8132f43fa99b448798))
+
+
+### 🐛 Bug 修复
+
+* **agent:** 重构跨引擎斜杠菜单与技能显式调用分发并区分同名命令 ([#4840](https://github.com/ArcReel/ArcReel/issues/4840)) ([3342acb](https://github.com/ArcReel/ArcReel/commit/3342acb8c5466e82551afbc50d1b98fc218f07fb))
+* **artifacts:** harden gap backfill, remote media proof, trash restore, and orphan recovery ([#4871](https://github.com/ArcReel/ArcReel/issues/4871)) ([3605e28](https://github.com/ArcReel/ArcReel/commit/3605e2899a9ef8840197f81ed08601164c29dd86))
+* **desktop:** stage Windows NSIS updates atomically and refine boot failure diagnostics ([#4861](https://github.com/ArcReel/ArcReel/issues/4861)) ([8345dc7](https://github.com/ArcReel/ArcReel/commit/8345dc7101794aafe51f63642da26b59952c1634))
+* **frontend:** 统一上传错误处理，防止弹窗重复提交和草稿附件串用 ([#4869](https://github.com/ArcReel/ArcReel/issues/4869)) ([809d88a](https://github.com/ArcReel/ArcReel/commit/809d88a948915606162d2be1ba5010a892b00332))
+* **generation:** prevent wait_dispatchers busy-loop when task finishes before discard callback ([#4862](https://github.com/ArcReel/ArcReel/issues/4862)) ([bcf27e9](https://github.com/ArcReel/ArcReel/commit/bcf27e98ddcf8c3541471d6e55ed371a9b635929))
+* **providers:** 自定义供应商分拆用途模型时按用途层分别补齐默认模型 ([#4866](https://github.com/ArcReel/ArcReel/issues/4866)) ([2094724](https://github.com/ArcReel/ArcReel/commit/209472437212fac4a20a2ac2add6c918d514205e))
+* **runtime:** unify event-log normalizer and harden concurrency, grid, and provider boundaries ([#4870](https://github.com/ArcReel/ArcReel/issues/4870)) ([6aff6dd](https://github.com/ArcReel/ArcReel/commit/6aff6dde569da93af34a697ee26e201d00c41c30))
+* **settings:** 首次接入可用模型时自动补齐全局默认值并移除顶层无效自动选择 ([#4865](https://github.com/ArcReel/ArcReel/issues/4865)) ([8723e1b](https://github.com/ArcReel/ArcReel/commit/8723e1b81631e11e65bed4259491a69d27bf438e))
+
+
+### ⚡ 性能优化
+
+* **frontend:** lazy-load workbench stages, settings views, and onboarding ([#4843](https://github.com/ArcReel/ArcReel/issues/4843)) ([91e6bfd](https://github.com/ArcReel/ArcReel/commit/91e6bfda498eacb069256afe34f51ffcf1601b28))
+
 ## [1.3.0](https://github.com/ArcReel/ArcReel/compare/v1.2.0...v1.3.0) (2027-01-01)
 
 
