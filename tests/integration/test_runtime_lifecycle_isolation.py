@@ -1,8 +1,7 @@
-"""Dual-data-root in-process isolation and cold-start perf harness verification.
+"""Dual-data-root in-process isolation verification.
 
 Verifies all 9 refactored lifecycle-owned containers produce zero cross-read leakage
-when switching between two separate data roots in the same process, and confirms
-``scripts/perf/harness.py::clear_caches()`` truly drops file-digest caches to cold state.
+when switching between two separate data roots in the same process.
 """
 
 import asyncio

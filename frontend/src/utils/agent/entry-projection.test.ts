@@ -5,9 +5,10 @@ import {
   buildDraftTurn,
   createTimelineProjector,
   mergeEntriesBySeq,
-  projectEntriesToTurns,
   type DraftMirror,
 } from "./entry-projection";
+
+const projectEntriesToTurns = (entries: TimelineEntry[]) => createTimelineProjector().project(entries);
 
 let seqCounter = 0;
 
@@ -439,14 +440,34 @@ describe("createTimelineProjector", () => {
     expect(first[0].content[0]).not.toBe(second[0].content[0]);
   });
 
-  it("evicts cache entries for seqs no longer present (bounded memory on reset)", () => {
+  it("evicts internal index caches on reset so stale session state cannot leak into new timelines", () => {
     const projector = createTimelineProjector();
-    const first = [e({ type: "user", content: [{ type: "text", text: "旧会话" }], uuid: "u-1" })];
+    const first: TimelineEntry[] = [
+      e({ type: "assistant", content: [{ type: "tool_use", id: "tu-old", name: "Agent", input: {} }], uuid: "a-1" }),
+      e({ type: "system", subtype: "task_started", task_id: "t-old", tool_use_id: "tu-old", description: "旧任务", uuid: "s-1" }),
+      e({ type: "assistant", content: [{ type: "text", text: "旧孤儿" }], uuid: "sa-1", parent_tool_use_id: "tu-orphan" }),
+      e({ type: "system", subtype: "task_notification", task_id: "t-orphan", tool_use_id: "tu-orphan", task_status: "completed", summary: "旧结论", uuid: "s-2" }),
+      e({ type: "tool_result", tool_use_id: "tu-pending", content: "旧回填", is_error: false, uuid: "tr-1" }),
+    ];
     projector.project(first);
-    const second = [e({ type: "assistant", content: [{ type: "text", text: "新会话" }], uuid: "a-9" })];
+
+    const second: TimelineEntry[] = [
+      e({
+        type: "assistant",
+        content: [
+          { type: "tool_use", id: "tu-pending", name: "Read", input: {} },
+          { type: "tool_use", id: "tu-orphan", name: "Agent", input: {} },
+        ],
+        uuid: "a-9",
+      }),
+      e({ type: "system", subtype: "task_progress", task_id: "t-old", tool_use_id: "tu-old", description: "残留进度", uuid: "s-9" }),
+    ];
     const out = projector.project(second);
     expect(out).toEqual(projectEntriesToTurns(second));
-    expect(projector.size).toBe(1);
+    expect(out).toHaveLength(1);
+    expect(out[0].content[0].result).toBeUndefined();
+    expect(out[0].content[1].sub_turns).toBeUndefined();
+    expect(out[0].content[1].task_info).toBeUndefined();
   });
 
   it("stays equivalent to fresh replay through incremental subagent anchoring", () => {

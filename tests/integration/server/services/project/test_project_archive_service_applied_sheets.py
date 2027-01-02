@@ -190,4 +190,4 @@ def test_library_round_trip_includes_views_for_both_looks(library_client):
             ArtifactCurrencyResolver(root).compare(view.artifact_key, artifact_path=view.path).status
             == ArtifactStatus.CURRENT
         )
-        assert VersionManager(root).has_versions(view.resource_type, view.resource_id)
+        assert VersionManager(root).get_versions(view.resource_type, view.resource_id)

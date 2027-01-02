@@ -18,7 +18,6 @@ from lib.edit_timeline.store import document_relpath
 from lib.final_cut.service import FinalCutService
 from lib.infra.ffmpeg import ffmpeg_executable
 from lib.material.materials import (
-    create_project_material_from_bytes,
     create_project_material_from_file,
     find_bgm_material,
 )
@@ -111,10 +110,16 @@ async def test_stills_videos_and_concurrent_audio_share_preview_mp4_and_draft(tm
         path = tmp_path / f"{tone}.mp4"
         make_test_clip(path, size="96x64", fps=24, seconds=1, tone=tone)
         videos.append(await create_project_material_from_file(root, path))
-    music = await create_project_material_from_bytes(root, wav_bytes(2, tone_hz=330), "song.wav")
-    click = await create_project_material_from_bytes(root, wav_bytes(0.2, tone_hz=550), "click.wav")
-    ambience = await create_project_material_from_bytes(root, wav_bytes(2, tone_hz=710), "room.wav")
-    voiceover = await create_project_material_from_bytes(root, wav_bytes(2, tone_hz=890), "voice.wav")
+
+    async def _audio(name: str, data: bytes):
+        path = tmp_path / name
+        path.write_bytes(data)
+        return await create_project_material_from_file(root, path, name=path.stem)
+
+    music = await _audio("song.wav", wav_bytes(2, tone_hz=330))
+    click = await _audio("click.wav", wav_bytes(0.2, tone_hz=550))
+    ambience = await _audio("room.wav", wav_bytes(2, tone_hz=710))
+    voiceover = await _audio("voice.wav", wav_bytes(2, tone_hz=890))
     tracks = {"music": music, "sfx": click, "ambience": ambience, "voiceover": voiceover}
     ops = [
         {"op": "insert", "material_id": still.id, "after": "c2"},

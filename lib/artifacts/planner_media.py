@@ -49,17 +49,12 @@ from lib.jianying_draft.basis import (
     effective_unit_variant,
     jianying_draft_artifact_path,
 )
-from lib.project.project_schema import (
-    parse_project_schema_version,
-)
 from lib.project.resource_paths import resource_relative_path
 from lib.speech.narration_delivery import POST_PRODUCTION, USE_TTS
 from lib.speech.speech_artifact_provenance import (
-    PRESENTATION_WITHOUT_TRANSITION_SCHEMA_VERSION,
     RenditionVariant,
     SelectedMediaEvidence,
     build_blocked_subtitle_basis,
-    build_legacy_transition_presentation_basis,
     build_presentation_basis,
 )
 from lib.speech.speech_composition import (
@@ -737,18 +732,6 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
             "persisted": True,
             **frozen.to_dict(),
         }
-        legacy_transition = presentation.get("transition_to_next")
-        if (
-            isinstance(legacy_transition, str)
-            and parse_project_schema_version(self.project) < PRESENTATION_WITHOUT_TRANSITION_SCHEMA_VERSION
-        ):
-            frozen_presentation_basis = build_legacy_transition_presentation_basis(
-                frozen.presentation_basis, legacy_transition
-            )
-            expected_presentation["transition_to_next"] = legacy_transition
-            expected_presentation["presentation_basis"] = ArtifactBasisDescriptor.from_basis(
-                frozen_presentation_basis
-            ).to_dict()
         if dict(subtitle) != frozen.subtitle_artifact_dict() or dict(presentation) != expected_presentation:
             return None
 

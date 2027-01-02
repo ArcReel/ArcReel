@@ -26,7 +26,7 @@ def resolve_video_unit_owner(
             continue
         script_file = ProjectManager.normalize_script_filename(raw_script_file)
         try:
-            script = project_manager.load_script_readonly(project_name, script_file)
+            script = project_manager.load_script(project_name, script_file)
         except FileNotFoundError:
             continue
         items, id_field, kind = resolve_items(script)

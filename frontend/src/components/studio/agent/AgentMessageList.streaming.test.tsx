@@ -57,7 +57,7 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     expect(view.getByText("正在思考")).toBeVisible();
 
     const block = { type: "tool_use", id: "read", name: "Read", input: { file_path: "script.json" } } as const;
-    act(() => store.applyDelta({ message_id: "live", delta_type: "block_start", block_index: 0, rev: 1, block }));
+    act(() => store.applyDeltas([{ message_id: "live", delta_type: "block_start", block_index: 0, rev: 1, block }]));
     expect(view.queryByText("正在思考")).not.toBeInTheDocument();
     const tool = view.getByRole("button", { name: /读取文件.*script.json/ });
     expect(view.getByRole("status")).toBe(header);
@@ -375,7 +375,7 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     const block = { type: "tool_use", id: "call", name: "delegate_task", input: {
       task: "Review footage", target: { engine_kind: "codex", model: "gpt-test" },
     } } as const;
-    act(() => store.applyDelta({ message_id: "draft", delta_type: "block_start", block_index: 0, rev: 1, block }));
+    act(() => store.applyDeltas([{ message_id: "draft", delta_type: "block_start", block_index: 0, rev: 1, block }]));
     fireEvent.click(view.getByRole("button", { name: /Review footage/ }));
     expect(view.getByRole("heading", { name: "Review footage" })).toHaveTextContent("codex · gpt-test");
     act(() => {

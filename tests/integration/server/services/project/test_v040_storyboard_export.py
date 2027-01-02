@@ -79,7 +79,7 @@ def _import(tmp_path: Path, path: str, versioned: bool, registered: bool) -> Pat
 async def test_storyboard_archive_export(tmp_path: Path, path: str, versioned: bool, registered: bool) -> None:
     root = _import(tmp_path, path, versioned, registered)
     manager = ProjectManager(tmp_path)
-    shot = manager.load_script_readonly(root.name, "episode_1.json")["shots"][0]
+    shot = manager.load_script(root.name, "episode_1.json")["shots"][0]
     assert shot["shot_id"] == "E1S01"
     assert (root / shot["generated_assets"]["storyboard_image"]).read_bytes() == _IMAGE
     timeline = await EditTimelineService(manager).create_from_script(

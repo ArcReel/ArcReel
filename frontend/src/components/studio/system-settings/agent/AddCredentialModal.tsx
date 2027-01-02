@@ -24,7 +24,7 @@ import type {
   EngineAuthProbe,
   OAuthLoginStart,
 } from "@/types/agent/agent-connection";
-import { copyText } from "@/utils/clipboard";
+import { useCopyFeedback } from "@/hooks/useCopyFeedback";
 import { errMsg } from "@/utils/async";
 
 import { isHarnessJobRunning, useHarnessJob } from "./useHarnessJob";
@@ -551,22 +551,15 @@ export function HarnessInstall({ name, job }: { name: string; job: ReturnType<ty
 
 function CopyValue({ value, label }: { value: string; label: string }) {
   const { t } = useTranslation("common");
-  const [copyState, setCopyState] = useState<"idle" | "copied" | "manual">("idle");
-  useEffect(() => {
-    if (copyState !== "copied") return;
-    const timer = setTimeout(() => setCopyState("idle"), 2000);
-    return () => clearTimeout(timer);
-  }, [copyState]);
+  const { copied, failed: manual, copy } = useCopyFeedback({ resetMs: 2000 });
 
   return (
     <>
-      <Button variant="outline" size="sm" onClick={() => void copyText(value).then(
-        () => setCopyState("copied"), () => setCopyState("manual"),
-      )}>
-        {copyState === "copied" ? <CheckCircle aria-hidden className="text-good" /> : <Copy aria-hidden />}
-        <StableButtonLabel active={copyState === "copied"} label={label} alternate={t("copied")} />
+      <Button variant="outline" size="sm" onClick={() => copy(value)}>
+        {copied ? <CheckCircle aria-hidden className="text-good" /> : <Copy aria-hidden />}
+        <StableButtonLabel active={copied} label={label} alternate={t("copied")} />
       </Button>
-      {copyState === "manual" && (
+      {manual && (
         <Input readOnly aria-label={label} value={value} onFocus={(event) => event.target.select()} />
       )}
     </>

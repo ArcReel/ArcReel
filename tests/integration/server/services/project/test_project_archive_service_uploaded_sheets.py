@@ -257,7 +257,7 @@ def test_view_round_trip_and_primary_currency(tmp_path, scope):
     assert register_current_resource_artifact(root, resource_type=view.resource_type, resource_id=view.resource_id)
     round_trip_sheets(pm, tmp_path, scope=scope, envelope=True)
     assert path.read_bytes() == data
-    assert VersionManager(root).has_versions(view.resource_type, view.resource_id)
+    assert VersionManager(root).get_versions(view.resource_type, view.resource_id)
     assert asset_regeneration_impact(pm, "demo", "character", "Bob").views == 1
     (root / "characters/Bob.png").write_bytes(solid_png_bytes((200, 3, 70)))
     assert ArtifactCurrencyResolver(root).compare(view.artifact_key, artifact_path=view.path).status.value == "stale"

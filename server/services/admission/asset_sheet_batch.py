@@ -54,7 +54,6 @@ from lib.project.asset_types import ASSET_SPECS, asset_name_comparison_key, norm
 from lib.project.asset_views import VIEWS_FIELD, view_targets
 from lib.project.episode_asset_references import (
     EpisodeAssetReferenceIndex,
-    build_episode_asset_reference_index,
     episode_asset_shot_ids,
 )
 from lib.project.project_manager import ProjectManager, find_episode
@@ -466,7 +465,7 @@ def load_episode_script(projects: ProjectManager, project_name: str, episode_id:
     if not isinstance(script_file, str) or not script_file:
         return None
     try:
-        return projects.load_script_readonly(project_name, script_file)
+        return projects.load_script(project_name, script_file)
     except FileNotFoundError:
         return None
 
@@ -675,9 +674,7 @@ def collect_asset_sheet_statuses(
     project = projects.load_project(project_name)
     project_dir = projects.get_project_path(project_name)
     units = project_asset_sheet_units(project, asset_type)
-    reference_index = (
-        build_episode_asset_reference_index(project) if (episode_id is not None or include_appearances) else None
-    )
+    reference_index = EpisodeAssetReferenceIndex(project) if (episode_id is not None or include_appearances) else None
     shots: dict[str, tuple[str, ...]] | None = None
     if episode_id is not None:
         script = load_episode_script(projects, project_name, episode_id)
@@ -701,7 +698,7 @@ def collect_asset_sheet_statuses(
         for entry in project.get("episodes", []):
             if filename := entry.get("script_file"):
                 try:
-                    payload = projects.load_script_readonly(project_name, filename)
+                    payload = projects.load_script(project_name, filename)
                     items, id_field, _ = resolve_kind_items(payload)
                     if not isinstance(items, list):
                         ref_names.update(payload_reference_names(payload))

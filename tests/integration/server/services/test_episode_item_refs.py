@@ -25,7 +25,7 @@ def test_file_identity_cache_hits_and_invalidates_on_edit_delete_recreate(tmp_pa
     task = {"project_name": "cached", "resource_id": "E1S01"}
     with (
         patch.object(pm, "load_project", wraps=pm.load_project) as load_project_spy,
-        patch.object(pm, "load_script_readonly", wraps=pm.load_script_readonly) as load_script_spy,
+        patch.object(pm, "load_script", wraps=pm.load_script) as load_script_spy,
     ):
         (r1,) = with_episode_item_refs([task], id_field="resource_id", ref_field="resource_ref", projects=pm)
         assert r1["resource_ref"]["item_excerpt"] == "v1"

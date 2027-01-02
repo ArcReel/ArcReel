@@ -6,8 +6,7 @@ from io import BytesIO
 from pathlib import Path
 
 import pytest
-from fastapi import FastAPI, UploadFile
-from fastapi.testclient import TestClient
+from fastapi import UploadFile
 from PIL import Image
 
 from lib.artifacts.artifact_currency import ArtifactCurrencyResolver
@@ -16,14 +15,12 @@ from lib.artifacts.version_manager import VersionManager
 from lib.artifacts.visual_artifact_provenance import UPLOADED_STORYBOARD_BASIS_KIND
 from lib.i18n.zh import errors as zh_errors
 from lib.project.project_manager import ProjectManager
-from server.http.auth import CurrentUserInfo, get_current_user
-from server.http.error_handlers import register_error_handlers
 from server.routers.generation import reference_videos, shot_uploads
 from server.routers.projects import versions as versions_router
 from server.services.currency import upload_finalize
 from server.services.tasks import formal_image_commit, reference_video_tasks
-from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import use_project_manager, use_upload_claim_registration
+from tests.integration.server.routers.router_app_support import build_router_client
 from tests.integration.server.routers.upload_support import cancel_while_staging
 from tests.integration.server.routers.upload_support import upload_image_bytes as _img_bytes
 
@@ -84,15 +81,14 @@ def shot_project(tmp_path: Path, shot_template: Path) -> ProjectManager:
 
 @pytest.fixture
 def shot_client(monkeypatch, shot_project):
-    pm = shot_project
-    use_project_manager(monkeypatch, pm)
-
-    app = FastAPI()
-    register_error_handlers(app)
-    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-    app.include_router(shot_uploads.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    app.include_router(versions_router.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return TestClient(app, raise_server_exceptions=False), pm
+    client = build_router_client(
+        shot_uploads.router,
+        versions_router.router,
+        monkeypatch=monkeypatch,
+        pm=shot_project,
+        raise_server_exceptions=False,
+    )
+    return client, shot_project
 
 
 def _upload(client, kind: str, filename: str, content: bytes, shot_id="E1S01", script_file="episode_1.json"):
@@ -340,7 +336,7 @@ class TestShotVideoUpload:
 
     def test_upload_finalizes_and_clears_stale_video_uri(self, monkeypatch, shot_client):
         client, pm = shot_client
-        pm.update_scene_asset("demo", "episode_1.json", "E1S01", "video_uri", "https://stale-provider-uri")
+        pm.batch_update_scene_assets("demo", "episode_1.json", [("E1S01", "video_uri", "https://stale-provider-uri")])
 
         monkeypatch.setattr(upload_finalize, "extract_video_thumbnail", _fake_thumbnail)
 
@@ -458,15 +454,9 @@ def reference_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
 @pytest.fixture
 def reference_client(monkeypatch, tmp_path: Path, reference_template: Path):
     pm = ProjectManager(shutil.copytree(reference_template, tmp_path / "projects"))
-    use_project_manager(monkeypatch, pm)
-
     monkeypatch.setattr(upload_finalize, "extract_video_thumbnail", _fake_thumbnail)
-
-    app = FastAPI()
-    register_error_handlers(app)
-    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-    app.include_router(reference_videos.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return TestClient(app, raise_server_exceptions=False), pm
+    client = build_router_client(reference_videos.router, monkeypatch=monkeypatch, pm=pm, raise_server_exceptions=False)
+    return client, pm
 
 
 def _upload_unit(client, unit_id="E1U1", filename="clip.mp4", content=b"\x00" * 256, episode=1):

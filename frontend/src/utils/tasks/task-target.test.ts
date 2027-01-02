@@ -2,32 +2,22 @@ import { describe, expect, it } from "vitest";
 import type { TFunction } from "i18next";
 import i18n from "@/i18n";
 import type { ProjectData, TaskItem } from "@/types";
+import { makeTask as makeBaseTask } from "@/test/factories";
 import { buildTaskTarget, describeTaskFailure } from "@/utils/tasks/task-target";
 
-function makeTask(overrides: Partial<TaskItem>): TaskItem {
-  return {
-    task_id: "t1",
+const makeTask = (overrides: Partial<TaskItem>): TaskItem =>
+  makeBaseTask({
     project_name: "demo",
     task_type: "storyboard",
     media_type: "image",
     resource_id: "E1S01",
-    resource_type: null,
     script_file: "ep1.json",
-    payload: {},
     status: "failed",
-    result: null,
     error_message: "boom",
-    cancelled_by: null,
-    provider_id: null,
-    provider_job_id: null,
-    source: "webui",
     queued_at: "",
-    started_at: null,
-    finished_at: null,
     updated_at: "",
     ...overrides,
-  };
-}
+  });
 
 const projectData = {
   episodes: [

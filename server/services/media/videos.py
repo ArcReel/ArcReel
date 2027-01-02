@@ -79,7 +79,6 @@ from server.services.admission.video_batch_admission import (
 from server.services.admission.video_quote import quote_sheet, quote_storyboard_video_units
 from server.services.media.batch_submission import (
     GenerationToolValue,
-    generation_batch_submission_outcome,
     generation_result_outcome,
     submit_media_generation,
 )
@@ -656,16 +655,6 @@ async def _generate_reference_units(
     return ReferenceGenerationComplete(projections=projections, batch=submitted.batch)
 
 
-def _reference_episode(project: dict[str, Any], script: dict[str, Any], script_filename: str) -> int:
-    """参考生视频的集号：绑定身份优先，取不到时回落到剧本 / 文件名推断。"""
-
-    return resolve_artifact_episode(
-        project=project,
-        script=script,
-        script_filename=script_filename,
-    )
-
-
 async def _run_reference_batch(
     *,
     call: _VideoCall,
@@ -716,7 +705,7 @@ async def _run_reference_batch(
     if isinstance(result, BatchAdmissionRefused):
         return _batch_admission_response(result, log, builder, states)
     if not call.caller.blocks_for_completion:
-        return generation_batch_submission_outcome(result.batch)
+        return ToolOutcome(value=result.batch)
     batch = builder.build()
     return generation_result_outcome(
         batch,
@@ -744,7 +733,7 @@ async def _run_reference_episode(
     the shared tail (resolve episode → generate units → header + log).
     """
     project = await asyncio.to_thread(call.projects.load_project, call.project_name)
-    episode = _reference_episode(project, script, script_filename)
+    episode = resolve_artifact_episode(project=project, script=script, script_filename=script_filename)
     units = script.get("video_units")
     if "video_units" in script and not isinstance(units, list):
         logger.debug("第 %d 集 video_units 类型非法: %s (%s)", episode, type(units).__name__, script_filename)
@@ -828,7 +817,7 @@ async def _run_reference_units(
         )
 
     project, script = await run_sync_transaction(load_inputs)
-    episode = _reference_episode(project, script, script_filename)
+    episode = resolve_artifact_episode(project=project, script=script, script_filename=script_filename)
 
     selected, unmatched, duplicated = _select_reference_units(script, unit_ids)
     if selected:
@@ -1109,7 +1098,7 @@ class _StoryboardBatch:
             admission={str(item["unit_id"]): item for item in admission.projections()},
         )
         if submitted.successes is None or submitted.failures is None:
-            return generation_batch_submission_outcome(submitted.batch)
+            return ToolOutcome(value=submitted.batch)
         await asyncio.to_thread(self._record, submitted.successes, submitted.failures)
         return generation_result_outcome(self.builder.build(), self.log, batch_id=submitted.batch.batch_id)
 
@@ -1250,7 +1239,7 @@ async def _generate_all(call: _VideoCall, request: _VideoRequestContext, log: li
             states=states,
         )
         if submitted.successes is None:
-            return generation_batch_submission_outcome(submitted.batch)
+            return ToolOutcome(value=submitted.batch)
         return generation_result_outcome(
             builder.build(),
             log,

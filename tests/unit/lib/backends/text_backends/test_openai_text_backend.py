@@ -16,7 +16,7 @@ from lib.backends.text_backends.base import (
 )
 from lib.backends.text_backends.openai import OpenAITextBackend
 from lib.config.registry import PROVIDER_REGISTRY
-from lib.video_runtime.builtin import build_builtin_backend
+from lib.video_runtime.builtin import build_builtin_text
 from tests.custom_backend_support import create_custom_backend
 from tests.fakes import bounded_poll_clock
 from tests.http_capture import PathPrefixRewrite, capture_http, only_request, request_json
@@ -70,7 +70,8 @@ async def test_chat_channels(provider, url, strict, vision):
         config = LoadedConfig(
             credentials={"api_key": "key"}, provider_meta=PROVIDER_REGISTRY[provider], rate_limiter=None
         )
-        backend = build_builtin_backend(get_provider_spec(provider, "text"), config, "model")
+        spec = get_provider_spec(provider, "text")
+        backend = build_builtin_text(config, "model", spec.provider_id, spec.registry_backend, endpoint=spec.endpoint)
     assert (TextCapability.VISION in backend.capabilities) == vision
     observed = []
     progress = []

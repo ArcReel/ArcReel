@@ -372,10 +372,6 @@ class SlotTable:
                 del self._slots[key]
         return finished
 
-    def active_task_ids(self) -> set[str]:
-        """所有占用的 task_id（pending+inflight）：self-active 扫描用。"""
-        return {tid for bucket in self._slots.values() for tid in bucket}
-
     def all_active_tasks(self) -> list[asyncio.Future[Any]]:
         """所有占用的执行体（pending+inflight）：shutdown wait 用。"""
         return [occ.task for bucket in self._slots.values() for occ in bucket.values()]

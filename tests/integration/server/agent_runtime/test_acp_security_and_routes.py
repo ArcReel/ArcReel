@@ -1,7 +1,6 @@
 """Integration tests for Stage 3 carry-over CLI path safety (4824742904), ACP routes, and embedded-agent 403 guards."""
 
 import asyncio
-import os
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -15,7 +14,9 @@ from lib.agent.acp_registry import (
     _MEM_CACHE_BY_PATH,
     ACP_CUSTOM_PRESET_ID,
     ANTIGRAVITY_PRESET_ID,
-    save_cached_acp_registry,
+    OFFICIAL_ACP_REGISTRY_URL,
+    _cache_path,
+    _save_registry,
 )
 from lib.db import get_async_session
 from lib.db.base import DEFAULT_USER_ID
@@ -29,6 +30,7 @@ from server.routers.agent.agent_cli import get_cli_manager
 from server.routers.agent.agent_cli import router as agent_cli_router
 from server.routers.agent.agent_config import get_driver_registry
 from server.routers.agent.agent_config import router as agent_config_router
+from tests.factories import make_executable as _make_exec
 
 
 @pytest.fixture(autouse=True)
@@ -36,14 +38,6 @@ def _bind_runtime_session(session_factory, monkeypatch):
     from tests.fakes import bind_session_factory
 
     bind_session_factory(monkeypatch, session_factory)
-
-
-def _make_exec(path: Path, body: str = "#!/bin/sh\necho 1.0.0\n") -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(body, encoding="utf-8")
-    if os.name != "nt":
-        os.chmod(path, 0o755)
-    return path
 
 
 def _build_app(
@@ -58,7 +52,7 @@ def _build_app(
     app.include_router(agent_config_router, prefix="/api/v1")
 
     cli_manager = CliLifecycleManager(data_root=data_root)
-    registry = DriverRegistry({"claude_code": ClaudeCodeDriver(), "acp": AcpEngineDriver(cli_manager=cli_manager)})
+    registry = DriverRegistry({"claude_code": ClaudeCodeDriver(), "acp": AcpEngineDriver()})
 
     async def _override_db() -> AsyncIterator[Any]:
         async with session_factory() as session:
@@ -139,7 +133,9 @@ async def test_acp_registry_controlled_install_and_embedded_agent_403_guards(
 
         # Cold-cache creation of a cached official preset resolves cli_path/cli_args from disk,
         # and npx/uvx registry distributions are never flagged installed purely from runner presence.
-        save_cached_acp_registry(
+        _save_registry(
+            _cache_path(data_root),
+            OFFICIAL_ACP_REGISTRY_URL,
             {
                 "agents": [
                     {
@@ -150,7 +146,6 @@ async def test_acp_registry_controlled_install_and_embedded_agent_403_guards(
                     }
                 ]
             },
-            data_root=data_root,
         )
         _MEM_CACHE_BY_PATH.clear()
         created = await client.post(

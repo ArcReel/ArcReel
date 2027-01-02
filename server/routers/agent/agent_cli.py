@@ -11,6 +11,7 @@ from lib.agent.cli_lifecycle import (
     CliPathInvalidError,
     CliResolutionSource,
     get_engine_cli_spec,
+    resolve_cli_executable,
 )
 from lib.config.repository import SystemSettingRepository
 from lib.db import get_async_session
@@ -151,7 +152,12 @@ async def start_cli_job(
     _require_engine_spec(engine_kind)
     settings = await SystemSettingRepository(db).get_all()
     paths = get_explicit_cli_paths_from_settings(settings)
-    resolved = await asyncio.to_thread(manager.resolve, engine_kind, explicit_path=paths.get(engine_kind))
+    resolved = await asyncio.to_thread(
+        resolve_cli_executable,
+        engine_kind,
+        explicit_path=(paths.get(engine_kind) or "").strip() or None,
+        data_root=manager.data_root,
+    )
     if not supports_install(engine_kind) or resolved.source == "explicit":
         raise UnprocessableError("cli_manual_required")
     job = manager.start_job(engine_kind, action, proxy_prefix=settings.get(PROXY_PREFIX_SETTING, ""))

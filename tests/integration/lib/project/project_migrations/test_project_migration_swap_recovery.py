@@ -3,6 +3,7 @@
 import json
 import os
 import time
+import uuid
 from pathlib import Path
 
 import pytest
@@ -13,8 +14,6 @@ from lib.project.project_migrations.runner import (
     run_project_migrations,
 )
 from lib.project.project_migrations.staged_swap import (
-    new_rollback_dir,
-    new_staging_dir,
     rollback_project_name,
     staging_project_name,
 )
@@ -22,6 +21,16 @@ from tests.integration.lib.project.project_migrations.migration_support import t
 from tests.integration.lib.project.project_migrations.migration_support import write_project as _write_project
 
 _EIGHT_DAYS = 8 * 86400
+
+
+def _rollback_dir(project_dir: Path) -> Path:
+    return project_dir.parent / f".{project_dir.name}.v6-rollback-{uuid.uuid4().hex}"
+
+
+def _staging_dir(project_dir: Path) -> Path:
+    staging = project_dir.parent / f".{project_dir.name}.v6-{uuid.uuid4().hex}"
+    staging.mkdir(mode=0o700)
+    return staging
 
 
 def _age(path: Path, seconds: float) -> None:
@@ -62,13 +71,13 @@ def test_swap_dir_names_round_trip_project_names_containing_dots() -> None:
 
 def test_cleanup_removes_stale_swap_dirs_of_completed_migrations(tmp_projects: Path) -> None:
     _write_project(tmp_projects, "demo", {"schema_version": CURRENT_SCHEMA_VERSION, "name": "demo"})
-    stale_rollback = new_rollback_dir(tmp_projects / "demo")
+    stale_rollback = _rollback_dir(tmp_projects / "demo")
     stale_rollback.mkdir()
     (stale_rollback / "payload.bin").write_bytes(b"x")
-    stale_staging = new_staging_dir(tmp_projects / "demo")
+    stale_staging = _staging_dir(tmp_projects / "demo")
     assert staging_project_name(stale_staging.name) == "demo"
     assert len(stale_staging.name.rpartition(".v6-")[2]) == len(stale_rollback.name.rpartition("rollback-")[2])
-    fresh_rollback = new_rollback_dir(tmp_projects / "demo")
+    fresh_rollback = _rollback_dir(tmp_projects / "demo")
     fresh_rollback.mkdir()
     _age(stale_rollback, _EIGHT_DAYS)
     _age(stale_staging, _EIGHT_DAYS)
@@ -83,7 +92,7 @@ def test_cleanup_removes_stale_swap_dirs_of_completed_migrations(tmp_projects: P
 
 def test_startup_keeps_rollback_dir_while_project_dir_is_missing(tmp_projects: Path) -> None:
     """项目目录缺失时 rollback 目录是唯一的项目数据：启动期迁移与清理既不改回也不删，留给人工改回。"""
-    rollback = new_rollback_dir(tmp_projects / "demo")
+    rollback = _rollback_dir(tmp_projects / "demo")
     rollback.mkdir()
     (rollback / "project.json").write_text(json.dumps({"schema_version": 5}), encoding="utf-8")
     _age(rollback, _EIGHT_DAYS)
@@ -101,10 +110,10 @@ def test_cleanup_keeps_stale_swap_dirs_for_incompatible_schema_projects(
 ) -> None:
     """项目目录停留在不兼容 schema 时，清理端不得删除同项目遗留的 rollback / staging 目录。"""
     _write_project(tmp_projects, "demo", {"schema_version": schema_version, "name": "demo"})
-    stale_rollback = new_rollback_dir(tmp_projects / "demo")
+    stale_rollback = _rollback_dir(tmp_projects / "demo")
     stale_rollback.mkdir()
     (stale_rollback / "payload.bin").write_bytes(b"keep")
-    stale_staging = new_staging_dir(tmp_projects / "demo")
+    stale_staging = _staging_dir(tmp_projects / "demo")
     _age(stale_rollback, _EIGHT_DAYS)
     _age(stale_staging, _EIGHT_DAYS)
 

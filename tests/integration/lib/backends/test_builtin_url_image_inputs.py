@@ -69,11 +69,11 @@ from tests.fakes import (
     bounded_poll_clock,
     captured_grok_clients,
     captured_provider_job_ids,
-    s3_client_error,
     use_object_storage_sdk,
     use_project_manager,
 )
 from tests.http_capture import capture_http, only_request, request_json
+from tests.integration.s3_support import MemoryS3
 
 
 def _solid_png(color: tuple[int, int, int]) -> bytes:
@@ -103,47 +103,23 @@ _ARK_TASKS = "https://ark.cn-beijing.volces.com/api/v3/contents/generations/task
 _ARK_IMAGES = "https://ark.cn-beijing.volces.com/api/v3/images/generations"
 
 
-class _MemoryBucket:
+class _MemoryBucket(MemoryS3):
+    etag = "etag"
+
     def __init__(self) -> None:
-        self.objects: dict[tuple[str, str], bytes] = {}
-        self.calls: list[tuple[str, str, str]] = []
+        super().__init__(store_content_type=False, record_presign_method=False)
 
-    def client(self, _config: Any) -> Any:
-        store = self
-
-        class _Client:
-            def head_bucket(self, *, Bucket: str):
-                store.calls.append(("head_bucket", Bucket, ""))
-                return {}
-
-            def put_object(self, *, Bucket: str, Key: str, Body: bytes, ContentType: str | None = None):
-                store.calls.append(("put", Bucket, Key))
-                store.objects[(Bucket, Key)] = Body
-                return {"ETag": "etag"}
-
-            def get_object(self, *, Bucket: str, Key: str):
-                store.calls.append(("get", Bucket, Key))
-                if (Bucket, Key) not in store.objects:
-                    raise s3_client_error(404, "NoSuchKey")
-                return {"Body": io.BytesIO(store.objects[(Bucket, Key)])}
-
-            def generate_presigned_url(self, _client_method: str, *, Params: dict[str, Any], ExpiresIn: int) -> str:
-                b, k = Params["Bucket"], Params["Key"]
-                store.calls.append(("presign", b, k))
-                return f"https://{b}.s3.example/{k}?X-Amz-Signature=top-secret-sig-{ExpiresIn}&X-Amz-Credential=ak"
-
-            def delete_object(self, *, Bucket: str, Key: str):
-                store.calls.append(("delete", Bucket, Key))
-                store.objects.pop((Bucket, Key), None)
-                return {}
-
-        return _Client()
+    def generate_presigned_url(self, client_method: str, *, Params: dict[str, Any], ExpiresIn: int) -> str:
+        del client_method
+        b, k = Params["Bucket"], Params["Key"]
+        self._record("presign", b, k)
+        return f"https://{b}.s3.example/{k}?X-Amz-Signature=top-secret-sig-{ExpiresIn}&X-Amz-Credential=ak"
 
 
 @pytest.fixture
-def bucket_store(monkeypatch: pytest.MonkeyPatch):
+def bucket_store(monkeypatch: pytest.MonkeyPatch) -> _MemoryBucket:
     store = _MemoryBucket()
-    use_object_storage_sdk(monkeypatch, store.client)
+    use_object_storage_sdk(monkeypatch, lambda _config: store)
     return store
 
 

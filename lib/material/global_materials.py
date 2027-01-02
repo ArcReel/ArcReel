@@ -16,7 +16,6 @@ from lib.material.materials import (
     MaterialRecord,
     ReferenceUnavailable,
     append_project_material,
-    from_bytes,
     get_project_material,
     install_copy,
     probe_record,
@@ -127,12 +126,6 @@ async def _publish(root: Path, item: MaterialRecord, source: Path | None) -> Mat
 async def create_global_material_from_file(data_root: Path, source: Path, **metadata: Any) -> MaterialRecord:
     item = await probe_record("global", source, **metadata)
     return await run_noninterruptible_async(_publish(data_root, item, source))
-
-
-async def create_global_material_from_bytes(
-    data_root: Path, data: bytes, filename: str, **metadata: Any
-) -> MaterialRecord:
-    return await from_bytes(create_global_material_from_file, data_root, data, filename, **metadata)
 
 
 async def adopt_global_to_project(

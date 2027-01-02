@@ -28,7 +28,6 @@ import type {
   UpdateMcpServerRequest,
 } from "@/types";
 import type {
-  AgentMemoryOverview,
   MemoryFact, MemoryInput, MemoryOverview,
   AgentMemoryScope,
 } from "@/types/agent/agent-memory";
@@ -150,28 +149,6 @@ export const agentApi = {
 
   async revertMemoryFact(scope: AgentMemoryScope, id: string, action: "restore" | "undo"): Promise<MemoryFact> {
     return apiTransport.request(`${agentMemoryBase(scope)}/facts/${encodeURIComponent(id)}/${action}`, { method: "POST" });
-  },
-
-  async getAgentMemory(
-    scope: AgentMemoryScope,
-    options: { signal?: AbortSignal } = {}
-  ): Promise<AgentMemoryOverview> {
-    return apiTransport.request(agentMemoryBase(scope), { signal: options.signal });
-  },
-
-  async getAgentMemoryFile(
-    scope: AgentMemoryScope,
-    filename: string,
-    options: { signal?: AbortSignal } = {}
-  ): Promise<string> {
-    const url = `${agentMemoryBase(scope)}/files/${encodeURIComponent(filename)}`;
-    const response = await fetch(`${API_BASE}${url}`, withAuth({ signal: options.signal }));
-    await throwIfNotOk(response, i18n.t("errors:memory_file_load_failed"));
-    return response.text();
-  },
-
-  async clearAgentMemory(scope: AgentMemoryScope): Promise<{ cleared: boolean }> {
-    return apiTransport.request(`${agentMemoryBase(scope)}/clear`, { method: "POST" });
   },
 
   /** 跨项目运行中或等你确认的会话，供大厅顶栏胶囊直达。 */

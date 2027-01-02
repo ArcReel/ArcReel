@@ -1,5 +1,3 @@
-"""AudioBackend 家族测试：registry 注册/创建 + DashScopeAudioBackend + OpenAIAudioBackend（均走 capture_http()）+ extract_audio_url。"""
-
 import struct
 import wave
 from collections.abc import Generator

@@ -13,24 +13,13 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from lib.config import sponsors
-from lib.db import get_async_session
 from server.routers.providers import custom_providers, providers
-from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.http_capture import capture_http
+from tests.integration.server.routers.router_app_support import build_router_app
 
 
 def _make_app(session_factory) -> FastAPI:
-    app = FastAPI()
-    app.include_router(providers.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    app.include_router(custom_providers.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-
-    async def _override_session():
-        async with session_factory() as session:
-            yield session
-
-    app.dependency_overrides[get_async_session] = _override_session
-    override_auth(app)
-    return app
+    return build_router_app(providers.router, custom_providers.router, session_factory=session_factory)
 
 
 def test_providers_api_exposes_vendor_grouping_site_presets_and_risk_hints(custom_providers_app_session_factory):

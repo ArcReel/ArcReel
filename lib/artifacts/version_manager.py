@@ -302,12 +302,6 @@ class VersionManager:
     EXTENSIONS: ClassVar[dict[str, str]] = {rt: resource_extension(rt) for rt in _RESOURCE_TYPES}
 
     def __init__(self, project_path: Path):
-        """
-        初始化版本管理器
-
-        Args:
-            project_path: 项目根目录路径
-        """
         self.project_path = Path(project_path)
         self.versions_dir = self.project_path / "versions"
         self.versions_file = self.versions_dir / "versions.json"
@@ -527,7 +521,6 @@ class VersionManager:
             atomic_write_bytes(self.versions_file, snapshot)
 
     def _load_versions(self) -> dict:
-        """加载版本元数据"""
         if not self.versions_file.exists():
             return {rt: {} for rt in self.RESOURCE_TYPES}
 
@@ -535,7 +528,6 @@ class VersionManager:
             return json.load(f)
 
     def _save_versions(self, data: dict) -> None:
-        """保存版本元数据"""
         if isinstance(data, ResourceBatch):
             self.sqlite.save(data)
             return
@@ -543,24 +535,13 @@ class VersionManager:
         atomic_write_json(self.versions_file, data)
 
     def _generate_timestamp(self) -> str:
-        """生成时间戳字符串（用于文件名）"""
         return datetime.now().strftime("%Y%m%dT%H%M%S")
 
     def _generate_iso_timestamp(self) -> str:
-        """生成 ISO 格式时间戳（用于元数据）"""
         return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def get_versions(self, resource_type: str, resource_id: str) -> dict:
-        """
-        获取资源的所有版本信息
-
-        Args:
-            resource_type: 资源类型 (storyboards, videos, characters, clues)
-            resource_id: 资源 ID (如 E1S01, 姜月茴)
-
-        Returns:
-            版本信息字典，包含 current_version 和 versions 列表
-        """
+        """获取资源的所有版本信息，返回含 current_version 与 versions 列表的字典。"""
         if resource_type not in self.RESOURCE_TYPES:
             raise BadRequestError("unsupported_resource_type", resource_type=resource_type)
 
@@ -581,27 +562,9 @@ class VersionManager:
             return {"current_version": resource_data.get("current_version", 0), "versions": versions}
 
     def get_current_version(self, resource_type: str, resource_id: str) -> int:
-        """
-        获取当前版本号
-
-        Args:
-            resource_type: 资源类型
-            resource_id: 资源 ID
-
-        Returns:
-            当前版本号，无版本时返回 0
-        """
+        """获取当前版本号，无版本时返回 0。"""
         info = self.get_versions(resource_type, resource_id)
         return info["current_version"]
-
-    @contextmanager
-    def locked_history(self) -> Generator[dict[str, Any]]:
-        """Explicit complete logical snapshot for legacy callers."""
-        with self._lock:
-            if self.sqlite.path.is_file():
-                yield self.sqlite.snapshot()
-            else:
-                yield self._load_versions()
 
     @contextmanager
     def locked_version_snapshot(self, resource_type: str, resource_id: str) -> Generator[dict[str, Any]]:
@@ -613,19 +576,6 @@ class VersionManager:
     def add_version(
         self, resource_type: str, resource_id: str, prompt: str, source_file: Path | None = None, **metadata
     ) -> int:
-        """
-        添加新版本记录
-
-        Args:
-            resource_type: 资源类型
-            resource_id: 资源 ID
-            prompt: 生成该版本使用的 prompt
-            source_file: 源文件路径（用于复制到版本目录）
-            **metadata: 额外的元数据（如 aspect_ratio, duration_seconds）
-
-        Returns:
-            新版本号
-        """
         if resource_type not in self.RESOURCE_TYPES:
             raise ValueError(f"不支持的资源类型: {resource_type}")
 
@@ -1684,20 +1634,7 @@ class VersionManager:
         on_restore: Callable[[dict[str, Any]], None] | None = None,
         prepared: PreparedMedia | None = None,
     ) -> dict:
-        """
-        切换到指定版本
-
-        将指定版本复制到当前路径，并将 current_version 指向该版本。
-
-        Args:
-            resource_type: 资源类型
-            resource_id: 资源 ID
-            version: 要还原的版本号
-            current_file: 当前文件路径
-
-        Returns:
-            切换信息，包含 restored_version, current_version, prompt
-        """
+        """将指定版本复制到当前路径并更新 current_version，返回含 restored_version、current_version、prompt 的字典。"""
         if resource_type not in self.RESOURCE_TYPES:
             raise BadRequestError("unsupported_resource_type", resource_type=resource_type)
 
@@ -1942,19 +1879,6 @@ class VersionManager:
             if v["version"] == version:
                 return v.get(key)
         return None
-
-    def has_versions(self, resource_type: str, resource_id: str) -> bool:
-        """
-        检查资源是否有版本记录
-
-        Args:
-            resource_type: 资源类型
-            resource_id: 资源 ID
-
-        Returns:
-            是否有版本记录
-        """
-        return bool(self.get_versions(resource_type, resource_id)["versions"])
 
     def get_evaluation(self, resource_type: str, resource_id: str, version: int) -> MediaEvaluationRecord | None:
         value = self.get_version_metadata(resource_type, resource_id, version, "evaluation")

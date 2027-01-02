@@ -43,13 +43,3 @@ def test_bootstrap_excludes_nested_private_files_without_rsync(tmp_path):
     ]
     assert bootstrap("./nested/new").returncode != 0
     assert not (source / "nested/new").exists()
-
-
-def test_missing_projects_root_fails_migration(tmp_path):
-    result = subprocess.run(
-        [sys.executable, str(ROOT / "scripts/migrate_clean_redundant_fields.py"), "--data-root", str(tmp_path)],
-        check=False,
-        capture_output=True,
-    )
-    assert result.returncode == 1
-    assert os.fsencode(tmp_path / "projects") in result.stderr

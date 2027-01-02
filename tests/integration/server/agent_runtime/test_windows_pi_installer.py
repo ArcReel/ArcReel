@@ -74,7 +74,7 @@ async def test_windows_pi_switches_only_after_verification(windows, tmp_path, mo
         job = cli_installer.CliJob("install" if case == "install" else "update")
         await cli_installer.install_cli(layout, "pi", job)
         assert job.error == error
-        resolved = await asyncio.to_thread(manager.resolve, "pi")
+        resolved = await asyncio.to_thread(resolve_cli_executable, "pi", data_root=manager.data_root)
         assert resolved.source == "managed"
         if case in {"install", "update"}:
             assert job.phase == "completed"
@@ -99,7 +99,9 @@ async def test_windows_pi_switches_only_after_verification(windows, tmp_path, mo
     for release in (pinned, previous, current):
         assert await asyncio.to_thread(release.is_file)
         assert await asyncio.to_thread((release.parent / "theme/light.json").is_file)
-    assert (await asyncio.to_thread(manager.resolve, "pi", explicit_path=str(bundle))).source == "explicit"
+    assert (
+        await asyncio.to_thread(resolve_cli_executable, "pi", explicit_path=str(bundle), data_root=manager.data_root)
+    ).source == "explicit"
     moved = await asyncio.to_thread(layout.root.rename, tmp_path / "moved")
     expected = moved / current.relative_to(layout.root)
     assert (await asyncio.to_thread(resolve_cli_executable, "pi", data_root=moved, env={})).executable_path == str(

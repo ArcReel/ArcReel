@@ -131,7 +131,7 @@ async def test_formal_speech_survives_upgrade_once(upgraded_v22, kind, key, dige
 
     root = await upgraded_v22(f"prompt-{key}-v22.zip", digest)
     manager = ProjectManager(root.parent.parent)
-    script = manager.load_script_readonly(root.name, "episode_1.json")
+    script = manager.load_script(root.name, "episode_1.json")
     project = manager.load_project(root.name)
     assert validate_script_structure(script).valid
     for item in script[kind]:

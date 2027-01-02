@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, CircleAlert, Clock, Pencil, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
+import { useInlineConfirmFocus } from "@/hooks/useInlineConfirm";
 import { useAssistantStore } from "@/stores/assistant-store";
 import type { QueuedMessage, QueuedMessageAction } from "@/types";
 import type { AssistantSessionApi } from "@/hooks/useAssistantSession";
@@ -98,22 +99,12 @@ function QueuedMessageItem({
   const engineKind = useAssistantStore((s) => s.sessionConfig?.engine_kind);
   const mustWait = running && imageCount === 0 && !media.length && isCompactCommand(text, engineKind);
   const confirmingDelete = pending && deleteTarget?.revision === message.revision;
-  const deleteRef = useRef<HTMLButtonElement>(null);
-  const cancelDeleteRef = useRef<HTMLButtonElement>(null);
-  const returnFocusRef = useRef(false);
-  useEffect(() => {
-    if (confirmingDelete) {
-      if (!busy) cancelDeleteRef.current?.focus();
-    } else if (returnFocusRef.current) {
-      returnFocusRef.current = false;
-      deleteRef.current?.focus();
-    }
-  }, [confirmingDelete, busy]);
-  const dismissDelete = (returnFocus: boolean) => {
-    if (busy) return;
-    returnFocusRef.current = returnFocus;
-    setDeleteTarget(null);
-  };
+  const clearDeleteTarget = useCallback(() => setDeleteTarget(null), []);
+  const {
+    triggerRef: deleteRef,
+    confirmRef: cancelDeleteRef,
+    dismiss: dismissDelete,
+  } = useInlineConfirmFocus({ confirming: confirmingDelete, busy, onClose: clearDeleteTarget });
   if (editing && pending) {
     const turn = { type: "user" as const, content: editing.content };
     return (

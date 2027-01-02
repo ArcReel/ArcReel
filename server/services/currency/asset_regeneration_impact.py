@@ -72,7 +72,7 @@ def _episode_scripts(
         if type(episode) is not int or not isinstance(script_file, str) or not script_file:
             continue
         try:
-            yield episode, projects.load_script_readonly(project_name, script_file)
+            yield episode, projects.load_script(project_name, script_file)
         except FileNotFoundError, ValueError:
             continue
 

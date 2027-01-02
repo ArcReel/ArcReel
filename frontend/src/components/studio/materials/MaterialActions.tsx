@@ -148,7 +148,7 @@ export function MaterialActions({
         await materialsApi.apply(project, action.item.id, request);
         await refreshAfterWrite(project, t);
       } else if (project && action.kind === "edit") {
-        const item = "id" in action.item ? action.item : (saved.current ??= await materialsApi.save(project, action.item));
+        const item = "id" in action.item ? action.item : (saved.current ??= await materialsApi.saveFromTarget(project, action.item));
         const timeline = await API.getEditTimeline(project, target);
         await API.editTimeline(project, target, {
           base_revision: timeline.revision,

@@ -532,8 +532,7 @@ class ProjectAssetOperations(ProjectScriptStore):
         """资产改名与合并只拒绝改写后新增的结构错误。"""
         from lib.project.data_validator import DataValidator
 
-        if self._requires_unique_asset_namespace(mutated):
-            ensure_project_asset_namespace(mutated)
+        ensure_project_asset_namespace(mutated)
         validator = DataValidator(str(self.projects_dir))
         before_errors = _rename_agnostic_errors(validator.validate_project_payload(project), old_name, new_name)
         after_errors = _rename_agnostic_errors(validator.validate_project_payload(mutated), old_name, new_name)
@@ -1173,19 +1172,6 @@ class ProjectAssetOperations(ProjectScriptStore):
         voice_style: str | None = None,
         character_sheet: str | None = None,
     ) -> dict:
-        """
-        向项目添加角色（项目级）
-
-        Args:
-            project_name: 项目名称
-            name: 角色名称
-            description: 角色描述
-            voice_style: 声音风格
-            character_sheet: 角色资产图路径
-
-        Returns:
-            更新后的项目元数据
-        """
         name = validate_asset_name(name)
 
         def _mutate(project: dict) -> None:
@@ -1209,22 +1195,9 @@ class ProjectAssetOperations(ProjectScriptStore):
         return self.update_project(project_name, _mutate)
 
     def update_project_character_sheet(self, project_name: str, name: str, sheet_path: str) -> dict:
-        """更新项目级角色资产图路径"""
         return self._update_asset_sheet("character", project_name, name, sheet_path)
 
     def update_character_reference_image(self, project_name: str, char_name: str, ref_path: str) -> dict:
-        """
-        更新角色的参考图路径
-
-        Args:
-            project_name: 项目名称
-            char_name: 角色名称
-            ref_path: 参考图相对路径
-
-        Returns:
-            更新后的项目数据
-        """
-
         def _mutate(project: dict) -> None:
             key = resolve_asset_key(project.get("characters"), char_name)
             if key is None:
@@ -1244,14 +1217,6 @@ class ProjectAssetOperations(ProjectScriptStore):
 
         另一处戳点在 ``server/routers/assets/assets.py::apply_to_project``：全局资产库批量导入
         在单次 update_project 内一并写 characters，走不通本方法，故就地戳同一字段。
-
-        Args:
-            project_name: 项目名称
-            char_name: 角色名称
-            ref_path: 参考音频相对路径
-
-        Returns:
-            更新后的项目数据
         """
 
         def _mutate(project: dict) -> None:
@@ -1345,39 +1310,6 @@ class ProjectAssetOperations(ProjectScriptStore):
             _mutate,
             on_commit=lambda _file: self._trash_stale_reference_audio(project_dir, *stale[0]) if stale else None,
         )
-
-    def update_scene_sheet(self, project_name: str, name: str, sheet_path: str) -> dict:
-        """更新场景资产图路径"""
-        return self._update_asset_sheet("scene", project_name, name, sheet_path)
-
-    def update_prop_sheet(self, project_name: str, name: str, sheet_path: str) -> dict:
-        """更新道具资产图路径"""
-        return self._update_asset_sheet("prop", project_name, name, sheet_path)
-
-    def update_product_sheet(self, project_name: str, name: str, sheet_path: str) -> dict:
-        """更新商品标准参考图（product sheet）路径"""
-        return self._update_asset_sheet("product", project_name, name, sheet_path)
-
-    def add_product_reference_image(self, project_name: str, product_name: str, ref_path: str) -> dict:
-        """向商品的 reference_images 列表追加一张原图路径（已存在则不重复追加）。
-
-        原图是商品保真的验收锚点，只增不改；删除/重排走资产 PATCH 通道。
-        """
-
-        def _mutate(project: dict) -> None:
-            bucket = project.get("products")
-            key = resolve_asset_key(bucket, product_name)
-            if not isinstance(bucket, dict) or key is None:
-                raise KeyError(f"商品 '{product_name}' 不存在")
-            refs = bucket[key].setdefault("reference_images", [])
-            if not isinstance(refs, list):
-                raise ValueError(
-                    f"products['{product_name}'].reference_images 必须是列表，当前为 {type(refs).__name__}"
-                )
-            if ref_path not in refs:
-                refs.append(ref_path)
-
-        return self.update_project(project_name, _mutate)
 
     def add_character(self, project_name: str, name: str, description: str, voice_style: str = "") -> bool:
         """直接添加角色到 project.json；同类型已存在返回 False，跨类型冲突则抛错。"""

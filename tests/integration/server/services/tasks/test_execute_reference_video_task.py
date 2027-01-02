@@ -1,5 +1,4 @@
 import asyncio
-from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -29,6 +28,7 @@ from server.services.tasks.generation_tasks import execute_generation_task
 from tests.factories import make_display_names, make_video_request_facts
 from tests.fakes import (
     FakeConfigResolver,
+    FakeLedger,
     use_generation_context,
     use_generation_queue,
     use_project_manager,
@@ -262,17 +262,6 @@ async def test_execute_reference_video_task_uses_real_media_generator_and_commit
                 generate_audio=False,
             )
 
-    class _FakeLedger:
-        @asynccontextmanager
-        async def record(self, **_kwargs):
-            class _Call:
-                call_id = 1
-
-                def success(self, _result, *, usage=None):
-                    pass
-
-            yield _Call()
-
     real_gen = MediaGenerator(proj_dir)
     real_gen.project_name = "demo"
     real_gen._rate_limiter = None
@@ -283,7 +272,7 @@ async def test_execute_reference_video_task_uses_real_media_generator_and_commit
     real_gen._image_provider_id = None
     real_gen._video_provider_id = None
     real_gen.versions = VersionManager(proj_dir)
-    real_gen.ledger = _FakeLedger()
+    real_gen.ledger = FakeLedger()
 
     if queued:
         queue = GenerationQueue(session_factory=bound_db_factory, project_manager=pm)

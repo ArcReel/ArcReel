@@ -399,7 +399,7 @@ async def test_active_free_task_blocks_unreferenced_material_delete_and_restore_
     from lib.db.repositories.project_records import restore_project_records, retire_project_records
     from lib.generation.spec import GenerationSpec, ReferenceInput
     from lib.infra.api_errors import ConflictError
-    from lib.material.materials import create_project_material_from_bytes, delete_project_material
+    from lib.material.materials import create_project_material_from_file, delete_project_material
     from lib.project.project_manager import ProjectManager
 
     pm = ProjectManager(tmp_path / "projects")
@@ -407,7 +407,9 @@ async def test_active_free_task_blocks_unreferenced_material_delete_and_restore_
     pm.create_project_metadata("demo", "Demo", "anime", "narration", aspect_ratio="16:9")
     use_project_manager(monkeypatch, pm)
 
-    item = await create_project_material_from_bytes(project_path, image_bytes(3), "ref.png", name="ref")
+    ref_file = tmp_path / "ref.png"
+    ref_file.write_bytes(image_bytes(3))
+    item = await create_project_material_from_file(project_path, ref_file, name="ref")
     queue = GenerationQueue(session_factory=bound_db_factory, project_manager=pm)
     spec = GenerationSpec(
         scope_kind="project",

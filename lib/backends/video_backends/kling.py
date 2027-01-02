@@ -20,7 +20,7 @@ import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import ClassVar, cast
+from typing import ClassVar, Literal
 
 import httpx2
 
@@ -107,21 +107,11 @@ def _valid_frames(images: list[Path] | None) -> list[Path]:
     return [Path(img or "") for img in images]
 
 
-def _has_start_image(request: VideoGenerationRequest) -> bool:
-    start_image = request.start_image
-    return start_image is not None
-
-
-def _has_end_image(request: VideoGenerationRequest) -> bool:
-    end_image = request.end_image
-    return end_image is not None
-
-
 def _subpath_for(request: VideoGenerationRequest) -> str:
     """请求走哪个子路径：有参考图 → 多图主体；有首帧 → 图生视频；都没有 → 文生视频。"""
     if request.reference_images:
         return _MULTI_IMAGE2VIDEO
-    return _IMAGE2VIDEO if _has_start_image(request) else _TEXT2VIDEO
+    return _IMAGE2VIDEO if request.start_image is not None else _TEXT2VIDEO
 
 
 def _encode_job_id(subpath: str, task_id: str, *, generate_audio: bool) -> str:
@@ -234,10 +224,17 @@ class KlingVideoBackend(
     def video_capabilities(self) -> VideoCapabilities:
         return self.video_capabilities_for_model(self._model, self._catalog_entry)
 
-    def video_capabilities_for_tier(self, service_tier: str, resolution: str | None = None) -> VideoCapabilities:
+    def video_capabilities_for_tier(
+        self,
+        service_tier: str,
+        resolution: str | None = None,
+        *,
+        bucket: Literal["i2v", "r2v"] = "i2v",
+        inputs: frozenset[str] = frozenset(),
+    ) -> VideoCapabilities:
         return channel_projection(
             self.describe_video_endpoint(self._model, self._catalog_entry),
-            RequestConditions("i2v", resolution, service_tier),
+            RequestConditions(bucket, resolution, service_tier, inputs),
         )
 
     @staticmethod
@@ -335,7 +332,7 @@ class KlingVideoBackend(
         subpath = _subpath_for(request)
         if subpath == _MULTI_IMAGE2VIDEO:
             reference_images = _valid_frames(request.reference_images)
-            if _has_start_image(request) or _has_end_image(request):
+            if request.start_image is not None or request.end_image is not None:
                 raise VideoCapabilityError("video_reference_images_with_frames_unsupported", model=self._model)
             image_limit = reference_image_limit(caps)
             if not image_limit.accepts_input:
@@ -361,15 +358,15 @@ class KlingVideoBackend(
         if subpath == _TEXT2VIDEO:
             if not caps.text_to_video:
                 raise VideoCapabilityError("video_capability_missing_t2v", provider=self.name, model=self._model)
-            if _has_end_image(request):
+            if request.end_image is not None:
                 raise VideoCapabilityError("video_end_image_requires_start_image", model=self._model)
-        frames = [Path(cast(Path, request.start_image))] if _has_start_image(request) else []
-        if _has_end_image(request):
-            frames.append(Path(cast(Path, request.end_image)))
+        frames = [Path(request.start_image)] if request.start_image is not None else []
+        if request.end_image is not None:
+            frames.append(Path(request.end_image))
         return subpath, payload, frames, caps
 
     def _validate_last_frame(self, request: VideoGenerationRequest, caps: VideoCapabilities) -> None:
-        if _has_end_image(request) and not caps.last_frame:
+        if request.end_image is not None and not caps.last_frame:
             if self.endpoint.last_frame_requires_pro and self._resolve_mode(request) != "pro":
                 raise VideoCapabilityError("video_last_frame_requires_pro", provider=self.name, model=self._model)
             raise VideoCapabilityError("video_last_frame_unsupported", provider=self.name, model=self._model)

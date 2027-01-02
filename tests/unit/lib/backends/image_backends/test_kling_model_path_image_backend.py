@@ -23,7 +23,6 @@ from lib.backends.image_backends.base import (
     ImageCapabilityError,
     ImageGenerationRequest,
     ImageOutputMissingError,
-    ReferenceImage,
 )
 from lib.backends.image_backends.kling_model_path import KlingModelPathImageBackend
 from lib.backends.image_capabilities import gate_image_request
@@ -32,7 +31,7 @@ from lib.generation.task_failure import parse_failure, render_failure
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from lib.i18n import SUPPORTED_LOCALES
 from lib.i18n import _ as translate_message
-from tests.factories import image_bytes, make_display_names
+from tests.factories import image_bytes, make_display_names, make_reference_images
 from tests.fakes import bounded_poll_clock
 from tests.http_capture import HttpMockRoute, capture_http, only_request, request_json
 
@@ -82,13 +81,7 @@ def _request(tmp_path: Path, **overrides) -> ImageGenerationRequest:
     return ImageGenerationRequest(**kwargs)
 
 
-def _refs(tmp_path: Path, count: int) -> list[ReferenceImage]:
-    refs = []
-    for index in range(count):
-        path = tmp_path / f"ref-{index + 1}.png"
-        path.write_bytes(image_bytes(index + 1))
-        refs.append(ReferenceImage(path=str(path)))
-    return refs
+_refs = partial(make_reference_images, start=1)
 
 
 @contextmanager

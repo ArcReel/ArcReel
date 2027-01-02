@@ -13,6 +13,7 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from lib.agent.agent_memory_store import AgentMemoryStore
+from lib.agent.memory_facts import FactStore
 from lib.artifacts.formal_write import project_metadata_lock
 from lib.artifacts.version_manager import VersionManager
 from lib.infra.data_root_layout import DataRootLayout
@@ -477,8 +478,9 @@ def test_concurrent_project_removal_after_memory_restore(
 ):
     project = trash_project_dir
     store = AgentMemoryStore.for_project(project)
-    store.write("page.md", b"note")
-    store.delete("page.md")
+    store.directory.mkdir(parents=True, exist_ok=True)
+    (store.directory / "page.md").write_bytes(b"note")
+    FactStore(store.directory, project).clear()
     [record] = project_trash.list_records(project)
     retired = retire_project_on_trash_change(project)
 

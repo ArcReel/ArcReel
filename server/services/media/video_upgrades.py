@@ -30,7 +30,6 @@ from server.services.admission.storyboard_batch import StoryboardBatchEpisodeNot
 from server.services.media.batch_submission import (
     GenerationToolValue,
     estimate_skip,
-    generation_batch_submission_outcome,
     generation_result_outcome,
     submit_media_generation,
 )
@@ -71,7 +70,7 @@ async def handle_video_upgrades(
         if not entry or not entry.get("script_file"):
             raise StoryboardBatchEpisodeNotFound(args.episode_id)
         script_file = str(entry["script_file"])
-        script = services.projects.load_script_readonly(scope.project_name, script_file)
+        script = services.projects.load_script(scope.project_name, script_file)
         items, id_field, kind = resolve_kind_items(script)
         all_ids = [str(item[id_field]) for item in items if isinstance(item, dict) and item.get(id_field)]
         video_resource = "reference_videos" if kind == "video_units" else "videos"
@@ -269,7 +268,7 @@ async def handle_video_upgrades(
         states=states,
     )
     if not caller.blocks_for_completion:
-        return generation_batch_submission_outcome(submission.batch)
+        return ToolOutcome(value=submission.batch)
 
     final_builder = GenerationResultBuilder.from_preflight(preflight)
     record_batch_outcomes(final_builder, successes=submission.successes or [], failures=submission.failures or [])

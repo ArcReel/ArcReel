@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
@@ -13,21 +12,13 @@ from lib.agent.acp_registry import ACP_CUSTOM_PRESET_ID
 from lib.agent.permissions import PermissionMode, PermissionModeUnsupportedError, resolve_effective_permission_mode
 from lib.db.models.agent import Agent
 from lib.mcp_registry.models import ResolvedMcpServer
-from server.agent_runtime.cli_manager import CliLifecycleManager
 from server.agent_runtime.driver import EngineSessionSpec
 from server.agent_runtime.drivers.acp import (
     AcpEngineDriver,
     _select_permission_option_id,
     negotiate_acp_capabilities,
 )
-
-
-def _make_executable(path: Path) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    if os.name != "nt":
-        os.chmod(path, 0o755)
-    return path
+from tests.factories import make_executable as _make_executable
 
 
 def _make_spec(
@@ -251,7 +242,7 @@ async def test_cancelled_permission_request_does_not_hang_on_a_stalled_stdin(
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_create_subprocess_exec)
     monkeypatch.setattr("server.agent_runtime.drivers.acp._CANCEL_REPLY_TIMEOUT_S", 0.05)
-    driver = AcpEngineDriver(cli_manager=CliLifecycleManager())
+    driver = AcpEngineDriver()
     handle = await driver.open_session(spec)
     await handle.start()
     await asyncio.wait_for(entered.wait(), timeout=2)

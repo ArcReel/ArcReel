@@ -5,6 +5,7 @@ import "@/i18n";
 import { API } from "@/api";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
 import { createDeferred } from "@/test/deferred";
+import { makeProviderModelItem } from "@/test/factories";
 import type { EndpointDescriptor, EndpointRequest, ProviderModelDetail, ProviderModelItem } from "@/types";
 import { ProviderModelSheet, type CustomProviderContext } from "./ProviderModelSheet";
 
@@ -38,24 +39,15 @@ const SUBMIT: EndpointRequest = {
 
 const CUSTOM: CustomProviderContext = { id: 3, baseUrl: "https://relay.example.invalid", protocol: "openai" };
 
-function item(overrides: Partial<ProviderModelItem> = {}): ProviderModelItem {
-  return {
+const item = (overrides: Partial<ProviderModelItem> = {}): ProviderModelItem =>
+  makeProviderModelItem({
     model_id: "relay-video",
-    api_model_name: "relay-video",
-    display_name: null,
     media_type: "video",
-    enabled: true,
-    is_default: false,
     official: false,
     flags: ["unpriced"],
-    price: null,
-    lifecycle: { status: "available", shutdown_date: null, successor: null },
     endpoint: "newapi-video",
-    min_app_version: null,
-    min_app_version_satisfied: true,
     ...overrides,
-  };
-}
+  });
 
 function unmatchedVideo(overrides: Partial<ProviderModelDetail> = {}): ProviderModelDetail {
   return {

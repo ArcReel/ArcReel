@@ -835,7 +835,7 @@ def _check_protocol_constraints(
     「endpoint 不支持尾帧」。
 
     能力覆盖对该协议关闭：ComfyUI 端点的能力由节点绑定推导，覆盖值在执行层没有对应物。回显侧
-    的对应处置是忽略存量值（见 :func:`lib.custom_provider.capabilities.filter_valid_overrides`）。
+    的对应处置是忽略存量值。
 
     只对 comfyui 协议生效，其余协议的自由挂接与覆盖编辑一概不变。
     """

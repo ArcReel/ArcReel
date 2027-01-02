@@ -74,37 +74,6 @@ def signed_content_retained_until(
     return expired
 
 
-async def record_relay_object(
-    session_factory: AsyncSessionFactory,
-    connection: ObjectStorageConnection,
-    object_key: str,
-    *,
-    link_id: int | None,
-) -> int:
-    """在写入对象之前登记中转副本，写入中途失败也能找回定位。"""
-    async with session_factory() as session:
-        relay = RelayObject(
-            connection_id=connection.id,
-            endpoint=connection.endpoint,
-            bucket=connection.bucket,
-            object_key=object_key,
-            link_id=link_id,
-            state="retained",
-            delete_attempts=0,
-        )
-        session.add(relay)
-        await session.commit()
-        return relay.id
-
-
-async def mark_relay_signed(session_factory: AsyncSessionFactory, relay_id: int, expires_at: datetime) -> None:
-    async with session_factory() as session:
-        relay = await session.get(RelayObject, relay_id)
-        if relay is not None:
-            relay.url_expires_at = expires_at
-            await session.commit()
-
-
 def _same_connection(relay: RelayObject, connection: ObjectStorageConnection) -> bool:
     return (
         connection.id == relay.connection_id
@@ -253,8 +222,6 @@ __all__ = [
     "RELAY_PREFIX",
     "RELAY_UNSIGNED_GRACE",
     "RELAY_URL_TTL",
-    "mark_relay_signed",
-    "record_relay_object",
     "relay_deletable_at",
     "relay_object_key",
     "signed_content_retained_until",

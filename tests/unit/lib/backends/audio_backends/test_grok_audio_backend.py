@@ -27,13 +27,14 @@ _MODEL = "grok-tts"
 
 
 def _backend(model: str | None = _MODEL):
-    from lib.video_runtime.builtin import build_builtin_backend
+    from lib.video_runtime.builtin import build_builtin_audio
 
     spec = builtin_model_spec("grok", "audio", model)
-    return build_builtin_backend(
-        spec,
+    return build_builtin_audio(
         LoadedConfig(credentials={"api_key": "xai-key"}, provider_meta=PROVIDER_REGISTRY["grok"], rate_limiter=None),
         model,
+        spec.provider_id,
+        spec.registry_backend,
     )
 
 

@@ -1,14 +1,13 @@
-"""Unit tests for source_anchors: locate_excerpt and link_source equivalence & edge cases."""
+"""Unit tests for source_anchors: _locate_excerpt and link_source equivalence & edge cases."""
 
 import copy
-import inspect
 import re
 import unicodedata
 
 import pytest
 
 from lib.episode.source_text import normalize_source_text
-from lib.script.source_anchors import link_source, locate_excerpt
+from lib.script.source_anchors import _locate_excerpt, link_source
 
 
 def _reference_locate_excerpt(text: str, excerpt: str, cursor: int = 0) -> tuple[int, int] | None:
@@ -47,15 +46,6 @@ def _reference_locate_excerpt(text: str, excerpt: str, cursor: int = 0) -> tuple
     return indices[start], stop
 
 
-def test_locate_excerpt_preserves_public_signature():
-    params = list(inspect.signature(locate_excerpt).parameters.values())
-    assert [(p.name, p.default) for p in params] == [
-        ("text", inspect.Parameter.empty),
-        ("excerpt", inspect.Parameter.empty),
-        ("cursor", 0),
-    ]
-
-
 @pytest.mark.parametrize(
     ("text", "excerpt", "cursor"),
     [
@@ -74,7 +64,7 @@ def test_locate_excerpt_preserves_public_signature():
     ],
 )
 def test_locate_excerpt_matches_reference_oracle(text: str, excerpt: str, cursor: int):
-    assert locate_excerpt(text, excerpt, cursor) == _reference_locate_excerpt(text, excerpt, cursor)
+    assert _locate_excerpt(text, excerpt, cursor) == _reference_locate_excerpt(text, excerpt, cursor)
 
 
 def test_link_source_bit_exact_across_mixed_adapted_unmatched_unicode_and_large_source():

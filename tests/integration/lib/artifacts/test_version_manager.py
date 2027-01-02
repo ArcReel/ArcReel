@@ -141,14 +141,14 @@ class TestVersionManager:
         current.parent.mkdir()
         staged = current.with_name(".scene_E1S01.late.mp4")
         staged.write_bytes(b"late-paid-video")
-        assert not vm.has_versions("videos", "E1S01")
+        assert not vm.get_versions("videos", "E1S01")["versions"]
 
         vm.commit_staged_paid_version(
             "videos", "E1S01", "late", staged_file=staged, current_file=current, select_current=False
         )
 
         assert vm.get_current_version("videos", "E1S01") == 0
-        assert vm.has_versions("videos", "E1S01")
+        assert vm.get_versions("videos", "E1S01")["versions"]
 
     def test_legacy_remote_rows_only_include_object_storage(self, tmp_path):
         vm = VersionManager(tmp_path)

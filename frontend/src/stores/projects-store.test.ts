@@ -5,21 +5,9 @@ import { useAppStore } from "@/stores/app-store";
 import { episodeScriptRevisionKey, useProjectsStore } from "@/stores/projects-store";
 import type { ProjectData } from "@/types";
 import { createDeferred } from "@/test/deferred";
-import { makeWorkspaceResponse } from "@/test/factories";
+import { makeProject, makeWorkspaceResponse } from "@/test/factories";
 
 type GetWorkspaceResult = Awaited<ReturnType<typeof API.getWorkspace>>;
-
-function makeProject(title: string): ProjectData {
-  return {
-    title,
-    content_mode: "narration",
-    style: "Anime",
-    episodes: [],
-    characters: {},
-    scenes: {},
-    props: {},
-  };
-}
 
 function makeResult(title: string, fingerprints: Record<string, number> = {}): GetWorkspaceResult {
   return makeWorkspaceResponse(makeProject(title), fingerprints);
@@ -112,8 +100,8 @@ describe("projects-store refreshProject & script coordination", () => {
     expect(ok).toBe("success");
     expect(useProjectsStore.getState().currentProjectData?.title).toBe("Demo");
     expect(useProjectsStore.getState().getAssetFingerprint("a.png")).toBe(1);
-    expect(useAppStore.getState().getEntityRevision("segment:S1")).toBe(1);
-    expect(useAppStore.getState().getEntityRevision("character:hero")).toBe(1);
+    expect(useAppStore.getState().entityRevisions["segment:S1"]).toBe(1);
+    expect(useAppStore.getState().entityRevisions["character:hero"]).toBe(1);
 
     const err = new Error("boom");
     fetch.mockRejectedValueOnce(err);
@@ -141,8 +129,8 @@ describe("projects-store refreshProject & script coordination", () => {
     d2.resolve(makeResult("R2"));
     expect(await Promise.all([p1, p2, p3])).toEqual(["success", "success", "success"]);
     expect(useProjectsStore.getState().currentProjectData?.title).toBe("R2");
-    expect(useAppStore.getState().getEntityRevision("segment:S1")).toBe(1);
-    expect(useAppStore.getState().getEntityRevision("segment:S2")).toBe(1);
+    expect(useAppStore.getState().entityRevisions["segment:S1"]).toBe(1);
+    expect(useAppStore.getState().entityRevisions["segment:S2"]).toBe(1);
 
     const d3 = createDeferred<GetWorkspaceResult>();
     const d4 = createDeferred<GetWorkspaceResult>();

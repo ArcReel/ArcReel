@@ -5,11 +5,10 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
-from functools import partial
 from pathlib import Path
 from typing import Any
 
-from arcreel_market_core.video_backend_contract import VideoAudioFacts, VideoCapabilityError
+from arcreel_market_core.video_backend_contract import VideoCapabilityError
 from lib.artifacts.artifact_activation import (
     assert_current_artifact_input_claims_usable,
     resolve_usable_episode_script_input,
@@ -17,7 +16,6 @@ from lib.artifacts.artifact_activation import (
 from lib.artifacts.artifact_manifest import ArtifactInputClaim, compose_video_artifact_basis
 from lib.artifacts.generation_input import PROMPT_PENDING_CODE
 from lib.artifacts.version_manager import VersionManager
-from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts
 from lib.artifacts.video_visual_provenance import build_reference_video_visual_basis, resolve_video_aspect_ratio
 from lib.artifacts.visual_artifact_provenance import (
     build_reference_video_artifact_visual_basis,
@@ -80,11 +78,15 @@ from lib.speech.speech_artifact_provenance import build_video_duration_basis, wi
 from lib.speech.speech_composition import admit_script_unit, video_unit_replan_problems
 from server.services.currency.video_artifact_currency import (
     VideoArtifactCommitter,
-    complete_video_artifact_commit,
     freeze_video_speech_facts,
 )
 from server.services.tasks.generation_context import VideoLaneRequest, resolve_generation_context
-from server.services.tasks.video_submission import checkpoint_before_submit, cleanup_video_media, video_image_sources
+from server.services.tasks.video_submission import (
+    build_video_checkpoint_hook,
+    cleanup_video_media,
+    complete_selected_video_commit,
+    video_image_sources,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -488,53 +490,37 @@ async def execute_reference_video_task(
             )
             artifact_duration_tiers = tuple(sorted({effective_duration, *request_facts.allowed_durations}))
 
-            def _build_checkpoint() -> ReferenceSubmissionCheckpoint:
-                artifact_currency = VideoArtifactCurrencyFacts(
-                    episode=artifact_episode,
-                    request_duration_seconds=effective_duration,
-                    visual_basis=artifact_visual_basis,
-                    speech_basis=artifact_speech.basis,
-                    duration_basis=artifact_duration_basis,
-                    video_basis=artifact_video_basis,
-                    voice_style_speakers=artifact_speech.voice_style_speakers,
-                    duration_tiers=artifact_duration_tiers,
-                    reference_image_limit=request_facts.max_reference_images,
-                    parent_version=generator.versions.get_current_version("reference_videos", resource_id),
-                )
-                return ReferenceSubmissionCheckpoint.create(
-                    task_id=task_id,
-                    project_name=project_name,
-                    script_file=script_file,
-                    unit_id=resource_id,
-                    generation_type=execution_generation_type,
-                    provider_id=video.provider_model.provider_id,
-                    provider_model_id=video.provider_model.model_id,
-                    backend_model_id=video.backend_model,
-                    endpoint_guard=video.endpoint,
-                    prompt=rendered_prompt,
-                    duration_seconds=effective_duration,
-                    aspect_ratio=aspect_ratio,
-                    resolution=resolution,
-                    generate_audio=request_facts.requested_generate_audio,
-                    audio_track=VideoAudioFacts(
-                        request_facts.has_audio_track, request_facts.audio_switch_controllable
-                    ).mode,
-                    service_tier="default",
-                    seed=None,
-                    visual_basis_digest=visual_basis_digest,
-                    artifact_currency=artifact_currency,
-                    media=staged_media,
-                    reference_audio_targets=audio_targets_tuple,
-                    provider_asset_references=provider_asset_references,
-                )
-
-            checkpoint_hook = partial(
-                checkpoint_before_submit,
-                project_path,
-                project,
-                formal_input_claims,
-                request_components,
-                _build_checkpoint,
+            checkpoint_hook = build_video_checkpoint_hook(
+                checkpoint_cls=ReferenceSubmissionCheckpoint,
+                resource_type="reference_videos",
+                versions=generator.versions,
+                task_id=task_id,
+                project_name=project_name,
+                project_path=project_path,
+                project=project,
+                script_file=script_file,
+                resource_id=resource_id,
+                formal_input_claims=formal_input_claims,
+                request_components=request_components,
+                generation_type=execution_generation_type,
+                video=video,
+                prompt=rendered_prompt,
+                duration_seconds=effective_duration,
+                aspect_ratio=aspect_ratio,
+                resolution=resolution,
+                generate_audio=request_facts.requested_generate_audio,
+                request_facts=request_facts,
+                visual_basis_digest=visual_basis_digest,
+                episode=artifact_episode,
+                visual_basis=artifact_visual_basis,
+                speech=artifact_speech,
+                duration_basis=artifact_duration_basis,
+                video_basis=artifact_video_basis,
+                duration_tiers=artifact_duration_tiers,
+                media=staged_media,
+                reference_image_limit=request_facts.max_reference_images,
+                reference_audio_targets=audio_targets_tuple,
+                provider_asset_references=provider_asset_references,
             )
         except BaseException:
             await cleanup_video_media(project_path, task_id, staged_media)
@@ -592,27 +578,17 @@ async def execute_reference_video_task(
                 ),
             )
 
-        async def _finalize() -> dict[str, Any]:
-            return await finalize_reference_video_unit(
-                project_name=project_name,
-                script_file=script_file,
-                project_path=project_path,
-                resource_id=resource_id,
-                output_path=output_path,
-                version=version,
-                video_uri=video_uri,
-                versions=generator.versions,
-                warnings=warnings,
-            )
-
-        return await complete_video_artifact_commit(
+        return await complete_selected_video_commit(
             committer=artifact_committer,
-            versions=generator.versions,
+            generator=generator,
             resource_type="reference_videos",
+            project_name=project_name,
+            script_file=script_file,
+            project_path=project_path,
             resource_id=resource_id,
+            output_path=output_path,
             version=version,
             video_uri=video_uri,
-            finalize=_finalize,
             warnings=warnings,
         )
     finally:

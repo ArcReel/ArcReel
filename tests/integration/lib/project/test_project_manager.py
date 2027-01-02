@@ -232,8 +232,7 @@ class TestProjectManager:
         assert ep1_entry["script_file"] == "scripts/episode_1.json"
 
 
-@pytest.mark.parametrize("operation", ["add", "sync"])
-def test_episode_one_skips_boolean_ledger_entry(tmp_path, operation):
+def test_episode_one_skips_boolean_ledger_entry(tmp_path):
     pm = ProjectManager(tmp_path)
     root = pm.create_project("demo")
     project = pm.create_project_metadata("demo", "Demo", "Anime", "narration")
@@ -241,11 +240,8 @@ def test_episode_one_skips_boolean_ledger_entry(tmp_path, operation):
     project["episodes"] = [invalid, {"episode": 1, "title": "before"}]
     (root / "project.json").write_text(json.dumps(project), encoding="utf-8")
 
-    if operation == "sync":
-        (root / "scripts" / "episode_1.json").write_text(json.dumps(_narration_script("E1S01")), encoding="utf-8")
-        pm.sync_episode_from_script("demo", "episode_1.json")
-    else:
-        pm.add_episode("demo", 1, "Episode 1", "scripts/episode_1.json")
+    (root / "scripts" / "episode_1.json").write_text(json.dumps(_narration_script("E1S01")), encoding="utf-8")
+    pm.sync_episode_from_script("demo", "episode_1.json")
 
     first, second = pm.load_project("demo")["episodes"]
     assert first == invalid

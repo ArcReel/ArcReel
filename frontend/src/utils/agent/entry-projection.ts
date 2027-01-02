@@ -82,7 +82,6 @@ interface PendingToolResult {
 
 export interface TimelineProjector {
   project(entries: TimelineEntry[]): Turn[];
-  readonly size: number;
 }
 
 export function createTimelineProjector(): TimelineProjector {
@@ -609,14 +608,7 @@ export function createTimelineProjector(): TimelineProjector {
       count = entries.length;
       return compose();
     },
-    get size(): number {
-      return count;
-    },
   };
-}
-
-export function projectEntriesToTurns(entries: TimelineEntry[]): Turn[] {
-  return createTimelineProjector().project(entries);
 }
 
 

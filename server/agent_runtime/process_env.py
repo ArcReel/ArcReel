@@ -42,28 +42,7 @@ def build_agent_cli_env() -> dict[str, str]:
     return env
 
 
-def build_third_party_mcp_env(
-    configured_env: Mapping[str, str] | None = None,
-    *,
-    host_env: Mapping[str, str] | None = None,
-) -> dict[str, str]:
-    """Build a sanitized subprocess env for a user-configured third-party stdio MCP server.
-
-    Strips ``ARCREEL_*`` internal tokens, host DB/auth secrets, and media provider secrets,
-    then overlays explicit user-configured MCP server variables.
-    """
-    env = build_sanitized_host_env(host_env)
-    env.pop("SSH_AUTH_SOCK", None)
-    for raw_k, raw_v in (configured_env or {}).items():
-        key = str(raw_k).strip()
-        if not key or is_blocked_third_party_env_var(key):
-            continue
-        env[key] = str(raw_v)
-    return env
-
-
 __all__ = [
     "build_agent_cli_env",
     "build_sanitized_host_env",
-    "build_third_party_mcp_env",
 ]

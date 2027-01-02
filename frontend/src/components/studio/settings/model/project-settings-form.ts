@@ -109,10 +109,6 @@ export function tabDirty(tab: FormTab, value: ProjectSettingsForm, saved: Projec
   return !sameFields(value, saved, FORM_TAB_FIELDS[tab]);
 }
 
-export function styleImageUrl(projectName: string, styleImage: string, version: number | string | null): string {
-  return API.getFileUrl(projectName, styleImage, version);
-}
-
 export function keepSavedStylePreview(next: ProjectSettingsForm, saved: ProjectSettingsForm): ProjectSettingsForm {
   if (next.style.kind !== "custom" || saved.style.kind !== "custom" || saved.style.file) return next;
   if (!next.style.preview || !saved.style.preview) return next;
@@ -274,7 +270,7 @@ export function deriveForm(
     style: styleImage || (!templateId && description)
       ? {
           kind: "custom",
-          preview: styleImage ? styleImageUrl(projectName, styleImage, fingerprints?.[styleImage] ?? null) : null,
+          preview: styleImage ? API.getFileUrl(projectName, styleImage, fingerprints?.[styleImage] ?? null) : null,
           description,
           file: null,
         }

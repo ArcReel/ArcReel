@@ -10,21 +10,18 @@ from typing import Any, ClassVar
 import httpx2
 import pytest
 from botocore.exceptions import EndpointConnectionError, ParamValidationError
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from lib.db import get_async_session
 from lib.db.models.object_storage import RelayObject
 from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
 from lib.object_storage import probe
 from lib.object_storage.client import ObjectStorageClient, ObjectStorageConfig
 from lib.object_storage.probe import PROBE_PREFIX
-from server.http.error_handlers import register_error_handlers
 from server.routers.system import object_storage
-from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
-from tests.fakes import bind_session_factory, s3_client_error, use_object_storage_sdk
+from tests.fakes import s3_client_error, use_object_storage_sdk
 from tests.http_capture import capture_http
+from tests.integration.server.routers.router_app_support import router_test_client
 
 AK = "TEST-S3-AK-0001"
 SK = "TEST-S3-SECRET-0001"
@@ -127,20 +124,9 @@ def fake_s3(monkeypatch):
 
 
 @pytest.fixture
-def storage_api(db_factory: async_sessionmaker, monkeypatch: pytest.MonkeyPatch) -> Generator[TestClient]:
-    bind_session_factory(monkeypatch, db_factory)
-    app = FastAPI()
-
-    async def _session():
-        async with db_factory() as session:
-            yield session
-
-    app.dependency_overrides[get_async_session] = _session
-    override_auth(app)
-    app.include_router(object_storage.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    register_error_handlers(app)
-    with TestClient(app) as c:
-        yield c
+def storage_api(bound_db_factory: async_sessionmaker) -> Generator[TestClient]:
+    with router_test_client(object_storage.router, session_factory=bound_db_factory) as client:
+        yield client
 
 
 _LOCAL_ONLY = {

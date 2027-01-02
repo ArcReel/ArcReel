@@ -33,9 +33,7 @@ function itemName(index: number): string {
 }
 
 function choicesOf(question: Question) {
-  return (Array.isArray(question.options) ? question.options : []).filter(
-    (option) => option?.label && !isOtherOption(option.label),
-  );
+  return question.options.filter((option) => option.label && !isOtherOption(option.label));
 }
 
 function collectAnswers(questions: Question[], form: FormData): Record<string, string> {

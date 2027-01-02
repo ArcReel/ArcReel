@@ -297,15 +297,6 @@ def load_cached_acp_registry(
     return None
 
 
-def save_cached_acp_registry(
-    payload: Mapping[str, Any],
-    *,
-    data_root: Path | None = None,
-    source_url: str = OFFICIAL_ACP_REGISTRY_URL,
-) -> None:
-    _save_registry(_cache_path(data_root), source_url, payload)
-
-
 def _remember_entries(
     path: Path, source_url: str, payload: Mapping[str, Any], fetched_at: float
 ) -> list[AcpRegistryEntry]:
@@ -440,5 +431,4 @@ __all__ = [
     "load_cached_acp_registry",
     "merge_acp_registry_entries",
     "parse_official_acp_registry_payload",
-    "save_cached_acp_registry",
 ]

@@ -2,7 +2,7 @@ import * as fc from "fast-check";
 import { expect, it } from "vitest";
 import { maxSteps, propertyParameters, propertyTimeout } from "@/test/property";
 import type { TimelineEntry } from "@/types";
-import { createTimelineProjector, projectEntriesToTurns } from "./entry-projection";
+import { createTimelineProjector } from "./entry-projection";
 
 const event = fc.record({
   kind: fc.constantFrom("user", "assistant", "tool_use", "tool_result", "question_answer",
@@ -58,7 +58,7 @@ it("matches full timeline replay after every appended event", { timeout: propert
     const projector = createTimelineProjector();
     for (let length = 1; length <= stream.length; length++) {
       const prefix = stream.slice(0, length);
-      expect(projector.project(prefix)).toEqual(projectEntriesToTurns(prefix));
+      expect(projector.project(prefix)).toEqual(createTimelineProjector().project(prefix));
     }
   }), propertyParameters("src/utils/agent/entry-projection.property.test.ts"));
 });

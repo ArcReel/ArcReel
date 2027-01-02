@@ -214,4 +214,4 @@ def test_global_library_round_trip_keeps_scene_view_bytes_and_history(library):
         "description": "望向门口",
         "scene_sheet": relative,
     }
-    assert VersionManager(directory).has_versions("scene_derivatives", "客厅/反打")
+    assert VersionManager(directory).get_versions("scene_derivatives", "客厅/反打")["versions"]

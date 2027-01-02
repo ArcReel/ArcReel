@@ -238,7 +238,7 @@ def _load_script_items(
             return cached
 
     try:
-        script = projects.load_script_readonly(project_name, script_file) or {}
+        script = projects.load_script(project_name, script_file) or {}
     except OSError, ValueError:
         if path_key is not None:
             _SCRIPT_ITEMS_CACHE.evict(path_key)

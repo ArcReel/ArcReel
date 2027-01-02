@@ -7,7 +7,6 @@
 
 import asyncio
 import hashlib
-import io
 import shutil
 import tempfile
 import threading
@@ -21,7 +20,6 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -76,13 +74,13 @@ from tests.fakes import (
     ark_video_routes,
     bind_session_factory,
     bounded_poll_clock,
-    s3_client_error,
     use_generation_queue,
     use_object_storage_sdk,
     use_project_manager,
     use_video_thumbnail_extractor,
 )
 from tests.http_capture import capture_http, only_request, request_json
+from tests.integration.s3_support import MemoryS3
 from tests.integration.server.derivative_sheet_support import (
     GENERATION_URL as DASHSCOPE_IMAGE_URL,
 )
@@ -92,6 +90,9 @@ from tests.integration.server.derivative_sheet_support import (
 from tests.integration.server.derivative_sheet_support import (
     close_to,
     decode_data_url_image,
+)
+from tests.integration.server.derivative_sheet_support import (
+    solid_png_bytes as _png_bytes,
 )
 
 BUCKET = "freeze-zero-fetch-bucket"
@@ -111,69 +112,26 @@ END_RGB = (225, 165, 35)
 EDITED_RGB = (150, 50, 210)
 
 
-class _RecordingS3:
+class _RecordingS3(MemoryS3):
     """内存 S3 SDK 替身，记录每次 get/put/head/delete/presign 调用。"""
 
     def __init__(self) -> None:
-        self.objects: dict[tuple[str, str], bytes] = {}
-        self.calls: list[tuple[str, str, str]] = []
+        super().__init__(store_content_type=False, record_presign_method=False)
         self.issued_urls: dict[str, str] = {}
-
-    def head_bucket(self, *, Bucket: str) -> dict[str, Any]:
-        self.calls.append(("head_bucket", Bucket, ""))
-        return {}
-
-    def put_object(
-        self,
-        *,
-        Bucket: str,
-        Key: str,
-        Body: bytes,
-        ContentType: str | None = None,
-    ) -> dict[str, Any]:
-        del ContentType
-        self.calls.append(("put", Bucket, Key))
-        self.objects[(Bucket, Key)] = Body
-        return {"ETag": '"etag"'}
-
-    def head_object(self, *, Bucket: str, Key: str) -> dict[str, Any]:
-        self.calls.append(("head", Bucket, Key))
-        if (Bucket, Key) not in self.objects:
-            raise s3_client_error(404, "NoSuchKey")
-        return {"ContentLength": len(self.objects[(Bucket, Key)]), "ETag": '"etag"'}
-
-    def get_object(self, *, Bucket: str, Key: str) -> dict[str, Any]:
-        self.calls.append(("get", Bucket, Key))
-        if (Bucket, Key) not in self.objects:
-            raise s3_client_error(404, "NoSuchKey")
-        return {"Body": io.BytesIO(self.objects[(Bucket, Key)])}
-
-    def delete_object(self, *, Bucket: str, Key: str) -> dict[str, Any]:
-        self.calls.append(("delete", Bucket, Key))
-        self.objects.pop((Bucket, Key), None)
-        return {}
 
     def generate_presigned_url(
         self,
-        _client_method: str,
+        client_method: str,
         *,
         Params: dict[str, Any],
         ExpiresIn: int,
     ) -> str:
-        bucket, key = Params["Bucket"], Params["Key"]
-        self.calls.append(("presign", bucket, key))
-        url = f"https://{bucket}.s3.example/{key}?X-Amz-Expires={ExpiresIn}&X-Amz-Signature=sig"
-        self.issued_urls[key] = url
+        url = super().generate_presigned_url(client_method, Params=Params, ExpiresIn=ExpiresIn)
+        self.issued_urls[Params["Key"]] = url
         return url
 
     def op_keys(self, op: str, *, since: int = 0) -> list[str]:
         return [key for call_op, _bucket, key in self.calls[since:] if call_op == op]
-
-
-def _png_bytes(rgb: tuple[int, int, int], size: tuple[int, int] = (32, 32)) -> bytes:
-    buf = io.BytesIO()
-    Image.new("RGB", size, rgb).save(buf, format="PNG")
-    return buf.getvalue()
 
 
 @dataclass

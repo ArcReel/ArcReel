@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { useAuthStore } from "./auth-store";
-import type { WorkspaceNotification, WorkspaceNotificationInput } from "@/types";
+import type { WorkspaceNotification } from "@/types";
 
 interface ToastAction {
   label: string;
@@ -41,33 +41,24 @@ interface AppState {
 
   entityRevisions: Record<string, number>;
   invalidateEntities: (keys: string[]) => void;
-  getEntityRevision: (key: string) => number;
 }
 
 const MAX_WORKSPACE_NOTIFICATIONS = 40;
 
-function buildWorkspaceNotification(
-  input: WorkspaceNotificationInput,
-): WorkspaceNotification {
-  return {
-    id: `${Date.now()}-${Math.random()}`,
-    text: input.text,
-    tone: input.tone ?? "info",
-    created_at: Date.now(),
-    read: input.read ?? false,
-    target: input.target ?? null,
-  };
-}
-
-export const useAppStore = create<AppState>((set, get) => ({
+export const useAppStore = create<AppState>((set) => ({
   toast: null,
   pushToast: (text, tone = "info", options) =>
     set({
       toast: { id: `${Date.now()}-${Math.random()}`, text, tone, action: options?.action },
     }),
   pushNotification: (text, tone = "info", options) => {
-    const note = {
-      ...buildWorkspaceNotification({ text, tone, target: options?.target ?? null }),
+    const note: AppNotification = {
+      id: `${Date.now()}-${Math.random()}`,
+      text,
+      tone,
+      created_at: Date.now(),
+      read: false,
+      target: options?.target ?? null,
       scope: options?.target ? undefined : options?.scope,
       // 项目内目标由当前工作台重新校验。只有独立的返回入口需要随通知保留。
       action: options?.target ? undefined : options?.action,
@@ -121,7 +112,6 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       return { entityRevisions };
     }),
-  getEntityRevision: (key) => get().entityRevisions[key] ?? 0,
 }));
 
 useAuthStore.subscribe((state, previous) => {

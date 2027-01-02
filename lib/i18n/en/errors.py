@@ -693,7 +693,6 @@ MESSAGES = {
     "memory_duplicate": "A memory with this text already exists",
     "memory_invalid_filename": "Invalid memory file name '{filename}': only top-level .md files are allowed",
     "memory_file_not_found": "Memory file '{filename}' does not exist",
-    "memory_file_too_large": "Memory file '{filename}' exceeds the size limit (max {limit_kib} KiB)",
     "market_entry_definition_mismatch": "The index and definition do not match; installation is blocked",
     "market_entry_definition_changed": "The entry definition changed after you reviewed it; reopen the confirmation to review it again",
     "market_entry_changed_during_fetch": "The market source was refreshed while the definition was being read; try again",

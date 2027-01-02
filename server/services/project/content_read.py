@@ -297,7 +297,7 @@ async def get_episode_script(
         def read():
             pm = services.projects
             with pm.script_lock(scope.project_name, filename):
-                script = pm.load_script_readonly(scope.project_name, filename)
+                script = pm.load_script(scope.project_name, filename)
                 if request.value.history or request.value.revision is not None:
                     return read_history(pm.get_project_path(scope.project_name), script, request.value.revision)
                 return script, ()

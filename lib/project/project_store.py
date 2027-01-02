@@ -53,7 +53,6 @@ from lib.project.project_migration_failure import assert_project_dir_schema_comp
 from lib.project.project_schema import (
     CURRENT_PROJECT_SCHEMA_VERSION,
     STORYBOARD_BASIS_VERSION,
-    parse_project_schema_version,
     project_dir_has_supported_schema,
 )
 from lib.project.task_project_claim import ensure_task_project_claim
@@ -110,7 +109,6 @@ class ProjectStore(AgentProfileSync):
 
     @staticmethod
     def normalize_project_name(name: str) -> str:
-        """Validate and normalize a project identifier."""
         normalized = str(name).strip()
         if not normalized:
             raise ValueError("项目标识不能为空")
@@ -356,15 +354,7 @@ class ProjectStore(AgentProfileSync):
             return False
 
     def load_project(self, project_name: str) -> dict:
-        """
-        加载项目元数据：不取锁、不迁移、不写盘，返回 project.json 的内存快照
-
-        Args:
-            project_name: 项目名称
-
-        Returns:
-            项目元数据字典
-        """
+        """加载项目元数据：不取锁、不迁移、不写盘，返回 project.json 的内存快照。"""
         project_file = self._get_project_file_path(project_name)
 
         if not project_file.exists():
@@ -518,16 +508,6 @@ class ProjectStore(AgentProfileSync):
             yield
 
     def save_project(self, project_name: str, project: dict) -> Path:
-        """
-        保存项目元数据
-
-        Args:
-            project_name: 项目名称
-            project: 项目元数据字典
-
-        Returns:
-            保存的文件路径
-        """
         project_file = self._get_project_file_path(project_name)
         assert_project_dir_schema_compatible(project_file.parent, allow_missing=True, project_name=project_name)
 
@@ -535,8 +515,7 @@ class ProjectStore(AgentProfileSync):
         self._touch_metadata(project)
 
         with self._project_lock(project_name):
-            if self._requires_unique_asset_namespace(project):
-                ensure_project_asset_namespace(project)
+            ensure_project_asset_namespace(project)
             atomic_write_json(project_file, project)
 
         emit_project_change_hint(
@@ -558,13 +537,6 @@ class ProjectStore(AgentProfileSync):
 
         避免并发任务（如同时生成多张角色图片）之间的 lost-update 竞态。
         返回写回后的项目元数据 dict，调用方无需再 load_project 一次。
-
-        Args:
-            project_name: 项目名称
-            mutate_fn: 接收 project dict 并就地修改的回调函数
-
-        Returns:
-            写回后的项目元数据字典（与 load_project 返回结构一致）
         """
         project_file = self._get_project_file_path(project_name)
 
@@ -607,15 +579,13 @@ class ProjectStore(AgentProfileSync):
         lock without re-entering :meth:`update_project`.
         """
 
-        if self._requires_unique_asset_namespace(project):
-            ensure_project_asset_namespace(project)
+        ensure_project_asset_namespace(project)
         raise_episode_id_high_water(project)
         planning_inputs = source_planning_inputs(project)
         mutate_fn(project)
         if source_planning_inputs(project) != planning_inputs:
             record_source_remaining(self.get_project_path(project_name), project)
-        if self._requires_unique_asset_namespace(project):
-            ensure_project_asset_namespace(project)
+        ensure_project_asset_namespace(project)
         self._migrate_legacy_resolution_on_save(project)
         self._touch_metadata(project)
 
@@ -666,11 +636,9 @@ class ProjectStore(AgentProfileSync):
             try:
                 with open(project_file, encoding="utf-8") as f:
                     project = json.load(f)
-                if self._requires_unique_asset_namespace(project):
-                    ensure_project_asset_namespace(project)
+                ensure_project_asset_namespace(project)
                 mutate_fn(project)
-                if self._requires_unique_asset_namespace(project):
-                    ensure_project_asset_namespace(project)
+                ensure_project_asset_namespace(project)
                 self._migrate_legacy_resolution_on_save(project)
                 self._touch_metadata(project)
 
@@ -742,11 +710,6 @@ class ProjectStore(AgentProfileSync):
             project["metadata"] = {"created_at": now, "updated_at": now}
         else:
             project["metadata"]["updated_at"] = now
-
-    @staticmethod
-    def _requires_unique_asset_namespace(project: dict) -> bool:
-        """schema v6 起禁止普通业务写继续操作已损坏的资产名称空间。"""
-        return parse_project_schema_version(project) >= 6
 
     @staticmethod
     def _migrate_legacy_resolution_on_save(project: dict) -> None:

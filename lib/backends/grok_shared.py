@@ -22,11 +22,9 @@ if TYPE_CHECKING:
 
 def grok_should_retry(exc: Exception) -> bool:
     """Grok 专用重试谓词：精确匹配 gRPC 瞬态状态码，其余回退默认模式匹配。"""
-    try:
-        from grpc import StatusCode
-        from grpc.aio import AioRpcError
-    except ImportError:
-        return should_retry(exc, BASE_RETRYABLE_ERRORS)
+    from grpc import StatusCode
+    from grpc.aio import AioRpcError
+
     if isinstance(exc, AioRpcError):
         return exc.code() in {
             StatusCode.UNAVAILABLE,
@@ -44,11 +42,9 @@ def grpc_rejection(exc: BaseException) -> tuple[int, str | None] | None:
     直接落进任务失败原因用户读不懂。换算后落库侧按 ``provider_rejected`` 结构化编码。
     认证失败的详情讲的就是凭证本身，与 HTTP 401 同口径不透传。
     """
-    try:
-        from grpc import StatusCode
-        from grpc.aio import AioRpcError
-    except ImportError:
-        return None
+    from grpc import StatusCode
+    from grpc.aio import AioRpcError
+
     if not isinstance(exc, AioRpcError):
         return None
     status = {

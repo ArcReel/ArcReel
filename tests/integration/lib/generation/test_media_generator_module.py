@@ -14,7 +14,7 @@ from lib.backends.image_backends.minimax import MiniMaxH3ImageBackend
 from lib.generation.media_generator import (
     MediaGenerator,
     cleanup_staged_video_output,
-    task_video_staging_path,
+    task_media_staging_path,
 )
 from tests.fakes import (
     PNG_BYTES,
@@ -278,7 +278,7 @@ class TestMediaGenerator:
         gen = _build_generator(tmp_path)
         current = gen.project_path / "reference_videos" / "E1U1.mp4"
         current.parent.mkdir(parents=True)
-        staged = task_video_staging_path(current, "task-restarted")
+        staged = task_media_staging_path(current, "task-restarted")
         staged.write_bytes(b"interrupted-download")
 
         class _CapturePathBackend(_FakeVideoBackend):
@@ -306,7 +306,7 @@ class TestMediaGenerator:
         current.parent.mkdir(parents=True)
         paid_history = tmp_path / "paid-history.mp4"
         paid_history.write_bytes(b"paid-history")
-        staged = task_video_staging_path(current, "task-symlink")
+        staged = task_media_staging_path(current, "task-symlink")
         staged.symlink_to(paid_history)
 
         cleanup_staged_video_output(
@@ -325,7 +325,7 @@ class TestMediaGenerator:
         gen = _build_generator(tmp_path)
         current = gen.project_path / "reference_videos" / "E1U1.mp4"
         current.parent.mkdir(parents=True)
-        staged = task_video_staging_path(current, "task-junction")
+        staged = task_media_staging_path(current, "task-junction")
         staged.mkdir()
         monkeypatch.setattr(
             media_generator.os.path,
@@ -409,8 +409,6 @@ def _generate_storyboard(gen: MediaGenerator, src: Path):
 
 
 class TestPayloadTooLargeRetryAndPathRecording:
-    """通过公开生成入口验证 413 异常判定（HTTP/SDK/短语 vs 非 413）及记账输入相对路径归一。"""
-
     @pytest.mark.parametrize(
         "error_factory",
         [

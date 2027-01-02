@@ -8,7 +8,6 @@ from lib.backends.builtin_endpoints import PROVIDER_ENDPOINTS, builtin_model_end
 from lib.backends.providers import video_audio_always_billed
 from lib.backends.video_capabilities import (
     VideoEndpointCapabilities,
-    effective_video_capabilities,
     entry_video_facts,
     projected_video_capabilities,
     resolve_video_model,
@@ -357,20 +356,6 @@ def builtin_video_snapshot_from_view(
         model_id=model_id,
         always_bill_audio=always_bill_audio,
         official=view.official if official is None and view else bool(official),
-    )
-
-
-def effective_builtin_video_capabilities(
-    channel: VideoCapabilities, provider_id: str, model_id: str
-) -> VideoCapabilities:
-    """内置视频的生效能力：``channel`` 与模型条目两侧求值，再叠加用户添加的模型的能力覆盖（ADR 0015）。
-
-    基底由调用方给定：规划层传无请求上下文的声明，执行闸门传按档位解析的能力，两边求值口径相同。
-    """
-    return effective_video_capabilities(
-        channel,
-        entry_video_facts(catalog.provider_model_entry(provider_id, model_id, "video")),
-        catalog.user_added_capability_overrides(provider_id, model_id),
     )
 
 

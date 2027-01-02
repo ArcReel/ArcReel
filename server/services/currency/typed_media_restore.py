@@ -99,7 +99,7 @@ async def restore_typed_media_resource(
                 video_kind = "video_units"
             elif resource_type == "videos":
                 try:
-                    script = project_manager.load_script_readonly(project_name, target.script_file)
+                    script = project_manager.load_script(project_name, target.script_file)
                 except FileNotFoundError as exc:
                     if isinstance(target, UploadedVideoRestoreTarget):
                         raise ValueError("upload owner script disappeared during video restore") from exc

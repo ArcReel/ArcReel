@@ -211,9 +211,6 @@ class FakePM:
         self.mirror_to_disk(filename)
         return self.script_payload
 
-    def load_script_readonly(self, _name: str, _filename: str) -> dict[str, Any]:
-        return self.script_payload
-
     def project_exists(self, _name: str) -> bool:
         return True
 

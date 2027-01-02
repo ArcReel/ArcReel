@@ -347,11 +347,13 @@ class FakeConfigResolver:
 class ManualClock:
     def __init__(self) -> None:
         self.now = 0.0
+        self.sleeps: list[float] = []
 
     def monotonic(self) -> float:
         return self.now
 
     async def sleep(self, delay: float) -> None:
+        self.sleeps.append(delay)
         self.now += delay
 
 

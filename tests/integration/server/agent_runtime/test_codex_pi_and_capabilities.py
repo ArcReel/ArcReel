@@ -36,7 +36,7 @@ from server.agent_runtime.drivers.pi import (
     PiSessionHandle,
     build_pi_models_config,
 )
-from server.agent_runtime.event_log import EventLogStore, normalize_sdk_message_to_entries
+from server.agent_runtime.event_log import EventLogStore, SdkMessageNormalizer
 from server.agent_runtime.service import AssistantService
 from server.agent_runtime.session_store import SessionMetaStore
 from server.agent_runtime.usage_extraction import TurnUsageMeter
@@ -1366,7 +1366,7 @@ async def test_codex_compaction_rpc_and_summary(tmp_path, summary):
     assert user["content"] == "/compact"
     assert frame["is_compact_summary"]
     assert frame["content"] == (summary or "")
-    (entry,) = normalize_sdk_message_to_entries(frame)
+    (entry,) = SdkMessageNormalizer().normalize(frame)
     assert (entry["subtype"], entry["uuid"]) == ("compact_summary", "compact-item")
 
 

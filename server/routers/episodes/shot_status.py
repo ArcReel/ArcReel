@@ -37,7 +37,7 @@ async def get_status(project_name: str, episode: int) -> dict[str, Any]:
         filename = (find_episode(project, episode) or {}).get("script_file")
         if not filename:
             return {}
-        script = pm.load_script_readonly(project_name, filename)
+        script = pm.load_script(project_name, filename)
         items, field, kind = resolve_kind_items(script)
         uids = [item[field] for item in items if isinstance(item, dict) and item.get(field)]
         video = "reference_videos" if kind == "video_units" else "videos"

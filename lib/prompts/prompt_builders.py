@@ -108,19 +108,9 @@ def build_character_view_pack_prompt(name: str, description: str) -> str:
     )
 
 
-def build_character_derivative_prompt(description: str) -> str:
-    """只改描述到的外观，其余版式与外观保留本体资产图。"""
-    return _asset_prompt("character_derivative", "", description)
-
-
-def build_scene_derivative_prompt(description: str) -> str:
-    return _asset_prompt("scene_derivative", "", description)
-
-
 def build_derivative_prompt(asset_type: str, description: str) -> str:
-    return {"character": build_character_derivative_prompt, "scene": build_scene_derivative_prompt}[asset_type](
-        description
-    )
+    target = {"character": "character_derivative", "scene": "scene_derivative"}[asset_type]
+    return _asset_prompt(target, "", description)
 
 
 def build_scene_prompt(name: str, description: str, style: str = "", style_description: str = "") -> str:

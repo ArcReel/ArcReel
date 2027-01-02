@@ -15,19 +15,7 @@ from lib.infra.retry import (
     should_retry,
     with_retry_async,
 )
-
-
-class _FakeClock:
-    """记录退避时长的时钟 seam 替身；sleep 不真等。"""
-
-    def __init__(self) -> None:
-        self.sleeps: list[float] = []
-
-    def monotonic(self) -> float:
-        return 0.0
-
-    async def sleep(self, delay: float) -> None:
-        self.sleeps.append(delay)
+from tests.fakes import ManualClock
 
 
 def _no_jitter(_low: float, _high: float) -> float:
@@ -65,7 +53,7 @@ class TestWithRetryAsync:
             pass
 
         mock_fn = AsyncMock(side_effect=_Truncated("boom"))
-        clock = _FakeClock()
+        clock = ManualClock()
 
         @with_retry_async(
             max_attempts=3,
@@ -97,7 +85,7 @@ class TestRetryAsync:
             response=httpx2.Response(503, headers={"Retry-After": "999"}, request=req),
         )
         operation = AsyncMock(side_effect=[r1, r2, "ok"])
-        clock = _FakeClock()
+        clock = ManualClock()
 
         result = await retry_async(
             operation,
@@ -114,7 +102,7 @@ class TestRetryAsync:
 
 class TestBoundClock:
     async def test_binding_does_not_leak_into_concurrent_sibling_context(self):
-        clock = _FakeClock()
+        clock = ManualClock()
         entered = asyncio.Event()
         release = asyncio.Event()
 

@@ -104,7 +104,7 @@ class TestSaveScriptConcurrency:
 
         assert checked == ["E1S0"]
         assert not current.exists()
-        assert not versions.has_versions("videos", "E1S0")
+        assert not versions.get_versions("videos", "E1S0")["versions"]
 
     def test_same_name_project_creation_claims_directory_atomically(self, tmp_path: Path) -> None:
         pm = ProjectManager(tmp_path)
@@ -348,12 +348,10 @@ class TestConcurrentReadModifyWrite:
 
         def _writer(i: int) -> None:
             barrier.wait()
-            pm.update_scene_asset(
+            pm.batch_update_scene_assets(
                 project_name=name,
                 script_filename="episode_1.json",
-                scene_id=f"E1S{i}",
-                asset_type="video_clip",
-                asset_path=f"videos/scene_{i}.mp4",
+                updates=[(f"E1S{i}", "video_clip", f"videos/scene_{i}.mp4")],
             )
 
         with ThreadPoolExecutor(max_workers=n) as pool:

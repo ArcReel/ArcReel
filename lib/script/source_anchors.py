@@ -40,6 +40,7 @@ def _locate_excerpt(
     cursor: int = 0,
     compact_source: _CompactSource | None = None,
 ) -> tuple[int, int] | None:
+    """优先精确匹配。改编稿可省略标点和空白，或用省略号连接首尾摘录。"""
     excerpt = normalize_source_text(excerpt).strip()
     if not excerpt:
         return None
@@ -70,11 +71,6 @@ def _locate_excerpt(
     while stop < len(text) and text[stop] in _TRAILING_CLOSERS:
         stop += 1
     return indices[start], stop
-
-
-def locate_excerpt(text: str, excerpt: str, cursor: int = 0) -> tuple[int, int] | None:
-    """优先精确匹配。改编稿可省略标点和空白，或用省略号连接首尾摘录。"""
-    return _locate_excerpt(text, excerpt, cursor)
 
 
 def link_source(

@@ -1,6 +1,3 @@
-// Time-boxed compatibility barrel for legacy `@/api` callers (including frozen B-line screens).
-// New code should import domain modules directly (e.g. `@/api/projects`, `@/api/episodes`);
-// delete this barrel once B-line replaces the last frozen legacy consumer.
 import { apiTransport } from "./transport";
 import { projectsApi } from "./projects";
 import { episodesApi } from "./episodes";

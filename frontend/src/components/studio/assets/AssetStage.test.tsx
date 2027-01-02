@@ -717,7 +717,7 @@ it("从素材库应用变体图时保留所属场景和变体名", async () => {
     read_only: true, source_category: "storyboard", media_type: "image", name: "月光", version: 1,
     current: true, resource_type: "storyboards", resource_id: "Shot3", relative_path: "storyboards/moon.png",
   }], total: 1, limit: 50, offset: 0 });
-  vi.spyOn(materialsApi, "save").mockResolvedValue({
+  vi.spyOn(materialsApi, "saveFromTarget").mockResolvedValue({
     id: "mat1", name: "月光", scope: "project", media_type: "image", relative_path: "materials/moon.png", extension: ".png",
     favorite: false, content_version_id: "v1", content_digest: "d", size_bytes: 1, width: 800, height: 450,
     duration_seconds: null, has_audio: null, loudness_lufs: null, source_kind: "generated", source_detail: null,

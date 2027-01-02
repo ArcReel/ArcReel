@@ -225,7 +225,7 @@ class TestLifecycleNotices:
             notice = client.get(CANDIDATES_URL).json()["lifecycle"][DS_I2V_ONLY]
         provider_id, model_id = DS_I2V_ONLY.split("/", 1)
         with pytest.raises(ModelDiscontinuedError) as excinfo:
-            catalog.require_callable(provider_id, model_id, "video")
+            catalog.callable_model_view(provider_id, model_id, "video", submitted=False)
 
         exc = excinfo.value
         message = render_message(

@@ -4,7 +4,6 @@ import json
 import re
 import shutil
 import stat
-import tempfile
 import zipfile
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -55,6 +54,7 @@ from server.services.project.project_archive import (
     ProjectArchiveValidationError,
 )
 from tests.factories import activate_project_manifest, wav_bytes
+from tests.integration.server.services.project.archive_support import make_manual_zip as _make_manual_zip
 from tests.integration.server.services.project.archive_support import write_bytes as _write_bytes
 from tests.integration.server.services.project.archive_support import write_json as _write_json
 
@@ -203,25 +203,6 @@ def _add_agent_runtime_symlinks(project_dir: Path) -> None:
 
     (project_dir / ".claude").symlink_to(Path("../../agent_runtime_profile/.claude"))
     (project_dir / "CLAUDE.md").symlink_to(Path("../../agent_runtime_profile/CLAUDE.md"))
-
-
-def _make_manual_zip(project_dir: Path, zip_path: Path) -> None:
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        manager = VersionManager(project_dir)
-        if manager.sqlite.is_enabled() and not manager.versions_file.exists():
-            with tempfile.TemporaryDirectory() as temp:
-                exchange = Path(temp) / "versions.json"
-                manager.sqlite.export_json(exchange)
-                archive.write(exchange, arcname="versions/versions.json")
-        for item in sorted(project_dir.rglob("*")):
-            if item == manager.sqlite.path:
-                continue
-            relative = item.relative_to(project_dir)
-            if item.is_dir():
-                info = zipfile.ZipInfo(relative.as_posix().rstrip("/") + "/")
-                archive.writestr(info, b"")
-            else:
-                archive.write(item, arcname=relative.as_posix())
 
 
 def _stage_legacy_narration_archive(pm: ProjectManager, project_dir: Path, archive_path: Path) -> None:

@@ -570,7 +570,7 @@ class ProjectSummaryService(ProjectFactsReader):
         if preloaded_scripts is not None and script_file in preloaded_scripts:
             return preloaded_scripts[script_file]
         try:
-            return self.pm.load_script_readonly(project_name, script_file)
+            return self.pm.load_script(project_name, script_file)
         except OSError, ValueError:
             return None
 

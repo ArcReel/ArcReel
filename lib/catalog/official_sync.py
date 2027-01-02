@@ -87,7 +87,7 @@ class OfficialSyncState:
             self._status = replace(self._status, last_error=error)
 
 
-from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
+from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container
 
 _OFFICIAL_SYNC_SLOT = "official_sync"
 
@@ -95,11 +95,6 @@ _OFFICIAL_SYNC_SLOT = "official_sync"
 def get_official_sync_state() -> OfficialSyncState:
     """Return the active :class:`OfficialSyncState` container."""
     return get_runtime_container(_OFFICIAL_SYNC_SLOT, OfficialSyncState)
-
-
-def set_official_sync_state(state: OfficialSyncState) -> OfficialSyncState:
-    """Install *state* as the active official-sync state and return the previous one."""
-    return set_runtime_container(_OFFICIAL_SYNC_SLOT, state, OfficialSyncState)
 
 
 @contextlib.contextmanager

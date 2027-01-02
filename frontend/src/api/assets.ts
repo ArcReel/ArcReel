@@ -24,11 +24,8 @@ import type {
   AssetUpdatePayload,
 } from "@/types/assets/asset";
 import type { ViewOwner, ViewSlot, ViewPreview, AssetRegenerationImpact, AssetSheetStatusRow, AssetSheetType } from "@/types/assets/asset-sheet";
-import i18n from "@/i18n";
 import {
   API_BASE,
-  handleUnauthorized,
-  withAuth,
   apiTransport,
   postFileUpload,
 } from "./transport";
@@ -82,19 +79,6 @@ function updateProjectAsset(
     `/projects/${encodeURIComponent(projectName)}/${ASSET_TYPE_PATH[type]}/${encodeURIComponent(name)}`,
     { method: "PATCH", body: JSON.stringify(updates) },
   );
-}
-
-async function postAssetForm(endpoint: string, form: FormData) {
-  const url = `${API_BASE}${endpoint}`;
-  const response = await fetch(url, withAuth({ method: "POST", body: form }));
-  if (!response.ok) {
-    handleUnauthorized(response);
-    const error = (await response.json().catch(() => ({ detail: response.statusText }))) as {
-      detail?: string;
-    };
-    throw new Error(typeof error.detail === "string" ? error.detail : i18n.t("errors:request_failed"));
-  }
-  return response.json() as Promise<{ asset: Asset }>;
 }
 
 export const assetsApi = {
@@ -529,7 +513,7 @@ export const assetsApi = {
     form.append("description", payload.description ?? "");
     form.append("voice_style", payload.voice_style ?? "");
     if (payload.image) form.append("image", payload.image);
-    return postAssetForm("/assets", form);
+    return apiTransport.request<{ asset: Asset }>("/assets", { method: "POST", headers: {}, body: form });
   },
 
   async updateAsset(id: string, patch: AssetUpdatePayload) {
@@ -542,7 +526,11 @@ export const assetsApi = {
   async replaceAssetImage(id: string, image: File) {
     const form = new FormData();
     form.append("image", image);
-    return postAssetForm(`/assets/${encodeURIComponent(id)}/image`, form);
+    return apiTransport.request<{ asset: Asset }>(`/assets/${encodeURIComponent(id)}/image`, {
+      method: "POST",
+      headers: {},
+      body: form,
+    });
   },
 
   async deleteAsset(id: string): Promise<void> {

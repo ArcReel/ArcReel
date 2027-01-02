@@ -16,20 +16,16 @@ from typing import NamedTuple
 import httpx2
 import portalocker
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 
 from lib.i18n import _ as i18n_message
 from lib.infra.json_io import atomic_write_json
 from lib.project.project_manager import ProjectManager
-from server.http.auth import CurrentUserInfo, get_current_user
-from server.http.error_handlers import register_error_handlers
 from server.routers.generation import end_frames
 from server.services.currency import upload_finalize
 from server.services.project import end_frame as end_frame_service
-from tests.auth_deps import AUTH_DEPENDENCIES
-from tests.fakes import use_project_manager
+from tests.integration.server.routers.router_app_support import build_router_client
 from tests.integration.server.routers.upload_support import upload_image_bytes as _img_bytes
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
@@ -102,13 +98,7 @@ def end_frame_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def _build_client(pm: ProjectManager, monkeypatch) -> TestClient:
-    use_project_manager(monkeypatch, pm)
-
-    app = FastAPI()
-    register_error_handlers(app)
-    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-    app.include_router(end_frames.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return TestClient(app, raise_server_exceptions=False)
+    return build_router_client(end_frames.router, monkeypatch=monkeypatch, pm=pm, raise_server_exceptions=False)
 
 
 @pytest.fixture

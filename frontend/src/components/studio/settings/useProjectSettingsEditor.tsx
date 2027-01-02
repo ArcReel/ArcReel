@@ -36,7 +36,6 @@ import {
   STORY_FIELDS,
   storyEdit,
   storySetting,
-  styleImageUrl,
   tabDirty,
   type FormTab,
   type GlobalModelDefaults,
@@ -192,7 +191,7 @@ export function useProjectSettingsEditor({
           cause: error,
         });
       }
-      const preview = styleImageUrl(projectName, uploaded.style_image, Date.now());
+      const preview = API.getFileUrl(projectName, uploaded.style_image, Date.now());
       return { ...next, style: { kind: "custom", preview, description: uploaded.style_description, file: null } };
     },
     [projectName, globals, t, i18n],

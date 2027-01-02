@@ -219,24 +219,12 @@ def test_scene_merge_moves_views_and_folds_existing_views_without_changing_their
     assert rewritten["image_prompt"] == "@[杂货店/柜台] @[杂货店/门口] @[杂货店/反打]"
 
 
-_ALICE_COAT = {"description": "旧大衣", "character_sheet": "characters/derivatives/Alice/coat.png"}
-
-
 class TestMergeFoldsCaseOnlyDerivatives:
     """衍生名只差大小写即视为同一衍生：并入保留方已有的那条，引用改写到它的名字。"""
 
     @pytest.fixture
     def cast(self, pm: ProjectManager) -> ProjectManager:
         pm.upsert_assets(PROJECT, "characters", {"Alice": {"description": "红发"}, "Bob": {"description": "黑衣"}})
-
-        def _derivatives(project: dict[str, Any]) -> None:
-            project["characters"]["Alice"]["derivatives"] = {"coat": dict(_ALICE_COAT)}
-            project["characters"]["Bob"]["derivatives"] = {
-                "Coat": {"description": "新大衣", "character_sheet": ""},
-                "Hat": {"description": "礼帽", "character_sheet": ""},
-            }
-
-        pm.update_project(PROJECT, _derivatives)
         return pm
 
     @staticmethod
@@ -323,7 +311,17 @@ def _write_episode(projects: ProjectManager, episode: int, script: dict[str, Any
     scripts = projects.get_project_path(PROJECT) / "scripts"
     scripts.mkdir(exist_ok=True)
     (scripts / f"episode_{episode}.json").write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
-    projects.add_episode(PROJECT, episode, f"第{episode}集", f"scripts/episode_{episode}.json")
+
+    def _upsert(project: dict[str, Any]) -> None:
+        entry = next((e for e in project["episodes"] if e.get("episode") == episode), None)
+        if entry is None:
+            project["episodes"].append(
+                {"episode": episode, "title": f"第{episode}集", "script_file": f"scripts/episode_{episode}.json"}
+            )
+        else:
+            entry.update(title=f"第{episode}集", script_file=f"scripts/episode_{episode}.json")
+
+    projects.update_project(PROJECT, _upsert)
 
 
 def _segment(segment_id: str, cast: list[str], *, generated: bool = True) -> dict[str, Any]:

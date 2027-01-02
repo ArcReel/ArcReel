@@ -8,14 +8,7 @@ from unittest.mock import AsyncMock
 from lib.infra.data_root_layout import DataRootLayout
 from server.agent_runtime.cli_manager import CliLifecycleManager, get_explicit_cli_paths_from_settings
 from server.agent_runtime.cli_updates import CliUpdateChecker
-
-
-def _make_exec(path: Path) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("#!/bin/sh\necho 2.0.0\n", encoding="utf-8")
-    if os.name != "nt":
-        path.chmod(0o755)
-    return path
+from tests.factories import make_executable as _make_exec
 
 
 async def test_cli_manager_probes_explicit_path_and_version(tmp_path: Path) -> None:

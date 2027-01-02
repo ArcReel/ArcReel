@@ -3,11 +3,11 @@
 import asyncio
 
 import pytest
-from sqlalchemy import event, func, select
+from sqlalchemy import event, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from lib.db.base import DEFAULT_USER_ID
-from lib.db.models.task import BatchTask, GenerationBatch
+from lib.db.models.task import BatchTask, GenerationBatch, Task
 from lib.db.models.user import User
 from lib.generation.generation_batch import GenerationBatchBlockedItem
 from lib.generation.generation_queue import (
@@ -503,10 +503,21 @@ async def test_batch_cancel_includes_member_requeued_after_snapshot(concurrent_s
 
     execute = AsyncSession.execute
 
+    requeued = False
+
     async def requeue_after_snapshot(session, statement, *args, **kwargs):
+        nonlocal requeued
         result = await execute(session, statement, *args, **kwargs)
-        if statement.is_select and BatchTask.__tablename__ in str(statement):
-            assert await queue.requeue_running_tasks() == 1
+        if not requeued and statement.is_select and BatchTask.__tablename__ in str(statement):
+            requeued = True
+            async with concurrent_session_factory() as other:
+                await execute(
+                    other,
+                    update(Task)
+                    .where(Task.task_id == member["task_id"], Task.status == "running")
+                    .values(status="queued", started_at=None),
+                )
+                await other.commit()
         return result
 
     monkeypatch.setattr(AsyncSession, "execute", requeue_after_snapshot)

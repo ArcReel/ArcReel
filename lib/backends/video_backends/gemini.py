@@ -1,4 +1,4 @@
-"""GeminiVideoBackend — 从 GeminiClient 提取的视频生成逻辑。"""
+"""GeminiVideoBackend — Gemini (Veo) 视频生成后端。"""
 
 import asyncio
 import io
@@ -387,7 +387,7 @@ class GeminiVideoBackend(
             )
 
     def _download_video(self, video_ref, output_path: Path, *, deadline: float) -> None:
-        """下载视频到本地文件 — 提取自 GeminiClient。
+        """下载视频到本地文件。
 
         两条网络落盘路径都经 ``write_atomically``：先写同目录 ``.part``，成功后原子改名，
         失败时 output_path 上不会出现被当作成品的残片（已有的旧成片也保持原样）。

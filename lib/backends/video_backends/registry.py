@@ -23,7 +23,6 @@ _BACKEND_FACTORIES: dict[str, Callable[..., VideoBackend]] = {}
 
 
 def register_backend(name: str, factory: Callable[..., VideoBackend]) -> None:
-    """注册一个视频后端工厂函数。"""
     _BACKEND_FACTORIES[name] = factory
 
 
@@ -35,7 +34,6 @@ def _backend_factory(name: str) -> Callable[..., VideoBackend]:
 
 
 def create_backend(name: str, **kwargs: Any) -> VideoBackend:
-    """根据名称创建视频后端实例。"""
     return _backend_factory(name)(**kwargs)
 
 

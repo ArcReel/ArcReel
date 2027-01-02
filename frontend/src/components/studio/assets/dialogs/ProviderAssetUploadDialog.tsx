@@ -26,6 +26,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useAppStore } from "@/stores/app-store";
+import { useInlineConfirm } from "@/hooks/useInlineConfirm";
 import type {
   ProviderAssetLink,
   ProviderAssetLinkAccount,
@@ -369,28 +370,11 @@ function LinkSummary({ title, subtitle, link }: { title: string; subtitle: strin
 
 function UnlinkControl({ busy, onConfirm }: { busy: boolean; onConfirm: () => void }) {
   const { t } = useTranslation(["assets", "common"]);
-  const [confirming, setConfirming] = useState(false);
-  const unlinkRef = useRef<HTMLButtonElement>(null);
-  const cancelRef = useRef<HTMLButtonElement>(null);
-  const returnFocusRef = useRef(false);
-
-  useEffect(() => {
-    if (confirming) {
-      if (!busy) cancelRef.current?.focus();
-    } else if (returnFocusRef.current) {
-      returnFocusRef.current = false;
-      unlinkRef.current?.focus();
-    }
-  }, [confirming, busy]);
-  const dismiss = (returnFocus: boolean) => {
-    if (busy) return;
-    returnFocusRef.current = returnFocus;
-    setConfirming(false);
-  };
+  const { confirming, open, triggerRef, confirmRef, dismiss } = useInlineConfirm(busy);
 
   if (!confirming) {
     return (
-      <Button ref={unlinkRef} variant="outline" size="sm" disabled={busy} onClick={() => setConfirming(true)}>
+      <Button ref={triggerRef} variant="outline" size="sm" disabled={busy} onClick={open}>
         {t("provider_asset_unlink")}
       </Button>
     );
@@ -408,7 +392,7 @@ function UnlinkControl({ busy, onConfirm }: { busy: boolean; onConfirm: () => vo
         {t("provider_asset_unlink_confirm")}
       </Button>
       <Button
-        ref={cancelRef}
+        ref={confirmRef}
         variant="outline"
         size="sm"
         disabled={busy}

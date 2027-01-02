@@ -20,14 +20,12 @@ from urllib.parse import quote
 
 import httpx2
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from starlette.types import Message, Receive, Scope, Send
 
 from lib.artifacts.version_manager import VersionManager
 from lib.config.repository import SystemSettingRepository
-from lib.db import get_async_session
 from lib.db.base import utc_now
 from lib.db.models.asset_library import ProviderAssetLink
 from lib.db.models.object_storage import FormalObject, FormalObjectRef, RelayObject
@@ -49,14 +47,12 @@ from lib.material.storage import ObjectLocator
 from lib.material.work_files import ensure_content_version_file, hold_work_file
 from lib.project.project_manager import ProjectManager
 from lib.script.reference_video.execution_checkpoint import ProviderMediaInput, stage_provider_media_for_task
-from server.http.auth import CurrentUserInfo, get_current_user
-from server.http.error_handlers import register_error_handlers
+from server.http.auth import get_current_user
 from server.routers.assets import assets, characters, derivative_uploads
 from server.routers.generation import end_frames, grids, shot_uploads
 from server.routers.projects import file_view, files, project_trash, versions
 from server.routers.system import object_storage
 from server.services.project import project_retirement
-from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import export_exchange_history as use_legacy_history
 from tests.factories import read_version_history, solid_image_bytes
 from tests.fakes import (
@@ -73,6 +69,7 @@ from tests.integration.server.routers.remote_storage_support import cleanup as _
 from tests.integration.server.routers.remote_storage_support import objects as _objects
 from tests.integration.server.routers.remote_storage_support import refs as _refs
 from tests.integration.server.routers.remote_storage_support import upload as _upload
+from tests.integration.server.routers.router_app_support import router_test_client
 from tests.integration.server.routers.storage_support import storage_projects
 
 TOS_SK = "TEST-S3-SECRET-0066"
@@ -98,17 +95,9 @@ project = pytest.fixture(storage_projects)
 
 @pytest.fixture
 def api(bound_db_factory, project) -> Generator[TestClient]:
-    app = FastAPI()
-
-    async def _session():
-        async with bound_db_factory() as session:
-            yield session
-
-    app.dependency_overrides[get_async_session] = _session
-    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
     from server.routers import materials
 
-    for router in (
+    with router_test_client(
         materials.router,
         files.router,
         versions.router,
@@ -121,11 +110,10 @@ def api(bound_db_factory, project) -> Generator[TestClient]:
         derivative_uploads.router,
         grids.router,
         end_frames.router,
-    ):
-        app.include_router(router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    app.include_router(files.public_router, prefix="/api/v1")
-    register_error_handlers(app)
-    with TestClient(app, raise_server_exceptions=False) as client:
+        session_factory=bound_db_factory,
+        public_routers=(files.public_router,),
+        raise_server_exceptions=False,
+    ) as client:
         yield client
 
 
@@ -1206,21 +1194,26 @@ async def test_video_reference_staging_freezes_evicted_remote_sheet_without_fetc
     await cleanup_staged_provider_media_async(project_dir, "task-1")
 
 
-async def test_owned_material_zero_fetch_trash_and_global_gc(api, project, bound_db_factory, bucket):
+async def test_owned_material_zero_fetch_trash_and_global_gc(api, project, bound_db_factory, bucket, tmp_path):
     from lib.db.models.material import GlobalMaterial
+    from lib.infra.async_thread import run_sync_transaction
+    from lib.material.formal_objects import reconcile_and_collect
     from lib.material.global_library import cleanup_global_work_files
     from lib.material.global_materials import (
         adopt_global_to_project,
-        create_global_material_from_bytes,
+        create_global_material_from_file,
         delete_global_material,
         promote_project_to_global,
     )
-    from lib.material.materials import delete_project_material, get_project_material, restore_project_material
+    from lib.material.materials import delete_project_material, get_project_material
+    from lib.project import project_trash
 
     await _remote(bound_db_factory)
     root = project.get_project_path("demo")
     data = solid_png_bytes((10, 20, 30), size=(800, 400))
-    source = await create_global_material_from_bytes(project.data_root, data, "test.png")
+    test_png = tmp_path / "test.png"
+    test_png.write_bytes(data)
+    source = await create_global_material_from_file(project.data_root, test_png, name="test")
     assert (await cleanup_global_work_files(project.data_root, min_idle=timedelta(0))).removed == 1
     bucket.calls.clear()
     adopted = await adopt_global_to_project(project.data_root, root, source.id)
@@ -1233,7 +1226,8 @@ async def test_owned_material_zero_fetch_trash_and_global_gc(api, project, bound
         ("project", "trashed"),
         ("global_material", "active"),
     }
-    await restore_project_material(root, record.id)
+    await run_sync_transaction(project_trash.restore, root, record.id)
+    await reconcile_and_collect(root.name, root)
     assert get_project_material(root, adopted.id) == adopted
     assert not (root / adopted.relative_path).exists()
     from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
@@ -1256,7 +1250,9 @@ async def test_owned_material_zero_fetch_trash_and_global_gc(api, project, bound
     url = "/api/v1/global-materials/images/" + Path(promoted.relative_path).name
     assert api.get(url + "?w=160").headers["content-type"] == "image/webp"
     assert api.get(url, headers={"Range": "bytes=0-5"}).content == data[:6]
-    orphan = await create_global_material_from_bytes(project.data_root, solid_png_bytes((90, 5, 40)), "unshared.png")
+    unshared_png = tmp_path / "unshared.png"
+    unshared_png.write_bytes(solid_png_bytes((90, 5, 40)))
+    orphan = await create_global_material_from_file(project.data_root, unshared_png, name="unshared")
     async with bound_db_factory() as session:
         await session.delete(await session.get_one(GlobalMaterial, orphan.id))
         await session.delete(await session.get_one(GlobalMaterial, promoted.id))

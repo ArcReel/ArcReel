@@ -166,12 +166,6 @@ export function promptHasCharacterSpeech(text: string | null | undefined): boole
   return splitScriptLines(text).some((line) => lineSpeechMarks(line).length > 0);
 }
 
-export function stripSpeechMarks(line: string): string {
-  return splitSpeechLine(line)
-    .filter((part): part is string => !isSpeechMark(part))
-    .join("");
-}
-
 export function splitScriptLines(text: string): string[] {
   if (!text) return [];
   const normalized = normalizePromptSource(text);

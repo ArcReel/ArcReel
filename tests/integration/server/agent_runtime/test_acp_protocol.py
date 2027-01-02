@@ -19,7 +19,6 @@ from lib.agent.permissions import PermissionMode, PermissionModeUnsupportedError
 from lib.db.models.agent import Agent
 from lib.mcp_registry.models import ResolvedMcpServer
 from server.agent_runtime.authorization import SessionPermissions
-from server.agent_runtime.cli_manager import CliLifecycleManager
 from server.agent_runtime.driver import (
     ApprovalRequest,
     ApprovalResolution,
@@ -663,7 +662,6 @@ async def test_acp_full_lifecycle_streaming_approval_question_interrupt_and_resu
 async def test_acp_cold_resume_without_negotiated_support_raises_capability_error(tmp_path: Path) -> None:
     """协商后不支持会话恢复的 agent：冷恢复抛结构化能力错误，路由据此返回 422 而非通用启动失败。"""
     stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
-    cli_manager = CliLifecycleManager(data_root=tmp_path / "data")
     spec = _make_spec(
         tmp_path,
         stub,
@@ -671,7 +669,7 @@ async def test_acp_cold_resume_without_negotiated_support_raises_capability_erro
         stub_mode="no_resume",
         resume_thread_id="acp-sess-1",
     )
-    handle = await AcpEngineDriver(cli_manager=cli_manager).open_session(spec)
+    handle = await AcpEngineDriver().open_session(spec)
     try:
         with pytest.raises(CapabilityUnsupportedError) as excinfo:
             await handle.start()
@@ -683,7 +681,6 @@ async def test_acp_cold_resume_without_negotiated_support_raises_capability_erro
 async def test_acp_fail_closed_refuses_startup_when_approval_required_unsupported(tmp_path: Path) -> None:
     stub = _write_acp_stub(tmp_path / "bin" / "acp_stub.py")
     state_file = tmp_path / "state_no_approval.json"
-    cli_manager = CliLifecycleManager(data_root=tmp_path / "data")
     spec = _make_spec(
         tmp_path,
         stub,
@@ -691,7 +688,7 @@ async def test_acp_fail_closed_refuses_startup_when_approval_required_unsupporte
         stub_mode="no_approval",
         permission_mode="approval-required",
     )
-    driver = AcpEngineDriver(cli_manager=cli_manager)
+    driver = AcpEngineDriver()
     handle = await driver.open_session(spec)
     with pytest.raises(PermissionModeUnsupportedError):
         await handle.start()
@@ -1028,8 +1025,7 @@ async def test_antigravity_shared_acp_oauth_managed_lease_and_process_per_sessio
     agy_bin.write_text(wrapper, encoding="utf-8")
     agy_bin.chmod(0o755)
 
-    cli_manager = CliLifecycleManager(data_root=data_root)
-    driver = AcpEngineDriver(default_cli_path=str(agy_bin), cli_manager=cli_manager)
+    driver = AcpEngineDriver(default_cli_path=str(agy_bin))
     isolated_state_dir = str(tmp_path / "isolated-ag-state")
 
     monkeypatch.setattr(session_config, "_ACP_CACHED_MODELS", {})

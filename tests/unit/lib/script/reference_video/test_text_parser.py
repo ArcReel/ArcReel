@@ -6,7 +6,6 @@ from lib.project.asset_types import DERIVATIVES_FIELD
 from lib.script.reference_video.text_parser import (
     canonicalize_speech_tags,
     dialogue_speakers,
-    escape_plain_prompt_text,
     extract_mentions,
     format_say_tag,
     inspect_say_residue,
@@ -14,7 +13,7 @@ from lib.script.reference_video.text_parser import (
     normalize_prompt_source,
     referenced_asset_names,
     remap_mentions,
-    render_mentions,
+    render_matched_mentions,
     render_mentions_as_subjects,
     resolve_references,
     rewrite_mentions,
@@ -342,16 +341,21 @@ class TestRewriteDerivativeMentions:
 def test_render_mentions_hands_each_name_to_the_renderer_in_comparison_form():
     mapping = {"张三": "图1", "张三/黑化": "图2"}
     text = "@[张三]坐在窗边，@[怀表]与 @[李四] 同框；@[张三/黑化]立在门口"
-    assert render_mentions(text, lambda name: mapping.get(name, name)) == "图1坐在窗边，怀表与 李四 同框；图2立在门口"
+    assert (
+        render_matched_mentions(text, lambda name: mapping.get(name, name))
+        == "图1坐在窗边，怀表与 李四 同框；图2立在门口"
+    )
 
 
 def test_render_mentions_matches_across_unicode_forms():
-    assert render_mentions(f"@[{_NAME_NFD}] 抬头", lambda name: "图1" if name == _NAME_NFC else name) == "图1 抬头"
+    assert (
+        render_matched_mentions(f"@[{_NAME_NFD}] 抬头", lambda name: "图1" if name == _NAME_NFC else name) == "图1 抬头"
+    )
 
 
 def test_render_mentions_without_mentions_returns_the_exact_text():
     nfd_text = unicodedata.normalize("NFD", "Hiếu 抬头看向窗外")
-    assert render_mentions(nfd_text, lambda name: "图1") is nfd_text
+    assert render_matched_mentions(nfd_text, lambda name: "图1") is nfd_text
 
 
 def test_render_mentions_matches_char_by_char_reference_across_edge_and_random_inputs():
@@ -420,13 +424,13 @@ def test_render_mentions_matches_char_by_char_reference_across_edge_and_random_i
         "@[ @角色 @[ok]",
     ]
     for text in cases:
-        assert render_mentions(text, lambda name: f"<<{name}>>") == reference_render(text), repr(text)
+        assert render_matched_mentions(text, lambda name: f"<<{name}>>") == reference_render(text), repr(text)
 
     rng = random.Random(20261208)
     alphabet = ["@", "[", "]", "\n", "\r", " ", "a", "Z", "_", "1", "中", "：", "{", "}", "/", ".", "é"]
     for _ in range(1000):
         text = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 40)))
-        assert render_mentions(text, lambda name: f"<<{name}>>") == reference_render(text), repr(text)
+        assert render_matched_mentions(text, lambda name: f"<<{name}>>") == reference_render(text), repr(text)
 
 
 class TestInlineSayTagContract:
@@ -445,7 +449,7 @@ class TestInlineSayTagContract:
         assert tag == '<say who="张三 &quot;A&amp;B&quot;">看 &lt;3米&gt; &amp; &lt;/say&gt; 标签</say>'
         assert _marks(tag) == [('张三 "A&B"', "看 <3米> & </say> 标签")]
 
-        literal_prose = escape_plain_prompt_text('距离 < 3米，字面写 <say who="x">y</say> 与 &lt;tag&gt;')
+        literal_prose = '距离 < 3米，字面写 &lt;say who="x">y&lt;/say> 与 &amp;lt;tag&amp;gt;'
         assert line_speech_marks(literal_prose) == []
         assert inspect_say_residue(literal_prose) is None
         assert unescape_speech_xml(literal_prose) == '距离 < 3米，字面写 <say who="x">y</say> 与 &lt;tag&gt;'

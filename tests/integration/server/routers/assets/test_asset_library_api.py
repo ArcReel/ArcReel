@@ -7,17 +7,14 @@ import logging
 from collections.abc import Generator
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from lib.asset_library.bindings import resolve_bound_scope
-from lib.db import get_async_session
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
-from server.http.error_handlers import register_error_handlers
 from server.routers.assets import asset_library
-from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.http_capture import capture_http, only_request, request_json
+from tests.integration.server.routers.router_app_support import router_test_client
 
 AK = "TEST-CONTROL-PLANE-AK-0001"
 SK = "TEST-CONTROLPLANE-SECRET-0001"
@@ -26,18 +23,8 @@ VOLC_HOST = "https://ark.cn-beijing.volcengineapi.com/"
 
 @pytest.fixture
 def asset_api(bound_db_factory) -> Generator[TestClient]:
-    app = FastAPI()
-
-    async def _session():
-        async with bound_db_factory() as session:
-            yield session
-
-    app.dependency_overrides[get_async_session] = _session
-    override_auth(app)
-    app.include_router(asset_library.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    register_error_handlers(app)
-    with TestClient(app) as c:
-        yield c
+    with router_test_client(asset_library.router, session_factory=bound_db_factory) as client:
+        yield client
 
 
 def _create_account(asset_api: TestClient, **overrides) -> dict:

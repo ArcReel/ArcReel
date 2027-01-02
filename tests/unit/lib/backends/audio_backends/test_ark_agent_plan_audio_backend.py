@@ -25,13 +25,14 @@ from tests.http_capture import capture_http, only_request, request_json
 
 
 def _backend(credentials: dict[str, str]):
-    from lib.video_runtime.builtin import build_builtin_backend
+    from lib.video_runtime.builtin import build_builtin_audio
 
     spec = builtin_model_spec("ark-agent-plan", "audio", "seed-tts-2.0")
-    return build_builtin_backend(
-        spec,
+    return build_builtin_audio(
         LoadedConfig(credentials=credentials, provider_meta=PROVIDER_REGISTRY["ark-agent-plan"], rate_limiter=None),
         "seed-tts-2.0",
+        spec.provider_id,
+        spec.registry_backend,
     )
 
 

@@ -34,7 +34,7 @@ def episode_shot_status(
     filename = (find_episode(project, episode) or {}).get("script_file")
     if not filename:
         return None
-    script = projects.load_script_readonly(project_name, filename)
+    script = projects.load_script(project_name, filename)
     items, field, kind = resolve_kind_items(script)
     shots = {item[field]: item for item in items if isinstance(item, dict) and item.get(field)}
     video = "reference_videos" if kind == "video_units" else "videos"

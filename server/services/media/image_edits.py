@@ -36,7 +36,6 @@ from lib.generation.generation_result import (
 from lib.infra.async_thread import run_sync_transaction
 from server.services.media.batch_submission import (
     GenerationToolValue,
-    generation_batch_submission_outcome,
     generation_result_outcome,
     submit_media_generation,
     unpriced_preview,
@@ -313,7 +312,7 @@ async def edit_images(
             states=states,
         )
         if submitted.successes is None or submitted.failures is None:
-            return generation_batch_submission_outcome(submitted.batch)
+            return ToolOutcome(value=submitted.batch)
         if specs:
             record_batch_outcomes(
                 builder,

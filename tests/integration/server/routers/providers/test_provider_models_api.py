@@ -614,15 +614,11 @@ async def test_model_rename_rolls_back_and_retries_against_current_selections(
     assert pm.load_project("first")["video_backend"] == f"{provider}/new"
 
 
-def _flash():
-    """官方数据里的 Gemini 3 Flash 条目。期望值从它读，出厂快照随目录数据更新时测试不必改。"""
+def _flash_name() -> str:
+    """官方数据里的 Gemini 3 Flash 条目显示名。期望值从它读，出厂快照随目录数据更新时测试不必改。"""
     entry = catalog.get_entry(EntryKey("google", "gemini-3-flash-preview", "text"))
     assert entry is not None
-    return entry
-
-
-def _flash_name() -> str:
-    return _flash().display_name
+    return entry.display_name
 
 
 def _model_list(*model_ids: str) -> dict:
@@ -771,7 +767,7 @@ async def test_discovery_drops_model_ids_with_dot_segment(
 async def test_image_reference_override_controls_api_candidates_and_execution(
     models_client, db_factory, monkeypatch, custom, entry_limit
 ):
-    from lib.backends.generation_type_buckets import builtin_model_buckets, custom_model_buckets
+    from lib.backends.generation_type_buckets import builtin_model_bucket_fit, custom_model_buckets
     from lib.backends.image_backends.base import ImageCapabilityError
     from lib.backends.image_backends.grok import GrokImageBackend
     from lib.backends.image_capabilities import backend_reference_image_limit, gate_image_request
@@ -844,7 +840,9 @@ async def test_image_reference_override_controls_api_candidates_and_execution(
         buckets = (
             custom_model_buckets(endpoint="openai-images", model_id=model_id, capability_overrides=overrides)
             if custom
-            else builtin_model_buckets(provider, model_id, catalog.get_model(provider, model_id, media_type="image"))
+            else builtin_model_bucket_fit(
+                provider, model_id, catalog.get_model(provider, model_id, media_type="image")
+            ).buckets
         )
         assert ("i2i" in buckets) is bool(expected)
         await runtime(expected)

@@ -98,12 +98,8 @@ class _ImageInputPreferences[Delegate]:
 class CustomImageBackend(_ImageInputPreferences[ImageBackend]):
     """自定义供应商图片生成后端包装类。
 
-    ``capabilities`` 是调用通道声明（被包装 backend 实现了什么）。``model_capabilities`` 是模型事实一侧
-    允许的部分（能力覆盖整维替换条目的值，``None`` 即不加约束），由工厂按模型行注入；执行层的能力校验
-    取两者的交集（:attr:`effective_capabilities`），与任务类型桶的候选同一个结果。``entry_reference_limit``
-    是对应条目记录的参考图上限（``None`` 为未收录，ComfyUI 端点不读条目），与通道上限两侧求值见
-    :func:`lib.backends.image_capabilities.backend_reference_image_limit`。``quality_options`` 是两侧求值后的有效画质
-    可选值（:func:`lib.backends.image_capabilities.custom_image_quality_options`），为空即没有画质选项。
+    ``capabilities`` 是调用通道声明（被包装 backend 实现了什么）；生效能力、条目参考图上限与有效画质选项
+    统一由工厂经 :meth:`with_snapshot` 注入。
     """
 
     def __init__(
@@ -112,19 +108,13 @@ class CustomImageBackend(_ImageInputPreferences[ImageBackend]):
         provider_id: str,
         delegate: ImageBackend,
         model: str,
-        model_capabilities: frozenset[ImageCapability] | None = None,
-        entry_reference_limit: int | None = None,
         reference_limit_override: int | None = None,
-        quality_options: tuple[str, ...] = (),
         snapshot: CapabilitySnapshot | None = None,
     ) -> None:
         self._provider_id = provider_id
         self._delegate = delegate
         self._model = model
-        self._model_capabilities = model_capabilities
-        self._entry_reference_limit = entry_reference_limit
         self.reference_limit_override = reference_limit_override
-        self._quality_options = quality_options
         self._snapshot = snapshot
 
     def with_snapshot(self, snapshot: CapabilitySnapshot) -> CustomImageBackend:
@@ -140,7 +130,7 @@ class CustomImageBackend(_ImageInputPreferences[ImageBackend]):
     def quality_options(self) -> tuple[str, ...]:
         if self._snapshot is not None:
             return tuple(self._snapshot.effective.get("qualities", ()))
-        return self._quality_options
+        return ()
 
     @property
     def name(self) -> str:
@@ -159,15 +149,14 @@ class CustomImageBackend(_ImageInputPreferences[ImageBackend]):
         if self._snapshot is not None:
             value = self._snapshot.model_facts.get("max_reference_images")
             return value if isinstance(value, int) and not isinstance(value, bool) else None
-        return self._entry_reference_limit
+        return None
 
     @property
     def effective_capabilities(self) -> frozenset[ImageCapability]:
         """调用通道实现了、且模型事实一侧允许的文生图 / 图生图。"""
         if self._snapshot is not None:
             return frozenset(cap for cap in ImageCapability if self._snapshot.effective.get(cap.value) is True)
-        implemented = frozenset(self.capabilities)
-        return implemented if self._model_capabilities is None else implemented & self._model_capabilities
+        return frozenset(self.capabilities)
 
     async def reference_image_limit(self) -> int | None:
         return await self._delegate.reference_image_limit()
@@ -231,7 +220,6 @@ class CustomVideoBackend(_ImageInputPreferences[VideoBackend]):
         video_capabilities: VideoCapabilities | None = None,
         snapshot: CapabilitySnapshot | None = None,
         capability_overrides: dict[str, object] | None = None,
-        entry_facts: VideoFacts | None = None,
         endpoint: str | None = None,
         path_overrides: PathOverrides = NO_PATH_OVERRIDES,
     ) -> None:
@@ -241,7 +229,6 @@ class CustomVideoBackend(_ImageInputPreferences[VideoBackend]):
         self._snapshot = snapshot
         self._video_capabilities = video_capabilities
         self._capability_overrides = capability_overrides or {}
-        self._entry_facts = entry_facts
         self._endpoint = endpoint
         self._path_overrides = path_overrides
 
@@ -338,13 +325,14 @@ class CustomVideoBackend(_ImageInputPreferences[VideoBackend]):
             return projected_video_capabilities(self._snapshot.for_request(conditions))
         tier_aware = getattr(self._delegate, "video_capabilities_for_tier", None)
         base = (
-            tier_aware(service_tier, resolution=resolution)
+            tier_aware(service_tier, resolution=resolution, bucket=bucket, inputs=inputs)
             if tier_aware is not None
             else self._delegate.video_capabilities
         )
-        if self._entry_facts is not None or self._capability_overrides:
-            facts = self._entry_facts or VideoFacts(last_frame=True, reference_audio=True)
-            return effective_video_capabilities(base, facts, self._capability_overrides)
+        if self._capability_overrides:
+            return effective_video_capabilities(
+                base, VideoFacts(last_frame=True, reference_audio=True), self._capability_overrides
+            )
         return base
 
     async def generate(self, request: VideoGenerationRequest) -> VideoGenerationResult:

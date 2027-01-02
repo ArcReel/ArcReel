@@ -47,10 +47,6 @@ def _python_version() -> str:
     return sys.version.replace("\n", " ")
 
 
-def _os_info() -> str:
-    return platform.platform()
-
-
 def _layout_location(pick: Callable[[DataRootLayout], Path]) -> Callable[[], str]:
     return lambda: str(pick(DataRootLayout.current()))
 
@@ -157,7 +153,7 @@ def collect_diagnostics(
     fields: list[tuple[str, Callable[[], object]]] = [
         ("App version", app_version or _app_version),
         ("Python", _python_version),
-        ("OS", _os_info),
+        ("OS", platform.platform),
         *_DATA_ROOT_FIELDS,
         ("Database URL", _db_url),
         ("Log level", _log_level),

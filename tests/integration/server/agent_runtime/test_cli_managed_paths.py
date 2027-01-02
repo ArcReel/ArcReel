@@ -11,7 +11,7 @@ from lib.agent import cli_lifecycle
 from lib.infra.app_data_dir import bind_app_data_dir
 from lib.infra.ffmpeg import ffmpeg_executable
 from server.agent_runtime.cli_manager import CliLifecycleManager
-from server.agent_runtime.process_env import build_agent_cli_env, build_third_party_mcp_env
+from server.agent_runtime.process_env import build_agent_cli_env, build_sanitized_host_env
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX env shebang")
@@ -41,7 +41,7 @@ async def test_login_shell_node_available_to_claude_version_probe(tmp_path, monk
             assert status.resolved_path == str(cli)
             assert status.version == "fixture version"
             assert build_agent_cli_env()["PATH"].split(os.pathsep)[:2] == [str(service), str(login)]
-            assert build_third_party_mcp_env()["PATH"] == str(service)
+            assert build_sanitized_host_env()["PATH"] == str(service)
     finally:
         await asyncio.to_thread(cli_lifecycle.get_login_shell_path, force_refresh=True)
 

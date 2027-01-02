@@ -306,7 +306,6 @@ function StoryOverview({ overview, edit, setEdit, busy, pending, error, changed,
         {pending ? <LoaderCircle aria-hidden className="motion-safe:animate-spin" /> : <Sparkles aria-hidden />}
         {t("source_generate_story")}
       </Button>}
-      {error && <p role="alert" className="text-xs text-warn wrap-anywhere">{error}</p>}
       <Button variant="link" size="sm" disabled={busy} className="self-start px-0 text-muted-foreground" onClick={start}>
         {t("source_manual_story")}
       </Button>

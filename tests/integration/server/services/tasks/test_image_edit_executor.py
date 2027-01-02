@@ -171,7 +171,7 @@ class TestExecuteImageEditTask:
 
     async def test_registration_failure_never_exposes_an_edited_image(self, tmp_path, monkeypatch):
         from lib.artifacts.artifact_activation import register_current_artifact
-        from lib.generation.media_generator import task_image_staging_path
+        from lib.generation.media_generator import task_media_staging_path
 
         pm, project_path, current = _seed_character_sheet(tmp_path, b"old-image")
         register_current_artifact(project_path, ArtifactKey.asset_sheet("character", "Alice"))
@@ -183,7 +183,7 @@ class TestExecuteImageEditTask:
 
             async def generate_image_async(self, **kwargs):
                 assert kwargs["formal_output"] is True
-                staged = task_image_staging_path(current, kwargs["task_id"])
+                staged = task_media_staging_path(current, kwargs["task_id"])
                 version = await stage_and_commit(
                     kwargs["commit_formal_output"],
                     staged,
@@ -226,7 +226,7 @@ class TestExecuteImageEditTask:
             build_asset_sheet_visual_basis,
             build_storyboard_image_visual_basis,
         )
-        from lib.generation.media_generator import task_image_staging_path
+        from lib.generation.media_generator import task_media_staging_path
         from server.routers.projects import versions as versions_router
 
         pm = ProjectManager(tmp_path / "projects")
@@ -250,7 +250,6 @@ class TestExecuteImageEditTask:
             version_resource_type = "storyboards"
             current_rel = "storyboards/scene_E1S01.png"
             script_file = "episode_1.json"
-            pm.add_episode("demo", 1, "Episode 1", "scripts/episode_1.json")
             pm.save_script(
                 "demo",
                 {
@@ -338,7 +337,7 @@ class TestExecuteImageEditTask:
 
                 assert await asyncio.to_thread(_edit_concurrently) == b"source-before-await"
 
-                staged = task_image_staging_path(current, kwargs["task_id"] or "inline-test")
+                staged = task_media_staging_path(current, kwargs["task_id"] or "inline-test")
                 version = await stage_and_commit(
                     kwargs["commit_formal_output"],
                     staged,
