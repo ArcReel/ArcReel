@@ -106,3 +106,86 @@ async def test_subscription_image_lane_and_costs(bound_db_factory, monkeypatch):
         assert estimate["billing_mode"] == "subscription"
         assert estimate["estimated_cost"] is None
         assert estimate["capabilities"]["max_reference_images"] == 5
+
+
+async def test_agent_image_settings_to_material(tmp_path, monkeypatch, bound_db_factory):
+    import base64
+
+    from fastapi import FastAPI
+    from httpx2 import ASGITransport, AsyncClient
+    from sqlalchemy import select
+
+    from lib.db.models.api_call import ApiCall
+    from lib.generation.generation_queue import GenerationQueue
+    from lib.generation.generation_worker import GenerationWorker
+    from server.agent_runtime.fake_driver import FakeEngineDriver
+    from server.agent_runtime.image_adapters.codex import CodexImageAdapter
+    from server.http.auth import CurrentUserInfo, get_current_user
+    from server.http.error_handlers import register_error_handlers
+    from server.routers import materials
+    from server.routers.projects import projects
+    from server.routers.system import system_config
+    from server.services.tasks.generation_tasks import execute_generation_task
+    from server.services.tasks.resume_executor import execute_resume_video_task
+    from tests.factories import image_bytes
+    from tests.fakes import use_generation_queue, use_project_manager
+    from tests.integration.server.services.tasks.generation_tasks_support import seed_real_task_project
+
+    bitmap = base64.b64encode(image_bytes()).decode()
+
+    async def turn(ctx):
+        ctx.emit({"type": "image_generation", "status": "completed", "result": bitmap})
+        ctx.emit({"type": "result", "subtype": "success"})
+
+    driver = FakeEngineDriver(engine_kind="codex", turn_handler=turn)
+    monkeypatch.setattr(image_adapters, "AGENT_IMAGE_ADAPTERS", (CodexImageAdapter(lambda: driver),))
+    pm, _ = seed_real_task_project(tmp_path)
+    use_project_manager(monkeypatch, pm)
+    queue = GenerationQueue(session_factory=bound_db_factory, project_manager=pm)
+    use_generation_queue(monkeypatch, queue)
+    async with bound_db_factory() as session:
+        row = await AgentRepository(session).create(display_name="Studio", engine_kind="codex")
+        await session.commit()
+    provider = f"agent-{row.id}"
+    option = f"{provider}/gpt-image"
+    app = FastAPI()
+    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="test", role="admin")
+    for router in (system_config.router, projects.router, materials.router):
+        app.include_router(router, prefix="/api/v1")
+    register_error_handlers(app)
+    with bind_agent_image_resolver(resolve_agent_image_spec):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test/api/v1/") as client:
+            settings = await client.get("system/config")
+            assert option in settings.json()["options"]["image_backends"]
+            candidates = (await client.get("system/config/model-candidates")).json()
+            assert candidates["image"]["buckets"] == {"t2i": [option], "i2i": [option]}
+            saved = await client.put("system/config", json={"default_image_backend": option})
+            assert saved.json()["settings"]["default_image_backend"] == option
+            project = await client.patch("projects/demo", json={"image_provider_t2i": option})
+            assert project.status_code == 200, project.text
+            data = {"prompt": "Sunset", "media_type": "image", "client_request_id": "req"}
+            url = "projects/demo/materials/generate"
+            estimate = await client.post(url + "/estimate", json=data)
+            assert estimate.json()["model"] == option
+            assert estimate.json()["billing_mode"] == "subscription"
+            receipt = await client.post(url, json=data)
+            assert receipt.status_code == 200, receipt.text
+            task = await queue.claim_next_task("image")
+            assert task
+            worker = GenerationWorker(
+                queue=queue, executor=execute_generation_task, resume_executor=execute_resume_video_task
+            )
+            await worker._process_task(task, claimed_provider_id=provider)
+            completed = await queue.get_task(task["task_id"])
+            assert completed
+            assert completed["status"] == "succeeded", completed
+            async with bound_db_factory() as session:
+                call = (await session.scalars(select(ApiCall))).one()
+                assert call.provider == provider
+                assert call.billing_mode == "subscription"
+                assert call.cost_amount is None
+                assert call.api_equivalent_cost is None
+                await AgentRepository(session).delete(row.id)
+                await session.commit()
+            unavailable = await client.post(url + "/estimate", json=data)
+            assert unavailable.status_code == 422, unavailable.text
