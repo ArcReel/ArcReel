@@ -41,7 +41,6 @@ from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.mcp_registry.models import RESERVED_MCP_SERVER_NAMES
 from server.agent_runtime.attachments import media_reference
-from server.agent_runtime.cli_manager import CliLifecycleManager
 from server.agent_runtime.driver import (
     AccountLimitWindow,
     ApprovalRequest,
@@ -1766,7 +1765,6 @@ class AcpEngineDriver(OAuthDriverBase):
         oauth_timeout: float = 600,
         oauth_retention: float = 300,
         antigravity_fast_probe_timeout_s: float = _ANTIGRAVITY_FAST_PROBE_TIMEOUT_S,
-        cli_manager: CliLifecycleManager | None = None,
     ) -> None:
         self._default_cli_path = default_cli_path
         self._oauth_timeout = oauth_timeout

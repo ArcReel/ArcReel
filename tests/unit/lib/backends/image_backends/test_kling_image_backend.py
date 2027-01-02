@@ -28,10 +28,11 @@ from lib.backends.image_backends.base import (
 )
 from lib.backends.image_backends.kling import KlingImageBackend, KlingSingleImageBackend
 from lib.backends.image_capabilities import gate_image_request
+from lib.catalog import query as catalog
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.custom_provider.backends import CustomImageBackend
 from lib.custom_provider.endpoints import get_endpoint_spec
-from lib.video_runtime.builtin import build_builtin_backend
+from lib.video_runtime.builtin import build_builtin_image
 from tests.factories import image_bytes
 from tests.fakes import bounded_poll_clock
 from tests.http_capture import HttpMockRoute, capture_http, only_request, request_json
@@ -237,10 +238,14 @@ async def test_endpoint_request_shape_and_input_metering(
         backend = get_endpoint_spec(endpoint).build_backend(provider, model)
     else:
         credentials = {"access_key": "ak-1", "secret_key": _SECRET} if auth == "jwt" else {"api_key": "static-key"}
-        backend = build_builtin_backend(
-            get_provider_spec("kling", "image", endpoint),
+        spec = get_provider_spec("kling", "image", endpoint)
+        model_info = catalog.get_model("kling", model, media_type="image")
+        backend = build_builtin_image(
             LoadedConfig(credentials=credentials, provider_meta=PROVIDER_REGISTRY["kling"], rate_limiter=None),
             model,
+            spec.provider_id,
+            spec.registry_backend,
+            api_model_name=model_info.api_model_name if model_info is not None else None,
         )
     refs = [_ref(tmp_path, "a.png")] if with_reference else []
     with _kling_image_api() as routes:

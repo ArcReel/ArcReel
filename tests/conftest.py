@@ -938,6 +938,18 @@ async def generation_queue(db_factory: async_sessionmaker[AsyncSession]):
 
 
 @pytest.fixture
+def events(monkeypatch: pytest.MonkeyPatch):
+    """开启遥测并隔离事件队列，返回捕获到的事件队列。"""
+    from collections import deque
+
+    from lib.telemetry.client import telemetry
+
+    monkeypatch.setattr(telemetry, "_enabled", True)
+    monkeypatch.setattr(telemetry, "_queue", deque())
+    return telemetry._queue
+
+
+@pytest.fixture
 def poll_clock():
     """``bounded_poll_clock`` 的 fixture 形态：整条用例的轮询与退避等待都走假表。
 

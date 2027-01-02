@@ -14,7 +14,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { errMsg } from "@/utils/async";
-import { copyText } from "@/utils/clipboard";
+import { useCopyFeedback } from "@/hooks/useCopyFeedback";
 import type { RenderedPromptPreview } from "@/types";
 
 export interface PromptPreviewProps<T extends RenderedPromptPreview> {
@@ -42,7 +42,7 @@ export function PromptPreview<T extends RenderedPromptPreview>({
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const { copied, copy: handleCopy, reset: resetCopied } = useCopyFeedback();
 
   const inflight = useRef<AbortController | null>(null);
   const fetchPreview = useCallback(async (prepared?: AbortController) => {
@@ -65,12 +65,6 @@ export function PromptPreview<T extends RenderedPromptPreview>({
   }, [load]);
 
   useEffect(() => () => inflight.current?.abort(), []);
-
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1500);
-    return () => clearTimeout(timer);
-  }, [copied]);
 
   const handleOpen = async () => {
     if (preparing) return;
@@ -96,14 +90,7 @@ export function PromptPreview<T extends RenderedPromptPreview>({
     setPreparing(false);
     setResult(null);
     setError(null);
-    setCopied(false);
-  };
-
-  const handleCopy = (text: string) => {
-    void copyText(text).then(
-      () => setCopied(true),
-      () => undefined,
-    );
+    resetCopied();
   };
 
   return (

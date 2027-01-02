@@ -73,28 +73,6 @@ def merge_no_proxy(*values: str | None) -> str:
     return ",".join(merged)
 
 
-def should_bypass_proxy(host: str, no_proxy: str) -> bool:
-    target = host.strip().strip("[]").lower()
-    if not target or not no_proxy:
-        return False
-    for raw in no_proxy.replace(";", ",").split(","):
-        rule = raw.strip().lower()
-        if not rule:
-            continue
-        if rule == "*":
-            return True
-        rule_host = rule.split(":", 1)[0].strip("[]") if rule.count(":") == 1 else rule.strip("[]")
-        if rule_host.startswith("*."):
-            if target.endswith(rule_host[1:]):
-                return True
-        elif rule_host.startswith("."):
-            if target == rule_host[1:] or target.endswith(rule_host):
-                return True
-        elif target == rule_host or target.endswith(f".{rule_host}"):
-            return True
-    return False
-
-
 def _assign_proxy_pair(target: dict[str, str], name: str, url: str) -> None:
     target[name.lower()] = url
     target[name.upper()] = url
@@ -191,5 +169,4 @@ __all__ = [
     "merge_no_proxy",
     "normalize_cli_proxy_url",
     "resolve_cli_proxy_env",
-    "should_bypass_proxy",
 ]

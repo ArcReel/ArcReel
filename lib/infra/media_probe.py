@@ -21,7 +21,7 @@ from pathlib import Path
 from lib.infra.content_digest import FILE_DIGEST_RACY_WINDOW_NS, FileDigestKey, file_digest_key
 from lib.infra.ffmpeg import ffmpeg_executable, local_file_input
 from lib.infra.lru_cache import LockedLRU
-from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
+from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container
 from lib.infra.subprocess_deadline import (
     DEFAULT_TERMINATE_GRACE_SECONDS,
     Spawner,
@@ -89,11 +89,6 @@ _MEDIA_PROBE_CACHE_SLOT = "media_probe_cache"
 def get_media_probe_cache() -> MediaProbeCache:
     """Return the active :class:`MediaProbeCache` container."""
     return get_runtime_container(_MEDIA_PROBE_CACHE_SLOT, MediaProbeCache)
-
-
-def set_media_probe_cache(cache: MediaProbeCache) -> MediaProbeCache:
-    """Install *cache* as the active media-probe cache and return the previous one."""
-    return set_runtime_container(_MEDIA_PROBE_CACHE_SLOT, cache, MediaProbeCache)
 
 
 @contextlib.contextmanager

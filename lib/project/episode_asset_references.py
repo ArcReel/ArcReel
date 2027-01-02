@@ -122,11 +122,6 @@ class EpisodeAssetReferenceIndex:
         return referenced
 
 
-def build_episode_asset_reference_index(project: Mapping[str, Any]) -> EpisodeAssetReferenceIndex:
-    """为同一项目构建一次引用解析索引，供多集聚合重复复用。"""
-    return EpisodeAssetReferenceIndex(project)
-
-
 def episode_asset_shot_ids(
     project: Mapping[str, Any],
     script: Mapping[str, Any] | None,
@@ -174,6 +169,5 @@ def episode_asset_shot_ids(
 __all__ = [
     "EpisodeAssetReferenceIndex",
     "ReferencedAsset",
-    "build_episode_asset_reference_index",
     "episode_asset_shot_ids",
 ]

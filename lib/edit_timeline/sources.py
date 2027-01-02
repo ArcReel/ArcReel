@@ -111,7 +111,7 @@ def load_episode_script_units(projects: ProjectManager, project_name: str, episo
     project = projects.load_project(project_name)
     script_file = _episode_script_file(project, episode)
     try:
-        script = projects.load_script_readonly(project_name, script_file)
+        script = projects.load_script(project_name, script_file)
         items, id_field, kind = resolve_items(script)
     except FileNotFoundError as exc:
         raise EditTimelineError("episode_not_found", f"集（id={episode}）的脚本不存在", episode=episode) from exc

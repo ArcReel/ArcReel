@@ -63,7 +63,7 @@ def resolve_items(script: dict[str, Any], *, kind: str | None = None) -> tuple[l
     return raw_items, id_field, kind
 
 
-def _find_index(items: list[Any], id_field: str, item_id: str) -> int:
+def find_item_index(items: list[Any], id_field: str, item_id: str) -> int:
     for idx, item in enumerate(items):
         if isinstance(item, dict) and str(item.get(id_field)) == str(item_id):
             return idx
@@ -112,7 +112,7 @@ def _get_nested(obj: dict[str, Any], field_path: str) -> Any:
 
 def patch_field(script: dict[str, Any], item_id: str, field_path: str, value: Any) -> dict[str, Any]:
     items, id_field, _ = resolve_items(script)
-    idx = _find_index(items, id_field, item_id)
+    idx = find_item_index(items, id_field, item_id)
     _set_nested(items[idx], field_path, value)
     return script
 
@@ -125,7 +125,7 @@ def replace_in_field(
     new_text: str,
 ) -> dict[str, Any]:
     items, id_field, _ = resolve_items(script)
-    idx = _find_index(items, id_field, item_id)
+    idx = find_item_index(items, id_field, item_id)
     item = items[idx]
     current = _get_nested(item, field_path)
     if not isinstance(current, str):
@@ -168,25 +168,6 @@ def new_item_id(script: dict[str, Any], *, floor: int = 0) -> str:
     return new_item_ids(script, 1, floor=floor)[0]
 
 
-def remove_segment(script: dict[str, Any], item_id: str) -> dict[str, Any]:
-    """按 id 删除一个分镜。被删分镜的资产随之消失；不改动其余分镜的 id。"""
-    items, id_field, _ = resolve_items(script)
-    idx = _find_index(items, id_field, item_id)
-    items.pop(idx)
-    return script
-
-
-def move_segment(script: dict[str, Any], item_id: str, after_id: str | None) -> dict[str, Any]:
-    """把 ``item_id`` 移到 ``after_id`` 之后；``after_id`` 为 ``None`` 时移到最前。条目内容与产物不变。"""
-    if after_id == item_id:
-        raise ScriptEditError(f"id={item_id!r} 不能移到自己之后")
-    items, id_field, _ = resolve_items(script)
-    source = _find_index(items, id_field, item_id)
-    anchor = -1 if after_id is None else _find_index(items, id_field, after_id)
-    items.insert(anchor if source < anchor else anchor + 1, items.pop(source))
-    return script
-
-
 def split_segment(
     script: dict[str, Any], item_id: str, parts: list[dict[str, Any]], *, floor: int = 0
 ) -> dict[str, Any]:
@@ -202,7 +183,7 @@ def split_segment(
     if len(parts) < 2:
         raise ScriptEditError("split 至少需要 2 个部分")
     items, id_field, _ = resolve_items(script)
-    idx = _find_index(items, id_field, item_id)
+    idx = find_item_index(items, id_field, item_id)
     anchor_assets = items[idx].get("generated_assets")
     anchor_end_frame = items[idx].get("end_frame_image")
 

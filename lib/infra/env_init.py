@@ -84,7 +84,7 @@ class EnvFileState:
         )
 
 
-from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
+from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container
 
 _ENV_FILE_STATE_SLOT = "env_file_state"
 
@@ -92,11 +92,6 @@ _ENV_FILE_STATE_SLOT = "env_file_state"
 def get_env_file_state() -> EnvFileState:
     """Return the active :class:`EnvFileState` container."""
     return get_runtime_container(_ENV_FILE_STATE_SLOT, EnvFileState)
-
-
-def set_env_file_state(state: EnvFileState) -> EnvFileState:
-    """Install *state* as the active `.env` state owner and return the previous one."""
-    return set_runtime_container(_ENV_FILE_STATE_SLOT, state, EnvFileState)
 
 
 @contextlib.contextmanager

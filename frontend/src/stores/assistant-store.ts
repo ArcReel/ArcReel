@@ -103,7 +103,6 @@ interface AssistantState {
   setEntries: (entries: TimelineEntry[]) => void;
   appendEntry: (entry: TimelineEntry) => void;
   setDraftSnapshot: (draft: DraftState | null, rev: number) => void;
-  applyDelta: (payload: DraftDeltaPayload) => void;
   applyDeltas: (payloads: DraftDeltaPayload[]) => void;
   clearDraft: () => void;
   resetTimeline: () => void;
@@ -138,7 +137,6 @@ interface AssistantState {
   setRespondingApprovalId: (id: string | null) => void;
   setSkills: (skills: SkillInfo[]) => void;
   setIsDraftSession: (draft: boolean) => void;
-  notifySessionResumed: (projectName: string, sessionId: string) => void;
   requestSessionResync: (projectName: string, refreshList?: boolean) => void;
   /** 项目事件流报来的会话状态；不认识的会话（别的窗口新建）改为重新拉取列表。 */
   applySessionActivity: (payload: AssistantSessionActivityPayload) => void;
@@ -273,9 +271,6 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
         draftRev: rev,
         draftTurn: buildDraftTurn(mirror, isDraftReplaced(mirror, committedFor(get().entries))),
       });
-    },
-    applyDelta: (payload) => {
-      get().applyDeltas([payload]);
     },
     applyDeltas: (payloads) => {
       if (payloads.length === 0) return;
@@ -443,8 +438,6 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     setRespondingApprovalId: (respondingApprovalId) => set({ respondingApprovalId }),
     setSkills: (skills) => set({ skills: skills.filter((skill) => skill.user_invocable !== false) }),
     setIsDraftSession: (draft) => set({ isDraftSession: draft }),
-    notifySessionResumed: (projectName, sessionId) =>
-      set((s) => ({ sessionResumeSignals: [...s.sessionResumeSignals, { kind: "resumed", projectName, sessionId }] })),
     requestSessionResync: (projectName, refreshList = true) =>
       set((s) => ({ sessionResumeSignals: [...s.sessionResumeSignals, { kind: "resync", projectName, refreshList }] })),
     applySessionActivity: (activity) => {

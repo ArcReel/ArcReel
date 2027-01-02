@@ -128,7 +128,7 @@ class DriverDelegatedSessionRunner:
         )
 
         handle = await driver.open_session(engine_spec)
-        normalizer = SdkMessageNormalizer(capture_failures=True)
+        normalizer = SdkMessageNormalizer()
         usage_meter = TurnUsageMeter(resumed=False)
         result_model_usage: object = None
         final_texts: list[str] = []

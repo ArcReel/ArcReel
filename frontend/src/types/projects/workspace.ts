@@ -93,13 +93,6 @@ export interface WorkspaceNotification {
   target?: FocusTarget | null;
 }
 
-export interface WorkspaceNotificationInput {
-  text: string;
-  tone?: WorkspaceNotification["tone"];
-  target?: WorkspaceNotification["target"];
-  read?: boolean;
-}
-
 export interface PendingItem {
   stage: "script" | "assets" | "shots" | "edit";
   shot_number: string | null;

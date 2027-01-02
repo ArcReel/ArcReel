@@ -72,11 +72,6 @@ def _video_fit(snapshot: CapabilitySnapshot | None) -> BucketFit:
     )
 
 
-def builtin_model_buckets(provider_id: str, model_id: str, model_info: CatalogModel) -> frozenset[GenerationTypeBucket]:
-    """内置模型具备的任务类型桶；文本 / 音频模型恒为空集。"""
-    return builtin_model_bucket_fit(provider_id, model_id, model_info).buckets
-
-
 def builtin_model_bucket_fit(provider_id: str, model_id: str, model_info: CatalogModel) -> BucketFit:
     """内置模型对各任务类型桶的判定，连同不进桶的原因。"""
     if model_info.media_type == "image":

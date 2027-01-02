@@ -1,4 +1,4 @@
-"""GeminiImageBackend — 从 GeminiClient 提取的图片生成逻辑。"""
+"""GeminiImageBackend — Gemini 图片生成后端。"""
 
 import asyncio
 import logging
@@ -95,7 +95,6 @@ class GeminiImageBackend(StaticImageBackend):
         return GeminiImageBackend._usage(facts.image_size)
 
     async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
-        """异步生成图片。"""
         contents = await asyncio.to_thread(self._reference_parts, request)
         contents.append(request.prompt)
 
@@ -149,7 +148,6 @@ class GeminiImageBackend(StaticImageBackend):
 
     @staticmethod
     def _process_image_response(response, output_path: Path, model: str) -> Image.Image:
-        """解析图片生成响应并保存到文件。"""
         for part in response.parts or []:
             if part.inline_data is not None:
                 image = part.as_image()

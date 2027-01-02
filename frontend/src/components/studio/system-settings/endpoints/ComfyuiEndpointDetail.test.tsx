@@ -12,6 +12,11 @@ import type {
   ComfyuiKeyInference,
   CustomEndpointInfo,
 } from "@/types";
+import {
+  makeComfyuiCandidate,
+  makeComfyuiDefinition,
+  makeComfyuiInference,
+} from "./comfyui-test-fixtures";
 import { ComfyuiEndpointDetail, type ComfyuiEndpointDetailProps } from "./ComfyuiEndpointDetail";
 
 const WORKFLOW: Record<string, unknown> = {
@@ -25,48 +30,21 @@ const PROMPT: ComfyuiBindingTarget = { node: "6", input: "text", class_type: "CL
 const NEGATIVE: ComfyuiBindingTarget = { node: "7", input: "text", class_type: "CLIPTextEncode", title: "Negative" };
 const OUTPUT: ComfyuiBindingTarget = { node: "61", class_type: "SaveVideo" };
 
-function candidate(
-  target: ComfyuiBindingTarget,
-  overrides?: Partial<ComfyuiBindingCandidate>,
-): ComfyuiBindingCandidate {
-  return {
-    target,
+const candidate = (target: ComfyuiBindingTarget, overrides?: Partial<ComfyuiBindingCandidate>) =>
+  makeComfyuiCandidate(target, {
     score: 229,
     signals: [{ signal: "alias_only", weight: 32, message: "字段名与这项语义的常见写法一致" }],
-    selected: false,
-    origin: "inferred",
-    depth: null,
     ...overrides,
-  };
-}
+  });
 
 function picked(target: ComfyuiBindingTarget, overrides?: Partial<ComfyuiBindingCandidate>): ComfyuiKeyInference {
   return { state: "auto_selected", candidates: [candidate(target, { selected: true, ...overrides })], notes: [] };
 }
 
-function inference(overrides?: Partial<ComfyuiInferResponse>): ComfyuiInferResponse {
-  return {
-    media_type: "video",
-    savable: true,
-    bindings: { prompt: picked(PROMPT), output: picked(OUTPUT) },
-    notes: [],
-    import_shape: "comfyui_api_workflow",
-    wrapped_definition: null,
-    ...overrides,
-  };
-}
+const inference = (overrides?: Partial<ComfyuiInferResponse>) =>
+  makeComfyuiInference({ savable: true, bindings: { prompt: picked(PROMPT), output: picked(OUTPUT) }, ...overrides });
 
-function definition(overrides?: Partial<ComfyuiEndpointDefinition>): ComfyuiEndpointDefinition {
-  return {
-    kind: "comfyui",
-    schema_version: "1.0.0",
-    meta: { name: "Wan 2.2 i2v", author: "unknown", version: "1.0.0" },
-    media_type: "video",
-    workflow: WORKFLOW,
-    bindings: {},
-    ...overrides,
-  };
-}
+const definition = (overrides?: Partial<ComfyuiEndpointDefinition>) => makeComfyuiDefinition(WORKFLOW, overrides);
 
 function savedRecord(defn: ComfyuiEndpointDefinition): CustomEndpointInfo {
   return {

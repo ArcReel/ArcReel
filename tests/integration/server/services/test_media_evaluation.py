@@ -28,8 +28,8 @@ from server.services.media_evaluation.coordinator import PostGenerationCoordinat
 from server.services.media_evaluation.post_generation import (
     EvaluationGrounding,
     SavedMedia,
-    best_candidate,
     evaluate_media,
+    rank_candidates,
     select_candidate,
 )
 from server.services.media_evaluation.rubrics import evaluation_record, evaluation_request
@@ -46,6 +46,11 @@ def response(integrity: float = 4, fulfillment: float | None = 4):
     if fulfillment is not None:
         answers["fulfillment"] = ScoreAnswer(fulfillment, 0.54)
     return DecisionResponse(answers, DecisionUsage())
+
+
+def best_candidate(tasks: list[Task], history: dict) -> int | None:
+    ranking = rank_candidates(tasks, history)
+    return ranking.winner if ranking else None
 
 
 @pytest.mark.parametrize(

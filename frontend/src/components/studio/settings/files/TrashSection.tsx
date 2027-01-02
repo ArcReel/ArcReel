@@ -6,18 +6,8 @@ import { Download, Loader2, RotateCcw, Trash2 } from "lucide-react";
 
 import { API } from "@/api";
 import { reportNonAbortError } from "@/utils/async";
+import { ConfirmDeleteDialog, useRetainedValue } from "@/components/shared/ConfirmDeleteDialog";
 import { TruncatedText } from "@/components/shared/TruncatedText";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogBody,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { useAppStore } from "@/stores/app-store";
@@ -188,6 +178,7 @@ export function TrashSection({ projectName, refreshKey }: { projectName: string;
   const [state, setState] = useState<ListingState>({ status: "loading" });
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(new Set());
   const [purge, setPurge] = useState<PurgeRequest | null>(null);
+  const shownPurge = useRetainedValue(purge);
 
   const controllerRef = useRef<AbortController | null>(null);
   const load = useCallback(() => {
@@ -351,12 +342,21 @@ export function TrashSection({ projectName, refreshKey }: { projectName: string;
           })}
         </ul>
       )}
-      <PurgeConfirmDialog
-        request={purge}
-        onSucceeded={(request) => dropRecords(request.recordId ? (item) => item.id !== request.recordId : () => false)}
-        blocked={purge !== null && (purge.recordId ? busyIds.has(purge.recordId) : busyIds.size > 0)}
+      <ConfirmDeleteDialog
+        open={purge !== null}
+        title={shownPurge?.title ?? ""}
+        description={shownPurge?.description ?? ""}
+        confirmLabel={shownPurge?.confirmLabel}
+        confirmDisabled={purge !== null && (purge.recordId ? busyIds.has(purge.recordId) : busyIds.size > 0)}
+        formatError={(err) => t("trash_action_failed", { message: errMsg(err) })}
         onClose={() => setPurge(null)}
-        onDone={afterChange}
+        onConfirm={async () => {
+          if (!shownPurge) return;
+          await shownPurge.run();
+          dropRecords(shownPurge.recordId ? (item) => item.id !== shownPurge.recordId : () => false);
+          afterChange();
+          setPurge(null);
+        }}
       />
     </div>
   );
@@ -403,76 +403,5 @@ function DownloadOnlyFiles({ projectName, record }: { projectName: string; recor
         ))}
       </ul>
     </div>
-  );
-}
-
-function PurgeConfirmDialog({
-  request,
-  blocked,
-  onSucceeded,
-  onClose,
-  onDone,
-}: {
-  request: PurgeRequest | null;
-  blocked: boolean;
-  onSucceeded: (request: PurgeRequest) => void;
-  onClose: () => void;
-  onDone: () => void;
-}) {
-  const { t } = useTranslation("dashboard");
-  const [running, setRunning] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [shown, setShown] = useState(request);
-  if (request !== null && request !== shown) {
-    setShown(request);
-    setError(null);
-  }
-
-  const confirm = async () => {
-    if (!shown || running || blocked) return;
-    setRunning(true);
-    setError(null);
-    try {
-      await shown.run();
-      onSucceeded(shown);
-      onDone();
-      onClose();
-    } catch (err) {
-      setError(t("trash_action_failed", { message: errMsg(err) }));
-    } finally {
-      setRunning(false);
-    }
-  };
-
-  return (
-    <AlertDialog
-      open={request !== null}
-      onOpenChange={(next) => {
-        if (!next && !running) onClose();
-      }}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{shown?.title}</AlertDialogTitle>
-        </AlertDialogHeader>
-        <AlertDialogBody>
-          <div className="flex flex-col gap-3">
-            <AlertDialogDescription>{shown?.description}</AlertDialogDescription>
-            {error && (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
-              </p>
-            )}
-          </div>
-        </AlertDialogBody>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={running}>{t("common:cancel")}</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" disabled={running || blocked} onClick={() => void confirm()}>
-            {running && <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />}
-            {shown?.confirmLabel}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }

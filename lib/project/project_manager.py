@@ -1,7 +1,6 @@
 """项目文件管理器门面：组合目录/锁存储、剧本账本、资产操作与 Agent Profile 同步。"""
 
 import os
-import shutil
 from pathlib import Path
 
 import portalocker
@@ -59,5 +58,4 @@ __all__ = [
     "project_names_lock",
     "resolve_episode_script_binding",
     "set_project_manager_store",
-    "shutil",
 ]

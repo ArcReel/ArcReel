@@ -1,23 +1,16 @@
 """Real-SQLite integration tests for POST/GET/DELETE /api/v1/api-keys."""
 
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from server.http import auth
-from server.http.auth import CurrentUserInfo, get_current_user
-from server.http.error_handlers import register_error_handlers
 from server.routers.system import api_keys
-from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import bind_session_factory
+from tests.integration.server.routers.router_app_support import build_router_client
 
 
 def _client(db_factory, monkeypatch) -> TestClient:
     bind_session_factory(monkeypatch, db_factory)
-    app = FastAPI()
-    register_error_handlers(app)
-    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-    app.include_router(api_keys.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return TestClient(app)
+    return build_router_client(api_keys.router)
 
 
 def test_api_keys_lifecycle_duplicate_and_cache_invalidation(db_factory, monkeypatch):

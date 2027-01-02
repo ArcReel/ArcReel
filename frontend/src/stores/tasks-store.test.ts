@@ -1,7 +1,5 @@
 import { makeTask } from "@/test/factories";
-import { seedTaskState } from "@/test/task-state";
 import { beforeEach, describe, it, expect, vi } from "vitest";
-import { act, renderHook } from "@testing-library/react";
 import { API } from "@/api";
 import { createDeferred } from "@/test/deferred";
 import {
@@ -12,7 +10,6 @@ import {
   selectNeedsFastPolling,
   selectRecentTasks,
   taskResourceKind,
-  useTaskRowsByIds,
   useTasksStore,
 } from "./tasks-store";
 import type { TaskItem, TaskStatus } from "@/types";
@@ -418,39 +415,9 @@ describe("active snapshot reconciliation", () => {
   });
 });
 
-describe("useTaskRowsByIds", () => {
+describe("refreshTasks snapshot stability", () => {
   beforeEach(() => {
     useTasksStore.setState(useTasksStore.getInitialState(), true);
-  });
-
-  it("任务字段变化时向订阅方推送新读数", () => {
-    const ids = ["t-1"];
-    const { result } = renderHook(() => useTaskRowsByIds(ids));
-
-    act(() => {
-      seedTaskState({ tasks: [makeTask({ task_id: "t-1", status: "running" })] });
-    });
-    expect(result.current.get("t-1")?.status).toBe("running");
-
-    act(() => {
-      seedTaskState({ tasks: [makeTask({ task_id: "t-1", status: "succeeded" })] });
-    });
-    expect(result.current.get("t-1")?.status).toBe("succeeded");
-  });
-
-  it("无关任务变化时不产生新的读数对象", () => {
-    const watched = makeTask({ task_id: "t-1" });
-    seedTaskState({ tasks: [watched, makeTask({ task_id: "t-2" })] });
-    const ids = ["t-1"];
-    const { result } = renderHook(() => useTaskRowsByIds(ids));
-    const first = result.current;
-
-    act(() => {
-      seedTaskState({
-        tasks: [watched, makeTask({ task_id: "t-2", status: "succeeded" })],
-      });
-    });
-    expect(result.current).toBe(first);
   });
 
   it("相同轮询快照保留全部任务对象与集合引用，不触发任何订阅通知", async () => {

@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -24,7 +23,6 @@ from lib.artifacts.version_manager import VersionManager
 from lib.asset_library import ingest
 from lib.asset_library.ingest import run_once as run_ingest_once
 from lib.config.repository import SystemSettingRepository
-from lib.db import get_async_session
 from lib.db.base import utc_now
 from lib.db.models.asset import Asset, AssetDerivative
 from lib.db.models.asset_library import AssetLibraryAccount, ProviderAssetLink
@@ -57,16 +55,14 @@ from lib.object_storage.relay import sweep_relay_objects
 from lib.project import deleted_projects
 from lib.project import project_trash as project_trash_store
 from lib.project.project_manager import ProjectManager
-from server.http.auth import CurrentUserInfo, get_current_user
-from server.http.error_handlers import register_error_handlers
 from server.routers.assets import assets, characters, derivative_uploads
 from server.routers.generation import shot_uploads
 from server.routers.projects import file_view, files, project_trash, versions
 from server.routers.system import object_storage
 from server.services.project import project_retirement
-from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.integration.s3_support import MemoryS3, use_memory_s3
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
+from tests.integration.server.routers.router_app_support import router_test_client
 from tests.integration.server.routers.storage_support import storage_projects
 
 OLD_BUCKET = "old-formal-bucket"
@@ -101,15 +97,7 @@ convergence_pm = pytest.fixture(storage_projects)
 
 @pytest.fixture
 def convergence_api(bound_db_factory, convergence_pm) -> Generator[TestClient]:
-    app = FastAPI()
-
-    async def _session():
-        async with bound_db_factory() as session:
-            yield session
-
-    app.dependency_overrides[get_async_session] = _session
-    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-    for router in (
+    with router_test_client(
         files.router,
         versions.router,
         object_storage.router,
@@ -119,11 +107,9 @@ def convergence_api(bound_db_factory, convergence_pm) -> Generator[TestClient]:
         assets.router,
         shot_uploads.router,
         derivative_uploads.router,
-    ):
-        app.include_router(router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    app.include_router(files.public_router, prefix="/api/v1")
-    register_error_handlers(app)
-    with TestClient(app) as client:
+        session_factory=bound_db_factory,
+        public_routers=(files.public_router,),
+    ) as client:
         yield client
 
 
@@ -1450,20 +1436,25 @@ async def test_plan_rechecks_connection_after_holder_scan(
 
 
 async def test_owned_material_relocation_preserves_active_trashed_and_global_copies(
-    convergence_api, bound_db_factory, convergence_pm, s3
+    convergence_api, bound_db_factory, convergence_pm, s3, tmp_path
 ):
+    from lib.infra.async_thread import run_sync_transaction
+    from lib.material.formal_objects import reconcile_and_collect
     from lib.material.global_materials import (
         adopt_global_to_project,
-        create_global_material_from_bytes,
+        create_global_material_from_file,
         get_global_material,
     )
-    from lib.material.materials import delete_project_material, get_project_material, restore_project_material
+    from lib.material.materials import delete_project_material, get_project_material
+    from lib.project import project_trash
 
     pm = convergence_pm
     conn_id = await _enable_remote(bound_db_factory)
     root = pm.get_project_path("demo")
     content = solid_png_bytes((30, 70, 100))
-    item = await create_global_material_from_bytes(pm.data_root, content, "frame.png")
+    frame_file = tmp_path / "frame.png"
+    frame_file.write_bytes(content)
+    item = await create_global_material_from_file(pm.data_root, frame_file, name="frame")
     active = await adopt_global_to_project(pm.data_root, root, item.id)
     archived = await adopt_global_to_project(pm.data_root, root, item.id)
     record = await delete_project_material(root, archived.id)
@@ -1476,7 +1467,8 @@ async def test_owned_material_relocation_preserves_active_trashed_and_global_cop
     assert response.json()["status"] == "completed"
     assert (await get_global_material(item.id)).storage is None
     assert (pm.data_root / item.relative_path).read_bytes() == content
-    await restore_project_material(root, record.id)
+    await run_sync_transaction(project_trash.restore, root, record.id)
+    await reconcile_and_collect(root.name, root)
     for copy in (active, archived):
         assert get_project_material(root, copy.id).storage is None
         assert (root / copy.relative_path).read_bytes() == content

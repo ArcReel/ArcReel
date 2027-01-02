@@ -3,7 +3,7 @@ import { AudioLines, ListChecks, FileText, Image, Video } from "lucide-react";
 import type { TFunction } from "i18next";
 
 import type { CallType, EpisodeItemRef, UsageRecordStatus, UsageSummary } from "@/types";
-import { parseIsoTimestamp } from "@/utils/date-format";
+import { formatDate, parseIsoTimestamp } from "@/utils/date-format";
 import { itemIdWithinEpisode } from "@/utils/episode-display";
 import { episodeItemKind, isPositionedItemId, type EpisodeItemKind } from "@/utils/episode-item";
 import { formatElapsedMs } from "@/utils/tasks/task-elapsed";
@@ -213,8 +213,6 @@ export function formatTokenAmount(value: number, language: string, t: TFunction)
   return t("usage_tokens_amount", { value: formatter.format(value) });
 }
 
-const dayFormatters = new Map<string, Intl.DateTimeFormat>();
-
 export function formatCalendarDay(
   day: string,
   language: string,
@@ -222,14 +220,7 @@ export function formatCalendarDay(
 ): string {
   const [year, month, date] = day.split("-").map(Number);
   if (!year || !month || !date) return day;
-  const locale = intlLocale(language);
-  const cacheKey = `${locale}|${JSON.stringify(options)}`;
-  let formatter = dayFormatters.get(cacheKey);
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat(locale, options);
-    dayFormatters.set(cacheKey, formatter);
-  }
-  return formatter.format(new Date(year, month - 1, date));
+  return formatDate(new Date(year, month - 1, date), intlLocale(language), options, day);
 }
 
 const DELETED_PROJECT = /^(.+)#deleted-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/;

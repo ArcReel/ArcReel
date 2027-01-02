@@ -13,7 +13,6 @@ from lib.episode.episode_management import EpisodeManagementError, create_episod
 from lib.project.project_manager import ProjectManager
 from lib.project.project_trash import restore
 from lib.project.revision_store import RevisionStore
-from lib.script.script_editor import move_segment, remove_segment
 from tests.invariant_profiles import is_nightly_profile, state_machine_settings
 
 pytestmark = pytest.mark.invariant
@@ -118,7 +117,7 @@ class EpisodeHistory(RuleBasedStateMachine):
     def remove_last_item(self):
         episode = self.order[-1]
         with self.pm.locked_script("demo", f"episode_{episode}.json") as script:
-            remove_segment(script, self.items[episode][-1])
+            script["segments"].pop()
         self.items[episode].pop()
 
     @precondition(lambda self: bool(self.order) and len(self.items[self.order[-1]]) >= 2)
@@ -127,7 +126,7 @@ class EpisodeHistory(RuleBasedStateMachine):
         episode = self.order[-1]
         items = self.items[episode]
         with self.pm.locked_script("demo", f"episode_{episode}.json") as script:
-            move_segment(script, items[-1], after_id=None)
+            script["segments"].insert(0, script["segments"].pop())
         items.insert(0, items.pop())
 
     @invariant()

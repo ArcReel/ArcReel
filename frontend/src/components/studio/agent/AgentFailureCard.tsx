@@ -9,7 +9,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { useAssistantStore } from "@/stores/assistant-store";
 import { useHarnessStatusStore, useHarnessUpdateForEngine } from "@/stores/harness-status-store";
 import type { FailureObservation } from "@/types";
-import { copyText } from "@/utils/clipboard";
+import { useCopyFeedback } from "@/hooks/useCopyFeedback";
 
 const CONCLUSION_KEYS: Record<FailureObservation["phase"], ReadonlySet<string>> = {
   turn: new Set([
@@ -57,7 +57,7 @@ interface AgentFailureCardProps {
 export function AgentFailureCard({ failure, engineKind, announce = false, onRetry }: Readonly<AgentFailureCardProps>) {
   const { t } = useTranslation("dashboard");
   const [open, setOpen] = useState(false);
-  const [copyStatus, setCopyStatus] = useState<keyof typeof COPY_LABEL>("idle");
+  const { status: copyStatus, copy: copyRaw } = useCopyFeedback({ resetMs: COPY_RESET_MS, resetFailed: true });
   const titleId = useId();
   const startup = failure.phase === "startup";
   const key = failureConclusionKey(failure);
@@ -71,15 +71,7 @@ export function AgentFailureCard({ failure, engineKind, announce = false, onRetr
   const status = failure.summary.status;
   const raw = JSON.stringify(failure, null, 2);
 
-  useEffect(() => {
-    if (copyStatus === "idle") return;
-    const timer = window.setTimeout(() => setCopyStatus("idle"), COPY_RESET_MS);
-    return () => window.clearTimeout(timer);
-  }, [copyStatus]);
-
-  const copy = () => {
-    void copyText(raw).then(() => setCopyStatus("copied"), () => setCopyStatus("failed"));
-  };
+  const copy = () => copyRaw(raw);
 
   const Icon = startup ? Unplug : TriangleAlert;
 

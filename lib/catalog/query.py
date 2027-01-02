@@ -9,7 +9,7 @@
 （``lib.catalog.official_sync``）中较新的一份，用户修改的条目副本整条替换官方条目。
 价格是条目的价目表，见 :func:`provider_model_price`。
 生命周期（可用、即将下线、已下线）按当天日期计算（:func:`lib.catalog.lifecycle.entry_lifecycle`），排序缓存按 UTC 日期更新：已下线的模型仍在
-清单里（:func:`list_models` 标 ``hidden``），但不作默认模型（:func:`default_model`），也不能调用（:func:`require_callable`）。
+清单里（:func:`list_models` 标 ``hidden``），但不作默认模型（:func:`default_model`），也不能调用（:func:`callable_model_view`）。
 应用版本低于最低应用版本的官方收录模型不进清单，只经 :func:`version_gated_models` 供设置页列出（ADR 0013）。
 供应商模型一级的查询返回目录自己的值对象（:class:`CatalogModel`、:class:`CatalogSearchHit`）；按名字对应条目的
 :func:`find_entry` 返回 ``arcreel_catalog_core`` 的 ``CatalogEntry``，调用方要的正是条目本身的键、事实与价目表。
@@ -218,7 +218,7 @@ def _cached_pure_index(data: CatalogData, current_version: str) -> dict[str, _Pr
     return built
 
 
-from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
+from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container
 
 _CATALOG_RUNTIME_SLOT = "catalog"
 
@@ -226,11 +226,6 @@ _CATALOG_RUNTIME_SLOT = "catalog"
 def get_catalog_runtime() -> CatalogRuntime:
     """Return the active :class:`CatalogRuntime` container."""
     return get_runtime_container(_CATALOG_RUNTIME_SLOT, CatalogRuntime)
-
-
-def set_catalog_runtime(runtime: CatalogRuntime) -> CatalogRuntime:
-    """Install *runtime* as the active catalog runtime and return the previous one."""
-    return set_runtime_container(_CATALOG_RUNTIME_SLOT, runtime, CatalogRuntime)
 
 
 @contextlib.contextmanager
@@ -786,22 +781,11 @@ def _discontinued_error(provider_id: str, model_id: str, media_type: str, state:
     )
 
 
-def require_callable(provider_id: str, model_id: str, media_type: str) -> CatalogModel:
-    """调用内置供应商模型前的检查：在该供应商这一媒体类型的清单里、且没有下线，返回它的目录信息。
-
-    已下线时抛 :class:`ModelDiscontinuedError`，带下线日期与后继。不在清单里时，按名字对应到本地保留的条目
-    （官方数据删除条目后本地仍保留最后一个版本），条目已下线的同样抛 :class:`ModelDiscontinuedError`；
-    其余抛 :class:`ModelNotInCatalogError`，由用户重新选择，不回落到别的模型。
-    """
-    reject_discontinued(provider_id, model_id, media_type)
-    return require_listed(provider_id, model_id, media_type)
-
-
 def require_listed(provider_id: str, model_id: str, media_type: str) -> CatalogModel:
     """内置供应商模型在该供应商这一媒体类型的清单里时返回它的目录信息，否则抛 :class:`ModelNotInCatalogError`；不看生命周期。
 
     供续跑已提交给厂商的任务使用：只轮询厂商侧已存在的任务、不发起新调用，模型已下线也照常取回结果。新调用一律经
-    :func:`require_callable`。
+    :func:`callable_model_view`。
     """
     indexed = _indexed_model(provider_id, model_id, media_type)
     if indexed is None:
@@ -813,7 +797,7 @@ def reject_discontinued(provider_id: str, model_id: str, media_type: str) -> Non
     """引用的内置供应商模型今天已下线时抛 :class:`ModelDiscontinuedError`；不检查它在不在清单里。
 
     清单里的模型看它所引的条目（用户添加的看条目绑定或名字对应），不在清单里的按名字对应本地保留的条目。
-    供复用 backend 实例的调用方在取缓存前使用；完整的调用检查见 :func:`require_callable`。
+    供复用 backend 实例的调用方在取缓存前使用；完整的调用检查见 :func:`callable_model_view`。
     """
     reject_discontinued_entry(provider_id, model_id, media_type, referenced_entry(provider_id, model_id, media_type))
 

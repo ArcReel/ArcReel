@@ -10,7 +10,6 @@ import logging
 import os
 import shutil
 import threading
-import uuid
 from pathlib import Path
 
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION, inspect_project_schema
@@ -21,21 +20,6 @@ _ROLLBACK_INFIX = ".v6-rollback-"
 _STAGING_INFIX = ".v6-"
 _SUFFIX_CHARS = "0123456789abcdef"
 _SUFFIX_LENGTH = 32
-
-
-def new_rollback_dir(project_dir: Path) -> Path:
-    """为一次交换生成唯一的 rollback 目录路径（不创建）。"""
-    return project_dir.parent / f".{project_dir.name}{_ROLLBACK_INFIX}{uuid.uuid4().hex}"
-
-
-def new_staging_dir(project_dir: Path) -> Path:
-    """创建并返回本次交换的 staging 目录。
-
-    名字与 rollback 目录同构（十六进制后缀），清理端才能按同一条约定反解出项目名。
-    ``mkdir`` 的独占语义顶替 ``tempfile.mkdtemp``：uuid 后缀已保证唯一，重名即异常。"""
-    staging = project_dir.parent / f".{project_dir.name}{_STAGING_INFIX}{uuid.uuid4().hex}"
-    staging.mkdir(mode=0o700)
-    return staging
 
 
 def _project_name_from_swap_dir(dir_name: str, infix: str) -> str | None:
@@ -136,8 +120,6 @@ def tree_size(root: Path) -> int:
 
 __all__ = [
     "cleanup_completed_swap_dirs",
-    "new_rollback_dir",
-    "new_staging_dir",
     "rollback_project_name",
     "staging_project_name",
     "tree_size",

@@ -16,7 +16,7 @@ from lib.mcp_registry.models import (
     partition_plain_and_secret_mapping,
     resolve_effective_mcp_servers,
 )
-from server.agent_runtime.process_env import build_sanitized_host_env, build_third_party_mcp_env
+from server.agent_runtime.process_env import build_sanitized_host_env
 
 
 def test_secret_store_roundtrip_and_tamper_rejection(tmp_path: Path) -> None:
@@ -115,24 +115,6 @@ def test_env_expansion_and_third_party_env_strictly_block_arcreel_and_media_secr
         "ANTHROPIC_API_KEY",
     ):
         assert forbidden not in base_env
-
-    mcp_env = build_third_party_mcp_env(
-        {
-            "ARCREEL_API_TOKEN": "should-never-pass",
-            "ARK_API_KEY": "should-never-pass",
-            "ANTHROPIC_API_KEY": "should-never-pass",
-            "GITHUB_PAT": "ghp_external_user_token",
-            "LOG_LEVEL": "info",
-        },
-        host_env=host_env,
-    )
-    assert "ARCREEL_API_TOKEN" not in mcp_env
-    assert "ARK_API_KEY" not in mcp_env
-    assert "ANTHROPIC_API_KEY" not in mcp_env
-    assert "AUTH_PASSWORD" not in mcp_env
-    assert "DATABASE_URL" not in mcp_env
-    assert mcp_env["GITHUB_PAT"] == "ghp_external_user_token"
-    assert mcp_env["LOG_LEVEL"] == "info"
 
 
 def test_partition_plain_and_secret_auto_moves_hardcoded_secrets_to_encrypted_bucket() -> None:
@@ -434,10 +416,9 @@ def test_stdio_target_controls_credential_inheritance(mode, command, args, inher
     assert effective.cwd == ("/base" if inherited else None)
 
 
-def test_third_party_mcp_omits_host_ssh_agent():
+def test_sanitized_host_env_preserves_ssh_agent():
     host = {"SSH_AUTH_SOCK": "/tmp/fixture-agent", "PATH": "/service"}
     assert build_sanitized_host_env(host)["SSH_AUTH_SOCK"] == host["SSH_AUTH_SOCK"]
-    assert build_third_party_mcp_env(host_env=host) == {"PATH": "/service"}
 
 
 @pytest.mark.parametrize(

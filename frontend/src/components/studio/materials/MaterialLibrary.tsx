@@ -240,7 +240,7 @@ export function MaterialLibrary({ projectName: project, leading }: { projectName
                       {project && button(t("mat_edit"), () => ask({ kind: "edit", item }))}
                       {project &&
                         !("id" in item) &&
-                        button(t("mat_save"), () => write(materialsApi.save(project, item)))}
+                        button(t("mat_save"), () => write(materialsApi.saveFromTarget(project, item)))}
                       {project && !("id" in item) && item.relative_path && (
                         <SaveToGlobal project={project} resource={item.resource_type} id={item.resource_id}
                           version={item.version} variant="popover" close={() => open("")} />

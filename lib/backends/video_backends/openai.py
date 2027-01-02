@@ -429,12 +429,9 @@ def _is_openai_not_found(exc: BaseException) -> bool:
     返回终态后直接转 ``ResumeExpiredError``，宽泛字串会把诸如 ``"file not found in storage"`` 等
     业务错误误判为幽灵任务。
     """
-    try:
-        from openai import NotFoundError
-    except ImportError:
-        NotFoundError = None
+    from openai import NotFoundError
 
-    if NotFoundError is not None and isinstance(exc, NotFoundError):
+    if isinstance(exc, NotFoundError):
         return True
     status_code = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
     return status_code == 404

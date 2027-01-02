@@ -1,13 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Router } from "wouter";
-import { memoryLocation } from "wouter/memory-location";
 
 import { API } from "@/api";
 import { ApiRequestError } from "@/api/errors";
-import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { createDeferred } from "@/test/deferred";
+import { renderGuarded } from "@/test/render-guarded";
 import type { ObjectStorageTestResult } from "@/types";
 
 
@@ -52,16 +50,7 @@ const ALL_PASSED_PROBE: ObjectStorageTestResult = {
   residual_object_key: null,
 };
 
-function renderGuarded() {
-  const location = memoryLocation({ path: "/", record: true });
-  render(
-    <Router hook={location.hook}>
-      <LeaveGuardProvider>
-        <MediaStorageSection />
-      </LeaveGuardProvider>
-    </Router>,
-  );
-}
+const renderGuardedSection = () => renderGuarded(<MediaStorageSection />);
 
 describe("MediaStorageSection", () => {
   beforeEach(() => {
@@ -169,7 +158,7 @@ describe("MediaStorageSection", () => {
 
   it("离开拦截的保存并离开遇到改桶清理时，先确认，不直接删除", async () => {
     const user = userEvent.setup();
-    const dialog = await openBucketChange(user, renderGuarded);
+    const dialog = await openBucketChange(user, renderGuardedSection);
 
     await user.click(within(dialog).getByRole("button", { name: "取消" }));
     await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "保存并离开" }));

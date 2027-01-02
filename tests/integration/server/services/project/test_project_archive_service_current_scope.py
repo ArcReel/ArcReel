@@ -47,7 +47,12 @@ def _project(pm: ProjectManager, *, with_product_sheet: bool = False) -> Path:
     pm.update_project("demo", lambda project: project.update(generation_mode="storyboard", grid_storyboard=True))
     pm.add_product("demo", _PRODUCT_ID, "白色马克杯")
     if with_product_sheet:
-        pm.update_product_sheet("demo", _PRODUCT_ID, resource_relative_path("products", _PRODUCT_ID))
+        pm.update_asset_entry(
+            "product",
+            "demo",
+            _PRODUCT_ID,
+            lambda entry: entry.__setitem__("product_sheet", resource_relative_path("products", _PRODUCT_ID)),
+        )
     pm.add_character("demo", "Hero", "少年")
 
     def _register(entry: dict) -> None:

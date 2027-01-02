@@ -18,7 +18,7 @@ from typing import Protocol
 from lib.backends.image_errors import ImageCapabilityError
 from lib.project.asset_types import asset_name_comparison_key
 from lib.references.subject_references import VIEW_LABELS
-from lib.script.reference_video.text_parser import render_mentions
+from lib.script.reference_video.text_parser import render_matched_mentions
 
 REFERENCE_IMAGES_KEY = "Reference_Images"
 
@@ -113,7 +113,6 @@ def render_reference_mentions(
 ) -> str:
     """把正文的 ``@[名称]`` 换成对应「图N」；对不上参考图的 mention 渲染为裸名。"""
     replacements = mention_replacements(references)
-    # Grid panels share one numbered list but may request different angles.
     if reference_views is not None:
         matched = set()
         for index, slot in enumerate(references):
@@ -127,7 +126,7 @@ def render_reference_mentions(
                 matched.add(name)
             elif kind == "sheet" and name not in matched:
                 replacements[name] = reference_image_label(index)
-    return render_mentions(text, lambda name: replacements.get(name, name))
+    return render_matched_mentions(text, lambda name: replacements.get(name, name))
 
 
 __all__ = [

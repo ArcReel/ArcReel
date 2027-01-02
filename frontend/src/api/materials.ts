@@ -59,7 +59,6 @@ export const materialsApi = {
   }) => post<MaterialRecord>(root(project) + "/save-to-global", source),
   saveFromTarget: (project: string, { resource_type, resource_id, version }: Pick<ProjectSourceItem, "resource_type" | "resource_id" | "version">) =>
     post<MaterialRecord>(root(project) + "/save-from-target", { resource_type, resource_id, version }),
-  save: (project: string, source: ProjectSourceItem): Promise<MaterialRecord> => materialsApi.saveFromTarget(project, source),
   adopt: (project: string, id: string) => post<MaterialRecord>(root(project) + "/adopt-global", { material_id: id }),
   promote: (project: string, id: string) => post<MaterialRecord>(root(project) + "/" + id + "/promote-global", {}),
   apply: (project: string, id: string, target: MaterialTarget) => post(root(project) + "/" + id + "/apply", target),

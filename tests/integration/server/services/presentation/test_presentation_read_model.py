@@ -14,22 +14,12 @@ from lib.artifacts.artifact_manifest import (
     ArtifactKey,
     ArtifactManifest,
     ProjectArtifactManifestAdapter,
-    compose_video_artifact_basis,
 )
 from lib.artifacts.version_manager import VersionManager
-from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts
-from lib.artifacts.visual_artifact_provenance import (
-    build_storyboard_video_artifact_visual_basis,
-    build_uploaded_video_basis,
-)
+from lib.artifacts.visual_artifact_provenance import build_uploaded_video_basis
 from lib.project.project_manager import ProjectManager
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.speech.narration_delivery import TtsSynthesisSettings, build_narration_audio_basis, canonical_narration_text
-from lib.speech.speech_artifact_provenance import (
-    build_video_duration_basis,
-    build_video_speech_basis,
-)
-from lib.speech.speech_composition import SpeechPreparation, admit_script_unit
 from server.services.presentation.presentation_bundle import PresentationBundleService
 from server.services.presentation.presentation_read_model import (
     PresentationReadModelService,
@@ -38,55 +28,12 @@ from server.services.presentation.presentation_read_model import (
 from tests.factories import make_test_video, make_test_video_with_audio_tail, run_bundled_ffmpeg, wav_bytes
 from tests.fakes import use_private_tempdir
 from tests.integration.project_samples import copy_projects
-from tests.integration.server.services.presentation.timeline_render_support import write_json
+from tests.integration.server.services.presentation.timeline_render_support import (
+    register_storyboard_video,
+    write_json,
+)
 
 type NarratorProject = tuple[ProjectManager, Path]
-
-
-def _register_narrator_video(project_path: Path, item: dict, *, request_digest: str) -> SpeechPreparation:
-    segment_id = item["segment_id"]
-    assets = item["generated_assets"]
-    preparation = admit_script_unit("segments", item).preparation
-    visual = build_storyboard_video_artifact_visual_basis(
-        resource_id=segment_id,
-        visual_prompt=item["video_prompt"],
-        storyboard_image=project_path / assets["storyboard_image"],
-        end_frame_image=None,
-        aspect_ratio="9:16",
-    )
-    speech = build_video_speech_basis(preparation)
-    duration = build_video_duration_basis(8)
-    currency = VideoArtifactCurrencyFacts(
-        episode=1,
-        request_duration_seconds=8,
-        visual_basis=visual,
-        speech_basis=speech,
-        duration_basis=duration,
-        video_basis=compose_video_artifact_basis(visual=visual, speech=speech, duration=duration),
-        voice_style_speakers=(),
-        duration_tiers=(4, 8, 12),
-        reference_image_limit=None,
-        parent_version=0,
-    )
-    VersionManager(project_path).add_version(
-        "videos",
-        segment_id,
-        "video",
-        source_file=project_path / assets["video_clip"],
-        execution_checkpoint_schema_version=3,
-        execution_script_file="episode_1.json",
-        execution_duration_seconds=8,
-        execution_request_digest=request_digest,
-        execution_provider_media=[],
-        execution_generate_audio=True,
-        artifact_video_currency=currency.to_dict(),
-    )
-    ArtifactManifest(ProjectArtifactManifestAdapter(project_path)).register(
-        ArtifactKey.episode_video(1, segment_id),
-        artifact_path=assets["video_clip"],
-        basis=currency.video_basis,
-    )
-    return preparation
 
 
 def _setup_narrator_project(
@@ -131,7 +78,9 @@ def _setup_narrator_project(
     audio = project_path / "audio" / "segment_E1S01.wav"
     audio.write_bytes(audio_bytes)
 
-    preparation = _register_narrator_video(project_path, item, request_digest="d" * 64)
+    preparation = register_storyboard_video(
+        project_path, item, duration_seconds=8, duration_tiers=(4, 8, 12), request_digest="d" * 64
+    )
     settings = TtsSynthesisSettings("openai", "tts-1", "alloy", 1.0)
     audio_basis = build_narration_audio_basis(preparation)
     VersionManager(project_path).add_version(
@@ -188,7 +137,9 @@ def _add_second_narrator_video(project_path: Path) -> None:
     video = project_path / "videos" / "scene_E1S02.mp4"
     video.write_bytes(b"provider-video-v2")
 
-    _register_narrator_video(project_path, second_item, request_digest="e" * 64)
+    register_storyboard_video(
+        project_path, second_item, duration_seconds=8, duration_tiers=(4, 8, 12), request_digest="e" * 64
+    )
 
 
 async def _narrator_duration(path: Path) -> float | None:

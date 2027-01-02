@@ -1,7 +1,7 @@
 """SlotTable 占用台账纯内存单测。
 
 容量无关、被动数据结构：register / promote / release / has_room / drain_finished /
-occupied_providers / active_task_ids / all_active_tasks。用 ``loop.create_future()`` 造 dummy 执行体。
+occupied_providers / all_active_tasks。用 ``loop.create_future()`` 造 dummy 执行体。
 """
 
 import asyncio

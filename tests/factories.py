@@ -2,6 +2,7 @@
 
 import functools
 import math
+import os
 import struct
 import subprocess
 import tempfile
@@ -10,12 +11,17 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from lib.db.repositories.display_names import build_display_names
 from lib.i18n.display_names import DisplayNames
 from lib.infra.ffmpeg import ffmpeg_executable
 from server.agent_runtime.models import SessionMeta
+
+if TYPE_CHECKING:
+    from arcreel_market_core.video_backend_contract import VideoGenerationRequest
+    from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts
+    from lib.backends.image_backends.base import ReferenceImage
 
 
 def make_translator(locale: str = "zh") -> Callable[..., str]:
@@ -448,10 +454,16 @@ def make_video_request_facts(**overrides: Any):
 
 def read_version_history(project_dir: Path) -> dict[str, Any]:
     """Read a project's version history snapshot via VersionManager."""
+    import json
+
     from lib.artifacts.version_manager import VersionManager
 
-    with VersionManager(project_dir).locked_history() as history:
-        return history
+    vm = VersionManager(project_dir)
+    if vm.sqlite.path.is_file():
+        return vm.sqlite.snapshot()
+    if not vm.versions_file.exists():
+        return {rt: {} for rt in vm.RESOURCE_TYPES}
+    return json.loads(vm.versions_file.read_text(encoding="utf-8"))
 
 
 def export_exchange_history(project_dir: Path) -> None:
@@ -610,3 +622,82 @@ def register_project_sources(
             register_whole_source_file(project, f"source/{filename}")
         episode_ids.extend(add_own_source_episode(project_dir, project, text, undo=undo) for text in own_episodes)
     return episode_ids
+
+
+def make_executable(path: Path, content: str = "#!/bin/sh\necho 1.0.0\n") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    if os.name != "nt":
+        path.chmod(0o755)
+    return path
+
+
+def make_reference_images(tmp_path: Path, count: int, *, start: int = 0) -> list[ReferenceImage]:
+    from lib.backends.image_backends.base import ReferenceImage
+
+    refs = []
+    for offset in range(count):
+        index = start + offset
+        path = tmp_path / f"ref-{index}.png"
+        path.write_bytes(image_bytes(index))
+        refs.append(ReferenceImage(path=str(path)))
+    return refs
+
+
+def make_video_request(tmp_path: Path, **overrides: Any) -> VideoGenerationRequest:
+    from arcreel_market_core.video_backend_contract import VideoGenerationRequest
+
+    values: dict[str, Any] = {
+        "prompt": "a cat walking",
+        "output_path": tmp_path / "out.mp4",
+        "duration_seconds": 5,
+        "aspect_ratio": "9:16",
+    }
+    values.update(overrides)
+    return VideoGenerationRequest(**values)
+
+
+def make_video_artifact_currency_facts(
+    label: str,
+    *,
+    episode: int = 1,
+    request_duration: int = 8,
+    duration_tiers: tuple[int, ...] = (4, 8),
+    parent_version: int = 0,
+) -> VideoArtifactCurrencyFacts:
+    from lib.artifacts.artifact_manifest import ArtifactBasis, compose_video_artifact_basis
+    from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts
+    from lib.speech.speech_artifact_provenance import build_video_duration_basis
+
+    visual = ArtifactBasis.build(
+        "artifact-visual/video-storyboard",
+        kind_version=1,
+        inputs={
+            "resource_id": label,
+            "visual_prompt": label,
+            "canvas": {"aspect_ratio": "9:16"},
+            "frames": [{"role": "storyboard", "sha256": "a" * 64}],
+        },
+    )
+    speech = ArtifactBasis.build("artifact-speech/video", kind_version=1, inputs={"mode": "silent"})
+    duration = build_video_duration_basis(request_duration)
+    return VideoArtifactCurrencyFacts(
+        episode=episode,
+        request_duration_seconds=request_duration,
+        visual_basis=visual,
+        speech_basis=speech,
+        duration_basis=duration,
+        video_basis=compose_video_artifact_basis(visual=visual, speech=speech, duration=duration),
+        voice_style_speakers=(),
+        duration_tiers=duration_tiers,
+        reference_image_limit=None,
+        parent_version=parent_version,
+    )
+
+
+def snapshot_tree(root: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file() or path.is_symlink()
+    }

@@ -252,7 +252,7 @@ def test_restore_rolls_back_media_pointer_metadata_and_holds_lock_on_manifest_fa
 
     def _concurrent_edit() -> None:
         edit_started.set()
-        pm.update_scene_asset("demo", "episode_1.json", "E1S01", "video_clip", "videos/concurrent.mp4")
+        pm.batch_update_scene_assets("demo", "episode_1.json", [("E1S01", "video_clip", "videos/concurrent.mp4")])
         edit_finished.set()
 
     with ThreadPoolExecutor(max_workers=2) as pool:

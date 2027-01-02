@@ -9,46 +9,16 @@ import { useHarnessStatusStore } from "@/stores/harness-status-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
 import { SystemSettingsLayout } from "@/components/studio/system-settings/SystemSettingsLayout";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
+import { makeProviderInfo, makeSystemConfigResponse } from "@/test/factories";
 import type { GetSystemConfigResponse, GetSystemVersionResponse, ProviderInfo } from "@/types";
 
 
-function makeConfigResponse(
-  overrides?: Partial<GetSystemConfigResponse["settings"]>,
-): GetSystemConfigResponse {
-  return {
-    settings: {
-      default_video_backend: "gemini/veo-3",
-      default_image_backend: "gemini/imagen-4",
-      video_generate_audio: true,
-      video_poll_timeout_seconds: 3600,
-      agent_configured: true,
-      ...overrides,
-    },
-    options: {
-      video_backends: ["gemini/veo-3"],
-      image_backends: ["gemini/imagen-4"],
-      text_backends: [],
-    },
-  };
-}
+const makeConfigResponse = (overrides?: Partial<GetSystemConfigResponse["settings"]>) =>
+  makeSystemConfigResponse({ agent_configured: true, ...overrides });
 
-function makeProviders(overrides?: Partial<ProviderInfo>): { providers: ProviderInfo[] } {
-  return {
-    providers: [
-      {
-        id: "gemini",
-        display_name: "Google Gemini",
-        description: "Google Gemini API",
-        status: "ready",
-        media_types: ["image", "video", "text"],
-        capabilities: [],
-        credential_count: 1,
-        models: {},
-        ...overrides,
-      },
-    ],
-  };
-}
+const makeProviders = (overrides?: Partial<ProviderInfo>) => ({
+  providers: [makeProviderInfo({ status: "ready", media_types: ["image", "video", "text"], credential_count: 1, ...overrides })],
+});
 
 function makeVersionResponse(overrides?: Partial<GetSystemVersionResponse>): GetSystemVersionResponse {
   return {

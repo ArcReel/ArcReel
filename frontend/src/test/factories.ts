@@ -1,4 +1,13 @@
-import type { NarrationSegment, ProjectData, TaskItem, WorkspaceEpisodeSummary, WorkspaceResponse } from "@/types";
+import type {
+  GetSystemConfigResponse,
+  NarrationSegment,
+  ProjectData,
+  ProviderInfo,
+  ProviderModelItem,
+  TaskItem,
+  WorkspaceEpisodeSummary,
+  WorkspaceResponse,
+} from "@/types";
 
 
 export function makeTask(overrides: Partial<TaskItem> = {}): TaskItem {
@@ -73,5 +82,73 @@ export function makeWorkspaceResponse(
       episodes,
     },
     ...(asset_fingerprints !== undefined ? { asset_fingerprints } : {}),
+  };
+}
+
+export function makeProject(title: string, episodes: ProjectData["episodes"] = []): ProjectData {
+  return {
+    title,
+    content_mode: "narration",
+    style: "Anime",
+    episodes,
+    characters: {},
+    scenes: {},
+    props: {},
+  };
+}
+
+export function makeProviderModelItem(overrides: Partial<ProviderModelItem> = {}): ProviderModelItem {
+  const modelId = overrides.model_id ?? "model-1";
+  return {
+    model_id: modelId,
+    api_model_name: modelId,
+    display_name: null,
+    media_type: "text",
+    enabled: true,
+    is_default: false,
+    official: true,
+    flags: [],
+    price: null,
+    lifecycle: { status: "available", shutdown_date: null, successor: null },
+    endpoint: null,
+    min_app_version: null,
+    min_app_version_satisfied: true,
+    ...overrides,
+  };
+}
+
+export function makeSystemConfigResponse(
+  overrides?: Partial<GetSystemConfigResponse["settings"]>,
+  optionsOverrides?: Partial<GetSystemConfigResponse["options"]>,
+): GetSystemConfigResponse {
+  return {
+    settings: {
+      default_video_backend: "gemini/veo-3",
+      default_image_backend: "gemini/imagen-4",
+      video_generate_audio: true,
+      video_poll_timeout_seconds: 3600,
+      agent_configured: false,
+      ...overrides,
+    },
+    options: {
+      video_backends: ["gemini/veo-3"],
+      image_backends: ["gemini/imagen-4"],
+      text_backends: [],
+      ...optionsOverrides,
+    },
+  };
+}
+
+export function makeProviderInfo(overrides?: Partial<ProviderInfo>): ProviderInfo {
+  return {
+    id: "gemini",
+    display_name: "Google Gemini",
+    description: "Google Gemini API",
+    status: "unconfigured",
+    media_types: ["image", "video"],
+    capabilities: [],
+    credential_count: 0,
+    models: {},
+    ...overrides,
   };
 }

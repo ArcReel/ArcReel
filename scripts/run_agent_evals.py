@@ -133,15 +133,6 @@ class CaseOutcome:
     error: str | None = None
 
 
-def _read_text(path: Path) -> str:
-    return path.read_text(encoding="utf-8")
-
-
-# ---------------------------------------------------------------------------
-# Layer 1: Deterministic structural & internal-tool contract checks
-# ---------------------------------------------------------------------------
-
-
 async def _measure_session_mcp_schema_chars_async(
     content_mode: ContentMode = "drama",
     generation_mode: str = "storyboard_image_to_video",
@@ -324,7 +315,7 @@ def _check_embedded_api_token_ttl() -> CheckResult:
 
 
 def _check_consistency_hint() -> CheckResult:
-    src = _read_text(ROOT / "website" / "scripts" / "check-consistency.mjs")
+    src = (ROOT / "website" / "scripts" / "check-consistency.mjs").read_text(encoding="utf-8")
     has_record_hint = "translation-lock.mjs record" in src
     return CheckResult(
         name="contract_check_consistency_hint",
@@ -555,11 +546,6 @@ def run_contract_checks() -> list[CheckResult]:
     ]
 
 
-# ---------------------------------------------------------------------------
-# Layer 2: Live Agent Execution Helpers (Codex CLI + JSON trace parser)
-# ---------------------------------------------------------------------------
-
-
 @dataclass
 class AgentRunTrace:
     returncode: int
@@ -705,11 +691,6 @@ async def _run_codex_agent(
         input_tokens=input_tokens,
         raw_stderr=f"timeout after {timeout_s}s" if timed_out else stderr[:1000],
     )
-
-
-# ---------------------------------------------------------------------------
-# Track A Fixtures & Graders (repo_tooling)
-# ---------------------------------------------------------------------------
 
 
 async def _exec_tool(argv: list[str], *, cwd: Path, check: bool = True) -> tuple[int, str, str]:
@@ -1367,11 +1348,6 @@ async def _run_repo_entrypoints_and_doc_links(prompt: str, effort: str) -> tuple
             ),
         ]
         return trace, checks
-
-
-# ---------------------------------------------------------------------------
-# Track B Fixtures & Graders (embedded_agent against real SessionMCPLoopbackServer)
-# ---------------------------------------------------------------------------
 
 
 def _materialize_profile(proj_dir: Path, content_mode: ContentMode) -> None:

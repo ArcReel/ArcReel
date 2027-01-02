@@ -56,14 +56,12 @@ from server.services.grid.grid_submission import (
     GridChunkAction,
     GridSubmissionPlan,
     commit_grid_submission,
-    grid_artifact_key,
     grid_artifact_path,
     grid_is_in_flight,
     grid_submission_section,
 )
 from server.services.media.batch_submission import (
     GenerationToolValue,
-    generation_batch_submission_outcome,
     generation_result_outcome,
     submit_media_generation,
 )
@@ -166,7 +164,7 @@ def _commit_submission(
         grid = chunk.grid
         if grid is None:
             continue
-        key = grid_artifact_key(episode, grid.id)
+        key = ArtifactKey.episode_grid(episode, grid.id)
         path = grid_artifact_path(grid.id)
         status, _blocker = observe_artifact_status(resolver=resolver, key=key, artifact_path=path)
         for scene_id in chunk.report_ids:
@@ -212,7 +210,7 @@ def _commit_submission(
             states[scene_id] = GenerationTargetState(
                 candidate=GenerationCandidate(
                     unit_id=scene_id,
-                    artifact_key=grid_artifact_key(episode, grid_id),
+                    artifact_key=ArtifactKey.episode_grid(episode, grid_id),
                     artifact_path=grid_artifact_path(grid_id),
                 ),
                 prior_artifact_key=prior_artifact_key,
@@ -294,7 +292,7 @@ def _collect_results(
                 warnings=grid_warnings,
             )
             continue
-        key = grid_artifact_key(episode, grid_id)
+        key = ArtifactKey.episode_grid(episode, grid_id)
         path = grid_artifact_path(grid_id)
         status, _blocker = observe_artifact_status(resolver=resolver, key=key, artifact_path=path)
         for scene_id in report_ids:
@@ -342,7 +340,7 @@ async def submit_grid_plan(
         states=committed.states,
     )
     if submitted.successes is None or submitted.failures is None:
-        return generation_batch_submission_outcome(submitted.batch)
+        return ToolOutcome(value=submitted.batch)
     return await asyncio.to_thread(
         _collect_results, plan, committed, submitted.successes, submitted.failures, submitted.batch.batch_id
     )
@@ -357,7 +355,7 @@ def _report_in_flight_in_refused_batch(
 ) -> None:
     """整批受阻时，已在生成中的宫格照常跑完：逐分镜给「等在途任务」的结论，不让它们从结果里消失。"""
 
-    key = grid_artifact_key(episode, grid.id)
+    key = ArtifactKey.episode_grid(episode, grid.id)
     path = grid_artifact_path(grid.id)
     status, _blocker = observe_artifact_status(resolver=resolver, key=key, artifact_path=path)
     problem = GenerationProblem(

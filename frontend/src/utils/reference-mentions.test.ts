@@ -13,7 +13,6 @@ import {
   splitScriptLines,
   splitDerivativeReference,
   splitSpeechLine,
-  stripSpeechMarks,
 } from "./reference-mentions";
 import type { ProjectData } from "@/types";
 
@@ -171,13 +170,12 @@ describe("inline <say> speech marks", () => {
     expect(marks('<say who="张三">   </say>')).toEqual([]);
   });
 
-  it("splits a line losslessly and strips <say> marks cleanly", () => {
+  it("splits a line losslessly", () => {
     const line = '@[张三] 推门。<say who="张三">我来了</say>屋里安静。';
     const joined = splitSpeechLine(line)
       .map((part) => (typeof part === "string" ? part : part.raw))
       .join("");
     expect(joined).toBe(line);
-    expect(stripSpeechMarks(line)).toBe("@[张三] 推门。屋里安静。");
   });
 
   it("keeps <say> speaker slots out of visual reference mention extraction", () => {

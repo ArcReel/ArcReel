@@ -8,22 +8,13 @@ OpenAI 共享工具模块
 """
 
 import httpx2
-from openai import AsyncOpenAI, DefaultAsyncHttpxClient
+from openai import APIConnectionError, AsyncOpenAI, DefaultAsyncHttpxClient
 
 from lib.backends.transport_layer import TransportLayer, layer_async_client
 from lib.config.url_utils import OFFICIAL_OPENAI_BASE_URL
 from lib.infra.httpx_shared import default_ssl_context
 
-OPENAI_TRANSPORT_ERRORS: tuple[type[Exception], ...] = ()
-
-try:
-    from openai import (
-        APIConnectionError,
-    )
-
-    OPENAI_TRANSPORT_ERRORS = (APIConnectionError,)
-except ImportError:
-    pass
+OPENAI_TRANSPORT_ERRORS: tuple[type[Exception], ...] = (APIConnectionError,)
 
 
 def enforce_openai_auth_header(request: httpx2.Request, *, cleaned_key: str) -> None:

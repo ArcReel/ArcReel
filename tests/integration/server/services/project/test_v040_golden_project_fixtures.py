@@ -204,7 +204,7 @@ def _read_complete_project_state(
 
     scripts = {}
     for episode in loaded["episodes"]:
-        script = manager.load_script_readonly(project_dir.name, Path(episode["script_file"]).name)
+        script = manager.load_script(project_dir.name, Path(episode["script_file"]).name)
         scripts[episode["episode"]] = {
             "title": episode["title"],
             "segments": [

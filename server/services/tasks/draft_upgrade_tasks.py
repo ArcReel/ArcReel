@@ -29,10 +29,7 @@ from lib.script.reference_video.execution_checkpoint import (
     draft_upgrade_checkpoint_version_metadata,
 )
 from lib.video_runtime.resolution import VideoRuntime
-from server.services.currency.video_artifact_currency import (
-    VideoArtifactCommitter,
-    complete_video_artifact_commit,
-)
+from server.services.currency.video_artifact_currency import VideoArtifactCommitter
 from server.services.tasks.generation_context import (
     VideoLaneRequest,
     draft_binding_from_video_target,
@@ -40,6 +37,7 @@ from server.services.tasks.generation_context import (
     rate_limiter,
     resolve_generation_context,
 )
+from server.services.tasks.video_submission import complete_selected_video_commit
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +109,7 @@ async def execute_draft_upgrade_task(
     poll_timeout_seconds: int = DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
     """执行一次视频样片转高清正片任务，独立于常规文生/图生视频管线。"""
-    from server.services.tasks.generation_tasks import ensure_dispatch_provider, finalize_selected_video
+    from server.services.tasks.generation_tasks import ensure_dispatch_provider
 
     resolved_script = script_file or (
         payload.get("script_file") if isinstance(payload.get("script_file"), str) else None
@@ -296,28 +294,17 @@ async def execute_draft_upgrade_task(
                 source_version=source_version,
             ) from exc
 
-        async def _finalize() -> dict[str, Any]:
-            return await finalize_selected_video(
-                resource_type=resource_type,
-                project_name=project_name,
-                script_file=resolved_script,
-                project_path=project_path,
-                resource_id=resource_id,
-                output_path=output_path,
-                version=version,
-                video_uri=video_uri,
-                generator=generator,
-                warnings=warnings,
-            )
-
-        return await complete_video_artifact_commit(
+        return await complete_selected_video_commit(
             committer=artifact_committer,
-            versions=generator.versions,
+            generator=generator,
             resource_type=resource_type,
+            project_name=project_name,
+            script_file=resolved_script,
+            project_path=project_path,
             resource_id=resource_id,
+            output_path=output_path,
             version=version,
             video_uri=video_uri,
-            finalize=_finalize,
             warnings=warnings,
         )
     finally:

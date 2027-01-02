@@ -13,6 +13,7 @@ from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.infra.data_root_layout import DataRootLayout
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migrations.runner import CURRENT_SCHEMA_VERSION
+from tests.factories import snapshot_tree as _snapshot_tree
 from tests.fakes import use_project_manager
 from tests.unit.server.app_lifespan_support import stub_lifespan_dependencies
 
@@ -88,14 +89,6 @@ async def test_data_root_layout_migration_runs_before_every_project_walk(tmp_pat
     )
     assert not (project_dir / stale_backup.name).exists()
     assert (project_dir / "CLAUDE.md").is_file()
-
-
-def _snapshot_tree(root: Path) -> dict[str, bytes]:
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"))
-        if path.is_file() or path.is_symlink()
-    }
 
 
 @pytest.mark.usefixtures("app_lifespan_stubs", "bound_db_factory")

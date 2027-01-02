@@ -5,7 +5,7 @@ import { getDesktopHost } from "@/desktop/host";
 import { downloadBlob } from "@/utils/download";
 import { errMsg } from "@/utils/async";
 import { SettingCard, SettingRow } from "./SettingRows";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { AlertTriangle, Download, ChevronRight, ExternalLink, Loader2, Play, RefreshCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
@@ -26,17 +26,6 @@ const ABOUT_DATE_OPTS: Intl.DateTimeFormatOptions = {
   minute: "2-digit",
 };
 
-function useMountedRef() {
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-  return mountedRef;
-}
-
 export function AboutSettingsView() {
   const { t, i18n } = useTranslation(["dashboard", "common", "onboarding"]);
   const desktop = getDesktopHost();
@@ -45,7 +34,6 @@ export function AboutSettingsView() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const mountedRef = useMountedRef();
   const versionLabelId = useId();
 
   const fetchVersion = useCallback(async () => {
@@ -53,18 +41,14 @@ export function AboutSettingsView() {
     setRefreshing(true);
     try {
       const result = await API.getSystemVersion();
-      if (mountedRef.current) setData(result);
+      setData(result);
     } catch (err) {
-      if (mountedRef.current) {
-        setError(err instanceof Error ? err.message : t("about_load_failed"));
-      }
+      setError(err instanceof Error ? err.message : t("about_load_failed"));
     } finally {
-      if (mountedRef.current) {
-        setLoading(false);
-        setRefreshing(false);
-      }
+      setLoading(false);
+      setRefreshing(false);
     }
-  }, [t, mountedRef]);
+  }, [t]);
 
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- mount 后异步拉取版本，回调内回写状态
@@ -224,7 +208,6 @@ function DiagnosticsRow() {
   const [saved, setSaved] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
-  const mountedRef = useMountedRef();
   const download = async () => {
     setDownloading(true);
     setDownloadError(null);
@@ -238,9 +221,9 @@ function DiagnosticsRow() {
       const { blob, filename } = await API.downloadDiagnostics();
       downloadBlob(blob, filename);
     } catch (err) {
-      if (mountedRef.current) setDownloadError(errMsg(err));
+      setDownloadError(errMsg(err));
     } finally {
-      if (mountedRef.current) setDownloading(false);
+      setDownloading(false);
     }
   };
 

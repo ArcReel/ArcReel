@@ -6,20 +6,7 @@ import type { ComfyuiEndpointDefinition, EndpointValidateResponse } from "@/type
 import { API } from "@/api";
 import { EndpointImport } from "./EndpointImport";
 import { EndpointImportDialog } from "./EndpointImportDialog";
-
-function validation(overrides?: Partial<EndpointValidateResponse>): EndpointValidateResponse {
-  return {
-    errors: [],
-    warnings: [],
-    duplicates: [],
-    hints: null,
-    schema_version: { file: "1.1.0", current: "1.1.0", level: "direct" },
-    min_app_version: null,
-    import_shape: "endpoint_definition",
-    wrapped_definition: null,
-    ...overrides,
-  };
-}
+import { validation } from "./endpoints-section-test-utils";
 
 const COMFYUI_DEFINITION: ComfyuiEndpointDefinition = {
   kind: "comfyui",

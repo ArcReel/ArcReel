@@ -786,7 +786,7 @@ def test_failed_revision_does_not_partially_recover_a_batch(failure: str, legacy
         assert pm.load_script("demo", "episode_1.json") == before
         assert store.history() == history
         assert project_trash.list_records(path) == records
-        assert not VersionManager(path).has_versions("storyboards", "E1S02")
+        assert not VersionManager(path).get_versions("storyboards", "E1S02")["versions"]
         if failure == "occupied":
             assert image.read_bytes() == b"other"
         else:
@@ -856,13 +856,12 @@ def test_missing_history_snapshot_is_a_revision_conflict(editor):
     assert pm.load_script("demo", "episode_1.json")["segments"][0]["novel_text"] == "new"
 
 
-def test_invalid_move_anchor_leaves_script_unchanged():
-    from lib.script.script_editor import ScriptEditError, move_segment
-
-    script = _script()
-    with pytest.raises(ScriptEditError):
-        move_segment(script, "E1S01", "missing")
-    assert script == _script()
+def test_invalid_move_anchor_leaves_script_unchanged(editor):
+    pm, service, _root = editor
+    before = pm.load_script("demo", "episode_1.json")
+    result = service.execute("demo", _command(pm, [{"op": "move", "id": "E1S01", "after_id": "missing"}]))
+    assert not result.success
+    assert pm.load_script("demo", "episode_1.json") == before
 
 
 def test_update_replacements_apply_exact_once_and_track_regeneration(editor):

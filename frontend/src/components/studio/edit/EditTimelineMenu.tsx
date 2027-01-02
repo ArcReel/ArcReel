@@ -3,17 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Loader2, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 
 import { API } from "@/api";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogBody,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { ConfirmDeleteDialog } from "@/components/shared/ConfirmDeleteDialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -75,13 +65,19 @@ export function EditTimelineMenu({ projectName, timeline, onRenamed, onDeleted }
         onClose={() => setDialog(null)}
         onRenamed={onRenamed}
       />
-      <DeleteDialog
+      <ConfirmDeleteDialog
         key={`delete-${timeline.id}`}
         open={dialog === "delete"}
-        projectName={projectName}
-        timeline={timeline}
+        title={t("edit_view_delete_title", { name: timeline.name })}
+        description={t("edit_view_delete_description")}
+        confirmLabel={t("edit_view_delete_confirm")}
+        formatError={(cause) => t("edit_view_delete_failed", { message: errMsg(cause) })}
         onClose={() => setDialog(null)}
-        onDeleted={onDeleted}
+        onConfirm={async () => {
+          await API.deleteEditTimeline(projectName, timeline.id);
+          onDeleted();
+          setDialog(null);
+        }}
       />
     </>
   );
@@ -175,62 +171,5 @@ function RenameDialog({ open, projectName, timeline, onClose, onRenamed }: Dialo
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
-}
-
-function DeleteDialog({ open, projectName, timeline, onClose, onDeleted }: DialogProps & { onDeleted: () => void }) {
-  const { t } = useTranslation(["dashboard", "common"]);
-  const [deleting, setDeleting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [wasOpen, setWasOpen] = useState(open);
-  if (open !== wasOpen) {
-    setWasOpen(open);
-    if (open) setError(null);
-  }
-
-  const confirm = async () => {
-    setDeleting(true);
-    setError(null);
-    try {
-      await API.deleteEditTimeline(projectName, timeline.id);
-      onDeleted();
-      onClose();
-    } catch (cause) {
-      setError(t("edit_view_delete_failed", { message: errMsg(cause) }));
-    } finally {
-      setDeleting(false);
-    }
-  };
-
-  return (
-    <AlertDialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next && !deleting) onClose();
-      }}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{t("edit_view_delete_title", { name: timeline.name })}</AlertDialogTitle>
-        </AlertDialogHeader>
-        <AlertDialogBody tabIndex={0} role="region" aria-label={t("edit_view_delete_title", { name: timeline.name })}>
-          <div className="flex flex-col gap-3">
-            <AlertDialogDescription>{t("edit_view_delete_description")}</AlertDialogDescription>
-            {error && (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
-              </p>
-            )}
-          </div>
-        </AlertDialogBody>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={deleting}>{t("common:cancel")}</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" disabled={deleting} onClick={() => void confirm()}>
-            {deleting && <Loader2 data-icon="inline-start" className="animate-spin" aria-hidden />}
-            {t("edit_view_delete_confirm")}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }

@@ -10,44 +10,15 @@ from lib.artifacts.artifact_manifest import (
     ArtifactKey,
     ArtifactManifestError,
     ProjectArtifactManifestAdapter,
-    compose_video_artifact_basis,
 )
 from lib.artifacts.version_manager import VersionManager
 from lib.artifacts.video_artifact_commit import commit_paid_video_artifact
-from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts
-from lib.speech.speech_artifact_provenance import build_video_duration_basis
+from tests.factories import make_video_artifact_currency_facts
 
 
 def _descriptor(label: str) -> ArtifactBasisDescriptor:
     return ArtifactBasisDescriptor.from_basis(
         ArtifactBasis.build("artifact-components/video", kind_version=1, inputs={"label": label})
-    )
-
-
-def _currency(label: str, *, parent_version: int, episode: int = 1) -> VideoArtifactCurrencyFacts:
-    visual = ArtifactBasis.build(
-        "artifact-visual/video-storyboard",
-        kind_version=1,
-        inputs={
-            "resource_id": label,
-            "visual_prompt": label,
-            "canvas": {"aspect_ratio": "9:16"},
-            "frames": [{"role": "storyboard", "sha256": "a" * 64}],
-        },
-    )
-    speech = ArtifactBasis.build("artifact-speech/video", kind_version=1, inputs={"mode": "silent"})
-    duration = build_video_duration_basis(8)
-    return VideoArtifactCurrencyFacts(
-        episode=episode,
-        request_duration_seconds=8,
-        visual_basis=visual,
-        speech_basis=speech,
-        duration_basis=duration,
-        video_basis=compose_video_artifact_basis(visual=visual, speech=speech, duration=duration),
-        voice_style_speakers=(),
-        duration_tiers=(8,),
-        reference_image_limit=None,
-        parent_version=parent_version,
     )
 
 
@@ -66,7 +37,7 @@ def test_matching_typed_basis_selects_and_registers_inside_the_shared_guard(tmp_
     project, versions, current, old_version = _seed_current(tmp_path)
     staged = current.with_name(".scene_E1S01.new.mp4")
     staged.write_bytes(b"new-current")
-    currency = _currency("new", parent_version=old_version)
+    currency = make_video_artifact_currency_facts("new", parent_version=old_version, duration_tiers=(8,))
     basis = currency.video_descriptor
     events: list[str] = []
 
@@ -148,7 +119,7 @@ def test_late_basis_mismatch_preserves_paid_history_without_taking_current(tmp_p
     project, versions, current, old_version = _seed_current(tmp_path)
     staged = current.with_name(".scene_E1S01.late.mp4")
     staged.write_bytes(b"late-paid")
-    frozen = _currency("submitted", parent_version=old_version)
+    frozen = make_video_artifact_currency_facts("submitted", parent_version=old_version, duration_tiers=(8,))
 
     outcome = commit_paid_video_artifact(
         project_path=project,
@@ -187,7 +158,7 @@ def test_manifest_failure_restores_old_selection_but_keeps_paid_history(
     )
     staged = current.with_name(".scene_E1S01.new.mp4")
     staged.write_bytes(b"new-paid")
-    currency = _currency("new", parent_version=old_version)
+    currency = make_video_artifact_currency_facts("new", parent_version=old_version, duration_tiers=(8,))
     new_basis = currency.video_descriptor
     original_put = ProjectArtifactManifestAdapter.put_entry
 
@@ -239,7 +210,9 @@ def test_cross_episode_path_collision_restores_the_first_owner_and_archives_paid
     )
     staged = current.with_name(".scene_E1S01.episode-two.mp4")
     staged.write_bytes(b"episode-two-paid")
-    currency = _currency("episode-two", parent_version=old_version, episode=2)
+    currency = make_video_artifact_currency_facts(
+        "episode-two", parent_version=old_version, episode=2, duration_tiers=(8,)
+    )
 
     with pytest.raises(ArtifactManifestError, match=r"formal artifact path.*multiple keys"):
         commit_paid_video_artifact(
@@ -269,7 +242,7 @@ def test_selection_guard_failure_still_archives_the_paid_video(tmp_path: Path) -
     project, versions, current, old_version = _seed_current(tmp_path)
     staged = current.with_name(".scene_E1S01.paid.mp4")
     staged.write_bytes(b"paid-before-project-read-failed")
-    currency = _currency("submitted", parent_version=old_version)
+    currency = make_video_artifact_currency_facts("submitted", parent_version=old_version, duration_tiers=(8,))
     basis = currency.video_descriptor
 
     def _failed_guard() -> AbstractContextManager[object]:
@@ -299,7 +272,7 @@ def test_selection_guard_failure_still_archives_the_paid_video(tmp_path: Path) -
 
 def test_same_basis_late_result_cannot_replace_a_newer_user_selection(tmp_path: Path) -> None:
     project, versions, current, submitted_parent = _seed_current(tmp_path)
-    currency = _currency("same", parent_version=submitted_parent)
+    currency = make_video_artifact_currency_facts("same", parent_version=submitted_parent, duration_tiers=(8,))
     current.write_bytes(b"user-selection")
     user_version = versions.add_version("videos", "E1S01", "user", source_file=current)
     staged = current.with_name(".scene_E1S01.late.mp4")

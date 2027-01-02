@@ -695,7 +695,6 @@ MESSAGES = {
     "memory_duplicate": "Nội dung này đã được ghi nhớ",
     "memory_invalid_filename": "Tên tệp ký ức '{filename}' không hợp lệ: chỉ cho phép tệp .md ở thư mục gốc",
     "memory_file_not_found": "Tệp ký ức '{filename}' không tồn tại",
-    "memory_file_too_large": "Tệp ký ức '{filename}' vượt quá giới hạn kích thước (tối đa {limit_kib} KiB)",
     "market_entry_definition_mismatch": "Chỉ mục và định nghĩa không khớp; không thể cài đặt",
     "market_entry_definition_changed": "Định nghĩa của mục đã thay đổi sau khi bạn xem xét; hãy mở lại trang xác nhận để xem xét lại",
     "market_entry_changed_during_fetch": "Nguồn chợ đã được làm mới trong lúc đọc định nghĩa; vui lòng thử lại",

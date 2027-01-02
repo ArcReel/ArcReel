@@ -28,7 +28,7 @@ from lib.infra.async_thread import (
     run_noninterruptible_sync,
     run_sync_transaction,
 )
-from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
+from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container
 from lib.material.formal_objects import formal_commit_on
 from lib.material.work_files import load_project_json
 from lib.project.project_manager import get_project_manager
@@ -248,18 +248,9 @@ class PreparedExportStore:
 _PREPARED_EXPORT_STORE_SLOT = "prepared_export_store"
 
 
-def _default_prepared_export_store() -> PreparedExportStore:
-    return PreparedExportStore()
-
-
 def get_prepared_export_store() -> PreparedExportStore:
     """Return the active :class:`PreparedExportStore` container."""
-    return get_runtime_container(_PREPARED_EXPORT_STORE_SLOT, _default_prepared_export_store)
-
-
-def set_prepared_export_store(store: PreparedExportStore) -> PreparedExportStore:
-    """Install *store* as the active prepared-export store and return the previous one."""
-    return set_runtime_container(_PREPARED_EXPORT_STORE_SLOT, store, _default_prepared_export_store)
+    return get_runtime_container(_PREPARED_EXPORT_STORE_SLOT, PreparedExportStore)
 
 
 @contextlib.contextmanager

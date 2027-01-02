@@ -53,8 +53,8 @@ from lib.references.subject_references import normalize_reference_views
 from lib.script.reference_video.script_preview import derive_utterances
 from lib.script.script_models import (
     AD_TARGET_DURATION_DRIFT_THRESHOLD,
-    ad_script_total_duration,
     resolve_content_mode,
+    script_duration_total,
 )
 from lib.script.script_skeleton import (
     STORYBOARD_ITEM_ID_PATTERN,
@@ -146,8 +146,6 @@ def _validate_source_kind(item: Mapping[str, Any], prefix: str, errors: list[Val
 
 
 class DataValidator:
-    """数据验证器"""
-
     VALID_CONTENT_MODES: ClassVar[set[str]] = set(_VALID_CONTENT_MODES)
     VALID_GENERATION_MODES: ClassVar[set[str]] = set(_VALID_GENERATION_MODES)
     ID_PATTERN = STORYBOARD_ITEM_ID_PATTERN
@@ -185,12 +183,6 @@ class DataValidator:
     }
 
     def __init__(self, projects_dir: str | Path | None = None):
-        """
-        初始化验证器
-
-        Args:
-            projects_dir: 项目目录；默认取当前数据根布局的项目目录。
-        """
         if projects_dir is None:
             from lib.infra.data_root_layout import DataRootLayout
 
@@ -738,11 +730,9 @@ class DataValidator:
         return ValidationResult(valid=not errors, error_messages=errors)
 
     def validate_project(self, project_name: str) -> ValidationResult:
-        """验证 project.json"""
         return self.validate_project_dir(self.projects_dir / project_name)
 
     def validate_project_dir(self, project_dir: Path) -> ValidationResult:
-        """验证指定目录中的 project.json。"""
         project = self._load_project_file(Path(project_dir))
         if isinstance(project, ValidationResult):
             return project
@@ -1026,7 +1016,7 @@ class DataValidator:
         target = project.get("target_duration")
         if not isinstance(target, int) or isinstance(target, bool) or target <= 0:
             return
-        total = ad_script_total_duration(shots)
+        total = script_duration_total("shots", shots)
         if total <= 0:
             return
         delta_ratio = abs(total - target) / target
@@ -1243,7 +1233,6 @@ class DataValidator:
                 raise ValueError(f"未处置的骨架种类: {kind!r}")
 
     def validate_episode(self, project_name: str, episode_file: str) -> ValidationResult:
-        """验证 episode JSON"""
         return self.validate_episode_file(self.projects_dir / project_name, episode_file)
 
     def validate_episode_payload(
@@ -1282,7 +1271,6 @@ class DataValidator:
         project_dir: Path,
         episode_file: str | Path,
     ) -> ValidationResult:
-        """验证指定目录中的剧本文件。"""
         project_dir = Path(project_dir)
         project = self._load_project_file(project_dir)
         if isinstance(project, ValidationResult):
@@ -1453,7 +1441,6 @@ def validate_project(
     project_name: str,
     projects_dir: str | None = None,
 ) -> ValidationResult:
-    """验证 project.json"""
     validator = DataValidator(projects_dir)
     return validator.validate_project(project_name)
 
@@ -1463,7 +1450,6 @@ def validate_episode(
     episode_file: str,
     projects_dir: str | None = None,
 ) -> ValidationResult:
-    """验证 episode JSON"""
     validator = DataValidator(projects_dir)
     return validator.validate_episode(project_name, episode_file)
 

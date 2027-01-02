@@ -48,6 +48,7 @@ from server.routers.system import object_storage
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import s3_client_error, use_object_storage_sdk, use_project_manager
 from tests.http_capture import capture_http
+from tests.integration.s3_support import MemoryS3
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 from tests.integration.server.routers.remote_storage_support import upload
 
@@ -65,54 +66,23 @@ VOLC_HOST = "https://ark.cn-beijing.volcengineapi.com/"
 LINKS = "/api/v1/projects/demo/provider-asset-links"
 
 
-class _MemoryBucket:
+class _MemoryBucket(MemoryS3):
+    etag = "etag"
+
     def __init__(self) -> None:
-        self.objects: dict[tuple[str, str], bytes] = {}
-        self.content_types: dict[tuple[str, str], str | None] = {}
-        self.calls: list[tuple[str, str, str]] = []
+        super().__init__(store_content_type=True, record_presign_method=False)
         self.fail_put = False
 
-    def client(self, _config: Any) -> Any:
-        store = self
+    def _record(self, op: str, bucket: str, key: str) -> None:
+        super()._record(op, bucket, key)
+        if op == "put" and self.fail_put:
+            raise s3_client_error(503, "ServiceUnavailable")
 
-        class _Client:
-            def head_bucket(self, *, Bucket: str):
-                store.calls.append(("head_bucket", Bucket, ""))
-                return {}
-
-            def put_object(self, *, Bucket: str, Key: str, Body: bytes, ContentType: str | None = None):
-                store.calls.append(("put", Bucket, Key))
-                if store.fail_put:
-                    raise s3_client_error(503, "ServiceUnavailable")
-                store.objects[(Bucket, Key)] = Body
-                store.content_types[(Bucket, Key)] = ContentType
-                return {"ETag": "etag"}
-
-            def get_object(self, *, Bucket: str, Key: str):
-                store.calls.append(("get", Bucket, Key))
-                if (Bucket, Key) not in store.objects:
-                    raise s3_client_error(404, "NoSuchKey")
-                import io
-
-                return {"Body": io.BytesIO(store.objects[(Bucket, Key)])}
-
-            def head_object(self, *, Bucket: str, Key: str):
-                store.calls.append(("head", Bucket, Key))
-                if (Bucket, Key) not in store.objects:
-                    raise s3_client_error(404, "NoSuchKey")
-                return {"ContentLength": len(store.objects[(Bucket, Key)]), "ETag": "etag"}
-
-            def generate_presigned_url(self, _client_method: str, *, Params: dict[str, Any], ExpiresIn: int) -> str:
-                b, k = Params["Bucket"], Params["Key"]
-                store.calls.append(("presign", b, k))
-                return f"https://{b}.s3.example/{k}?X-Amz-Signature=signed-{ExpiresIn}"
-
-            def delete_object(self, *, Bucket: str, Key: str):
-                store.calls.append(("delete", Bucket, Key))
-                store.objects.pop((Bucket, Key), None)
-                return {}
-
-        return _Client()
+    def generate_presigned_url(self, client_method: str, *, Params: dict[str, Any], ExpiresIn: int) -> str:
+        del client_method
+        b, k = Params["Bucket"], Params["Key"]
+        self._record("presign", b, k)
+        return f"https://{b}.s3.example/{k}?X-Amz-Signature=signed-{ExpiresIn}"
 
 
 def _build_test_app(sessions: async_sessionmaker[AsyncSession], *, authenticated: bool = True) -> FastAPI:
@@ -146,7 +116,7 @@ def supply_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ProjectMa
 @pytest.fixture
 def supply_bucket(monkeypatch: pytest.MonkeyPatch) -> _MemoryBucket:
     store = _MemoryBucket()
-    use_object_storage_sdk(monkeypatch, store.client)
+    use_object_storage_sdk(monkeypatch, lambda _config: store)
     return store
 
 

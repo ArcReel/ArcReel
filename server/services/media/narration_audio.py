@@ -46,7 +46,6 @@ from lib.speech.narration_delivery import canonical_narration_text
 from lib.speech.speech_composition import SpeechAdmission, SpeechMode, admit_script_unit
 from server.services.media.batch_submission import (
     GenerationToolValue,
-    generation_batch_submission_outcome,
     generation_result_outcome,
     submit_media_generation,
     unpriced_preview,
@@ -263,7 +262,7 @@ async def generate_narration_audio(
             states=by_id,
         )
         if submitted.successes is None or submitted.failures is None:
-            return generation_batch_submission_outcome(submitted.batch)
+            return ToolOutcome(value=submitted.batch)
         if specs:
             await asyncio.to_thread(
                 record_batch_outcomes,

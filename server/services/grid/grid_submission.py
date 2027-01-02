@@ -450,10 +450,6 @@ def commit_grid_submission(plan: GridSubmissionPlan, project_path: Path) -> tupl
     return tuple(tasks)
 
 
-def grid_artifact_key(episode: int, grid_id: str) -> ArtifactKey:
-    return ArtifactKey.episode_grid(episode, grid_id)
-
-
 def grid_artifact_path(grid_id: str) -> str:
     return f"grids/{grid_id}.png"
 
@@ -480,7 +476,7 @@ def grid_ready_for_review(grid: GridGeneration, resolver: ArtifactCurrencyResolv
     """正式删镜会撤销相关联合图的清单登记，不能只根据图片和完成状态判断。"""
     if grid.status != "completed" or grid.split_at is not None or not grid.grid_image_path:
         return False
-    key = grid_artifact_key(grid.episode, grid.id)
+    key = ArtifactKey.episode_grid(grid.episode, grid.id)
     return resolver.compare(key, artifact_path=grid.grid_image_path).usable
 
 
@@ -828,7 +824,6 @@ __all__ = [
     "GridSubmissionTask",
     "commit_grid_submission",
     "ensure_grid_submittable",
-    "grid_artifact_key",
     "grid_artifact_path",
     "grid_is_in_flight",
     "grid_ready_for_review",

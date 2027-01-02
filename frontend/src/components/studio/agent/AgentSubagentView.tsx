@@ -165,11 +165,9 @@ function SubagentLink({ block }: { block: ContentBlock }) {
 
   const arrived = useArrivedFailures();
   const subTurns = block.sub_turns ?? [];
-  const subBlocks = subTurns.flatMap((turn) => (Array.isArray(turn.content) ? turn.content : []));
+  const subBlocks = subTurns.flatMap((turn) => turn.content);
   const announced = new Set(
-    subTurns.flatMap((turn) =>
-      turn.uuid !== undefined && arrived.has(turn.uuid) && Array.isArray(turn.content) ? turn.content : [],
-    ),
+    subTurns.flatMap((turn) => (turn.uuid !== undefined && arrived.has(turn.uuid) ? turn.content : [])),
   );
   const conclusion = subagentConclusion(block);
   const tokens = status === "running" ? block.task_info?.usage?.total_tokens : undefined;
@@ -284,7 +282,7 @@ export function AgentSubagentView({ block, onBack }: { block: ContentBlock; onBa
   useKeepCodeBlockFocus(container);
   useEffect(() => { back.current?.focus({ preventScroll: true }); }, [block.id]);
   const { t } = useTranslation("dashboard");
-  const subBlocks = (block.sub_turns ?? []).flatMap((turn) => (Array.isArray(turn.content) ? turn.content : []));
+  const subBlocks = (block.sub_turns ?? []).flatMap((turn) => turn.content);
   const conclusion = subagentConclusion(block);
   const taskPrompt = deriveTaskPrompt(block);
   return (

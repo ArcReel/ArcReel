@@ -362,12 +362,19 @@ class TestPatchEpisodeMeta:
         assert _load(ctx) == before
 
     async def test_rejects_path_in_script_arg(self, ctx: ToolHarness) -> None:
+        outside = ctx.pm.get_project_path("demo") / "x.json"
+        original = json.dumps(_script(), ensure_ascii=False)
+        outside.write_text(original, encoding="utf-8")
+
         out = await run_declared_tool(
             PATCH_EPISODE_META,
             ctx,
             {"script": "../x.json", "field": "title", "value": "x"},
         )
+
         assert out.problem is not None
+        assert out.problem.code == "invalid_request"
+        assert outside.read_text(encoding="utf-8") == original
 
 
 class TestPatchProject:

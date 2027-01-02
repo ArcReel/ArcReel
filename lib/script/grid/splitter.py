@@ -6,15 +6,6 @@ from PIL import Image
 
 
 def center_crop_to_ratio(img: Image.Image, target_ratio: str) -> Image.Image:
-    """Crop image from center to match the target aspect ratio.
-
-    Args:
-        img: Source PIL image.
-        target_ratio: Aspect ratio string like "16:9" or "9:16".
-
-    Returns:
-        Cropped image with the desired aspect ratio.
-    """
     w_str, h_str = target_ratio.split(":")
     w_ratio = float(w_str)
     h_ratio = float(h_str)

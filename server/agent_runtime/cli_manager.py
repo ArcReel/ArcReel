@@ -140,16 +140,6 @@ class CliLifecycleManager:
     def data_root(self) -> Path:
         return self._data_root if self._data_root is not None else DataRootLayout.current().root
 
-    def resolve(
-        self,
-        engine_kind: str,
-        *,
-        explicit_path: str | None = None,
-        instance_explicit_path: str | None = None,
-    ) -> ResolvedCli:
-        chosen = (explicit_path or "").strip() or (instance_explicit_path or "").strip() or None
-        return resolve_cli_executable(engine_kind, explicit_path=chosen, data_root=self.data_root)
-
     async def set_explicit_path(self, spec: CliEngineSpec, path: str | None, db: AsyncSession) -> None:
         if path:
             await asyncio.to_thread(validate_explicit_cli_path, path)

@@ -185,6 +185,20 @@ class TestSeedDefaultModelIfEmpty:
             assert await svc.get_setting(key) == "custom-1/both"
             assert await svc.get_setting(f"{key}_{first}") == "a/first"
 
+    async def test_bucket_seed_fills_empty_purpose_without_overwriting_main_or_existing_bucket(self, session_factory):
+        await _mark_frozen(session_factory)
+        async with session_factory() as session:
+            svc = ConfigService(session)
+            assert await seed_default_model_if_empty(session, "image", "custom-1", "gen", bucket="t2i")
+            assert not await seed_default_model_if_empty(session, "image", "custom-2", "other", bucket="t2i")
+            assert await seed_default_model_if_empty(session, "image", "custom-1", "edit", bucket="i2i")
+            assert not await svc.get_setting("default_image_backend")
+            assert await svc.get_setting("default_image_backend_t2i") == "custom-1/gen"
+            assert await svc.get_setting("default_image_backend_i2i") == "custom-1/edit"
+            await svc.set_setting("default_video_backend", "custom-1/all-video")
+            assert not await seed_default_model_if_empty(session, "video", "custom-2", "i2v-only", bucket="i2v")
+            assert not await svc.get_setting("default_video_backend_i2v")
+
     async def test_audio_never_carries_an_orphan_voice_or_overwrites_a_saved_one(self, session_factory):
         await _mark_frozen(session_factory)
         async with session_factory() as session:

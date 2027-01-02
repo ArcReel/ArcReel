@@ -6,7 +6,6 @@
 
 import asyncio
 import hashlib
-import io
 import json
 from collections.abc import Generator
 from pathlib import Path
@@ -39,11 +38,11 @@ from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import solid_image_bytes
 from tests.fakes import (
     bind_session_factory,
-    s3_client_error,
     use_object_storage_sdk,
     use_project_manager,
 )
 from tests.http_capture import capture_http
+from tests.integration.s3_support import MemoryS3
 
 BUCKET = "cross-spec-bucket"
 S3_CONN = {
@@ -57,46 +56,23 @@ S3_CONN = {
 }
 
 
-class _CrossSpecS3:
+class _CrossSpecS3(MemoryS3):
     def __init__(self) -> None:
+        super().__init__(store_content_type=False, record_presign_method=False)
         self.download_started = Event()
         self.allow_download = Event()
         self.allow_download.set()
         self.issued_urls: set[str] = set()
-        self.objects: dict[tuple[str, str], bytes] = {}
-        self.calls: list[tuple[str, str, str]] = []
 
-    def head_bucket(self, *, Bucket: str):
-        self.calls.append(("head_bucket", Bucket, ""))
-        return {}
-
-    def put_object(self, *, Bucket: str, Key: str, Body: bytes, ContentType: str | None = None):
-        self.calls.append(("put", Bucket, Key))
-        self.objects[(Bucket, Key)] = Body
-        return {"ETag": '"etag"'}
-
-    def head_object(self, *, Bucket: str, Key: str):
-        self.calls.append(("head", Bucket, Key))
-        if (Bucket, Key) not in self.objects:
-            raise s3_client_error(404, "NoSuchKey")
-        return {"ContentLength": len(self.objects[(Bucket, Key)]), "ETag": '"etag"'}
-
-    def get_object(self, *, Bucket: str, Key: str):
-        self.calls.append(("get", Bucket, Key))
+    def get_object(self, *, Bucket: str, Key: str) -> dict[str, Any]:
         self.download_started.set()
         assert self.allow_download.wait(timeout=10), "relocation download was not released"
-        if (Bucket, Key) not in self.objects:
-            raise s3_client_error(404, "NoSuchKey")
-        return {"Body": io.BytesIO(self.objects[(Bucket, Key)])}
+        return super().get_object(Bucket=Bucket, Key=Key)
 
-    def delete_object(self, *, Bucket: str, Key: str):
-        self.calls.append(("delete", Bucket, Key))
-        self.objects.pop((Bucket, Key), None)
-        return {}
-
-    def generate_presigned_url(self, _client_method: str, *, Params: dict[str, Any], ExpiresIn: int) -> str:
+    def generate_presigned_url(self, client_method: str, *, Params: dict[str, Any], ExpiresIn: int) -> str:
+        del client_method
         bucket, key = Params["Bucket"], Params["Key"]
-        self.calls.append(("presign", bucket, key))
+        self._record("presign", bucket, key)
         url = f"https://{bucket}.s3.example/{key}?X-Amz-Expires={ExpiresIn}&X-Amz-Signature=test-signature"
         self.issued_urls.add(url)
         return url

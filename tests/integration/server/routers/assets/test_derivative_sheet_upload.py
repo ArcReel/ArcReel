@@ -7,7 +7,6 @@ from io import BytesIO
 from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -17,13 +16,9 @@ from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE, VersionM
 from lib.project.asset_derivatives import derivative_artifact_key, derivative_sheet_relative_path
 from lib.project.project_manager import ProjectManager
 from lib.project.resource_paths import CHARACTER_DERIVATIVE_RESOURCE_TYPE
-from server.http.auth import CurrentUserInfo, get_current_user
-from server.http.error_handlers import register_error_handlers
 from server.routers.assets import characters, derivative_uploads
 from server.routers.projects import versions
 from server.services.currency.asset_regeneration_impact import asset_regeneration_impact
-from tests.auth_deps import AUTH_DEPENDENCIES
-from tests.fakes import use_project_manager
 from tests.integration.server.derivative_sheet_support import (
     read_project_json,
     run_derivative_generation,
@@ -31,6 +26,7 @@ from tests.integration.server.derivative_sheet_support import (
     solid_png_bytes,
     write_two_tone_png,
 )
+from tests.integration.server.routers.router_app_support import build_router_client
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -41,13 +37,9 @@ _STATUS_URL = "/api/v1/projects/demo/characters/阿岚/derivatives"
 
 
 def _client(monkeypatch, pm: ProjectManager) -> TestClient:
-    use_project_manager(monkeypatch, pm)
-    app = FastAPI()
-    register_error_handlers(app)
-    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-    for module in (characters, derivative_uploads, versions):
-        app.include_router(module.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return TestClient(app)
+    return build_router_client(
+        characters.router, derivative_uploads.router, versions.router, monkeypatch=monkeypatch, pm=pm
+    )
 
 
 def _upload(client: TestClient, content: bytes, filename: str = "armor.png", url: str = _UPLOAD_URL):

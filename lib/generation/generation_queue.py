@@ -1153,26 +1153,6 @@ class GenerationQueue:
         async with self._task_repo() as repo:
             return await repo.delete_fresh_batch(project_name=project_name, batch_id=batch_id, user_id=user_id)
 
-    async def attach_task_to_generation_batch(
-        self,
-        *,
-        project_name: str,
-        batch_id: str,
-        task_id: str,
-        unit_id: str,
-        deduped: bool,
-        user_id: str = DEFAULT_USER_ID,
-    ) -> None:
-        async with self._task_repo() as repo:
-            await repo.attach_batch_task(
-                project_name=project_name,
-                batch_id=batch_id,
-                task_id=task_id,
-                unit_id=unit_id,
-                deduped=deduped,
-                user_id=user_id,
-            )
-
     async def cancel_generation_batch(
         self,
         *,
@@ -1237,13 +1217,6 @@ class GenerationQueue:
                 )
             logger.debug("任务被领取 task_id=%s", task["task_id"])
         return task
-
-    async def requeue_running_tasks(self, *, limit: int = 1000) -> int:
-        async with self._task_repo() as repo:
-            recovered = await repo.requeue_running(limit=limit)
-        if recovered > 0:
-            logger.warning("回收 %d 个 running 任务", recovered)
-        return recovered
 
     async def retire_queued_text_tasks(self) -> None:
         async with self._task_repo() as repo:
@@ -1442,10 +1415,6 @@ def get_generation_queue() -> GenerationQueue:
         if _QUEUE_INSTANCE is None:
             _QUEUE_INSTANCE = GenerationQueue()
         return _QUEUE_INSTANCE
-
-
-def read_queue_poll_interval() -> float:
-    return max(0.1, float(TASK_POLL_INTERVAL_SEC))
 
 
 install_provider_job_id_store(lambda: get_generation_queue())

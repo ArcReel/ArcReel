@@ -1,12 +1,10 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Router } from "wouter";
-import { memoryLocation } from "wouter/memory-location";
 
 import { API } from "@/api";
-import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { createDeferred } from "@/test/deferred";
+import { renderGuarded } from "@/test/render-guarded";
 import type { AssetLibraryAccount, AssetLibraryAccountList, AssetLibraryBindableCredential } from "@/types";
 
 import { AssetLibrarySection } from "./AssetLibrarySection";
@@ -31,16 +29,7 @@ const ACCOUNTS: AssetLibraryAccountList = {
   ],
 };
 
-function renderGuarded() {
-  const location = memoryLocation({ path: "/", record: true });
-  render(
-    <Router hook={location.hook}>
-      <LeaveGuardProvider>
-        <AssetLibrarySection />
-      </LeaveGuardProvider>
-    </Router>,
-  );
-}
+const renderSection = () => renderGuarded(<AssetLibrarySection />);
 
 const STALE_BINDING: AssetLibraryBindableCredential = {
   credential_type: "builtin",
@@ -63,7 +52,7 @@ describe("AssetLibrarySection", () => {
     const user = userEvent.setup();
     const pending = createDeferred<AssetLibraryAccount>();
     vi.spyOn(API, "updateAssetLibraryAccount").mockReturnValue(pending.promise);
-    renderGuarded();
+    renderSection();
     await user.click(await screen.findByRole("button", { name: "「主账号」的更多操作" }));
     await user.click(await screen.findByRole("menuitem", { name: "编辑" }));
     const dialog = within(await screen.findByRole("dialog"));
@@ -83,7 +72,7 @@ describe("AssetLibrarySection", () => {
   it("重新打开同一账号的删除确认时清除上次失败信息", async () => {
     const user = userEvent.setup();
     vi.spyOn(API, "deleteAssetLibraryAccount").mockRejectedValue(new Error("删除失败"));
-    renderGuarded();
+    renderSection();
     const open = async () => {
       await user.click(await screen.findByRole("button", { name: "「主账号」的更多操作" }));
       await user.click(await screen.findByRole("menuitem", { name: "删除" }));
@@ -98,7 +87,7 @@ describe("AssetLibrarySection", () => {
 
   it("账号对话框有未填完的修改时，关闭先经离开拦截询问", async () => {
     const user = userEvent.setup();
-    renderGuarded();
+    renderSection();
     await user.click(await screen.findByRole("button", { name: "添加账号" }));
     const dialog = await screen.findByRole("dialog", { name: "添加账号" });
     await user.type(within(dialog).getByLabelText("名称"), "备用账号");

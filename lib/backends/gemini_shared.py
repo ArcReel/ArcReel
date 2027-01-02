@@ -1,17 +1,4 @@
-"""
-Gemini 共享工具模块
-
-从 gemini_client.py 提取的非 GeminiClient 工具，供 image_backends / video_backends /
-providers / media_generator 等模块复用，避免循环依赖。
-
-包含：
-- VERTEX_SCOPES — Vertex AI OAuth scopes
-- RateLimiter — 多模型滑动窗口限流器
-- _rate_limiter_limits / get_shared_rate_limiter
-- load_vertex_credentials — Vertex 服务账号凭证加载
-- gemini_http_options — 统一关闭 SDK 内建重试的 http_options（含 base_url 与 transport 注入）
-- create_gemini_client — google-genai 客户端统一工厂（AI Studio 与 Vertex 共用）
-"""
+"""Gemini 共享工具模块，供各后端与供应商模块复用，避免循环依赖。"""
 
 import asyncio
 import json as json_module
@@ -61,15 +48,9 @@ VERTEX_SCOPES = [
     "https://www.googleapis.com/auth/generative-language",
 ]
 
-GEMINI_TRANSPORT_ERRORS: tuple[type[Exception], ...] = ()
+from google.auth import exceptions as _google_auth_exceptions
 
-
-try:
-    from google.auth import exceptions as _google_auth_exceptions
-
-    GEMINI_TRANSPORT_ERRORS = (_google_auth_exceptions.TransportError,)
-except ImportError:
-    logger.debug("google.auth 未安装，跳过对应传输异常类型")
+GEMINI_TRANSPORT_ERRORS: tuple[type[Exception], ...] = (_google_auth_exceptions.TransportError,)
 
 
 class RateLimiter:

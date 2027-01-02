@@ -8,14 +8,12 @@ from contextlib import asynccontextmanager
 
 import pytest
 import pytest_asyncio
-from fastapi import FastAPI
 from httpx2 import ASGITransport, AsyncClient
 from sqlalchemy import inspect
 from starlette.requests import ClientDisconnect
 
 from lib.agent.cli_lifecycle import CliPathInvalidError
 from lib.config.repository import SystemSettingRepository
-from lib.db import get_async_session
 from lib.i18n.display_names import agent_provider_id
 from lib.market.official_service import OfficialServiceGateway
 from lib.telemetry import client as telemetry_client
@@ -25,41 +23,24 @@ from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver
 from server.agent_runtime.fake_driver import FakeEngineDriver
 from server.agent_runtime.oauth_callback import OAuthCallbackForwardError
 from server.http.auth import EMBEDDED_AGENT_SUB, CurrentUserInfo, get_current_user
-from server.http.error_handlers import register_error_handlers
 from server.routers.agent import agent_config
 from server.telemetry_snapshot import instance_snapshot
 from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import bind_session_factory
 from tests.http_capture import capture_http
+from tests.integration.server.routers.router_app_support import async_router_client, build_router_app
 from tests.unit.server.agent_runtime.cli_process_support import oauth_cli_process, stub_cli_spawn
-
-
-def _make_app(session_factory) -> FastAPI:
-    app = FastAPI()
-
-    async def override_session():
-        async with session_factory() as session:
-            yield session
-            await session.commit()
-
-    app.dependency_overrides[get_async_session] = override_session
-    app.include_router(agent_config.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    register_error_handlers(app)
-    return app
 
 
 @pytest.fixture
 def agent_config_app(db_factory, monkeypatch):
     bind_session_factory(monkeypatch, db_factory)
-    app = _make_app(db_factory)
-    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-    return app
+    return build_router_app(agent_config.router, session_factory=db_factory, commit_session=True)
 
 
 @pytest_asyncio.fixture
 async def agent_config_client(agent_config_app):
-    transport = ASGITransport(app=agent_config_app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with async_router_client(agent_config_app) as client:
         yield client
 
 
@@ -67,9 +48,8 @@ async def agent_config_client(agent_config_app):
 async def unauth_client(db_factory, monkeypatch):
     bind_session_factory(monkeypatch, db_factory)
     monkeypatch.setenv("AUTH_ENABLED", "true")
-    app = _make_app(db_factory)
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    app = build_router_app(agent_config.router, session_factory=db_factory, auth=False, commit_session=True)
+    async with async_router_client(app) as client:
         yield client
 
 

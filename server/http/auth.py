@@ -41,8 +41,6 @@ logger = logging.getLogger(__name__)
 
 
 class CurrentUserInfo(BaseModel):
-    """Current authenticated user info."""
-
     id: str
     sub: str
     role: str = "admin"
@@ -157,15 +155,7 @@ def _write_owner_only(path: Path, content: str) -> None:
 
 
 def create_token(username: str, *, expiry_seconds: int = TOKEN_EXPIRY_SECONDS) -> str:
-    """创建 JWT token
-
-    Args:
-        username: 用户名
-        expiry_seconds: token 有效秒数；网页登录沿用 7 天，内嵌 Agent 使用短时效。
-
-    Returns:
-        JWT token 字符串
-    """
+    """创建 JWT token。`expiry_seconds` 网页登录沿用 7 天，内嵌 Agent 使用短时效。"""
     now = time.time()
     payload = {
         "sub": username,
@@ -176,16 +166,7 @@ def create_token(username: str, *, expiry_seconds: int = TOKEN_EXPIRY_SECONDS) -
 
 
 def verify_token(token: str) -> dict | None:
-    """验证会话 JWT token
-
-    带 ``purpose`` 声明的 token（如下载 token）只供对应端点自行校验，不作为会话凭据。
-
-    Args:
-        token: JWT token 字符串
-
-    Returns:
-        成功返回 payload dict，失败返回 None
-    """
+    """验证会话 JWT token；带 ``purpose`` 声明的 token（如下载 token）只供对应端点自行校验，不作为会话凭据。"""
     try:
         payload = jwt.decode(token, get_token_secret(), algorithms=["HS256"])
     except jwt.InvalidTokenError, jwt.ExpiredSignatureError:
@@ -236,11 +217,6 @@ def verify_download_token(token: str, project_name: str) -> dict:
     return payload
 
 
-def _get_password_hash() -> str:
-    """获取当前密码的哈希值（按密码值缓存）"""
-    return get_auth_runtime().password_hash(os.environ.get("AUTH_PASSWORD", ""))
-
-
 def check_credentials(username: str, password: str) -> bool:
     """校验用户名密码（使用哈希比对）
 
@@ -252,7 +228,7 @@ def check_credentials(username: str, password: str) -> bool:
     if not is_auth_enabled():
         return True
     expected_username = os.environ.get("AUTH_USERNAME", "admin")
-    pw_hash = _get_password_hash()
+    pw_hash = get_auth_runtime().password_hash(os.environ.get("AUTH_PASSWORD", ""))
     username_ok = secrets.compare_digest(username.encode("utf-8"), expected_username.encode("utf-8"))
     password_ok = _password_hash.verify(password, pw_hash)
     return username_ok and password_ok

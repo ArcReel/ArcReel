@@ -38,7 +38,7 @@ def load_episode_items(
     )
     if not isinstance(script_file, str) or not script_file:
         raise EditTimelineError("episode_not_found", f"集（id={episode}）不存在或尚无脚本", episode=episode)
-    script = projects.load_script_readonly(project_name, script_file)
+    script = projects.load_script(project_name, script_file)
     raw_items, id_field, kind = resolve_items(script)
     items = {
         str(item[id_field]): item for item in raw_items if isinstance(item, dict) and item.get(id_field) is not None

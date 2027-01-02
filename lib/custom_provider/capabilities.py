@@ -157,28 +157,6 @@ def video_capabilities_from_definition(definition: Mapping[str, object]) -> Vide
     return channel_projection(decode_definition({**definition, "kind": "declarative", "capabilities": applied}))
 
 
-def filter_valid_overrides(
-    *,
-    endpoint: str,
-    model_id: str,
-    overrides: object | None,
-    endpoint_spec: EndpointSpec | None = None,
-    entry_binding: str | None = None,
-) -> dict[str, object]:
-    try:
-        _, applied = synthesize_video_capabilities_with_overrides(
-            endpoint=endpoint,
-            model_id=model_id,
-            overrides=overrides,
-            endpoint_spec=endpoint_spec,
-            entry_binding=entry_binding,
-        )
-    except ValueError:
-        logger.warning("忽略 %s/%s 的能力覆盖 %s：无法解析端点", endpoint, model_id, overrides)
-        return {}
-    return applied
-
-
 def synthesize_video_capabilities(
     *,
     endpoint: str,

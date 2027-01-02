@@ -302,16 +302,6 @@ def inspect_and_validate_sqlite_readonly(
     )
 
 
-def ensure_supported_sqlite_file_readonly(
-    db_path: Path,
-    known_revisions: Collection[str],
-    *,
-    wal_path: Path | None = None,
-) -> None:
-    """Strictly read-only SQLite pre-flight check before any WAL hook or legacy filename adoption."""
-    inspect_and_validate_sqlite_readonly(db_path, known_revisions, wal_path=wal_path)
-
-
 __all__ = [
     "MIN_SUPPORTED_BASELINE_RELEASE",
     "MIN_SUPPORTED_BASELINE_REVISION",
@@ -319,7 +309,6 @@ __all__ = [
     "SqliteMigrationProbe",
     "UnsupportedDatabaseUpgradeError",
     "ensure_supported_migration_source",
-    "ensure_supported_sqlite_file_readonly",
     "inspect_and_validate_sqlite_readonly",
     "known_app_tables",
     "load_known_revisions",

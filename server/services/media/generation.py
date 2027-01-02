@@ -721,7 +721,7 @@ def _missing_video_guard(
         project = projects.load_project(project_name)
         if not resolve_episode_script_binding(project, document.episode, script_file, require_indexed=True):
             raise TargetNoLongerMissing
-        items, id_field, kind = resolve_items(projects.load_script_readonly(project_name, script_file))
+        items, id_field, kind = resolve_items(projects.load_script(project_name, script_file))
         if (
             unit_id not in selected
             or not any(isinstance(item, dict) and item.get(id_field) == unit_id for item in items)

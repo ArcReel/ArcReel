@@ -41,10 +41,6 @@ from server.services.runtime import (
 PROJECT_OVERVIEW_FIELDS = ("synopsis", "genre", "theme", "world_setting")
 
 
-def _zh(key: str, **kwargs: Any) -> str:
-    return i18n_message(key, "zh", **kwargs)
-
-
 class PatchProjectRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -192,7 +188,7 @@ async def upsert_project_assets(
             on_commit=keep if value.keep_existing_images else None,
         )
     except ApiError as exc:
-        return ToolOutcome(problem=ToolProblem("invalid_request", _zh(exc.key, **exc.params)))
+        return ToolOutcome(problem=ToolProblem("invalid_request", i18n_message(exc.key, "zh", **exc.params)))
     except ValueError as exc:
         return ToolOutcome(problem=ToolProblem("invalid_request", str(exc)))
     except Exception as exc:
@@ -258,7 +254,7 @@ async def patch_project(
     except ModelNotInCatalogError as exc:
         return ToolOutcome(problem=model_not_in_catalog_problem(exc))
     except ApiError as exc:
-        return ToolOutcome(problem=ToolProblem("invalid_request", _zh(exc.key, **exc.params)))
+        return ToolOutcome(problem=ToolProblem("invalid_request", i18n_message(exc.key, "zh", **exc.params)))
     except ValueError as exc:
         return ToolOutcome(problem=ToolProblem("invalid_request", str(exc)))
     except Exception as exc:

@@ -287,31 +287,11 @@ REFERENCE_UNIT_DURATION_RANGE: tuple[int, int] = (1, 300)
 
 AD_TARGET_DURATION_DRIFT_THRESHOLD = 0.20
 
-
-def ad_shot_duration_seconds(shot: object) -> int:
-    """ad 单个分镜时长（秒）的脏数据归一口径：非 dict 条目、非正整数时长
-    （bool 按 int 子类排除）一律按 0 计、不抛。
-
-    分镜图生视频的总时长偏差观察经 ``ad_script_total_duration`` 共用此口径。
-    """
-    return item_duration("shots", shot)
-
-
-def ad_script_total_duration(shots: object) -> int:
-    """ad 剧本 shots 总时长（秒）。
-
-    与 target_duration 偏差观察的求和口径单一真相源（``ScriptGenerator`` 探针与
-    ``DataValidator`` 共用）：脏数据按 0 计、不抛（见 ``ad_shot_duration_seconds``）——
-    求和服务于"仅 warn"的轻量观察与 metadata 统计，对降级保存的原始 dict 也要稳健。
-    """
-    return script_duration_total("shots", shots)
-
-
 _ITEM_FALLBACK_DURATIONS: dict[str, int] = {"segments": 4, "scenes": 8, "shots": 0, "video_units": 0}
 
 
 def item_duration(kind: str, item: object) -> int:
-    """单条剧本条目时长（秒）的脏数据归一口径——沿 ``ad_shot_duration_seconds`` 先例推广到四骨架。
+    """单条剧本条目时长（秒）的脏数据归一口径。
 
     非 dict 条目无时长语义按 0 计；dict 内 ``duration_seconds`` 缺失，或为脏值
     （None / 布尔 / 非正整数 / 浮点 / 字符串）一律回退按 ``kind`` 查 ``_ITEM_FALLBACK_DURATIONS``

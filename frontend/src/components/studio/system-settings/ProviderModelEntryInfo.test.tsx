@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { FactField } from "./ProviderModelEntryInfo";
+import { FactField } from "./FactField";
 
 describe("FactField", () => {
   it("stops blocking the save once the value is replaced from outside and the editor remounts", () => {

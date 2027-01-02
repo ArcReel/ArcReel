@@ -4,19 +4,15 @@ import unicodedata
 from io import BytesIO
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 
 from lib.artifacts.artifact_activation import register_current_resource_artifact
 from lib.artifacts.artifact_manifest import ArtifactKey, ProjectArtifactManifestAdapter
 from lib.project.project_manager import ProjectManager
-from server.http.auth import CurrentUserInfo, get_current_user
-from server.http.error_handlers import register_error_handlers
 from server.routers.assets import characters
-from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import make_translator
-from tests.fakes import use_project_manager
+from tests.integration.server.routers.router_app_support import build_router_client
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
@@ -33,13 +29,9 @@ def _make_pm(tmp_path) -> ProjectManager:
 
 
 def _client(monkeypatch, pm: ProjectManager, *routers, raise_server_exceptions: bool = True) -> TestClient:
-    use_project_manager(monkeypatch, pm)
-    app = FastAPI()
-    register_error_handlers(app)
-    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-    for router in routers:
-        app.include_router(router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return TestClient(app, raise_server_exceptions=raise_server_exceptions)
+    return build_router_client(
+        *routers, monkeypatch=monkeypatch, pm=pm, raise_server_exceptions=raise_server_exceptions
+    )
 
 
 def test_clearing_character_sheet_forgets_its_formal_claim(tmp_path, monkeypatch):

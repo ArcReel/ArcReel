@@ -102,7 +102,7 @@ class FfmpegRuntime:
             return self._status
 
 
-from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container, set_runtime_container
+from lib.infra.runtime_context import bind_runtime_containers, get_runtime_container
 
 _FFMPEG_RUNTIME_SLOT = "ffmpeg_runtime"
 
@@ -110,11 +110,6 @@ _FFMPEG_RUNTIME_SLOT = "ffmpeg_runtime"
 def get_ffmpeg_runtime() -> FfmpegRuntime:
     """Return the active :class:`FfmpegRuntime` container."""
     return get_runtime_container(_FFMPEG_RUNTIME_SLOT, FfmpegRuntime)
-
-
-def set_ffmpeg_runtime(runtime: FfmpegRuntime) -> FfmpegRuntime:
-    """Install *runtime* as the active ffmpeg runtime and return the previous one."""
-    return set_runtime_container(_FFMPEG_RUNTIME_SLOT, runtime, FfmpegRuntime)
 
 
 @contextlib.contextmanager

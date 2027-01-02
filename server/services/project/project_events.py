@@ -73,7 +73,7 @@ def read_project_state(pm: ProjectManager, project_name: str) -> ProjectState:
     if scripts_dir.exists():
         for script_path in sorted(scripts_dir.glob("*.json")):
             try:
-                scripts[script_path.name] = pm.load_script_readonly(project_name, script_path.name)
+                scripts[script_path.name] = pm.load_script(project_name, script_path.name)
             except Exception:
                 logger.warning("跳过无法解析的剧本快照 project=%s file=%s", project_name, script_path.name)
     return ProjectState(
@@ -627,7 +627,7 @@ class ProjectEventService:
                 script_projections[script_name] = (cached[1], cached[2])
                 continue
             try:
-                script = self.pm.load_script_readonly(project_name, script_name)
+                script = self.pm.load_script(project_name, script_name)
             except Exception:
                 logger.warning("跳过无法解析的剧本快照 project=%s file=%s", project_name, script_name)
                 continue

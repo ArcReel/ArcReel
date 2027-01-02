@@ -9,7 +9,6 @@ from server.agent_runtime.event_log import (
     EventLogStore,
     SdkMessageNormalizer,
     build_user_entry,
-    normalize_sdk_message_to_entries,
 )
 from server.agent_runtime.session_store import SessionMetaStore
 
@@ -48,7 +47,7 @@ class _FakeDriverError(Exception):
 
 class TestNormalizeInterrupt:
     def test_interrupt_echo_string_content_becomes_typed_entry(self):
-        entries = normalize_sdk_message_to_entries(
+        entries = SdkMessageNormalizer().normalize(
             {
                 "type": "user",
                 "content": "[Request interrupted by user]",
@@ -68,7 +67,7 @@ class TestNormalizeInterrupt:
 
     def test_interrupt_prefix_midway_is_not_interrupt(self):
         """只有整条内容即中断回显才定型；正文中途出现同字样不误判。"""
-        entries = normalize_sdk_message_to_entries(
+        entries = SdkMessageNormalizer().normalize(
             {"type": "user", "content": "日志里出现 [Request interrupted by user] 是什么意思"}
         )
         assert entries[0]["type"] == "user"
@@ -84,7 +83,7 @@ class TestNormalizeTaskNotificationXml:
     def test_subagent_notification_carries_parent_tool_use_id(self):
         """subagent 内产生的后台任务通知需带 parent_tool_use_id，前端时间线才能
         把它路由进对应 subagent 卡片，而不是退化到顶层时间线。"""
-        entries = normalize_sdk_message_to_entries(
+        entries = SdkMessageNormalizer().normalize(
             {"type": "user", "content": self.XML, "uuid": "n-sub", "parent_tool_use_id": "tu-parent"}
         )
         assert len(entries) == 1

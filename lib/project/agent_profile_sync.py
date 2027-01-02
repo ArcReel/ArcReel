@@ -166,7 +166,6 @@ class AgentProfileSync:
             "tombstoned",
             "unchanged",
             "collision",
-            "migrated_total",
         )
         profile_dir = agent_profile_dir()
         layout = DataRootLayout(self.projects_dir.parent)

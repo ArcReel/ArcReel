@@ -252,28 +252,6 @@ def declarative_definition(spec: ProviderSpec) -> Mapping[str, Any] | None:
     return builtin_definitions()[spec.endpoint]
 
 
-def build_builtin_backend(spec: ProviderSpec, config: LoadedConfig, model: str | None) -> Any:
-    """按内置端点规格与已装载凭证构造对应媒体的内置调用通道。"""
-    if spec.media_type == "text":
-        return build_builtin_text(config, model, spec.provider_id, spec.registry_backend, endpoint=spec.endpoint)
-    if spec.media_type == "audio":
-        return build_builtin_audio(config, model, spec.provider_id, spec.registry_backend)
-    if spec.media_type == "image":
-        api_model_name: str | None = None
-        if spec.provider_id == "kling" and model:
-            from lib.catalog import query as catalog
-
-            model_info = catalog.get_model("kling", model, media_type="image")
-            if model_info is not None and model_info.api_model_name:
-                api_model_name = model_info.api_model_name
-        return build_builtin_image(
-            config, model, spec.provider_id, spec.registry_backend, api_model_name=api_model_name
-        )
-    if spec.media_type == "video":
-        return build_builtin_video(config, model, spec.provider_id, spec.registry_backend, declarative_definition(spec))
-    raise ValueError(f"unsupported media_type: {spec.media_type!r}")
-
-
 def builtin_video_metered_usage(
     provider_id: str,
     model_id: str,

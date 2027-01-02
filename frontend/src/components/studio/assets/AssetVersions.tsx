@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2, Trash2 } from "lucide-react";
 import type { AssetSheetType } from "@/types";
@@ -11,6 +11,7 @@ import { API, type VersionInfo } from "@/api";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useInlineConfirm } from "@/hooks/useInlineConfirm";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import { errMsg } from "@/utils/async";
@@ -28,25 +29,7 @@ interface VersionDeleteButtonProps {
 
 function VersionDeleteButton({ version, blocked, deleting, onConfirm }: VersionDeleteButtonProps) {
   const { t } = useTranslation("dashboard");
-  const [confirming, setConfirming] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const confirmRef = useRef<HTMLButtonElement>(null);
-  const returnFocusRef = useRef(false);
-
-  useEffect(() => {
-    if (confirming) {
-      confirmRef.current?.focus();
-    } else if (returnFocusRef.current) {
-      returnFocusRef.current = false;
-      triggerRef.current?.focus();
-    }
-  }, [confirming]);
-
-  const dismiss = (returnFocus: boolean) => {
-    if (deleting) return;
-    returnFocusRef.current = returnFocus;
-    setConfirming(false);
-  };
+  const { confirming, open, triggerRef, confirmRef, dismiss, close } = useInlineConfirm(deleting);
 
   if (confirming) {
     return (
@@ -60,10 +43,7 @@ function VersionDeleteButton({ version, blocked, deleting, onConfirm }: VersionD
         onKeyDown={(event) => dismissOnEscape(event, dismiss)}
         onClick={(event) => {
           if (event.detail > 1) return;
-          void onConfirm().finally(() => {
-            returnFocusRef.current = true;
-            setConfirming(false);
-          });
+          void onConfirm().finally(() => close(true));
         }}
       >
         {deleting ? <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" /> : null}
@@ -78,7 +58,7 @@ function VersionDeleteButton({ version, blocked, deleting, onConfirm }: VersionD
       <TooltipTrigger
         render={
           <Button ref={triggerRef} variant="ghost" size="icon-xs" aria-label={label}
-            disabled={blocked} onClick={() => setConfirming(true)} />
+            disabled={blocked} onClick={open} />
         }
       >
         <Trash2 aria-hidden />

@@ -21,7 +21,7 @@ from lib.backends.video_backends.dashscope import DashScopePixVerseReferenceVide
 from lib.backends.video_capabilities import entry_video_facts, projected_video_capabilities, resolve_video_model
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.material.frozen_images import frozen_image_descriptors
-from lib.video_runtime.builtin import build_builtin_backend
+from lib.video_runtime.builtin import build_builtin_video, declarative_definition
 from tests.factories import run_bundled_ffmpeg, wav_bytes
 from tests.fakes import bounded_poll_clock, captured_provider_job_ids
 from tests.http_capture import capture_http, only_request, request_json
@@ -380,15 +380,20 @@ _R2V_MODEL = "pixverse/pixverse-v7-r2v"
 
 @pytest.fixture
 def reference_backend() -> DashScopePixVerseReferenceVideoBackend:
-    return build_builtin_backend(
-        get_provider_spec("dashscope", "video", "dashscope-pixverse-reference-video"),
+    spec = get_provider_spec("dashscope", "video", "dashscope-pixverse-reference-video")
+    backend = build_builtin_video(
         LoadedConfig(
             credentials={"api_key": "test", "base_url": "https://fallback.example", "wan3_base_url": MAAS_HOST},
             provider_meta=PROVIDER_REGISTRY["dashscope"],
             rate_limiter=None,
         ),
         _R2V_MODEL,
+        spec.provider_id,
+        spec.registry_backend,
+        declarative_definition(spec),
     )
+    assert isinstance(backend, DashScopePixVerseReferenceVideoBackend)
+    return backend
 
 
 async def test_reference_media_bindings_poll_and_billing(tmp_path, reference_backend, fake_url_supply):

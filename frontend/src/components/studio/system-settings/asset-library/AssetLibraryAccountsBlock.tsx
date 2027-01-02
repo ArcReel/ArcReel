@@ -2,18 +2,10 @@ import { useCallback, useId, useRef, useState } from "react";
 import { Loader2, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { DeleteDialogFooter } from "../DeleteDialogFooter";
 import { API } from "@/api";
+import { ConfirmDeleteDialog, useRetainedValue } from "@/components/shared/ConfirmDeleteDialog";
 import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { TruncatedText } from "@/components/shared/TruncatedText";
-import {
-  AlertDialog,
-  AlertDialogBody,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -53,6 +45,7 @@ export function AssetLibraryAccountsBlock({
   const headingId = useId();
   const [dialog, setDialog] = useState<DialogState>(null);
   const [deleting, setDeleting] = useState<AssetLibraryAccount | null>(null);
+  const shownDeleting = useRetainedValue(deleting);
   const closeDialog = useCallback(() => setDialog(null), []);
   const handleDialogDone = useCallback(() => {
     setDialog(null);
@@ -129,10 +122,14 @@ export function AssetLibraryAccountsBlock({
           onDone={handleDialogDone}
         />
       )}
-      <DeleteAccountDialog
-        account={deleting}
+      <ConfirmDeleteDialog
+        open={deleting !== null}
+        title={t("asset_library_account_delete_title", { name: shownDeleting?.name ?? "" })}
+        description={t("asset_library_account_delete_desc")}
         onClose={() => setDeleting(null)}
-        onDeleted={() => {
+        onConfirm={async () => {
+          if (!deleting) return;
+          await API.deleteAssetLibraryAccount(deleting.id);
           setDeleting(null);
           onChanged();
         }}
@@ -365,64 +362,5 @@ function AccountDialog({
         </form>
       </DialogContent>
     </Dialog>
-  );
-}
-
-function DeleteAccountDialog({
-  account,
-  onClose,
-  onDeleted,
-}: {
-  account: AssetLibraryAccount | null;
-  onClose: () => void;
-  onDeleted: () => void;
-}) {
-  const { t } = useTranslation(["dashboard", "common"]);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [shown, setShown] = useState(account);
-  if (account && account !== shown) setShown(account);
-
-  const handleDelete = async () => {
-    if (!account) return;
-    setSubmitting(true);
-    setError(null);
-    try {
-      await API.deleteAssetLibraryAccount(account.id);
-      onDeleted();
-    } catch (err) {
-      setError(errMsg(err));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <AlertDialog
-      open={account !== null}
-      onOpenChange={(open) => {
-        if (!open && !submitting) {
-          setError(null);
-          onClose();
-        }
-      }}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{t("asset_library_account_delete_title", { name: shown?.name ?? "" })}</AlertDialogTitle>
-        </AlertDialogHeader>
-        <AlertDialogBody>
-          <div className="flex flex-col gap-2">
-            <AlertDialogDescription>{t("asset_library_account_delete_desc")}</AlertDialogDescription>
-            {error && (
-              <p role="alert" className="text-sm wrap-break-word text-destructive">
-                {error}
-              </p>
-            )}
-          </div>
-        </AlertDialogBody>
-        <DeleteDialogFooter submitting={submitting} onDelete={handleDelete} />
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }

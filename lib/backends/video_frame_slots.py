@@ -70,17 +70,12 @@ def resolve_video_capabilities(
     """
     tier_aware = getattr(backend, "video_capabilities_for_tier", None)
     if tier_aware is not None:
-        if bucket is not None or inputs is not None:
-            try:
-                return tier_aware(
-                    service_tier,
-                    resolution=resolution,
-                    bucket=bucket or "i2v",
-                    inputs=inputs or frozenset(),
-                )
-            except TypeError:
-                pass
-        return tier_aware(service_tier, resolution=resolution)
+        return tier_aware(
+            service_tier,
+            resolution=resolution,
+            bucket=bucket or "i2v",
+            inputs=inputs or frozenset(),
+        )
     return backend.video_capabilities
 
 

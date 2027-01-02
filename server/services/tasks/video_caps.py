@@ -150,7 +150,7 @@ def reference_script_units(projects: ProjectManager, project_name: str, project:
         if not script_file:
             continue
         try:
-            script = projects.load_script_readonly(project_name, script_file)
+            script = projects.load_script(project_name, script_file)
         except FileNotFoundError:
             continue
         except (OSError, ValueError) as exc:

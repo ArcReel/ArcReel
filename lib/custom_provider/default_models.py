@@ -105,10 +105,16 @@ async def resolve_default_model(
 
 
 async def seed_custom_provider_defaults(session: AsyncSession, provider_id: int) -> None:
-    """保存自定义模型后按供应商内的默认标记、添加顺序选取各媒体类型的首个可用模型。"""
+    """保存自定义模型后按供应商内的默认标记、添加顺序选取各媒体类型或用途桶的首个可用模型。
+
+    该媒体类型下所有可用桶命中同一个模型时写入媒体全局默认值；不同桶命中不同模型（例如
+    ``openai-images-generations`` 与 ``openai-images-edits`` 分拆配置）时分别补齐空缺的用途层，
+    避免用单用途模型占住全局默认而阻塞另一用途。
+    """
     rows = await CustomProviderRepository(session).list_models(provider_id)
     endpoints = CustomEndpointRepository(session)
-    picks: dict[str, str] = {}
+    unbucketed_picks: dict[str, str] = {}
+    bucket_picks: dict[str, dict[GenerationTypeBucket, str]] = {}
     for row in sorted(rows, key=lambda row: not row.is_default):
         if not row.is_enabled or not row.model_id.strip():
             continue
@@ -117,16 +123,33 @@ async def seed_custom_provider_defaults(session: AsyncSession, provider_id: int)
         except ValueError:
             continue
         media_type = spec.media_type
-        if (
-            media_type not in DEFAULT_MODEL_SEED_ORDER
-            or media_type in picks
-            or model_lifecycle(row, media_type).discontinued
-        ):
+        if media_type not in DEFAULT_MODEL_SEED_ORDER or model_lifecycle(row, media_type).discontinued:
             continue
-        if media_type in BUCKETS_BY_MEDIA_TYPE and not _buckets_for_endpoint(row, spec):
+        buckets = BUCKETS_BY_MEDIA_TYPE.get(media_type)
+        if buckets is None:
+            unbucketed_picks.setdefault(media_type, row.model_id)
             continue
-        picks[media_type] = row.model_id
+        supported = _buckets_for_endpoint(row, spec)
+        if not supported:
+            continue
+        picked = bucket_picks.setdefault(media_type, {})
+        for bucket in buckets:
+            if bucket in supported and bucket not in picked:
+                picked[bucket] = row.model_id
 
+    provider_key = make_provider_id(provider_id)
     for media_type in DEFAULT_MODEL_SEED_ORDER:
-        if model := picks.get(media_type):
-            await seed_default_model_if_empty(session, media_type, make_provider_id(provider_id), model)
+        buckets = BUCKETS_BY_MEDIA_TYPE.get(media_type)
+        if buckets is None:
+            if model := unbucketed_picks.get(media_type):
+                await seed_default_model_if_empty(session, media_type, provider_key, model)
+            continue
+        picked = bucket_picks.get(media_type)
+        if not picked:
+            continue
+        if len(set(picked.values())) == 1:
+            await seed_default_model_if_empty(session, media_type, provider_key, next(iter(picked.values())))
+            continue
+        for bucket in buckets:
+            if model := picked.get(bucket):
+                await seed_default_model_if_empty(session, media_type, provider_key, model, bucket=bucket)

@@ -231,10 +231,8 @@ def _has_aiohttp_mro(exc: BaseException, names: frozenset[str]) -> bool:
 
 
 def _grpc_status_name(exc: BaseException) -> str | None:
-    try:
-        from grpc.aio import AioRpcError
-    except ImportError:
-        return None
+    from grpc.aio import AioRpcError
+
     if not isinstance(exc, AioRpcError):
         return None
     code = exc.code()

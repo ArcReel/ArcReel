@@ -2,19 +2,9 @@ import { useCallback, useId, useRef, useState, type FormEvent } from "react";
 import { ArrowDown, ArrowUp, ExternalLink, Loader2, MoreHorizontal, Pencil, RefreshCw, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
+import { ConfirmDeleteDialog, useRetainedValue } from "@/components/shared/ConfirmDeleteDialog";
 import { SortableHandle, SortableItem, SortableList, useSortableMove } from "@/components/shared/sortable/SortableList";
 import { TruncatedText } from "@/components/shared/TruncatedText";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogBody,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -125,6 +115,7 @@ export function MarketSourceList({
   const mutate = useSequencedMutations();
   const [renaming, setRenaming] = useState<MarketSourceInfo | null>(null);
   const [deleting, setDeleting] = useState<MarketSourceInfo | null>(null);
+  const shownDeleting = useRetainedValue(deleting);
 
   const failToast = (err: unknown) => pushToast(t("market_action_failed", { message: errMsg(err) }), "error");
 
@@ -221,10 +212,18 @@ export function MarketSourceList({
         onClose={() => setRenaming(null)}
         onRename={(id, name) => void update(id, { display_name: name })}
       />
-      <DeleteSourceDialog
-        source={deleting}
+      <ConfirmDeleteDialog
+        open={deleting !== null}
+        title={t("market_source_delete_title", { name: shownDeleting?.display_name ?? "" })}
+        description={t("market_source_delete_desc")}
+        confirmLabel={t("market_source_delete_action")}
         onClose={() => setDeleting(null)}
-        onDeleted={(id) => onSourcesChange((current) => current.filter((source) => source.id !== id))}
+        onConfirm={async () => {
+          if (!shownDeleting) return;
+          await API.deleteMarketSource(shownDeleting.id);
+          onSourcesChange((current) => current.filter((source) => source.id !== shownDeleting.id));
+          setDeleting(null);
+        }}
       />
     </section>
   );
@@ -388,76 +387,6 @@ function RenameSourceDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
-}
-
-function DeleteSourceDialog({
-  source,
-  onClose,
-  onDeleted,
-}: {
-  source: MarketSourceInfo | null;
-  onClose: () => void;
-  onDeleted: (id: number) => void;
-}) {
-  const { t } = useTranslation(["dashboard", "common"]);
-  const [prevSource, setPrevSource] = useState<MarketSourceInfo | null>(null);
-  const [shown, setShown] = useState<MarketSourceInfo | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  if (source !== prevSource) {
-    setPrevSource(source);
-    if (source) {
-      setShown(source);
-      setError(null);
-    }
-  }
-
-  const handleDelete = async () => {
-    if (!shown) return;
-    setSubmitting(true);
-    setError(null);
-    try {
-      await API.deleteMarketSource(shown.id);
-      onDeleted(shown.id);
-      onClose();
-    } catch (err) {
-      setError(errMsg(err));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <AlertDialog
-      open={source !== null}
-      onOpenChange={(next) => {
-        if (!next && !submitting) onClose();
-      }}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{t("market_source_delete_title", { name: shown?.display_name ?? "" })}</AlertDialogTitle>
-        </AlertDialogHeader>
-        <AlertDialogBody tabIndex={0} role="region" aria-label={t("market_source_delete_title", { name: shown?.display_name ?? "" })}>
-          <div className="flex flex-col gap-3">
-            <AlertDialogDescription>{t("market_source_delete_desc")}</AlertDialogDescription>
-            {error && (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
-              </p>
-            )}
-          </div>
-        </AlertDialogBody>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={submitting}>{t("common:cancel")}</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" disabled={submitting} onClick={() => void handleDelete()}>
-            {submitting && <Loader2 data-icon="inline-start" className="animate-spin" aria-hidden />}
-            {t("market_source_delete_action")}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }
 

@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from lib.artifacts.artifact_manifest import (
-    ArtifactBasis,
     ArtifactBasisDescriptor,
     ArtifactKey,
     ArtifactManifest,
@@ -43,39 +42,7 @@ from server.services.currency.video_artifact_currency import (
     complete_video_artifact_commit,
     finalize_selected_video_result,
 )
-
-
-def _currency(
-    label: str,
-    *,
-    request_duration: int = 8,
-    duration_tiers: tuple[int, ...] = (4, 8),
-    parent_version: int = 0,
-) -> VideoArtifactCurrencyFacts:
-    visual = ArtifactBasis.build(
-        "artifact-visual/video-storyboard",
-        kind_version=1,
-        inputs={
-            "resource_id": label,
-            "visual_prompt": label,
-            "canvas": {"aspect_ratio": "9:16"},
-            "frames": [{"role": "storyboard", "sha256": "a" * 64}],
-        },
-    )
-    speech = ArtifactBasis.build("artifact-speech/video", kind_version=1, inputs={"mode": "silent"})
-    duration = build_video_duration_basis(request_duration)
-    return VideoArtifactCurrencyFacts(
-        episode=1,
-        request_duration_seconds=request_duration,
-        visual_basis=visual,
-        speech_basis=speech,
-        duration_basis=duration,
-        video_basis=compose_video_artifact_basis(visual=visual, speech=speech, duration=duration),
-        voice_style_speakers=(),
-        duration_tiers=duration_tiers,
-        reference_image_limit=None,
-        parent_version=parent_version,
-    )
+from tests.factories import make_video_artifact_currency_facts as _currency
 
 
 class _StubCommitter:

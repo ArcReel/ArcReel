@@ -827,7 +827,6 @@ def _new_stats() -> dict:
         "tombstoned": 0,
         "unchanged": 0,
         "collision": 0,
-        "migrated_total": 0,
         "legacy_cleaned": 0,
     }
 

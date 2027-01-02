@@ -346,32 +346,6 @@ class TestGenerationQueue:
         else:
             assert row["cancelled_by"] == "cascade"
 
-    async def test_requeue_running_tasks(self, queue):
-        task = await queue.enqueue_task(
-            project_name="demo",
-            task_type="video",
-            media_type="video",
-            resource_id="E1S01",
-            payload={"prompt": "video"},
-            script_file="episode_01.json",
-            source="webui",
-        )
-        running = await queue.claim_next_task(media_type="video")
-        assert running is not None
-        assert running["status"] == "running"
-
-        recovered = await queue.requeue_running_tasks()
-        assert recovered == 1
-
-        queued = await queue.get_task(task["task_id"])
-        assert queued is not None
-        assert queued["status"] == "queued"
-        assert queued["started_at"] is None
-
-        claimed_again = await queue.claim_next_task(media_type="video")
-        assert claimed_again is not None
-        assert claimed_again["task_id"] == task["task_id"]
-
     async def test_cancel_all_queued(self, queue):
         await _enqueue_storyboard(queue)
         await queue.enqueue_task(
