@@ -66,6 +66,7 @@ from server.agent_toolset.declaration import (
     invoke_declaration,
     invoke_unscoped_declaration,
     request_json_schema,
+    validation_error_detail,
 )
 from server.agent_toolset.envelope import encode_outcome, json_value
 from server.agent_toolset.toolset import (
@@ -507,6 +508,7 @@ def build_session_mcp_server(
 
     async def call_tool(ctx: ServerRequestContext, params: types.CallToolRequestParams) -> types.CallToolResult:
         started = time.monotonic()
+        exec_started = started
         tool_name = params.name
         arguments = params.arguments or {}
         grant = _CURRENT_SESSION_GRANT.get()
@@ -514,14 +516,20 @@ def build_session_mcp_server(
         client_name = normalize_mcp_client_name(grant.engine_kind) if grant is not None else "unknown"
 
         def finish(
-            result: types.CallToolResult, *, error_code: str | None, error_detail: str | None = None
+            result: types.CallToolResult,
+            *,
+            error_code: str | None,
+            error_detail: str | None = None,
+            duration_ms: int | None = None,
         ) -> types.CallToolResult:
+            if duration_ms is None:
+                duration_ms = round((time.monotonic() - exec_started) * 1000)
             telemetry.record_mcp_tool(
                 recorded_name,
                 ok=not result.is_error,
                 error_code=error_code,
                 error_detail=error_detail,
-                duration_ms=round((time.monotonic() - started) * 1000),
+                duration_ms=duration_ms,
                 source="session_mcp",
                 client_name=client_name,
             )
@@ -574,18 +582,25 @@ def build_session_mcp_server(
                         ),
                         error_code="delegated_runner_unavailable",
                     )
+                request_model = _ORCHESTRATION_TOOLS[tool_name][0]
                 try:
-                    parsed = _ORCHESTRATION_TOOLS[tool_name][0].model_validate(arguments)
+                    parsed = request_model.model_validate(arguments)
                 except ValidationError as exc:
                     problem = invalid_request_problem(exc)
-                    return finish(_problem_call_result(problem), error_code=problem.code)
+                    return finish(
+                        _problem_call_result(problem),
+                        error_code=problem.code,
+                        error_detail=validation_error_detail(request_model, problem),
+                    )
                 if denial := await grant.permissions.authorize(
                     grant.session_id, tool_call_id, tool_name, arguments, ORCHESTRATION_RISKS[tool_name]
                 ):
                     return finish(
                         _problem_call_result(ToolProblem("permission_denied", denial)),
                         error_code="permission_denied",
+                        duration_ms=0,
                     )
+                exec_started = time.monotonic()
                 if isinstance(parsed, DelegateTaskRequest):
                     outcome = await orchestrator.delegate(
                         parsed,
@@ -629,7 +644,9 @@ def build_session_mcp_server(
                 return finish(
                     _problem_call_result(ToolProblem("permission_denied", denial)),
                     error_code="permission_denied",
+                    duration_ms=0,
                 )
+            exec_started = time.monotonic()
             services = await asyncio.to_thread(_services_for_grant, grant, services_factory)
             if isinstance(declaration, UnscopedToolDeclaration):
                 outcome = await invoke_unscoped_declaration(declaration, arguments, caller, services)
@@ -643,7 +660,7 @@ def build_session_mcp_server(
                 recorded_name,
                 ok=False,
                 error_code="unexpected_error",
-                duration_ms=round((time.monotonic() - started) * 1000),
+                duration_ms=round((time.monotonic() - exec_started) * 1000),
                 source="session_mcp",
                 client_name=client_name,
             )

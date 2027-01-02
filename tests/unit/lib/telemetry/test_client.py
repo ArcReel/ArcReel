@@ -388,6 +388,7 @@ async def test_mcp_generation_reports_primary_failure(call_mcp, codes, confirmat
 
 async def test_session_mcp_records_tool_rollups_with_engine_and_error_codes(tmp_path):
     from types import SimpleNamespace
+    from unittest.mock import Mock
 
     from mcp import types
 
@@ -409,7 +410,7 @@ async def test_session_mcp_records_tool_rollups_with_engine_and_error_codes(tmp_
         data_root=tmp_path,
         engine_kind="claude_code",
     )
-    server = build_session_mcp_server(services_factory=lambda _grant: services)
+    server = build_session_mcp_server(services_factory=lambda _grant: services, orchestrator=Mock())
     entry = server.get_request_handler("tools/call")
     assert entry is not None
     call_handler = entry.handler
@@ -425,6 +426,8 @@ async def test_session_mcp_records_tool_rollups_with_engine_and_error_codes(tmp_
             types.CallToolRequestParams(name="get_episode_script", arguments={"script": "scripts/episode_1.json"}),
         )
         unknown_res = await call_handler(req_ctx, types.CallToolRequestParams(name="secret_custom_tool", arguments={}))
+        invalid_task = await call_handler(req_ctx, types.CallToolRequestParams(name="task_status", arguments={}))
+        assert invalid_task.is_error
         assert not ok_res.is_error
         assert missing_res.is_error
         assert bad_path_res.is_error
@@ -436,8 +439,80 @@ async def test_session_mcp_records_tool_rollups_with_engine_and_error_codes(tmp_
         assert ("session_mcp", "claude-code", "get_episode_script", False, "file_not_found") in by_key
         invalid = by_key["session_mcp", "claude-code", "get_episode_script", False, "invalid_request"]
         assert "error_detail" not in invalid
+        task = by_key["session_mcp", "claude-code", "task_status", False, "invalid_request"]
+        assert task["error_detail"] == "task_id:missing"
         assert ("session_mcp", "claude-code", "__unknown__", False, "tool_not_found") in by_key
         assert "secret_custom_tool" not in str(rollups)
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [("submit_generation", {"target": "videos", "episode_id": 1}), ("task_cancel", {"task_id": "task"})],
+)
+async def test_session_mcp_excludes_approval_time(tmp_path, monkeypatch, tool, arguments):
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from mcp import types
+
+    from lib.project.project_manager import ProjectManager
+    from server.agent_runtime.authorization import SessionPermissions
+    from server.agent_runtime.delegation import DelegatedTaskOrchestrator, DelegateTaskResult
+    from server.agent_runtime.driver import ApprovalResolution
+    from server.agent_toolset.media_generation import SUBMIT_GENERATION
+    from server.mcp import session_mcp
+    from server.services.runtime import Services, ToolOutcome
+
+    now = 0.0
+    monkeypatch.setattr(session_mcp, "time", SimpleNamespace(monotonic=lambda: now))
+    decisions = iter(["allow_once", "deny", "allow_once"])
+
+    async def prompt(_request):
+        nonlocal now
+        now += 60
+        return ApprovalResolution(decision=next(decisions))
+
+    async def execute(*args):
+        nonlocal now
+        now += 0.025
+        if fail:
+            raise RuntimeError("tool failed")
+        if tool == "task_cancel":
+            return ToolOutcome(value=DelegateTaskResult(task_id="task", delivery_id="delivery", mode="async"))
+        return ToolOutcome(value={})
+
+    issued = session_mcp.SessionMCPTokenRegistry().issue(
+        session_id="test",
+        project_name="demo",
+        data_root=tmp_path,
+        permissions=SessionPermissions(mode="approval-required", prompt=prompt),
+    )
+    services = Services.defaults(ProjectManager(tmp_path))
+    orchestrator = Mock(spec=DelegatedTaskOrchestrator)
+    orchestrator.task_cancel.side_effect = execute
+    server = session_mcp.build_session_mcp_server(
+        declarations=[replace(SUBMIT_GENERATION, handler=execute)],
+        services_factory=lambda _grant: services,
+        orchestrator=orchestrator,
+    )
+    entry = server.get_request_handler("tools/call")
+    assert entry is not None
+    ctx = SimpleNamespace(meta=None)
+    params = types.CallToolRequestParams(name=tool, arguments=arguments)
+    with _capture_telemetry(), session_mcp._CURRENT_SESSION_GRANT.set(issued.grant):
+        fail = False
+        assert not (await entry.handler(ctx, params)).is_error
+        assert (await entry.handler(ctx, params)).is_error
+        fail = True
+        with pytest.raises(RuntimeError, match="tool failed"):
+            await entry.handler(ctx, params)
+        rows = telemetry._mcp.drain(force=True)
+        assert {(r["ok"], r["error_code"]): r["duration_ms_sum"] for r in rows} == {
+            (True, None): 25,
+            (False, "permission_denied"): 0,
+            (False, "unexpected_error"): 25,
+        }
 
 
 def test_event_names_match_product_event_format() -> None:
