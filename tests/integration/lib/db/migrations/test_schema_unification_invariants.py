@@ -12,7 +12,6 @@ from alembic.config import Config
 from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.pool import NullPool
 
 from alembic import command
 from lib.db.repositories.task_repo import TaskRepository
@@ -38,6 +37,7 @@ _EDGE_CASES: list[str | None] = [
     "   ",
     "\t",
     "{broken",
+    "损坏\x00尾部",
     "NaN",
     '{"x": Infinity}',
     "null",
@@ -88,7 +88,8 @@ def pre_unification_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 async def _verify_post_upgrade_via_repo(db_path: Path, samples: list[str | None]) -> None:
-    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
+    # 每个样本库有独占引擎。写保护每行都会提交或回滚，串行核对时复用同一连接。
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
     try:
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         async with sessions() as session:
@@ -119,17 +120,21 @@ async def _verify_post_upgrade_via_repo(db_path: Path, samples: list[str | None]
         await engine.dispose()
 
 
-# 每个样本按 task_id 独立核对。常规运行把 12 × 1–8 个样本合为 4 × 24–32 个，
-# 减少整库重建。夜间继续随机覆盖小批量和大批量，常规运行也保留单行和混合小库。
+# 常规生成批次每批使用不同的文本，避免整库都生成 NULL。固定样例保留单行、重复值和混排。
+# 夜间仍生成 40 个有 1–32 项的混合批次。
 @settings(
-    max_examples=40 if is_nightly_profile() else 4,
+    max_examples=40 if is_nightly_profile() else 2,
     deadline=None,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
-@given(samples=st.lists(_CHECKPOINT_STRATEGY, min_size=1 if is_nightly_profile() else 24, max_size=32))
+@given(
+    samples=st.lists(_CHECKPOINT_STRATEGY, min_size=1, max_size=32)
+    if is_nightly_profile()
+    else st.lists(st.text(min_size=1, max_size=40), min_size=56, max_size=64, unique=True)
+)
 @example(samples=[None])
 @example(samples=[_VALID_CP_TEXT, "{broken", None])
-@example(samples=_EDGE_CASES)
+@example(samples=[*_EDGE_CASES, None, "{broken"])
 def test_checkpoint_upgrade_write_guard_and_downgrade_invariants(
     pre_unification_template: Path,
     samples: list[str | None],
@@ -190,14 +195,18 @@ def test_checkpoint_upgrade_write_guard_and_downgrade_invariants(
 
         conn2 = sqlite3.connect(db_path)
         try:
+            checkpoints = dict(conn2.execute("SELECT task_id, execution_checkpoint_json FROM tasks"))
             for idx, raw_cp in enumerate(samples):
-                restored = conn2.execute(
-                    "SELECT execution_checkpoint_json FROM tasks WHERE task_id = ?",
-                    (f"inv-rt-{idx}",),
-                ).fetchone()[0]
+                restored = checkpoints[f"inv-rt-{idx}"]
+                guarded = checkpoints[f"inv-guard-{idx}"]
                 if raw_cp is None:
                     assert restored is None
-                elif not _is_plain_object_without_marker(raw_cp):
+                    assert guarded is not None, f"inv-guard-{idx} checkpoint was not committed"
+                    assert json.loads(guarded) == {"kind": "fresh"}
+                    continue
+                # 降级后从独立连接读回。拒写的任务应和同输入、未尝试写入的对照行一致。
+                assert guarded == restored
+                if not _is_plain_object_without_marker(raw_cp):
                     assert restored == raw_cp
                 else:
                     assert json.dumps(json.loads(restored), sort_keys=True) == json.dumps(

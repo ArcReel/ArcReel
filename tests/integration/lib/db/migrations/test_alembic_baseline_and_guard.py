@@ -10,11 +10,13 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 from alembic.script import ScriptDirectory
+from alembic.util import CommandError
 from sqlalchemy import event, text
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from alembic import command
 from lib.db import (
     UnsupportedDatabaseUpgradeError,
     bind_runtime_database,
@@ -104,13 +106,24 @@ async def _assert_upgrade_refused(db: _IsolatedDb, entry_point: str, *, old_revi
             pytest.raises(UnsupportedDatabaseUpgradeError, match=match),
         ):
             await init_db()
-    else:
-        await db.engine.dispose()
+        return
+
+    await db.engine.dispose()
+    if entry_point == "alembic_cli":
         result = await asyncio.to_thread(run_alembic_cli, db.url, "upgrade", "head")
         assert result.returncode != 0
-        combined = result.stdout + result.stderr
-        assert "v0.40.0" in combined
-        assert (old_revision or _V040_BASELINE_REV) in combined
+        message = result.stdout + result.stderr
+    elif entry_point == "alembic":
+        # 版本表的输入组合走真实 env.py；未知版本和文件寻址另用独立 CLI 检查。
+        cfg = make_alembic_config()
+        cfg.attributes["database_url"] = db.url
+        with pytest.raises(CommandError) as refused:
+            await asyncio.to_thread(command.upgrade, cfg, "head")
+        message = str(refused.value)
+    else:
+        pytest.fail(f"未知的迁移入口：{entry_point}")
+    assert "v0.40.0" in message
+    assert (old_revision or _V040_BASELINE_REV) in message
 
 
 async def _seed_guard_sentinels(conn: AsyncConnection) -> None:
@@ -122,7 +135,7 @@ async def _seed_guard_sentinels(conn: AsyncConnection) -> None:
     await conn.execute(text("INSERT INTO users (id, username) VALUES ('default', 'admin')"))
 
 
-@pytest.mark.parametrize("entry_point", ["init_db", "alembic_cli"])
+@pytest.mark.parametrize("entry_point", ["init_db", "alembic"])
 @pytest.mark.parametrize("empty_version_table", [False, True], ids=["no-alembic-version", "empty-alembic-version"])
 async def test_refuses_pre_alembic_db_without_writing_or_stamping(
     isolated_db: _IsolatedDb,
@@ -330,7 +343,7 @@ async def test_fresh_sqlite_baseline_mid_install_failure_rolls_back_atomically_a
         await engine.dispose()
 
 
-@pytest.mark.parametrize("entry_point", ["init_db", "alembic_cli"])
+@pytest.mark.parametrize("entry_point", ["init_db", "alembic"])
 @pytest.mark.parametrize(
     "version_rows",
     [
