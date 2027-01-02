@@ -204,6 +204,32 @@ async def test_codex_rpc_dedup_and_disabled_invalidation(workspace, tmp_path, mo
     assert frames[-1]["params"]["forceReload"] is False
 
 
+async def test_codex_disabled_overridden_global_does_not_hide_enabled_project(workspace, tmp_path, monkeypatch):
+    from lib.agent.skill_files import Skill
+
+    discovery, project = workspace
+    global_mgr = SkillManager(discovery.pm)
+    project_mgr = SkillManager(discovery.pm, "demo")
+    body = {"SKILL.md": b"---\nname: demo\ndescription: Demo\n---\nBody\n"}
+    await asyncio.to_thread(
+        global_mgr.change, "install", "global", ["demo"], packages=[Skill("demo", body, "global", {})]
+    )
+    await asyncio.to_thread(
+        project_mgr.change, "install", "project", ["demo"], packages=[Skill("demo", body, "project", {})]
+    )
+    await asyncio.to_thread(project_mgr.change, "toggle", "global", ["demo"], enabled=False)
+    projected = (project / ".agents/skills/demo/SKILL.md").resolve()
+
+    async def listing(*args, **kwargs):
+        return {"data": [{"skills": [{"name": "demo", "path": str(projected), "scope": "repo"}]}]}
+
+    monkeypatch.setattr(codex, "_require_codex_cli_path", lambda *a, **kw: sys.executable)
+    monkeypatch.setattr(codex, "list_codex_skills", listing)
+    agent = Agent(id=12, engine_kind="codex", state_dir=str(tmp_path / "codex-state"))
+    rows = await discovery.snapshot("demo", agent, fresh=True)
+    assert [r["name"] for r in rows if r["kind"] == "skill" and r["name"] == "demo"] == ["demo"]
+
+
 async def test_codex_timeout_fallback(workspace, tmp_path, monkeypatch):
     discovery, _ = workspace
     agent = Agent(id=4, engine_kind="codex", state_dir=str(tmp_path / "instance"))

@@ -386,6 +386,10 @@ class SkillDiscovery:
             disabled_managed_paths = {
                 _norm_path(str(project / r["path"]))
                 for r in managed
+                if (not r["enabled"] or not r["user_invocable"]) and r["name"] not in effective and r.get("path")
+            } | {
+                _norm_path(str(project / r["path"]))
+                for r in effective.values()
                 if (not r["enabled"] or not r["user_invocable"]) and r.get("path")
             }
             if kind != "codex":

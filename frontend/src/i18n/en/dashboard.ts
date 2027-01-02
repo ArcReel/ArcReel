@@ -1296,7 +1296,7 @@ export default {
   'queued_message_up': "Move up",
   'queued_message_down': "Move down",
   'queued_message_save': "Save",
-  'queued_skill_invalid': "The selected skill changed or is unavailable. Select it again from the / menu.",
+  'queued_skill_invalid': "The selected skill changed or is unavailable. Edit to remove it, or delete this item and select it again from the / menu in the composer.",
   'queued_message_changed': "This message changed. Cancel and reopen the editor.",
   'queued_message_update_failed': "Could not update the message. Check the queue.",
   'queued_message_images_one': '{{count}} image',

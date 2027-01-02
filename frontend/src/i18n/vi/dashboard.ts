@@ -1294,7 +1294,7 @@ export default {
   'queued_message_up': "Lên trên",
   'queued_message_down': "Xuống dưới",
   'queued_message_save': "Lưu",
-  'queued_skill_invalid': "Kỹ năng đã chọn đã thay đổi hoặc không khả dụng. Hãy chọn lại từ menu /.",
+  'queued_skill_invalid': "Kỹ năng đã chọn đã thay đổi hoặc không khả dụng. Hãy sửa để bỏ tham chiếu hoặc xóa mục này rồi chọn lại từ menu / trong ô nhập.",
   'queued_message_changed': "Tin nhắn đã thay đổi. Hãy hủy rồi mở lại để sửa.",
   'queued_message_update_failed': "Không thể cập nhật tin nhắn. Hãy kiểm tra hàng đợi.",
   'queued_message_images_one': '{{count}} ảnh',

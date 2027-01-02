@@ -416,13 +416,18 @@ class SessionQueueOps:
                 return
             rows = await self._host.active_inputs(sid)
             if not rows or any(row.state != "queued" for row in rows):
+                self._host._invalid_skill_heads.pop(sid, None)
                 return
+            head = rows[0]
             try:
-                await self.deliver(managed, rows[0], steer=False)
+                await self.deliver(managed, head, steer=False)
+                self._host._invalid_skill_heads.pop(sid, None)
             except UnprocessableError, SkillUnavailableError:
-                managed.channel.broadcast(
-                    {"type": "queued_message", "op": "upsert", "message": {**payload(rows[0]), "skill_invalid": True}}
-                )
+                current = await self._host.active_inputs(sid)
+                if not current or current[0].id != head.id or current[0].revision != head.revision:
+                    continue
+                self._host._invalid_skill_heads[sid] = (head.id, head.revision)
+                await self._host.publish_queue(sid)
             except QueuedMessageNotFoundError:
                 # An edit or deletion won the claim. Read the new head under the same send lock.
                 continue

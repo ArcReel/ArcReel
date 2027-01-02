@@ -107,6 +107,7 @@ class SessionManager:
         self.inputs = SessionInputs(self._db_session_factory())
         self._reconcile_locks = KeyedLocks()
         self._queue_reads: weakref.WeakValueDictionary[str, set[str]] = weakref.WeakValueDictionary()
+        self._invalid_skill_heads: dict[str, tuple[str, int]] = {}
         self._unrecorded_wakeups: dict[str, dict[str, InFlightInput]] = {}
         self._wakeup_reconcile: Callable[[str], None] | None = None
         self._pending_channels: dict[str, SseChannel] = {}
@@ -350,6 +351,7 @@ class SessionManager:
         # An edit can read the queue before a concurrent log commit, then publish
         # after it. Remember handoffs only while overlapping snapshots are in flight.
         recorded = self._queue_reads.setdefault(session_id, set())
+        invalid = self._invalid_skill_heads.get(session_id)
         messages = []
         for row in await self.inputs.unrecorded(session_id):
             if row.id in recorded:
@@ -357,8 +359,14 @@ class SessionManager:
             message = payload(row)
             if self.input_accepted(row):
                 message["state"] = "accepted"
+            if invalid == (row.id, row.revision):
+                message["skill_invalid"] = True
             messages.append(message)
         return messages
+
+    async def resume_queued_delivery(self, managed: ManagedSession) -> None:
+        async with managed.send_lock:
+            await self._queue_ops.pump(managed)
 
     async def publish_queue(self, session_id: str) -> None:
         managed = self.sessions.get(session_id)

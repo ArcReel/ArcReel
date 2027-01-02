@@ -610,6 +610,16 @@ class AssistantService:
         return blocks
 
     @staticmethod
+    def _shift_skill_refs(content: str, skill_refs: list[SkillReference] | None) -> list[SkillReference] | None:
+        if not skill_refs:
+            return skill_refs
+        prefix = content[: len(content) - len(content.lstrip())]
+        if not prefix:
+            return skill_refs
+        leading = len(prefix.encode("utf-16-le")) // 2
+        return [ref.model_copy(update={"start": ref.start - leading, "end": ref.end - leading}) for ref in skill_refs]
+
+    @staticmethod
     def _build_user_log_entry(
         content: str | list[dict[str, Any]],
         batch: AttachmentBatch | None = None,
@@ -667,7 +677,9 @@ class AssistantService:
                         title=explicit_title or extract_title_from_content(content),
                         meta=meta,
                         locale=locale,
-                        user_entry=self._build_user_log_entry(prompt, batch, skill_refs),
+                        user_entry=self._build_user_log_entry(
+                            prompt, batch, self._shift_skill_refs(content, skill_refs)
+                        ),
                         episode_id=episode_id,
                         client_key=client_key,
                     )
@@ -824,7 +836,7 @@ class AssistantService:
                 prompt,
                 locale=locale,
                 title=explicit_title or extract_title_from_content(content),
-                user_entry=self._build_user_log_entry(prompt, batch, skill_refs),
+                user_entry=self._build_user_log_entry(prompt, batch, self._shift_skill_refs(content, skill_refs)),
                 episode_id=episode_id,
                 client_key=client_key,
                 source_kind=config.source_kind,
@@ -1258,11 +1270,13 @@ class AssistantService:
     ) -> dict[str, Any]:
         async with self._admission_locks.lock_for(session_id):
             meta = await self._require_editable_session(project_name, session_id, superseded_as_archived=True)
+            had_invalid = self.session_manager._invalid_skill_heads.get(session_id)
+            shifted_refs = self._shift_skill_refs(text, skill_refs) if text is not None else skill_refs
             async with self._media(project_name, session_id, attachments) as batch:
                 blocks = None
                 if text is not None:
                     entry = self._build_user_log_entry(
-                        self._prepare_content(text, images, media=batch.blocks), batch, skill_refs
+                        self._prepare_content(text, images, media=batch.blocks), batch, shifted_refs
                     )
                     await self.session_manager.resolve_skills(project_name, meta.agent_id, meta.engine_kind, entry)
                     entry["uuid"] = message_id
@@ -1271,14 +1285,20 @@ class AssistantService:
                     session_id,
                     message_id,
                     blocks=blocks,
-                    skill_refs=[r.model_dump() for r in skill_refs or []],
+                    skill_refs=[r.model_dump() for r in shifted_refs or []],
                     position=position,
                     remove=delete,
                     revision=revision,
                 )
             if delete and (managed := self.session_manager.sessions.get(session_id)):
                 managed.queued_episodes.pop(message_id, None)
+            rows = await self.session_manager.active_inputs(session_id) if had_invalid else []
+            resumed = bool(had_invalid and (not rows or (rows[0].id, rows[0].revision) != had_invalid))
+            if resumed:
+                self.session_manager._invalid_skill_heads.pop(session_id, None)
             await self.session_manager.publish_queue(session_id)
+            if resumed and rows and (managed := self.session_manager.sessions.get(session_id)):
+                await self.session_manager.resume_queued_delivery(managed)
             return {"session_id": session_id, "id": message_id}
 
     async def update_session_config(
