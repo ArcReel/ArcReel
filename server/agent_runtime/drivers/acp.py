@@ -289,6 +289,33 @@ def _native_efforts(values: Sequence[str]) -> dict[ReasoningEffort, str] | None:
     return levels
 
 
+def _strip_inherited_antigravity_env(env: dict[str, str]) -> None:
+    # An outer Antigravity session can redirect agy away from the user's Keychain login.
+    for key in (
+        "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
+        "AGY_ACP_FORCE_FILE_STORAGE",
+        "GEMINI_HOME",
+        "ANTIGRAVITY_APP_DATA_DIR",
+        "ANTIGRAVITY_AGENT",
+        "ANTIGRAVITY_TRAJECTORY_ID",
+        "ANTIGRAVITY_CONVERSATION_ID",
+        "ANTIGRAVITY_ROOT_CONVERSATION_ID",
+        "ANTIGRAVITY_AGENTAPI_EXE",
+        "ANTIGRAVITY_CSRF_TOKEN",
+        "ANTIGRAVITY_LS_ADDRESS",
+        "ANTIGRAVITY_LS_VERSION",
+        "ANTIGRAVITY_SOURCE_METADATA",
+    ):
+        env.pop(key, None)
+
+
+def _configure_antigravity_env(env: dict[str, str], state_dir: str | None) -> None:
+    if (state_dir or "").strip():
+        env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
+    else:
+        _strip_inherited_antigravity_env(env)
+
+
 def _antigravity_state_args(state_dir: str | None) -> list[str]:
     cleaned = (state_dir or "").strip()
     if not cleaned:
@@ -611,6 +638,8 @@ def _resolve_acp_launch_argv(
             literal_args = ["acp", "--stdio", "--process-per-session"]
         elif literal_args[0] == "acp" and "--process-per-session" not in literal_args:
             owned_args.append("--process-per-session")
+        if spec.role == "image_gen" and "--sandbox" not in literal_args:
+            owned_args.append("--sandbox")
         if conn and conn.state_dir and conn.state_dir.strip():
             owned_args.extend(_antigravity_state_args(conn.state_dir))
         boundary = literal_args.index("--") if "--" in literal_args else len(literal_args)
@@ -904,7 +933,8 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         default_cli_path: str | None = None,
     ) -> None:
         self._spec = spec
-        self._host = AcpHost(spec) if spec.role != "probe" else None
+        self._noninteractive = spec.role in {"probe", "image_gen"}
+        self._host = None if self._noninteractive else AcpHost(spec)
         self._default_cli_path = default_cli_path
         self._process: asyncio.subprocess.Process | None = None
         self._stdout_task: asyncio.Task[None] | None = None
@@ -989,12 +1019,12 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             env = build_agent_cli_env()
             env.update(self._spec.env_overrides)
             # ACP agents can pass their entire environment to stdio MCP children.
-            if self._spec.role != "probe" and any(
+            if not self._noninteractive and any(
                 srv.enabled and srv.transport == "stdio" for srv in self._spec.mcp_servers
             ):
                 env.pop("SSH_AUTH_SOCK", None)
-            if is_antigravity and self._spec.connection and (self._spec.connection.state_dir or "").strip():
-                env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
+            if is_antigravity:
+                _configure_antigravity_env(env, self._spec.connection.state_dir if self._spec.connection else None)
             env["PWD"] = str(self._spec.project_cwd)
             return env
 
@@ -1014,7 +1044,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             timeout_s=_RPC_INIT_TIMEOUT_S,
         )
         self._capabilities, self._features = negotiate_acp_capabilities(init_result)
-        if self._spec.role != "probe":
+        if not self._noninteractive:
             self._capabilities.resolve_permission_mode(self._spec.permission_mode)
         else:
             self._resolve_permission_mode(self._spec.permission_mode)
@@ -1224,7 +1254,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         options = [opt for opt in raw_options if isinstance(opt, dict)] if isinstance(raw_options, list) else []
         raw_tool_call = params.get("toolCall") or _extract_dict(params, "subject").get("toolCall")
         tool_call: dict[str, Any] = raw_tool_call if isinstance(raw_tool_call, dict) else {}
-        if self._spec.role == "probe":
+        if self._noninteractive:
             decision = "deny"
         elif self._effective_permission_mode == "full-access":
             decision = "allow_once"
@@ -1659,9 +1689,9 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         self._apply_config_options_snapshot(resp.get("configOptions"))
 
     def _resolve_permission_mode(self, mode: PermissionMode) -> PermissionMode:
-        if self._spec.role == "probe":
+        if self._noninteractive:
             if not self._capabilities.enforces_approval_required:
-                raise EngineConnectionError("ACP connection probe requires an agent that enforces approval-required")
+                raise EngineConnectionError(f"ACP {self._spec.role} requires an agent that enforces approval-required")
             return "approval-required"
         if (
             mode == "approval-required"
@@ -1798,10 +1828,9 @@ class AcpEngineDriver(OAuthDriverBase):
             probe_args.extend(_antigravity_state_args(state_dir))
 
         env = await asyncio.to_thread(build_agent_cli_env)
-        if is_ag and state_dir and state_dir.strip():
-            env["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
         cli_version: str | None = None
         if is_ag:
+            _configure_antigravity_env(env, state_dir)
             cli_version = await probe_cli_version(resolved_exe, env, timeout_seconds=2.0)
 
         tmp_dir_holder: list[str] = []
@@ -1897,6 +1926,7 @@ class AcpEngineDriver(OAuthDriverBase):
                     cli_path=resolved_exe,
                     cli_version=cli_version,
                     logged_in=True,
+                    supports_image_generation=True if is_ag else None,
                     auth_method="oauth-personal" if is_ag else "local_acp",
                     account_ref=acct_ref,
                     account_label=acct_label or features.agent_name or Path(resolved_exe).name,
