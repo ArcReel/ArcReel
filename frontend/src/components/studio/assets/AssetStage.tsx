@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, Suspense, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Input } from "@/components/ui/input";
 import { useTranslation } from "react-i18next";
@@ -38,43 +38,122 @@ import { AssetHeroBanner } from "./AssetHeroBanner";
 
 const AssetPickerModal = lazyNamed(() => import("./dialogs/AssetPickerModal"), "AssetPickerModal");
 
+const PROGRESSIVE_THRESHOLD = 48;
+const PROGRESSIVE_BATCH_SIZE = 24;
+const PROGRESSIVE_ROOT_MARGIN = "0px 0px 480px 0px";
+
+const ASSET_INTRINSIC_CLASS: Record<AssetSheetType, string> = {
+  character: "[content-visibility:auto] [contain-intrinsic-size:auto_22rem]",
+  scene: "[content-visibility:auto] [contain-intrinsic-size:auto_16rem]",
+  prop: "[content-visibility:auto] [contain-intrinsic-size:auto_19rem]",
+  product: "[content-visibility:auto] [contain-intrinsic-size:auto_19rem]",
+};
+
+interface IndexedGalleryAsset {
+  asset: GalleryAsset;
+  lowerName: string;
+}
+
 function assetsOf(project: ProjectData, type: AssetSheetType): Record<string, GalleryAssetSource> {
   return project[`${type}s`] ?? {};
 }
 
-function groupItems(project: ProjectData, type: AssetSheetType, rows: Map<string, AssetSheetStatusRow>,
-  episode: number | null, query: string, status: string) {
+function groupItems(
+  indexed: readonly IndexedGalleryAsset[],
+  type: AssetSheetType,
+  rows: Map<string, AssetSheetStatusRow>,
+  episode: number | null,
+  query: string,
+  status: string,
+) {
   const featured: GalleryAsset[] = [];
   const other: GalleryAsset[] = [];
-  for (const [name, value] of Object.entries(assetsOf(project, type))) {
-    const row = rows.get(`${type}/${name}`);
-    if (!name.toLocaleLowerCase().includes(query) || (status && row?.status !== status)) continue;
+  for (const { asset, lowerName } of indexed) {
+    if (query && !lowerName.includes(query)) continue;
+    const row = rows.get(`${type}/${asset.name}`);
+    if (status && row?.status !== status) continue;
     const appears = episode !== null && row?.appearances?.some(a => a.episode_id === episode);
-    (appears ? featured : other).push(toGalleryAsset(type, name, value));
+    (appears ? featured : other).push(asset);
   }
-  return [...featured, ...other];
+  return featured.length ? [...featured, ...other] : other;
 }
 
-function AssetGroup({ type, project, rows, agentMarkers, selected, episode, items, filtered, isCurrent, onSelect }: {
+const AssetGroup = memo(function AssetGroup({
+  type,
+  project,
+  projectName,
+  rows,
+  agentMarkers,
+  selected,
+  episode,
+  items,
+  filtered,
+  windowKey,
+  isCurrent,
+  createReceiptAction,
+  onSelect,
+}: {
   agentMarkers: ReadonlyMap<string, AgentMarker>;
   onSelect: (type: AssetSheetType, name: string) => void;
-  isCurrent: () => boolean; episode: number | null; items: GalleryAsset[]; filtered: boolean;
-  type: AssetSheetType; project: ProjectData; rows: Map<string, AssetSheetStatusRow>; selected?: string;
+  isCurrent: () => boolean;
+  createReceiptAction: () => ReturnType<ReturnType<typeof useReceiptAction>> | undefined;
+  episode: number | null;
+  items: readonly GalleryAsset[];
+  filtered: boolean;
+  windowKey: string;
+  type: AssetSheetType;
+  project: ProjectData;
+  projectName: string;
+  rows: Map<string, AssetSheetStatusRow>;
+  selected?: string;
 }) {
   const { t } = useTranslation(["assets", "dashboard"]);
-  const { location } = useStudio();
-  const projectName = location.project;
-  const receiptAction = useReceiptAction();
   const active = useActiveResourceIds(type, projectName);
   const confirmLeave = useConfirmLeave();
   const [modal, setModal] = useState<"new" | "library" | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const progressive = typeof IntersectionObserver !== "undefined" && items.length > PROGRESSIVE_THRESHOLD;
+  const [limitState, setLimitState] = useState({ key: windowKey, count: PROGRESSIVE_BATCH_SIZE });
+  const visibleCount = progressive
+    ? Math.min(items.length, limitState.key === windowKey ? limitState.count : PROGRESSIVE_BATCH_SIZE)
+    : items.length;
+  const hasMore = progressive && visibleCount < items.length;
+
+  useEffect(() => {
+    const node = sentinelRef.current;
+    if (!hasMore || !node || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        setLimitState((prev) => ({
+          key: windowKey,
+          count: Math.min(
+            items.length,
+            (prev.key === windowKey ? prev.count : PROGRESSIVE_BATCH_SIZE) + PROGRESSIVE_BATCH_SIZE,
+          ),
+        }));
+      },
+      { rootMargin: PROGRESSIVE_ROOT_MARGIN },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMore, items.length, visibleCount, windowKey]);
+
+  const visibleItems = useMemo(() => {
+    if (!hasMore) return items;
+    const slice = items.slice(0, visibleCount);
+    if (!selected) return slice;
+    const selectedIndex = items.findIndex((item) => item.name === selected);
+    return selectedIndex >= visibleCount ? [...slice, items[selectedIndex]!] : slice;
+  }, [hasMore, items, selected, visibleCount]);
+
   const closeCreate = () => confirmLeave(() => setModal(null));
   const Icon = ASSET_SHEET_TYPE_ICON[type];
   const importAssets = async (ids: string[]) => {
     if (submitting) return;
     const title = project.title || projectName;
-    const action = receiptAction(location);
+    const action = createReceiptAction();
     setSubmitting(true);
     setModal(null);
     try {
@@ -112,6 +191,7 @@ function AssetGroup({ type, project, rows, agentMarkers, selected, episode, item
     }
   };
   const title = t(`dashboard:studio_agent_ref_type_${type}`);
+  const itemClass = cn("min-w-0 max-md:only:col-span-full max-md:only:max-w-none", ASSET_INTRINSIC_CLASS[type]);
   return (
     <section aria-label={title} className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -131,11 +211,12 @@ function AssetGroup({ type, project, rows, agentMarkers, selected, episode, item
         {filtered ? t("gallery_no_match") : t(`gallery_empty_title.${type}`)}
       </p>}
       <ul className={assetGrid[type]}>
-        {items.map(asset => <li key={asset.name} className="min-w-0 max-md:only:col-span-full max-md:only:max-w-none">
+        {visibleItems.map(asset => <li key={asset.name} className={itemClass}>
           <AssetCard agentStatus={agentMarkers.get(`${type}/${asset.name}`)} asset={asset} project={projectName} episode={episode} row={rows.get(`${type}/${asset.name}`)}
             generating={hasActiveAssetName(active, asset.name)} selected={asset.name === selected} onSelect={onSelect} />
         </li>)}
       </ul>
+      {hasMore && <div ref={sentinelRef} aria-hidden className="h-1 w-full" />}
       <Dialog open={modal === "new"} onOpenChange={(open) => { if (!open && !submitting) closeCreate(); }}>
         <DialogContent>
           <AssetCreateForm projectName={projectName} assetType={type} onCancel={closeCreate}
@@ -152,19 +233,31 @@ function AssetGroup({ type, project, rows, agentMarkers, selected, episode, item
       )}
     </section>
   );
-}
+});
 
 export function AssetStage({ children }: { children: (catalog: ReactNode, inspector: ReactNode) => ReactNode }) {
   const { t } = useTranslation(["assets", "dashboard"]);
   const studio = useStudio();
   const agentMarkers = useCanvasAgentMarkers();
+  const receiptAction = useReceiptAction();
   const { location, go } = studio;
+  const projectName = location.project;
   const mountedStudioRef = useRef<typeof studio | null>(null);
+  const receiptActionRef = useRef(receiptAction);
   useLayoutEffect(() => {
     mountedStudioRef.current = studio;
+    receiptActionRef.current = receiptAction;
     return () => { mountedStudioRef.current = null; };
-  }, [studio]);
+  }, [studio, receiptAction]);
   const project = useStudioProject();
+  const isCurrent = useCallback(
+    () => mountedStudioRef.current?.location.project === projectName,
+    [projectName],
+  );
+  const createReceiptAction = useCallback(() => {
+    const current = mountedStudioRef.current;
+    return current ? receiptActionRef.current(current.location) : undefined;
+  }, []);
   const selectCard = useCallback((type: AssetSheetType, name: string) => {
     const current = mountedStudioRef.current;
     if (!current) return;
@@ -189,14 +282,29 @@ export function AssetStage({ children }: { children: (catalog: ReactNode, inspec
   const [category, setCategory] = useState<AssetSheetType | "all">("all");
   const [status, setStatus] = useState("");
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
   const scroll = useStudioScrollMemory<HTMLDivElement>(project && shownProject === location.project ? "assets.grid" : null);
-  const search = query.trim().toLocaleLowerCase();
+  const search = deferredQuery.trim().toLocaleLowerCase();
+  const indexedByType = useMemo(() => {
+    const map: Record<AssetSheetType, IndexedGalleryAsset[]> = {
+      character: [], scene: [], prop: [], product: [],
+    };
+    if (!project) return map;
+    for (const kind of STUDIO_ASSET_TYPES) {
+      map[kind] = Object.entries(assetsOf(project, kind)).map(([name, value]) => ({
+        asset: toGalleryAsset(kind, name, value),
+        lowerName: name.toLocaleLowerCase(),
+      }));
+    }
+    return map;
+  }, [project]);
   const { types, groups } = useMemo(() => {
     const types = STUDIO_ASSET_TYPES.filter(kind => kind !== "product" || project?.content_mode === "ad" || !!Object.keys(project?.products ?? {}).length);
     const groups = project ? types.filter(kind => category === "all" || kind === category)
-      .map(kind => ({ kind, items: groupItems(project, kind, byId, episode, search, status) })) : [];
+      .map(kind => ({ kind, items: groupItems(indexedByType[kind], kind, byId, episode, search, status) })) : [];
     return { types, groups };
-  }, [project, byId, episode, category, search, status]);
+  }, [project, indexedByType, byId, episode, category, search, status]);
+  const windowKey = `${projectName}\0${category}\0${episode ?? ""}\0${status}\0${search}`;
   const desktop = studio.layout.mode === "columns" && studio.layout.inspector !== "drawer";
   const firstVisible = groups.find(group => group.items.length)?.items[0];
   // 默认详情不写入地址。编辑期间固定当前资产，避免筛选、出场顺序刷新或收窄窗口丢失草稿。
@@ -211,6 +319,23 @@ export function AssetStage({ children }: { children: (catalog: ReactNode, inspec
   const type = selected?.asset_type ?? "character";
   const [owner, derivative] = splitDerivativeReference(selected?.asset_id ?? "");
   const generating = useActiveResourceIds(type, location.project);
+  const heroBanner = useMemo(
+    () => <AssetHeroBanner loaded={loaded} quote={quote} project={projectName} episode={episode} onEpisode={setScope} rows={rows} />,
+    [loaded, quote, projectName, episode, rows],
+  );
+  const categoryOptions = useMemo(() => [
+    { value: "all" as const, label: t("all_types") },
+    ...types.map(kind => ({
+      value: kind, label: t(`dashboard:studio_agent_ref_type_${kind}`), meta: indexedByType[kind].length,
+    })),
+  ], [indexedByType, t, types]);
+  const statusItems = useMemo(() => [
+    { value: "", label: t("sheet_filter_all") },
+    { value: "missing", label: t("sheet_filter_pending") },
+    { value: "stale", label: t("sheet_filter_stale") },
+    { value: "current", label: t("gallery_marker.current") },
+    { value: "blocked", label: t("gallery_marker.blocked") },
+  ], [t]);
   if (!project || shownProject !== location.project) return children(<AssetCatalogSkeleton />, <div className="p-3"><AssetInspectorSkeleton /></div>);
   const assets = assetsOf(project, type);
   const asset = Object.hasOwn(assets, owner) ? assets[owner] : undefined;
@@ -233,31 +358,23 @@ export function AssetStage({ children }: { children: (catalog: ReactNode, inspec
       {retry && <div role="alert" className="flex items-center gap-2 text-sm">
         {t("common:load_failed")}<Button size="sm" variant="outline" onClick={retry}>{t("retry")}</Button>
       </div>}
-      <AssetHeroBanner loaded={loaded} quote={quote} project={location.project} episode={episode} onEpisode={setScope} rows={rows} />
+      {heroBanner}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="max-w-full overflow-x-auto">
           <SegmentedControl<AssetSheetType | "all"> label={t("library_tabs_label")} value={category} onChange={setCategory}
-            options={[{ value: "all", label: t("all_types") }, ...types.map(kind => ({
-              value: kind, label: t(`dashboard:studio_agent_ref_type_${kind}`), meta: Object.keys(assetsOf(project, kind)).length,
-            }))]} />
+            options={categoryOptions} />
         </div>
         <div className="flex min-w-0 items-center gap-2 max-md:w-full max-md:flex-wrap">
           <div className="max-w-40 shrink-0">
-            <AssetFilter label={t("sheet_filter_label")} value={status} onChange={setStatus} items={[
-              { value: "", label: t("sheet_filter_all") },
-              { value: "missing", label: t("sheet_filter_pending") },
-              { value: "stale", label: t("sheet_filter_stale") },
-              { value: "current", label: t("gallery_marker.current") },
-              { value: "blocked", label: t("gallery_marker.blocked") },
-            ]} />
+            <AssetFilter label={t("sheet_filter_label")} value={status} onChange={setStatus} items={statusItems} />
           </div>
           <Input type="search" value={query} aria-label={t("search_label")} placeholder={t("search_placeholder")}
             className="w-48 max-w-full max-md:min-w-32 max-md:flex-1" onChange={event => setQuery(event.target.value)} />
         </div>
       </div>
       {groups.map(({ kind, items }) => (
-        <AssetGroup key={kind} agentMarkers={agentMarkers} type={kind} project={project} rows={byId} episode={episode} items={items} filtered={!!(search || status)}
-          isCurrent={() => mountedStudioRef.current?.location.project === location.project} onSelect={selectCard}
+        <AssetGroup key={kind} agentMarkers={agentMarkers} type={kind} project={project} projectName={projectName} rows={byId} episode={episode} items={items} filtered={!!(search || status)}
+          windowKey={windowKey} isCurrent={isCurrent} createReceiptAction={createReceiptAction} onSelect={selectCard}
           selected={selected?.asset_type === kind ? owner : undefined} />
       ))}
     </div>

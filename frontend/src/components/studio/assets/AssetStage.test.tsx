@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { Profiler, useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { apiTransport } from "@/api/transport";
 import { API } from "@/api";
 import { materialsApi } from "@/api/materials";
@@ -755,4 +755,171 @@ it("切换角色造型后，多角度操作跟随当前造型的主图", async (
   expect(screen.getByTestId("asset-views-generate-pack")).toBeEnabled();
   await userEvent.click(screen.getByRole("button", { name: "战甲" }));
   expect(screen.getByTestId("asset-views-generate-pack")).toBeDisabled();
+});
+
+class FakeAssetIntersectionObserver {
+  static instances: FakeAssetIntersectionObserver[] = [];
+  readonly callback: IntersectionObserverCallback;
+  connected = false;
+  constructor(callback: IntersectionObserverCallback) {
+    this.callback = callback;
+    FakeAssetIntersectionObserver.instances.push(this);
+  }
+  observe() { this.connected = true; }
+  unobserve() {}
+  disconnect() { this.connected = false; }
+  static intersectAll() {
+    for (const observer of FakeAssetIntersectionObserver.instances.filter((item) => item.connected)) {
+      observer.callback([{ isIntersecting: true } as IntersectionObserverEntry], observer as unknown as IntersectionObserver);
+    }
+  }
+}
+
+function buildLargeAssetDataset(perType = 200) {
+  const characters: ProjectData["characters"] = {};
+  const scenes: NonNullable<ProjectData["scenes"]> = {};
+  const props: NonNullable<ProjectData["props"]> = {};
+  const rows: AssetSheetStatusRow[] = [];
+
+  for (let i = 1; i <= perType; i += 1) {
+    const pad = String(i).padStart(3, "0");
+    const hasSheet = i % 2 === 1;
+    const cName = `角色_${pad}`;
+    characters[cName] = { description: `角色描述 ${pad}`, ...(hasSheet ? { character_sheet: `characters/${cName}.png` } : {}) };
+    rows.push({
+      unit_id: `character/${cName}`, asset_type: "character", name: cName, derivative: null,
+      status: hasSheet ? "current" : "missing", description_missing: false, image_to_image: false,
+      appearances: [{ episode_id: 1, shot_id: `S${pad}`, storyboard: null }],
+    });
+
+    const sName = `场景_${pad}`;
+    scenes[sName] = { description: `场景描述 ${pad}`, ...(hasSheet ? { scene_sheet: `scenes/${sName}.png` } : {}) };
+    rows.push({
+      unit_id: `scene/${sName}`, asset_type: "scene", name: sName, derivative: null,
+      status: hasSheet ? "current" : "missing", description_missing: false, image_to_image: false,
+      appearances: [{ episode_id: 1, shot_id: `S${pad}`, storyboard: null }],
+    });
+
+    const pName = `道具_${pad}`;
+    props[pName] = { description: `道具描述 ${pad}`, ...(hasSheet ? { prop_sheet: `props/${pName}.png` } : {}) };
+    rows.push({
+      unit_id: `prop/${pName}`, asset_type: "prop", name: pName, derivative: null,
+      status: hasSheet ? "current" : "missing", description_missing: false, image_to_image: false,
+      appearances: [{ episode_id: 1, shot_id: `S${pad}`, storyboard: null }],
+    });
+  }
+
+  return { overrides: { characters, scenes, props }, rows };
+}
+
+describe("AssetStage 大规模渲染与惰性 QuickSheet 回归保护", () => {
+  it("600 个资产默认零 eager Popover，渐进渲染并固定深链选中项，切换选中不重渲未受影响卡片", async () => {
+    FakeAssetIntersectionObserver.instances = [];
+    vi.stubGlobal("IntersectionObserver", FakeAssetIntersectionObserver);
+    onTestFinished(() => { vi.unstubAllGlobals(); });
+
+    const { overrides, rows } = buildLargeAssetDataset(200);
+    const project: ProjectData = {
+      title: "Large", content_mode: "drama", style: "Anime", episodes: [], ...overrides,
+    };
+    useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: project });
+    vi.spyOn(API, "getAssetSheetStatus").mockResolvedValue({ assets: rows });
+    vi.spyOn(API, "estimateGeneration").mockResolvedValue({ targets: [], skipped: [], estimated_cost: null, unpriced_count: 0 });
+    const fileUrlSpy = vi.spyOn(API, "getFileUrl");
+
+    const commits: Array<{ phase: string; actualDuration: number }> = [];
+    await act(async () => {
+      render(
+        <LeaveGuardProvider>
+          <Profiler id="asset-stage" onRender={(_id, phase, actualDuration) => { commits.push({ phase, actualDuration }); }}>
+            <Stage search="?asset=character:角色_180" />
+          </Profiler>
+        </LeaveGuardProvider>,
+      );
+    });
+
+    // 初始渐进批次（每组 24 张 + 固定深链选中项 角色_180 = 73 张），远少于 600 张
+    const cards = document.querySelectorAll("button[data-asset]");
+    expect(cards.length).toBe(24 * 3 + 1);
+    expect(screen.getByRole("button", { name: "角色_180", pressed: true })).toBeVisible();
+    // 零 eager Popover trigger
+    expect(document.querySelectorAll('section ul [data-slot="popover-trigger"], section ul [aria-haspopup="dialog"]')).toHaveLength(0);
+
+    // 切换选中 1 张已渲染的卡片：仅受影响卡片调用 getFileUrl，未受影响卡片跳过重渲
+    fileUrlSpy.mockClear();
+    commits.length = 0;
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "角色_003" }));
+    });
+    expect(screen.getByRole("button", { name: "角色_003", pressed: true })).toBeVisible();
+    // 角色_180 无图、角色_003 有图：仅有 角色_003（+ 详情检视区）读取文件 URL，其余 53+ 张有图卡片不重渲
+    const calledPaths = new Set(fileUrlSpy.mock.calls.map((call) => call[1]));
+    expect(calledPaths.has("characters/角色_003.png")).toBe(true);
+    expect(calledPaths.size).toBe(1);
+    expect(commits.length).toBeGreaterThan(0);
+
+    // 触发滚动哨兵后加载下一批
+    act(() => FakeAssetIntersectionObserver.intersectAll());
+    expect(document.querySelectorAll("button[data-asset]").length).toBe(48 * 3);
+
+    // 搜索能直接命中尚未滚动加载的远端资产并选中
+    const searchInput = screen.getByRole("searchbox");
+    await act(async () => {
+      fireEvent.change(searchInput, { target: { value: "道具_199" } });
+    });
+    const found = screen.getByRole("button", { name: "道具_199" });
+    expect(found).toBeVisible();
+    await act(async () => {
+      fireEvent.click(found);
+    });
+    expect(screen.getByRole("button", { name: "道具_199", pressed: true })).toBeVisible();
+  });
+
+  it("QuickSheet 惰性挂载：单击直接打开，键盘 Enter/Space 打开且 Escape 关闭后焦点回到触发按钮", async () => {
+    const user = userEvent.setup();
+    await openStage(
+      {
+        characters: {
+          林夕: { description: "少女", character_sheet: "characters/林夕.png" },
+          苏白: { description: "剑客" },
+          顾寒: { description: "谋士" },
+        },
+      },
+      [
+        { asset_type: "character", name: "林夕", unit_id: "character/林夕", status: "current", description_missing: false, image_to_image: false, derivative: null },
+        { asset_type: "character", name: "苏白", unit_id: "character/苏白", status: "missing", description_missing: false, image_to_image: false, derivative: null },
+        { asset_type: "character", name: "顾寒", unit_id: "character/顾寒", status: "missing", description_missing: false, image_to_image: false, derivative: null },
+      ],
+      "?asset=character:林夕",
+    );
+
+    expect(document.querySelectorAll('section ul [data-slot="popover-trigger"], section ul [aria-haspopup="dialog"]')).toHaveLength(0);
+
+    const group = within(screen.getByRole("region", { name: "角色" }));
+    const triggers = group.getAllByRole("button", { name: "生成设定图" });
+    expect(triggers).toHaveLength(2);
+
+    // 1. 单击首次交互立即打开 Popover，Escape 关闭并归还焦点
+    await user.click(triggers[0]!);
+    expect(await screen.findByRole("dialog", { name: "苏白" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "苏白" })).not.toBeInTheDocument());
+    expect(group.getAllByRole("button", { name: "生成设定图" })[0]).toHaveFocus();
+
+    // 2. 键盘 Enter 打开未挂载的 QuickSheet，Escape 关闭并归还焦点
+    const secondTrigger = group.getAllByRole("button", { name: "生成设定图" })[1]!;
+    secondTrigger.focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("dialog", { name: "顾寒" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "顾寒" })).not.toBeInTheDocument());
+    expect(group.getAllByRole("button", { name: "生成设定图" })[1]).toHaveFocus();
+
+    // 3. 键盘 Space 再次打开已挂载的 QuickSheet
+    await user.keyboard(" ");
+    expect(await screen.findByRole("dialog", { name: "顾寒" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "顾寒" })).not.toBeInTheDocument());
+    expect(group.getAllByRole("button", { name: "生成设定图" })[1]).toHaveFocus();
+  });
 });

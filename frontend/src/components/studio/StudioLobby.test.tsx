@@ -1,7 +1,7 @@
-import { lazy } from "react";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { lazy, Profiler } from "react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Route, Router, Switch } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { API, ApiRequestError } from "@/api";
@@ -16,6 +16,7 @@ import { useOnboardingStore } from "@/stores/onboarding-store";
 import i18n from "@/test/i18n";
 import { createDeferred } from "@/test/deferred";
 import { makeWorkspaceResponse } from "@/test/factories";
+import * as dateFormat from "@/utils/date-format";
 import type { ProjectData, ProjectSummary } from "@/types";
 import { GlobalShell } from "./shared/GlobalShell";
 import { StudioLobbySkeleton } from "./shared/StudioSkeleton";
@@ -391,4 +392,157 @@ it("设置页请求新建首个项目时，大厅直接打开新建弹窗且默�
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByRole("radio", { name: /剧情/ })).toBeChecked();
   expect(useOnboardingStore.getState().newProjectRequested).toBe(false);
+});
+
+class FakeLobbyIntersectionObserver {
+  static instances: FakeLobbyIntersectionObserver[] = [];
+  readonly callback: IntersectionObserverCallback;
+  connected = false;
+  constructor(callback: IntersectionObserverCallback) {
+    this.callback = callback;
+    FakeLobbyIntersectionObserver.instances.push(this);
+  }
+  observe() { this.connected = true; }
+  unobserve() {}
+  disconnect() { this.connected = false; }
+  static intersectAll() {
+    for (const observer of FakeLobbyIntersectionObserver.instances.filter((item) => item.connected)) {
+      observer.callback([{ isIntersecting: true } as IntersectionObserverEntry], observer as unknown as IntersectionObserver);
+    }
+  }
+}
+
+describe("StudioLobby 大规模渲染与惰性菜单回归保护", () => {
+  it("200 个项目默认零 eager DropdownMenu，渐进渲染，排序和搜索保持精确顺序且远端匹配立即可见", async () => {
+    FakeLobbyIntersectionObserver.instances = [];
+    vi.stubGlobal("IntersectionObserver", FakeLobbyIntersectionObserver);
+
+    const projects = Array.from({ length: 200 }, (_, i) => {
+      const idx = String(i + 1).padStart(3, "0");
+      return summary(`proj-${idx}`, `短剧 ${idx}`, [1]);
+    });
+    vi.spyOn(API, "listProjects").mockResolvedValue({ projects });
+
+    const commits: Array<{ phase: string; actualDuration: number }> = [];
+    const router = memoryLocation({ path: "/app/studio", record: true });
+    await act(async () => {
+      render(
+        <Router hook={router.hook}>
+          <LeaveGuardProvider>
+            <Profiler id="studio-lobby" onRender={(_id, phase, actualDuration) => { commits.push({ phase, actualDuration }); }}>
+              <StudioLobby />
+            </Profiler>
+          </LeaveGuardProvider>
+        </Router>,
+      );
+    });
+
+    // 1 张 Hero + 首批 24 张网格卡，远少于 200 张
+    const list = screen.getByRole("list", { name: "项目" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(24);
+    expect(document.querySelectorAll("article")).toHaveLength(25);
+    // 零 eager DropdownMenu trigger
+    expect(document.querySelectorAll('[data-slot="dropdown-menu-trigger"], [aria-haspopup="menu"]')).toHaveLength(0);
+    expect(commits.length).toBeGreaterThan(0);
+
+    // 滚动触发哨兵加载下一批
+    act(() => FakeLobbyIntersectionObserver.intersectAll());
+    expect(within(list).getAllByRole("listitem")).toHaveLength(48);
+
+    // 切换排序：最早活动 -> 首项为 短剧 200，同时重置批次窗口避免一次挂载全部 200 张
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: "项目排序" }));
+    await user.click(await screen.findByRole("option", { name: "最早活动" }));
+    const oldestHeadings = within(screen.getByRole("list", { name: "项目" })).getAllByRole("heading");
+    expect(oldestHeadings).toHaveLength(24);
+    expect(oldestHeadings[0]).toHaveTextContent("短剧 200");
+
+    // 切换排序：按名称 -> 精确按标题升序（Hero 为 短剧 001，列表首项为 短剧 002）
+    await user.click(screen.getByRole("combobox", { name: "项目排序" }));
+    await user.click(await screen.findByRole("option", { name: "按名称" }));
+    const titleHeadings = within(screen.getByRole("list", { name: "项目" })).getAllByRole("heading");
+    expect(titleHeadings).toHaveLength(24);
+    expect(titleHeadings[0]).toHaveTextContent("短剧 002");
+
+    // 搜索能直接命中尚未滚动加载的远端项目（短剧 185）
+    const searchInput = screen.getByRole("searchbox", { name: "按项目名搜索" });
+    await act(async () => {
+      fireEvent.change(searchInput, { target: { value: "185" } });
+    });
+    const matched = within(screen.getByRole("list", { name: "项目" })).getAllByRole("heading");
+    expect(matched).toHaveLength(1);
+    expect(matched[0]).toHaveTextContent("短剧 185");
+
+    // 清空搜索后恢复渐进窗口，不一次性渲染 199 张
+    await act(async () => {
+      fireEvent.change(searchInput, { target: { value: "" } });
+    });
+    expect(within(screen.getByRole("list", { name: "项目" })).getAllByRole("listitem")).toHaveLength(24);
+  });
+
+  it("重排和触发单项操作时不重渲未受影响的卡片", async () => {
+    const gridTimestamp = "2026-01-02T00:00:00Z";
+    const projects = Array.from({ length: 20 }, (_, i) => {
+      const idx = String(i + 1).padStart(2, "0");
+      return {
+        ...summary(`proj-${idx}`, `短剧 ${idx}`, [1]),
+        last_activity_at: i === 0 ? "2026-01-01T00:00:00Z" : gridTimestamp,
+      };
+    });
+    vi.spyOn(API, "listProjects").mockResolvedValue({ projects });
+    const isJustNowSpy = vi.spyOn(dateFormat, "isJustNow");
+
+    const user = userEvent.setup();
+    await openLobby();
+
+    // 切换排序（仅重排已挂载的 19 张网格卡）：React.memo 跳过全部未变动网格卡
+    isJustNowSpy.mockClear();
+    await user.click(screen.getByRole("combobox", { name: "项目排序" }));
+    await user.click(await screen.findByRole("option", { name: "最早活动" }));
+    expect(within(screen.getByRole("list", { name: "项目" })).getAllByRole("heading")[0]).toHaveTextContent("短剧 20");
+    expect(isJustNowSpy.mock.calls.filter(([ts]) => ts === gridTimestamp)).toHaveLength(0);
+
+    // 单击打开单卡操作菜单并弹出重命名弹窗：其余网格卡不重渲
+    await user.click(screen.getByRole("button", { name: "「短剧 20」的更多操作" }));
+    await user.click(await screen.findByRole("menuitem", { name: "重命名" }));
+    expect(await screen.findByLabelText("项目标题")).toHaveValue("短剧 20");
+    expect(isJustNowSpy.mock.calls.filter(([ts]) => ts === gridTimestamp)).toHaveLength(0);
+  });
+
+  it("惰性 DropdownMenu 支持单击、Enter、Space、ArrowDown 打开，Escape 关闭后归还焦点", async () => {
+    vi.spyOn(API, "listProjects").mockResolvedValue({
+      projects: [summary("p1", "甲稿", [1]), summary("p2", "乙稿", [1]), summary("p3", "丙稿", [1])],
+    });
+    const user = userEvent.setup();
+    await openLobby();
+
+    expect(document.querySelectorAll('[data-slot="dropdown-menu-trigger"], [aria-haspopup="menu"]')).toHaveLength(0);
+
+    // 1. 键盘 Enter 打开未挂载菜单 -> Escape 关闭 -> 焦点回到触发按钮
+    const btn1 = screen.getByRole("button", { name: "「甲稿」的更多操作" });
+    btn1.focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("menuitem", { name: "重命名" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menuitem", { name: "重命名" })).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "「甲稿」的更多操作" })).toHaveFocus();
+
+    // 2. 键盘 Space 打开未挂载菜单 -> Escape 关闭 -> 焦点回到触发按钮
+    const btn2 = screen.getByRole("button", { name: "「乙稿」的更多操作" });
+    btn2.focus();
+    await user.keyboard(" ");
+    expect(await screen.findByRole("menuitem", { name: "删除" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menuitem", { name: "删除" })).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "「乙稿」的更多操作" })).toHaveFocus();
+
+    // 3. 键盘 ArrowDown 打开未挂载菜单 -> Escape 关闭 -> 焦点回到触发按钮
+    const btn3 = screen.getByRole("button", { name: "「丙稿」的更多操作" });
+    btn3.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(await screen.findByRole("menuitem", { name: "导出" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menuitem", { name: "导出" })).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "「丙稿」的更多操作" })).toHaveFocus();
+  });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Clapperboard, Film, Loader2, Plus, Search } from "lucide-react";
 import { useLocation } from "wouter";
@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { ResumeHeroIsland } from "./lobby/ResumeHeroIsland";
 import { lobbyProjects, projectIndex, type LobbyFilter, type LobbySort } from "./lobby/model/lobby-projects";
-import { LobbyProjectCard } from "./lobby/LobbyProjectCard";
+import { LobbyProjectCard, type ProjectCardActions } from "./lobby/LobbyProjectCard";
 import { useProjectCardActions } from "./lobby/useProjectCardActions";
 import { useProjectImport } from "./lobby/useProjectImport";
 import { invalidateProjectList, readProjectList, subscribeProjectList, type ListMode } from "./lobby/model/list-refresh";
@@ -29,6 +29,10 @@ import { lazyNamed } from "@/utils/lazy-component";
 import { studioProjectPath } from "./studio-location";
 
 const NewProjectDialog = lazyNamed(() => import("./lobby/NewProjectDialog"), "NewProjectDialog");
+
+const PROGRESSIVE_THRESHOLD = 48;
+const PROGRESSIVE_BATCH_SIZE = 24;
+const PROGRESSIVE_ROOT_MARGIN = "0px 0px 480px 0px";
 
 type ListState = { projects: ProjectSummary[] } | { error: string } | null;
 
@@ -85,6 +89,7 @@ export function StudioLobby() {
   const [, navigate] = useLocation();
   const { state, refreshEpoch, retry } = useStudioProjects();
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
   const [creating, setCreating] = useState(() => useOnboardingStore.getState().takeNewProjectRequest());
   const [openingSample, setOpeningSample] = useState(false);
   const availableMedia = useConfigStatusStore((s) => s.availableMediaTypes);
@@ -104,6 +109,19 @@ export function StudioLobby() {
     }
   }
   const cardActions = useProjectCardActions();
+  const actionsRef = useRef(cardActions.actions);
+  useLayoutEffect(() => {
+    actionsRef.current = cardActions.actions;
+  }, [cardActions.actions]);
+  const stableActions = useMemo<ProjectCardActions>(() => ({
+    onDuplicate: (project) => actionsRef.current.onDuplicate(project),
+    onRename: (project) => actionsRef.current.onRename(project),
+    onExport: (project) => actionsRef.current.onExport(project),
+    onDelete: (project) => actionsRef.current.onDelete(project),
+    onStartRetry: (name) => actionsRef.current.onStartRetry(name),
+    onFinish: (name) => actionsRef.current.onFinish(name),
+    onRepaired: () => actionsRef.current.onRepaired(),
+  }), []);
   const projectImport = useProjectImport({
     onPicked: () => setCreating(false),
     projectPath: studioProjectPath,
@@ -112,6 +130,7 @@ export function StudioLobby() {
   const [filter, setFilter] = useState<LobbyFilter>("all");
   const [sort, setSort] = useState<LobbySort>("recent");
   const search = useRef<HTMLInputElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     function focusSearch(event: KeyboardEvent) {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k" || !search.current ||
@@ -128,14 +147,44 @@ export function StudioLobby() {
     project => getProjectDisplayName(project.title, t("untitled_project")),
     (title, name) => t("studio_lobby_project_with_id", { title, name }),
   ), [projects, t]);
-  const { hero, cards } = useMemo(() => lobbyProjects(projects ?? [], titles, query, filter, sort),
-    [projects, titles, query, filter, sort]);
+  const { hero, cards } = useMemo(() => lobbyProjects(projects ?? [], titles, deferredQuery, filter, sort),
+    [projects, titles, deferredQuery, filter, sort]);
+  const windowKey = `${deferredQuery.trim().toLocaleLowerCase()}\0${filter}\0${sort}`;
+  const progressive = typeof IntersectionObserver !== "undefined" && cards.length > PROGRESSIVE_THRESHOLD;
+  const [limitState, setLimitState] = useState({ key: windowKey, count: PROGRESSIVE_BATCH_SIZE });
+  const visibleCount = progressive
+    ? Math.min(cards.length, limitState.key === windowKey ? limitState.count : PROGRESSIVE_BATCH_SIZE)
+    : cards.length;
+  const hasMore = progressive && visibleCount < cards.length;
+  useEffect(() => {
+    const node = sentinelRef.current;
+    if (!hasMore || !node || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        setLimitState((prev) => ({
+          key: windowKey,
+          count: Math.min(
+            cards.length,
+            (prev.key === windowKey ? prev.count : PROGRESSIVE_BATCH_SIZE) + PROGRESSIVE_BATCH_SIZE,
+          ),
+        }));
+      },
+      { rootMargin: PROGRESSIVE_ROOT_MARGIN },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [cards.length, hasMore, visibleCount, windowKey]);
+  const visibleCards = useMemo(() => (hasMore ? cards.slice(0, visibleCount) : cards), [cards, hasMore, visibleCount]);
   const cardProps = (project: ProjectSummary) => ({
     project, href: studioProjectPath(project.name), displayName: labels.get(project.name),
-    actions: cardActions.actions, operation: cardActions.operations.get(project.name),
+    actions: stableActions, operation: cardActions.operations.get(project.name),
     exporting: cardActions.exportingProjects.has(project.name), refreshEpoch,
   });
-  const sortOptions = (["recent", "oldest", "title"] as const).map(value => ({ value, label: t(`lobby_sort_${value}`) }));
+  const sortOptions = useMemo(
+    () => (["recent", "oldest", "title"] as const).map(value => ({ value, label: t(`lobby_sort_${value}`) })),
+    [t],
+  );
   const hasProjects = !!projects?.length;
 
   if (!ready || state === null) return <GlobalBodySkeleton />;
@@ -178,25 +227,29 @@ export function StudioLobby() {
       </Empty>
     );
   } else if (!hero && !cards.length) {
+    const trimmed = deferredQuery.trim();
     content = (
       <Empty>
         <EmptyHeader>
-          <EmptyTitle>{query.trim() ? t("studio_lobby_search_empty", { query: query.trim() }) : t("lobby_filter_empty")}</EmptyTitle>
+          <EmptyTitle>{trimmed ? t("studio_lobby_search_empty", { query: trimmed }) : t("lobby_filter_empty")}</EmptyTitle>
         </EmptyHeader>
         <EmptyContent>
-          <Button variant="outline" onClick={() => { setQuery(""); setFilter("all"); }}>{t(query.trim() ? "studio_lobby_clear_search" : "all_projects")}</Button>
+          <Button variant="outline" onClick={() => { setQuery(""); setFilter("all"); }}>{t(trimmed ? "studio_lobby_clear_search" : "all_projects")}</Button>
         </EmptyContent>
       </Empty>
     );
   } else {
     content = (
-      <ul aria-label={t("lobby_projects_label")} className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-4">
-        {cards.map(project => (
-          <li key={project.name} className="flex min-w-0 flex-col">
-            <LobbyProjectCard {...cardProps(project)} />
-          </li>
-        ))}
-      </ul>
+      <>
+        <ul aria-label={t("lobby_projects_label")} className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-4">
+          {visibleCards.map(project => (
+            <li key={project.name} className="flex min-w-0 flex-col [content-visibility:auto] [contain-intrinsic-size:auto_22rem]">
+              <LobbyProjectCard {...cardProps(project)} />
+            </li>
+          ))}
+        </ul>
+        {hasMore && <div ref={sentinelRef} aria-hidden className="h-1 w-full" />}
+      </>
     );
   }
 
