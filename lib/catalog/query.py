@@ -115,6 +115,7 @@ class CatalogRuntime:
         self._synced: CatalogData | None = None
         self._official_cache: tuple[CatalogData, CatalogData, CatalogData] | None = None
         self._user_added: tuple[UserAddedModel, ...] = ()
+        self._user_added_revision: int = 0
         self._user_entries: tuple[tuple[CatalogEntry, ...], frozenset[EntryKey]] = ((), frozenset())
         self.user_entries_reloads = LatestReadWins()
         self.user_added_reloads = LatestReadWins()
@@ -162,7 +163,12 @@ class CatalogRuntime:
     def install_user_added_models(self, models: Iterable[UserAddedModel]) -> None:
         with self._lock:
             self._user_added = tuple(models)
+            self._user_added_revision += 1
             self._index_cache = None
+
+    def user_added_revision(self) -> int:
+        with self._lock:
+            return self._user_added_revision
 
     def install_user_entries(self, entries: Iterable[CatalogEntry], created: Iterable[EntryKey] = ()) -> None:
         with self._lock:
@@ -841,6 +847,72 @@ def provider_revision(provider_id: str) -> object | None:
 def list_models(provider_id: str) -> dict[str, CatalogModel]:
     """列出供应商的全部模型（按供应商模型排名顺序，含 ``hidden`` 的模型）；供应商不在目录中时为空。"""
     return {key: _current_model(indexed) for key, indexed in _indexed_models(provider_id).items()}
+
+
+def user_added_revision() -> int:
+    """Monotonic revision bumped whenever user-added builtin models are reinstalled."""
+    return get_catalog_runtime().user_added_revision()
+
+
+def model_display_names(provider_id: str) -> dict[str, str]:
+    """只读投影：供应商名下各模型的 ``model_id -> display_name``，不复制 ``CatalogModel``。"""
+    return {key: indexed.model.display_name for key, indexed in _indexed_models(provider_id).items()}
+
+
+def provider_model_lifecycles(provider_id: str) -> list[tuple[str, str, Lifecycle]]:
+    """只读投影：``(model_id, media_type, lifecycle)``，避免全量复制 ``CatalogModel``。"""
+    return [
+        (key, indexed.model.media_type, entry_lifecycle(indexed.entry))
+        for key, indexed in _indexed_models(provider_id).items()
+    ]
+
+
+def provider_models_with_entry_key(provider_id: str, entry_key: EntryKey) -> list[tuple[str, Lifecycle]]:
+    """只读投影：引用指定 ``entry_key`` 的模型 ``(model_id, lifecycle)``。"""
+    return [
+        (key, entry_lifecycle(indexed.entry))
+        for key, indexed in _indexed_models(provider_id).items()
+        if indexed.entry is not None and indexed.entry.key == entry_key
+    ]
+
+
+def provider_decision_models(provider_id: str) -> list[tuple[str, DecisionFacts, Lifecycle]]:
+    """只读投影：具备决策事实的模型 ``(model_id, decision_facts, lifecycle)``。"""
+    return [
+        (key, indexed.model.decision, entry_lifecycle(indexed.entry))
+        for key, indexed in _indexed_models(provider_id).items()
+        if indexed.model.decision is not None
+    ]
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderTextModelInfo:
+    """Agent 模型列表消费的只读文本模型摘要，避免复制 ``CatalogModel`` 与 ``base_model``。"""
+
+    model_id: str
+    display_name: str
+    agent_protocols: tuple[str, ...] | None
+    default_agent_protocol: str | None
+    entry: CatalogEntry | None
+    lifecycle: Lifecycle
+
+
+def provider_text_models(provider_id: str) -> list[ProviderTextModelInfo]:
+    """只读投影：供应商名下全部文本模型及其 Agent 协议摘要。"""
+    return [
+        ProviderTextModelInfo(
+            model_id=key,
+            display_name=indexed.model.display_name,
+            agent_protocols=(
+                tuple(indexed.model.agent_protocols) if indexed.model.agent_protocols is not None else None
+            ),
+            default_agent_protocol=indexed.model.default_agent_protocol,
+            entry=indexed.entry,
+            lifecycle=entry_lifecycle(indexed.entry),
+        )
+        for key, indexed in _indexed_models(provider_id).items()
+        if indexed.model.media_type == "text"
+    ]
 
 
 @dataclass(frozen=True)

@@ -64,7 +64,10 @@ from lib.custom_provider.capability_view import (
 from lib.custom_provider.default_models import seed_custom_provider_defaults
 from lib.custom_provider.discovery_formats import is_comfyui_protocol
 from lib.custom_provider.duration_presets import infer_supported_durations
-from lib.custom_provider.endpoint_resolution import resolve_endpoint_spec
+from lib.custom_provider.endpoint_resolution import (
+    resolve_endpoint_media_types_bulk,
+    resolve_endpoint_spec,
+)
 from lib.custom_provider.endpoints import get_endpoint_spec
 from lib.custom_provider.model_facts import entry_summary, model_entry
 from lib.db import get_async_session
@@ -500,12 +503,12 @@ async def _custom_items(session: AsyncSession, provider_id: str, db_id: int) -> 
 
     provider_multiplier = await get_provider_multiplier(session, provider_id)
     is_subscription = await resolve_provider_billing_mode(session, provider_id) == "subscription"
-    endpoint_repo = CustomEndpointRepository(session)
+    rows = await CustomProviderRepository(session).list_models(db_id)
+    media_types = await resolve_endpoint_media_types_bulk(session, (row.endpoint for row in rows))
     items: list[ProviderModelItem] = []
-    for row in await CustomProviderRepository(session).list_models(db_id):
-        try:
-            media_type = (await resolve_endpoint_spec(row.endpoint, endpoint_repo.get)).media_type
-        except ValueError:
+    for row in rows:
+        media_type = media_types.get(row.endpoint)
+        if media_type is None:
             logger.warning("自定义供应商 %s 的模型 %s 的调用端点 %s 不存在", provider_id, row.model_id, row.endpoint)
             continue
         if media_type in MEDIA_TYPES:
@@ -1073,19 +1076,36 @@ async def _providers_sharing(
     """同样使用这个条目的其他供应商：已配置密钥的内置供应商与自定义供应商，只算启用的模型。"""
     shared: list[SharedProviderResponse] = []
     configured = await CredentialRepository(session).get_active_credentials_bulk()
+    matching_builtins: list[tuple[str, str, list[tuple[str, catalog.Lifecycle]]]] = []
     for builtin_id, meta in PROVIDER_REGISTRY.items():
         if builtin_id == provider_id or builtin_id not in configured:
             continue
-        items = await builtin_models.list_builtin_models(session, builtin_id)
-        if any(i.enabled and i.view.entry is not None and i.view.entry.key == entry.key for i in items):
-            shared.append(SharedProviderResponse(provider_id=builtin_id, display_name=meta.display_name))
-    endpoint_repo = CustomEndpointRepository(session)
-    for provider, rows in await CustomProviderRepository(session).list_providers_with_models():
-        custom_id = make_provider_id(provider.id)
-        if custom_id == provider_id:
-            continue
+        matches = catalog.provider_models_with_entry_key(builtin_id, entry.key)
+        if matches:
+            matching_builtins.append((builtin_id, meta.display_name, matches))
+    if matching_builtins:
+        all_rows = await BuiltinProviderModelRepository(session).list_all()
+        enabled_override = {(row.provider_id, row.model_id): row.enabled for row in all_rows}
+        for builtin_id, display_name, matches in matching_builtins:
+            if any(enabled_override.get((builtin_id, model_id), not state.discontinued) for model_id, state in matches):
+                shared.append(SharedProviderResponse(provider_id=builtin_id, display_name=display_name))
+
+    custom_pairs = await CustomProviderRepository(session).list_providers_with_models()
+    candidate_pairs = [
+        (provider, make_provider_id(provider.id), [row for row in rows if row.is_enabled])
+        for provider, rows in custom_pairs
+        if make_provider_id(provider.id) != provider_id
+    ]
+    media_types = await resolve_endpoint_media_types_bulk(
+        session, (row.endpoint for _, _, rows in candidate_pairs for row in rows)
+    )
+    for provider, custom_id, rows in candidate_pairs:
         for row in rows:
-            if row.is_enabled and (found := await _custom_model_entry(row, endpoint_repo)) and found.key == entry.key:
+            media_type = media_types.get(row.endpoint)
+            if media_type not in MEDIA_TYPES:
+                continue
+            found = model_entry(row.model_id, media_type, row.entry_binding)
+            if found is not None and found.key == entry.key:
                 shared.append(SharedProviderResponse(provider_id=custom_id, display_name=provider.display_name))
                 break
     return shared

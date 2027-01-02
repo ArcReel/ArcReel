@@ -6,6 +6,7 @@ from lib.backends.providers import agent_provider_id, parse_agent_provider_id
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.models.agent import Agent
 from lib.db.models.api_call import ApiCall
+from lib.db.read_cache import mark_session_dirty
 from lib.db.repositories.base import BaseRepository
 
 _UPDATABLE_FIELDS = frozenset(
@@ -139,4 +140,5 @@ class AgentRepository(BaseRepository):
             )
         await self.session.execute(delete(Agent).where(Agent.id == agent_id, Agent.user_id == user_id))
         await self.session.flush()
+        mark_session_dirty(self.session, "display_names")
         return True

@@ -106,22 +106,27 @@ async def recommended_builtin_model(session: AsyncSession, provider_id: str, med
     return model_id if row is None or row.enabled else None
 
 
+def disabled_builtin_models_from_rows(rows_list: list[BuiltinProviderModelState]) -> dict[str, frozenset[str]]:
+    """从已预读的 ``builtin_provider_model`` 行计算每个内置供应商不作候选的模型键。"""
+    rows: dict[tuple[str, str], BuiltinProviderModelState] = {(row.provider_id, row.model_id): row for row in rows_list}
+    result: dict[str, frozenset[str]] = {}
+    for provider_id in registry.PROVIDER_REGISTRY:
+        disabled_ids: list[str] = []
+        for model_id, _media_type, state in catalog.provider_model_lifecycles(provider_id):
+            row = rows.get((provider_id, model_id))
+            enabled = row.enabled if row is not None else not state.discontinued
+            if state.discontinued or not enabled:
+                disabled_ids.append(model_id)
+        result[provider_id] = frozenset(disabled_ids)
+    return result
+
+
 async def disabled_builtin_models(session: AsyncSession) -> dict[str, frozenset[str]]:
     """每个内置供应商不作候选的模型键：停用的，加上已下线的（用户手动启用过也算）。
 
     全局设置、项目设置与任务类型桶的候选只来自其余模型。
     """
-    rows: dict[tuple[str, str], BuiltinProviderModelState] = {
-        (row.provider_id, row.model_id): row for row in await BuiltinProviderModelRepository(session).list_all()
-    }
-    return {
-        provider_id: frozenset(
-            view.model_id
-            for view in catalog.provider_models(provider_id)
-            if view.lifecycle.discontinued or not _enabled(view, rows.get((provider_id, view.model_id)))
-        )
-        for provider_id in registry.PROVIDER_REGISTRY
-    }
+    return disabled_builtin_models_from_rows(await BuiltinProviderModelRepository(session).list_all())
 
 
 def _find_item(items: list[BuiltinModelItem], model_id: str) -> BuiltinModelItem:

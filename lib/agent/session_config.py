@@ -1,7 +1,7 @@
 """ArcReel Agent unified model catalog, typed source resolution, capability evaluation, and defaults."""
 
 from collections import Counter
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast
 
@@ -320,16 +320,14 @@ def builtin_model_options_for_channel(
         return None
 
     models: list[AgentModelOption] = []
-    for view in catalog.provider_models(provider_id):
-        if view.model.media_type != "text":
-            continue
-        if view.model_id in disabled_models or view.lifecycle.discontinued:
+    for info in catalog.provider_text_models(provider_id):
+        if info.model_id in disabled_models or info.lifecycle.discontinued:
             continue
         raw_routes, raw_default = effective_builtin_agent_protocols(
             provider_id,
             media_type="text",
-            model_protocols=view.model.agent_protocols,
-            model_default=view.model.default_agent_protocol,
+            model_protocols=info.agent_protocols,
+            model_default=info.default_agent_protocol,
         )
         if not raw_routes:
             continue
@@ -344,16 +342,15 @@ def builtin_model_options_for_channel(
         if not engine_options:
             continue
         default_route = engine_options[0]
-        entry = catalog.provider_model_entry(provider_id, view.model_id, "text")
         models.append(
             AgentModelOption(
-                model_id=view.model_id,
-                display_name=view.model.display_name,
+                model_id=info.model_id,
+                display_name=info.display_name,
                 default_wire_protocol=default_route.wire_protocol,
                 default_engine_kind=default_route.engine_kind,
                 engine_options=engine_options,
                 all_routes=all_routes,
-                entry_binding=entry.key.ref if entry is not None else None,
+                entry_binding=info.entry.key.ref if info.entry is not None else None,
             )
         )
 
@@ -462,12 +459,11 @@ def direct_builtin_models(
             (model, evaluate_agent_model_capability(model=model).entry_display_name or model) for model in discovered
         )
     return tuple(
-        (view.model_id, view.model.display_name)
-        for view in catalog.provider_models(provider)
-        if view.model.media_type == "text"
-        and not view.lifecycle.discontinued
-        and not (engine_kind == "codex" and "-healthcare" in view.model_id)
-        and not (engine_kind == "acp" and view.model_id.startswith("gemma-"))
+        (info.model_id, info.display_name)
+        for info in catalog.provider_text_models(provider)
+        if not info.lifecycle.discontinued
+        and not (engine_kind == "codex" and "-healthcare" in info.model_id)
+        and not (engine_kind == "acp" and info.model_id.startswith("gemma-"))
     )
 
 
@@ -477,9 +473,17 @@ async def list_agent_model_options(
     enabled_drivers: Collection[str] | None = None,
     locale: str = DEFAULT_LOCALE,
     user_id: str = DEFAULT_USER_ID,
+    active_credentials: Mapping[str, ProviderCredential] | None = None,
+    disabled_builtin: Mapping[str, frozenset[str]] | None = None,
+    custom_providers_with_models: Sequence[tuple[CustomProvider, list[CustomProviderModel]]] | None = None,
+    agents: Sequence[Agent] | None = None,
 ) -> AgentModelOptions:
-    active_creds = await CredentialRepository(session).get_active_credentials_bulk()
-    disabled_map = await disabled_builtin_models(session)
+    active_creds = (
+        active_credentials
+        if active_credentials is not None
+        else await CredentialRepository(session).get_active_credentials_bulk()
+    )
+    disabled_map = disabled_builtin if disabled_builtin is not None else await disabled_builtin_models(session)
     groups: list[AgentProviderGroup] = []
     for provider_id in PROVIDER_REGISTRY:
         cred = active_creds.get(provider_id)
@@ -495,7 +499,11 @@ async def list_agent_model_options(
         if group is not None:
             groups.append(group)
 
-    custom = await CustomProviderRepository(session).list_providers_with_models()
+    custom = (
+        custom_providers_with_models
+        if custom_providers_with_models is not None
+        else await CustomProviderRepository(session).list_providers_with_models()
+    )
     for provider, provider_models in custom:
         group = custom_model_options_for_provider(
             provider,
@@ -509,7 +517,8 @@ async def list_agent_model_options(
     by_provider = {g.provider_id: g for g in groups}
     options: list[AgentOption] = []
     direct_labels: dict[str, str] = {}
-    for agent in await AgentRepository(session).list_for_user(user_id):
+    agent_rows = agents if agents is not None else await AgentRepository(session).list_for_user(user_id)
+    for agent in agent_rows:
         pid = agent.provider_id
         unavailable = enabled_drivers is not None and agent.engine_kind not in enabled_drivers
         if not pid:

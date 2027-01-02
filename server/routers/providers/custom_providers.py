@@ -49,7 +49,10 @@ from lib.custom_provider.capability_view import (
 )
 from lib.custom_provider.default_models import seed_custom_provider_defaults
 from lib.custom_provider.discovery_formats import endpoint_attachment_holds, is_comfyui_protocol
-from lib.custom_provider.endpoint_resolution import endpoint_spec_from_row, resolve_endpoint_spec
+from lib.custom_provider.endpoint_resolution import (
+    endpoint_specs_from_rows,
+    resolve_endpoint_specs_bulk,
+)
 from lib.custom_provider.endpoints import (
     ENDPOINT_REGISTRY,
     EndpointSpec,
@@ -367,17 +370,15 @@ async def _read_endpoint_specs(
     *,
     on_unknown: Callable[[str], None] | None = None,
 ) -> dict[str, EndpointSpec]:
-    """逐个不同的 endpoint 解析一次 spec，供整批模型共用。
+    """批量解析不同 endpoint 的 spec，供整批模型共用。
 
     ``on_unknown`` 决定解析不出来时的去向：回显侧只记日志、把该行按存量脏配置降级渲染；
     写入侧传入抛 422 的回调，不让一行引用不存在的端点入库。
     """
-    repo = CustomEndpointRepository(session)
-    specs: dict[str, EndpointSpec] = {}
-    for endpoint in {model.endpoint for model in models}:
-        try:
-            specs[endpoint] = await resolve_endpoint_spec(endpoint, repo.get)
-        except ValueError:
+    unique_endpoints = list(dict.fromkeys(model.endpoint for model in models))
+    specs = await resolve_endpoint_specs_bulk(session, unique_endpoints)
+    for endpoint in unique_endpoints:
+        if endpoint not in specs:
             if on_unknown is not None:
                 on_unknown(endpoint)
             logger.warning("无法解析模型 endpoint，按存量脏配置回显: endpoint=%r", endpoint)
@@ -1077,14 +1078,9 @@ async def remove_custom_model(session: AsyncSession, provider_id: int, model_id:
 
 async def _comfyui_default_endpoint(session: AsyncSession, media_type: str | None) -> str | None:
     """ComfyUI 供应商添加模型时的默认调用端点：媒体类型一致的 ComfyUI 端点优先，否则取第一个 ComfyUI 端点。"""
-    specs: list[EndpointSpec] = []
-    for row in await CustomEndpointRepository(session).list_all():
-        try:
-            spec = endpoint_spec_from_row(row)
-        except ValueError:
-            continue
-        if spec.kind == COMFYUI_KIND:
-            specs.append(spec)
+    rows = await CustomEndpointRepository(session).list_all()
+    resolved = endpoint_specs_from_rows(session, rows)
+    specs = [resolved[row.id] for row in rows if row.id in resolved and resolved[row.id].kind == COMFYUI_KIND]
     preferred = next((spec for spec in specs if spec.media_type == media_type), None)
     chosen = preferred or (specs[0] if specs else None)
     return chosen.key if chosen is not None else None
@@ -1261,11 +1257,9 @@ async def list_endpoint_catalog(
     告警，而不是让整份目录失败：一条坏定义不该把端点下拉整个打空。
     """
     specs = list(ENDPOINT_REGISTRY.values())
-    for row in await CustomEndpointRepository(session).list_all():
-        try:
-            specs.append(endpoint_spec_from_row(row))
-        except KeyError, TypeError, ValueError:
-            logger.warning("自定义调用端点定义无法构造 spec，已跳过: id=%s", row.id, exc_info=True)
+    rows = await CustomEndpointRepository(session).list_all()
+    resolved = endpoint_specs_from_rows(session, rows)
+    specs.extend(resolved[row.id] for row in rows if row.id in resolved)
     return EndpointCatalogResponse(
         endpoints=[EndpointDescriptor(**endpoint_spec_to_dict(spec)) for spec in specs],
     )

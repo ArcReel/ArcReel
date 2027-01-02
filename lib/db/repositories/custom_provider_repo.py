@@ -13,6 +13,7 @@ from lib.backends.providers import (
 from lib.db.models.config import ProviderConfig
 from lib.db.models.custom_endpoint import CustomEndpoint
 from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
+from lib.db.read_cache import mark_session_dirty
 from lib.db.repositories.base import BaseRepository
 
 logger = logging.getLogger(__name__)
@@ -118,6 +119,7 @@ class CustomProviderRepository(BaseRepository):
         )
         await self.session.execute(delete(CustomProvider).where(CustomProvider.id == provider_id))
         await self.session.flush()
+        mark_session_dirty(self.session, "display_names")
 
     async def list_models(self, provider_id: int) -> list[CustomProviderModel]:
         stmt = (
@@ -137,11 +139,13 @@ class CustomProviderRepository(BaseRepository):
             self.session.add(model)
             new_models.append(model)
         await self.session.flush()
+        mark_session_dirty(self.session, "display_names")
         return new_models
 
     async def delete_model(self, model_id: int) -> None:
         await self.session.execute(delete(CustomProviderModel).where(CustomProviderModel.id == model_id))
         await self.session.flush()
+        mark_session_dirty(self.session, "display_names")
 
     async def list_all_enabled_models(self) -> list[CustomProviderModel]:
         """跨所有供应商获取全部已启用模型。"""

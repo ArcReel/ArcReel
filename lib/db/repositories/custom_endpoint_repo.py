@@ -1,5 +1,7 @@
 """自定义调用端点仓储：定义本体 CRUD 与模型行引用查询。"""
 
+from collections.abc import Iterable
+from datetime import datetime
 from typing import Any, NamedTuple
 
 from sqlalchemy import delete, select
@@ -7,6 +9,7 @@ from sqlalchemy import delete, select
 from lib.db.models.custom_endpoint import CustomEndpoint
 from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 from lib.db.models.market_installation import MarketInstallation
+from lib.db.read_cache import mark_session_dirty
 from lib.db.repositories.base import BaseRepository
 
 
@@ -57,12 +60,51 @@ class CustomEndpointRepository(BaseRepository):
         )
         self.session.add(endpoint)
         await self.session.flush()
+        mark_session_dirty(self.session, "custom_endpoint", endpoint_id=endpoint.id)
         return endpoint
 
     async def get(self, endpoint_id: int) -> CustomEndpoint | None:
         stmt = select(CustomEndpoint).where(CustomEndpoint.id == endpoint_id)
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
+
+    async def get_many(self, endpoint_ids: Iterable[int]) -> dict[int, CustomEndpoint]:
+        """批量按 id 取自定义端点行，避免 N+1 查询。"""
+        ids = list(dict.fromkeys(endpoint_ids))
+        if not ids:
+            return {}
+        stmt = select(CustomEndpoint).where(CustomEndpoint.id.in_(ids))
+        result = await self.session.execute(stmt)
+        return {row.id: row for row in result.scalars()}
+
+    async def get_media_types(self, endpoint_ids: Iterable[int]) -> dict[int, str]:
+        """批量只取 ``(id, media_type)`` 镜像列，不读取和反序列化 ``definition`` JSON。"""
+        ids = list(dict.fromkeys(endpoint_ids))
+        if not ids:
+            return {}
+        stmt = select(CustomEndpoint.id, CustomEndpoint.media_type).where(CustomEndpoint.id.in_(ids))
+        result = await self.session.execute(stmt)
+        return {row[0]: row[1] for row in result.all()}
+
+    async def get_kind_and_media_types(self, endpoint_ids: Iterable[int]) -> dict[int, tuple[str, str]]:
+        """批量只取 ``(id, kind, media_type)`` 镜像列，供需要校验 kind 的轻量路径使用。"""
+        ids = list(dict.fromkeys(endpoint_ids))
+        if not ids:
+            return {}
+        stmt = select(CustomEndpoint.id, CustomEndpoint.kind, CustomEndpoint.media_type).where(
+            CustomEndpoint.id.in_(ids)
+        )
+        result = await self.session.execute(stmt)
+        return {endpoint_id: (kind, media_type) for endpoint_id, kind, media_type in result.all()}
+
+    async def get_updated_at_map(self, endpoint_ids: Iterable[int]) -> dict[int, datetime]:
+        """批量只取 ``(id, updated_at)`` 指纹，用于校验缓存行是否仍存在且未修改。"""
+        ids = list(dict.fromkeys(endpoint_ids))
+        if not ids:
+            return {}
+        stmt = select(CustomEndpoint.id, CustomEndpoint.updated_at).where(CustomEndpoint.id.in_(ids))
+        result = await self.session.execute(stmt)
+        return {row[0]: row[1] for row in result.all()}
 
     async def list_all(self) -> list[CustomEndpoint]:
         stmt = select(CustomEndpoint).order_by(CustomEndpoint.id)
@@ -89,6 +131,7 @@ class CustomEndpointRepository(BaseRepository):
         endpoint.media_type = media_type
         endpoint.display_name = display_name
         await self.session.flush()
+        mark_session_dirty(self.session, "custom_endpoint", endpoint_id=endpoint_id)
         return endpoint
 
     async def delete(self, endpoint_id: int) -> None:
@@ -102,6 +145,7 @@ class CustomEndpointRepository(BaseRepository):
         )
         await self.session.execute(delete(CustomEndpoint).where(CustomEndpoint.id == endpoint_id))
         await self.session.flush()
+        mark_session_dirty(self.session, "custom_endpoint", endpoint_id=endpoint_id)
 
     async def list_attachments(self, endpoint_key: str) -> list[EndpointAttachment]:
         """按 ``endpoint`` 键字面量列出引用它的模型行及其供应商协议。

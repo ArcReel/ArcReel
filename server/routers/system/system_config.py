@@ -8,12 +8,12 @@ is managed by the providers router.
 
 import asyncio
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Any, Literal, TypedDict
+from typing import TYPE_CHECKING, Annotated, Any, Literal, TypedDict
 from urllib.parse import urlsplit
 
 import anyio
@@ -35,6 +35,7 @@ from lib.backends.providers import CALL_TYPE_AUDIO, CallPurpose
 from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.billing.ledger import Ledger
 from lib.catalog import query as catalog
+from lib.catalog.builtin_models import disabled_builtin_models_from_rows
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.catalog.lifecycle import Lifecycle, entry_lifecycle
 from lib.config import recommended_models
@@ -48,6 +49,10 @@ from lib.config.resolver import (
 from lib.config.service import DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS, ConfigService
 from lib.config.tts import model_profile, patch_global_tts
 from lib.db import async_session_factory, get_async_session
+from lib.db.repositories.agent_repo import AgentRepository
+from lib.db.repositories.builtin_provider_model_repo import BuiltinProviderModelRepository
+from lib.db.repositories.credential_repository import CredentialRepository
+from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.i18n import DEFAULT_LOCALE
 from lib.infra.api_errors import ApiError, BadGatewayError, ConflictError, UnprocessableError
 from lib.infra.httpx_shared import get_http_client
@@ -65,6 +70,11 @@ from server.services.auxiliary_text import TextTarget, auxiliary_targets
 from server.services.decision_service import resolve_decision
 from server.services.model_candidates import ModelCandidate, enumerate_candidates
 from server.services.project.model_references import project_model_references
+
+if TYPE_CHECKING:
+    from lib.db.models.agent import Agent
+    from lib.db.models.credential import ProviderCredential
+    from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 
 logger = logging.getLogger(__name__)
 
@@ -179,35 +189,44 @@ class _RetiringModel:
     lifecycle: Lifecycle
 
 
-async def _enumerate_retiring_models(session: AsyncSession) -> list[_RetiringModel]:
+async def _enumerate_retiring_models(
+    session: AsyncSession,
+    *,
+    custom_providers_with_models: Sequence[tuple[CustomProvider, list[CustomProviderModel]]] | None = None,
+) -> list[_RetiringModel]:
     """列出即将下线或已下线的供应商模型：全部内置供应商与自定义供应商，启用与否都算。
 
     设置与项目里的引用可能指向停用的、已下线的或所在供应商尚未配置的模型，它们不在候选里，提示仍要给出。
     官方数据删除、只剩本地保留条目的模型不在清单里，这里列不出，由 :func:`_unlisted_references` 按被引用的值补上。
     """
     retiring = [
-        _RetiringModel(f"{provider_id}/{view.model_id}", view.model.media_type, view.lifecycle)
+        _RetiringModel(f"{provider_id}/{model_id}", media_type, state)
         for provider_id in PROVIDER_REGISTRY
-        for view in catalog.provider_models(provider_id)
-        if view.lifecycle.status != "available"
+        for model_id, media_type, state in catalog.provider_model_lifecycles(provider_id)
+        if state.status != "available"
     ]
 
     from lib.custom_provider import make_provider_id
     from lib.custom_provider.default_models import model_lifecycle
-    from lib.custom_provider.endpoint_resolution import resolve_endpoint_spec
-    from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
-    from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+    from lib.custom_provider.endpoint_resolution import resolve_endpoint_media_types_bulk
 
-    endpoint_repo = CustomEndpointRepository(session)
-    for provider, models in await CustomProviderRepository(session).list_providers_with_models():
+    pairs = (
+        custom_providers_with_models
+        if custom_providers_with_models is not None
+        else await CustomProviderRepository(session).list_providers_with_models()
+    )
+    media_types = await resolve_endpoint_media_types_bulk(
+        session, (model.endpoint for _, models in pairs for model in models)
+    )
+    for provider, models in pairs:
+        pid = make_provider_id(provider.id)
         for model in models:
-            try:
-                media_type = (await resolve_endpoint_spec(model.endpoint, endpoint_repo.get)).media_type
-            except ValueError:
+            media_type = media_types.get(model.endpoint)
+            if media_type is None:
                 continue
             state = model_lifecycle(model, media_type)
             if state.status != "available":
-                retiring.append(_RetiringModel(f"{make_provider_id(provider.id)}/{model.model_id}", media_type, state))
+                retiring.append(_RetiringModel(f"{pid}/{model.model_id}", media_type, state))
     return retiring
 
 
@@ -309,10 +328,26 @@ def _model_names(candidates: list[ModelCandidate]) -> dict[str, str]:
 
 
 async def _build_options(
-    svc: ConfigService, session: AsyncSession, locale: str = DEFAULT_LOCALE, *, selection: str
+    svc: ConfigService,
+    session: AsyncSession,
+    locale: str = DEFAULT_LOCALE,
+    *,
+    selection: str,
+    active_credentials: Mapping[str, ProviderCredential] | None = None,
+    disabled_builtin: Mapping[str, frozenset[str]] | None = None,
+    custom_providers_with_models: Sequence[tuple[CustomProvider, list[CustomProviderModel]]] | None = None,
+    agents: Sequence[Agent] | None = None,
 ) -> _OptionsDict:
     """Compute available backends from ready providers."""
-    candidates, provider_names = await enumerate_candidates(svc, session, locale)
+    candidates, provider_names = await enumerate_candidates(
+        svc,
+        session,
+        locale,
+        active_credentials=active_credentials,
+        disabled_builtin=disabled_builtin,
+        custom_providers_with_models=custom_providers_with_models,
+        agents=agents,
+    )
 
     by_media: dict[str, list[str]] = {
         "video_backends": [],
@@ -333,6 +368,10 @@ async def _build_options(
             _enabled_agent_drivers(),
             selection=selection,
             prioritize_selection=False,
+            active_credentials=active_credentials,
+            disabled_builtin=disabled_builtin,
+            custom_providers_with_models=custom_providers_with_models,
+            agents=agents,
         ),
         video_backends=by_media["video_backends"],
         image_backends=by_media["image_backends"],
@@ -410,7 +449,21 @@ async def get_system_config(
         else ConfigResolver._DEFAULT_VIDEO_GENERATE_AUDIO
     )
     selection = all_s.get("text_generation_model", "")
-    options = await _build_options(svc, session, locale, selection=selection)
+    active_creds = await CredentialRepository(session).get_active_credentials_bulk()
+    builtin_rows = await BuiltinProviderModelRepository(session).list_all()
+    disabled_builtin = disabled_builtin_models_from_rows(builtin_rows)
+    custom_pairs = await CustomProviderRepository(session).list_providers_with_models()
+    agents = await AgentRepository(session).list_for_user()
+    options = await _build_options(
+        svc,
+        session,
+        locale,
+        selection=selection,
+        active_credentials=active_creds,
+        disabled_builtin=disabled_builtin,
+        custom_providers_with_models=custom_pairs,
+        agents=agents,
+    )
 
     narration_speed = ConfigService.parse_narration_speed(all_s.get("narration_speed", ""))
 
@@ -430,7 +483,13 @@ async def get_system_config(
         "market_github_proxy_prefix": all_s.get(PROXY_PREFIX_SETTING) or "",
     }
 
-    decision, _ = await resolve_decision(session, settings["default_decision_backend"])
+    decision, _ = await resolve_decision(
+        session,
+        settings["default_decision_backend"],
+        active_credentials=active_creds,
+        builtin_model_rows=builtin_rows,
+        custom_providers_with_models=custom_pairs,
+    )
     return {"settings": settings, "options": {**options, "decision": decision}}
 
 
@@ -449,7 +508,13 @@ async def get_model_candidates(
     另带引用处的下线提示（``lifecycle``），一键切换的目标从同一份候选里挑。设置与项目里引用了清单之外的模型时，
     按被引用的值对应本地保留的条目补上提示（:func:`_unlisted_references`）。
     """
-    candidates, provider_names = await enumerate_candidates(svc, session, locale)
+    custom_pairs = await CustomProviderRepository(session).list_providers_with_models()
+    candidates, provider_names = await enumerate_candidates(
+        svc,
+        session,
+        locale,
+        custom_providers_with_models=custom_pairs,
+    )
     discontinued, unavailable = _unlisted_references(await _referenced_models(svc))
 
     media: dict[str, MediaCandidates] = {}
@@ -474,7 +539,9 @@ async def get_model_candidates(
         provider_names=provider_names,
         model_names=_model_names(candidates),
         lifecycle=_lifecycle_notices(
-            [*await _enumerate_retiring_models(session), *discontinued], candidates, unavailable
+            [*await _enumerate_retiring_models(session, custom_providers_with_models=custom_pairs), *discontinued],
+            candidates,
+            unavailable,
         ),
     )
 

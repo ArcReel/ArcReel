@@ -7,6 +7,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any
 
 from lib.backends.providers import AGENT_PROVIDER_PREFIX as AGENT_PROVIDER_PREFIX
@@ -37,11 +38,17 @@ class DisplayNames:
     _models_by_id: Mapping[str, str] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        if not isinstance(self.providers, MappingProxyType):
+            object.__setattr__(self, "providers", MappingProxyType(dict(self.providers)))
+        if not isinstance(self.models, MappingProxyType):
+            object.__setattr__(self, "models", MappingProxyType(dict(self.models)))
+        if not isinstance(self.entries, MappingProxyType):
+            object.__setattr__(self, "entries", MappingProxyType(dict(self.entries)))
         candidates: dict[str, set[str]] = {}
         for (_, model_id), name in self.models.items():
             candidates.setdefault(model_id, set()).add(name)
         unique = {model_id: next(iter(names)) for model_id, names in candidates.items() if len(names) == 1}
-        object.__setattr__(self, "_models_by_id", unique)
+        object.__setattr__(self, "_models_by_id", MappingProxyType(unique))
 
     def provider(self, provider_id: str) -> str:
         """供应商名；目录里查不到时返回「已删除的供应商」，智能体接入返回「已删除的智能体接入」。"""

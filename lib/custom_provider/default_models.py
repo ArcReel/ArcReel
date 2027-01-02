@@ -23,7 +23,7 @@ from lib.backends.generation_type_buckets import (
 from lib.backends.providers import make_provider_id
 from lib.catalog.lifecycle import Lifecycle, entry_lifecycle
 from lib.config.recommended_models import DEFAULT_MODEL_SEED_ORDER, seed_default_model_if_empty
-from lib.custom_provider.endpoint_resolution import resolve_endpoint_spec
+from lib.custom_provider.endpoint_resolution import resolve_endpoint_spec, resolve_endpoint_specs_bulk
 from lib.custom_provider.model_facts import model_entry
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
@@ -74,7 +74,8 @@ async def filter_by_bucket(
     """保留具备该桶的模型行，保持入参顺序；``generation_type`` 为 None 时原样返回。"""
     if generation_type is None:
         return models
-    return [model for model in models if generation_type in await model_buckets(session, model)]
+    specs = await resolve_endpoint_specs_bulk(session, (model.endpoint for model in models))
+    return [model for model in models if generation_type in _buckets_for_endpoint(model, specs.get(model.endpoint))]
 
 
 async def resolve_default_model(
@@ -112,15 +113,16 @@ async def seed_custom_provider_defaults(session: AsyncSession, provider_id: int)
     避免用单用途模型占住全局默认而阻塞另一用途。
     """
     rows = await CustomProviderRepository(session).list_models(provider_id)
-    endpoints = CustomEndpointRepository(session)
+    specs = await resolve_endpoint_specs_bulk(
+        session, (row.endpoint for row in rows if row.is_enabled and row.model_id.strip())
+    )
     unbucketed_picks: dict[str, str] = {}
     bucket_picks: dict[str, dict[GenerationTypeBucket, str]] = {}
     for row in sorted(rows, key=lambda row: not row.is_default):
         if not row.is_enabled or not row.model_id.strip():
             continue
-        try:
-            spec = await resolve_endpoint_spec(row.endpoint, endpoints.get)
-        except ValueError:
+        spec = specs.get(row.endpoint)
+        if spec is None:
             continue
         media_type = spec.media_type
         if media_type not in DEFAULT_MODEL_SEED_ORDER or model_lifecycle(row, media_type).discontinued:

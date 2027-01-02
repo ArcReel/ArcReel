@@ -1,8 +1,8 @@
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +15,11 @@ from lib.db.base import DEFAULT_USER_ID
 from lib.db.engine import AsyncSessionFactory
 from lib.video_runtime.decision import EffectiveDecisionTarget, decision_backends
 
+if TYPE_CHECKING:
+    from lib.db.models.builtin_provider_model import BuiltinProviderModelState
+    from lib.db.models.credential import ProviderCredential
+    from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
+
 
 @dataclass(frozen=True)
 class DecisionSelection:
@@ -24,8 +29,20 @@ class DecisionSelection:
     candidates: tuple[EffectiveDecisionTarget, ...]
 
 
-async def resolve_decision(session: AsyncSession, setting: str) -> tuple[DecisionSelection, DecisionBackend | None]:
-    backends = await decision_backends(session)
+async def resolve_decision(
+    session: AsyncSession,
+    setting: str,
+    *,
+    active_credentials: Mapping[str, ProviderCredential] | None = None,
+    builtin_model_rows: Sequence[BuiltinProviderModelState] | None = None,
+    custom_providers_with_models: Sequence[tuple[CustomProvider, list[CustomProviderModel]]] | None = None,
+) -> tuple[DecisionSelection, DecisionBackend | None]:
+    backends = await decision_backends(
+        session,
+        active_credentials=active_credentials,
+        builtin_model_rows=builtin_model_rows,
+        custom_providers_with_models=custom_providers_with_models,
+    )
     candidates = {target.pair_key: target for target in backends}
     automatic = max(
         (t for t in backends if t.capabilities.image_input and "score" in t.capabilities.question_kinds),
