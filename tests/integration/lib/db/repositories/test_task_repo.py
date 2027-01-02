@@ -5,7 +5,7 @@ from sqlalchemy import event, select, update
 
 from lib.db.base import utc_now
 from lib.db.models.api_call import ApiCall
-from lib.db.models.task import Task
+from lib.db.models.task import Task, WorkerLease
 from lib.db.repositories.task_repo import TaskNotCancellableError, TaskRepository
 from lib.db.repositories.usage_repo import SettlementInput, UsageRepository
 from lib.generation.task_failure import encode_failure, render_failure
@@ -410,10 +410,9 @@ class TestTaskRepository:
         assert sorted([a_ok, b_ok]) == [False, True]
 
         async with factory() as db_session:
-            repo = TaskRepository(db_session)
-            lease = await repo.get_worker_lease(name="default")
+            lease = await db_session.get(WorkerLease, "default")
             assert lease is not None
-            assert lease["owner_id"] == ("worker-a" if a_ok else "worker-b")
+            assert lease.owner_id == ("worker-a" if a_ok else "worker-b")
 
 
 class TestCancelCascade:

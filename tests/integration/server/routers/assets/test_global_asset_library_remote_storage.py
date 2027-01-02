@@ -517,7 +517,7 @@ async def test_batch_overwrite_rolls_back_when_committing_sidecars_fails(
     assert _history(library_projects, "other") == history_before
     assert (target_dir / "characters/Alice.png").read_bytes() == original_image
     assert not (target_dir / "characters/Bea.png").exists()
-    assert not VersionManager(target_dir).has_versions("characters", "Bea")
+    assert not VersionManager(target_dir).get_versions("characters", "Bea")["versions"]
     assert await _links_of(bound_db_factory, "other") == []
     [library_link] = await _links_of(bound_db_factory, library_holder(alice["id"]))
     assert library_link.provider_asset_id == "asset-20261103-alice"

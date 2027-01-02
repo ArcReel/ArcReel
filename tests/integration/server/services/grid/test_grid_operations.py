@@ -3,7 +3,7 @@
 import asyncio
 from typing import Any
 
-from lib.generation.generation_queue_client import BatchTaskResult, is_interrupted_wait_error
+from lib.generation.generation_queue_client import BatchTaskResult, TaskWaitTimeoutError, WorkerOfflineError
 from tests.integration.server.agent_tool_support import (
     ToolHarness,
     read_generation_result,
@@ -46,7 +46,9 @@ def _fake_grid_waiter(enqueue, wait=None):
                     BatchTaskResult(
                         resource_id=spec.resource_id,
                         task_id=queued_task["task_id"],
-                        status="interrupted" if is_interrupted_wait_error(exc) else "failed",
+                        status="interrupted"
+                        if isinstance(exc, (TaskWaitTimeoutError, WorkerOfflineError))
+                        else "failed",
                         error=str(exc),
                     )
                 )

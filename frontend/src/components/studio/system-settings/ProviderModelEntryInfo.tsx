@@ -32,8 +32,6 @@ import { FactField } from "./FactField";
 import { ManualEntryDialog } from "./ManualEntryDialog";
 import { capabilityValueText, withoutDroppedResolutions } from "./capabilityValues";
 import { PriceEditor } from "./price-editor/PriceEditor";
-
-export { FactField };
 import { isPriceTableValid, priceTableOf, type PriceTable } from "./price-editor/priceTable";
 import { MEDIA_LABEL_KEY } from "./providerModelDisplay";
 import { EDITABLE_FACTS, providerNames, sameJson, type EntryDraft } from "./providerModelEntry";

@@ -20,18 +20,6 @@ from lib.script.reference_video.text_parser import (
 
 _PROMPT_YAML_WIDTH = 1_000_000
 
-
-def _dump_prompt_yaml(ordered: Mapping[str, Any]) -> str:
-    """提示词各段共用的 YAML 序列化：键序保持插入序、Unicode 原样、块式布局、不折行。"""
-    return yaml.dump(
-        dict(ordered),
-        allow_unicode=True,
-        default_flow_style=False,
-        sort_keys=False,
-        width=_PROMPT_YAML_WIDTH,
-    )
-
-
 _AVOID_LINE = re.compile(r"^Avoid:[ \t]*(.*)$")
 _AVOID_SEPARATOR = "，"
 _BLANK_RUN = re.compile(r"\n{3,}")
@@ -140,4 +128,11 @@ def append_avoid_text(literal: str, avoid_text: str) -> str:
 
 
 def yaml_section(ordered: dict[str, Any]) -> str:
-    return _dump_prompt_yaml(ordered).rstrip()
+    """提示词各段共用的 YAML 序列化：键序保持插入序、Unicode 原样、块式布局、不折行。"""
+    return yaml.dump(
+        dict(ordered),
+        allow_unicode=True,
+        default_flow_style=False,
+        sort_keys=False,
+        width=_PROMPT_YAML_WIDTH,
+    ).rstrip()

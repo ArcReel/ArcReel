@@ -64,7 +64,7 @@ class RenderedUnitPrompt:
 def render_unit_prompt(
     text: str,
     project: dict,
-    references: list[ReferenceResource],
+    references: Sequence[ReferenceResource | ResolvedReferenceAsset] | None,
     settings: VoiceRenderSettings,
     *,
     catalog: ReferenceCatalog | None = None,
@@ -95,17 +95,6 @@ def render_unit_prompt(
     商品高保真声明只在商品参考图实际随请求发出时注入——声明指向「商品参考图」，参考缺席时
     注入只会误导模型。
     """
-    return _render_unit_prompt(text, project, references, settings, catalog=catalog)
-
-
-def _render_unit_prompt(
-    text: str,
-    project: dict,
-    references: Sequence[ReferenceResource | ResolvedReferenceAsset] | None,
-    settings: VoiceRenderSettings,
-    *,
-    catalog: ReferenceCatalog | None = None,
-) -> RenderedUnitPrompt:
     if catalog is None:
         catalog = build_reference_catalog(project)
     mentions = extract_mentions(text)
@@ -201,7 +190,7 @@ def render_video_unit_prompt(
     text = raw_text if isinstance(raw_text, str) else ""
     if not text.strip():
         raise ValueError("reference video unit prompt is empty: text is blank")
-    return _render_unit_prompt(text, project, request_references, settings, catalog=catalog)
+    return render_unit_prompt(text, project, request_references, settings, catalog=catalog)
 
 
 def _warning_unregistered(name: str) -> dict[str, Any]:

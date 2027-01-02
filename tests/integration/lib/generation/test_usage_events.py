@@ -1,5 +1,4 @@
 import asyncio
-from collections import deque
 from datetime import UTC, datetime
 
 import httpx2
@@ -11,15 +10,7 @@ from lib.backends.video_backends.agnes import Agnes25VideoBackend
 from lib.db.models.task import Task
 from lib.generation.generation_queue import GenerationQueue
 from lib.generation.generation_worker import GenerationWorker
-from lib.telemetry.client import telemetry
 from tests.http_capture import capture_http
-
-
-@pytest.fixture
-def events(monkeypatch):
-    monkeypatch.setattr(telemetry, "_enabled", True)
-    monkeypatch.setattr(telemetry, "_queue", deque())
-    return telemetry._queue
 
 
 @pytest.mark.parametrize(

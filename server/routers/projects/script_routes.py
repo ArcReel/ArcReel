@@ -118,7 +118,7 @@ async def script_history(name: str, script_file: str, revision: int | None = Que
     def read():
         pm = get_project_manager()
         with pm.script_lock(name, script_file):
-            current = pm.load_script_readonly(name, script_file)
+            current = pm.load_script(name, script_file)
             snapshot, history = read_history(pm.get_project_path(name), current, revision)
             return {
                 "revision": revision or script_revision(current),
@@ -291,7 +291,7 @@ def _edit_item(
     """单镜路由只转换旧的字段形状。基线和锚点由批量编辑器在锁内核对。"""
     manager = get_project_manager()
     try:
-        current = manager.load_script_readonly(name, filename)
+        current = manager.load_script(name, filename)
         _, key, actual = resolve_items(current)
         if actual not in _STORYBOARD_ITEM_KINDS or (kind and actual != kind):
             raise BadRequestError("storyboard_script_required")

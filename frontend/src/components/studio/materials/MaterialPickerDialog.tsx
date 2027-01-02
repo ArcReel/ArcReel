@@ -58,7 +58,7 @@ export function MaterialPickerDialog({ projectName, purpose, multiple, onPick, o
           !("id" in item) &&
           (purpose === "extra_ref" || purpose === "asset_sheet" || purpose === "storyboard")
         )
-          result.push(await materialsApi.save(projectName, item));
+          result.push(await materialsApi.saveFromTarget(projectName, item));
         else result.push(item);
       }
       await onPick(result);

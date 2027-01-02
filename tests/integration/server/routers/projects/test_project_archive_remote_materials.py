@@ -905,13 +905,15 @@ async def test_overwrite_import_failure_preserves_existing_project_unversioned_m
 
 @pytest.mark.parametrize(("scope", "target"), [("current_only", "local"), ("full", "object_storage")])
 async def test_owned_material_archive_is_portable(monkeypatch, tmp_path, db_factory, file_db_factory, scope, target):
-    from lib.material.materials import create_project_material_from_bytes, get_project_material
+    from lib.material.materials import create_project_material_from_file, get_project_material
 
     _memory_tos(monkeypatch)
     with _source_instance(monkeypatch, tmp_path, db_factory) as source:
         await _use_storage(db_factory, "object_storage", _connection(SOURCE_BUCKET, SOURCE_SK))
         root = source.projects.get_project_path("demo")
-        item = await create_project_material_from_bytes(root, IMAGE_A, "palette.png")
+        palette_file = tmp_path / "palette.png"
+        palette_file.write_bytes(IMAGE_A)
+        item = await create_project_material_from_file(root, palette_file, name="palette")
         (root / item.relative_path).unlink()
         response = _export(source.api, scope)
         assert response.status_code == 200, response.text

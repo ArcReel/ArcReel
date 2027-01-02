@@ -5,10 +5,11 @@ from typing import Any
 import httpx2
 import pytest
 
-from lib.backends.image_backends.base import ImageGenerationRequest, ReferenceImage
+from lib.backends.image_backends.base import ImageGenerationRequest
 from lib.custom_provider.declarative_backend import DeclarativeRuntimeError
 from lib.custom_provider.declarative_image_backend import DeclarativeImageBackend
 from tests.factories import image_bytes, image_endpoint_definition
+from tests.factories import make_reference_images as _reference_files
 from tests.fakes import PNG_BYTES, bounded_poll_clock
 from tests.http_capture import capture_http, only_request, request_json
 from tests.unit.lib.backends.image_references import assert_unreadable_references_rejected
@@ -34,15 +35,6 @@ def _image_to_image_definition(*, encoding: str = "data_uri", max_reference_imag
         {"$each": {"in": "inputs.refs", "as": "image", "item": "{{ image }}"}}
     ]
     return definition
-
-
-def _reference_files(tmp_path: Path, count: int) -> list[ReferenceImage]:
-    references = []
-    for index in range(count):
-        path = tmp_path / f"ref{index}.png"
-        path.write_bytes(image_bytes(index))
-        references.append(ReferenceImage(path=str(path)))
-    return references
 
 
 def _completed() -> httpx2.Response:

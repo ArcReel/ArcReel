@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type {
-  ComfyuiBindingCandidate,
-  ComfyuiBindingTarget,
-  ComfyuiEndpointDefinition,
-  ComfyuiInferResponse,
-} from "@/types";
+import type { ComfyuiEndpointDefinition } from "@/types";
+import {
+  makeComfyuiCandidate as candidate,
+  makeComfyuiDefinition,
+  makeComfyuiInference as inference,
+} from "./comfyui-test-fixtures";
 import {
   bindingKeysFor,
   bindingsFromInference,
@@ -30,33 +30,7 @@ const WORKFLOW: Record<string, unknown> = {
   notes: "this is not a node",
 };
 
-function candidate(target: ComfyuiBindingTarget, overrides?: Partial<ComfyuiBindingCandidate>): ComfyuiBindingCandidate {
-  return { target, score: 64, signals: [], selected: false, origin: "inferred", depth: null, ...overrides };
-}
-
-function inference(overrides?: Partial<ComfyuiInferResponse>): ComfyuiInferResponse {
-  return {
-    media_type: "video",
-    savable: false,
-    bindings: {},
-    notes: [],
-    import_shape: "comfyui_api_workflow",
-    wrapped_definition: null,
-    ...overrides,
-  };
-}
-
-function definition(overrides?: Partial<ComfyuiEndpointDefinition>): ComfyuiEndpointDefinition {
-  return {
-    kind: "comfyui",
-    schema_version: "1.0.0",
-    meta: { name: "Wan 2.2 i2v", author: "unknown", version: "1.0.0" },
-    media_type: "video",
-    workflow: WORKFLOW,
-    bindings: {},
-    ...overrides,
-  };
-}
+const definition = (overrides?: Partial<ComfyuiEndpointDefinition>) => makeComfyuiDefinition(WORKFLOW, overrides);
 
 describe("workflowNodes", () => {
   it("orders nodes by their numeric id and skips whatever is not a node", () => {

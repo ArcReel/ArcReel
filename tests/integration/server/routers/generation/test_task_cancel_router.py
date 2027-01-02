@@ -1,25 +1,13 @@
 """Real-SQLite integration tests for task cancel and cancel-preview endpoints."""
 
-import httpx2
 import pytest
-from fastapi import FastAPI
 
 from lib.db.repositories.task_repo import TaskRepository
 from lib.generation.generation_queue import GenerationQueue
 from lib.i18n import MESSAGES
-from server.http.auth import CurrentUserInfo, get_current_user
-from server.http.error_handlers import register_error_handlers
 from server.routers.generation import tasks as tasks_router
-from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import bind_session_factory, use_generation_queue
-
-
-def _make_app() -> FastAPI:
-    app = FastAPI()
-    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-    app.include_router(tasks_router.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    register_error_handlers(app)
-    return app
+from tests.integration.server.routers.router_app_support import async_router_client, build_router_app
 
 
 @pytest.fixture
@@ -47,7 +35,7 @@ async def _seed_video_task(task_queue: GenerationQueue, resource_id: str, parent
 async def test_cancel_preview_and_cancel_queued_and_missing(task_queue: GenerationQueue):
     tid = await _seed_video_task(task_queue, "E1S01")
 
-    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=_make_app()), base_url="http://test") as client:
+    async with async_router_client(build_router_app(tasks_router.router)) as client:
         assert (await client.get("/api/v1/tasks/missing/cancel-preview")).status_code == 400
         assert (await client.post("/api/v1/tasks/missing/cancel")).status_code == 400
 
@@ -79,7 +67,7 @@ async def test_running_task_returns_409_in_request_locale_and_keeps_dependents_q
     assert claimed["task_id"] == parent_id
     child_id = await _seed_video_task(task_queue, "E1S02", parent_id)
 
-    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=_make_app()), base_url="http://test") as client:
+    async with async_router_client(build_router_app(tasks_router.router)) as client:
         resp = await client.request(method, path.format(id=parent_id), headers={"Accept-Language": locale})
 
     assert resp.status_code == 409
@@ -95,7 +83,7 @@ async def test_running_task_returns_409_in_request_locale_and_keeps_dependents_q
 async def test_cancel_all_preview_and_cancel_all_queued(task_queue: GenerationQueue):
     task_ids = [await _seed_video_task(task_queue, rid) for rid in ("E1S01", "E1S02")]
 
-    async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=_make_app()), base_url="http://test") as client:
+    async with async_router_client(build_router_app(tasks_router.router)) as client:
         empty_preview = await client.get("/api/v1/projects/empty-project/tasks/cancel-all-preview")
         assert empty_preview.json() == {"queued_count": 0}
 

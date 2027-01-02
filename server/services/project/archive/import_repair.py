@@ -71,8 +71,7 @@ from lib.project.resource_paths import (
 )
 from lib.references.reference_catalog import build_reference_catalog
 from lib.script.reference_video.duration_migration import migrate_unit_durations
-from lib.script.reference_video.script_text import dialogue_speakers
-from lib.script.reference_video.text_parser import extract_mentions
+from lib.script.reference_video.text_parser import dialogue_speakers, extract_mentions
 from lib.script.script_skeleton import SKELETONS, resolve_declared_kind, resolve_kind_items
 from server.services.project.archive.models import (
     ARCHIVE_MANIFEST_NAME,

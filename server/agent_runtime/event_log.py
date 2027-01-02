@@ -263,8 +263,7 @@ class SdkMessageNormalizer:
     保证两条路径产出相同的 typed 条目。
     """
 
-    def __init__(self, *, capture_failures: bool = True) -> None:
-        self._capture_failures = capture_failures
+    def __init__(self) -> None:
         self._pending_skills: dict[str | None, list[dict[str, Any]]] = {}
         self.question_tool_use_ids: set[str] = set()
         self._pending_turn_failures: dict[str | None, dict[str, Any]] = {}
@@ -275,8 +274,7 @@ class SdkMessageNormalizer:
         project_name: str | None = None,
         session_id: str | None = None,
     ) -> list[dict[str, Any]]:
-        if not self._capture_failures or not self._pending_turn_failures:
-            self._pending_turn_failures.clear()
+        if not self._pending_turn_failures:
             return []
         pending = list(self._pending_turn_failures.values())
         self._pending_turn_failures.clear()
@@ -302,7 +300,7 @@ class SdkMessageNormalizer:
         msg_type = message.get("type")
 
         if msg_type == "assistant":
-            if self._capture_failures and message.get("error") is not None:
+            if message.get("error") is not None:
                 parent = _extract_parent(message)
                 self._pending_turn_failures[parent] = dict(message)
                 return []
@@ -326,8 +324,6 @@ class SdkMessageNormalizer:
             return [entry]
 
         if msg_type == "result":
-            if not self._capture_failures:
-                return []
             parent = _extract_parent(message)
             assistant = self._pending_turn_failures.pop(parent, None)
             if str(message.get("session_status") or "") == "interrupted":
@@ -512,12 +508,6 @@ class SdkMessageNormalizer:
                     "args": args if isinstance(args, str) and args else None,
                 }
             )
-
-
-def normalize_sdk_message_to_entries(message: Any) -> list[dict[str, Any]]:
-    """一次性定型单条消息（skill 注入/AskUserQuestion 的跨消息关联需持有
-    SdkMessageNormalizer 实例）。"""
-    return SdkMessageNormalizer().normalize(message)
 
 
 def _first_driver_attr(exc: IntegrityError, *attr_names: str) -> Any:

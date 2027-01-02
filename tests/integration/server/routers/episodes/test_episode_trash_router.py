@@ -214,7 +214,7 @@ async def test_a_grid_deleted_before_its_episode_restores_normally_once_the_epis
     assert restored is not None
     assert restored.grid_image_path == f"grids/{grid.id}.png"
     assert grids.image_path(grid.id).read_bytes() == b"grid-image"
-    assert VersionManager(project_dir).has_versions("grids", grid.id)
+    assert VersionManager(project_dir).get_versions("grids", grid.id)["versions"]
 
 
 @pytest.mark.parametrize(

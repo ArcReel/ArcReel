@@ -829,47 +829,4 @@ describe("API", () => {
       expect(fake.connections).toHaveLength(3);
     });
   });
-
-  describe("Agent 记忆的两级路径与正文契约", () => {
-    it("routes user/project scopes, reads legacy text/plain verbatim, and clears on both levels", async () => {
-      const fetchMock = vi
-        .fn()
-        .mockResolvedValueOnce(new Response(JSON.stringify({ path: "/m", index: {}, files: [] }), { status: 200 }))
-        .mockResolvedValueOnce(new Response(JSON.stringify({ path: "/m", index: {}, files: [] }), { status: 200 }))
-        .mockResolvedValueOnce(new Response("---\nname: tone\n---\n正文", { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8" } }))
-        .mockResolvedValueOnce(new Response(JSON.stringify({ cleared: true }), { status: 200 }))
-        .mockResolvedValueOnce(new Response(JSON.stringify({ cleared: true }), { status: 200 }));
-      vi.stubGlobal("fetch", fetchMock);
-
-      await API.getAgentMemory({ level: "user" });
-      await API.getAgentMemory({ level: "project", projectName: "my project" });
-      const content = await API.getAgentMemoryFile({ level: "user" }, "tone.md");
-      await API.clearAgentMemory({ level: "user" });
-      await API.clearAgentMemory({ level: "project", projectName: "demo" });
-
-      expect(content).toBe("---\nname: tone\n---\n正文");
-      expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
-        "/api/v1/agent/memory",
-        "/api/v1/projects/my%20project/agent-memory",
-        "/api/v1/agent/memory/files/tone.md",
-        "/api/v1/agent/memory/clear",
-        "/api/v1/projects/demo/agent-memory/clear",
-      ]);
-    });
-
-    it("rejects on 404 for both project and user memory files instead of resolving JSON error body as content", async () => {
-      const fetchMock = vi
-        .fn()
-        .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "记忆文件不存在" }), { status: 404 }))
-        .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "记忆文件不存在" }), { status: 404 }));
-      vi.stubGlobal("fetch", fetchMock);
-
-      await expect(
-        API.getAgentMemoryFile({ level: "project", projectName: "demo" }, "missing.md"),
-      ).rejects.toThrow("记忆文件不存在");
-      await expect(
-        API.getAgentMemoryFile({ level: "user" }, "missing.md"),
-      ).rejects.toThrow("记忆文件不存在");
-    });
-  });
 });

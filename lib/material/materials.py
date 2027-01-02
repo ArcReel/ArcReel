@@ -441,25 +441,6 @@ async def create_project_material_from_file(project_dir: Path, source: Path, **m
     return await append_project_material(project_dir, await probe_record("project", source, **metadata), source)
 
 
-async def from_bytes(create, root: Path, data: bytes, filename: str, **metadata: Any) -> MaterialRecord:
-    ext = normalize_media_extension(Path(filename).suffix)
-    media_type_for(ext)
-    temp = await asyncio.to_thread(tempfile.TemporaryDirectory)
-    try:
-        path = Path(str(temp.name)) / ("upload" + ext)
-        await run_sync_transaction(path.write_bytes, data)
-        metadata["name"] = metadata.get("name") or Path(filename).stem
-        return await create(root, path, **metadata)
-    finally:
-        await asyncio.to_thread(temp.cleanup)
-
-
-async def create_project_material_from_bytes(
-    project_dir: Path, data: bytes, filename: str, **metadata: Any
-) -> MaterialRecord:
-    return await from_bytes(create_project_material_from_file, project_dir, data, filename, **metadata)
-
-
 def update_project_material(
     project_dir: Path, material_id: str, *, name: str | None = None, favorite: bool | None = None
 ) -> MaterialRecord:
@@ -535,9 +516,3 @@ async def delete_project_material(
     await reconcile_and_collect(project_dir.name, project_dir)
     emit_project_change_hint(project_dir.name, changed_paths=[INDEX, "project.json"])
     return record
-
-
-async def restore_project_material(project_dir: Path, record_id: str) -> project_trash.RestoreResult:
-    result = await run_sync_transaction(project_trash.restore, project_dir, record_id)
-    await reconcile_and_collect(project_dir.name, project_dir)
-    return result

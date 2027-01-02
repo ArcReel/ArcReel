@@ -19,6 +19,7 @@ from lib.backends.image_backends.base import (
 )
 from lib.backends.image_backends.minimax import MiniMaxH3ImageBackend
 from tests.factories import image_bytes
+from tests.factories import make_reference_images as _refs
 from tests.http_capture import (
     HttpMockRoute,
     capture_http,
@@ -55,15 +56,6 @@ def _image_response(*, item: dict | None = None, usage: dict | None = None) -> h
     if usage is not None:
         body["usage"] = usage
     return httpx2.Response(200, json=body)
-
-
-def _refs(tmp_path: Path, count: int, suffix: str = ".png") -> list[ReferenceImage]:
-    refs = []
-    for index in range(count):
-        path = tmp_path / f"ref-{index}{suffix}"
-        path.write_bytes(image_bytes(index))
-        refs.append(ReferenceImage(path=str(path)))
-    return refs
 
 
 @contextmanager

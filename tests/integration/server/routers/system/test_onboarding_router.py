@@ -4,40 +4,20 @@ from datetime import UTC, datetime
 
 import pytest
 import pytest_asyncio
-from fastapi import FastAPI
-from httpx2 import ASGITransport, AsyncClient
 
 from lib.config.service import ConfigService
-from lib.db import get_async_session
 from lib.db.models.task import Task
 from lib.project.project_manager import ProjectManager
-from server.http.auth import CurrentUserInfo, get_current_user
 from server.routers.projects import projects
 from server.routers.system import onboarding
-from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.fakes import use_project_manager
-
-
-def _make_app(session_factory) -> FastAPI:
-    app = FastAPI()
-
-    async def override_session():
-        async with session_factory() as session:
-            yield session
-            await session.commit()
-
-    app.dependency_overrides[get_async_session] = override_session
-    app.include_router(onboarding.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    return app
+from tests.integration.server.routers.router_app_support import async_router_client, build_router_app
 
 
 @pytest_asyncio.fixture
 async def onboarding_client(db_factory):
-    app = _make_app(db_factory)
-    app.include_router(projects.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    app = build_router_app(onboarding.router, projects.router, session_factory=db_factory, commit_session=True)
+    async with async_router_client(app) as client:
         yield client
 
 
@@ -45,9 +25,8 @@ async def onboarding_client(db_factory):
 async def unauth_client(db_factory, monkeypatch):
     """No dependency override → real auth applies → expects 401/403."""
     monkeypatch.setenv("AUTH_ENABLED", "true")
-    app = _make_app(db_factory)
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    app = build_router_app(onboarding.router, session_factory=db_factory, auth=False, commit_session=True)
+    async with async_router_client(app) as client:
         yield client
 
 

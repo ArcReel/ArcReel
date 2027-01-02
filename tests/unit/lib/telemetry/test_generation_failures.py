@@ -1,5 +1,3 @@
-from collections import deque
-
 import httpx2
 import pytest
 
@@ -18,13 +16,6 @@ from lib.generation.usage_events import record_task
 from lib.telemetry.client import telemetry
 
 pytestmark = pytest.mark.unit
-
-
-@pytest.fixture
-def events(monkeypatch):
-    monkeypatch.setattr(telemetry, "_enabled", True)
-    monkeypatch.setattr(telemetry, "_queue", deque())
-    return telemetry._queue
 
 
 @pytest.mark.parametrize(

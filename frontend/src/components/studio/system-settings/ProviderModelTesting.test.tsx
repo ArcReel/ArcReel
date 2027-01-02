@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDeferred } from "@/test/deferred";
+import { makeProviderModelItem } from "@/test/factories";
 import i18n from "@/i18n";
 import { useAppStore } from "@/stores/app-store";
 import { useEndpointCatalogStore } from "@/stores/endpoint-catalog-store";
@@ -14,23 +15,8 @@ import type {
 import { ProviderModelList } from "./ProviderModelList";
 import { MODEL_TEST_BATCH_CONCURRENCY } from "./useModelConnectionTests";
 
-function item(overrides: Partial<ProviderModelItem> & Pick<ProviderModelItem, "model_id">): ProviderModelItem {
-  return {
-    api_model_name: overrides.model_id,
-    display_name: null,
-    media_type: "text",
-    enabled: true,
-    is_default: false,
-    official: true,
-    flags: [],
-    price: null,
-    lifecycle: { status: "available", shutdown_date: null, successor: null },
-    endpoint: null,
-    min_app_version: null,
-    min_app_version_satisfied: true,
-    ...overrides,
-  };
-}
+const item = (overrides: Partial<ProviderModelItem> & Pick<ProviderModelItem, "model_id">): ProviderModelItem =>
+  makeProviderModelItem(overrides);
 
 
 function trialRun(overrides: Partial<TrialRunInfo> & Pick<TrialRunInfo, "id" | "status" | "model">): TrialRunInfo {

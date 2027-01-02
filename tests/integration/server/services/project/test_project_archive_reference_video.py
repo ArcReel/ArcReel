@@ -8,28 +8,15 @@ video_units 的处理：确保导出-导入往返时 video_units[*].generated_as
 
 import json
 import shutil
-import zipfile
 from pathlib import Path
 
 from lib.project.project_manager import ProjectManager
 from server.services.project.project_archive import ProjectArchiveService
-from tests.factories import export_exchange_history as use_legacy_history
+from tests.integration.server.services.project.archive_support import make_manual_zip as _make_manual_zip
 from tests.integration.server.services.project.archive_support import write_bytes as _write_bytes
 from tests.integration.server.services.project.archive_support import write_json as _write_json
 
 REMOTE_VIDEO_URI = "https://cdn.example.com/v/E1U1.mp4"
-
-
-def _make_manual_zip(project_dir: Path, zip_path: Path) -> None:
-    use_legacy_history(project_dir)
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for item in sorted(project_dir.rglob("*")):
-            relative = item.relative_to(project_dir)
-            if item.is_dir():
-                info = zipfile.ZipInfo(relative.as_posix().rstrip("/") + "/")
-                archive.writestr(info, b"")
-            else:
-                archive.write(item, arcname=relative.as_posix())
 
 
 def _build_unit(

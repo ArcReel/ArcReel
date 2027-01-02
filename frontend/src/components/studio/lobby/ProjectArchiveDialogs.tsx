@@ -2,17 +2,7 @@ import { useId, useState, type FormEvent } from "react";
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { API } from "@/api";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogBody,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { ConfirmDeleteDialog, useRetainedValue } from "@/components/shared/ConfirmDeleteDialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -120,56 +110,34 @@ export function RenameProjectDialog({ project, operation, onStart, onFinish, onC
 }
 
 export function DeleteProjectDialog({ project, operation, onStart, onFinish, onClose, onDone }: ProjectDialogProps) {
-  const { t } = useTranslation(["dashboard", "common"]);
+  const { t } = useTranslation("dashboard");
   const submitting = operation === "delete";
-  const [error, setError] = useState<string | null>(null);
-  const shown = useShownProject(project, () => setError(null));
-  const title = shown ? getProjectDisplayName(shown.title, t("dashboard:untitled_project")) : "";
+  const shown = useRetainedValue(project);
+  const title = shown ? getProjectDisplayName(shown.title, t("untitled_project")) : "";
 
   const handleDelete = async () => {
     if (!project || operation || !onStart(project.name)) return;
-    setError(null);
     try {
       await API.deleteProject(project.name);
       await onDone();
       onClose();
-    } catch (err) {
-      setError(errMsg(err));
     } finally {
       onFinish(project.name);
     }
   };
 
   return (
-    <AlertDialog
+    <ConfirmDeleteDialog
       open={project !== null}
-      onOpenChange={(open) => {
-        if (!open && !submitting) onClose();
-      }}
+      title={t("lobby_delete_title", { title })}
+      description={t("lobby_delete_desc")}
+      confirmLabel={t("delete_project")}
+      pending={submitting}
+      confirmDisabled={!!operation}
+      onClose={onClose}
+      onConfirm={handleDelete}
     >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{t("dashboard:lobby_delete_title", { title })}</AlertDialogTitle>
-        </AlertDialogHeader>
-        <AlertDialogBody tabIndex={0} role="region" aria-label={t("dashboard:lobby_delete_title", { title })}>
-          <div className="flex flex-col gap-3">
-            <AlertDialogDescription>{t("dashboard:lobby_delete_desc")}</AlertDialogDescription>
-            <p className="font-mono text-xs break-all text-muted-foreground">{shown?.name}</p>
-            {error && (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
-              </p>
-            )}
-          </div>
-        </AlertDialogBody>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={submitting}>{t("common:cancel")}</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" disabled={!!operation} onClick={() => void handleDelete()}>
-            {submitting && <Loader2 data-icon="inline-start" className="animate-spin" aria-hidden />}
-            {t("dashboard:delete_project")}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+      <p className="font-mono text-xs break-all text-muted-foreground">{shown?.name}</p>
+    </ConfirmDeleteDialog>
   );
 }

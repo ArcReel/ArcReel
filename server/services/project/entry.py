@@ -160,10 +160,6 @@ class EditSourceTextRequest(SourceEdit):
     episode_id: PositiveEpisode
 
 
-def _zh(key: str, **kwargs: Any) -> str:
-    return i18n_message(key, "zh", **kwargs)
-
-
 async def list_projects(
     _request: ToolRequest[NoArguments],
     _caller: CallerContext,
@@ -217,7 +213,7 @@ async def create_project(
     except ModelNotInCatalogError as exc:
         return ToolOutcome(problem=model_not_in_catalog_problem(exc))
     except UnprocessableError as exc:
-        return ToolOutcome(problem=ToolProblem("invalid_request", _zh(exc.key, **exc.params)))
+        return ToolOutcome(problem=ToolProblem("invalid_request", i18n_message(exc.key, "zh", **exc.params)))
 
     def _create() -> dict[str, Any]:
         name = services.projects.normalize_project_name(value.name)

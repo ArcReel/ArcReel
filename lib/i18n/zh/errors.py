@@ -644,7 +644,6 @@ MESSAGES = {
     "memory_duplicate": "已存在相同内容的记忆",
     "memory_invalid_filename": "记忆文件名 '{filename}' 非法：只允许目录顶层的 .md 文件",
     "memory_file_not_found": "记忆文件 '{filename}' 不存在",
-    "memory_file_too_large": "记忆文件 '{filename}' 超出大小限制（最大 {limit_kib} KiB）",
     "market_entry_definition_mismatch": "索引与定义不一致，无法安装",
     "market_entry_definition_changed": "市场条目的定义在你核对后已变化，请重新打开确认页核对后再安装",
     "market_entry_changed_during_fetch": "市场源在读取定义期间已刷新，请重试",

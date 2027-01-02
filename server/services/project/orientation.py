@@ -63,11 +63,6 @@ from server.services.runtime import (
 )
 from server.services.tasks.video_caps import resolve_agent_video_capabilities
 
-
-def _zh(key: str, **kwargs: Any) -> str:
-    return i18n_message(key, "zh", **kwargs)
-
-
 PromptPreviewTargetType = Literal[
     "script_item",
     "character",
@@ -398,7 +393,7 @@ async def _resolve_grid_capabilities(
             limit = await reference_image_limit(project_name, project, path)
 
             def _assemble() -> list[dict[str, Any]]:
-                script = services.projects.load_script_readonly(project_name, script_file)
+                script = services.projects.load_script(project_name, script_file)
                 script_episode = resolve_artifact_episode(project=project, script=script, script_filename=script_file)
                 if script_episode != episode:
                     raise ValueError(f"剧本 {script_file} 属于集 {script_episode}，与请求的集 {episode} 不一致")
@@ -417,7 +412,7 @@ async def _resolve_grid_capabilities(
                                     "scene_ids": ids,
                                     "count": exc.params["count"],
                                     "limit": limit[0],
-                                    "message": _zh(exc.code, **exc.params),
+                                    "message": i18n_message(exc.code, **exc.params),
                                 }
                             )
                         else:

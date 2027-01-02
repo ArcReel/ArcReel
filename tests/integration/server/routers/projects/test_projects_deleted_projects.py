@@ -18,6 +18,7 @@ from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION, MIN_SUPPO
 from server.http.auth import EMBEDDED_AGENT_SUB, CurrentUserInfo, get_current_user
 from server.routers.projects import projects
 from server.services.project import project_retirement
+from tests.factories import snapshot_tree as _snapshot_files
 from tests.integration.server.routers.projects_router_support import (
     build_projects_client,
     override,
@@ -322,14 +323,6 @@ def test_deleted_projects_expire_after_the_retention_period(tmp_path):
     assert deleted_projects.purge_expired(layout, now=now) == ["old#deleted-20261001T000000Z"]
     assert [entry.name for entry in deleted_projects.list_entries(layout)] == ["fresh"]
     assert invalid.is_dir()
-
-
-def _snapshot_files(root: Path) -> dict[str, bytes]:
-    return {
-        path.relative_to(root).as_posix(): path.read_bytes()
-        for path in sorted(root.rglob("*"))
-        if path.is_file() or path.is_symlink()
-    }
 
 
 async def test_restore_deleted_v21_project_refuses_before_moving_or_restoring_db(tmp_path, monkeypatch, db_factory):

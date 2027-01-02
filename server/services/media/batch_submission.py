@@ -59,10 +59,6 @@ def generation_result_outcome(
     return ToolOutcome(value=payload)
 
 
-def generation_batch_submission_outcome(result: GenerationBatchReadModel) -> ToolOutcome[GenerationBatchReadModel]:
-    return ToolOutcome(value=result)
-
-
 def estimate_skip(unit_id: str, reason: GenerationProblem | str) -> dict[str, Any]:
     """估算保留问题参数，供各宿主按自己的语言显示跳过原因。"""
     if isinstance(reason, str):
@@ -359,7 +355,6 @@ __all__ = [
     "MediaGenerationSubmission",
     "cancel_generation_batch",
     "estimate_skip",
-    "generation_batch_submission_outcome",
     "generation_error_code",
     "generation_is_error",
     "generation_result_outcome",

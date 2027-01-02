@@ -3,9 +3,9 @@ from unittest.mock import Mock
 from lib.config.resolver import reference_limits_from_config
 from lib.prompts.prompt_builders import (
     build_asset_view_prompt,
-    build_character_derivative_prompt,
     build_character_prompt,
     build_character_view_pack_prompt,
+    build_derivative_prompt,
 )
 from lib.video_runtime.image_resolution import image_output_resolution
 
@@ -29,7 +29,7 @@ def test_inline_provider_limits():
 
 def test_portrait_and_angles():
     assert "正面全身" in build_character_prompt("甲", "蓝衣")
-    assert "三视图" not in build_character_derivative_prompt("红衣")
+    assert "三视图" not in build_derivative_prompt("character", "红衣")
     pack = build_character_view_pack_prompt("甲", "蓝衣")
     assert "2×2" in pack
     for slot, label, position in [("closeup", "正脸特写", "右上"), ("side", "90°", "左下"), ("back", "正背面", "右下")]:

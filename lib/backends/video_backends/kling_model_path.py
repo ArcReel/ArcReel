@@ -109,10 +109,6 @@ class _ImageContentItem:
     path: Path
 
 
-def _has_image(value: object) -> bool:
-    return value is not None
-
-
 def _resolve_resolution(
     model: str, request: VideoGenerationRequest, *, entry: CatalogEntry | EllipsisType | None
 ) -> str:
@@ -273,7 +269,7 @@ class KlingModelPathVideoBackend(
     ) -> tuple[str, dict, list[_ImageContentItem], VideoCapabilities]:
         if request.reference_audio_files:
             raise VideoCapabilityError("video_reference_audio_unsupported", provider=self.name, model=self._model)
-        if request.reference_images and (_has_image(request.start_image) or _has_image(request.end_image)):
+        if request.reference_images and (request.start_image is not None or request.end_image is not None):
             raise VideoCapabilityError("video_reference_images_with_frames_unsupported", model=self._model)
 
         caps = request.video_capabilities or self.video_capabilities
@@ -310,7 +306,7 @@ class KlingModelPathVideoBackend(
         else:
             if not caps.text_to_video:
                 raise VideoCapabilityError("video_capability_missing_t2v", provider=self.name, model=self._model)
-            if _has_image(request.end_image):
+            if request.end_image is not None:
                 raise VideoCapabilityError("video_end_image_requires_start_image", model=self._model)
             settings["aspect_ratio"] = request.aspect_ratio
             return f"{TEXT_TO_VIDEO}/{self._model}", {"prompt": request.prompt, "settings": settings}, [], caps
@@ -319,7 +315,7 @@ class KlingModelPathVideoBackend(
         return f"{IMAGE_TO_VIDEO}/{self._model}", {"contents": contents, "settings": settings}, items, caps
 
     def _validate_last_frame(self, request: VideoGenerationRequest, caps: VideoCapabilities) -> None:
-        if _has_image(request.end_image) and not caps.last_frame:
+        if request.end_image is not None and not caps.last_frame:
             raise VideoCapabilityError("video_last_frame_unsupported", provider=self.name, model=self._model)
 
     @staticmethod

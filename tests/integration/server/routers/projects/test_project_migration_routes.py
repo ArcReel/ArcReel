@@ -3,7 +3,6 @@
 from pathlib import Path
 
 import pytest
-from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from lib.project.project_manager import ProjectManager
@@ -16,22 +15,20 @@ from lib.project.project_migration_report import (
     visible_migration_report,
     write_migration_report,
 )
-from server.http.auth import CurrentUserInfo, get_current_user
-from server.http.error_handlers import register_error_handlers
 from server.routers.projects import project_migration, workspace_routes
-from tests.fakes import use_project_manager
+from tests.integration.server.routers.router_app_support import build_router_client
 
 pytestmark = pytest.mark.usefixtures("bound_db_factory")
 
 
 def _client(monkeypatch, pm: ProjectManager) -> TestClient:
-    use_project_manager(monkeypatch, pm)
-    app = FastAPI()
-    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="tester", role="admin")
-    app.include_router(project_migration.router, dependencies=[Depends(get_current_user)])
-    app.include_router(workspace_routes.router)
-    register_error_handlers(app)
-    return TestClient(app)
+    return build_router_client(
+        project_migration.router,
+        monkeypatch=monkeypatch,
+        pm=pm,
+        public_routers=(workspace_routes.router,),
+        prefix="",
+    )
 
 
 def test_acknowledging_the_report_hides_it(tmp_path: Path, monkeypatch) -> None:

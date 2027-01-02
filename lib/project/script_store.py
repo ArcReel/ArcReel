@@ -310,8 +310,7 @@ class ProjectScriptStore(ProjectStore):
                 )
                 if sync_project:
                     project = self._read_project_raw_unlocked(project_name)
-                    if self._requires_unique_asset_namespace(project):
-                        ensure_project_asset_namespace(project)
+                    ensure_project_asset_namespace(project)
                     self._apply_episode_sync(project, script, filename)
                     if project_update is not None:
                         project_update(project)
@@ -329,8 +328,7 @@ class ProjectScriptStore(ProjectStore):
         """由调用方在已持有的项目锁和剧本写事务内同步账本，避免重入项目锁。"""
         self._migrate_legacy_resolution_on_save(project)
         self._touch_metadata(project)
-        if self._requires_unique_asset_namespace(project):
-            ensure_project_asset_namespace(project)
+        ensure_project_asset_namespace(project)
         atomic_write_json(path, project)
 
     def _write_script_unlocked(
@@ -533,8 +531,7 @@ class ProjectScriptStore(ProjectStore):
         norm = self.normalize_script_filename(candidate)
         with self._script_lock(project_name, norm), self._project_lock(project_name):
             project = self._read_project_raw_unlocked(project_name)
-            if self._requires_unique_asset_namespace(project):
-                ensure_project_asset_namespace(project)
+            ensure_project_asset_namespace(project)
             current = resolve_script_file(project)
             cur_norm = self.normalize_script_filename(current)
             if cur_norm != norm:
@@ -783,19 +780,7 @@ class ProjectScriptStore(ProjectStore):
         return issued
 
     def load_script(self, project_name: str, filename: str, *, snapshot: bytes | None = None) -> dict:
-        """加载分镜剧本（只读，不取写锁、不改写磁盘文件）。
-
-        Args:
-            project_name: 项目名称
-            filename: 剧本文件名
-
-        Returns:
-            剧本字典
-        """
-        return self.load_script_readonly(project_name, filename, snapshot=snapshot)
-
-    def load_script_readonly(self, project_name: str, filename: str, *, snapshot: bytes | None = None) -> dict:
-        """Load a script with in-memory compatibility migrations but never persist them."""
+        """加载分镜剧本（只读，不取写锁、不改写磁盘文件）。"""
         norm = self.normalize_script_filename(filename)
         if snapshot is not None and self._script_reader is None:
             return self._migrate_read_script(json.loads(snapshot.decode("utf-8")), norm)
@@ -807,7 +792,7 @@ class ProjectScriptStore(ProjectStore):
         取锁与回写的责任在调用方，两类调用方共用：
         - 已持有 `_script_lock` 的读-改-写（`locked_script` 一族、写盘统一入口的集元数据同步）
           ——它们退出时照常写回，归一化结果随之落盘；此处二次取同一把 flock 会同进程自死锁。
-        - `load_script` / `load_script_readonly` 的只读读取——无锁读取并仅在内存返回归一化结果，不改写磁盘。
+        - `load_script` 的只读读取——无锁读取并仅在内存返回归一化结果，不改写磁盘。
         """
         project_dir = self.get_project_path(project_name)
         filename = self.normalize_script_filename(filename)
@@ -952,15 +937,6 @@ class ProjectScriptStore(ProjectStore):
 
     @staticmethod
     def create_generated_assets(content_mode: str = "narration") -> dict:
-        """
-        创建标准的 generated_assets 结构
-
-        Args:
-            content_mode: 创作类型（'narration' 或 'drama'）
-
-        Returns:
-            标准的 generated_assets 字典
-        """
         return {
             "storyboard_image": None,
             "storyboard_last_image": None,
@@ -1002,38 +978,6 @@ class ProjectScriptStore(ProjectStore):
         assets["status"] = status
         scene["generated_assets"] = assets
         return status
-
-    def update_scene_asset(
-        self,
-        project_name: str,
-        script_filename: str,
-        scene_id: str,
-        asset_type: str,
-        asset_path: str,
-        *,
-        on_commit: Callable[[Path], None] | None = None,
-    ) -> dict:
-        """
-        更新场景的生成资源路径
-
-        Args:
-            project_name: 项目名称
-            script_filename: 剧本文件名
-            scene_id: 分镜 ID
-            asset_type: 资源类型 ('storyboard_image' 或 'video_clip')
-            asset_path: 资源路径
-
-        Returns:
-            更新后的剧本
-        """
-        with self.locked_script(
-            project_name,
-            script_filename,
-            validate=False,
-            on_commit=on_commit,
-        ) as script:
-            self._set_scene_asset_in_script(script, scene_id, asset_type, asset_path)
-        return script
 
     def _set_scene_asset_in_script(
         self,
@@ -1256,29 +1200,3 @@ class ProjectScriptStore(ProjectStore):
                 on_commit(project_file)
 
         return self.update_project(project_name, _mutate, on_commit=_reconcile_claims)
-
-    def add_episode(self, project_name: str, episode: int, title: str, script_file: str) -> dict:
-        """
-        向项目添加剧集
-
-        Args:
-            project_name: 项目名称
-            episode: 集数
-            title: 剧集标题
-            script_file: 剧本文件相对路径
-
-        Returns:
-            更新后的项目元数据
-        """
-
-        if not is_episode_number(episode):
-            raise ValueError("集号必须是正整数")
-
-        def _mutate(project: dict) -> None:
-            entry = find_episode(project, episode)
-            if entry is None:
-                project["episodes"].append({"episode": episode, "title": title, "script_file": script_file})
-            else:
-                entry.update(title=title, script_file=script_file)
-
-        return self.update_project(project_name, _mutate)

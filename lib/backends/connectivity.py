@@ -161,20 +161,11 @@ def _operation_label(operation: ConnectivityOperation | None, _t: Callable[..., 
 def _is_timeout_exception(exc: BaseException) -> bool:
     if isinstance(exc, (TimeoutError, httpx2.TimeoutException, TextWaitTimeout)):
         return True
-    try:
-        from openai import APITimeoutError
+    from anthropic import APITimeoutError as AnthropicAPITimeoutError
+    from openai import APITimeoutError
 
-        if isinstance(exc, APITimeoutError):
-            return True
-    except ImportError:
-        pass
-    try:
-        from anthropic import APITimeoutError as AnthropicAPITimeoutError
-
-        if isinstance(exc, AnthropicAPITimeoutError):
-            return True
-    except ImportError:
-        pass
+    if isinstance(exc, (APITimeoutError, AnthropicAPITimeoutError)):
+        return True
     return _grpc_status_name(exc) == "DEADLINE_EXCEEDED"
 
 
@@ -183,30 +174,18 @@ def _is_network_exception(exc: BaseException) -> bool:
         return True
     if GEMINI_TRANSPORT_ERRORS and isinstance(exc, GEMINI_TRANSPORT_ERRORS):
         return True
-    try:
-        from openai import APIConnectionError
+    from anthropic import APIConnectionError as AnthropicAPIConnectionError
+    from openai import APIConnectionError
 
-        if isinstance(exc, APIConnectionError):
-            return True
-    except ImportError:
-        pass
-    try:
-        from anthropic import APIConnectionError as AnthropicAPIConnectionError
-
-        if isinstance(exc, AnthropicAPIConnectionError):
-            return True
-    except ImportError:
-        pass
+    if isinstance(exc, (APIConnectionError, AnthropicAPIConnectionError)):
+        return True
     return _grpc_status_name(exc) == "UNAVAILABLE"
 
 
 def _is_google_auth_refresh_error(exc: BaseException) -> bool:
-    try:
-        from google.auth.exceptions import RefreshError
+    from google.auth.exceptions import RefreshError
 
-        return isinstance(exc, RefreshError)
-    except ImportError:
-        return False
+    return isinstance(exc, RefreshError)
 
 
 def _grpc_status_name(exc: BaseException) -> str | None:

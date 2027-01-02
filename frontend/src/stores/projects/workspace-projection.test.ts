@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ProjectData } from "@/types";
-import { makeWorkspaceResponse } from "@/test/factories";
+import { makeProject, makeWorkspaceResponse } from "@/test/factories";
 import { IDLE_ACTIVE_SCRIPT, type ProjectsState } from "./types";
 import {
   buildCommitProjectPatch,
@@ -14,18 +13,6 @@ import {
   scopeTouchesEpisode,
   shouldLoadEpisodeScript,
 } from "./workspace-projection";
-
-function makeProject(title: string, episodes: ProjectData["episodes"] = []): ProjectData {
-  return {
-    title,
-    content_mode: "narration",
-    style: "Anime",
-    episodes,
-    characters: {},
-    scenes: {},
-    props: {},
-  };
-}
 
 function makeBaseState(): ProjectsState {
   return {

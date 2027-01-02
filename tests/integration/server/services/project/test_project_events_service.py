@@ -1046,13 +1046,13 @@ async def test_incremental_script_cache_reads_only_changed_script_and_handles_de
 
     service = ProjectEventService(tmp_path, poll_interval=30.0)
     read_files: list[str] = []
-    orig_readonly = service.pm.load_script_readonly
+    orig_load = service.pm.load_script
 
-    def tracked_readonly(project_name: str, filename: str):
+    def tracked_load(project_name: str, filename: str):
         read_files.append(filename)
-        return orig_readonly(project_name, filename)
+        return orig_load(project_name, filename)
 
-    service.pm.load_script_readonly = tracked_readonly
+    service.pm.load_script = tracked_load
     await service.start()
     try:
         async with service.stream_events("demo", idle_timeout=0.05) as stream:

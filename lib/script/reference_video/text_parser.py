@@ -1,6 +1,6 @@
 import re
 import unicodedata
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from typing import Literal
 
@@ -25,9 +25,7 @@ _XML_ENTITIES: dict[str, str] = {
     "amp": "&",
 }
 _XML_ENTITY_RE = re.compile(r"&(lt|gt|quot|apos|amp);")
-_PLAIN_ENTITY_ESCAPE_RE = re.compile(r"&(?=(?:lt|gt|quot|apos|amp);)")
 _SAY_NAME_END = r"(?=[\s/>]|$)"
-_PLAIN_SAY_ESCAPE_RE = re.compile(rf"<(?=/?say{_SAY_NAME_END})", re.IGNORECASE)
 _SAY_TAG_RE = re.compile(
     rf"""<say\s+who\s*=\s*(?:"([^"]*)"|'([^']*)')\s*>((?:(?!</?say{_SAY_NAME_END})[^\n])*?)</say\s*>""",
     re.IGNORECASE,
@@ -63,11 +61,6 @@ def escape_speech_attr(value: str) -> str:
 
 def escape_speech_body(value: str) -> str:
     return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-
-def escape_plain_prompt_text(value: str) -> str:
-    escaped = _PLAIN_ENTITY_ESCAPE_RE.sub("&amp;", value)
-    return _PLAIN_SAY_ESCAPE_RE.sub("&lt;", escaped)
 
 
 def normalize_speaker_name(who: str) -> str:
@@ -205,12 +198,8 @@ def line_speech_marks(line: str) -> list[SpeechMark]:
     return [part for part in split_speech_line(line) if isinstance(part, SpeechMark)]
 
 
-def speech_line_description(parts: Iterable[str | SpeechMark]) -> str:
-    return "".join(part for part in parts if isinstance(part, str))
-
-
 def strip_speech_marks(line: str) -> str:
-    return speech_line_description(split_speech_line(line))
+    return "".join(part for part in split_speech_line(line) if isinstance(part, str))
 
 
 def find_malformed_mention(line: str) -> str | None:
@@ -387,10 +376,6 @@ def derive_references_from_text(
     text: str, project: dict, *, catalog: ReferenceCatalog | None = None
 ) -> tuple[list[ReferenceResource], list[str]]:
     return resolve_references(extract_mentions(text), project, catalog=catalog)
-
-
-def render_mentions(text: str, render: Callable[[str], str]) -> str:
-    return render_matched_mentions(text, render)
 
 
 def render_matched_mentions(text: str, render: Callable[[str], str | None]) -> str:

@@ -210,15 +210,8 @@ def formal_path(
     return None if lookup_locator and lookup_locator(path) else path
 
 
-def _work_files(data: object, project: dict[str, Any]) -> list[_WorkFile]:
-    """版本历史中所有远端内容版本的工作文件。``data`` 须在版本锁内读取。"""
-    from lib.artifacts.version_manager import VersionManager
-
-    return _work_files_from_rows(VersionManager._history_rows(data) if isinstance(data, dict) else (), project)
-
-
 def archived_remote_files(history: dict) -> dict[str, _WorkFile]:
-    return {item.path: item for item in _work_files(history, {})}
+    return {item.path: item for item in remote_work_files(history, {})}
 
 
 async def fetch_archived_file(item: _WorkFile) -> bytes:
@@ -554,7 +547,9 @@ def remote_work_files(versions: object, project: dict[str, Any]) -> list[RemoteW
 
     纯函数：不读盘、不取锁。读取正在使用的项目时用 :func:`locked_remote_work_files`。
     """
-    return _work_files(versions, project)
+    from lib.artifacts.version_manager import VersionManager
+
+    return _work_files_from_rows(VersionManager._history_rows(versions) if isinstance(versions, dict) else (), project)
 
 
 def locked_remote_work_files(project_path: Path) -> list[RemoteWorkFile]:

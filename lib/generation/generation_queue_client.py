@@ -22,12 +22,12 @@ from lib.generation.generation_batch import (
     GenerationBatchRequestSnapshot,
 )
 from lib.generation.generation_queue import (
+    TASK_POLL_INTERVAL_SEC,
     TASK_WORKER_LEASE_TTL_SEC,
     ActiveTaskRequestConflict,
     GenerationQueue,
     cleanup_fresh_generation_batch,
     get_generation_queue,
-    read_queue_poll_interval,
 )
 from lib.generation.generation_result import GenerationAction, GenerationProblem, GenerationSkippedItem, enqueue_problem
 from lib.i18n import _ as translate_default
@@ -46,28 +46,8 @@ class WorkerOfflineError(RuntimeError):
     """Raised when queue worker is offline."""
 
 
-class TaskFailedError(RuntimeError):
-    """Raised when queued task finishes as failed."""
-
-
-class TaskCancelledError(RuntimeError):
-    """Raised when queued task is cancelled by user."""
-
-
 class TaskWaitTimeoutError(TimeoutError):
     """Raised when queued task does not finish before timeout."""
-
-
-def is_interrupted_wait_error(exc: BaseException) -> bool:
-    """True when *exc* means a task wait was cut short, not provider-judged failed.
-
-    Shared by every ``wait_for_task`` caller — the batch path below and any direct
-    per-task wait loop — so a queued/running task caught mid-flight by a timeout or
-    an offline worker is reported as interrupted rather than terminal-failed. Reporting
-    it failed would suggest a safe retry while the original submission may still land,
-    risking a duplicate paid generation.
-    """
-    return isinstance(exc, (TaskWaitTimeoutError, WorkerOfflineError))
 
 
 DEFAULT_TASK_WAIT_TIMEOUT_SEC: float = 3600.0
@@ -84,7 +64,7 @@ async def wait_for_task(
     queue: GenerationQueue | None = None,
 ) -> dict[str, Any]:
     queue = queue or get_generation_queue()
-    interval = poll_interval if poll_interval is not None else read_queue_poll_interval()
+    interval = poll_interval if poll_interval is not None else TASK_POLL_INTERVAL_SEC
     timeout = DEFAULT_TASK_WAIT_TIMEOUT_SEC if timeout_seconds is None else max(0.1, float(timeout_seconds))
     offline_grace = (
         DEFAULT_WORKER_OFFLINE_GRACE_SEC
@@ -116,61 +96,6 @@ async def wait_for_task(
                 raise WorkerOfflineError(f"queue worker offline while waiting for task '{task_id}'")
 
         await asyncio.sleep(interval)
-
-
-async def enqueue_and_wait(
-    *,
-    project_name: str,
-    task_type: str,
-    media_type: str,
-    resource_id: str,
-    payload: dict[str, Any] | None = None,
-    script_file: str | None = None,
-    source: str = "skill",
-    lease_name: str = "default",
-    wait_timeout_seconds: float | None = None,
-    worker_offline_grace_seconds: float | None = None,
-    dependency_task_id: str | None = None,
-    dependency_group: str | None = None,
-    dependency_index: int | None = None,
-    user_id: str = DEFAULT_USER_ID,
-    batch_id: str | None = None,
-    batch_unit_id: str | None = None,
-) -> dict[str, Any]:
-    enqueue_result = await enqueue_task_only(
-        project_name=project_name,
-        task_type=task_type,
-        media_type=media_type,
-        resource_id=resource_id,
-        payload=payload,
-        script_file=script_file,
-        source=source,
-        lease_name=lease_name,
-        dependency_task_id=dependency_task_id,
-        dependency_group=dependency_group,
-        dependency_index=dependency_index,
-        user_id=user_id,
-        batch_id=batch_id,
-        batch_unit_id=batch_unit_id,
-    )
-
-    task = await wait_for_task(
-        enqueue_result["task_id"],
-        timeout_seconds=wait_timeout_seconds,
-        lease_name=lease_name,
-        worker_offline_grace_seconds=worker_offline_grace_seconds,
-    )
-    if task.get("status") == "failed":
-        message = task.get("error_message") or "task failed"
-        raise TaskFailedError(message)
-    if task.get("status") == "cancelled":
-        raise TaskCancelledError(f"task '{enqueue_result['task_id']}' was cancelled")
-
-    return {
-        "enqueue": enqueue_result,
-        "task": task,
-        "result": task.get("result") or {},
-    }
 
 
 async def _require_worker_online(queue: GenerationQueue, lease_name: str = "default") -> None:
@@ -425,7 +350,6 @@ class BatchTaskResult:
 
 
 def _task_result_from_finished(task: dict[str, Any], resource_id: str, task_id: str) -> BatchTaskResult:
-    """Build a BatchTaskResult from a finished task dict."""
     if task.get("status") == "failed":
         return BatchTaskResult(
             resource_id=resource_id,

@@ -1,18 +1,6 @@
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Loader2 } from "lucide-react";
 import { API } from "@/api";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogBody,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { ConfirmDeleteDialog, useRetainedValue } from "@/components/shared/ConfirmDeleteDialog";
 import { errMsg } from "@/utils/async";
 import type { Asset } from "@/types/assets/asset";
 
@@ -26,65 +14,22 @@ export function DeleteAssetDialog({
   onDeleted: (asset: Asset) => void;
 }) {
   const { t } = useTranslation("assets");
-  const [deleting, setDeleting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [prev, setPrev] = useState(asset);
-  const [shown, setShown] = useState(asset);
-  if (asset !== prev) {
-    setPrev(asset);
-    if (asset) {
-      setShown(asset);
-      setError(null);
-    }
-  }
+  const shown = useRetainedValue(asset);
 
-  const handleDelete = async () => {
-    if (!shown || deleting) return;
-    setDeleting(true);
-    setError(null);
-    try {
-      await API.deleteAsset(shown.id);
-      onDeleted(shown);
-      onClose();
-    } catch (err) {
-      setError(t("delete_failed", { message: errMsg(err) }));
-    } finally {
-      setDeleting(false);
-    }
-  };
-
-  const title = t("delete_title", { type: shown ? t(`type.${shown.type}`) : "", name: shown?.name ?? "" });
   return (
-    <AlertDialog
+    <ConfirmDeleteDialog
       open={asset !== null}
-      onOpenChange={(next) => {
-        if (!next && !deleting) onClose();
+      title={t("delete_title", { type: shown ? t(`type.${shown.type}`) : "", name: shown?.name ?? "" })}
+      description={t(shown?.audio_path ? "delete_description_with_audio" : "delete_description")}
+      confirmLabel={t("delete")}
+      formatError={(err) => t("delete_failed", { message: errMsg(err) })}
+      onClose={onClose}
+      onConfirm={async () => {
+        if (!shown) return;
+        await API.deleteAsset(shown.id);
+        onDeleted(shown);
+        onClose();
       }}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-        </AlertDialogHeader>
-        <AlertDialogBody tabIndex={0} role="region" aria-label={title}>
-          <div className="flex flex-col gap-3">
-            <AlertDialogDescription>
-              {t(shown?.audio_path ? "delete_description_with_audio" : "delete_description")}
-            </AlertDialogDescription>
-            {error && (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
-              </p>
-            )}
-          </div>
-        </AlertDialogBody>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={deleting}>{t("cancel")}</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" disabled={deleting} onClick={() => void handleDelete()}>
-            {deleting && <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />}
-            {t("delete")}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    />
   );
 }

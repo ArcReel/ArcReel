@@ -16,6 +16,7 @@ from arcreel_market_core.video_backend_contract import (
     DraftExpirySource,
     ProviderDraftOutput,
 )
+from lib.db.base import parse_iso_utc as parse_iso_utc
 
 if TYPE_CHECKING:
     from lib.artifacts.version_manager import VersionManager
@@ -69,19 +70,6 @@ def credential_fingerprint(*parts: str | None) -> str | None:
         return None
     material = "\x1f".join(cleaned).encode("utf-8")
     return _scrypt_draft_credential(material)
-
-
-def parse_iso_utc(value: str | None) -> datetime | None:
-    if not isinstance(value, str) or not value.strip():
-        return None
-    text = value.strip()
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
-    try:
-        dt = datetime.fromisoformat(text)
-    except ValueError:
-        return None
-    return dt.astimezone(UTC) if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
 
 
 def format_iso_utc(dt: datetime) -> str:

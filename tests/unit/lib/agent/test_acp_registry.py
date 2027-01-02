@@ -209,12 +209,12 @@ def test_official_registry_reconciles_builtin_aliases_without_duplicates() -> No
 async def test_registry_source_change_ignores_fresh_and_offline_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from lib.agent.acp_registry import ACP_REGISTRY_URL_ENV, save_cached_acp_registry
+    from lib.agent.acp_registry import ACP_REGISTRY_URL_ENV, _cache_path, _save_registry
 
-    save_cached_acp_registry(
+    _save_registry(
+        _cache_path(tmp_path),
+        "https://old.invalid",
         {"agents": [{"id": "old", "name": "Old", "distribution": {"npx": {"package": "old"}}}]},
-        data_root=tmp_path,
-        source_url="https://old.invalid",
     )
     monkeypatch.setenv(ACP_REGISTRY_URL_ENV, "https://new.invalid")
     offline = AsyncMock()

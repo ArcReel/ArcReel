@@ -1,11 +1,11 @@
-import { useEffect, useId, useState } from "react";
+import { useId } from "react";
 import { Check, Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 
 import { Button } from "@/components/ui/button";
+import { useCopyFeedback } from "@/hooks/useCopyFeedback";
 import { useAppStore } from "@/stores/app-store";
-import { copyText } from "@/utils/clipboard";
 
 const COPIED_RESET_MS = 2000;
 
@@ -19,24 +19,12 @@ interface CopyableValueProps {
 
 export function CopyableValue({ label, value, copyLabel, multiline = false, className }: CopyableValueProps) {
   const { t } = useTranslation(["dashboard", "common"]);
-  const [copied, setCopied] = useState(false);
   const labelId = useId();
-
-  useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), COPIED_RESET_MS);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
-
-  const handleCopy = () => {
-    void copyText(value).then(
-      () => setCopied(true),
-      () => {
-        setCopied(false);
-        useAppStore.getState().pushToast(t("dashboard:access_copy_failed"), "error");
-      },
-    );
-  };
+  const { copied, copy } = useCopyFeedback({
+    resetMs: COPIED_RESET_MS,
+    onError: () => useAppStore.getState().pushToast(t("dashboard:access_copy_failed"), "error"),
+  });
+  const handleCopy = () => copy(value);
 
   return (
     <div role="group" aria-labelledby={label ? labelId : undefined} className={cn("flex flex-col gap-1.5", className)}>

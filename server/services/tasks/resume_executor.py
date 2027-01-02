@@ -23,18 +23,14 @@ from lib.script.reference_video.execution_checkpoint import (
     draft_upgrade_checkpoint_version_metadata,
     load_task_video_checkpoint,
 )
-from server.services.currency.video_artifact_currency import (
-    VideoArtifactCommitter,
-    complete_video_artifact_commit,
-)
+from server.services.currency.video_artifact_currency import VideoArtifactCommitter
 from server.services.tasks.generation_context import SubmittedVideoLaneRequest, resolve_generation_context
 from server.services.tasks.generation_tasks import (
     DEFAULT_USER_ID,
     emit_generation_success_batch,
-    finalize_selected_video,
     get_project_manager,
 )
-from server.services.tasks.video_submission import cleanup_video_media
+from server.services.tasks.video_submission import cleanup_video_media, complete_selected_video_commit
 
 
 def _ensure_checkpoint_endpoint_unchanged(
@@ -240,28 +236,17 @@ async def execute_resume_video_task(
                     payload=event_payload,
                 )
 
-            async def _finalize() -> dict[str, Any]:
-                return await finalize_selected_video(
-                    resource_type=resource_type,
-                    project_name=project_name,
-                    script_file=script_file,
-                    project_path=project_path,
-                    resource_id=resource_id,
-                    output_path=output_path,
-                    version=version,
-                    video_uri=video_uri,
-                    generator=generator,
-                    warnings=warnings,
-                )
-
-            return await complete_video_artifact_commit(
+            return await complete_selected_video_commit(
                 committer=artifact_committer,
-                versions=generator.versions,
+                generator=generator,
                 resource_type=resource_type,
+                project_name=project_name,
+                script_file=script_file,
+                project_path=project_path,
                 resource_id=resource_id,
+                output_path=output_path,
                 version=version,
                 video_uri=video_uri,
-                finalize=_finalize,
                 warnings=warnings,
                 on_completed=_emit_success,
             )

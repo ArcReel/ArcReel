@@ -551,7 +551,7 @@ it("直接选择其他镜头的分镜图作为尾帧，构图参考只随分镜�
     resource_id:"E1S02",name:"E1S02",current:true,version:2,relative_path:"storyboards/scene_E1S02.png"} as const;
   vi.spyOn(materialsApi,"sources").mockResolvedValue({items:[image],total:1,limit:50,offset:0});
   vi.spyOn(materialsApi,"list").mockResolvedValue({items:[],total:0,limit:50,offset:0});
-  const save = vi.spyOn(materialsApi,"save").mockResolvedValue({id:"mat_ref",name:"样张",relative_path:"materials/ref.png",media_type:"image"} as Awaited<ReturnType<typeof materialsApi.save>>);
+  const save = vi.spyOn(materialsApi,"saveFromTarget").mockResolvedValue({id:"mat_ref",name:"样张",relative_path:"materials/ref.png",media_type:"image"} as Awaited<ReturnType<typeof materialsApi.saveFromTarget>>);
   const end = vi.spyOn(materialsApi,"selectEnd").mockResolvedValue({});
   inspector();
   async function choose(label:string) {

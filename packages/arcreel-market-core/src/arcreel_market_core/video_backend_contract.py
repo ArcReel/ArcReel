@@ -203,11 +203,6 @@ def audio_capability_pair_is_coherent(*, mode: object, count: int | None) -> boo
 
     不修正这组的后果是 ``gate_video_request`` 先过模式判定、再撞上限 0，把"该模型不支持参考
     音频"报成"最多支持 0 段参考音频"——用户按提示去减角色数量，减到零段也过不了。
-
-    三处消费方共用此判定，不得各写一份：自定义供应商的写入侧
-    （``server/routers/custom_providers.py``）、能力合成侧
-    （``lib/custom_provider/capabilities.py``）与声明式定义的保存期校验器
-    （``arcreel_market_core/endpoint_definition/validator.py``）。
     """
     return mode == ReferenceAudioMode.NONE or count is None or count > 0
 

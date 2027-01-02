@@ -1,48 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createDeferred } from "@/test/deferred";
 import { descriptor } from "@/test/endpoints";
+import { makeProviderInfo, makeSystemConfigResponse } from "@/test/factories";
 import { useAuthStore } from "./auth-store";
 import { API } from "@/api";
 import type { GetSystemConfigResponse, ProviderInfo } from "@/types";
 import { useConfigStatusStore } from "./config-status-store";
 import { useEndpointCatalogStore } from "./endpoint-catalog-store";
 
-function makeConfigResponse(overrides?: Partial<GetSystemConfigResponse["settings"]>): GetSystemConfigResponse {
-  return {
-    settings: {
-      default_video_backend: "gemini/veo-3",
-      default_image_backend: "gemini/imagen-4",
-      video_generate_audio: true,
-      video_poll_timeout_seconds: 3600,
-      agent_configured: false,
-      ...overrides,
-    },
-    options: {
-      video_backends: ["gemini/veo-3"],
-      image_backends: [],
-      text_backends: [],
-    },
-  };
-}
+const makeConfigResponse = (overrides?: Partial<GetSystemConfigResponse["settings"]>) =>
+  makeSystemConfigResponse(overrides, { image_backends: [] });
 
-function makeProviders(overrides?: Partial<ProviderInfo>[]): { providers: ProviderInfo[] } {
-  const defaults: ProviderInfo[] = [
-    {
-      id: "gemini",
-      display_name: "Google Gemini",
-      description: "Google Gemini API",
-      status: "unconfigured",
-      media_types: ["image", "video"],
-      capabilities: [],
-      credential_count: 0,
-      models: {},
-    },
-  ];
-  if (overrides) {
-    return { providers: overrides.map((o, i) => ({ ...defaults[i], ...o })) };
-  }
-  return { providers: defaults };
-}
+const makeProviders = (overrides?: Partial<ProviderInfo>[]): { providers: ProviderInfo[] } => ({
+  providers: overrides ? overrides.map((o) => makeProviderInfo(o)) : [makeProviderInfo()],
+});
 
 describe("config-status-store", () => {
   beforeEach(() => {

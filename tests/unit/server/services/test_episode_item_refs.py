@@ -11,7 +11,7 @@ class _FakeProjects:
     def load_project(self, name: str) -> dict[str, Any]:
         return {"episodes": self.episodes[name]}
 
-    def load_script_readonly(self, name: str, script_file: str) -> dict[str, Any]:
+    def load_script(self, name: str, script_file: str) -> dict[str, Any]:
         return self.scripts[name, script_file]
 
 

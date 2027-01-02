@@ -7,7 +7,7 @@ current later.
 """
 
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -80,12 +80,6 @@ def is_typed_media_resource(resource_type: str) -> bool:
 
 
 def read_audio_target(record: Mapping[str, Any]) -> AudioVersionTarget:
-    return validate_audio_target(record, lambda text, _: build_narration_audio_basis_from_canonical_text(text))
-
-
-def validate_audio_target(
-    record: Mapping[str, Any], basis_for: Callable[[str, TtsSynthesisSettings], ArtifactBasis]
-) -> AudioVersionTarget:
     script_file = record.get("execution_script_file")
     if not isinstance(script_file, str) or not script_file.strip():
         raise ValueError("version does not contain complete typed artifact metadata")
@@ -93,7 +87,7 @@ def validate_audio_target(
     if type(episode) is not int or episode < 1:
         raise ValueError("version does not contain complete typed artifact metadata")
     settings = _audio_settings(record)
-    basis = _validated_audio_basis(record, settings, basis_for)
+    basis = _validated_audio_basis(record)
 
     created_at = record.get("created_at")
     return AudioVersionTarget(
@@ -265,11 +259,7 @@ def _image_basis_matches_resource(
     return isinstance(cell, Mapping) and cell.get("resource_id") == resource_id
 
 
-def _validated_audio_basis(
-    record: Mapping[str, Any],
-    settings: TtsSynthesisSettings,
-    basis_for: Callable[[str, TtsSynthesisSettings], ArtifactBasis],
-) -> ArtifactBasisDescriptor:
+def _validated_audio_basis(record: Mapping[str, Any]) -> ArtifactBasisDescriptor:
     try:
         basis = ArtifactBasisDescriptor.from_dict(record.get("artifact_audio_basis"))
     except (TypeError, ValueError) as exc:
@@ -288,7 +278,7 @@ def _validated_audio_basis(
         or duration <= 0
     ):
         raise ValueError("version does not contain complete typed artifact metadata")
-    expected = ArtifactBasisDescriptor.from_basis(basis_for(text, settings))
+    expected = ArtifactBasisDescriptor.from_basis(build_narration_audio_basis_from_canonical_text(text))
     if basis != expected or record.get("tts_basis_digest") != expected.digest:
         raise ValueError("version does not contain complete typed artifact metadata")
     return basis

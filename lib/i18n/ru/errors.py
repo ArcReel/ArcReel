@@ -690,7 +690,6 @@ MESSAGES = {
     "memory_duplicate": "Запись с таким текстом уже существует",
     "memory_invalid_filename": "Недопустимое имя файла памяти «{filename}»: разрешены только .md-файлы верхнего уровня",
     "memory_file_not_found": "Файл памяти «{filename}» не существует",
-    "memory_file_too_large": "Файл памяти «{filename}» превышает лимит размера (максимум {limit_kib} KiB)",
     "market_entry_definition_mismatch": "Индекс и определение не совпадают; установка заблокирована",
     "market_entry_definition_changed": "Определение записи изменилось после того, как вы его проверили; откройте подтверждение заново и проверьте ещё раз",
     "market_entry_changed_during_fetch": "Источник маркета обновился во время чтения определения; повторите попытку",

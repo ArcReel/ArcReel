@@ -22,13 +22,15 @@ from arcreel_market_core.video_backend_contract import (
     VideoGenerationResult,
 )
 from lib.backends.artifact_download_guard import ArtifactDestinationRejectedError
-from lib.backends.backend_assembly.specs import effective_builtin_video_capabilities
+from lib.backends.backend_assembly.specs import builtin_request_video_capabilities
 from lib.backends.builtin_endpoints import builtin_model_endpoint
 from lib.backends.http_status_errors import ArtifactDownloadError
 from lib.backends.providers import PROVIDER_KLING
 from lib.backends.video_backends.kling import KLING_BACKENDS, KlingVideoBackend
 from lib.backends.video_backends.registry import effective_generate_audio_for_model
+from lib.capabilities.kernel import RequestConditions
 from tests.factories import image_bytes
+from tests.factories import make_video_request as _request
 from tests.fakes import bounded_poll_clock, captured_provider_job_ids
 from tests.http_capture import HttpMockRoute, capture_http, only_request, request_json
 
@@ -84,19 +86,9 @@ def _bearer_backend(model: str | None = None, *, endpoint: str | None = None) ->
 
 
 def _effective(model: str, service_tier: str = "std") -> VideoCapabilities:
-    channel = _jwt_backend(model).video_capabilities_for_tier(service_tier)
-    return effective_builtin_video_capabilities(channel, "kling", model)
-
-
-def _request(tmp_path: Path, **overrides: Any) -> VideoGenerationRequest:
-    kwargs: dict[str, Any] = {
-        "prompt": "a cat walking",
-        "output_path": tmp_path / "out.mp4",
-        "duration_seconds": 5,
-        "aspect_ratio": "9:16",
-    }
-    kwargs.update(overrides)
-    return VideoGenerationRequest(**kwargs)
+    return builtin_request_video_capabilities(
+        _jwt_backend(model), "kling", model, RequestConditions("i2v", None, service_tier)
+    )
 
 
 def _refs(tmp_path: Path, n: int) -> list[Path]:

@@ -1,6 +1,5 @@
 """Unit tests for Agent CLI resolution and literal argv validation."""
 
-import os
 from pathlib import Path
 
 import pytest
@@ -12,14 +11,7 @@ from lib.agent.cli_lifecycle import (
     validate_literal_argv,
     windows_npm_command,
 )
-
-
-def _make_exec(path: Path, content: str = "#!/bin/sh\necho 1.0.0\n") -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
-    if os.name != "nt":
-        path.chmod(0o755)
-    return path
+from tests.factories import make_executable as _make_exec
 
 
 def test_resolve_cli_executable_prefers_explicit_then_env_then_path(tmp_path: Path) -> None:

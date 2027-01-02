@@ -620,16 +620,3 @@ export function useLatestTasksByResource(
     useShallow((s) => selectLatestTaskByResource([...selectRecentTasks(s), ...selectActiveTasks(s)], { projectName, taskType })),
   );
 }
-
-export function useTaskRowsByIds(taskIds: readonly string[]): Map<string, TaskItem> {
-  return useTasksStore(
-    useShallow((s) => {
-      const rows = new Map<string, TaskItem>();
-      for (const id of taskIds) {
-        const task = s.rowsById.get(id);
-        if (task) rows.set(id, task);
-      }
-      return rows;
-    }),
-  );
-}

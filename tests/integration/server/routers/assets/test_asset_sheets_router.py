@@ -158,7 +158,6 @@ async def test_episode_sheet_selection_prices_each_call_and_never_adds_unchecked
     _seed_pending_cast(sheet_projects)
     sheet_projects.add_character(PROJECT, "Bob", "医生")
     sheet_projects.add_character(PROJECT, "Carol", "未出场")
-    sheet_projects.add_episode(PROJECT, 1, "雨", "scripts/episode_1.json")
     sheet_projects.save_script(
         PROJECT,
         {
@@ -321,7 +320,12 @@ async def test_legacy_generated_sheet_without_basis_can_be_compared_but_not_kept
 
 async def test_malformed_script_leaves_appearances_unknown(sheet_client, sheet_projects):
     _seed_pending_cast(sheet_projects)
-    sheet_projects.add_episode(PROJECT, 1, "雨", "scripts/episode_1.json")
+    sheet_projects.update_project(
+        PROJECT,
+        lambda project: project["episodes"].append(
+            {"episode": 1, "title": "雨", "script_file": "scripts/episode_1.json"}
+        ),
+    )
     script = sheet_projects.get_project_path(PROJECT) / "scripts" / "episode_1.json"
     script.write_text('{"video_units": null}', encoding="utf-8")
     status = await sheet_client.get(f"/api/v1/projects/{PROJECT}/asset-sheets/status?include=appearances")

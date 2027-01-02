@@ -1,18 +1,3 @@
-"""
-MediaGenerator 中间层
-
-封装 GeminiClient + VersionManager，提供"调用方无感"的版本管理。
-调用方只需传入 project_path 和 resource_id，版本管理自动完成。
-
-覆盖的资源类型：
-- storyboards: 分镜图 (scene_E1S01.png)
-- videos: 视频 (scene_E1S01.mp4)
-- characters: 角色资产图 (姜月茴.png)
-- scenes: 场景资产图 (庙宇.png)
-- props: 道具资产图 (玉佩.png)
-- grids: 宫格图 (grid_xxx.png)
-"""
-
 import asyncio
 import hashlib
 import logging
@@ -73,18 +58,6 @@ def task_media_staging_path(output_path: Path, task_id: str) -> Path:
     return output_path.with_name(f".{token}.task-output{output_path.suffix}")
 
 
-def task_video_staging_path(output_path: Path, task_id: str) -> Path:
-    """Compatibility name for video task staging."""
-
-    return task_media_staging_path(output_path, task_id)
-
-
-def task_image_staging_path(output_path: Path, task_id: str) -> Path:
-    """Return the bounded staging path for one formal image task."""
-
-    return task_media_staging_path(output_path, task_id)
-
-
 def _remove_task_staging_path(path: Path) -> None:
     """Remove a task-owned staging entry without traversing links or arbitrary directories."""
 
@@ -107,7 +80,7 @@ def cleanup_staged_video_output(
     """Remove the deterministic interrupted output owned by one video task."""
 
     output_path = safe_join(project_path, resource_relative_path(resource_type, resource_id))
-    _remove_task_staging_path(task_video_staging_path(output_path, task_id))
+    _remove_task_staging_path(task_media_staging_path(output_path, task_id))
 
 
 async def _discard_staged_output(path: Path | None) -> None:
@@ -381,7 +354,7 @@ class MediaGenerator:
             return None, output_path
         if task_id is None:
             raise ValueError("formal video output requires a task_id")
-        staged_output_path = task_video_staging_path(output_path, task_id)
+        staged_output_path = task_media_staging_path(output_path, task_id)
         if clear_existing:
             _remove_task_staging_path(staged_output_path)
         return staged_output_path, staged_output_path
@@ -398,7 +371,7 @@ class MediaGenerator:
         if not formal_output:
             return None, output_path
         staging_token = task_id or f"inline-{uuid.uuid4().hex}"
-        staged_output_path = task_image_staging_path(output_path, staging_token)
+        staged_output_path = task_media_staging_path(output_path, staging_token)
         _remove_task_staging_path(staged_output_path)
         return staged_output_path, staged_output_path
 
@@ -672,16 +645,6 @@ class MediaGenerator:
         )
 
     def _get_output_path(self, resource_type: str, resource_id: str) -> Path:
-        """
-        根据资源类型和 ID 推断输出路径
-
-        Args:
-            resource_type: 资源类型 (storyboards, videos, characters, clues)
-            resource_id: 资源 ID (E1S01, 姜月茴, 玉佩)
-
-        Returns:
-            输出文件的绝对路径
-        """
         relative_path = resource_relative_path(resource_type, resource_id)
         try:
             return safe_join(self.project_path, relative_path)
@@ -864,7 +827,7 @@ class MediaGenerator:
 
         Args:
             prompt: 图片生成提示词
-            resource_type: 资源类型 (storyboards, characters, clues)
+            resource_type: 资源类型（如 storyboards, characters, scenes, props, products, grids）
             resource_id: 资源 ID (E1S01, 姜月茴, 玉佩)
             reference_images: 参考图片列表
             reference_sources: 冻结图片路径到来源路径的映射，用于使用记录与错误提示
@@ -1213,7 +1176,7 @@ class MediaGenerator:
                 reference_images 的下标（0-based）；仅 backend 声明 reference_audio_per_image
                 时读取，见 VideoGenerationRequest.reference_audio_targets
             aspect_ratio: 宽高比，默认 9:16（竖屏）
-            duration_seconds: 视频时长，可选 "4", "6", "8"
+            duration_seconds: 视频时长（秒），按当前视频后端支持档位校验
             resolution: 分辨率，默认不传（由 backend/SDK 决定）
             before_submit: 首次 provider 提交紧前执行一次的异步持久化钩子；
                 返回值并入当次版本元数据

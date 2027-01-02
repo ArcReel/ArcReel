@@ -288,7 +288,7 @@ def test_recreating_a_deleted_name_points_at_the_trash_and_restore_takes_a_suffi
     assert "characters/阿岚.png" in record["files"]
     assert sum(rel.startswith("versions/characters/") for rel in record["files"]) == 2
     assert not (asset_dir / "characters/阿岚.png").exists()
-    assert not VersionManager(asset_dir).has_versions("characters", "阿岚")
+    assert not VersionManager(asset_dir).get_versions("characters", "阿岚")["versions"]
     assert "阿岚" not in _project(asset_dir)["characters"]
     assert set(shared.values()) <= set(record["files"])
     assert not any((asset_dir / rel).exists() for rel in shared.values())
@@ -350,7 +350,7 @@ def test_deleting_a_derivative_is_one_record_and_restores_onto_its_owner(asset_c
     assert restored.status_code == 200, restored.text
     assert _project(asset_dir)["characters"]["阿岚"]["derivatives"]["战甲"]["description"] == "穿战甲"
     assert sheet.read_bytes() == b"armor"
-    assert VersionManager(asset_dir).has_versions("character_derivatives", "阿岚/战甲")
+    assert VersionManager(asset_dir).get_versions("character_derivatives", "阿岚/战甲")["versions"]
 
 
 def _with_derivative_sheet(asset_client, asset_dir) -> Path:
@@ -383,7 +383,7 @@ def test_a_derivative_deleted_before_its_owner_restores_only_after_the_owner_is_
     assert restored.json()["degraded"] is False
     assert _project(asset_dir)["characters"]["阿岚"]["derivatives"]["战甲"]["description"] == "穿战甲"
     assert sheet.read_bytes() == b"armor"
-    assert VersionManager(asset_dir).has_versions("character_derivatives", "阿岚/战甲")
+    assert VersionManager(asset_dir).get_versions("character_derivatives", "阿岚/战甲")["versions"]
 
 
 def test_a_derivative_whose_owner_was_purged_restores_only_its_files(asset_client, asset_pm, asset_dir):
@@ -430,7 +430,7 @@ def test_merging_moves_the_merged_asset_into_the_trash_and_it_restores_beside_th
     record = _only_record(asset_client)
     assert record["object"]["merged_into"] == "阿岚"
     assert not (asset_dir / "characters/小岚.png").exists()
-    assert not VersionManager(asset_dir).has_versions("characters", "小岚")
+    assert not VersionManager(asset_dir).get_versions("characters", "小岚")["versions"]
 
     restored = asset_client.post(f"{TRASH}/{record['id']}/restore")
 
@@ -652,5 +652,5 @@ def test_character_view_moves_with_look_and_history(asset_client, asset_pm, asse
     response = asset_client.post(f"{TRASH}/{record['id']}/restore")
     assert response.status_code == 200, response.text
     assert (asset_dir / moved.path).read_bytes() == b"side"
-    assert VersionManager(asset_dir).has_versions(moved.resource_type, moved.resource_id)
+    assert VersionManager(asset_dir).get_versions(moved.resource_type, moved.resource_id)
     assert ProjectArtifactManifestAdapter(asset_dir).get_entry(moved.artifact_key)

@@ -1,9 +1,8 @@
-import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { copyText } from "@/utils/clipboard";
+import { useCopyFeedback } from "@/hooks/useCopyFeedback";
 
 interface CopyButtonProps {
   text: string;
@@ -14,13 +13,7 @@ interface CopyButtonProps {
 
 export function CopyButton({ text, label, copiedLabel, className }: CopyButtonProps) {
   const { t } = useTranslation("dashboard");
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1500);
-    return () => clearTimeout(timer);
-  }, [copied]);
+  const { copied, copy } = useCopyFeedback();
 
   const title = copied
     ? (copiedLabel ?? t("message_copied"))
@@ -35,12 +28,7 @@ export function CopyButton({ text, label, copiedLabel, className }: CopyButtonPr
             size="icon-xs"
             className={className}
             aria-label={title}
-            onClick={() => {
-              void copyText(text).then(
-                () => setCopied(true),
-                () => undefined,
-              );
-            }}
+            onClick={() => copy(text)}
           />
         }
       >

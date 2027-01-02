@@ -991,9 +991,6 @@ class SQLiteHistory:
         where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
         return self._query_media_locators(where, tuple(params))
 
-    def media_locators_by_content_id(self, content_id: str) -> list[MediaLocator]:
-        return self._query_media_locators(" WHERE content_id=?", (content_id,))
-
     def _query_media_locators(self, where: str, params: tuple[str, ...]) -> list[MediaLocator]:
         if not self.is_enabled():
             return []

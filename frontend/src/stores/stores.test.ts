@@ -1,10 +1,8 @@
 import { describe, expect, it, beforeEach } from "vitest";
-import {
-  useAppStore,
-  useAssistantStore,
-  useProjectsStore,
-  useTasksStore,
-} from "@/stores";
+import { useAppStore } from "./app-store";
+import { useAssistantStore } from "./assistant-store";
+import { useProjectsStore } from "./projects-store";
+import { useTasksStore } from "./tasks-store";
 import type { TimelineEntry } from "@/types";
 
 function resetAllStores(): void {
@@ -42,13 +40,13 @@ describe("stores", () => {
       },
       5,
     );
-    assistant.applyDelta({
+    assistant.applyDeltas([{
       message_id: "msg_1",
       delta_type: "input_json_delta",
       block_index: 0,
       rev: 6,
       partial_json: '.txt"}',
-    });
+    }]);
     const draft = useAssistantStore.getState().draft;
     expect(draft?.content[0].input).toEqual({ path: "a.txt" });
   });

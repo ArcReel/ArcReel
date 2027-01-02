@@ -3,18 +3,8 @@ import { KeyRound, Loader2, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { API } from "@/api";
+import { ConfirmDeleteDialog, useRetainedValue } from "@/components/shared/ConfirmDeleteDialog";
 import { TruncatedText } from "@/components/shared/TruncatedText";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogBody,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useNowTick } from "@/hooks/useNowTick";
@@ -81,6 +71,7 @@ export function AccessTokensSection({ access }: { access: ReturnType<typeof useA
   const { t } = useTranslation(["dashboard", "common"]);
   const { tokens, load, now, fetchTokens, createOpen, setCreateOpen, openCreate, onCreated, onRevoked } = access;
   const [revoking, setRevoking] = useState<ApiKeyInfo | null>(null);
+  const shownRevoking = useRetainedValue(revoking);
 
   return (
     <div className="flex flex-col gap-3">
@@ -122,7 +113,21 @@ export function AccessTokensSection({ access }: { access: ReturnType<typeof useA
       )}
 
       <CreateAccessTokenDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={onCreated} />
-      <RevokeTokenDialog token={revoking} onClose={() => setRevoking(null)} onRevoked={onRevoked} />
+      <ConfirmDeleteDialog
+        open={revoking !== null}
+        title={t("dashboard:access_token_revoke_title", { name: shownRevoking?.name ?? "" })}
+        description={t("dashboard:access_token_revoke_desc")}
+        confirmLabel={t("dashboard:access_token_revoke_confirm")}
+        pendingLabel={t("dashboard:access_token_revoking")}
+        formatError={(err) => t("dashboard:access_token_revoke_failed", { message: errMsg(err) })}
+        onClose={() => setRevoking(null)}
+        onConfirm={async () => {
+          if (!revoking) return;
+          await API.deleteApiKey(revoking.id);
+          onRevoked(revoking.id);
+          setRevoking(null);
+        }}
+      />
     </div>
   );
 }
@@ -209,71 +214,5 @@ function TokenTable({ tokens, now, onRevoke }: { tokens: ApiKeyInfo[]; now: numb
         </TableBody>
       </Table>
     </div>
-  );
-}
-
-function RevokeTokenDialog({
-  token,
-  onClose,
-  onRevoked,
-}: {
-  token: ApiKeyInfo | null;
-  onClose: () => void;
-  onRevoked: (id: number) => void;
-}) {
-  const { t } = useTranslation(["dashboard", "common"]);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [shown, setShown] = useState<ApiKeyInfo | null>(token);
-  if (token && token !== shown) setShown(token);
-
-  const handleRevoke = async () => {
-    if (!token) return;
-    setSubmitting(true);
-    setError(null);
-    try {
-      await API.deleteApiKey(token.id);
-      onRevoked(token.id);
-      onClose();
-    } catch (err) {
-      setError(t("dashboard:access_token_revoke_failed", { message: errMsg(err) }));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <AlertDialog
-      open={token !== null}
-      onOpenChange={(next) => {
-        if (!next && !submitting) {
-          setError(null);
-          onClose();
-        }
-      }}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{t("dashboard:access_token_revoke_title", { name: shown?.name ?? "" })}</AlertDialogTitle>
-        </AlertDialogHeader>
-        <AlertDialogBody tabIndex={0} role="region" aria-label={t("dashboard:access_token_revoke_title", { name: shown?.name ?? "" })}>
-          <div className="flex flex-col gap-3">
-            <AlertDialogDescription>{t("dashboard:access_token_revoke_desc")}</AlertDialogDescription>
-            {error && (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
-              </p>
-            )}
-          </div>
-        </AlertDialogBody>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={submitting}>{t("common:cancel")}</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" disabled={submitting} onClick={() => void handleRevoke()}>
-            {submitting && <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />}
-            {submitting ? t("dashboard:access_token_revoking") : t("dashboard:access_token_revoke_confirm")}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }

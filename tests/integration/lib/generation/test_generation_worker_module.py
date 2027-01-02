@@ -263,7 +263,7 @@ class TestGenerationWorker:
         queue.allow_new = True
         await asyncio.wait_for(fresh_started.wait(), timeout=2.0)
         assert queue.new_dispatched is True
-        assert "fresh-img" in worker._slots.active_task_ids()
+        assert "fresh-img" in worker._ownership.owned_task_ids()
 
         release.set()
         await asyncio.wait_for(worker.stop(), timeout=2.0)

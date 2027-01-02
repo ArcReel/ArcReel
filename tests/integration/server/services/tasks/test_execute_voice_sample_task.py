@@ -7,36 +7,17 @@ import pytest
 
 from lib.backends.audio_backends.base import AudioSynthesisResult
 from lib.backends.audio_backends.minimax import MiniMaxAudioBackend
-from lib.config.resolver import ProviderModel
 from lib.config.service import ConfigService
 from lib.generation.generation_queue import ActiveTaskRequestConflict, DispatchProviderChanged, GenerationQueue
 from lib.project.resource_paths import resource_relative_path
 from server.services.tasks import generation_context, generation_tasks
-from server.services.tasks.generation_context import AudioLaneResult, GenerationContext
 from tests.fakes import use_generation_context, use_generation_queue, use_project_manager, write_backend_output
 from tests.integration.server.services.tasks.generation_tasks_support import (
     async_return,
+    fake_resolve_ctx,
     mutate_project_json,
     seed_real_task_project,
 )
-
-
-def _audio_ctx(generator):
-    ctx = GenerationContext(
-        generator=generator,
-        audio_lane=AudioLaneResult(
-            provider_model=ProviderModel("dashscope", "qwen3-tts-flash"),
-            backend_name="dashscope",
-            backend_model="qwen3-tts-flash",
-            voices=(),
-        ),
-    )
-
-    async def _resolve(*args, **kwargs):
-        assert kwargs.get("audio") is not None
-        return ctx
-
-    return _resolve
 
 
 class _FakeAudioGenerator:
@@ -76,7 +57,7 @@ def voice_sample_env(monkeypatch, tmp_path):
     )
     gen = _FakeAudioGenerator(project_path)
     use_project_manager(monkeypatch, pm)
-    use_generation_context(monkeypatch, _audio_ctx(gen))
+    use_generation_context(monkeypatch, fake_resolve_ctx(gen))
 
     async def _always_valid_duration(content, suffix):
         return 5.0

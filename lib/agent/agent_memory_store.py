@@ -33,12 +33,9 @@ from lib.agent.agent_memory_index import (
 from lib.agent.agent_memory_paths import project_memory_dir
 from lib.artifacts.formal_write import project_metadata_lock
 from lib.infra.api_errors import BadRequestError, NotFoundError
-from lib.infra.json_io import atomic_write_bytes
 from lib.infra.path_safety import PathTraversalError, safe_join, try_safe_join
 from lib.project import project_trash
 from lib.project.project_activity import record_project_activity
-
-MAX_FILE_BYTES = 256 * 1024
 
 MEMORY_TYPES = frozenset({"user", "feedback", "project", "reference"})
 
@@ -46,7 +43,6 @@ FILENAME_MAX_LENGTH = 100
 
 _FILENAME_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._() -]*\.md$"
 _WIKI_LINK_RE = re.compile(r"\[\[([^\[\]|#\n]+?)(?:#[^\[\]|\n]*)?(?:\|[^\[\]\n]*)?\]\]")
-_HEADING_RE = re.compile(r"^[ \t]*#[ \t]+(.+?)[ \t]*$", re.MULTILINE)
 
 
 def is_valid_memory_filename(filename: str) -> bool:
@@ -57,10 +53,6 @@ def is_valid_memory_filename(filename: str) -> bool:
 def _wiki_target(match: re.Match[str]) -> str:
     raw = match.group(1).strip()
     return (raw[:-3] if raw.lower().endswith(".md") else raw).strip()
-
-
-def expand_wiki_link_targets(query: str) -> str:
-    return _WIKI_LINK_RE.sub(_wiki_target, query)
 
 
 def extract_wiki_links(text: str) -> list[str]:
@@ -76,17 +68,6 @@ def extract_wiki_links(text: str) -> list[str]:
             seen.add(key)
             links.append(target)
     return links
-
-
-def extract_memory_title(filename: str, text: str, frontmatter: dict[str, Any] | None) -> str:
-    """Derive a concise page title from frontmatter ``name``, first Markdown heading, or filename stem."""
-    if frontmatter is not None and isinstance(frontmatter.get("name"), str) and frontmatter["name"].strip():
-        return frontmatter["name"].strip()
-    body = strip_memory_frontmatter(text)
-    heading = _HEADING_RE.search(body)
-    if heading:
-        return heading.group(1).strip()
-    return filename[:-3] if filename.lower().endswith(".md") else filename
 
 
 def strip_memory_frontmatter(text: str) -> str:
@@ -208,14 +189,6 @@ class AgentMemoryStore:
         except OSError as exc:
             raise NotFoundError("memory_file_not_found", filename=filename) from exc
 
-    def write(self, filename: str, content: bytes) -> None:
-        """幂等 upsert：目录不存在则创建，正文超过 :data:`MAX_FILE_BYTES` 时拒绝。"""
-        self._write(filename, content, append=False)
-
-    def append(self, filename: str, content: bytes) -> bytes:
-        """Append to a memory page and return the resulting bytes."""
-        return self._write(filename, content, append=True)
-
     @contextmanager
     def mutation_lock(self) -> Generator[None]:
         if self.project_dir is not None:
@@ -224,43 +197,6 @@ class AgentMemoryStore:
         else:
             with portalocker.Lock(self.directory.with_name(f".{self.directory.name}.lock"), flags=portalocker.LOCK_EX):
                 yield
-
-    def _write(self, filename: str, content: bytes, *, append: bool) -> bytes:
-        path = self._resolve(filename, ensure_directory=True)
-        with self.mutation_lock():
-            if path.is_dir():
-                raise BadRequestError("memory_invalid_filename", filename=filename)
-            if append and path.is_file():
-                existing = path.read_bytes()
-                separator = b"\n" if existing and content and not existing.endswith(b"\n") else b""
-                content = existing + separator + content
-            if len(content) > MAX_FILE_BYTES:
-                raise BadRequestError("memory_file_too_large", filename=filename, limit_kib=MAX_FILE_BYTES // 1024)
-            atomic_write_bytes(path, content)
-            self.record_activity()
-            return content
-
-    def delete(self, filename: str) -> None:
-        """删除单个记忆文件；项目记忆进项目回收站，用户记忆直接删除。"""
-        path = self._resolve(filename)
-        try:
-            with self.mutation_lock():
-                if not path.is_file():
-                    raise NotFoundError("memory_file_not_found", filename=filename)
-                if self.project_dir is None:
-                    path.unlink()
-                else:
-                    rel = self._project_rel(self.project_dir, filename)
-                    project_trash.record_deletion(self.project_dir, {"kind": "memory", "path": rel}, [rel])
-                self.record_activity()
-        except FileNotFoundError as exc:
-            raise NotFoundError("memory_file_not_found", filename=filename) from exc
-
-    def clear(self) -> None:
-        """清空整个记忆目录后重建空目录，不生成空索引。"""
-        self.directory.parent.mkdir(parents=True, exist_ok=True)
-        with self.mutation_lock():
-            self.clear_locked()
 
     def clear_locked(self) -> None:
         """由持有 mutation_lock 的调用方清空旧文件，避免嵌套获取用户记忆文件锁。"""
@@ -300,11 +236,9 @@ class AgentMemoryStore:
                 resolved.append(path)
         return resolved
 
-    def _resolve(self, filename: str, *, ensure_directory: bool = False) -> Path:
+    def _resolve(self, filename: str) -> Path:
         if not is_valid_memory_filename(filename):
             raise BadRequestError("memory_invalid_filename", filename=filename)
-        if ensure_directory:
-            self.directory.mkdir(parents=True, exist_ok=True)
         try:
             return safe_join(self.directory, filename)
         except PathTraversalError as exc:
@@ -363,12 +297,10 @@ __all__ = [
     "FILENAME_MAX_LENGTH",
     "INDEX_FILENAME",
     "LEGACY_INDEX_FILENAME",
-    "MAX_FILE_BYTES",
     "MEMORY_TYPES",
     "WIKI_INDEX_FILENAME",
     "WIKI_LOG_FILENAME",
     "AgentMemoryStore",
-    "extract_memory_title",
     "extract_wiki_links",
     "is_valid_memory_filename",
     "parse_memory_frontmatter",

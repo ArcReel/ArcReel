@@ -12,7 +12,6 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from arcreel_market_core.video_backend_contract import VideoAudioFacts
 from lib.artifacts.artifact_activation import (
     ArtifactCurrencyResolver,
     ArtifactInputClaim,
@@ -40,7 +39,6 @@ from lib.artifacts.generation_input import (
 )
 from lib.artifacts.image_reference_snapshot import FrozenImageReferences, freeze_image_references
 from lib.artifacts.version_manager import PaidVersionCommit
-from lib.artifacts.video_artifact_facts import VideoArtifactCurrencyFacts
 from lib.artifacts.video_visual_provenance import build_storyboard_video_visual_basis
 from lib.artifacts.visual_artifact_provenance import (
     GridStoryboardVisual,
@@ -146,7 +144,6 @@ from server.services.admission.storyboard_voice import storyboard_voice_inputs
 from server.services.assets.voice_samples import sample_source
 from server.services.currency.video_artifact_currency import (
     VideoArtifactCommitter,
-    complete_video_artifact_commit,
     freeze_video_speech_facts,
 )
 from server.services.grid.grid_error import encode_grid_task_failure
@@ -173,7 +170,12 @@ from server.services.tasks.generation_context import (
 from server.services.tasks.image_edit_tasks import execute_image_edit_task
 from server.services.tasks.reference_video_tasks import execute_reference_video_task, finalize_reference_video_unit
 from server.services.tasks.render_tasks import execute_render_task
-from server.services.tasks.video_submission import checkpoint_before_submit, cleanup_video_media, video_image_sources
+from server.services.tasks.video_submission import (
+    build_video_checkpoint_hook,
+    cleanup_video_media,
+    complete_selected_video_commit,
+    video_image_sources,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1227,53 +1229,37 @@ async def execute_video_task(
                 duration=artifact_duration_basis,
             )
 
-            def _build_checkpoint() -> StoryboardSubmissionCheckpoint:
-                artifact_currency = VideoArtifactCurrencyFacts(
-                    episode=artifact_episode,
-                    request_duration_seconds=duration_seconds,
-                    visual_basis=artifact_visual_basis,
-                    speech_basis=artifact_speech.basis,
-                    duration_basis=artifact_duration_basis,
-                    video_basis=artifact_video_basis,
-                    voice_style_speakers=artifact_speech.voice_style_speakers,
-                    duration_tiers=artifact_duration_tiers,
-                    reference_image_limit=None,
-                    parent_version=generator.versions.get_current_version("videos", resource_id),
-                )
-                return StoryboardSubmissionCheckpoint.create(
-                    task_id=task_id,
-                    project_name=project_name,
-                    script_file=script_file,
-                    unit_id=resource_id,
-                    generation_type="i2v",
-                    provider_id=ctx.video.provider_model.provider_id,
-                    provider_model_id=ctx.video.provider_model.model_id,
-                    backend_model_id=ctx.video.backend_model,
-                    endpoint_guard=ctx.video.endpoint,
-                    prompt=prompt_text,
-                    duration_seconds=duration_seconds,
-                    aspect_ratio=aspect_ratio,
-                    resolution=resolution,
-                    generate_audio=requested_generate_audio,
-                    audio_track=VideoAudioFacts(
-                        request_facts.has_audio_track, request_facts.audio_switch_controllable
-                    ).mode,
-                    service_tier=service_tier,
-                    seed=seed,
-                    visual_basis_digest=visual_basis_digest,
-                    artifact_currency=artifact_currency,
-                    media=staged_media,
-                    # 分镜首帧不占角色参考图下标，音频按提示词中的编号绑定。
-                    reference_audio_targets=None,
-                )
-
-            checkpoint_hook = partial(
-                checkpoint_before_submit,
-                project_path,
-                project,
-                formal_input_claims,
-                request_components,
-                _build_checkpoint,
+            # 分镜首帧不占角色参考图下标，音频按提示词中的编号绑定。
+            checkpoint_hook = build_video_checkpoint_hook(
+                checkpoint_cls=StoryboardSubmissionCheckpoint,
+                resource_type="videos",
+                versions=generator.versions,
+                task_id=task_id,
+                project_name=project_name,
+                project_path=project_path,
+                project=project,
+                script_file=script_file,
+                resource_id=resource_id,
+                formal_input_claims=formal_input_claims,
+                request_components=request_components,
+                generation_type="i2v",
+                video=ctx.video,
+                prompt=prompt_text,
+                duration_seconds=duration_seconds,
+                aspect_ratio=aspect_ratio,
+                resolution=resolution,
+                generate_audio=requested_generate_audio,
+                request_facts=request_facts,
+                visual_basis_digest=visual_basis_digest,
+                episode=artifact_episode,
+                visual_basis=artifact_visual_basis,
+                speech=artifact_speech,
+                duration_basis=artifact_duration_basis,
+                video_basis=artifact_video_basis,
+                duration_tiers=artifact_duration_tiers,
+                media=staged_media,
+                service_tier=service_tier,
+                seed=seed,
             )
         except BaseException:
             await cleanup_video_media(project_path, task_id, staged_media)
@@ -1298,7 +1284,7 @@ async def execute_video_task(
         if provider_end_image is not None:
             direct_paths.append(provider_end_image)
         async with video_image_sources(project_path, task_id, staged_media, direct_paths) as (sources, frozen_images):
-            _output_path, version, _, video_uri = await generator.generate_video_async(
+            output_path, version, _, video_uri = await generator.generate_video_async(
                 prompt=prompt_text,
                 resource_type="videos",
                 resource_id=resource_id,
@@ -1326,26 +1312,17 @@ async def execute_video_task(
                 warnings=warnings,
             )
 
-        async def _finalize() -> dict[str, Any]:
-            return await finalize_video_task(
-                project_name=project_name,
-                script_file=script_file,
-                project_path=project_path,
-                resource_id=resource_id,
-                version=version,
-                video_uri=video_uri,
-                generator=generator,
-                warnings=warnings,
-            )
-
-        return await complete_video_artifact_commit(
+        return await complete_selected_video_commit(
             committer=artifact_committer,
-            versions=generator.versions,
+            generator=generator,
             resource_type="videos",
+            project_name=project_name,
+            script_file=script_file,
+            project_path=project_path,
             resource_id=resource_id,
+            output_path=output_path,
             version=version,
             video_uri=video_uri,
-            finalize=_finalize,
             warnings=warnings,
         )
     finally:

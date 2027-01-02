@@ -180,7 +180,7 @@ it("灵感项目在写入原文前实时显示故事稿，工具和思考内容�
     ],
   }, 1));
   expect(story).toHaveTextContent(/^她收到$/);
-  act(() => agent.applyDelta({ message_id: "draft", block_index: 2, rev: 2, delta_type: "text_delta", text: "一封信。" }));
+  act(() => agent.applyDeltas([{ message_id: "draft", block_index: 2, rev: 2, delta_type: "text_delta", text: "一封信。" }]));
   expect(story).toHaveTextContent(/^她收到一封信。$/);
 });
 

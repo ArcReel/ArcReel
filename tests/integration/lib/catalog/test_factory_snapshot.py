@@ -33,7 +33,13 @@ from lib.config.registry import PROVIDER_REGISTRY
 from lib.config.resolver import ConfigResolver
 from lib.config.service import ConfigService
 from lib.db.models.catalog_official_sync import CatalogOfficialSync
-from lib.video_runtime.builtin import build_builtin_backend
+from lib.video_runtime.builtin import (
+    build_builtin_audio,
+    build_builtin_image,
+    build_builtin_text,
+    build_builtin_video,
+    declarative_definition,
+)
 from tests.catalog_support import set_catalog_today
 from tests.fakes import captured_vertex_credentials
 from tests.http_capture import capture_http
@@ -182,10 +188,28 @@ async def test_every_recommended_model_is_callable_and_assembles(db_factory, tmp
                 model = catalog.default_model(provider_id, media_type)
                 if model is None:
                     continue
-                catalog.require_callable(provider_id, model, media_type)
+                catalog.callable_model_view(provider_id, model, media_type, submitted=False)
                 spec = builtin_model_spec(provider_id, media_type, model)
                 loaded = await load_builtin_config(resolver, provider_id, None)
-                backend = build_builtin_backend(spec, loaded, model)
+                if media_type == "text":
+                    backend = build_builtin_text(
+                        loaded, model, spec.provider_id, spec.registry_backend, endpoint=spec.endpoint
+                    )
+                elif media_type == "audio":
+                    backend = build_builtin_audio(loaded, model, spec.provider_id, spec.registry_backend)
+                elif media_type == "image":
+                    model_info = catalog.get_model(provider_id, model, media_type="image")
+                    backend = build_builtin_image(
+                        loaded,
+                        model,
+                        spec.provider_id,
+                        spec.registry_backend,
+                        api_model_name=model_info.api_model_name if model_info is not None else None,
+                    )
+                else:
+                    backend = build_builtin_video(
+                        loaded, model, spec.provider_id, spec.registry_backend, declarative_definition(spec)
+                    )
                 assert backend.model == model
                 checked += 1
 

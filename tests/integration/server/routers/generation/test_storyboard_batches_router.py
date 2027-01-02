@@ -97,7 +97,7 @@ def _write_episode(board_projects: ProjectManager, segments: list[dict]) -> None
     scripts.mkdir(exist_ok=True)
     script = {"episode": 1, "title": "第一集", "content_mode": "narration", "segments": segments}
     (scripts / "episode_1.json").write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
-    board_projects.add_episode(PROJECT, 1, "第一集", "scripts/episode_1.json")
+    board_projects.sync_episode_from_script(PROJECT, "episode_1.json")
 
 
 def _with_storyboard(board_projects: ProjectManager, segment_id: str) -> dict:

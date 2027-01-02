@@ -1,18 +1,8 @@
-const cache = new Map<string, Intl.DateTimeFormat>();
+import { createIntlFormatterCache } from "./intl-cache";
 
-function getFormatter(lang: string | undefined, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
-  const key = `${lang ?? ""}|${JSON.stringify(options)}`;
-  let fmt = cache.get(key);
-  if (!fmt) {
-    try {
-      fmt = new Intl.DateTimeFormat(lang, options);
-    } catch {
-      fmt = new Intl.DateTimeFormat(undefined, options);
-    }
-    cache.set(key, fmt);
-  }
-  return fmt;
-}
+const getFormatter = createIntlFormatterCache(
+  (lang: string | undefined, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(lang, options),
+);
 
 export function parseIsoTimestamp(value: string): Date {
   const hasTz = /(?:Z|[+-]\d{2}(?::?\d{2})?)$/.test(value);
@@ -64,20 +54,9 @@ const RELATIVE_UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
 
 const JUST_NOW_MS = 60_000;
 
-const relativeCache = new Map<string, Intl.RelativeTimeFormat>();
-
-function getRelativeFormatter(lang: string): Intl.RelativeTimeFormat {
-  let fmt = relativeCache.get(lang);
-  if (!fmt) {
-    try {
-      fmt = new Intl.RelativeTimeFormat(lang, { numeric: "auto" });
-    } catch {
-      fmt = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-    }
-    relativeCache.set(lang, fmt);
-  }
-  return fmt;
-}
+const getRelativeFormatter = createIntlFormatterCache(
+  (lang) => new Intl.RelativeTimeFormat(lang, { numeric: "auto" }),
+);
 
 export function isJustNow(value: string | null | undefined, now: number = Date.now()): boolean {
   if (!value) return false;

@@ -27,7 +27,7 @@ from lib.project.project_manager import ProjectManager
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.speech.narration_delivery import TtsSynthesisSettings, build_narration_audio_basis, canonical_narration_text
 from lib.speech.speech_artifact_provenance import build_video_duration_basis, build_video_speech_basis
-from lib.speech.speech_composition import admit_script_unit
+from lib.speech.speech_composition import SpeechPreparation, admit_script_unit
 from tests.factories import make_test_video, wav_bytes
 
 CREATOR = RevisionAuthor(kind="creator", user_id="u1")
@@ -66,6 +66,59 @@ def narration_segment(segment_id: str, text: str) -> dict[str, Any]:
     }
 
 
+def register_storyboard_video(
+    project_path: Path,
+    item: dict[str, Any],
+    *,
+    duration_seconds: int = 4,
+    duration_tiers: tuple[int, ...] = (4, 8),
+    request_digest: str = "d" * 64,
+) -> SpeechPreparation:
+    segment_id = item["segment_id"]
+    assets = item["generated_assets"]
+    preparation = admit_script_unit("segments", item).preparation
+    visual = build_storyboard_video_artifact_visual_basis(
+        resource_id=segment_id,
+        visual_prompt=item["video_prompt"],
+        storyboard_image=project_path / assets["storyboard_image"],
+        end_frame_image=None,
+        aspect_ratio="9:16",
+    )
+    speech = build_video_speech_basis(preparation)
+    duration = build_video_duration_basis(duration_seconds)
+    currency = VideoArtifactCurrencyFacts(
+        episode=1,
+        request_duration_seconds=duration_seconds,
+        visual_basis=visual,
+        speech_basis=speech,
+        duration_basis=duration,
+        video_basis=compose_video_artifact_basis(visual=visual, speech=speech, duration=duration),
+        voice_style_speakers=(),
+        duration_tiers=duration_tiers,
+        reference_image_limit=None,
+        parent_version=0,
+    )
+    VersionManager(project_path).add_version(
+        "videos",
+        segment_id,
+        "video",
+        source_file=project_path / assets["video_clip"],
+        execution_checkpoint_schema_version=3,
+        execution_script_file="episode_1.json",
+        execution_duration_seconds=duration_seconds,
+        execution_request_digest=request_digest,
+        execution_provider_media=[],
+        execution_generate_audio=True,
+        artifact_video_currency=currency.to_dict(),
+    )
+    ArtifactManifest(ProjectArtifactManifestAdapter(project_path)).register(
+        ArtifactKey.episode_video(1, segment_id),
+        artifact_path=assets["video_clip"],
+        basis=currency.video_basis,
+    )
+    return preparation
+
+
 def _install_video(project_path: Path, item: dict[str, Any], seconds: float, *, source: Path | None = None) -> None:
     segment_id = item["segment_id"]
     storyboard = project_path / "storyboards" / f"scene_{segment_id}.png"
@@ -77,46 +130,7 @@ def _install_video(project_path: Path, item: dict[str, Any], seconds: float, *, 
     else:
         video.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, video)
-    preparation = admit_script_unit("segments", item).preparation
-    visual = build_storyboard_video_artifact_visual_basis(
-        resource_id=segment_id,
-        visual_prompt=item["video_prompt"],
-        storyboard_image=storyboard,
-        end_frame_image=None,
-        aspect_ratio="9:16",
-    )
-    speech = build_video_speech_basis(preparation)
-    duration = build_video_duration_basis(4)
-    currency = VideoArtifactCurrencyFacts(
-        episode=1,
-        request_duration_seconds=4,
-        visual_basis=visual,
-        speech_basis=speech,
-        duration_basis=duration,
-        video_basis=compose_video_artifact_basis(visual=visual, speech=speech, duration=duration),
-        voice_style_speakers=(),
-        duration_tiers=(4, 8),
-        reference_image_limit=None,
-        parent_version=0,
-    )
-    VersionManager(project_path).add_version(
-        "videos",
-        segment_id,
-        "video",
-        source_file=video,
-        execution_checkpoint_schema_version=3,
-        execution_script_file="episode_1.json",
-        execution_duration_seconds=4,
-        execution_request_digest="d" * 64,
-        execution_provider_media=[],
-        execution_generate_audio=True,
-        artifact_video_currency=currency.to_dict(),
-    )
-    ArtifactManifest(ProjectArtifactManifestAdapter(project_path)).register(
-        ArtifactKey.episode_video(1, segment_id),
-        artifact_path=f"videos/scene_{segment_id}.mp4",
-        basis=currency.video_basis,
-    )
+    register_storyboard_video(project_path, item)
 
 
 def _install_narration(project_path: Path, item: dict[str, Any], seconds: float) -> None:

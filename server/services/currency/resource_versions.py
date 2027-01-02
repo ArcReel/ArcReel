@@ -133,7 +133,7 @@ def _script_item_ids(projects: ProjectManager, project_name: str, *, kind: str |
     found: set[str] = set()
     for script_name in sorted(projects.list_scripts(project_name)):
         try:
-            script = projects.load_script_readonly(project_name, script_name)
+            script = projects.load_script(project_name, script_name)
             items, id_field, _resolved_kind = resolve_items(script, kind=kind)
         except ScriptEditError, ValueError, OSError:
             logger.warning("查找剧本条目时跳过无法读取的剧本: %s", script_name, exc_info=True)

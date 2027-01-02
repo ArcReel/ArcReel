@@ -29,7 +29,6 @@ from lib.db.engine import (
 from lib.db.migration_guard import (
     UnsupportedDatabaseUpgradeError,
     ensure_supported_migration_source,
-    ensure_supported_sqlite_file_readonly,
     inspect_and_validate_sqlite_readonly,
     load_known_revisions,
     scan_alembic_revisions,
@@ -122,7 +121,7 @@ async def init_db() -> None:
                 return False
             _reject_memory_sqlite(target)
             assert target.path is not None
-            ensure_supported_sqlite_file_readonly(target.path, known_revisions, wal_path=target.wal_path)
+            inspect_and_validate_sqlite_readonly(target.path, known_revisions, wal_path=target.wal_path)
             return True
 
         checked_sqlite = await asyncio.to_thread(_preflight_sqlite)

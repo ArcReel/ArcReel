@@ -11,7 +11,6 @@ from arcreel_market_core.video_backend_contract import (
     ProviderJobStatus,
     ResumeExpiredError,
     VideoCapabilityError,
-    VideoGenerationRequest,
 )
 from lib.backends.artifact_download_guard import ArtifactDestinationRejectedError
 from lib.backends.http_status_errors import ProviderRejectedError
@@ -24,6 +23,7 @@ from lib.custom_provider.declarative_backend import (
 from lib.db.repositories.usage_repo import MAX_BILLED_DURATION_SECONDS
 from lib.generation.task_failure_encoding import encode_task_failure_message
 from tests.factories import custom_endpoint_definition, image_bytes
+from tests.factories import make_video_request as _request
 from tests.fakes import bounded_poll_clock
 from tests.http_capture import capture_http, only_request, request_json
 
@@ -45,18 +45,6 @@ def _result_definition() -> dict:
     }
     assert validate_definition(definition).valid
     return definition
-
-
-def _request(tmp_path: Path, **overrides) -> VideoGenerationRequest:
-    values = {
-        "prompt": "paper boat on a river",
-        "output_path": tmp_path / "out.mp4",
-        "aspect_ratio": "16:9",
-        "duration_seconds": 5,
-        "resolution": "720p",
-    }
-    values.update(overrides)
-    return VideoGenerationRequest(**values)
 
 
 class TestDeclarativeVideoBackend:

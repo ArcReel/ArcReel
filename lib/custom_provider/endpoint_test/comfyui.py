@@ -12,7 +12,7 @@
 可配的取值路径可验（ADR 0014），模式矩阵在 :mod:`.modes` 里已把它挡掉。
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from random import Random
 from secrets import token_hex
@@ -20,6 +20,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from arcreel_market_core.auth_section import declares_credentials, render_auth
+from arcreel_market_core.comfyui.bindings import targets_of as _targets
 from arcreel_market_core.video_backend_contract import VideoCapabilityError
 from lib.backends.image_errors import ImageCapabilityError
 from lib.custom_provider.comfyui.comfyui_backend import ComfyuiVideoBackend
@@ -279,9 +280,3 @@ def _summary(key: str, content: bytes) -> str:
 
 def _placeholder(key: str) -> str:
     return f"<{key} not uploaded>"
-
-
-def _targets(raw: object) -> list[Mapping[str, Any]]:
-    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
-        return []
-    return [target for target in raw if isinstance(target, Mapping)]

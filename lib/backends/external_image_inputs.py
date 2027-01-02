@@ -99,10 +99,6 @@ def install_external_image_supply_adapter(adapter: ExternalImageSupplyAdapter) -
     _supply_adapter = adapter
 
 
-def get_external_image_supply_adapter() -> ExternalImageSupplyAdapter | None:
-    return _supply_adapter
-
-
 def require_external_image_supply_adapter() -> ExternalImageSupplyAdapter:
     if _supply_adapter is None:
         raise RuntimeError(
@@ -266,11 +262,6 @@ class UrlImageInputMixin:
     def image_input_skips_inline_compression(self, slot: str) -> bool:
         """指定槽位是否全部走外部 URL 从而可安全跳过 8 MiB 内联压缩（内置通道每槽位仅单一编码）。"""
         return self.image_input_uses_url(slot)
-
-    @classmethod
-    def supports_image_url_input(cls) -> bool:
-        """该通道协议是否至少支持一个图片槽位的外部 URL 传图。"""
-        return bool(cls.URL_IMAGE_SLOTS or cls.REQUIRED_URL_IMAGE_SLOTS)
 
 
 class ExternalImageUrlSession:

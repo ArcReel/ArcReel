@@ -23,7 +23,9 @@ resolution 由模型目录声明可选档位，请求按 API 要求转为小写�
 """
 
 import logging
-from typing import ClassVar
+from typing import Any, ClassVar
+
+import httpx2
 
 from lib.backends.artifact_download_guard import artifact_http_client
 from lib.backends.backend_runtime import with_artifact_retry
@@ -47,8 +49,6 @@ from lib.backends.providers import PROVIDER_KLING
 from lib.backends.transport_layer import TransportLayer
 from lib.billing.metering import Usage
 
-logger = logging.getLogger(__name__)
-
 DEFAULT_MODEL = "kling-image-o1"
 
 _IMAGE_ENDPOINT = "images/generations"
@@ -56,14 +56,82 @@ _POLL_INTERVAL_SECONDS = 5.0
 _POLL_MAX_WAIT_SECONDS = 600.0
 
 
-class KlingImageBackend(StaticImageBackend, KlingBackendBase):
-    """可灵 Kling 图像后端（异步轮询，JWT / Bearer 双模式）。"""
+class KlingImageBase(StaticImageBackend, KlingBackendBase):
+    """可灵图像后端共享基类：收敛外部 URL 租约、提交、轮询、产物下载与用量组装骨架。"""
 
     CHANNEL_CAPABILITIES: ClassVar[frozenset[ImageCapability]] = BOTH_IMAGE_CAPABILITIES
-    CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = None
     URL_IMAGE_SLOTS: ClassVar[frozenset[str]] = frozenset({"reference_images"})
 
     _media_label = "图像"
+    _api_log_label: ClassVar[str] = "Kling 图像 API"
+
+    def _validate_request(self, request: ImageGenerationRequest) -> Any:
+        return None
+
+    def _prepare_request(
+        self, request: ImageGenerationRequest, images: list[str], validated: Any
+    ) -> tuple[str, dict, dict, str | None]:
+        raise NotImplementedError
+
+    async def _poll_image_task(self, client: httpx2.AsyncClient, task_id: str) -> dict:
+        raise NotImplementedError
+
+    def _extract_download_url(self, final: dict) -> str:
+        raise NotImplementedError
+
+    async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
+        validated = self._validate_request(request)
+        log = logging.getLogger(type(self).__module__)
+        async with external_image_url_session(task_id=request.task_id) as url_session:
+            images = await reference_values(
+                request.reference_images,
+                self.model,
+                url_session if self.image_input_uses_url("reference_images") else None,
+                raw_base64=True,
+                limit=self.CHANNEL_REFERENCE_LIMIT,
+            )
+            endpoint_path, payload, log_view, resolution = self._prepare_request(request, images, validated)
+            log.info("调用 %s payload=%s", self._api_log_label, log_view)
+            async with artifact_http_client(
+                timeout=self._http_timeout, transport_layer=self._transport_layer
+            ) as client:
+                url_session.mark_submitting()
+                task_id = await self._submit_task(client, endpoint_path, payload)
+                url_session.mark_submitted()
+                log.info("Kling 图像任务已创建: task_id=%s model=%s", task_id, self._model)
+
+                final = await self._poll_until_terminal(
+                    lambda: self._poll_image_task(client, task_id),
+                    url_session=url_session,
+                    poll_interval=_POLL_INTERVAL_SECONDS,
+                    max_wait=_POLL_MAX_WAIT_SECONDS,
+                )
+
+            download_url = self._extract_download_url(final)
+            await with_artifact_retry(
+                lambda: download_image_to_path(download_url, request.output_path),
+                label="Kling 图像",
+            )
+            log.info("Kling 图像下载完成: %s", request.output_path)
+
+        return ImageGenerationResult(
+            image_path=request.output_path,
+            provider=PROVIDER_KLING,
+            model=self._model,
+            image_uri=download_url,
+            seed=request.seed,
+            usage=per_image_usage(
+                output_images=1,
+                input_images=len(images),
+                dimensions={"resolution": resolution} if resolution else None,
+            ),
+        )
+
+
+class KlingImageBackend(KlingImageBase):
+    """可灵 Kling 图像后端（异步轮询，JWT / Bearer 双模式）。"""
+
+    CHANNEL_REFERENCE_LIMIT: ClassVar[int | None] = None
 
     def __init__(
         self,
@@ -130,51 +198,19 @@ class KlingImageBackend(StaticImageBackend, KlingBackendBase):
             dimensions={"resolution": facts.image_size.upper()} if facts.image_size else None,
         )
 
-    async def generate(self, request: ImageGenerationRequest) -> ImageGenerationResult:
-        async with external_image_url_session(task_id=request.task_id) as url_session:
-            images = await reference_values(
-                request.reference_images,
-                self.model,
-                url_session if self.image_input_uses_url("reference_images") else None,
-                raw_base64=True,
-                limit=self.CHANNEL_REFERENCE_LIMIT,
-            )
-            payload = self._build_payload(request, image_values=images)
-            logger.info("调用 Kling 图像 API payload=%s", self._safe_log_view(payload))
-            async with artifact_http_client(
-                timeout=self._http_timeout, transport_layer=self._transport_layer
-            ) as client:
-                url_session.mark_submitting()
-                task_id = await self._submit_task(client, _IMAGE_ENDPOINT, payload)
-                url_session.mark_submitted()
-                logger.info("Kling 图像任务已创建: task_id=%s model=%s", task_id, self._model)
+    def _prepare_request(
+        self, request: ImageGenerationRequest, images: list[str], validated: Any
+    ) -> tuple[str, dict, dict, str | None]:
+        del validated
+        payload = self._build_payload(request, image_values=images)
+        resolution = payload["resolution"].upper() if "resolution" in payload else None
+        return _IMAGE_ENDPOINT, payload, self._safe_log_view(payload), resolution
 
-                final = await self._poll_until_terminal(
-                    lambda: self._poll_query(client, f"{_IMAGE_ENDPOINT}/{task_id}"),
-                    url_session=url_session,
-                    poll_interval=_POLL_INTERVAL_SECONDS,
-                    max_wait=_POLL_MAX_WAIT_SECONDS,
-                )
-                download_url = extract_kling_image_urls(final)[0]
+    async def _poll_image_task(self, client: httpx2.AsyncClient, task_id: str) -> dict:
+        return await self._poll_query(client, f"{_IMAGE_ENDPOINT}/{task_id}")
 
-            await with_artifact_retry(
-                lambda: download_image_to_path(download_url, request.output_path),
-                label="Kling 图像",
-            )
-            logger.info("Kling 图像下载完成: %s", request.output_path)
-
-        return ImageGenerationResult(
-            image_path=request.output_path,
-            provider=PROVIDER_KLING,
-            model=self._model,
-            image_uri=download_url,
-            seed=request.seed,
-            usage=per_image_usage(
-                output_images=1,
-                input_images=len(images),
-                dimensions={"resolution": payload["resolution"].upper()} if "resolution" in payload else None,
-            ),
-        )
+    def _extract_download_url(self, final: dict) -> str:
+        return extract_kling_image_urls(final)[0]
 
 
 class KlingSingleImageBackend(KlingImageBackend):

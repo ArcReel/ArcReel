@@ -111,7 +111,7 @@ def test_a_removed_shot_comes_back_after_its_predecessor_under_a_new_id_with_med
         )
         assert {"storyboards/scene_E1S02.png", history["versions"][0]["file"]} <= set(record["files"])
         assert not (project_dir / "storyboards" / "scene_E1S02.png").exists()
-        assert not VersionManager(project_dir).has_versions("storyboards", "E1S02")
+        assert not VersionManager(project_dir).get_versions("storyboards", "E1S02")["versions"]
         assert adapter.get_entry(key) is None
         if changed_input:
             manager.update_project("demo", lambda project: project.update(style="水彩"))
@@ -170,7 +170,7 @@ def test_a_removed_last_shot_keeps_its_id_out_of_new_items_and_comes_back_under_
     assert (project_dir / "storyboards" / "scene_E1S05.png").read_bytes() == b"image-E1S03"
     assert not (project_dir / "storyboards" / "scene_E1S03.png").exists()
     versions = VersionManager(project_dir)
-    assert not versions.has_versions("storyboards", "E1S03")
+    assert not versions.get_versions("storyboards", "E1S03")["versions"]
     [snapshot] = versions.get_versions("storyboards", "E1S05")["versions"]
     assert Path(snapshot["file"]).name.startswith("E1S05_v1_")
     assert (project_dir / snapshot["file"]).read_bytes() == b"image-E1S03"
@@ -287,7 +287,7 @@ def test_two_concurrent_restores_of_one_record_put_it_back_once(
             "scene_E1S02.png",
             "scene_E1S04.png",
         ]
-    assert not VersionManager(project_dir).has_versions("storyboards", "E1S05")
+    assert not VersionManager(project_dir).get_versions("storyboards", "E1S05")["versions"]
 
 
 @pytest.mark.parametrize("sqlite", [False, True])
@@ -403,7 +403,7 @@ def test_a_renumbered_shot_does_not_take_the_history_its_new_id_had_when_it_was_
     with http:
         record = _remove(http, "E1S01")
         snapshot = project_trash.trash_dir(project_dir) / record["id"] / project_trash.SNAPSHOT_DIRNAME
-        assert VersionManager(snapshot).has_versions("storyboards", "E1S05")
+        assert VersionManager(snapshot).get_versions("storyboards", "E1S05")["versions"]
         versions.detach_resources([("storyboards", "E1S05")])
         _remove(http, "E1S02")
         _remove(http, "E1S03")
@@ -419,7 +419,7 @@ def test_a_renumbered_shot_does_not_take_the_history_its_new_id_had_when_it_was_
     assert restored.json()["degraded"] is False
     assert restored.json()["object"]["id"] == "E1S05"
     assert [s["segment_id"] for s in _segments(manager)] == ["E1S05", "E1S04"]
-    assert not VersionManager(project_dir).has_versions("storyboards", "E1S05")
+    assert not VersionManager(project_dir).get_versions("storyboards", "E1S05")["versions"]
 
 
 def test_records_name_removed_shots_by_their_position_and_text_at_removal(
@@ -521,7 +521,7 @@ def test_failed_overwrite_manifest_commit_withdraws_only_moved_files(tmp_path, m
     original = {path: (project / path).read_bytes() for path in paths}
 
     def refuse_manifest():
-        assert not versions.has_versions(*key)
+        assert not versions.get_versions(*key)["versions"]
         assert len(project_trash.list_records(project)) == 1
         raise RuntimeError("manifest conflict")
 

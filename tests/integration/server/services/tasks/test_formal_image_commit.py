@@ -603,7 +603,7 @@ class TestGenerationTasks:
 
     async def test_asset_generation_registration_failure_never_exposes_uncommitted_image(self, tmp_path, monkeypatch):
         from lib.artifacts.version_manager import VersionManager
-        from lib.generation.media_generator import task_image_staging_path
+        from lib.generation.media_generator import task_media_staging_path
 
         pm, project_path, current = _seed_character_project(tmp_path)
         current.write_bytes(b"old-sheet")
@@ -616,7 +616,7 @@ class TestGenerationTasks:
 
             async def generate_image_async(self, **kwargs):
                 assert kwargs["formal_output"] is True
-                staged = task_image_staging_path(current, kwargs["task_id"])
+                staged = task_media_staging_path(current, kwargs["task_id"])
                 version = await stage_and_commit(
                     kwargs["commit_formal_output"], staged, current, b"new-sheet", {"aspect_ratio": "16:9"}
                 )

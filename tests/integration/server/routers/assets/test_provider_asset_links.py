@@ -18,7 +18,6 @@ from typing import Any
 
 import httpx2
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from mcp import Client, types
 from mcp.client.streamable_http import streamable_http_client
@@ -33,7 +32,6 @@ from lib.asset_library.links import account_scope, scope_of, selected_link
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.config.repository import SystemSettingRepository
 from lib.config.resolver import ConfigResolver
-from lib.db import get_async_session
 from lib.db.base import utc_now
 from lib.db.models.asset_library import ProviderAssetLink
 from lib.db.models.object_storage import FormalObjectRef, RelayObject
@@ -50,8 +48,6 @@ from lib.project.project_manager import ProjectManager
 from server.agent_toolset.declaration import ToolDeclaration
 from server.agent_toolset.remote import remote_tool
 from server.agent_toolset.toolset import AGENT_TOOLSET
-from server.http.auth import CurrentUserInfo, get_current_user
-from server.http.error_handlers import register_error_handlers
 from server.mcp.session_mcp import SessionMCPHost
 from server.routers.assets import asset_library, characters, derivative_uploads, provider_asset_links
 from server.routers.projects import files, project_trash, versions
@@ -59,7 +55,6 @@ from server.routers.system import object_storage
 from server.services.currency import upload_finalize
 from server.services.project.provider_asset_import import import_provider_asset
 from server.services.runtime import CallerContext, Services
-from tests.auth_deps import AUTH_DEPENDENCIES
 from tests.factories import solid_image_bytes
 from tests.fakes import (
     s3_client_error,
@@ -69,8 +64,10 @@ from tests.fakes import (
 )
 from tests.http_capture import capture_http, request_json
 from tests.integration.project_samples import copy_projects
+from tests.integration.s3_support import MemoryS3 as BaseMemoryS3
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 from tests.integration.server.routers.remote_storage_support import upload_sheet as _upload_sheet
+from tests.integration.server.routers.router_app_support import router_test_client
 
 VOLC_HOST = "https://ark.cn-beijing.volcengineapi.com/"
 SK = "TEST-CONTROLPLANE-SECRET-0003"
@@ -78,34 +75,27 @@ TOS_SK = "TEST-S3-SECRET-0003"
 LINKS = "/api/v1/projects/demo/provider-asset-links"
 
 
-class MemoryS3:
-    """S3 SDK 客户端替身：对象存在内存里，可以让写入或删除失败。"""
+class MemoryS3(BaseMemoryS3):
+    etag = "etag"
 
     def __init__(self, bucket_state: dict[str, Any]) -> None:
+        super().__init__(store_content_type=False)
         self.state = bucket_state
+        self.objects = bucket_state["objects"]
 
-    def put_object(self, *, Bucket: str, Key: str, Body: bytes, ContentType: str | None = None):
-        if self.state["fail_put"]:
+    def _record(self, op: str, bucket: str, key: str) -> None:
+        super()._record(op, bucket, key)
+        if op == "put" and self.state["fail_put"]:
             raise s3_client_error(503, "ServiceUnavailable")
-        self.state["objects"][(Bucket, Key)] = Body
-        return {"ETag": "etag"}
+        if op == "delete":
+            self.state["delete_calls"].append(key)
+            if self.state["fail_delete"]:
+                raise s3_client_error(500, "InternalError")
 
-    def head_object(self, *, Bucket: str, Key: str):
-        if (Bucket, Key) not in self.state["objects"]:
-            raise s3_client_error(404, "NoSuchKey")
-        return {"ContentLength": len(self.state["objects"][(Bucket, Key)]), "ETag": "etag"}
-
-    def generate_presigned_url(self, _client_method: str, *, Params: dict[str, Any], ExpiresIn: int) -> str:
+    def generate_presigned_url(self, client_method: str, *, Params: dict[str, Any], ExpiresIn: int) -> str:
         bucket, key = Params["Bucket"], Params["Key"]
         self.state["presigned"].append((key, ExpiresIn))
         return f"https://{bucket}.tos.example/{key}?X-Amz-Signature=sig"
-
-    def delete_object(self, *, Bucket: str, Key: str):
-        self.state["delete_calls"].append(Key)
-        if self.state["fail_delete"]:
-            raise s3_client_error(500, "InternalError")
-        self.state["objects"].pop((Bucket, Key), None)
-        return {}
 
 
 @pytest.fixture
@@ -173,15 +163,7 @@ def project(tmp_path: Path, monkeypatch, link_template: Path) -> ProjectManager:
 
 @pytest.fixture
 def api(bound_db_factory, project) -> Generator[TestClient]:
-    app = FastAPI()
-
-    async def _session():
-        async with bound_db_factory() as session:
-            yield session
-
-    app.dependency_overrides[get_async_session] = _session
-    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="testuser", role="admin")
-    for router in (
+    with router_test_client(
         files.router,
         derivative_uploads.router,
         versions.router,
@@ -190,10 +172,8 @@ def api(bound_db_factory, project) -> Generator[TestClient]:
         asset_library.router,
         characters.router,
         project_trash.router,
-    ):
-        app.include_router(router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
-    register_error_handlers(app)
-    with TestClient(app) as client:
+        session_factory=bound_db_factory,
+    ) as client:
         yield client
 
 

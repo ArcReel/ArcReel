@@ -553,11 +553,6 @@ def rank_candidates(tasks: list[Task], history: dict) -> CandidateRanking | None
     )
 
 
-def best_candidate(tasks: list[Task], history: dict) -> int | None:
-    ranking = rank_candidates(tasks, history)
-    return ranking.winner if ranking else None
-
-
 async def select_candidate(tasks: list[Task]) -> bool:
     completed = next((t for t in tasks if t.status == "succeeded" and (t.result_json or {}).get("version")), None)
     if not completed or not completed.project_name or not completed.candidate_group_id or not completed.result_json:

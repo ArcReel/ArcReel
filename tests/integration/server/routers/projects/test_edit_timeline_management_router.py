@@ -379,11 +379,11 @@ async def test_a_retry_after_a_failed_landing_keeps_the_timeline_id_and_its_fina
 
 
 async def test_web_agent_material_history_gap_and_rebind(
-    timeline_client: AsyncClient, timeline_project: ProjectManager
+    timeline_client: AsyncClient, timeline_project: ProjectManager, tmp_path: Path
 ):
     from lib.final_cut.errors import FinalCutError
     from lib.jianying_draft.errors import JianyingDraftError
-    from lib.material.materials import create_project_material_from_bytes, delete_project_material
+    from lib.material.materials import create_project_material_from_file, delete_project_material
     from lib.project.reference_index import inspect_material_impact
     from server.services.presentation.edit_timelines import EditTimelineRequest, edit_timeline
     from server.services.presentation.timeline_jianying_draft import TimelineJianyingDraftService
@@ -393,9 +393,15 @@ async def test_web_agent_material_history_gap_and_rebind(
 
     pm = timeline_project
     root = pm.get_project_path("demo")
-    first = await create_project_material_from_bytes(root, image_bytes(60), "first.png")
-    replacement = await create_project_material_from_bytes(root, image_bytes(130), "replacement.png")
-    sound = await create_project_material_from_bytes(root, wav_bytes(0.2, tone_hz=340), "fx.wav")
+
+    async def _material(name: str, data: bytes):
+        path = tmp_path / name
+        path.write_bytes(data)
+        return await create_project_material_from_file(root, path, name=path.stem)
+
+    first = await _material("first.png", image_bytes(60))
+    replacement = await _material("replacement.png", image_bytes(130))
+    sound = await _material("fx.wav", wav_bytes(0.2, tone_hz=340))
     timeline = await _create(timeline_client)
     url = _url(timeline)
     body = {
@@ -436,7 +442,7 @@ async def test_web_agent_material_history_gap_and_rebind(
         assert [(r["timeline_id"], r["revision"]) for r in impact["historical_revisions"]] == [(timeline, 2)]
     await delete_project_material(root, first.id)
     await delete_project_material(root, sound.id)
-    other_sound = await create_project_material_from_bytes(root, wav_bytes(1.0, tone_hz=460), "other.wav")
+    other_sound = await _material("other.wav", wav_bytes(1.0, tone_hz=460))
     restored = await timeline_client.post(url + "/restore", json={"base_revision": 3, "revision": 2})
     assert restored.status_code == 200, restored.text
     read = (await timeline_client.get(url)).json()

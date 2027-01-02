@@ -264,7 +264,13 @@ describe("useAssistantSession", () => {
       act(() => { void hook.result.current.switchSession("session-1"); });
       await waitFor(() => expect(API.listAssistantEntries).toHaveBeenCalled());
 
-      act(() => useAssistantStore.getState().notifySessionResumed("demo", "session-1"));
+      act(() => useAssistantStore.getState().applySessionActivity({
+        project_name: "demo",
+        session_id: "session-1",
+        status: "running",
+        attention: null,
+        resumed: true,
+      }));
       expect(FakeSseStream.instances).toHaveLength(0);
 
       await act(async () => {

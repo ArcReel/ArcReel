@@ -572,7 +572,6 @@ def test_legacy_db_without_media_locator_table_and_corrupted_media_file(tmp_path
 
     assert store.get_media_locator("products/refs/a.png") is None
     assert store.list_media_locators(prefix="products/") == []
-    assert store.media_locators_by_content_id("cid_1") == []
 
     # A rolled-back write on a legacy DB must not poison the schema-ready cache
     with pytest.raises(RuntimeError, match="abort-before-commit"), store.connection():

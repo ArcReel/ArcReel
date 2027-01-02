@@ -72,6 +72,7 @@ from lib.script.reference_video.text_parser import (
 )
 from lib.script.script_editor import (
     ScriptEditError,
+    find_item_index,
     new_item_id,
     new_item_ids,
     patch_field,
@@ -887,18 +888,11 @@ def _filename_episode(script_file: str) -> int | None:
     return int(match.group(1)) if match is not None else None
 
 
-def _find_index(items: list[Any], id_field: str, item_id: str) -> int:
-    for index, item in enumerate(items):
-        if isinstance(item, dict) and str(item.get(id_field)) == item_id:
-            return index
-    raise ScriptEditError(f"item not found: {item_id}")
-
-
 def _insertion_index(items: list[Any], id_field: str, after_id: str | None) -> int:
     if after_id is None:
         return 0
     try:
-        return _find_index(items, id_field, after_id) + 1
+        return find_item_index(items, id_field, after_id) + 1
     except ScriptEditError as exc:
         raise _OperationApplyError(str(exc), location=("after_id",)) from exc
 
@@ -907,7 +901,7 @@ def _apply_operation(script: dict[str, Any], operation: _ItemOperation, floor: i
     if isinstance(operation, PatchSplitOperation):
         split_segment(script, operation.id, operation.parts, floor=floor)
         items, key, kind = resolve_items(script)
-        start = _find_index(items, key, operation.id)
+        start = find_item_index(items, key, operation.id)
         parts = items[start : start + len(operation.parts)]
         for part in parts:
             _prepare_insert(kind, part)
@@ -916,7 +910,7 @@ def _apply_operation(script: dict[str, Any], operation: _ItemOperation, floor: i
         item_id = operation.id
         items, id_field, kind = resolve_items(script)
         try:
-            item_index = _find_index(items, id_field, item_id)
+            item_index = find_item_index(items, id_field, item_id)
         except ScriptEditError as exc:
             raise _OperationApplyError(str(exc), location=("id",)) from exc
         item = items[item_index]
@@ -973,7 +967,7 @@ def _apply_operation(script: dict[str, Any], operation: _ItemOperation, floor: i
             raise _OperationApplyError("move target cannot be its own anchor", location=("after_id",))
         items, id_field, _kind = resolve_items(script)
         try:
-            source_index = _find_index(items, id_field, operation.id)
+            source_index = find_item_index(items, id_field, operation.id)
         except ScriptEditError as exc:
             raise _OperationApplyError(str(exc), location=("id",)) from exc
         item = items.pop(source_index)
@@ -983,7 +977,7 @@ def _apply_operation(script: dict[str, Any], operation: _ItemOperation, floor: i
 
     items, id_field, _kind = resolve_items(script)
     try:
-        index = _find_index(items, id_field, operation.id)
+        index = find_item_index(items, id_field, operation.id)
     except ScriptEditError as exc:
         raise _OperationApplyError(str(exc), location=("id",)) from exc
     items.pop(index)

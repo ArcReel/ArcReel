@@ -24,5 +24,3 @@ export const assetPagesCache = pageCache<AssetListPage & { query: { type?: Asset
 export function invalidateGalleryCache(sessionVersion: number, project?: string) {
   galleryCache.invalidatePrefix(`${sessionVersion}\0${project ?? ""}\0`);
 }
-export const clearGalleryCache = galleryCache.clear;
-export const clearAssetPagesCache = assetPagesCache.clear;

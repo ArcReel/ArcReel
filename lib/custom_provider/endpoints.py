@@ -336,19 +336,35 @@ def _build_openai_chat(
     return CustomTextBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
 
 
-def _build_openai_responses(
-    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
-) -> CustomTextBackend:
-    base_url = ensure_openai_base_url(provider.base_url)
-    delegate = OpenAIResponsesTextBackend(
-        api_key=provider.api_key,
-        base_url=base_url,
-        model=model_id,
-        transport_layer=path_override_layer(
-            _OPENAI_RESPONSES_REQUESTS, path_overrides, provider.base_url, base_url, model_id
-        ),
-    )
-    return CustomTextBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
+def _strip_base_url(base_url: str | None) -> str | None:
+    return (base_url or "").strip().rstrip("/") or None
+
+
+def _anthropic_base_url(base_url: str | None) -> str | None:
+    return normalize_anthropic_base_url(base_url or "") or None
+
+
+def _wrapped_builder(
+    wrapper_class: Callable[..., CustomTextBackend | CustomImageBackend | CustomVideoBackend | CustomAudioBackend],
+    backend_class: Callable[..., Any],
+    requests: tuple[EndpointRequest, ...],
+    normalize_base_url: Callable[[str | None], str | None],
+    **extra_kwargs: Any,
+) -> BackendBuilder:
+    def build(
+        provider: ProviderConnection, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
+    ) -> CustomTextBackend | CustomImageBackend | CustomVideoBackend | CustomAudioBackend:
+        base_url = normalize_base_url(provider.base_url)
+        delegate = backend_class(
+            api_key=provider.api_key,
+            base_url=base_url,
+            model=model_id,
+            transport_layer=path_override_layer(requests, path_overrides, provider.base_url, base_url, model_id),
+            **extra_kwargs,
+        )
+        return wrapper_class(provider_id=provider.provider_id, delegate=delegate, model=model_id)
+
+    return build
 
 
 def _build_gemini_generate(
@@ -360,21 +376,6 @@ def _build_gemini_generate(
         base_url=base_url,
         model=model_id,
         transport_layer=_google_path_layer(_GEMINI_STREAM_REQUESTS, provider.base_url, model_id, path_overrides),
-    )
-    return CustomTextBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
-
-
-def _build_anthropic_messages(
-    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
-) -> CustomTextBackend:
-    base_url = normalize_anthropic_base_url(provider.base_url or "") or None
-    delegate = AnthropicTextBackend(
-        api_key=provider.api_key,
-        base_url=base_url,
-        model=model_id,
-        transport_layer=path_override_layer(
-            _ANTHROPIC_MESSAGES_REQUESTS, path_overrides, provider.base_url, base_url, model_id
-        ),
     )
     return CustomTextBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
 
@@ -409,26 +410,6 @@ def _build_openai_chat_image(
         provider_name=provider.provider_id,
         transport_layer=path_override_layer(
             _OPENAI_CHAT_REQUESTS, path_overrides, provider.base_url, base_url, model_id
-        ),
-    )
-    return CustomImageBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
-
-
-def _build_openrouter_images(
-    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
-) -> CustomImageBackend:
-    """OpenRouter 统一 /images 端点（T2I + I2I）。
-
-    OpenRouter 不提供 /images/edits，I2I 与 T2I 同走一个 JSON 端点；base_url 已含 /api/v1，
-    不做 ensure_openai_base_url 的 /v1 追加。
-    """
-    base_url = (provider.base_url or "").strip().rstrip("/") or None
-    delegate = OpenRouterImageBackend(
-        api_key=provider.api_key,
-        base_url=base_url,
-        model=model_id,
-        transport_layer=path_override_layer(
-            _OPENROUTER_IMAGES_REQUESTS, path_overrides, provider.base_url, base_url, model_id
         ),
     )
     return CustomImageBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
@@ -526,21 +507,6 @@ def _build_gemini_tts(provider, model_id: str, path_overrides: PathOverrides = N
         transport_layer=_google_path_layer(_GEMINI_GENERATE_REQUESTS, provider.base_url, model_id, path_overrides),
     )
     return CustomAudioBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
-
-
-def _build_openai_video(
-    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
-) -> CustomVideoBackend:
-    base_url = ensure_openai_base_url(provider.base_url)
-    delegate = OpenAIVideoBackend(
-        api_key=provider.api_key,
-        base_url=base_url,
-        model=model_id,
-        transport_layer=path_override_layer(
-            _OPENAI_VIDEO_REQUESTS, path_overrides, provider.base_url, base_url, model_id
-        ),
-    )
-    return CustomVideoBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
 
 
 def _build_gemini_video(
@@ -757,28 +723,6 @@ def _build_ark_seedance(
     return CustomVideoBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
 
 
-def _build_ark_seedream(
-    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES, *, endpoint: str
-) -> CustomImageBackend:
-    base_url = _ensure_url_path_suffix(provider.base_url, "/api/v3")
-    layer = path_override_layer(_ARK_SEEDREAM_REQUESTS, path_overrides, provider.base_url, base_url, model_id)
-    delegate = SEEDREAM_BACKENDS[endpoint](
-        api_key=provider.api_key, base_url=base_url, model=model_id, transport_layer=layer
-    )
-    return CustomImageBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
-
-
-def _build_vidu_video(
-    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES, *, endpoint: str
-) -> CustomVideoBackend:
-    base_url = _ensure_url_path_suffix(provider.base_url, "/ent/v2")
-    layer = path_override_layer(_VIDU_VIDEO_REQUESTS, path_overrides, provider.base_url, base_url, model_id)
-    delegate = VIDU_BACKENDS[endpoint](
-        api_key=provider.api_key, base_url=base_url, model=model_id, transport_layer=layer
-    )
-    return CustomVideoBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
-
-
 type _NativeImageBackend = DashScopeImageBackend | MiniMaxImageBackend | MiniMaxH3ImageBackend
 
 
@@ -817,68 +761,6 @@ def _build_dashscope_async_video(
 ) -> CustomVideoBackend:
     delegate = _native_media_delegate(
         provider, model_id, path_overrides, backend_class, _DASHSCOPE_ASYNC_VIDEO_REQUESTS, dashscope_native_base_url
-    )
-    return CustomVideoBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
-
-
-def _build_kling_image(
-    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES, *, endpoint: str
-) -> CustomImageBackend:
-    base_url = _ensure_url_path_suffix(provider.base_url, "/v1")
-    delegate = KLING_IMAGE_BACKENDS[endpoint](
-        auth_mode="bearer",
-        api_key=provider.api_key,
-        base_url=base_url,
-        model=model_id,
-        transport_layer=path_override_layer(
-            _KLING_IMAGE_REQUESTS, path_overrides, provider.base_url, base_url, model_id
-        ),
-    )
-    return CustomImageBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
-
-
-def _build_kling_model_path_image(
-    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
-) -> CustomImageBackend:
-    base_url = kling_model_path_base_url(provider.base_url)
-    delegate = KlingModelPathImageBackend(
-        api_key=provider.api_key,
-        base_url=base_url,
-        model=model_id,
-        transport_layer=path_override_layer(
-            _KLING_MODEL_PATH_IMAGE_REQUESTS, path_overrides, provider.base_url, base_url, model_id
-        ),
-    )
-    return CustomImageBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
-
-
-def _build_kling_video(
-    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES, *, endpoint: str
-) -> CustomVideoBackend:
-    base_url = _ensure_url_path_suffix(provider.base_url, "/v1")
-    delegate = KLING_BACKENDS[endpoint](
-        auth_mode="bearer",
-        api_key=provider.api_key,
-        base_url=base_url,
-        model=model_id,
-        transport_layer=path_override_layer(
-            _KLING_VIDEO_REQUESTS, path_overrides, provider.base_url, base_url, model_id
-        ),
-    )
-    return CustomVideoBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
-
-
-def _build_kling_model_path_video(
-    provider, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
-) -> CustomVideoBackend:
-    base_url = kling_model_path_base_url(provider.base_url)
-    delegate = KlingModelPathVideoBackend(
-        api_key=provider.api_key,
-        base_url=base_url,
-        model=model_id,
-        transport_layer=path_override_layer(
-            _KLING_MODEL_PATH_VIDEO_REQUESTS, path_overrides, provider.base_url, base_url, model_id
-        ),
     )
     return CustomVideoBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
 
@@ -957,7 +839,9 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
         display_name_key="endpoint_openai_responses_display",
         request_method="POST",
         request_path_template="/v1/responses",
-        build_backend=_build_openai_responses,
+        build_backend=_wrapped_builder(
+            CustomTextBackend, OpenAIResponsesTextBackend, _OPENAI_RESPONSES_REQUESTS, ensure_openai_base_url
+        ),
         requests=_OPENAI_RESPONSES_REQUESTS,
     ),
     "gemini-generate": EndpointSpec(
@@ -977,7 +861,9 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
         display_name_key="endpoint_anthropic_messages_display",
         request_method="POST",
         request_path_template=ANTHROPIC_MESSAGES_PATH,
-        build_backend=_build_anthropic_messages,
+        build_backend=_wrapped_builder(
+            CustomTextBackend, AnthropicTextBackend, _ANTHROPIC_MESSAGES_REQUESTS, _anthropic_base_url
+        ),
         requests=_ANTHROPIC_MESSAGES_REQUESTS,
     ),
     "openai-images": EndpointSpec(
@@ -1028,6 +914,8 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
         requests=_OPENAI_CHAT_REQUESTS,
         metering_backend=OpenAIChatImageBackend,
     ),
+    # OpenRouter 不提供 /images/edits，I2I 与 T2I 同走 /images JSON 端点；
+    # base_url 已含 /api/v1，不做 ensure_openai_base_url 的 /v1 追加。
     "openrouter-images": EndpointSpec(
         key="openrouter-images",
         media_type="image",
@@ -1036,7 +924,9 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
         request_method="POST",
         request_path_template="/images",
         image_capabilities=frozenset({ImageCapability.TEXT_TO_IMAGE, ImageCapability.IMAGE_TO_IMAGE}),
-        build_backend=_build_openrouter_images,
+        build_backend=_wrapped_builder(
+            CustomImageBackend, OpenRouterImageBackend, _OPENROUTER_IMAGES_REQUESTS, _strip_base_url
+        ),
         requests=_OPENROUTER_IMAGES_REQUESTS,
         metering_backend=OpenRouterImageBackend,
     ),
@@ -1059,7 +949,9 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
         display_name_key="endpoint_openai_video_display",
         request_method="POST",
         request_path_template="/v1/videos",
-        build_backend=_build_openai_video,
+        build_backend=_wrapped_builder(
+            CustomVideoBackend, OpenAIVideoBackend, _OPENAI_VIDEO_REQUESTS, ensure_openai_base_url
+        ),
         requests=_OPENAI_VIDEO_REQUESTS,
         metering_backend=OpenAIVideoBackend,
         describe_video=OpenAIVideoBackend.describe_video_endpoint,
@@ -1088,7 +980,12 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
             request_method="POST",
             request_path_template="/api/v3/images/generations",
             image_capabilities=frozenset({ImageCapability.TEXT_TO_IMAGE, ImageCapability.IMAGE_TO_IMAGE}),
-            build_backend=partial(_build_ark_seedream, endpoint=key),
+            build_backend=_wrapped_builder(
+                CustomImageBackend,
+                backend_class,
+                _ARK_SEEDREAM_REQUESTS,
+                partial(_ensure_url_path_suffix, suffix="/api/v3"),
+            ),
             requests=_ARK_SEEDREAM_REQUESTS,
             metering_backend=backend_class,
         )
@@ -1102,7 +999,12 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
             display_name_key="endpoint_" + key.replace("-", "_") + "_display",
             request_method="POST",
             request_path_template="/ent/v2/img2video",
-            build_backend=partial(_build_vidu_video, endpoint=key),
+            build_backend=_wrapped_builder(
+                CustomVideoBackend,
+                backend,
+                _VIDU_VIDEO_REQUESTS,
+                partial(_ensure_url_path_suffix, suffix="/ent/v2"),
+            ),
             requests=_VIDU_VIDEO_REQUESTS,
             metering_backend=backend,
             describe_video=backend.describe_video_endpoint,
@@ -1299,7 +1201,13 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
             request_method="POST",
             request_path_template="/v1/images/generations",
             image_capabilities=backend.CHANNEL_CAPABILITIES,
-            build_backend=partial(_build_kling_image, endpoint=key),
+            build_backend=_wrapped_builder(
+                CustomImageBackend,
+                backend,
+                _KLING_IMAGE_REQUESTS,
+                partial(_ensure_url_path_suffix, suffix="/v1"),
+                auth_mode="bearer",
+            ),
             requests=_KLING_IMAGE_REQUESTS,
             metering_backend=backend,
         )
@@ -1313,7 +1221,12 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
         request_method="POST",
         request_path_template="/image-generation/{model}",
         image_capabilities=KlingModelPathImageBackend.CHANNEL_CAPABILITIES,
-        build_backend=_build_kling_model_path_image,
+        build_backend=_wrapped_builder(
+            CustomImageBackend,
+            KlingModelPathImageBackend,
+            _KLING_MODEL_PATH_IMAGE_REQUESTS,
+            kling_model_path_base_url,
+        ),
         requests=_KLING_MODEL_PATH_IMAGE_REQUESTS,
         metering_backend=KlingModelPathImageBackend,
     ),
@@ -1325,7 +1238,13 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
             display_name_key="endpoint_" + key.replace("-", "_") + "_display",
             request_method="POST",
             request_path_template="/v1/videos/{text2video,image2video,multi-image2video}",
-            build_backend=partial(_build_kling_video, endpoint=key),
+            build_backend=_wrapped_builder(
+                CustomVideoBackend,
+                backend,
+                _KLING_VIDEO_REQUESTS,
+                partial(_ensure_url_path_suffix, suffix="/v1"),
+                auth_mode="bearer",
+            ),
             requests=_KLING_VIDEO_REQUESTS,
             metering_backend=backend,
             describe_video=backend.describe_video_endpoint,
@@ -1339,7 +1258,12 @@ ENDPOINT_REGISTRY: dict[str, EndpointSpec] = {
         display_name_key="endpoint_kling_video_model_path_display",
         request_method="POST",
         request_path_template="/{text-to-video,image-to-video}/{model}",
-        build_backend=_build_kling_model_path_video,
+        build_backend=_wrapped_builder(
+            CustomVideoBackend,
+            KlingModelPathVideoBackend,
+            _KLING_MODEL_PATH_VIDEO_REQUESTS,
+            kling_model_path_base_url,
+        ),
         requests=_KLING_MODEL_PATH_VIDEO_REQUESTS,
         metering_backend=KlingModelPathVideoBackend,
         describe_video=KlingModelPathVideoBackend.describe_video_endpoint,
@@ -1386,16 +1310,18 @@ def _require_declarative_base_url(definition: Mapping[str, Any], provider: Provi
         raise ValueError("声明式调用端点需要 base_url")
 
 
-def _build_declarative_video(
+def _build_declarative_backend(
     definition: Mapping[str, Any],
+    backend_class: Callable[..., Any],
+    wrapper_class: Callable[..., CustomImageBackend | CustomVideoBackend],
 ) -> BackendBuilder:
-    """声明式视频端点的 backend 构造闭包。"""
+    """声明式图片 / 视频端点的共用 backend 构造闭包。"""
 
     def build(
         provider: ProviderConnection, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
-    ) -> CustomVideoBackend:
+    ) -> CustomImageBackend | CustomVideoBackend:
         _require_declarative_base_url(definition, provider)
-        delegate = DeclarativeVideoBackend(
+        delegate = backend_class(
             api_key=provider.api_key,
             base_url=provider.base_url,
             model=model_id,
@@ -1403,29 +1329,7 @@ def _build_declarative_video(
             provider=provider.provider_id,
             path_overrides=path_overrides,
         )
-        return CustomVideoBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
-
-    return build
-
-
-def _build_declarative_image(
-    definition: Mapping[str, Any],
-) -> BackendBuilder:
-    """声明式图片端点的 backend 构造闭包。"""
-
-    def build(
-        provider: ProviderConnection, model_id: str, path_overrides: PathOverrides = NO_PATH_OVERRIDES
-    ) -> CustomImageBackend:
-        _require_declarative_base_url(definition, provider)
-        delegate = DeclarativeImageBackend(
-            api_key=provider.api_key,
-            base_url=provider.base_url,
-            model=model_id,
-            definition=definition,
-            provider=provider.provider_id,
-            path_overrides=path_overrides,
-        )
-        return CustomImageBackend(provider_id=provider.provider_id, delegate=delegate, model=model_id)
+        return wrapper_class(provider_id=provider.provider_id, delegate=delegate, model=model_id)
 
     return build
 
@@ -1497,7 +1401,11 @@ def declarative_endpoint_spec(
         source=source,
         request_method=definition["submit"]["method"],
         request_path_template=declarative_request_path(definition),
-        build_backend=_build_declarative_video(definition) if is_video else _build_declarative_image(definition),
+        build_backend=(
+            _build_declarative_backend(definition, DeclarativeVideoBackend, CustomVideoBackend)
+            if is_video
+            else _build_declarative_backend(definition, DeclarativeImageBackend, CustomImageBackend)
+        ),
         image_capabilities=None if is_video else image_capabilities_from_definition(definition),
         describe_image=description if media_type == "image" else None,
         describe_video=(lambda _model_id, _entry: description) if is_video and description is not None else None,
@@ -1605,12 +1513,6 @@ def merge_builtin_definitions(registry: dict[str, EndpointSpec], directory: Path
 
 
 merge_builtin_definitions(ENDPOINT_REGISTRY)
-
-
-ENDPOINT_KEYS_BY_MEDIA_TYPE: dict[str, tuple[str, ...]] = {
-    media_type: tuple(k for k, s in ENDPOINT_REGISTRY.items() if s.media_type == media_type)
-    for media_type in {s.media_type for s in ENDPOINT_REGISTRY.values()}
-}
 
 
 def _validate_registry() -> None:

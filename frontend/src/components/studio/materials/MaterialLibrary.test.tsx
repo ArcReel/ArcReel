@@ -354,7 +354,7 @@ it("fills the first row then places each new card below the shortest stack", asy
 
 it("keeps read-only sources out of deletion and saves the selected version", async () => {
   const user = userEvent.setup();
-  const save = vi.spyOn(materialsApi, "save").mockResolvedValue(photo);
+  const save = vi.spyOn(materialsApi, "saveFromTarget").mockResolvedValue(photo);
   render(<MaterialLibrary projectName="demo" />);
   expect(screen.getByRole("button", { name: "我的素材" })).toHaveAttribute("aria-pressed", "true");
   await user.click(screen.getByRole("button", { name: "项目已有" }));

@@ -814,35 +814,6 @@ class TaskRepository(BaseRepository):
         await self.session.commit()
         return rowcount(result) == 1
 
-    async def attach_batch_task(
-        self,
-        *,
-        project_name: str,
-        batch_id: str,
-        task_id: str,
-        unit_id: str,
-        deduped: bool,
-        user_id: str,
-    ) -> None:
-        await self._require_batch_units(
-            project_name=project_name,
-            batch_id=batch_id,
-            unit_ids=(unit_id,),
-            user_id=user_id,
-        )
-        task_result = await self.session.execute(
-            select(Task).where(
-                Task.task_id == task_id,
-                Task.project_name == project_name,
-                Task.user_id == user_id,
-            )
-        )
-        task = task_result.scalar_one_or_none()
-        if task is None:
-            raise ValueError(f"batch '{batch_id}' does not own unit '{unit_id}' in project '{project_name}'")
-        self.session.add(BatchTask(batch_id=batch_id, task_id=task_id, unit_id=unit_id, deduped=deduped))
-        await self.session.commit()
-
     async def get_batch(
         self, *, project_name: str | None, batch_id: str, user_id: str = DEFAULT_USER_ID
     ) -> dict[str, Any] | None:
@@ -1761,41 +1732,6 @@ class TaskRepository(BaseRepository):
         await self.session.commit()
         return {"cancelled_count": len(cancelled), "skipped_running_count": skipped}
 
-    async def requeue_running(self, *, limit: int = 1000) -> int:
-        """救援扳手：批量把 running 任务回队（保留供 ops 手动执行）。
-
-        Worker 启动期不再自动调，改走 ``list_orphan_tasks_on_start`` + ``resume_video``（ADR 0011）。
-        """
-        now = utc_now()
-        limit = max(1, min(5000, limit))
-
-        id_result = await self.session.execute(
-            select(Task.task_id).where(Task.status == "running").order_by(Task.updated_at.asc()).limit(limit)
-        )
-        task_ids = [row[0] for row in id_result.all()]
-        if not task_ids:
-            return 0
-
-        await self.session.execute(
-            update(Task)
-            .where(Task.task_id.in_(task_ids), Task.status == "running")
-            .values(
-                status="queued",
-                started_at=None,
-                finished_at=None,
-                updated_at=now,
-                result_json=None,
-                error_message=None,
-            )
-        )
-        await self.session.flush()
-
-        rows = await self.session.execute(select(Task).where(Task.task_id.in_(task_ids), Task.status == "queued"))
-        requeued_tasks = rows.scalars().all()
-
-        await self.session.commit()
-        return len(requeued_tasks)
-
     async def get(self, task_id: str) -> dict[str, Any] | None:
         stmt = select(Task).where(Task.task_id == task_id)
         stmt = self._scope_query(stmt, Task)
@@ -1998,18 +1934,3 @@ class TaskRepository(BaseRepository):
         if not row:
             return False
         return as_utc(row[0]) > now
-
-    async def get_worker_lease(self, *, name: str = "default") -> dict[str, Any] | None:
-        now = utc_now()
-        result = await self.session.execute(select(WorkerLease).where(WorkerLease.name == name))
-        row = result.scalar_one_or_none()
-        if not row:
-            return None
-        lease_until = as_utc(row.lease_until)
-        return {
-            "name": row.name,
-            "owner_id": row.owner_id,
-            "lease_until": dt_to_iso(lease_until),
-            "updated_at": dt_to_iso(as_utc(row.updated_at)),
-            "is_online": lease_until > now,
-        }

@@ -14,10 +14,15 @@ def register_backend(name: str, factory: Callable[..., ImageBackend]) -> None:
     _BACKEND_FACTORIES[name] = factory
 
 
-def create_backend(name: str, **kwargs: Any) -> ImageBackend:
-    if name not in _BACKEND_FACTORIES:
+def _backend_factory(name: str) -> Callable[..., ImageBackend]:
+    factory = _BACKEND_FACTORIES.get(name)
+    if factory is None:
         raise ValueError(f"Unknown image backend: {name}")
-    return _BACKEND_FACTORIES[name](**kwargs)
+    return factory
+
+
+def create_backend(name: str, **kwargs: Any) -> ImageBackend:
+    return _backend_factory(name)(**kwargs)
 
 
 def get_registered_backends() -> list[str]:
@@ -75,18 +80,12 @@ def describe_image_backend_class(
 
 def describe_image_endpoint(name: str) -> Endpoint:
     """按注册名读取内置图片调用通道的单一协议能力描述，不构造实例。"""
-    factory = _BACKEND_FACTORIES.get(name)
-    if factory is None:
-        raise ValueError(f"Unknown image backend: {name}")
-    return describe_image_backend_class(factory)
+    return describe_image_backend_class(_backend_factory(name))
 
 
 def channel_usage_estimator(name: str) -> ImageUsageEstimator:
     """读某个内置调用通道的预估函数（类上的 ``estimate_usage``），不构造实例。"""
-    factory = _BACKEND_FACTORIES.get(name)
-    if factory is None:
-        raise ValueError(f"Unknown image backend: {name}")
-    estimator = getattr(factory, "estimate_usage", None)
+    estimator = getattr(_backend_factory(name), "estimate_usage", None)
     if not callable(estimator):
         raise ValueError(f"image backend {name!r} does not provide estimate_usage")
     return cast(ImageUsageEstimator, estimator)
@@ -110,15 +109,9 @@ def required_url_image_slots_of(backend_class: object) -> frozenset[str]:
 
 def channel_url_image_slots(name: str) -> frozenset[str]:
     """读某个内置图片调用通道声明支持外部图片 URL 的槽位集合，不构造实例。"""
-    factory = _BACKEND_FACTORIES.get(name)
-    if factory is None:
-        raise ValueError(f"Unknown image backend: {name}")
-    return url_image_slots_of(factory)
+    return url_image_slots_of(_backend_factory(name))
 
 
 def channel_required_url_image_slots(name: str) -> frozenset[str]:
     """读某个内置图片调用通道声明强制走外部图片 URL 的槽位集合，不构造实例。"""
-    factory = _BACKEND_FACTORIES.get(name)
-    if factory is None:
-        raise ValueError(f"Unknown image backend: {name}")
-    return required_url_image_slots_of(factory)
+    return required_url_image_slots_of(_backend_factory(name))

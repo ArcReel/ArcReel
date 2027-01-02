@@ -4,8 +4,7 @@
 1. AC1：通过真实 HTTP/SDK 客户端 + transport 拦截验证实际出站请求次数——
    超时、408/409/429、500/502/503/504 最多 3 次且遵守 Retry-After；
    400/401/403/422 仅 1 次；无 SDK×业务层嵌套放大。
-2. AC2：生成成功后轮询、二次取件或产物下载阶段遇超时或 5xx 时，提交仅发生 1 次——
-   覆盖 DashScope 图像、Grok 图像、OpenAI 图像 url 返回分支与 DashScope 异步视频通道。
+2. AC2：生成成功后轮询、二次取件或产物下载阶段遇超时或 5xx 时，提交仅发生 1 次。
 """
 
 from pathlib import Path
@@ -30,24 +29,11 @@ from lib.backends.video_backends.dashscope import DashScopeVideoBackend
 from lib.backends.voice_sources import PresetVoice
 from lib.infra.retry import bind_clock
 from tests.factories import image_bytes
-from tests.fakes import bounded_poll_clock
+from tests.fakes import ManualClock, bounded_poll_clock
 from tests.http_capture import PathPrefixRewrite, capture_http
 
 _RETRYABLE_STATUSES = [408, 409, 429, 500, 502, 503, 504]
 _NON_RETRYABLE_STATUSES = [400, 401, 403, 422]
-
-
-class _RecordingClock:
-    def __init__(self) -> None:
-        self.now = 0.0
-        self.sleeps: list[float] = []
-
-    def monotonic(self) -> float:
-        return self.now
-
-    async def sleep(self, delay: float) -> None:
-        self.sleeps.append(delay)
-        self.now += delay
 
 
 class TestDirectHttpSubmitCounts:
@@ -85,7 +71,7 @@ class TestDirectHttpSubmitCounts:
 
     async def test_retry_after_header_is_respected_on_429(self, tmp_path: Path):
         backend = DashScopeImageBackend(api_key="ds-k", base_url="https://dashscope.test/api/v1")
-        clock = _RecordingClock()
+        clock = ManualClock()
         with capture_http() as router, bind_clock(clock):
             route = router.post(self._SUBMIT_URL).mock(
                 side_effect=[
@@ -149,7 +135,7 @@ class TestSdkSubmitCountsWithoutStacking:
 
     async def test_openai_image_respects_retry_after(self, tmp_path: Path):
         backend = OpenAIImageBackend(api_key="sk-test", base_url="https://openai.test/v1")
-        clock = _RecordingClock()
+        clock = ManualClock()
         with capture_http() as router, bind_clock(clock):
             route = router.post("https://openai.test/v1/images/generations").mock(
                 side_effect=[
