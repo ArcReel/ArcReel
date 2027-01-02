@@ -52,7 +52,7 @@ Your source material also shapes early work:
 | Trade-offs | Constrains mainly the opening frame; motion can still drift | Lower per-cell resolution; unavailable for Ad projects | Requires multi-reference video models; composition is less constrained |
 | Best fit | First projects, standalone shots, switching video providers | Continuous dialogue scenes and multi-shot beats where drift hurts | Mature reference-video models, strong asset sheets, identity-critical shots |
 
-For step-by-step asset sheets, grid sizing rules, reference caps, and batch queues, see [Assets and storyboard production](./assets-and-storyboard.md).
+Storyboard to Video uses asset sheets during storyboard generation and sends only the storyboard image as the first frame and any selected end frame to the video model. Reference to Video sends `@`-referenced asset sheets directly to the video model. For step-by-step asset sheets, grid sizing rules, reference caps, and batch queues, see [Assets and storyboard production](./assets-and-storyboard.md). For continuous long takes and end-frame chaining, see [Long shots and continuous transitions](./assets-and-storyboard.md#long-shots).
 
 ## Four workbench stages and review gates {#production-stages}
 

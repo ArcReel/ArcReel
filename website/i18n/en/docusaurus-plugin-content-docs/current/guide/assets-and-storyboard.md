@@ -1,7 +1,7 @@
 ---
 id: assets-and-storyboard
 title: Assets and storyboard production
-description: Manage character looks and scene variants, merge or delete assets, generate single or grid storyboards and reference videos, and track artifact currency.
+description: Manage character looks and scene variants, merge or delete assets, generate single or grid storyboards, bridge continuous long shots, or render reference videos, and track artifact currency.
 sidebar_position: 3
 ---
 
@@ -68,7 +68,7 @@ In an episode's **Storyboard** stage, the bottom **Filmstrip** lists shots in sc
 ### Single-shot storyboards and video {#single-shot-generation}
 
 1. Select a shot and check prompts, referenced assets, duration, and model in the **Inspector**. Shots follow project defaults unless you override the model per shot. Save changes before generating.
-2. Click **Generate storyboard image**, click **Pick storyboard** to reuse an existing image, or drag an image into the frame. Use **Add composition ref** when you want to carry over framing or lighting.
+2. Click **Generate storyboard image**, click **Pick storyboard** to reuse an existing image, or drag an image into the frame. Click **Composition reference** when you want to carry over framing or lighting.
 3. Once approved, click **Generate video**. When the selected video model supports end frames, use **Pick end frame** to set the ending image. Requests with an end frame are rejected if the model does not support them. When the model supports draft videos, the inspector shows a **Draft / Final** output switch (defaulting to **Final** and remembering your last choice) so you can preview motion at lower cost before rendering HD.
 4. When a shot's active video is a draft, the stage, version history, and inspector show the draft resolution and remaining validity window; the inspector keeps prompts, duration, and end frame visible while offering **Upgrade to final / Generate draft / Generate final** (models with multiple HD tiers let you choose `1080p` or `4K`). Upgrading creates a new final version while keeping the draft in version history. If a draft expires or its model or account changes, the UI explains why and guides you to regenerate.
 5. Click **Open viewer** or press Space to browse the episode with arrow keys and compare versions in **Side by side** or **Slider** mode. When a shot has both a storyboard and a video, click **Side by side** below the stage to compare the opening frame against playback.
@@ -96,6 +96,23 @@ Reference-to-video projects skip storyboard images and edit shot text directly i
 2. Set the shot duration and save. If the model does not offer your planned duration (for example, a 5 s script on an 8 s tier), confirm generating and billing at the model tier while keeping the script duration, or adjust the script duration.
 3. If referenced images exceed the model cap, the inspector displays the limit and overflowing asset names. Reduce `@` mentions, split the shot, or switch to a model with a higher limit before clicking **Generate video**.
 4. If the shot text changes while video generation is running, the new clip saves to version history instead of replacing the selected clip. Click **View versions** to preview or switch.
+
+### Long shots and continuous transitions {#long-shots}
+
+Each shot's video duration is limited to the duration tiers supported by its video model. If you only need one longer clip, override the video model for that shot in the right-hand **Inspector** and choose a configured model with longer duration tiers. When a continuous take exceeds one model tier or needs controlled multi-beat camera movement, split it into consecutive shots and connect them.
+
+In the script, keep consecutive shots in the same scene or [scene variant](#scene-variants) and the same [character look](#character-looks). Match the ending action, framing, and lighting of each shot to the opening state of the next shot.
+
+**Storyboard to Video.** Connect consecutive shots with first and last frames:
+
+1. **Align consecutive storyboard frames.** For shots in the same scene, generate them together with a [grid composite](#grid-storyboards) and split it. When generating one by one, generate the first shot's storyboard image first. Then open the next shot, click **Composition reference** in the storyboard card, switch to **From project**, and pick the previous shot's storyboard image. **Composition reference** applies only to the storyboard image request, is not sent to the video model, counts toward the image model's reference limit, and clears when you switch to another shot.
+2. **Use the next shot's storyboard as an end frame.** Save edits on the current shot first. In the video card, click **Pick end frame**, switch to **From project**, and select the next shot's storyboard image. You can also pick from materials or upload an image. The video model and tier must support end frames. After adding an end frame, check the duration selector again because some models narrow supported durations with an end frame or cannot combine an end frame with character reference audio.
+3. **Re-pick the end frame if the next storyboard changes.** **Pick end frame** saves an independent image snapshot on the current shot and does not sync when the source storyboard is regenerated. If you regenerate the next shot's storyboard image later, return to the previous shot and pick the updated image again. The picker accepts image files only and does not extract frames directly from generated videos.
+4. **Trim cut points in Edit.** After generating the clips, open [Edit](./editing-and-export.md#trim-ending), inspect each boundary, drag the clip edges to remove static frames at the handoff, and keep the transition set to **Hard cut**.
+
+In Storyboard to Video projects, video generation sends only the shot's storyboard image as the first frame and any selected end frame, and does not attach character or scene reference sheets. If you need the video model itself to receive multiple asset sheets during motion, choose **Reference to Video** when creating the project.
+
+**Reference to Video.** Reference-to-video projects have no storyboard images and no **Pick end frame** control. Single-shot length depends on the video model's supported duration tiers, and you can override the video model per shot. For longer continuous sequences, split the action into consecutive shots that reference the same `@[character/look]` and `@[scene/variant]` assets, then tighten the cuts in **Edit**.
 
 ## Batch queues, checks, and recovery {#batch-and-recovery}
 

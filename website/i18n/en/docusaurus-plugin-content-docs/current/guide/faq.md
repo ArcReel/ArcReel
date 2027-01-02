@@ -111,7 +111,11 @@ Yes. Deleted shots, assets, episodes, and timelines stay in **Project trash** un
 
 ### How do I improve character consistency and shot continuity? {#character-consistency}
 
-Approve reference sheets before batching storyboards and videos, verify asset mentions on each shot, use grid storyboards for continuous scenes, and supply end frames when your video model supports them. See [Consistency practices](./workflows.md#consistency-practices) and [Assets and storyboard production](./assets-and-storyboard.md).
+Approve reference sheets before batching storyboards and videos, and verify asset mentions on each shot. Storyboard to Video sends only the shot's storyboard image as the first frame and any selected end frame during video generation without attaching character or scene sheets. Choose **Reference to Video** when creating the project if you need the video model to reference multiple asset sheets directly. Use grid storyboards for continuous scenes, and supply end frames when your video model supports them. See [Consistency practices](./workflows.md#consistency-practices) and [Assets and storyboard production](./assets-and-storyboard.md).
+
+### How do I make a long shot? {#long-shots}
+
+Single-shot duration is bounded by the video model's supported duration tiers. For a slightly longer single clip, override the video model for that shot in the inspector to a model with longer duration tiers. For continuous takes longer than one tier, split the action into consecutive shots. In Storyboard to Video projects, align consecutive frames with a grid composite or **Composition reference**, set **Pick end frame** to the next shot's storyboard image, and trim cut points with **Hard cut** in **Edit**. Reference to Video has no **Pick end frame** control, so split by beats using the same asset mentions. See [Long shots and continuous transitions](./assets-and-storyboard.md#long-shots).
 
 ### What voiceover and character voice options does ArcReel support? {#voice-over-support}
 
