@@ -20,21 +20,6 @@ def _use_delivery(pm: ProjectManager, delivery: str) -> None:
     pm.update_project("demo", lambda project: project.update({"narration_delivery": delivery}))
 
 
-@pytest.fixture
-def four_units(pm: ProjectManager, install_video: InstallMedia, install_narration: InstallMedia) -> None:
-    """在 E1U1（台词）、E1U2（画外音）、E1U3（无人声）之后追加画外音单元 E1U4，视频各 1 秒。
-
-    E1U2 的旁白 2.5 秒，从 1 秒起延伸到 c3、c4 上；E1U4 的旁白 1.5 秒，超出 4 秒的时间线末尾。
-    """
-    script = pm.load_script("demo", "episode_1.json")
-    script["video_units"].append({"unit_id": "E1U4", "text": "雨后街角", "voiceover": "雨停了", "duration_seconds": 4})
-    pm.save_script("demo", script, "episode_1.json")
-    for unit_id in ("E1U1", "E1U2", "E1U3", "E1U4"):
-        install_video(unit_id, 1.0)
-    install_narration("E1U2", 2.5)
-    install_narration("E1U4", 1.5)
-
-
 _create = partial(create_timeline, author=AGENT)
 
 
@@ -49,8 +34,10 @@ def _narration_issues(issues: tuple[TimelineIssue, ...]) -> list[tuple[str, str,
     ]
 
 
-@pytest.mark.usefixtures("four_units")
-async def test_overlap_past_end_and_unlowered_source_are_reported(pm: ProjectManager, service: EditTimelineService):
+async def test_overlap_past_end_and_unlowered_source_are_reported(
+    four_units: tuple[ProjectManager, EditTimelineService],
+):
+    pm, service = four_units
     _use_delivery(pm, "use_tts")
     timeline_id = await _create(service)
 
@@ -85,8 +72,10 @@ async def test_overlap_past_end_and_unlowered_source_are_reported(pm: ProjectMan
     assert [issue[0] for issue in _narration_issues(lowered.issues)] == ["narration_overrun", "narration_overrun"]
 
 
-@pytest.mark.usefixtures("four_units")
-async def test_narration_extending_onto_a_dialogue_clip_is_reported(pm: ProjectManager, service: EditTimelineService):
+async def test_narration_extending_onto_a_dialogue_clip_is_reported(
+    four_units: tuple[ProjectManager, EditTimelineService],
+):
+    pm, service = four_units
     _use_delivery(pm, "use_tts")
     timeline_id = await _create(service)
 
@@ -102,8 +91,10 @@ async def test_narration_extending_onto_a_dialogue_clip_is_reported(pm: ProjectM
     )
 
 
-@pytest.mark.usefixtures("four_units")
-async def test_place_narration_moves_the_carrier_within_the_unit(pm: ProjectManager, service: EditTimelineService):
+async def test_place_narration_moves_the_carrier_within_the_unit(
+    four_units: tuple[ProjectManager, EditTimelineService],
+):
+    pm, service = four_units
     _use_delivery(pm, "use_tts")
     timeline_id = await _create(service)
     await _edit(service, timeline_id, 1, {"op": "insert", "unit_id": "E1U2", "after": "c4"})
@@ -125,8 +116,8 @@ async def test_place_narration_moves_the_carrier_within_the_unit(pm: ProjectMana
     ]
 
 
-@pytest.mark.usefixtures("four_units")
-async def test_place_narration_rejects_clips_without_narration(pm: ProjectManager, service: EditTimelineService):
+async def test_place_narration_rejects_clips_without_narration(four_units: tuple[ProjectManager, EditTimelineService]):
+    pm, service = four_units
     _use_delivery(pm, "use_tts")
     timeline_id = await _create(service)
 
@@ -162,8 +153,10 @@ async def test_missing_narration_audio_blocks_only_the_narrated_version(
     ] == [("narration_missing", "blocking", "with_narration", ("c2",), "E1U2")]
 
 
-@pytest.mark.usefixtures("four_units")
-async def test_post_production_projects_report_no_narration_issues(pm: ProjectManager, service: EditTimelineService):
+async def test_post_production_projects_report_no_narration_issues(
+    four_units: tuple[ProjectManager, EditTimelineService],
+):
+    pm, service = four_units
     _use_delivery(pm, "post_production")
     timeline_id = await _create(service)
     await _edit(service, timeline_id, 1, {"op": "move", "clip": "c1", "after": "c2"})

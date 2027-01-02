@@ -78,3 +78,31 @@ def install_narration(pm: ProjectManager, tmp_path: Path) -> Callable[[str, floa
         _install_media(pm, "audio", unit_id, source)
 
     return install
+
+
+@pytest.fixture(scope="module")
+def _narration_template(tmp_path_factory: pytest.TempPathFactory, _edit_template: Path) -> Path:
+    """在 E1U1（台词）、E1U2（画外音）、E1U3（无人声）之后追加画外音单元 E1U4，视频各 1 秒。
+
+    E1U2 的旁白 2.5 秒，从 1 秒起延伸到 c3、c4 上；E1U4 的旁白 1.5 秒，超出 4 秒的时间线末尾。
+    """
+    root = tmp_path_factory.mktemp("narration")
+    pm = copy_projects(_edit_template, root)
+    script = pm.load_script("demo", "episode_1.json")
+    script["video_units"].append({"unit_id": "E1U4", "text": "雨后街角", "voiceover": "雨停了", "duration_seconds": 4})
+    pm.save_script("demo", script, "episode_1.json")
+    video = root / "sample.mp4"
+    make_test_video(video, duration_sec=1.0)
+    for unit_id in ("E1U1", "E1U2", "E1U3", "E1U4"):
+        _install_media(pm, "reference_videos", unit_id, video)
+    for unit_id, seconds in (("E1U2", 2.5), ("E1U4", 1.5)):
+        source = root / f"{unit_id}.wav"
+        source.write_bytes(wav_bytes(seconds))
+        _install_media(pm, "audio", unit_id, source)
+    return pm.projects_dir
+
+
+@pytest.fixture
+def four_units(tmp_path: Path, _narration_template: Path) -> tuple[ProjectManager, EditTimelineService]:
+    pm = copy_projects(_narration_template, tmp_path / "projects")
+    return pm, EditTimelineService(pm)

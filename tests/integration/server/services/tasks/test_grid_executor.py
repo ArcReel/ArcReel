@@ -401,11 +401,14 @@ async def test_unclaimed_script_and_manifest_commit_failure_rollback(grid_projec
     def _fail_register(*_args: Any, **_kwargs: Any) -> None:
         raise RuntimeError("manifest commit failed")
 
-    monkeypatch.setattr(  # audit-tests: io-fault-injection -- 注入 manifest 登记失败以验证宫格版本回滚
-        ArtifactManifest, "register_descriptor", _fail_register
-    )
-    with pytest.raises(RuntimeError, match="manifest commit failed"):
-        await execute_grid_task("test-project", grid.id, {"prompt": "p", "script_file": "episode_1.json"}, user_id="u1")
+    with monkeypatch.context() as fault:
+        fault.setattr(  # audit-tests: io-fault-injection -- 注入 manifest 登记失败以验证宫格版本回滚
+            ArtifactManifest, "register_descriptor", _fail_register
+        )
+        with pytest.raises(RuntimeError, match="manifest commit failed"):
+            await execute_grid_task(
+                "test-project", grid.id, {"prompt": "p", "script_file": "episode_1.json"}, user_id="u1"
+            )
 
     assert VersionManager(project_path).get_current_version("grids", grid.id) == 0
     stored = GridManager(project_path).get(grid.id)
@@ -413,9 +416,6 @@ async def test_unclaimed_script_and_manifest_commit_failure_rollback(grid_projec
     assert stored.status == "failed"
     assert stored.grid_image_path is None
 
-    monkeypatch.undo()
-    use_project_manager(monkeypatch, _pm)
-    use_generation_context(monkeypatch, _ctx_resolver(gen))
     assert ProjectArtifactManifestAdapter(project_path).delete_entry(ArtifactKey.episode_script(1))
     gen.calls.clear()
     with pytest.raises(ValueError, match="episode script is not registered"):
