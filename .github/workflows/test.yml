@@ -152,17 +152,24 @@ jobs:
             extra_args: --blocking-guard-expect-all-exemptions
           - suite: integration-1
             path: tests/integration
-            shard: "1/3"
+            shard: "1/6"
           - suite: integration-2
             path: tests/integration
-            shard: "2/3"
+            shard: "2/6"
           - suite: integration-3
             path: tests/integration
-            shard: "3/3"
-          - suite: market-core
-            path: packages/arcreel-market-core/tests
-          - suite: catalog-core
-            path: packages/arcreel-catalog-core/tests
+            shard: "3/6"
+          - suite: integration-4
+            path: tests/integration
+            shard: "4/6"
+          - suite: integration-5
+            path: tests/integration
+            shard: "5/6"
+          - suite: integration-6
+            path: tests/integration
+            shard: "6/6"
+          - suite: packages
+            path: packages/arcreel-market-core/tests,packages/arcreel-catalog-core/tests
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -173,6 +180,7 @@ jobs:
           version: latest-known
           require-checksums: true
           enable-cache: true
+          cache-dependency-glob: uv.lock
 
       - name: Install dependencies
         run: uv sync
@@ -194,11 +202,30 @@ jobs:
           EXTRA_ARGS: ${{ matrix.extra_args }}
         run: |
           read -r -a args <<< "$EXTRA_ARGS"
-          args+=(-n 4 --dist loadfile --max-worker-restart=0 --junitxml="$RUNNER_TEMP/junit.xml")
+          args+=(-n 4 --dist loadfile --max-worker-restart=0)
           if [[ -n "$SHARD" ]]; then
-            uv run python scripts/pytest_shard.py "$TEST_PATH" "$SHARD" -- "${args[@]}"
+            uv run python scripts/pytest_shard.py "$TEST_PATH" "$SHARD" -- "${args[@]}" --junitxml="$RUNNER_TEMP/junit.xml"
+          elif [[ "$TEST_PATH" == *,* ]]; then
+            IFS=',' read -r -a paths <<< "$TEST_PATH"
+            status=0
+            for idx in "${!paths[@]}"; do
+              uv run --no-sync python -m pytest "${paths[$idx]}" "${args[@]}" --junitxml="$RUNNER_TEMP/junit-${idx}.xml" || status=$?
+            done
+            python3 - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          temp = Path(os.environ["RUNNER_TEMP"])
+          merged = ET.Element("testsuite")
+          for part in sorted(temp.glob("junit-*.xml")):
+              for case in ET.parse(part).iter("testcase"):
+                  merged.append(case)
+          ET.ElementTree(merged).write(temp / "junit.xml", encoding="utf-8")
+          PY
+            exit "$status"
           else
-            uv run python -m pytest "$TEST_PATH" "${args[@]}"
+            uv run python -m pytest "$TEST_PATH" "${args[@]}" --junitxml="$RUNNER_TEMP/junit.xml"
           fi
 
       - name: Hang and crash diagnostics
@@ -315,10 +342,15 @@ jobs:
         run: pnpm lint:deps
 
   frontend-tests:
+    name: frontend-tests (${{ matrix.shard }}/2)
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -330,13 +362,15 @@ jobs:
 
       - name: Run tests
         working-directory: frontend
-        run: pnpm test --reporter=default --reporter=junit --outputFile.junit="$RUNNER_TEMP/junit.xml"
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: pnpm test --shard="$SHARD/2" --reporter=default --reporter=junit --outputFile.junit="$RUNNER_TEMP/junit.xml"
 
       - uses: ./.github/actions/test-timings
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         continue-on-error: true
         with:
-          suite: frontend
+          suite: frontend-${{ matrix.shard }}
 
   e2e-live:
     name: e2e-live (${{ matrix.shard }}/2)

@@ -27,9 +27,7 @@ def test_workflow_contract(jobs: dict[str, Any]) -> None:
     matrix = jobs["backend-tests"]["strategy"]["matrix"]
     assert tuple(row["suite"] for row in matrix["include"]) == ci_reuse.SUITES
     assert {row["suite"]: row["shard"] for row in matrix["include"] if row["path"] == "tests/integration"} == {
-        "integration-1": "1/3",
-        "integration-2": "2/3",
-        "integration-3": "3/3",
+        f"integration-{index}": f"{index}/6" for index in range(1, 7)
     }
     assert set(jobs["ci-required"]["needs"]) == ci_reuse.required_job_ids(_domains(*ci_reuse.DOMAINS), full=True)
     assert "PR checkout ${{ github.event.number }} ${{ github.sha }}" in {
