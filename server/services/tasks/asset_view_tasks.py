@@ -13,8 +13,8 @@ from lib.artifacts.artifact_activation import (
     active_artifact_currency_resolver,
     assert_current_artifact_input_claims_usable,
 )
-from lib.artifacts.artifact_manifest import ArtifactBasis
-from lib.artifacts.formal_write import formal_write_transaction
+from lib.artifacts.artifact_manifest import MANIFEST_FILENAME, ArtifactBasis
+from lib.artifacts.formal_write import formal_write_transaction, project_metadata_lock
 from lib.artifacts.generation_input import FrozenGenerationInput, asset_view_input, project_input_observation
 from lib.db.base import DEFAULT_USER_ID
 from lib.generation.generation_queue import ensure_dispatch_provider
@@ -98,14 +98,25 @@ def _split_commit(
         with Image.open(staged) as image:
             panels = split_grid_image(image, rows=2, cols=2, video_aspect_ratio="3:4")
         slots = ASSET_SPECS["character"].view_slots
-        versions = []
-        with TemporaryDirectory(dir=current.parent) as tmp, formal_write_transaction(root / "project.json"):
+        versions: list[int] = []
+        batch_committed: list[dict[str, Any]] = []
+        tracked_paths = (
+            root / "project.json",
+            root / MANIFEST_FILENAME,
+            root / "versions" / "versions.json",
+            *(safe_join(root, target.path) for target in commits),
+        )
+        with (
+            TemporaryDirectory(dir=current.parent) as tmp,
+            project_metadata_lock(root),
+            formal_write_transaction(*tracked_paths),
+        ):
             for target, activate in commits.items():
                 path = Path(tmp) / f"{target.view_slot}.png"
                 panels[slots.index(target.view_slot) + 1].save(path)
                 version = activate(path, safe_join(root, target.path), metadata)
                 versions.append(version)
-                committed.append(
+                batch_committed.append(
                     {
                         "slot": target.view_slot,
                         "resource_type": target.resource_type,
@@ -113,6 +124,7 @@ def _split_commit(
                         "version": version,
                     }
                 )
+        committed.extend(batch_committed)
         return versions[0]
 
     return commit

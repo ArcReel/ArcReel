@@ -75,6 +75,68 @@ def test_pack_keeps_anchor_and_registers_independent_versions(tmp_path, monkeypa
         )
 
 
+def test_pack_split_failure_rolls_back_all_four_states_together(tmp_path, monkeypatch):
+    from lib.artifacts.artifact_manifest import ProjectArtifactManifestAdapter
+
+    pm, root = seed_derivative_project(tmp_path)
+    use_project_manager(monkeypatch, pm)
+
+    class Generator:
+        versions = VersionManager(root)
+
+        async def generate_image_async(self, **kwargs):
+            await kwargs["before_submit"]()
+
+            def commit():
+                current = root / ("characters/views/" + kwargs["resource_id"] + ".png")
+                current.parent.mkdir(parents=True, exist_ok=True)
+                staged = current.with_suffix(".tmp.png")
+                image = Image.new("RGB", (300, 400))
+                for i, color in enumerate(COLORS):
+                    image.paste(Image.new("RGB", (150, 200), color), (i % 2 * 150, i // 2 * 200))
+                image.save(staged)
+                kwargs["commit_formal_output"](staged, current, {})
+
+            await asyncio.to_thread(commit)
+
+    async def resolve(*args, **kwargs):
+        ctx = await fake_resolve_ctx(Generator(), image_resolution="2K")(*args, **kwargs)
+        return replace(ctx, image_lane=replace(ctx.image, resolutions=("2K", "4K")))
+
+    real_callback = asset_view_tasks.view_commit_callback
+
+    def failing_second_slot(*, target: AssetViewTarget, **kwargs):
+        inner = real_callback(target=target, **kwargs)
+        if target.view_slot != "side":
+            return inner
+
+        def fail(*_args, **_kwargs):
+            raise RuntimeError("injected side slot failure")
+
+        return fail
+
+    monkeypatch.setattr(asset_view_tasks, "resolve_generation_context", resolve)
+    monkeypatch.setattr(asset_view_tasks, "view_commit_callback", failing_second_slot)
+
+    with pytest.raises(RuntimeError, match="injected side slot failure"):
+        asyncio.run(
+            asset_view_tasks.execute_view_task(
+                True, "demo", "阿岚/base/closeup", {"slots": SLOTS, "overwrite_existing": False}
+            )
+        )
+
+    assert not pm.load_project("demo")["characters"]["阿岚"].get("views")
+    vm = VersionManager(root)
+    manifest = ProjectArtifactManifestAdapter(root)
+    for slot in SLOTS:
+        view = AssetViewTarget("character", "阿岚", None, slot)
+        assert not (root / view.path).exists()
+        assert vm.get_current_version(view.resource_type, view.resource_id) == 0
+        assert vm.get_versions(view.resource_type, view.resource_id)["versions"] == []
+        assert manifest.get_entry(view.artifact_key) is None
+    assert not list((root / "versions").rglob("*.png"))
+
+
 def test_upload_restore_and_delete_view(tmp_path, monkeypatch):
     pm, root = seed_derivative_project(tmp_path)
     use_project_manager(monkeypatch, pm)
