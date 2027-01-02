@@ -949,8 +949,11 @@ async def mark_lease_outcome(
         return int(getattr(result, "rowcount", 0) or 0)
 
 
+_SQL_IN_CHUNK = 500
+
+
 async def _load_ingest_link(session: AsyncSession, lease: ExternalImageLease) -> ProviderAssetLink | None:
-    if lease.holder_kind != "ingest" or not lease.holder_id.isdigit():
+    if lease.holder_kind != "ingest" or not (lease.holder_id.isascii() and lease.holder_id.isdigit()):
         return None
     return await session.get(ProviderAssetLink, int(lease.holder_id))
 
@@ -969,15 +972,34 @@ async def _due_lease_ids(session_factory: AsyncSessionFactory, mode: LeaseMode, 
                 )
             ).scalars()
         )
-        due_ids: list[int] = []
-        for lease in rows:
-            if lease.next_attempt_at is not None and aware(lease.next_attempt_at) > now:
-                continue
-            link = await _load_ingest_link(session, lease)
-            if external_lease_deletable_at(lease, link) <= now:
-                due_ids.append(lease.id)
-
-        return due_ids
+        candidates = [lease for lease in rows if lease.next_attempt_at is None or aware(lease.next_attempt_at) <= now]
+        if not candidates:
+            return []
+        link_ids = list(
+            dict.fromkeys(
+                int(lease.holder_id)
+                for lease in candidates
+                if lease.holder_kind == "ingest" and lease.holder_id.isascii() and lease.holder_id.isdigit()
+            )
+        )
+        links_by_id: dict[int, ProviderAssetLink] = {}
+        for start in range(0, len(link_ids), _SQL_IN_CHUNK):
+            chunk = link_ids[start : start + _SQL_IN_CHUNK]
+            for link in (
+                await session.execute(select(ProviderAssetLink).where(ProviderAssetLink.id.in_(chunk)))
+            ).scalars():
+                links_by_id[link.id] = link
+        return [
+            lease.id
+            for lease in candidates
+            if external_lease_deletable_at(
+                lease,
+                links_by_id.get(int(lease.holder_id))
+                if lease.holder_kind == "ingest" and lease.holder_id.isascii() and lease.holder_id.isdigit()
+                else None,
+            )
+            <= now
+        ]
 
 
 async def _sweep_public_relay_leases(
@@ -1124,26 +1146,33 @@ async def _sweep_orphan_s3_relay_leases(
 ) -> None:
     """清理关联的 ``RelayObject`` 已被删除或缺失的 ``s3_relay`` 租约记录。"""
     async with session_factory() as session:
-        rows = list(
+        orphan_ids = list(
             (
                 await session.execute(
-                    select(ExternalImageLease).where(
+                    select(ExternalImageLease.id)
+                    .outerjoin(RelayObject, RelayObject.id == ExternalImageLease.relay_object_id)
+                    .where(
                         ExternalImageLease.mode == "s3_relay",
                         ExternalImageLease.state.in_(_ACTIVE_LEASE_STATES),
+                        (RelayObject.id.is_(None)) | (RelayObject.state == "deleted"),
                     )
                 )
             ).scalars()
         )
-        changed = False
-        for lease in rows:
-            relay = await session.get(RelayObject, lease.relay_object_id) if lease.relay_object_id is not None else None
-            if relay is None or relay.state == "deleted":
-                lease.state = "cleaned"
-                lease.cleaned_at = now
-                lease.updated_at = now
-                changed = True
-        if changed:
-            await session.commit()
+        if not orphan_ids:
+            return
+        for start in range(0, len(orphan_ids), _SQL_IN_CHUNK):
+            chunk = orphan_ids[start : start + _SQL_IN_CHUNK]
+            await session.execute(
+                update(ExternalImageLease)
+                .where(
+                    ExternalImageLease.id.in_(chunk),
+                    ExternalImageLease.mode == "s3_relay",
+                    ExternalImageLease.state.in_(_ACTIVE_LEASE_STATES),
+                )
+                .values(state="cleaned", cleaned_at=now, updated_at=now)
+            )
+        await session.commit()
 
 
 async def sweep_external_image_leases(

@@ -11,6 +11,9 @@ from lib.db.base import Base, UserOwnedMixin
 PENDING_EVALUATIONS = ("queued", "preparing", "sending")
 PENDING_PICKS = ("waiting", "picking")
 _ACTIVE = text("eval_state IN ('queued','preparing','sending') OR pick_state IN ('waiting','picking')")
+_EVAL_QUEUED = text("eval_state = 'queued'")
+_PICK_WAITING = text("pick_state = 'waiting'")
+_PICK_PICKING = text("pick_state = 'picking'")
 
 
 class Task(UserOwnedMixin, Base):
@@ -59,6 +62,26 @@ class Task(UserOwnedMixin, Base):
             "eval_changed_at",
             sqlite_where=_ACTIVE,
             postgresql_where=_ACTIVE,
+        ),
+        Index(
+            "idx_tasks_eval_queued",
+            "queued_at",
+            "task_id",
+            sqlite_where=_EVAL_QUEUED,
+            postgresql_where=_EVAL_QUEUED,
+        ),
+        Index(
+            "idx_tasks_pick_waiting",
+            "queued_at",
+            "task_id",
+            sqlite_where=_PICK_WAITING,
+            postgresql_where=_PICK_WAITING,
+        ),
+        Index(
+            "idx_tasks_pick_picking",
+            "queued_at",
+            sqlite_where=_PICK_PICKING,
+            postgresql_where=_PICK_PICKING,
         ),
         Index("idx_tasks_scope_user_updated", "scope_kind", "user_id", "updated_at"),
         Index("idx_tasks_status_queued_at", "status", "queued_at"),

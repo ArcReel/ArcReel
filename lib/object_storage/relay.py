@@ -41,6 +41,7 @@ RELAY_EXPIRED_GRACE = timedelta(hours=1)
 RELAY_UNSIGNED_GRACE = timedelta(minutes=30)
 
 _SETTLED_STATES = frozenset({"active", "failed"})
+_SQL_IN_CHUNK = 500
 
 
 def relay_object_key(suffix: str, *, now: datetime | None = None) -> str:
@@ -187,16 +188,41 @@ async def sweep_relay_objects(session_factory: AsyncSessionFactory, *, now: date
 
 async def _due_relay_ids(session_factory: AsyncSessionFactory, now: datetime) -> list[int]:
     async with connection_change_lock(), session_factory() as session:
-        stmt = select(RelayObject).where(RelayObject.state == "retained").order_by(RelayObject.id)
-        due: list[int] = []
-        for relay in (await session.execute(stmt)).scalars():
-            if relay.next_attempt_at is not None and aware(relay.next_attempt_at) > now:
-                continue
-            link = await session.get(ProviderAssetLink, relay.link_id) if relay.link_id is not None else None
-            lease = await _lease_for_relay(session, relay.id)
-            if _relay_deletable_at_with_lease(relay, link, lease) <= now:
-                due.append(relay.id)
-        return due
+        stmt = (
+            select(RelayObject, ProviderAssetLink)
+            .outerjoin(ProviderAssetLink, ProviderAssetLink.id == RelayObject.link_id)
+            .where(RelayObject.state == "retained")
+            .order_by(RelayObject.id)
+        )
+        candidates = [
+            (relay, link)
+            for relay, link in (await session.execute(stmt)).all()
+            if relay.next_attempt_at is None or aware(relay.next_attempt_at) <= now
+        ]
+        if not candidates:
+            return []
+        leases_by_relay: dict[int, ExternalImageLease] = {}
+        candidate_ids = [relay.id for relay, _ in candidates]
+        for start in range(0, len(candidate_ids), _SQL_IN_CHUNK):
+            chunk = candidate_ids[start : start + _SQL_IN_CHUNK]
+            lease_rows = (
+                await session.execute(
+                    select(ExternalImageLease)
+                    .where(
+                        ExternalImageLease.relay_object_id.in_(chunk),
+                        ExternalImageLease.state.in_(("preparing", "active")),
+                    )
+                    .order_by(ExternalImageLease.id.desc())
+                )
+            ).scalars()
+            for lease in lease_rows:
+                if lease.relay_object_id is not None and lease.relay_object_id not in leases_by_relay:
+                    leases_by_relay[lease.relay_object_id] = lease
+        return [
+            relay.id
+            for relay, link in candidates
+            if _relay_deletable_at_with_lease(relay, link, leases_by_relay.get(relay.id)) <= now
+        ]
 
 
 async def _delete_relay(relay: RelayObject, connection: ObjectStorageConnection, now: datetime) -> bool:

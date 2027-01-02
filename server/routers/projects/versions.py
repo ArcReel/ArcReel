@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter
-from sqlalchemy import select
+from sqlalchemy import literal, select
 
 from lib.db import async_session_factory
 from lib.db.models.task import PENDING_EVALUATIONS, Task
@@ -90,8 +90,9 @@ _RESOURCE_TO_ASSET_TYPE: dict[str, str] = {
 
 async def _pending(project_name: str) -> set[tuple[str, str, int]]:
     async with async_session_factory() as session:
+        pending_evals = [literal(state, literal_execute=True) for state in PENDING_EVALUATIONS]
         results = await session.scalars(
-            select(Task.result_json).where(Task.project_name == project_name, Task.eval_state.in_(PENDING_EVALUATIONS))
+            select(Task.result_json).where(Task.project_name == project_name, Task.eval_state.in_(pending_evals))
         )
         pending: set[tuple[str, str, int]] = set()
         for r in results:

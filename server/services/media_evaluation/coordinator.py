@@ -7,7 +7,7 @@ from collections.abc import Callable, Collection
 from pathlib import Path
 from weakref import WeakValueDictionary
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import literal, or_, select, update
 from sqlalchemy.orm import aliased
 
 from lib.artifacts.version_manager import VersionManager
@@ -57,7 +57,8 @@ class PostGenerationCoordinator:
     async def start(self) -> None:
         started = utc_now()
         self._unsubscribe = add_batch_lifecycle_listener(self._signal)
-        stale = Task.eval_state.in_(PENDING_EVALUATIONS) & (Task.eval_changed_at < started)
+        pending_evals = [literal(state, literal_execute=True) for state in PENDING_EVALUATIONS]
+        stale = Task.eval_state.in_(pending_evals) & (Task.eval_changed_at < started)
         async with self.sessions() as session:
             old = (await session.scalars(select(Task).where(stale))).all()
         for task in old:
@@ -76,7 +77,9 @@ class PostGenerationCoordinator:
                 await session.commit()
         async with self.sessions() as session:
             await session.execute(
-                update(Task).where(Task.pick_state == "picking", Task.queued_at < started).values(pick_state="waiting")
+                update(Task)
+                .where(Task.pick_state == literal("picking", literal_execute=True), Task.queued_at < started)
+                .values(pick_state="waiting")
             )
             await session.commit()
         self._workers = [asyncio.create_task(self._consume(pick)) for pick in (False, False, True)]
@@ -126,7 +129,7 @@ class PostGenerationCoordinator:
                 return False
 
     async def _claim(self, pick: bool) -> Task | None:
-        condition = Task.eval_state == "queued"
+        condition = Task.eval_state == literal("queued", literal_execute=True)
         if pick:
             sibling = aliased(Task)
             unfinished = (
@@ -137,7 +140,7 @@ class PostGenerationCoordinator:
                 )
                 .exists()
             )
-            condition = (Task.pick_state == "waiting") & ~unfinished
+            condition = (Task.pick_state == literal("waiting", literal_execute=True)) & ~unfinished
         # Avoid a write transaction on every idle wakeup. Serialize only local claims,
         # retaining the conditional UPDATE for races with retirement or another process.
         async with self._claim_lock, self.sessions() as session:
