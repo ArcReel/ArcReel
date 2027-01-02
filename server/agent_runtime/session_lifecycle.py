@@ -24,6 +24,7 @@ from lib.db.base import DEFAULT_USER_ID
 from lib.db.models.agent import Agent
 from lib.infra.logging_utils import redact_diagnostic_text
 from lib.project.project_manager import ProjectManager
+from server.agent_runtime.auth_probe_cache import probe_driver_auth, record_driver_account_ref
 from server.agent_runtime.authorization import SessionPermissions
 from server.agent_runtime.cli_manager import get_explicit_cli_paths_from_settings
 from server.agent_runtime.context_usage import ContextUsageTracker
@@ -137,8 +138,14 @@ class SessionLifecycle:
         if connection.source_kind != "oauth":
             return connection.account_ref
         try:
-            probe = await driver.probe_auth(
-                cli_path=connection.cli_path or instance_cli_path, state_dir=connection.state_dir
+            probe = await probe_driver_auth(
+                self._host.drivers,
+                driver,
+                cli_path=connection.cli_path or instance_cli_path,
+                state_dir=connection.state_dir,
+                require_metadata=False,
+                require_rate_limits=False,
+                require_version=False,
             )
             if probe.logged_in and probe.account_ref:
                 return probe.account_ref
@@ -415,6 +422,14 @@ class SessionLifecycle:
             if permissions.fallback_reason:
                 managed.session_allowed_rules.clear()
             actual_account_ref = (handle.account_ref or live_account_ref) if is_oauth else live_account_ref
+            if is_oauth and connection is not None and handle.account_ref:
+                record_driver_account_ref(
+                    self._host.drivers,
+                    driver,
+                    account_ref=handle.account_ref,
+                    cli_path=connection.cli_path or explicit_cli_path,
+                    state_dir=connection.state_dir,
+                )
             self.note_account_change(expected_account_ref, actual_account_ref)
             managed.account_ref = actual_account_ref or expected_account_ref
         except BaseException as exc:
