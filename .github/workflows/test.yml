@@ -273,11 +273,13 @@ jobs:
           POSTGRES_USER: arcreel
           POSTGRES_PASSWORD: arcreel
           POSTGRES_DB: arcreel_test
+          PGDATA: /tmp/pgdata
         options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
+          --tmpfs /tmp/pgdata:rw,noexec,nosuid,size=1024m
+          --health-cmd "pg_isready -h 127.0.0.1 -U arcreel -d arcreel_test"
+          --health-interval 2s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 15
         ports:
           - 5432:5432
     env:
@@ -293,18 +295,44 @@ jobs:
           version: latest-known
           require-checksums: true
           enable-cache: true
+          cache-dependency-glob: uv.lock
 
       - name: Install dependencies
         run: uv sync
 
+      - name: Tune ephemeral Postgres for CI
+        run: |
+          uv run --no-sync python - <<'PY'
+          import asyncio
+          import os
+          import asyncpg
+
+          async def main() -> None:
+              url = os.environ["DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://")
+              conn = await asyncpg.connect(url)
+              try:
+                  for stmt in (
+                      "ALTER SYSTEM SET fsync = off",
+                      "ALTER SYSTEM SET synchronous_commit = off",
+                      "ALTER SYSTEM SET full_page_writes = off",
+                      "ALTER SYSTEM SET max_wal_size = '256MB'",
+                      "SELECT pg_reload_conf()",
+                  ):
+                      await conn.execute(stmt)
+              finally:
+                  await conn.close()
+
+          asyncio.run(main())
+          PY
+
       - name: Validate alembic migrations (upgrade / idempotent / downgrade / re-upgrade)
         run: |
           set -e
-          uv run alembic upgrade head
+          uv run --no-sync alembic upgrade head
           if [[ "$PG_SUITE" != application ]]; then
-            uv run alembic upgrade head
-            uv run alembic downgrade base
-            uv run alembic upgrade head
+            uv run --no-sync alembic upgrade head
+            uv run --no-sync alembic downgrade base
+            uv run --no-sync alembic upgrade head
           fi
 
       - name: Run dialect-sensitive tests against Postgres
@@ -312,11 +340,11 @@ jobs:
           lib_tests=tests/integration/lib
           case "$PG_SUITE" in
             lib) args=("$lib_tests") ;;
-            application) args=("--ignore=$lib_tests") ;;
-            all) args=() ;;
+            application) args=(tests/integration "--ignore=$lib_tests") ;;
+            all) args=(tests/integration) ;;
             *) exit 1 ;;
           esac
-          uv run python -m pytest -v -m "uses_db and not sqlite_only" "${args[@]}" \
+          uv run --no-sync python -m pytest -v -m "uses_db and not sqlite_only" "${args[@]}" \
             -n 4 --dist loadfile --max-worker-restart=0 --junitxml="$RUNNER_TEMP/junit.xml"
 
       - uses: ./.github/actions/test-timings
