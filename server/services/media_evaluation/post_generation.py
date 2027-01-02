@@ -34,8 +34,14 @@ from lib.video_runtime.decision import EffectiveDecisionTarget
 from server.services.currency.non_typed_media_restore import restore_non_typed_media_resource
 from server.services.currency.typed_media_restore import restore_typed_media_resource
 from server.services.decision_service import DecisionService
-from server.services.media_evaluation.references import jpeg, reference_images
-from server.services.media_evaluation.rubrics import InputMode, evaluation_record, evaluation_request
+from server.services.media_evaluation.references import asset_view_anchor, jpeg, reference_images
+from server.services.media_evaluation.rubrics import (
+    InputMode,
+    asset_view_pack_records,
+    asset_view_pack_request,
+    evaluation_record,
+    evaluation_request,
+)
 
 _VIDEO = {"videos", "reference_videos"}
 
@@ -56,6 +62,36 @@ def _reference_limit(caps: DecisionFacts, *, native_video: bool) -> int:
         return 0
     limit = min(caps.max_images_per_question or 4, caps.max_images_per_request or 4)
     return max(0, min(3, limit - int(not native_video)))
+
+
+@dataclass(frozen=True)
+class CommittedViewEntry:
+    slot: str
+    resource_type: str
+    resource_id: str
+    version: int
+
+
+def committed_view_entries(task: Task) -> list[CommittedViewEntry]:
+    raw = (task.result_json or {}).get("committed_views")
+    if not isinstance(raw, list):
+        return []
+    return [
+        CommittedViewEntry(
+            slot=item["slot"],
+            resource_type=item["resource_type"],
+            resource_id=item["resource_id"],
+            version=item["version"],
+        )
+        for item in raw
+        if (
+            isinstance(item, dict)
+            and isinstance(item.get("slot"), str)
+            and isinstance(item.get("resource_type"), str)
+            and isinstance(item.get("resource_id"), str)
+            and isinstance(item.get("version"), int)
+        )
+    ]
 
 
 @dataclass(frozen=True)
@@ -91,6 +127,14 @@ class SavedMedia:
 
     async def recorded(self) -> bool:
         if self.material is None:
+            entries = committed_view_entries(self.task)
+            if len(entries) > 1:
+                vm = VersionManager(self.root)
+                return await asyncio.to_thread(
+                    lambda: all(
+                        vm.get_evaluation(e.resource_type, e.resource_id, e.version) is not None for e in entries
+                    )
+                )
             return (
                 await asyncio.to_thread(
                     VersionManager(self.root).get_evaluation, self.kind, self.resource_id, self.version
@@ -146,6 +190,16 @@ class SavedMedia:
             refs = edit_sources[:1]
             instruction = task_prompt or prompt or asset.get("description") or inputs.get("image_prompt")
             intent = {"edit_instruction": instruction, "aspect_ratio": canvas.get("aspect_ratio")}
+        elif basis.get("kind") == "artifact-visual/asset-view":
+            purpose = "asset_view"
+            anchor = asset_view_anchor(vm, self.resource_id, inputs.get("source")) if limit > 0 else None
+            intent = {
+                "asset_type": inputs.get("type"),
+                "view_slot": inputs.get("slot"),
+                "description": inputs.get("description"),
+                "aspect_ratio": inputs.get("aspect_ratio"),
+            }
+            return EvaluationGrounding(purpose, {k: v for k, v in intent.items() if v}, (anchor,) if anchor else ())
         elif basis.get("kind") == "artifact-visual/asset-sheet":
             purpose = "asset_sheet"
             if asset_type := derivative_asset_type_for_resource(self.kind):
@@ -331,6 +385,103 @@ async def evaluate_media(
         return None
     return evaluation_record(
         response, signals, grounding, mode=mode, model=target.pair_key, audio_disabled=audio_disabled
+    )
+
+
+@dataclass(frozen=True)
+class ViewPackSnapshot:
+    items: tuple[tuple[CommittedViewEntry, Path], ...]
+    anchor: tuple[str, str, bytes] | None
+    description: str
+    aspect_ratio: str | None
+
+
+async def snapshot_asset_view_pack(
+    root: Path, entries: list[CommittedViewEntry], directory: Path, caps: DecisionFacts
+) -> ViewPackSnapshot:
+    """Copy unrecorded committed views and resolve their shared front anchor once."""
+
+    def locate() -> tuple[list[tuple[CommittedViewEntry, Path]], tuple[str, str, bytes] | None, str, str | None]:
+        vm = VersionManager(root)
+        pending: list[tuple[CommittedViewEntry, Path]] = []
+        anchor: tuple[str, str, bytes] | None = None
+        description = ""
+        aspect_ratio: str | None = None
+        can_attach_anchor = _reference_limit(caps, native_video=False) > 0
+        for entry in entries:
+            if vm.get_evaluation(entry.resource_type, entry.resource_id, entry.version) is not None:
+                continue
+            rows = vm.get_versions(entry.resource_type, entry.resource_id)["versions"]
+            record = next((row for row in rows if row["version"] == entry.version), None)
+            if record is None:
+                continue
+            source = vm.resolve_snapshot_path(root, entry.resource_type, record["file"])
+            basis = record.get(IMAGE_ARTIFACT_BASIS_FIELD) or {}
+            inputs = basis.get("inputs") or {}
+            if not description and isinstance(inputs.get("description"), str):
+                description = inputs["description"]
+            if not aspect_ratio and isinstance(inputs.get("aspect_ratio"), str):
+                aspect_ratio = inputs["aspect_ratio"]
+            if can_attach_anchor and anchor is None:
+                anchor = asset_view_anchor(vm, entry.resource_id, inputs.get("source"))
+            pending.append((entry, source))
+        return pending, anchor, description, aspect_ratio
+
+    located, anchor, description, aspect_ratio = await run_sync_transaction(locate)
+    copied: list[tuple[CommittedViewEntry, Path]] = []
+    for entry, source in located:
+        dest = directory / f"{entry.slot}.png"
+        with hold_work_file(source):
+            await ensure_work_file(root, source.relative_to(root).as_posix())
+            await run_sync_transaction(shutil.copyfile, source, dest)
+        copied.append((entry, dest))
+    return ViewPackSnapshot(tuple(copied), anchor, description, aspect_ratio)
+
+
+async def evaluate_asset_views(
+    service: DecisionService,
+    target: EffectiveDecisionTarget,
+    snapshot: ViewPackSnapshot,
+    *,
+    task: Task,
+    mark_sending: Callable[[], Awaitable[bool]],
+) -> dict[str, MediaEvaluationRecord]:
+    caps = target.capabilities
+    if "score" not in caps.question_kinds or not caps.image_input or not snapshot.items:
+        return {}
+    views: list[tuple[str, DecisionMediaSlot]] = []
+    for entry, path in snapshot.items:
+        data = await asyncio.to_thread(jpeg, path, 768)
+        views.append((entry.slot, DecisionMediaSlot(f"view_{entry.slot}", "image", data, "image/jpeg")))
+    anchor_slot = (
+        DecisionMediaSlot("anchor", "image", snapshot.anchor[2], "image/jpeg") if snapshot.anchor is not None else None
+    )
+    resolution = "medium" if "medium" in caps.resolutions else None
+    request = asset_view_pack_request(
+        views,
+        anchor_slot,
+        description=snapshot.description,
+        aspect_ratio=snapshot.aspect_ratio,
+        resolution=resolution,
+    )
+    if not await mark_sending():
+        return {}
+    async with asyncio.timeout(120):
+        response = await service.decide(
+            request,
+            project_name=task.project_name,
+            user_id=task.user_id,
+            segment_id=task.resource_id,
+            evaluation_task_id=task.task_id,
+            expected_target=target,
+        )
+    if response is None or response.blocked_reason:
+        return {}
+    return asset_view_pack_records(
+        response,
+        [entry.slot for entry, _ in snapshot.items],
+        model=target.pair_key,
+        references_attached=1 if anchor_slot is not None else 0,
     )
 
 

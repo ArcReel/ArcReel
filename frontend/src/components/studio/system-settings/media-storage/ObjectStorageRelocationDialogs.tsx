@@ -37,6 +37,7 @@ const holderKeys = new Map([
   ["project_media_locator", "object_storage_holder_media"],
   ["deleted_project_media_locator", "object_storage_holder_deleted_media"],
   ["global_asset", "object_storage_holder_asset"],
+  ["global_view", "object_storage_holder_asset"],
   ["global_derivative", "object_storage_holder_derivative"],
   ["project_trash_version", "object_storage_holder_trash"],
   ["project_trash_snapshot", "object_storage_holder_trash"],

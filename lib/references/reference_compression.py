@@ -29,6 +29,8 @@ logger = logging.getLogger(__name__)
 DEFAULT_TOTAL_MAX_BYTES = 8 * 1024 * 1024
 DEFAULT_SINGLE_MAX_BYTES = 4 * 1024 * 1024
 
+GEMINI_INLINE_LIMITS = (16 * 1024 * 1024, 6 * 1024 * 1024)
+
 _LADDER: tuple[tuple[int, int], ...] = (
     (2048, 92),
     (1536, 90),

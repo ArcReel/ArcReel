@@ -29,15 +29,15 @@ def _asset_prompt(asset_type: str, name: str, description: str, style: str = "",
                 [
                     f"角色「{name}」的资产图。",
                     description,
-                    "横版 16:9 三视图，纯白背景：正面 / 正侧（90° 侧视图）/ 背面水平排列。",
-                    "三个面板中角色的面部与头部特征、毛发或发型、服装、体型、配饰及已设定的外观特征完全一致，不凭空增补未设定的细节。",
+                    "竖版 3:4 高清正面全身像，角色自然站立，头顶到脚底完整入画，单人居中，纯白摄影棚背景。",
+                    "清晰呈现面部特征、毛发或发型、服装细节、身体比例与配饰，忠实于设定，不添加文字或分格。",
                 ]
             )
         case "character_derivative":
             parts.extend(
                 [
                     description,
-                    "保持原图的三视图版式（正面 / 正侧 / 背面水平排列）、构图、比例、取景与纯白背景不变；除上述变化外，角色的面部与头部特征、毛发或发型、体型及原图和设定中已有的其余外观特征一律保持一致，不凭空增补未设定的细节。",
+                    "只按描述改变服装或外观，保持原图的版式、构图、姿势、比例、取景与背景不变；除上述变化外，角色的面部与头部特征、毛发或发型、体型及原图和设定中已有的其余外观特征一律保持一致，不凭空增补未设定的细节。",
                 ]
             )
         case "scene_derivative":
@@ -82,8 +82,30 @@ def _asset_prompt(asset_type: str, name: str, description: str, style: str = "",
 
 
 def build_character_prompt(name: str, description: str, style: str = "", style_description: str = "") -> str:
-    """角色资产图（三视图 16:9）。"""
+    """角色正面全身设定图。"""
     return _asset_prompt("character", name, description, style, style_description)
+
+
+_CHARACTER_ANGLES = {
+    "closeup": "正脸特写，取景包含头部与双肩，五官清晰",
+    "side": "90° 正侧面全身像，头脚完整入画",
+    "back": "正背面全身像，背对镜头，头脚完整入画",
+}
+_VIEW_CONSISTENCY = "严格保持参考图中的面部、发型、服装、配饰与身体比例一致。纯白背景，无文字、标签或水印。"
+
+
+def build_asset_view_prompt(asset_type: str, view_slot: str, name: str, description: str) -> str:
+    if asset_type != "character" or view_slot not in _CHARACTER_ANGLES:
+        raise ValueError(f"Unsupported view: {asset_type}/{view_slot}")
+    return f"角色「{name}」{description}。竖版 3:4 单张{_CHARACTER_ANGLES[view_slot]}。{_VIEW_CONSISTENCY}"
+
+
+def build_character_view_pack_prompt(name: str, description: str) -> str:
+    return (
+        f"角色「{name}」{description}。竖版 3:4，4K，2×2 等分四格，每格 3:4，仅用细白色实线分隔。"
+        f"左上：与参考图一致的正面全身像。右上：{_CHARACTER_ANGLES['closeup']}。"
+        f"左下：{_CHARACTER_ANGLES['side']}。右下：{_CHARACTER_ANGLES['back']}。{_VIEW_CONSISTENCY}"
+    )
 
 
 def build_character_derivative_prompt(description: str) -> str:

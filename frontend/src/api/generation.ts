@@ -11,6 +11,7 @@ import type {
   GenerationSubmission,
   BatchProgress,
 } from "@/types";
+import type { ReferenceViews } from "@/types/assets/asset-sheet";
 import type { GridGeneration } from "@/types/generation/grid";
 import type { TaskListFilters, VideoCapabilitiesQuery } from "./types";
 import i18n from "@/i18n";
@@ -126,7 +127,7 @@ export const generationApi = {
   async editImage(
     projectName: string,
     params: {
-      resourceType: "character" | "scene" | "prop" | "product" | "storyboard" | "character_derivative" | "scene_derivative";
+      resourceType: "character" | "scene" | "prop" | "product" | "storyboard" | "character_derivative" | "scene_derivative" | "character_view";
       resourceId: string;
       instruction: string;
       scriptFile?: string | null;
@@ -332,11 +333,11 @@ export const generationApi = {
     episode: number,
     unitId: string,
     prompt: string,
-    options?: { signal?: AbortSignal },
+    options?: { signal?: AbortSignal; reference_views?: ReferenceViews | null },
   ): Promise<ReferenceUnitPromptPreview> {
     return apiTransport.request(
       `/projects/${encodeURIComponent(projectName)}/reference-videos/episodes/${episode}/units/${encodeURIComponent(unitId)}/prompt-preview`,
-      { method: "POST", body: JSON.stringify({ prompt }), signal: options?.signal },
+      { method: "POST", body: JSON.stringify({ prompt, reference_views: options?.reference_views }), signal: options?.signal },
     );
   },
 };

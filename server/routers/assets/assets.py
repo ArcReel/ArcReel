@@ -78,7 +78,9 @@ async def _serialize_one(repo: AssetRepository, asset) -> dict:
             project_titles, get_project_manager(), [asset.source_project], fallback_to_name=True
         )
         title = titles.get(asset.source_project)
-    return serialize_global_asset(asset, derivatives, include_source_title=True, source_project_title=title)
+    return serialize_global_asset(
+        asset, derivatives, await repo.list_views(asset.id), include_source_title=True, source_project_title=title
+    )
 
 
 async def _read_upload(file: UploadFile, _t: Translator) -> tuple[bytes, str]:
@@ -256,6 +258,7 @@ async def delete_asset(asset_id: str):
         if a:
             derivatives = await repo.list_derivatives(asset_id)
             stored_files = [d.image_path for d in derivatives if d.image_path]
+            stored_files.extend(v.image_path for v in await repo.list_views(asset_id))
             stored_files.extend(path for path in (a.image_path, a.audio_path) if path)
             holder = asset_library_holder(asset_id)
             await delete_holder_links(s, project_name=library_holder(asset_id))

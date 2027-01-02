@@ -306,7 +306,7 @@ class TestExecuteImageEditTask:
                 description=instruction,
                 style="",
                 style_description="",
-                aspect_ratio="16:9",
+                aspect_ratio="3:4" if resource_type == "character" else "16:9",
                 references=(reference,),
             )
         )

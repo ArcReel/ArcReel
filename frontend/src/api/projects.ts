@@ -106,6 +106,7 @@ function parseSessionActivity(
 
 function versionsResourcePath(projectName: string, resourceType: string, resourceId: string): string {
   const base = `/projects/${encodeURIComponent(projectName)}/versions`;
+  if (resourceType === "character_views") return `${base}/character_views/${resourceId.split("/").map(encodeURIComponent).join("/")}`;
   if (resourceType === CHARACTER_DERIVATIVE_RESOURCE_TYPE || resourceType === SCENE_DERIVATIVE_RESOURCE_TYPE) {
     const type = resourceType === SCENE_DERIVATIVE_RESOURCE_TYPE ? "scene" : "character";
     const [owner = "", derivative = ""] = resourceId.split("/");

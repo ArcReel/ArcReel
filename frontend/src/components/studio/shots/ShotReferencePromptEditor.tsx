@@ -2,6 +2,9 @@ import { useMemo, useState } from "react";
 import { AlertTriangle, ImageOff, Mic } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
+import { CharacterViewPicker } from "./CharacterViewPicker";
+import { selectedViews, useViewSources, type ViewSource } from "./shot-views";
+import type { ReferenceViews } from "@/types/assets/asset-sheet";
 import { buildMentionCandidates } from "./ShotMentionPicker";
 import { RichPromptEditor } from "./RichPromptEditor";
 import { ASSET_COLORS, assetColor } from "@/utils/asset-colors";
@@ -32,6 +35,8 @@ export interface ShotReferencePromptEditorProps {
   episode: number;
   value: string;
   onChange: (next: string) => void;
+  referenceViews?: ReferenceViews | null;
+  onReferenceViewsChange?: (next: ReferenceViews | null) => void;
   beforePreview?: () => Promise<boolean>;
   dirty?: boolean;
   saving?: boolean;
@@ -95,6 +100,7 @@ interface DerivedReferenceItem {
   displayName: string;
   kind: AssetKind | "unknown";
   imagePath: string | null;
+  source?: ViewSource;
 }
 
 type ReferenceItemVariant = "ready" | "missing" | "unknown";
@@ -136,7 +142,9 @@ function CurrentReferenceListItem({
   item,
   projectName,
   fingerprint,
+  picker,
 }: {
+  picker?: React.ReactNode;
   item: DerivedReferenceItem;
   projectName: string;
   fingerprint: number | null;
@@ -208,6 +216,7 @@ function CurrentReferenceListItem({
           <span className={cn("shrink-0 text-[11px] font-medium", styles.statusClass)}>{t(styles.statusKey)}</span>
         )}
       </div>
+      {picker}
     </li>
   );
 }
@@ -216,7 +225,10 @@ function CurrentReferencesStrip({
   items,
   offscreenSpeakers,
   projectName,
-}: {
+  referenceViews,
+  onReferenceViewsChange,
+  disabled,
+}: Pick<ShotReferencePromptEditorProps, "referenceViews" | "onReferenceViewsChange" | "disabled"> & {
   items: DerivedReferenceItem[];
   offscreenSpeakers: string[];
   projectName: string;
@@ -258,6 +270,8 @@ function CurrentReferencesStrip({
             <CurrentReferenceListItem
               key={JSON.stringify([item.name, item.index])}
               item={item}
+              picker={item.source && onReferenceViewsChange && <CharacterViewPicker name={item.name} source={item.source}
+                selection={referenceViews} onChange={onReferenceViewsChange} disabled={disabled} />}
               projectName={projectName}
               fingerprint={item.imagePath ? (fingerprints[item.imagePath] ?? null) : null}
             />
@@ -276,6 +290,8 @@ export function ShotReferencePromptEditor({
   value,
   onChange,
   beforePreview,
+  referenceViews,
+  onReferenceViewsChange,
   dirty,
   saving,
   disabled = false,
@@ -321,6 +337,7 @@ export function ShotReferencePromptEditor({
     [lookup, mentionedNames],
   );
 
+  const sources = useViewSources(projectName, project?.characters);
   const currentReferences: DerivedReferenceItem[] = useMemo(() => {
     const items: DerivedReferenceItem[] = [];
     for (const name of mentionedNames) {
@@ -329,13 +346,16 @@ export function ShotReferencePromptEditor({
         kind === "unknown"
           ? undefined
           : candidates[kind].find((item) => normalizeAssetName(item.name) === name);
-      const paths = candidate?.originals?.length ? candidate.originals : [candidate?.imagePath ?? null];
-      for (const imagePath of paths) {
-        items.push({ index: items.length + 1, name, displayName: formatReferenceName(name), kind, imagePath });
-      }
+      const source = kind === "character" ? sources.get(name) : undefined;
+      const paths = source ? selectedViews(name, source, referenceViews).map(({ path }) => path)
+        : candidate?.originals?.length ? candidate.originals : [candidate?.imagePath ?? null];
+      paths.forEach((imagePath, index) => {
+        items.push({ index: items.length + 1, name, displayName: formatReferenceName(name), kind, imagePath,
+          source: index === 0 ? source : undefined });
+      });
     }
     return items;
-  }, [mentionedNames, candidates, lookup]);
+  }, [mentionedNames, candidates, lookup, referenceViews, sources]);
 
   return (
     <div className="flex flex-1 flex-col">
@@ -344,10 +364,10 @@ export function ShotReferencePromptEditor({
         <div className="flex items-center gap-2">
           <PromptPreview
             title={t("reference_prompt_preview_title")}
-            beforeOpen={beforePreview}
+            beforeOpen={dirty ? beforePreview : undefined}
             saveFirst={dirty}
             disabled={saving}
-            load={(signal) => API.previewReferenceUnitPrompt(projectName, episode, unit.unit_id, currentText, { signal })}
+            load={(signal) => API.previewReferenceUnitPrompt(projectName, episode, unit.unit_id, currentText, { signal, reference_views: referenceViews })}
             renderExtra={(result) =>
               result.text ? (
                 <PromptPreviewReferences projectName={projectName} references={result.references} />
@@ -372,6 +392,9 @@ export function ShotReferencePromptEditor({
 
       <CurrentReferencesStrip
         items={currentReferences}
+        referenceViews={referenceViews}
+        onReferenceViewsChange={onReferenceViewsChange}
+        disabled={disabled || saving}
         offscreenSpeakers={offscreenSpeakers}
         projectName={projectName}
       />

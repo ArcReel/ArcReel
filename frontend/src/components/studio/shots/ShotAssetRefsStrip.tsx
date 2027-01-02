@@ -12,6 +12,8 @@ import { episodeDisplayName, episodePosition } from "@/utils/episode-display";
 import { characterReferenceForms, sceneReferenceForms, normalizeAssetName } from "@/utils/reference-mentions";
 import { useStudio, useStudioProject } from "../studio-context";
 import { shotAssetFields, type Kind, type Shot } from "../script/content";
+import { CharacterViewPicker } from "./CharacterViewPicker";
+import { selectedViews, setViews, useViewSources, type ViewSource } from "./shot-views";
 import { NamesInput } from "../script/ShotForm";
 import { MaterialPickerDialog } from "../materials/MaterialPickerDialog";
 import { useShotRead } from "./episode-shots";
@@ -52,9 +54,10 @@ export function ShotAssetRefsStrip({ id, kind, value, patch, disabled, extra, se
     patch({ shot_reference: { episode, shot_id } });
     setPicker(null);
   };
+  const sources = useViewSources(location.project, project?.characters);
   const groups = shotAssetFields(kind).map(({ key, label, type }) => {
-    const options = type === "character" ? characterReferenceForms(project?.characters).map((form) => ({
-      name: form.name, path: form.asset.character_sheet,
+    const options: { name: string; path?: string; source?: ViewSource }[] = type === "character" ? characterReferenceForms(project?.characters).map((form) => ({
+      name: form.name, path: form.asset.character_sheet, source: sources.get(normalizeAssetName(form.name)),
     })) : type === "scene" ? sceneReferenceForms(project?.scenes).map((form) => ({
       name: form.name, path: form.asset.scene_sheet,
     }))
@@ -62,6 +65,16 @@ export function ShotAssetRefsStrip({ id, kind, value, patch, disabled, extra, se
       : Object.entries(project?.products ?? {}).map(([name, row]) => ({ name, path: row.product_sheet }));
     return { key, label, type, options, names: (value[key] as string[] | undefined) ?? [] } as const;
   });
+  const updateNames = (key: string, type: string, names: string[], next: string[]) => {
+    let selection = value.reference_views;
+    if (type === "character" && selection) {
+      const kept = new Set(next.map(normalizeAssetName));
+      for (const name of names) {
+        if (!kept.has(normalizeAssetName(name))) selection = setViews(selection, name, ["front"]);
+      }
+    }
+    patch({ [key]: next, ...(selection !== value.reference_views && { reference_views: selection }) });
+  };
   const results = groups.map(({ options, ...group }) => ({
     ...group, options: options.filter(({ name }) => name.toLowerCase().includes(query.toLowerCase())),
   })).filter(({ options }) => options.length);
@@ -98,12 +111,12 @@ export function ShotAssetRefsStrip({ id, kind, value, patch, disabled, extra, se
             <Input value={query} onChange={(e) => setQuery(e.target.value)} aria-label={t("shots_find_asset")} placeholder={t("shots_find_asset")} className="h-8 text-xs" />
             <div className="max-h-60 overflow-y-auto overscroll-contain">
               {!results.length && <p className="p-2 text-xs text-muted-foreground">{t("mat_empty")}</p>}
-              {results.map(({ key, label, names, options }) => <div key={key} className="mb-1">
+              {results.map(({ key, label, names, options, type }) => <div key={key} className="mb-1">
                 <p className="px-2 py-1 text-[11px] font-medium text-muted-foreground">{t(label)}</p>
                 {options.map(({ name, path }) => {
                   const selected = names.some((n) => normalizeAssetName(n) === normalizeAssetName(name));
                   return <Button key={name} variant="ghost" size="sm" aria-pressed={selected} className="w-full justify-start text-xs" disabled={disabled}
-                    onClick={() => patch({ [key]: selected ? names.filter((n) => normalizeAssetName(n) !== normalizeAssetName(name)) : [...names, name] })}>
+                    onClick={() => updateNames(key, type, names, selected ? names.filter((n) => normalizeAssetName(n) !== normalizeAssetName(name)) : [...names, name])}>
                     {path && <img alt="" className="size-5 rounded-md object-cover" src={API.getFileUrl(location.project, path, fingerprint(path), { width: 160 })} />}
                     <span className="truncate">{name}</span>{selected && <Check className="ml-auto size-3.5 text-primary" />}
                   </Button>;
@@ -115,13 +128,18 @@ export function ShotAssetRefsStrip({ id, kind, value, patch, disabled, extra, se
       <div className="flex flex-wrap items-center gap-1.5 empty:hidden">
         {groups.map(({ key, names, type, options }) => names.map((name) => {
           const asset = options.find((option) => normalizeAssetName(name) === normalizeAssetName(option.name));
-          return <button key={key + name} type="button"
-            className={`${chip} pr-2.5 transition-colors hover:border-border hover:bg-accent`}
-            onClick={() => openFocus({ kind: "asset", asset_type: type, asset_id: asset?.name ?? name })}>
-            {asset?.path ? <img alt="" className={thumbnail} src={API.getFileUrl(location.project, asset.path, fingerprint(asset.path), { width: 160 })} /> : warningDot}
-            <span className="truncate font-medium text-foreground">{name}</span>
-            {!asset?.path && <span className="shrink-0 text-[11px] text-warn">{t("shots_missing_sheet")}</span>}
-          </button>;
+          const source = asset?.source;
+          const path = source ? selectedViews(name, source, value.reference_views)[0]?.path : asset?.path;
+          return <div key={key + name} className={`${chip} pr-0.5 hover:border-border`}>
+            <button type="button" className="inline-flex h-full min-w-0 items-center gap-1.5 rounded-full pr-1.5 hover:bg-accent"
+              onClick={() => openFocus({ kind: "asset", asset_type: type, asset_id: asset?.name ?? name })}>
+              {path ? <img alt="" className={thumbnail} src={API.getFileUrl(location.project, path, fingerprint(path), { width: 160 })} /> : warningDot}
+              <span className="truncate font-medium text-foreground">{name}</span>
+              {!asset?.path && <span className="shrink-0 text-[11px] text-warn">{t("shots_missing_sheet")}</span>}
+            </button>
+            {source && <CharacterViewPicker name={name} source={source} selection={value.reference_views} disabled={disabled}
+              onChange={(reference_views) => patch({ reference_views })} />}
+          </div>;
         }))}
         {reference && <>
           <span className={`${chip} pr-0.5 hover:border-border`}>
@@ -152,8 +170,8 @@ export function ShotAssetRefsStrip({ id, kind, value, patch, disabled, extra, se
         if (!items.every((item): item is MaterialRecord => "id" in item)) throw new Error(t("mat_invalid"));
         setExtra([...new Map([...extra, ...items].map((item) => [item.id, item])).values()]);
       }} />}
-    {raw && groups.map(({ key, label, names }) => <label key={key} className="grid gap-1 text-xs">
-      {t(label)}<NamesInput names={names} placeholder={t("script_names")} onChange={(next) => patch({ [key]: next })} />
+    {raw && groups.map(({ key, label, names, type }) => <label key={key} className="grid gap-1 text-xs">
+      {t(label)}<NamesInput names={names} placeholder={t("script_names")} onChange={(next) => updateNames(key, type, names, next)} />
     </label>)}
   </section>;
 }

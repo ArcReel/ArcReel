@@ -25,6 +25,7 @@ import { AssetImageDialog } from "./dialogs/AssetImageDialog";
 import { ImageEditDialog } from "./dialogs/ImageEditDialog";
 import { useAssetDialog } from "./dialogs/useAssetDialog";
 import { AssetDerivativeContext } from "./AssetDerivativeContext";
+import { AssetViewsStrip } from "./AssetViewsStrip";
 import { AssetVersions } from "./AssetVersions";
 import { GalleryStatusMarker } from "./GalleryStatusMarker";
 import { GenerateButton } from "./GenerateButton";
@@ -233,6 +234,9 @@ export function AssetSheetEditor({
       <AssetImageDialog src={viewing ? imageUrl : null} title={resourceId} alt={imageAlt} onClose={() => setViewing(false)} />
       {dialog === "edit" && <ImageEditDialog {...control} projectName={projectName}
         resourceType={task} resourceId={resourceId} hasImage={!!imageUrl} busy={imageBusy} />}
+      {assetType === "character" && <AssetViewsStrip key={resourceId} projectName={projectName} name={name}
+        derivative={derivative?.name} hasPrimary={!!path && row?.status !== "blocked"} busy={locked}
+        views={"views" in target ? target.views : undefined} statuses={row?.views} evaluations={evaluations} />}
       {staleConfirm.dialog}
     </section>
   );

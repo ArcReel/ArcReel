@@ -1,3 +1,4 @@
+import type { ReferenceViews } from "@/types/assets/asset-sheet";
 import {
   formatSayTag,
   hasSpokenText,
@@ -14,6 +15,7 @@ import type { AssetSheetType, EpisodeScript, ProjectData } from "@/types";
 
 export type Kind = "segments" | "scenes" | "shots" | "video_units";
 export type Shot = Record<string, unknown> & {
+  reference_views?: ReferenceViews | null;
   duration_seconds?: number | null;
   voiceover?: string;
   shot_reference?: ShotReference | null;

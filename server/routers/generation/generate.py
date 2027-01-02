@@ -983,6 +983,8 @@ async def edit_image(
         except KeyError as exc:
             if is_storyboard:
                 raise NotFoundError("segment_not_found", id=req.resource_id) from exc
+            if req.resource_type == "character_view":
+                raise NotFoundError("asset_not_found", name=req.resource_id) from exc
             if req.resource_type in DERIVATIVE_TASK_TYPES:
                 raise NotFoundError("asset_derivative_not_found", name=req.resource_id) from exc
             raise NotFoundError(_ASSET_GENERATE_I18N[req.resource_type]["not_found"], name=req.resource_id) from exc

@@ -8,6 +8,8 @@ from typing import Annotated, Any, ClassVar, Literal
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
+from lib.references.subject_references import ReferenceViews
+
 _STRICT_CONFIG = ConfigDict(extra="forbid")
 
 
@@ -115,6 +117,7 @@ class NarrationSegment(BaseModel):
     video_resolution: SkipJsonSchema[str | None] = None
     shot_reference: SkipJsonSchema[ShotReference | None] = Field(default=None, exclude_if=lambda value: value is None)
     extra_reference_materials: SkipJsonSchema[list[str] | None] = None
+    reference_views: ReferenceViews | None = Field(default=None, exclude_if=lambda value: not value)
     image_prompt: PromptText | PendingPrompt = Field(default=None, description="分镜图生成提示词")
     video_prompt: PromptText | PendingPrompt = Field(default=None, description="视频生成提示词")
     note: SkipJsonSchema[str | None] = Field(default=None, description="用户备注（不参与生成）")
@@ -187,6 +190,7 @@ class DramaScene(BaseModel):
     video_resolution: SkipJsonSchema[str | None] = None
     shot_reference: SkipJsonSchema[ShotReference | None] = Field(default=None, exclude_if=lambda value: value is None)
     extra_reference_materials: SkipJsonSchema[list[str] | None] = None
+    reference_views: ReferenceViews | None = Field(default=None, exclude_if=lambda value: not value)
     image_prompt: PromptText | PendingPrompt = Field(default=None, description="分镜图生成提示词")
     video_prompt: PromptText | PendingPrompt = Field(default=None, description="视频生成提示词")
     voiceover: str = Field(default="", description="后期叙述者旁白文案，不进入视频生成提示词")
@@ -254,6 +258,7 @@ class AdShot(BaseModel):
     video_resolution: SkipJsonSchema[str | None] = None
     shot_reference: SkipJsonSchema[ShotReference | None] = Field(default=None, exclude_if=lambda value: value is None)
     extra_reference_materials: SkipJsonSchema[list[str] | None] = None
+    reference_views: ReferenceViews | None = Field(default=None, exclude_if=lambda value: not value)
     image_prompt: PromptText | PendingPrompt = Field(description="分镜图生成提示词")
     video_prompt: PromptText | PendingPrompt = Field(description="视频生成提示词")
     note: SkipJsonSchema[str | None] = Field(default=None, description="用户备注（不参与生成）")
@@ -351,6 +356,11 @@ class ResolvedReferenceAsset:
     path: Path
     reference: ReferenceResource
     kind: str = "asset"
+    fallback_path: Path | None = None
+
+    @property
+    def view_slot(self) -> str:
+        return self.kind.removeprefix("view:") if self.kind.startswith("view:") else "front"
 
 
 class ReferenceVideoUnit(BaseModel):
@@ -360,6 +370,7 @@ class ReferenceVideoUnit(BaseModel):
     image_resolution: SkipJsonSchema[str | None] = None
     video_resolution: SkipJsonSchema[str | None] = None
     extra_reference_materials: SkipJsonSchema[list[str] | None] = None
+    reference_views: ReferenceViews | None = Field(default=None, exclude_if=lambda value: not value)
     unit_id: str = Field(description="格式 E{集}U{序号}")
     text: str = Field(
         description='单元画面与角色现场台词正文，出镜引用写 @[名称]，角色现场台词写 <say who="角色">台词</say>'

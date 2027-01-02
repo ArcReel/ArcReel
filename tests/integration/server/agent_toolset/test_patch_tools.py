@@ -764,3 +764,19 @@ async def test_shot_references_are_explicit_and_checked_atomically(ctx):
     assert _load(ctx)["segments"][1]["shot_reference"] == other
     await change("E1S02", None)
     assert _load(ctx)["segments"][1].get("shot_reference") is None
+
+
+@pytest.mark.parametrize(
+    ("fixture", "kind", "item_id"), [("ctx", "segments", "E1S01"), ("ref_ctx", "video_units", "E1U1")]
+)
+async def test_patch_character_views_marks_only_the_edited_shot(request, fixture, kind, item_id):
+    context = request.getfixturevalue(fixture)
+    for selection in ({"角色A": ["side", "front"]}, {"角色A": ["back"]}, None):
+        outcome = await _patch(context, _updates({item_id: {"reference_views": selection}}))
+        assert outcome.value, outcome
+        assert outcome.value.success, outcome
+        assert outcome.value.regeneration_required_ids == (item_id,)
+        assert _load(context)[kind][0].get("reference_views") == selection
+    rejected = await _patch(context, _updates({item_id: {"reference_views": {"角色A": ["front", "side", "back"]}}}))
+    assert not rejected.value or not rejected.value.success
+    assert not _load(context)[kind][0].get("reference_views")

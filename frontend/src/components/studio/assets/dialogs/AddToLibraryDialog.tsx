@@ -32,6 +32,7 @@ export interface LibraryImportPreview {
   hasReferenceAudio?: boolean;
   sheetPath?: string | null;
   derivativeCount?: number;
+  viewCount?: number;
 }
 
 interface Props {
@@ -228,6 +229,10 @@ function AddToLibraryForm({
                 </dd>
               </div>
             )}
+            {!!preview.viewCount && <div>
+              <dt className="text-xs text-muted-foreground">{t("views_title")}</dt>
+              <dd>{t("views_count", { n: preview.viewCount })}</dd>
+            </div>}
             {supportsDerivatives(resourceType) && (
               <div className="flex flex-col gap-1">
                 <dt className="text-xs font-medium text-muted-foreground">{t(`${DERIVATIVE_CONFIG[resourceType].prefix}derivatives`)}</dt>

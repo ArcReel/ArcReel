@@ -13,7 +13,7 @@ from lib.material.project_media import get_unversioned_media_locator, list_proje
 from lib.material.storage import CONTENT_DIGEST, STORAGE, ObjectLocator
 from lib.material.work_files import ensure_work_file, hold_work_file
 from lib.project.asset_derivatives import DERIVATIVE_RESOURCE_TYPES
-from lib.project.resource_paths import resource_of_path, resource_relative_path
+from lib.project.resource_paths import resource_id_segments, resource_of_path, resource_relative_path
 
 _CATEGORIES = {
     "characters": "asset_sheet",
@@ -21,6 +21,7 @@ _CATEGORIES = {
     "props": "asset_sheet",
     "products": "asset_sheet",
     **dict.fromkeys(sorted(DERIVATIVE_RESOURCE_TYPES), "asset_sheet"),
+    "character_views": "asset_sheet",
     "storyboards": "storyboard",
     "end_frames": "end_frame",
     "videos": "shot_video",
@@ -100,7 +101,7 @@ def list_project_sources(
         elif resource := resource_of_path(entry.path):
             add(*resource, None, entry.path, True)
     for kind in _CATEGORIES:
-        pattern = resource_relative_path(kind, "*/*" if kind in DERIVATIVE_RESOURCE_TYPES else "*")
+        pattern = resource_relative_path(kind, "/".join(["*"] * resource_id_segments(kind)))
         for file in sorted(project_dir.glob(pattern)):
             rel = file.relative_to(project_dir).as_posix()
             if rel not in seen and file.is_file() and not file.is_symlink() and (resource := resource_of_path(rel)):

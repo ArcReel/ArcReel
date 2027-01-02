@@ -105,6 +105,7 @@ from server.routers.agent import agent_cli, agent_config, agent_memory, assistan
 from server.routers.assets import (
     asset_library,
     asset_sheets,
+    asset_views,
     assets,
     characters,
     derivative_uploads,
@@ -662,6 +663,12 @@ app.include_router(
 )
 app.include_router(
     asset_sheets.router,
+    prefix="/api/v1",
+    dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
+    tags=["资产图"],
+)
+app.include_router(
+    asset_views.router,
     prefix="/api/v1",
     dependencies=[Depends(get_current_user), Depends(require_project_migration_ok)],
     tags=["资产图"],

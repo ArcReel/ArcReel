@@ -1,3 +1,4 @@
+import type { ViewOwner, ViewSlot } from "@/types/assets/asset-sheet";
 import { API } from "@/api";
 import type { VoiceSampleSelection } from "@/api/generation";
 import i18n from "@/i18n";
@@ -88,6 +89,15 @@ export async function enqueueCharacterVoiceSample(
   );
   notifyEnqueued(res.deduped, i18n.t("dashboard:voice_sample_task_submitted_toast", { name }));
   return { taskIds: [res.task_id], deduped: res.deduped };
+}
+
+export async function enqueueAssetViews(owner: ViewOwner, slots: ViewSlot[], resourceId: string, slot?: ViewSlot) {
+  const store = useTasksStore.getState();
+  await submitSingle(
+    store.beginOptimisticActive(owner.projectName, slot ? "character_view" : "character_view_pack", resourceId),
+    () => API.generateAssetViews(owner, slots, slot),
+  );
+  void store.refreshTasks();
 }
 
 export async function enqueueImageEdit(

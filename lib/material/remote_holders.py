@@ -32,7 +32,7 @@ from lib.artifacts.formal_write import project_metadata_lock
 from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.artifacts.version_manager import UnmanagedSnapshotPathError, VersionManager
 from lib.db.engine import AsyncSessionFactory
-from lib.db.models.asset import Asset, AssetDerivative
+from lib.db.models.asset import Asset, AssetDerivative, AssetView
 from lib.db.models.material import GlobalMaterial
 from lib.db.models.object_storage import FormalObject, FormalObjectRef
 from lib.infra.api_errors import ConflictError
@@ -56,6 +56,7 @@ from lib.project.asset_derivatives import (
     derivative_resource_type,
 )
 from lib.project.asset_types import ASSET_SPECS, asset_name_namespace_key
+from lib.project.asset_views import VIEW_RESOURCE_TYPES, AssetViewTarget
 from lib.project.project_migration_failure import assert_project_dir_schema_compatible
 from lib.project.project_schema import project_dir_has_supported_schema
 from lib.script.item_ids import item_id_number
@@ -77,6 +78,7 @@ HolderKind = Literal[
     "global_material",
     "global_asset",
     "global_derivative",
+    "global_view",
 ]
 
 
@@ -289,6 +291,8 @@ def _snapshot_owns_resource(
         return True
     obj = record.object
     kind = str(obj.get("kind") or "")
+    if kind in {"asset", "asset_derivative"} and resource_type in VIEW_RESOURCE_TYPES:
+        resource_type, resource_id = AssetViewTarget.from_resource(resource_type, resource_id).primary_resource
     if kind == "asset":
         asset_type = str(obj.get("asset_type") or "")
         name = str(obj.get("name") or "")
@@ -1175,7 +1179,7 @@ class GlobalAssetLibraryHolder:
                     )
                 )
             )
-            for model in (Asset, AssetDerivative):
+            for model in (Asset, AssetDerivative, AssetView):
                 rows = await session.scalars(select(model).where(model.image_digest.in_(missing)))
                 paths.extend(
                     (row.image_digest, row.image_path)
@@ -1221,13 +1225,14 @@ class GlobalAssetLibraryHolder:
                     await session.execute(select(AssetDerivative).where(AssetDerivative.image_storage.is_not(None)))
                 ).scalars()
             )
-            missing_parent_ids = {d.asset_id for d in derivatives if d.asset_id not in asset_names}
+            views = list(await session.scalars(select(AssetView).where(AssetView.image_storage.is_not(None))))
+            missing_parent_ids = {d.asset_id for d in chain(derivatives, views) if d.asset_id not in asset_names}
             if missing_parent_ids:
                 parents = (
                     await session.execute(select(Asset.id, Asset.name).where(Asset.id.in_(missing_parent_ids)))
                 ).all()
                 asset_names.update((pid, pname) for pid, pname in parents)
-            for row in chain(assets, derivatives):
+            for row in chain(assets, derivatives, views):
                 image = GlobalImage.of(row)
                 if (
                     image is None
@@ -1238,6 +1243,11 @@ class GlobalAssetLibraryHolder:
                 assert image.stored is not None
                 if isinstance(row, Asset):
                     asset_id, model, label = row.id, "asset", row.name
+                elif isinstance(row, AssetView):
+                    asset_id, model = row.asset_id, "view"
+                    label = " / ".join(
+                        filter(None, (asset_names.get(asset_id, asset_id), row.derivative_name, row.slot))
+                    )
                 else:
                     asset_id, model = row.asset_id, "derivative"
                     label = f"{asset_names.get(asset_id, asset_id)} / {row.name}"
@@ -1259,11 +1269,13 @@ class GlobalAssetLibraryHolder:
     async def promote_item(self, item: RemoteContentItem, data: bytes) -> PromoteResult:
         asset_id = str(item.metadata["asset_id"])
         row_id = str(item.metadata["row_id"])
-        model: type[Asset] | type[AssetDerivative] | type[GlobalMaterial] = (
+        model: type[Asset] | type[AssetDerivative] | type[AssetView] | type[GlobalMaterial] = (
             GlobalMaterial
             if item.holder_kind == "global_material"
             else Asset
             if item.metadata["model"] == "asset"
+            else AssetView
+            if item.metadata["model"] == "view"
             else AssetDerivative
         )
         target = self._data_root / item.path

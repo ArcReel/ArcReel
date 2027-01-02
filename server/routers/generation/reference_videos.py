@@ -39,6 +39,7 @@ from lib.infra.path_safety import PathTraversalError, safe_join
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import get_project_manager, is_reference_video_project
 from lib.project.resource_paths import resource_relative_path
+from lib.references.subject_references import ReferenceViews
 from lib.script.reference_video.request_projection import (
     ReferenceRequestOptions,
     ReferenceUnitRequestProjection,
@@ -321,6 +322,7 @@ class PatchUnitRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     prompt: str | None = None
+    reference_views: ReferenceViews | None = None
     voiceover: str | None = None
     duration_seconds: int | None = Field(default=None, ge=1)
     video_model: str | None = Field(default=None, min_length=1)
@@ -453,6 +455,7 @@ class UnitPromptPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     prompt: str
+    reference_views: ReferenceViews | None = None
 
 
 @router.post("/episodes/{episode}/units/{unit_id}/prompt-preview")
@@ -467,6 +470,8 @@ async def preview_unit_prompt(
     """按草稿正文投影并渲染，不保存、不入队。"""
     project, script, _sf = await _read_episode_script(project_name, episode, _t)
     unit = {**_find_unit(script, unit_id, _t), "text": req.prompt}
+    if "reference_views" in req.model_fields_set:
+        unit["reference_views"] = req.reference_views
     project_path = await _project_path(project_name)
     effective = resolve_target_settings(project, unit)
     projection = await project_reference_unit_request(

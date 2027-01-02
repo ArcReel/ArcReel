@@ -48,6 +48,7 @@ from lib.project.asset_derivatives import (
     derivative_table,
 )
 from lib.project.asset_types import ASSET_SPECS, asset_name_comparison_key, build_asset_entry
+from lib.project.asset_views import VIEW_RESOURCE_TYPES, VIEWS_FIELD, view_targets
 from lib.project.data_validator import DataValidator
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_failure import migration_failure_details
@@ -264,6 +265,26 @@ class ProjectArchiveImportRepairer:
                     versions_payload=versions_payload,
                 ):
                     project_changed = True
+                if spec.view_slots:
+                    for look, row in [(None, entry), *derivative_table(entry).items()]:
+                        views = row.get(VIEWS_FIELD) if isinstance(row, dict) else None
+                        if not isinstance(views, dict):
+                            continue
+                        for target in view_targets(spec.asset_type, name, look):
+                            if target.view_slot in views and self._repair_path_to_canonical(
+                                project_dir,
+                                views,
+                                field_name=target.view_slot,
+                                canonical_rel=target.path,
+                                location=target.path,
+                                diagnostics=diagnostics,
+                                resource_type=target.resource_type,
+                                resource_id=target.resource_id,
+                                versions_payload=versions_payload,
+                            ):
+                                project_changed = True
+                                if not views.get(target.view_slot):
+                                    views.pop(target.view_slot, None)
                 if spec.supports_derivatives:
                     deriv_resource_type = derivative_resource_type(spec.asset_type)
                     for deriv_name, deriv_entry in derivative_table(entry).items():
@@ -1267,7 +1288,7 @@ class ProjectArchiveImportRepairer:
                 sheet = entry.get(spec.sheet_field) if isinstance(entry, dict) else None
                 if isinstance(sheet, str) and sheet:
                     candidates[(spec.bucket_key, str(name))] = sheet
-        for resource_type in ("storyboards", "grids", *sorted(DERIVATIVE_RESOURCE_TYPES)):
+        for resource_type in ("storyboards", "grids", *sorted(DERIVATIVE_RESOURCE_TYPES), *VIEW_RESOURCE_TYPES):
             segments = resource_id_segments(resource_type)
             sample = Path(resource_relative_path(resource_type, "/".join(["x"] * segments)))
             subdir = project_dir / sample.parents[segments - 1]

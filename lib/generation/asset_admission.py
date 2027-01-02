@@ -21,6 +21,7 @@ from lib.project.asset_derivatives import (
     split_derivative_artifact_id,
 )
 from lib.project.asset_types import BUCKET_KEY, normalize_asset_name, resolve_asset_key
+from lib.project.asset_views import VIEW_TASK_TYPES, AssetViewTarget
 from lib.project.project_manager import ProjectManager, get_project_manager
 
 AssetDimension = Literal["image", "derivative_image", "voice", "whole_asset"]
@@ -69,6 +70,11 @@ class AssetTarget:
 
 def asset_task_target(task_type: str, resource_type: str | None, resource_id: str) -> AssetTarget | None:
     kind = resource_type if task_type == "image_edit" else task_type
+    if kind in VIEW_TASK_TYPES:
+        view = AssetViewTarget.from_resource("character_views", resource_id)
+        return AssetTarget(
+            "character", view.owner_key, "derivative_image" if view.derivative_key else "image", view.derivative_key
+        )
     if kind and (asset_type := derivative_asset_type_for_task(kind)):
         owner, derivative = split_derivative_artifact_id(resource_id)
         return AssetTarget(asset_type, owner, "derivative_image", derivative)
@@ -146,7 +152,7 @@ async def require_asset_idle(
     if target.asset_type in DERIVATIVE_ASSET_TYPES:
         kinds.append(derivative_task_type(target.asset_type))
     if target.asset_type == "character":
-        kinds.append("voice_sample")
+        kinds.extend(("voice_sample", *VIEW_TASK_TYPES))
     async for task_id, kind, active, group in _active_asset_tasks(
         session, project_name, kinds, new_task_id=new_task_id
     ):

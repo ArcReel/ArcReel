@@ -46,7 +46,9 @@ from lib.project.asset_derivatives import (
     build_derivative_sheet_basis,
 )
 from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD, AssetSpec, asset_name_comparison_key
+from lib.project.asset_views import VIEWS_FIELD, AssetViewTarget, build_asset_view_basis
 from lib.prompts.prompt_builders import (
+    build_asset_view_prompt,
     build_character_prompt,
     build_derivative_prompt,
     build_product_prompt,
@@ -57,6 +59,12 @@ from lib.prompts.prompt_builders import (
 from lib.prompts.reference_image_numbering import require_reference_image_limit
 from lib.references.reference_admission import SHEET_MISSING_CODE, UNREGISTERED_REFERENCE_CODE
 from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
+from lib.references.subject_references import (
+    PRIMARY_VIEW_SLOT,
+    SubjectReferenceImage,
+    normalize_reference_views,
+    subject_references,
+)
 from lib.script.script_models import ShotReference, get_generated_assets
 from lib.script.shot_references import ShotReferenceError, ShotReferences
 from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items
@@ -70,8 +78,6 @@ ASSET_DESCRIPTION_REQUIRED_CODE = "asset_description_required"
 DERIVATIVE_DESCRIPTION_REQUIRED_CODE = "derivative_description_required"
 
 DERIVATIVE_OWNER_SHEET_MISSING_CODE = "derivative_owner_sheet_missing"
-
-ASSET_SHEET_CANVAS_RATIO = "16:9"
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,7 +204,15 @@ class DerivativeSheetSemantics:
     description: str
 
 
-type GenerationSemantics = StoryboardImageSemantics | AssetSheetSemantics | DerivativeSheetSemantics
+@dataclass(frozen=True, slots=True)
+class AssetViewSemantics:
+    target: AssetViewTarget
+    description: str
+
+
+type GenerationSemantics = (
+    AssetViewSemantics | StoryboardImageSemantics | AssetSheetSemantics | DerivativeSheetSemantics
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,13 +283,18 @@ class ImageGenerationInput[S: GenerationSemantics]:
 
         return _refusal(self.gaps)
 
-    def expected_basis(self) -> ArtifactBasis:
+    def _references_for(self, maximum: int | None) -> tuple[AssembledReference, ...]:
+        if isinstance(self.semantics, DerivativeSheetSemantics) and maximum == 1:
+            return self.references[:1]
+        return self.references
+
+    def expected_basis(self, *, max_reference_images: int | None = None) -> ArtifactBasis:
         """按项目现状投影的期望依据，供目标态规划器判定时效；缺的项记为缺席。"""
 
         return _visual_basis(
             self.semantics,
             self.canvas_ratio,
-            [reference.visual for reference in self.references],
+            [reference.visual for reference in self._references_for(max_reference_images)],
             absent=self.gaps,
         )
 
@@ -283,7 +302,7 @@ class ImageGenerationInput[S: GenerationSemantics]:
         """校验上限后按装配序渲染预览，编号与 :meth:`freeze` 一致。"""
 
         self._require_complete()
-        visuals = [reference.visual for reference in self.references]
+        visuals = [reference.visual for reference in self._references_for(max_reference_images)]
         require_reference_image_limit(visuals, max_reference_images, model=model)
         return RenderedInput(prompt=_render_prompt(self.semantics, visuals))
 
@@ -296,7 +315,7 @@ class ImageGenerationInput[S: GenerationSemantics]:
         return _freeze(
             self.semantics,
             self.canvas_ratio,
-            self.references,
+            self._references_for(max_reference_images),
             max_reference_images=max_reference_images,
             model=model,
             bind_claims=bind_claims,
@@ -316,7 +335,7 @@ class AssetSheetInput(ImageGenerationInput[AssetSheetSemantics]):
 
 
 class DerivativeSheetInput(ImageGenerationInput[DerivativeSheetSemantics]):
-    """一张衍生资产图成立的生成输入：唯一参考图是本体资产图。"""
+    """一张衍生资产图成立的生成输入：主参考图是本体资产图，可选正脸特写。"""
 
 
 def storyboard_image_input(
@@ -462,7 +481,26 @@ def asset_sheet_input(
             style=style,
             style_description=style_description,
         ),
-        canvas_ratio=ASSET_SHEET_CANVAS_RATIO,
+        canvas_ratio=spec.primary_canvas_ratio,
+        references=tuple(assembly.references),
+        gaps=tuple(assembly.gaps),
+    )
+
+
+class AssetViewInput(ImageGenerationInput[AssetViewSemantics]):
+    """An angle conditioned on the selected look's primary sheet."""
+
+
+def asset_view_input(
+    project: Mapping[str, Any], *, target: AssetViewTarget, observation: InputObservation
+) -> AssetViewInput:
+    spec = ASSET_SPECS[target.asset_type]
+    entry = target.entry(project)
+    assembly = _Assembly(observation)
+    assembly.add_owner_sheet(spec, target.subject_id, entry)
+    return AssetViewInput(
+        semantics=AssetViewSemantics(target, _stored_description(entry)),
+        canvas_ratio=spec.primary_canvas_ratio,
         references=tuple(assembly.references),
         gaps=tuple(assembly.gaps),
     )
@@ -478,7 +516,7 @@ def derivative_sheet_input(
 ) -> DerivativeSheetInput:
     """按项目现状为一张衍生资产图备齐生成输入。
 
-    基础造型的设定图是唯一参考图，可用性与分镜图引用的设定图同一判定。
+    基础造型的设定图是主参考图，可用性与分镜图引用的设定图同一判定。
 
     缺口：衍生缺变化描述；本体资产图未声明或不可用。
 
@@ -496,12 +534,14 @@ def derivative_sheet_input(
     if not description:
         assembly.gap(InputGap(DERIVATIVE_DESCRIPTION_REQUIRED_CODE, asset_type, derivative_name))
     assembly.add_owner_sheet(spec, owner_name, owner_asset)
+    if "closeup" in spec.view_slots and assembly.references:
+        assembly.add_closeup(asset_type, owner_name, owner_asset)
 
     return DerivativeSheetInput(
         semantics=DerivativeSheetSemantics(
             asset_type=asset_type, owner=owner_name, derivative=derivative_name, description=description
         ),
-        canvas_ratio=ASSET_SHEET_CANVAS_RATIO,
+        canvas_ratio=spec.primary_canvas_ratio,
         references=tuple(assembly.references),
         gaps=tuple(assembly.gaps),
     )
@@ -597,32 +637,57 @@ class _Assembly:
         scene_field: str,
         prop_field: str,
     ) -> None:
+        views = normalize_reference_views(item.get("reference_views"))
         for asset_type, field in (("character", char_field), ("scene", scene_field), ("prop", prop_field)):
             for name in _reference_names(item, field):
-                self.add_sheet(catalog, asset_type, name)
+                slots = views.get(asset_name_comparison_key(name), []) if asset_type == "character" else ()
+                self.add_sheet(catalog, asset_type, name, slots)
         self.add_composition(item)
 
-    def add_sheet(self, catalog: ReferenceCatalog, asset_type: str, name: str) -> None:
+    def _subject_image(self, key: ArtifactKey, path: str, slot: str) -> SubjectReferenceImage | None:
+        if available := self._available(key, path):
+            observed, _ = available
+            return SubjectReferenceImage(
+                slot,
+                observed.path,
+                observed.artifact_path,
+                key,
+                "sheet" if slot == PRIMARY_VIEW_SLOT else f"view:{slot}",
+                observed.content_digest,
+            )
+        return None
+
+    def add_sheet(self, catalog: ReferenceCatalog, asset_type: str, name: str, slots: Sequence[str] = ()) -> None:
         entry = catalog.lookup(asset_type, name)
         if entry is None:
             self.gap(InputGap(UNREGISTERED_REFERENCE_CODE, asset_type, name))
             return
         name = entry.name
         sheet = _declared_path(entry.asset, entry.spec.sheet_field)
-        available = (
-            self._available(ArtifactKey.asset_sheet(asset_type, entry.name), sheet) if sheet is not None else None
-        )
-        if available is None:
+        if not sheet:
             self.gap(InputGap(SHEET_MISSING_CODE, asset_type, name))
             return
-        observed, claim = available
-        self._append(
-            AssembledReference(
-                visual=_visual(observed, role="asset_sheet", logical_type=asset_type, logical_id=name, kind="sheet"),
-                artifact_path=observed.artifact_path,
-                claim=claim,
+        views = entry.asset.get(VIEWS_FIELD) if isinstance(entry.asset, Mapping) else None
+        group = subject_references(asset_type, name, sheet, views, slots, self._subject_image)
+        if not group.images:
+            self.gap(InputGap(SHEET_MISSING_CODE, asset_type, name))
+        for image in group.images:
+            assert image.artifact_path
+            assert image.artifact_key
+            self._append(
+                AssembledReference(
+                    visual=VisualReference(
+                        path=image.path,
+                        role="asset_sheet",
+                        logical_type=asset_type,
+                        logical_id=name,
+                        kind=image.kind,
+                        content_digest=image.content_digest,
+                    ),
+                    artifact_path=image.artifact_path,
+                    claim=ArtifactInputClaim(key=image.artifact_key, artifact_path=image.artifact_path),
+                )
             )
-        )
 
     def add_product(self, catalog: ReferenceCatalog, name: str) -> None:
         entry = catalog.lookup("product", name)
@@ -699,6 +764,20 @@ class _Assembly:
                 artifact_path=observed.artifact_path,
             )
         )
+
+    def add_closeup(self, asset_type: str, owner: str, entry: Mapping[str, Any]) -> None:
+        path = _declared_path(entry.get(VIEWS_FIELD), "closeup")
+        if path and (available := self._available(ArtifactKey.asset_view(asset_type, owner, "closeup"), path)):
+            observed, claim = available
+            self._append(
+                AssembledReference(
+                    visual=_visual(
+                        observed, role="face_anchor", logical_type=asset_type, logical_id=owner, kind="closeup"
+                    ),
+                    artifact_path=observed.artifact_path,
+                    claim=claim,
+                )
+            )
 
     def add_owner_sheet(self, spec: AssetSpec, owner: str, asset: Mapping[str, Any]) -> None:
         """衍生资产图的来源：本体资产图未声明或不可用即缺口。"""
@@ -801,9 +880,13 @@ def _visual_basis(
                 references=references,
                 absent=absent,
             )
+        case AssetViewSemantics():
+            return build_asset_view_basis(
+                semantics.target, semantics.description, references[0] if references else None
+            )
         case DerivativeSheetSemantics():
-            if len(references) > 1:
-                raise ValueError("a derivative sheet has at most one source image")
+            if len(references) > 2:
+                raise ValueError("Too many derivative references")
             return build_derivative_sheet_basis(
                 asset_type=semantics.asset_type,
                 owner_name=semantics.owner,
@@ -811,6 +894,7 @@ def _visual_basis(
                 description=semantics.description,
                 aspect_ratio=canvas_ratio,
                 source=references[0] if references else None,
+                closeup=references[1] if len(references) > 1 else None,
                 absent=absent,
             )
 
@@ -836,7 +920,13 @@ def _render_prompt(semantics: GenerationSemantics, sent: Sequence[VisualReferenc
             builder = _ASSET_SHEET_PROMPT_BUILDERS[semantics.asset_type]
             return builder(semantics.name, semantics.description, semantics.style, semantics.style_description)
         case DerivativeSheetSemantics():
-            return build_derivative_prompt(semantics.asset_type, semantics.description)
+            prompt = build_derivative_prompt(semantics.asset_type, semantics.description)
+            return prompt + "\n第二张图仅用于核对面部特征，构图以第一张图为准。" if len(sent) > 1 else prompt
+        case AssetViewSemantics():
+            target = semantics.target
+            return build_asset_view_prompt(
+                target.asset_type, target.view_slot, target.subject_id, semantics.description
+            )
 
 
 def _freeze(
@@ -880,7 +970,6 @@ def _freeze(
 
 __all__ = [
     "ASSET_DESCRIPTION_REQUIRED_CODE",
-    "ASSET_SHEET_CANVAS_RATIO",
     "DERIVATIVE_DESCRIPTION_REQUIRED_CODE",
     "DERIVATIVE_OWNER_SHEET_MISSING_CODE",
     "ORIGINAL_MISSING_CODE",
@@ -888,6 +977,7 @@ __all__ = [
     "AssembledReference",
     "AssetSheetInput",
     "AssetSheetSemantics",
+    "AssetViewInput",
     "ClaimBinder",
     "DerivativeSheetInput",
     "DerivativeSheetSemantics",
@@ -904,6 +994,7 @@ __all__ = [
     "StoryboardImageInput",
     "StoryboardImageSemantics",
     "asset_sheet_input",
+    "asset_view_input",
     "derivative_sheet_input",
     "grid_references",
     "project_input_observation",

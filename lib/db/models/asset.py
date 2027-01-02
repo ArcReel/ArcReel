@@ -60,3 +60,15 @@ class AssetDerivative(GlobalImageColumns, TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String, nullable=False)
     description: Mapped[str] = mapped_column(Text, default="", nullable=False)
     image_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class AssetView(GlobalImageColumns, Base):
+    """A stored reference view. The empty derivative name denotes the base look."""
+
+    __tablename__ = "asset_views"
+    __table_args__ = (UniqueConstraint("asset_id", "derivative_name", "slot", name="uq_asset_view_look_slot"),)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    asset_id: Mapped[str] = mapped_column(String, ForeignKey("assets.id", ondelete="CASCADE"))
+    derivative_name: Mapped[str] = mapped_column(String, nullable=False, default="")
+    slot: Mapped[str] = mapped_column(String, nullable=False)
+    image_path: Mapped[str] = mapped_column(Text, nullable=False)

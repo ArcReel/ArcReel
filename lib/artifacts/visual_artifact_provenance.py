@@ -13,11 +13,12 @@ from pathlib import Path
 from lib.artifacts.artifact_manifest import ArtifactBasis
 from lib.artifacts.input_gap import InputGap, add_absent_inputs
 from lib.material.work_files import material_file_digest
-from lib.project.asset_types import ASSET_TYPES, asset_name_comparison_key, normalize_asset_name
+from lib.project.asset_types import ASSET_SPECS, ASSET_TYPES, asset_name_comparison_key, normalize_asset_name
 from lib.project.project_schema import parse_project_schema_version
 from lib.prompts.prompt_style import normalize_style_value
 from lib.prompts.prompt_utils import require_image_prompt
 from lib.prompts.reference_image_numbering import reference_image_label
+from lib.references.subject_references import normalize_reference_views
 from lib.script.grid.prompt_builder import project_grid_image_prompt
 from lib.script.reference_video.text_parser import has_say_tag, render_matched_mentions, strip_speech_marks
 from lib.script.script_models import ResolvedReferenceAsset
@@ -75,6 +76,25 @@ class GridStoryboardVisual:
     resource_id: str
     image_prompt: object
     video_prompt: InitVar[object] = None
+    view_slots: tuple[tuple[str, ...], ...] = ()
+
+    @classmethod
+    def from_item(cls, resource_id: str, item: Mapping[str, object]) -> GridStoryboardVisual:
+        # A grid freezes the union of images, but two cells may swap angles
+        # without changing that union. Record the choice in cast order, without names.
+        views = normalize_reference_views(item.get("reference_views"))
+        choices = []
+        if views:
+            for field_name in ASSET_SPECS["character"].reference_list_fields:
+                cast = item.get(field_name)
+                if isinstance(cast, list):
+                    choices.extend(
+                        tuple(views.get(asset_name_comparison_key(name), ["front"]))
+                        for name in cast
+                        if isinstance(name, str)
+                    )
+        slots = tuple(choices) if any(choice != ("front",) for choice in choices) else ()
+        return cls(resource_id, item.get("image_prompt"), view_slots=slots)
 
     def __post_init__(self, video_prompt: object) -> None:
         _require_non_empty("grid member resource_id", self.resource_id)
@@ -658,6 +678,7 @@ def _project_grid_cells(members: Sequence[GridStoryboardVisual]) -> list[dict[st
             "cell_index": index,
             "resource_id": member.resource_id,
             "image_prompt": project_grid_image_prompt(member.image_prompt),
+            **({"view_slots": [list(slots) for slots in member.view_slots]} if member.view_slots else {}),
         }
         for index, member in enumerate(members)
     ]

@@ -150,6 +150,7 @@ from server.services.currency.video_artifact_currency import (
     freeze_video_speech_facts,
 )
 from server.services.grid.grid_error import encode_grid_task_failure
+from server.services.tasks.asset_view_tasks import execute_view_task
 from server.services.tasks.derivative_sheet_tasks import execute_derivative_sheet_task
 from server.services.tasks.formal_image_commit import (
     FormalImageCommitOutcome,
@@ -260,6 +261,14 @@ def compute_affected_fingerprints(project_name: str, task_type: str, resource_id
     elif task_type == "tts":
         audio_rel = resource_relative_path("audio", resource_id)
         paths.append((audio_rel, project_path / audio_rel))
+    elif task_type in ("character_view", "character_view_pack"):
+        from lib.project.asset_views import AssetViewTarget, view_targets
+
+        view = AssetViewTarget.from_resource("character_views", resource_id)
+        paths.extend(
+            (target.path, project_path / target.path)
+            for target in view_targets(view.asset_type, view.owner_key, view.derivative_key)
+        )
     elif asset_type := derivative_asset_type_for_task(task_type):
         sheet_rel = resource_relative_path(derivative_resource_type(asset_type), resource_id)
         paths.append((sheet_rel, project_path / sheet_rel))
@@ -273,6 +282,8 @@ def compute_affected_fingerprints(project_name: str, task_type: str, resource_id
 
 
 _TASK_CHANGE_SPECS: dict[str, tuple] = {
+    "character_view": ("character", "updated", "asset_image_character", False),
+    "character_view_pack": ("character", "updated", "asset_image_character", False),
     "grid": ("grid", "grid_ready", "grid", True),
     "grid_split": ("grid", "grid_split_done", "grid_split", True),
     "voice_sample": ("character", "voice_sample_ready", "voice_sample", False),
@@ -1466,6 +1477,7 @@ async def execute_asset_sheet_task(
         project_path=project_path,
         user_id=user_id,
         image=ImageLaneRequest(
+            asset=True,
             generation_type="i2i" if generation_input.references else "t2i",
             references=tuple(ref.visual for ref in generation_input.references),
         ),
@@ -1664,7 +1676,12 @@ async def execute_grid_task(
                 if visual.logical_type is None or visual.logical_id is None:
                     raise ValueError(f"grid reference has no asset identity: {reference.artifact_path}")
                 grid_refs.append(
-                    ReferenceImage(path=reference.artifact_path, name=visual.logical_id, ref_type=visual.logical_type)
+                    ReferenceImage(
+                        path=reference.artifact_path,
+                        name=visual.logical_id,
+                        ref_type=visual.logical_type,
+                        kind=visual.kind or "sheet",
+                    )
                 )
 
             def _save_refs() -> None:
@@ -1677,12 +1694,7 @@ async def execute_grid_task(
             await run_sync_transaction(_save_refs)
 
             members = tuple(
-                GridStoryboardVisual(
-                    resource_id=scene_id,
-                    image_prompt=item_by_id[scene_id].get("image_prompt"),
-                    video_prompt=item_by_id[scene_id].get("video_prompt"),
-                )
-                for scene_id in grid.scene_ids
+                GridStoryboardVisual.from_item(scene_id, item_by_id[scene_id]) for scene_id in grid.scene_ids
             )
             member_aspect_ratio = grid.video_aspect_ratio or get_aspect_ratio(project, "storyboards")
             grid_aspect_ratio = grid_aspect_ratio_for(grid.rows, grid.cols, member_aspect_ratio)
@@ -1816,6 +1828,8 @@ _TASK_EXECUTORS = {
     **{t: partial(execute_asset_sheet_task, t) for t in ASSET_SPECS},
     "grid": execute_grid_task,
     "image_edit": execute_image_edit_task,
+    "character_view": partial(execute_view_task, False),
+    "character_view_pack": partial(execute_view_task, True),
     **{derivative_task_type(t): partial(execute_derivative_sheet_task, t) for t in DERIVATIVE_ASSET_TYPES},
 }
 

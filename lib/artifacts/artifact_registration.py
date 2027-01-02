@@ -28,6 +28,7 @@ from lib.artifacts.artifact_planner import TargetStatePlanner, normalize_script_
 from lib.artifacts.manifest_types import TIMELINE_ARTIFACT_KINDS
 from lib.project.asset_derivatives import derivative_asset_type_for_resource
 from lib.project.asset_types import ASSET_SPECS
+from lib.project.asset_views import VIEW_RESOURCE_TYPES, AssetViewTarget
 from lib.project.project_migration_failure import ProjectMigrationError
 from lib.project.project_schema import project_schema_is_current
 from lib.project.resource_paths import resource_relative_path
@@ -84,6 +85,8 @@ def artifact_key_for_resource(
 ) -> ArtifactKey:
     """Map a formal write target to its typed manifest identity."""
 
+    if resource_type in VIEW_RESOURCE_TYPES:
+        return AssetViewTarget.from_resource(resource_type, resource_id).artifact_key
     if asset_type := derivative_asset_type_for_resource(resource_type):
         return ArtifactKey.asset_sheet(asset_type, resource_id)
     for asset_type, spec in ASSET_SPECS.items():

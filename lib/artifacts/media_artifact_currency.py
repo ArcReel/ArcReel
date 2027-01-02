@@ -155,7 +155,13 @@ def project_video_basis_components(
     elif resource_type == "reference_videos":
         declared = unit_reference_declarations(project, item)
         resolved = resolve_reference_assets(project, project_path, item)
-        hydration = hydrate_reference_assets(declared, resolved, FilesystemReferenceAssets(project_path))
+        if any(asset.fallback_path is not None for asset in resolved):
+            from lib.script.reference_video.artifact_selection import CurrentReferenceAssets
+
+            availability = CurrentReferenceAssets(project_path, project)
+        else:
+            availability = FilesystemReferenceAssets(project_path)
+        hydration = hydrate_reference_assets(declared, resolved, availability)
         if hydration.missing and not record_gaps:
             raise ValueError("declared reference assets are missing")
         visual = build_reference_video_artifact_visual_basis(

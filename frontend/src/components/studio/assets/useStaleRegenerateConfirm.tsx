@@ -82,7 +82,7 @@ export function useStaleRegenerateConfirm({
       API.getAssetRegenerationImpact(projectName, assetType, name, derivativeName, { signal: controller.signal })
         .then((impact) => {
           if (controller.signal.aborted) return;
-          if (impact.stale || willBeStale) {
+          if (impact.stale || willBeStale || impact.views) {
             setState({ phase: "ready", impact });
             return;
           }
@@ -103,6 +103,7 @@ export function useStaleRegenerateConfirm({
           storyboards: state.impact.storyboards,
           videos: state.impact.videos,
         })}
+        {!!state.impact.views && <> {t("views_impact", { n: state.impact.views })}</>}
         {state.impact.derivatives > 0 && <> {t(assetType === "scene" ? "scene_sheet_regenerate_stale_derivatives" : "sheet_regenerate_stale_derivatives", { count: state.impact.derivatives })}</>}
       </>
     );

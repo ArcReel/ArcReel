@@ -57,6 +57,8 @@ class AssetSpec:
     agent_editable_extra_fields: tuple[str, ...] = ()
     in_global_library: bool = True
     supports_derivatives: bool = False
+    primary_canvas_ratio: str = "16:9"
+    view_slots: tuple[str, ...] = ()
 
     @property
     def agent_writable_fields(self) -> frozenset[str]:
@@ -90,6 +92,8 @@ ASSET_SPECS: dict[str, AssetSpec] = {
         extra_list_fields=(ALIASES_FIELD,),
         agent_editable_extra_fields=("voice_style", ALIASES_FIELD),
         supports_derivatives=True,
+        primary_canvas_ratio="3:4",
+        view_slots=("closeup", "side", "back"),
     ),
     "scene": AssetSpec(
         asset_type="scene",

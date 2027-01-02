@@ -1,9 +1,11 @@
+import type { AssetViews } from "@/types/assets/asset-sheet";
 export type AssetType = "character" | "scene" | "prop";
 
 export interface AssetDerivative {
   name: string;
   description: string;
   image_path: string | null;
+  views?: AssetViews;
 }
 
 export interface Asset {
@@ -13,6 +15,7 @@ export interface Asset {
   description: string;
   voice_style: string;
   image_path: string | null;
+  views?: AssetViews;
   audio_path: string | null;
   source_project: string | null;
   source_project_title?: string | null;

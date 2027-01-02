@@ -238,7 +238,9 @@ def _shot_changes(
                 shot_id=item_id, before=before.get(item_id, {}), after=after.get(item_id, {}), fields=visible
             )
         action = "deleted" if item_id not in after else "created" if item_id not in before else "updated"
-        if action == "updated" and set(fields).intersection((*VISUAL_LAYER_FIELDS[kind], "shot_reference")):
+        if action == "updated" and set(fields).intersection(
+            (*VISUAL_LAYER_FIELDS[kind], "shot_reference", "reference_views")
+        ):
             regeneration.append(item_id)
         changes.append(
             {

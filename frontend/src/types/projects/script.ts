@@ -1,3 +1,4 @@
+import type { ReferenceViews } from "@/types/assets/asset-sheet";
 import type { RenderedPromptPreview, SourceAnchor } from "./script-shared";
 export type { RenderedPromptPreview };
 
@@ -23,6 +24,7 @@ export interface ShotReference {
 
 interface ShotFields {
   shot_reference?: ShotReference | null;
+  reference_views?: ReferenceViews | null;
   duration_seconds: DurationSeconds;
   source_anchor?: SourceAnchor;
   scenes?: string[];

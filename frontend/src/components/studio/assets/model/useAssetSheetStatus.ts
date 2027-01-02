@@ -17,6 +17,8 @@ export function useAssetSheetStatus(
   const activeCount =
     useActiveResourceIds("character", projectName).size +
     useActiveResourceIds("character_derivative", projectName).size +
+    useActiveResourceIds("character_view", projectName).size +
+    useActiveResourceIds("character_view_pack", projectName).size +
     useActiveResourceIds("scene_derivative", projectName).size +
     useActiveResourceIds("scene", projectName).size +
     useActiveResourceIds("prop", projectName).size +

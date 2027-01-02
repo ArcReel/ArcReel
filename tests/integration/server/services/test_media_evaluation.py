@@ -966,9 +966,9 @@ async def test_candidate_group_reports_ranking_once(
         )
 
 
-@pytest.mark.parametrize(("asset_type", "allow_turnaround"), [("character", True), ("scene", False)])
-def test_derivative_evaluation_uses_parent_sheet_and_only_allows_character_turnarounds(
-    tmp_path, monkeypatch, bound_db_factory, asset_type, allow_turnaround
+@pytest.mark.parametrize(("asset_type", "expects_anchor"), [("character", True), ("scene", False)])
+def test_derivative_evaluation_uses_parent_sheet_and_distinguishes_character_anchor(
+    tmp_path, monkeypatch, bound_db_factory, asset_type, expects_anchor
 ):
     from lib.backends.decision_backends import DecisionMediaSlot
     from tests.integration.server.derivative_sheet_support import run_derivative_generation, seed_derivative_project
@@ -989,4 +989,174 @@ def test_derivative_evaluation_uses_parent_sheet_and_only_allows_character_turna
     )
     integrity = request.questions["integrity"]
     assert isinstance(integrity, ScoreQuestion)
-    assert ("turnaround" in integrity.instructions) == allow_turnaround
+    assert ("character anchor sheet" in integrity.instructions) == expects_anchor
+
+
+async def test_character_view_pack_evaluates_all_slots_in_one_request_with_anchor(
+    tmp_path, monkeypatch, bound_db_factory
+):
+    from lib.artifacts.visual_artifact_provenance import VisualReference
+    from lib.backends.decision_backends import DecisionMediaSlot
+    from lib.project.asset_views import AssetViewTarget, build_asset_view_basis
+    from lib.project.project_manager import ProjectManager
+    from server.routers.projects.versions import asset_evaluations
+    from server.services.currency.upload_finalize import install_manual_asset_sheet_upload
+    from server.services.tasks.asset_view_tasks import view_commit_callback
+    from tests.integration.server.derivative_sheet_support import solid_png_bytes
+
+    pm = ProjectManager(tmp_path)
+    use_project_manager(monkeypatch, pm)
+    pm.create_project("demo")
+    pm.add_character("demo", "Alice", "Museum conservator in navy trench coat")
+    root = pm.get_project_path("demo")
+    install_manual_asset_sheet_upload(
+        project_manager=pm,
+        project_name="demo",
+        asset_type="character",
+        name="Alice",
+        sheet_path="characters/Alice.png",
+        content=solid_png_bytes((30, 60, 120)),
+        original_filename="front.png",
+    )
+    vm = VersionManager(root)
+    anchor_ref = VisualReference(
+        path=root / "characters/Alice.png",
+        role="asset_sheet",
+        logical_type="character",
+        logical_id="Alice",
+        kind="sheet",
+    )
+    committed = []
+    for slot, color in (("closeup", (200, 120, 90)), ("side", (90, 180, 120)), ("back", (120, 90, 190))):
+        target = AssetViewTarget("character", "Alice", None, slot)
+        staged = tmp_path / f"{slot}.png"
+        staged.write_bytes(solid_png_bytes(color))
+        activate = view_commit_callback(
+            target=target,
+            project_name="demo",
+            project_manager=pm,
+            prompt=f"view {slot}",
+            versions=vm,
+            task_id=None,
+            basis=build_asset_view_basis(target, "Museum conservator in navy trench coat", anchor_ref),
+            outcome_box=[],
+        )
+        version = activate(staged, root / target.path, {})
+        committed.append(
+            {
+                "slot": slot,
+                "resource_type": target.resource_type,
+                "resource_id": target.resource_id,
+                "version": version,
+            }
+        )
+
+    now = datetime.now(UTC)
+    async with bound_db_factory() as session:
+        session.add(
+            Task(
+                task_id="view-pack-1",
+                task_type="character_view_pack",
+                media_type="image",
+                project_name="demo",
+                resource_id="Alice/base/closeup",
+                payload_json={"prompt": "pack"},
+                status="running",
+                queued_at=now,
+                updated_at=now,
+                user_id=DEFAULT_USER_ID,
+            )
+        )
+        await session.flush()
+        repo = TaskRepository(session)
+        await repo.mark_succeeded(
+            "view-pack-1",
+            {
+                "resource_type": "character_views",
+                "resource_id": "Alice/base/closeup",
+                "version": 1,
+                "views": {entry["slot"]: f"characters/views/Alice/base/{entry['slot']}.png" for entry in committed},
+                "committed_views": committed,
+            },
+            expected_project_name="demo",
+        )
+
+    target_model = EffectiveDecisionTarget(
+        "openai", "gpt-eval", "e", DecisionFacts(image_input=True, max_images_per_question=4, max_images_per_request=4)
+    )
+    service = AsyncMock(spec=DecisionService)
+    service.current_target.return_value = target_model
+    service.decide.return_value = DecisionResponse(
+        {
+            "closeup_integrity": ScoreAnswer(4, 0.9),
+            "closeup_fulfillment": ScoreAnswer(4, 0.9),
+            "side_integrity": ScoreAnswer(3, 0.8),
+            "side_fulfillment": ScoreAnswer(3, 0.8),
+            "back_integrity": ScoreAnswer(2, 0.85),
+            "back_fulfillment": ScoreAnswer(1, 0.85),
+        },
+        DecisionUsage(),
+    )
+    coordinator = PostGenerationCoordinator(service, session_factory=bound_db_factory)
+    async with bound_db_factory() as session:
+        task = (await session.scalars(select(Task).where(Task.task_id == "view-pack-1"))).one()
+        assert task.eval_state == "queued"
+        task.eval_state = "preparing"
+        await session.commit()
+
+    # Before evaluation completes, all three committed views report pending via /asset-evaluations.
+    pending_flags = await asset_evaluations("demo")
+    for slot in ("closeup", "side", "back"):
+        assert pending_flags[f"Alice/base/{slot}"] == [
+            {"resource_type": "character_views", "version": 1, "evaluation_state": "pending"}
+        ]
+
+    state = await coordinator._evaluate(task)
+    assert state == "recorded"
+    assert service.decide.await_count == 1
+    req = service.decide.await_args.args[0]
+    assert [s.slot_id for s in req.media_slots] == ["view_closeup", "view_side", "view_back", "anchor"]
+    assert set(req.questions) == {
+        "closeup_integrity",
+        "closeup_fulfillment",
+        "side_integrity",
+        "side_fulfillment",
+        "back_integrity",
+        "back_fulfillment",
+    }
+    assert req.questions["back_fulfillment"].media_ids == ("view_back", "anchor")
+    assert "rear/back" in req.questions["back_fulfillment"].instructions
+
+    closeup_eval = vm.get_evaluation("character_views", "Alice/base/closeup", 1)
+    side_eval = vm.get_evaluation("character_views", "Alice/base/side", 1)
+    back_eval = vm.get_evaluation("character_views", "Alice/base/back", 1)
+    assert closeup_eval
+    assert closeup_eval.score == 100
+    assert closeup_eval.coverage == {"references_attached": "1", "view_slot": "closeup"}
+    assert side_eval
+    assert side_eval.score == 75
+    assert back_eval
+    assert back_eval.score == 32
+    scored_flags = await asset_evaluations("demo")
+    assert scored_flags["Alice/base/closeup"][0]["score"] == 100
+    assert scored_flags["Alice/base/side"][0]["score"] == 75
+    assert scored_flags["Alice/base/back"][0]["score"] == 32
+
+    # Single-view snapshot also grounds against the primary front anchor using the asset_view rubric.
+    single_media = SavedMedia(root, Task(), "character_views", "Alice/base/side", 1, None)
+    single_path = tmp_path / "single-side.png"
+    single_grounding = await single_media.snapshot(
+        single_path, DecisionFacts(image_input=True, max_images_per_question=4)
+    )
+    assert single_grounding.purpose == "asset_view"
+    assert single_grounding.intent["view_slot"] == "side"
+    assert [key for key, _, _ in single_grounding.references] == ["anchor"]
+    single_req = evaluation_request(
+        DecisionMediaSlot("image", "image", single_path, "image/png"),
+        single_grounding,
+        mode="image",
+        audio_disabled=False,
+        resolution=None,
+    )
+    assert set(single_req.questions) == {"integrity", "fulfillment"}
+    assert "90-degree side-profile" in single_req.questions["fulfillment"].instructions

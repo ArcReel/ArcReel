@@ -2,6 +2,7 @@
 
 import os
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -15,8 +16,10 @@ from lib.artifacts.artifact_provenance import (
     build_episode_script_basis,
 )
 from lib.artifacts.generation_input import (
+    DerivativeSheetInput,
     ImageGenerationInput,
     asset_sheet_input,
+    asset_view_input,
     derivative_sheet_input,
     storyboard_image_input,
 )
@@ -57,6 +60,7 @@ from lib.project.asset_types import (
     asset_name_comparison_key,
     resolve_asset_key,
 )
+from lib.project.asset_views import VIEWS_FIELD, AssetViewTarget, view_targets
 from lib.project.project_migration_report import MigrationSkippedArtifact
 from lib.project.resource_paths import resource_relative_path
 from lib.references.reference_admission import SHEET_MISSING_CODE
@@ -121,13 +125,49 @@ class AssetAndGridPlannerMixin(PlannerBase):
             for asset_type, spec, entries in validated_buckets:
                 for name, raw_entry in entries:
                     self._plan_owner_sheet(asset_type, spec, name, raw_entry, observation, self.project)
+                    self._plan_views(spec, name, None, raw_entry, observation)
                     if spec.supports_derivatives:
                         self._plan_asset_derivatives(spec, name, raw_entry, observation, self.project)
         finally:
             self._preloaded_asset_versions = None
         self._planned.add("assets")
 
+    def _plan_views(
+        self,
+        spec: AssetSpec,
+        owner: str,
+        derivative: str | None,
+        entry: Mapping[str, Any],
+        observation: PlannerInputObservation,
+    ) -> None:
+        views = entry.get(VIEWS_FIELD)
+        if not isinstance(views, Mapping) or not views:
+            return
+        for target in view_targets(spec.asset_type, owner, derivative):
+            path = views.get(target.view_slot)
+            if isinstance(path, str) and path == target.path:
+                self._plan_generated_image(
+                    target.artifact_key,
+                    path,
+                    lambda target=target: asset_view_input(self.project, target=target, observation=observation),
+                    label="asset view",
+                )
+
     def _plan_asset_key(self, key: ArtifactKey) -> None:
+        if key.kind is ArtifactKind.ASSET_VIEW:
+            target = AssetViewTarget.from_subject(*cast(tuple[str, str, str], key.components))
+            try:
+                entry = target.entry(self.project)
+            except KeyError:
+                return
+            self._plan_views(
+                ASSET_SPECS[target.asset_type],
+                target.owner_key,
+                target.derivative_key,
+                entry,
+                PlannerInputObservation(self),
+            )
+            return
         asset_type, asset_id = cast(tuple[str, str], key.components)
         spec = ASSET_SPECS[asset_type]
         owner, derivative = (
@@ -288,7 +328,10 @@ class AssetAndGridPlannerMixin(PlannerBase):
                 continue
             derivative_name = asset_name_comparison_key(raw_name)
             artifact_path = raw_derivative.get(spec.sheet_field)
-            if not derivative_name or not isinstance(artifact_path, str) or not artifact_path:
+            if not derivative_name:
+                continue
+            if not isinstance(artifact_path, str) or not artifact_path:
+                self._plan_views(spec, owner_name, derivative_name, raw_derivative, observation)
                 continue
             key = derivative_artifact_key(spec.asset_type, owner_name, derivative_name)
             uploaded_basis = self._uploaded_sheet_basis(
@@ -299,6 +342,7 @@ class AssetAndGridPlannerMixin(PlannerBase):
             )
             if uploaded_basis is not None:
                 self._add_if_present(key, artifact_path, uploaded_basis)
+                self._plan_views(spec, owner_name, derivative_name, raw_derivative, observation)
                 continue
             self._plan_generated_image(
                 key,
@@ -312,6 +356,7 @@ class AssetAndGridPlannerMixin(PlannerBase):
                 ),
                 label="derivative sheet",
             )
+            self._plan_views(spec, owner_name, derivative_name, raw_derivative, observation)
 
     def _plan_generated_image(
         self,
@@ -337,6 +382,18 @@ class AssetAndGridPlannerMixin(PlannerBase):
                         self._record_formal_path(key, self._canonical_target(artifact_path, observed.artifact_path))
                 return
             basis = assembled.expected_basis()
+            if key.kind is ArtifactKind.ASSET_SHEET and assembled.canvas_ratio != "16:9":
+                registered = PlannerInputObservation(self).registered(key)
+                if registered and registered.basis_digest != basis.digest:
+                    # Match only an exact pre-portrait basis. Other changed inputs stay stale.
+                    if isinstance(assembled, DerivativeSheetInput) and len(assembled.references) > 1:
+                        # A single-reference model never consumed the optional face anchor.
+                        primary_only = assembled.expected_basis(max_reference_images=1)
+                        if registered.basis_digest == primary_only.digest:
+                            basis = primary_only
+                    legacy = replace(assembled, canvas_ratio="16:9").expected_basis(max_reference_images=1)
+                    if registered.basis_digest == legacy.digest:
+                        basis = legacy
         except (OSError, TypeError, ValueError) as exc:
             self._skip(key, artifact_path, f"invalid {label} generation input: {exc}")
             return
@@ -546,12 +603,7 @@ class AssetAndGridPlannerMixin(PlannerBase):
             if item is None:
                 return None
             try:
-                members.append(
-                    GridStoryboardVisual(
-                        resource_id=resource_id,
-                        image_prompt=item.get("image_prompt"),
-                    )
-                )
+                members.append(GridStoryboardVisual.from_item(resource_id, item))
             except TypeError, ValueError:
                 return None
         return tuple(members)
@@ -575,7 +627,7 @@ class AssetAndGridPlannerMixin(PlannerBase):
                         role="asset_sheet",
                         logical_type=raw.ref_type,
                         logical_id=raw.name,
-                        kind="sheet",
+                        kind=raw.kind,
                     )
                 )
             except TypeError, ValueError:

@@ -5,12 +5,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from lib.artifacts.manifest_types import ArtifactKey
 from lib.backends.input_limits import InputLimit
 from lib.infra.path_safety import PathTraversalError, safe_join
 from lib.material.work_files import material_file_present
 from lib.project.asset_types import AssetSpec, asset_name_comparison_key
 from lib.references.reference_admission import SHEET_REQUIRED_ASSET_TYPES
 from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
+from lib.references.subject_references import SubjectReferenceImage, normalize_reference_views, subject_references
 from lib.script.reference_video.text_parser import derive_references_from_text
 from lib.script.script_models import ReferenceResource, ResolvedReferenceAsset
 
@@ -45,8 +47,24 @@ def hydrate_reference_assets(
     available: list[ResolvedReferenceAsset] = []
     unavailable: list[ResolvedReferenceAsset] = []
     try:
+        selected: set[tuple[str, Path]] = set()
         for asset in candidates:
-            (available if availability.is_available(asset) else unavailable).append(asset)
+            if asset.fallback_path is not None:
+                primary = ResolvedReferenceAsset(asset.fallback_path, asset.reference, "sheet")
+                if not availability.is_available(primary):
+                    unavailable.append(primary)
+                    continue
+                if not availability.is_available(asset):
+                    asset = primary
+            elif not availability.is_available(asset):
+                unavailable.append(asset)
+                continue
+            if asset.reference.type == "character":
+                identity = (asset.reference.name, asset.path)
+                if identity in selected:
+                    continue
+                selected.add(identity)
+            available.append(asset)
     except (OSError, ValueError) as exc:
         cause = exc if isinstance(exc, OSError) else exc.__cause__
         paths = [asset.path for asset in candidates]
@@ -113,9 +131,17 @@ class ReferenceExpansionCache:
 
     def __init__(self, project: dict, project_path: Path) -> None:
         self.catalog = build_reference_catalog(project)
-        self.assets_by_text: dict[str, tuple[ResolvedReferenceAsset, ...]] = {}
+        self.assets_by_selection: dict[
+            tuple[str, tuple[tuple[str, tuple[str, ...]], ...]], tuple[ResolvedReferenceAsset, ...]
+        ] = {}
         self._project_path = project_path
         self._paths: dict[str, Path | None] = {}
+
+    def subject_image(self, key: ArtifactKey, path: str, slot: str) -> SubjectReferenceImage | None:
+        candidate = self.candidate_path(path)
+        if candidate is None:
+            return None
+        return SubjectReferenceImage(slot, candidate, path, key, "sheet" if slot == "front" else f"view:{slot}")
 
     def candidate_path(self, value: object) -> Path | None:
         if not isinstance(value, str):
@@ -162,8 +188,10 @@ def resolve_reference_assets(
     if expansion is None:
         expansion = ReferenceExpansionCache(project, project_path)
     text = unit_text(unit)
-    if text in expansion.assets_by_text:
-        return expansion.assets_by_text[text]
+    views = normalize_reference_views(unit.get("reference_views"))
+    cache_key = (text, tuple(sorted((name, tuple(slots)) for name, slots in views.items())))
+    if cache_key in expansion.assets_by_selection:
+        return expansion.assets_by_selection[cache_key]
     catalog = expansion.catalog
     result: list[ResolvedReferenceAsset] = []
     for reference in unit_reference_declarations(project, unit, catalog=catalog):
@@ -176,7 +204,23 @@ def resolve_reference_assets(
         spec = catalog_entry.spec
         sheet = expansion.candidate_path(entry.get(spec.sheet_field))
         if sheet is not None:
-            result.append(ResolvedReferenceAsset(path=sheet, reference=reference, kind="sheet"))
+            if reference.type == "character":
+                group = subject_references(
+                    reference.type,
+                    catalog_entry.name,
+                    entry[spec.sheet_field],
+                    entry.get("views"),
+                    views.get(catalog_entry.name, []),
+                    expansion.subject_image,
+                )
+                result.extend(
+                    ResolvedReferenceAsset(
+                        image.path, reference, image.kind, sheet if image.view_slot != "front" else None
+                    )
+                    for image in group.images
+                )
+            else:
+                result.append(ResolvedReferenceAsset(path=sheet, reference=reference, kind="sheet"))
             continue
         if catalog_entry.asset_type in SHEET_REQUIRED_ASSET_TYPES:
             continue
@@ -185,7 +229,7 @@ def resolve_reference_assets(
             if original is not None:
                 result.append(ResolvedReferenceAsset(path=original, reference=reference, kind="original"))
     assets = tuple(result)
-    expansion.assets_by_text[text] = assets
+    expansion.assets_by_selection[cache_key] = assets
     return assets
 
 

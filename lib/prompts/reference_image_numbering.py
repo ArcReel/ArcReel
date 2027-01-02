@@ -12,11 +12,12 @@
 超过所选模型的参考图上限时，先报告超出的输入，再由用户调整后重新提交。
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Protocol
 
 from lib.backends.image_errors import ImageCapabilityError
 from lib.project.asset_types import asset_name_comparison_key
+from lib.references.subject_references import VIEW_LABELS
 from lib.script.reference_video.text_parser import render_mentions
 
 REFERENCE_IMAGES_KEY = "Reference_Images"
@@ -54,12 +55,28 @@ def _describe(slot: ReferenceImageSlot) -> str:
 
 def reference_images_declaration(references: Sequence[ReferenceImageSlot]) -> str:
     """``Reference_Images`` 行的值：按类型分组的编号声明；无参考图时为空串。"""
-    groups: dict[str, list[str]] = {}
+    angles: dict[str, dict[int, str]] = {}
     for position, slot in enumerate(references):
-        groups.setdefault(_describe(slot), []).append(reference_image_label(position))
+        if slot.logical_type == "character" and slot.logical_id:
+            kind = getattr(slot, "kind", None) or "sheet"
+            angles.setdefault(slot.logical_id, {})[position] = VIEW_LABELS.get(kind.removeprefix("view:"), "正面")
+    groups: dict[tuple[str, str | None], list[str]] = {}
+    for position, slot in enumerate(references):
+        label = reference_image_label(position)
+        description = _describe(slot)
+        subject = None
+        if slot.logical_type == "character" and slot.logical_id:
+            views = angles[slot.logical_id]
+            if len(views) > 1:
+                subject = slot.logical_id
+                description = "同一角色参考图"
+                label += f"（{views[position]}）"
+            elif views[position] != "正面":
+                description += f"（{views[position]}）"
+        groups.setdefault((description, subject), []).append(label)
     if not groups:
         return ""
-    return "；".join(f"{'、'.join(labels)}为{description}" for description, labels in groups.items()) + "。"
+    return "；".join(f"{'、'.join(labels)}为{description}" for (description, _), labels in groups.items()) + "。"
 
 
 def require_reference_image_limit(
@@ -91,9 +108,25 @@ def mention_replacements(references: Sequence[ReferenceImageSlot]) -> dict[str, 
     return replacements
 
 
-def render_reference_mentions(text: str, references: Sequence[ReferenceImageSlot]) -> str:
+def render_reference_mentions(
+    text: str, references: Sequence[ReferenceImageSlot], *, reference_views: Mapping[str, list[str]] | None = None
+) -> str:
     """把正文的 ``@[名称]`` 换成对应「图N」；对不上参考图的 mention 渲染为裸名。"""
     replacements = mention_replacements(references)
+    # Grid panels share one numbered list but may request different angles.
+    if reference_views is not None:
+        matched = set()
+        for index, slot in enumerate(references):
+            if slot.logical_type != "character" or not slot.logical_id:
+                continue
+            name = asset_name_comparison_key(slot.logical_id)
+            angle = reference_views.get(name, ["front"])[0]
+            kind = getattr(slot, "kind", None) or "sheet"
+            if kind == ("sheet" if angle == "front" else f"view:{angle}"):
+                replacements[name] = reference_image_label(index)
+                matched.add(name)
+            elif kind == "sheet" and name not in matched:
+                replacements[name] = reference_image_label(index)
     return render_mentions(text, lambda name: replacements.get(name, name))
 
 

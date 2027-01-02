@@ -747,3 +747,12 @@ it("版本加载失败时即使抽屉已折叠也可重试", async () => {
   expect(await sheet.findByRole("button", { name: "v1", expanded: false })).toBeVisible();
   expect(sheet.queryByRole("region", { name: "版本历史" })).not.toBeInTheDocument();
 });
+
+it("切换角色造型后，多角度操作跟随当前造型的主图", async () => {
+  vi.spyOn(API, "previewAssetViews").mockResolvedValue({ calls: 1, slots: ["side"], estimated_cost: null, prompts: [], unpriced_count: 1 });
+  await openStage();
+  expect(screen.getByTestId("asset-views-section")).toBeVisible();
+  expect(screen.getByTestId("asset-views-generate-pack")).toBeEnabled();
+  await userEvent.click(screen.getByRole("button", { name: "战甲" }));
+  expect(screen.getByTestId("asset-views-generate-pack")).toBeDisabled();
+});

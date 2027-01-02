@@ -66,7 +66,7 @@ class TestDerivativeSheetGeneration:
 
         content = request_json(only_request(submit))["input"]["messages"][0]["content"]
         prompt = next(item["text"] for item in content if "text" in item)
-        assert "保持原图的三视图版式" in prompt
+        assert "保持原图的版式" in prompt
         assert prompt.endswith("Avoid: 水印、多余文字、Logo")
         assert "Style:" not in prompt
         images = _sent_images(submit)
@@ -91,6 +91,74 @@ class TestDerivativeSheetGeneration:
 
         assert (caught.value.claimed_provider_id, caught.value.actual_provider_id) == ("dashscope", "openai")
         assert not submit.called
+
+    async def test_single_reference_model_with_closeup_selects_candidate_as_current(self, tmp_path, monkeypatch):
+        from dataclasses import replace
+
+        from lib.artifacts.artifact_activation import ArtifactCurrencyResolver
+        from lib.artifacts.artifact_manifest import ArtifactStatus
+        from lib.artifacts.version_manager import VersionManager
+        from lib.generation.generation_queue import claimed_media_task
+        from lib.project.asset_derivatives import derivative_artifact_key
+        from lib.project.asset_views import AssetViewTarget
+        from server.services.tasks import derivative_sheet_tasks
+        from tests.integration.server.services.tasks.generation_tasks_support import (
+            fake_resolve_ctx,
+            register_stale_visual_claim,
+        )
+
+        pm, project_path = seed_derivative_project(tmp_path)
+        use_project_manager(monkeypatch, pm)
+        closeup = AssetViewTarget("character", "阿岚", None, "closeup")
+        closeup_file = project_path / closeup.path
+        closeup_file.parent.mkdir(parents=True, exist_ok=True)
+        closeup_file.write_bytes(solid_png_bytes((200, 150, 40)))
+        pm.update_project("demo", closeup.select)
+        register_stale_visual_claim(project_path, closeup.artifact_key, closeup.path)
+
+        generator = build_generator(project_path, _backend())
+        base_resolve = fake_resolve_ctx(generator)
+
+        async def resolve_single_ref(*args, **kwargs):
+            ctx = await base_resolve(*args, **kwargs)
+            return replace(ctx, image_lane=replace(ctx.image, max_reference_images=1))
+
+        monkeypatch.setattr(derivative_sheet_tasks, "get_project_manager", lambda: pm)
+        monkeypatch.setattr(derivative_sheet_tasks, "resolve_generation_context", resolve_single_ref)
+
+        generated = solid_png_bytes(RESULT_IMAGE_RGB)
+        with capture_http() as router:
+            submit = _routes(router, result_bytes=generated)
+            with claimed_media_task.set(
+                {
+                    "project_name": "demo",
+                    "task_id": "task-deriv-cand",
+                    "task_type": "character_derivative",
+                    "resource_id": "阿岚/战斗装",
+                    "script_file": None,
+                    "payload": {},
+                    "candidate_group_id": "group-deriv-1",
+                    "candidate_index": 1,
+                    "batch_id": "batch-deriv-1",
+                    "queued_at": "2027-01-02T00:00:00Z",
+                }
+            ):
+                result = await execute_derivative_sheet_task(
+                    "character", "demo", "阿岚/战斗装", {}, task_id="task-deriv-cand"
+                )
+
+        assert len(_sent_images(submit)) == 1
+        assert result["version"] == 1
+        assert result["file_path"] == _SHEET_PATH
+        assert (project_path / _SHEET_PATH).read_bytes() == generated
+        assert pm.load_project("demo")["characters"]["阿岚"]["derivatives"]["战斗装"]["character_sheet"] == _SHEET_PATH
+        assert VersionManager(project_path).get_current_version("character_derivatives", "阿岚/战斗装") == 1
+        assert (
+            ArtifactCurrencyResolver(project_path)
+            .compare(derivative_artifact_key("character", "阿岚", "战斗装"), artifact_path=_SHEET_PATH)
+            .status
+            == ArtifactStatus.CURRENT
+        )
 
 
 class TestDerivativeImageEdit:
@@ -145,3 +213,28 @@ class TestDerivativeImageEdit:
         assert result["file_path"] == path
         assert result["version"] == 2
         assert (project_path / path).read_bytes() == edited
+
+
+async def test_first_queued_view_lands_before_views_field_exists(tmp_path, monkeypatch):
+    from server.services.tasks import asset_view_tasks
+    from tests.integration.server.services.tasks.generation_tasks_support import fake_resolve_ctx
+
+    pm, root = seed_derivative_project(tmp_path)
+    use_project_manager(monkeypatch, pm)
+    generator = build_generator(root, _backend())
+    monkeypatch.setattr(asset_view_tasks, "resolve_generation_context", fake_resolve_ctx(generator))
+    data = solid_png_bytes(RESULT_IMAGE_RGB)
+    with capture_http() as router:
+        submit = _routes(router, result_bytes=data)
+        result = await execute_generation_task(
+            {
+                "project_name": "demo",
+                "task_id": "view-first",
+                "task_type": "character_view",
+                "resource_id": "阿岚/base/back",
+                "payload": {"slots": ["back"]},
+            }
+        )
+    assert len(_sent_images(submit)) == 1
+    assert result.get("file_path") == "characters/views/阿岚/base/back.png"
+    assert (root / result["file_path"]).read_bytes() == data

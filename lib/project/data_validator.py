@@ -49,6 +49,7 @@ from lib.project.asset_types import (
 from lib.project.project_manager import VALID_GENERATION_MODES as _VALID_GENERATION_MODES
 from lib.project.project_migrations.backups import is_versioned_backup_name
 from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
+from lib.references.subject_references import normalize_reference_views
 from lib.script.reference_video.script_preview import derive_utterances
 from lib.script.script_models import (
     AD_TARGET_DURATION_DRIFT_THRESHOLD,
@@ -506,6 +507,7 @@ class DataValidator:
                 self._validate_asset_list_fields(
                     char_data, char_spec.extra_list_fields, _asset("character"), char_name, errors
                 )
+                self._validate_views(char_data, "character", char_name, errors)
                 if char_spec.supports_derivatives:
                     self._validate_derivatives(char_data, "character", char_name, errors)
         else:
@@ -544,6 +546,24 @@ class DataValidator:
             )
 
     @staticmethod
+    def _validate_views(entry: dict[str, Any], asset_type: str, name: str, errors: list[ValidationMessage]) -> None:
+        from lib.project.asset_views import VIEWS_FIELD, AssetViewTarget
+
+        if VIEWS_FIELD not in entry:
+            return
+        views = entry[VIEWS_FIELD]
+        if not isinstance(views, dict) or not ASSET_SPECS[asset_type].view_slots:
+            errors.append(_m("val_field_invalid", field=f"{name}.views", detail=asset_type))
+            return
+        for slot, path in views.items():
+            try:
+                expected = AssetViewTarget.from_subject(asset_type, name, slot).path
+            except ValueError:
+                expected = ""
+            if not expected or path != expected:
+                errors.append(_m("val_field_invalid", field=f"{name}.views.{slot}", detail=expected or slot))
+
+    @staticmethod
     def _validate_derivatives(
         entry: dict[str, Any],
         asset_type: str,
@@ -571,6 +591,7 @@ class DataValidator:
             if not isinstance(derivative, dict):
                 errors.append(_m("val_asset_format_object", asset_type=kind, name=qualified))
                 continue
+            DataValidator._validate_views(derivative, asset_type, qualified, errors)
             for field_name in ("description", spec.sheet_field):
                 value = derivative.get(field_name)
                 if value is not None and not isinstance(value, str):
@@ -636,6 +657,7 @@ class DataValidator:
             if not isinstance(data, dict):
                 errors.append(_m("val_asset_format_object", asset_type=kind, name=name))
                 continue
+            self._validate_views(data, asset_type, name, errors)
             self._validate_asset_description(data, asset_type, name, errors)
             if spec.supports_derivatives:
                 self._validate_derivatives(data, asset_type, name, errors)
@@ -1167,6 +1189,16 @@ class DataValidator:
                 return
         else:
             kind = resolve_script_kind(episode)
+        items = episode.get(kind)
+        if isinstance(items, list):
+            for index, item in enumerate(items):
+                if isinstance(item, dict) and "reference_views" in item:
+                    try:
+                        normalize_reference_views(item["reference_views"])
+                    except ValueError as exc:
+                        errors.append(
+                            _m("val_field_invalid", field=f"{kind}[{index}].reference_views", detail=str(exc))
+                        )
         artifact_root = project_dir if validate_artifacts else None
         if kind == "video_units":
             self._validate_reference_video_script(

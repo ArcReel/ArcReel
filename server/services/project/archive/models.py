@@ -109,6 +109,7 @@ CURRENT_EXPORT_VERSION_RETENTION: Mapping[str, CurrentExportVersionRetention] = 
         "storyboards": CurrentExportVersionRetention.MANUAL_UPLOAD,
         END_FRAME_RESOURCE_TYPE: CurrentExportVersionRetention.NONE,
         "grids": CurrentExportVersionRetention.NONE,
+        "character_views": CurrentExportVersionRetention.SELECTED,
         **dict.fromkeys(DERIVATIVE_RESOURCE_TYPES, CurrentExportVersionRetention.MANUAL_UPLOAD),
         "videos": CurrentExportVersionRetention.SELECTED,
         "reference_videos": CurrentExportVersionRetention.SELECTED,

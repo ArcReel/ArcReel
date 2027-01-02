@@ -45,10 +45,12 @@ from lib.project.asset_derivatives import (
     split_derivative_artifact_id,
 )
 from lib.project.asset_types import ASSET_SPECS, resolve_asset_key
+from lib.project.asset_views import VIEWS_FIELD, AssetViewTarget
 from lib.project.project_manager import get_project_manager
 from lib.project.resource_paths import resource_relative_path
 from lib.script.script_models import get_generated_assets
 from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items
+from server.services.tasks.asset_view_tasks import view_commit_callback
 from server.services.tasks.derivative_sheet_tasks import derivative_sheet_commit_callback
 from server.services.tasks.formal_image_commit import (
     FormalImageCommitOutcome,
@@ -69,7 +71,12 @@ def _derivative_target(asset_type: str, artifact_id: str) -> DerivativeSheetTarg
     return DerivativeSheetTarget(asset_type=asset_type, owner_key=owner_key, derivative_key=derivative_key)
 
 
-EDITABLE_RESOURCE_TYPES: tuple[str, ...] = (*ASSET_SPECS.keys(), "storyboard", *sorted(DERIVATIVE_TASK_TYPES))
+EDITABLE_RESOURCE_TYPES: tuple[str, ...] = (
+    *ASSET_SPECS.keys(),
+    "storyboard",
+    *sorted(DERIVATIVE_TASK_TYPES),
+    "character_view",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +119,8 @@ def _build_image_edit_basis(
 
 def edit_version_resource_type(resource_type: str) -> str:
     """API 契约的单数 resource_type → VersionManager / 事件层的复数资源类型。"""
+    if resource_type == "character_view":
+        return "character_views"
     if resource_type == "storyboard":
         return "storyboards"
     if asset_type := derivative_asset_type_for_task(resource_type):
@@ -144,6 +153,13 @@ def resolve_current_image_pointer(
             return resolved_id, pointer
         return resolved_id, None
 
+    if resource_type == "character_view":
+        try:
+            view = AssetViewTarget.from_resource("character_views", resource_id)
+        except ValueError as exc:
+            raise KeyError(resource_id) from exc
+        pointer = view.entry(project).get(VIEWS_FIELD, {}).get(view.view_slot)
+        return view.resource_id, view.path if pointer == view.path else None
     if asset_type := derivative_asset_type_for_task(resource_type):
         try:
             owner_name, derivative_name = split_derivative_artifact_id(resource_id)
@@ -192,6 +208,8 @@ def resolve_usable_image_edit_source(
         if type(artifact_episode) is not int or artifact_episode < 1:
             raise ValueError("artifact_episode is required for an active storyboard edit source")
         key = ArtifactKey.episode_storyboard(artifact_episode, resolved_id)
+    elif resource_type == "character_view":
+        key = AssetViewTarget.from_resource("character_views", resolved_id).artifact_key
     else:
         key = ArtifactKey.asset_sheet(derivative_asset_type_for_task(resource_type) or resource_type, resolved_id)
     claims: list[ArtifactInputClaim] = []
@@ -336,12 +354,16 @@ async def execute_image_edit_task(
             ],
         )
         frozen_snapshots.append(_frozen)
-        _basis = _build_image_edit_basis(
-            resource_type=resource_type,
-            resource_id=_key,
-            instruction=instruction,
-            aspect_ratio=_aspect_ratio,
-            source=_frozen.visual_references[0],
+        _basis = (
+            None
+            if resource_type == "character_view"
+            else _build_image_edit_basis(
+                resource_type=resource_type,
+                resource_id=_key,
+                instruction=instruction,
+                aspect_ratio=_aspect_ratio,
+                source=_frozen.visual_references[0],
+            )
         )
         return _project, _project_path, _current_image, _key, _aspect_ratio, _frozen, _basis, _source
 
@@ -404,6 +426,10 @@ async def execute_image_edit_task(
                 "project_manager": get_project_manager(),
                 "request_basis": source_digest,
             }
+            if resource_type == "character_view":
+                return view_commit_callback(
+                    target=AssetViewTarget.from_resource("character_views", resource_key), **common
+                )
             if asset_type := derivative_asset_type_for_task(resource_type):
                 return derivative_sheet_commit_callback(target=_derivative_target(asset_type, resource_key), **common)
             if resource_type == "storyboard":

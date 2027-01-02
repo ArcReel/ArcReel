@@ -1,6 +1,6 @@
 """衍生资产图的生成任务执行层（见 ADR 0006）。
 
-一次衍生资产图生成就是对**本体资产图**的一次图片编辑：本体图是唯一参考图，衍生的
+一次衍生资产图生成就是对**本体资产图**的一次图片编辑：本体图为主参考图，模型允许时附带正脸特写，衍生的
 变化描述加固定守卫是唯一 prompt（守卫要求保持未指定的特征不变）。因此它必然
 i2i，与 ``image_edit`` 同属入队即知任务类型的例外。
 
@@ -172,6 +172,7 @@ class _DerivativeSheetInputs:
     project_path: Path
     target: DerivativeSheetTarget
     generation_input: DerivativeSheetInput
+    request_basis: str
 
 
 def _load(asset_type: str, project_name: str, owner_name: str, derivative_name: str) -> _DerivativeSheetInputs:
@@ -195,6 +196,7 @@ def _load(asset_type: str, project_name: str, owner_name: str, derivative_name: 
         project_path=project_path,
         target=target,
         generation_input=generation_input,
+        request_basis=generation_input.expected_basis().digest,
     )
 
 
@@ -223,7 +225,9 @@ async def execute_derivative_sheet_task(
         project_path=project_path,
         user_id=user_id,
         image=ImageLaneRequest(
-            generation_type="i2i", references=tuple(ref.visual for ref in inputs.generation_input.references)
+            asset=True,
+            generation_type="i2i",
+            references=tuple(ref.visual for ref in inputs.generation_input.references),
         ),
     )
     ensure_dispatch_provider(claimed_provider_id, context.image.provider_model.provider_id)
@@ -233,6 +237,7 @@ async def execute_derivative_sheet_task(
         return freeze_claimed_image(inputs.generation_input, currency_resolver, context.image)
 
     pm = get_project_manager()
+    request_basis = inputs.request_basis
     async with frozen_generation_input(_freeze, task_id=task_id) as frozen:
 
         def _build_commit(generator: Any, outcome_box: list[FormalImageCommitOutcome]) -> StagedImageCommit:
@@ -243,6 +248,7 @@ async def execute_derivative_sheet_task(
                 versions=generator.versions,
                 task_id=task_id,
                 basis=frozen.basis,
+                request_basis=request_basis,
                 outcome_box=outcome_box,
                 project_manager=pm,
             )
@@ -267,7 +273,7 @@ async def execute_derivative_sheet_task(
                 artifact_path=target.sheet_path,
                 prompt=frozen.prompt,
                 aspect_ratio=get_aspect_ratio(project, target.resource_type),
-                request_basis=frozen.basis.digest,
+                request_basis=request_basis,
                 build_commit_callback=_build_commit,
                 pre_submit=_pre_submit,
                 before_submit=_assert_claims_usable,

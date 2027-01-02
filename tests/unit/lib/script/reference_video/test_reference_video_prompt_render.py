@@ -425,3 +425,48 @@ def test_prebuilt_catalog_matches_default_and_skips_rebuilds(monkeypatch):
     assert reused_unit == default_unit
     assert reused_video == default_video
     assert reused_video_explicit == default_unit
+
+
+def test_same_text_different_views_resolve_and_number_hydrated_images(tmp_path):
+    from lib.script.reference_video.prompt_render import render_video_unit_prompt
+    from lib.script.reference_video.reference_assets import (
+        FilesystemReferenceAssets,
+        ReferenceExpansionCache,
+        hydrate_reference_assets,
+        resolve_reference_assets,
+        unit_reference_declarations,
+    )
+
+    project = _project()
+    project["characters"]["张三"].update(character_sheet="front.png", views={"back": "back.png"})
+    unit = {"text": '@[张三]回头。<say who="张三">等等。</say>'}
+    expansion = ReferenceExpansionCache(project, tmp_path)
+    declared = unit_reference_declarations(project, unit)
+
+    def hydrated():
+        resolved = resolve_reference_assets(project, tmp_path, unit, expansion=expansion)
+        result = hydrate_reference_assets(declared, resolved, FilesystemReferenceAssets(tmp_path))
+        assert not result.unreadable_files
+        return result
+
+    front = tmp_path / "front.png"
+    front.write_bytes(b"sheet")
+    original = hydrated()
+    unit["reference_views"] = {"张三": ["front", "back"]}
+    assert hydrated() == original
+    (tmp_path / "back.png").write_bytes(b"back")
+    images = hydrated().available
+    assert [asset.kind for asset in images] == ["sheet", "view:back"]
+    settings = VoiceRenderSettings(voice_consistency="native", max_reference_audio=2, requires_reference_image=True)
+    rendered = render_video_unit_prompt(unit, project, settings, request_references=images)
+    assert "<张三（正面）>@图片1、<张三（背面）>@图片2" in rendered.prompt
+    assert "同一造型的不同角度" in rendered.prompt
+    assert "不同形态" not in rendered.prompt
+    assert rendered.audio_speaker_reference_index == [0]
+    unit["reference_views"] = {"张三": ["back"]}
+    assert (
+        "<张三>@图片1"
+        in render_video_unit_prompt(unit, project, settings, request_references=hydrated().available).prompt
+    )
+    front.unlink()
+    assert hydrated().missing == declared

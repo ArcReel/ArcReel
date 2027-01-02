@@ -48,6 +48,15 @@ function selectAssetBusy(
 
   if (dimension === "voice") return kind === "character" && hasOwner("voice_sample");
   if (hasOwner(kind)) return true;
+  if (kind === "character") {
+    for (const task of ["character_view", "character_view_pack"] as const) {
+      for (const id of selectActiveResourceIds(state, task, projectName)) {
+        const [active, look] = id.split("/");
+        if (normalizeAssetName(active) === owner &&
+          (!derivative || look === "base" || normalizeAssetName(look) === `look-${derivative}`)) return true;
+      }
+    }
+  }
   if (kind !== "character" && kind !== "scene") return false;
   if (kind === "character" && dimension === "whole_asset" && hasOwner("voice_sample")) return true;
 

@@ -28,6 +28,7 @@ pytestmark = pytest.mark.usefixtures("bound_db_factory")
 _DERIVATIVE_ID = "Hero/Armor"
 _PRODUCT_ID = "Cup"
 _RESOURCE_IDS = {
+    "character_views": "Hero/base/side",
     CHARACTER_DERIVATIVE_RESOURCE_TYPE: _DERIVATIVE_ID,
     "products": _PRODUCT_ID,
     "grids": "grid_0123456789ab",

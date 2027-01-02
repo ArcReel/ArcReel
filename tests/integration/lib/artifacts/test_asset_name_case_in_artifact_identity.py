@@ -32,7 +32,7 @@ def test_an_asset_sheet_key_and_basis_digest_use_the_name_as_written(
     assert dict(plan.entries) == {
         ArtifactKey.asset_sheet("character", "Alice"): ArtifactManifestEntry(
             artifact_path="characters/Alice.png",
-            basis_digest="sha256-v1:4a197985b87d33ba11265bbdb63aeee598ce88f6c625e11deac442b8026567dd",
+            basis_digest="sha256-v1:e8b260ebd581747ab430a2a33ad9c7ec1c79e0e0b48f77b13b5840fae8cee879",
         )
     }
     assert ArtifactKey.asset_sheet("character", "Alice").encode() == (
@@ -76,6 +76,6 @@ def test_a_derivative_sheet_key_and_basis_digest_use_the_name_as_written(
     key = ArtifactKey.asset_sheet("character", "Alice/Coat")
     assert plan.entries[key] == ArtifactManifestEntry(
         artifact_path="characters/derivatives/Alice/Coat.png",
-        basis_digest="sha256-v1:52ab07fc1289c526ea3c39cda4eb564817da5307d0a034468258bc4272e2f0ca",
+        basis_digest="sha256-v1:f8c54a3e3df9864f8b99dc700eb4b345928686aa0d90df1dfe025101af52ba39",
     )
     assert key.encode() == "artifact-key-v1:WyJhc3NldC1zaGVldCIsImNoYXJhY3RlciIsIkFsaWNlL0NvYXQiXQ"

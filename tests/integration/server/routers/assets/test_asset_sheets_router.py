@@ -15,7 +15,7 @@ from lib.generation.generation_queue import GenerationQueue
 from lib.project.project_manager import ProjectManager
 from lib.telemetry.client import telemetry
 from server.http.error_handlers import register_error_handlers
-from server.routers.assets import asset_sheets
+from server.routers.assets import asset_sheets, asset_views
 from server.routers.generation import storyboard_batches
 from server.routers.projects import versions as version_routes
 from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
@@ -49,6 +49,7 @@ async def sheet_client(
     register_error_handlers(app)
     override_auth(app)
     app.include_router(version_routes.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
+    app.include_router(asset_views.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     app.include_router(asset_sheets.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     app.include_router(storyboard_batches.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app), base_url="http://test") as http:
@@ -362,3 +363,132 @@ def test_keep_derivative_after_owner_sheet_changes(
     assert derivative()["status"] == "current"
     owner.unlink()
     assert not derivative().get("keep_token")
+
+
+async def test_view_preview_queue_and_busy_lock(sheet_client, sheet_projects):
+    from server.services.tasks.generation_context import ImageLaneRequest, resolve_generation_context
+    from tests.integration.server.derivative_sheet_support import solid_png_bytes
+
+    sheet_projects.add_character(PROJECT, "Alice", "hero")
+    base = "/api/v1/projects/demo/characters/Alice/views"
+    response = await sheet_client.post(base + "/generate-pack", json={})
+    assert response.status_code == 400, response.text
+    content = solid_png_bytes((22, 31, 42))
+    sheet_projects.install_asset_sheet_bytes("character", PROJECT, "Alice", "characters/Alice.png", content)
+    from lib.artifacts.artifact_activation import register_current_resource_artifact
+
+    register_current_resource_artifact(
+        sheet_projects.get_project_path(PROJECT), resource_type="characters", resource_id="Alice"
+    )
+    project = sheet_projects.load_project(PROJECT)
+    context = await resolve_generation_context(
+        PROJECT,
+        None,
+        project=project,
+        project_path=sheet_projects.get_project_path(PROJECT),
+        image=ImageLaneRequest(generation_type="i2i", asset=True),
+    )
+    assert context.image.resolution == "2K"
+    preview = await sheet_client.post(base + "/preview", json={"slots": ["back", "side"]})
+    assert preview.status_code == 200, preview.text
+    data = preview.json()
+    assert data["calls"] == 2
+    assert len(data["prompts"]) == 2
+    assert data["estimated_cost"]["CNY"] > 0
+    single = await sheet_client.post(base + "/preview?slot=side", json={})
+    assert single.json()["estimated_cost"]["CNY"] * 2 == pytest.approx(data["estimated_cost"]["CNY"])
+    submitted = await sheet_client.post(base + "/generate-pack", json={"slots": ["side", "back"]})
+    assert submitted.status_code == 200, submitted.text
+    assert submitted.json()["task_id"], submitted.text
+    busy = await sheet_client.post(base + "/side/upload", files={"file": ("side.png", content, "image/png")})
+    assert busy.status_code == 409, busy.text
+
+
+async def test_gemini_view_quotes_use_one_4k_pack_or_one_2k_angle(sheet_client, sheet_projects):
+    from server.services.currency.upload_finalize import install_manual_asset_sheet_upload
+    from tests.integration.server.derivative_sheet_support import solid_png_bytes
+
+    sheet_projects.add_character(PROJECT, "Alice", "hero")
+    install_manual_asset_sheet_upload(
+        project_manager=sheet_projects,
+        project_name=PROJECT,
+        asset_type="character",
+        name="Alice",
+        sheet_path="characters/Alice.png",
+        content=solid_png_bytes((77, 40, 80)),
+        original_filename="sheet.png",
+    )
+    sheet_projects.update_project(
+        PROJECT, lambda project: project.update(image_provider_i2i="gemini-aistudio/gemini-3.1-flash-image")
+    )
+    url = "/api/v1/projects/demo/characters/Alice/views/preview"
+    pack = await sheet_client.post(url, json={})
+    assert pack.status_code == 200, pack.text
+    assert pack.json()["calls"] == 1
+    assert pack.json()["mode"] == "grid_4k"
+    assert pack.json()["resolution"] == "4K"
+    assert pack.json()["estimated_cost"] == {"USD": 0.151}
+    assert "2×2" in pack.json()["prompts"][0]
+    single = await sheet_client.post(url + "?slot=back", json={})
+    assert single.json()["mode"] == "per_slot"
+    assert single.json()["resolution"] == "2K"
+    assert single.json()["estimated_cost"] == {"USD": 0.101}
+    assert "背对镜头" in single.json()["prompts"][0]
+    single_via_slots = await sheet_client.post(url, json={"slots": ["back"], "overwrite_existing": True})
+    assert single_via_slots.json()["calls"] == 1
+    assert single_via_slots.json()["mode"] == "per_slot"
+    assert single_via_slots.json()["resolution"] == "2K"
+    assert single_via_slots.json()["estimated_cost"] == {"USD": 0.101}
+
+
+async def test_agent_view_status_quote_and_durable_deduped_receipt(sheet_client, sheet_projects, tmp_path):
+    from dataclasses import replace
+
+    from lib.generation.generation_queue import get_generation_queue
+    from server.services.currency.upload_finalize import install_manual_asset_sheet_upload
+    from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
+    from tests.integration.server.derivative_sheet_support import solid_png_bytes
+
+    sheet_projects.add_character(PROJECT, "Alice", "hero")
+    _add_derivative(sheet_projects, "Alice", "礼服", "red")
+    install_manual_asset_sheet_upload(
+        project_manager=sheet_projects,
+        project_name=PROJECT,
+        asset_type="character",
+        name="Alice",
+        sheet_path="characters/Alice.png",
+        content=solid_png_bytes((77, 40, 80)),
+        original_filename="sheet.png",
+    )
+    ctx = ToolHarness(PROJECT, tmp_path, sheet_projects, queue=get_generation_queue())
+    ctx.caller = replace(ctx.caller, source="mcp", batch_waiter=None)
+    status = await run_declared_tool("get_asset_sheet_status", ctx, {})
+    assert status.value
+    assert len(status.value.assets) == 2
+    for row in status.value.assets:
+        assert {k: v["status"] for k, v in row["views"].items()} == {
+            "closeup": "missing",
+            "side": "missing",
+            "back": "missing",
+        }
+    args = {"target": "asset_views", "unit_ids": ["character/Alice"]}
+    quote = await run_declared_tool("estimate_generation", ctx, args)
+    assert quote.value, quote
+    assert quote.value["total_calls"] == 3
+    sheet_projects.update_project(
+        PROJECT, lambda project: project.update(image_provider_i2i="gemini-aistudio/gemini-3.1-flash-image")
+    )
+    pack = await run_declared_tool("estimate_generation", ctx, args)
+    assert pack.value
+    assert pack.value["total_calls"] == 1
+    assert pack.value["estimated_cost"] == {"USD": 0.151}
+    single = await run_declared_tool("estimate_generation", ctx, {**args, "slots": ["back"], "force": True})
+    assert single.value
+    assert single.value["estimated_cost"] == {"USD": 0.101}
+    first = await run_declared_tool("submit_generation", ctx, args)
+    assert first.value, first
+    assert first.value.members[0].task_id
+    repeat = await run_declared_tool("submit_generation", ctx, args)
+    assert repeat.value
+    assert repeat.value.members[0].deduped
+    assert repeat.value.members[0].task_id == first.value.members[0].task_id

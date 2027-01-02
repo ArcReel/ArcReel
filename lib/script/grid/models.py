@@ -13,9 +13,15 @@ class ReferenceImage:
     path: str
     name: str
     ref_type: str
+    kind: str = "sheet"
 
     def to_dict(self) -> dict:
-        return {"path": self.path, "name": self.name, "ref_type": self.ref_type}
+        return {
+            "path": self.path,
+            "name": self.name,
+            "ref_type": self.ref_type,
+            **({"kind": self.kind} if self.kind != "sheet" else {}),
+        }
 
     @classmethod
     def from_dict(cls, data: dict) -> ReferenceImage:
@@ -23,6 +29,7 @@ class ReferenceImage:
             path=data["path"],
             name=data["name"],
             ref_type=data.get("ref_type", "character"),
+            kind=data.get("kind", "sheet"),
         )
 
 

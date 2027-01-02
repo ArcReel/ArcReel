@@ -334,7 +334,7 @@ async def execute_reference_video_task(
         unit,
         project,
         voice_settings,
-        request_references=[entry.reference for entry in constrained_entries],
+        request_references=constrained_entries,
     )
     rendered_prompt = rendered.prompt
     audio_inputs = speaker_audio_inputs(

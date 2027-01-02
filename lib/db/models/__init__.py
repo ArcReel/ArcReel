@@ -3,7 +3,7 @@
 from lib.db.models.agent import Agent
 from lib.db.models.api_call import ApiCall
 from lib.db.models.api_key import ApiKey
-from lib.db.models.asset import Asset, AssetDerivative
+from lib.db.models.asset import Asset, AssetDerivative, AssetView
 from lib.db.models.asset_library import AssetLibraryAccount, AssetLibraryBinding, ProviderAssetLink
 from lib.db.models.builtin_provider_model import BuiltinProviderModelState
 from lib.db.models.catalog_official_sync import CatalogOfficialSync
@@ -38,6 +38,7 @@ __all__ = [
     "AssetDerivative",
     "AssetLibraryAccount",
     "AssetLibraryBinding",
+    "AssetView",
     "BatchTask",
     "BuiltinProviderModelState",
     "CatalogOfficialSync",

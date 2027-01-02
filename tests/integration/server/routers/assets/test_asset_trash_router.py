@@ -615,3 +615,42 @@ def test_scene_view_restores_uploaded_versions_after_owner_and_view_rename(asset
     assert asset_client.get(views).json()["derivatives"]["窗边"]["scene_sheet"] == relative
     assert asset_client.post(f"{history}/restore/2").status_code == 200
     assert (asset_dir / relative).read_bytes() == second
+
+
+def test_character_view_moves_with_look_and_history(asset_client, asset_pm, asset_dir):
+    from lib.artifacts.artifact_activation import register_current_resource_artifact
+    from lib.artifacts.artifact_manifest import ProjectArtifactManifestAdapter
+    from lib.project.asset_views import AssetViewTarget
+
+    _create(asset_client, "甲")
+    _create(asset_client, "乙")
+    assert (
+        asset_client.post(f"{CHARACTERS}/甲/derivatives", json={"name": "closeup", "description": "蓝衣"}).status_code
+        == 200
+    )
+    view = AssetViewTarget("character", "甲", "closeup", "side")
+    path = asset_dir / view.path
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"side")
+    VersionManager(asset_dir).add_version(view.resource_type, view.resource_id, "side", source_file=path)
+    asset_pm.update_asset_entry(
+        "character", "demo", "甲", lambda row: row["derivatives"]["closeup"].update(views={"side": view.path})
+    )
+    register_current_resource_artifact(
+        asset_dir, resource_type=view.resource_type, resource_id=view.resource_id, artifact_path=view.path
+    )
+    asset_pm.rename_asset_derivative("character", "demo", "甲", "closeup", "base")
+    asset_pm.rename_asset("demo", "characters", "甲", "丙")
+    merged = asset_client.post(f"{CHARACTERS}/丙/merge", json={"target": "乙"})
+    assert merged.status_code == 200, merged.text
+    moved = AssetViewTarget("character", "乙", "base", "side")
+    assert not path.exists()
+    assert (asset_dir / moved.path).read_bytes() == b"side"
+    assert asset_client.delete(f"{CHARACTERS}/乙").status_code == 200
+    assert not (asset_dir / moved.path).exists()
+    record = _record_of(asset_client, name="乙")
+    response = asset_client.post(f"{TRASH}/{record['id']}/restore")
+    assert response.status_code == 200, response.text
+    assert (asset_dir / moved.path).read_bytes() == b"side"
+    assert VersionManager(asset_dir).has_versions(moved.resource_type, moved.resource_id)
+    assert ProjectArtifactManifestAdapter(asset_dir).get_entry(moved.artifact_key)

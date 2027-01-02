@@ -304,3 +304,33 @@ def test_moving_a_shot_keeps_storyboards_current(tmp_path: Path) -> None:
         for shot_id in ("E1S01", "E1S02", "E1S03")
     }
     assert statuses == {"E1S03": "current", "E1S01": "current", "E1S02": "current"}
+
+
+def test_only_a_storyboard_using_the_changed_angle_becomes_stale(tmp_path):
+    from lib.project.asset_views import AssetViewTarget
+
+    root = _project_dir(tmp_path, target_generated=True)
+    project = _read_json(root / "project.json")
+    target = AssetViewTarget("character", "张三", "劲装", "side")
+    target.select(project)
+    _write_image(root / target.path, 9)
+    _write_json(root / "project.json", project)
+    script_path = root / "scripts/episode_1.json"
+    script = _read_json(script_path)
+    script["shots"][0]["characters_in_shot"] = ["张三/劲装"]
+    script["shots"][1]["reference_views"] = {"张三/劲装": ["side"]}
+    _write_json(script_path, script)
+    activate_artifact_target_state(root, bump_schema=False)
+
+    def statuses():
+        resolver = ArtifactCurrencyResolver(root)
+        return [
+            resolver.compare(
+                ArtifactKey.episode_storyboard(1, item), artifact_path=f"storyboards/scene_{item}.png"
+            ).status.value
+            for item in ("E1S01", "E1S02")
+        ]
+
+    assert statuses() == ["current", "current"]
+    _write_image(root / target.path, 12)
+    assert statuses() == ["current", "stale"]

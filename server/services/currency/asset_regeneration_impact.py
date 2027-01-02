@@ -36,6 +36,7 @@ class AssetRegenerationImpact:
     storyboards: int
     videos: int
     derivatives: int
+    views: int = 0
 
 
 def _visual_reference_names(item: Mapping[str, Any]) -> set[str]:
@@ -97,6 +98,7 @@ def asset_regeneration_impact(
     target = asset_name_comparison_key(key)
     sheet_key = ArtifactKey.asset_sheet(asset_type, target)
     sheet_path = entry.get(spec.sheet_field)
+    look = entry
     if derivative_name is not None:
         derivatives_of_entry = derivative_table(entry)
         derivative_key = resolve_asset_key(derivatives_of_entry, derivative_name) if spec.supports_derivatives else None
@@ -104,10 +106,16 @@ def asset_regeneration_impact(
         if derivative_key is None or not isinstance(derivative, Mapping):
             raise KeyError(derivative_name)
         sheet_key = derivative_artifact_key(spec.asset_type, target, asset_name_comparison_key(derivative_key))
+        look = derivative
         sheet_path = derivative.get(spec.sheet_field)
         target = derivative_artifact_id(target, asset_name_comparison_key(derivative_key))
     stale, _blocker = observe_artifact_status(resolver=resolver, key=sheet_key, artifact_path=sheet_path)
 
+    views = sum(
+        _is_current(resolver, ArtifactKey.asset_view(asset_type, target, slot), path)
+        for slot, path in look.get("views", {}).items()
+        if slot in spec.view_slots
+    )
     derivatives = 0
     if spec.supports_derivatives and derivative_name is None:
         for derivative_name, derivative in derivative_table(entry).items():
@@ -142,7 +150,11 @@ def asset_regeneration_impact(
             ):
                 storyboards += 1
     return AssetRegenerationImpact(
-        stale=stale is ArtifactStatus.STALE, storyboards=storyboards, videos=videos, derivatives=derivatives
+        stale=stale is ArtifactStatus.STALE,
+        storyboards=storyboards,
+        videos=videos,
+        derivatives=derivatives,
+        views=views,
     )
 
 
