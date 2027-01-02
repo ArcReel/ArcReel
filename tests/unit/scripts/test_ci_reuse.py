@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 from typing import Any
 
@@ -61,9 +62,9 @@ def test_frontend_static_only_checks_frontend_changes(jobs: dict[str, Any]) -> N
     assert static["if"] == "needs.changes.outputs.frontend == 'true'"
     checks = {"pnpm typecheck", "pnpm lint", "pnpm knip", "pnpm lint:deps"}
     static_scripts = "\n".join(step.get("run", "") for step in static["steps"])
-    assert all(check in static_scripts for check in checks)
+    assert all(re.search(rf"(?<![\w:-]){re.escape(check)}(?![\w:-])", static_scripts) for check in checks)
     e2e_scripts = "\n".join(step.get("run", "") for step in jobs["e2e-live"]["steps"])
-    assert all(check not in e2e_scripts for check in checks)
+    assert all(not re.search(rf"(?<![\w:-]){re.escape(check)}(?![\w:-])", e2e_scripts) for check in checks)
     assert not any("vite build" in step.get("run", "") for step in static["steps"])
 
 
