@@ -117,7 +117,9 @@ def _run_uvicorn_with_bound_socket(app: Any, port: int, port_file: str | None) -
         tmp.write_text(str(actual_port), encoding="utf-8")
         os.replace(tmp, target)
     try:
-        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=actual_port))
+        # Playwright 的 APIRequestContext 在 5 秒后回收空闲连接。让客户端先回收，
+        # 避免界面操作后的首次 API 读回与服务端默认的 5 秒关连接同时发生。
+        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=actual_port, timeout_keep_alive=15))
         server.run(sockets=[sock])
     finally:
         sock.close()
