@@ -267,24 +267,40 @@ describe("preview player", () => {
     const ready = (video: HTMLVideoElement, value: number) => Object.defineProperty(video, "readyState", { configurable: true, value });
     ready(outgoing, 4);
     ready(incoming, 4);
-    const expectMix = (weight: number) => {
+    const expectIncoming = (weight: number) => {
       expect(incoming).not.toHaveClass("invisible");
       expect(Number(incoming.style.opacity)).toBeCloseTo(weight);
-      if (weight < 1) {
-        expect(outgoing).not.toHaveClass("invisible");
-        expect(outgoing).toHaveStyle({ opacity: "1" });
-        expect(Number(incoming.style.zIndex)).toBeGreaterThan(Number(outgoing.style.zIndex));
-      }
     };
-    return { ...preview, outgoing, incoming, ready, expectMix };
+    const expectMix = (weight: number) => {
+      expectIncoming(weight);
+      expect(outgoing).not.toHaveClass("invisible");
+      expect(outgoing).toHaveStyle({ opacity: "1" });
+      expect(Number(incoming.style.zIndex)).toBeGreaterThan(Number(outgoing.style.zIndex));
+    };
+    return { ...preview, outgoing, incoming, ready, expectIncoming, expectMix };
   }
 
   it("keeps the decoded pictures blended in both scrub directions while seeks lower readyState", () => {
-    const { seek, incoming, outgoing, ready, expectMix, unmount } = dissolvePreview();
+    const { seek, incoming, outgoing, ready, expectIncoming, expectMix, unmount } = dissolvePreview();
     seek(3.744);
     expectMix(0);
     for (const [at, weight, seeking] of [
-      [3.872, 0.25, outgoing], [4, 0.5, incoming], [4.128, 0.75, incoming], [4.256, 1, outgoing],
+      [3.872, 0.25, outgoing], [4, 0.5, incoming], [4.128, 0.75, incoming],
+    ] as const) {
+      ready(seeking, 1);
+      seek(at);
+      expectMix(weight);
+      ready(seeking, 4);
+      seeking.dispatchEvent(new Event("seeked"));
+      expectMix(weight);
+    }
+    ready(outgoing, 1);
+    seek(4.256);
+    expectIncoming(1);
+    ready(outgoing, 4);
+    outgoing.dispatchEvent(new Event("seeked"));
+    expectIncoming(1);
+    for (const [at, weight, seeking] of [
       [4.128, 0.75, outgoing], [4, 0.5, outgoing], [3.872, 0.25, incoming], [3.744, 0, incoming],
     ] as const) {
       ready(seeking, 1);
@@ -299,7 +315,7 @@ describe("preview player", () => {
 
   it("plays through both halves of a dissolve without dropping the preloaded frame during a seek", () => {
     vi.useFakeTimers();
-    const { seek, result, outgoing, incoming, ready, expectMix, unmount } = dissolvePreview();
+    const { seek, result, outgoing, incoming, ready, expectIncoming, expectMix, unmount } = dissolvePreview();
     act(() => result.current.setPlaybackRate(2));
     expect(incoming.playbackRate).toBe(2);
     seek(3.744);
@@ -312,11 +328,14 @@ describe("preview player", () => {
     act(() => { vi.advanceTimersByTime(64); });
     expectMix(0.25);
     ready(incoming, 4);
-    for (const weight of [0.5, 0.75, 1]) {
+    for (const weight of [0.5, 0.75]) {
       act(() => { vi.advanceTimersByTime(64); });
       expectMix(weight);
       expect(incoming.playbackRate).toBe(2);
     }
+    act(() => { vi.advanceTimersByTime(64); });
+    expectIncoming(1);
+    expect(incoming.playbackRate).toBe(2);
     unmount();
   });
 

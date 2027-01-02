@@ -748,9 +748,7 @@ def _generate_prompt_archives(output_dir: Path, work_dir: Path) -> None:
         if mode == "drama":
             # The old text editor seeded the field with the entire rendered model request.
             render = importlib.import_module("lib.prompts.prompt_utils").render_storyboard_video_prompt
-            text = render(
-                item["video_prompt"], item, content_mode="drama", voice_characters={"Lin": {"voice_style": "Soft"}}
-            )
+            text = render(item["video_prompt"], content_mode="drama", voice_characters={"Lin": {"voice_style": "Soft"}})
             script[kind].append({**item, "scene_id": "E1S02", "video_prompt": text, "image_prompt": "Hand edit"})
         pm.save_script(name, script, "episode_1.json")
         path, _ = archive.export_project(name, scope="full")

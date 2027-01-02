@@ -38,6 +38,7 @@ def _fake_grid_waiter(enqueue, wait=None):
         if on_enqueued is not None:
             on_enqueued()
         for spec, queued_task in queued:
+            assert wait is not None
             try:
                 task = await wait(queued_task["task_id"])
             except Exception as exc:
@@ -113,7 +114,7 @@ def _enable_grid(fake_ctx: ToolHarness, *, groups: int = 1, per_group: int = 4) 
         register_stale_visual_claim(
             fake_ctx.project_path, ArtifactKey.asset_sheet("scene", "室外"), "scenes/street.png"
         )
-    segments = [
+    segments: list[dict[str, Any]] = [
         {
             "segment_id": f"E1S{g * per_group + i + 1:02d}",
             "image_prompt": "p",

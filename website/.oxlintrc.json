@@ -30,9 +30,6 @@
     "typescript/restrict-plus-operands": "error",
     "react/rules-of-hooks": "error",
     "react/exhaustive-deps": "error",
-    "jsx-a11y/control-has-associated-label": "off",
-    "jsx-a11y/media-has-caption": "off",
-    "jsx-a11y/no-noninteractive-element-interactions": "off",
     "jsx-a11y/prefer-tag-over-role": "off"
   },
   "overrides": [
@@ -50,15 +47,6 @@
         "typescript/no-unsafe-member-access": "off",
         "typescript/no-unsafe-return": "off",
         "typescript/require-array-sort-compare": "off"
-      }
-    },
-    {
-      "files": ["src/theme/**/*.{ts,tsx}"],
-      "rules": {
-        "typescript/no-unsafe-assignment": "off",
-        "typescript/no-unsafe-call": "off",
-        "typescript/no-unsafe-member-access": "off",
-        "typescript/no-unsafe-return": "off"
       }
     }
   ]

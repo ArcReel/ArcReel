@@ -352,21 +352,8 @@ include = ["tests/**", "packages/arcreel-market-core/tests/**"]
 [tool.ty.overrides.rules]
 invalid-argument-type = "ignore"
 invalid-assignment = "ignore"
-invalid-explicit-return = "ignore"
-missing-argument = "ignore"
 missing-attribute = "ignore"
 missing-union-attribute = "ignore"
-no-matching-overload = "ignore"
 not-subscriptable = "ignore"
-not-iterable = "ignore"
-not-callable = "ignore"
 unsupported-operator = "ignore"
 unsupported-base = "ignore"
-unknown-argument = "ignore"
-too-many-positional-arguments = "ignore"
-
-[[tool.ty.overrides]]
-include = ["alembic/**"]
-
-[tool.ty.overrides.rules]
-import-not-found = "ignore"

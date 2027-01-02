@@ -636,7 +636,7 @@ describe("API", () => {
 
       expect(await API.downloadDiagnostics()).toEqual({ blob: zip, filename: "arcreel-diagnostics-2026.zip" });
       expect((await API.downloadDiagnostics()).filename).toBe("arcreel-diagnostics.zip");
-      await expect(API.downloadDiagnostics()).rejects.toThrow();
+      await expect(API.downloadDiagnostics()).rejects.toThrow("HTTP 500");
 
       const clearTokenMock = vi.spyOn(await import("@/utils/auth"), "clearToken");
       const location = { href: "", pathname: "/app/settings", search: "", hash: "" };
@@ -712,11 +712,11 @@ describe("API", () => {
       fake.latest.emit("done", done);
       await stream;
       expect(fake.latest.response.body?.locked).toBe(false);
-      expect(() => fake.latest.write("late data")).toThrow();
+      expect(() => fake.latest.write("late data")).toThrow(/closed|cannot enqueue/i);
       expect(options.onDone).toHaveBeenCalledWith(done);
       const dropped = API.streamTestAgent(12, options);
       fake.latest.end();
-      await expect(dropped).rejects.toThrow();
+      await expect(dropped).rejects.toThrow("事件流已结束");
       expect(fake.connections).toHaveLength(2);
     });
 

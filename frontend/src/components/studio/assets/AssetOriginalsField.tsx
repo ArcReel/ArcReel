@@ -165,6 +165,7 @@ export function AssetOriginalsField({
                 <Tooltip>
                   <TooltipTrigger
                     render={
+                      // oxlint-disable-next-line jsx-a11y/control-has-associated-label -- Base UI render 继承 TooltipTrigger 的 aria-label
                       <button
                         ref={(button) => { removeButtons.current[index] = button; }}
                         type="button"

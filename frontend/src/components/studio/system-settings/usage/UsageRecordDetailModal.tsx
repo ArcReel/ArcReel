@@ -92,6 +92,7 @@ function Field({
       <span className={cn("w-24 shrink-0 text-muted-foreground", indent && "pl-3")}>
         {hint ? (
           <InfoTip>
+            {/* oxlint-disable-next-line jsx-a11y/control-has-associated-label -- Base UI render 继承 InfoTipTrigger 的子文本 */}
             <InfoTipTrigger render={<button type="button" className="cursor-help underline decoration-dotted underline-offset-4" />}>{label}</InfoTipTrigger>
             <InfoTipContent title={label}>{hint}</InfoTipContent>
           </InfoTip>
