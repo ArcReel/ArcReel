@@ -395,3 +395,137 @@ def test_unpack_rejects_more_bytes_than_declared(monkeypatch):
     monkeypatch.setattr(zipfile.ZipFile, "infolist", understated)
     with pytest.raises((ValueError, zipfile.BadZipFile)):
         unpack(data.getvalue())
+
+
+def test_shared_skill_cache_invalidates_on_external_file_and_lock_edits(tmp_path):
+    from lib.agent.skill_files import (
+        _SHARED_SOURCES_CACHE_MAX_ENTRIES,
+        _shared_sources_cache,
+        clear_skill_caches,
+        load_shared_skill_sources,
+    )
+
+    clear_skill_caches()
+    pm = ProjectManager(tmp_path)
+    global_skill = pm.layout.global_skills_dir / "ext-skill"
+    (global_skill / "scripts").mkdir(parents=True)
+    (global_skill / "SKILL.md").write_bytes(_text("ext-skill", "v1"))
+    (global_skill / "scripts" / "run.py").write_bytes(b"print('v1')\n")
+
+    project = pm.create_project("demo")
+    manager = SkillManager(pm, "demo")
+    row = next(r for r in manager.list() if r["name"] == "ext-skill")
+    assert row["description"] == "v1"
+    assert row["enabled"] is True
+    v1_hash = row["computed_hash"]
+
+    # External in-place edit of SKILL.md must invalidate immediately (no stale cache).
+    (global_skill / "SKILL.md").write_bytes(_text("ext-skill", "v2-updated-description"))
+    row = next(r for r in manager.list() if r["name"] == "ext-skill")
+    assert row["description"] == "v2-updated-description"
+    assert row["computed_hash"] != v1_hash
+    v2_hash = row["computed_hash"]
+
+    # External in-place edit of nested script file must also invalidate immediately.
+    (global_skill / "scripts" / "run.py").write_bytes(b"print('v3-changed')\n")
+    row = next(r for r in manager.list() if r["name"] == "ext-skill")
+    assert row["computed_hash"] != v2_hash
+
+    # External edit to global skills-lock.json must invalidate global_disabled immediately.
+    lock_path = pm.layout.global_skills_dir / "skills-lock.json"
+    lock_path.write_text(json.dumps({"version": 2, "skills": {}, "disabled": ["global:ext-skill"]}), encoding="utf-8")
+    row = next(r for r in manager.list() if r["name"] == "ext-skill")
+    assert row["enabled"] is False
+    assert row["global_disabled"] is True
+    assert not (project / ".agents/skills/ext-skill").exists()
+
+    # External edit to a custom builtin profile file must also invalidate immediately.
+    custom_profile = tmp_path / "custom-profile"
+    builtin_md = custom_profile / ".agents/skills/demo-builtin/SKILL.md"
+    builtin_md.parent.mkdir(parents=True)
+    builtin_md.write_bytes(_text("demo-builtin", "builtin-v1"))
+    mapping = {".agents/skills/demo-builtin/SKILL.md": ".agents/skills/demo-builtin/SKILL.md"}
+    s1 = load_shared_skill_sources(custom_profile, mapping, pm.layout.global_skills_dir)
+    assert s1.skills["builtin", "demo-builtin"].metadata().description == "builtin-v1"
+    builtin_md.write_bytes(_text("demo-builtin", "builtin-v2-longer"))
+    s2 = load_shared_skill_sources(custom_profile, mapping, pm.layout.global_skills_dir)
+    assert s2.skills["builtin", "demo-builtin"].metadata().description == "builtin-v2-longer"
+
+    # Bounded LRU eviction keeps _shared_sources_cache at or below _SHARED_SOURCES_CACHE_MAX_ENTRIES.
+    for idx in range(_SHARED_SOURCES_CACHE_MAX_ENTRIES + 6):
+        g_dir = tmp_path / f"global-root-{idx}"
+        g_dir.mkdir()
+        load_shared_skill_sources(custom_profile, mapping, g_dir)
+    assert len(_shared_sources_cache) <= _SHARED_SOURCES_CACHE_MAX_ENTRIES
+
+
+def test_warm_skill_manager_list_avoids_redundant_disk_reads_and_reconciles_dirty(tmp_path, monkeypatch):
+    import lib.agent.profile_manifest as pm_mod
+    import lib.agent.skill_files as sf_mod
+    import lib.agent.skill_manager as sm_mod
+
+    pm = ProjectManager(tmp_path)
+    global_skill = pm.layout.global_skills_dir / "cached-skill"
+    global_skill.mkdir(parents=True)
+    (global_skill / "SKILL.md").write_bytes(_text("cached-skill", "initial"))
+    project = pm.create_project("demo")
+    manager = SkillManager(pm, "demo")
+    # Warm cache with an initial list().
+    first = {r["name"]: r for r in manager.list()}
+    assert first["cached-skill"]["description"] == "initial"
+
+    read_calls = 0
+    orig_read_folder = sf_mod.read_folder
+
+    def _counting_read_folder(*args, **kwargs):
+        nonlocal read_calls
+        read_calls += 1
+        return orig_read_folder(*args, **kwargs)
+
+    monkeypatch.setattr(sf_mod, "read_folder", _counting_read_folder)
+    monkeypatch.setattr(pm_mod, "read_folder", _counting_read_folder)
+    monkeypatch.setattr(sm_mod, "read_folder", _counting_read_folder)
+
+    # Warm list() should hit caches with zero full read_folder() fallbacks.
+    second = {r["name"]: r for r in manager.list()}
+    assert second["cached-skill"]["description"] == "initial"
+    assert read_calls == 0
+
+    # External edit to projected runtime file must still reconcile and mark projection_modified.
+    (project / ".agents/skills/cached-skill/SKILL.md").write_bytes(_text("cached-skill", "locally-edited-runtime"))
+    third = {r["name"]: r for r in manager.list()}
+    assert third["cached-skill"]["description"] == "locally-edited-runtime"
+    assert third["cached-skill"]["modified"] is True
+    assert third["cached-skill"]["projection_modified"] is True
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "name: demo\ndescription: Simple ASCII\nuser-invocable: true",
+        "name: demo\ndescription: 中文描述 🎬\nmetadata:\n  title: 剪辑助手\n  icon: Film\n  author: Studio",
+        "name: demo\ndescription: |\n  Multi-line\n  description body\nuser-invocable: false",
+        "name: demo\ndescription: 'quoted: colon: value'",
+        "",
+        "- just\n- a\n- list",
+    ],
+)
+def test_safe_load_yaml_matches_stdlib_safe_load(source):
+    import yaml
+
+    from lib.agent.profile_frontmatter import FrontmatterError, parse_skill_text, safe_load_yaml
+
+    assert safe_load_yaml(source) == yaml.safe_load(source)
+    if source.startswith("name:"):
+        meta = parse_skill_text(f"---\n{source}\n---\nBody\n")
+        assert meta.name == "demo"
+    else:
+        with pytest.raises(FrontmatterError):
+            parse_skill_text(f"---\n{source}\n---\nBody\n")
+
+
+def test_safe_load_yaml_invalid_yaml_raises_frontmatter_error():
+    from lib.agent.profile_frontmatter import FrontmatterError, parse_skill_text
+
+    with pytest.raises(FrontmatterError, match="invalid YAML"):
+        parse_skill_text("---\nname: [unterminated\ndescription: oops\n---\nBody\n")

@@ -26,6 +26,7 @@ from lib.agent.session_config import (
 from lib.backends.providers import CallPurpose
 from lib.config.repository import SystemSettingRepository
 from lib.db.repositories.agent_repo import AgentRepository
+from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRepository
 from lib.generation.generation_queue import get_generation_queue
@@ -329,24 +330,49 @@ class AssistantService:
             return sessions
         async with factory() as db:
             conns = {c.id: c for c in await AgentRepository(db).list_for_user()}
-            missing_map: dict[str, bool] = {}
-            entry_binding_map: dict[str, str | None] = {}
+            builtin_cred_ids: set[int] = set()
+            custom_provider_ids: set[int] = set()
+            for meta in sessions:
+                if meta.archived_readonly:
+                    continue
+                is_provider = meta.source_kind == "provider" or (meta.provider_id is not None and meta.agent_id is None)
+                if not is_provider or meta.credential_id is None:
+                    continue
+                if meta.credential_type == "builtin":
+                    builtin_cred_ids.add(meta.credential_id)
+                elif meta.credential_type == "custom":
+                    custom_provider_ids.add(meta.credential_id)
+
+            builtin_providers = (
+                await CredentialRepository(db).get_provider_map_by_ids(builtin_cred_ids) if builtin_cred_ids else {}
+            )
             cp_repo = CustomProviderRepository(db)
+            existing_cp_ids = (
+                await cp_repo.get_existing_provider_ids(custom_provider_ids) if custom_provider_ids else set()
+            )
+
+            missing_map: dict[str, bool] = {}
+            custom_model_pairs: set[tuple[int, str]] = set()
             for meta in sessions:
                 if meta.archived_readonly:
                     missing_map[meta.id] = False
-                    entry_binding_map[meta.id] = None
                     continue
-                missing = await is_session_source_missing(
-                    db,
-                    source_kind=meta.source_kind,
-                    agent_id=meta.agent_id,
-                    provider_id=meta.provider_id,
-                    credential_type=meta.credential_type,
-                    credential_id=meta.credential_id,
-                )
+                is_provider = meta.source_kind == "provider" or (meta.provider_id is not None and meta.agent_id is None)
+                if is_provider:
+                    if meta.credential_id is None or meta.credential_type not in ("builtin", "custom"):
+                        missing = True
+                    elif meta.credential_type == "builtin":
+                        cred_provider = builtin_providers.get(meta.credential_id)
+                        missing = cred_provider is None or (
+                            meta.provider_id is not None and cred_provider != meta.provider_id
+                        )
+                    else:
+                        missing = meta.credential_id not in existing_cp_ids
+                elif meta.agent_id is None:
+                    missing = False
+                else:
+                    missing = meta.agent_id not in conns
                 missing_map[meta.id] = missing
-                binding: str | None = None
                 if (
                     not missing
                     and meta.source_kind == "provider"
@@ -354,9 +380,25 @@ class AssistantService:
                     and meta.credential_id is not None
                     and meta.model
                 ):
-                    row = await cp_repo.get_model_by_ids(meta.credential_id, meta.model, media_type="text")
-                    binding = row.entry_binding if row is not None else None
-                entry_binding_map[meta.id] = binding
+                    custom_model_pairs.add((meta.credential_id, meta.model))
+
+            custom_models = (
+                await cp_repo.get_models_by_ids(custom_model_pairs, media_type="text") if custom_model_pairs else {}
+            )
+            entry_binding_map: dict[str, str | None] = {}
+            for meta in sessions:
+                if (
+                    not meta.archived_readonly
+                    and not missing_map.get(meta.id, False)
+                    and meta.source_kind == "provider"
+                    and meta.credential_type == "custom"
+                    and meta.credential_id is not None
+                    and meta.model
+                ):
+                    row = custom_models.get((meta.credential_id, meta.model))
+                    entry_binding_map[meta.id] = row.entry_binding if row is not None else None
+                else:
+                    entry_binding_map[meta.id] = None
 
         enriched: list[SessionMeta] = []
         for meta in sessions:

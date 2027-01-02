@@ -23,8 +23,9 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Generator, Iterable
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Literal, cast
@@ -34,6 +35,8 @@ import portalocker
 from lib.agent.skill_files import (
     LOCK,
     SKILL_PREFIX,
+    Catalog,
+    Files,
     SharedSkillSources,
     Skill,
     catalog,
@@ -42,9 +45,11 @@ from lib.agent.skill_files import (
     own_hash,
     project_skills_dir,
     read_folder,
+    read_folder_with_hash,
     read_lock,
     replace_folder,
     save_lock,
+    skill_with_digest,
     valid_name,
 )
 from lib.artifacts.formal_write import project_metadata_lock
@@ -296,6 +301,8 @@ def _enumerate_dest_symlinks(project_dir: Path) -> set[str]:
 
 def _is_windows_junction(path: Path) -> bool:
     """Detect whether ``path`` is an NTFS directory junction / reparse point."""
+    if os.name != "nt":
+        return False
     try:
         st = os.lstat(path)
     except OSError:
@@ -406,24 +413,30 @@ def _prune_empty_dirs(start: Path, *, stop_at: Path) -> None:
         current = current.parent
 
 
-def _canonical_skill_names(project_dir: Path) -> list[str]:
+def _canonical_skill_names(project_dir: Path, *, known_nonempty: set[str] | None = None) -> list[str]:
     skills_dir = project_dir / _PROFILE_TREE_ROOT / _SKILLS_SUBDIR
     if not skills_dir.is_dir() or skills_dir.is_symlink():
         return []
-    return [
-        child.name
-        for child in sorted(skills_dir.iterdir())
-        if child.is_dir() and not child.is_symlink() and _has_any_regular_file(child)
-    ]
+    names: list[str] = []
+    with os.scandir(skills_dir) as it:
+        for entry in it:
+            if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                continue
+            if (known_nonempty is not None and entry.name in known_nonempty) or _has_any_regular_file(Path(entry.path)):
+                names.append(entry.name)
+    names.sort()
+    return names
 
 
 def _sync_claude_projection(
     project_dir: Path,
     manifest: Manifest,
     adapter: SkillProjectionAdapter = DEFAULT_PROJECTION_ADAPTER,
+    *,
+    known_nonempty_skills: set[str] | None = None,
 ) -> None:
     """Project canonical ``.agents/skills/*`` and ``AGENTS.md`` to Claude Code compatibility paths."""
-    canonical_skills = set(_canonical_skill_names(project_dir))
+    canonical_skills = set(_canonical_skill_names(project_dir, known_nonempty=known_nonempty_skills))
     claude_root = project_dir / _LEGACY_TREE_ROOT
     claude_skills = claude_root / _SKILLS_SUBDIR
 
@@ -1101,7 +1114,13 @@ def _reconcile_cli_skills(project: Path, manifest: Manifest) -> bool:
     return changed
 
 
-def _reconcile_runtime_skills(project: Path, manifest: Manifest, reset: set[str] | None = None) -> bool:
+def _reconcile_runtime_skills(
+    project: Path,
+    manifest: Manifest,
+    reset: set[str] | None = None,
+    *,
+    reconciled_files: dict[str, tuple[Files, str]] | None = None,
+) -> bool:
     changed = _reconcile_cli_skills(project, manifest)
     root = checked_path(project, ".agents", "skills")
     if not root.is_dir():
@@ -1109,23 +1128,29 @@ def _reconcile_runtime_skills(project: Path, manifest: Manifest, reset: set[str]
     portable = project_skills_dir(project)
     lock = read_lock(portable)
     adopted = False
-    for path in sorted(root.iterdir()):
-        name = path.name
-        if not valid_name(name) or not path.is_dir() or (reset and name in reset):
+    with os.scandir(root) as it:
+        entries = sorted(it, key=lambda e: e.name)
+    for dir_entry in entries:
+        name = dir_entry.name
+        if not valid_name(name) or not dir_entry.is_dir() or (reset and name in reset):
             continue
         before = manifest.skills.get(name)
         entry = lock["skills"].get(name, {})
         if before and (before["scope"] != "project" or entry.get("sourceType") != "local"):
             continue
+        path = Path(dir_entry.path)
         target = checked_path(portable, name)
         if before is None and (entry or f"project:{name}" in lock.get("disabled", [])):
             continue
         try:
-            skill = Skill(name, read_folder(path), "project", entry)
+            files, digest = read_folder_with_hash(path)
+            skill = skill_with_digest(name, files, "project", entry, digest)
             if before and skill.digest == before["hash"]:
+                if reconciled_files is not None:
+                    reconciled_files[name] = (files, digest)
                 continue
             skill.metadata()
-            baseline = own_hash(read_folder(target)) if target.exists() else None
+            baseline = read_folder_with_hash(target)[1] if target.exists() else None
         except ValueError, OSError, RecursionError:
             # Leave partial writes and invalid packages alone until the next sync.
             continue
@@ -1178,27 +1203,73 @@ def _publish_cli_lock(project: Path, manifest: Manifest, desired: dict[str, Skil
         save_lock(project, data)
 
 
+@dataclasses.dataclass(frozen=True)
+class SyncedSkillsView:
+    """In-memory snapshot of catalog and projected runtime skills captured during ``sync_profile_to_project``."""
+
+    catalog: Catalog
+    manifest_skills: dict[str, dict[str, str]]
+    projected_files: dict[str, tuple[Files, str]]
+
+
+_sync_view_capture = threading.local()
+
+
+@contextlib.contextmanager
+def capture_synced_skills_view() -> Generator[list[SyncedSkillsView]]:
+    """Capture the ``SyncedSkillsView`` produced by ``sync_profile_to_project`` on this thread."""
+    bucket: list[SyncedSkillsView] = []
+    prev = getattr(_sync_view_capture, "bucket", None)
+    _sync_view_capture.bucket = bucket
+    try:
+        yield bucket
+    finally:
+        _sync_view_capture.bucket = prev
+
+
 def _sync_skills(
     project: Path,
     manifest: Manifest,
     desired: dict[str, Skill],
     stats: dict,
     reset: set[str] | None = None,
+    *,
+    reconciled_files: dict[str, tuple[Files, str]] | None = None,
+    projected_files: dict[str, tuple[Files, str]] | None = None,
+    known_nonempty: set[str] | None = None,
 ) -> None:
     root = checked_path(project, ".agents", "skills")
     for name in sorted(manifest.skills.keys() | desired.keys()):
-        path = checked_path(root, name)
+        if not valid_name(name):
+            checked_path(root, name)
+        path = root / name
+        st: os.stat_result | None = None
+        try:
+            st = os.lstat(path)
+            if stat.S_ISLNK(st.st_mode) or (os.name == "nt" and path.is_junction()):
+                raise ValueError("Skill links are not allowed")
+            exists = True
+        except FileNotFoundError:
+            exists = False
         before = manifest.skills.get(name)
         skill = desired.get(name)
-        exists = path.exists()
         if before is None and exists:
             stats["user_only"] += 1
             continue
-        current = read_folder(path) if exists else {}
-        digest = own_hash(current)
+        if exists:
+            if reconciled_files is not None and name in reconciled_files:
+                current, digest = reconciled_files[name]
+            else:
+                current, digest = read_folder_with_hash(path, root_checked=True, root_st=st)
+        else:
+            current, digest = {}, own_hash({})
         if before and before["hash"] != digest:
             if not reset or name not in reset:
                 stats["user_modified"] += 1
+                if projected_files is not None and exists:
+                    projected_files[name] = (current, digest)
+                if known_nonempty is not None and current:
+                    known_nonempty.add(name)
                 continue
             backup_project_skill(project, path)
             exists = path.exists()
@@ -1211,7 +1282,14 @@ def _sync_skills(
         if not exists or digest != skill.digest or (before and before["hash"] != digest):
             replace_folder(path, skill.files)
             stats["upgraded" if exists else "created"] += 1
+            final_files, final_digest = skill.files, skill.digest
+        else:
+            final_files, final_digest = current, digest
         manifest.skills[name] = {"scope": skill.scope, "hash": skill.digest}
+        if projected_files is not None:
+            projected_files[name] = (final_files, final_digest)
+        if known_nonempty is not None and final_files:
+            known_nonempty.add(name)
     _publish_cli_lock(project, manifest, desired)
 
 
@@ -1305,9 +1383,22 @@ def sync_profile_to_project(
             manifest = _migrate_v1_to_v2(project_dir, manifest, original_bytes, stats)
             original_bytes = None
 
-        _reconcile_runtime_skills(project_dir, manifest, reset_skills)
+        capture_bucket: list[SyncedSkillsView] | None = getattr(_sync_view_capture, "bucket", None)
+        reconciled_files: dict[str, tuple[Files, str]] = {}
+        projected_files: dict[str, tuple[Files, str]] | None = {} if capture_bucket is not None else None
+        known_nonempty_skills: set[str] = set()
+        _reconcile_runtime_skills(project_dir, manifest, reset_skills, reconciled_files=reconciled_files)
         sources = catalog(profile_dir, mapping, global_skills_dir, project_dir, shared=shared_skills)
-        _sync_skills(project_dir, manifest, sources.effective(), stats, reset_skills)
+        _sync_skills(
+            project_dir,
+            manifest,
+            sources.effective(),
+            stats,
+            reset_skills,
+            reconciled_files=reconciled_files,
+            projected_files=projected_files,
+            known_nonempty=known_nonempty_skills,
+        )
         dest_files = enumerate_dest_files(project_dir, exclude_skills=True)
         all_keys = {
             rel for rel in mapping.keys() | dest_files | manifest.entries.keys() if not rel.startswith(SKILL_PREFIX)
@@ -1339,8 +1430,21 @@ def sync_profile_to_project(
                 stats["errors"] += 1
 
         manifest.content_mode = content_mode
-        _sync_claude_projection(project_dir, manifest, projection_adapter)
+        _sync_claude_projection(
+            project_dir,
+            manifest,
+            projection_adapter,
+            known_nonempty_skills=known_nonempty_skills,
+        )
         save_manifest(project_dir, manifest, original_bytes)
+        if capture_bucket is not None and projected_files is not None:
+            capture_bucket.append(
+                SyncedSkillsView(
+                    catalog=sources,
+                    manifest_skills={name: dict(entry) for name, entry in manifest.skills.items()},
+                    projected_files=projected_files,
+                )
+            )
         return stats
 
 

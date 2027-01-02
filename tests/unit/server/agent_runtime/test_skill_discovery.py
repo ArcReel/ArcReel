@@ -372,3 +372,21 @@ async def test_claude_user_only_skill_last_block_with_attachments(workspace, tmp
     path.write_text("---\nuser-invocable: false\n---\n")
     with pytest.raises(UnprocessableError, match="skill_reference_invalid"):
         resolve_skills(text, refs, await discovery.snapshot("demo", agent, fresh=True), "claude_code")
+
+
+async def test_fresh_discovery_reflects_external_skill_markdown_edit(workspace, tmp_path):
+    discovery, _project = workspace
+    config = tmp_path / "ext-state"
+    agent = Agent(id=15, engine_kind="claude_code", state_dir=str(config))
+    skill_md = config / "skills/live-edit/SKILL.md"
+    skill_md.parent.mkdir(parents=True)
+    skill_md.write_text("---\nname: live-edit\ndescription: first: unquoted colon\n---\nBody\n", encoding="utf-8")
+
+    rows = await discovery.snapshot("demo", agent, fresh=True)
+    row = next(r for r in rows if r["name"] == "live-edit")
+    assert row["description"] == "first: unquoted colon"
+
+    skill_md.write_text("---\nname: live-edit\ndescription: second: updated text\n---\nBody\n", encoding="utf-8")
+    rows = await discovery.snapshot("demo", agent, fresh=True)
+    row = next(r for r in rows if r["name"] == "live-edit")
+    assert row["description"] == "second: updated text"

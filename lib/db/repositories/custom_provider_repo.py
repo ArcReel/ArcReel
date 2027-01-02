@@ -1,7 +1,8 @@
 import logging
+from collections.abc import Collection
 from typing import NamedTuple
 
-from sqlalchemy import String, cast, delete, literal, or_, select
+from sqlalchemy import String, cast, delete, literal, or_, select, tuple_
 
 from lib.backends.builtin_endpoints import CUSTOM_ENDPOINT_KEYS_BY_MEDIA_TYPE
 from lib.backends.providers import (
@@ -16,6 +17,8 @@ from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 from lib.db.repositories.base import BaseRepository
 
 logger = logging.getLogger(__name__)
+_SQL_IN_CHUNK = 500
+_SQL_PAIR_IN_CHUNK = 250
 
 
 def _media_type_endpoint_filter(media_type: str):
@@ -90,6 +93,19 @@ class CustomProviderRepository(BaseRepository):
         stmt = select(CustomProvider).where(CustomProvider.id == provider_id)
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
+
+    async def get_existing_provider_ids(self, provider_ids: Collection[int]) -> set[int]:
+        """批量返回存在的自定义供应商主键集合（分片 IN，兼容 SQLite 与 PostgreSQL）。"""
+        unique_ids = sorted(set(provider_ids))
+        if not unique_ids:
+            return set()
+        existing: set[int] = set()
+        for start in range(0, len(unique_ids), _SQL_IN_CHUNK):
+            chunk = unique_ids[start : start + _SQL_IN_CHUNK]
+            stmt = select(CustomProvider.id).where(CustomProvider.id.in_(chunk))
+            result = await self.session.execute(stmt)
+            existing.update(result.scalars())
+        return existing
 
     async def list_providers(self) -> list[CustomProvider]:
         stmt = select(CustomProvider).order_by(CustomProvider.id)
@@ -198,6 +214,29 @@ class CustomProviderRepository(BaseRepository):
             stmt = stmt.where(_media_type_endpoint_filter(media_type))
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
+
+    async def get_models_by_ids(
+        self,
+        pairs: Collection[tuple[int, str]],
+        *,
+        media_type: str | None = None,
+    ) -> dict[tuple[int, str], CustomProviderModel]:
+        """批量按 ``(provider_id, model_id)`` 获取模型配置（分片 IN，兼容 SQLite 与 PostgreSQL）。"""
+        unique_pairs = sorted(set(pairs))
+        if not unique_pairs:
+            return {}
+        models: dict[tuple[int, str], CustomProviderModel] = {}
+        for start in range(0, len(unique_pairs), _SQL_PAIR_IN_CHUNK):
+            chunk = unique_pairs[start : start + _SQL_PAIR_IN_CHUNK]
+            stmt = select(CustomProviderModel).where(
+                tuple_(CustomProviderModel.provider_id, CustomProviderModel.model_id).in_(chunk)
+            )
+            if media_type is not None:
+                stmt = stmt.where(_media_type_endpoint_filter(media_type))
+            result = await self.session.execute(stmt)
+            for row in result.scalars():
+                models[(row.provider_id, row.model_id)] = row
+        return models
 
     async def resolve_pricing(self, provider: str, model: str) -> CustomModelPricing:
         """读自定义供应商模型的计价依据，供记账与预估两侧共用，杜绝同源复刻的口径漂移。

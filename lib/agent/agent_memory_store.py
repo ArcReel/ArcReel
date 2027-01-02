@@ -31,6 +31,7 @@ from lib.agent.agent_memory_index import (
     memory_index_stats,
 )
 from lib.agent.agent_memory_paths import project_memory_dir
+from lib.agent.profile_frontmatter import safe_load_yaml
 from lib.artifacts.formal_write import project_metadata_lock
 from lib.infra.api_errors import BadRequestError, NotFoundError
 from lib.infra.path_safety import PathTraversalError, safe_join, try_safe_join
@@ -96,7 +97,7 @@ def parse_memory_frontmatter(raw: bytes) -> dict[str, Any] | None:
     except ValueError:
         return None
     try:
-        loaded: Any = yaml.safe_load("\n".join(lines[1:end]))
+        loaded: Any = safe_load_yaml("\n".join(lines[1:end]))
     except yaml.YAMLError, ValueError:
         return None
     if not isinstance(loaded, dict):

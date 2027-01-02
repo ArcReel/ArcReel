@@ -1,11 +1,15 @@
 """Provider credential repository."""
 
+from collections.abc import Collection
+
 from sqlalchemy import func, select, update
 
 from lib.config.registry import PROVIDER_REGISTRY, VALID_BILLING_MODES
 from lib.config.url_utils import normalize_base_url
 from lib.db.models.credential import ProviderCredential
 from lib.db.repositories.base import BaseRepository
+
+_SQL_IN_CHUNK = 500
 
 
 class _Unset:
@@ -54,6 +58,19 @@ class CredentialRepository(BaseRepository):
         stmt = select(ProviderCredential).where(ProviderCredential.id == cred_id)
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
+
+    async def get_provider_map_by_ids(self, cred_ids: Collection[int]) -> dict[int, str]:
+        """批量按主键返回 ``{credential_id: provider}``（分片 IN，兼容 SQLite 与 PostgreSQL）。"""
+        unique_ids = sorted(set(cred_ids))
+        if not unique_ids:
+            return {}
+        providers: dict[int, str] = {}
+        for start in range(0, len(unique_ids), _SQL_IN_CHUNK):
+            chunk = unique_ids[start : start + _SQL_IN_CHUNK]
+            stmt = select(ProviderCredential.id, ProviderCredential.provider).where(ProviderCredential.id.in_(chunk))
+            result = await self.session.execute(stmt)
+            providers.update((cred_id, provider) for cred_id, provider in result.all())
+        return providers
 
     async def list_by_provider(self, provider: str) -> list[ProviderCredential]:
         stmt = (
