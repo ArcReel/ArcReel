@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { memo, useRef, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import { preloadWorkbench } from "@/workbench-chunk";
 import { ChevronRight, Copy, Download, Loader2, MoreHorizontal, Pencil, RotateCw, Trash2 } from "lucide-react";
@@ -78,7 +78,7 @@ function Pipeline({ progress }: { progress: LobbyPipeline }) {
   );
 }
 
-export function LobbyProjectCard({ project, href, displayName, actions, operation, refreshEpoch = 0, exporting, resume }:
+export const LobbyProjectCard = memo(function LobbyProjectCard({ project, href, displayName, actions, operation, refreshEpoch = 0, exporting, resume }:
   LobbyProjectCardProps & { resume?: ReactNode }) {
   const { t, i18n } = useTranslation("dashboard");
   const status = project.status;
@@ -91,6 +91,7 @@ export function LobbyProjectCard({ project, href, displayName, actions, operatio
     project.generation_mode && t(`route_${project.generation_mode}`),
     project.aspect_ratio,
   ].filter(Boolean).join(" · ");
+  const menuLabel = t("dashboard:lobby_card_actions", { title: displayName ?? title });
 
   return (
     <article className="surface-island group relative flex min-w-0 flex-1 flex-col overflow-hidden transition-shadow hover:ring-1 hover:ring-primary/40 has-focus-visible:ring-2 has-focus-visible:ring-ring">
@@ -131,37 +132,88 @@ export function LobbyProjectCard({ project, href, displayName, actions, operatio
 
       <div className={cn("absolute top-2 right-2 transition-opacity duration-150",
         !operation && "[@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 has-aria-expanded:opacity-100")}>
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            disabled={!!operation}
-            render={
-              <Button variant="secondary" size="icon-sm" aria-label={t("dashboard:lobby_card_actions", { title: displayName ?? title })} />
-            }
-          >
-            {operation === "duplicate" ? <Loader2 className="animate-spin" aria-hidden /> : <MoreHorizontal aria-hidden />}
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem disabled={!!operation} onClick={() => actions.onRename(project)}>
-              <Pencil aria-hidden />
-              {t("dashboard:lobby_card_rename")}
-            </DropdownMenuItem>
-            <DropdownMenuItem disabled={!!operation} onClick={() => void actions.onDuplicate(project)}>
-              <Copy aria-hidden />
-              {t("lobby_duplicate")}
-            </DropdownMenuItem>
-            <DropdownMenuItem disabled={!!operation || exporting} onClick={() => actions.onExport(project)}>
-              <Download aria-hidden />
-              {t("dashboard:lobby_card_export")}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" disabled={!!operation} onClick={() => actions.onDelete(project)}>
-              <Trash2 aria-hidden />
-              {t("dashboard:lobby_card_delete")}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <CardActionsMenu project={project} label={menuLabel} actions={actions} operation={operation} exporting={exporting} />
       </div>
     </article>
+  );
+});
+
+function CardActionsMenu({
+  project,
+  label,
+  actions,
+  operation,
+  exporting,
+}: {
+  project: ProjectSummary;
+  label: string;
+  actions: ProjectCardActions;
+  operation?: ProjectOperation;
+  exporting?: boolean;
+}) {
+  const { t } = useTranslation("dashboard");
+  const [mounted, setMounted] = useState(false);
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const icon = operation === "duplicate"
+    ? <Loader2 className="animate-spin" aria-hidden />
+    : <MoreHorizontal aria-hidden />;
+
+  if (!mounted) {
+    return (
+      <Button
+        variant="secondary"
+        size="icon-sm"
+        disabled={!!operation}
+        aria-label={label}
+        onClick={() => {
+          setMounted(true);
+          setOpen(true);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            setMounted(true);
+            setOpen(true);
+          }
+        }}
+      >
+        {icon}
+      </Button>
+    );
+  }
+
+  return (
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger
+        disabled={!!operation}
+        render={<Button ref={triggerRef} variant="secondary" size="icon-sm" aria-label={label} />}
+      >
+        {icon}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        finalFocus={(closeType) => (closeType === "keyboard" ? triggerRef.current : true)}
+      >
+        <DropdownMenuItem disabled={!!operation} onClick={() => actions.onRename(project)}>
+          <Pencil aria-hidden />
+          {t("dashboard:lobby_card_rename")}
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={!!operation} onClick={() => void actions.onDuplicate(project)}>
+          <Copy aria-hidden />
+          {t("lobby_duplicate")}
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={!!operation || exporting} onClick={() => actions.onExport(project)}>
+          <Download aria-hidden />
+          {t("dashboard:lobby_card_export")}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem variant="destructive" disabled={!!operation} onClick={() => actions.onDelete(project)}>
+          <Trash2 aria-hidden />
+          {t("dashboard:lobby_card_delete")}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

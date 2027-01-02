@@ -1,4 +1,4 @@
-import { memo, useCallback, useId, useState } from "react";
+import { memo, useCallback, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { Sparkles } from "lucide-react";
@@ -62,19 +62,37 @@ export const AssetCard = memo(function AssetCard({ asset, project, row, agentSta
   );
 });
 
+const QUICK_SHEET_TRIGGER_CLASS = "pointer-events-auto max-w-[94%] bg-card transition-opacity md:[@media(hover:hover)]:opacity-0 max-md:min-h-10 group-hover/asset:opacity-100 group-focus-within/asset:opacity-100 aria-expanded:opacity-100";
+
 function QuickSheet({ asset, project }: { asset: GalleryAsset; project: string }) {
   const { t } = useTranslation("dashboard");
+  const [mounted, setMounted] = useState(false);
   const [open, setOpen] = useState(false);
   const confirmLeave = useConfirmLeave();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  if (!mounted) {
+    return (
+      <div style={{ aspectRatio: assetAspect[asset.type] }} className="pointer-events-none absolute inset-x-0 top-0 grid place-items-center">
+        <Button variant="outline" size="sm" className={QUICK_SHEET_TRIGGER_CLASS}
+          onClick={() => confirmLeave(() => {
+            setMounted(true);
+            setOpen(true);
+          })}>
+          <Sparkles aria-hidden /><span className="truncate">{t("generate_design")}</span>
+        </Button>
+      </div>
+    );
+  }
+
   return (
     <Popover open={open} onOpenChange={next => next ? confirmLeave(() => setOpen(true)) : setOpen(false)}>
       <div style={{ aspectRatio: assetAspect[asset.type] }} className="pointer-events-none absolute inset-x-0 top-0 grid place-items-center">
-        <PopoverTrigger render={<Button variant="outline" size="sm"
-          className="pointer-events-auto max-w-[94%] bg-card transition-opacity md:[@media(hover:hover)]:opacity-0 max-md:min-h-10 group-hover/asset:opacity-100 group-focus-within/asset:opacity-100 aria-expanded:opacity-100" />}>
+        <PopoverTrigger render={<Button ref={triggerRef} variant="outline" size="sm" className={QUICK_SHEET_TRIGGER_CLASS} />}>
           <Sparkles aria-hidden /><span className="truncate">{t("generate_design")}</span>
         </PopoverTrigger>
       </div>
-      <PopoverContent>
+      <PopoverContent finalFocus={triggerRef}>
         <PopoverTitle className="truncate">{asset.name}</PopoverTitle>
         <QuickSheetConfirm asset={asset} project={project} close={() => setOpen(false)} />
       </PopoverContent>
