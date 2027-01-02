@@ -221,9 +221,8 @@ class DashScopeImageBackend(StaticImageBackend):
 
         async with external_image_url_session(task_id=request.task_id) as url_session:
             if has_refs and self.image_input_uses_url("reference_images"):
-                content: list[dict] = [
-                    {"image": await url_session.issue_url(Path(ref.path))} for ref in request.reference_images
-                ]
+                urls = await url_session.issue_urls([Path(ref.path) for ref in request.reference_images])
+                content: list[dict] = [{"image": url} for url in urls]
                 content.append({"text": request.prompt})
             else:
                 content = await asyncio.to_thread(self._build_content, request, has_refs)
@@ -536,7 +535,7 @@ class DashScopeAsyncImageBackend(DashScopeImageBackend):
             await asyncio.to_thread(self._validate_reference_constraints, ref_paths)
 
         async with external_image_url_session(task_id=request.task_id) as url_session:
-            reference_urls = [await url_session.issue_url(path) for path in ref_paths]
+            reference_urls = await url_session.issue_urls(ref_paths)
             payload = self._build_async_payload(request, size_parameters, reference_urls)
             logger.info(
                 "调用 %s 异步图像 API model=%s body=%s",

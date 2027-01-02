@@ -463,24 +463,34 @@ class DashScopeVideoBackend(
             else {}
         )
 
+        url_targets: list[tuple[str, int | None, Path]] = []
+        if request.start_image is not None and start_uses_url:
+            url_targets.append(("start", None, Path(request.start_image)))
+        if request.end_image is not None and end_uses_url:
+            url_targets.append(("end", None, Path(request.end_image)))
+        if refs_use_url:
+            url_targets.extend(("ref", idx, Path(p)) for idx, p in enumerate(provided))
+        issued_urls = await url_session.issue_urls([path for _slot, _idx, path in url_targets])
+        issued_by_slot: dict[tuple[str, int | None], str] = {
+            (slot, idx): url for (slot, idx, _path), url in zip(url_targets, issued_urls, strict=True)
+        }
+
         media: list[dict] = []
         if request.start_image is not None:
             start_uri = (
-                await url_session.issue_url(Path(request.start_image))
+                issued_by_slot[("start", None)]
                 if start_uses_url
                 else inline_images[Path(request.start_image)].data_uri()
             )
             media.append({"type": self.endpoint.first_frame_media_type, "url": start_uri})
         if request.end_image is not None:
             end_uri = (
-                await url_session.issue_url(Path(request.end_image))
-                if end_uses_url
-                else inline_images[Path(request.end_image)].data_uri()
+                issued_by_slot[("end", None)] if end_uses_url else inline_images[Path(request.end_image)].data_uri()
             )
             media.append({"type": "last_frame", "url": end_uri})
         if refs_use_url:
             reference_items: list[dict] = [
-                {"type": "reference_image", "url": await url_session.issue_url(Path(p))} for p in provided
+                {"type": "reference_image", "url": issued_by_slot[("ref", idx)]} for idx in range(len(provided))
             ]
         else:
             reference_items = [{"type": "reference_image", "url": inline_images[Path(p)].data_uri()} for p in provided]
@@ -954,7 +964,8 @@ class DashScopeKlingVideoBackend(DashScopeVideoBackend):
             inputs["prompt"] = request.prompt
         if images:
             await asyncio.to_thread(validate_kling_images, images, self.model)
-            inputs["media"] = [{"type": role, "url": await url_session.issue_url(path)} for role, path in images]
+            urls = await url_session.issue_urls([path for _role, path in images])
+            inputs["media"] = [{"type": role, "url": url} for (role, _path), url in zip(images, urls, strict=True)]
         return {"model": self.model, "input": inputs, "parameters": parameters}
 
 
@@ -1221,14 +1232,18 @@ class DashScopePixVerseReferenceVideoBackend(DashScopeVideoBackend):
                 total=total,
             )
 
+        media_specs = [
+            (kind, f"{label}{index}", path)
+            for kind, label, paths in (("image_url", "图片", images), ("audio_url", "音频", audio))
+            for index, path in enumerate(paths, 1)
+        ]
+        urls = await url_session.issue_urls([path for _kind, _name, path in media_specs])
         media = []
-        for kind, label, paths in (("image_url", "图片", images), ("audio_url", "音频", audio)):
-            for index, path in enumerate(paths, 1):
-                item = {"type": kind, "url": await url_session.issue_url(path)}
-                name = f"{label}{index}"
-                if name in names:
-                    item["ref_name"] = name
-                media.append(item)
+        for (kind, name, _path), url in zip(media_specs, urls, strict=True):
+            item = {"type": kind, "url": url}
+            if name in names:
+                item["ref_name"] = name
+            media.append(item)
         return self._assemble_payload(replace(request, prompt=prompt), media)
 
 

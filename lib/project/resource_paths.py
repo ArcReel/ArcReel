@@ -8,6 +8,7 @@
 由调用方拼绝对路径时自行负责。
 """
 
+from collections.abc import Collection
 from dataclasses import dataclass
 
 
@@ -108,3 +109,16 @@ def resource_of_path(rel: str) -> tuple[str, str] | None:
         if resource_id and resource_id.count("/") == pattern.id_segments - 1:
             return resource_type, resource_id
     return None
+
+
+def formal_resource_keys_for_path(rel: str, *, exclude_types: Collection[str] = ()) -> tuple[tuple[str, str], ...]:
+    """反查所有可能由 :func:`resource_relative_path` 产出 ``rel`` 的 ``(资源类型, 资源 ID)``。"""
+    matches: list[tuple[str, str]] = []
+    for resource_type, pattern in _PATTERNS.items():
+        if resource_type in exclude_types:
+            continue
+        head = f"{pattern.subdir}/{pattern.prefix}"
+        tail = pattern.extension
+        if rel.startswith(head) and rel.endswith(tail) and len(rel) >= len(head) + len(tail):
+            matches.append((resource_type, rel[len(head) : len(rel) - len(tail)]))
+    return tuple(matches)

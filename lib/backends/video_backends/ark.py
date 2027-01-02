@@ -481,20 +481,25 @@ class ArkVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, ProviderJob
             raise ValueError(f"model {self._model} does not accept provider asset references")
         start, end = request.start_image, request.end_image
         refs = list(request.reference_images or ())
-        start_url = (
-            await url_session.issue_url(Path(start))
-            if start is not None and self.image_input_uses_url("start_image")
-            else None
-        )
-        end_url = (
-            await url_session.issue_url(Path(end))
-            if end is not None and self.image_input_uses_url("end_image")
-            else None
-        )
+        url_targets: list[tuple[str, int | None, Path]] = []
+        if start is not None and self.image_input_uses_url("start_image"):
+            url_targets.append(("start", None, Path(start)))
+        if end is not None and self.image_input_uses_url("end_image"):
+            url_targets.append(("end", None, Path(end)))
         if self.image_input_uses_url("reference_images"):
             for index, path in enumerate(refs):
                 if ref_urls[index] is None:
-                    ref_urls[index] = await url_session.issue_url(Path(path))
+                    url_targets.append(("ref", index, Path(path)))
+        issued_urls = await url_session.issue_urls([path for _slot, _idx, path in url_targets])
+        start_url: str | None = None
+        end_url: str | None = None
+        for (slot, index, _path), url in zip(url_targets, issued_urls, strict=True):
+            if slot == "start":
+                start_url = url
+            elif slot == "end":
+                end_url = url
+            elif index is not None:
+                ref_urls[index] = url
 
         def build_content() -> list[dict[str, Any]]:
             images = read_video_image_slots(

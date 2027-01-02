@@ -5,7 +5,7 @@ import os
 import sqlite3
 import tempfile
 import threading
-from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager, suppress
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -710,6 +710,43 @@ class SQLiteHistory:
                     (value,),
                 )
             )
+
+    def lookup_remote_work_files(
+        self,
+        queries: Sequence[tuple[str, tuple[Identity, ...]]],
+    ) -> list[tuple[MediaLocator | None, list[tuple[int, int, int, str, str, object, dict[str, Any]]]]]:
+        """按路径定向检索远端工作文件候选，复用 ``media_locator(path)``、``by_file`` 与 ``resource(kind,name)`` 索引。"""
+        if not queries:
+            return []
+        file_key = _db_file_key(self.path)
+        results: list[tuple[MediaLocator | None, list[tuple[int, int, int, str, str, object, dict[str, Any]]]]] = []
+        with self._read_connection() as db:
+            for relative, formal_keys in queries:
+                locator = self._fetch_media_locator(db, relative, file_key=file_key)
+                candidates: list[tuple[int, int, int, str, str, object, dict[str, Any]]] = []
+                for rid, position, kind, name, current, payload in db.execute(
+                    "SELECT r.id,v.position,r.kind,r.name,json_extract(r.attributes,'$.current_version'),v.payload "
+                    "FROM version_record v "
+                    "JOIN resource r ON r.id=v.resource "
+                    "WHERE v.file=? AND json_type(v.payload,'$.storage')='object' "
+                    "ORDER BY r.id,v.position",
+                    (relative,),
+                ):
+                    candidates.append((rid, position, 0, kind, name, current, json.loads(payload)))
+                if locator is None and formal_keys:
+                    for kind, name in formal_keys:
+                        for rid, position, r_kind, r_name, current, payload in db.execute(
+                            "SELECT r.id,v.position,r.kind,r.name,"
+                            "json_extract(r.attributes,'$.current_version'),v.payload "
+                            "FROM resource r "
+                            "JOIN version_record v ON v.resource=r.id AND v.number=r.current_version "
+                            "WHERE r.kind=? AND r.name=? AND json_type(v.payload,'$.storage')='object' "
+                            "ORDER BY r.id,v.position",
+                            (kind, name),
+                        ):
+                            candidates.append((rid, position, 1, r_kind, r_name, current, json.loads(payload)))
+                results.append((locator, candidates))
+        return results
 
     @staticmethod
     def _fetch_resource(db: sqlite3.Connection, key: Identity) -> dict[str, Any] | None:

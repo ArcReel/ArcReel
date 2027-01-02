@@ -313,7 +313,7 @@ class ViduVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, EntryBound
     ) -> tuple[str, dict]:
         endpoint, body, audio_files = self._build_request_skeleton(request)
         if endpoint == "/reference2video":
-            body["images"] = [await url_session.issue_url(Path(p)) for p in _reference_images(request)]
+            body["images"] = await url_session.issue_urls([Path(p) for p in _reference_images(request)])
             if audio_files:
                 body["sounds"] = await asyncio.to_thread(
                     lambda: [
@@ -324,13 +324,10 @@ class ViduVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, EntryBound
         elif endpoint == "/start-end2video":
             assert request.start_image is not None
             assert request.end_image is not None
-            body["images"] = [
-                await url_session.issue_url(Path(request.start_image)),
-                await url_session.issue_url(Path(request.end_image)),
-            ]
+            body["images"] = await url_session.issue_urls([Path(request.start_image), Path(request.end_image)])
         elif endpoint == "/img2video":
             assert request.start_image is not None
-            body["images"] = [await url_session.issue_url(Path(request.start_image))]
+            body["images"] = await url_session.issue_urls([Path(request.start_image)])
         return endpoint, body
 
     def _build_request_skeleton(self, request: VideoGenerationRequest) -> tuple[str, dict, list[Path]]:

@@ -199,14 +199,22 @@ class GrokVideoBackend(UrlImageInputMixin, VideoEndpointCapabilities, EntryBound
             start_kwargs["resolution"] = request.resolution
 
         if self.prefer_image_url and url_session is not None:
+            url_targets: list[tuple[str, Path]] = []
             if request.start_image:
-                start_kwargs["image_url"] = await url_session.issue_url(Path(request.start_image))
+                url_targets.append(("image_url", Path(request.start_image)))
             if request.end_image:
-                start_kwargs["last_frame_url"] = await url_session.issue_url(Path(request.end_image))
+                url_targets.append(("last_frame_url", Path(request.end_image)))
             if request.reference_images:
-                start_kwargs["reference_image_urls"] = [
-                    await url_session.issue_url(Path(p)) for p in request.reference_images
-                ]
+                url_targets.extend(("ref", Path(p)) for p in request.reference_images)
+            issued_urls = await url_session.issue_urls([path for _slot, path in url_targets])
+            ref_urls: list[str] = []
+            for (slot, _path), url in zip(url_targets, issued_urls, strict=True):
+                if slot == "ref":
+                    ref_urls.append(url)
+                else:
+                    start_kwargs[slot] = url
+            if request.reference_images:
+                start_kwargs["reference_image_urls"] = ref_urls
         else:
             start_kwargs.update(await asyncio.to_thread(self._encode_image_inputs, request))
 

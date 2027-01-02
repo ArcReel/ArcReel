@@ -159,9 +159,11 @@ async def prepare_declarative_inputs(
                 continue
             url_targets.append(("reference_images", index, Path(path)))
 
-    issued_urls_by_slot: dict[tuple[str, int | None], str] = {}
-    for source_name, slot_index, path in url_targets:
-        issued_urls_by_slot[(source_name, slot_index)] = await url_session.issue_url(path)
+    issued_urls = await url_session.issue_urls([path for _source_name, _slot_index, path in url_targets])
+    issued_urls_by_slot: dict[tuple[str, int | None], str] = {
+        (source_name, slot_index): url
+        for (source_name, slot_index, _path), url in zip(url_targets, issued_urls, strict=True)
+    }
 
     inline_images = await asyncio.to_thread(
         _read_inline_images,

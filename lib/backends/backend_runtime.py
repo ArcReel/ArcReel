@@ -8,8 +8,13 @@
 
 import asyncio
 import base64
+import hashlib
 import io
 import logging
+import os
+import threading
+import time
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -922,14 +927,47 @@ class ReferenceImageData:
         return self.path.name, self.content, self.mime
 
 
-def _read_reference_image(path: Path) -> ReferenceImageData:
-    if not path.is_file():
-        raise ValueError("expected an image file")
-    content = path.read_bytes()
+_REF_IMAGE_CACHE_MAX = 256
+_REF_IMAGE_STAT_SETTLED_NS = 2_000_000_000
+_REF_IMAGE_CACHE_GUARD = threading.Lock()
+_REF_IMAGE_STAT_CACHE: OrderedDict[tuple[int, int, int, int, int, int | None], str] = OrderedDict()
+_REF_IMAGE_DIGEST_CACHE: OrderedDict[tuple[int, bytes, int | None], str] = OrderedDict()
+
+
+def _ref_cache_get[K](cache: OrderedDict[K, str], key: K) -> str | None:
+    with _REF_IMAGE_CACHE_GUARD:
+        value = cache.get(key)
+        if value is not None:
+            cache.move_to_end(key)
+        return value
+
+
+def _ref_cache_put[K](cache: OrderedDict[K, str], key: K, value: str) -> None:
+    with _REF_IMAGE_CACHE_GUARD:
+        cache[key] = value
+        cache.move_to_end(key)
+        while len(cache) > _REF_IMAGE_CACHE_MAX:
+            cache.popitem(last=False)
+
+
+def _settled_image_stat_key(
+    st: os.stat_result,
+    content_len: int,
+    max_pixels: int | None,
+) -> tuple[int, int, int, int, int, int | None] | None:
+    # 仅在 POSIX 且 inode 非零、mtime/ctime 稳定超过 2s 时走 stat 快路径，避免同秒同长覆盖误命中。
+    if os.name != "posix" or not st.st_ino or content_len != st.st_size:
+        return None
+    if time.time_ns() - max(st.st_mtime_ns, st.st_ctime_ns) <= _REF_IMAGE_STAT_SETTLED_NS:
+        return None
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, max_pixels)
+
+
+def _validate_reference_image_bytes(content: bytes) -> str:
     mime = image_mime_from_bytes(content)
     if mime is not None and mime in HEIF_MIME_TYPES:
         decode_heif_dimensions(content)
-        return ReferenceImageData(path, content, mime)
+        return mime
     try:
         with Image.open(io.BytesIO(content)) as image:
             image.load()
@@ -939,7 +977,32 @@ def _read_reference_image(path: Path) -> ReferenceImageData:
             mime = Image.MIME.get(image.format or "") or mime
     except Exception as exc:
         raise ValueError("invalid reference image") from exc
-    return ReferenceImageData(path, content, mime or "application/octet-stream")
+    return mime or "application/octet-stream"
+
+
+def _read_reference_image(path: Path) -> ReferenceImageData:
+    if not path.is_file():
+        raise ValueError("expected an image file")
+    pre_stat = path.stat()
+    content = path.read_bytes()
+    post_stat = path.stat()
+    max_pixels = Image.MAX_IMAGE_PIXELS
+    stat_key = _settled_image_stat_key(post_stat, len(content), max_pixels) if pre_stat == post_stat else None
+    if stat_key is not None:
+        cached_mime = _ref_cache_get(_REF_IMAGE_STAT_CACHE, stat_key)
+        if cached_mime is not None:
+            return ReferenceImageData(path, content, cached_mime)
+    digest_key = (len(content), hashlib.sha256(content).digest(), max_pixels)
+    cached_mime = _ref_cache_get(_REF_IMAGE_DIGEST_CACHE, digest_key)
+    if cached_mime is not None:
+        if stat_key is not None:
+            _ref_cache_put(_REF_IMAGE_STAT_CACHE, stat_key, cached_mime)
+        return ReferenceImageData(path, content, cached_mime)
+    resolved_mime = _validate_reference_image_bytes(content)
+    _ref_cache_put(_REF_IMAGE_DIGEST_CACHE, digest_key, resolved_mime)
+    if stat_key is not None:
+        _ref_cache_put(_REF_IMAGE_STAT_CACHE, stat_key, resolved_mime)
+    return ReferenceImageData(path, content, resolved_mime)
 
 
 def _read_image_slots(

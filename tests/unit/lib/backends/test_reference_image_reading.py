@@ -142,3 +142,101 @@ def test_generation_channels_read_reference_images_through_the_shared_boundary()
         assert readers, f"{path} must import a shared reference image reader"
         assert readers <= calls, f"{path} must call the shared reference image reader: {readers - calls}"
         assert _direct_reads(tree) == non_reference_reads.get(str(path.relative_to(root)), set()), path
+
+
+def test_read_reference_images_caches_validation_and_rejects_same_second_corrupt_overwrite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Validation cache skips redundant full-pixel PIL decode while never falsely caching corrupt overwrites."""
+    import os
+    import time
+
+    from lib.backends import backend_runtime
+
+    backend_runtime._REF_IMAGE_STAT_CACHE.clear()
+    backend_runtime._REF_IMAGE_DIGEST_CACHE.clear()
+
+    img_path = tmp_path / "sheet.png"
+    Image.new("RGB", (16, 16), (10, 20, 30)).save(img_path)
+    valid_bytes = img_path.read_bytes()
+
+    open_calls = 0
+    real_open = Image.open
+
+    def counting_open(*args, **kwargs):
+        nonlocal open_calls
+        open_calls += 1
+        return real_open(*args, **kwargs)
+
+    monkeypatch.setattr(Image, "open", counting_open)
+
+    # First read: cache miss -> full PIL decode.
+    first = read_reference_images([img_path], "m")
+    assert len(first) == 1
+    assert first[0].mime == "image/png"
+    assert first[0].content == valid_bytes
+    assert open_calls == 1
+
+    # Second read of unchanged file -> cache hit, zero PIL decode.
+    second = read_reference_images([img_path], "m")
+    assert second[0].content == valid_bytes
+    assert second[0].mime == "image/png"
+    assert open_calls == 1
+
+    # Same-size, same-second in-place corrupt overwrite MUST be rejected immediately.
+    corrupt_same_size = b"\x89PNG\r\n\x1a\n" + b"\x00" * (len(valid_bytes) - 8)
+    assert len(corrupt_same_size) == len(valid_bytes)
+    orig_stat = img_path.stat()
+    img_path.write_bytes(corrupt_same_size)
+    # Even backdating mtime to the original timestamp must not fool the cache.
+    os.utime(img_path, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
+
+    with pytest.raises(ImageCapabilityError) as err:
+        read_reference_images([img_path], "m")
+    assert err.value.code == "image_reference_images_unreadable"
+    assert open_calls == 2
+
+    # Restore valid bytes and verify settled-stat fast path (skipping SHA-256) when >2s old.
+    img_path.write_bytes(valid_bytes)
+    read_reference_images([img_path], "m")
+    future_ns = time.time_ns() + 10_000_000_000
+    monkeypatch.setattr(backend_runtime.time, "time_ns", lambda: future_ns)
+    read_reference_images([img_path], "m")  # populates settled stat cache
+    assert backend_runtime._REF_IMAGE_STAT_CACHE
+
+    def fail_sha256(_data: bytes):
+        raise AssertionError("settled stat fast path should bypass sha256")
+
+    monkeypatch.setattr(backend_runtime.hashlib, "sha256", fail_sha256)
+    settled_hit = read_reference_images([img_path], "m")
+    assert settled_hit[0].mime == "image/png"
+    assert settled_hit[0].content == valid_bytes
+    assert open_calls == 2
+
+
+def test_read_reference_images_cache_respects_max_image_pixels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from lib.backends import backend_runtime
+
+    backend_runtime._REF_IMAGE_STAT_CACHE.clear()
+    backend_runtime._REF_IMAGE_DIGEST_CACHE.clear()
+
+    img_path = tmp_path / "pixels.png"
+    Image.new("RGB", (8, 8), (50, 60, 70)).save(img_path)
+    assert read_reference_images([img_path], "m")[0].mime == "image/png"
+
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 4)
+    with pytest.raises(ImageCapabilityError) as err:
+        read_reference_images([img_path], "m")
+    assert err.value.code == "image_reference_images_unreadable"
+
+
+async def test_reference_values_offloads_inline_reads_off_event_loop(tmp_path: Path) -> None:
+    """Async image reference encoding runs off the asyncio event loop (blocking guard compliant)."""
+    from lib.backends.image_backends.base import ReferenceImage
+    from lib.backends.image_backends.references import reference_values
+
+    img = tmp_path / "ref.png"
+    Image.new("RGB", (4, 4), (1, 2, 3)).save(img)
+    values = await reference_values([ReferenceImage(path=img)], "test-model", None)
+    assert len(values) == 1
+    assert values[0].startswith("data:image/png;base64,")

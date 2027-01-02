@@ -959,3 +959,226 @@ async def test_public_probe_handles_parser_recursion_error():
     assert result.success is False
     assert result.error_kind == "mismatch"
     assert result.error_code in {"UnexpectedResponse", "InstanceMismatch"}
+
+
+async def test_s3_relay_uploads_overlap_without_holding_connection_change_lock(
+    supply_api, bound_db_factory, supply_project, supply_bucket, monkeypatch, tmp_path
+):
+    """Two-phase lock in _issue_s3_relay lets concurrent issue_urls() S3 PUTs overlap in parallel."""
+    import threading
+
+    assert supply_api.put("/api/v1/object-storage/connection", json=S3_CONN).is_success
+
+    barrier = threading.Barrier(3, timeout=5.0)
+    real_put = supply_bucket.put_object
+
+    def concurrent_put(*args, **kwargs):
+        # All 3 concurrent uploads MUST reach put_object simultaneously; serializing on
+        # connection_change_lock would deadlock and raise BrokenBarrierError.
+        barrier.wait()
+        return real_put(*args, **kwargs)
+
+    monkeypatch.setattr(supply_bucket, "put_object", concurrent_put)
+
+    paths = []
+    for idx in range(3):
+        p = tmp_path / f"overlap_{idx}.png"
+        p.write_bytes(solid_png_bytes((10 + idx * 30, 50, 90), size=(8, 8)))
+        paths.append(p)
+
+    async with external_image_url_session(
+        task_id="overlap-batch",
+        session_factory=bound_db_factory,
+        data_root=supply_project.data_root,
+    ) as url_session:
+        urls = await url_session.issue_urls(paths)
+
+    assert len(urls) == 3
+    assert len(set(urls)) == 3
+    assert len(url_session.lease_ids) == 3
+    async with bound_db_factory() as session:
+        leases = list((await session.scalars(select(ExternalImageLease))).all())
+        assert len(leases) == 3
+        assert all(lease.state == "active" and lease.outcome == "settled" for lease in leases)
+
+
+@pytest.mark.parametrize(
+    ("interruption", "delete_remote", "expected_error", "expect_remote_deleted"),
+    [
+        ("delete_conn", True, "connection_changed", True),
+        ("relocating", True, "relocating", True),
+        ("relocating", False, "relocating", False),
+    ],
+)
+async def test_s3_relay_aborts_and_cleans_up_on_concurrent_connection_change_or_relocation(
+    supply_api,
+    bound_db_factory,
+    supply_project,
+    supply_bucket,
+    monkeypatch,
+    interruption,
+    delete_remote,
+    expected_error,
+    expect_remote_deleted,
+):
+    """If connection is deleted or enters relocation during in-flight S3 PUT, phase 2 rejects and cleans up safely."""
+    import asyncio
+    import threading
+
+    from lib.material.external_image_supply import ExternalImageConnectionChangedError
+
+    assert supply_api.put("/api/v1/object-storage/connection", json=S3_CONN).is_success
+
+    put_started = threading.Event()
+    resume_put = threading.Event()
+    real_put = supply_bucket.put_object
+    uploaded_keys: list[str] = []
+
+    def paused_put(*args, **kwargs):
+        uploaded_keys.append(kwargs["Key"])
+        put_started.set()
+        assert resume_put.wait(timeout=5.0)
+        return real_put(*args, **kwargs)
+
+    monkeypatch.setattr(supply_bucket, "put_object", paused_put)
+
+    data = solid_png_bytes((120, 40, 200), size=(8, 8))
+    issue_task = asyncio.create_task(
+        issue_external_image_url(
+            bound_db_factory,
+            source=FrozenImageSource(
+                content_digest=hashlib.sha256(data).hexdigest(), file_ext=".png", inline_bytes=data
+            ),
+            holder_kind="task",
+            holder_id="midflight-abort",
+            data_root=supply_project.data_root,
+        )
+    )
+    try:
+        assert await asyncio.to_thread(put_started.wait, 5.0)
+        if interruption == "delete_conn":
+            resp = supply_api.delete("/api/v1/object-storage/connection?delete_remote_objects=true")
+            assert resp.status_code == 200, resp.text
+        else:
+            async with bound_db_factory() as session:
+                conn = await ObjectStorageConnectionRepository(session).get()
+                assert conn is not None
+                await ObjectStorageConnectionRepository(session).set_relocating(
+                    conn.id, delete_remote=delete_remote, mode="delete"
+                )
+                await session.commit()
+    finally:
+        resume_put.set()
+
+    exc_type = (
+        ExternalImageConnectionChangedError if expected_error == "connection_changed" else ObjectStorageRelocatingError
+    )
+    with pytest.raises(exc_type):
+        await issue_task
+
+    assert len(uploaded_keys) == 1
+    key = (BUCKET, uploaded_keys[0])
+    if expect_remote_deleted:
+        assert key not in supply_bucket.objects
+    else:
+        assert key in supply_bucket.objects
+
+
+async def test_issue_urls_preserves_order_and_tracks_partial_leases_on_failure_and_cancellation(monkeypatch, tmp_path):
+    """ExternalImageUrlSession.issue_urls preserves input order, checks readiness once, and cleans up on error/cancel."""
+    import asyncio
+
+    from lib.backends import external_image_inputs
+
+    paths = [tmp_path / f"img_{i}.png" for i in range(4)]
+
+    # 1) Out-of-order completion still returns URLs in exact input order and checks ensure_ready once.
+    ready_calls = 0
+    outcomes: list[tuple[tuple[str, ...], str]] = []
+
+    class _OrderedAdapter:
+        async def ensure_ready(self, _sf):
+            nonlocal ready_calls
+            ready_calls += 1
+
+        async def issue_url_for_path(self, _sf, *, path, holder_kind, holder_id, data_root):
+            idx = paths.index(path)
+            await asyncio.sleep((len(paths) - idx) * 0.005)
+            return f"https://example.test/{path.name}", f"lease-{idx}"
+
+        async def mark_outcome(self, _sf, *, lease_ids, outcome):
+            outcomes.append((tuple(lease_ids), outcome))
+
+    monkeypatch.setattr(external_image_inputs, "_supply_adapter", _OrderedAdapter())
+    async with external_image_url_session(task_id="order-test", session_factory=object()) as session:
+        urls = await session.issue_urls(paths)
+    assert ready_calls == 1
+    assert urls == [f"https://example.test/img_{i}.png" for i in range(4)]
+    assert outcomes == [(("lease-0", "lease-1", "lease-2", "lease-3"), "settled")]
+
+    # 2) Failure on item 1 cancels pending siblings and still records already-issued lease-0 as rejected.
+    outcomes.clear()
+    cancelled_indices: list[int] = []
+    slot0_done = asyncio.Event()
+
+    class _FailingAdapter:
+        async def ensure_ready(self, _sf):
+            pass
+
+        async def issue_url_for_path(self, _sf, *, path, holder_kind, holder_id, data_root):
+            idx = paths.index(path)
+            if idx == 0:
+                slot0_done.set()
+                return "https://example.test/0", "lease-ok-0"
+            if idx == 1:
+                await slot0_done.wait()
+                raise RuntimeError("boom-on-1")
+            try:
+                await asyncio.sleep(10)
+            except asyncio.CancelledError:
+                cancelled_indices.append(idx)
+                raise
+            return f"https://example.test/{idx}", f"lease-{idx}"
+
+        async def mark_outcome(self, _sf, *, lease_ids, outcome):
+            outcomes.append((tuple(lease_ids), outcome))
+
+    monkeypatch.setattr(external_image_inputs, "_supply_adapter", _FailingAdapter())
+    with pytest.raises(RuntimeError, match="boom-on-1"):
+        async with external_image_url_session(task_id="fail-test", session_factory=object()) as session:
+            await session.issue_urls(paths)
+    assert set(cancelled_indices) == {2, 3}
+    assert outcomes == [(("lease-ok-0",), "rejected")]
+
+    # 3) Caller cancellation drains children and still marks already-issued leases rejected.
+    outcomes.clear()
+    started = asyncio.Event()
+
+    class _SlowAdapter:
+        async def ensure_ready(self, _sf):
+            pass
+
+        async def issue_url_for_path(self, _sf, *, path, holder_kind, holder_id, data_root):
+            idx = paths.index(path)
+            if idx == 0:
+                started.set()
+                return "https://example.test/0", "lease-cancel-0"
+            await asyncio.sleep(10)
+            return f"https://example.test/{idx}", f"lease-{idx}"
+
+        async def mark_outcome(self, _sf, *, lease_ids, outcome):
+            outcomes.append((tuple(lease_ids), outcome))
+
+    monkeypatch.setattr(external_image_inputs, "_supply_adapter", _SlowAdapter())
+
+    async def _run_and_cancel():
+        async with external_image_url_session(task_id="cancel-test", session_factory=object()) as session:
+            await session.issue_urls(paths[:2])
+
+    task = asyncio.create_task(_run_and_cancel())
+    await started.wait()
+    await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert outcomes == [(("lease-cancel-0",), "rejected")]

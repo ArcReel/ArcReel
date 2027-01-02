@@ -394,7 +394,7 @@ class MiniMaxH3ImageBackend(_MiniMaxImageBackend):
         async with external_image_url_session(task_id=request.task_id) as url_session:
             if refs:
                 if self.image_input_uses_url("reference_images"):
-                    urls = [await url_session.issue_url(Path(ref.path)) for ref in refs]
+                    urls = await url_session.issue_urls([Path(ref.path) for ref in refs])
                     json_payload = {
                         **fields,
                         "images": [{"image_url": url} for url in urls],
