@@ -274,6 +274,22 @@ async def test_invalid_bitmap_removed(tmp_path, brain, agent):
     assert not brain.exists()
 
 
+async def test_cleans_up_turn_tempmedia_storage_without_touching_preexisting(tmp_path, brain, agent):
+    out_jpg = brain / "generated.jpg"
+    temp_jpg = brain / ".tempmediaStorage" / "media_abc.jpg"
+
+    def write():
+        save_jpeg(out_jpg)
+        save_jpeg(temp_jpg)
+
+    adapter, _, _ = fake_turn(write=write, final=str(out_jpg))
+    result = await adapter.generate(agent, "nano-banana", ImageGenerationRequest("x", tmp_path / "out.png"))
+    assert result.image_path.is_file()
+    assert not temp_jpg.exists()
+    assert not (brain / ".tempmediaStorage").exists()
+    assert not brain.exists()
+
+
 async def test_limit_before_session(tmp_path, agent):
     adapter, driver, _ = fake_turn()
     request = ImageGenerationRequest("x", tmp_path / "out.png", [ReferenceImage("x")] * 6)

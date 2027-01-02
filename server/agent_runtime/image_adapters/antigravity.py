@@ -63,6 +63,20 @@ def _snapshot(brain_root: Path, session_id: str) -> set[str]:
     return {path.name for path in directory.iterdir()} if directory.is_dir() else set()
 
 
+def _cleanup_temp_media(directory: Path, existing: set[str]) -> None:
+    if ".tempmediaStorage" in existing:
+        return
+    temp_dir = directory / ".tempmediaStorage"
+    if not temp_dir.is_dir() or temp_dir.is_symlink() or temp_dir.resolve().parent != directory.resolve():
+        return
+    for item in list(temp_dir.iterdir()):
+        if not item.is_symlink() and item.is_file() and item.resolve().parent == temp_dir.resolve():
+            with contextlib.suppress(OSError):
+                item.unlink(missing_ok=True)
+    with contextlib.suppress(OSError):
+        temp_dir.rmdir()
+
+
 def _collect_images(brain_root: Path, session_id: str, existing: set[str], reports: list[str], target: Path) -> None:
     directory = _trusted_session_brain_dir(brain_root, session_id)
     paths: set[Path] = set()
@@ -91,6 +105,7 @@ def _collect_images(brain_root: Path, session_id: str, existing: set[str], repor
         verify_and_save_image(source, target, model=NANO_BANANA.model_id)
     finally:
         cleanup_paths(paths)
+        _cleanup_temp_media(directory, existing)
         with contextlib.suppress(OSError):
             directory.rmdir()
 
