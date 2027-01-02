@@ -986,16 +986,16 @@ class TestProjectArchiveService:
         project["style"] = "Stale"
         pm.save_project("demo", project)
 
-        monkeypatch.setenv("ARCREEL_PROFILE_DIR", str(tmp_path / "missing-profile"))
+        with monkeypatch.context() as fault:
+            fault.setenv("ARCREEL_PROFILE_DIR", str(tmp_path / "missing-profile"))
 
-        with pytest.raises(ProfileMissingError):
-            service.import_project_archive(
-                archive_path,
-                uploaded_filename="demo.zip",
-                conflict_policy="overwrite",
-            )
+            with pytest.raises(ProfileMissingError):
+                service.import_project_archive(
+                    archive_path,
+                    uploaded_filename="demo.zip",
+                    conflict_policy="overwrite",
+                )
 
-        monkeypatch.undo()
         assert pm.load_project("demo")["style"] == "Stale"
         assert retire.retired == []
         assert not list(pm.projects_dir.glob(".import-*"))

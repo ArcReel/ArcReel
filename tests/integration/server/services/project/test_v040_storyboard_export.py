@@ -273,7 +273,7 @@ def test_failed_upgrade_rolls_back_files_selection_and_claim(tmp_path: Path, mon
 
     def interrupt(src, dst, **kwargs):
         if Path(dst) == root / "project.json":
-            monkeypatch.undo()
+            monkeypatch.setattr(os, "replace", replace)
             raise OSError("disk full")
         return replace(src, dst, **kwargs)
 

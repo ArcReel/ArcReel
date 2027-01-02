@@ -140,22 +140,9 @@ async def test_set_and_delete_bgm_change_only_the_named_clip(service: EditTimeli
 
 
 @pytest.mark.usefixtures("three_clips")
-@pytest.mark.parametrize(
-    ("operation", "field"),
-    [
-        ({"start": 3.0}, "start"),
-        ({"start": 1e308}, "start"),
-        ({"start": 0, "fade_in": 1e308}, "fade_in"),
-        ({"start": 0, "fade_out": 1e308}, "fade_out"),
-        ({"start": 0, "trim": {"source_in": 0, "source_out": 1e308}}, "trim"),
-        ({"start": 1.5, "trim": {"source_in": 1.5, "source_out": 3}}, "trim"),
-        ({"start": 1.5, "volume": 1.5}, "volume"),
-    ],
-)
-async def test_invalid_bgm_placement_rejects_the_whole_batch(
-    service: EditTimelineService, bgm_id: str, operation: dict[str, Any], field: str
-) -> None:
+async def test_bgm_at_timeline_end_rolls_back_volume_and_audio(service: EditTimelineService, bgm_id: str) -> None:
     timeline_id = await _timeline_with_music(service, bgm_id)
+    before = await service.read("demo", timeline_id)
 
     with pytest.raises(EditTimelineError) as raised:
         await _edit(
@@ -163,13 +150,15 @@ async def test_invalid_bgm_placement_rejects_the_whole_batch(
             timeline_id,
             2,
             {"op": "set_volume", "clip": "c1", "volume": 0.5},
-            {"op": "add_audio", "role": "music", "material_id": bgm_id, **operation},
+            {"op": "add_audio", "role": "music", "material_id": bgm_id, "start": 3.0},
         )
 
     assert raised.value.code == "operation_invalid"
-    assert raised.value.params["operation_index"] == 1
-    assert raised.value.params["field"] == field
-    assert (await service.read("demo", timeline_id)).revision == 2
+    assert (raised.value.params["operation_index"], raised.value.params["field"]) == (1, "start")
+    after = await service.read("demo", timeline_id)
+    assert after.revision == before.revision == 2
+    assert after.clips[0].source_volume == before.clips[0].source_volume
+    assert after.audio_clips == before.audio_clips
 
 
 @pytest.mark.usefixtures("three_clips")

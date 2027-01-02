@@ -50,7 +50,8 @@ def client(demo_data_root, monkeypatch):
     )
     register_error_handlers(app)
     override_auth(app)
-    return TestClient(app)
+    with TestClient(app) as test_client:
+        yield test_client
 
 
 @pytest.fixture(params=[USER_BASE, PROJECT_BASE], ids=["user", "project"])

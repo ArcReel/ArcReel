@@ -8,74 +8,40 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_use_project_manager_teardown_restores_unimported_consumers() -> None:
-    """在下游模块尚未导入的干净进程中调用 use_project_manager，生效期全量生效、清理后全部恢复原始对象。"""
+    """提前持有和后续导入的访问器应读取同一个绑定，退出后都恢复，独立作用域不受影响。"""
     code = """
-import importlib
 import sys
-from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
-import lib.project.project_manager as pm_source
+
+from lib.project.project_manager import ProjectManagerStore, bind_project_manager, get_project_manager
 from tests.fakes import use_project_manager
 
-real_get_pm = pm_source.get_project_manager
-
-assert "server.routers.projects.projects" not in sys.modules
-assert "server.routers.assets.scenes" not in sys.modules
-assert "server.app" not in sys.modules
-
+original = get_project_manager()
 sentinel = object()
-mp = pytest.MonkeyPatch()
-use_project_manager(mp, sentinel)
+with pytest.MonkeyPatch.context() as patch:
+    use_project_manager(patch, sentinel)
+    assert get_project_manager() is sentinel
+    assert "server.app" not in sys.modules
+    assert "server.routers.projects.projects" not in sys.modules
+    assert "server.routers.assets.scenes" not in sys.modules
 
-fake_factory = pm_source.get_project_manager
-assert fake_factory is not real_get_pm
+    import server.app
+    import server.routers.projects.projects as projects_router
+    import server.routers.assets.scenes as scenes_router
 
-import server.app
-import server.routers.projects.projects as projects_router
-import server.routers.assets.scenes as scenes_router
+    getters = (get_project_manager, projects_router.get_project_manager, scenes_router.get_project_manager)
+    assert all(get() is sentinel for get in getters)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        assert pool.submit(get_project_manager).result() is sentinel
 
-assert server.app is not None
-assert pm_source.get_project_manager() is sentinel
-assert projects_router.get_project_manager() is sentinel
-assert scenes_router.get_project_manager() is sentinel
+    nested = object()
+    with bind_project_manager(ProjectManagerStore(nested)):
+        assert all(get() is nested for get in getters)
+    assert all(get() is sentinel for get in getters)
 
-for root in ("lib", "server"):
-    for path in sorted(Path(root).rglob("*.py")):
-        if "get_project_manager" not in path.read_text(encoding="utf-8"):
-            continue
-        parts = path.with_suffix("").parts
-        if parts[-1] == "__init__":
-            parts = parts[:-1]
-        importlib.import_module(".".join(parts))
-
-unpatched = []
-for name, module in list(sys.modules.items()):
-    if module is None or not name.startswith(("lib.", "server.")):
-        continue
-    for attr_name, value in list(vars(module).items()):
-        if value is real_get_pm:
-            unpatched.append(f"{name}.{attr_name}")
-
-assert not unpatched, f"use_project_manager left real get_project_manager on: {sorted(set(unpatched))}"
-
-mp.undo()
-
-assert pm_source.get_project_manager is real_get_pm
-assert projects_router.get_project_manager is real_get_pm
-assert scenes_router.get_project_manager is real_get_pm
-
-leaked = []
-for name, module in list(sys.modules.items()):
-    if module is None or not name.startswith(("lib.", "server.")):
-        continue
-    for attr_name, value in list(vars(module).items()):
-        if value is fake_factory:
-            leaked.append(f"{name}.{attr_name}")
-    bound = getattr(module, "get_project_manager", None)
-    if bound is not None and bound is not real_get_pm:
-        leaked.append(f"{name}.get_project_manager")
-
-assert not leaked, f"teardown left fake get_project_manager on: {sorted(set(leaked))}"
+assert all(get() is original for get in getters)
 """
     result = subprocess.run(
         [sys.executable, "-c", code],
@@ -85,7 +51,7 @@ assert not leaked, f"teardown left fake get_project_manager on: {sorted(set(leak
         check=False,
         timeout=60,
     )
-    assert result.returncode == 0, f"use_project_manager teardown leaked fake binding:\n{result.stderr}"
+    assert result.returncode == 0, f"use_project_manager isolation failed:\n{result.stderr}"
 
 
 def test_use_generation_queue_out_of_order_teardown_restores_original() -> None:

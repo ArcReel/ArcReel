@@ -4,6 +4,7 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 
+from lib.db.repositories.task_repo import TaskRepository
 from lib.generation.generation_queue import GenerationQueue
 from lib.i18n import MESSAGES
 from server.http.auth import CurrentUserInfo, get_current_user
@@ -29,21 +30,22 @@ def task_queue(db_factory, monkeypatch) -> GenerationQueue:
     return queue
 
 
-async def _enqueue_video(task_queue: GenerationQueue, resource_id: str, parent_id: str | None = None) -> str:
-    enqueued = await task_queue.enqueue_task(
-        project_name="demo",
-        task_type="video",
-        media_type="video",
-        resource_id=resource_id,
-        payload={},
-        script_file="episode_01.json",
-        dependency_task_id=parent_id,
-    )
+async def _seed_video_task(task_queue: GenerationQueue, resource_id: str, parent_id: str | None = None) -> str:
+    async with task_queue.session_factory() as session:
+        enqueued = await TaskRepository(session).enqueue(
+            project_name="demo",
+            task_type="video",
+            media_type="video",
+            resource_id=resource_id,
+            payload={},
+            script_file="episode_01.json",
+            dependency_task_id=parent_id,
+        )
     return enqueued["task_id"]
 
 
 async def test_cancel_preview_and_cancel_queued_and_missing(task_queue: GenerationQueue):
-    tid = await _enqueue_video(task_queue, "E1S01")
+    tid = await _seed_video_task(task_queue, "E1S01")
 
     async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=_make_app()), base_url="http://test") as client:
         assert (await client.get("/api/v1/tasks/missing/cancel-preview")).status_code == 400
@@ -71,11 +73,11 @@ async def test_cancel_preview_and_cancel_queued_and_missing(task_queue: Generati
 async def test_running_task_returns_409_in_request_locale_and_keeps_dependents_queued(
     task_queue: GenerationQueue, locale: str, method: str, path: str
 ):
-    parent_id = await _enqueue_video(task_queue, "E1S01")
+    parent_id = await _seed_video_task(task_queue, "E1S01")
     claimed = await task_queue.claim_next_task(media_type="video")
     assert claimed is not None
     assert claimed["task_id"] == parent_id
-    child_id = await _enqueue_video(task_queue, "E1S02", parent_id)
+    child_id = await _seed_video_task(task_queue, "E1S02", parent_id)
 
     async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=_make_app()), base_url="http://test") as client:
         resp = await client.request(method, path.format(id=parent_id), headers={"Accept-Language": locale})
@@ -91,7 +93,7 @@ async def test_running_task_returns_409_in_request_locale_and_keeps_dependents_q
 
 
 async def test_cancel_all_preview_and_cancel_all_queued(task_queue: GenerationQueue):
-    task_ids = [await _enqueue_video(task_queue, rid) for rid in ("E1S01", "E1S02")]
+    task_ids = [await _seed_video_task(task_queue, rid) for rid in ("E1S01", "E1S02")]
 
     async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=_make_app()), base_url="http://test") as client:
         empty_preview = await client.get("/api/v1/projects/empty-project/tasks/cancel-all-preview")

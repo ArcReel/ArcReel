@@ -1,6 +1,7 @@
 """单条生成路由（分镜图 / 视频 / 资产图）集成测试：真实 ProjectManager + 真实 SQLite GenerationQueue。"""
 
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -142,6 +143,18 @@ def _seed_project(
     return pm, project_dir
 
 
+@pytest.fixture(scope="module")
+def storyboard_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    _, project = _seed_project(tmp_path_factory.mktemp("storyboard"))
+    return project
+
+
+@pytest.fixture
+def storyboard_project(tmp_path: Path, storyboard_template: Path) -> tuple[ProjectManager, Path]:
+    pm = ProjectManager(tmp_path)
+    return pm, shutil.copytree(storyboard_template, pm.projects_dir / "demo")
+
+
 async def _noop_bucket_precheck(project, generation_type):
     return None
 
@@ -161,9 +174,9 @@ def _build_app(
 
 
 class TestGenerateRouter:
-    async def test_storyboard_video_and_asset_enqueue_and_dedup(self, tmp_path, monkeypatch, db_factory):
+    async def test_storyboard_video_and_asset_enqueue_and_dedup(self, storyboard_project, monkeypatch, db_factory):
         """分镜图、视频与四类资产图正常入队落 SQLite，重复提交命中真实去重返回 deduped=True。"""
-        pm, _dir = _seed_project(tmp_path)
+        pm, _dir = storyboard_project
         app, queue = _build_app(monkeypatch, pm, db_factory)
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -339,9 +352,9 @@ class TestGenerateRouter:
 
     @pytest.mark.parametrize("delivery", ["post_production", "use_tts"])
     async def test_video_rejects_the_retired_narration_delivery_field(
-        self, tmp_path, monkeypatch, db_factory, delivery
+        self, storyboard_project, monkeypatch, db_factory, delivery
     ):
-        pm, _dir = _seed_project(tmp_path)
+        pm, _dir = storyboard_project
         app, queue = _build_app(monkeypatch, pm, db_factory)
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -416,8 +429,8 @@ class TestGenerateRouter:
         assert_mixed_speech_rejected(response, case)
         assert (await queue.list_tasks(project_name="demo"))["items"] == []
 
-    async def test_video_precheck_errors_and_grid_first_frame(self, tmp_path, monkeypatch, db_factory):
-        pm, project_dir = _seed_project(tmp_path)
+    async def test_video_precheck_errors_and_grid_first_frame(self, storyboard_project, monkeypatch, db_factory):
+        pm, project_dir = storyboard_project
         app, queue = _build_app(monkeypatch, pm, db_factory)
 
         async def _reject_bucket(project, generation_type):
@@ -532,9 +545,9 @@ class TestGenerateRouter:
         assert (await queue.list_tasks(project_name="demo"))["items"] == []
 
     async def test_unbound_dirty_and_missing_script_or_segment_fail_fast_with_zero_tasks(
-        self, tmp_path, monkeypatch, db_factory
+        self, storyboard_project, monkeypatch, db_factory
     ):
-        pm, project_dir = _seed_project(tmp_path)
+        pm, project_dir = storyboard_project
         (project_dir / "storyboards" / "scene_E1S99.png").write_bytes(b"png")
         app, queue = _build_app(monkeypatch, pm, db_factory)
 
@@ -619,9 +632,9 @@ class TestGenerateRouter:
         ],
     )
     async def test_asset_without_a_stored_description_is_refused_before_enqueue(
-        self, tmp_path, monkeypatch, db_factory, path, bucket, name
+        self, storyboard_project, monkeypatch, db_factory, path, bucket, name
     ):
-        pm, _dir = _seed_project(tmp_path)
+        pm, _dir = storyboard_project
         pm.update_project("demo", lambda p: p[bucket][name].update(description="  "))
         app, queue = _build_app(monkeypatch, pm, db_factory)
 
@@ -863,10 +876,12 @@ async def test_end_frame_out_of_range_duration_refused_before_enqueue_and_http(
     assert pm.load_script("demo", "episode_1.json")["segments"][0]["duration_seconds"] == 8
 
 
-async def test_extra_composition_material_counts_with_character(tmp_path, monkeypatch, bound_db_factory):
+async def test_extra_composition_material_counts_with_character(
+    tmp_path, storyboard_project, monkeypatch, bound_db_factory
+):
     from lib.material.materials import create_project_material_from_file
 
-    pm, path = _seed_project(tmp_path)
+    pm, path = storyboard_project
     source = tmp_path / "composition.png"
     Image.new("RGB", (64, 64)).save(source)
     material = await create_project_material_from_file(path, source)

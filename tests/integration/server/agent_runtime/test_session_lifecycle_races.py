@@ -16,7 +16,7 @@ from server.agent_runtime.drivers.claude_code import ClaudeCodeDriver, resolve_c
 from server.agent_runtime.fake_driver import FakeEngineDriver, FakeTurnContext
 from server.agent_runtime.models import LiveMessage
 from server.agent_runtime.session_manager import SessionBusyError, SessionCapacityError
-from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env
+from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_runtime
 from tests.integration.server.agent_runtime.test_session_delivery_consistency import wait_message
 from tests.invariant_profiles import io_property_settings
 from tests.unit.server.agent_runtime.cli_process_support import (
@@ -53,7 +53,7 @@ def test_relative_cli_is_resolved_in_service_working_directory(tmp_path, monkeyp
     ],
 )
 async def test_subscription_recovery_continues_with_warning_on_account_change(
-    tmp_path, monkeypatch, probe_email, init_email
+    tmp_path, file_db_factory, monkeypatch, probe_email, init_email
 ):
     monkeypatch.setenv("HOME", str(tmp_path))
     probed = initialized = "a@example.test"
@@ -70,11 +70,11 @@ async def test_subscription_recovery_continues_with_warning_on_account_change(
 
     stub_cli_spawn(monkeypatch, spawn)
     driver = ClaudeCodeDriver(default_cli_path=sys.executable)
-    engine, factory, service, _, _ = await _make_env(tmp_path, driver)
+    service, _, _ = _make_runtime(tmp_path, driver, file_db_factory)
     try:
         account = (await driver.probe_auth()).account_ref
         assert account
-        async with factory() as db:
+        async with file_db_factory() as db:
             connection = await AgentRepository(db).create(
                 display_name="Subscription",
                 source_kind="oauth",
@@ -112,10 +112,9 @@ async def test_subscription_recovery_continues_with_warning_on_account_change(
             assert (window.account_ref, window.window_id) == (account, "5h")
     finally:
         await service.shutdown()
-        await engine.dispose()
 
 
-async def test_closing_old_handle_preserves_new_running_state(tmp_path):
+async def test_closing_old_handle_preserves_new_running_state(tmp_path, file_db_factory):
     started, closing, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
     async def turn(ctx: FakeTurnContext):
@@ -128,7 +127,7 @@ async def test_closing_old_handle_preserves_new_running_state(tmp_path):
                 await release.wait()
 
     driver = FakeEngineDriver(turn_handler=turn)
-    engine, _, service, _, _ = await _make_env(tmp_path, driver)
+    service, _, _ = _make_runtime(tmp_path, driver, file_db_factory)
     manager = service.session_manager
     try:
         async with asyncio.timeout(5):
@@ -159,18 +158,17 @@ async def test_closing_old_handle_preserves_new_running_state(tmp_path):
                     await close
     finally:
         await service.shutdown()
-        await engine.dispose()
 
 
 @pytest.mark.parametrize("eviction", ["capacity", "idle"])
-async def test_eviction_rechecks_session_after_inflight_send(tmp_path, eviction):
+async def test_eviction_rechecks_session_after_inflight_send(tmp_path, file_db_factory, eviction):
     async def hold_turn(ctx):
         if ctx.content == "first":
             ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "running"})
             ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "idle"})
 
     driver = FakeEngineDriver(turn_handler=hold_turn)
-    engine, factory, service, _, _ = await _make_env(tmp_path, driver)
+    service, _, _ = _make_runtime(tmp_path, driver, file_db_factory)
     manager = service.session_manager
     manager.max_sessions = 1
     manager.idle_timeout_seconds = 0
@@ -194,7 +192,7 @@ async def test_eviction_rechecks_session_after_inflight_send(tmp_path, eviction)
             await service.meta_store.create("demo", "existing")
             await service.send_or_create("demo", "first", session_id="existing")
             await wait_message(stream, "runtime_status", status="completed")
-            with database_event(factory.kw["bind"].sync_engine, "before_cursor_execute", hold_insert):
+            with database_event(file_db_factory.kw["bind"].sync_engine, "before_cursor_execute", hold_insert):
                 send = asyncio.create_task(service.send_or_create("demo", "second", session_id="existing"))
                 try:
                     await entered.wait()
@@ -207,10 +205,9 @@ async def test_eviction_rechecks_session_after_inflight_send(tmp_path, eviction)
             assert manager.sessions["existing"].handle is driver.handles[0]
     finally:
         await service.shutdown()
-        await engine.dispose()
 
 
-async def test_legacy_saved_limits_are_ignored(tmp_path):
+async def test_legacy_saved_limits_are_ignored(tmp_path, file_db_factory):
     started, release = asyncio.Event(), asyncio.Event()
 
     async def turn(ctx: FakeTurnContext):
@@ -221,10 +218,10 @@ async def test_legacy_saved_limits_are_ignored(tmp_path):
         ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "idle"})
 
     driver = FakeEngineDriver(turn_handler=turn)
-    engine, factory, service, _, _ = await _make_env(tmp_path, driver)
+    service, _, _ = _make_runtime(tmp_path, driver, file_db_factory)
     manager = service.session_manager
     try:
-        async with factory() as db:
+        async with file_db_factory() as db:
             repo = SystemSettingRepository(db)
             await repo.upsert("agent_max_concurrent_sessions", "1")
             await repo.upsert("agent_session_cleanup_delay_seconds", "10")
@@ -247,10 +244,9 @@ async def test_legacy_saved_limits_are_ignored(tmp_path):
     finally:
         release.set()
         await service.shutdown()
-        await engine.dispose()
 
 
-async def test_malformed_overflow_context_usage_does_not_fail_completed_session(tmp_path):
+async def test_malformed_overflow_context_usage_does_not_fail_completed_session(tmp_path, file_db_factory):
     async def turn(ctx: FakeTurnContext):
         ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "running"})
         ctx.emit({"type": "system", "subtype": "session_state_changed", "state": "idle"})
@@ -266,7 +262,7 @@ async def test_malformed_overflow_context_usage_does_not_fail_completed_session(
             return handle
 
     driver = _OverflowContextDriver(turn_handler=turn)
-    engine, _factory, service, _, _ = await _make_env(tmp_path, driver)
+    service, _, _ = _make_runtime(tmp_path, driver, file_db_factory)
     manager = service.session_manager
     try:
         async with asyncio.timeout(5), manager.stream_messages("overflow-usage") as stream:
@@ -277,19 +273,18 @@ async def test_malformed_overflow_context_usage_does_not_fail_completed_session(
             assert "overflow-usage" in manager.sessions
     finally:
         await service.shutdown()
-        await engine.dispose()
 
 
 @pytest.mark.invariant
 @pytest.mark.parametrize("completed_before_commit", [False, True], ids=["running", "idle-again"])
 @pytest.mark.parametrize("extra_turns", [1, 2])
 async def test_reconnect_refuses_to_replace_session_after_engine_activity(
-    tmp_path, completed_before_commit, extra_turns
+    tmp_path, file_db_factory, completed_before_commit, extra_turns
 ):
     candidate_starting, release_candidate = asyncio.Event(), asyncio.Event()
 
     driver = FakeEngineDriver()
-    engine, _, service, _, _ = await _make_env(tmp_path, driver)
+    service, _, _ = _make_runtime(tmp_path, driver, file_db_factory)
     manager = service.session_manager
     sid = "reconnect-race"
     switch_task = None
@@ -353,7 +348,6 @@ async def test_reconnect_refuses_to_replace_session_after_engine_activity(
                 switch_task.cancel()
             await asyncio.gather(switch_task, return_exceptions=True)
         await service.shutdown()
-        await engine.dispose()
 
 
 @pytest.mark.invariant
@@ -361,12 +355,11 @@ async def test_reconnect_refuses_to_replace_session_after_engine_activity(
 @given(
     scenario=st.sampled_from(["busy_before_lock", "apply_fails_rollback_ok", "commit_fails_closes_resident"]),
 )
-def test_hot_switch_failure_keeps_handle_and_db_consistent(scenario: str) -> None:
+def test_hot_switch_failure_keeps_handle_and_db_consistent(example_database, scenario: str) -> None:
     """热切换加锁前忙碌不触碰句柄；应用期失败回滚旧配置；提交期失败直接关闭驻留句柄防配置漂移。"""
 
-    async def _run() -> None:
-        with tempfile.TemporaryDirectory() as raw_tmp:
-            tmp_dir = Path(raw_tmp)
+    async def _run(tmp_dir: Path) -> None:
+        async with example_database(tmp_dir / "runtime.db") as factory:
             first_done = asyncio.Event()
             pre_lock_entered = asyncio.Event()
             release_pre_lock = asyncio.Event()
@@ -377,7 +370,7 @@ def test_hot_switch_failure_keeps_handle_and_db_consistent(scenario: str) -> Non
                 first_done.set()
 
             driver = FakeEngineDriver(turn_handler=turn)
-            engine, factory, service, _, _ = await _make_env(tmp_dir, driver)
+            service, _, _ = _make_runtime(tmp_dir, driver, factory)
             manager = service.session_manager
             switch_task: asyncio.Task[object] | None = None
             try:
@@ -503,12 +496,12 @@ def test_hot_switch_failure_keeps_handle_and_db_consistent(scenario: str) -> Non
                         switch_task.cancel()
                     await asyncio.gather(switch_task, return_exceptions=True)
                 await service.shutdown()
-                await engine.dispose()
 
-    asyncio.run(_run())
+    with tempfile.TemporaryDirectory() as raw_tmp:
+        asyncio.run(_run(Path(raw_tmp)))
 
 
-async def test_resolve_live_account_ref_falls_back_on_probe_overflow_error(tmp_path) -> None:
+async def test_resolve_live_account_ref_falls_back_on_probe_overflow_error(tmp_path, file_db_factory) -> None:
     """probe_auth 遇到浮点溢出等异常时应回落返回 None，不中断后续 initialize 身份校验路径。"""
 
     class _OverflowProbeDriver(FakeEngineDriver):
@@ -516,9 +509,9 @@ async def test_resolve_live_account_ref_falls_back_on_probe_overflow_error(tmp_p
             raise OverflowError("int too large to convert to float")
 
     driver = _OverflowProbeDriver()
-    engine, factory, service, _, _ = await _make_env(tmp_path, driver)
+    service, _, _ = _make_runtime(tmp_path, driver, file_db_factory)
     try:
-        async with factory() as db:
+        async with file_db_factory() as db:
             conn = await AgentRepository(db).create(
                 display_name="Codex OAuth",
                 source_kind="oauth",
@@ -531,14 +524,13 @@ async def test_resolve_live_account_ref_falls_back_on_probe_overflow_error(tmp_p
         assert ref is None
     finally:
         await service.shutdown()
-        await engine.dispose()
 
 
 @pytest.mark.parametrize(("resumable", "seconds"), [(True, 120), (False, 1800)])
-async def test_viewers_share_resident_and_last_disconnect_starts_grace(tmp_path, resumable, seconds):
+async def test_viewers_share_resident_and_last_disconnect_starts_grace(tmp_path, file_db_factory, resumable, seconds):
     driver = FakeEngineDriver()
     driver.capabilities = driver.capabilities.model_copy(update={"supports_cold_resume": resumable})
-    engine, _, service, _, _ = await _make_env(tmp_path, driver)
+    service, _, _ = _make_runtime(tmp_path, driver, file_db_factory)
     manager = service.session_manager
     try:
         async with asyncio.timeout(5), manager.stream_messages("viewed") as stream:
@@ -561,13 +553,12 @@ async def test_viewers_share_resident_and_last_disconnect_starts_grace(tmp_path,
         assert "viewed" not in manager.sessions
     finally:
         await service.shutdown()
-        await engine.dispose()
 
 
 @pytest.mark.parametrize("pause_at", ["start", "binding"])
-async def test_viewer_reconnect_during_startup_keeps_live_channel(tmp_path, monkeypatch, pause_at):
+async def test_viewer_reconnect_during_startup_keeps_live_channel(tmp_path, file_db_factory, monkeypatch, pause_at):
     driver = FakeEngineDriver()
-    engine, _, service, _, _ = await _make_env(tmp_path, driver)
+    service, _, _ = _make_runtime(tmp_path, driver, file_db_factory)
     manager = service.session_manager
     paused, resume = asyncio.Event(), asyncio.Event()
 
@@ -606,12 +597,11 @@ async def test_viewer_reconnect_during_startup_keeps_live_channel(tmp_path, monk
             assert managed.channel.subscriber_count == 0
     finally:
         await service.shutdown()
-        await engine.dispose()
 
 
-async def test_viewer_safety_ceiling_and_starting_state(tmp_path):
+async def test_viewer_safety_ceiling_and_starting_state(tmp_path, file_db_factory):
     driver = FakeEngineDriver()
-    engine, _, service, _, _ = await _make_env(tmp_path, driver)
+    service, _, _ = _make_runtime(tmp_path, driver, file_db_factory)
     manager = service.session_manager
 
     async def observe_start(_handle):
@@ -630,13 +620,12 @@ async def test_viewer_safety_ceiling_and_starting_state(tmp_path):
         assert "seen" not in manager._pending_channels
     finally:
         await service.shutdown()
-        await engine.dispose()
 
 
 @pytest.mark.parametrize("outcome", ["completed", "error", "interrupted"])
-async def test_next_turn_keeps_previous_outcome(tmp_path, outcome):
+async def test_next_turn_keeps_previous_outcome(tmp_path, file_db_factory, outcome):
     driver = FakeEngineDriver()
-    engine, _, service, _, _ = await _make_env(tmp_path, driver)
+    service, _, _ = _make_runtime(tmp_path, driver, file_db_factory)
     manager = service.session_manager
     try:
         async with asyncio.timeout(5), manager.stream_messages("turns") as stream:
@@ -653,4 +642,3 @@ async def test_next_turn_keeps_previous_outcome(tmp_path, outcome):
             assert managed.state().last_outcome == "completed"
     finally:
         await service.shutdown()
-        await engine.dispose()

@@ -9,6 +9,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.repositories.task_repo import TaskRepository
@@ -19,7 +20,7 @@ from server.agent_runtime.fake_driver import FakeEngineDriver, FakeTurnContext
 from server.agent_runtime.models import LiveMessage
 from server.agent_runtime.session_manager import QueuedMessageNotFoundError, UnrecordedMessageError
 from server.agent_runtime.wakeup_delivery import wakeup_client_key
-from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env, _make_runtime
+from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_runtime
 from tests.invariant_profiles import io_property_settings
 
 
@@ -398,14 +399,16 @@ async def test_eof_preserves_received_result(conversation, frame, expected):
 
 
 async def test_pending_edits_survive_restart_and_only_the_claimed_revision_runs(conversation, tmp_path):
-    sid, first, service, _, _ = conversation
+    sid, first, service, _, factory = conversation
     for text_body in ("later", "wrong"):
         await service.send_or_create("demo", text_body, session_id=sid, client_key=text_body)
     assert [m["content"] for m in first.handle.sent_messages] == ["first"]
     await service.shutdown()
 
     driver = FakeEngineDriver(accept_inputs=False)
-    engine, _, restarted, _, _ = await _make_env(tmp_path, driver)
+    # 重启另开连接读取先前的排队记录，不能重新复制空库。
+    engine = create_async_engine(factory.kw["bind"].url)
+    restarted, _, _ = _make_runtime(tmp_path, driver, async_sessionmaker(engine, expire_on_commit=False))
     try:
         manager = restarted.session_manager
         later, wrong = await manager.get_queued_messages_snapshot(sid)

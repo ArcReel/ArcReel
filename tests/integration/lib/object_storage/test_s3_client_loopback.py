@@ -12,6 +12,7 @@ from lib.object_storage.client import (
     ObjectStorageClient,
     ObjectStorageConfig,
     ObjectStorageError,
+    clear_sdk_client_cache,
 )
 from lib.object_storage.probe import PROBE_PREFIX, probe_connection
 
@@ -33,12 +34,13 @@ def _loopback_endpoint(handler: type[BaseHTTPRequestHandler]) -> Generator[str]:
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     except OSError as exc:
         pytest.skip(f"loopback bind unavailable: {exc}")
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
     thread.start()
     try:
         port = server.server_address[1]
         yield f"http://127.0.0.1:{port}"
     finally:
+        clear_sdk_client_cache()
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
@@ -52,6 +54,9 @@ async def test_real_loopback_http_roundtrip_including_unauthenticated_presigned_
     seen_get_queries: list[str] = []
 
     class _Handler(BaseHTTPRequestHandler):
+        # 让标准库响应 SDK 的 Expect: 100-continue，避免每次 PUT 都等到客户端超时才发正文。
+        protocol_version = "HTTP/1.1"
+
         def log_message(self, format: str, *args: Any) -> None:
             return
 
@@ -89,6 +94,7 @@ async def test_real_loopback_http_roundtrip_including_unauthenticated_presigned_
             seen_get_queries.append(parsed.query)
             if parsed.path not in store:
                 self.send_response(404)
+                self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
             body, ctype = store[parsed.path]

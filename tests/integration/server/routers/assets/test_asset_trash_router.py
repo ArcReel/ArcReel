@@ -2,7 +2,9 @@
 
 import errno
 import json
+import shutil
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -31,14 +33,19 @@ CHARACTERS = "/api/v1/projects/demo/characters"
 TRASH = "/api/v1/projects/demo/trash"
 
 
-@pytest.fixture(params=["json", "sqlite"])
-def asset_pm(tmp_path: Path, request) -> ProjectManager:
-    manager = ProjectManager(tmp_path / "data")
+@pytest.fixture(scope="module", params=["json", "sqlite"])
+def asset_template(tmp_path_factory: pytest.TempPathFactory, request) -> Path:
+    manager = ProjectManager(tmp_path_factory.mktemp("asset-trash"))
     manager.create_project("demo")
     manager.create_project_metadata("demo", "Demo", "Anime", "narration")
     if request.param == "json":
         export_exchange_history(manager.get_project_path("demo"))
-    return manager
+    return manager.data_root
+
+
+@pytest.fixture
+def asset_pm(tmp_path: Path, asset_template: Path) -> ProjectManager:
+    return ProjectManager(shutil.copytree(asset_template, tmp_path / "data"))
 
 
 @pytest.fixture
@@ -47,14 +54,15 @@ def asset_dir(asset_pm: ProjectManager) -> Path:
 
 
 @pytest.fixture
-def asset_client(asset_pm: ProjectManager, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+def asset_client(asset_pm: ProjectManager, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     use_project_manager(monkeypatch, asset_pm)
     app = FastAPI()
     for module in (characters, scenes, trash_router, asset_sheets, files, derivative_uploads, versions):
         app.include_router(module.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     register_error_handlers(app)
     override_auth(app)
-    return TestClient(app)
+    with TestClient(app) as test_client:
+        yield test_client
 
 
 def _create(asset_client: TestClient, name: str, description: str = "少女") -> dict:

@@ -6,6 +6,7 @@
 
 import asyncio
 import json
+import shutil
 import threading
 from collections.abc import Callable
 from io import BytesIO
@@ -67,8 +68,10 @@ class _ScriptIOHooks:
             self.real_write(path, script)
 
 
-def _seed_project(tmp_path, hooks: _ScriptIOHooks) -> ProjectManager:
-    pm = ProjectManager(tmp_path / "projects", script_reader=hooks.reader, script_writer=hooks.writer)
+@pytest.fixture(scope="module")
+def end_frame_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    hooks = _ScriptIOHooks()
+    pm = ProjectManager(tmp_path_factory.mktemp("end-frame"), script_reader=hooks.reader, script_writer=hooks.writer)
     pm.create_project("demo")
     pm.create_project_metadata("demo", "Demo", "Anime", "narration")
     pm.save_script(
@@ -95,7 +98,7 @@ def _seed_project(tmp_path, hooks: _ScriptIOHooks) -> ProjectManager:
         "episode_1.json",
         validate=False,
     )
-    return pm
+    return pm.data_root
 
 
 def _build_client(pm: ProjectManager, monkeypatch) -> TestClient:
@@ -109,13 +112,14 @@ def _build_client(pm: ProjectManager, monkeypatch) -> TestClient:
 
 
 @pytest.fixture
-def script_io(tmp_path) -> _ScriptIOHooks:
+def script_io() -> _ScriptIOHooks:
     return _ScriptIOHooks()
 
 
 @pytest.fixture
-def end_frames_client(tmp_path, monkeypatch, script_io):
-    pm = _seed_project(tmp_path, script_io)
+def end_frames_client(tmp_path, monkeypatch, script_io, end_frame_template):
+    root = shutil.copytree(end_frame_template, tmp_path / "projects")
+    pm = ProjectManager(root, script_reader=script_io.reader, script_writer=script_io.writer)
     return _build_client(pm, monkeypatch), pm
 
 
