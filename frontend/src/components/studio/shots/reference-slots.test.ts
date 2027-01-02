@@ -36,7 +36,7 @@ it("numbers distinct product sheets and originals before selected looks, setting
     [6, "night.png"], [7, "café.png"], [8, "materials/mood.png"], [9, "board.png"], [10, "materials/light.png"],
   ]);
   expect(model.slots.filter(slot => !slot.slotIndex).map(slot => [slot.name, slot.status])).toEqual([
-    ["Tea", "text"], ["Kai", "missing"], ["Ghost", "unknown"],
+    ["Tea", "text"], ["Kai", "missing"], ["Ghost", "unknown"], ["Light", undefined],
   ]);
   expect(Object.fromEntries(model.slotIndexByName)).toEqual({ Cup: 1, Box: 3, "Lin/Coat": 4, "Hall/Night": 6, Café: 7 });
   expect([...model.unboundMentions]).toEqual(["Lin", "Hall"]);

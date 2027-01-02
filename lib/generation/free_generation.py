@@ -4,7 +4,7 @@ import asyncio
 import shutil
 import tempfile
 from collections.abc import Awaitable
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
@@ -74,6 +74,22 @@ async def storyboard_extra_slots(project: Path, references: list[ReferenceInput]
         path = await reference_path(ref, project)
         slots.append(VisualReference(path, "source", "material", ref.material_id or ref.locator, kind="original"))
     return tuple(slots)
+
+
+@asynccontextmanager
+async def hold_storyboard_extra_slots(project: Path, references: list[ReferenceInput]):
+    """执行分镜生成前物化并持有远端全局素材，直到冻结快照完成。"""
+    slots: list[VisualReference] = []
+    data_root = get_project_manager().data_root
+    with ExitStack() as stack:
+        for ref in references:
+            path = await reference_path(ref, project)
+            if ref.kind == "global_material":
+                assert data_root is not None
+                stack.enter_context(hold_work_file(path))
+                await ensure_global_material_file(data_root, path.relative_to(data_root).as_posix())
+            slots.append(VisualReference(path, "source", "material", ref.material_id or ref.locator, kind="original"))
+        yield tuple(slots)
 
 
 formal_references: ContextVar[tuple[Path, ...]] = ContextVar("formal_references", default=())

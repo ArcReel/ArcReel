@@ -8,7 +8,7 @@ import { useProjectsStore } from "@/stores/projects-store";
 import { buildProjectThumbnailPreview, ThumbnailPreviewButton } from "@/components/shared/media/ThumbnailPreview";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 
-type ReferenceItemVariant = "ready" | "missing" | "unknown";
+type ReferenceItemVariant = "ready" | "muted" | "missing" | "unknown";
 
 const REFERENCE_ITEM_STYLES: Record<
   ReferenceItemVariant,
@@ -24,6 +24,13 @@ const REFERENCE_ITEM_STYLES: Record<
     cardClass: "border-border/60",
     placeholderClass: "",
     statusClass: "",
+    nameClass: "text-foreground",
+    statusKey: null,
+  },
+  muted: {
+    cardClass: "border-border/60",
+    placeholderClass: "border-border/60 bg-muted/40 text-muted-foreground",
+    statusClass: "text-muted-foreground",
     nameClass: "text-foreground",
     statusKey: null,
   },
@@ -47,6 +54,7 @@ export function ReferenceStripCard({
   item,
   projectName,
   status,
+  muted,
   renderName,
   remove,
   disabled,
@@ -61,6 +69,7 @@ export function ReferenceStripCard({
   };
   projectName: string;
   status?: string;
+  muted?: boolean;
   renderName?: (label: React.ReactNode) => React.ReactNode;
   remove?: { label: string; action: () => void };
   disabled?: boolean;
@@ -75,7 +84,9 @@ export function ReferenceStripCard({
       ? "unknown"
       : item.imagePath && errorKey !== currentKey
         ? "ready"
-        : "missing";
+        : muted
+          ? "muted"
+          : "missing";
   const styles = REFERENCE_ITEM_STYLES[variant];
   const indexLabel = item.index && t("reference_editor_current_ref_index", { index: item.index });
   const label = <TruncatedText text={item.displayName} focusable={!renderName} className={cn("max-w-28 text-xs font-medium", styles.nameClass)} />;

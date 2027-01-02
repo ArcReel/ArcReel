@@ -444,78 +444,76 @@ async def execute_storyboard_task(
             generation_input=_generation_input,
         )
 
-    from lib.generation.free_generation import storyboard_extra_slots
+    from lib.generation.free_generation import hold_storyboard_extra_slots
 
     inputs = await run_sync_transaction(_load)
     project, project_path = inputs.project, inputs.project_path
-    extra_slots = await storyboard_extra_slots(
-        project_path,
-        [ReferenceInput.model_validate(ref) for ref in generation_options.get().get("reference_inputs", ())],
-    )
-    visuals = inputs.generation_input.visuals_for_request(None, extra_slots)
-    context = await resolve_generation_context(
-        project_name,
-        payload,
-        project=project,
-        project_path=project_path,
-        user_id=user_id,
-        image=ImageLaneRequest(
-            generation_type="i2i" if visuals else "t2i",
-            references=visuals,
-        ),
-    )
-    ensure_dispatch_provider(claimed_provider_id, context.image.provider_model.provider_id)
-
-    def _freeze() -> FrozenGenerationInput:
-        return freeze_claimed_image(
-            inputs.generation_input, inputs.currency_resolver, context.image, extra_slots=extra_slots
-        )
-
-    artifact_path = f"storyboards/scene_{resource_id}.png"
-    async with frozen_generation_input(_freeze, task_id=task_id) as frozen:
-        formal_claims = (inputs.script_claim, *frozen.claims)
-
-        async def _assert_claims_usable() -> None:
-            await asyncio.to_thread(assert_current_artifact_input_claims_usable, project_path, formal_claims)
-
-        async def _pre_submit(_generator: Any) -> None:
-            await _assert_claims_usable()
-
-        def _build_commit(generator: Any, outcome_box: list[FormalImageCommitOutcome]) -> StagedImageCommit:
-            return storyboard_formal_image_callback(
-                project_name=project_name,
-                script_file=str(script_file),
-                resource_id=resource_id,
-                artifact_path=artifact_path,
-                prompt=frozen.prompt,
-                versions=generator.versions,
-                task_id=task_id,
-                basis=frozen.basis,
-                outcome_box=outcome_box,
-                project_manager=get_project_manager(),
-            )
-
-        return await run_formal_image_task(
-            project_name=project_name,
-            payload=payload,
+    ref_inputs = [ReferenceInput.model_validate(ref) for ref in generation_options.get().get("reference_inputs", ())]
+    async with hold_storyboard_extra_slots(project_path, ref_inputs) as extra_slots:
+        visuals = inputs.generation_input.visuals_for_request(None, extra_slots)
+        context = await resolve_generation_context(
+            project_name,
+            payload,
             project=project,
+            project_path=project_path,
             user_id=user_id,
-            task_id=task_id,
-            frozen_references=frozen.references,
-            context=context,
-            plan=FormalImagePlan(
-                resource_type="storyboards",
-                resource_id=resource_id,
-                artifact_path=artifact_path,
-                prompt=frozen.prompt,
-                aspect_ratio=generation_options.get().get("aspect_ratio") or inputs.generation_input.canvas_ratio,
-                request_basis=frozen.basis.digest,
-                build_commit_callback=_build_commit,
-                pre_submit=_pre_submit,
-                before_submit=_assert_claims_usable,
-                warnings=frozen.warnings,
+            image=ImageLaneRequest(
+                generation_type="i2i" if visuals else "t2i",
+                references=visuals,
             ),
         )
+        ensure_dispatch_provider(claimed_provider_id, context.image.provider_model.provider_id)
+
+        def _freeze() -> FrozenGenerationInput:
+            return freeze_claimed_image(
+                inputs.generation_input, inputs.currency_resolver, context.image, extra_slots=extra_slots
+            )
+
+        artifact_path = f"storyboards/scene_{resource_id}.png"
+        async with frozen_generation_input(_freeze, task_id=task_id) as frozen:
+            formal_claims = (inputs.script_claim, *frozen.claims)
+
+            async def _assert_claims_usable() -> None:
+                await asyncio.to_thread(assert_current_artifact_input_claims_usable, project_path, formal_claims)
+
+            async def _pre_submit(_generator: Any) -> None:
+                await _assert_claims_usable()
+
+            def _build_commit(generator: Any, outcome_box: list[FormalImageCommitOutcome]) -> StagedImageCommit:
+                return storyboard_formal_image_callback(
+                    project_name=project_name,
+                    script_file=str(script_file),
+                    resource_id=resource_id,
+                    artifact_path=artifact_path,
+                    prompt=frozen.prompt,
+                    versions=generator.versions,
+                    task_id=task_id,
+                    basis=frozen.basis,
+                    outcome_box=outcome_box,
+                    project_manager=get_project_manager(),
+                )
+
+            return await run_formal_image_task(
+                project_name=project_name,
+                payload=payload,
+                project=project,
+                user_id=user_id,
+                task_id=task_id,
+                frozen_references=frozen.references,
+                context=context,
+                plan=FormalImagePlan(
+                    resource_type="storyboards",
+                    resource_id=resource_id,
+                    artifact_path=artifact_path,
+                    prompt=frozen.prompt,
+                    aspect_ratio=generation_options.get().get("aspect_ratio") or inputs.generation_input.canvas_ratio,
+                    request_basis=frozen.basis.digest,
+                    build_commit_callback=_build_commit,
+                    pre_submit=_pre_submit,
+                    before_submit=_assert_claims_usable,
+                    warnings=frozen.warnings,
+                ),
+            )
 
 
 def _resolve_tts_task_item(

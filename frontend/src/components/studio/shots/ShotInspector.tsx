@@ -533,7 +533,7 @@ function StoryboardFields({
       <ShotStaleBanner shot={shot} disabled={disabled} dirty={storyboardDirty}
         onRefresh={onRefreshStatus} onKeepingChange={setKeeping} />
       <StoryboardImagePromptEditor id={shot.id} kind={kind} value={value} patch={patch} disabled={disabled}
-        extra={extra} setExtra={setExtra} file={file} dirty={dirty} beforePreview={beforePreview} />
+        extra={extra} setExtra={setExtra} file={file} dirty={storyboardDirty} beforePreview={beforePreview} />
       <MediaActionDock extraIds={extraIds} media="image" {...dock} dirty={storyboardDirty} disabled={disabled || keeping} secondary={hasGrid}
         library={<PickerButton compact projectName={project} purpose="storyboard" label={t("shots_pick_storyboard_short")}
           disabled={disabled || storyboardDirty} onPick={([item]) => apply("storyboard", item)} />} />

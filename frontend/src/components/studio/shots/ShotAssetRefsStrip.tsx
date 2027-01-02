@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useProjectsStore } from "@/stores/projects-store";
 import { episodeDisplayName, episodePosition } from "@/utils/episode-display";
-import { normalizeAssetName } from "@/utils/reference-mentions";
+import { formatReferenceName, normalizeAssetName } from "@/utils/reference-mentions";
 import { useStudio, useStudioProject } from "../studio-context";
 import { shotAssetFields, type Kind, type Shot } from "../script/content";
 import { CharacterViewPicker } from "./CharacterViewPicker";
@@ -23,10 +23,11 @@ import { ShotReferencePicker, type useReferenceShots } from "./ShotReferencePick
 const action = "h-6 rounded-full px-2 text-xs text-muted-foreground hover:text-foreground";
 const segment = "h-7 flex-1 rounded-full px-2 text-xs font-medium text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-2xs";
 
-export function ShotAssetRefsStrip({ id, kind, value, patch, disabled, extra, setExtra, model, linkedChoices, onRemove }: {
+export function ShotAssetRefsStrip({ id, kind, value, patch, disabled, extra, setExtra, model, linkedChoices, materialsLoading, onRemove }: {
   onRemove: (name: string) => void;
   model: ReturnType<typeof deriveStoryboardReferenceSlots>;
   linkedChoices: ReturnType<typeof useReferenceShots>;
+  materialsLoading?: boolean;
   id: string;
   extra: MaterialRecord[];
   setExtra: (items: MaterialRecord[]) => void;
@@ -119,20 +120,25 @@ export function ShotAssetRefsStrip({ id, kind, value, patch, disabled, extra, se
               if (!reference) return null;
               const displayName = `${continuity} · ${name}`;
               return <ReferenceStripCard key="continuity" {...common} item={{ index, imagePath, displayName, kind: slot.kind }}
+                muted={linkedChoices === undefined}
                 status={linkedChoices === undefined ? t("studio_script_loading") : !imagePath ? warning : undefined}
                 renderName={label => <PopoverTrigger data-shot-reference="" disabled={disabled} className={focusClass}
                   title={`${episodeDisplayName(episodes, reference.episode, t, true)} · ${name}`}>{label}</PopoverTrigger>}
                 remove={{ label: t("shot_reference_clear"), action: () => patch({ shot_reference: null }) }} />;
             }
             if (slot.kind === "material") {
+              const missing = !imagePath;
               return <ReferenceStripCard key={slot.id} {...common} item={{ index, imagePath, displayName: name, kind: slot.kind }}
+                muted={missing && !!materialsLoading}
+                status={missing ? t(materialsLoading ? "common:loading" : "edit_clip_status_missing") : undefined}
                 remove={{ label: removeLabel, action: () => slot.temporary
                   ? setExtra(extra.filter(item => item.id !== slot.id))
                   : patch({ extra_reference_materials: (value.extra_reference_materials as string[]).filter(id => id !== slot.id) }) }} />;
             }
             const type = slot.kind;
             return <ReferenceStripCard key={JSON.stringify([type, name, imagePath])} {...common}
-              item={{ index, imagePath, displayName: name, kind: slot.status === "unknown" ? "unknown" : type }}
+              item={{ index, imagePath, displayName: formatReferenceName(name), kind: slot.status === "unknown" ? "unknown" : type }}
+              muted={slot.status === "text"}
               status={slot.status === "text" ? t("shots_text_only") : slot.status === "missing" ? t("shots_missing_sheet") : undefined}
               renderName={label => <button type="button" className={focusClass}
                 onClick={() => openFocus({ kind: "asset", asset_type: type, asset_id: name })}>{label}</button>}

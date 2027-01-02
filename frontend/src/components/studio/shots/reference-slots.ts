@@ -60,27 +60,33 @@ export function deriveStoryboardReferenceSlots({ kind, value, project, sources, 
   const all = buildMentionCandidates(project);
   const groups = shotAssetFields(kind).sort((a, b) => Number(b.type === "product") - Number(a.type === "product"));
   const products = new Map(Object.entries(project?.products ?? {}).map(([name, item]) => [normalizeAssetName(name), item]));
-  const append = (slot: Slot) => {
+  const normalizePath = (imagePath: string) =>
+    imagePath.normalize("NFC").replaceAll("\\", "/").replace(/(^|\/)\.\//g, "$1");
+  const append = (slot: Slot, keepDuplicate = true) => {
     if (slot.imagePath) {
-      const path = slot.imagePath.normalize("NFC").replaceAll("\\", "/").replace(/(^|\/)\.\//g, "$1");
-      if (paths.has(path)) return;
-      paths.add(path);
-      slot.slotIndex = paths.size;
-      const name = normalizeAssetName(slot.name);
-      if (slot.kind !== "material" && slot.kind !== "continuity" && !slotIndexByName.has(name)) {
-        slotIndexByName.set(name, slot.slotIndex);
+      const path = normalizePath(slot.imagePath);
+      if (paths.has(path)) {
+        if (!keepDuplicate) return false;
+      } else {
+        paths.add(path);
+        slot.slotIndex = paths.size;
+        const name = normalizeAssetName(slot.name);
+        if (slot.kind !== "material" && slot.kind !== "continuity" && !slotIndexByName.has(name)) {
+          slotIndexByName.set(name, slot.slotIndex);
+        }
       }
     }
     slots.push(slot);
+    return true;
   };
   for (const { type, key } of groups) {
     const options = all[type];
     candidates[type] = options;
     const assets = new Map(options.map(item => [normalizeAssetName(item.name), item]));
     for (const name of assets.keys()) lookup[name] ??= type;
-    const field = value[key] ?? (type === "scene" ? value.scene_in_shot : undefined);
+    const field = value[key];
     const names: string[] = typeof field === "string" ? [field] : (field as string[] | undefined) ?? [];
-    for (const raw of new Set(names.map(normalizeAssetName))) {
+    for (const raw of new Set(names.map(normalizeAssetName).filter(Boolean))) {
       bound.add(raw);
       const asset = assets.get(raw);
       if (!asset) {
@@ -90,15 +96,35 @@ export function deriveStoryboardReferenceSlots({ kind, value, project, sources, 
       const name = asset.name;
       if (type === "product") {
         const item = products.get(raw);
-        const images = [item?.product_sheet, ...(item?.reference_images ?? [])].filter((image): image is string => !!image);
-        if (!images.length) append({ kind: type, name, imagePath: null, status: "text" });
-        for (const imagePath of images) append({ kind: type, name, imagePath });
+        const seen = new Set<string>();
+        const images = [item?.product_sheet, ...(item?.reference_images ?? [])].filter((image): image is string => {
+          if (!image) return false;
+          const normalized = normalizePath(image);
+          if (seen.has(normalized)) return false;
+          seen.add(normalized);
+          return true;
+        });
+        if (!images.length) {
+          append({ kind: type, name, imagePath: null, status: "text" });
+          continue;
+        }
+        let added = 0;
+        for (const imagePath of images) {
+          if (append({ kind: type, name, imagePath }, false)) added += 1;
+        }
+        if (!added) append({ kind: type, name, imagePath: images[0] }, true);
         continue;
       }
       const source = type === "character" ? sources?.get(raw) ?? { imagePath: asset.imagePath, views: asset.views } : undefined;
       const images = source ? selectedViews(raw, source, value.reference_views) : [{ path: asset.imagePath }];
-      images.forEach(({ path }, index) => append({ kind: type, name, imagePath: path,
-        source: index === 0 ? source : undefined, status: path ? undefined : "missing" }));
+      let added = 0;
+      images.forEach(({ path }, index) => {
+        if (append({ kind: type, name, imagePath: path,
+          source: index === 0 ? source : undefined, status: path ? undefined : "missing" }, false)) added += 1;
+      });
+      if (!added && images.length) {
+        append({ kind: type, name, imagePath: images[0].path, source, status: images[0].path ? undefined : "missing" }, true);
+      }
     }
   }
 

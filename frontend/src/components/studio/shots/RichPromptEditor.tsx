@@ -440,7 +440,7 @@ export function RichPromptEditor({
         if (enableMentionsRef.current && !enableSpeechRef.current && text.endsWith("]")) {
           const prefix = view.state.doc.resolve(from).nodeBefore?.text ?? "";
           const match = /(?<!\w)@\[([^\]\n]+)\]$/.exec(prefix + text);
-          if (match && match.index <= prefix.length) {
+          if (match && match.index <= prefix.length && match[1].trim()) {
             const pill = createMentionNode(match[1], match[0], view.state.schema);
             view.dispatch(view.state.tr.replaceWith(from - prefix.length + match.index, to, pill).scrollIntoView());
             return true;

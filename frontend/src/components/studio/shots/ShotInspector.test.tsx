@@ -68,8 +68,8 @@ it("分镜引用栏按场景变体加载缩略图，点击定位变体，添加�
       <StoryboardImagePromptEditor file={read.file!} dirty={false} beforePreview={vi.fn()} id={target.id} kind="segments" value={{ scenes: ["客厅/夜景"] }} patch={patch} disabled={false} extra={[]} setExtra={vi.fn()} />
     </ShotReadContext.Provider>
   </StudioContext.Provider>);
-  const linked = screen.getByRole("button", { name: "客厅/夜景" });
-  expect(screen.getByRole("img", { name: "客厅/夜景" })).toHaveAttribute("src", expect.stringContaining("night.png"));
+  const linked = screen.getByRole("button", { name: "客厅 / 夜景" });
+  expect(screen.getByRole("img", { name: "客厅 / 夜景" })).toHaveAttribute("src", expect.stringContaining("night.png"));
   fireEvent.click(linked);
   expect(openFocus).toHaveBeenCalledWith({ kind: "asset", asset_type: "scene", asset_id: "客厅/夜景" });
   fireEvent.click(screen.getByRole("button", { name: "添加参考图" }));
@@ -1219,7 +1219,7 @@ it("角色造型可叠选第二个角度，缺图时可直接前往该造型", a
         patch={patch} disabled={false} extra={[]} setExtra={vi.fn()} />
     </ShotReadContext.Provider>
   </StudioContext.Provider>);
-  expect(screen.getByRole("img", { name: "林夏/礼服" })).toHaveAttribute("src", expect.stringContaining("side.png"));
+  expect(screen.getByRole("img", { name: "林夏 / 礼服" })).toHaveAttribute("src", expect.stringContaining("side.png"));
   const trigger = screen.getByTestId("shot-view-picker-trigger-林夏/礼服");
   fireEvent.click(trigger);
   expect(await screen.findByTestId("shot-view-option-closeup")).toBeDisabled();

@@ -162,3 +162,36 @@ async def test_storyboard_preview_numbers_all_images_including_continuity_and_te
         "demo", "episode_1.json", "E1S02", projects=pm, extra_ref_material_ids=["missing"]
     )
     assert invalid.storyboard_image.unavailable == "prompt_preview_invalid"
+
+
+async def test_hold_storyboard_extra_slots_materializes_global_material(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import lib.generation.free_generation as free_gen
+    from lib.generation.spec import ReferenceInput
+
+    data_root = tmp_path / "data"
+    rel = "global_materials/gm1.png"
+    target = data_root / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    ensured: list[tuple[object, str]] = []
+
+    async def fake_get_global(_key: str):
+        return SimpleNamespace(media_type="image", relative_path=rel)
+
+    async def fake_ensure(root, relative_path: str):
+        import asyncio
+
+        ensured.append((root, relative_path))
+        await asyncio.to_thread(target.write_bytes, b"img")
+
+    monkeypatch.setattr(free_gen, "get_project_manager", lambda: SimpleNamespace(data_root=data_root))
+    monkeypatch.setattr(free_gen, "get_global_material", fake_get_global)
+    monkeypatch.setattr(free_gen, "ensure_global_material_file", fake_ensure)
+
+    ref = ReferenceInput(kind="global_material", material_id="gm1")
+    async with free_gen.hold_storyboard_extra_slots(tmp_path / "proj", [ref]) as slots:
+        assert len(slots) == 1
+        assert slots[0].path == target
+        assert target.exists()
+    assert ensured == [(data_root, rel)]

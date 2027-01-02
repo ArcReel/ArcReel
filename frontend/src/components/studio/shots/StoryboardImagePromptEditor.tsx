@@ -62,12 +62,13 @@ export function StoryboardPromptField({ kind, value, patch, disabled, model, rem
 }
 
 function usePersistedMaterials(project: string, ids?: string[]) {
-  const [materials, setMaterials] = useState<MaterialRecord[]>([]);
+  const key = ids?.length ? ids.join("\0") : "";
+  const [state, setState] = useState<{ key: string; items: MaterialRecord[] }>({ key: "", items: [] });
   useEffect(() => {
-    if (!ids?.length) return;
+    if (!key) return;
     const controller = new AbortController();
     const load = async () => {
-      const remaining = new Set(ids);
+      const remaining = new Set(key.split("\0"));
       const matches: MaterialRecord[] = [];
       for (let offset = 0; remaining.size; offset += 200) {
         const params = new URLSearchParams({ media_type: "image", limit: "200", offset: String(offset) });
@@ -75,12 +76,13 @@ function usePersistedMaterials(project: string, ids?: string[]) {
         for (const item of page.items) if (remaining.delete(item.id)) matches.push(item);
         if (offset + page.items.length >= page.total) break;
       }
-      if (!controller.signal.aborted) setMaterials(matches);
+      if (!controller.signal.aborted) setState({ key, items: matches });
     };
-    void load().catch(() => { if (!controller.signal.aborted) setMaterials([]); });
+    void load().catch(() => { if (!controller.signal.aborted) setState({ key, items: [] }); });
     return () => controller.abort();
-  }, [project, ids]);
-  return materials;
+  }, [project, key]);
+  if (!key) return { materials: [] as MaterialRecord[], loading: false };
+  return { materials: state.key === key ? state.items : [], loading: state.key !== key };
 }
 
 export function StoryboardImagePromptEditor({ id, file, dirty, beforePreview, extra, setExtra, ...props }: Props & {
@@ -99,7 +101,10 @@ export function StoryboardImagePromptEditor({ id, file, dirty, beforePreview, ex
   const sources = useViewSources(location.project, project?.characters);
   const linkedChoices = useReferenceShots(value.shot_reference?.episode ?? null);
   const linkedImage = linkedChoices?.find(shot => shot.id === value.shot_reference?.shot_id)?.image;
-  const materials = usePersistedMaterials(location.project, value.extra_reference_materials as string[] | undefined);
+  const { materials, loading: materialsLoading } = usePersistedMaterials(
+    location.project,
+    value.extra_reference_materials as string[] | undefined,
+  );
   const model = deriveStoryboardReferenceSlots({ kind, value, project, sources, linkedImage, materials, extra });
   return <div className="min-w-0 space-y-2">
     <div className="flex flex-wrap items-center justify-between gap-1 text-sm font-medium">
@@ -109,7 +114,8 @@ export function StoryboardImagePromptEditor({ id, file, dirty, beforePreview, ex
         renderExtra={result => result.text && <PromptPreviewReferences projectName={location.project}
           references={result.references.map(ref => ({ name: ref.label, path: ref.path }))} />} />
     </div>
-    <ShotAssetRefsStrip {...props} id={id} extra={extra} setExtra={setExtra} linkedChoices={linkedChoices} model={model}
+    <ShotAssetRefsStrip {...props} id={id} extra={extra} setExtra={setExtra} linkedChoices={linkedChoices}
+      materialsLoading={materialsLoading} model={model}
       onRemove={name => setRemoved(previous => new Set(previous).add(normalizeAssetName(name)))} />
     <StoryboardPromptField {...props} model={model} removed={removed} />
   </div>;
