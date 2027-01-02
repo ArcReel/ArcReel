@@ -1,7 +1,9 @@
 """可用于默认模型设置与辅助任务的供应商模型。"""
 
 import logging
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,10 +14,17 @@ from lib.backends.generation_type_buckets import (
     custom_model_bucket_fit,
 )
 from lib.catalog import query as catalog
+from lib.catalog.builtin_models import disabled_builtin_models
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.config.service import ConfigService
 from lib.custom_provider.model_facts import builtin_text_snapshot, text_model_facts
+from lib.db.repositories.credential_repository import CredentialRepository
 from lib.i18n import DEFAULT_LOCALE, translate_or
+
+if TYPE_CHECKING:
+    from lib.db.models.agent import Agent
+    from lib.db.models.credential import ProviderCredential
+    from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +50,14 @@ class ModelCandidate:
 
 
 async def enumerate_candidates(
-    svc: ConfigService, session: AsyncSession, locale: str = DEFAULT_LOCALE
+    svc: ConfigService,
+    session: AsyncSession,
+    locale: str = DEFAULT_LOCALE,
+    *,
+    active_credentials: Mapping[str, ProviderCredential] | None = None,
+    disabled_builtin: Mapping[str, frozenset[str]] | None = None,
+    custom_providers_with_models: Sequence[tuple[CustomProvider, list[CustomProviderModel]]] | None = None,
+    agents: Sequence[Agent] | None = None,
 ) -> tuple[list[ModelCandidate], dict[str, str]]:
     """列出所有可选模型（内置 ready 供应商与自定义供应商下已启用的供应商模型），并附任务类型桶归属。
 
@@ -52,18 +68,24 @@ async def enumerate_candidates(
     供应商名与模型名走 ``translate_or``，与 ``/providers`` 目录同一条路径：有译名表的按请求
     语言成文，没有的（纯品牌名、自定义供应商用户自填的名字）原样返回 registry / DB 里的原名。
     """
-    statuses = await svc.get_all_providers_status(include_models=False)
-    ready_providers = {s.name: s for s in statuses if s.status == "ready"}
+    _ = svc
+    active_creds = (
+        active_credentials
+        if active_credentials is not None
+        else await CredentialRepository(session).get_active_credentials_bulk()
+    )
+    disabled_map = disabled_builtin if disabled_builtin is not None else await disabled_builtin_models(session)
 
     candidates: list[ModelCandidate] = []
     provider_names: dict[str, str] = {}
 
     for provider_id, meta in PROVIDER_REGISTRY.items():
-        if provider_id not in ready_providers:
+        if provider_id not in active_creds:
             continue
         provider_names[provider_id] = translate_or(f"provider_name_{provider_id}", meta.display_name, locale)
+        disabled_for_provider = disabled_map.get(provider_id, frozenset())
         for model_id, model_info in catalog.list_models(provider_id).items():
-            if model_id in ready_providers[provider_id].disabled_models:
+            if model_id in disabled_for_provider:
                 continue
             entry = catalog.provider_model_entry(provider_id, model_id, model_info.media_type)
             candidates.append(
@@ -80,27 +102,31 @@ async def enumerate_candidates(
 
     from lib.custom_provider import make_provider_id
     from lib.custom_provider.default_models import model_lifecycle
-    from lib.custom_provider.endpoint_resolution import resolve_endpoint_spec
+    from lib.custom_provider.endpoint_resolution import resolve_endpoint_specs_bulk
     from lib.custom_provider.model_facts import model_entry
-    from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
     from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 
     try:
-        repo = CustomProviderRepository(session)
-        providers = await repo.list_providers()
-        provider_name_map = {p.id: p.display_name for p in providers}
-        enabled_models = await repo.list_all_enabled_models()
-        endpoint_repo = CustomEndpointRepository(session)
+        if custom_providers_with_models is not None:
+            provider_name_map = {p.id: p.display_name for p, _ in custom_providers_with_models}
+            enabled_models = [
+                model for _, models in custom_providers_with_models for model in models if model.is_enabled
+            ]
+        else:
+            repo = CustomProviderRepository(session)
+            providers = await repo.list_providers()
+            provider_name_map = {p.id: p.display_name for p in providers}
+            enabled_models = await repo.list_all_enabled_models()
+
+        endpoint_specs = await resolve_endpoint_specs_bulk(session, (model.endpoint for model in enabled_models))
         for model in enabled_models:
-            try:
-                endpoint_spec = await resolve_endpoint_spec(model.endpoint, endpoint_repo.get)
-            except ValueError as exc:
+            endpoint_spec = endpoint_specs.get(model.endpoint)
+            if endpoint_spec is None:
                 logger.warning(
-                    "Skipping custom model %s/%s with unresolvable endpoint %r: %s",
+                    "Skipping custom model %s/%s with unresolvable endpoint %r",
                     model.provider_id,
                     model.model_id,
                     model.endpoint,
-                    exc,
                 )
                 continue
             if model_lifecycle(model, endpoint_spec.media_type).discontinued:
@@ -137,7 +163,7 @@ async def enumerate_candidates(
 
     from server.agent_runtime.image_adapters import list_agent_image_candidates
 
-    agent_candidates, agent_names = await list_agent_image_candidates(session, locale)
+    agent_candidates, agent_names = await list_agent_image_candidates(session, locale, agents=agents)
     candidates.extend(agent_candidates)
     provider_names.update(agent_names)
     return candidates, provider_names

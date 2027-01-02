@@ -5,10 +5,10 @@ import base64
 import logging
 import re
 import tempfile
-from collections.abc import Coroutine
+from collections.abc import Coroutine, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,6 +31,11 @@ from server.agent_runtime.driver import DriverRegistry, EngineSessionSpec
 from server.agent_runtime.driver_setup import agent_model_call, default_driver_registry, isolated_env_overrides
 from server.agent_runtime.usage_extraction import TurnUsageMeter
 from server.services.model_candidates import ModelCandidate, enumerate_candidates
+
+if TYPE_CHECKING:
+    from lib.db.models.agent import Agent
+    from lib.db.models.credential import ProviderCredential
+    from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 
 logger = logging.getLogger(__name__)
 _LIGHT = re.compile(r"(?i)(?:^|[^a-z0-9])(haiku|mini|flash|nano|luna)(?:$|[^a-z0-9])")
@@ -92,6 +97,10 @@ async def auxiliary_targets(
     selection: str = "",
     *,
     prioritize_selection: bool = True,
+    active_credentials: Mapping[str, ProviderCredential] | None = None,
+    disabled_builtin: Mapping[str, frozenset[str]] | None = None,
+    custom_providers_with_models: Sequence[tuple[CustomProvider, list[CustomProviderModel]]] | None = None,
+    agents: Sequence[Agent] | None = None,
 ) -> list[TextTarget]:
     targets: list[TextTarget] = []
     vision = {}
@@ -111,7 +120,14 @@ async def auxiliary_targets(
             )
         )
     targets.sort(key=lambda t: not t.is_lightweight)
-    options = await list_agent_model_options(session, enabled_drivers=drivers)
+    options = await list_agent_model_options(
+        session,
+        enabled_drivers=drivers,
+        active_credentials=active_credentials,
+        disabled_builtin=disabled_builtin,
+        custom_providers_with_models=custom_providers_with_models,
+        agents=agents,
+    )
     for option in sorted(options.agents, key=lambda o: not o.agent.is_default):
         if option.health_status != "ready":
             continue

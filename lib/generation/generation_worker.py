@@ -36,12 +36,11 @@ from lib.config.registry import PROVIDER_REGISTRY
 from lib.config.resolver import ConfigResolver
 from lib.config.service import ConfigService, read_video_poll_timeout_seconds
 from lib.custom_provider.discovery_formats import is_comfyui_protocol
-from lib.custom_provider.endpoint_resolution import resolve_endpoint_spec
+from lib.custom_provider.endpoint_resolution import resolve_endpoint_media_types_bulk
 from lib.db import async_session_factory, safe_session_factory
 from lib.db.models.task import Task
 from lib.db.repositories.agent_repo import AgentRepository
 from lib.db.repositories.base import rowcount
-from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.generation.generation_queue import (
     I2I_ONLY_TASK_TYPES,
@@ -246,9 +245,12 @@ class CapacityTable:
                     limits[agent_provider_id(agent.id)] = {"image": AGENT_IMAGE_LANE_DEFAULT}
 
             repo = CustomProviderRepository(session)
-            get_custom_endpoint = CustomEndpointRepository(session).get
-            media_type_by_endpoint: dict[str, str] = {}
-            for provider, models in await repo.list_providers_with_models():
+            pairs = await repo.list_providers_with_models()
+            media_type_by_endpoint = await resolve_endpoint_media_types_bulk(
+                session,
+                (m.endpoint for _, models in pairs for m in models if m.is_enabled),
+            )
+            for provider, models in pairs:
                 pid = provider.provider_id
                 media_types: set[str] = set()
                 for m in models:
@@ -256,12 +258,8 @@ class CapacityTable:
                         continue
                     media_type = media_type_by_endpoint.get(m.endpoint)
                     if media_type is None:
-                        try:
-                            media_type = (await resolve_endpoint_spec(m.endpoint, get_custom_endpoint)).media_type
-                        except ValueError:
-                            logger.warning("无法解析模型 endpoint，容量表跳过该行: endpoint=%r", m.endpoint)
-                            continue
-                        media_type_by_endpoint[m.endpoint] = media_type
+                        logger.warning("无法解析模型 endpoint，容量表跳过该行: endpoint=%r", m.endpoint)
+                        continue
                     media_types.add(media_type)
                 image_max = cls._custom_lane_default(provider, provider.image_max_workers, default_image)
                 video_max = cls._custom_lane_default(provider, provider.video_max_workers, default_video)

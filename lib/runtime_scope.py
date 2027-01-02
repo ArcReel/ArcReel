@@ -16,6 +16,7 @@ from lib.app_version import AppVersionStore, get_app_version_store
 from lib.artifacts.manifest_read_cache import ManifestReadCache
 from lib.catalog.official_sync import OfficialSyncState
 from lib.catalog.query import CatalogRuntime
+from lib.db.read_cache import DbReadCache
 from lib.infra.app_data_dir import AppDataDirStore
 from lib.infra.content_digest import FileDigestCache
 from lib.infra.env_init import EnvFileState
@@ -37,6 +38,7 @@ class LibRuntimeScope:
     ffmpeg: FfmpegRuntime
     project_manager: ProjectManagerStore
     manifest_read_cache: ManifestReadCache
+    db_read_cache: DbReadCache
 
     @classmethod
     def create(
@@ -54,6 +56,7 @@ class LibRuntimeScope:
         isolate_ffmpeg: bool = False,
         project_manager_store: ProjectManagerStore | None = None,
         manifest_read_cache: ManifestReadCache | None = None,
+        db_read_cache: DbReadCache | None = None,
     ) -> LibRuntimeScope:
         if data_dir is not None and app_data_dir_store is not None:
             raise ValueError("Pass either data_dir or app_data_dir_store, not both")
@@ -75,6 +78,7 @@ class LibRuntimeScope:
             ),
             project_manager=(project_manager_store if project_manager_store is not None else ProjectManagerStore()),
             manifest_read_cache=(manifest_read_cache if manifest_read_cache is not None else ManifestReadCache()),
+            db_read_cache=(db_read_cache if db_read_cache is not None else DbReadCache()),
         )
 
     def as_mapping(self) -> dict[str, Any]:
@@ -88,6 +92,7 @@ class LibRuntimeScope:
             "ffmpeg_runtime": self.ffmpeg,
             "project_manager_store": self.project_manager,
             "manifest_read_cache": self.manifest_read_cache,
+            "db_read_cache": self.db_read_cache,
         }
 
     @contextlib.contextmanager

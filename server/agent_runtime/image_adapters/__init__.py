@@ -1,6 +1,7 @@
 """Server-owned registry for explicitly selected local image agents."""
 
 import asyncio
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -86,11 +87,15 @@ async def _connections(session: AsyncSession, agents: list[Agent]) -> list[tuple
 
 
 async def list_agent_image_candidates(
-    session: AsyncSession, locale: str
+    session: AsyncSession,
+    locale: str,
+    *,
+    agents: Sequence[Agent] | None = None,
 ) -> tuple[list[ModelCandidate], dict[str, str]]:
     from server.services.model_candidates import ModelCandidate
 
-    connections = await _connections(session, await AgentRepository(session).list_for_user())
+    agent_rows = list(agents) if agents is not None else await AgentRepository(session).list_for_user()
+    connections = await _connections(session, agent_rows)
     ready = await asyncio.gather(*(adapter.check_available(agent) for agent, adapter in connections))
     candidates = []
     names = {}
