@@ -3,8 +3,11 @@
 import asyncio
 import hashlib
 import json
+import os
 import re
+import threading
 import time
+from collections import OrderedDict
 from itertools import islice
 from pathlib import Path
 from typing import Any, Literal
@@ -12,6 +15,7 @@ from typing import Any, Literal
 import yaml
 
 from lib.agent.pricing import UpstreamApiBinding
+from lib.agent.profile_frontmatter import safe_load_yaml
 from lib.agent.skill_manager import SkillManager
 from lib.db.models.agent import Agent
 from lib.infra.async_thread import run_sync_transaction
@@ -193,18 +197,40 @@ def _claude_roots(config: Path, project: Path) -> tuple[list[tuple[Path, str]], 
     return roots, overrides
 
 
+_FRONTMATTER_CACHE_MAX = 512
+_frontmatter_cache_lock = threading.Lock()
+_frontmatter_cache: OrderedDict[str, tuple[tuple[int, int, int], Row]] = OrderedDict()
+
+
 def _frontmatter(text: str) -> Row:
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
         return {}
     header = "\n".join(lines[1 : lines.index("---", 1)])
     try:
-        data = yaml.safe_load(header)
+        data = safe_load_yaml(header)
     except yaml.YAMLError:
         # Some native CLIs accept unquoted colons in plain descriptions.
         header = re.sub(r"^(description:[ \t]+)([^'\"|>\n].*)$", lambda m: m[1] + json.dumps(m[2]), header, flags=re.M)
-        data = yaml.safe_load(header)
+        data = safe_load_yaml(header)
     return data if isinstance(data, dict) else {}
+
+
+def _read_skill_frontmatter_cached(path: Path, st: os.stat_result) -> Row:
+    key = os.fspath(path)
+    fp = (st.st_mtime_ns, st.st_size, st.st_ino)
+    with _frontmatter_cache_lock:
+        cached = _frontmatter_cache.get(key)
+        if cached is not None and cached[0] == fp:
+            _frontmatter_cache.move_to_end(key)
+            return cached[1]
+    meta = _frontmatter(path.read_bytes().decode("utf-8-sig"))
+    with _frontmatter_cache_lock:
+        _frontmatter_cache[key] = (fp, meta)
+        _frontmatter_cache.move_to_end(key)
+        while len(_frontmatter_cache) > _FRONTMATTER_CACHE_MAX:
+            _frontmatter_cache.popitem(last=False)
+    return meta
 
 
 def _scan(roots: list[tuple[Path, str]], *, claude: bool = False) -> list[Row]:
@@ -212,38 +238,49 @@ def _scan(roots: list[tuple[Path, str]], *, claude: bool = False) -> list[Row]:
     rows = []
     remaining, budget = 10_000, 8_000_000
 
-    def visit(directory: Path, prefix: str, depth: int) -> None:
+    def visit(directory: Path, prefix: str, depth: int, *, is_resolved: bool = False) -> None:
         nonlocal remaining, budget
         if budget <= 0 or depth > 8:
             return
         try:
-            real = directory.resolve(strict=True)
-            if real in seen or not real.is_dir():
+            real = directory if is_resolved else directory.resolve(strict=True)
+            if real in seen or (not is_resolved and not real.is_dir()):
                 return
             seen.add(real)
-            path = real / "SKILL.md"
-            if depth and path.is_file():
-                if path.stat().st_size > min(1_000_000, budget):
+            if depth:
+                path = real / "SKILL.md"
+                try:
+                    st = os.stat(path)
+                except OSError:
+                    st = None
+                if st is not None and os.path.isfile(path):
+                    if st.st_size > min(1_000_000, budget):
+                        return
+                    budget -= st.st_size
+                    meta = _read_skill_frontmatter_cached(path, st)
+                    flag = meta.get("user-invocable", True)
+                    name = directory.name if claude else _text(meta.get("name")) or directory.name
+                    row = _engine_row(prefix + name, meta)
+                    row["user_invocable"] = (
+                        row["user_invocable"]
+                        and flag is not False
+                        and _text(flag).lower() not in {"no", "off", "false"}
+                    )
+                    row["path"] = str(path.resolve()) if os.path.islink(path) else str(path)
+                    rows.append(row)
                     return
-                raw = path.read_bytes()
-                budget -= len(raw)
-                meta = _frontmatter(raw.decode("utf-8-sig"))
-                flag = meta.get("user-invocable", True)
-                name = directory.name if claude else _text(meta.get("name")) or directory.name
-                row = _engine_row(prefix + name, meta)
-                row["user_invocable"] = (
-                    row["user_invocable"] and flag is not False and _text(flag).lower() not in {"no", "off", "false"}
-                )
-                row["path"] = str(path)
-                rows.append(row)
-                return
             if remaining <= 0 or (claude and depth):
                 return
-            children = sorted(islice(directory.iterdir(), remaining))
-            remaining -= len(children)
-            for child in children:
-                if not child.name.startswith(".") or child.name == ".system":
-                    visit(child, prefix, depth + 1)
+            with os.scandir(real) as it:
+                entries = sorted(islice(it, remaining), key=lambda e: e.name)
+            remaining -= len(entries)
+            for entry in entries:
+                if entry.name.startswith(".") and entry.name != ".system":
+                    continue
+                if entry.is_symlink():
+                    visit(Path(entry.path), prefix, depth + 1, is_resolved=False)
+                elif entry.is_dir(follow_symlinks=False):
+                    visit(Path(entry.path), prefix, depth + 1, is_resolved=True)
         except OSError, ValueError, RecursionError, yaml.YAMLError:
             return
 
@@ -370,10 +407,28 @@ class SkillDiscovery:
             ):
                 return cached[3]
 
-            def load_managed() -> list[Row]:
-                return SkillManager(self.pm, project_name).list()
+            def load_managed() -> tuple[list[Row], dict[str, str]]:
+                rows_managed = SkillManager(self.pm, project_name).list()
+                agents_skills_dir = project / ".agents" / "skills"
+                resolved_agents_skills = _norm_path(str(agents_skills_dir)) if agents_skills_dir.is_dir() else ""
+                resolved_by_rel: dict[str, str] = {}
+                for row in rows_managed:
+                    rel_path = row.get("path")
+                    if not rel_path or rel_path in resolved_by_rel:
+                        continue
+                    if resolved_agents_skills and rel_path.startswith(".agents/skills/"):
+                        suffix = rel_path.removeprefix(".agents/skills/")
+                        skill_dir, sep, filename = suffix.partition("/")
+                        if sep and filename == "SKILL.md" and "/" not in skill_dir:
+                            dir_path = os.path.join(resolved_agents_skills, skill_dir)
+                            file_path = os.path.join(dir_path, filename)
+                            if not os.path.islink(dir_path) and not os.path.islink(file_path):
+                                resolved_by_rel[rel_path] = file_path
+                                continue
+                    resolved_by_rel[rel_path] = _norm_path(str(project / rel_path))
+                return rows_managed, resolved_by_rel
 
-            managed = await run_sync_transaction(load_managed)
+            managed, resolved_managed_paths = await run_sync_transaction(load_managed)
             rows, hidden = (
                 await _native(agent, binding, project, self.pm.layout.root, cli_path, fresh) if agent else ([], set())
             )
@@ -384,14 +439,15 @@ class SkillDiscovery:
                 if (not r["enabled"] or not r["user_invocable"]) and r["name"] not in effective
             } | {n for n, r in effective.items() if not r["enabled"] or not r["user_invocable"]}
             disabled_managed_paths = {
-                _norm_path(str(project / r["path"]))
+                resolved_managed_paths.get(r["path"], "")
                 for r in managed
                 if (not r["enabled"] or not r["user_invocable"]) and r["name"] not in effective and r.get("path")
             } | {
-                _norm_path(str(project / r["path"]))
+                resolved_managed_paths.get(r["path"], "")
                 for r in effective.values()
                 if (not r["enabled"] or not r["user_invocable"]) and r.get("path")
             }
+            disabled_managed_paths.discard("")
             if kind != "codex":
                 hidden.update(disabled_managed_names)
             commands_by_name: dict[str, Row] = {}
@@ -406,6 +462,11 @@ class SkillDiscovery:
             skills: dict[tuple[str, str], Row] = {}
             seen: set[tuple[str, str]] = set()
             pi_reported = kind == "pi" and commands is not None
+            scanned_paths = (
+                {r["path"] for r in rows if r.get("path")}
+                if kind in {"claude_code", "acp", "pi"} and not pi_reported
+                else set()
+            )
             if pi_reported:
                 # The live RPC list is authoritative, including extension-provided skills.
                 metadata = {(r["name"], _norm_path(r["path"])): r for r in rows}
@@ -421,6 +482,7 @@ class SkillDiscovery:
                     rows.append(item)
             else:
                 rows = [*(commands or []), *rows]
+
             for row in rows:
                 name = row["name"]
                 if not re.fullmatch(r"[\w.:-]+(?:/[\w.:-]+)*", name):
@@ -429,15 +491,19 @@ class SkillDiscovery:
                     if not row.get("possible_skill") or name not in hidden:
                         commands_by_name.setdefault(name, row)
                     continue
-                path = _norm_path(row["path"])
+                raw_path = row["path"]
+                path = raw_path if raw_path in scanned_paths else _norm_path(raw_path)
                 identity = (name, path if kind == "codex" else "")
                 if identity in seen:
                     continue
                 seen.add(identity)
                 local = effective.get(name)
-                local_path = _norm_path(str(project / local["path"])) if local and local.get("path") else ""
-                claude_path = _norm_path(str(project / ".claude/skills" / name / "SKILL.md"))
-                if local and (not path or path == local_path or (kind == "claude_code" and path == claude_path)):
+                local_path = resolved_managed_paths.get(local["path"], "") if local and local.get("path") else ""
+                matched_local = bool(local) and (not path or path == local_path)
+                if not matched_local and local and kind == "claude_code":
+                    claude_path = _norm_path(str(project / ".claude/skills" / name / "SKILL.md"))
+                    matched_local = path == claude_path
+                if local and matched_local:
                     invocable = bool(row["user_invocable"]) and bool(local["enabled"]) and bool(local["user_invocable"])
                     if not invocable and kind != "codex":
                         hidden.add(name)
@@ -453,7 +519,7 @@ class SkillDiscovery:
 
             for name, local in effective.items():
                 if kind != "codex" and not pi_reported and (name, "") not in seen:
-                    local_path = _norm_path(str(project / local["path"])) if local.get("path") else ""
+                    local_path = resolved_managed_paths.get(local["path"], "") if local.get("path") else ""
                     skills[name, ""] = {
                         **local,
                         "path": local_path,

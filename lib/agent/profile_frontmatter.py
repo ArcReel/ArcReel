@@ -7,6 +7,13 @@ from typing import Any
 
 import yaml
 
+_YAML_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def safe_load_yaml(source: str) -> Any:
+    """Parse YAML with libyaml CSafeLoader when available, falling back to SafeLoader."""
+    return yaml.load(source, Loader=_YAML_SAFE_LOADER)
+
 
 class FrontmatterError(ValueError):
     """The Markdown frontmatter is missing, malformed, or has invalid metadata."""
@@ -43,7 +50,7 @@ def split_skill_text(content: str) -> tuple[dict[str, Any], str]:
         raise FrontmatterError("frontmatter closing delimiter is missing") from exc
     source = "\n".join(lines[1:end])
     try:
-        loaded: Any = yaml.safe_load(source)
+        loaded: Any = safe_load_yaml(source)
     except yaml.YAMLError as exc:
         raise FrontmatterError(f"invalid YAML: {exc}") from exc
     if not isinstance(loaded, dict):

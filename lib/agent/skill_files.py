@@ -5,11 +5,13 @@ import hashlib
 import ntpath
 import os
 import re
+import stat
 import tempfile
 import threading
+from collections import OrderedDict
 from collections.abc import Generator
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cached_property, lru_cache
 from pathlib import Path
 from typing import Any, Literal, TypedDict
 
@@ -31,8 +33,44 @@ SKILL_MANAGEMENT_LOCK = "skill-management.lock"
 MAX_BYTES = 32 * 1024 * 1024
 MAX_FILES = 4096
 
+_IS_NT = os.name == "nt"
+_FOLDER_CACHE_MAX_ENTRIES = 4096
+_FOLDER_CACHE_MAX_BYTES = 64 * 1024 * 1024
+_FOLDER_CACHE_MAX_SINGLE_BYTES = 2 * 1024 * 1024
+_SHARED_SOURCES_CACHE_MAX_ENTRIES = 16
+
 _global_skills_generation_lock = threading.Lock()
 _global_skills_generation = 0
+
+type _FolderFingerprint = tuple[tuple[Any, ...], ...]
+_folder_cache_lock = threading.Lock()
+_folder_cache: OrderedDict[str, tuple[_FolderFingerprint, Files, str, int]] = OrderedDict()
+_folder_cache_bytes = 0
+
+_shared_sources_cache_lock = threading.Lock()
+_shared_sources_cache: OrderedDict[
+    tuple[str, str, tuple[tuple[str, str], ...]],
+    tuple[tuple[Any, ...], SharedSkillSources],
+] = OrderedDict()
+
+
+def clear_skill_caches() -> None:
+    """Clear process-local stat-validated skill folder and shared source caches."""
+    global _folder_cache_bytes
+    with _folder_cache_lock:
+        _folder_cache.clear()
+        _folder_cache_bytes = 0
+    with _shared_sources_cache_lock:
+        _shared_sources_cache.clear()
+
+
+def _invalidate_folder_cache(root: Path) -> None:
+    global _folder_cache_bytes
+    key = os.fspath(root)
+    with _folder_cache_lock:
+        removed = _folder_cache.pop(key, None)
+        if removed is not None:
+            _folder_cache_bytes -= removed[3]
 
 
 def get_global_skills_generation() -> int:
@@ -80,18 +118,35 @@ class SkillLockEntry(TypedDict, total=False):
     updatedAt: str
 
 
+@lru_cache(maxsize=4096)
+def _is_reserved_name(name: str) -> bool:
+    return ntpath.isreserved(name)
+
+
+@lru_cache(maxsize=4096)
+def _is_invalid_entry_name(name: str) -> bool:
+    return (
+        name in {"", ".", ".."} or "/" in name or "\\" in name or ":" in name or "\0" in name or _is_reserved_name(name)
+    )
+
+
+@lru_cache(maxsize=4096)
 def valid_name(name: str) -> bool:
-    return bool(re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", name)) and not ntpath.isreserved(name)
+    return bool(re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", name)) and not _is_reserved_name(name)
+
+
+def _is_symlink_or_junction(path: Path) -> bool:
+    return path.is_symlink() or (_IS_NT and path.is_junction())
 
 
 def checked_path(root: Path, *parts: str) -> Path:
     path = root
     for item in (root, *parts):
         if isinstance(item, str):
-            if item in {"", ".", ".."} or any(c in item for c in "/\\:\0") or ntpath.isreserved(item):
+            if _is_invalid_entry_name(item):
                 raise ValueError("Invalid skill path")
             path /= item
-        if path.is_symlink() or path.is_junction():
+        if _is_symlink_or_junction(path):
             raise ValueError("Skill links are not allowed")
     return path
 
@@ -141,9 +196,9 @@ def read_folder(root: Path) -> Files:
                 name = entry.name
                 if ignored(name):
                     continue
-                if name in {"", ".", ".."} or any(c in name for c in "/\\:\0") or ntpath.isreserved(name):
+                if _is_invalid_entry_name(name):
                     raise ValueError("Invalid skill path")
-                if entry.is_symlink() or entry.is_junction():
+                if entry.is_symlink() or (_IS_NT and entry.is_junction()):
                     raise ValueError("Skill links are not allowed")
                 rel = f"{prefix}{name}"
                 if entry.is_dir(follow_symlinks=False):
@@ -160,6 +215,139 @@ def read_folder(root: Path) -> Files:
 
     visit(root, "")
     return files
+
+
+def _folder_tree_fingerprint(root_str: str, *, root_st: os.stat_result | None = None) -> _FolderFingerprint | None:
+    """Compute a stat fingerprint of every non-ignored entry under ``root_str``, or ``None`` if unsafe/unreadable."""
+    if root_st is None:
+        try:
+            root_st = os.lstat(root_str)
+        except OSError:
+            return None
+    if stat.S_ISLNK(root_st.st_mode) or not stat.S_ISDIR(root_st.st_mode):
+        return None
+    if _IS_NT and Path(root_str).is_junction():
+        return None
+    entries: list[tuple[Any, ...]] = [("", root_st.st_mtime_ns, root_st.st_ino)]
+    stack: list[tuple[str, str]] = [(root_str, "")]
+    file_count = 0
+    total_size = 0
+    try:
+        while stack:
+            cur, prefix = stack.pop()
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    if ignored(name):
+                        continue
+                    if _is_invalid_entry_name(name):
+                        return None
+                    st = entry.stat(follow_symlinks=False)
+                    mode = st.st_mode
+                    if stat.S_ISLNK(mode) or (_IS_NT and entry.is_junction()):
+                        return None
+                    rel = f"{prefix}{name}"
+                    if stat.S_ISDIR(mode):
+                        entries.append((f"{rel}/", st.st_mtime_ns, st.st_ino))
+                        stack.append((entry.path, f"{rel}/"))
+                    elif stat.S_ISREG(mode):
+                        file_count += 1
+                        total_size += st.st_size
+                        if file_count > MAX_FILES or total_size > MAX_BYTES:
+                            return None
+                        entries.append((rel, st.st_mtime_ns, st.st_size, st.st_ino))
+                    else:
+                        return None
+    except OSError:
+        return None
+    entries.sort()
+    return tuple(entries)
+
+
+def _read_folder_and_fingerprint(root: Path, root_str: str) -> tuple[Files, _FolderFingerprint | None]:
+    """Read a folder and collect its stat fingerprint in a single ``os.scandir`` pass."""
+    try:
+        root_st = os.lstat(root_str)
+    except OSError:
+        return read_folder(root), None
+    if stat.S_ISLNK(root_st.st_mode) or (_IS_NT and root.is_junction()):
+        raise ValueError("Skill links are not allowed")
+    if not stat.S_ISDIR(root_st.st_mode):
+        return read_folder(root), None
+
+    files: Files = {}
+    entries: list[tuple[Any, ...]] = [("", root_st.st_mtime_ns, root_st.st_ino)]
+    total = 0
+
+    def visit(dir_str: str, prefix: str) -> None:
+        nonlocal total
+        with os.scandir(dir_str) as it:
+            for entry in it:
+                name = entry.name
+                if ignored(name):
+                    continue
+                if _is_invalid_entry_name(name):
+                    raise ValueError("Invalid skill path")
+                st = entry.stat(follow_symlinks=False)
+                mode = st.st_mode
+                if stat.S_ISLNK(mode) or (_IS_NT and entry.is_junction()):
+                    raise ValueError("Skill links are not allowed")
+                rel = f"{prefix}{name}"
+                if stat.S_ISDIR(mode):
+                    entries.append((f"{rel}/", st.st_mtime_ns, st.st_ino))
+                    visit(entry.path, f"{rel}/")
+                    continue
+                if not stat.S_ISREG(mode) or len(files) >= MAX_FILES:
+                    raise ValueError("Invalid skill size")
+                if st.st_size + total > MAX_BYTES:
+                    raise ValueError("Invalid skill size")
+                with open(entry.path, "rb") as handle:
+                    content = handle.read()
+                total += len(content)
+                files[rel] = content
+                entries.append((rel, st.st_mtime_ns, len(content), st.st_ino))
+
+    visit(root_str, "")
+    entries.sort()
+    return files, tuple(entries)
+
+
+def read_folder_with_hash(
+    root: Path,
+    *,
+    root_checked: bool = False,
+    root_st: os.stat_result | None = None,
+) -> tuple[Files, str]:
+    """Read a skill folder and compute its ``own_hash``, using a stat-validated bounded LRU cache."""
+    if not root_checked:
+        checked_path(root)
+    key = os.fspath(root)
+    with _folder_cache_lock:
+        cached = _folder_cache.get(key)
+    if cached is not None:
+        fingerprint = _folder_tree_fingerprint(key, root_st=root_st)
+        if fingerprint is not None and cached[0] == fingerprint:
+            with _folder_cache_lock:
+                if key in _folder_cache:
+                    _folder_cache.move_to_end(key)
+            return dict(cached[1]), cached[2]
+
+    files, fingerprint = _read_folder_and_fingerprint(root, key)
+    digest = own_hash(files)
+    if fingerprint is not None:
+        size = sum(len(content) for content in files.values())
+        if size <= _FOLDER_CACHE_MAX_SINGLE_BYTES:
+            global _folder_cache_bytes
+            with _folder_cache_lock:
+                prev = _folder_cache.pop(key, None)
+                if prev is not None:
+                    _folder_cache_bytes -= prev[3]
+                _folder_cache[key] = (fingerprint, files, digest, size)
+                _folder_cache_bytes += size
+                while len(_folder_cache) > _FOLDER_CACHE_MAX_ENTRIES or _folder_cache_bytes > _FOLDER_CACHE_MAX_BYTES:
+                    _, evicted = _folder_cache.popitem(last=False)
+                    _folder_cache_bytes -= evicted[3]
+    return dict(files), digest
 
 
 def own_hash(files: Files) -> str:
@@ -194,6 +382,7 @@ def replace_folder(root: Path, files: Files) -> None:
             if previous.exists():
                 previous.rename(root)
             raise
+    _invalidate_folder_cache(root)
 
 
 @dataclass(frozen=True)
@@ -237,7 +426,8 @@ class Skill:
         baseline = self.entry.get("ownHash") or self.entry.get("computedHash")
         return bool(baseline and baseline != self.digest)
 
-    def metadata(self) -> ProfileMetadata:
+    @cached_property
+    def _cached_metadata(self) -> ProfileMetadata:
         data = self.files.get("SKILL.md", b"")
         if len(data) > 512 * 1024:
             raise ValueError("SKILL.md too large")
@@ -251,6 +441,9 @@ class Skill:
         if not valid_name(metadata.name) or metadata.name != self.name:
             raise ValueError("Invalid skill name")
         return metadata
+
+    def metadata(self) -> ProfileMetadata:
+        return self._cached_metadata
 
     def with_frontmatter(
         self,
@@ -344,25 +537,121 @@ class SharedSkillSources:
     global_disabled: frozenset[str]
 
 
+def skill_with_digest(
+    name: str,
+    files: Files,
+    scope: Scope,
+    entry: SkillLockEntry,
+    digest: str,
+) -> Skill:
+    """Construct a ``Skill`` with its ``own_hash`` digest pre-populated."""
+    skill = Skill(name, files, scope, entry)
+    skill.__dict__["digest"] = digest
+    return skill
+
+
 def _folder_skills(root: Path, scope: Scope, lock: dict[str, Any]) -> Generator[Skill]:
     if not root.exists():
         return
     for directory in sorted(root.iterdir()):
         if not valid_name(directory.name) or not directory.is_dir():
             continue
-        files = read_folder(directory)
+        files, digest = read_folder_with_hash(directory)
         if "SKILL.md" in files:
-            yield Skill(directory.name, files, scope, lock["skills"].get(directory.name, {}))
+            yield skill_with_digest(directory.name, files, scope, lock["skills"].get(directory.name, {}), digest)
+
+
+def _global_skills_fingerprint(global_root: Path) -> tuple[Any, ...] | None:
+    """Compute a stat fingerprint covering ``skills-lock.json`` and every valid skill folder under ``global_root``."""
+    root_str = os.fspath(global_root)
+    try:
+        root_st = os.lstat(root_str)
+    except FileNotFoundError:
+        return ("missing",)
+    except OSError:
+        return None
+    if stat.S_ISLNK(root_st.st_mode) or not stat.S_ISDIR(root_st.st_mode):
+        return None
+    if _IS_NT and global_root.is_junction():
+        return None
+    lock_path = global_root / LOCK
+    try:
+        lock_st = os.lstat(lock_path)
+        if stat.S_ISLNK(lock_st.st_mode):
+            return None
+        lock_fp: tuple[int, int, int] | None = (lock_st.st_mtime_ns, lock_st.st_size, lock_st.st_ino)
+    except FileNotFoundError:
+        lock_fp = None
+    except OSError:
+        return None
+    skill_fps: list[tuple[str, _FolderFingerprint]] = []
+    try:
+        with os.scandir(root_str) as it:
+            for entry in it:
+                name = entry.name
+                if not valid_name(name):
+                    continue
+                st = entry.stat(follow_symlinks=False)
+                mode = st.st_mode
+                if stat.S_ISLNK(mode) or (_IS_NT and entry.is_junction()):
+                    return None
+                if not stat.S_ISDIR(mode):
+                    continue
+                sub_fp = _folder_tree_fingerprint(entry.path, root_st=st)
+                if sub_fp is None:
+                    return None
+                skill_fps.append((name, sub_fp))
+    except OSError:
+        return None
+    skill_fps.sort()
+    return ("dir", root_st.st_mtime_ns, root_st.st_ino, lock_fp, tuple(skill_fps))
+
+
+def _builtin_skills_fingerprint(
+    profile: Path,
+    builtin_items: list[tuple[str, str]],
+) -> tuple[tuple[str, str, int, int, int], ...] | None:
+    fps: list[tuple[str, str, int, int, int]] = []
+    for rel, source in builtin_items:
+        try:
+            st = os.lstat(profile / source)
+        except OSError:
+            return None
+        fps.append((rel, source, st.st_mtime_ns, st.st_size, st.st_ino))
+    return tuple(fps)
 
 
 def load_shared_skill_sources(profile: Path, mapping: dict[str, str], global_root: Path) -> SharedSkillSources:
     """Read and hash built-in + global skills once for reuse across many projects."""
-    builtins: dict[str, Files] = {}
+    builtin_items: list[tuple[str, str]] = []
     for rel, source in mapping.items():
         if rel.startswith(SKILL_PREFIX):
             name, _, child = rel.removeprefix(SKILL_PREFIX).partition("/")
             if child and valid_name(name) and not any(map(ignored, child.split("/"))):
-                builtins.setdefault(name, {})[child] = (profile / source).read_bytes()
+                builtin_items.append((rel, source))
+    builtin_items.sort()
+
+    cache_key = (os.path.realpath(os.fspath(profile)), os.path.realpath(os.fspath(global_root)), tuple(builtin_items))
+    builtin_fp = _builtin_skills_fingerprint(profile, builtin_items)
+    global_fp = _global_skills_fingerprint(global_root)
+    full_fp: tuple[Any, ...] | None = None
+    if builtin_fp is not None and global_fp is not None:
+        full_fp = (
+            get_global_skills_generation(),
+            global_skills_lock_mtime_ns(global_root),
+            builtin_fp,
+            global_fp,
+        )
+        with _shared_sources_cache_lock:
+            cached = _shared_sources_cache.get(cache_key)
+            if cached is not None and cached[0] == full_fp:
+                _shared_sources_cache.move_to_end(cache_key)
+                return cached[1]
+
+    builtins: dict[str, Files] = {}
+    for rel, source in builtin_items:
+        name, _, child = rel.removeprefix(SKILL_PREFIX).partition("/")
+        builtins.setdefault(name, {})[child] = (profile / source).read_bytes()
     skills: dict[tuple[Scope, str], Skill] = {}
     for name, files in sorted(builtins.items()):
         skill = Skill(name, files, "builtin", {})
@@ -373,7 +662,15 @@ def load_shared_skill_sources(profile: Path, mapping: dict[str, str], global_roo
     for skill in _folder_skills(global_root, "global", lock):
         _ = skill.digest
         skills["global", skill.name] = skill
-    return SharedSkillSources(skills=skills, global_disabled=global_disabled)
+    sources = SharedSkillSources(skills=skills, global_disabled=global_disabled)
+
+    if full_fp is not None:
+        with _shared_sources_cache_lock:
+            _shared_sources_cache[cache_key] = (full_fp, sources)
+            _shared_sources_cache.move_to_end(cache_key)
+            while len(_shared_sources_cache) > _SHARED_SOURCES_CACHE_MAX_ENTRIES:
+                _shared_sources_cache.popitem(last=False)
+    return sources
 
 
 def catalog(
