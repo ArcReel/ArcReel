@@ -612,3 +612,20 @@ async def test_separate_download_retries_share_provider_capacity():
             finish.set()
             await worker.stop()
     assert [tid for tid, _ in queue.succeeded] == ["first", "second"]
+
+
+async def test_wait_dispatchers_returns_when_tracked_task_finished_before_callback():
+    async def resume(task, *, job_id):
+        return {"job_id": job_id}
+
+    worker = GenerationWorker(queue=FakeWorkerQueue(), executor=stub_executors.execute, resume_executor=resume)
+
+    async def noop() -> None:
+        return None
+
+    done_task = asyncio.create_task(noop())
+    await done_task
+    # add_done_callback schedules discard via call_soon; wait_dispatchers must not busy-loop before it runs.
+    worker._recovery._track(done_task)
+    await worker._recovery.wait_dispatchers()
+    assert not worker._recovery._dispatchers

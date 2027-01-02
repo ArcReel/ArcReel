@@ -138,7 +138,10 @@ class RestartRecovery:
 
     async def wait_dispatchers(self) -> None:
         while self._dispatchers:
-            await asyncio.gather(*self._dispatchers, return_exceptions=True)
+            batch = list(self._dispatchers)
+            await asyncio.gather(*batch, return_exceptions=True)
+            # 全部已完成时 gather 会同步返回，不能依赖下一轮事件循环才执行的 discard 回调。
+            self._dispatchers.difference_update(batch)
 
     async def _still_running(self, task_id: str) -> bool:
         try:
