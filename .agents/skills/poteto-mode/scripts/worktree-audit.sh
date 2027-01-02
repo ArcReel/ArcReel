@@ -77,9 +77,14 @@ transcript_dirs() {
 	for d in "$HOME/.cursor/projects/$(slash_slug "$1")/agent-transcripts" \
 		"$HOME/.claude/projects/$(claude_slug "$1")" \
 		"$HOME/.pi/agent/sessions/--$(slash_slug "$1")--"; do
-		[ -d "$d" ] && printf '%s\n' "$d"
+		# The trailing slash makes grep -r follow a symlinked folder.
+		[ -d "$d" ] && printf '%s/\n' "$d"
 	done
 }
+# List files that contain any of the given fixed strings. Falls back to grep:
+# without it, a missing rg looks like "no recent chats" and marks an in-use
+# worktree safe.
+if command -v rg >/dev/null 2>&1; then chat_search=(rg -lF); else chat_search=(grep -rlF); fi
 now=$(date +%s)
 
 echo "# base: $base"
@@ -122,7 +127,7 @@ git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt;
 	last="-"; last_ts=0
 	dirs=$( { transcript_dirs "$main_wt"; transcript_dirs "$wt"; } | sort -u)
 	if [ -n "$dirs" ]; then
-		f=$(printf '%s\n' "$dirs" | tr '\n' '\0' | xargs -0 rg -l -e "${wt}/" -e "${wt}\"" 2>/dev/null \
+		f=$(printf '%s\n' "$dirs" | tr '\n' '\0' | xargs -0 "${chat_search[@]}" -e "${wt}/" -e "${wt}\"" 2>/dev/null \
 			| xargs stat "${stat_fmt[@]}" 2>/dev/null | sort -rn | head -1)
 		if [ -n "$f" ]; then last_ts=$(echo "$f" | awk '{print $1}')
 			last=$(fmt_day "$last_ts" 2>/dev/null); fi

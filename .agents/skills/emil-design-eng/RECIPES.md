@@ -140,6 +140,7 @@ Add drag and it becomes a gesture problem — see **Drag to dismiss** below.
 }
 ```
 
+- For a toast people trigger many times a day ("Saved", "Copied"), use 200–250ms and a shorter travel. The full slide at 400ms starts to drag by the third one.
 - `ease` rather than `ease-out`, slightly slower than typical UI: Sonner reads as elegant partly because its motion is tuned to the component's personality rather than to the generic UI budget.
 - If `@starting-style` isn't available, fall back to the mount flag:
 
@@ -169,13 +170,11 @@ Keep it short — this is one of the few animations that costs layout on every f
 
 ## Stagger a group entrance
 
-For a list or grid the user sees occasionally — not for a list they scroll past all day. For group entrances, follow `../choreograph/SKILL.md` (one entrance per container, non-uniform delays).
+For a list or grid the user sees occasionally — not for a list they scroll past all day. For group entrances, follow the `choreograph` skill (one entrance per container, non-uniform delays).
 
 ```css
 .item {
-  opacity: 0;
-  transform: translateY(8px);
-  animation: fadeIn 300ms var(--ease-out) forwards;
+  animation: fadeIn 300ms var(--ease-out) backwards;
 }
 
 .item:nth-child(2) { animation-delay: 50ms; }
@@ -183,14 +182,14 @@ For a list or grid the user sees occasionally — not for a list they scroll pas
 .item:nth-child(4) { animation-delay: 120ms; }
 
 @keyframes fadeIn {
-  to {
-    opacity: 1;
-    transform: translateY(0);
+  from {
+    opacity: 0;
+    transform: translateY(8px);
   }
 }
 ```
 
-Stagger is decorative — it must never block interaction while it plays.
+`backwards` holds the first frame during each delay. The item returns to its own styles when the entrance ends. Keeping even `translateY(0)` can make a fixed child scroll with the item. Stagger is decorative and must never block interaction.
 
 ---
 
@@ -204,17 +203,22 @@ For destructive actions where a plain click is too easy to fire by accident.
   transition: clip-path 200ms var(--ease-out); /* release: snappy */
 }
 
-.button:active .overlay {
+/* Set by the same code that starts and clears the timer */
+.button[data-holding] .overlay {
   clip-path: inset(0 0 0 0);
   transition: clip-path 2s linear;             /* press: slow and deliberate */
 }
 
-.button:active {
+.button[data-holding] {
   transform: scale(0.97);
 }
 ```
 
 `linear` is correct here — the fill is a progress indicator, and progress shouldn't ease.
+
+**Fire the action from a timer, not from `transitionend`.** Pressing again while the fill is still draining reverses the transition, and the browser shortens a reversed transition, so the second hold can finish early and delete something. Start a 2s timer on press, clear it on release, and start the fill from empty every time. Also cancel when the finger slides off: check its position on `pointermove`, since touch never sends `pointerleave` while you're pressing.
+
+Keep the label readable over both colors: clip a second, light copy of it together with the fill, instead of fading the text color while most of the button is still pale.
 
 ---
 
@@ -235,7 +239,7 @@ The text and background change together, in perfect sync, because they're one el
 
 ---
 
-## Scroll reveal
+## Image or section reveal on scroll
 
 Marketing surfaces only. Don't do this to functional UI a user visits daily.
 
@@ -254,16 +258,41 @@ Trigger with `IntersectionObserver`, or Motion's `useInView` with `{ once: true,
 
 ---
 
+## Comparison slider
+
+Overlay two images and clip the top one. Set the right inset from the drag position. No extra DOM elements needed.
+
+```css
+.after {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(0 50% 0 0); /* the 50% follows the handle */
+}
+```
+
+No transition while dragging: it should track the pointer 1:1.
+
+---
+
 ## Drag to dismiss
 
-The gesture recipe. Springs, not durations, because the user can reverse mid-motion.
+The short version. For snap points, sheets, or reordering use the `gestures` skill. Springs, not durations, because the user can reverse mid-motion.
 
 ```js
-// Dismiss on a flick, not just on distance
-const timeTaken = Date.now() - dragStartTime.current;
-const velocity = Math.abs(swipeAmount) / timeTaken;
+// On every pointermove: how fast is this move, in px/ms?
+const now = performance.now();
+last = { y, t: now, velocity: (y - last.y) / Math.max(now - last.t, 8) };
+```
 
-if (Math.abs(swipeAmount) >= SWIPE_THRESHOLD || velocity > 0.11) {
+```js
+// On release: dismiss on a flick, not just on distance. A finger that rested
+// before lifting has no speed.
+const velocity = performance.now() - last.t < 50 ? last.velocity : 0;
+
+const flickedBack = Math.sign(velocity) === -Math.sign(swipeAmount) && Math.abs(velocity) > 0.11;
+const flicked = Math.sign(velocity) === Math.sign(swipeAmount) && Math.abs(velocity) > 0.11;
+
+if (!flickedBack && (flicked || Math.abs(swipeAmount) >= SWIPE_THRESHOLD)) {
   dismiss();
 }
 ```
@@ -274,12 +303,14 @@ if (Math.abs(swipeAmount) >= SWIPE_THRESHOLD || velocity > 0.11) {
 element.style.transform = `translateY(${distance}px)`;
 ```
 
-Four details that separate a good drag from a bad one:
+Five details that separate a good drag from a bad one:
 
 - **Pointer capture** once the drag starts, so it continues when the pointer leaves the element's bounds.
 - **Multi-touch protection** — `if (isDragging) return` on new touch points, or switching fingers mid-drag makes the element jump.
 - **Damping past boundaries** — dragging beyond a natural edge moves the element less the further it goes. Real things slow before they stop.
 - **Friction, not a wall** — allow the over-drag with rising resistance rather than refusing it.
+
+- **A cancelled drag goes back** — `pointercancel` means the browser took over, usually to scroll. Skip the distance and velocity tests and return.
 
 Settle with a spring so an interrupted drag keeps its velocity:
 
