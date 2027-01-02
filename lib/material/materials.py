@@ -41,7 +41,13 @@ from lib.material.project_media import (
     ensure_project_media_store,
     project_media_path_occupied,
 )
-from lib.material.storage import MediaLocator, ObjectLocator, new_content_version_id, normalize_media_extension
+from lib.material.storage import (
+    MediaLocator,
+    ObjectLocator,
+    VersionSnapshotCorruptedError,
+    new_content_version_id,
+    normalize_media_extension,
+)
 from lib.project import project_trash
 from lib.project.project_change_hints import emit_project_change_hint
 
@@ -291,10 +297,12 @@ def list_project_materials(
     return {"items": items[offset : offset + limit], "total": len(items), "limit": limit, "offset": offset}
 
 
-def _inspect(path: Path, kind: MediaType) -> dict[str, Any]:
+def _inspect(path: Path, kind: MediaType, expected_digest: str | None, source: dict[str, Any] | None) -> dict[str, Any]:
     if path.is_symlink() or not path.is_file():
         raise FileNotFoundError(path.name)
     facts: dict[str, Any] = {"size_bytes": path.stat().st_size, "content_digest": sha256_file(path)}
+    if expected_digest is not None and facts["content_digest"] != expected_digest and source:
+        raise VersionSnapshotCorruptedError(source["resource_type"], source["resource_id"], source["version"])
     if kind == "image":
         with path.open("rb") as stream:
             image_format, (width, height) = inspect_image(stream, formats=IMAGE_FORMAT_SUFFIXES)
@@ -309,6 +317,8 @@ async def probe_record(
     path: Path,
     *,
     name: str | None = None,
+    material_id: str | None = None,
+    expected_digest: str | None = None,
     source_kind: SourceKind = "upload",
     source_detail: dict[str, Any] | None = None,
     prompt: str | None = None,
@@ -317,7 +327,7 @@ async def probe_record(
 ) -> MaterialRecord:
     ext = normalize_media_extension(path.suffix)
     kind = media_type_for(ext)
-    facts = await asyncio.to_thread(_inspect, path, kind)
+    facts = await asyncio.to_thread(_inspect, path, kind, expected_digest, source_detail)
     if kind != "image":
         probe = await probe_media(path)
         stream = probe.first_stream(kind)
@@ -335,7 +345,7 @@ async def probe_record(
                     facts.update(loudness_lufs=loudness)
             except LoudnessMeasurementError:
                 pass
-    id_ = new_id()
+    id_ = material_id or new_id()
     now = utc_now()
     return MaterialRecord(
         scope=scope,

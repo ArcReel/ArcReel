@@ -123,7 +123,9 @@ The public mirror [`ArcReel/skills`](https://github.com/ArcReel/skills) distribu
 
 ### Automatic skill discovery and multiple styles {#skill-triggering-and-styles}
 
-Describe what you need in chat. The Agent can use the names and descriptions of enabled skills to find matches and load their instructions as needed. To choose a skill manually, type `/` in the chat box to open the menu.
+Describe what you need in chat. The Agent can use the names and descriptions of enabled skills to find matches and load their instructions as needed. To choose a skill manually, type `/` at the start of a message or within a sentence, select the skill, and add your instructions. You can use multiple lines, attach files, or queue the message. Deleting or changing the skill name cancels the selection. The engine still handles native commands you type yourself.
+
+The menu lists commands and skills separately, even when they share a name. Choosing a skill named `compact` never compacts the session. Codex lets you choose a source and use several differently named skills in one message. For other engines, select one skill per message. Gemini CLI may ask for approval. If the client cannot activate a skill or distinguish it from a command, the Studio explains why.
 
 You can enable several style skills at once. Give each skill a distinct `name` and specify when to use it in the `description`. For example, one skill might use ink wash for flashbacks and another might use a realistic style for everyday scenes. With both enabled, you can say “Storyboard this flashback in ink wash.”
 

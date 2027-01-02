@@ -12,5 +12,5 @@ it("版本操作保留保存入口，并从评估进度切换到评分和优选�
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
   expect(screen.getByText("83分")).toBeVisible();
   expect(screen.getByText("自动优选")).toBeVisible();
-  expect(screen.getByRole("button", { name: "另存为素材 · v2" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "保存到项目素材库 · v2" })).toBeEnabled();
 });

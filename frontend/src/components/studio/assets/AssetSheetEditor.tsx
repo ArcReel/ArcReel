@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { PickerButton } from "../materials/MaterialPickerDialog";
-import { VersionButtons } from "../shared/CandidateVersions";
+import { SheetSaveMenu } from "../shared/CandidateVersions";
 import { CrossfadeImage } from "../shared/CrossfadeImage";
 import { MediaScoreBadge } from "../shared/MediaScoreBadge";
 import { PromptPreview } from "../shared/PromptPreview";
@@ -194,7 +194,8 @@ export function AssetSheetEditor({
         <Button variant="outline" size="xs" onClick={openEdit} disabled={locked || !imageUrl}>
           <PenLine aria-hidden />{t("assets:sheet_edit_action")}
         </Button>
-        {current && <VersionButtons compact project={projectName} resource={resource} id={resourceId} info={current} />}
+        {(current || imageUrl) && <SheetSaveMenu project={projectName} resource={resource} id={resourceId}
+          info={current} hasMedia={!!imageUrl} />}
         {total > 0 && <Button size="xs" variant={total > 1 ? "outline" : "ghost"} aria-expanded={versionsOpen}
           className="ml-auto font-mono text-muted-foreground aria-expanded:text-primary"
           onClick={() => setVersionsOpen(open => !open)}>
@@ -211,7 +212,7 @@ export function AssetSheetEditor({
         disabled={imageBusy || !imageUrl || row?.current_text !== description.trim()} />
       <div className="flex min-h-7 items-center justify-between gap-2">
         <Label htmlFor={descriptionId} className="min-w-0 wrap-anywhere">
-          {derivative ? t(`assets:${prefix}derivative_description_of`, { name: derivative.name }) : t("assets:field.description")}
+          {derivative ? t(`assets:${prefix}derivative_description`) : t("assets:field.description")}
         </Label>
         <PromptPreview title={t("assets:prompt_preview_title", { name: resourceId })}
           beforeOpen={unit.save} saveFirst={unit.dirty} disabled={busy}

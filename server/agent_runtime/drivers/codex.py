@@ -40,6 +40,7 @@ from server.agent_runtime.driver import (
     EngineSessionSpec,
     InputReceipt,
     OAuthLoginStart,
+    SkillInvocation,
 )
 from server.agent_runtime.drivers.base import (
     CLI_STDOUT_BUFFER_LIMIT,
@@ -59,7 +60,7 @@ from server.agent_runtime.drivers.base import (
 )
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.oauth_callback import forward_callback
-from server.agent_runtime.slash_commands import is_non_steerable_command, parse_compact_command, translate_skill_command
+from server.agent_runtime.slash_commands import is_non_steerable_command, parse_compact_command, split_skill_content
 
 logger = logging.getLogger(__name__)
 
@@ -1171,13 +1172,20 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
         *,
         message_uuid: str,
         priority: Literal["now"] | None = None,
+        skills: tuple[SkillInvocation, ...] = (),
     ) -> InputReceipt:
         if priority == "now" and is_non_steerable_command(content, engine_kind="codex"):
             raise EngineInputNotSentError("Codex /compact cannot steer into an active turn")
         if not self._engine_thread_id:
             raise EngineInputNotSentError("Codex thread is not initialized")
-        wire_content = translate_skill_command(content, engine_kind="codex")
+        wire_content = content
+        if skills:
+            text, blocks = split_skill_content(content)
+            for skill in reversed(skills):
+                text = f"{text[: skill.start]}${skill.name}{text[skill.end :]}"
+            wire_content = [*blocks, {"type": "text", "text": text}]
         inputs = _content_to_codex_inputs(wire_content)
+        inputs.extend({"type": "skill", "name": skill.name, "path": skill.path} for skill in skills)
         if priority == "now":
             active_turn = self._active_turn_id
             if active_turn is None:
@@ -1193,7 +1201,7 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
             return InputReceipt(message_uuid=message_uuid, accepted_by_engine=True)
 
         compact, _ = parse_compact_command(content, engine_kind="codex")
-        if compact:
+        if compact and not skills:
             resp = await self._rpc_call("thread/compact/start", {"threadId": self._engine_thread_id})
         else:
             resp = await self._start_prompt(inputs)

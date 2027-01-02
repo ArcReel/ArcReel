@@ -64,6 +64,7 @@ import { ShotPresence } from "./ShotPresence";
 import { ImageEditDialog } from "../assets/dialogs/ImageEditDialog";
 import { useAssetDialog } from "../assets/dialogs/useAssetDialog";
 import { ShotGridSplit, useReviewableGrids } from "./ShotGridSplit";
+import { SaveToGlobal } from "../shared/SaveToGlobal";
 import { MediaScoreBadge } from "../shared/MediaScoreBadge";
 import { DraftBadge, isDraftUpgradable } from "../shared/DraftBadge";
 import { DraftRecoveryNotice, DraftUpgradeDock, VideoIntentControl, type VideoDockIntent } from "./DraftUpgradeControls";
@@ -117,6 +118,7 @@ export function ShotInspectorTitle() {
           {shot.image && <a className="flex items-center gap-1.5 rounded-lg px-2.5 py-2 hover:bg-muted" download href={API.getFileUrl(location.project, shot.image, null)}>
             <Download className="size-4" />{t("shots_download")}
           </a>}
+          <ShotSaveActions project={location.project} shot={shot} close={() => setOpen(false)} />
           <hr className="my-1" />
           <Button variant="ghost" disabled={disabled || readOnly} className="justify-start text-destructive" onClick={() => { setOpen(false); setConfirm(true); }}>
             <Trash2 />{t("shots_delete")}
@@ -135,6 +137,22 @@ export function ShotInspectorTitle() {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  </>;
+}
+
+function ShotSaveActions({ project, shot, close }: { project: string; shot: ShotFacts; close: () => void }) {
+  const { t } = useTranslation("dashboard");
+  const grids = useReviewableGrids(shot);
+  const action = (resource: string, media: string, id = shot.id) => (
+    <SaveToGlobal key={resource + id} project={project} resource={resource} id={id}
+      media={media} variant="popover" close={close} />
+  );
+  return <>
+    {shot.image && shot.status?.storyboard_status !== "missing" && action("storyboards", t("mat_storyboard"))}
+    {shot.row.end_frame_image && action("end_frames", t("mat_end_frame"))}
+    {grids.map(grid => action("grids", grids.length > 1 ? t("mat_grid") + " · " + grid.id : t("mat_grid"), grid.id))}
+    {shot.video && shot.status?.video_status !== "missing" &&
+      action(shot.reference ? "reference_videos" : "videos", t("mat_shot_video"))}
   </>;
 }
 

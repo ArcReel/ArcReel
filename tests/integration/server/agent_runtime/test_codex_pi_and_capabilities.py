@@ -24,6 +24,7 @@ from server.agent_runtime.driver import (
     EngineConnectionError,
     EngineInputNotSentError,
     EngineSessionSpec,
+    SkillReference,
 )
 from server.agent_runtime.drivers.codex import (
     CodexDriver,
@@ -1658,18 +1659,63 @@ async def test_codex_compact_instructions_send_references_and_steer(codex_servic
     ]
 
 
-async def test_codex_skill_wire_and_history(codex_service):
+async def test_codex_skill_wire_and_history(codex_service, monkeypatch):
+    from lib.infra.api_errors import UnprocessableError
+    from server.agent_runtime.drivers import codex
+    from tests.factories import activate_project_manifest
+
     service, capture, cwd = codex_service
-    path = cwd / ".agents/skills/compact/SKILL.md"
-    path.parent.mkdir(parents=True)
-    path.touch()
+    activate_project_manifest(cwd)
+    paths = [cwd / ".agents/skills/compact/SKILL.md", cwd.parent / "personal/compact/SKILL.md"]
+    for path, marker in zip(paths, ["PROJECT_4819", "PERSONAL_4819"], strict=True):
+        path.parent.mkdir(parents=True)
+        path.write_text(f"---\nname: compact\ndescription: Demo\n---\n{marker}")
+    candidates = [
+        {"name": "compact", "path": str(p), "scope": scope} for p, scope in zip(paths, ["repo", "user"], strict=True)
+    ]
+    candidates.append({"name": "org:pack/demo", "path": str(cwd / "pack/demo/SKILL.md")})
+
+    async def listing(*args):
+        return {"data": [{"skills": candidates}]}
+
+    monkeypatch.setattr(codex, "list_codex_skills", listing)
+    rows = await service.list_available_skills("demo")
+    by_scope = {r["native_scope"]: r["skill_id"] for r in rows if r["kind"] == "skill"}
     prompt = "/skill:compact 精简第一集\n@episode/1"
-    sid = (await service.send_or_create("demo", prompt))["session_id"]
+    ref = SkillReference(skill_id=by_scope["user"], start=0, end=14)
+    with pytest.raises(UnprocessableError, match="skill_reference_invalid"):
+        await service.send_or_create("demo", prompt, skill_refs=[ref.model_copy(update={"skill_id": "/etc/passwd"})])
+    sid = (await service.send_or_create("demo", prompt, skill_refs=[ref]))["session_id"]
     entries = await service.event_log_store.list_after(sid)
     assert [e["content"] for e in entries if e["type"] == "user"] == [[{"type": "text", "text": prompt}]]
+    item = (await service.send_or_create("demo", prompt, session_id=sid, skill_refs=[ref]))["queued_message"]
+    assert item["skill_refs"] == [ref.model_dump()]
+    edited = "🎬 /skill:compact /org:pack/demo second\nline"
+    refs = [
+        SkillReference(skill_id=by_scope["repo"], start=3, end=17),
+        SkillReference(skill_id=by_scope[""], start=18, end=32),
+    ]
+    await service.change_queued_message(
+        "demo", sid, item["id"], text=edited, skill_refs=refs, revision=item["revision"]
+    )
+    candidates[0]["enabled"] = False
+    after_disable = await service.list_available_skills("demo", fresh=True)
+    assert [r["native_scope"] for r in after_disable if r["kind"] == "skill" and r["name"] == "compact"] == ["user"]
+    with pytest.raises(UnprocessableError, match="skill_reference_invalid"):
+        await service.send_queued_message_now("demo", sid, item["id"])
+    candidates[0]["enabled"] = True
+    await service.send_queued_message_now("demo", sid, item["id"])
     calls = json.loads(capture.read_text())["rpc"]
-    [inputs] = [c["params"]["input"] for c in calls if c.get("method") == "turn/start"]
-    assert inputs == [{"type": "text", "text": "$compact 精简第一集\n@episode/1"}]
+    first, second = [c["params"]["input"] for c in calls if c.get("method", "").startswith("turn/")]
+    assert first == [
+        {"type": "text", "text": "$compact 精简第一集\n@episode/1"},
+        {"type": "skill", "name": "compact", "path": str(paths[1])},
+    ]
+    assert second == [
+        {"type": "text", "text": "🎬 $compact $org:pack/demo second\nline"},
+        {"type": "skill", "name": "compact", "path": str(paths[0])},
+        {"type": "skill", "name": "org:pack/demo", "path": candidates[2]["path"]},
+    ]
 
 
 @pytest.fixture

@@ -18,22 +18,27 @@ Open **Project assets** in the left sidebar to create and manage characters, sce
 - **Remove a reference image.** Click × in the top right of a character or product reference thumbnail. Other product photos, generated sheets, and files in **Materials** stay intact.
 - **Review description edits.** When **Description changed** appears below a sheet, look, or variant, click **Review changes** to compare the original description with the saved one. The comparison excludes unsaved edits. If the image still fits, save your edits and click **Keep existing image** at no cost. You can also keep the image after style or reference changes.
 - **Custom visual style.** Under **Project settings**, **Style**, choose **Preset templates** or write a **Custom style** description with an optional reference image. With a vision-capable **Auxiliary text model** configured, click **Extract style from image** to draft the description from the reference image.
+- **Save one image or clip.** Choose **Save to global materials** to reuse it across projects. Saving leaves the current version and **My materials** unchanged. The global copy remains available after you delete the source project.
+  - **Asset sheets.** Select an asset, character look, or scene variant and open **Save** below the preview in the right inspector. To keep the copy in this project only, choose **Save to project materials**.
+  - **Shots.** Select a shot and open **Shot actions** (···) in the inspector header. Choose the entry for the storyboard, end frame, grid awaiting a split, or shot video.
+  - **Past versions.** Expand the version history for the sheet or shot and choose **Save to global materials** on the version you want. For a past sheet, click its thumbnail first to preview it.
+  - **From project.** Open **Materials → From project** and use the menu on the image or video card.
 - **Cross-project reuse and sandbox generation.** Choose **Add to Library** to copy an asset's sheet, description, and looks or variants into the **Global asset library**, then use **Import from library** in another project. To experiment with prompts outside a shot, open **Materials** to generate candidate images or clips, then click **Use as reference** or **Apply to** a shot.
 
 ### Character looks {#character-looks}
 
 Manage alternate outfits or forms under **Character looks** inside a character's details. Reference a look in scripts and reference-to-video text as `@[character/look]`.
 
-- **Generate a look sheet.** Generated from the base look's sheet using the **Appearance change** text. The base look must have a sheet first, and regenerating the base sheet marks generated look sheets stale.
-- **Upload a look sheet.** Choose **Upload look sheet** from the look menu. Uploaded sheets do not require a base sheet and do not go stale when you edit descriptions or regenerate the base sheet. The appearance change text still combines with the base description in shot prompts.
+- **Generate a look sheet.** Generated from the base look's sheet using the **Look description** text. The base look must have a sheet first, and regenerating the base sheet marks generated look sheets stale.
+- **Upload a look sheet.** Choose **Upload look sheet** from the look menu. Uploaded sheets do not require a base sheet and do not go stale when you edit descriptions or regenerate the base sheet. The look description still combines with the base description in shot prompts.
 
 Tasks for a character's base sheet and look sheets serialize on that character. Wait for an active generation or image edit to finish before starting another conflicting sheet task.
 
 ### Scene variants {#scene-variants}
 
-When one scene needs another camera angle, a corner of the room, or different light for time of day or weather, open the scene's details, click **Add variant** under **Scene variants**, and fill in **Variant name** and **Scene changes**. In **Scene changes**, describe only what differs from the base scene, such as "Look toward the door from behind the sofa. Keep the furniture in place." Reference a variant in scripts and reference-to-video text as `@[scene/variant]`, such as `@[Living Room/Reverse Angle]` or `@[Living Room/Night]`. To rename a variant, select it and click the **Rename variant** button next to the variant menu.
+When one scene needs another camera angle, a corner of the room, or different light for time of day or weather, open the scene's details, click **Add variant** under **Scene variants**, and fill in **Variant name** and **Variant description**. In **Variant description**, describe the camera angle, framing, lighting, or time of day for the same physical scene, such as "Reverse angle looking from behind the counter toward the door, slight high angle"; unmentioned architecture and art style follow the base scene. Reference a variant in scripts and reference-to-video text as `@[scene/variant]`, such as `@[Living Room/Reverse Angle]` or `@[Living Room/Night]`. To rename a variant, select it and click the **Rename variant** button next to the variant menu.
 
-- **Generate a variant sheet.** Click **Generate variant sheet** to edit the base scene sheet using the **Scene changes** text. The project style is not added to this prompt because the base sheet already carries it, and the sheet shows no people. The base scene must have a sheet first, and regenerating the base sheet marks generated variant sheets stale.
+- **Generate a variant sheet.** Click **Generate variant sheet** to edit the base scene sheet using the **Variant description** text. The project style is not added to this prompt because the base sheet already carries it, and the sheet shows no people. The base scene must have a sheet first, and regenerating the base sheet marks generated variant sheets stale.
 - **Upload a variant sheet.** Choose **Upload variant sheet** from the variant menu. Uploaded sheets do not require a base scene sheet and do not go stale when you edit descriptions or regenerate the base scene sheet.
 
 Tasks for a scene's base sheet and variant sheets are mutually exclusive, while different variants of the same scene do not block each other. In batch fills, a variant waits until its scene's sheet is ready before it is submitted.

@@ -18,6 +18,7 @@ from server.agent_runtime.driver import (
     EngineSessionSpec,
     InputReceipt,
     OAuthLoginStart,
+    SkillInvocation,
 )
 from server.agent_runtime.message_serialization import utc_now_iso
 
@@ -107,6 +108,7 @@ class FakeEngineSessionHandle:
         *,
         message_uuid: str,
         priority: Literal["now"] | None = None,
+        skills: tuple[SkillInvocation, ...] = (),
     ) -> InputReceipt:
         if self._closed:
             raise EngineInputNotSentError("Fake engine is closed")
@@ -116,7 +118,14 @@ class FakeEngineSessionHandle:
             if isinstance(exc, Exception):
                 raise EngineInputNotSentError(str(exc)) from exc
             raise exc
-        self.sent_messages.append({"content": content, "message_uuid": message_uuid, "priority": priority})
+        self.sent_messages.append(
+            {
+                "content": content,
+                "message_uuid": message_uuid,
+                "priority": priority,
+                **({"skills": skills} if skills else {}),
+            }
+        )
         accepted = self._driver.accept_inputs
         receipt = InputReceipt(
             message_uuid=message_uuid,
