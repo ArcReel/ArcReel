@@ -1085,3 +1085,34 @@ def test_prompt_preview_uses_unsaved_views_and_manifest_fallback(reference_video
     assert [item["path"] for item in result["references"]] == [target.path, "characters/张三.png"]
     assert "<张三（背面）>@图片1、<张三（正面）>@图片2" in result["text"]
     assert "reference_views" not in pm.load_script("demo", "episode_1.json")["video_units"][0]
+
+
+def test_prompt_preview_allows_replan_shell_with_zero_duration(reference_videos_client, monkeypatch):
+    from functools import partial
+
+    from lib.script.reference_video.request_projection import project_reference_unit_request
+    from server.routers.generation import reference_videos
+    from tests.fakes import fake_reference_request_facts
+
+    use_reference_projection(
+        monkeypatch,
+        partial(
+            project_reference_unit_request,
+            request_facts_lookup=fake_reference_request_facts(durations=(3, 6, 9)),
+            check_asset_links=False,
+        ),
+    )
+    uid = _seed_unit(reference_videos_client)
+    pm = reference_videos.get_project_manager()
+
+    script = pm.load_script("demo", "episode_1.json")
+    unit = script["video_units"][0]
+    unit["text"] = ""
+    unit["voiceover"] = ""
+    unit["duration_seconds"] = 0
+    unit["needs_replan"] = True
+    pm.save_script("demo", script, "episode_1.json")
+    url = f"/api/v1/projects/demo/reference-videos/episodes/1/units/{uid}/prompt-preview"
+    response = reference_videos_client.post(url, json={"prompt": "@[张三]站起身"})
+    assert response.status_code == 200, response.text
+    assert response.json()["text"]

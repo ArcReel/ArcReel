@@ -154,3 +154,24 @@ async def test_admit_reference_video_batch_memoizes_video_price_source_per_model
     assert len(admission.tickets) == 20
     assert load_calls == 1
     assert all(ticket.request_cost is not None for ticket in admission.tickets)
+
+
+async def test_storyboard_external_image_problem_has_localized_guidance(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from lib.i18n import _
+
+    _stub_state(monkeypatch)
+    monkeypatch.setattr(admission_mod, "_storyboard_external_url_slots", AsyncMock(return_value={"start_image"}))
+    result = await admit_storyboard_video_batch(
+        project_name="demo",
+        project={},
+        script_file="episode_1.json",
+        items=[("E1S01", {"duration_seconds": 5})],
+        operation="generate_videos",
+        selection=GenerationSelectionMode.MISSING_ONLY,
+        video_request_facts=make_video_request_facts(),
+    )
+    problem = next(p for p in result.tickets[0].problems if p.code == "external_image_supply_unavailable")
+    assert problem.detail == _("external_image_supply_unavailable")
+    assert problem.action == GenerationAction.CONFIGURE_PROVIDER

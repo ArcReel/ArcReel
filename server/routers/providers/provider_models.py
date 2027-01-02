@@ -17,7 +17,6 @@ from typing import Annotated, Any, Literal, assert_never, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_catalog_core import (
@@ -734,20 +733,11 @@ async def add_provider_model(
     await reload_user_added_models(session)
     await record_model_changes(session, provider_id, before)
     await invalidate_provider_caches(request)
-    await _seed_after_add(session, provider_id)
+    await seed_starter_agent(session, provider_id)
+    await session.commit()
     return AddProviderModelResponse(
         model=await _one_builtin_item(session, provider_id, added.model_id, _t), official=added.official
     )
-
-
-async def _seed_after_add(session: AsyncSession, provider_id: str) -> None:
-    try:
-        await seed_starter_agent(session, provider_id)
-        await session.commit()
-    except IntegrityError:
-        # The model is already committed. Another request can win the default Agent race.
-        await session.rollback()
-        logger.warning("添加模型后初始化默认 Agent 冲突 [%s]", provider_id)
 
 
 _DISCOVERY_TIMEOUT_SECONDS = DEFAULT_DISCOVERY_TIMEOUT_SECONDS
@@ -951,7 +941,8 @@ async def sync_provider_models(
         await record_model_changes(session, provider_id, before)
         await invalidate_provider_caches(request)
         if result.added:
-            await _seed_after_add(session, provider_id)
+            await seed_starter_agent(session, provider_id)
+            await session.commit()
     return result
 
 

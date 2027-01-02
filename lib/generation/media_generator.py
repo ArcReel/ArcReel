@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 from lib.artifacts.version_manager import PaidVersionCommit, VersionManager
 from lib.backends.gemini_shared import RateLimiter
 from lib.backends.providers import CallPurpose, CallType, require_provider_pair
-from lib.backends.video_capabilities import billed_audio_for_request
+from lib.backends.video_capabilities import billed_audio_for_request, video_route_for_resource_type
 from lib.billing.ledger import Ledger
 from lib.config.service import DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS
 from lib.db.base import DEFAULT_USER_ID
@@ -1749,7 +1749,7 @@ class MediaGenerator:
             billed_audio=billed_audio_for_request(
                 self._video_provider_id,
                 checkpoint_caps,
-                "r2v" if reference_images else "i2v",
+                video_route_for_resource_type(resource_type),
                 effective_generate_audio,
             ),
             video_capabilities=checkpoint_caps,

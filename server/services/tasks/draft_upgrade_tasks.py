@@ -16,6 +16,7 @@ from lib.artifacts.video_draft import (
     invalidate_draft_version,
     parse_video_stage,
 )
+from lib.backends.video_capabilities import video_route_for_resource_type
 from lib.config.resolver import ConfigResolver, ProviderModel
 from lib.config.service import DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS
 from lib.db import async_session_factory
@@ -145,7 +146,8 @@ async def execute_draft_upgrade_task(
         raise DraftUpgradeIneligibleError("not_draft", resource_id=resource_id, source_version=source_version)
     draft_ref = stage.draft_ref
 
-    bucket_key = "video_provider_r2v" if resource_type == "reference_videos" else "video_provider_i2v"
+    route = video_route_for_resource_type(resource_type)
+    bucket_key = f"video_provider_{route}"
     pinned_payload = {
         bucket_key: f"{draft_ref.provider_id}/{draft_ref.provider_model_id}",
     }
@@ -181,7 +183,7 @@ async def execute_draft_upgrade_task(
     generator = ctx.generator
     audio_track: VideoAudioMode | None = None
     if generator._video_snapshot is not None:
-        audio_track = VideoAudioMode(generator._video_snapshot.audio_track("i2v"))
+        audio_track = VideoAudioMode(generator._video_snapshot.audio_track(route))
 
     checkpoint: DraftUpgradeSubmissionCheckpoint | None = None
     if task_id is not None:

@@ -31,16 +31,17 @@ from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.image_utils import MAX_UPLOAD_PIXELS, ImagePixelLimitError, normalize_storyboard_upload
 from lib.infra.json_io import domain_error_on_value_error
+from lib.infra.path_safety import PathTraversalError
 from lib.material.formal_objects import formal_commit
 from lib.material.work_files import local_work_files, material_file_digest, material_file_present
 from lib.project.project_change_hints import build_change_label, emit_project_change_batch, project_change_source
 from lib.project.project_manager import get_project_manager
 from lib.project.sample import is_sample_metadata
 from lib.script.grid.grid_access import ensure_grid_writable
-from lib.script.grid.grid_manager import GridManager
+from lib.script.grid.grid_manager import GridManager, InvalidGridIdError
 from lib.script.grid.grid_resolution import resolve_large_grid_allowed
-from lib.script.grid.layout import grid_aspect_ratio_for, max_cell_count, video_aspect_ratio_of
-from lib.script.grid.models import GridGeneration, build_grid_task_payload
+from lib.script.grid.layout import max_cell_count, video_aspect_ratio_of
+from lib.script.grid.models import GridGeneration
 from lib.script.grid.prompt_builder import pending_grid_prompt_ids
 from lib.script.shot_models import resolve_grid_spec
 from lib.script.storyboard_sequence import get_storyboard_items, group_shots_by_scene
@@ -73,14 +74,15 @@ from server.services.grid.grid_submission import (
     BlockedScene,
     GridSubmissionPlan,
     commit_grid_submission,
+    ensure_grid_idle,
     ensure_grid_submittable,
-    grid_is_in_flight,
     grid_ready_for_review,
     grid_submission_section,
     plan_grid_submission,
     queue_active_grid_tasks,
+    submit_grid_regeneration,
 )
-from server.services.media.batch_submission import submit_web_task, submit_web_tasks
+from server.services.media.batch_submission import submit_web_tasks
 from server.services.project.episode_display import present_request_diagnostics
 
 router = APIRouter(prefix="/projects/{project_name}", tags=["grids"])
@@ -345,7 +347,7 @@ def _load_grid_or_404(project_path: Path, grid_id: str) -> GridGeneration:
     """按 ID 取宫格记录；ID 格式非法与记录不存在同样收口为 404，不泄漏格式细节。"""
     try:
         grid = GridManager(project_path).get(grid_id)
-    except ValueError as exc:
+    except (InvalidGridIdError, PathTraversalError) as exc:
         raise NotFoundError("grid_not_found", grid_id=grid_id) from exc
     if grid is None:
         raise NotFoundError("grid_not_found", grid_id=grid_id)
@@ -380,19 +382,6 @@ def _grid_write_target(project_name: str) -> tuple[dict, Path]:
     return project, get_project_manager().get_project_path(project_name)
 
 
-async def _ensure_grid_idle(project_name: str, grid: GridGeneration, user_id: str) -> None:
-    """生成在途（pending/generating）的宫格拒绝切分、上传或丢弃：worker 完成时会覆写联合图，
-    与刚上传的图或按旧图的切分互相踩踏。只有队列里仍有活动任务才算在途；任务被取消、
-    重启丢失或入队失败后，停在中间态的孤儿记录可以由用户动作接管。"""
-    if await grid_is_in_flight(
-        grid,
-        queue=get_generation_queue(),
-        project_name=project_name,
-        user_id=user_id,
-    ):
-        raise ConflictError("grid_generation_in_progress", grid_id=grid.id)
-
-
 class RegenerateGridRequest(BaseModel):
     count: int = Field(default=1, ge=1, le=8, strict=True)
 
@@ -406,13 +395,12 @@ async def regenerate_grid(project_name: str, grid_id: str, user: CurrentUser, re
     """
     project, project_path = await asyncio.to_thread(_grid_write_target, project_name)
     queue = get_generation_queue()
-    async with grid_submission_section(project_name):
-
-        def _load_grid_and_script() -> tuple[GridGeneration, dict]:
-            grid = _load_grid_or_404(project_path, grid_id)
-            return grid, _load_admitted_grid_script(project_name, project, grid.script_file, grid.episode)
-
-        grid, script = await run_sync_transaction(_load_grid_and_script)
+    async with grid_submission_section(project_name) as section:
+        grid = await asyncio.to_thread(_load_grid_or_404, project_path, grid_id)
+        await ensure_grid_idle(grid, queue=queue, project_name=project_name, user_id=user.id)
+        script = await run_sync_transaction(
+            _load_admitted_grid_script, project_name, project, grid.script_file, grid.episode
+        )
         ensure_grid_submittable(project, script)
         items, id_field, _, _, _ = get_storyboard_items(script)
         scene_ids = set(grid.scene_ids)
@@ -432,36 +420,15 @@ async def regenerate_grid(project_name: str, grid_id: str, user: CurrentUser, re
             raise BadRequestError(exc.code, **exc.params) from exc
         await require_i2i_external_image_supply_if_needed(project, has_references=ref_count > 0)
 
-        aspect_ratio = grid.video_aspect_ratio or video_aspect_ratio_of(project)
-        grid_aspect_ratio = grid_aspect_ratio_for(grid.rows, grid.cols, aspect_ratio)
-
-        grid.status = "pending"
-        grid.error_message = None
-        grid.provider = ""
-        grid.model = ""
-        grid.video_aspect_ratio = aspect_ratio
-        await run_sync_transaction(lambda: GridManager(project_path).save(grid))
-        return await submit_web_task(
-            queue,
-            project_name,
-            user.id,
-            TaskSpec(
-                task_type="grid",
-                media_type="image",
-                resource_id=grid.id,
-                payload=build_grid_task_payload(
-                    prompt=grid.prompt,
-                    script_file=grid.script_file,
-                    scene_ids=grid.scene_ids,
-                    grid_size=grid.grid_size,
-                    rows=grid.rows,
-                    cols=grid.cols,
-                    grid_aspect_ratio=grid_aspect_ratio,
-                    video_aspect_ratio=aspect_ratio,
-                ),
-                script_file=grid.script_file,
-            ),
+        return await submit_grid_regeneration(
+            grid,
+            project_path=project_path,
+            project_name=project_name,
+            user_id=user.id,
+            queue=queue,
+            aspect_ratio=grid.video_aspect_ratio or video_aspect_ratio_of(project),
             count=req.count if req else 1,
+            section=section,
         )
 
 
@@ -496,7 +463,7 @@ async def discard_grid(
     project, project_path = await asyncio.to_thread(_grid_write_target, project_name)
     async with grid_submission_section(project_name):
         grid = await asyncio.to_thread(_load_grid_or_404, project_path, grid_id)
-        await _ensure_grid_idle(project_name, grid, user.id)
+        await ensure_grid_idle(grid, queue=get_generation_queue(), project_name=project_name, user_id=user.id)
         if grid.split_at is not None:
             raise ConflictError("grid_review_conflict")
 
@@ -552,7 +519,7 @@ async def split_grid(project_name: str, grid_id: str, user: CurrentUser, body: G
     project, project_path = await asyncio.to_thread(_grid_write_target, project_name)
     async with grid_submission_section(project_name):
         grid = await asyncio.to_thread(_load_grid_or_404, project_path, grid_id)
-        await _ensure_grid_idle(project_name, grid, user.id)
+        await ensure_grid_idle(grid, queue=get_generation_queue(), project_name=project_name, user_id=user.id)
         if not grid.grid_image_path or not await asyncio.to_thread(
             lambda: material_file_present(GridManager(project_path).image_path(grid_id))
         ):
@@ -604,7 +571,7 @@ async def upload_grid_image(
         return project, project_path, _load_grid_or_404(project_path, grid_id)
 
     project, project_path, grid = await asyncio.to_thread(_prepare)
-    await _ensure_grid_idle(project_name, grid, user.id)
+    await ensure_grid_idle(grid, queue=get_generation_queue(), project_name=project_name, user_id=user.id)
     aspect_ratio = video_aspect_ratio_of(project)
 
     try:
@@ -632,7 +599,9 @@ async def upload_grid_image(
         staged_file = staged_files[0]
         async with grid_submission_section(project_name):
             current_grid = await asyncio.to_thread(_load_grid_or_404, project_path, grid_id)
-            await _ensure_grid_idle(project_name, current_grid, user.id)
+            await ensure_grid_idle(
+                current_grid, queue=get_generation_queue(), project_name=project_name, user_id=user.id
+            )
 
             def _commit() -> int:
                 grid_manager = GridManager(project_path)

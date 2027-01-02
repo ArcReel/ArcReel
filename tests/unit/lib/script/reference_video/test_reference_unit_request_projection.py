@@ -450,3 +450,15 @@ async def test_excess_originals_of_one_product_name_the_product_once():
     assert problem.blocking
     params = dict(problem.params)
     assert (params["count"], params["limit"], params["names"]) == (4, 2, "手袋")
+
+
+@pytest.mark.parametrize(
+    ("duration", "override"), [(0, None), (6, 0), (6, False), ("6", None), (2.5, None), ("", None)]
+)
+async def test_projection_rejects_explicit_invalid_durations(duration, override):
+    from lib.generation.spec import generation_options
+
+    projector = ReferenceUnitRequestProjector(_FakeRequestFacts(), _FakeAssets(set()))
+    unit = {"unit_id": "E1U1", "text": "空镜", "duration_seconds": duration}
+    with generation_options.set({"duration_seconds": override}), pytest.raises(ValueError, match="duration_seconds"):
+        await projector.project_current(project={}, script={"video_units": [unit]}, unit=unit, resolved_assets=[])

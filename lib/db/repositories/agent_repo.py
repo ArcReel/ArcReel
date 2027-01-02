@@ -8,6 +8,23 @@ from lib.db.models.agent import Agent
 from lib.db.models.api_call import ApiCall
 from lib.db.repositories.base import BaseRepository
 
+_UPDATABLE_FIELDS = frozenset(
+    {
+        "display_name",
+        "engine_kind",
+        "billing_mode",
+        "provider_id",
+        "wire_protocol",
+        "models",
+        "cli_path",
+        "cli_args",
+        "state_dir",
+        "account_ref",
+        "account_label",
+        "plan_tier",
+    }
+)
+
 
 class AgentRepository(BaseRepository):
     """CRUD and default-pointer management for Agents.
@@ -32,6 +49,7 @@ class AgentRepository(BaseRepository):
         account_ref: str | None = None,
         account_label: str | None = None,
         plan_tier: str | None = None,
+        is_default: bool = False,
         user_id: str = DEFAULT_USER_ID,
     ) -> Agent:
         agent = Agent(
@@ -50,7 +68,7 @@ class AgentRepository(BaseRepository):
             account_ref=account_ref,
             account_label=account_label,
             plan_tier=plan_tier,
-            is_default=False,
+            is_default=is_default,
         )
         self.session.add(agent)
         await self.session.flush()
@@ -82,11 +100,13 @@ class AgentRepository(BaseRepository):
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def update(self, agent_id: int, **kwargs) -> Agent | None:
-        agent = await self.get(agent_id)
+    async def update(self, agent_id: int, *, user_id: str = DEFAULT_USER_ID, **fields: object) -> Agent | None:
+        if invalid := fields.keys() - _UPDATABLE_FIELDS:
+            raise TypeError(f"Unsupported Agent fields: {sorted(invalid)}")
+        agent = await self.get(agent_id, user_id)
         if agent is None:
             return None
-        for key, value in kwargs.items():
+        for key, value in fields.items():
             setattr(agent, key, value)
         await self.session.flush()
         return agent
@@ -107,8 +127,8 @@ class AgentRepository(BaseRepository):
         agent.is_default = True
         await self.session.flush()
 
-    async def delete(self, agent_id: int) -> bool:
-        agent = await self.get(agent_id)
+    async def delete(self, agent_id: int, user_id: str = DEFAULT_USER_ID) -> bool:
+        agent = await self.get(agent_id, user_id)
         if agent is None:
             return False
         if agent.source_kind != "provider":
@@ -117,6 +137,6 @@ class AgentRepository(BaseRepository):
                 .where(ApiCall.provider == agent_provider_id(agent.id))
                 .values(provider_display_name=agent.display_name[:128])
             )
-        await self.session.execute(delete(Agent).where(Agent.id == agent_id))
+        await self.session.execute(delete(Agent).where(Agent.id == agent_id, Agent.user_id == user_id))
         await self.session.flush()
         return True

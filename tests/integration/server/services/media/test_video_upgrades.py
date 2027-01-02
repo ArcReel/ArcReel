@@ -103,17 +103,7 @@ def test_episode_shot_status_exposes_draft_role_and_status(tmp_path: Path) -> No
 @pytest.mark.asyncio
 async def test_video_upgrades_mixed_batch_estimate_and_submit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pm = _make_project(tmp_path)
-    binding = DraftUpgradeBinding(
-        provider_id="kling",
-        endpoint_key="kling-video-model-path",
-        provider_model_id="kling-4.5-preview",
-        backend_model_id="kling-4.5-preview",
-        base_url="https://api-beijing.klingai.com",
-        credential_fingerprint=credential_fingerprint("sk-1"),
-        can_upgrade=True,
-        upgrade_resolutions=("1080p",),
-        ttl_hours=336,
-    )
+    binding = _draft_binding()
     fake_services: Any = SimpleNamespace(projects=pm, sessions=None, queue=None, capabilities=None)
     scope = ProjectScope(project_name="demo", data_root=tmp_path)
     caller = CallerContext(source="webui", user_id="default")
@@ -193,3 +183,66 @@ async def test_video_upgrades_mixed_batch_estimate_and_submit(tmp_path: Path, mo
     assert spec.payload["video_operation"] == "draft_upgrade"
     assert spec.payload["source_version"] == 1
     assert spec.payload["target_resolution"] == "1080p"
+
+
+def _draft_binding() -> DraftUpgradeBinding:
+    return DraftUpgradeBinding(
+        provider_id="kling",
+        endpoint_key="kling-video-model-path",
+        provider_model_id="kling-4.5-preview",
+        backend_model_id="kling-4.5-preview",
+        base_url="https://api-beijing.klingai.com",
+        credential_fingerprint=credential_fingerprint("sk-1"),
+        can_upgrade=True,
+        upgrade_resolutions=("1080p",),
+        ttl_hours=336,
+    )
+
+
+async def test_reference_upgrade_checkpoint_freezes_reference_audio(tmp_path, monkeypatch):
+    from arcreel_market_core.video_backend_contract import VideoAudioMode
+    from server.services.tasks import draft_upgrade_tasks as upgrades
+
+    pm = _make_project(tmp_path)
+    versions = VersionManager(pm.get_project_path("demo"))
+    draft = versions.get_versions("videos", "E1S01")["versions"][0]
+    versions.add_version(
+        "reference_videos", "E1U1", "prompt", **{VIDEO_STAGE_METADATA_KEY: draft[VIDEO_STAGE_METADATA_KEY]}
+    )
+    checkpoints = []
+
+    async def persist(checkpoint):
+        checkpoints.append(checkpoint)
+
+    async def interrupt_after_submit(**kwargs):
+        await kwargs["before_submit"]()
+        raise OSError("lost connection")
+
+    binding = _draft_binding()
+    ctx = SimpleNamespace(
+        video=SimpleNamespace(
+            provider_model=SimpleNamespace(provider_id=binding.provider_id, model_id=binding.provider_model_id),
+            draft_binding=binding,
+            backend_model=binding.backend_model_id,
+            endpoint=binding.endpoint_key,
+        ),
+        generator=SimpleNamespace(
+            versions=versions,
+            _video_snapshot=SimpleNamespace(audio_track={"i2v": "always_on", "r2v": "always_off"}.__getitem__),
+            upgrade_video_draft_async=interrupt_after_submit,
+        ),
+    )
+    monkeypatch.setattr(upgrades, "get_project_manager", lambda: pm)
+    monkeypatch.setattr(upgrades, "get_generation_queue", lambda: SimpleNamespace(persist_execution_checkpoint=persist))
+    monkeypatch.setattr(upgrades, "resolve_generation_context", AsyncMock(return_value=ctx))
+    with pytest.raises(OSError, match="lost connection"):
+        await upgrades.execute_draft_upgrade_task(
+            "demo",
+            "E1U1",
+            {"source_version": 1},
+            resource_type="reference_videos",
+            script_file="ep1.json",
+            task_id="task-1",
+        )
+    [checkpoint] = checkpoints
+    assert checkpoint.audio_track == VideoAudioMode.ALWAYS_OFF

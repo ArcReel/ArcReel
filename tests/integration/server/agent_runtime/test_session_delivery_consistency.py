@@ -586,3 +586,41 @@ async def test_context_usage_retries_persistence_without_rebroadcast(conversatio
     snapshot = (await service.meta_store.get(sid)).context_usage
     assert snapshot is not None
     assert snapshot.used_tokens == 42
+
+
+@pytest.mark.parametrize("queued", [True, False])
+async def test_dispatched_wakeup_survives_status_write_failure(conversation, monkeypatch, queued):
+    from sqlalchemy.exc import SQLAlchemyError
+
+    sid, first, service, driver, factory = conversation
+    manager = service.session_manager
+    async with manager.stream_messages(sid) as stream:
+        finish_turn(first)
+        await wait_message(stream, "runtime_status", status="completed")
+        driver.accept_inputs = not queued
+        async with factory() as db:
+            delivery = await WakeupDeliveryRepository(db).create(
+                origin_session_id=sid,
+                project_name="demo",
+                operation="delegate_task",
+                source_kind="delegated_task",
+                delegated_session_id="child",
+                user_id="default",
+            )
+
+        async def unavailable(*args, **kwargs):
+            raise SQLAlchemyError("busy")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(manager.meta_store, "update_status", unavailable)
+            outcome = await service.wakeup_coordinator.on_delegated_task_terminal(
+                delivery.delivery_id, {"status": "completed"}
+            )
+        assert outcome == ("dispatched" if queued else "acknowledged")
+        if queued:
+            sent = first.handle.sent_messages[-1]
+            first.emit({"type": "command_lifecycle", "state": "accepted", "command_uuid": sent["message_uuid"]})
+            await wait_message(stream, "queued_message", op="remove")
+            await service.wakeup_coordinator.drain()
+        async with factory() as db:
+            assert (await WakeupDeliveryRepository(db).get(delivery.delivery_id)).status == "acknowledged"

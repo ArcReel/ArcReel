@@ -22,12 +22,12 @@ from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import Any, Never
-from uuid import uuid4
-from xml.etree import ElementTree
 
 import sqlalchemy as sa
 from sqlalchemy.util import await_only
 
+from lib.agent.event_log_normalizer import EventLogNormalizer, blocks_text, extract_parent, is_hidden_local_command
+from lib.agent.turn_schema import normalize_content
 from lib.db.base import DEFAULT_USER_ID, dt_to_iso, utc_now
 from lib.infra.data_root_layout import DataRootLayout
 
@@ -36,17 +36,6 @@ logger = logging.getLogger(__name__)
 MIGRATION_STATUS_OK = "migrated_readonly"
 MIGRATION_STATUS_FAILED = "backfill_failed_needs_review"
 
-_SKILL_INJECTION_PREFIXES = ("Base directory for this skill:", "Skill content:")
-_INTERRUPT_ECHO_PREFIX = "[Request interrupted"
-_COMPACT_SUMMARY_PREFIX = "This session is being continued from a previous conversation"
-_TASK_NOTIFICATION_RE = re.compile(r"<task-notification>\s*.*?</task-notification>", re.DOTALL)
-_MODEL_COMMAND_RE = re.compile(
-    r"<command-name>/model</command-name>\s*"
-    r"<command-message>model</command-message>\s*"
-    r"<command-args>[^<>]*</command-args>"
-)
-_LOCAL_COMMAND_TAGS = ("local-command-caveat", "local-command-stdout", "local-command-stderr")
-_ASK_USER_QUESTION_TOOL = "askuserquestion"
 _SUBAGENT_DESCRIPTION_MAX_CHARS = 200
 
 
@@ -87,43 +76,11 @@ def _default_legacy_sdk_config_dirs(data_root: Path) -> list[Path]:
     return dirs
 
 
-def _normalize_content(raw: Any) -> list[dict[str, Any]]:
-    if isinstance(raw, str):
-        return [{"type": "text", "text": raw}] if raw else []
-    if isinstance(raw, list):
-        blocks: list[dict[str, Any]] = []
-        for item in raw:
-            if isinstance(item, dict):
-                blocks.append(dict(item))
-            elif isinstance(item, str) and item:
-                blocks.append({"type": "text", "text": item})
-        return blocks
-    return []
-
-
-def _stringify_content(raw: Any) -> str:
-    if isinstance(raw, str):
-        return raw
-    if isinstance(raw, list):
-        parts: list[str] = []
-        for item in raw:
-            if isinstance(item, str):
-                parts.append(item)
-            elif isinstance(item, dict) and item.get("type") == "text":
-                parts.append(str(item.get("text") or ""))
-        return "\n".join(parts)
-    return str(raw) if raw is not None else ""
-
-
-def _blocks_text(blocks: list[dict[str, Any]]) -> str:
-    return "\n".join(str(b.get("text") or "") for b in blocks if b.get("type") == "text")
-
-
 def _extract_raw_content_blocks(entry: dict[str, Any]) -> list[dict[str, Any]]:
     message = entry.get("message")
     if isinstance(message, dict):
-        return _normalize_content(message.get("content", ""))
-    return _normalize_content(entry.get("content", ""))
+        return normalize_content(message.get("content", ""))
+    return normalize_content(entry.get("content", ""))
 
 
 def _first_tool_result_use_id(entry: dict[str, Any]) -> str | None:
@@ -285,216 +242,10 @@ def _adapt_raw_transcript_entry(raw: dict[str, Any], *, parent_tool_use_id: str 
         adapted["is_compact_summary"] = True
     if raw.get("error") is not None:
         adapted["error"] = raw.get("error")
-    effective_parent = parent_tool_use_id or raw.get("parent_tool_use_id") or raw.get("parentToolUseID")
+    effective_parent = parent_tool_use_id or extract_parent(raw)
     if isinstance(effective_parent, str) and effective_parent.strip():
         adapted["parent_tool_use_id"] = effective_parent
     return adapted
-
-
-def _whole_task_notifications(blocks: list[dict[str, Any]], text: str) -> list[ElementTree.Element]:
-    if not text.startswith("<task-notification>") or any(b.get("type") != "text" for b in blocks):
-        return []
-    if _TASK_NOTIFICATION_RE.sub("", text).strip():
-        return []
-    try:
-        notices = [ElementTree.fromstring(xml) for xml in _TASK_NOTIFICATION_RE.findall(text)]
-    except ElementTree.ParseError:
-        return []
-    if any(
-        not (notice.findtext("task-id") or "").strip()
-        or (notice.text or "").strip()
-        or any((child.tail or "").strip() for child in notice)
-        for notice in notices
-    ):
-        return []
-    return notices
-
-
-def _is_hidden_local_command(blocks: list[dict[str, Any]]) -> bool:
-    if len(blocks) != 1 or blocks[0].get("type") != "text":
-        return False
-    text = _blocks_text(blocks).strip()
-    return bool(_MODEL_COMMAND_RE.fullmatch(text)) or any(
-        text.startswith(f"<{tag}>") and text.endswith(f"</{tag}>") for tag in _LOCAL_COMMAND_TAGS
-    )
-
-
-class _LegacyNormalizer:
-    """Self-contained event-log normalizer matching ``SdkMessageNormalizer`` semantics."""
-
-    def __init__(self) -> None:
-        self._pending_skills: dict[str | None, list[dict[str, Any]]] = {}
-        self._question_tool_use_ids: set[str] = set()
-
-    def normalize(self, message: dict[str, Any]) -> list[dict[str, Any]]:
-        msg_type = message.get("type")
-        parent = message.get("parent_tool_use_id")
-        parent_str = parent if isinstance(parent, str) and parent.strip() else None
-        raw_ts = message.get("timestamp")
-        timestamp = raw_ts if isinstance(raw_ts, str) and raw_ts else (dt_to_iso(utc_now()) or "")
-
-        if msg_type == "assistant":
-            content = _normalize_content(message.get("content", []))
-            for block in content:
-                if (
-                    block.get("type") == "tool_use"
-                    and str(block.get("name") or "").strip().lower() == _ASK_USER_QUESTION_TOOL
-                    and block.get("id")
-                ):
-                    self._question_tool_use_ids.add(str(block["id"]))
-                if block.get("type") == "tool_use" and block.get("name") == "Skill":
-                    raw_input = block.get("input")
-                    tool_input: dict[str, Any] = raw_input if isinstance(raw_input, dict) else {}
-                    self._pending_skills.setdefault(parent_str, []).append(
-                        {
-                            "tool_use_id": block.get("id"),
-                            "name": tool_input.get("skill") or tool_input.get("name"),
-                            "args": tool_input.get("args"),
-                        }
-                    )
-            entry: dict[str, Any] = {
-                "type": "assistant",
-                "content": content,
-                "message_id": message.get("message_id"),
-                "uuid": message.get("uuid") or f"entry-{uuid4().hex}",
-                "timestamp": timestamp,
-            }
-            if parent_str:
-                entry["parent_tool_use_id"] = parent_str
-            return [entry]
-
-        if msg_type == "user":
-            return self._normalize_user(message, parent_str, timestamp)
-
-        return []
-
-    def _normalize_user(self, message: dict[str, Any], parent: str | None, timestamp: str) -> list[dict[str, Any]]:
-        blocks = _normalize_content(message.get("content", ""))
-        tool_results = [b for b in blocks if b.get("type") == "tool_result"]
-        base_uuid = message.get("uuid")
-
-        if not tool_results:
-            text = _blocks_text(blocks).strip()
-            if message.get("is_compact_summary") is True or text.startswith(_COMPACT_SUMMARY_PREFIX):
-                entry: dict[str, Any] = {
-                    "type": "user",
-                    "subtype": "compact_summary",
-                    "content": blocks,
-                    "uuid": base_uuid or f"entry-{uuid4().hex}",
-                    "timestamp": timestamp,
-                }
-                if parent:
-                    entry["parent_tool_use_id"] = parent
-                return [entry]
-            if len(blocks) == 1 and blocks[0].get("type") == "text":
-                if text.startswith(_INTERRUPT_ECHO_PREFIX):
-                    return [
-                        {
-                            "type": "system",
-                            "subtype": "interrupt",
-                            "uuid": base_uuid or f"interrupt-{uuid4().hex}",
-                            "timestamp": timestamp,
-                        }
-                    ]
-                if _is_hidden_local_command(blocks):
-                    return []
-            notices = _whole_task_notifications(blocks, text)
-            if notices:
-                out: list[dict[str, Any]] = []
-                for idx, notice in enumerate(notices):
-                    item: dict[str, Any] = {
-                        "type": "system",
-                        "subtype": "task_notification",
-                        "task_id": notice.findtext("task-id", "").strip(),
-                        "description": "",
-                        "summary": (notice.findtext("summary") or "").strip() or None,
-                        "task_status": (notice.findtext("status") or "").strip() or None,
-                        "tool_use_id": (notice.findtext("tool-use-id") or "").strip() or None,
-                        "uuid": f"{base_uuid}-tn{idx}"
-                        if len(notices) > 1 and base_uuid
-                        else (base_uuid or f"entry-{uuid4().hex}"),
-                        "timestamp": timestamp,
-                    }
-                    if parent:
-                        item["parent_tool_use_id"] = parent
-                    out.append(item)
-                return out
-
-        tool_use_result = message.get("tool_use_result")
-        structured_answers: dict[str, str] | None = None
-        if isinstance(tool_use_result, dict) and isinstance(tool_use_result.get("answers"), dict):
-            raw_answers = tool_use_result["answers"]
-            if raw_answers:
-                structured_answers = {str(k): str(v) for k, v in raw_answers.items()}
-
-        question_result_count = sum(
-            1
-            for block in tool_results
-            if block.get("tool_use_id") and str(block["tool_use_id"]) in self._question_tool_use_ids
-        )
-
-        entries: list[dict[str, Any]] = []
-        others: list[dict[str, Any]] = []
-        tr_idx = 0
-        skill_idx = 0
-
-        for block in blocks:
-            if block.get("type") == "tool_result":
-                tool_use_id = block.get("tool_use_id")
-                tr: dict[str, Any] = {
-                    "type": "tool_result",
-                    "tool_use_id": tool_use_id,
-                    "content": block.get("content", ""),
-                    "is_error": bool(block.get("is_error", False)),
-                    "uuid": f"{base_uuid}-tr{tr_idx}" if base_uuid else f"entry-{uuid4().hex}",
-                    "timestamp": timestamp,
-                }
-                if tool_use_id and str(tool_use_id) in self._question_tool_use_ids:
-                    tr.update(
-                        type="user",
-                        subtype="question_answer",
-                        content=_stringify_content(tr["content"]),
-                        answers=structured_answers if question_result_count == 1 else None,
-                    )
-                if parent:
-                    tr["parent_tool_use_id"] = parent
-                entries.append(tr)
-                tr_idx += 1
-                continue
-
-            block_text = block.get("text") if block.get("type") == "text" else None
-            if isinstance(block_text, str) and block_text.strip().startswith(_SKILL_INJECTION_PREFIXES):
-                queue = self._pending_skills.get(parent)
-                pending = queue.pop(0) if queue else {}
-                skill_entry: dict[str, Any] = {
-                    "type": "system",
-                    "subtype": "skill_invocation",
-                    "skill_name": pending.get("name"),
-                    "skill_args": pending.get("args"),
-                    "tool_use_id": pending.get("tool_use_id"),
-                    "uuid": f"{base_uuid}-skill{skill_idx}" if base_uuid else f"entry-{uuid4().hex}",
-                    "timestamp": timestamp,
-                }
-                if parent:
-                    skill_entry["parent_tool_use_id"] = parent
-                entries.append(skill_entry)
-                skill_idx += 1
-                continue
-
-            others.append(block)
-
-        if others:
-            user_entry: dict[str, Any] = {
-                "type": "user",
-                "content": others,
-                "uuid": base_uuid or f"entry-{uuid4().hex}",
-                "timestamp": timestamp,
-            }
-            if parent:
-                user_entry["parent_tool_use_id"] = parent
-            entries.append(user_entry)
-
-        return entries
 
 
 def _infer_subagent_outcome(
@@ -504,22 +255,22 @@ def _infer_subagent_outcome(
     if not text:
         for msg in messages:
             if msg.get("type") == "user":
-                text = _blocks_text(_normalize_content(msg.get("content", ""))).strip()
+                text = blocks_text(normalize_content(msg.get("content", ""))).strip()
                 if text:
                     break
     desc = " ".join(text.split())[:_SUBAGENT_DESCRIPTION_MAX_CHARS]
     last = messages[-1]
-    last_blocks = _normalize_content(last.get("content", ""))
+    last_blocks = normalize_content(last.get("content", ""))
     summary: str | None = None
     if last.get("type") == "assistant" and last.get("error") is not None:
         status = "failed"
     elif (
         last.get("type") == "assistant"
         and not any(b.get("type") == "tool_use" for b in last_blocks)
-        and _blocks_text(last_blocks).strip()
+        and blocks_text(last_blocks).strip()
     ):
         status = "completed"
-        summary = _blocks_text(last_blocks).strip()
+        summary = blocks_text(last_blocks).strip()
     else:
         status = "stopped"
     return {
@@ -697,14 +448,14 @@ def build_event_log_entries_from_raw_transcript(
                 _adapt_raw_transcript_entry(e, parent_tool_use_id=tool_use_id) for e in sub_chain
             ]
 
-    normalizer = _LegacyNormalizer()
+    normalizer = EventLogNormalizer()
     entries: list[dict[str, Any]] = []
     merged_subagents: set[str] = set()
 
     def append_message(msg: dict[str, Any]) -> None:
         normalized = normalizer.normalize(msg)
         if coverage is not None:
-            if not normalized and not _is_hidden_local_command(_normalize_content(msg.get("content"))):
+            if not normalized and not is_hidden_local_command(normalize_content(msg.get("content"))):
                 raise ValueError("visible transcript message produced no events")
             coverage.events_by_source[msg["uuid"]] = {event["uuid"] for event in normalized}
         entries.extend(normalized)
@@ -712,7 +463,7 @@ def build_event_log_entries_from_raw_transcript(
     for msg in adapted_main:
         append_message(msg)
         if msg.get("type") == "assistant":
-            for block in _normalize_content(msg.get("content", [])):
+            for block in normalize_content(msg.get("content", [])):
                 if block.get("type") != "tool_use":
                     continue
                 tid = block.get("id")
@@ -731,7 +482,7 @@ def build_event_log_entries_from_raw_transcript(
     inferred_title: str | None = None
     for entry in entries:
         if entry.get("type") == "user" and not entry.get("subtype") and not entry.get("parent_tool_use_id"):
-            candidate = " ".join(_blocks_text(_normalize_content(entry.get("content", []))).split())
+            candidate = " ".join(blocks_text(normalize_content(entry.get("content", []))).split())
             if candidate:
                 inferred_title = candidate[:120]
                 break

@@ -29,3 +29,23 @@ def test_whole_batched_task_notifications_keep_identity() -> None:
         ("task_notification", "t1", "u1-tn0"),
         ("task_notification", "t2", "u1-tn1"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("content", "subtype"),
+    [
+        ("[Request interrupted by user]", "interrupt"),
+        (r"Base directory for this skill: C:\skills\storyboard\SKILL.md", "skill_invocation"),
+        ("<local-command-stdout>a</local-command-stdout> keep <local-command-stdout>b</local-command-stdout>", None),
+    ],
+)
+def test_subagent_user_events_preserve_context(content, subtype):
+    row = {"type": "user", "uuid": "u1", "parentToolUseID": "parent", "content": content}
+    entries, _ = build_event_log_entries_from_raw_transcript([row], {})
+    [entry] = entries
+    assert entry["parent_tool_use_id"] == "parent"
+    assert entry.get("subtype") == subtype
+    if subtype == "skill_invocation":
+        assert entry["skill_name"] == "storyboard"
+    elif subtype is None:
+        assert entry["content"] == [{"type": "text", "text": content}]

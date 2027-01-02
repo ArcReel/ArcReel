@@ -138,13 +138,32 @@ def parse_answer(question: Question, raw: dict[str, Any]) -> Answer:
     return ScoreAnswer(float(raw["score"]), confidence, probabilities)
 
 
+def _optional_object(value: object) -> dict[str, Any]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError("expected a JSON object")
+    return value
+
+
+def _token_count(value: object) -> int | None:
+    if value is None:
+        return None
+    if type(value) is not int or value < 0:
+        raise ValueError("invalid input tokens")
+    return value
+
+
 def _parse_usage(body: dict[str, Any], request: DecisionRequest, blocked: str | None) -> DecisionUsage:
-    usage = body.get("usage", {}) if blocked else body["usage"]
-    tokens = usage.get("total_input_tokens", usage.get("input_tokens"))
+    usage = _optional_object(body.get("usage"))
+    tokens = _token_count(usage.get("total_input_tokens"))
+    if tokens is None:
+        tokens = _token_count(usage.get("input_tokens"))
     if tokens is None and not blocked:
         raise ValueError("missing input tokens")
-    cached = usage.get("input_tokens_details", {}).get("cached_tokens", 0)
-    if type(cached) is not int or type(tokens) not in (int, type(None)) or not 0 <= cached <= (tokens or 0):
+    details = _optional_object(usage.get("input_tokens_details"))
+    cached = _token_count(details.get("cached_tokens")) or 0
+    if cached > (tokens or 0):
         raise ValueError("invalid input tokens")
     quantities: dict[str, float] = {
         "requests": 1,

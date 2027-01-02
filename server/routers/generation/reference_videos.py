@@ -466,6 +466,8 @@ async def preview_unit_prompt(
     """按草稿正文投影并渲染，不保存、不入队。"""
     project, script, _sf = await _read_episode_script(project_name, episode, _t)
     unit = {**_find_unit(script, unit_id, _t), "text": req.prompt}
+    if unit.get("needs_replan") is True and type(unit.get("duration_seconds")) is int and unit["duration_seconds"] == 0:
+        unit["duration_seconds"] = None
     if "reference_views" in req.model_fields_set:
         unit["reference_views"] = req.reference_views
     project_path = await _project_path(project_name)

@@ -20,6 +20,7 @@ from tests.catalog_support import install_catalog, with_entry_changes
 from tests.factories import comfyui_endpoint_definition, custom_endpoint_definition
 from tests.fakes import use_project_manager
 from tests.http_capture import capture_http, only_request
+from tests.integration.server.routers.providers.client_support import concurrent_starter_seed
 from tests.integration.server.routers.providers.support import store_endpoint
 
 
@@ -679,3 +680,20 @@ async def test_split_image_endpoints_preserve_existing_bucket_and_fill_only_miss
         assert await repo.get("default_image_backend", "") == ""
         assert await repo.get("default_image_backend_t2i", "") == "gemini/imagen-4"
         assert await repo.get("default_image_backend_i2i", "") == f"{provider_key}/m2"
+
+
+async def test_custom_provider_survives_starter_seed_conflict(db_factory, monkeypatch, provider_client):
+    async with concurrent_starter_seed(db_factory, monkeypatch):
+        path = "/api/v1/custom-providers"
+        response = provider_client.post(
+            path,
+            json={
+                "display_name": "custom",
+                "discovery_format": "openai",
+                "base_url": "https://example.com/v1",
+                "api_key": "test",
+                "models": [{"model_id": "a", "display_name": "A", "endpoint": "anthropic-messages"}],
+            },
+        )
+        assert response.status_code == 201
+        assert provider_client.get(path).json()["providers"][0]["display_name"] == "custom"

@@ -388,3 +388,16 @@ async def test_grid_capabilities_split_only_the_group_using_references(fake_ctx:
     chunks = result.value["grid"]["reference_inputs"]
     assert [chunk["scene_ids"] for chunk in chunks] == [ids[:10], ids[10:19], ids[19:]]
     assert [chunk["count"] for chunk in chunks] == [0, 1, 1]
+
+
+async def test_list_grids_distinguishes_corrupt_record_from_invalid_id(fake_ctx: ToolHarness) -> None:
+    grid = _saved_grid(fake_ctx, _enable_grid(fake_ctx), status="failed")
+    record = fake_ctx.project_path / "grids" / f"{grid.id}.json"
+    await asyncio.to_thread(record.write_text, "{", encoding="utf-8")
+
+    invalid = await run_declared_tool("list_grids", fake_ctx, {"grid_id": "bad"})
+    corrupt = await run_declared_tool("list_grids", fake_ctx, {"grid_id": grid.id})
+    assert invalid.problem is not None
+    assert invalid.problem.code == "grid_not_found"
+    assert corrupt.problem is not None
+    assert corrupt.problem.code == "internal_error"

@@ -52,7 +52,7 @@ async def test_decision_safety(vertex: bool, db_factory: async_sessionmaker, mon
         )
         backend = VertexDecisionBackend(model="judge", base_url=BASE)
         path = "/v1beta1/projects/demo/locations/global/decisions"
-        reply = httpx2.Response(200, json={"answers": {}, "prompt_feedback": {"block_reason": "SAFETY"}})
+        reply = httpx2.Response(200, json={"answers": {}, "usage": None, "prompt_feedback": {"block_reason": "SAFETY"}})
     else:
         backend = GeminiDecisionBackend(model="judge", api_key="key", base_url=BASE)
         path = "/v1beta/decisions"
@@ -303,3 +303,39 @@ def test_decision_choice_incomplete_distribution(probabilities: dict[str, float]
     assert answer.choice == "red"
     assert answer.probabilities == {}
     assert answer.confidence is None
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        {"total_input_tokens": None, "input_tokens": 7},
+        {"input_tokens": 7, "input_tokens_details": None},
+        {"input_tokens": 7, "input_tokens_details": {"cached_tokens": None}},
+    ],
+)
+async def test_nullable_decision_usage_preserves_metering(db_factory, priced_systemone, usage):
+    with capture_http() as router:
+        router.route().respond(200, json={"usage": usage, "answers": {"q": {"noul": 0.5}}})
+        result = await priced_systemone.decide(REQUEST, ledger=Ledger(session_factory=db_factory))
+    assert (result.usage.input_tokens, result.usage.cache_read_tokens) == (7, 0)
+    assert (await _only_call(db_factory)).input_tokens == 7
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        None,
+        [],
+        False,
+        {"input_tokens": True},
+        {"input_tokens": "7"},
+        {"input_tokens": 7, "input_tokens_details": []},
+        {"input_tokens": 7, "input_tokens_details": {"cached_tokens": False}},
+        {"input_tokens": 7, "input_tokens_details": {"cached_tokens": 8}},
+    ],
+)
+async def test_invalid_decision_usage_is_rejected(db_factory, priced_systemone, usage):
+    with capture_http() as router:
+        router.route().respond(200, json={"usage": usage, "answers": {"q": {"noul": 0.5}}})
+        with pytest.raises(InvalidProviderResponseError):
+            await priced_systemone.decide(REQUEST, ledger=Ledger(session_factory=db_factory))

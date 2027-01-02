@@ -336,13 +336,15 @@ async def verify_api_key(token: str) -> dict | None:
     """
     key_hash = hash_api_key(token)
 
-    hit, cached_payload = _get_cached_api_key_payload(key_hash)
+    runtime = get_auth_runtime()
+    hit, cached_payload = runtime.get_api_key_payload(key_hash)
     if hit:
         return cached_payload
 
     from lib.db import async_session_factory
     from lib.db.repositories.api_key_repository import ApiKeyRepository
 
+    epoch = runtime.api_key_cache_epoch
     async with async_session_factory() as session, session.begin():
         repo = ApiKeyRepository(session)
         row = await repo.get_by_hash(key_hash)
@@ -365,7 +367,7 @@ async def verify_api_key(token: str) -> dict | None:
         expires_at_monotonic = time.monotonic() + (expires_at - now).total_seconds()
 
     payload = {"sub": f"apikey:{row['name']}", "via": "apikey"}
-    _set_api_key_cache(key_hash, payload, expires_at_ts=expires_at_monotonic)
+    runtime.set_api_key_payload(key_hash, payload, expires_at_ts=expires_at_monotonic, expected_epoch=epoch)
 
     async def _touch() -> None:
         try:
@@ -463,6 +465,7 @@ class AuthRuntimeState:
         self._token_secrets_by_path: dict[Path, str] = {}
         self._password_hash_cache: tuple[str, str] | None = None
         self.pending_key_touches: set[asyncio.Task[None]] = set()
+        self._api_key_cache_epoch = 0
         self._api_key_cache: OrderedDict[str, tuple[dict | None, float]] = OrderedDict()
 
     def token_secret(self) -> str:
@@ -486,8 +489,14 @@ class AuthRuntimeState:
             self._password_hash_cache = (raw_password, hashed)
             return hashed
 
+    @property
+    def api_key_cache_epoch(self) -> int:
+        with self._lock:
+            return self._api_key_cache_epoch
+
     def invalidate_api_key(self, key_hash: str) -> None:
         with self._lock:
+            self._api_key_cache_epoch += 1
             self._api_key_cache.pop(key_hash, None)
 
     def get_api_key_payload(self, key_hash: str) -> tuple[bool, dict | None]:
@@ -502,8 +511,17 @@ class AuthRuntimeState:
             self._api_key_cache.move_to_end(key_hash)
             return True, payload
 
-    def set_api_key_payload(self, key_hash: str, payload: dict | None, expires_at_ts: float | None = None) -> None:
+    def set_api_key_payload(
+        self,
+        key_hash: str,
+        payload: dict | None,
+        expires_at_ts: float | None = None,
+        *,
+        expected_epoch: int | None = None,
+    ) -> None:
         with self._lock:
+            if expected_epoch is not None and expected_epoch != self._api_key_cache_epoch:
+                return
             if len(self._api_key_cache) >= _API_KEY_CACHE_MAX:
                 self._api_key_cache.popitem(last=False)
             ttl = API_KEY_CACHE_TTL

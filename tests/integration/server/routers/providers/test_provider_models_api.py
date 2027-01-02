@@ -38,6 +38,7 @@ from tests.auth_deps import AUTH_DEPENDENCIES, override_auth
 from tests.catalog_support import install_catalog, with_min_app_version
 from tests.fakes import fail_project_json_write
 from tests.http_capture import capture_http
+from tests.integration.server.routers.providers.client_support import concurrent_starter_seed
 
 
 @pytest.fixture
@@ -152,14 +153,58 @@ async def test_disabling_default_model_takes_effect_immediately(
     assert missing.status_code == 404
 
 
-def test_builtin_model_survives_starter_seed_conflict(models_client, monkeypatch):
-    conflict = IntegrityError(None, None, Exception("duplicate default"))
-    seed = AsyncMock(side_effect=conflict)
-    monkeypatch.setattr(provider_models, "seed_starter_agent", seed)
-    response = models_client.post("/api/v1/providers/ark/models", json={"model_id": "extra", "media_type": "text"})
-    assert response.status_code == 201
-    seed.assert_awaited_once()
-    assert "extra" in _models(models_client, "ark")
+@pytest.mark.parametrize("operation", ["add", "enable"])
+async def test_builtin_model_survives_starter_seed_conflict(db_factory, monkeypatch, models_client, operation):
+    async with db_factory() as session:
+        await CredentialRepository(session).create(provider="openai", name="primary", api_key="test")
+        await session.commit()
+    async with concurrent_starter_seed(db_factory, monkeypatch):
+        if operation == "add":
+            response = models_client.post(
+                "/api/v1/providers/openai/models", json={"model_id": "extra", "media_type": "text"}
+            )
+            assert response.status_code == 201
+            assert "extra" in _models(models_client, "openai")
+        else:
+            model = next(iter(_models(models_client, "openai")))
+            path = "/api/v1/providers/openai/models/enabled"
+            for enabled in (False, True):
+                assert models_client.put(path, json={"model_id": model, "enabled": enabled}).status_code == 200
+            assert _models(models_client, "openai")[model]["enabled"]
+
+
+async def test_concurrent_starter_seed_after_commit_avoids_sqlite_read_upgrade_lock(file_db_factory, monkeypatch):
+    import asyncio
+
+    from sqlalchemy import text
+
+    from lib.agent.session_config import seed_starter_agent
+    from lib.db.repositories.agent_repo import AgentRepository
+
+    async with file_db_factory() as session:
+        await CredentialRepository(session).create(provider="openai", name="primary", api_key="test")
+        await session.commit()
+
+    original_list = AgentRepository.list_for_user
+
+    async def slow_list(self, *args, **kwargs):
+        result = await original_list(self, *args, **kwargs)
+        await asyncio.sleep(0.05)
+        return result
+
+    monkeypatch.setattr(AgentRepository, "list_for_user", slow_list)
+
+    async def worker():
+        async with file_db_factory() as session:
+            await session.execute(text("SELECT 1"))
+            await seed_starter_agent(session, "openai")
+            await session.commit()
+
+    await asyncio.gather(worker(), worker())
+    async with file_db_factory() as verify_session:
+        agents = await AgentRepository(verify_session).list_for_user()
+        assert len(agents) == 1
+        assert agents[0].is_default is True
 
 
 def test_add_unlisted_model_as_user_added_then_remove(models_client: TestClient) -> None:

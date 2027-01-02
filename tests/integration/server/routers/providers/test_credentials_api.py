@@ -3,7 +3,7 @@
 from lib.config.recommended_models import FROZEN_SETTING_KEY
 from lib.config.service import ConfigService
 from lib.db.repositories.credential_repository import CredentialRepository
-from tests.integration.server.routers.providers.client_support import builtin_provider_client
+from tests.integration.server.routers.providers.client_support import builtin_provider_client, concurrent_starter_seed
 
 
 async def test_credential_crud_masking_activation_and_recommendation_seeding(db_factory):
@@ -159,3 +159,11 @@ def test_credential_events_ignore_labels_and_unchanged_secrets(db_factory, monke
         )
         for host in ("example.org", "example.org", "loopback", "loopback")
     ]
+
+
+async def test_credentials_survive_starter_seed_conflict(db_factory, monkeypatch):
+    async with concurrent_starter_seed(db_factory, monkeypatch):
+        with builtin_provider_client(db_factory) as client:
+            path = "/api/v1/providers/openai/credentials"
+            assert client.post(path, json={"name": "primary", "api_key": "test"}).status_code == 201
+            assert client.get(path).json()["credentials"][0]["name"] == "primary"
