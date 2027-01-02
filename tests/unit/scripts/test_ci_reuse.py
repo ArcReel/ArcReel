@@ -60,8 +60,10 @@ def test_frontend_static_only_checks_frontend_changes(jobs: dict[str, Any]) -> N
     static = jobs["frontend-static"]
     assert static["if"] == "needs.changes.outputs.frontend == 'true'"
     checks = {"pnpm typecheck", "pnpm lint", "pnpm knip", "pnpm lint:deps"}
-    assert checks <= {step.get("run") for step in static["steps"]}
-    assert checks.isdisjoint(step.get("run") for step in jobs["e2e-live"]["steps"])
+    static_scripts = "\n".join(step.get("run", "") for step in static["steps"])
+    assert all(check in static_scripts for check in checks)
+    e2e_scripts = "\n".join(step.get("run", "") for step in jobs["e2e-live"]["steps"])
+    assert all(check not in e2e_scripts for check in checks)
     assert not any("vite build" in step.get("run", "") for step in static["steps"])
 
 

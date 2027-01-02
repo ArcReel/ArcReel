@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit && tsc --noEmit -p e2e",
-    "lint": "eslint .",
+    "lint": "eslint --concurrency=auto .",
     "lint:fix": "eslint . --fix",
     "lint:deps": "depcruise src --config .dependency-cruiser.mjs",
     "knip": "knip",
