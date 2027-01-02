@@ -808,15 +808,15 @@ _GENERATE = {"target": "asset_sheets", "force": True, "unit_ids": ["character/A"
 
 
 @pytest.fixture
-async def authorized_host(tmp_path):
+async def authorized_host(tmp_path, file_db_factory):
     from dataclasses import replace
 
     from server.agent_toolset.toolset import AGENT_TOOLSET
     from server.services.runtime import ToolOutcome, ToolProblem
-    from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_env
+    from tests.integration.server.agent_runtime.test_multi_engine_runtime import _make_runtime
 
     driver = FakeEngineDriver()
-    engine, factory, service, _, root = await _make_env(tmp_path, driver)
+    service, _, root = _make_runtime(tmp_path, driver, file_db_factory)
     manager = service.session_manager
     effects = []
     projects = ProjectManager(root)
@@ -839,16 +839,15 @@ async def authorized_host(tmp_path):
             mcp_url_provider=lambda: "http://127.0.0.1/mcp",
             event_log_store=service.event_log_store,
             runner=DriverDelegatedSessionRunner(
-                drivers=manager.drivers, meta_store=service.meta_store, session_factory=factory
+                drivers=manager.drivers, meta_store=service.meta_store, session_factory=file_db_factory
             ),
-            session_factory=factory,
+            session_factory=file_db_factory,
         )
     )
     try:
         yield service, driver, host, effects
     finally:
         await service.shutdown()
-        await engine.dispose()
 
 
 @asynccontextmanager

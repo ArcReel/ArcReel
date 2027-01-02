@@ -5,6 +5,7 @@ import httpx2
 import pytest
 from fastapi import FastAPI
 
+from lib.db.repositories.task_repo import TaskRepository
 from lib.generation.generation_queue import GenerationQueue
 from lib.project.project_manager import ProjectManager
 from server.http.error_handlers import register_error_handlers
@@ -57,7 +58,7 @@ async def test_upload_does_not_overwrite_a_busy_character(asset_writes, upload):
     assert initial.status_code == 200, initial.text
     target = manager.get_project_path("demo") / initial.json()["path"]
     before = target.read_bytes(), manager.load_project("demo")
-    await _enqueue(queue)
+    await _seed_asset_task(queue)
 
     response = await client.post(f"upload/{upload}", files={"file": ("Alice.png", solid_png_bytes((25, 20, 15)))})
 
@@ -70,14 +71,15 @@ def _assert_busy(response):
     assert response.json()["code"] == "asset_resource_busy"
 
 
-async def _enqueue(queue, task_type="character", name="Alice"):
-    return await queue.enqueue_task(
-        project_name="demo",
-        task_type=task_type,
-        resource_id=name,
-        media_type="audio" if task_type == "voice_sample" else "image",
-        provider_id="test",
-    )
+async def _seed_asset_task(queue, task_type="character", name="Alice"):
+    async with queue.session_factory() as session:
+        return await TaskRepository(session).enqueue(
+            project_name="demo",
+            task_type=task_type,
+            resource_id=name,
+            media_type="audio" if task_type == "voice_sample" else "image",
+            provider_id="test",
+        )
 
 
 async def _upload_image(client, route, color):
@@ -98,7 +100,7 @@ async def test_busy_version_restore_preserves_current_bytes_and_history(asset_wr
     assert first.status_code == current.status_code == 200
     path = manager.get_project_path("demo") / current.json()["path"]
     before = path.read_bytes(), manager.load_project("demo"), (await client.get(version_path)).json()
-    await _enqueue(queue)
+    await _seed_asset_task(queue)
 
     _assert_busy(await client.post(f"{version_path}/restore/1"))
 
@@ -112,7 +114,7 @@ async def test_busy_derivative_allows_description_but_rejects_image_rename_and_d
     assert upload.status_code == 200, upload.text
     path = manager.get_project_path("demo") / upload.json()["path"]
     before_image = path.read_bytes()
-    await _enqueue(queue, "character_derivative", "Alice/Armor")
+    await _seed_asset_task(queue, "character_derivative", "Alice/Armor")
 
     updated = await client.patch(route, json={"description": "bronze"})
     assert updated.status_code == 200, updated.text
@@ -152,7 +154,7 @@ async def test_web_identity_previews_work_but_busy_writes_leave_assets_intact(
         [path.read_bytes() for path in paths],
         [(await client.get(url)).json() for url in histories],
     )
-    await _enqueue(queue, "voice_sample", busy_name)
+    await _seed_asset_task(queue, "voice_sample", busy_name)
     route = f"characters/Alice{tail}"
 
     if body is None:
@@ -176,7 +178,7 @@ async def test_agent_identity_writes_share_guard_and_text_updates_pass(asset_wri
     assert upload.status_code == 200, upload.text
     sheet = manager.get_project_path("demo") / upload.json()["path"]
     original = sheet.read_bytes()
-    await _enqueue(queue)
+    await _seed_asset_task(queue)
     harness = ToolHarness("demo", manager.data_root, manager, queue=queue)
     rename = {"table": "characters", "old_name": "Alice", "new_name": "Carol"}
     merge = {"table": "characters", "source": "Bob", "target": "Alice"}
@@ -208,7 +210,7 @@ async def test_audio_upload_delete_and_confirmation_follow_voice_occupancy(asset
     project_dir = manager.get_project_path("demo")
     path = project_dir / initial.json()["path"]
     original = path.read_bytes()
-    previous = await _enqueue(queue, "voice_sample")
+    previous = await _seed_asset_task(queue, "voice_sample")
     claimed = await queue.claim_next_task("audio")
     assert claimed is not None
     assert claimed["task_id"] == previous["task_id"]
@@ -216,7 +218,7 @@ async def test_audio_upload_delete_and_confirmation_follow_voice_occupancy(asset
     sample = wav_bytes(3, tone_hz=550)
     (project_dir / sample_rel).write_bytes(sample)
     assert await queue.mark_task_succeeded(previous["task_id"], {"file_path": sample_rel}) == 1
-    await _enqueue(queue, active)
+    await _seed_asset_task(queue, active)
 
     before = manager.load_project("demo")
     uploaded = await client.post(upload, files={"file": ("Alice.wav", sample, "audio/wav")})
@@ -249,7 +251,7 @@ async def test_character_update_checks_changed_media_and_allows_text_and_same_va
     paths = [manager.get_project_path("demo") / upload.json()["path"] for upload in (sheet, reference, audio)]
     original = [path.read_bytes() for path in paths]
     route = "characters/Alice"
-    await _enqueue(queue, active)
+    await _seed_asset_task(queue, active)
     before = manager.load_project("demo")
     entry = before["characters"]["Alice"]
 
@@ -299,7 +301,7 @@ async def test_product_reference_upload_can_append_during_generation(asset_write
     old_path = manager.get_project_path("demo") / old.json()["path"]
     original = old_path.read_bytes()
 
-    await _enqueue(queue, "product", "Pack")
+    await _seed_asset_task(queue, "product", "Pack")
     _assert_busy(await client.patch("products/Pack", json={"reference_images": []}))
     _assert_busy(await _upload_image(client, "upload/product?name=Pack", (4, 5, 6)))
     new = await _upload_image(client, route, (4, 5, 6))
