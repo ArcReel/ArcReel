@@ -1,6 +1,7 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import { useAppStore } from "./app-store";
 import { useAssistantStore } from "./assistant-store";
+import { useAuthStore } from "./auth-store";
 import { useProjectsStore } from "./projects-store";
 import { useTasksStore } from "./tasks-store";
 import type { TimelineEntry } from "@/types";
@@ -86,5 +87,69 @@ describe("stores", () => {
     const turns = useAssistantStore.getState().turns;
     expect(turns).toHaveLength(3);
     expect(turns.map((t) => t.content[0].text)).toEqual(["开头", "会话二中段", "结尾"]);
+  });
+
+  it("bounds sessionActivities, sessionTitles, and deduplicates sessionResumeSignals under burst activity", () => {
+    const store = useAssistantStore.getState();
+    store.setSessions([
+      {
+        id: "known-1",
+        project_name: "demo",
+        title: "Initial",
+        status: "idle",
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      },
+    ]);
+    const initialSessionsRef = useAssistantStore.getState().sessions;
+
+    for (let i = 0; i < 400; i += 1) {
+      useAssistantStore.getState().applySessionActivity({
+        project_name: "demo",
+        session_id: `unknown-${i}`,
+        status: "running",
+        attention: null,
+        resumed: i % 2 === 0,
+        title: `Title ${i}`,
+      });
+    }
+
+    const after = useAssistantStore.getState();
+    expect(after.sessions).toBe(initialSessionsRef);
+    expect(Object.keys(after.sessionActivities).length).toBeLessThanOrEqual(256);
+    expect(Object.keys(after.sessionTitles).length).toBeLessThanOrEqual(256);
+    expect(after.sessionResumeSignals.length).toBeLessThanOrEqual(64);
+    expect(after.sessionResumeSignals.filter((s) => s.kind === "list").length).toBeLessThanOrEqual(1);
+    expect(after.sessionActivities["unknown-399"]?.status).toBe("running");
+    expect(after.sessionTitles["unknown-399"]?.title).toBe("Title 399");
+
+    // Draining signals resets dedup set so a subsequent unknown session enqueues again.
+    const drained = useAssistantStore.getState().takeSessionResumeSignals();
+    expect(drained.length).toBeGreaterThan(0);
+    expect(useAssistantStore.getState().sessionResumeSignals).toEqual([]);
+    useAssistantStore.getState().applySessionActivity({
+      project_name: "demo",
+      session_id: "unknown-next",
+      status: "running",
+      attention: null,
+      resumed: false,
+    });
+    expect(useAssistantStore.getState().sessionResumeSignals).toEqual([{ kind: "list", projectName: "demo" }]);
+  });
+
+  it("resets entityRevisions on project switch and auth session version change", () => {
+    useProjectsStore.getState().setCurrentProject("proj-a", null);
+    useAppStore.getState().invalidateEntities(["episode:1", "shot:E1S01"]);
+    expect(useAppStore.getState().entityRevisions).toEqual({ "episode:1": 1, "shot:E1S01": 1 });
+
+    useProjectsStore.getState().setCurrentProject("proj-b", null);
+    expect(useAppStore.getState().entityRevisions).toEqual({});
+
+    useAppStore.getState().invalidateEntities(["episode:2"]);
+    expect(useAppStore.getState().entityRevisions).toEqual({ "episode:2": 1 });
+
+    const prevVersion = useAuthStore.getState().sessionVersion;
+    useAuthStore.setState({ sessionVersion: prevVersion + 1 });
+    expect(useAppStore.getState().entityRevisions).toEqual({});
   });
 });

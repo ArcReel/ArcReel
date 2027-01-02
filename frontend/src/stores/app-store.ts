@@ -41,6 +41,7 @@ interface AppState {
 
   entityRevisions: Record<string, number>;
   invalidateEntities: (keys: string[]) => void;
+  resetEntityRevisions: () => void;
 }
 
 const MAX_WORKSPACE_NOTIFICATIONS = 40;
@@ -112,10 +113,12 @@ export const useAppStore = create<AppState>((set) => ({
       }
       return { entityRevisions };
     }),
+  resetEntityRevisions: () =>
+    set((s) => (Object.keys(s.entityRevisions).length === 0 ? s : { entityRevisions: {} })),
 }));
 
 useAuthStore.subscribe((state, previous) => {
   if (state.sessionVersion !== previous.sessionVersion) {
-    useAppStore.setState({ toast: null, workspaceNotifications: [] });
+    useAppStore.setState({ toast: null, workspaceNotifications: [], entityRevisions: {} });
   }
 });

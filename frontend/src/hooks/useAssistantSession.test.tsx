@@ -40,11 +40,14 @@ function queuedMessage(id: string, text: string): QueuedMessage {
   return { id, content: [{ type: "text", text }], timestamp: "2026-02-01T00:00:00Z", state: "queued", revision: 0 };
 }
 
-function mockRunningSession() {
+function mockRunningSession(entries: EntriesResponse["entries"] = [], draft: EntriesResponse["draft"] = null, draft_rev = 0) {
   vi.spyOn(API, "listAssistantSessions").mockResolvedValue({
     sessions: [makeSession("session-1", "running")],
   });
   vi.spyOn(API, "getAssistantSession").mockResolvedValue({ session: makeSession("session-1", "running") });
+  vi.spyOn(API, "listAssistantEntries").mockResolvedValue(
+    makeEntriesResponse({ status: "running", entries, draft, draft_rev }),
+  );
 }
 
 describe("useAssistantSession", () => {
@@ -215,6 +218,36 @@ describe("useAssistantSession", () => {
       expect(useAssistantStore.getState().turns[0].content[0].text).toBe("历史消息");
       await waitFor(() => expect(FakeSseStream.instances).toHaveLength(1));
       expect(streamOptions(0)).toMatchObject({ sessionId: "session-1", after: 1 });
+    });
+
+    it("bootstraps running session history via entries endpoint and opens stream after last seq", async () => {
+      mockRunningSession(
+        [
+          userEntry(0, "历史问题"),
+          { seq: 1, type: "assistant", content: [{ type: "text", text: "历史回复" }], uuid: "a-1" },
+        ],
+        { message_id: "msg_live", content: [{ type: "text", text: "进行中" }], rev: 3 },
+        3,
+      );
+
+      await openSession();
+
+      await waitFor(() => expect(FakeSseStream.instances).toHaveLength(1));
+      expect(API.listAssistantEntries).toHaveBeenCalledWith("demo", "session-1", -1, expect.any(Object));
+      expect(streamOptions(0)).toMatchObject({ sessionId: "session-1", after: 1 });
+      expect(useAssistantStore.getState().entries.map((e) => e.seq)).toEqual([0, 1]);
+      expect(useAssistantStore.getState().draftTurn?.content[0].text).toBe("进行中");
+
+      // Duplicate seq <= 1 from stream is ignored; seq 2 + newer deltas are applied cleanly.
+      const stream = FakeSseStream.instances[0];
+      act(() => {
+        stream.emit("entry", { seq: 1, type: "assistant", content: [{ type: "text", text: "重复" }], uuid: "a-1" });
+        stream.emit("delta", { message_id: "msg_live", delta_type: "text_delta", block_index: 0, rev: 4, text: "…" });
+        stream.emit("entry", userEntry(2, "新条目"));
+      });
+      await waitFor(() => expect(useAssistantStore.getState().draftTurn?.content[0].text).toBe("进行中…"));
+      expect(useAssistantStore.getState().entries.map((e) => e.seq)).toEqual([0, 1, 2]);
+      expect(useAssistantStore.getState().turns[1].content[0].text).toBe("历史回复");
     });
 
     it("streams entries in seq order, applies rev-gated draft deltas, and replaces draft on authoritative entry", async () => {
@@ -773,6 +806,9 @@ describe("useAssistantSession", () => {
       vi.spyOn(API, "getAssistantSession").mockImplementation(async (_p, id) => ({
         session: makeSession(id, "running"),
       }));
+      vi.spyOn(API, "listAssistantEntries").mockImplementation(async (_p, id) =>
+        makeEntriesResponse({ session_id: id, status: "running", entries: [] }),
+      );
 
       const { rerender, result } = renderHook(({ projectName }) => useAssistantSession(projectName), {
         initialProps: { projectName: "project-a" as string | null },

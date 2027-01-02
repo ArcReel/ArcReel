@@ -14,7 +14,7 @@ SSE fanout，两处的语义差异全部经参数表达：
 """
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from typing import Any
 
 
@@ -207,7 +207,7 @@ class SseChannel:
         if stale:
             self._overflow.on_removed(len(stale))
 
-    async def iterate(self, queue: asyncio.Queue, *, idle_timeout: float) -> AsyncIterator[Any]:
+    async def iterate(self, queue: asyncio.Queue, *, idle_timeout: float) -> AsyncGenerator[Any]:
         """把订阅队列变为异步迭代器：逐条产出广播项，空闲时产出 :data:`IDLE`。
 
         本生成器刻意不带 ``finally`` 清理——退订由消费方的 async CM ``__aexit__``

@@ -444,8 +444,9 @@ async def test_shutdown_ends_blocked_history_and_late_session_stream(entry_servi
     async def read_history(*args, **kwargs):
         reading.set()
         await asyncio.Future()
+        yield []  # pragma: no cover
 
-    monkeypatch.setattr(service.event_log, "list_entries", read_history)
+    monkeypatch.setattr(service.event_log, "iter_entry_batches", read_history)
     async with asyncio.timeout(3):
         async with contextlib.aclosing(service.stream_entry_events(SESSION_ID)) as stream:
             pending = asyncio.create_task(anext(stream, None))

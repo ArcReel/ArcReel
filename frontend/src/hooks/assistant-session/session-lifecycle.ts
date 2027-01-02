@@ -112,17 +112,17 @@ export function createAssistantSessionLifecycle(deps: {
   // 初次加载、重试和后台刷新共用读取顺序。保留请求期间的活动，同时接入列表里新发现的会话。
   const beginListRead = () => {
     const request = ++listRequest;
-    const { sessionActivities: before, sessionTitles: titles } = store.getState();
+    const sinceSeq = store.getState().getSessionActivitySeq();
     return (sessions: SessionMeta[]) => {
       const state = store.getState();
       if (request < appliedListRequest) return state.sessions;
       appliedListRequest = request;
-      if (state.sessionActivities === before && state.sessionTitles === titles) return sessions;
+      if (state.getSessionActivitySeq() === sinceSeq) return sessions;
       return sessions.map((session) => {
-        const title = state.sessionTitles[session.id];
-        if (title && title !== titles[session.id]) session = { ...session, ...title };
-        const activity = state.sessionActivities[session.id];
-        return activity && activity !== before[session.id]
+        const title = state.getSessionTitleSince(session.id, sinceSeq);
+        if (title) session = { ...session, ...title };
+        const activity = state.getSessionActivitySince(session.id, sinceSeq);
+        return activity
           ? { ...session, status: activity.status, attention: activity.attention, activity: activity.activity,
               last_outcome: activity.last_outcome, process_status: activity.process_status }
           : session;
@@ -197,13 +197,11 @@ export function createAssistantSessionLifecycle(deps: {
       }
       stream.clearPendingInteractions();
 
-      if (status !== "running") {
-        const data = await API.listAssistantEntries(projectName, sessionId, -1, { signal });
-        if (signal.aborted) return;
-        store.getState().setEntries(data.entries ?? []);
-        store.getState().setDraftSnapshot(data.draft ?? null, data.draft_rev ?? 0);
-        store.getState().settleHistory();
-      }
+      const data = await API.listAssistantEntries(projectName, sessionId, -1, { signal });
+      if (signal.aborted) return;
+      store.getState().setEntries(data.entries ?? []);
+      store.getState().setDraftSnapshot(data.draft ?? null, data.draft_rev ?? 0);
+      store.getState().settleHistory();
     } finally {
       const resumed =
         deferredResume?.projectName === projectName && deferredResume.sessionId === sessionId;
@@ -269,7 +267,7 @@ export function createAssistantSessionLifecycle(deps: {
     projectAbortOwner = projectName;
     loadedSessionId = null;
     deletedSessionIds.clear();
-    store.setState({ sessionActivities: {}, sessionTitles: {} });
+    store.getState().clearSessionActivityCache();
 
     let request = 0;
     let currentKey: string | undefined;

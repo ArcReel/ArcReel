@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { registerDiagnosticItemLocator } from "@/api/errors";
 import { findEpisodeItem, isLocatableItemId } from "@/utils/episode-item";
+import { useAppStore } from "./app-store";
 import { useAuthStore } from "./auth-store";
 import { useItemLocationsStore } from "./item-locations-store";
 import { createWorkspaceRefreshCoordinator, type CommitCurrentProjectFn } from "./projects/refresh-coordinator";
@@ -39,6 +40,9 @@ export const useProjectsStore = create<ProjectsState>((set, get, store) => {
   ) => {
     const prevName = get().currentProjectName;
     const projectChanged = name !== prevName;
+    if (projectChanged) {
+      useAppStore.getState().resetEntityRevisions();
+    }
     if (projectChanged && rotateOnChange) {
       refreshCoordinator.rotateProjectScope();
       scriptLoader.rotateScriptScope();

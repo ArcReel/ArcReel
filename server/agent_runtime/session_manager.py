@@ -286,16 +286,18 @@ class SessionManager:
         channel = self._get_or_create_channel(session_id)
         queue = channel.subscribe()
 
-        async def _iter() -> AsyncIterator[SessionStreamEvent]:
+        async def _iter() -> AsyncGenerator[SessionStreamEvent]:
             yield SubscriptionReady()
-            async for item in channel.iterate(queue, idle_timeout=idle_timeout):
-                if item is IDLE:
-                    yield Heartbeat()
-                elif isinstance(item, dict):
-                    yield LiveMessage(message=item)
+            async with contextlib.aclosing(channel.iterate(queue, idle_timeout=idle_timeout)) as items:
+                async for item in items:
+                    if item is IDLE:
+                        yield Heartbeat()
+                    elif isinstance(item, dict):
+                        yield LiveMessage(message=item)
 
+        stream = _iter()
         try:
-            yield _iter()
+            yield stream
         finally:
             if channel.unsubscribe_nowait(queue):
                 # Start a full grace period when the final viewer leaves, even
@@ -305,6 +307,8 @@ class SessionManager:
                     managed.last_activity = time.monotonic()
                 elif session_id not in self.starting and self._pending_channels.get(session_id) is channel:
                     self._pending_channels.pop(session_id)
+            with contextlib.suppress(RuntimeError):
+                await stream.aclose()
 
     async def get_status(self, session_id: str) -> SessionStatus | None:
         managed = self.sessions.get(session_id)
