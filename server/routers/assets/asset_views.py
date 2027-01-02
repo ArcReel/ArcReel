@@ -222,9 +222,29 @@ async def delete_view(project_name: str, owner: str, slot: Slot, derivative: str
 
         def unselect(_: Path):
             current = safe_join(root, target.path)
-            track_write(current)
-            current.unlink(missing_ok=True)
-            forget_current_resource_artifact(root, resource_type=target.resource_type, resource_id=target.resource_id)
+            versions = VersionManager(root)
+            selected = versions.get_current_version(target.resource_type, target.resource_id)
+
+            def forget() -> None:
+                forget_current_resource_artifact(
+                    root, resource_type=target.resource_type, resource_id=target.resource_id
+                )
+
+            if selected:
+                if not versions.reject_current_version(
+                    target.resource_type,
+                    target.resource_id,
+                    rejected_version=selected,
+                    restore_version=0,
+                    current_file=current,
+                    on_reject=forget,
+                    record_activity=False,
+                ):
+                    raise ApiError("asset_sheet_changed", status_code=409)
+            else:
+                track_write(current)
+                current.unlink(missing_ok=True)
+                forget()
 
         get_project_manager().update_project(project_name, clear, on_commit=unselect)
 

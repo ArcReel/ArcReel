@@ -92,6 +92,7 @@ def test_upload_restore_and_delete_view(tmp_path, monkeypatch):
     assert len(client.get(history).json()["versions"]) == 2
     assert client.delete(url).status_code == 200
     assert not (root / view.path).exists()
+    assert not any(row["is_current"] for row in client.get(history).json()["versions"])
     restored = client.post(history + "/restore/1")
     assert restored.status_code == 200, restored.text
     with Image.open(root / view.path) as image:
