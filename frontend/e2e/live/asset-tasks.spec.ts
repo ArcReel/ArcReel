@@ -340,3 +340,23 @@ test("catalog preview formats and combined filters work before episode creation"
   await catalog.getByRole("button", { name: "角色", exact: true }).click();
   await expect(catalog.getByRole("button", { name: "林夕" })).toBeVisible();
 });
+
+test("character views stay with the selected look and open independently", async ({ page, request }) => {
+  const project = "character-views";
+  const projectApi = await createProject(request, project, "角色多角度");
+  const character = await addCharacter(request, projectApi, HERO, true);
+  await post(request, `${character}/derivatives`, { name: "closeup", description: "白衣" });
+  await expect(await request.post(`${character}/views/side/upload`, {
+    multipart: { file: createReadStream(PNG) },
+  })).toBeOK();
+  await page.goto(`/app/studio/${project}/assets`);
+  const inspector = await openCharacter(page, HERO);
+  const strip = inspector.getByTestId("asset-views-section");
+  await expect(strip.getByTestId("asset-views-generate-pack")).toBeEnabled();
+  await strip.getByTestId("asset-view-slot-side").getByRole("img", { name: "侧面" }).click();
+  await expect(page.getByRole("dialog", { name: "侧面" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await selectLook(inspector, "closeup");
+  await expect(strip.getByTestId("asset-views-generate-pack")).toBeDisabled();
+  await expect(strip.getByTestId("asset-view-slot-side").getByRole("img")).toHaveCount(0);
+});

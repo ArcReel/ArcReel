@@ -219,6 +219,8 @@ function FocusedInspector({
               description: gallery.description, sheetPath: gallery.sheetPath,
               voiceStyle: character?.voice_style, hasReferenceAudio: !!character?.reference_audio,
               derivativeCount: gallery.derivativeCount,
+              viewCount: character && [character, ...Object.values(character.derivatives ?? {})]
+                .reduce((n, look) => n + Object.keys(look.views ?? {}).length, 0) || 0,
             }}
           />
         </div>

@@ -1,3 +1,4 @@
+import type { AssetViews } from "@/types/assets/asset-sheet";
 
 import type { VoiceConsistencyTier } from "@/types/providers/provider";
 import type { NarrationDelivery, WorkflowMigrationReport } from "@/types/workflow";
@@ -19,6 +20,7 @@ export type ImageOverrides = {
 export interface CharacterDerivative extends ImageOverrides {
   description: string;
   character_sheet?: string;
+  views?: AssetViews;
   referenced?: boolean | null;
 }
 
@@ -34,6 +36,7 @@ export type AssetDerivativeEntry = CharacterDerivative | SceneDerivative;
 export interface Character extends ImageOverrides {
   description: string;
   character_sheet?: string;
+  views?: AssetViews;
   voice_style?: string;
   reference_image?: string;
   reference_audio?: string;

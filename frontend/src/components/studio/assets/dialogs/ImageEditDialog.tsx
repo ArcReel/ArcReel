@@ -31,6 +31,7 @@ interface ImageEditTarget {
 }
 
 function isImageEditBusy(projectName: string, resourceType: ImageEditResourceKind, resourceId: string) {
+  if (resourceType === "character_view") return isResourceBusy(resourceType, projectName, resourceId);
   if (resourceType === "storyboard") return isResourceBusy("storyboard", projectName, resourceId);
   if (resourceType === "character_derivative" || resourceType === "scene_derivative") {
     return isAssetBusy("derivative_image", resourceType === "scene_derivative" ? "scene" : "character", projectName, resourceId);

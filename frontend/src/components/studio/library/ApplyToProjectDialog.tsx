@@ -63,6 +63,7 @@ function ApplyToProjectForm({
   setApplying: (applying: boolean) => void;
   onDone: () => void;
 }) {
+  const viewCount = [asset, ...asset.derivatives].reduce((n, look) => n + Object.keys(look.views ?? {}).length, 0);
   const { t } = useTranslation("assets");
   const projectLabelId = useId();
   const policyLabelId = useId();
@@ -124,6 +125,7 @@ function ApplyToProjectForm({
       </DialogHeader>
       <DialogBody>
         <div className="flex flex-col gap-5">
+          {viewCount > 0 && <p className="text-sm text-muted-foreground">{t("views_count", { n: viewCount })}</p>}
           <div className="flex flex-col gap-2">
             <span id={projectLabelId} className="text-sm font-medium">
               {t("apply_target_label")}

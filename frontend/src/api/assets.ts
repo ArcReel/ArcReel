@@ -1,4 +1,5 @@
 import type {
+  SingleTaskSubmission,
   AssetLibraryAccount,
   AssetLibraryAccountList,
   AssetLibraryBindableCredential,
@@ -22,7 +23,7 @@ import type {
   AssetListPage,
   AssetUpdatePayload,
 } from "@/types/assets/asset";
-import type { AssetRegenerationImpact, AssetSheetStatusRow, AssetSheetType } from "@/types/assets/asset-sheet";
+import type { ViewOwner, ViewSlot, ViewPreview, AssetRegenerationImpact, AssetSheetStatusRow, AssetSheetType } from "@/types/assets/asset-sheet";
 import i18n from "@/i18n";
 import {
   API_BASE,
@@ -60,6 +61,13 @@ export function derivativeResourceId(ownerName: string, derivativeName: string):
   return `${ownerName}/${derivativeName}`;
 }
 
+function viewPath({ projectName, name, derivative }: ViewOwner, action: string, slot?: ViewSlot) {
+  const query = new URLSearchParams();
+  if (derivative) query.set("derivative", derivative);
+  if (slot) query.set("slot", slot);
+  return `/projects/${encodeURIComponent(projectName)}/characters/${encodeURIComponent(name)}/views/${action}${query.size ? "?" + query.toString() : ""}`;
+}
+
 function derivativesPath(projectName: string, assetType: DerivativeOwnerType, ownerName: string): string {
   return `/projects/${encodeURIComponent(projectName)}/${ASSET_TYPE_PATH[assetType]}/${encodeURIComponent(ownerName)}/derivatives`;
 }
@@ -90,6 +98,27 @@ async function postAssetForm(endpoint: string, form: FormData) {
 }
 
 export const assetsApi = {
+  previewAssetViews(owner: ViewOwner, slots: ViewSlot[], signal?: AbortSignal, slot?: ViewSlot): Promise<ViewPreview> {
+    return apiTransport.request(viewPath(owner, "preview", slot), {
+      method: "POST", signal, body: JSON.stringify({ slots, overwrite_existing: true }),
+    });
+  },
+
+  /** @enqueue */
+  generateAssetViews(owner: ViewOwner, slots: ViewSlot[], slot?: ViewSlot): Promise<SingleTaskSubmission> {
+    return apiTransport.request(viewPath(owner, slot ? `${slot}/generate` : "generate-pack"), {
+      method: "POST", body: JSON.stringify({ slots, overwrite_existing: true }),
+    });
+  },
+
+  uploadAssetView(owner: ViewOwner, slot: ViewSlot, file: File) {
+    return postFileUpload<{ path: string; version: number }>(viewPath(owner, `${slot}/upload`), file);
+  },
+
+  deleteAssetView(owner: ViewOwner, slot: ViewSlot): Promise<SuccessResponse> {
+    return apiTransport.request(viewPath(owner, slot), { method: "DELETE" });
+  },
+
   async addCharacter(
     projectName: string,
     name: string,

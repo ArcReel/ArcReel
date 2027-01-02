@@ -1,6 +1,20 @@
 import type enAssets from '../en/assets';
 
 export default {
+  "views_title": "Ракурсы",
+  "views_closeup": "Лицо крупно",
+  "views_side": "Профиль",
+  "views_back": "Со спины",
+  "views_generate": "Создать ракурсы",
+  "views_regenerate": "Обновить ракурсы",
+  "views_need_primary": "Сначала создайте или загрузите основное изображение этого образа.",
+  "views_create_slot": "Создать ракурс «{{name}}»",
+  "views_generate_slot": "Создать ракурс",
+  "views_empty_history": "Версий пока нет",
+  "views_delete": "Удалить ракурс «{{name}}»?",
+  "views_delete_hint": "Текущий ракурс будет удалён. Его можно восстановить из истории версий.",
+  "views_count": "Включено ракурсов — {{n}}",
+  "views_impact": "Также устареют ракурсы — {{n}}.",
   "all_types": "Все",
   "all_episodes": "Все серии",
   "appearance_counts": "Серий {{episodes}} · Кадров {{shots}}",

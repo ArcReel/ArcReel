@@ -17,10 +17,32 @@ import { errMsg } from "@/utils/async";
 import { formatDate } from "@/utils/date-format";
 import type { Asset } from "@/types/assets/asset";
 import { ASSET_TYPE_ICON } from "../assets/model/asset-type-icons";
+import { VIEW_SLOTS, type AssetViews } from "@/types/assets/asset-sheet";
+import { AssetImageDialog } from "../assets/dialogs/AssetImageDialog";
 import { AssetThumb } from "../assets/AssetThumb";
 
 const IMAGE_ACCEPT = ".png,.jpg,.jpeg,.webp";
 const UPDATED_AT_OPTS: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
+
+function LibraryViews({ views, updated }: { views?: AssetViews; updated: string | null }) {
+  const { t } = useTranslation("assets");
+  const [preview, setPreview] = useState<{ src: string; title: string }>();
+  if (!views || !Object.keys(views).length) return null;
+  return <section className="space-y-1">
+    <h3 className="text-xs font-medium text-muted-foreground">{t("views_title")}</h3>
+    <div className="grid grid-cols-3 gap-1">
+      {VIEW_SLOTS.map(slot => {
+        const src = API.getGlobalAssetUrl(views[slot] ?? null, updated);
+        const title = t(`views_${slot}`);
+        return src && <button type="button" key={slot} title={title} onClick={() => setPreview({ src, title })}
+          className="focus-ring overflow-hidden rounded-md border border-border bg-muted/30">
+          <img src={src} alt={title} loading="lazy" className="aspect-[3/4] w-full object-contain" />
+        </button>;
+      })}
+    </div>
+    {preview && <AssetImageDialog src={preview.src} title={preview.title} alt={preview.title} onClose={() => setPreview(undefined)} />}
+  </section>;
+}
 
 export function LibraryInspector({
   asset,
@@ -143,6 +165,7 @@ export function LibraryInspector({
               }}
             />
           </div>
+          {isCharacter && <LibraryViews views={asset.views} updated={asset.updated_at} />}
           {config && asset.derivatives.length > 0 && (
             <section className="space-y-2">
               <h3 className="text-sm font-medium">{t(`${config.prefix}derivatives_with_count`, { n: asset.derivatives.length })}</h3>
@@ -156,6 +179,7 @@ export function LibraryInspector({
                       className="rounded-md border border-border"
                     />
                     <TruncatedText text={derivative.name} className="text-sm font-medium" />
+                    {isCharacter && <LibraryViews views={derivative.views} updated={asset.updated_at} />}
                     {derivative.description && (
                       <span className="line-clamp-3 text-xs text-muted-foreground">{derivative.description}</span>
                     )}

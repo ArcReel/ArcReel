@@ -1,6 +1,20 @@
 import type enAssets from '../en/assets';
 
 export default {
+  "views_title": "多角度参考图",
+  "views_closeup": "正脸特写",
+  "views_side": "侧面",
+  "views_back": "背面",
+  "views_generate": "生成多角度",
+  "views_regenerate": "重新生成多角度",
+  "views_need_primary": "先生成或上传当前造型的主图，再生成多角度参考图。",
+  "views_create_slot": "生成{{name}}",
+  "views_generate_slot": "生成此角度",
+  "views_empty_history": "暂无历史版本",
+  "views_delete": "删除{{name}}？",
+  "views_delete_hint": "当前参考图将被移除。你仍可从版本历史中恢复。",
+  "views_count": "含 {{n}} 张多角度参考图",
+  "views_impact": "另有 {{n}} 张多角度参考图会过期。",
   "all_types": "全部",
   "all_episodes": "全部分集",
   "appearance_counts": "{{episodes}} 集 · {{shots}} 镜",

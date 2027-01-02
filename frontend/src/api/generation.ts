@@ -126,7 +126,7 @@ export const generationApi = {
   async editImage(
     projectName: string,
     params: {
-      resourceType: "character" | "scene" | "prop" | "product" | "storyboard" | "character_derivative" | "scene_derivative";
+      resourceType: "character" | "scene" | "prop" | "product" | "storyboard" | "character_derivative" | "scene_derivative" | "character_view";
       resourceId: string;
       instruction: string;
       scriptFile?: string | null;

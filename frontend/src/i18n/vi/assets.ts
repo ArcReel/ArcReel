@@ -1,6 +1,20 @@
 import type enAssets from '../en/assets';
 
 export default {
+  "views_title": "Ảnh tham chiếu đa góc",
+  "views_closeup": "Cận mặt",
+  "views_side": "Góc nghiêng",
+  "views_back": "Mặt sau",
+  "views_generate": "Tạo các góc",
+  "views_regenerate": "Tạo lại các góc",
+  "views_need_primary": "Hãy tạo hoặc tải lên ảnh chính của tạo hình này trước.",
+  "views_create_slot": "Tạo {{name}}",
+  "views_generate_slot": "Tạo góc này",
+  "views_empty_history": "Chưa có phiên bản",
+  "views_delete": "Xóa {{name}}?",
+  "views_delete_hint": "Ảnh hiện tại sẽ bị xóa. Bạn có thể khôi phục từ lịch sử phiên bản.",
+  "views_count": "Gồm {{n}} ảnh tham chiếu đa góc",
+  "views_impact": "Thêm {{n}} ảnh tham chiếu sẽ lỗi thời.",
   "all_types": "Tất cả",
   "all_episodes": "Tất cả các tập",
   "appearance_counts": "{{episodes}} tập · {{shots}} cảnh quay",

@@ -11,7 +11,7 @@ const LOOKUP_LIMIT = 200;
 const TASK_READ_TIMEOUT_MS = 10_000;
 
 const RESOURCE_KINDS = [
-  "character", "character_derivative", "voice_sample", "scene", "scene_derivative", "prop", "product",
+  "character", "character_derivative", "character_view", "character_view_pack", "voice_sample", "scene", "scene_derivative", "prop", "product",
   "storyboard", "video", "tts", "reference_video", "grid",
 ] as const;
 
@@ -25,7 +25,7 @@ export function isResourceKind(value: string): value is ResourceKind {
 
 export type ImageEditResourceKind = Extract<
   ResourceKind,
-  "character" | "character_derivative" | "scene" | "scene_derivative" | "prop" | "product" | "storyboard"
+  "character" | "character_derivative" | "character_view" | "scene" | "scene_derivative" | "prop" | "product" | "storyboard"
 >;
 
 export interface TasksRefreshScope {
@@ -97,6 +97,8 @@ export function selectActiveTasks(s: TaskRows): TaskItem[] {
 const ASSET_TASK_KINDS: ReadonlySet<string> = new Set([
   "character",
   "character_derivative",
+  "character_view",
+  "character_view_pack",
   "scene",
   "scene_derivative",
   "prop",

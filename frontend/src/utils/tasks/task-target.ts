@@ -83,6 +83,11 @@ export function buildTaskTarget(
   switch (resource) {
     case "scene_derivative":
       return { kind: "asset", asset_type: "scene", asset_id: task.resource_id };
+    case "character_view":
+    case "character_view_pack": {
+      const [owner, look] = task.resource_id.split("/");
+      return { kind: "asset", asset_type: "character", asset_id: look?.startsWith("look-") ? `${owner}/${look.slice(5)}` : owner };
+    }
     case "character_derivative":
       return { kind: "asset", asset_type: "character", asset_id: task.resource_id };
     case "character":
