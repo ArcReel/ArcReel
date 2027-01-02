@@ -5,10 +5,10 @@ import { cn } from "cn";
 
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { PROJECT_SETTINGS_TABS as STUDIO_SETTINGS_TABS } from "@/app-routes";
-import { SkillWorkspace } from "../shared/skills/SkillWorkspace";
-import { ProjectMemoryCard } from "./ProjectMemoryCard";
+import { LazyBoundary } from "@/components/shared/LazyBoundary";
+import { lazyNamed } from "@/utils/lazy-component";
 import { SettingsFrame } from "../shared/SettingsFrame";
-import { ProjectSettingsSkeleton } from "../shared/StudioSkeleton";
+import { FileRowsSkeleton, ProjectSettingsSkeleton } from "../shared/StudioSkeleton";
 import { deriveForm, isFormTab } from "./model/project-settings-form";
 import {
   loadProjectSettingsContext,
@@ -26,7 +26,16 @@ import { errMsg, voidCall } from "@/utils/async";
 
 import { useStudio, useStudioProject } from "../studio-context";
 import { buildStudioPath } from "../studio-location";
-import { StudioProjectFiles } from "./StudioProjectFiles";
+
+const SkillWorkspace = lazyNamed(() => import("../shared/skills/SkillWorkspace"), "SkillWorkspace");
+const ProjectMemoryCard = lazyNamed(() => import("./ProjectMemoryCard"), "ProjectMemoryCard");
+const StudioProjectFiles = lazyNamed(() => import("./StudioProjectFiles"), "StudioProjectFiles");
+
+function preloadProjectSettingsTab(tab: StudioSettingsTab) {
+  if (tab === "skills") SkillWorkspace.preload();
+  else if (tab === "memory") ProjectMemoryCard.preload();
+  else if (tab === "files") StudioProjectFiles.preload();
+}
 
 type StudioSettingsTab = (typeof STUDIO_SETTINGS_TABS)[number];
 
@@ -139,17 +148,17 @@ function LoadedSettings({ context, project }: { context: ProjectSettingsContext;
   if (isFormTab(tab)) {
     content = <Scroll>{editor.render(tab)}</Scroll>;
   } else if (tab === "skills") {
-    content = <Scroll><SkillWorkspace key={projectName} project={projectName} /></Scroll>;
+    content = <Scroll><LazyBoundary variant="pane" fallback={<FileRowsSkeleton />}><SkillWorkspace key={projectName} project={projectName} /></LazyBoundary></Scroll>;
   } else if (tab === "memory") {
     content = (
       <Scroll>
         <div className="flex flex-col gap-3">
-          <ProjectMemoryCard projectName={projectName} />
+          <LazyBoundary variant="pane" fallback={<FileRowsSkeleton />}><ProjectMemoryCard projectName={projectName} /></LazyBoundary>
         </div>
       </Scroll>
     );
   } else {
-    content = <StudioProjectFiles />;
+    content = <LazyBoundary variant="pane" fallback={<FileRowsSkeleton />}><StudioProjectFiles /></LazyBoundary>;
   }
 
   const nav = (
@@ -167,6 +176,8 @@ function LoadedSettings({ context, project }: { context: ProjectSettingsContext;
             key={id}
             type="button"
             aria-current={current ? "page" : undefined}
+            onPointerEnter={() => preloadProjectSettingsTab(id)}
+            onFocus={() => preloadProjectSettingsTab(id)}
             onClick={() => go({ ...location, settingsTab: id }, { replace: true })}
             className={cn(
               "flex min-h-9 max-md:min-h-11 max-md:grow max-md:basis-[23%] max-md:justify-center max-md:gap-1 max-md:px-2 max-md:whitespace-normal shrink-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm whitespace-nowrap transition-colors outline-none",

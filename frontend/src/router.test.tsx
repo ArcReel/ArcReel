@@ -70,7 +70,7 @@ describe("AppRoutes", () => {
     const sessions = vi.spyOn(API, "listActiveAgentSessions").mockResolvedValue({ sessions: [] });
     renderAt("/app/studio");
     await screen.findByRole("heading", { name: "所有项目" });
-    const library = screen.getByRole("link", { name: "素材库" });
+    const library = await screen.findByRole("link", { name: "素材库" });
     fireEvent.click(library);
     expect(await screen.findByRole("button", { name: "素材" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(screen.getByRole("button", { name: "资产" }));

@@ -17,6 +17,7 @@ import { useProjectsStore } from "@/stores/projects-store";
 import { useStudio, useStudioProject } from "./studio-context";
 import { StudioStageNavigation } from "./StudioStageNavigation";
 import { StudioNextStep } from "./StudioPendingItems";
+import { warmStudioStage, warmStudioView } from "./studio-stage-chunks";
 import { useStudioStore } from "./studio-store";
 
 const NO_EPISODES: never[] = [];
@@ -83,7 +84,10 @@ export function StudioTopBar() {
               <X aria-hidden />
             </Button>
           </span>
-        ) : <StudioNextStep />}
+        ) : <StudioNextStep onPrefetch={(stage) => {
+          if (stage === "assets") warmStudioView("assets");
+          else warmStudioStage(stage);
+        }} />}
         <WorkspaceNotifications
           onNavigate={({ target }) => {
             if (target) openNotification(target);

@@ -1,7 +1,7 @@
 import { ROUTE_APP_ASSETS, ROUTE_APP_SETTINGS, ROUTE_APP_STUDIO } from "@/app-routes";
 import { lazyNamed } from "@/utils/lazy-component";
 
-export { StudioWorkbench } from "./workbench-chunk";
+export const LoginPage = lazyNamed(() => import("@/components/studio/auth/LoginPage"), "LoginPage");
 export const SystemSettingsLayout = lazyNamed(() => import("@/components/studio/system-settings/SystemSettingsLayout"), "SystemSettingsLayout");
 export const StudioLobby = lazyNamed(() => import("@/components/studio/StudioLobby"), "StudioLobby");
 export const LibraryPage = lazyNamed(() => import("@/components/studio/library/LibraryPage"), "LibraryPage");

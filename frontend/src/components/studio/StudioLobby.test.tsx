@@ -241,7 +241,7 @@ it("空弹窗可直接关闭，粘贴原文后按 Escape 可继续编辑，明�
   const user = userEvent.setup();
   await openLobby();
   await user.click(screen.getByRole("button", { name: "新建项目" }));
-  await user.click(screen.getByRole("button", { name: "取消" }));
+  await user.click(await screen.findByRole("button", { name: "取消" }));
   await user.click(screen.getByRole("button", { name: "新建项目" }));
   await user.type(screen.getByLabelText("项目标题"), "夜色");
   await user.click(screen.getByLabelText("原文"));
@@ -278,7 +278,7 @@ it("填写灵感后去配置 Agent 要先放弃草稿，不会创建项目", asy
   const router = await openLobby();
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "新建项目" }));
-  await user.click(screen.getByRole("radio", { name: /一句灵感/ }));
+  await user.click(await screen.findByRole("radio", { name: /一句灵感/ }));
   await user.click(screen.getByLabelText("你的灵感"));
   await user.paste("替未来寄信的快递员");
   await user.click(screen.getByRole("link", { name: "配置 Agent" }));

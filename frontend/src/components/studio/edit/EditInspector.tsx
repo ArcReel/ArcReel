@@ -18,7 +18,7 @@ import { MediaScoreBadge } from "../shared/MediaScoreBadge";
 import { type EpisodeScriptRead, type ShotFacts, useEpisodeScript, useShotEvaluations } from "../shots/episode-shots";
 import { MixedSpeechAlert, NarrationPreview, NarrationSetup, narrationPath, narrationText, useShotNarration } from "../shots/NarrationAction";
 import { ShotEstimateFailure } from "../shots/ShotEstimate";
-import { GenerateButton } from "../shots/ShotInspector";
+import { GenerateButton } from "../shots/ShotGenerateButton";
 import { useThumbnails } from "./TrackClipVideo";
 import { clipLabel, formatSeconds, timecode } from "./timeline-format";
 

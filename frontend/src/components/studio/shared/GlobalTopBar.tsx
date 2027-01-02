@@ -8,6 +8,8 @@ import { cn } from "cn";
 import { API } from "@/api";
 import { ROUTE_APP_ASSETS, ROUTE_APP_SETTINGS, ROUTE_APP_STUDIO } from "@/app-routes";
 import { preloadGlobalRoute } from "@/route-chunks";
+import { preloadWorkbench } from "@/workbench-chunk";
+import { warmAgentPanel } from "../studio-stage-chunks";
 import { BRAND } from "@/branding";
 import { buttonVariants } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
@@ -173,6 +175,11 @@ const agentStyles = {
   attention: { Icon: Hand, color: "text-warn", well: "bg-warn/14" },
 };
 
+function preloadSession() {
+  preloadWorkbench();
+  warmAgentPanel();
+}
+
 function ActiveAgents({ sessions, label, episodeOrders }: {
   sessions: ActiveAgentSession[];
   label: (name: string) => string;
@@ -241,6 +248,8 @@ function ActiveAgents({ sessions, label, episodeOrders }: {
                     data-session-id={session.id}
                     data-project={session.project_name}
                     className="group flex w-full min-w-0 items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors outline-none hover:bg-muted/80 focus-visible:ring-3 focus-visible:ring-ring/50"
+                    onPointerEnter={preloadSession}
+                    onFocus={preloadSession}
                     onClick={() => {
                       setOpen(false);
                       navigate(

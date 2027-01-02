@@ -14,6 +14,7 @@ interface SegmentedControlProps<T> {
   options: readonly Segment<T>[];
   value: T;
   onChange: (value: T) => void;
+  onPrefetch?: (value: T) => void;
   label: string;
   variant?: "pill" | "square";
   className?: string;
@@ -58,7 +59,7 @@ export function useSegmentThumb<T extends HTMLElement>(value: string, count: num
 }
 
 export function SegmentedControl<T extends string>({
-  options, value, onChange, label, variant = "pill", className, navigation = false,
+  options, value, onChange, onPrefetch, label, variant = "pill", className, navigation = false,
 }: SegmentedControlProps<T>) {
   const { group, thumb } = useSegmentThumb<HTMLDivElement>(value, options.length);
   const enabled = options.filter((option) => !option.disabled);
@@ -84,6 +85,8 @@ export function SegmentedControl<T extends string>({
               variant === "pill" ? "rounded-full" : "rounded-lg",
               option.disabled ? "cursor-not-allowed text-muted-foreground opacity-50" : !selected && "text-muted-foreground hover:text-foreground")}
             onClick={() => onChange(option.value)}
+            onPointerEnter={onPrefetch ? () => onPrefetch(option.value) : undefined}
+            onFocus={onPrefetch ? () => onPrefetch(option.value) : undefined}
             onKeyDown={(event) => {
               const index = enabled.indexOf(option);
               const next = { ArrowLeft: (index + enabled.length - 1) % enabled.length,

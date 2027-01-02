@@ -242,7 +242,7 @@ it("shows local status immediately and shares an automatic check without rolling
 it("keeps the auxiliary model card separate from the last Harness", async () => {
   vi.spyOn(API, "listAgentCliStatuses").mockResolvedValue({ engines: [engine("Pi")] });
   render(<AgentSettingsView section="agent-harness" />);
-  const list = screen.getByRole("region", { name: "Harness 状态" });
+  const list = await screen.findByRole("region", { name: "Harness 状态" });
   expect(await within(list).findByRole("article", { name: "Pi" })).toBeVisible();
   const auxiliary = screen.getByRole("region", { name: "辅助文本模型" });
   expect(list.nextElementSibling).toBe(auxiliary);

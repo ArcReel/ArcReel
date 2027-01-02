@@ -30,7 +30,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { BrandOrb } from "@/components/ui/orb";
 import { EpisodeActions, NewEpisode } from "./EpisodeActions";
-import { warmProjectSettings, warmProjectSource } from "./StudioStage";
+import { warmAgentPanel, warmProjectSettings, warmStudioStage, warmStudioView } from "./studio-stage-chunks";
 import { AccountRow } from "./shared/AccountRow";
 import { TaskCenterPopover } from "./shared/TaskCenterPopover";
 import { useAssistantStore } from "@/stores/assistant-store";
@@ -195,8 +195,8 @@ export function StudioSidebar() {
           return <button key={view} type="button" className={rowClass(location.view === view, rail)}
             aria-label={label} aria-current={location.view === view ? "page" : undefined} data-stage={view}
             title={rail ? label + (view === "assets" ? " · " + badge : "") : undefined}
-            onMouseEnter={view === "source" ? warmProjectSource : undefined}
-            onFocus={view === "source" ? warmProjectSource : undefined}
+            onPointerEnter={() => warmStudioView(view)}
+            onFocus={() => warmStudioView(view)}
             onClick={() => go({ ...location, view, episode: null, selection: null })}>
             <Icon className="size-4 shrink-0" />
             {!rail && <><span className="flex-1 truncate">{label}</span>
@@ -220,7 +220,7 @@ export function StudioSidebar() {
           <button
             type="button"
             aria-label={settingsLabel}
-            onMouseEnter={warmProjectSettings}
+            onPointerEnter={warmProjectSettings}
             onFocus={warmProjectSettings}
             title={rail ? settingsLabel : undefined}
             className={rowClass(location.view === "settings", rail)}
@@ -299,6 +299,8 @@ function EpisodeSection({ rail }: { rail: boolean }) {
                 aria-label={label}
                 title={rail ? label : undefined}
                 className={cn(rowClass(isCurrent, rail), "flex-1")}
+                onPointerEnter={() => warmStudioStage(location.stage)}
+                onFocus={() => warmStudioStage(location.stage)}
                 onClick={() => go(switchEpisode(location, episode.episode))}
               >
                 <span
@@ -374,6 +376,8 @@ function SessionSection({ rail }: { rail: boolean }) {
           aria-label={t("studio_session_new")}
           title={t("studio_session_new")}
           aria-pressed={newOpen}
+          onPointerEnter={warmAgentPanel}
+          onFocus={warmAgentPanel}
           onClick={() => openSession(NEW_SESSION)}
         >
           {rail && !sessions.length ? <BrandOrb size="sm" /> : <Plus aria-hidden />}
@@ -399,6 +403,8 @@ function SessionSection({ rail }: { rail: boolean }) {
                   aria-label={label}
                   title={rail ? label : undefined}
                   className={cn(rowClass(open, rail), rail ? "mx-auto size-[36px] rounded-full" : "pr-8", rail && open && "ring-1 ring-primary/35")}
+                  onPointerEnter={warmAgentPanel}
+                  onFocus={warmAgentPanel}
                   onClick={() => openSession(session.id)}
                 >
                   {rail ? <SessionOrb state={state} /> : (

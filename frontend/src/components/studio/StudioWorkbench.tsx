@@ -4,7 +4,7 @@ import { Redirect, useLocation, useRouter } from "wouter";
 import { useHistoryState } from "wouter/use-browser-location";
 import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import { useTaskFailureNotifications } from "@/hooks/useTaskFailureNotifications";
-import { NotFoundPage } from "@/components/studio/auth/NotFoundPage";
+import { NotFoundPage } from "@/not-found-chunk";
 import { useProjectEventsSSE } from "@/hooks/useProjectEventsSSE";
 import { useTaskRefresh } from "@/hooks/useTaskRefresh";
 import { useWorkspaceProjection } from "@/hooks/useWorkspaceProjection";
@@ -292,7 +292,7 @@ function StudioProject({
           <StudioWorkArea key="workarea" />
           <MobileStudioDock />
           <StudioSidebar />
-          <StudioAgentPanel drawer />
+          <StudioAgentPanel />
         </> : <>
           {chrome && <StudioTopBar />}
           <StudioSidebar />

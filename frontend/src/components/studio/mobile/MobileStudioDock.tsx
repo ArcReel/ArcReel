@@ -7,6 +7,7 @@ import { sessionActivity } from "@/types/agent/assistant";
 import { episodeDisplayName } from "@/utils/episode-display";
 import { resumeSessionId } from "../agent/useAgentPanelShortcut";
 import { StudioStageNavigation } from "../StudioStageNavigation";
+import { warmAgentPanel, warmStudioStage } from "../studio-stage-chunks";
 import { useStudio, useStudioProject } from "../studio-context";
 import { switchEpisode } from "../studio-location";
 import { entryEpisode, useStudioStore } from "../studio-store";
@@ -42,6 +43,8 @@ function BackToWorkbench() {
   return (
     <div className="min-w-0 flex-1">
       <Button variant="secondary" className="h-11 max-w-full rounded-full px-3"
+        onPointerEnter={episode === null ? undefined : () => warmStudioStage(location.stage)}
+        onFocus={episode === null ? undefined : () => warmStudioStage(location.stage)}
         onClick={() => episode === null ? setOverlay("sidebar") : go(switchEpisode(location, episode))}>
         {episode === null ? <Menu aria-hidden /> : <Clapperboard aria-hidden />}
         <span className="truncate">{episode === null ? t("studio_sidebar_label") : episodeDisplayName(episodes, episode, t, true)}</span>
@@ -75,6 +78,7 @@ export function MobileStudioDock() {
         )}
         <Button variant="ghost" size="icon" className={action} data-testid="mobile-agent-trigger"
           aria-label={t("studio_agent_panel")} aria-haspopup="dialog" aria-pressed={location.session !== null}
+          onPointerEnter={warmAgentPanel} onFocus={warmAgentPanel}
           onClick={() => openSession(resumeSessionId())}>
           <BrandOrb size="sm" busy={running} />
           {waiting && <span aria-hidden className={`${dot} bg-warn`} />}

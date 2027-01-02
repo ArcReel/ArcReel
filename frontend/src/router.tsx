@@ -2,20 +2,27 @@ import { DesktopWindowBridge } from "@/desktop/DesktopWindowBridge";
 import { useEffect } from "react";
 import { Route, Switch, Redirect, useLocation } from "wouter";
 import { parseAppLink } from "@/utils/app-link";
-import { LoginPage } from "@/components/studio/auth/LoginPage";
-import { NotFoundPage } from "@/components/studio/auth/NotFoundPage";
 import { parseStudioLocation } from "@/components/studio/studio-location";
-import { GlobalShell } from "@/components/studio/shared/GlobalShell";
 import { StudioLobbySkeleton, StudioWorkbenchSkeleton } from "@/components/studio/shared/StudioSkeleton";
 import { StudioToastOverlay } from "@/components/studio/shared/StudioToastOverlay";
 import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { LoadingState } from "@/components/shared/LoadingState";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { useTrackReturnTo } from "@/components/studio/shared/return-to";
+import { OnboardingTour } from "@/onboarding/OnboardingTour";
 import { useAuthStore } from "@/stores/auth-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
 import { useStudioGlassScope } from "@/studio-glass";
-import { LibraryPage, StudioLobby, StudioWorkbench, SystemSettingsLayout } from "@/route-chunks";
+import {
+  LibraryPage,
+  LoginPage,
+  preloadGlobalRoute,
+  StudioLobby,
+  SystemSettingsLayout,
+} from "@/route-chunks";
+import { NotFoundPage } from "@/not-found-chunk";
+import { StudioWorkbench } from "@/workbench-chunk";
+import { warmAgentPanel, warmStudioStage, warmStudioView } from "@/components/studio/studio-stage-chunks";
 import { lazyNamed } from "@/utils/lazy-component";
 import {
   ROUTE_APP,
@@ -25,7 +32,31 @@ import {
   ROUTE_APP_STUDIO,
 } from "@/app-routes";
 
-const OnboardingTour = lazyNamed(() => import("@/onboarding/OnboardingTour"), "OnboardingTour");
+const GlobalShell = lazyNamed(() => import("@/components/studio/shared/GlobalShell"), "GlobalShell");
+
+export function preloadInitialRoute(pathname: string, search: string) {
+  const clean = pathname.replace(/\/$/, "") || "/";
+  if (clean === "/login") {
+    LoginPage.preload();
+    return;
+  }
+  const globalPath = clean === "/" || clean === ROUTE_APP ? ROUTE_APP_STUDIO : clean;
+  if (globalPath === ROUTE_APP_STUDIO || globalPath === ROUTE_APP_ASSETS || globalPath === ROUTE_APP_SETTINGS) {
+    GlobalShell.preload();
+    preloadGlobalRoute(globalPath);
+    return;
+  }
+  const studio = parseStudioLocation(pathname, search);
+  if (studio) {
+    StudioWorkbench.preload();
+    if (studio.view === "workbench") {
+      if (studio.episode !== null) warmStudioStage(studio.stage);
+    } else {
+      warmStudioView(studio.view);
+    }
+    if (studio.session !== null) warmAgentPanel();
+  }
+}
 
 function ReturnToTracker() {
   useTrackReturnTo();
@@ -95,9 +126,7 @@ export function AppRoutes({ initializing = false }: { initializing?: boolean }) 
     <LeaveGuardProvider>
       <ConfigStatusLoader />
       <ReturnToTracker />
-      <LazyBoundary variant="none">
-        <OnboardingTour />
-      </LazyBoundary>
+      <OnboardingTour />
       <LazyBoundary variant="screen" fallback={<RouteLoading />}>
         <Switch>
           <Route path="/login" component={LoginPage} />

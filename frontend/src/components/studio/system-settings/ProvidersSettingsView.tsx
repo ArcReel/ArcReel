@@ -1,11 +1,21 @@
 import { useTranslation } from "react-i18next";
 
 import type { SettingsSection } from "@/app-routes";
+import { LazyBoundary } from "@/components/shared/LazyBoundary";
+import { lazyNamed } from "@/utils/lazy-component";
+import { FileRowsSkeleton } from "../shared/StudioSkeleton";
 import { ProviderSection } from "./ProviderSection";
-import { AssetLibrarySection } from "./asset-library/AssetLibrarySection";
-import { EndpointsSection } from "./endpoints/EndpointsSection";
-import { MediaModelSection } from "./MediaModelSection";
 import { SubnavPage, type SubnavItem } from "./SettingsSubnav";
+
+const AssetLibrarySection = lazyNamed(() => import("./asset-library/AssetLibrarySection"), "AssetLibrarySection");
+const EndpointsSection = lazyNamed(() => import("./endpoints/EndpointsSection"), "EndpointsSection");
+const MediaModelSection = lazyNamed(() => import("./MediaModelSection"), "MediaModelSection");
+
+function preloadProviderSection(section: SettingsSection) {
+  if (section === "default-models") MediaModelSection.preload();
+  else if (section === "endpoints") EndpointsSection.preload();
+  else if (section === "asset-library") AssetLibrarySection.preload();
+}
 
 export function ProvidersSettingsView({ section }: { section: SettingsSection }) {
   const { t } = useTranslation("dashboard");
@@ -16,7 +26,7 @@ export function ProvidersSettingsView({ section }: { section: SettingsSection })
     { section: "asset-library", label: t("settings_asset_library"), tier: "constrained", advanced: true },
   ];
   return (
-    <SubnavPage label={t("settings_nav_providers")} items={items} active={section}>
+    <SubnavPage label={t("settings_nav_providers")} items={items} active={section} onPrefetch={preloadProviderSection}>
       <ProvidersSectionContent section={section} />
     </SubnavPage>
   );
@@ -25,11 +35,11 @@ export function ProvidersSettingsView({ section }: { section: SettingsSection })
 function ProvidersSectionContent({ section }: { section: SettingsSection }) {
   switch (section) {
     case "default-models":
-      return <MediaModelSection />;
+      return <LazyBoundary variant="pane" fallback={<FileRowsSkeleton />}><MediaModelSection /></LazyBoundary>;
     case "asset-library":
-      return <AssetLibrarySection />;
+      return <LazyBoundary variant="pane" fallback={<FileRowsSkeleton />}><AssetLibrarySection /></LazyBoundary>;
     case "endpoints":
-      return <EndpointsSection />;
+      return <LazyBoundary variant="pane" fallback={<FileRowsSkeleton />}><EndpointsSection /></LazyBoundary>;
     default:
       return <ProviderSection />;
   }

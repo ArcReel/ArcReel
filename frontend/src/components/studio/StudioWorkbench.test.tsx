@@ -19,6 +19,8 @@ import { makeNarrationSegment, makeTask, makeWorkspaceResponse } from "@/test/fa
 import { FakeSseStream } from "@/test/fakeSseStream";
 import { stubMediaElementPlayback } from "@/test/media-element";
 import { seedTaskState } from "@/test/task-state";
+import { lazyNamed } from "@/utils/lazy-component";
+import * as stageChunks from "./studio-stage-chunks";
 import { useStudioStore } from "./studio-store";
 import { StudioWorkbench } from "./StudioWorkbench";
 
@@ -96,6 +98,24 @@ async function openSourceDraft() {
   fireEvent.change(draft, { target: { value: "未提交的原文" } });
   return { router, draft };
 }
+
+it("Agent 加载失败且取消刷新时，面板内显示错误并保留未提交的原文", async () => {
+  const { draft } = await openSourceDraft();
+  const reload = vi.fn(() => window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+  const FailedAgent = lazyNamed(() => Promise.reject(new Error("chunk 404")), "AgentPanelContent", {
+    reload, reloadBlockedAfterMs: 0,
+  });
+  vi.spyOn(stageChunks, "AgentPanelContent").mockImplementation(() => <FailedAgent />);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+
+  fireEvent.click(screen.getByTestId("studio-session-new"));
+
+  const panel = within(screen.getByTestId("studio-agent"));
+  expect(await panel.findByRole("alert")).toHaveTextContent("页面加载失败");
+  expect(reload).toHaveReturnedWith(false);
+  expect(draft).toBeInTheDocument();
+  expect(draft).toHaveValue("未提交的原文");
+});
 
 it("新建一集失败时仍保留原文草稿", async () => {
   const create = vi.spyOn(episodesApi, "createEpisode").mockRejectedValue(new Error("offline"));
@@ -183,7 +203,7 @@ it.each([false, true])("关闭 Agent 后焦点回原会话，已折叠时回组�
   const row = screen.getByRole("button", { name: "拟稿 · 空闲" });
   fireEvent.click(row);
   if (collapsed) fireEvent.click(group);
-  const close = screen.getByRole("button", { name: "关闭 Agent 面板" });
+  const close = await screen.findByRole("button", { name: "关闭 Agent 面板" });
   close.focus();
   fireEvent.click(close);
   expect(collapsed ? group : row).toHaveFocus();
@@ -671,13 +691,10 @@ it("从历史设定图带参进入项目素材库，保留失效模型并返回�
   const router = await openWorkbench("live/assets?asset=character:Alice");
   fireEvent.click(await screen.findByRole("button", { name: /v2.*共2版/, expanded: false }));
   fireEvent.click(await screen.findByRole("button", { name: "v1" }));
-  vi.useFakeTimers();
   fireEvent.click(screen.getByRole("button", { name: "带参数到素材库继续生成 · v1" }));
-  expect(screen.getByLabelText("描述想生成的画面")).toHaveValue("历史光线1");
+  expect(await screen.findByLabelText("描述想生成的画面")).toHaveValue("历史光线1");
   expect(router.history.at(-1)).toBe("/app/studio/live/materials");
-  await act(async () => { await vi.advanceTimersByTimeAsync(300); });
-  vi.useRealTimers();
-  expect(screen.getByText("旧模型不可用")).toBeVisible();
+  expect(await screen.findByText("旧模型不可用")).toBeVisible();
   expect(estimate).toHaveBeenCalledWith("live", expect.objectContaining({ model: "p/retired", resolution: "2K", aspect_ratio: "9:16",
     reference_inputs: [{ kind: "project_path", locator: "characters/ref.png", role: "reference_image" }] }));
   expect(screen.getByRole("button", { name: "开始生成" })).toBeDisabled();

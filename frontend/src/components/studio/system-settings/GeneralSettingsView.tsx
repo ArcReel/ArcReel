@@ -1,5 +1,5 @@
 import { DesktopConnections } from "@/desktop/DesktopConnections";
-import { DataDirectory, KeepAwake } from "@/desktop/DesktopSettings";
+import { KeepAwake } from "@/desktop/DesktopSettings";
 import { getDesktopHost } from "@/desktop/host";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { isThemePreference, setThemePreference, THEME_PREFERENCES, useThemePreference } from "@/theme";
@@ -8,17 +8,12 @@ import { Check, LogOut } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { API } from "@/api";
-import { type SettingsSection } from "@/app-routes";
 import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
-import { studioProjectPath } from "@/components/studio/studio-location";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { LANGUAGE_DISPLAY_LABELS, SUPPORTED_LANGUAGES, type SupportedLanguage } from "@/i18n";
 import { useAuthStore } from "@/stores/auth-store";
 import { isAbortError } from "@/utils/async";
-import { SubnavPage, type SubnavItem } from "./SettingsSubnav";
-import { DeletedProjectsPanel } from "./DeletedProjectsPanel";
-import { MediaStorageSection } from "./media-storage/MediaStorageSection";
 import { SettingCard, SettingRow, SettingsPageHeader } from "./SettingRows";
 
 const LANGUAGE_ITEMS = SUPPORTED_LANGUAGES.map((lang) => ({ value: lang, label: LANGUAGE_DISPLAY_LABELS[lang] }));
@@ -111,22 +106,6 @@ function ThemePreview({ theme }: { theme: (typeof THEME_PREFERENCES)[number] }) 
   );
 }
 
-export function StorageSettingsView({ section }: { section: SettingsSection }) {
-  const { t } = useTranslation("dashboard");
-  const desktop = getDesktopHost();
-  const items: SubnavItem[] = [
-    { section: "media-storage", label: t("settings_media_storage"), tier: "constrained" },
-    { section: "deleted-projects", label: t("settings_trash"), tier: "constrained" },
-  ];
-  return (
-    <SubnavPage label={t("settings_nav_storage")} items={items} active={section}>
-      {desktop?.capabilities.localDataDir && section !== "deleted-projects" && <DataDirectory desktop={desktop} />}
-      {section === "deleted-projects" ? <DeletedProjectsSection />
-        : <MediaStorageSection />}
-    </SubnavPage>
-  );
-}
-
 function LanguageRow() {
   const { t, i18n } = useTranslation("dashboard");
   const labelId = useId();
@@ -197,18 +176,5 @@ function LoginRow() {
         {t("common:logout")}
       </Button>
     </SettingRow>
-  );
-}
-
-function DeletedProjectsSection() {
-  const { t } = useTranslation("dashboard");
-  const headingId = useId();
-  return (
-    <section aria-labelledby={headingId} className="flex flex-col gap-3">
-      <h2 id={headingId} className="text-xl font-semibold tracking-tight">
-        {t("lobby_deleted_projects")}
-      </h2>
-      <DeletedProjectsPanel openHref={studioProjectPath} />
-    </section>
   );
 }
