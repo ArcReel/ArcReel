@@ -624,3 +624,58 @@ def test_duplicate_disabled_empty_model_ids_rejected(provider_client):
     response = provider_client.post("/api/v1/custom-providers", json={**_PROVIDER_PAYLOAD, "models": [model, model]})
     assert response.status_code == 422
     assert provider_client.get("/api/v1/custom-providers").json() == {"providers": []}
+
+
+async def test_split_image_endpoints_seed_each_bucket_and_resolve_both_purposes(
+    provider_client: TestClient, custom_providers_app_session_factory
+):
+    from lib.config.recommended_models import FROZEN_SETTING_KEY
+    from lib.config.repository import SystemSettingRepository
+    from lib.config.resolver import ConfigResolver
+    from lib.video_runtime.image_resolution import ImageRuntime
+
+    async with custom_providers_app_session_factory() as session:
+        await SystemSettingRepository(session).upsert(FROZEN_SETTING_KEY, "[]")
+        await session.commit()
+
+    created = _post_default_models(
+        provider_client,
+        ["openai-images-generations", "openai-images-edits"],
+    )
+    assert created.status_code == 201, created.text
+    provider_key = f"custom-{created.json()['id']}"
+
+    async with custom_providers_app_session_factory() as session:
+        repo = SystemSettingRepository(session)
+        assert await repo.get("default_image_backend", "") == ""
+        assert await repo.get("default_image_backend_t2i", "") == f"{provider_key}/m1"
+        assert await repo.get("default_image_backend_i2i", "") == f"{provider_key}/m2"
+
+    runtime = ImageRuntime(ConfigResolver(custom_providers_app_session_factory))
+    t2i_target = await runtime.resolve({}, None, bucket="t2i")
+    i2i_target = await runtime.resolve({}, None, bucket="i2i")
+    assert (t2i_target.snapshot.provider_id, t2i_target.snapshot.model_id) == (provider_key, "m1")
+    assert (i2i_target.snapshot.provider_id, i2i_target.snapshot.model_id) == (provider_key, "m2")
+
+
+async def test_split_image_endpoints_preserve_existing_bucket_and_fill_only_missing_bucket(
+    provider_client: TestClient, custom_providers_app_session_factory
+):
+    from lib.config.recommended_models import FROZEN_SETTING_KEY
+    from lib.config.repository import SystemSettingRepository
+
+    async with custom_providers_app_session_factory() as session:
+        repo = SystemSettingRepository(session)
+        await repo.upsert(FROZEN_SETTING_KEY, "[]")
+        await repo.upsert("default_image_backend_t2i", "gemini/imagen-4")
+        await session.commit()
+
+    created = _post_default_models(provider_client, ["openai-images-generations", "openai-images-edits"])
+    assert created.status_code == 201, created.text
+    provider_key = f"custom-{created.json()['id']}"
+
+    async with custom_providers_app_session_factory() as session:
+        repo = SystemSettingRepository(session)
+        assert await repo.get("default_image_backend", "") == ""
+        assert await repo.get("default_image_backend_t2i", "") == "gemini/imagen-4"
+        assert await repo.get("default_image_backend_i2i", "") == f"{provider_key}/m2"

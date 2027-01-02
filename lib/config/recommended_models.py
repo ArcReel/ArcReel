@@ -148,14 +148,33 @@ async def needs_default_model_seed(session: AsyncSession, media_type: str) -> bo
     return not await _default_already_covered(SystemSettingRepository(session), GLOBAL_DEFAULT_KEYS[media_type])
 
 
-async def seed_default_model_if_empty(session: AsyncSession, media_type: str, provider_id: str, model_id: str) -> bool:
-    """为已可调用的模型补全空缺的全局默认值。仅实际写入时返回真，由调用方提交事务。"""
+async def seed_default_model_if_empty(
+    session: AsyncSession,
+    media_type: str,
+    provider_id: str,
+    model_id: str,
+    *,
+    bucket: str | None = None,
+) -> bool:
+    """为已可调用的模型补全空缺的全局默认值或用途层。仅实际写入时返回真，由调用方提交事务。"""
     if media_type not in GLOBAL_DEFAULT_KEYS or not await is_frozen(session):
         return False
-    result = await _write_default(
-        SystemSettingRepository(session), media_type, provider_id, model_id, only_if_empty=True
-    )
-    return result == "written"
+    repo = SystemSettingRepository(session)
+    if bucket is None:
+        result = await _write_default(repo, media_type, provider_id, model_id, only_if_empty=True)
+        return result == "written"
+    key = GLOBAL_DEFAULT_KEYS[media_type]
+    bucket_key = f"{key}_{bucket}"
+    if bucket_key not in GLOBAL_MODEL_SETTING_KEYS:
+        return False
+    await repo.lock_setting(key)
+    if (
+        split_provider_model_pair(await repo.get(key)) is not None
+        or split_provider_model_pair(await repo.get(bucket_key)) is not None
+    ):
+        return False
+    await repo.upsert(bucket_key, ProviderModel(provider_id, model_id).pair_key)
+    return True
 
 
 async def _complete_frozen_audio_group(repo: SystemSettingRepository) -> None:
