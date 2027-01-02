@@ -39,7 +39,7 @@ type AgentImageSpecResolver = Callable[[AsyncSession, ProviderModel, ImageGenera
 async def _agent_image_spec(
     resolver: ConfigResolver, selected: ProviderModel, bucket: ImageGenerationType
 ) -> AgentImageSpec:
-    resolve_agent = get_agent_image_resolver()
+    resolve_agent: AgentImageSpecResolver | None = get_agent_image_resolver()
     if resolve_agent is None:
         raise AgentImageUnavailableError(selected.provider_id)
     async with resolver._open_session() as (session, _):
