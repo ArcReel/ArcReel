@@ -11,7 +11,6 @@ MCP 2.x 的流式 HTTP 客户端使用 `httpx2`。deptry 为 `socksio` 保留 DE
 
 - **`pydantic-core` 随 `pydantic` 一起升级。** `pydantic` 精确锁定核心库版本，单独升级核心库可能引入预发布版 `pydantic`。
 - **`packaging` 锁定在 25.x。** 直接依赖 `xai-sdk`（截至 `1.21.0`）声明 `packaging<26,>=25.0`，阻断解析 `packaging 26.x`（解锁条件：`xai-sdk` 放宽 `packaging` 上限至 `>=26`）。
-- **`website/` 的 TypeScript 锁定在 6.x。** `@docusaurus/tsconfig` 含 TypeScript 7 已移除的 `baseUrl` 选项（解锁条件：`@docusaurus/tsconfig` 去掉 `baseUrl`）。`frontend/` 与 `desktop/` 已升级至 TypeScript 7.x。
 - **`@types/node` 跟随 `frontend/package.json` `engines.node` 的 Node 主版本（当前 26）。**
 - **`pyproject.toml` 与 `frontend/package.json` 的 `version` 字段由 release-please 维护**，视为只读。
 - **shadcn 原语需随依赖同步升级。** 单纯升级依赖包不会重新生成 `frontend/src/components/ui/*.tsx`。大版本（major）升级应单独开 PR，并在同一 PR 中对已安装组件运行 `pnpm exec shadcn add <组件> --diff`，手动合并上游改动，同时保留有意的本地修改。遇到原语缺陷时，也先用 `add --diff` 排查上游是否已修复。
