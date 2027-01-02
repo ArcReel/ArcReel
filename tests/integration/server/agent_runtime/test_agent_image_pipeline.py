@@ -108,7 +108,11 @@ async def test_subscription_image_lane_and_costs(bound_db_factory, monkeypatch):
         assert estimate["capabilities"]["max_reference_images"] == 5
 
 
-async def test_agent_image_settings_to_material(tmp_path, monkeypatch, bound_db_factory):
+@pytest.mark.parametrize(
+    ("engine", "preset", "model"), [("codex", None, "gpt-image"), ("acp", "antigravity", "nano-banana")]
+)
+async def test_agent_image_settings_to_material(tmp_path, monkeypatch, bound_db_factory, engine, preset, model):
+    import asyncio
     import base64
 
     from fastapi import FastAPI
@@ -117,9 +121,8 @@ async def test_agent_image_settings_to_material(tmp_path, monkeypatch, bound_db_
 
     from lib.db.models.api_call import ApiCall
     from lib.generation.generation_queue import GenerationQueue
-    from lib.generation.generation_worker import GenerationWorker
+    from lib.generation.generation_worker import CapacityTable, GenerationWorker
     from server.agent_runtime.fake_driver import FakeEngineDriver
-    from server.agent_runtime.image_adapters.codex import CodexImageAdapter
     from server.http.auth import CurrentUserInfo, get_current_user
     from server.http.error_handlers import register_error_handlers
     from server.routers import materials
@@ -131,23 +134,48 @@ async def test_agent_image_settings_to_material(tmp_path, monkeypatch, bound_db_
     from tests.fakes import use_generation_queue, use_project_manager
     from tests.integration.server.services.tasks.generation_tasks_support import seed_real_task_project
 
-    bitmap = base64.b64encode(image_bytes()).decode()
+    bitmap = image_bytes()
 
     async def turn(ctx):
-        ctx.emit({"type": "image_generation", "status": "completed", "result": bitmap})
+        if engine == "codex":
+            ctx.emit({"type": "image_generation", "status": "completed", "result": base64.b64encode(bitmap).decode()})
+        else:
+            directory = tmp_path / "app-data" / "brain" / ctx.handle.engine_thread_id
+            await asyncio.to_thread(directory.mkdir, parents=True)
+            await asyncio.to_thread((directory / "image.png").write_bytes, bitmap)
+            ctx.emit(
+                {
+                    "type": "assistant",
+                    "content": [
+                        {
+                            "type": "tool_use",
+                            "name": "invoke_subagent",
+                            "id": "img",
+                            "input": {"TypeName": "image-generator", "Prompt": ctx.content},
+                        }
+                    ],
+                }
+            )
+            ctx.emit({"type": "user", "content": [{"type": "tool_result", "tool_use_id": "img", "is_error": False}]})
         ctx.emit({"type": "result", "subtype": "success"})
 
-    driver = FakeEngineDriver(engine_kind="codex", turn_handler=turn)
-    monkeypatch.setattr(image_adapters, "AGENT_IMAGE_ADAPTERS", (CodexImageAdapter(lambda: driver),))
+    driver = FakeEngineDriver(engine_kind=engine, turn_handler=turn)
+    adapter = image_adapters.codex_images if engine == "codex" else image_adapters.antigravity_images
+    monkeypatch.setattr(adapter, "_driver_factory", lambda: driver)
     pm, _ = seed_real_task_project(tmp_path)
     use_project_manager(monkeypatch, pm)
     queue = GenerationQueue(session_factory=bound_db_factory, project_manager=pm)
     use_generation_queue(monkeypatch, queue)
     async with bound_db_factory() as session:
-        row = await AgentRepository(session).create(display_name="Studio", engine_kind="codex")
+        row = await AgentRepository(session).create(
+            display_name="Studio", engine_kind=engine, preset_id=preset, state_dir=str(tmp_path)
+        )
         await session.commit()
     provider = f"agent-{row.id}"
-    option = f"{provider}/gpt-image"
+    option = f"{provider}/{model}"
+    capacity = await CapacityTable.from_db()
+    assert capacity.get(provider, "image") == 1
+    assert capacity.get(provider, "video") == 0
     app = FastAPI()
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="test", role="admin")
     for router in (system_config.router, projects.router, materials.router):
@@ -182,6 +210,7 @@ async def test_agent_image_settings_to_material(tmp_path, monkeypatch, bound_db_
             async with bound_db_factory() as session:
                 call = (await session.scalars(select(ApiCall))).one()
                 assert call.provider == provider
+                assert call.model == model
                 assert call.billing_mode == "subscription"
                 assert call.cost_amount is None
                 assert call.api_equivalent_cost is None

@@ -103,7 +103,7 @@ from server.agent_runtime.driver import (
     OAuthLoginStart,
 )
 from server.agent_runtime.drivers.acp import AcpEngineDriver
-from server.agent_runtime.image_adapters import codex_images
+from server.agent_runtime.image_adapters import invalidate_agent_image_adapters
 from server.agent_runtime.oauth_callback import OAuthCallbackForwardError
 from server.agent_runtime.session_models import build_process_env_overrides, content_text
 from server.http.auth import reject_embedded_agent
@@ -667,7 +667,7 @@ async def _response(session: AsyncSession, registry: DriverRegistry, agent_id: i
 
 
 async def _refresh_agent_images() -> None:
-    codex_images.invalidate()
+    invalidate_agent_image_adapters()
     invalidate_backend_cache()
     if worker := get_active_generation_worker():
         await worker.reload_limits()

@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from sqlalchemy import update
 
-from lib.agent.image_generation import supports_codex_images
+from lib.agent.image_generation import supports_agent_images
 from lib.backends.providers import agent_provider_id
 from lib.billing.ledger import Ledger
 from lib.catalog import query as catalog
@@ -242,7 +242,7 @@ class CapacityTable:
                 )
 
             for agent in await AgentRepository(session).list_for_user():
-                if supports_codex_images(agent):
+                if supports_agent_images(agent):
                     limits[agent_provider_id(agent.id)] = {"image": AGENT_IMAGE_LANE_DEFAULT}
 
             repo = CustomProviderRepository(session)

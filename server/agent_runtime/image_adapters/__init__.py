@@ -15,6 +15,7 @@ from lib.video_runtime.image_assembly import AgentImageSpec
 from lib.video_runtime.image_resolution import ImageGenerationType
 from server.agent_runtime.cli_manager import get_explicit_cli_paths_from_settings
 
+from .antigravity import AntigravityImageAdapter
 from .backend import AgentImageBackend
 from .base import AgentImageAdapter, AgentImageUnavailableError
 from .codex import CodexImageAdapter
@@ -23,7 +24,13 @@ if TYPE_CHECKING:
     from server.services.model_candidates import ModelCandidate
 
 codex_images = CodexImageAdapter()
-AGENT_IMAGE_ADAPTERS: tuple[AgentImageAdapter, ...] = (codex_images,)
+antigravity_images = AntigravityImageAdapter()
+AGENT_IMAGE_ADAPTERS: tuple[AgentImageAdapter, ...] = (codex_images, antigravity_images)
+
+
+def invalidate_agent_image_adapters() -> None:
+    for adapter in AGENT_IMAGE_ADAPTERS:
+        adapter.invalidate()
 
 
 def get_adapter_for_agent(agent: Agent) -> AgentImageAdapter | None:
