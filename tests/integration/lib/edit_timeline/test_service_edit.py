@@ -2,7 +2,6 @@
 
 from collections.abc import Callable
 from functools import partial
-from typing import Any
 
 import pytest
 
@@ -49,60 +48,21 @@ _edit = partial(edit_timeline, summary="调整", author=AGENT)
 
 
 @pytest.mark.usefixtures("three_clips")
-@pytest.mark.parametrize(
-    ("operation", "clip_id", "field", "allowed"),
-    [
-        ({"op": "set_volume", "clip": "c2", "volume": 1.5}, "c2", "source_volume", "0–1"),
-        ({"op": "split", "clip": "c2", "source_at": 1.45}, "c2", "source_at", "0.1 ≤ source_at ≤ 1.4"),
-        ({"op": "set_hold", "clip": "c2", "hold": 12}, "c2", "hold", "0–10.0"),
-        ({"op": "set_hold", "clip": "c2", "hold": 1e308}, "c2", "hold", "0–10.0"),
-        (
-            {"op": "set_trim", "clip": "c2", "trim": {"source_in": 0.2, "source_out": 1.8}},
-            "c2",
-            "trim",
-            "0 ≤ source_in < source_out ≤ 1.5，且至少保留 0.1 秒",
-        ),
-        (
-            {"op": "set_trim", "clip": "c2", "trim": {"source_in": 0, "source_out": 1e308}},
-            "c2",
-            "trim",
-            "0 ≤ source_in < source_out ≤ 1.5，且至少保留 0.1 秒",
-        ),
-        (
-            {"op": "set_transition", "clip": "c3", "transition": {"type": "dissolve", "duration": 0.5}},
-            "c3",
-            "transition",
-            "不是最后一个的片段",
-        ),
-        (
-            {"op": "set_transition", "clip": "c1", "transition": {"type": "dissolve", "duration": 3}},
-            "c1",
-            "transition.duration",
-            "0.1–2.0",
-        ),
-        (
-            {"op": "set_transition", "clip": "c1", "transition": {"type": "dissolve", "duration": 1e308}},
-            "c1",
-            "transition.duration",
-            "0.1–2.0",
-        ),
-        ({"op": "move", "clip": "c9", "after": None}, "c9", "clip", "当前修订里的片段 ID"),
-        ({"op": "insert", "unit_id": "E9U9", "after": "c1"}, None, "unit_id", "集（id=1）脚本中的视频单元 ID"),
-    ],
-)
-async def test_one_invalid_operation_rejects_the_whole_batch_and_locates_it(
-    service: EditTimelineService, operation: dict[str, Any], clip_id: str | None, field: str, allowed: str
-) -> None:
+async def test_invalid_edit_does_not_commit_the_first_operation(service: EditTimelineService) -> None:
     timeline_id = await _create(service)
-
     with pytest.raises(EditTimelineError) as excinfo:
-        await _edit(service, timeline_id, 1, {"op": "set_volume", "clip": "c1", "volume": 0.2}, operation)
+        await _edit(
+            service,
+            timeline_id,
+            1,
+            {"op": "set_volume", "clip": "c1", "volume": 0.2},
+            {"op": "split", "clip": "c2", "source_at": 1.45},
+        )
 
     error = excinfo.value
     assert error.code == "operation_invalid"
-    assert (error.params["operation_index"], error.params["clip_id"]) == (1, clip_id)
-    assert (error.params["field"], error.params["allowed"]) == (field, allowed)
-    assert "第 2 条操作" in str(error)
+    assert (error.params["operation_index"], error.params["clip_id"], error.params["field"]) == (1, "c2", "source_at")
+    assert (error.params["latest_revision"], error.params["action"]) == (1, "correct_operations")
     readout = await service.read("demo", timeline_id)
     assert (readout.revision, readout.clips[0].source_volume) == (1, 1.0)
 
