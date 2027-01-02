@@ -11,7 +11,6 @@ ARCREEL_TESTMON_SEED_DIR 可覆盖增量测试种子缓存目录。
 """
 
 import argparse
-import ast
 import contextlib
 import fnmatch
 import hashlib
@@ -21,7 +20,6 @@ import stat
 import subprocess
 import sys
 import time
-from array import array
 from collections.abc import Generator, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
@@ -48,7 +46,6 @@ class Step:
     cwd: Path = ROOT
     heavy: bool = False
     junit_runner: Literal["pytest", "vitest"] | None = None
-    testmon_sources: tuple[str, ...] = ()
     publish_testmon_seed: bool = False
 
     def describe(self) -> str:
@@ -263,16 +260,24 @@ def _run(step: Step, root: Path = ROOT) -> int:
     return code
 
 
-def _execute(step: Step, root: Path = ROOT, *, lock_path: Path | None = None, lock_timeout: float | None = None) -> int:
-    if not step.heavy:
-        return _run(step, root)
+@contextlib.contextmanager
+def _locked_steps(steps: list[Step], root: Path, lock_path: Path | None, lock_timeout: float | None) -> Generator[None]:
+    if not any(step.heavy for step in steps):
+        yield
+        return
     lock = _acquire_gate_lock(LOCK_PATH if lock_path is None else lock_path, timeout=lock_timeout)
     try:
-        _write_holder(lock.fh, f"pid {os.getpid()} · {root} · {step.describe()}")
-        return _run(step, root)
+        commands = " && ".join(step.describe() for step in steps)
+        _write_holder(lock.fh, f"pid {os.getpid()} · {root} · {commands}")
+        yield
     finally:
         _write_holder(lock.fh, "")
         lock.release()
+
+
+def _execute(step: Step, root: Path = ROOT, *, lock_path: Path | None = None, lock_timeout: float | None = None) -> int:
+    with _locked_steps([step], root, lock_path, lock_timeout):
+        return _run(step, root)
 
 
 PACKAGE_TESTS = ("packages/*/tests/test_*.py", "packages/*/tests/*/test_*.py")
@@ -364,11 +369,14 @@ def select_tests(name: str, paths: list[str], root: Path = ROOT) -> list[Step]:
                     suite,
                     argv=(*suite.argv, "--testmon", "--testmon-noselect", "--blocking-guard-expect-all-exemptions"),
                     publish_testmon_seed=all_backend_eligible,
-                    testmon_sources=tuple(sources),
                 )
             ]
         if sources:
-            steps.append(Step((*PYTEST, "--testmon"), junit_runner="pytest", testmon_sources=tuple(sources)))
+            # 由 testmon 判断索引是否适用。即使环境发生变化，也能并行重采集。
+            argv = (*PYTEST, "--testmon")
+            if not os.environ.get("CI") and (os.process_cpu_count() or 1) >= 8:
+                argv = (*argv, "-n", "4", "--dist", "loadfile", "--max-worker-restart=0")
+            steps.append(Step(argv, junit_runner="pytest"))
         if tests:
             steps.append(Step((*PYTEST, *tests), junit_runner="pytest"))
     else:
@@ -378,49 +386,6 @@ def select_tests(name: str, paths: list[str], root: Path = ROOT) -> list[Step]:
         if tests:
             steps.append(Step((*vitest, "run", "--maxWorkers=1", *tests), FRONT, junit_runner="vitest"))
     return steps if steps or has_package_tests else [suite]
-
-
-def _source_fshas(path: Path) -> set[str]:
-    """计算与 testmon 兼容的文件指纹（覆盖 git blob 与 read_source_sha 两种格式）。"""
-    raw = path.read_bytes()
-    git_blob = hashlib.sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
-    normalized = raw.replace(b"\f", b" ").replace(b"\r\n", b"\n")
-    text = normalized.decode("utf-8", "replace")
-    testmon_blob = hashlib.sha1(b"blob %d\0" % len(text) + normalized, usedforsecurity=False).hexdigest()
-    return {git_blob, testmon_blob}
-
-
-def _testmon_covers_current_sources(sources: Iterable[str], root: Path = ROOT) -> bool:
-    """确认改动源码均已在 .testmondata 中以当前内容通过覆盖且库中无失败用例。"""
-    import sqlite3
-
-    pending = set(sources)
-    db_path = root / ".testmondata"
-    if not pending or not db_path.is_file():
-        return False
-    try:
-        with contextlib.closing(sqlite3.connect(db_path)) as con:
-            # pytest-testmon 2.4.2 将每条测试覆盖的 fp.id 存为无符号整数数组。
-            if con.execute("PRAGMA user_version").fetchone() != (17,):
-                return False
-            passing_fps: set[int] = set()
-            for failed, deps in con.execute("SELECT failed, deps FROM test"):
-                if failed != 0 or not isinstance(deps, bytes):
-                    return False
-                passing_fps.update(array("I", deps))
-            rows = con.execute(
-                """
-                SELECT f.path, f.fsha, fp.id, fp.stale
-                FROM file f JOIN fp ON fp.file_id = f.id
-                WHERE f.fsha IS NOT NULL
-                """
-            )
-            for path, fsha, fp_id, stale in rows:
-                if path in pending and stale == 0 and fp_id in passing_fps and fsha in _source_fshas(root / path):
-                    pending.remove(path)
-    except sqlite3.Error, OSError, ValueError:
-        return False
-    return not pending
 
 
 def _is_hex_sha(value: str) -> bool:
@@ -573,93 +538,6 @@ def _run_selected(step: Step, root: Path = ROOT) -> tuple[int, bool]:
         return 0, ran_tests
 
 
-def _absolute_imports(body: Iterable[ast.AST]) -> set[str]:
-    imports: set[str] = set()
-    for node in body:
-        if isinstance(node, ast.Import):
-            imports.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            imports.add(node.module)
-            imports.update(f"{node.module}.{alias.name}" for alias in node.names)
-    return imports
-
-
-def _importers(
-    root: Path, modules: set[str], files: Iterable[Path], *, extra_tests: set[str] | None = None
-) -> dict[str, set[str]]:
-    """顶层导入用于判断覆盖入口。测试或夹具内的局部导入只补选，不取代调用方或全量回退。"""
-    targets: dict[str, set[str]] = {module: set() for module in modules}
-    stems = {name.rsplit(".", 1)[-1].encode() for name in modules}
-    for file in files:
-        source = file.read_bytes()
-        if not any(stem in source for stem in stems):
-            continue
-        tree = ast.parse(source, filename=str(file))
-        path = file.relative_to(root).as_posix()
-        for module in modules & _absolute_imports(tree.body):
-            targets[module].add(path)
-        if extra_tests is not None and any(
-            not modules.isdisjoint(_absolute_imports(ast.walk(node)))
-            for node in ast.walk(tree)
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        ):
-            extra_tests.add(path)
-    return targets
-
-
-def _cold_backend_tests(root: Path, sources: tuple[str, ...], paths: list[str]) -> list[str]:
-    """优先找直接测试。没有直接测试的模块只追到它的下一层调用方。"""
-    if not sources or any(not path.startswith(("lib/", "server/")) for path in sources):
-        return []
-
-    def module(path: str) -> str:
-        return path.removesuffix(".py").replace("/", ".")
-
-    selected = {path for path in paths if _matches(path, BACKEND_TESTS) and path.startswith("tests/")}
-    try:
-        tests = [p for p in (root / "tests").rglob("*.py") if p.name.startswith("test_") or p.name.endswith("_test.py")]
-        direct = _importers(root, {module(path) for path in sources}, tests, extra_tests=selected)
-        selected.update(*direct.values())
-        missing = {name for name, hits in direct.items() if not hits}
-        if missing:
-            callers = _importers(root, missing, (f for pkg in ("lib", "server") for f in (root / pkg).rglob("*.py")))
-            consumers = _importers(
-                root, {module(p) for group in callers.values() for p in group}, tests, extra_tests=selected
-            )
-            for group in callers.values():
-                if not any(consumers[module(p)] for p in group):
-                    return []
-            selected.update(*consumers.values())
-    except OSError, SyntaxError:
-        return []
-    return sorted(selected)
-
-
-def _run_indexed_backend(indexed: Step, edited: Step | None = None, *, root: Path) -> tuple[int, bool]:
-    """testmon 按文件并行选测。显式改过的测试另跑，只有 testmon 写索引。"""
-    parallel = (*indexed.argv, "-n", "4", "--dist", "loadfile", "--max-worker-restart=0")
-    if edited is None:
-        return _run_selected(replace(indexed, argv=parallel), root)
-    excluded = (f"--ignore={path}" for path in edited.argv[len(PYTEST) :])
-    related = replace(indexed, argv=(*parallel, *excluded))
-    started = time.monotonic()
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        future = pool.submit(_run_selected, related, root)
-        explicit = _run_selected(edited, root)
-        affected = future.result()
-    print(f"[gate] 并行选测用时 {time.monotonic() - started:.2f}s", flush=True)
-    # 一组零命中时不能让回退全量掩盖另一组的失败。
-    for code, _ in (explicit, affected):
-        if code not in {0, _PYTEST_NO_TESTS_COLLECTED}:
-            return code, False
-    if not explicit[1]:
-        return _PYTEST_NO_TESTS_COLLECTED, False
-    if not affected[1]:
-        # 唯一受影响的用例可能恰好在排除的文件里。让原命令辨别，再沿用原有的零命中处理。
-        return _run_selected(indexed, root)
-    return affected
-
-
 def _run_quick_tests(
     name: str,
     paths: list[str],
@@ -672,39 +550,20 @@ def _run_quick_tests(
 ) -> int:
     effective_seed_dir = TESTMON_SEED_DIR if seed_dir is None else seed_dir
     steps = select_tests(name, paths, root)
-    if name == "backend" and len(steps) == 1 and "--testmon-noselect" in steps[0].argv:
-        cold = steps[0]
-        if _restore_testmon_seed(root, merge_base, effective_seed_dir):
-            steps = select_tests(name, paths, root)
-        elif cold.publish_testmon_seed and not os.environ.get("CI"):
-            selected = _cold_backend_tests(root, cold.testmon_sources, paths)
-            if selected:
-                print("[gate] 无增量索引，按静态导入选测并运行已改测试，推送前仍需 --full", flush=True)
-                command = BACKEND_SUITE.argv if len(selected) >= 8 else PYTEST
-                steps = [Step((*command, *selected), junit_runner="pytest")]
-    if len(steps) == 1 and steps[0].heavy:
-        step = steps[0]
-        code = _execute(step, root, lock_path=lock_path, lock_timeout=lock_timeout)
-        if code == 0 and step.publish_testmon_seed:
-            _publish_testmon_seed(root, merge_base, effective_seed_dir)
-        return code
-
-    results: Iterable[tuple[Step, tuple[int, bool]]]
     if (
         name == "backend"
-        and steps
-        and steps[0].testmon_sources
-        and not os.environ.get("CI")
-        and (os.process_cpu_count() or 1) >= 8
+        and any("--testmon-noselect" in step.argv for step in steps)
+        and _restore_testmon_seed(root, merge_base, effective_seed_dir)
     ):
-        results = [(steps[0], _run_indexed_backend(*steps, root=root))]
-    else:
-        results = ((step, _run_selected(step, root)) for step in steps)
-    for step, (code, ran_tests) in results:
+        steps = select_tests(name, paths, root)
+    for step in steps:
+        if step.heavy:
+            code = _execute(step, root, lock_path=lock_path, lock_timeout=lock_timeout)
+            if code == 0 and step.publish_testmon_seed:
+                _publish_testmon_seed(root, merge_base, effective_seed_dir)
+            return code
+        code, ran_tests = _run_selected(step, root)
         if code == 0 and ran_tests:
-            continue
-        if code == 0 and step.testmon_sources and _testmon_covers_current_sources(step.testmon_sources, root):
-            print(f"[gate] {name} 增量缓存已覆盖当前改动，无需重跑", flush=True)
             continue
         if code in {0, _PYTEST_NO_TESTS_COLLECTED}:
             print(f"[gate] {name} 零命中，运行完整测试", flush=True)
@@ -985,9 +844,6 @@ def run_domains(
     if code := _run_static(checks, complete, root):
         return code
     for name, deferred, keys in pending:
-        for step in deferred:
-            if code := _execute(step, root, lock_path=lock_path, lock_timeout=lock_timeout):
-                return code
         if name in FULL_SUITES and name not in complete:
             code = _run_quick_tests(
                 name,
@@ -1000,9 +856,22 @@ def run_domains(
             )
             if code:
                 return code
-        # 等锁或执行期间输入可能已变，不能给未经验证的版本签发通过结果。
-        if keys and keys == _domain_fingerprint(name, root, full=name in complete, paths=paths):
-            _record_pass(cache_dir, keys[-1])
+        # 同一域的构建、测试和通过记录在一次持锁内完成，避免另一份实机构建覆盖 dist。
+        with _locked_steps(deferred, root, lock_path, lock_timeout):
+            if (
+                deferred
+                and keys
+                and (key := _cached_pass(cache_dir, keys))
+                and keys == _domain_fingerprint(name, root, full=name in complete, paths=paths)
+            ):
+                print(f"[gate] {name} 拿锁后复用已通过结果（{key[:12]}）", flush=True)
+                continue
+            for step in deferred:
+                if code := _run(step, root):
+                    return code
+            # 等锁或执行期间输入可能已变，不能给未经验证的版本签发通过结果。
+            if keys and keys == _domain_fingerprint(name, root, full=name in complete, paths=paths):
+                _record_pass(cache_dir, keys[-1])
     print(f"[gate] {' '.join(ran)} 全部通过，用时 {time.monotonic() - started:.0f}s", flush=True)
     return 0
 

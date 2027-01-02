@@ -9,6 +9,11 @@ import server.services.system.diagnostics as diag_mod
 from lib.infra.app_data_dir import bind_app_data_dir
 
 
+@pytest.fixture(autouse=True)
+def host_info(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(diag_mod.platform, "platform", lambda: "test-os")
+
+
 def test_collect_masks_db_password(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("ARCREEL_DATA_DIR", str(tmp_path))
     monkeypatch.setenv(

@@ -6,6 +6,8 @@
 
 本地门禁按域缓存通过结果。默认快检发现当前提交的所有命中域均已完整通过，且有新的工作区改动时，只检查相对该提交的增量，包含暂存、未暂存与未跟踪文件。只有快检记录、证据不全或存在未知路径时，仍从 `origin/main` 的共同祖先选测。显式指定基线、点名域、`--full`、`--no-cache` 和 CI 不自动调整基线。
 
+排队的完整后端、前端和实机检查拿到机器锁后，会再次查找相同输入的通过记录。如果另一份门禁刚刚通过，并且当前输入仍与排队前一致，就复用它的结果。排队期间输入发生变化、上一份检查失败或使用 `--no-cache` 时仍运行检查。实机构建和浏览器测试共用一次锁，避免其他门禁在测试期间重写 `frontend/dist`。
+
 实机服务独立于 pytest 启动。仅修改 `tests/*/test_*.py` 时仍检查后端，若其余输入未变，可复用上次完整实机结果。单纯暂存已检查的改动不会导致同一套测试重跑。工作流检查依赖 Git 跟踪的文件列表，存在未跟踪的工作流输入时不复用该域。域内文件（含未暂存和未跟踪的非忽略文件）、依赖锁文件、门禁脚本及相关环境变量未变时，命中缓存的域跳过检查和排队。完整检查结果可供快检复用，仅运行定向检查的结果只能用于相同路径的快检。如果快检因共享改动而执行了某个域的全部静态检查和同一套完整测试，该域记录完整结果。推送前仍要运行 `--full`，补齐快检未运行的实机等检查。设置了非空 `CI` 或传入 `--no-cache` 时不读写通过结果。默认目录为 `~/.cache/arcreel/gate-pass-cache/`，可用 `ARCREEL_GATE_CACHE_DIR` 覆盖，最多保留 128 份。
 
 前后端都要执行完整检查时，两组静态检查并行运行。任一组失败都不会启动全量测试。本地完整后端套件在至少 8 个可用逻辑核上使用 6 个 worker，其余环境使用 4 个。按文件收集顺序运行，避免耗时长但用例数少的迁移测试集中在最后。
@@ -28,8 +30,6 @@
 4. 能否扩展现有场景？合并或删除时，指出留下的断言。已拦住回归的用例要先证明替代用例能检出原错误。
 
 测试只断言框架默认值、类型已经排除的输入、内部调用次数或废弃界面仍未出现时，先查清它曾保护的行为。权限拒绝、重复扣费、敏感数据外泄等负向契约必须保留。差分测试要有独立预期或真实的另一条实现路径，两个入口共用的错误需要金样本或业务断言来发现。
-
-同一功能跨层时，可把不需要外部状态的输入组合放进单元测试。例如[参考视频请求投影](../../tests/unit/lib/script/reference_video/test_reference_unit_request_projection.py)用内存中的模型能力和资产状态判断时长、计费及失败原因，[资产集成测试](../../tests/integration/lib/script/reference_video/test_reference_unit_request_projection.py)只在需要真实文件、清单认领与读侧一致性时创建项目。对所有路由都必须满足的约束，保留每个方法和路径的真实请求。只有在预期请求都应在写入前被拒绝时，才考虑在单条测试中串行复用隔离客户端和数据库。
 
 ## 反馈时间与每月审查
 
@@ -58,6 +58,12 @@
 
 桌面端实机测试在构建前端后执行 `pnpm --dir desktop build` 和 `pnpm --dir desktop e2e`。8 核及以上的 macOS 默认按文件并行运行三个进程。其他环境、录像（`ARCREEL_DESKTOP_RECORD=1`）和原生窗口截图（`ARCREEL_DESKTOP_NATIVE_SCREENSHOTS=1`）保持串行。需要单进程调试时可加 `--workers=1`。桌面冒烟为 7-Zip 设置 1 级压缩，保留安装包、增量更新索引和安装后的检查。发布工作流仍使用默认压缩等级。
 
+## 后端单元层边界
+
+在仓库根目录运行 `uv run python -m pytest tests/unit -n 4 --dist loadfile --max-worker-restart=0 --blocking-guard-expect-all-exemptions`，可单独检查单元层及启动、关停路径上的阻塞豁免。推送前仍按改动域运行完整闸门。
+
+`tests/unit/` 适合规则、计算和隔离后的协议测试。可以读仓库样本、在 `tmp_path` 写文件。单元层夹具会拦截 `subprocess.Popen` 和 SQLite 连接。Linux 和 macOS 同时拦截端口绑定。Windows 的 asyncio 内部依赖本地端口，端口边界由 Linux 单元作业检查。内存 SQLite、临时 Git 仓库、调用 FFmpeg 和占用本地端口的测试放进 `tests/integration/` 对应目录。只需核对 SDK 请求内容时，隔离与断言无关的宿主探测。检查实际编解码、数据库提交或进程退出时，保留真实协作。
+
 ## 属性测试与反例重放
 
 后端不变量套件标记 `pytest.mark.invariant`，前端属性测试在仓库根目录运行 `pnpm --dir frontend exec vitest run .property.test`；随机深度探索分别设置 `HYPOTHESIS_PROFILE=nightly` 与 `FC_PROFILE=nightly`。
@@ -72,10 +78,10 @@
 
 ## Worktree 与测试数据
 
+已知受影响的测试时，先用 `uv run python -m pytest <测试文件>` 获得反馈。需要检查其他调用方时运行 `uv run python scripts/gate.py --changed`。普通后端源码由 testmon 根据执行记录选测，改过的测试文件另跑。已有索引时，本地至少 8 个可用逻辑核可用 4 个进程运行 testmon。环境变化时由 testmon 自行重新采集。定向测试没有实际执行用例时，门禁回退到完整套件。共享输入和推送前的检查范围不变。
+
 - 新 worktree 在根目录执行 `uv sync`，在 `frontend/` 和 `website/` 各自执行 `pnpm install --frozen-lockfile`。新建 worktree 不会整拷 `projects/` 数据目录；自动化测试与 `scripts/local_instance.py` 均使用独立临时数据目录。若需在独立 worktree 中手工调试真实项目，先停止正在写入原目录的后端实例，复制一份独占的数据目录副本并通过 `ARCREEL_DATA_DIR` 指定，不可让多个实例直接共用主检出的默认数据根，以免共用 SQLite 文件并引发启动迁移冲突。
-- `scripts/gate.py --changed` 在本地缺少 `.testmondata` 时优先复用当前 `merge-base` 的种子。未命中时，沿第一父提交链从近到远查找最近的种子（含 `merge-base` 在内最多 64 个提交）。找不到种子时，普通 `lib/` 和 `server/` Python 模块先按下述规则选测。
-- 本地没有索引和可复用种子时，快检先找顶层直接导入改动模块的测试。某个模块没有直接测试时，再找导入它的 `lib/` 或 `server/` 模块的测试，最多追一层。测试文件中的函数、方法和夹具直接导入了上述模块时，也会补跑该文件。函数体内的导入不能单独作为缩小范围的依据。合并显式改动的测试文件，达到 8 个文件时按文件并行。只要有一个改动模块找不到对应测试、扫描出错或改动不适合发布种子时，仍全量采集。选测不发布部分索引。导入关系只用于早期反馈，不能证明覆盖，也看不到动态加载和子进程。修改这些边界时另跑消费方用例。
-- 已有索引时，至少有 8 个可用逻辑核的本机用 4 个 worker 按文件并行运行 testmon 选中的后端测试。同时改动源码和测试时，改过的测试文件单独整文件跑，testmon 并行检查其余关联用例。如果排除改动文件后没有命中，恢复原范围核实。任一组真实失败都会阻止通过。低核数机器沿用串行执行。共享输入、删除文件与未知路径仍执行完整检查。推送前运行 `--changed --full`，CI 不采用本地选测。
+- `scripts/gate.py --changed` 在本地缺少 `.testmondata` 时优先复用当前 `merge-base` 的种子。未命中时，沿第一父提交链从近到远查找最近的种子（含 `merge-base` 在内最多 64 个提交）。找不到种子或无法读取 Git 历史时，回退到冷启动全量采集。
 - 共享目录默认为 `~/.cache/arcreel/testmon-seeds/`，可用 `ARCREEL_TESTMON_SEED_DIR` 覆盖。普通 Python 源码触发的冷启动全量采集通过后，门禁通过 SQLite 在线备份和原子替换按 `merge-base` 发布种子，保留最近 8 份。随同修改文档或普通前端源码不影响发布。`--full`、共享边界或配置与数据文件改动不发布种子。
 - 根 [conftest](../../tests/conftest.py) 设置 `PYTHON_DOTENV_DISABLED=1`，测试环境无需空 `.env`。涉及 `local_port` 的用例需在允许绑定本地回环端口的环境运行。
 - 进入真实应用 lifespan 的测试（包括以 `with TestClient(app)` 启动应用的 fixture）可显式依赖 `app_lifespan_stubs`，将官方目录同步、素材入库、远端素材维护和会话 MCP 回环替换为空任务。

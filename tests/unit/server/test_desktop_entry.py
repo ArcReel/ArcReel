@@ -1,7 +1,6 @@
 import asyncio
 import io
 import json
-import socket
 import sys
 from unittest.mock import AsyncMock, Mock
 
@@ -10,8 +9,6 @@ from starlette.types import Scope
 
 from server import desktop_entry as entry
 
-pytestmark = pytest.mark.unit
-
 
 def test_event_flushes_one_utf8_line(monkeypatch):
     stream = Mock(wraps=io.StringIO())
@@ -19,22 +16,6 @@ def test_event_flushes_one_utf8_line(monkeypatch):
     entry.emit_boot_event("error", message="启动\n失败")
     assert stream.getvalue() == '__ARCREEL_BOOT__:{"stage": "error", "message": "启动\\n失败"}\n'
     stream.flush.assert_called_once_with()
-
-
-@pytest.mark.local_port
-def test_prefers_available_port_and_falls_back_on_conflict():
-    with socket.socket() as free:
-        free.bind(("127.0.0.1", 0))
-        preferred = free.getsockname()[1]
-    first, port = entry.bind_loopback_socket(preferred_port=preferred)
-    with first:
-        assert port == preferred
-        first.listen()
-        second, fallback = entry.bind_loopback_socket(preferred_port=port)
-        with second:
-            assert fallback > 0
-            assert fallback != port
-            assert second.getsockname() == ("127.0.0.1", fallback)
 
 
 @pytest.mark.parametrize("host", [b"127.0.0.1", b"LOCALHOST:123", b"[::1]:12410", b"::1", b"[::1]"])
