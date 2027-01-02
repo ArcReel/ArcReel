@@ -57,10 +57,23 @@ class Step:
 
 UV = ("uv", "run")
 PYTEST = (*UV, "python", "-m", "pytest")
+
+
+def _backend_workers() -> str:
+    if os.environ.get("CI") or (os.process_cpu_count() or 1) < 8:
+        return "4"
+    # 完整运行时每个进程都要收集整套用例。内存充足时最多用 7 个进程，给其他任务留出余量。
+    with contextlib.suppress(ImportError, OSError):
+        import psutil
+
+        if psutil.virtual_memory().available >= 8 * 1024**3:
+            return "7"
+    return "6"
+
+
 # 按文件收集顺序先跑集成测试，让大量短单测填补长迁移和进程用例的收尾空档。
-_BACKEND_WORKERS = "6" if not os.environ.get("CI") and (os.process_cpu_count() or 1) >= 8 else "4"
 BACKEND_SUITE = Step(
-    (*PYTEST, "-n", _BACKEND_WORKERS, "--dist", "loadfile", "--no-loadscope-reorder", "--max-worker-restart=0"),
+    (*PYTEST, "-n", _backend_workers(), "--dist", "loadfile", "--no-loadscope-reorder", "--max-worker-restart=0"),
     heavy=True,
 )
 BACKEND_TYPECHECK = Step((*UV, "basedpyright", "--warnings"))
