@@ -8,6 +8,7 @@
 import asyncio
 import hashlib
 import io
+import shutil
 import tempfile
 import threading
 from collections.abc import Generator
@@ -230,14 +231,9 @@ async def _noop_thumbnail(*_args: Any, **_kwargs: Any) -> None:
     return None
 
 
-@pytest.fixture
-def remote_freeze_env(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    db_engine: AsyncEngine,
-) -> Generator[_Harness]:
-    sessions = async_sessionmaker(db_engine, expire_on_commit=False)
-    pm = ProjectManager(tmp_path / "projects")
+@pytest.fixture(scope="module")
+def freeze_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    pm = ProjectManager(tmp_path_factory.mktemp("freeze"))
     pm.create_project("demo")
     pm.create_project_metadata("demo", "Demo", "Anime", "narration")
     pm.add_character("demo", "Alice", "Heroine")
@@ -263,7 +259,18 @@ def remote_freeze_env(
         },
         "episode_1.json",
     )
+    return pm.data_root
 
+
+@pytest.fixture
+def remote_freeze_env(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    db_engine: AsyncEngine,
+    freeze_template: Path,
+) -> Generator[_Harness]:
+    sessions = async_sessionmaker(db_engine, expire_on_commit=False)
+    pm = ProjectManager(shutil.copytree(freeze_template, tmp_path / "projects"))
     s3 = _RecordingS3()
     queue = GenerationQueue(session_factory=sessions)
 

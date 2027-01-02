@@ -1,3 +1,6 @@
+import shutil
+from pathlib import Path
+
 import httpx2
 import pytest
 from fastapi import FastAPI
@@ -15,9 +18,9 @@ from tests.integration.server.agent_tool_support import ToolHarness, run_declare
 from tests.integration.server.derivative_sheet_support import solid_png_bytes
 
 
-@pytest.fixture
-async def asset_writes(tmp_path, monkeypatch, file_db_factory):
-    manager = ProjectManager(tmp_path / "projects")
+@pytest.fixture(scope="module")
+def asset_write_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    manager = ProjectManager(tmp_path_factory.mktemp("asset-writes"))
     manager.create_project("demo")
     manager.create_project_metadata("demo", "Demo")
     manager.add_character("demo", "Alice", "hero")
@@ -26,6 +29,12 @@ async def asset_writes(tmp_path, monkeypatch, file_db_factory):
     manager.update_asset_entry(
         "character", "demo", "Alice", lambda entry: entry.update(derivatives={"Armor": {"description": "metal"}})
     )
+    return manager.data_root
+
+
+@pytest.fixture
+async def asset_writes(tmp_path, monkeypatch, file_db_factory, asset_write_template):
+    manager = ProjectManager(shutil.copytree(asset_write_template, tmp_path / "projects"))
     use_project_manager(monkeypatch, manager)
     bind_session_factory(monkeypatch, file_db_factory)
     queue = GenerationQueue(session_factory=file_db_factory, project_manager=manager)
