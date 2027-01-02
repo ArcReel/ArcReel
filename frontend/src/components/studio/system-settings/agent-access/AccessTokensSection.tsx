@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useNowTick } from "@/hooks/useNowTick";
 import type { ApiKeyInfo } from "@/types";
 import { errMsg } from "@/utils/async";
 import { formatDate } from "@/utils/date-format";
@@ -27,15 +28,15 @@ const DATE_OPTS: Intl.DateTimeFormatOptions = { year: "numeric", month: "2-digit
 
 type LoadState = { status: "loading" } | { status: "error"; message: string } | { status: "ready" };
 
-function isExpired(expiresAt: string | null, now: Date): boolean {
-  return expiresAt !== null && new Date(expiresAt) <= now;
+function isExpired(expiresAt: string | null, nowMs: number): boolean {
+  return expiresAt !== null && new Date(expiresAt).getTime() <= nowMs;
 }
 
 export function useAccessTokens(onSecret: (id: number, key?: string) => void, onRevoke: (id: number) => void) {
   const [tokens, setTokens] = useState<ApiKeyInfo[]>([]);
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
   const [createOpen, setCreateOpen] = useState(false);
-  const [now, setNow] = useState(() => new Date());
+  const now = useNowTick();
 
   const loadController = useRef<AbortController | null>(null);
   const fetchTokens = useCallback(async () => {
@@ -48,7 +49,6 @@ export function useAccessTokens(onSecret: (id: number, key?: string) => void, on
       if (controller.signal.aborted) return;
       // 创建可能先于初次列表请求完成。按 ID 合并，保留刚签发的令牌。
       setTokens((created) => [...created.filter((item) => !listed.some((token) => token.id === item.id)), ...listed]);
-      setNow(new Date());
       setLoad({ status: "ready" });
     } catch (err) {
       if (controller.signal.aborted) return;
@@ -68,7 +68,6 @@ export function useAccessTokens(onSecret: (id: number, key?: string) => void, on
     openCreate: () => setCreateOpen(true),
     onCreated: (token: ApiKeyInfo, key?: string) => {
       onSecret(token.id, key);
-      setNow(new Date());
       setTokens((prev) => [token, ...prev.filter((item) => item.id !== token.id)]);
     },
     onRevoked: (id: number) => {
@@ -128,7 +127,7 @@ export function AccessTokensSection({ access }: { access: ReturnType<typeof useA
   );
 }
 
-function TokenTable({ tokens, now, onRevoke }: { tokens: ApiKeyInfo[]; now: Date; onRevoke: (token: ApiKeyInfo) => void }) {
+function TokenTable({ tokens, now, onRevoke }: { tokens: ApiKeyInfo[]; now: number; onRevoke: (token: ApiKeyInfo) => void }) {
   const { t, i18n } = useTranslation("dashboard");
   return (
     <div className="surface-raised ring-1 ring-border/60 px-2">
