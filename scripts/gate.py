@@ -262,16 +262,24 @@ def _run(step: Step, root: Path = ROOT) -> int:
     return code
 
 
-def _execute(step: Step, root: Path = ROOT, *, lock_path: Path | None = None, lock_timeout: float | None = None) -> int:
-    if not step.heavy:
-        return _run(step, root)
+@contextlib.contextmanager
+def _locked_steps(steps: list[Step], root: Path, lock_path: Path | None, lock_timeout: float | None) -> Generator[None]:
+    if not any(step.heavy for step in steps):
+        yield
+        return
     lock = _acquire_gate_lock(LOCK_PATH if lock_path is None else lock_path, timeout=lock_timeout)
     try:
-        _write_holder(lock.fh, f"pid {os.getpid()} · {root} · {step.describe()}")
-        return _run(step, root)
+        commands = " && ".join(step.describe() for step in steps)
+        _write_holder(lock.fh, f"pid {os.getpid()} · {root} · {commands}")
+        yield
     finally:
         _write_holder(lock.fh, "")
         lock.release()
+
+
+def _execute(step: Step, root: Path = ROOT, *, lock_path: Path | None = None, lock_timeout: float | None = None) -> int:
+    with _locked_steps([step], root, lock_path, lock_timeout):
+        return _run(step, root)
 
 
 PACKAGE_TESTS = ("packages/*/tests/test_*.py", "packages/*/tests/*/test_*.py")
@@ -922,9 +930,6 @@ def run_domains(
     if code := _run_static(checks, complete, root):
         return code
     for name, deferred, keys in pending:
-        for step in deferred:
-            if code := _execute(step, root, lock_path=lock_path, lock_timeout=lock_timeout):
-                return code
         if name in FULL_SUITES and name not in complete:
             # 缓存始终按真实改动计算，只有 pytest 选测使用展开后的契约文件。
             code = _run_quick_tests(
@@ -938,9 +943,22 @@ def run_domains(
             )
             if code:
                 return code
-        # 等锁或执行期间输入可能已变，不能给未经验证的版本签发通过结果。
-        if keys and keys == _domain_fingerprint(name, root, full=name in complete, paths=paths):
-            _record_pass(cache_dir, keys[-1])
+        # 同一域的构建、测试和通过记录在一次持锁内完成，避免另一份实机构建覆盖 dist。
+        with _locked_steps(deferred, root, lock_path, lock_timeout):
+            if (
+                deferred
+                and keys
+                and (key := _cached_pass(cache_dir, keys))
+                and keys == _domain_fingerprint(name, root, full=name in complete, paths=paths)
+            ):
+                print(f"[gate] {name} 拿锁后复用已通过结果（{key[:12]}）", flush=True)
+                continue
+            for step in deferred:
+                if code := _run(step, root):
+                    return code
+            # 等锁或执行期间输入可能已变，不能给未经验证的版本签发通过结果。
+            if keys and keys == _domain_fingerprint(name, root, full=name in complete, paths=paths):
+                _record_pass(cache_dir, keys[-1])
     print(f"[gate] {' '.join(ran)} 全部通过，用时 {time.monotonic() - started:.0f}s", flush=True)
     return 0
 

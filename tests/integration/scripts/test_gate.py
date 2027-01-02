@@ -30,6 +30,42 @@ def _init_repo(root: Path) -> None:
     _vcs(root, "commit", "-q", "-m", "base")
 
 
+@pytest.mark.parametrize("edited", [False, True])
+def test_queued_full_gate_rechecks_inputs_before_reusing_pass(tmp_path, monkeypatch, edited):
+    from scripts import gate
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo)
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setenv("ARCREEL_GATE_CACHE_DIR", str(tmp_path / "passes"))
+    lock = tmp_path / "machine.lock"
+    calls = []
+
+    def run(step, root):
+        if step.heavy:
+            calls.append(step)
+        return 0
+
+    monkeypatch.setattr(gate, "_run", run)
+    acquire = gate._acquire_gate_lock
+
+    def check():
+        return run_domains(["backend"], [], {"backend"}, repo, lock_path=lock)
+
+    def finish_previous_gate(path, *, timeout):
+        # 在拿锁前让另一份检查发布结果，不依赖线程调度或固定延时。
+        monkeypatch.setattr(gate, "_acquire_gate_lock", acquire)
+        assert check() == 0
+        if edited:
+            (repo / "server/ordinary.py").write_text("VALUE = 2\n", encoding="utf-8")
+        return acquire(path, timeout=timeout)
+
+    monkeypatch.setattr(gate, "_acquire_gate_lock", finish_previous_gate)
+    assert check() == 0
+    assert calls == [gate.BACKEND_SUITE] * (2 if edited else 1)
+
+
 def _write_wal_testmondata(con: sqlite3.Connection, marker: str) -> None:
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA wal_autocheckpoint=0")

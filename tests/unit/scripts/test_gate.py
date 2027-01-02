@@ -587,6 +587,10 @@ def test_frontend_static_checks_finish_before_backend_lock(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("domains", [["e2e-live"], ["frontend", "e2e-live"]])
 def test_live_gate_builds_once_then_uses_current_dist(domains, commands):
+    # 另一份门禁正在使用 dist 时，不能先改写它再等锁。
+    with portalocker.Lock(gate.LOCK_PATH, mode="a", encoding="utf-8"):
+        assert gate.main([*domains, "--no-wait"]) == 75
+    assert ("pnpm", "exec", "vite", "build") not in commands
     assert gate.main(domains) == 0
     build = ("pnpm", "exec", "vite", "build")
     live = ("env", "E2E_PREBUILT=1", "pnpm", "e2e:live")
