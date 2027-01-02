@@ -145,3 +145,28 @@ class TestDerivativeImageEdit:
         assert result["file_path"] == path
         assert result["version"] == 2
         assert (project_path / path).read_bytes() == edited
+
+
+async def test_first_queued_view_lands_before_views_field_exists(tmp_path, monkeypatch):
+    from server.services.tasks import asset_view_tasks
+    from tests.integration.server.services.tasks.generation_tasks_support import fake_resolve_ctx
+
+    pm, root = seed_derivative_project(tmp_path)
+    use_project_manager(monkeypatch, pm)
+    generator = build_generator(root, _backend())
+    monkeypatch.setattr(asset_view_tasks, "resolve_generation_context", fake_resolve_ctx(generator))
+    data = solid_png_bytes(RESULT_IMAGE_RGB)
+    with capture_http() as router:
+        submit = _routes(router, result_bytes=data)
+        result = await execute_generation_task(
+            {
+                "project_name": "demo",
+                "task_id": "view-first",
+                "task_type": "character_view",
+                "resource_id": "阿岚/base/back",
+                "payload": {"slots": ["back"]},
+            }
+        )
+    assert len(_sent_images(submit)) == 1
+    assert result.get("file_path") == "characters/views/阿岚/base/back.png"
+    assert (root / result["file_path"]).read_bytes() == data

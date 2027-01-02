@@ -56,6 +56,7 @@ from lib.project.asset_derivatives import (
     derivative_resource_type,
 )
 from lib.project.asset_types import ASSET_SPECS, asset_name_namespace_key
+from lib.project.asset_views import VIEW_RESOURCE_TYPES, AssetViewTarget
 from lib.project.project_migration_failure import assert_project_dir_schema_compatible
 from lib.project.project_schema import project_dir_has_supported_schema
 from lib.script.item_ids import item_id_number
@@ -290,6 +291,8 @@ def _snapshot_owns_resource(
         return True
     obj = record.object
     kind = str(obj.get("kind") or "")
+    if kind in {"asset", "asset_derivative"} and resource_type in VIEW_RESOURCE_TYPES:
+        resource_type, resource_id = AssetViewTarget.from_resource(resource_type, resource_id).primary_resource
     if kind == "asset":
         asset_type = str(obj.get("asset_type") or "")
         name = str(obj.get("name") or "")

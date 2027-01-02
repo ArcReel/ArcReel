@@ -328,7 +328,10 @@ class AssetAndGridPlannerMixin(PlannerBase):
                 continue
             derivative_name = asset_name_comparison_key(raw_name)
             artifact_path = raw_derivative.get(spec.sheet_field)
-            if not derivative_name or not isinstance(artifact_path, str) or not artifact_path:
+            if not derivative_name:
+                continue
+            if not isinstance(artifact_path, str) or not artifact_path:
+                self._plan_views(spec, owner_name, derivative_name, raw_derivative, observation)
                 continue
             key = derivative_artifact_key(spec.asset_type, owner_name, derivative_name)
             uploaded_basis = self._uploaded_sheet_basis(

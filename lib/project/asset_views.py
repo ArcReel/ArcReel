@@ -6,6 +6,7 @@ from typing import Any
 
 from lib.artifacts.manifest_types import ArtifactBasis, ArtifactKey
 from lib.artifacts.visual_artifact_provenance import VisualReference
+from lib.project.asset_derivatives import derivative_resource_type
 from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD, resolve_asset_key, validate_asset_name
 from lib.project.resource_paths import resource_relative_path
 
@@ -31,6 +32,15 @@ class AssetViewTarget:
     @property
     def subject_id(self) -> str:
         return self.owner_key if self.derivative_key is None else f"{self.owner_key}/{self.derivative_key}"
+
+    @property
+    def primary_resource(self) -> tuple[str, str]:
+        resource = (
+            derivative_resource_type(self.asset_type)
+            if self.derivative_key
+            else ASSET_SPECS[self.asset_type].bucket_key
+        )
+        return resource, self.subject_id
 
     @property
     def artifact_key(self) -> ArtifactKey:

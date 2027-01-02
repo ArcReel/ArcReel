@@ -46,7 +46,7 @@ from lib.project.asset_derivatives import (
 )
 from lib.project.asset_rename import named_file_fields
 from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD, normalize_asset_name
-from lib.project.asset_views import VIEW_RESOURCE_TYPES, VIEWS_FIELD, view_targets
+from lib.project.asset_views import VIEW_RESOURCE_TYPES, VIEWS_FIELD, AssetViewTarget
 from lib.project.project_migrations.backups import is_versioned_backup_name
 from lib.project.resource_paths import END_FRAME_RESOURCE_TYPE
 from lib.script.script_models import get_generated_assets
@@ -260,6 +260,12 @@ class ReferenceIndex:
 
     def contains_resource(self, resource_type: str, resource_id: str) -> bool:
         """资源（``lib/project/resource_paths`` 的资源类型 + 资源 ID）是否仍在项目数据中；资产名按 NFC 比对。"""
+        # Slots belong to an existing look even before the first image is written.
+        if resource_type in VIEW_RESOURCE_TYPES:
+            try:
+                resource_type, resource_id = AssetViewTarget.from_resource(resource_type, resource_id).primary_resource
+            except ValueError:
+                return False
         if resource_type in _ASSET_RESOURCE_TYPES:
             resource_id = normalize_asset_name(resource_id)
         return (resource_type, resource_id) in self._resources
@@ -358,7 +364,7 @@ class ReferenceIndex:
                 for field in file_fields:
                     for value in _as_list(asset.get(field)):
                         self._mark(value, FileRole.REFERENCED, owner)
-                self._index_views(asset_type, str(name), None, asset, owner)
+                self._index_views(asset, owner)
                 derivatives = asset.get(DERIVATIVES_FIELD) if spec.supports_derivatives else None
                 for derivative_name, derivative in (
                     (derivatives or {}).items() if isinstance(derivatives, Mapping) else ()
@@ -368,14 +374,13 @@ class ReferenceIndex:
                     )
                     if isinstance(derivative, Mapping):
                         self._mark(derivative.get(spec.sheet_field), FileRole.REFERENCED, owner)
-                        self._index_views(asset_type, str(name), str(derivative_name), derivative, owner)
+                        self._index_views(derivative, owner)
 
-    def _index_views(self, kind: str, name: str, look: str | None, row: Mapping[str, Any], owner: FileOwner) -> None:
+    def _index_views(self, row: Mapping[str, Any], owner: FileOwner) -> None:
         views = row.get(VIEWS_FIELD)
         if isinstance(views, Mapping):
-            for target in view_targets(kind, name, look):
-                self._resources.add((target.resource_type, target.resource_id))
-                self._mark(views.get(target.view_slot), FileRole.REFERENCED, owner)
+            for path in views.values():
+                self._mark(path, FileRole.REFERENCED, owner)
 
     def _index_project_files(self, project: Mapping[str, Any]) -> None:
         self._mark(project.get("style_image"), FileRole.REFERENCED, _PROJECT)
