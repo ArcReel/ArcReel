@@ -255,17 +255,24 @@ class TestArkPollBudget:
 
         clock = ManualClock()
         router.post(_TASKS).respond(200, json={"id": "task-1"})
-        router.get(_TASKS + "/task-1").respond(200, json={"status": "running"})
+
+        def still_running(req: httpx2.Request) -> httpx2.Response:
+            # 模拟轮询期间进程挂起，醒来后仍要轮询并在剩余预算耗尽时停止。
+            clock.now = max(clock.now, 7190)
+            return httpx2.Response(200, request=req, json={"status": "running"})
+
+        poll = router.get(_TASKS + "/task-1").mock(side_effect=still_running)
 
         request = VideoGenerationRequest(
             prompt="p",
             output_path=tmp_path / "out.mp4",
             duration_seconds=30,
             service_tier="flex",
-            poll_timeout_seconds=7200,
+            poll_timeout_seconds=7202,
         )
         with bind_clock(clock), pytest.raises(TimeoutError):
             await ark_backend.generate(request)
+        assert poll.call_count > 1
         assert clock.now == request.poll_timeout_seconds
 
 
