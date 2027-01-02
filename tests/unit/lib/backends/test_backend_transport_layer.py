@@ -7,11 +7,8 @@ SDK（OpenAI、Anthropic、google-genai）与直连 httpx2 的调用通道都一
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-import anthropic
 import httpx2
-import openai
 import pytest
-from google.genai.errors import ClientError
 
 from arcreel_market_core.video_backend_contract import VideoGenerationRequest
 from lib.backends.audio_backends.base import AudioSynthesisRequest
@@ -20,6 +17,7 @@ from lib.backends.audio_backends.dashscope_speech_synthesizer import DashScopeSp
 from lib.backends.audio_backends.gemini import GeminiAudioBackend
 from lib.backends.audio_backends.minimax import MiniMaxAudioBackend
 from lib.backends.audio_backends.openai import OpenAIAudioBackend
+from lib.backends.http_status_errors import provider_http_status_code
 from lib.backends.image_backends.ark import ArkImageBackend
 from lib.backends.image_backends.base import ImageGenerationRequest
 from lib.backends.image_backends.dashscope import (
@@ -201,10 +199,10 @@ async def test_requests_leave_on_the_path_rewritten_by_the_injected_layer(call: 
         rewritten = router.route(host="relay.example", path__startswith="/rewritten/").mock(
             return_value=httpx2.Response(400, json={"error": {"message": "stop here"}})
         )
-        with pytest.raises(
-            (httpx2.HTTPStatusError, openai.BadRequestError, anthropic.BadRequestError, ClientError), match="400"
-        ):
+        # 错误要能被应用识别为上游拒绝，不能只看 SDK 的异常消息里有没有 400。
+        with pytest.raises(Exception, match="400") as rejected:
             await call(layer, tmp_path)
 
+    assert provider_http_status_code(rejected.value) == 400
     assert layer.seen
     assert rewritten.call_count == len(layer.seen) == len(router.calls)
