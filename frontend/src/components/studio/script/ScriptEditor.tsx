@@ -81,7 +81,14 @@ function Manuscript() {
     for (let i = 0; i < cards.length; i++) {
       const c = cards[i];
       if (c.part >= 0 || c.id === active || c.id === jump?.id || c.id === remove?.id) {
-        pinned.push(i);
+        // Keep immediate neighbors of the active/draft card mounted so Tab / Shift+Tab never skips across virtualized gaps.
+        if (c.id === active || c.part >= 0) {
+          if (i > 0) pinned.push(i - 1);
+          pinned.push(i);
+          if (i + 1 < cards.length) pinned.push(i + 1);
+        } else {
+          pinned.push(i);
+        }
       }
     }
     return pinned;
@@ -101,6 +108,10 @@ function Manuscript() {
   });
   useLayoutEffect(() => {
     if (!jump || !manuscriptVisible) return;
+    if (cards.length > 0 && !cards.some(c => c.id === jump.id)) {
+      setJump(undefined);
+      return;
+    }
     const card = Array.from(scroll.current?.querySelectorAll<HTMLElement>("[data-shot-id]") ?? [])
       .find(node => node.dataset.shotId === jump.id);
     if (!card) return;
@@ -109,7 +120,7 @@ function Manuscript() {
     const target = jump.id === "new" ? card.querySelector<HTMLElement>("textarea, [role='combobox'], [role='textbox']") : card;
     target?.focus({ preventScroll: true });
     setJump(undefined);
-  }, [jump, manuscriptVisible, setJump]);
+  }, [jump, manuscriptVisible, cards, setJump]);
   return <div ref={bind} hidden={!manuscriptVisible} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
     <div ref={setListEl} className="sb-manuscript @container">
       {!cards.length && <EmptyScript />}

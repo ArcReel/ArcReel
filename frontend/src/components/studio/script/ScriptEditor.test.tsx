@@ -17,9 +17,11 @@ import { type EpisodeScriptRead, shotFacts } from "../shots/episode-shots";
 import { ScriptContext, useScriptManuscript } from "./useScriptManuscript";
 import { ScriptEditor } from "./ScriptEditor";
 import { ScriptOutlineInspector } from "./ScriptOutlineInspector";
+import { SourcePaperReader } from "./SourcePaperReader";
 import { extensionTier } from "./DialogueOverflowBanner";
 import * as ManuscriptMod from "./manuscript";
 import { linkParagraphs, references } from "./manuscript";
+import { cachedReferences } from "./refCache";
 
 const file = "episode_1.json";
 const context = { openSession: vi.fn(), location: { project: "demo", stage: "script", episode: 1 }, openFocus: vi.fn() } as unknown as StudioContextValue;
@@ -551,4 +553,161 @@ it("virtualizes compare view paragraphs while preserving search jumps and cross-
   // Clicking its ¶ 150 chip jumps to and focuses paragraph #150 in the source pane.
   fireEvent.click(within(card150).getByRole("button", { name: "¶ 150" }));
   expect(document.querySelector('[data-par="149"]')).toHaveFocus();
+});
+
+it("keeps a dirty focused card and its Tab neighbor mounted when scrolled far offscreen", async () => {
+  const submit = vi.spyOn(episodesApi, "editScriptBatch").mockResolvedValue(receipt);
+  const shots = Array.from({ length: 300 }, (_, i) =>
+    shotFacts({ ...makeNarrationSegment({
+      segment_id: `E1S${String(i + 1).padStart(3, "0")}`,
+      novel_text: `镜 ${i + 1}`,
+    }) }, "segments"),
+  );
+  render(
+    <StudioContext.Provider value={context}>
+      <StudioAgentContext.Provider value={agent}>
+        <Stage read={{ kind: "segments", status: "ready", file, revision: 3, shots }} />
+      </StudioAgentContext.Provider>
+    </StudioContext.Provider>,
+  );
+
+  const card1Textarea = document.querySelector('[data-shot-id="E1S001"] textarea') as HTMLTextAreaElement;
+  fireEvent.focus(card1Textarea);
+  fireEvent.change(card1Textarea, { target: { value: "未保存的长旁白" } });
+
+  // Simulate scrolling midway (~card #180) far away from card #1.
+  const scroller = document.querySelector(".sb-manuscript")!.parentElement as HTMLDivElement;
+  Object.defineProperty(scroller, "clientHeight", { value: 900, configurable: true });
+  scroller.scrollTop = 40000;
+  await act(async () => {
+    fireEvent.scroll(scroller);
+    await new Promise((r) => window.requestAnimationFrame(() => r(undefined)));
+  });
+
+  // Viewport window moved to mid-list, total DOM stayed virtualized, yet dirty E1S001 + neighbor E1S002 remain mounted.
+  expect(document.querySelectorAll("[data-shot-id]").length).toBeLessThan(40);
+  expect(document.querySelector('[data-shot-id="E1S182"]')).toBeTruthy();
+  expect(document.querySelector('[data-shot-id="E1S001"] textarea')).toHaveValue("未保存的长旁白");
+  expect(document.querySelector('[data-shot-id="E1S002"]')).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(submit).toHaveBeenCalledWith("demo", expect.objectContaining({
+    operations: [{ op: "update", id: "E1S001", fields: { novel_text: "未保存的长旁白" } }],
+  })));
+});
+
+it("jumps cleanly from card #1 to card #300 and back across virtualized boundaries", () => {
+  const shots = Array.from({ length: 300 }, (_, i) =>
+    shotFacts({ ...makeNarrationSegment({
+      segment_id: `E1S${String(i + 1).padStart(3, "0")}`,
+      novel_text: `镜 ${i + 1}`,
+    }) }, "segments"),
+  );
+  render(
+    <StudioContext.Provider value={context}>
+      <StudioAgentContext.Provider value={agent}>
+        <Stage read={{ kind: "segments", status: "ready", file, revision: 3, shots }} />
+      </StudioAgentContext.Provider>
+    </StudioContext.Provider>,
+  );
+
+  // Jump to the far end (card #300): both E1S300 and its Shift+Tab neighbor E1S299 mount and E1S300 gets focus.
+  fireEvent.click(screen.getByRole("button", { name: "E1S300 · 8s" }));
+  const card300 = screen.getByRole("article", { name: "E1S300" });
+  expect(card300).toHaveFocus();
+  expect(document.querySelector('[data-shot-id="E1S299"]')).toBeTruthy();
+
+  // Jump back to card #1.
+  fireEvent.click(screen.getByRole("button", { name: "E1S001 · 8s" }));
+  expect(screen.getByRole("article", { name: "E1S001" })).toHaveFocus();
+});
+
+it("invalidates cachedReferences when lookup changes on the same shot reference without thrashing", () => {
+  const refSpy = vi.spyOn(ManuscriptMod, "references");
+  const shot = { text: "@[林晚舟] 在车站等 @[阿青]" };
+  const lookupA = { 林晚舟: "character" as const };
+  const lookupB = { 林晚舟: "character" as const, 阿青: "character" as const };
+
+  expect(cachedReferences(shot, "video_units", lookupA)).toEqual([{ type: "character", name: "林晚舟" }]);
+  expect(cachedReferences(shot, "video_units", lookupB)).toEqual([
+    { type: "character", name: "林晚舟" },
+    { type: "character", name: "阿青" },
+  ]);
+  expect(refSpy).toHaveBeenCalledTimes(2);
+
+  // Repeating either lookup hits its own cache slot with zero recomputation.
+  expect(cachedReferences(shot, "video_units", lookupA)).toEqual([{ type: "character", name: "林晚舟" }]);
+  expect(cachedReferences(shot, "video_units", lookupB)).toEqual([
+    { type: "character", name: "林晚舟" },
+    { type: "character", name: "阿青" },
+  ]);
+  expect(refSpy).toHaveBeenCalledTimes(2);
+});
+
+it("handles empty, single-card, and large-list transitions cleanly and falls back when ResizeObserver is unavailable", () => {
+  const makeShots = (n: number) =>
+    Array.from({ length: n }, (_, i) =>
+      shotFacts({ ...makeNarrationSegment({ segment_id: `E1S${String(i + 1).padStart(3, "0")}` }) }, "segments"),
+    );
+  const wrap = (n: number) => (
+    <StudioContext.Provider value={context}>
+      <StudioAgentContext.Provider value={agent}>
+        <Stage read={{ kind: "segments", status: "ready", file, revision: 3, shots: makeShots(n) }} />
+      </StudioAgentContext.Provider>
+    </StudioContext.Provider>
+  );
+
+  const { rerender, unmount } = render(wrap(0));
+  expect(document.querySelectorAll("[data-shot-id]")).toHaveLength(0);
+
+  rerender(wrap(1));
+  expect(screen.getByRole("article", { name: "E1S001" })).toBeVisible();
+
+  rerender(wrap(50));
+  const virtualCount = document.querySelectorAll("[data-shot-id]").length;
+  expect(virtualCount).toBeGreaterThan(0);
+  expect(virtualCount).toBeLessThan(30);
+
+  rerender(wrap(1));
+  expect(document.querySelectorAll("[data-shot-id]")).toHaveLength(1);
+  expect(screen.getByRole("article", { name: "E1S001" })).toBeVisible();
+
+  rerender(wrap(0));
+  expect(document.querySelectorAll("[data-shot-id]")).toHaveLength(0);
+  unmount();
+
+  // SourcePaperReader + useVirtualList must also work cleanly when ResizeObserver is absent.
+  const originalResizeObserver = globalThis.ResizeObserver;
+  vi.stubGlobal("ResizeObserver", undefined);
+  try {
+    const paragraphs = Array.from({ length: 80 }, (_, i) => ({
+      offset: i * 10,
+      text: `第${i + 1}段文本。`,
+      shots: [] as string[],
+    }));
+    const fullText = paragraphs.map((p) => p.text).join("\n");
+    render(<SourcePaperReader text={fullText} paragraphs={paragraphs} cutEnd={5} />);
+    const renderedParagraphs = document.querySelectorAll("[data-par]").length;
+    expect(renderedParagraphs).toBeGreaterThan(0);
+    expect(renderedParagraphs).toBeLessThan(50);
+  } finally {
+    vi.stubGlobal("ResizeObserver", originalResizeObserver);
+  }
+});
+
+it("commits rapid edits followed immediately by compare-view switch and save without stale outline targets", async () => {
+  vi.spyOn(episodesApi, "getEpisodeSource").mockResolvedValue({ text: "第一段原文。", source_kind: "novel", revision: "r1" });
+  const submit = vi.spyOn(episodesApi, "editScriptBatch").mockResolvedValue(receipt);
+  open();
+
+  const card1 = within(screen.getByRole("article", { name: "E1S01" }));
+  fireEvent.change(card1.getByRole("spinbutton"), { target: { value: "12" } });
+  fireEvent.change(card1.getByRole("textbox", { name: "旁白原文" }), { target: { value: "快改后的旁白" } });
+  fireEvent.click(screen.getByRole("button", { name: "对照" }));
+  expect(screen.getByRole("button", { name: "E1S01 · 12s" })).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(submit).toHaveBeenCalledWith("demo", expect.objectContaining({
+    operations: [{ op: "update", id: "E1S01", fields: { duration_seconds: 12, novel_text: "快改后的旁白" } }],
+  })));
 });

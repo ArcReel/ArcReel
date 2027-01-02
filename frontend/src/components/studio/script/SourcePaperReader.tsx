@@ -43,6 +43,7 @@ function CutMarker({ position, query }: { position: number; query: string }) {
         marker.style.height = `${rect.height}px`;
       };
       place();
+      if (typeof ResizeObserver === "undefined") return;
       const observer = new ResizeObserver(place);
       observer.observe(paragraph);
       return () => observer.disconnect();
@@ -65,9 +66,9 @@ function findCutParagraph(paragraphs: Paragraph[], cutEnd: number | undefined): 
   return -1;
 }
 
-export const SourcePaperReader = memo(function SourcePaperReader({ text, paragraphs, onSelect, focusShot, passage, tools, searchTarget, cutEnd }: {
+export const SourcePaperReader = memo(function SourcePaperReader({ text, paragraphs, onSelect, focusShot, passage, tools, searchTarget, cutEnd, visible = true }: {
   text: string; paragraphs: Paragraph[]; onSelect?: (selection: string, end: number) => void;
-  searchTarget?: HTMLElement | null; cutEnd?: number;
+  searchTarget?: HTMLElement | null; cutEnd?: number; visible?: boolean;
   tools?: ReactNode; focusShot?: (id: string) => void; passage?: { index: number };
 }) {
   const { t } = useTranslation("dashboard");
@@ -127,6 +128,7 @@ export const SourcePaperReader = memo(function SourcePaperReader({ text, paragra
     includeMargin: true,
     listElement: rootEl,
     pinnedIndices,
+    visible,
   });
 
   useEffect(() => {

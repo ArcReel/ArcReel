@@ -4,18 +4,22 @@ import { references } from "./manuscript";
 
 type RefList = ReturnType<typeof references>;
 
-interface CacheEntry {
-  kind: Kind;
-  lookup: MentionLookup;
-  refs: RefList;
-}
-
-const cache = new WeakMap<Shot, CacheEntry>();
+const cacheByLookup = new WeakMap<MentionLookup, WeakMap<Shot, Map<Kind, RefList>>>();
 
 export function cachedReferences(shot: Shot, kind: Kind, lookup: MentionLookup): RefList {
-  const hit = cache.get(shot);
-  if (hit && hit.kind === kind && hit.lookup === lookup) return hit.refs;
+  let byShot = cacheByLookup.get(lookup);
+  if (!byShot) {
+    byShot = new WeakMap();
+    cacheByLookup.set(lookup, byShot);
+  }
+  let byKind = byShot.get(shot);
+  if (!byKind) {
+    byKind = new Map();
+    byShot.set(shot, byKind);
+  }
+  const hit = byKind.get(kind);
+  if (hit) return hit;
   const refs = references(shot, kind, lookup);
-  cache.set(shot, { kind, lookup, refs });
+  byKind.set(kind, refs);
   return refs;
 }

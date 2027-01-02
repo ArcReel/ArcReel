@@ -34,6 +34,8 @@ function computeListOffsetTop(scrollEl: HTMLElement, listEl: HTMLElement | null)
   if (!listEl) return 0;
   const scrollRect = scrollEl.getBoundingClientRect();
   const listRect = listEl.getBoundingClientRect();
+  // In non-layout environments (e.g., jsdom) rects are zeroed and do not reflect scrollTop.
+  if (scrollRect.height === 0 && listRect.height === 0) return 0;
   const paddingTop = parseFloat(window.getComputedStyle(listEl).paddingTop) || 0;
   return Math.max(0, listRect.top - scrollRect.top + scrollEl.scrollTop + paddingTop);
 }
@@ -94,16 +96,18 @@ export function useVirtualList({
       measuredHeightsRef.current.set(key, total);
       pendingHeightsRef.current.set(key, total);
 
-      // Keep visible items stationary when an item above the viewport changes measured height.
+      // Keep visible items stationary when an offscreen item above the viewport changes measured height.
+      // Never shift scrollTop while the user is actively focused inside this item.
       const scrollEl = scrollElRef.current;
-      if (scrollEl && scrollEl.scrollTop > 0) {
+      const activeEl = document.activeElement;
+      if (scrollEl && scrollEl.scrollTop > 0 && (!activeEl || !el.contains(activeEl))) {
         const idx = keyToIndexRef.current.get(key);
         const offsets = lastOffsetsRef.current;
         if (idx !== undefined && idx < offsets.length - 1) {
           const itemTop = offsets[idx];
           const relTop = Math.max(0, scrollEl.scrollTop - listOffsetTopRef.current);
           if (itemTop + oldHeight <= relTop) {
-            scrollEl.scrollTop += total - oldHeight;
+            scrollEl.scrollTop = Math.max(0, scrollEl.scrollTop + (total - oldHeight));
           }
         }
       }
@@ -118,7 +122,11 @@ export function useVirtualList({
   }, [recordHeight]);
 
   useEffect(() => {
-    if (!virtualized || typeof ResizeObserver === "undefined") return;
+    const pendingHeights = pendingHeightsRef.current;
+    if (!virtualized || typeof ResizeObserver === "undefined") {
+      pendingHeights.clear();
+      return;
+    }
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const el = entry.target as HTMLElement;
@@ -134,6 +142,7 @@ export function useVirtualList({
     return () => {
       observer.disconnect();
       observerRef.current = null;
+      pendingHeights.clear();
       if (measureRafRef.current) {
         window.cancelAnimationFrame(measureRafRef.current);
         measureRafRef.current = 0;
@@ -144,6 +153,7 @@ export function useVirtualList({
   useLayoutEffect(() => {
     if (!virtualized) {
       scrollElRef.current = null;
+      listOffsetTopRef.current = 0;
       return;
     }
     const target = scrollElement ?? findScrollParent(listElement);
@@ -151,11 +161,11 @@ export function useVirtualList({
     if (!target) return;
 
     let raf = 0;
-    const sync = () => {
+    const sync = (measureOffset: boolean) => {
       raf = 0;
       const nextTop = target.scrollTop;
       const nextHeight = target.clientHeight;
-      const nextOffset = computeListOffsetTop(target, listElement);
+      const nextOffset = measureOffset ? computeListOffsetTop(target, listElement) : listOffsetTopRef.current;
       listOffsetTopRef.current = nextOffset;
       setViewport((prev) =>
         Math.abs(prev.scrollTop - nextTop) < 1 &&
@@ -166,19 +176,25 @@ export function useVirtualList({
       );
     };
     const onScroll = () => {
-      if (!raf) raf = window.requestAnimationFrame(sync);
+      if (!raf) raf = window.requestAnimationFrame(() => sync(false));
+    };
+    const onResize = () => {
+      if (!raf) raf = window.requestAnimationFrame(() => sync(true));
     };
 
-    sync();
+    sync(true);
     target.addEventListener("scroll", onScroll, { passive: true });
     let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
-      resizeObserver = new ResizeObserver(sync);
+      resizeObserver = new ResizeObserver(onResize);
       resizeObserver.observe(target);
+    } else {
+      window.addEventListener("resize", onResize);
     }
     return () => {
       target.removeEventListener("scroll", onScroll);
-      resizeObserver?.disconnect();
+      if (resizeObserver) resizeObserver.disconnect();
+      else window.removeEventListener("resize", onResize);
       if (raf) window.cancelAnimationFrame(raf);
     };
   }, [virtualized, scrollElement, listElement, visible]);
@@ -223,8 +239,27 @@ export function useVirtualList({
     if (layout) {
       lastOffsetsRef.current = layout.offsets;
       keyToIndexRef.current = layout.keyToIndex;
+      // Prune stale cached callbacks/heights when the underlying list keys churn (e.g., source cuts).
+      const maxEntries = Math.max(64, count * 2);
+      if (refCallbacksRef.current.size > maxEntries) {
+        for (const key of refCallbacksRef.current.keys()) {
+          if (!layout.keyToIndex.has(key) && !keyToElementRef.current.has(key)) {
+            refCallbacksRef.current.delete(key);
+          }
+        }
+      }
+      if (measuredHeightsRef.current.size > maxEntries) {
+        for (const key of measuredHeightsRef.current.keys()) {
+          if (!layout.keyToIndex.has(key)) measuredHeightsRef.current.delete(key);
+        }
+      }
+    } else if (count === 0) {
+      lastOffsetsRef.current = new Float64Array(0);
+      keyToIndexRef.current = new Map();
+      refCallbacksRef.current.clear();
+      measuredHeightsRef.current.clear();
     }
-  }, [layout]);
+  }, [layout, count]);
 
   if (count === 0) {
     return { segments: [] as VirtualSegment[], getItemRef, virtualized: false };

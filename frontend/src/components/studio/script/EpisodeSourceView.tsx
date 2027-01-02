@@ -20,7 +20,7 @@ const AGENT_PASSAGE_LIMIT = 500;
 export default function EpisodeSourceView() {
   const { t } = useTranslation("dashboard");
   const { location, go } = useStudio();
-  const { meta, episode, items, at, begin, author, askAgent, canEdit, draft, paragraphs, focusShot, passage } = useScript();
+  const { meta, episode, items, at, begin, author, askAgent, canEdit, draft, paragraphs, focusShot, passage, source } = useScript();
   const { base, latest, setBase, setLatest, text, setText, sourceKind, setKind, selection, selectionEnd, select,
     patch, setPatch, busy, message, setMessage, stale, dirty, textChanged, kindChanged, editingText,
     conflictingText, save, load, preview } = useEpisodeSource();
@@ -123,7 +123,7 @@ export default function EpisodeSourceView() {
               const el = event.currentTarget;
               select(el.value.slice(el.selectionStart, el.selectionEnd));
             }} /> : <SourcePaperReader text={text} paragraphs={paragraphs} focusShot={focusShot} passage={passage}
-              onSelect={select} tools={readerTools} />}
+              onSelect={select} tools={readerTools} visible={source} />}
           {patch ? <div className="glass-surface sticky bottom-2 mt-auto grid gap-2 rounded-xl p-3 text-sm">
             <label className="max-h-40 overflow-auto wrap-anywhere">
               {t("source_replace")} · {patch.old_text}
