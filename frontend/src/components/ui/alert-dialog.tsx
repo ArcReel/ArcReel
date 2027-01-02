@@ -56,7 +56,13 @@ function AlertDialogContent({
       <AlertDialogPrimitive.Popup
         ref={popupRef}
         data-slot="alert-dialog-content"
-        style={chromeStyle ? { ...chromeStyle, ...style } : style}
+        style={
+          chromeStyle
+            ? typeof style === "function"
+              ? (state) => ({ ...chromeStyle, ...style(state) })
+              : { ...chromeStyle, ...style }
+            : style
+        }
         data-size={size}
         initialFocus={
           initialFocus ??

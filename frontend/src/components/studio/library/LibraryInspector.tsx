@@ -189,7 +189,6 @@ export function LibraryInspector({
             </div>
           )}
           {isCharacter && audioUrl && (
-            // eslint-disable-next-line jsx-a11y/media-has-caption -- 参考音频是音色样本，没有字幕源
             <audio controls preload="none" src={audioUrl} aria-label={t("reference_audio")} className="w-full" />
           )}
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-xs text-muted-foreground">

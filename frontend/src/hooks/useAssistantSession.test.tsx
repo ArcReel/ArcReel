@@ -99,7 +99,7 @@ describe("useAssistantSession", () => {
       }
       await act(async () => fireEvent.keyDown(input, { key: "Enter" }));
       const options = request.mock.calls.find(([path]) => path === "/projects/demo/assistant/sessions/send")?.[1];
-      const body = JSON.parse(String(options?.body));
+      const body = JSON.parse(options?.body as string);
       expect(body.content).toBe("🎬 check /org:pack/demo first\nsecond");
       expect(body.skill_refs).toEqual(deleted ? undefined : [{ skill_id: "user", start: 9, end: 23 }]);
     });
@@ -153,7 +153,7 @@ describe("useAssistantSession", () => {
         await result.current.sendMessage("请切分", undefined, undefined, undefined, "切分剩余原文");
       });
       const options = request.mock.calls.find(([path]) => path === "/projects/demo/assistant/sessions/send")?.[1];
-      expect(JSON.parse(String(options?.body))).toMatchObject({ content: "请切分", title: "切分剩余原文" });
+      expect(JSON.parse(options?.body as string)).toMatchObject({ content: "请切分", title: "切分剩余原文" });
       expect(useAssistantStore.getState().sessions[0]).toMatchObject({ id: "new-id", title: "切分剩余原文" });
     });
 
@@ -429,7 +429,7 @@ describe("useAssistantSession", () => {
           disabled={false} running={false} sending={false} placeholder=""
           onSend={(text, images) => result.current.sendMessage(text, images, draftKey)}
           onQueueAction={result.current.updateQueuedMessage}
-          onInterrupt={result.current.interrupt}
+          onInterrupt={() => { void result.current.interrupt(); }}
           onSwitchConfig={result.current.updateSessionConfig}
         />
       );

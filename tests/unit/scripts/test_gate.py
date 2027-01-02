@@ -361,11 +361,12 @@ def test_zero_hits_upgrade_and_assertion_failures_stop(code, expected, full, tmp
 def test_frontend_source_and_changed_test_both_run_at_limited_concurrency(commands):
     paths = ["frontend/src/theme.ts", "frontend/src/api.test.ts"]
     assert gate.run_domains(["frontend"], paths, set()) == 0
-    assert set(commands[:2]) == {
+    assert set(commands[:4]) == {
         ("pnpm", "typecheck"),
-        ("pnpm", "exec", "eslint", "src/theme.ts", "src/api.test.ts"),
+        ("pnpm", "lint"),
+        ("pnpm", "knip"),
+        ("pnpm", "lint:deps"),
     }
-    assert ("pnpm", "check:static") not in commands
     assert any(
         argv[:7] == ("pnpm", "exec", "vitest", "related", "--run", "--maxWorkers=3", "src/theme.ts")
         for argv in commands
@@ -485,7 +486,7 @@ def test_frontend_static_checks_finish_before_backend_lock(tmp_path, monkeypatch
     lock = tmp_path / "machine.lock"
     domains = ["backend", "frontend", "e2e-live"]
     paths = ["server/app.py", "frontend/src/theme.ts"]
-    last_check = ("pnpm", "check:static") if full else ("pnpm", "exec", "eslint", "src/theme.ts")
+    last_check = ("pnpm", "lint")
     calls = []
     scans = threading.Barrier(2, timeout=5)
 
@@ -552,11 +553,13 @@ def test_only_live_specs_keep_static_checks_and_targeted_playwright_without_vite
         (tmp_path / "frontend" / spec).touch()
     paths = ["docs/guide.md", *(f"frontend/{spec}" for spec in specs)]
     assert gate.run_domains(select_domains(paths), paths, set(), root=tmp_path) == 0
-    assert set(commands[:2]) == {
+    assert set(commands[:4]) == {
         ("pnpm", "typecheck"),
-        ("pnpm", "exec", "eslint", *specs),
+        ("pnpm", "lint"),
+        ("pnpm", "knip"),
+        ("pnpm", "lint:deps"),
     }
-    assert commands[2:] == [
+    assert commands[4:] == [
         ("pnpm", "exec", "vite", "build"),
         ("env", "E2E_PREBUILT=1", "pnpm", "e2e:live", *specs),
     ]
@@ -647,12 +650,18 @@ def test_backend_shared_or_deleted_files_keep_full_typecheck(extra, commands):
 )
 def test_frontend_config_or_deleted_files_keep_static_checks(extra, commands):
     assert gate.run_domains(["frontend"], ["frontend/src/theme.ts", extra], set()) == 0
-    assert ("pnpm", "check:static") in commands
+    assert {("pnpm", "typecheck"), ("pnpm", "lint"), ("pnpm", "knip"), ("pnpm", "lint:deps")} <= set(commands)
 
 
 def test_frontend_complete_keeps_static_checks(commands):
     assert gate.run_domains(["frontend"], ["frontend/src/theme.ts"], {"frontend"}) == 0
-    assert commands == [("pnpm", "check:static"), ("pnpm", "test")]
+    assert set(commands[:4]) == {
+        ("pnpm", "typecheck"),
+        ("pnpm", "lint"),
+        ("pnpm", "knip"),
+        ("pnpm", "lint:deps"),
+    }
+    assert commands[4:] == [("pnpm", "test")]
 
 
 def test_skills_markdown_disables_testmon_seed_publish(tmp_path: Path) -> None:

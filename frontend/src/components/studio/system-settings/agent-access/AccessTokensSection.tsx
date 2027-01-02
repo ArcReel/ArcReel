@@ -35,6 +35,7 @@ export function useAccessTokens(onSecret: (id: number, key?: string) => void, on
   const [tokens, setTokens] = useState<ApiKeyInfo[]>([]);
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
   const [createOpen, setCreateOpen] = useState(false);
+  const [now, setNow] = useState(() => new Date());
 
   const loadController = useRef<AbortController | null>(null);
   const fetchTokens = useCallback(async () => {
@@ -47,6 +48,7 @@ export function useAccessTokens(onSecret: (id: number, key?: string) => void, on
       if (controller.signal.aborted) return;
       // 创建可能先于初次列表请求完成。按 ID 合并，保留刚签发的令牌。
       setTokens((created) => [...created.filter((item) => !listed.some((token) => token.id === item.id)), ...listed]);
+      setNow(new Date());
       setLoad({ status: "ready" });
     } catch (err) {
       if (controller.signal.aborted) return;
@@ -60,13 +62,13 @@ export function useAccessTokens(onSecret: (id: number, key?: string) => void, on
     return () => loadController.current?.abort();
   }, [fetchTokens]);
 
-  const now = new Date();
   return {
-    tokens, load, fetchTokens, createOpen, setCreateOpen,
+    tokens, load, now, fetchTokens, createOpen, setCreateOpen,
     active: tokens.filter((token) => !isExpired(token.expires_at, now)).length,
     openCreate: () => setCreateOpen(true),
     onCreated: (token: ApiKeyInfo, key?: string) => {
       onSecret(token.id, key);
+      setNow(new Date());
       setTokens((prev) => [token, ...prev.filter((item) => item.id !== token.id)]);
     },
     onRevoked: (id: number) => {
@@ -78,7 +80,7 @@ export function useAccessTokens(onSecret: (id: number, key?: string) => void, on
 
 export function AccessTokensSection({ access }: { access: ReturnType<typeof useAccessTokens> }) {
   const { t } = useTranslation(["dashboard", "common"]);
-  const { tokens, load, fetchTokens, createOpen, setCreateOpen, openCreate, onCreated, onRevoked } = access;
+  const { tokens, load, now, fetchTokens, createOpen, setCreateOpen, openCreate, onCreated, onRevoked } = access;
   const [revoking, setRevoking] = useState<ApiKeyInfo | null>(null);
 
   return (
@@ -117,7 +119,7 @@ export function AccessTokensSection({ access }: { access: ReturnType<typeof useA
           </div>
         </div>
       ) : (
-        <TokenTable tokens={tokens} onRevoke={setRevoking} />
+        <TokenTable tokens={tokens} now={now} onRevoke={setRevoking} />
       )}
 
       <CreateAccessTokenDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={onCreated} />
@@ -126,9 +128,8 @@ export function AccessTokensSection({ access }: { access: ReturnType<typeof useA
   );
 }
 
-function TokenTable({ tokens, onRevoke }: { tokens: ApiKeyInfo[]; onRevoke: (token: ApiKeyInfo) => void }) {
+function TokenTable({ tokens, now, onRevoke }: { tokens: ApiKeyInfo[]; now: Date; onRevoke: (token: ApiKeyInfo) => void }) {
   const { t, i18n } = useTranslation("dashboard");
-  const now = new Date();
   return (
     <div className="surface-raised ring-1 ring-border/60 px-2">
       <Table aria-label={t("access_token_list")} className="table-fixed">

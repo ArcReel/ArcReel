@@ -217,18 +217,24 @@ it("斜杠连续开合时只保留当前形变，收起时焦点立即回到新�
   const lenses = () => document.querySelectorAll("[data-agent-morph-lens]");
   toggle();
   expect(lenses()).toHaveLength(1);
-  act(() => vi.advanceTimersByTime(120));
+  act(() => {
+    vi.advanceTimersByTime(120);
+  });
   expect(screen.getByTestId("studio-shell")).toHaveAttribute("data-sidebar", "rail");
   toggle();
   expect(screen.getByTestId("studio-session-new")).toHaveFocus();
   expect(screen.queryByTestId("studio-agent")).not.toBeInTheDocument();
   expect(lenses()).toHaveLength(1);
-  act(() => vi.advanceTimersByTime(90));
+  act(() => {
+    vi.advanceTimersByTime(90);
+  });
   const inner = screen.getByTestId("studio-sidebar").querySelector("[data-sidebar-inner]");
   expect(inner).toHaveStyle({ opacity: "0" });
   toggle();
   expect(inner).not.toHaveStyle({ opacity: "0" });
-  act(() => vi.advanceTimersByTime(400));
+  act(() => {
+    vi.advanceTimersByTime(400);
+  });
   expect(screen.getByTestId("studio-agent")).toBeVisible();
   expect(lenses()).toHaveLength(0);
   expect(document.querySelector("aside[inert]")).toBeNull();

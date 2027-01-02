@@ -104,10 +104,8 @@ export function MaterialDarkroomModal({
       {item.media_type === "image" ? (
         <Zoomable src={url} previewSrc={previewSrc} view={zoom} onView={setZoom} />
       ) : item.media_type === "video" ? (
-        // eslint-disable-next-line jsx-a11y/media-has-caption -- 原始素材没有附带的字幕轨
         <video className="size-full object-contain" controls src={url} />
       ) : (
-        // eslint-disable-next-line jsx-a11y/media-has-caption -- 原始音频没有附带的字幕轨
         <audio className="max-md:max-w-full" controls src={url} />
       )}
     </div>

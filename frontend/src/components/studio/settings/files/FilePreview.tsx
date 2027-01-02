@@ -74,9 +74,7 @@ export function FilePreview({ projectName, entry }: { projectName: string; entry
   }
   if (kind === "image") return <img src={state.url} alt={label} className="max-h-120 max-w-full rounded-md border border-border object-contain" />;
   if (kind === "video") {
-    // eslint-disable-next-line jsx-a11y/media-has-caption -- 项目里的生成视频没有字幕轨，预览只用于确认内容
     return <video src={state.url} controls aria-label={label} className="max-h-120 max-w-full rounded-md border border-border" />;
   }
-  // eslint-disable-next-line jsx-a11y/media-has-caption -- 同上：音频预览没有字幕轨
   return <audio src={state.url} controls aria-label={label} className="w-full" />;
 }

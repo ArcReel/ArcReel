@@ -115,6 +115,7 @@ function UploadPanel({ projectName, resourceType, resourceId }: Omit<ProviderAss
   );
 
   useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- 挂载或资源切换时点亮加载态并拉取上传关联面板
     void fetchPanel(true);
     return () => controllerRef.current?.abort();
   }, [fetchPanel]);

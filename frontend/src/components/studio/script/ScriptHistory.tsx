@@ -76,8 +76,9 @@ function ChangedFields({ before, after, kind }: { before: Shot; after: Shot; kin
 }
 
 function RevisionTime({ stamp }: { stamp: string }) {
+  const [todayDateString] = useState(() => new Date().toDateString());
   const date = parseIsoTimestamp(stamp);
-  const today = date.toDateString() === new Date().toDateString();
+  const today = date.toDateString() === todayDateString;
   return (
     <time className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums" dateTime={stamp} title={date.toLocaleString()}>
       {today ? formatClockTime(stamp) : formatShortDateTime(stamp)}

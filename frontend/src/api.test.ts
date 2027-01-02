@@ -302,7 +302,7 @@ describe("API", () => {
       await API.forceDisconnectObjectStorage(17, ["holder:item:path:digest"]);
 
       const requests = fetchMock.mock.calls.map(([url, init]) => ({
-        url, method: init?.method, body: init?.body && JSON.parse(String(init.body)),
+        url, method: init?.method, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
       }));
       expect(requests).toEqual([
         { url: root, method: "PUT", body: create },
@@ -675,7 +675,9 @@ describe("API", () => {
 
         const options = fetchMock.mock.calls[1][1] as RequestInit;
         const form = options.body as FormData;
-        expect(JSON.parse(String(form.get("payload")))).toEqual(payload);
+        const payloadField = form.get("payload");
+        expect(typeof payloadField).toBe("string");
+        expect(JSON.parse(payloadField as string)).toEqual(payload);
         expect(form.getAll("start_image")).toEqual([start]);
         expect(form.getAll("end_image")).toEqual([end]);
         expect(form.getAll("reference_images")).toEqual([ref1, ref2]);

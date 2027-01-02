@@ -90,7 +90,13 @@ DOMAINS: dict[str, tuple[Step, ...]] = {
         Step((*UV, "--project", ".github/hooks", "--locked", "pre-commit", "run", "--all-files", "actionlint")),
         Step((*UV, "--project", ".github/hooks", "--locked", "pre-commit", "run", "--all-files", "zizmor")),
     ),
-    "frontend": (Step(("pnpm", "check:static"), FRONT), FRONTEND_SUITE),
+    "frontend": (
+        Step(("pnpm", "typecheck"), FRONT),
+        Step(("pnpm", "lint"), FRONT),
+        Step(("pnpm", "knip"), FRONT),
+        Step(("pnpm", "lint:deps"), FRONT),
+        FRONTEND_SUITE,
+    ),
     "desktop": (Step(("pnpm", "typecheck"), ROOT / "desktop"), Step(("pnpm", "test"), ROOT / "desktop")),
     "website": (Step(("pnpm", "check"), ROOT / "website"),),
     "e2e-live": (
@@ -590,24 +596,13 @@ def _run_quick_tests(
 
 def _quick_static_steps(name: str, paths: list[str], root: Path) -> tuple[Step, ...]:
     steps = tuple(step for step in DOMAINS[name] if not step.heavy)
+    if name != "backend":
+        return steps
     changed = [p for p in paths if name in select_domains([p])]
-    if not changed:
+    if not changed or not all(_is_backend_seed_safe_path(p, root) for p in changed):
         return steps
-    if name == "backend":
-        if not all(_is_backend_seed_safe_path(p, root) for p in changed):
-            return steps
-        scoped = Step((*BACKEND_TYPECHECK.argv, *changed))
-        return tuple(scoped if step == BACKEND_TYPECHECK else step for step in steps)
-    if not all(
-        _matches(p, FRONTEND_LINT) and not _matches(p, FRONTEND_SHARED) and (root / p).is_file() for p in changed
-    ):
-        return steps
-    # 依赖图与未使用导出由完整闸门和 CI 统一检查。
-    files = (p.removeprefix("frontend/") for p in changed)
-    return (
-        Step(("pnpm", "typecheck"), FRONT),
-        Step(("pnpm", "exec", "eslint", *files), FRONT),
-    )
+    scoped = Step((*BACKEND_TYPECHECK.argv, *changed))
+    return tuple(scoped if step == BACKEND_TYPECHECK else step for step in steps)
 
 
 def _website_doc_subdirs(path: str) -> tuple[str, ...]:
