@@ -7,6 +7,7 @@
 """
 
 import asyncio
+import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,7 +49,7 @@ from lib.jianying_draft.basis import (
     jianying_draft_key,
 )
 from lib.jianying_draft.errors import JianyingDraftError
-from lib.jianying_draft.placement import DraftPlacement, UnitMaterialUnavailableError, place_timeline
+from lib.jianying_draft.placement import DraftPlacement, PlacedClip, UnitMaterialUnavailableError, place_timeline
 from lib.jianying_draft.results import JianyingDraftCheck, JianyingDraftRender, JianyingDraftStatus
 from lib.project.project_manager import ProjectManager
 from lib.speech.narration_config import project_narration_delivery
@@ -62,6 +63,10 @@ _COVER_WINDOW_US = 100_000
 """封面取入点后这段时间内的最后一帧，足够覆盖低帧率素材的一帧。"""
 
 _WINDOWS_UNSAFE_NAME_CHARACTERS = str.maketrans(dict.fromkeys('<>:"/\\|?*', "_"))
+
+
+def _hold_frame_concurrency() -> int:
+    return max(1, min(os.cpu_count() or 2, 4))
 
 
 def _applicable_issues(issues: tuple[TimelineIssue, ...], narration: DraftNarration) -> tuple[TimelineIssue, ...]:
@@ -113,20 +118,37 @@ class JianyingDraftJob:
         """把剪映草稿产物写到 ``output``；定格静帧、草稿目录与素材暂存都放在 ``workspace`` 下。"""
         hold_frames: dict[str, Path] = {}
         held_clips = [clip for clip in self.placement.clips if clip.hold_us > 0 and not clip.is_image]
-        videos = await asyncio.to_thread(
-            lambda: [safe_join(self.project_dir, clip.video_path, require_file=True) for clip in held_clips]
-        )
-        for clip, video in zip(held_clips, videos, strict=True):
-            frame = await extract_video_frame_before(
-                video, workspace / f"{clip.clip_id}.png", microseconds_to_seconds(clip.source_out_us)
+        if held_clips:
+            videos = await asyncio.to_thread(
+                lambda: [safe_join(self.project_dir, clip.video_path, require_file=True) for clip in held_clips]
             )
-            if frame is None:
-                raise JianyingDraftError(
-                    "jianying_draft_hold_frame_unavailable",
-                    f"无法取出剪辑片段 {clip.clip_id} 的出点帧，定格延长写不进剪映草稿",
-                    clip_id=clip.clip_id,
-                )
-            hold_frames[clip.clip_id] = frame
+            semaphore = asyncio.Semaphore(_hold_frame_concurrency())
+
+            async def _extract_hold(clip: PlacedClip, video: Path) -> tuple[str, Path]:
+                async with semaphore:
+                    frame = await extract_video_frame_before(
+                        video, workspace / f"{clip.clip_id}.png", microseconds_to_seconds(clip.source_out_us)
+                    )
+                if frame is None:
+                    raise JianyingDraftError(
+                        "jianying_draft_hold_frame_unavailable",
+                        f"无法取出剪辑片段 {clip.clip_id} 的出点帧，定格延长写不进剪映草稿",
+                        clip_id=clip.clip_id,
+                    )
+                return clip.clip_id, frame
+
+            tasks = [
+                asyncio.create_task(_extract_hold(clip, video)) for clip, video in zip(held_clips, videos, strict=True)
+            ]
+            try:
+                extracted = await asyncio.gather(*tasks)
+            except BaseException:
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                raise
+            hold_frames = dict(extracted)
         width, height = self.canvas
         await run_sync_transaction(
             write_jianying_draft,

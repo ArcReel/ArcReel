@@ -17,8 +17,10 @@ import json
 import os
 import shutil
 import unicodedata
+import uuid
 import zipfile
 from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
@@ -27,6 +29,7 @@ from pyJianYingDraft import (
     AudioMaterial,
     AudioSegment,
     ClipSettings,
+    CropSettings,
     FontType,
     TextBorder,
     TextSegment,
@@ -42,6 +45,12 @@ from pyJianYingDraft import (
 
 from lib.edit_timeline.transitions import transition_preset
 from lib.infra.path_safety import PathTraversalError, safe_join
+from lib.jianying_draft.media_probe import (
+    ProbedAudioMedia,
+    ProbedVideoMedia,
+    probe_audio_media,
+    probe_video_media,
+)
 from lib.jianying_draft.placement import DraftPlacement, PlacedClip, stack_tracks
 from lib.subtitle_style.baseline import SubtitleStyleBaseline, subtitle_style_baseline
 
@@ -127,18 +136,44 @@ def _track_name(base: str, index: int) -> str:
     return base if index == 0 else f"{base} {index + 1}"
 
 
+@dataclass(frozen=True, slots=True)
+class _StagedAsset:
+    """一次素材登记结果：``source`` 供文件头探测，``staged_path`` 供草稿写入占位符改写。"""
+
+    source: Path
+    staged_path: str
+    name: str
+
+
 class _AssetStaging:
-    """把草稿引用的文件放进同一个暂存目录，素材名在草稿内唯一。"""
+    """把草稿引用的文件分配在草稿内唯一的素材名；仅需要随产物打包的素材才落盘暂存。"""
 
     def __init__(self, directory: Path, project_dir: Path) -> None:
         self.directory = directory
+        self._directory_abs = os.path.abspath(str(directory))
         self._project_dir = project_dir
-        self._by_project_path: dict[str, str] = {}
+        self._by_project_path: dict[str, _StagedAsset] = {}
         self._names: set[str] = set()
         self.index: dict[str, dict[str, object]] = {}
 
-    def _stage(self, source: Path, name: str, *, link: bool) -> str:
+    @property
+    def staged_prefix(self) -> str:
+        return self._directory_abs + os.sep
+
+    def _allocate_name(self, name: str) -> str:
         # 下载包也可能解压到不区分大小写或 Unicode 规范形式的卷。
+        stem, suffix = os.path.splitext(name)
+        counter = 0
+        while True:
+            candidate = f"{stem}_{counter}{suffix}" if counter else name
+            counter += 1
+            key = unicodedata.normalize("NFC", candidate).casefold()
+            if key in self._names:
+                continue
+            self._names.add(key)
+            return candidate
+
+    def _stage(self, source: Path, name: str, *, link: bool) -> str:
         stem, suffix = os.path.splitext(name)
         counter = 0
         while True:
@@ -166,24 +201,94 @@ class _AssetStaging:
             self._names.add(key)
             return candidate
 
-    def project_file(self, relative_path: str) -> str:
-        name = self._by_project_path.get(relative_path)
-        if name is None:
+    def project_file(self, relative_path: str) -> _StagedAsset:
+        asset = self._by_project_path.get(relative_path)
+        if asset is None:
             try:
                 source = safe_join(self._project_dir, relative_path, require_file=True)
             except (PathTraversalError, FileNotFoundError) as exc:
                 raise JianyingDraftArchiveError(f"草稿素材不在项目内或已不存在：{relative_path}") from exc
-            name = self._stage(source, source.name, link=True)
-            self._by_project_path[relative_path] = name
-            self.index[name] = (
-                {"bundled": True} if relative_path.startswith(("materials/", "bgm/")) else {"project": relative_path}
-            )
-        return str(self.directory / name)
+            bundled = relative_path.startswith(("materials/", "bgm/"))
+            if bundled:
+                name = self._stage(source, source.name, link=True)
+                self.index[name] = {"bundled": True}
+            else:
+                # 不打包进草稿产物的项目素材只改写为占位符，跳过在临时工作目录里创建硬链接。
+                if not os.access(source, os.R_OK):
+                    raise JianyingDraftArchiveError(f"草稿素材不可读取：{relative_path}")
+                name = self._allocate_name(source.name)
+                self.index[name] = {"project": relative_path}
+            asset = _StagedAsset(source=source, staged_path=os.path.join(self._directory_abs, name), name=name)
+            self._by_project_path[relative_path] = asset
+        return asset
 
-    def bundled_file(self, source: Path, name: str) -> str:
+    def bundled_file(self, source: Path, name: str) -> _StagedAsset:
         name = self._stage(source, name, link=False)
         self.index[name] = {"bundled": True}
-        return str(self.directory / name)
+        staged_file = self.directory / name
+        return _StagedAsset(source=staged_file, staged_path=os.path.join(self._directory_abs, name), name=name)
+
+
+def _build_video_material(asset: _StagedAsset, probed: ProbedVideoMedia) -> VideoMaterial:
+    material = VideoMaterial.__new__(VideoMaterial)
+    material.material_id = uuid.uuid4().hex
+    material.local_material_id = ""
+    material.material_name = asset.name
+    material.path = asset.staged_path
+    material.crop_settings = CropSettings()
+    material.material_type = probed.material_type
+    material.duration = probed.duration_us
+    material.width = probed.width
+    material.height = probed.height
+    return material
+
+
+def _build_audio_material(asset: _StagedAsset, probed: ProbedAudioMedia) -> AudioMaterial:
+    material = AudioMaterial.__new__(AudioMaterial)
+    material.material_id = uuid.uuid4().hex
+    material.material_name = asset.name
+    material.path = asset.staged_path
+    material.duration = probed.duration_us
+    return material
+
+
+class _MaterialFactory:
+    """按源文件缓存探测结果；优先轻量读头，不支持时自动回退到 ``pyJianYingDraft`` 原生构造。"""
+
+    def __init__(self) -> None:
+        self._videos: dict[Path, ProbedVideoMedia] = {}
+        self._audios: dict[Path, ProbedAudioMedia] = {}
+
+    def video(self, asset: _StagedAsset) -> VideoMaterial:
+        probed = self._videos.get(asset.source)
+        if probed is not None:
+            return _build_video_material(asset, probed)
+        probed = probe_video_media(asset.source)
+        if probed is not None:
+            self._videos[asset.source] = probed
+            return _build_video_material(asset, probed)
+        material = VideoMaterial(str(asset.source), material_name=asset.name)
+        material.path = asset.staged_path
+        self._videos[asset.source] = ProbedVideoMedia(
+            material_type=material.material_type,
+            width=material.width,
+            height=material.height,
+            duration_us=material.duration,
+        )
+        return material
+
+    def audio(self, asset: _StagedAsset) -> AudioMaterial:
+        probed = self._audios.get(asset.source)
+        if probed is not None:
+            return _build_audio_material(asset, probed)
+        probed = probe_audio_media(asset.source)
+        if probed is not None:
+            self._audios[asset.source] = probed
+            return _build_audio_material(asset, probed)
+        material = AudioMaterial(str(asset.source), material_name=asset.name)
+        material.path = asset.staged_path
+        self._audios[asset.source] = ProbedAudioMedia(duration_us=material.duration)
+        return material
 
 
 def _rewrite_material_paths(content: Mapping[str, Any], prefix: str, replacement: str) -> None:
@@ -244,13 +349,15 @@ def write_jianying_draft(
     ]
     script.append_tracks(tracks)
 
+    materials = _MaterialFactory()
+
     for clip in placement.clips:
         segments: list[VideoSegment] = []
         duration = clip.source_duration_us + (clip.hold_us if clip.is_image else 0)
         if duration > 0:
             segments.append(
                 VideoSegment(
-                    VideoMaterial(staging.project_file(clip.video_path)),
+                    materials.video(staging.project_file(clip.video_path)),
                     trange(clip.start_us, duration),
                     source_timerange=trange(0 if clip.is_image else clip.source_in_us, duration),
                     volume=clip.volume,
@@ -260,7 +367,7 @@ def write_jianying_draft(
             still = staging.bundled_file(hold_frames[clip.clip_id], f"hold_{clip.clip_id}.png")
             segments.append(
                 VideoSegment(
-                    VideoMaterial(still),
+                    materials.video(still),
                     trange(clip.hold_start_us, clip.hold_us),
                     source_timerange=trange(0, clip.hold_us),
                 )
@@ -273,7 +380,7 @@ def write_jianying_draft(
         for narration in track:
             script.add_segment(
                 AudioSegment(
-                    AudioMaterial(staging.project_file(narration.audio_path)),
+                    materials.audio(staging.project_file(narration.audio_path)),
                     trange(narration.start_us, narration.duration_us),
                     source_timerange=trange(0, narration.duration_us),
                 ),
@@ -282,7 +389,7 @@ def write_jianying_draft(
 
     for index, track in enumerate(audio_tracks):
         for sound in track:
-            material = AudioMaterial(staging.project_file(sound.audio_path))
+            material = materials.audio(staging.project_file(sound.audio_path))
             # Registration uses microseconds while the draft library rounds probe results to milliseconds.
             material.duration = max(material.duration, sound.source_in_us + sound.duration_us)
             segment = AudioSegment(
@@ -317,9 +424,8 @@ def write_jianying_draft(
 
     draft_dir = root / "drafts" / DRAFT_DIR
     content_path = draft_dir / CONTENT_NAME
-    staged_prefix = str(staging.directory) + os.sep
     content = json.loads(content_path.read_text(encoding="utf-8"))
-    _rewrite_material_paths(content, staged_prefix, f"{ASSETS_PLACEHOLDER}/")
+    _rewrite_material_paths(content, staging.staged_prefix, f"{ASSETS_PLACEHOLDER}/")
     content_path.write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8")
     if cover is not None:
         shutil.copy2(cover, draft_dir / COVER_NAME)

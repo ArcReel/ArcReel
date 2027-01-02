@@ -756,9 +756,12 @@ class ProjectArtifactManifestAdapter:
                 self._remove_manifest_unlocked(root_fd)
                 return original_bytes is not None
             new_bytes = serialize_manifest(entries)
+            cache = get_manifest_read_cache()
             if original_bytes == new_bytes:
+                cache.mark_canonical_bytes(self._project_identity, new_bytes)
                 return False
             self._atomic_replace(new_bytes, root_fd)
+            cache.mark_canonical_bytes(self._project_identity, new_bytes)
             return True
 
     def replace_snapshot_if_matches_atomically(

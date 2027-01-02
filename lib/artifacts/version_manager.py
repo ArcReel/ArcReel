@@ -587,6 +587,13 @@ class VersionManager:
         with self._lock:
             yield self.get_versions(resource_type, resource_id)
 
+    @contextmanager
+    def locked_version_batch(self) -> Generator[None]:
+        """Keep a batch of current selections stable while a dependent read-model commit runs."""
+
+        with self._lock:
+            yield
+
     def add_version(
         self, resource_type: str, resource_id: str, prompt: str, source_file: Path | None = None, **metadata
     ) -> int:
