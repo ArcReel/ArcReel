@@ -27,6 +27,8 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from sqlalchemy import update
 
+from lib.agent.image_generation import supports_agent_images
+from lib.backends.providers import agent_provider_id
 from lib.billing.ledger import Ledger
 from lib.catalog import query as catalog
 from lib.catalog.errors import ModelNotInCatalogError
@@ -37,6 +39,7 @@ from lib.custom_provider.discovery_formats import is_comfyui_protocol
 from lib.custom_provider.endpoint_resolution import resolve_endpoint_spec
 from lib.db import async_session_factory, safe_session_factory
 from lib.db.models.task import Task
+from lib.db.repositories.agent_repo import AgentRepository
 from lib.db.repositories.base import rowcount
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
@@ -118,6 +121,9 @@ def _parse_lane_max(config: dict[str, str], key: str, default: int, provider_id:
     if parsed < 0:
         logger.warning("供应商 %s 的 %s 配置值为负（%r），按 0 处理（该 lane 关闭）", provider_id, key, raw)
     return max(0, parsed)
+
+
+AGENT_IMAGE_LANE_DEFAULT = 1
 
 
 @dataclass
@@ -234,6 +240,10 @@ class CapacityTable:
                 limits[provider_id] = cls._lane_limits(
                     catalog.provider_media_types(provider_id), image_max, video_max, audio_max
                 )
+
+            for agent in await AgentRepository(session).list_for_user():
+                if supports_agent_images(agent):
+                    limits[agent_provider_id(agent.id)] = {"image": AGENT_IMAGE_LANE_DEFAULT}
 
             repo = CustomProviderRepository(session)
             get_custom_endpoint = CustomEndpointRepository(session).get

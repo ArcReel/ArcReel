@@ -135,4 +135,9 @@ async def enumerate_candidates(
     except Exception:
         logger.warning("Failed to enumerate custom provider candidates", exc_info=True)
 
+    from server.agent_runtime.image_adapters import list_agent_image_candidates
+
+    agent_candidates, agent_names = await list_agent_image_candidates(session, locale)
+    candidates.extend(agent_candidates)
+    provider_names.update(agent_names)
     return candidates, provider_names

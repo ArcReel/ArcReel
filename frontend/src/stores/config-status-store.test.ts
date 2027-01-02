@@ -19,7 +19,7 @@ function makeConfigResponse(overrides?: Partial<GetSystemConfigResponse["setting
     },
     options: {
       video_backends: ["gemini/veo-3"],
-      image_backends: ["gemini/imagen-4"],
+      image_backends: [],
       text_backends: [],
     },
   };
@@ -51,6 +51,18 @@ describe("config-status-store", () => {
     vi.restoreAllMocks();
     vi.spyOn(API, "getAutoBackends").mockResolvedValue({ t2i: null, i2i: null, i2v: null, r2v: null });
     vi.spyOn(API, "getSystemConfig").mockResolvedValue(makeConfigResponse());
+  });
+
+  it("recognizes a subscription agent as the only image source", async () => {
+    const config = makeConfigResponse({ default_image_backend: "agent-7/gpt-image" });
+    config.options.image_backends = ["agent-7/gpt-image"];
+    vi.mocked(API.getSystemConfig).mockResolvedValue(config);
+    vi.spyOn(API, "getProviders").mockResolvedValue({ providers: [] });
+    vi.spyOn(API, "listCustomProviders").mockResolvedValue({ providers: [] });
+    await useConfigStatusStore.getState().fetch();
+    const state = useConfigStatusStore.getState();
+    expect(state.availableMediaTypes).toEqual(["image"]);
+    expect(state.issues.map((issue) => issue.key)).toEqual(["no-video-provider"]);
   });
 
   it("reports one issue per missing required media type", async () => {

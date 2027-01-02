@@ -112,7 +112,7 @@ def map_codex_policies(
     requested: PermissionMode,
     *,
     project_cwd: Path,
-    role: Literal["main", "general", "probe"] = "main",
+    role: Literal["main", "general", "probe", "image_gen"] = "main",
     supported_modes: list[PermissionMode] | None = None,
     enforces_approval_required: bool = True,
 ) -> CodexPolicyMapping:
@@ -129,7 +129,7 @@ def map_codex_policies(
         else CODEX_CAPABILITIES.supported_permission_modes,
         enforces_approval_required=enforces_approval_required,
     )
-    if role == "probe":
+    if role in ("probe", "image_gen"):
         return CodexPolicyMapping(
             effective_mode="approval-required",
             sandbox_mode="read-only",
@@ -558,10 +558,14 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
                 ]
             )
 
-        if self._spec.role == "probe":
+        if self._spec.role in ("probe", "image_gen"):
             overrides.extend(
                 ["-c", "features.shell_tool=false", "-c", 'web_search="disabled"', "-c", "features.multi_agent=false"]
             )
+            if self._spec.role == "image_gen":
+                overrides.extend(
+                    ["-c", "features.image_generation=true", "-c", "features.omit_app_server_notification_media=false"]
+                )
             for existing_name in sorted(_discover_configured_mcp_names(codex_home, self._spec.project_cwd)):
                 overrides.extend(["-c", f"mcp_servers.{_toml_key(existing_name)}.enabled=false"])
         else:
@@ -679,7 +683,7 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
                 logger.debug("codex account/rateLimits/read skipped during session start", exc_info=True)
 
         thread_config: dict[str, Any] = {}
-        if self._spec.role == "probe":
+        if self._spec.role in ("probe", "image_gen"):
             try:
                 cfg_resp = await self._rpc_call("config/read", {"includeLayers": False}, deadline_seconds=10.0)
             except Exception as exc:
@@ -697,6 +701,8 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
             "approvalPolicy": self._policy_mapping.approval_policy,
             "approvalsReviewer": self._policy_mapping.reviewer,
         }
+        if self._spec.role == "image_gen":
+            thread_params["ephemeral"] = True
         if self._current_model:
             thread_params["model"] = self._current_model
         if self._spec.append_system_prompt:
@@ -882,6 +888,10 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
                 "session_id": self._engine_thread_id,
                 "stop_reason": status,
             }
+            info = error.get("codexErrorInfo") if isinstance(error, Mapping) else None
+            if isinstance(info, (str, Mapping)):
+                result_frame["error_info"] = info
+                result_frame["error_code"] = info if isinstance(info, str) else next(iter(info), None)
             if error_msg:
                 result_frame["result"] = str(error_msg)
             if model_usage is not None:
@@ -916,6 +926,24 @@ class CodexSessionHandle(SubprocessSessionHandleBase):
     def _emit_item_completed(self, item: Mapping[str, Any]) -> None:
         item_type = str(item.get("type") or "")
         item_id = str(item.get("id") or f"item-{uuid.uuid4().hex[:8]}")
+
+        if item_type == "imageGeneration":
+            if self._spec.role == "image_gen":
+                self._event_queue.put_nowait(
+                    {
+                        "type": "image_generation",
+                        "id": item_id,
+                        "status": str(item.get("status") or ""),
+                        "result": item.get("result") if isinstance(item.get("result"), str) else None,
+                        "revised_prompt": item.get("revisedPrompt")
+                        if isinstance(item.get("revisedPrompt"), str)
+                        else None,
+                        "saved_path": item.get("savedPath") if isinstance(item.get("savedPath"), str) else None,
+                        "input_images": item.get("inputImages") if isinstance(item.get("inputImages"), list) else [],
+                        "timestamp": utc_now_iso(),
+                    }
+                )
+            return
 
         if item_type == "contextCompaction":
             summary = str(item.get("summary") or item.get("text") or "").strip()
@@ -1416,7 +1444,7 @@ async def _run_codex_rpc_probe(
     *,
     env: dict[str, str],
     deadline_seconds: float = _PROBE_TIMEOUT_S,
-) -> tuple[dict[str, Any], dict[str, Any], str | None]:
+) -> tuple[dict[str, Any], dict[str, Any], str | None, bool | None]:
     """Run a short-lived ``codex app-server`` handshake to read account and rate-limit windows."""
     async with _codex_probe_session(cli_path, env, deadline_seconds) as (send, wait_id, init_res):
         await send({"jsonrpc": "2.0", "id": 2, "method": "account/read", "params": {"refreshToken": False}})
@@ -1426,7 +1454,17 @@ async def _run_codex_rpc_probe(
             await send({"jsonrpc": "2.0", "id": 3, "method": "account/rateLimits/read"})
             limits_res = await wait_id(3)
         codex_home = str(init_res.get("codexHome") or "") or None
-        return acct_res, limits_res, codex_home
+        account = acct_res.get("account")
+        image_generation = None
+        if isinstance(account, Mapping) and account.get("type") == "chatgpt":
+            # Older versions return method-not-found (empty result) or ignore the request.
+            with contextlib.suppress(TimeoutError, EngineError, OSError):
+                async with asyncio.timeout(1):
+                    await send({"jsonrpc": "2.0", "id": 4, "method": "modelProvider/capabilities/read", "params": {}})
+                    support = (await wait_id(4)).get("imageGeneration")
+                    if isinstance(support, bool):
+                        image_generation = support
+        return acct_res, limits_res, codex_home, image_generation
 
 
 class CodexDriver(OAuthDriverBase):
@@ -1503,7 +1541,7 @@ class CodexDriver(OAuthDriverBase):
         env = await asyncio.to_thread(CODEX_STATE.env, codex_home)
         cli_version = await probe_cli_version(resolved, env, timeout_seconds=5.0)
         try:
-            acct_res, limits_res, reported_home = await _run_codex_rpc_probe(resolved, env=env)
+            acct_res, limits_res, reported_home, image_generation = await _run_codex_rpc_probe(resolved, env=env)
         except (OSError, ValueError, RuntimeError) as exc:
             logger.debug("Codex RPC auth probe failed for %s: %s", resolved, exc)
             return EngineAuthProbe(
@@ -1532,6 +1570,7 @@ class CodexDriver(OAuthDriverBase):
             account_label=account_label,
             plan_tier=plan_tier,
             state_dir=state_dir or reported_home,
+            supports_image_generation=image_generation,
             limits=cached_limits,
         )
 

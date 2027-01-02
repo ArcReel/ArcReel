@@ -144,6 +144,9 @@ describe("SystemSettingsLayout", () => {
   });
 
   it("缺少多种能力时，提示分别链接到对应的供应商筛选", async () => {
+    const config = makeConfigResponse({ default_image_backend: "", default_video_backend: "" });
+    config.options = { image_backends: [], video_backends: [], text_backends: [] };
+    vi.mocked(API.getSystemConfig).mockResolvedValue(config);
     vi.mocked(API.getProviders).mockResolvedValue({ providers: [] });
     renderPage("/app/settings", "section=providers");
     const notice = within(await screen.findByRole("note", { name: "配置不完整" }));

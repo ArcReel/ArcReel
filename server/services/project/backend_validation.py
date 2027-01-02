@@ -1,5 +1,6 @@
 """服务层共享的后端标识校验。"""
 
+from lib.backends.providers import is_agent_provider
 from lib.catalog import query as catalog
 from lib.config.model_setting_keys import MODEL_SETTING_MEDIA_TYPES
 from lib.config.registry import PROVIDER_REGISTRY
@@ -9,7 +10,7 @@ from lib.infra.api_errors import BadRequestError
 def validate_backend_value(value: str, field_name: str) -> None:
     """校验 ``provider/model`` 格式的 backend 字段值。
 
-    只接受 ``provider/model`` 完整形态，provider 部分须是规范 provider id（``PROVIDER_REGISTRY`` 的 key 或 ``custom-`` 前缀）。legacy provider 名
+    只接受 ``provider/model`` 完整形态，provider 部分须是规范 provider id（``PROVIDER_REGISTRY`` 的 key、``custom-`` 前缀或图片专用的 ``agent-<id>``）。legacy provider 名
     （``gemini``/``aistudio``/``vertex``/``seedance``）一律拒绝——它们是待清除的历史数据，由一次性项目迁移
     转为规范 id 后即不再被接受。
 
@@ -24,9 +25,11 @@ def validate_backend_value(value: str, field_name: str) -> None:
     provider_id, _, model_id = value.partition("/")
     if not model_id.strip():
         raise BadRequestError("invalid_backend_format").with_diagnostic(f"field: {field_name}")
+    expected_media_type = MODEL_SETTING_MEDIA_TYPES.get(field_name)
+    if expected_media_type == "image" and is_agent_provider(provider_id):
+        return
     if provider_id not in PROVIDER_REGISTRY and not provider_id.startswith("custom-"):
         raise BadRequestError("unknown_provider", value=provider_id).with_diagnostic(f"field: {field_name}")
-    expected_media_type = MODEL_SETTING_MEDIA_TYPES.get(field_name)
     if expected_media_type is not None:
         model_info = catalog.get_model(provider_id, model_id)
         if model_info is not None and model_info.media_type != expected_media_type:

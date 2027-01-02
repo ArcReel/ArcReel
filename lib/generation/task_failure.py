@@ -32,6 +32,9 @@ from lib.infra.logging_utils import redact_provider_text, sanitize_diagnostic_pa
 CAPABILITY_FAILURE_CODES: frozenset[str] = frozenset(
     {
         "audio_duration_out_of_range",
+        "agent_image_unavailable",
+        "agent_image_input_mismatch",
+        "agent_image_quota_exceeded",
         "image_aspect_ratio_not_supported",
         "image_prompt_too_long",
         "image_seed_out_of_range",

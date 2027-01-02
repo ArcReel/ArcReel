@@ -24,6 +24,7 @@ import {
 import { Button, buttonVariants } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useHarnessStatusStore, useInUseHarnessUpdates } from "@/stores/harness-status-store";
+import { useAppStore } from "@/stores/app-store";
 import { useConfigStatusStore, useSectionConfigIssues } from "@/stores/config-status-store";
 import { ALL_PERMISSION_MODES, type CliEngineStatus, type AgentSessionConfigPatch, type AgentSessionDefaultsResponse } from "@/types";
 import type {
@@ -120,6 +121,7 @@ export function CredentialsSection() {
   }
 
   const refreshAgents = useCallback(async () => {
+    useAppStore.getState().invalidateCapabilities();
     await load();
     voidCall(useConfigStatusStore.getState().refresh());
   }, [load]);

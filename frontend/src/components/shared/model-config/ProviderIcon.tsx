@@ -14,6 +14,7 @@ import ViduColor from "@lobehub/icons/es/Vidu/components/Color";
 import VolcengineColor from "@lobehub/icons/es/Volcengine/components/Color";
 import XiaomiMiMoMono from "@lobehub/icons/es/XiaomiMiMo/components/Mono";
 import ZhipuColor from "@lobehub/icons/es/Zhipu/components/Color";
+import { Bot } from "lucide-react";
 import { type ComponentType, type SVGProps, useId } from "react";
 
 function BreezeBlueLogo(props: SVGProps<SVGSVGElement>) {
@@ -209,6 +210,7 @@ function resolveIconKey(providerId: string): string {
 
 export function ProviderIcon({ providerId, className }: { providerId: string; className?: string }) {
   const cls = className ?? "h-6 w-6";
+  if (providerId.startsWith("agent-")) return <Bot aria-hidden className={cls} />;
   const Icon = ICON_REGISTRY[resolveIconKey(providerId)];
   if (Icon) return <Icon className={cls} />;
   return (

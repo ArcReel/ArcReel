@@ -19,7 +19,11 @@ from lib.infra.api_errors import BadRequestError
 from lib.project.project_manager import get_project_manager
 from lib.video_runtime.image_resolution import ImageRuntime
 from lib.video_runtime.resolution import VideoRuntime
-from server.services.admission.cost_estimation import estimate_image_batch_cost, quote_video_request
+from server.services.admission.cost_estimation import (
+    estimate_image_batch_cost,
+    quote_video_request,
+    resolve_provider_billing_mode,
+)
 from server.services.runtime import CallerContext, Services
 
 
@@ -52,6 +56,7 @@ async def resolve(body: FreeRequest, project_name: str | None, services: Service
         await reference_path(ref, root)
     duration = audio = quality = None
     amount = currency = None
+    billing_mode = "metered"
     if body.media_type == "image":
         settings = TargetOverrides(image_model=body.model, image_resolution=body.resolution).settings(project)
         lane: Literal["i2i", "t2i"] = "i2i" if slots else "t2i"
@@ -68,6 +73,8 @@ async def resolve(body: FreeRequest, project_name: str | None, services: Service
             resolver=resolver,
             session_factory=sessions,
         )
+        async with sessions() as session:
+            billing_mode = await resolve_provider_billing_mode(session, snapshot.provider_id)
         if quote := price.lane_quotes.get(lane):
             amount, currency = quote
         references = tuple(r.model_copy(update={"role": "reference_image"}) for r in body.reference_inputs)
@@ -98,6 +105,7 @@ async def resolve(body: FreeRequest, project_name: str | None, services: Service
         )
         if video_quote:
             amount, currency = video_quote.amount, video_quote.currency
+            billing_mode = video_quote.billing_mode
     spec = GenerationSpec(
         scope_kind="project" if project_name else "global",
         project_name=project_name,
@@ -122,7 +130,8 @@ async def resolve(body: FreeRequest, project_name: str | None, services: Service
         "target_count": 1,
         "count_per_target": spec.count,
         "total_calls": spec.count,
-        "estimated_cost": amount * spec.count if amount is not None else None,
+        "billing_mode": billing_mode,
+        "estimated_cost": amount * spec.count if billing_mode != "subscription" and amount is not None else None,
         "currency": currency,
         "model": spec.model,
         "resolved_params": spec.model_dump(mode="json"),

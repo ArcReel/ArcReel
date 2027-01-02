@@ -9,21 +9,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from lib.backends.providers import AGENT_PROVIDER_PREFIX as AGENT_PROVIDER_PREFIX
+from lib.backends.providers import agent_provider_id as agent_provider_id
+from lib.backends.providers import is_agent_provider as is_agent_provider
+from lib.backends.providers import parse_agent_provider_id as parse_agent_provider_id
+
 PROVIDER_PARAMS = ("provider", "provider_id", "claimed_provider_id", "actual_provider_id")
 MODEL_PARAM = "model"
 SUCCESSOR_PARAM = "successor"
-
-
-AGENT_PROVIDER_PREFIX = "agent-"
-
-
-def is_agent_provider(provider_id: str) -> bool:
-    """``provider_id`` 是否为智能体接入记账的形态（``agent-<接入 id>``）。"""
-    return provider_id.startswith(AGENT_PROVIDER_PREFIX) and provider_id[len(AGENT_PROVIDER_PREFIX) :].isdecimal()
-
-
-def agent_provider_id(credential_id: int) -> str:
-    return f"{AGENT_PROVIDER_PREFIX}{credential_id}"
 
 
 @dataclass(frozen=True)

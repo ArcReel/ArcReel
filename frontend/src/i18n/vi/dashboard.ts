@@ -106,6 +106,8 @@ export default {
   mat_selected: "Đã chọn {{n}}",
   mat_clear_selection: "Bỏ chọn tất cả",
   mat_remove_reference: "Xóa ảnh tham chiếu",
+  agent_image_option_hint: "Trong gói thuê bao · Tỷ lệ khung hình theo lời nhắc",
+  agent_image_connect: "Kết nối Agent theo gói đăng ký (Codex / Antigravity)",
   mat_calls: "Dự kiến {{n}} lần",
   mat_reference_short: "Tham chiếu",
   mat_empty: "Không có kết quả",

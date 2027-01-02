@@ -16,6 +16,7 @@ from lib.backends.image_capabilities import (
     effective_image_quality,
 )
 from lib.backends.image_usage import estimate_builtin_image_usage
+from lib.backends.providers import is_agent_provider
 from lib.billing.catalog_pricing import is_builtin_provider, price_builtin_call
 from lib.billing.metering import Priced, Usage
 from lib.billing.multipliers import get_provider_multiplier
@@ -23,6 +24,7 @@ from lib.config.resolver import ConfigResolver, project_image_quality
 from lib.custom_provider import is_custom_provider, parse_provider_id
 from lib.custom_provider.metering import CustomPriceSource, load_custom_price_source
 from lib.db.engine import AsyncSessionFactory
+from lib.db.repositories.agent_repo import AgentRepository
 from lib.db.repositories.credential_repository import CredentialRepository
 from lib.db.repositories.custom_provider_repo import CustomModelPricing, CustomProviderRepository
 from lib.generation.video_request_facts import VideoRequestCostFacts
@@ -98,6 +100,8 @@ class VideoPriceSource:
 
 async def resolve_provider_billing_mode(session: AsyncSession, provider_id: str) -> str:
     """查询供应商当前生效的计费平面（``metered`` / ``subscription``）。"""
+    if is_agent_provider(provider_id):
+        return await AgentRepository(session).provider_billing_mode(provider_id)
     if is_builtin_provider(provider_id):
         cred = await CredentialRepository(session).get_active(provider_id)
         if cred is not None:

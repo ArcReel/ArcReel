@@ -236,7 +236,7 @@ export function ProviderModelSelect({
                       key={item}
                       value={item}
                       label={modelNames?.[item] || modelIdOf(item)}
-                      meta={renderOptionMeta?.(item)}
+                      meta={renderOptionMeta?.(item) ?? (item.startsWith("agent-") ? t("agent_image_option_hint") : undefined)}
                     />
                   )
                 }

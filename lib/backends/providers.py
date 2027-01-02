@@ -27,6 +27,28 @@ CUSTOM_ENDPOINT_KEY_PREFIX = "ce-"
 COMFYUI_DISCOVERY_FORMAT = "comfyui"
 
 
+AGENT_PROVIDER_PREFIX = "agent-"
+
+
+def is_agent_provider(provider_id: str) -> bool:
+    """``provider_id`` 是否为智能体接入记账的形态（``agent-<接入 id>``）。"""
+    return (
+        provider_id.isascii()
+        and provider_id.startswith(AGENT_PROVIDER_PREFIX)
+        and provider_id[len(AGENT_PROVIDER_PREFIX) :].isdecimal()
+    )
+
+
+def agent_provider_id(credential_id: int) -> str:
+    return f"{AGENT_PROVIDER_PREFIX}{credential_id}"
+
+
+def parse_agent_provider_id(provider_id: str) -> int:
+    if not is_agent_provider(provider_id):
+        raise ValueError("Expected an agent provider ID of the form agent-3")
+    return int(provider_id[len(AGENT_PROVIDER_PREFIX) :])
+
+
 def is_custom_provider(provider_id: str) -> bool:
     """判断是否为自定义供应商的 provider_id。"""
     return provider_id.startswith(CUSTOM_PROVIDER_PREFIX)

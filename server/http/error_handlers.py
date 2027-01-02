@@ -19,6 +19,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from lib.backends.image_errors import AgentImageUnavailableError
 from lib.backends.text_backends.reasoning import UnsupportedReasoningEffortError
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.generation.asset_admission import AssetResourceBusy
@@ -131,6 +132,10 @@ def register_error_handlers(
     async def _handle_unsupported_reasoning_effort(
         request: Request, exc: UnsupportedReasoningEffortError
     ) -> JSONResponse:
+        return await _handle_api_error(request, UnprocessableError(exc.code, **exc.params))
+
+    @app.exception_handler(AgentImageUnavailableError)
+    async def _handle_unavailable_image_agent(request: Request, exc: AgentImageUnavailableError) -> JSONResponse:
         return await _handle_api_error(request, UnprocessableError(exc.code, **exc.params))
 
     @app.exception_handler(ModelNotInCatalogError)

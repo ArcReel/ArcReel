@@ -36,6 +36,19 @@ Open **Settings → Agent → My Agents** to create and manage Agents.
 
 Subscription and local program Agents stay pinned to their original Harness so existing sessions can resume. To use a different Harness, create another Agent. Provider-backed Agents can switch Harnesses while existing sessions keep their original setup.
 
+### Generate images with a Codex or Antigravity subscription {#codex-images}
+
+Connect Codex or Antigravity through **Subscription account**. In **Settings → Providers and models → Default models** or the project image model picker, find **Agent · your connection name** and select the corresponding model.
+
+| Subscription | Image model | Model ID |
+| --- | --- | --- |
+| Codex with a paid ChatGPT account that supports image generation | **GPT Image (Codex)** | `gpt-image` |
+| Antigravity with a Google account signed in through the official CLI | **Nano Banana (Antigravity)** | `nano-banana` |
+
+Automatic model selection skips subscription models. Agents connected through an API key or **Local program** do not offer these options.
+
+Each subscription account runs one image task at a time. Generation uses your subscription quota. Usage records show **Included in subscription** and exclude these tasks from API costs. Both models support text-to-image and image-to-image generation. The prompt specifies the aspect ratio, so the result may vary. You can use up to 5 reference images. ArcReel stops generation if it cannot confirm that the image tool received every reference.
+
 ### CLI discovery and updates {#cli-setup}
 
 Open **Settings → Agent → Harness** to inspect installed versions, path sources, or set an explicit executable path. ArcReel searches custom path, environment variable, managed directory, bundled desktop Pi, and system `PATH` in that order.

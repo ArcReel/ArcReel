@@ -43,6 +43,7 @@ async function getConfigStatus(catalog?: ProviderSnapshot): Promise<{
   const endpointToMediaType = useEndpointCatalogStore.getState().endpointToMediaType;
 
   const hasMediaType = (type: string) => {
+    if (type === "image" && (configRes.options?.image_backends ?? []).length > 0) return true;
     const hasPresetProvider = readyProviders.some((p) => p.media_types.includes(type));
     if (hasPresetProvider) return true;
 

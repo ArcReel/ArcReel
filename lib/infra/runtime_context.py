@@ -9,7 +9,7 @@ observe another scope's containers or corrupt teardown when exiting out of order
 import contextlib
 import contextvars
 import threading
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Awaitable, Callable, Generator, Mapping
 from typing import Any
 
 _defaults_lock = threading.RLock()
@@ -80,3 +80,21 @@ def bind_default_runtime_containers(updates: Mapping[str, Any]) -> Generator[Non
                     _default_containers.pop(slot, None)
                 else:
                     _default_containers[slot] = old
+
+
+# The image runtime owns the concrete signature. Infrastructure cannot import assembly types.
+type _AsyncResolver = Callable[..., Awaitable[Any]]
+
+
+def register_agent_image_resolver(resolver: _AsyncResolver | None) -> _AsyncResolver | None:
+    return set_runtime_container("agent_image_resolver", resolver, lambda: None)
+
+
+def get_agent_image_resolver() -> _AsyncResolver | None:
+    return get_runtime_container("agent_image_resolver", lambda: None)
+
+
+@contextlib.contextmanager
+def bind_agent_image_resolver(resolver: _AsyncResolver | None) -> Generator[None]:
+    with bind_runtime_containers({"agent_image_resolver": resolver}):
+        yield

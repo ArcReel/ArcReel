@@ -13,3 +13,8 @@ class ImageCapabilityError(RuntimeError):
         self.code = code
         self.params = params
         super().__init__(code)
+
+
+class AgentImageUnavailableError(ImageCapabilityError):
+    def __init__(self, provider_id: str):
+        super().__init__("agent_image_unavailable", provider=provider_id)
