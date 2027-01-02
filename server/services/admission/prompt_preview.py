@@ -24,9 +24,10 @@ from lib.artifacts.generation_input import (
     storyboard_image_input,
 )
 from lib.backends.image_errors import ImageCapabilityError
-from lib.generation.spec import resolve_target_settings
+from lib.generation.spec import ReferenceInput, resolve_target_settings
 from lib.generation.video_request_facts import VideoRequestFacts
 from lib.infra.async_thread import run_sync_transaction
+from lib.material.materials import get_project_material
 from lib.project.project_manager import ProjectManager, get_project_manager, is_reference_video_project
 from lib.prompts.prompt_utils import render_storyboard_video_prompt
 from lib.script.reference_video.request_projection import project_reference_unit_request
@@ -64,6 +65,7 @@ class RenderedPrompt:
     unavailable: str | None = None
     unavailable_params: dict[str, object] = field(default_factory=dict)
     warnings: tuple[dict[str, Any], ...] = ()
+    references: tuple[dict[str, object], ...] = ()
     reference_count: int | None = None
     max_reference_images: int | None = None
 
@@ -145,6 +147,7 @@ async def preview_item_prompts(
     item_id: str,
     *,
     projects: ProjectManager | None = None,
+    extra_ref_material_ids: list[str] | None = None,
 ) -> ItemPromptPreview:
     """渲染分镜条目或参考视频单元的最终提示词文本。
 
@@ -218,9 +221,20 @@ async def preview_item_prompts(
                 )
             else:
                 generation_input = assembled
+    extra_slots = ()
+    if generation_input is not None and extra_ref_material_ids:
+        from lib.generation.free_generation import storyboard_extra_slots
+
+        try:
+            extra_slots = await storyboard_extra_slots(
+                project_path, [ReferenceInput(kind="material", material_id=key) for key in extra_ref_material_ids]
+            )
+        except FileNotFoundError, ValueError:
+            image = RenderedPrompt(unavailable=UNAVAILABLE_INVALID)
+            generation_input = None
     limit = (
         await reference_image_limit(project_name, target, project_path)
-        if generation_input is not None and generation_input.references
+        if generation_input is not None and (generation_input.references or extra_slots)
         else (None, "")
     )
 
@@ -230,20 +244,33 @@ async def preview_item_prompts(
             assert generation_input is not None
             max_reference_images, model = limit
             try:
-                rendered = generation_input.render(max_reference_images=max_reference_images, model=model)
-            except ImageCapabilityError as exc:
-                storyboard_image = RenderedPrompt(unavailable=exc.code, unavailable_params=exc.params)
-            except ValueError, TypeError, KeyError:
-                storyboard_image = RenderedPrompt(unavailable=UNAVAILABLE_INVALID)
-            else:
+                rendered = generation_input.render(
+                    max_reference_images=max_reference_images, model=model, extra_slots=extra_slots
+                )
                 storyboard_image = RenderedPrompt(
                     text=rendered.prompt,
                     warnings=rendered.warnings,
+                    references=tuple(
+                        {
+                            "index": index,
+                            "label": get_project_material(project_path, ref.logical_id).name
+                            if ref.logical_type == "material" and ref.logical_id
+                            else ref.logical_id,
+                            "path": ref.path.relative_to(project_path).as_posix(),
+                            "logical_type": ref.logical_type,
+                            **({"material_id": ref.logical_id} if ref.logical_type == "material" else {}),
+                        }
+                        for index, ref in enumerate(rendered.references, 1)
+                    ),
                 )
+            except ImageCapabilityError as exc:
+                storyboard_image = RenderedPrompt(unavailable=exc.code, unavailable_params=exc.params)
+            except FileNotFoundError, ValueError, TypeError, KeyError:
+                storyboard_image = RenderedPrompt(unavailable=UNAVAILABLE_INVALID)
         if generation_input is not None:
             storyboard_image = replace(
                 storyboard_image,
-                reference_count=len(generation_input.references),
+                reference_count=len(generation_input.visuals_for_request(limit[0], extra_slots)),
                 max_reference_images=limit[0],
             )
         video = _render_storyboard_video(project, project_path, content_mode, item.get("video_prompt"), voice_settings)

@@ -92,7 +92,7 @@ describe("ShotReferencePromptEditor", () => {
     expect(onChange.mock.calls.at(-1)![0]).toBe("@[客厅/夜景] ");
     const strip = within(screen.getByRole("region", { name: "当前参考图" }));
     expect(strip.getByRole("listitem")).toHaveTextContent("夜景");
-    await userEvent.click(strip.getByRole("button"));
+    await userEvent.click(strip.getByRole("button", { name: /查看.*大图/ }));
     expect(within(await screen.findByRole("dialog")).getByRole("img")).toHaveAttribute("src", "/api/v1/files/proj/night.png");
   });
 
@@ -286,8 +286,8 @@ describe("ShotReferencePromptEditor current reference images strip", () => {
     expect(items[3]).toHaveTextContent("未登记");
     expect(items[3]).toHaveTextContent("路人");
 
-    expect(within(items[2]).queryByRole("button")).not.toBeInTheDocument();
-    expect(within(items[3]).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(items[2]).queryByRole("button", { name: /查看.*大图/ })).not.toBeInTheDocument();
+    expect(within(items[3]).queryByRole("button", { name: /查看.*大图/ })).not.toBeInTheDocument();
 
     await user.click(within(items[0]).getByRole("button", { name: "查看「图 1 · 酒馆」的大图" }));
     const viewer = await screen.findByRole("dialog", { name: "图 1 · 酒馆" });
@@ -559,4 +559,16 @@ it("参考图按草稿角度展开并重新编号，预览收到未保存的选�
   await screen.findByText("preview");
   expect(preview).toHaveBeenCalledWith("proj", 1, "E1U1", "@[主角] 拿起 @[长剑]", expect.objectContaining({ reference_views: selection }));
   preview.mockRestore();
+});
+
+it("点击参考生视频参考图卡片移除按钮会同步清除正文对应提及", () => {
+  const onChange = vi.fn();
+  useProjectsStore.setState({ currentProjectData: { ...PROJECT,
+    characters: { 主角: { description: "", character_sheet: "front.png" } },
+    props: { 长剑: { description: "", prop_sheet: "sword.png" } },
+  } });
+  render(<ShotReferencePromptEditor unit={mkUnit()} projectName="proj" episode={1}
+    value="近景，@[主角] 拿起 @[长剑]" onChange={onChange} />);
+  fireEvent.click(screen.getByRole("button", { name: "移除参考图 · 主角" }));
+  expect(onChange).toHaveBeenCalledWith("近景，拿起 @[长剑]");
 });

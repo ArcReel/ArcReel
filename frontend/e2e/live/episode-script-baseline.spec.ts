@@ -77,7 +77,7 @@ for (const initial of ["ready", "missing"] as const) {
       subscribe.open();
       await opened;
       releaseScript.open();
-      await expect(page.getByRole("textbox", { name: "分镜图提示词" })).toHaveValue("新提示词");
+      await expect(page.getByRole("combobox", { name: "分镜图提示词" })).toHaveText("新提示词");
       expect(scriptReads).toBe(2);
       const queued = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/generation/submit"));
       await page.getByTestId("studio-stage").getByRole("button", { name: /^生成分镜图(?:\s|$)/ }).click();

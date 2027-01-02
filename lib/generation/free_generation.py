@@ -4,12 +4,13 @@ import asyncio
 import shutil
 import tempfile
 from collections.abc import Awaitable
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
 from arcreel_market_core.video_backend_contract import DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS, VideoGenerationRequest
+from lib.artifacts.visual_artifact_provenance import VisualReference
 from lib.backends.image_backends.base import ImageGenerationRequest, ReferenceImage
 from lib.backends.providers import CallPurpose
 from lib.backends.video_backends.registry import backend_metered_usage
@@ -64,6 +65,31 @@ async def reference_path(ref: ReferenceInput, project: Path | None, stage: Path 
         dest = stage.with_suffix(path.suffix)
         await asyncio.to_thread(shutil.copyfile, path, dest)
         return dest
+
+
+async def storyboard_extra_slots(project: Path, references: list[ReferenceInput]) -> tuple[VisualReference, ...]:
+    """分镜图在自身冻结阶段统一快照，预览与执行都用原始路径去重。"""
+    slots = []
+    for ref in references:
+        path = await reference_path(ref, project)
+        slots.append(VisualReference(path, "source", "material", ref.material_id or ref.locator, kind="original"))
+    return tuple(slots)
+
+
+@asynccontextmanager
+async def hold_storyboard_extra_slots(project: Path, references: list[ReferenceInput]):
+    """执行分镜生成前物化并持有远端全局素材，直到冻结快照完成。"""
+    slots: list[VisualReference] = []
+    data_root = get_project_manager().data_root
+    with ExitStack() as stack:
+        for ref in references:
+            path = await reference_path(ref, project)
+            if ref.kind == "global_material":
+                assert data_root is not None
+                stack.enter_context(hold_work_file(path))
+                await ensure_global_material_file(data_root, path.relative_to(data_root).as_posix())
+            slots.append(VisualReference(path, "source", "material", ref.material_id or ref.locator, kind="original"))
+        yield tuple(slots)
 
 
 formal_references: ContextVar[tuple[Path, ...]] = ContextVar("formal_references", default=())

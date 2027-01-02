@@ -1,3 +1,4 @@
+import { replacePrompt } from "@/test/replacePrompt";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -73,16 +74,16 @@ it("keeps other cards visible, preserves a conflicting draft and retries only it
   vi.spyOn(episodesApi, "getScript").mockResolvedValue(snapshot(7, "另一位作者的旁白"));
   open();
   const first = within(screen.getByRole("article", { name: "E1S01" }));
-  const prompt = first.getByRole("textbox", { name: "分镜图提示词" });
-  fireEvent.change(prompt, { target: { value: "我的画面" } });
+  const prompt = first.getByRole("combobox", { name: "分镜图提示词" });
+  await replacePrompt(prompt, "我的画面");
   expect(screen.getByRole("article", { name: "E1S02" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
   const adopt = await screen.findByRole("button", { name: /基于此版/ });
-  expect(prompt).toHaveValue("我的画面");
+  expect(prompt).toHaveTextContent("我的画面");
   expect(submit.mock.calls[0][1].expected_revision).toBe(3);
   fireEvent.click(adopt);
   expect(first.getByDisplayValue("另一位作者的旁白")).toBeVisible();
-  expect(prompt).toHaveValue("我的画面");
+  expect(prompt).toHaveTextContent("我的画面");
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(submit).toHaveBeenLastCalledWith("demo", expect.objectContaining({
     expected_revision: 7, expected_script_file: file, operations: [{ op: "update", id: "E1S01", fields: { image_prompt: "我的画面" } }],
@@ -309,7 +310,9 @@ it("hides stale overflow on speech edits and restores cached timing after a fail
   const card = within(screen.getByRole("article", { name: "E1S01" }));
   const overflow = { name: "延长到 10 秒" };
   expect(card.getByRole("button", overflow)).toBeVisible();
-  fireEvent.change(card.getByRole("textbox", { name: "分镜图提示词" }), { target: { value: "黄昏" } });
+  fireEvent.paste(card.getByRole("combobox", { name: "分镜图提示词" }), {
+    clipboardData: { getData: (type: string) => type === "text/plain" ? "@[黄昏]" : "" },
+  });
   expect(card.getByRole("button", overflow)).toBeVisible();
   const speech = card.getByRole("textbox", { name: "旁白原文" });
   fireEvent.change(speech, { target: { value: "短句" } });
@@ -381,11 +384,30 @@ it("disables the active rich-text prompt editor while save is in flight", async 
   );
   open();
   const first = within(screen.getByRole("article", { name: "E1S01" }));
-  fireEvent.change(first.getByRole("textbox", { name: "分镜图提示词" }), { target: { value: "新首帧" } });
+  await replacePrompt(first.getByRole("combobox", { name: "分镜图提示词" }), "新首帧");
   const richVideoPrompt = first.getByRole("textbox", { name: "视频提示词" });
   expect(richVideoPrompt).toHaveAttribute("contenteditable", "true");
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(richVideoPrompt).toHaveAttribute("contenteditable", "false"));
   await act(async () => { finishSave(receipt); });
   await waitFor(() => expect(richVideoPrompt).toHaveAttribute("contenteditable", "true"));
+});
+
+it("saves a storyboard mention and its asset together on the script card", async () => {
+  const user = userEvent.setup();
+  const submit = vi.spyOn(episodesApi, "editScriptBatch").mockResolvedValue(receipt);
+  useProjectsStore.setState(state => ({ currentProjectData: { ...state.currentProjectData!,
+    scenes: { 码头: { description: "", scene_sheet: "pier.png" } },
+    products: { 杯子: { description: "" } },
+  } }));
+  open();
+  const card = within(screen.getByRole("article", { name: "E1S01" }));
+  await replacePrompt(card.getByRole("combobox", { name: "分镜图提示词" }), "@");
+  const option = await screen.findByRole("option", { name: "码头" });
+  expect(screen.queryByRole("option", { name: "杯子" })).not.toBeInTheDocument();
+  await user.click(option);
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  expect(submit).toHaveBeenCalledWith("demo", expect.objectContaining({
+    operations: [{ op: "update", id: "E1S01", fields: { image_prompt: "@[码头] ", scenes: ["码头"] } }],
+  }));
 });

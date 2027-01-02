@@ -27,6 +27,7 @@ export interface MentionCandidate {
   name: string;
   imagePath: string | null;
   originals?: string[];
+  views?: import("@/types/assets/asset-sheet").AssetViews;
 }
 
 export function buildMentionCandidates(
@@ -48,6 +49,7 @@ export function buildMentionCandidates(
   const character = characterReferenceForms(project?.characters).map((form) => ({
     name: form.name,
     imagePath: form.asset.character_sheet ?? null,
+    views: form.asset.views,
   }));
   return { product, character, scene, prop };
 }
@@ -58,6 +60,7 @@ export interface MentionPickerProps {
   open: boolean;
   query: string;
   candidates: Partial<Record<AssetKind, MentionCandidate[]>>;
+  slotIndexByName?: ReadonlyMap<string, number>;
   onSelect: (ref: { type: AssetKind; name: string }) => void;
   onSelectSpeech?: (name: string) => void;
   onClose: () => void;
@@ -112,6 +115,7 @@ interface MentionOptionRowProps {
   kind: AssetKind;
   item: MentionCandidate;
   meta?: string;
+  slotIndex?: number;
   active: boolean;
   projectName?: string;
   fingerprint: number | null;
@@ -125,6 +129,7 @@ function MentionOptionRow({
   kind,
   item,
   meta,
+  slotIndex,
   active,
   projectName,
   fingerprint,
@@ -208,6 +213,9 @@ function MentionOptionRow({
         <TruncatedText text={child || item.name} focusable={false} className="min-w-0" />{" "}
         {meta && <span className="max-w-1/2 truncate text-xs text-muted-foreground">{meta}</span>}
       </span>
+      {slotIndex && <span className="num shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+        {t("reference_editor_current_ref_index", { index: slotIndex })}
+      </span>}
       {onSelectSpeech && (
         <button
           type="button"
@@ -236,6 +244,7 @@ export function MentionPicker({
   open,
   query,
   candidates,
+  slotIndexByName,
   onSelect,
   onSelectSpeech,
   onClose,
@@ -408,6 +417,7 @@ export function MentionPicker({
                     kind={kind}
                     item={item}
                     meta={meta}
+                    slotIndex={slotIndexByName?.get(normalizeAssetName(item.name))}
                     active={index === clampedActive}
                     projectName={projectName}
                     fingerprint={item.imagePath ? (fingerprints[item.imagePath] ?? null) : null}

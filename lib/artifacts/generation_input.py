@@ -220,6 +220,7 @@ class RenderedInput:
     """按完整参考图集渲染的提示词。``warnings`` 与任务结果的 ``{key, params}`` 同形。"""
 
     prompt: str
+    references: tuple[VisualReference, ...] = ()
     warnings: tuple[dict[str, Any], ...] = ()
 
 
@@ -298,16 +299,29 @@ class ImageGenerationInput[S: GenerationSemantics]:
             absent=self.gaps,
         )
 
-    def render(self, *, max_reference_images: int | None, model: str) -> RenderedInput:
+    def visuals_for_request(
+        self, maximum: int | None, extra_slots: Sequence[VisualReference] = ()
+    ) -> tuple[VisualReference, ...]:
+        visuals = tuple(ref.visual for ref in self._references_for(maximum))
+        return append_reference_slots(visuals, extra_slots)
+
+    def render(
+        self, *, max_reference_images: int | None, model: str, extra_slots: Sequence[VisualReference] = ()
+    ) -> RenderedInput:
         """校验上限后按装配序渲染预览，编号与 :meth:`freeze` 一致。"""
 
         self._require_complete()
-        visuals = [reference.visual for reference in self._references_for(max_reference_images)]
+        visuals = self.visuals_for_request(max_reference_images, extra_slots)
         require_reference_image_limit(visuals, max_reference_images, model=model)
-        return RenderedInput(prompt=_render_prompt(self.semantics, visuals))
+        return RenderedInput(prompt=_render_prompt(self.semantics, visuals), references=visuals)
 
     def freeze(
-        self, *, max_reference_images: int | None, model: str, bind_claims: ClaimBinder
+        self,
+        *,
+        max_reference_images: int | None,
+        model: str,
+        bind_claims: ClaimBinder,
+        extra_slots: Sequence[VisualReference] = (),
     ) -> FrozenGenerationInput:
         """校验上限，冻结完整参考图集，再绑定 claim、渲染提示词并构造登记依据。"""
 
@@ -316,6 +330,7 @@ class ImageGenerationInput[S: GenerationSemantics]:
             self.semantics,
             self.canvas_ratio,
             self._references_for(max_reference_images),
+            visuals=self.visuals_for_request(max_reference_images, extra_slots),
             max_reference_images=max_reference_images,
             model=model,
             bind_claims=bind_claims,
@@ -929,32 +944,47 @@ def _render_prompt(semantics: GenerationSemantics, sent: Sequence[VisualReferenc
             )
 
 
+def append_reference_slots(
+    visuals: Sequence[VisualReference], extra_slots: Sequence[VisualReference]
+) -> tuple[VisualReference, ...]:
+    """按原始路径去重，临时参考图始终排在脚本声明的参考图之后。"""
+    seen = {ref.path for ref in visuals}
+    ordered = list(visuals)
+    for ref in extra_slots:
+        if ref.path not in seen:
+            ordered.append(ref)
+            seen.add(ref.path)
+    return tuple(ordered)
+
+
 def _freeze(
     semantics: GenerationSemantics,
     canvas_ratio: str,
     references: Sequence[AssembledReference],
     *,
+    visuals: Sequence[VisualReference],
     max_reference_images: int | None,
     model: str,
     bind_claims: ClaimBinder,
 ) -> FrozenGenerationInput:
-    visuals = [reference.visual for reference in references]
     require_reference_image_limit(visuals, max_reference_images, model=model)
     frozen = freeze_image_references(
-        [{"image": reference.visual.path} for reference in references] or None,
+        [{"image": visual.path} for visual in visuals] or None,
         visuals,
         model=model,
     )
     try:
+        # 临时参考参与实发和编号，只有脚本持久化的输入参与时效判定与 claim 绑定。
+        persistent = frozen.visual_references[: len(references)]
         content_digests: dict[str, str] = {}
-        for reference, frozen_visual in zip(references, frozen.visual_references, strict=True):
+        for reference, frozen_visual in zip(references, persistent, strict=True):
             if frozen_visual.content_digest is None:
                 raise ValueError("frozen visual reference has no content digest")
             content_digests[reference.artifact_path] = frozen_visual.content_digest
         claims = tuple(
             bind_claims([reference.claim for reference in references if reference.claim is not None], content_digests)
         )
-        basis = _visual_basis(semantics, canvas_ratio, frozen.visual_references)
+        basis = _visual_basis(semantics, canvas_ratio, persistent)
         prompt = _render_prompt(semantics, frozen.visual_references)
     except BaseException:
         frozen.cleanup()
@@ -993,6 +1023,7 @@ __all__ = [
     "RenderedInput",
     "StoryboardImageInput",
     "StoryboardImageSemantics",
+    "append_reference_slots",
     "asset_sheet_input",
     "asset_view_input",
     "derivative_sheet_input",

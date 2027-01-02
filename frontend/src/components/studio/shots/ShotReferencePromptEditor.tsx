@@ -1,13 +1,14 @@
 import { useMemo, useState } from "react";
-import { AlertTriangle, ImageOff, Mic } from "lucide-react";
+import { Mic } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { cn } from "cn";
+import { ReferenceStripCard } from "./ReferenceStripCard";
 import { CharacterViewPicker } from "./CharacterViewPicker";
-import { selectedViews, useViewSources, type ViewSource } from "./shot-views";
+import { removeMentionTokens } from "./reference-slots";
+import { selectedViews, setViews, useViewSources, type ViewSource } from "./shot-views";
 import type { ReferenceViews } from "@/types/assets/asset-sheet";
 import { buildMentionCandidates } from "./ShotMentionPicker";
 import { RichPromptEditor } from "./RichPromptEditor";
-import { ASSET_COLORS, assetColor } from "@/utils/asset-colors";
+import { ASSET_COLORS } from "@/utils/asset-colors";
 import {
   buildMentionLookup,
   extractMentions,
@@ -25,7 +26,6 @@ import {
   ThumbnailPreviewButton,
   ThumbnailPreviewGroup,
 } from "@/components/shared/media/ThumbnailPreview";
-import { TruncatedText } from "@/components/shared/TruncatedText";
 import type { AssetKind, ReferenceVideoUnit } from "@/types/generation/reference-video";
 
 export interface ShotReferencePromptEditorProps {
@@ -65,7 +65,7 @@ function ReferencePreviewImage({ projectName, path, name }: { projectName: strin
   );
 }
 
-function PromptPreviewReferences({
+export function PromptPreviewReferences({
   projectName,
   references,
 }: {
@@ -103,138 +103,21 @@ interface DerivedReferenceItem {
   source?: ViewSource;
 }
 
-type ReferenceItemVariant = "ready" | "missing" | "unknown";
-
-const REFERENCE_ITEM_STYLES: Record<
-  ReferenceItemVariant,
-  {
-    cardClass: string;
-    placeholderClass: string;
-    statusClass: string;
-    nameClass: string;
-    statusKey: "reference_editor_current_ref_unregistered" | "reference_editor_current_ref_no_image" | null;
-  }
-> = {
-  ready: {
-    cardClass: "border-border/60",
-    placeholderClass: "",
-    statusClass: "",
-    nameClass: "text-foreground",
-    statusKey: null,
-  },
-  missing: {
-    cardClass: "border-warn/30 bg-warn/5",
-    placeholderClass: "border-warn/40 bg-warn/10 text-warn",
-    statusClass: "text-warn",
-    nameClass: "text-foreground",
-    statusKey: "reference_editor_current_ref_no_image",
-  },
-  unknown: {
-    cardClass: "border-destructive/30 bg-destructive/5",
-    placeholderClass: "border-destructive/40 bg-destructive/10 text-destructive",
-    statusClass: "text-destructive",
-    nameClass: "text-destructive",
-    statusKey: "reference_editor_current_ref_unregistered",
-  },
-};
-
-function CurrentReferenceListItem({
-  item,
-  projectName,
-  fingerprint,
-  picker,
-}: {
-  picker?: React.ReactNode;
-  item: DerivedReferenceItem;
-  projectName: string;
-  fingerprint: number | null;
-}) {
-  const { t } = useTranslation("dashboard");
-  const [errorKey, setErrorKey] = useState<string | null>(null);
-  const palette = assetColor(item.kind);
-  const currentKey = item.imagePath ? `${item.imagePath}#${fingerprint ?? ""}` : null;
-  const variant: ReferenceItemVariant =
-    item.kind === "unknown"
-      ? "unknown"
-      : item.imagePath && errorKey !== currentKey
-        ? "ready"
-        : "missing";
-  const styles = REFERENCE_ITEM_STYLES[variant];
-  const indexLabel = t("reference_editor_current_ref_index", { index: item.index });
-  const previewItem =
-    variant === "ready" && item.imagePath
-      ? buildProjectThumbnailPreview({
-          projectName,
-          path: item.imagePath,
-          fingerprint,
-          title: `${indexLabel} · ${item.displayName}`,
-        })
-      : null;
-
-  return (
-    <li
-      className={cn(
-        "flex shrink-0 items-center gap-1.5 rounded-lg border bg-card py-1 pr-2.5 pl-1 shadow-2xs dark:bg-background/75",
-        styles.cardClass,
-      )}
-    >
-      {previewItem ? (
-        <ThumbnailPreviewButton
-          item={previewItem}
-          className={cn(
-            "size-6 shrink-0 overflow-hidden rounded-[5px] border hover:ring-2 hover:ring-ring",
-            palette.borderClass,
-          )}
-        >
-          <img
-            src={previewItem.thumbSrc}
-            alt={item.displayName}
-            loading="lazy"
-            decoding="async"
-            onError={() => setErrorKey(currentKey)}
-            className="size-full object-cover"
-          />
-        </ThumbnailPreviewButton>
-      ) : (
-        <span
-          aria-hidden="true"
-          className={cn(
-            "flex size-6 shrink-0 items-center justify-center rounded-[5px] border border-dashed",
-            styles.placeholderClass,
-          )}
-        >
-          {variant === "unknown" ? <AlertTriangle className="size-3" /> : <ImageOff className="size-3" />}
-        </span>
-      )}
-      <div className="flex min-w-0 items-center gap-1.5 text-xs">
-        <span className="num shrink-0 text-[11px] font-medium text-muted-foreground">{indexLabel}</span>
-        <TruncatedText
-          text={item.displayName}
-          className={cn("max-w-28 text-xs font-medium", styles.nameClass)}
-        />
-        {styles.statusKey && (
-          <span className={cn("shrink-0 text-[11px] font-medium", styles.statusClass)}>{t(styles.statusKey)}</span>
-        )}
-      </div>
-      {picker}
-    </li>
-  );
-}
-
 function CurrentReferencesStrip({
   items,
   offscreenSpeakers,
   projectName,
   referenceViews,
   onReferenceViewsChange,
+  onRemove,
   disabled,
 }: Pick<ShotReferencePromptEditorProps, "referenceViews" | "onReferenceViewsChange" | "disabled"> & {
   items: DerivedReferenceItem[];
   offscreenSpeakers: string[];
   projectName: string;
+  onRemove?: (item: DerivedReferenceItem) => void;
 }) {
   const { t } = useTranslation("dashboard");
-  const fingerprints = useProjectsStore((s) => s.assetFingerprints);
 
   if (items.length === 0 && offscreenSpeakers.length === 0) return null;
 
@@ -267,13 +150,17 @@ function CurrentReferencesStrip({
       <ThumbnailPreviewGroup side="top">
         <ol className="relative flex flex-wrap items-center gap-1.5">
           {items.map((item) => (
-            <CurrentReferenceListItem
+            <ReferenceStripCard
               key={JSON.stringify([item.name, item.index])}
               item={item}
+              disabled={disabled}
               picker={item.source && onReferenceViewsChange && <CharacterViewPicker name={item.name} source={item.source}
                 selection={referenceViews} onChange={onReferenceViewsChange} disabled={disabled} />}
+              remove={onRemove && {
+                label: `${t("mat_remove_reference")} · ${item.name}`,
+                action: () => onRemove(item),
+              }}
               projectName={projectName}
-              fingerprint={item.imagePath ? (fingerprints[item.imagePath] ?? null) : null}
             />
           ))}
         </ol>
@@ -357,6 +244,22 @@ export function ShotReferencePromptEditor({
     return items;
   }, [mentionedNames, candidates, lookup, referenceViews, sources]);
 
+  const slotIndexByName = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of currentReferences) {
+      if (item.kind !== "unknown" && !map.has(item.name)) map.set(item.name, item.index);
+    }
+    return map;
+  }, [currentReferences]);
+
+  const handleRemoveReference = (item: DerivedReferenceItem) => {
+    const nextText = removeMentionTokens(currentText, item.name);
+    if (nextText !== currentText) onChange(nextText);
+    if (item.kind === "character" && referenceViews && onReferenceViewsChange) {
+      onReferenceViewsChange(setViews(referenceViews, item.name, ["front"]));
+    }
+  };
+
   return (
     <div className="flex flex-1 flex-col">
       <div className="mb-1 flex flex-wrap items-center justify-end gap-1 text-xs text-muted-foreground">
@@ -394,6 +297,7 @@ export function ShotReferencePromptEditor({
         items={currentReferences}
         referenceViews={referenceViews}
         onReferenceViewsChange={onReferenceViewsChange}
+        onRemove={handleRemoveReference}
         disabled={disabled || saving}
         offscreenSpeakers={offscreenSpeakers}
         projectName={projectName}
@@ -405,6 +309,7 @@ export function ShotReferencePromptEditor({
         onActiveQueryChange={setActiveMentionQuery}
         lookup={lookup}
         candidates={candidates}
+        slotIndexByName={slotIndexByName}
         enableMentions
         projectName={projectName}
         placeholder={t(label ? "shots_manuscript_hint" : "reference_editor_placeholder")}

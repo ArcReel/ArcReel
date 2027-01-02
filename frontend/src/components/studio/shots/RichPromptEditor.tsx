@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent } from "@/components/ui/popover";
 import { assetColor } from "@/utils/asset-colors";
 import {
+  collectDocMentions,
   collectSaySpans,
   createMentionNode,
   createSayMark,
@@ -42,6 +43,7 @@ const MENTION_SUGGESTION_KEY = new PluginKey("rich-prompt-mention-suggestion");
 
 interface PromptRuntimeStorage {
   lookup: MentionLookup;
+  unboundMentions?: ReadonlySet<string>;
   hasAnyAssets: boolean;
   enableMentions: boolean;
   disabled: boolean;
@@ -145,7 +147,7 @@ function createSpeakerBadgeElement(
   return btn;
 }
 
-function buildDecorations(doc: PMNode, lookup: MentionLookup, hasAnyAssets: boolean): DecorationSet {
+function buildDecorations(doc: PMNode, { lookup, hasAnyAssets, unboundMentions }: PromptRuntimeStorage): DecorationSet {
   const decorations: Decoration[] = [];
   doc.descendants((node, pos) => {
     if (node.type.name === "mention") {
@@ -154,7 +156,7 @@ function buildDecorations(doc: PMNode, lookup: MentionLookup, hasAnyAssets: bool
       const palette = assetColor(kind);
       decorations.push(
         Decoration.node(pos, pos + node.nodeSize, {
-          class: `${palette.textClass} ${palette.bgClass} ${palette.borderClass}`,
+          class: unboundMentions?.has(name) ? "bg-warn/15 text-warn border-warn/30" : `${palette.textClass} ${palette.bgClass} ${palette.borderClass}`,
         }),
       );
       return false;
@@ -185,10 +187,10 @@ const RichPromptRuntimeExtension = Extension.create<Record<string, never>, Promp
       new Plugin({
         key: DECORATION_PLUGIN_KEY,
         state: {
-          init: (_, state) => buildDecorations(state.doc, runtime.lookup, runtime.hasAnyAssets),
+          init: (_, state) => buildDecorations(state.doc, runtime),
           apply: (tr, oldSet, _oldState, newState) =>
             tr.docChanged || tr.getMeta(DECORATION_PLUGIN_KEY)
-              ? buildDecorations(newState.doc, runtime.lookup, runtime.hasAnyAssets)
+              ? buildDecorations(newState.doc, runtime)
               : oldSet,
         },
         props: {
@@ -215,6 +217,9 @@ interface ActiveSuggestion {
 export interface RichPromptEditorProps {
   value: string;
   onChange: (next: string) => void;
+  onMentionsChange?: (next: string, delta: { prev: string[]; next: string[] }) => void;
+  unboundMentions?: ReadonlySet<string>;
+  slotIndexByName?: ReadonlyMap<string, number>;
   onActiveQueryChange?: (query: string | null) => void;
   lookup?: MentionLookup;
   candidates?: Partial<Record<AssetKind, MentionCandidate[]>>;
@@ -279,6 +284,9 @@ function buildEditorAttributes(opts: {
 export function RichPromptEditor({
   value,
   onChange,
+  onMentionsChange,
+  unboundMentions,
+  slotIndexByName,
   onActiveQueryChange,
   lookup = EMPTY_LOOKUP,
   candidates = EMPTY_CANDIDATES,
@@ -300,6 +308,7 @@ export function RichPromptEditor({
   const wrapSayBtnRef = useRef<HTMLButtonElement>(null);
 
   const lastEmittedRef = useRef<string>(value);
+  const lastMentionsRef = useRef<string[]>([]);
   const recentEmittedRef = useRef<Set<string>>(new Set([value]));
   const recordEmission = useCallback((emitted: string) => {
     lastEmittedRef.current = emitted;
@@ -310,6 +319,7 @@ export function RichPromptEditor({
     }
   }, []);
   const onChangeRef = useRef(onChange);
+  const onMentionsChangeRef = useRef(onMentionsChange);
   const disabledRef = useRef(disabled);
   const enableMentionsRef = useRef(enableMentions);
   const enableSpeechRef = useRef(enableSpeech);
@@ -325,14 +335,21 @@ export function RichPromptEditor({
   );
 
   const syncRuntime = useCallback((storage: unknown) => {
-    Object.assign(getRuntimeStorage(storage), { lookup, hasAnyAssets, enableMentions, disabled });
-  }, [lookup, hasAnyAssets, enableMentions, disabled]);
+    Object.assign(getRuntimeStorage(storage), { lookup, unboundMentions, hasAnyAssets, enableMentions, disabled });
+  }, [lookup, unboundMentions, hasAnyAssets, enableMentions, disabled]);
 
   const emitChange = useCallback((doc: PMNode) => {
     const serialized = serializeDocToPrompt(doc);
     if (serialized === lastEmittedRef.current) return;
+    const prev = lastMentionsRef.current;
+    const next = collectDocMentions(doc);
+    lastMentionsRef.current = next;
     recordEmission(serialized);
-    onChangeRef.current(serialized);
+    if (onMentionsChangeRef.current) {
+      onMentionsChangeRef.current(serialized, { prev, next });
+    } else {
+      onChangeRef.current(serialized);
+    }
   }, [recordEmission]);
 
   const [suggestion, setSuggestion] = useState<ActiveSuggestion | null>(null);
@@ -346,6 +363,7 @@ export function RichPromptEditor({
 
   useLayoutEffect(() => {
     onChangeRef.current = onChange;
+    onMentionsChangeRef.current = onMentionsChange;
     onActiveQueryChangeRef.current = onActiveQueryChange;
     disabledRef.current = disabled;
     enableMentionsRef.current = enableMentions;
@@ -429,6 +447,15 @@ export function RichPromptEditor({
           view.dispatch(tr.scrollIntoView());
           return true;
         }
+        if (enableMentionsRef.current && !enableSpeechRef.current && text.endsWith("]")) {
+          const prefix = view.state.doc.resolve(from).nodeBefore?.text ?? "";
+          const match = /(?<!\w)@\[([^\]\n]+)\]$/.exec(prefix + text);
+          if (match && match.index <= prefix.length && match[1].trim()) {
+            const pill = createMentionNode(match[1], match[0], view.state.schema);
+            view.dispatch(view.state.tr.replaceWith(from - prefix.length + match.index, to, pill).scrollIntoView());
+            return true;
+          }
+        }
         if (to > from && view.state.doc.rangeHasMark(from, to, sayType)) {
           const tr = view.state.tr
             .insertText(text, from, to)
@@ -511,6 +538,7 @@ export function RichPromptEditor({
       },
       onCreate({ editor: instance }) {
         editorDomRef.current = instance.view.dom;
+        lastMentionsRef.current = collectDocMentions(instance.state.doc);
         syncRuntime(instance.storage);
         let tr = instance.state.tr.setMeta(DECORATION_PLUGIN_KEY, true);
         tr = tr.setSelection(TextSelection.atEnd(instance.state.doc)).setStoredMarks([]);
@@ -609,6 +637,7 @@ export function RichPromptEditor({
     recentEmittedRef.current.clear();
     recentEmittedRef.current.add(value);
     editor.commands.setContent(parsePromptToContent(value, { parseMentions: enableMentions }), { emitUpdate: false });
+    lastMentionsRef.current = collectDocMentions(editor.state.doc);
     const endTr = editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)).setStoredMarks([]);
     editor.view.updateState(editor.state.apply(endTr));
   }, [editor, enableMentions, recordEmission, value]);
@@ -743,9 +772,11 @@ export function RichPromptEditor({
   );
 
   const isInline = variant === "inline";
+  // Keep the script card height stable when focus moves from the prompt to Save.
+  const inlineMention = isInline && enableMentions && !enableSpeech;
   const showActions =
     (enableMentions || enableSpeech) &&
-    (!isInline || isFocused || Boolean(selectionRange) || Boolean(speakerMenu));
+    (!isInline || inlineMention || isFocused || Boolean(selectionRange) || Boolean(speakerMenu));
 
   return (
     <div
@@ -757,14 +788,15 @@ export function RichPromptEditor({
         }
       }}
       className={cn(
-        "relative flex flex-col transition-colors duration-fast",
+        "relative flex transition-colors duration-fast",
+        inlineMention ? "flex-row items-start" : "flex-col",
         isInline
           ? "rounded-lg border border-transparent bg-transparent focus-within:border-input focus-within:bg-muted"
           : "rounded-xl border border-border/55 bg-card shadow-2xs focus-within:border-primary/55 dark:bg-background/75",
         className,
       )}
     >
-      <EditorContent editor={editor} className="relative flex-1" />
+      <EditorContent editor={editor} className="relative min-w-0 flex-1" />
 
       {showActions && (
         <div
@@ -783,7 +815,7 @@ export function RichPromptEditor({
               className="inline-flex h-6 items-center gap-1 rounded-full px-2 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-muted/85 hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
             >
               <AtSign className="size-3 opacity-75" />
-              {t("rich_prompt_insert_mention")}
+              <span className={inlineMention ? "sr-only" : undefined}>{t("rich_prompt_insert_mention")}</span>
             </button>
           )}
           {enableSpeech &&
@@ -832,6 +864,7 @@ export function RichPromptEditor({
 
       {enableMentions && suggestion && (
         <MentionPicker
+          slotIndexByName={slotIndexByName}
           open
           query={suggestion.query}
           candidates={candidates}

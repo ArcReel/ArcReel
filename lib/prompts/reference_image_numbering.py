@@ -102,7 +102,7 @@ def mention_replacements(references: Sequence[ReferenceImageSlot]) -> dict[str, 
     """引用名（比对坐标系）→ 该资产首张参考图的「图N」。补充参考图没有可指认的名字。"""
     replacements: dict[str, str] = {}
     for position, slot in enumerate(references):
-        if slot.logical_id is None:
+        if slot.logical_id is None or slot.logical_type in ("material", "storyboard"):
             continue
         replacements.setdefault(asset_name_comparison_key(slot.logical_id), reference_image_label(position))
     return replacements
