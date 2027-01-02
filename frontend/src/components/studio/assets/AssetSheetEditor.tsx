@@ -236,7 +236,7 @@ export function AssetSheetEditor({
         resourceType={task} resourceId={resourceId} hasImage={!!imageUrl} busy={imageBusy} />}
       {assetType === "character" && <AssetViewsStrip key={resourceId} projectName={projectName} name={name}
         derivative={derivative?.name} hasPrimary={!!path && row?.status !== "blocked"} busy={locked}
-        views={"views" in target ? target.views : undefined} statuses={row?.views} />}
+        views={"views" in target ? target.views : undefined} statuses={row?.views} evaluations={evaluations} />}
       {staleConfirm.dialog}
     </section>
   );

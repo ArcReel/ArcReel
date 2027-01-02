@@ -13,6 +13,8 @@ export type ViewOwner = { projectName: string; name: string; derivative?: string
 export type ViewPreview = {
   calls: number;
   slots: ViewSlot[];
+  mode?: "grid_4k" | "per_slot";
+  resolution?: string | null;
   estimated_cost: Record<string, number> | null;
   unpriced_count: number;
   prompts: string[];
