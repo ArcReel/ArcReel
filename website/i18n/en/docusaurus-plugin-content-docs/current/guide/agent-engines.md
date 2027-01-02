@@ -36,11 +36,18 @@ Open **Settings → Agent → My Agents** to create and manage Agents.
 
 Subscription and local program Agents stay pinned to their original Harness so existing sessions can resume. To use a different Harness, create another Agent. Provider-backed Agents can switch Harnesses while existing sessions keep their original setup.
 
-### Generate images with a Codex subscription {#codex-images}
+### Generate images with a Codex or Antigravity subscription {#codex-images}
 
-Connect Codex through **Subscription account** and sign in with a paid ChatGPT account that supports image generation. In **Settings → Providers and models → Default models** or the project image model picker, select **GPT Image (Codex)** under **Agent · your connection name**. Automatic model selection skips subscriptions. Codex connections that use API keys do not offer this option.
+Connect Codex or Antigravity through **Subscription account**. In **Settings → Providers and models → Default models** or the project image model picker, find **Agent · your connection name** and select the corresponding model.
 
-Each generation uses your subscription quota and appears as **Included in subscription** in usage records. The prompt specifies the aspect ratio, so the result may vary. Image edits support up to 5 reference images. If the CLI cannot confirm that it used every reference in order, ArcReel stops generation. Update the Codex CLI and try again.
+| Subscription | Image model | Model ID |
+| --- | --- | --- |
+| Codex with a paid ChatGPT account that supports image generation | **GPT Image (Codex)** | `gpt-image` |
+| Antigravity with a Google account signed in through the official CLI | **Nano Banana (Antigravity)** | `nano-banana` |
+
+Automatic model selection skips subscription models. Agents connected through an API key or **Local program** do not offer these options.
+
+Each subscription account runs one image task at a time. Generation uses your subscription quota. Usage records show **Included in subscription** and exclude these tasks from API costs. Both models support text-to-image and image-to-image generation. The prompt specifies the aspect ratio, so the result may vary. You can use up to 5 reference images. ArcReel stops generation if it cannot confirm that the image tool received every reference.
 
 ### CLI discovery and updates {#cli-setup}
 

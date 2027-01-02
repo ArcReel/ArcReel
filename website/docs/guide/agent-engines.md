@@ -36,11 +36,18 @@ ArcReel 支持三种接入方式，包括「供应商模型」（复用「设置
 
 订阅账号与本地程序创建的 Agent 会固定原 Harness 以便恢复会话，更换 Harness 需添加新 Agent。使用供应商模型的 Agent 可直接切换 Harness，既有会话继续沿用原配置。
 
-### 用 Codex 订阅生成图片 {#codex-images}
+### 用 Codex 或 Antigravity 订阅生成图片 {#codex-images}
 
-通过「订阅账号」连接 Codex 并登录支持生图的非免费 ChatGPT 账号。在「设置 → 供应商与模型 → 默认模型」或项目的图像模型选择器中，找到 **Agent · 你的接入名称**，选择 **GPT Image (Codex)**。需要手动选择，自动选模不会使用订阅。使用 API 密钥接入的 Codex 不提供这个选项。
+通过「订阅账号」连接 Codex 或 Antigravity。在「设置 → 供应商与模型 → 默认模型」或项目的图像模型选择器中，找到 **Agent · 你的接入名称**，手动选择对应的模型。
 
-每次生成消耗订阅额度，用量记录显示「订阅内」。画面比例由提示词指定，实际比例可能有偏差。图生图最多使用 5 张参考图。如果 CLI 无法确认按顺序使用了所有参考图，ArcReel 会中止生成。请更新 Codex CLI 后重试。
+| 订阅账号 | 图像模型 | 模型 ID |
+| --- | --- | --- |
+| Codex，需使用支持生图的 ChatGPT 付费账号 | **GPT Image (Codex)** | `gpt-image` |
+| Antigravity，需通过官方 CLI 登录 Google 账号 | **Nano Banana (Antigravity)** | `nano-banana` |
+
+自动选模会跳过订阅模型。使用 API 密钥或「本地程序」接入的 Agent 不提供这两个选项。
+
+每个订阅账号同时只能执行 1 个生图任务。生成消耗订阅额度，用量记录显示「订阅内」，不计入 API 费用。两种模型都支持文生图和图生图，画面比例由提示词指定，实际比例可能有偏差。图生图最多使用 5 张参考图。如果无法确认所有参考图都已传给生图工具，ArcReel 会中止生成。
 
 ### CLI 安装与更新 {#cli-setup}
 

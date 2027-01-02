@@ -106,7 +106,7 @@ export default {
   mat_clear_selection: "Clear selection",
   mat_remove_reference: "Remove reference",
   agent_image_option_hint: "Subscription · Prompt-driven aspect ratio",
-  agent_image_connect: "Connect a Codex subscription",
+  agent_image_connect: "Connect a subscription Agent (Codex / Antigravity)",
   mat_calls: "Est. calls · {{n}}",
   mat_reference_short: "Reference",
   mat_empty: "No matches",
