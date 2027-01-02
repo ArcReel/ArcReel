@@ -27,6 +27,28 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/desktop-setup
+        with:
+          prepare-runtime: "false"
+      - name: Build the frontend and runtime alongside type and shell checks
+        shell: bash
+        run: |
+          pnpm --dir frontend typecheck &
+          frontend=$!
+          (
+            pnpm --dir desktop typecheck &&
+            pnpm --dir desktop test
+          ) &
+          desktop=$!
+
+          status=0
+          (
+            pnpm --dir frontend exec vite build --logLevel warn &&
+            uv run --no-project --python 3.14 python desktop/scripts/bundle_runtime.py \
+              --out-dir desktop/staging/runtime --include-frontend
+          ) || status=$?
+          wait "$frontend" || status=$?
+          wait "$desktop" || status=$?
+          exit "$status"
       - name: Package, sign and notarize when configured
         working-directory: desktop
         shell: bash
@@ -56,8 +78,15 @@ jobs:
           pnpm package
           spctl --assess --type execute --verbose dist/mac-arm64/ArcReel.app
           xcrun stapler validate dist/mac-arm64/ArcReel.app
-      - run: pnpm --dir desktop verify:packaged
-      - run: pnpm --dir desktop smoke:packaged --dmg
+      - name: Verify packaged artifacts and smoke-test DMG
+        shell: bash
+        run: |
+          pnpm --dir desktop verify:packaged &
+          verify=$!
+          status=0
+          pnpm --dir desktop smoke:packaged --dmg || status=$?
+          wait "$verify" || status=$?
+          exit "$status"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-macos
@@ -77,9 +106,38 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/desktop-setup
+        with:
+          prepare-runtime: "false"
+      - name: Build the frontend and runtime alongside type and shell checks
+        shell: bash
+        run: |
+          pnpm --dir frontend typecheck &
+          frontend=$!
+          (
+            pnpm --dir desktop typecheck &&
+            pnpm --dir desktop test
+          ) &
+          desktop=$!
+
+          status=0
+          (
+            pnpm --dir frontend exec vite build --logLevel warn &&
+            uv run --no-project --python 3.14 python desktop/scripts/bundle_runtime.py \
+              --out-dir desktop/staging/runtime --include-frontend
+          ) || status=$?
+          wait "$frontend" || status=$?
+          wait "$desktop" || status=$?
+          exit "$status"
       - run: pnpm --dir desktop package
-      - run: pnpm --dir desktop verify:packaged
-      - run: pnpm --dir desktop smoke:packaged --installer
+      - name: Verify packaged artifacts and smoke-test Windows installer
+        shell: bash
+        run: |
+          pnpm --dir desktop verify:packaged &
+          verify=$!
+          status=0
+          pnpm --dir desktop smoke:packaged --installer || status=$?
+          wait "$verify" || status=$?
+          exit "$status"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-windows
@@ -164,10 +222,19 @@ jobs:
             echo "::notice::R2 is not configured, skipping update feed upload"
             exit 0
           fi
+          pids=()
           for file in *.dmg *.zip *.exe *.blockmap; do
             aws s3 cp "$file" "s3://$R2_BUCKET/arcreel/$file" --endpoint-url "$R2_ENDPOINT" \
-              --cache-control 'public, max-age=31536000, immutable'
+              --cache-control 'public, max-age=31536000, immutable' &
+            pids+=($!)
           done
+          failed=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || failed=1
+          done
+          if [[ "$failed" -ne 0 ]]; then
+            exit 1
+          fi
           for file in latest-mac.yml latest.yml; do
             aws s3 cp "$file" "s3://$R2_BUCKET/arcreel/$file" --endpoint-url "$R2_ENDPOINT" --cache-control no-cache
           done
