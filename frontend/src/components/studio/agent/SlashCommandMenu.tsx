@@ -20,7 +20,7 @@ export function slashTriggerOf(skill: SkillInfo): string {
 }
 
 export function slashKeyOf(skill: SkillInfo): string {
-  return `${skill.kind ?? "skill"}:${skill.name}`;
+  return skill.skill_id ?? `${skill.kind ?? "skill"}:${skill.name}`;
 }
 
 function scopeOf({ scope }: SkillInfo) {
@@ -133,7 +133,7 @@ interface SlashCommandMenuProps {
   onManage: () => void;
   active: string | undefined;
   onActiveChange: (name: string) => void;
-  onSelect: (command: string) => void;
+  onSelect: (skill: SkillInfo) => void;
   onClose: () => void;
   onIdsChange: (listId: string | undefined, activeId: string | undefined) => void;
 }
@@ -209,7 +209,7 @@ export function SlashCommandMenu({
                     <CommandItem
                       key={slashKeyOf(skill)}
                       value={slashKeyOf(skill)}
-                      onSelect={() => onSelect(slashTriggerOf(skill))}
+                      onSelect={() => onSelect(skill)}
                       onMouseDown={(event) => event.preventDefault()}
                       className="items-start gap-2 px-2 py-1 [&>svg:last-child]:hidden"
                     >
@@ -225,7 +225,7 @@ export function SlashCommandMenu({
                           )}
                           {skill.kind !== "command" && (searching || skill.scope !== "builtin") && (
                             <span className="ml-auto shrink-0 rounded-full bg-muted px-1.5 text-[10px] leading-4 text-muted-foreground">
-                              {t(`skills_scope_${scopeOf(skill)}`)}
+                              {skill.native_scope || t(`skills_scope_${scopeOf(skill)}`)}
                             </span>
                           )}
                         </span>

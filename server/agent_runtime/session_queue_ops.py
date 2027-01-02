@@ -12,13 +12,15 @@ from lib.agent.protocols import AgentCredentialType, AgentSourceKind, WireProtoc
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.models.session import SessionInput
 from lib.i18n import DEFAULT_LOCALE
-from lib.infra.api_errors import ConflictError
+from lib.infra.api_errors import ConflictError, UnprocessableError
 from lib.infra.async_thread import settle_transaction
 from server.agent_runtime.driver import (
     ApprovalResolution,
     CapabilityUnsupportedError,
     EngineInputNotSentError,
     InputReceipt,
+    SkillInvocation,
+    SkillUnavailableError,
 )
 from server.agent_runtime.event_log import build_user_entry
 from server.agent_runtime.models import (
@@ -51,12 +53,16 @@ class SessionQueueOps:
 
     @staticmethod
     async def _send_turn(
-        managed: ManagedSession, content: str | list[dict[str, Any]], command: str, episode_id: int | None
+        managed: ManagedSession,
+        content: str | list[dict[str, Any]],
+        command: str,
+        episode_id: int | None,
+        skills: tuple[SkillInvocation, ...],
     ) -> None:
         # 部分驱动同步回执，另一些稍后通过 command_lifecycle 或 user 帧确认。
         managed.pending_episode = (command, episode_id)
         try:
-            receipt = await managed.handle.send_message(content, message_uuid=command)
+            receipt = await managed.handle.send_message(content, message_uuid=command, skills=skills)
         except EngineInputNotSentError:
             # 其他中断可能发生在写入之后，仍需等待相同命令的接纳回执。
             managed.pending_episode = None
@@ -108,6 +114,7 @@ class SessionQueueOps:
         entry = user_entry or build_user_entry(
             [{"type": "text", "text": content}] if isinstance(content, str) else content
         )
+        skills = await self._host.resolve_skills(project_name, runtime_source.agent_id, resolved_engine_kind, entry)
         resolved_title = title if title is not None else extract_title_from_content(content)
 
         managed = await self._host._lifecycle.open_handle_for_session(
@@ -160,7 +167,7 @@ class SessionQueueOps:
             managed.enter_running()
             await self._host.persist_status(session_id, "running")
             try:
-                await self._send_turn(managed, content, cli_uuid, episode_id)
+                await self._send_turn(managed, content, cli_uuid, episode_id, skills)
             except EngineInputNotSentError:
                 raise
             except BaseException:
@@ -215,6 +222,7 @@ class SessionQueueOps:
             entry = user_entry or build_user_entry(
                 [{"type": "text", "text": content}] if isinstance(content, str) else content
             )
+            skills = await self._host.resolve_skills(managed.project_name, managed.agent_id, managed.engine_kind, entry)
             cli_uuid = str(uuid4())
             if not meta.title:
                 if title is None:
@@ -248,7 +256,7 @@ class SessionQueueOps:
                 await self._host.persist_status(session_id, "running")
 
             try:
-                await self._send_turn(managed, content, cli_uuid, episode_id)
+                await self._send_turn(managed, content, cli_uuid, episode_id, skills)
             except EngineInputNotSentError:
                 await self._host.event_log_store.retract_unsent_entry(session_id, authoritative["seq"])
                 raise
@@ -387,7 +395,13 @@ class SessionQueueOps:
             if (
                 managed.attention()
                 or managed.interrupt_requested
-                or (managed.status == "running" and not managed.handle.capabilities.supports_steer)
+                or (
+                    managed.status == "running"
+                    and (
+                        not managed.handle.capabilities.supports_steer
+                        or (row.entry.get("skill_refs") and managed.engine_kind != "codex")
+                    )
+                )
             ):
                 await self._host.inputs.change(sid, mid, position=0, revision=row.revision)
                 await self._host.publish_queue(sid)
@@ -402,9 +416,18 @@ class SessionQueueOps:
                 return
             rows = await self._host.active_inputs(sid)
             if not rows or any(row.state != "queued" for row in rows):
+                self._host._invalid_skill_heads.pop(sid, None)
                 return
+            head = rows[0]
             try:
-                await self.deliver(managed, rows[0], steer=False)
+                await self.deliver(managed, head, steer=False)
+                self._host._invalid_skill_heads.pop(sid, None)
+            except UnprocessableError, SkillUnavailableError:
+                current = await self._host.active_inputs(sid)
+                if not current or current[0].id != head.id or current[0].revision != head.revision:
+                    continue
+                self._host._invalid_skill_heads[sid] = (head.id, head.revision)
+                await self._host.publish_queue(sid)
             except QueuedMessageNotFoundError:
                 # An edit or deletion won the claim. Read the new head under the same send lock.
                 continue
@@ -416,6 +439,7 @@ class SessionQueueOps:
             raise QueuedMessageNotFoundError(row.id)
         blocks = row.entry["content"]
         content = blocks[0]["text"] if len(blocks) == 1 and blocks[0]["type"] == "text" else blocks
+        skills = await self._host.resolve_skills(managed.project_name, managed.agent_id, managed.engine_kind, row.entry)
         command = await self._host.inputs.claim(row)
         if not command:
             raise QueuedMessageNotFoundError(row.id)
@@ -438,15 +462,20 @@ class SessionQueueOps:
             managed.permissions.active_input_command = command
         try:
             receipt = await managed.handle.send_message(
-                content, message_uuid=command, priority="now" if steer else None
+                content,
+                message_uuid=command,
+                priority="now" if steer else None,
+                skills=skills,
             )
-        except EngineInputNotSentError:
+        except EngineInputNotSentError as exc:
             managed.awaiting_receipts.pop(command, None)
             managed.sent_message_entries.pop(command, None)
             if not steer:
                 managed.permissions.active_input_command = None
             await self._host.inputs.settle(sid, command, "queued")
             await self._host.publish_queue(sid)
+            if isinstance(exc, SkillUnavailableError):
+                raise
             return "queued"
         except BaseException as exc:
             if not steer:

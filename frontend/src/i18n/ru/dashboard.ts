@@ -1317,6 +1317,7 @@ export default {
   'queued_message_up': "Выше",
   'queued_message_down': "Ниже",
   'queued_message_save': "Сохранить",
+  'queued_skill_invalid': "Выбранный навык изменился или недоступен. Удалите упоминание при редактировании или удалите сообщение и выберите навык заново через / в поле ввода.",
   'queued_message_changed': "Сообщение изменилось. Отмените правку и откройте его заново.",
   'queued_message_update_failed': "Не удалось обновить сообщение. Проверьте очередь.",
   'queued_message_images_one': '{{count}} изображение',

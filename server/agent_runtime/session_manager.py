@@ -5,7 +5,7 @@ import contextlib
 import logging
 import time
 import weakref
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
@@ -21,6 +21,7 @@ from lib.db import async_session_factory
 from lib.db.models.session import SessionInput
 from lib.db.repositories.wakeup_delivery_repo import WakeupDeliveryRecord
 from lib.i18n import DEFAULT_LOCALE
+from lib.infra.api_errors import UnprocessableError
 from lib.infra.data_root_layout import DataRootLayout
 from server.agent_runtime.delegated_runner import DriverDelegatedSessionRunner
 from server.agent_runtime.delegation import SessionTokenIssuer
@@ -28,6 +29,8 @@ from server.agent_runtime.driver import (
     ApprovalResolution,
     DriverRegistry,
     InputReceipt,
+    SkillInvocation,
+    SkillReference,
 )
 from server.agent_runtime.event_log import EventLogStore
 from server.agent_runtime.keyed_locks import KeyedLocks
@@ -65,6 +68,7 @@ from server.agent_runtime.session_models import (
 )
 from server.agent_runtime.session_queue_ops import DeliveryOutcome, SessionQueueOps
 from server.agent_runtime.session_store import SessionMetaStore
+from server.agent_runtime.slash_commands import resolve_skills
 from server.agent_runtime.wakeup_delivery import (
     WAKEUP_CLIENT_KEY_PREFIX,
     wakeup_client_key,
@@ -85,12 +89,14 @@ class SessionManager:
         data_root: Path | None = None,
         event_log_store: EventLogStore | None = None,
         drivers: DriverRegistry | None = None,
+        skill_lookup: Callable[[str, int], Awaitable[list[dict[str, Any]]]] | None = None,
         max_sessions: int | None = None,
         idle_timeout_seconds: float | None = None,
     ) -> None:
         self.project_root = Path(project_root)
         self.data_root = Path(data_root) if data_root is not None else DataRootLayout.current().root
         self.meta_store = meta_store
+        self.skill_lookup = skill_lookup
         self.event_log_store = event_log_store or EventLogStore()
         self.drivers = drivers or default_driver_registry()
         self.max_sessions: int | None = max(1, max_sessions) if max_sessions is not None else None
@@ -101,6 +107,7 @@ class SessionManager:
         self.inputs = SessionInputs(self._db_session_factory())
         self._reconcile_locks = KeyedLocks()
         self._queue_reads: weakref.WeakValueDictionary[str, set[str]] = weakref.WeakValueDictionary()
+        self._invalid_skill_heads: dict[str, tuple[str, int]] = {}
         self._unrecorded_wakeups: dict[str, dict[str, InFlightInput]] = {}
         self._wakeup_reconcile: Callable[[str], None] | None = None
         self._pending_channels: dict[str, SseChannel] = {}
@@ -224,6 +231,17 @@ class SessionManager:
     async def evict_idle_sessions(self) -> None:
         await self._lifecycle.evict_idle_sessions()
 
+    async def resolve_skills(
+        self, project: str, agent_id: int | None, engine: str | None, entry: dict[str, Any]
+    ) -> tuple[SkillInvocation, ...]:
+        if not entry.get("skill_refs"):
+            return ()
+        if not self.skill_lookup or agent_id is None or not engine:
+            raise UnprocessableError("skill_reference_invalid")
+        refs = [SkillReference.model_validate(ref) for ref in entry["skill_refs"]]
+        text = entry["content"][-1].get("text", "")
+        return resolve_skills(text, refs, await self.skill_lookup(project, agent_id), engine)
+
     def _db_session_factory(self):
         return getattr(self.meta_store, "_session_factory", None) or async_session_factory
 
@@ -333,6 +351,7 @@ class SessionManager:
         # An edit can read the queue before a concurrent log commit, then publish
         # after it. Remember handoffs only while overlapping snapshots are in flight.
         recorded = self._queue_reads.setdefault(session_id, set())
+        invalid = self._invalid_skill_heads.get(session_id)
         messages = []
         for row in await self.inputs.unrecorded(session_id):
             if row.id in recorded:
@@ -340,8 +359,14 @@ class SessionManager:
             message = payload(row)
             if self.input_accepted(row):
                 message["state"] = "accepted"
+            if invalid == (row.id, row.revision):
+                message["skill_invalid"] = True
             messages.append(message)
         return messages
+
+    async def resume_queued_delivery(self, managed: ManagedSession) -> None:
+        async with managed.send_lock:
+            await self._queue_ops.pump(managed)
 
     async def publish_queue(self, session_id: str) -> None:
         managed = self.sessions.get(session_id)
