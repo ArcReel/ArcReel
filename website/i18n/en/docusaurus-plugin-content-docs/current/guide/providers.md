@@ -13,7 +13,7 @@ Configure providers and models for text, image, video, voiceover (TTS), and deci
 
 1. **Add a provider key.** Open **Settings → Providers & Models → Providers**, filter or search for a vendor, select a connection profile, and enter your API key (some profiles let you pick a regional site to prefill the base URL). For third-party gateways or private endpoints, add a custom provider. When you save your first Agent-capable text provider and have no Agents yet, ArcReel creates a default Agent automatically.
 2. **Sync or enable models.** Enable official models on the provider detail page. Profiles that support discovery provide **Sync models**, and any profile lets you add entries via **Add model**.
-3. **Set default models.** Open **Settings → Providers & Models → Default Models** to pick global defaults for image, video, and TTS. When you add your first built-in credential, ArcReel fills empty global defaults with top-ranked available official models while leaving existing choices intact.
+3. **Set default models.** Open **Settings → Providers & Models → Default models** to check the global defaults for image, video, and narration. If you see **Select model...**, choose an available model and save. Check the voice before using narration.
 4. **Verify connectivity.** Click **Test** on a model row, or click **Send test message** or **Trial generation** in the model settings drawer. Batch testing runs up to 3 models concurrently; clicking **Stop** prevents queued requests from starting, though already-submitted remote jobs may still finish.
 
 ## Built-in providers and capabilities {#builtin-providers}
@@ -49,7 +49,9 @@ Each connection profile under a vendor stores its own credentials, billing mode,
 
 ## Configuration layers and model settings {#model-settings}
 
-ArcReel selects the execution model in priority order, checking project settings first, global **Default Models** second, and a matching custom provider default as fallback.
+When you add the first credential for a built-in provider, ArcReel fills empty global defaults with top-ranked available official models. When you add or enable custom models, ArcReel prefers the provider’s default for each media type, then the first available model of that type. Existing choices stay in place. If both image or both video tasks have their own models, you can leave the corresponding global default unset.
+
+Project settings take precedence over global settings. At either level, a selection under **Set models by purpose** overrides the default for that media type. Choose **Follows default** to restore inheritance. For older configurations with an empty global default, ArcReel still tries the custom provider default for the task.
 
 ### Default decision model {#decision-model}
 
