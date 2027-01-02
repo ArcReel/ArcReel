@@ -1,3 +1,4 @@
+import { Profiler } from "react";
 import { replacePrompt } from "@/test/replacePrompt";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -17,6 +18,7 @@ import { ScriptContext, useScriptManuscript } from "./useScriptManuscript";
 import { ScriptEditor } from "./ScriptEditor";
 import { ScriptOutlineInspector } from "./ScriptOutlineInspector";
 import { extensionTier } from "./DialogueOverflowBanner";
+import * as ManuscriptMod from "./manuscript";
 import { linkParagraphs, references } from "./manuscript";
 
 const file = "episode_1.json";
@@ -410,4 +412,143 @@ it("saves a storyboard mention and its asset together on the script card", async
   expect(submit).toHaveBeenCalledWith("demo", expect.objectContaining({
     operations: [{ op: "update", id: "E1S01", fields: { image_prompt: "@[码头] ", scenes: ["码头"] } }],
   }));
+});
+
+it("lazily mounts card details inputs only when opened and saves edits made inside", async () => {
+  const user = userEvent.setup();
+  const submit = vi.spyOn(episodesApi, "editScriptBatch").mockResolvedValue(receipt);
+  open();
+  const card = within(screen.getByRole("article", { name: "E1S01" }));
+  expect(card.queryByPlaceholderText("用逗号分隔名称")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("article", { name: "E1S01" }).querySelector("summary")!);
+  const charInput = await card.findByLabelText("角色");
+  fireEvent.change(charInput, { target: { value: "林晚舟, 阿青" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(submit).toHaveBeenCalledWith("demo", expect.objectContaining({
+    operations: [{ op: "update", id: "E1S01", fields: { characters_in_segment: ["林晚舟", "阿青"] } }],
+  })));
+});
+
+it("virtualizes large manuscripts and avoids recomputing references across all 300 cards per keystroke", async () => {
+  const assetPerType = 200;
+  const characters: Record<string, { description: string; voice_style: string }> = {};
+  const scenes: Record<string, { description: string }> = {};
+  const props: Record<string, { description: string }> = {};
+  const sheetRows = [];
+  for (let i = 1; i <= assetPerType; i++) {
+    const c = `角色_${String(i).padStart(3, "0")}`;
+    const s = `场景_${String(i).padStart(3, "0")}`;
+    const p = `道具_${String(i).padStart(3, "0")}`;
+    characters[c] = { description: `d${i}`, voice_style: "" };
+    scenes[s] = { description: `d${i}` };
+    props[p] = { description: `d${i}` };
+    sheetRows.push(
+      { unit_id: `character/${c}`, asset_type: "character" as const, name: c, derivative: null, status: "current" as const, stale_reason: null, keep_token: null, appearances: [], description_missing: false, image_to_image: false },
+      { unit_id: `scene/${s}`, asset_type: "scene" as const, name: s, derivative: null, status: "current" as const, stale_reason: null, keep_token: null, appearances: [], description_missing: false, image_to_image: false },
+      { unit_id: `prop/${p}`, asset_type: "prop" as const, name: p, derivative: null, status: "current" as const, stale_reason: null, keep_token: null, appearances: [], description_missing: false, image_to_image: false },
+    );
+  }
+  useProjectsStore.setState({
+    currentProjectName: "demo",
+    currentProjectData: {
+      title: "雨", style: "", content_mode: "narration", characters, scenes, props,
+      episodes: [{ episode: 1, title: "开篇", script_file: file, script_status: "generated", source_origin: "own" }],
+    },
+  });
+  vi.spyOn(API, "getAssetSheetStatus").mockResolvedValue({ assets: sheetRows });
+
+  const shots = Array.from({ length: 300 }, (_, i) => {
+    const id = `E1S${String(i + 1).padStart(3, "0")}`;
+    const idx = String((i % assetPerType) + 1).padStart(3, "0");
+    return shotFacts({ ...makeNarrationSegment({
+      segment_id: id,
+      novel_text: `第 ${i + 1} 镜旁白`,
+      characters_in_segment: [`角色_${idx}`],
+      scenes: [`场景_${idx}`],
+      props: [`道具_${idx}`],
+    }) }, "segments");
+  });
+
+  const refSpy = vi.spyOn(ManuscriptMod, "references");
+  let profilerCommits = 0;
+  render(
+    <Profiler id="script-large" onRender={() => { profilerCommits += 1; }}>
+      <StudioContext.Provider value={context}>
+        <StudioAgentContext.Provider value={agent}>
+          <Stage read={{ kind: "segments", status: "ready", file, revision: 3, shots }} />
+        </StudioAgentContext.Provider>
+      </StudioContext.Provider>
+    </Profiler>,
+  );
+
+  // Only the visible window + overscan should be mounted (far fewer than 300).
+  const mountedCards = document.querySelectorAll("[data-shot-id]");
+  expect(mountedCards.length).toBeGreaterThan(0);
+  expect(mountedCards.length).toBeLessThan(40);
+  // Closed <details> should not mount hidden NamesInput fields.
+  expect(document.querySelectorAll("details input")).toHaveLength(0);
+
+  const firstTextarea = document.querySelector('[data-shot-id="E1S001"] textarea') as HTMLTextAreaElement;
+  expect(firstTextarea).toBeTruthy();
+
+  refSpy.mockClear();
+  profilerCommits = 0;
+  fireEvent.change(firstTextarea, { target: { value: firstTextarea.value + "甲" } });
+  expect(refSpy.mock.calls.length).toBeLessThanOrEqual(2);
+  expect(profilerCommits).toBeGreaterThan(0);
+
+  refSpy.mockClear();
+  fireEvent.change(firstTextarea, { target: { value: firstTextarea.value + "乙" } });
+  expect(refSpy.mock.calls.length).toBeLessThanOrEqual(2);
+});
+
+it("virtualizes compare view paragraphs while preserving search jumps and cross-pane focus sync", async () => {
+  const paragraphLines = Array.from({ length: 200 }, (_, i) =>
+    i === 149 ? `第150段：独一无二的钟楼暗号。` : `第${i + 1}段：雨夜长街的普通叙述文本。`,
+  );
+  const fullText = paragraphLines.join("\n");
+  vi.spyOn(episodesApi, "getEpisodeSource").mockResolvedValue({ text: fullText, source_kind: "novel", revision: "r1" });
+
+  let offset = 0;
+  const shots = Array.from({ length: 160 }, (_, i) => {
+    const id = `E1S${String(i + 1).padStart(3, "0")}`;
+    const line = paragraphLines[i];
+    const start = offset;
+    const end = offset + line.length;
+    offset = end + 1;
+    return shotFacts({ ...makeNarrationSegment({
+      segment_id: id,
+      novel_text: `镜 ${i + 1}`,
+      source_anchor: { start, end },
+    }) }, "segments");
+  });
+
+  render(
+    <StudioContext.Provider value={context}>
+      <StudioAgentContext.Provider value={agent}>
+        <Stage read={{ kind: "segments", status: "ready", file, revision: 3, shots }} />
+      </StudioAgentContext.Provider>
+    </StudioContext.Provider>,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "对照" }));
+  await screen.findByRole("searchbox");
+
+  // Both panes stay virtualized in compare view.
+  expect(document.querySelectorAll("[data-shot-id]").length).toBeLessThan(40);
+  expect(document.querySelectorAll("[data-par]").length).toBeLessThan(60);
+
+  // Searching for text in distant paragraph #150 pins & mounts it with the highlight mark.
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "钟楼暗号" } });
+  expect(screen.getByText("1 / 1")).toBeVisible();
+  expect(document.querySelector('[data-par="149"] mark[aria-current="true"]')).toHaveTextContent("钟楼暗号");
+
+  // Jumping to distant shot E1S150 via the pacing chart pins, mounts, and focuses its card.
+  fireEvent.click(screen.getByRole("button", { name: "E1S150 · 8s" }));
+  const card150 = screen.getByRole("article", { name: "E1S150" });
+  expect(card150).toHaveFocus();
+
+  // Clicking its ¶ 150 chip jumps to and focuses paragraph #150 in the source pane.
+  fireEvent.click(within(card150).getByRole("button", { name: "¶ 150" }));
+  expect(document.querySelector('[data-par="149"]')).toHaveFocus();
 });

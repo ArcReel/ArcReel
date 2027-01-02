@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState } from "react";
+import { lazy, Suspense, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MoreHorizontal } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -29,6 +29,24 @@ export default function EpisodeSourceView() {
   const file = useRef<HTMLInputElement>(null);
   const longPassage = episodeSourceCharCount(selection) > AGENT_PASSAGE_LIMIT;
   const edit = editing || !text || textChanged || kindChanged;
+  const cutFrom = meta?.cut_from;
+  const readerTools = useMemo(() => {
+    if (patch) return false;
+    return <>
+      {cutFrom && <button className="max-w-[30%] truncate rounded-full bg-muted px-2 py-1 text-xs text-muted-foreground hover:text-primary"
+        onClick={() => go({ ...location, view: "source", episode: null, selection: null })}>
+        {t("source_cut_from", { file: cutFrom.split("/").pop() })}
+      </button>}
+      <Button size="sm" variant="ghost" onClick={() => { setEditing(true); select(""); }}>{t("source_edit")}</Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger render={<Button size="icon-xs" variant="ghost" aria-label={t("source_kind")} />}><MoreHorizontal /></DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onClick={() => setEditing(true)}>{t("source_kind")} · {t(`source_kind_${sourceKind}`)}</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => file.current?.click()}>{t("source_import_file")}</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>;
+  }, [patch, cutFrom, go, location, t, select, sourceKind]);
   function receive(input?: File) {
     if (editingText) setMessage(t("shot_detail_save_first"));
     else if (base && !busy && !stale && !draft) setIncoming(input);
@@ -105,20 +123,7 @@ export default function EpisodeSourceView() {
               const el = event.currentTarget;
               select(el.value.slice(el.selectionStart, el.selectionEnd));
             }} /> : <SourcePaperReader text={text} paragraphs={paragraphs} focusShot={focusShot} passage={passage}
-              onSelect={select} tools={!patch && <>
-                {meta?.cut_from && <button className="max-w-[30%] truncate rounded-full bg-muted px-2 py-1 text-xs text-muted-foreground hover:text-primary"
-                  onClick={() => go({ ...location, view: "source", episode: null, selection: null })}>
-                  {t("source_cut_from", { file: meta.cut_from.split("/").pop() })}
-                </button>}
-                <Button size="sm" variant="ghost" onClick={() => { setEditing(true); select(""); }}>{t("source_edit")}</Button>
-                <DropdownMenu>
-                  <DropdownMenuTrigger render={<Button size="icon-xs" variant="ghost" aria-label={t("source_kind")} />}><MoreHorizontal /></DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem onClick={() => setEditing(true)}>{t("source_kind")} · {t(`source_kind_${sourceKind}`)}</DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => file.current?.click()}>{t("source_import_file")}</DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </>} />}
+              onSelect={select} tools={readerTools} />}
           {patch ? <div className="glass-surface sticky bottom-2 mt-auto grid gap-2 rounded-xl p-3 text-sm">
             <label className="max-h-40 overflow-auto wrap-anywhere">
               {t("source_replace")} · {patch.old_text}

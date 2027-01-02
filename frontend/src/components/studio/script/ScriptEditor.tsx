@@ -8,7 +8,6 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { EpisodeSourceSkeleton, HistorySkeleton, ScriptCardsSkeleton } from "../shared/StudioSkeleton";
 import { Button } from "@/components/ui/button";
 import { useModelCapabilities } from "@/hooks/useModelCapabilities";
-import { buildMentionLookup } from "@/utils/reference-mentions";
 import { buildMentionCandidates } from "../shots/ShotMentionPicker";
 import { defaultMediaModel, useMediaModelConfig } from "../shared/useMediaModelConfig";
 import { useStudio, useStudioProject } from "../studio-context";
@@ -19,6 +18,7 @@ import { useScript } from "./useScriptManuscript";
 import { ScriptCard, type CardAction } from "./ScriptCard";
 import { ShotSummary } from "./ShotSummary";
 import { identity } from "./content";
+import { useVirtualList } from "./useVirtualList";
 
 const groupViews = ["episode", "compare", "body"] as const;
 const RevisionPair = lazy(() => import("./ScriptHistory"));
@@ -28,11 +28,19 @@ function Manuscript() {
   const { t } = useTranslation("dashboard");
   const script = useScript();
   const { cards, kind, active, setActive, draft, patch, remove, timings, sourceDirty, jump, setJump,
-    paragraphs, locate, view, canEdit, episode, busy } = script;
+    paragraphs, locate, view, canEdit, episode, busy, lookup } = script;
   const { location } = useStudio();
   const project = useStudioProject();
-  const lookup = useMemo(() => buildMentionLookup(project), [project]);
   const candidates = useMemo(() => buildMentionCandidates(project), [project]);
+  const shotToParagraph = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < paragraphs.length; i++) {
+      for (const shotId of paragraphs[i].shots) {
+        if (!map.has(shotId)) map.set(shotId, i);
+      }
+    }
+    return map;
+  }, [paragraphs]);
   const config = useMediaModelConfig(cards[0]?.id ?? null);
   const reference = kind === "video_units";
   const configured = !!defaultMediaModel("video", project, config?.settings, reference, false);
@@ -43,8 +51,14 @@ function Manuscript() {
   const pending = caps.loading || (!configured && config === undefined);
   const defaults = useMemo(() => ({ tiers, loading: pending, checkVideo }), [tiers, pending, checkVideo]);
   const scroll = useRef<HTMLDivElement>(null);
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
   const remember = useStudioScrollMemory<HTMLDivElement>(`script/${episode}`);
-  const bind = useCallback((el: HTMLDivElement | null) => { scroll.current = el; remember(el); }, [remember]);
+  const bind = useCallback((el: HTMLDivElement | null) => {
+    scroll.current = el;
+    setScrollEl(el);
+    remember(el);
+  }, [remember]);
   const commands = useRef(script);
   useLayoutEffect(() => { commands.current = script; });
   // One command handler for the whole manuscript. Typing only changes the edited card.
@@ -62,8 +76,31 @@ function Manuscript() {
       case "confirm": if (remove?.id === id) void commit(remove.base, { op: "remove", id }); break;
     }
   }, []);
+  const pinnedIndices = useMemo(() => {
+    const pinned: number[] = [];
+    for (let i = 0; i < cards.length; i++) {
+      const c = cards[i];
+      if (c.part >= 0 || c.id === active || c.id === jump?.id || c.id === remove?.id) {
+        pinned.push(i);
+      }
+    }
+    return pinned;
+  }, [cards, active, jump?.id, remove?.id]);
+  const getCardKey = useCallback((i: number) => cards[i].id, [cards]);
+  const manuscriptVisible = view === "body" || view === "compare";
+  const virtual = useVirtualList({
+    count: cards.length,
+    getKey: getCardKey,
+    estimateHeight: 220,
+    overscanPx: 600,
+    threshold: 24,
+    scrollElement: scrollEl,
+    listElement: listEl,
+    pinnedIndices,
+    visible: manuscriptVisible,
+  });
   useLayoutEffect(() => {
-    if (!jump || (view !== "body" && view !== "compare")) return;
+    if (!jump || !manuscriptVisible) return;
     const card = Array.from(scroll.current?.querySelectorAll<HTMLElement>("[data-shot-id]") ?? [])
       .find(node => node.dataset.shotId === jump.id);
     if (!card) return;
@@ -72,19 +109,26 @@ function Manuscript() {
     const target = jump.id === "new" ? card.querySelector<HTMLElement>("textarea, [role='combobox'], [role='textbox']") : card;
     target?.focus({ preventScroll: true });
     setJump(undefined);
-  }, [jump, view, setJump]);
-  return <div ref={bind} hidden={view !== "body" && view !== "compare"} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-    <div className="sb-manuscript @container">
+  }, [jump, manuscriptVisible, setJump]);
+  return <div ref={bind} hidden={!manuscriptVisible} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+    <div ref={setListEl} className="sb-manuscript @container">
       {!cards.length && <EmptyScript />}
-      {cards.map(({ id, row, part }, i) => {
+      {virtual.segments.map((seg) => {
+        if (seg.type === "spacer") {
+          return <div key={seg.key} style={{ height: seg.height }} aria-hidden />;
+        }
+        const i = seg.index;
+        const { id, row, part } = cards[i];
         const locked = sourceDirty || (!canEdit && !draft) || (!!draft && part < 0);
-        return <fieldset key={id} className="min-w-0" disabled={locked} title={locked ? t("shot_detail_save_first") : undefined}>
-          <ScriptCard id={id} row={row} part={part} kind={kind} active={active === id || part >= 0} select={setActive}
+        const isActive = active === id || part >= 0;
+        return <fieldset key={id} ref={virtual.virtualized ? virtual.getItemRef(id) : undefined}
+          className="min-w-0" disabled={locked} title={locked ? t("shot_detail_save_first") : undefined}>
+          <ScriptCard id={id} row={row} part={part} kind={kind} active={isActive} select={setActive}
             first={!i} last={i === cards.length - 1} seconds={timings[id] ?? 0} lookup={lookup} candidates={candidates}
-            projectName={location.project} disabled={locked || busy} defaults={defaults}
+            projectName={location.project} disabled={isActive ? locked || busy : false} defaults={defaults}
             split={part >= 0 && draft?.parts.length === 2} removing={remove?.id === id} action={action} patch={patch} locate={locate}
             actions={draft && part === draft.parts.length - 1 ? <DraftActions /> : null}
-            passage={view === "compare" ? paragraphs.findIndex(p => p.shots.includes(id)) : undefined} />
+            passage={view === "compare" ? (shotToParagraph.get(id) ?? -1) : undefined} />
         </fieldset>;
       })}
     </div>

@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowDown, ArrowUp, ChevronRight, Plus, Scissors, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,7 @@ import { ShotPresence } from "../shots/ShotPresence";
 import { shapes, shotAssetFields, type Kind, type Shot } from "./content";
 import { DialogueOverflowBanner, type DefaultTiers } from "./DialogueOverflowBanner";
 import { NamesInput, ShotExcerpt } from "./ShotForm";
-import { references } from "./manuscript";
+import { cachedReferences } from "./refCache";
 import type { useScript } from "./useScriptManuscript";
 
 type Script = ReturnType<typeof useScript>;
@@ -28,9 +28,10 @@ export const ScriptCard = memo(function ScriptCard({ id, row, part, kind, active
 }) {
   const { t } = useTranslation("dashboard");
   const { openFocus } = useStudio();
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const { body, cast } = shapes[kind];
   const dirty = part >= 0;
-  const refs = references(row, kind, lookup);
+  const refs = cachedReferences(row, kind, lookup);
   const edit = (fields: Shot) => patch(row, Math.max(0, part), fields);
   const divide = split ? undefined : () => patch(row, 0, "split");
   const label = id === "new" ? t("script_add") : id === "split" ? t("script_part", { number: 2 }) : id;
@@ -144,15 +145,15 @@ export const ScriptCard = memo(function ScriptCard({ id, row, part, kind, active
       <footer className="mt-2 flex flex-wrap items-center gap-1.5">
         {refs.map(({ type, name }) => <button type="button" key={type + name} className="sb-chip"
           onClick={() => openFocus({ kind: "asset", asset_type: type, asset_id: name })}>@{name}</button>)}
-        <details className="group/refs min-w-0 open:w-full">
+        <details className="group/refs min-w-0 open:w-full" onToggle={e => setDetailsOpen(e.currentTarget.open)}>
           <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted"><ChevronRight className="size-3 group-open/refs:rotate-90" />{t(cast ? "shots_assets" : "script_source_text")}</summary>
-          <div className="mt-2 grid gap-2 text-xs @sm:grid-cols-2">
+          {detailsOpen && <div className="mt-2 grid gap-2 text-xs @sm:grid-cols-2">
             {shotAssetFields(kind).map(({ key, label }) => <label key={key}>{t(label)}
               <NamesInput names={(row[key] as string[] | undefined) ?? []} placeholder={t("script_names")}
                 onChange={names => edit({ [key]: names })} /></label>)}
             {kind !== "segments" && <ShotExcerpt value={row} patch={edit}/>}
             {kind === "shots" && <label>{t("script_section")}<Textarea rows={1} value={row.section ?? ""} onChange={e => edit({ section: e.target.value })}/></label>}
-          </div>
+          </div>}
         </details>
       </footer>
       {actions}
