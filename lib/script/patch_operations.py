@@ -3,6 +3,7 @@ from typing import Annotated, Any, Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from lib.references.subject_references import ReferenceViews
 from lib.script.script_models import PromptText, ShotModel, ShotReference, SourceAnchor
 
 Duration = Annotated[int, Field(strict=True, gt=0)]
@@ -17,6 +18,7 @@ class ShotInput(BaseModel):
     )
     video_model: ShotModel | None = Field(default=None, description="供应商/模型，null 继承项目设置")
     video_resolution: str | None = None
+    reference_views: ReferenceViews | None = None
     note: str | None = None
 
 
@@ -119,6 +121,7 @@ class ShotFields(TypedDict, total=False):
     video_resolution: str | None
     extra_reference_materials: list[str] | None
     shot_reference: ShotReferenceInput
+    reference_views: ReferenceViews | None
     note: str | None
 
 

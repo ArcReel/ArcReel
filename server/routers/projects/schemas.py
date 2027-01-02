@@ -17,6 +17,7 @@ from lib.project.project_summary import (
     EpisodeScriptStatus,
     EpisodesSummary,
 )
+from lib.references.subject_references import ReferenceViews
 from lib.script.patch_operations import ShotReferenceInput
 from lib.speech.narration_config import (
     POST_PRODUCTION,
@@ -226,6 +227,7 @@ class UpdateSegmentRequest(BaseModel):
     image_resolution: str | None = None
     shot_reference: ShotReferenceInput = None
     extra_reference_materials: list[str] | None = None
+    reference_views: ReferenceViews | None = None
     image_prompt: str | None = None
     video_prompt: str | None = None
     note: str | None = None

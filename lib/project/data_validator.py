@@ -49,6 +49,7 @@ from lib.project.asset_types import (
 from lib.project.project_manager import VALID_GENERATION_MODES as _VALID_GENERATION_MODES
 from lib.project.project_migrations.backups import is_versioned_backup_name
 from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
+from lib.references.subject_references import normalize_reference_views
 from lib.script.reference_video.script_preview import derive_utterances
 from lib.script.script_models import (
     AD_TARGET_DURATION_DRIFT_THRESHOLD,
@@ -1188,6 +1189,16 @@ class DataValidator:
                 return
         else:
             kind = resolve_script_kind(episode)
+        items = episode.get(kind)
+        if isinstance(items, list):
+            for index, item in enumerate(items):
+                if isinstance(item, dict) and "reference_views" in item:
+                    try:
+                        normalize_reference_views(item["reference_views"])
+                    except ValueError as exc:
+                        errors.append(
+                            _m("val_field_invalid", field=f"{kind}[{index}].reference_views", detail=str(exc))
+                        )
         artifact_root = project_dir if validate_artifacts else None
         if kind == "video_units":
             self._validate_reference_video_script(

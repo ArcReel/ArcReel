@@ -1,7 +1,7 @@
 """剧本载荷里名称引用的落点遍历：改写与扫描共用同一份「引用写在哪些位置」。
 
-引用名（资产名，或角色的 ``本体名/衍生名``）在剧本载荷里有四种落点：各骨架的引用数组
-（``characters_in_*`` / ``scenes`` / ``props`` / ``products_in_shot``）、``speaker`` 字段、
+引用名（资产名，或角色的 ``本体名/衍生名``）在剧本载荷里有以下落点：各骨架的引用数组
+（``characters_in_*`` / ``scenes`` / ``props`` / ``products_in_shot``）、角色视图表键、``speaker`` 字段、
 单元正文里的 ``@[名称]`` 记号、分镜画面描述里的 ``@[名称]`` 记号。级联改名与合并要把它们一次改齐，「这条资产被脚本引用了吗」要把
 它们一次数清——两者只在「读到的名字怎么处理」上不同，落点集合必须是同一份：分成两套遍历时，
 新增一种落点只被其中一侧认识，改名会漏改或引用状态会漏报。
@@ -28,6 +28,13 @@ _ALL_REFERENCE_LIST_FIELDS: frozenset[str] = frozenset(
 SiteKind = Literal["name", "speaker", "text", "scene"]
 
 
+def _move_view(views: dict[str, Any], old: str, new: str) -> None:
+    # On merge the retained look's explicit selection wins.
+    slots = views.pop(old)
+    if not any(asset_name_comparison_key(key) == asset_name_comparison_key(new) for key in views):
+        views[new] = slots
+
+
 def iter_reference_sites(
     payload: object,
     list_fields: frozenset[str],
@@ -44,6 +51,12 @@ def iter_reference_sites(
     """
     if isinstance(payload, dict):
         for key, value in payload.items():
+            if key == "reference_views":
+                if with_speaker and isinstance(value, dict):
+                    for name in tuple(value):
+                        if isinstance(name, str):
+                            yield "name", name, partial(_move_view, value, name)
+                continue
             if key in list_fields and isinstance(value, list):
                 for index, item in enumerate(value):
                     if isinstance(item, str):
@@ -97,6 +110,8 @@ def iter_reference_lists(payload: object, list_fields: frozenset[str]) -> Iterat
     """
     if isinstance(payload, dict):
         for key, value in payload.items():
+            if key == "reference_views":
+                continue
             if key in list_fields and isinstance(value, list):
                 yield value
                 for item in value:
