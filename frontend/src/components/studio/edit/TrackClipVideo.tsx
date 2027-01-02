@@ -90,12 +90,23 @@ export const CutTransitionPopover = memo(function CutTransitionPopover({
       open
       onOpenChange={(nextOpen, details) => {
         if (nextOpen) return;
-        const target = details?.event instanceof Event ? details.event.target : null;
-        if (target instanceof Node && anchor.contains(target)) return;
+        if (details?.reason === "outside-press") {
+          const target = details.event instanceof Event ? details.event.target : null;
+          const cutButton = target instanceof Element ? target.closest<HTMLButtonElement>(".edit-cut") : null;
+          if (cutButton && !cutButton.disabled) return;
+        }
         onClose();
+        if (details?.reason === "escape-key" && anchor.isConnected) {
+          anchor.focus({ preventScroll: true });
+        }
       }}
     >
-      <PopoverContent anchor={anchor} side="top" finalFocus={() => anchor} className="glass-surface w-auto gap-1 p-1.5">
+      <PopoverContent
+        anchor={anchor}
+        side="top"
+        finalFocus={() => (anchor.isConnected ? anchor : false)}
+        className="glass-surface w-auto gap-1 p-1.5"
+      >
         {[null, ...EDIT_TRANSITIONS].map((type) => (
           <Button
             key={type ?? "none"}
