@@ -5,21 +5,29 @@ import contextlib
 import dataclasses
 import hashlib
 import io
+import json
+import threading
 from typing import Any
 
 import pytest
-from fastapi import HTTPException, UploadFile
+from fastapi import FastAPI, HTTPException, UploadFile
+from httpx2 import ASGITransport, AsyncClient
 
 from lib.artifacts.artifact_activation import register_current_artifact
 from lib.artifacts.artifact_manifest import ArtifactKey
 from lib.db.repositories.object_storage_repo import ObjectStorageConnectionRepository
+from lib.infra.api_errors import NotFoundError
 from lib.material.storage import ObjectLocator
 from lib.material.work_files import MaterialFetchFailedError, RemoteWorkFile, open_archived_file_stream
-from lib.project.project_change_hints import emit_project_change_batch
+from lib.project import project_trash as project_trash_lib
+from lib.project.project_change_hints import emit_project_change_batch, emit_project_change_hint
 from lib.project.project_manager import ProjectManager
-from server.routers.projects import files, project_events
+from server.http.error_handlers import register_error_handlers
+from server.routers.projects import files, project_events, project_trash
 from server.services.currency.upload_finalize import UPLOAD_IMAGE_MAX_BYTES
+from server.services.project import project_events as project_events_service_mod
 from server.services.project.project_events import PROJECT_RESUMED_EVENT, ProjectEventService
+from tests.auth_deps import override_auth
 from tests.fakes import use_object_storage_sdk, use_project_manager
 from tests.integration.server.routers.projects_router_support import build_projects_client, create_real_project
 
@@ -131,13 +139,149 @@ async def test_open_archived_file_stream_verifies_digest_and_closes_on_disconnec
             break
     assert bodies[-1].closed is True
 
-    # Tampered object triggers content_mismatch at EOF and still closes body.
+    # Small tampered object (<= chunk_size) is rejected BEFORE returning a stream (before HTTP 200 headers).
     use_object_storage_sdk(monkeypatch, lambda _cfg: _FakeS3(b"tampered-bytes"))
-    _size, stream3 = await open_archived_file_stream(remote, session_factory=bound_db_factory, chunk_size=16 * 1024)
-    with pytest.raises(MaterialFetchFailedError) as err:
-        async for _chunk in stream3:
-            pass
-    assert err.value.params["reason"] == "content_mismatch"
+    with pytest.raises(MaterialFetchFailedError) as err_small:
+        await open_archived_file_stream(remote, session_factory=bound_db_factory, chunk_size=16 * 1024)
+    assert err_small.value.params["reason"] == "content_mismatch"
+    assert bodies[-1].closed is True
+
+    # Multi-chunk tampered object holds back final chunk so bytes yielded < Content-Length on mismatch.
+    tampered_multi = b"tampered-video-chunk-" * 4096
+    use_object_storage_sdk(monkeypatch, lambda _cfg: _FakeS3(tampered_multi))
+    tampered_size, stream3 = await open_archived_file_stream(
+        remote, session_factory=bound_db_factory, chunk_size=16 * 1024
+    )
+    assert tampered_size == len(tampered_multi)
+    yielded_bytes = 0
+
+    async def _drain_tampered() -> None:
+        nonlocal yielded_bytes
+        async for chunk in stream3:
+            yielded_bytes += len(chunk)
+
+    with pytest.raises(MaterialFetchFailedError) as err_multi:
+        await _drain_tampered()
+    assert err_multi.value.params["reason"] == "content_mismatch"
+    assert yielded_bytes < len(tampered_multi)
+    assert bodies[-1].closed is True
+
+
+async def test_archived_trash_download_http_integrity_on_corrupted_zero_small_and_multichunk_streams(
+    tmp_path, bound_db_factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HTTP 级校验：损坏的 0 字节与小对象在发头前返 502；损坏的多块对象不会在摘要失败前发完 Content-Length。"""
+    pm = ProjectManager(tmp_path)
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo")
+    use_project_manager(monkeypatch, pm)
+
+    async with bound_db_factory() as session:
+        conn = await ObjectStorageConnectionRepository(session).save(
+            kind="s3",
+            region="us-east-1",
+            endpoint="https://s3.example.test",
+            bucket="archive-bucket",
+            access_key_id="ak",
+            secret_access_key="sk",
+            addressing_style="auto",
+        )
+        await session.commit()
+        conn_id = conn.id
+
+    bodies: list[io.BytesIO] = []
+    current_s3_bytes = b""
+
+    class _FakeS3:
+        def get_object(self, *, Bucket: str, Key: str) -> dict[str, Any]:
+            buf = io.BytesIO(current_s3_bytes)
+            bodies.append(buf)
+            return {"Body": buf, "ContentLength": len(current_s3_bytes)}
+
+    use_object_storage_sdk(monkeypatch, lambda _cfg: _FakeS3())
+
+    active_remote: list[RemoteWorkFile] = []
+
+    def _missing_local(_directory, _record_id, _rel):
+        raise NotFoundError("file_not_found")
+
+    monkeypatch.setattr(project_trash_lib, "open_record_file", _missing_local)
+    monkeypatch.setattr(project_trash_lib, "archived_remote_file", lambda _d, _r, _p: active_remote[0])
+
+    app = FastAPI()
+    register_error_handlers(app)
+    override_auth(app)
+    app.include_router(project_trash.router, prefix="/api/v1")
+
+    def _make_remote(expected_bytes: bytes) -> RemoteWorkFile:
+        return RemoteWorkFile(
+            path="videos/clip.mp4",
+            resource_type="videos",
+            resource_id="E1S01",
+            content_version_id="v1",
+            digest=hashlib.sha256(expected_bytes).hexdigest(),
+            stored=ObjectLocator(connection_id=conn_id, bucket="archive-bucket", key="objects/clip.mp4"),
+            formal=False,
+        )
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # 1) Corrupted 0-byte object (expected non-empty digest) -> HTTP 502 before 200 headers.
+        current_s3_bytes = b""
+        active_remote[:] = [_make_remote(b"goodgood")]
+        resp_zero_bad = await client.get("/api/v1/projects/demo/trash/rec1/files", params={"path": "videos/clip.mp4"})
+        assert resp_zero_bad.status_code == 502
+        assert bodies[-1].closed is True
+
+        # 2) Valid 0-byte object -> HTTP 200 with Content-Length: 0.
+        current_s3_bytes = b""
+        active_remote[:] = [_make_remote(b"")]
+        resp_zero_ok = await client.get("/api/v1/projects/demo/trash/rec1/files", params={"path": "videos/clip.mp4"})
+        assert resp_zero_ok.status_code == 200
+        assert resp_zero_ok.headers["content-length"] == "0"
+        assert resp_zero_ok.content == b""
+
+        # 3) Corrupted small object (`bad!bad!` vs `goodgood`) -> HTTP 502 before 200 headers.
+        current_s3_bytes = b"bad!bad!"
+        active_remote[:] = [_make_remote(b"goodgood")]
+        resp_small_bad = await client.get("/api/v1/projects/demo/trash/rec1/files", params={"path": "videos/clip.mp4"})
+        assert resp_small_bad.status_code == 502
+        assert bodies[-1].closed is True
+
+        # 4) Valid multi-chunk (> 64 KiB) object -> HTTP 200 with full Content-Length and exact bytes.
+        good_large = b"G" * (200 * 1024)
+        current_s3_bytes = good_large
+        active_remote[:] = [_make_remote(good_large)]
+        resp_large_ok = await client.get("/api/v1/projects/demo/trash/rec1/files", params={"path": "videos/clip.mp4"})
+        assert resp_large_ok.status_code == 200
+        assert int(resp_large_ok.headers["content-length"]) == len(good_large)
+        assert resp_large_ok.content == good_large
+        assert bodies[-1].closed is True
+
+    # 5) Corrupted multi-chunk (> 64 KiB) object -> aborts BEFORE completing Content-Length or more_body=False.
+    bad_large = b"B" * (200 * 1024)
+    current_s3_bytes = bad_large
+    active_remote[:] = [_make_remote(good_large)]
+    response = await project_trash.download_trash_record_file("demo", "rec1", path="videos/clip.mp4")
+    sent_headers: dict[bytes, bytes] = {}
+    sent_body_len = 0
+    saw_final_frame = False
+
+    async def _capture_send(message: dict[str, Any]) -> None:
+        nonlocal sent_body_len, saw_final_frame
+        if message["type"] == "http.response.start":
+            sent_headers.update(dict(message["headers"]))
+        elif message["type"] == "http.response.body":
+            sent_body_len += len(message.get("body", b""))
+            if not message.get("more_body", False):
+                saw_final_frame = True
+
+    with pytest.raises(MaterialFetchFailedError) as err_http:
+        await response.stream_response(_capture_send)
+    assert err_http.value.params["reason"] == "content_mismatch"
+    declared_length = int(sent_headers[b"content-length"])
+    assert declared_length == len(bad_large)
+    assert sent_body_len < declared_length
+    assert saw_final_frame is False
     assert bodies[-1].closed is True
 
 
@@ -368,5 +512,142 @@ async def test_sse_route_forwards_last_event_id_header_and_query(tmp_path) -> No
         await gen_qry.aclose()
         assert sse_qry.event == PROJECT_RESUMED_EVENT
         assert sse_qry.id == baseline_id
+    finally:
+        await service.shutdown()
+
+
+async def test_subscribe_stream_pins_snapshot_and_delivers_concurrent_binding_change(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """订阅期间等待脚本版本时若并发切换剧本绑定，快照保持一致的旧指纹/旧绑定且实时队列不跳过该变更。"""
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo")
+    scripts_dir = pm.get_project_path("demo") / "scripts"
+    scripts_dir.mkdir(exist_ok=True)
+    (scripts_dir / "old.json").write_text(json.dumps({"episode": 1, "title": "Old", "segments": []}), encoding="utf-8")
+    (scripts_dir / "new.json").write_text(json.dumps({"episode": 1, "title": "New", "segments": []}), encoding="utf-8")
+    pm.update_project(
+        "demo",
+        lambda p: p.update(episodes=[{"episode": 1, "title": "EP1", "script_file": "scripts/old.json"}]),
+    )
+
+    service = ProjectEventService(tmp_path, poll_interval=30.0)
+    await service.start()
+    try:
+        # Subscriber A keeps the channel active and lets us observe the concurrent rebuild deterministically.
+        async with service.stream_sse_events("demo", idle_timeout=0.5) as stream_a:
+            ev_a, snap_a, _id_a = await asyncio.wait_for(anext(stream_a), timeout=2.0)  # type: ignore[misc]
+            assert ev_a == "snapshot"
+            old_fingerprint = snap_a["fingerprint"]
+
+            # Pause Subscriber B inside `current_file_version` (the `to_thread` await in `_subscribe_stream`).
+            stat_entered = threading.Event()
+            release_stat = threading.Event()
+            real_file_stat = project_events_service_mod._file_stat
+
+            def _blocking_file_stat(path):
+                if path.name == "old.json" and not stat_entered.is_set():
+                    stat_entered.set()
+                    assert release_stat.wait(timeout=5.0), "test timed out waiting to release file stat"
+                return real_file_stat(path)
+
+            monkeypatch.setattr(project_events_service_mod, "_file_stat", _blocking_file_stat)
+
+            sub_b_ready = asyncio.Event()
+            received_b: list[tuple[str, dict[str, Any], str | None]] = []
+
+            async def _run_sub_b() -> None:
+                async with service.stream_sse_events("demo", idle_timeout=0.5, episode=1) as stream_b:
+                    sub_b_ready.set()
+                    while len(received_b) < 2:
+                        item = await asyncio.wait_for(anext(stream_b), timeout=3.0)
+                        if isinstance(item, dict):
+                            continue
+                        received_b.append(item)
+
+            task_b = asyncio.create_task(_run_sub_b())
+            try:
+                # Wait until Subscriber B is paused inside `await asyncio.to_thread(current_file_version)`.
+                await asyncio.to_thread(stat_entered.wait, 5.0)
+                assert stat_entered.is_set()
+
+                # While B is awaiting disk stat, switch episode 1 binding from old.json -> new.json.
+                pm.update_project(
+                    "demo",
+                    lambda p: p.update(episodes=[{"episode": 1, "title": "EP1", "script_file": "scripts/new.json"}]),
+                )
+                emit_project_change_hint("demo", source="webui", changed_paths=["project.json"])
+
+                # Confirm the concurrent rebuild has completed and broadcast `changes` to Subscriber A.
+                ev_change_a = await asyncio.wait_for(anext(stream_a), timeout=3.0)
+                while isinstance(ev_change_a, dict):
+                    ev_change_a = await asyncio.wait_for(anext(stream_a), timeout=3.0)
+                assert ev_change_a[0] == "changes"
+                new_fingerprint = ev_change_a[1]["fingerprint"]
+                assert new_fingerprint != old_fingerprint
+            finally:
+                release_stat.set()
+
+            await asyncio.wait_for(task_b, timeout=3.0)
+            assert len(received_b) == 2
+            snap_ev, snap_payload, _snap_id = received_b[0]
+            change_ev, change_payload, _change_id = received_b[1]
+
+            # Initial snapshot must stay mutually consistent (old_fingerprint + old.json, never torn!).
+            assert snap_ev == "snapshot"
+            assert snap_payload["fingerprint"] == old_fingerprint
+            assert snap_payload["episode_script"]["filename"] == "old.json"
+
+            # Compensating live `changes` event carrying the new binding must NOT be skipped!
+            assert change_ev == "changes"
+            assert change_payload["fingerprint"] == new_fingerprint
+    finally:
+        await service.shutdown()
+
+
+async def test_assistant_activity_while_offline_does_not_clear_stale_flag(tmp_path) -> None:
+    """离线期间已有变更标脏后，助手会话活动不得清空 stale 标记，确保重连仍发完整 snapshot。"""
+    pm = ProjectManager(tmp_path / "projects")
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo")
+
+    service = ProjectEventService(tmp_path, poll_interval=30.0)
+    await service.start()
+    try:
+        async with service.stream_sse_events("demo", idle_timeout=0.5) as s0:
+            ev0, _p0, init_id = await anext(s0)  # type: ignore[misc]
+            assert ev0 == "snapshot"
+            assert init_id is not None
+
+        # Channel is now closed (0 subscribers). Emit a task batch offline -> marks history stale.
+        emit_project_change_batch(
+            "demo",
+            [
+                {
+                    "entity_type": "task",
+                    "action": "task_succeeded",
+                    "entity_id": "offline-task",
+                    "label": "offline-task",
+                    "important": False,
+                    "task_type": "video",
+                }
+            ],
+            source="worker",
+        )
+        await asyncio.sleep(0)
+        assert service._histories["demo"].stale is True
+
+        # Assistant session activity arrives while still offline -> must NOT clear stale!
+        service.publish_assistant_session_activity(
+            "demo",
+            {"session_id": "s1", "status": "idle", "attention": None, "resumed": False},
+        )
+        assert service._histories["demo"].stale is True
+
+        # Reconnecting with old Last-Event-ID must get full `snapshot`, NOT `resumed`.
+        async with service.stream_sse_events("demo", idle_timeout=0.5, last_event_id=init_id) as s1:
+            ev1, _p1, _id1 = await anext(s1)  # type: ignore[misc]
+            assert ev1 == "snapshot"
     finally:
         await service.shutdown()

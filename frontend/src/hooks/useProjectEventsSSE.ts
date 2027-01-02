@@ -336,6 +336,9 @@ export function useProjectEventsSSE(
       onResumed(payload) {
         if (disposed) return;
         lastFingerprintRef.current = payload.fingerprint;
+        if (!isDocumentHidden() && hiddenSyncRef.current?.workspace && hiddenSyncRef.current.scope) {
+          void refreshProject(hiddenSyncRef.current.scope);
+        }
       },
       onSnapshot(payload) {
         if (disposed) return;

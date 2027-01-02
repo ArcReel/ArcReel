@@ -107,13 +107,12 @@ class _ProjectEventHistory:
         self.events.append(event)
         if fingerprint is not None:
             self.last_fingerprint = fingerprint
-        self.stale = False
         return event
 
     def replay_since(self, last_event_id: str | None, *, current_fingerprint: str) -> list[_BroadcastEvent] | None:
         if not last_event_id or self.stale or self.latest_seq == 0:
             return None
-        if current_fingerprint and self.last_fingerprint and current_fingerprint != self.last_fingerprint:
+        if current_fingerprint != self.last_fingerprint:
             return None
         epoch, sep, raw_seq = last_event_id.partition(":")
         if not sep or epoch != self.stream_epoch:
@@ -416,7 +415,8 @@ class ProjectEventService:
         try:
             await channel.ready_event.wait()
             history = self._get_or_create_history(project_name)
-            fingerprint = channel.snapshot.fingerprint if channel.snapshot is not None else ""
+            snapshot = channel.snapshot
+            fingerprint = snapshot.fingerprint if snapshot is not None else ""
             replay = history.replay_since(last_event_id, current_fingerprint=fingerprint)
             if replay is not None:
                 cutoff_seq = history.latest_seq
@@ -428,9 +428,14 @@ class ProjectEventService:
                 }
                 return channel.sse, queue, cutoff_seq, replay, resumed_payload, history.make_id(cutoff_seq)
 
+            # 在等待磁盘 stat 前原子固定快照的指纹、绑定与截点，防止并发重建期间
+            # 产出「新指纹 + 旧绑定」撕裂快照或把等待期间入队的变更误跳过。
             payload = self._build_snapshot_payload(project_name, channel)
-            if episode is not None and channel.snapshot is not None:
-                entry = channel.snapshot.data["episodes"].get(str(episode), {})
+            baseline_id = history.allocate_baseline(fingerprint)
+            cutoff_seq = history.latest_seq
+
+            if episode is not None and snapshot is not None:
+                entry = snapshot.data["episodes"].get(str(episode), {})
                 binding = entry.get("script_file")
                 filename = (
                     ProjectManager.normalize_script_filename(binding) if isinstance(binding, str) and binding else None
@@ -448,11 +453,7 @@ class ProjectEventService:
                     "filename": filename,
                     "file_version": await asyncio.to_thread(current_file_version),
                 }
-            # 在 await 之后取最新基线序号与指纹，确保与 live 队列的衔接无空洞也不重复。
-            latest_fp = channel.snapshot.fingerprint if channel.snapshot is not None else fingerprint
-            payload["fingerprint"] = latest_fp
-            baseline_id = history.allocate_baseline(latest_fp)
-            return channel.sse, queue, history.latest_seq, None, payload, baseline_id
+            return channel.sse, queue, cutoff_seq, None, payload, baseline_id
         except BaseException:
             if channel.sse.unsubscribe_nowait(queue) and channel.task is not None:
                 channel.task.cancel()
@@ -562,6 +563,8 @@ class ProjectEventService:
         channel = self._channels.get(project_name)
         history = self._histories.get(project_name)
         if channel is None and history is None:
+            return
+        if channel is None and history is not None and history.stale:
             return
         target_history = history or self._get_or_create_history(project_name)
         event = target_history.record(ASSISTANT_SESSION_ACTIVITY_EVENT, {"project_name": project_name, **payload})

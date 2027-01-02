@@ -25,7 +25,7 @@ import tempfile
 import threading
 import time
 from collections import Counter
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator, Iterable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Callable, Generator, Iterable, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -52,7 +52,12 @@ from lib.material.storage import (
     ObjectLocator,
     normalize_project_media_path,
 )
-from lib.object_storage.client import DEFAULT_STREAM_CHUNK_SIZE, ObjectStorageClient, ObjectStorageError
+from lib.object_storage.client import (
+    DEFAULT_STREAM_CHUNK_SIZE,
+    ObjectBodyStream,
+    ObjectStorageClient,
+    ObjectStorageError,
+)
 from lib.object_storage.connection import config_from_connection
 from lib.project.asset_types import ASSET_SPECS
 from lib.project.resource_paths import resource_relative_path
@@ -221,17 +226,89 @@ async def fetch_archived_file(item: _WorkFile) -> bytes:
     return data
 
 
+class _FixedChunkStream:
+    """已完成摘要校验的 0 字节或单块远端归档流。"""
+
+    def __init__(self, chunk: bytes) -> None:
+        self._chunk = chunk
+
+    async def aclose(self) -> None:
+        return None
+
+    def __aiter__(self) -> AsyncIterator[bytes]:
+        return self._iterate()
+
+    async def _iterate(self) -> AsyncIterator[bytes]:
+        if self._chunk:
+            yield self._chunk
+
+
+class _VerifiedChunkStream:
+    """带单块前瞻与摘要校验的远端对象流：扣留最后一块直至 SHA-256 通过，且任意路径均关闭底层流。"""
+
+    def __init__(
+        self,
+        raw_stream: ObjectBodyStream,
+        raw_iter: AsyncIterator[bytes],
+        first_chunk: bytes,
+        second_chunk: bytes,
+        hasher: Any,
+        expected_digest: str,
+    ) -> None:
+        self._raw_stream = raw_stream
+        self._raw_iter = raw_iter
+        self._first_chunk = first_chunk
+        self._second_chunk = second_chunk
+        self._hasher = hasher
+        self._expected_digest = expected_digest
+
+    async def aclose(self) -> None:
+        await self._raw_stream.aclose()
+
+    def __aiter__(self) -> AsyncIterator[bytes]:
+        return self._iterate()
+
+    async def _iterate(self) -> AsyncIterator[bytes]:
+        pending = self._second_chunk
+        try:
+            yield self._first_chunk
+            async for next_chunk in self._raw_iter:
+                if not next_chunk:
+                    continue
+                self._hasher.update(next_chunk)
+                yield pending
+                pending = next_chunk
+        except ObjectStorageError as exc:
+            raise MaterialFetchFailedError(exc.kind) from exc
+        finally:
+            await self._raw_stream.aclose()
+        if self._hasher.hexdigest() != self._expected_digest:
+            raise MaterialFetchFailedError("content_mismatch")
+        yield pending
+
+
+async def _read_next_nonempty(raw_iter: AsyncIterator[bytes]) -> bytes:
+    while True:
+        chunk = await anext(raw_iter, b"")
+        if chunk != b"":
+            return chunk
+        # anext 返回默认值 b"" 表示底层流已耗尽。
+        return b""
+
+
 async def open_archived_file_stream(
     item: _WorkFile,
     *,
     session_factory: AsyncSessionFactory | None = None,
     chunk_size: int = DEFAULT_STREAM_CHUNK_SIZE,
-) -> tuple[int | None, AsyncIterator[bytes]]:
+) -> tuple[int | None, AsyncIterable[bytes]]:
     """按固定块大小流式打开回收站里的远端归档文件，避免整文件缓冲入内存。
 
-    在返回流之前先复核连接归属并打开 S3 对象，连接不可用或对象读取错误照常在响应头发出前
-    抛出 ``MaterialConnectionUnavailableError`` / ``MaterialFetchFailedError``。流式读完后
-    校验 SHA-256 摘要；无论正常读完、出错还是客户端提前断开，均保证关闭底层对象流。
+    - 在返回流（响应头发出）之前，复核连接归属、打开 S3 对象并预读最多两块：0 字节及单块
+      （``<= chunk_size``）对象在发头前即完成 SHA-256 校验，损坏内容直接返回错误状态而非 200；
+    - 多块对象采用单块前瞻，扣留最后一块直到 EOF 摘要校验通过后再产出，损坏对象绝不会在
+      摘要通过前凑齐完整 ``Content-Length``；
+    - 无论正常读完、校验失败还是客户端中途断开，均保证关闭底层对象流。
     """
     factory = session_factory or async_session_factory
     async with factory() as session:
@@ -245,22 +322,32 @@ async def open_archived_file_stream(
     except ObjectStorageError as exc:
         raise MaterialFetchFailedError(exc.kind) from exc
 
-    async def _verified_chunks() -> AsyncIterator[bytes]:
-        hasher = hashlib.sha256()
-        completed = False
-        try:
-            async for chunk in raw_stream:
-                hasher.update(chunk)
-                yield chunk
-            completed = True
-        except ObjectStorageError as exc:
-            raise MaterialFetchFailedError(exc.kind) from exc
-        finally:
+    raw_iter = raw_stream.__aiter__()
+    try:
+        first_chunk = await _read_next_nonempty(raw_iter)
+        if not first_chunk:
             await raw_stream.aclose()
-        if completed and hasher.hexdigest() != item.digest:
-            raise MaterialFetchFailedError("content_mismatch")
+            if hashlib.sha256(b"").hexdigest() != item.digest:
+                raise MaterialFetchFailedError("content_mismatch")
+            return (0 if size is None else size), _FixedChunkStream(b"")
 
-    return size, _verified_chunks()
+        hasher = hashlib.sha256(first_chunk)
+        second_chunk = await _read_next_nonempty(raw_iter)
+        if not second_chunk:
+            await raw_stream.aclose()
+            if hasher.hexdigest() != item.digest:
+                raise MaterialFetchFailedError("content_mismatch")
+            return (len(first_chunk) if size is None else size), _FixedChunkStream(first_chunk)
+
+        hasher.update(second_chunk)
+    except ObjectStorageError as exc:
+        await raw_stream.aclose()
+        raise MaterialFetchFailedError(exc.kind) from exc
+    except BaseException:
+        await raw_stream.aclose()
+        raise
+
+    return size, _VerifiedChunkStream(raw_stream, raw_iter, first_chunk, second_chunk, hasher, item.digest)
 
 
 def _work_files_from_rows(rows, project, lookup_locator=None):
