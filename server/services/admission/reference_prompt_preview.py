@@ -54,7 +54,7 @@ def reference_prompt_preview_facts(
         VoiceRenderSettings.from_request_facts(
             request_facts, audio_ready=resolve_reference_audio_paths(project, project_path)
         ),
-        request_references=[asset.reference for asset in projection.request_assets],
+        request_references=projection.request_assets,
     )
     result["text"] = rendered.prompt
     result["references"] = [

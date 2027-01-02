@@ -356,6 +356,11 @@ class ResolvedReferenceAsset:
     path: Path
     reference: ReferenceResource
     kind: str = "asset"
+    fallback_path: Path | None = None
+
+    @property
+    def view_slot(self) -> str:
+        return self.kind.removeprefix("view:") if self.kind.startswith("view:") else "front"
 
 
 class ReferenceVideoUnit(BaseModel):

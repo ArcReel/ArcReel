@@ -6,6 +6,7 @@ from typing import Any
 from lib.project.asset_types import BUCKET_KEY, asset_name_comparison_key, normalize_asset_bucket
 from lib.prompts.prompt_style import PRODUCT_FIDELITY, VIDEO_AVOID, audio_reference_instruction, media_style_lines
 from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog, split_derivative_reference
+from lib.references.subject_references import VIEW_LABELS
 from lib.script.reference_video.script_preview import (
     WARN_UNREGISTERED_MENTION,
     derive_utterances,
@@ -19,7 +20,7 @@ from lib.script.reference_video.text_parser import (
     split_speech_line,
 )
 from lib.script.reference_video.voice_settings import VoiceRenderSettings
-from lib.script.script_models import ReferenceResource
+from lib.script.script_models import ReferenceResource, ResolvedReferenceAsset
 from lib.speech.audio_utils import resolve_audio_ref_path
 
 ASSET_AUDIO_SUBDIR = "characters/refs_audio"
@@ -100,7 +101,7 @@ def render_unit_prompt(
 def _render_unit_prompt(
     text: str,
     project: dict,
-    references: list[ReferenceResource] | None,
+    references: Sequence[ReferenceResource | ResolvedReferenceAsset] | None,
     settings: VoiceRenderSettings,
     *,
     catalog: ReferenceCatalog | None = None,
@@ -111,11 +112,24 @@ def _render_unit_prompt(
     utterances, warnings = derive_utterances(text)
 
     registered, missing = resolve_references(mentions, project, catalog=catalog)
-    resolved_refs = (
-        registered
-        if references is None
-        else [ReferenceResource(type=ref.type, name=asset_name_comparison_key(ref.name)) for ref in references]
-    )
+    resolved_refs: list[ReferenceResource] = []
+    angles: dict[str, list[str]] = {}
+    for image in registered if references is None else references:
+        ref = image.reference if isinstance(image, ResolvedReferenceAsset) else image
+        name = asset_name_comparison_key(ref.name)
+        resolved_refs.append(ReferenceResource(type=ref.type, name=name))
+        if isinstance(image, ResolvedReferenceAsset) and ref.type == "character":
+            angles.setdefault(name, []).append(image.view_slot)
+    labels = [ref.name for ref in resolved_refs]
+    angle_lines = []
+    for name, slots in angles.items():
+        if len(slots) < 2:
+            continue
+        indices = [i for i, ref in enumerate(resolved_refs) if ref.name == name]
+        for index, slot in zip(indices, slots, strict=True):
+            labels[index] = f"{name}（{VIEW_LABELS[slot]}）"
+        marks = "、".join(f"<{labels[i]}>" for i in indices)
+        angle_lines.append(f"{marks}是<{name}>同一造型的不同角度。")
     warnings = [_warning_unregistered(name) for name in missing] + warnings
     subjects = {ref.name for ref in registered}
 
@@ -127,7 +141,8 @@ def _render_unit_prompt(
         base_name = entry.asset_name if entry is not None else split_derivative_reference(ref.name)[0]
         if not base_name:
             continue
-        if ref.name == base_name or base_name not in character_image_no:
+        previous = character_image_no.get(base_name)
+        if previous is None or (ref.name == base_name and resolved_refs[previous - 1].name != base_name):
             character_image_no[base_name] = i
 
     characters = _character_bucket(project)
@@ -144,7 +159,8 @@ def _render_unit_prompt(
     request_character_forms = _forms_by_entity(resolved_refs, catalog, "character")
     co_present_characters = list(_forms_by_entity(registered, catalog, "character"))
     declarations = _render_segment_one(
-        [ref.name for ref in resolved_refs],
+        labels,
+        angle_lines,
         bindings.speakers,
         audio_no,
         characters,
@@ -176,7 +192,7 @@ def render_video_unit_prompt(
     project: dict,
     settings: VoiceRenderSettings,
     *,
-    request_references: list[ReferenceResource] | None = None,
+    request_references: Sequence[ReferenceResource | ResolvedReferenceAsset] | None = None,
     catalog: ReferenceCatalog | None = None,
 ) -> RenderedUnitPrompt:
     """Render the exact reference-video prompt from one current projected unit."""
@@ -239,6 +255,7 @@ def _number_audio_speakers(
 
 def _render_segment_one(
     labels: list[str],
+    angle_lines: list[str],
     speakers: list[str],
     audio_no: dict[str, int],
     characters: dict,
@@ -251,6 +268,7 @@ def _render_segment_one(
     bindings = "、".join(f"<{label}>@图片{i}" for i, label in enumerate(labels, start=1) if label)
     if bindings:
         lines.append(bindings + "。")
+    lines.extend(angle_lines)
     lines.extend(_render_form_declarations(character_forms, "同一角色的不同形态"))
     lines.extend(_render_form_declarations(scene_views, "同一场景的不同变体"))
     lines.extend(_render_voice_declarations(speakers, audio_no, characters, settings, character_forms))
@@ -265,7 +283,9 @@ def _forms_by_entity(
         if reference.type != asset_type or not reference.name:
             continue
         entry = catalog.lookup(asset_type, reference.name)
-        grouped.setdefault(entry.asset_name if entry else reference.name, []).append(reference.name)
+        forms = grouped.setdefault(entry.asset_name if entry else reference.name, [])
+        if reference.name not in forms:
+            forms.append(reference.name)
     return grouped
 
 

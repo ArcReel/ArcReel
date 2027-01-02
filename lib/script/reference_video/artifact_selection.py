@@ -38,7 +38,7 @@ class CurrentReferenceAssets:
                 (BUCKET_KEY[item.reference.type], asset_name_comparison_key(item.reference.name))
                 for group in groups
                 for item in group
-                if item.kind == "sheet"
+                if item.kind == "sheet" or item.fallback_path is not None
             }
         )
 
@@ -50,7 +50,9 @@ class CurrentReferenceAssets:
         except ValueError:
             return None
         return ArtifactInputClaim(
-            key=ArtifactKey.asset_sheet(asset.reference.type, asset.reference.name),
+            key=ArtifactKey.asset_view(asset.reference.type, asset.reference.name, asset.view_slot)
+            if asset.view_slot != "front"
+            else ArtifactKey.asset_sheet(asset.reference.type, asset.reference.name),
             artifact_path=artifact_path,
         )
 
