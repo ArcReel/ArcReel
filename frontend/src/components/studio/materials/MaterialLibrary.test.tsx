@@ -394,8 +394,10 @@ it("直接保存项目已有的指定版本，提交防重，失败重试沿用�
   await user.click(retry);
   expect(useAppStore.getState().toast).toMatchObject({ tone: "success", text: "已保存到全局素材库" });
   await user.click(await open());
+  expect(save).toHaveBeenCalledTimes(3);
   const [first, again, next] = save.mock.calls.map(([, request]) => request.operation_id);
   expect(first).toBe(again);
+  expect(next).toEqual(expect.any(String));
   expect(next).not.toBe(first);
 });
 

@@ -194,7 +194,7 @@ export function AssetSheetEditor({
         <Button variant="outline" size="xs" onClick={openEdit} disabled={locked || !imageUrl}>
           <PenLine aria-hidden />{t("assets:sheet_edit_action")}
         </Button>
-        {current && imageUrl && <VersionButtons compact project={projectName} resource={resource} id={resourceId} info={current} />}
+        {current && <VersionButtons compact project={projectName} resource={resource} id={resourceId} info={current} hasMedia={Boolean(imageUrl)} />}
         {total > 0 && <Button size="xs" variant={total > 1 ? "outline" : "ghost"} aria-expanded={versionsOpen}
           className="ml-auto font-mono text-muted-foreground aria-expanded:text-primary"
           onClick={() => setVersionsOpen(open => !open)}>

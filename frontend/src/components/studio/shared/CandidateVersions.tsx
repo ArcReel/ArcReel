@@ -58,7 +58,7 @@ function historicalDraft(info: VersionInfo, resource: string): FreeGenerationEst
 }
 
 interface VersionActionProps {
-  project: string; resource: string; id: string; info: VersionInfo; compact?: boolean;
+  project: string; resource: string; id: string; info: VersionInfo; compact?: boolean; hasMedia?: boolean;
 }
 
 export function VersionActions(props: VersionActionProps) {
@@ -69,7 +69,7 @@ export function VersionActions(props: VersionActionProps) {
   </div>;
 }
 
-export function VersionButtons({ project, resource, id, info, compact }: VersionActionProps) {
+export function VersionButtons({ project, resource, id, info, compact, hasMedia = true }: VersionActionProps) {
   const { t } = useTranslation("dashboard");
   const studio = useContext(StudioContext);
   const confirmLeave = useConfirmLeave();
@@ -95,7 +95,7 @@ export function VersionButtons({ project, resource, id, info, compact }: Version
   return <>
     <Button size={size} variant="ghost" title={t("mat_save")} aria-label={t("mat_save") + " · v" + info.version}
       disabled={busy} onClick={() => void save()}><BookmarkPlus aria-hidden />{!compact && t("mat_save")}</Button>
-    {(info.file_url || info.file) && <SaveToGlobal project={project} resource={resource} id={id}
+    {hasMedia && (info.file_url || info.file) && <SaveToGlobal project={project} resource={resource} id={id}
       version={info.version} variant={compact ? "compact" : "button"} />}
     {continueInMaterials && <Button size={size} variant="ghost" title={t("candidate_continue")} aria-label={t("candidate_continue") + " · v" + info.version}
       className="h-auto min-h-7 whitespace-normal" onClick={continueInMaterials}>

@@ -187,6 +187,8 @@ async def save_target_to_global(
                     return await run_noninterruptible_async(_publish(data_root, item, None))
                 except ReferenceUnavailable:
                     pass
+            # Clean up any leftover file from a process crash before the DB commit on the same operation_id.
+            await asyncio.to_thread((data_root / item.relative_path).unlink, missing_ok=True)
             return await run_noninterruptible_async(_publish(data_root, item, path))
 
 
