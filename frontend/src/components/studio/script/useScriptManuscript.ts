@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuthoringRequest } from "../agent/useAuthoringRequest";
 import { episodesApi } from "@/api/episodes";
@@ -7,6 +7,7 @@ import type { EpisodeScriptSnapshot, ScriptEditOperation } from "@/api/types";
 import { refreshAfterWrite } from "@/actions/refreshAfterWrite";
 import { useConfirmLeave, useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { normalizeScriptFile, useProjectsStore } from "@/stores/projects-store";
+import { buildMentionLookup } from "@/utils/reference-mentions";
 import { useStudio, useStudioProject } from "../studio-context";
 import { isSessionChange } from "../studio-location";
 import { blank, changedFields, identity, rows, shapes, splitDuration, splitShot, type Kind, type Shot } from "./content";
@@ -31,6 +32,7 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
   const items = useMemo(() => shots.map(shot => shot.row), [shots]);
   const writing = useProjectsStore(s => file ? s.currentScripts[file]?.metadata?.writing : undefined);
   const projectData = useStudioProject();
+  const lookup = useMemo(() => buildMentionLookup(projectData), [projectData]);
   const meta = projectData?.episodes.find(entry => entry.episode === episode);
   const [active, setActive] = useState<string>();
   const [sourceText, setSourceText] = useState("");
@@ -57,15 +59,30 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
   const [notice, setNotice] = useState("");
   const [remove, setRemove] = useState<{ base: number; id: string }>();
   const author = useAuthoringRequest({ mode: "episode", episodeId: episode });
-  const at = (i: number) => (items[i] ? identity(items[i], kind) : null);
-  const discard = () => {
+  const at = useCallback((i: number) => (items[i] ? identity(items[i], kind) : null), [items, kind]);
+  const discard = useCallback(() => {
     setDraft(undefined);
     setReview(undefined);
     setNotice("");
-  };
-  const refresh = () => refreshAfterWrite(project, t, { scope: { episodes: [episode], assets: true } });
+  }, []);
+  const refresh = useCallback(
+    () => refreshAfterWrite(project, t, { scope: { episodes: [episode], assets: true } }),
+    [project, t, episode],
+  );
 
-  async function begin(after: string | null, selection = "", selectionEnd = 0) {
+  const liveRef = useRef({
+    status, file, revision, kind, sourceText, draft, history, busy, view, sourceDirty,
+    location, project, episode, t, confirmLeave, author, refresh, discard,
+  });
+  useLayoutEffect(() => {
+    liveRef.current = {
+      status, file, revision, kind, sourceText, draft, history, busy, view, sourceDirty,
+      location, project, episode, t, confirmLeave, author, refresh, discard,
+    };
+  });
+
+  const begin = useCallback(async (after: string | null, selection = "", selectionEnd = 0) => {
+    const { status, file, revision, kind, sourceText, project, episode, t, refresh } = liveRef.current;
     setNotice("");
     setRemove(undefined);
     let base = revision;
@@ -100,9 +117,10 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
     }
     setDraft({ base, file: path, kind, after, parts: [shot] });
     setJump({ id: "new" });
-  }
+  }, []);
 
-  async function commit(base: number, operation: ScriptEditOperation, ...following: ScriptEditOperation[]) {
+  const commit = useCallback(async (base: number, operation: ScriptEditOperation, ...following: ScriptEditOperation[]) => {
+    const { draft, file, busy, project, episode, history, t, refresh, discard } = liveRef.current;
     const path = draft?.file ?? file;
     if (!path || busy) return false;
     setBusy(true);
@@ -140,9 +158,10 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
     } finally {
       setBusy(false);
     }
-  }
+  }, []);
 
-  async function save() {
+  const save = useCallback(async () => {
+    const { draft, discard } = liveRef.current;
     if (!draft) return true;
     const { base, original, after, parts } = draft;
     if (!original) {
@@ -162,15 +181,16 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
       return true;
     }
     return commit(base, { op: "update", id, fields });
-  }
-  const allowNavigation = (to: string) => isSessionChange(location, to);
+  }, [commit]);
+
+  const allowNavigation = useCallback((to: string) => isSessionChange(liveRef.current.location, to), []);
   useLeaveGuard({ dirty: !!draft, saving: busy, save, discard, allowNavigation });
 
-  const latest = review && draft ? rows(review.script, draft.kind) : [];
+  const latest = useMemo(() => (review && draft ? rows(review.script, draft.kind) : []), [review, draft]);
   const focus = draft?.original ? identity(draft.original, draft.kind) : draft?.after;
-  const current = latest.find((item) => identity(item, kind) === focus);
+  const current = useMemo(() => latest.find((item) => identity(item, kind) === focus), [latest, kind, focus]);
   const anchor = current ? focus : latest.length ? identity(latest[latest.length - 1], kind) : null;
-  function adopt() {
+  const adopt = useCallback(() => {
     if (!draft || !review) return;
     const { original, autoDuration } = draft;
     // 拆镜会复制原稿。各段只保留相对原稿实际改动的字段，其他字段以核对过的版本为准。
@@ -187,9 +207,10 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
     setJump({ id: draft.original && current ? identity(current, kind) : "new" });
     setReview(undefined);
     setNotice("");
-  }
+  }, [draft, review, current, anchor, kind]);
 
-  function changeView(next: typeof view) {
+  const changeView = useCallback((next: typeof view) => {
+    const { view, sourceDirty, draft, confirmLeave } = liveRef.current;
     if (view === next) return;
     function switchView() {
       setNotice("");
@@ -199,12 +220,13 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
     if (next === "episode" || next === "compare") setSourceOpened(true);
     if ((!sourceDirty || next !== "body") && (!draft || next !== "episode")) switchView();
     else confirmLeave(switchView);
-  }
+  }, []);
 
-  function askAgent(selection?: string) {
+  const askAgent = useCallback((selection?: string) => {
+    const { t, episode, author } = liveRef.current;
     const request = [t("script_request", { episode }), selection && t("source_handoff"), selection];
     author.prefill(request.filter(Boolean).join("\n"), t("script_session_title", { episode }));
-  }
+  }, []);
 
   const canEdit = !!meta && (status === "missing" || (status === "ready" && !!revision));
   const patch = useCallback((shot: Shot, index: number, fields: Shot | "split") => {
@@ -239,34 +261,69 @@ export function useScriptManuscript(episode: number, read: EpisodeScriptRead) {
   const timings = useManuscriptTiming(project, cards, kind, projectData?.speech_rate_units_per_second, projectData?.source_language);
   const paragraphs = useMemo(() => linkParagraphs(sourceText, items, kind), [sourceText, items, kind]);
 
-  function focusShot(id: string) {
-    if (view === "episode") setView("compare");
+  const focusShot = useCallback((id: string) => {
+    if (liveRef.current.view === "episode") setView("compare");
     useStudioStore.getState().setInspectorDrawerOpen(false);
     setActive(id);
     setJump({ id });
-  }
+  }, []);
 
-  return {
-    active: active && cards.some(c => c.id === active) ? active : cards[0]?.id,
-    setActive, jump, setJump, focusShot, locate, passage, cards, timings, patch,
+  const resolvedActive = active && cards.some(c => c.id === active) ? active : cards[0]?.id;
+
+  return useMemo(() => ({
+    active: resolvedActive,
+    setActive, jump, setJump, focusShot, locate, passage, cards, timings, patch, lookup,
     read, episode, file, revision, kind, items, writing, editor, busy, canEdit, meta,
     history, setHistory, review, current, latest, anchor, adopt, notice, setNotice,
     draft, save, discard, commit, remove, setRemove,
     at, source, sourceOpened, setSourceOpened, sourceDirty, setSourceDirty, paragraphs, setSourceText,
     view, changeView, author, askAgent, begin, allowNavigation,
-  };
+  }), [
+    resolvedActive, jump, focusShot, locate, passage, cards, timings, patch, lookup,
+    read, episode, file, revision, kind, items, writing, busy, canEdit, meta,
+    history, review, current, latest, anchor, adopt, notice,
+    draft, save, discard, commit, remove,
+    at, source, sourceOpened, sourceDirty, paragraphs,
+    view, changeView, author, askAgent, begin, allowNavigation,
+  ]);
 }
+
+interface SpeechCacheEntry {
+  id: string;
+  kind: Kind;
+  speech: Record<string, unknown>;
+  rowKey: string;
+}
+
+const speechEntryCache = new WeakMap<Shot, SpeechCacheEntry>();
+
+function getSpeechEntry(id: string, row: Shot, kind: Kind): SpeechCacheEntry {
+  const hit = speechEntryCache.get(row);
+  if (hit && hit.id === id && hit.kind === kind) return hit;
+  const speech = {
+    [shapes[kind].id]: id,
+    novel_text: row.novel_text,
+    voiceover_text: row.voiceover_text,
+    voiceover: row.voiceover,
+    video_prompt: row.video_prompt,
+    text: row.text,
+  };
+  const entry: SpeechCacheEntry = { id, kind, speech, rowKey: JSON.stringify(speech) };
+  speechEntryCache.set(row, entry);
+  return entry;
+}
+
+const EMPTY_TIMINGS: Record<string, number> = {};
 
 // 首次整批估时，之后只重估输入有变化的镜头。
 function useManuscriptTiming(project: string, cards: { id: string; row: Shot }[], kind: Kind,
   rate?: number | null, language?: string | null) {
   const [estimates, setEstimates] = useState(() => new Map<string, { key: string; seconds: number }>());
+  const scopePrefix = useMemo(() => JSON.stringify([project, kind, rate ?? null, language ?? null]), [project, kind, rate, language]);
   const entries = useMemo(() => cards.map(({ id, row }) => {
-    const speech = { [shapes[kind].id]: id, novel_text: row.novel_text,
-      voiceover_text: row.voiceover_text, voiceover: row.voiceover, video_prompt: row.video_prompt, text: row.text };
-    const key = JSON.stringify([project, kind, rate, language, speech]);
-    return { id, key, speech };
-  }), [project, cards, kind, rate, language]);
+    const cached = getSpeechEntry(id, row, kind);
+    return { id, key: scopePrefix + cached.rowKey, speech: cached.speech };
+  }), [scopePrefix, cards, kind]);
 
   useEffect(() => {
     const missing = entries.filter(({ id, key }) => estimates.get(id)?.key !== key);
@@ -291,12 +348,17 @@ function useManuscriptTiming(project: string, cards: { id: string; row: Shot }[]
   }, [project, entries, kind, estimates]);
 
   return useMemo(() => {
-    const timings: Record<string, number> = {};
+    if (estimates.size === 0) return EMPTY_TIMINGS;
+    const next: Record<string, number> = {};
+    let hasAny = false;
     for (const { id, key } of entries) {
       const cached = estimates.get(id);
-      if (cached?.key === key) timings[id] = cached.seconds;
+      if (cached?.key === key) {
+        next[id] = cached.seconds;
+        hasAny = true;
+      }
     }
-    return timings;
+    return hasAny ? next : EMPTY_TIMINGS;
   }, [entries, estimates]);
 }
 

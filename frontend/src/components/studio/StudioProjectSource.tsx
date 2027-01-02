@@ -205,7 +205,7 @@ const StudioProjectSource = memo(function StudioProjectSource({ metadata, story 
       ) : null}
       {book && <div hidden={importing} data-dragging={dragging}
         className="sb-source-page min-h-0 flex-1 overflow-y-auto px-5 py-7 max-md:px-3 max-md:py-4 data-[dragging=true]:bg-primary/5 @min-[32rem]/desk:px-8">
-        <SourcePaperReader text={book.text} paragraphs={paragraphs} searchTarget={searchTarget}
+        <SourcePaperReader text={book.text} paragraphs={paragraphs} searchTarget={searchTarget} visible={!importing}
           cutEnd={book.exhausted ? undefined : end} onSelect={book.exhausted ? undefined : (_, offset) => setEnd(offset)} />
       </div>}
       {book && !book.exhausted && !importing && (
