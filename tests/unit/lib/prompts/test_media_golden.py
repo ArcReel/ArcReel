@@ -89,7 +89,7 @@ def test_media_payloads():
     assert dict(_payloads()) == expected["media"]
 
 
-@pytest.mark.parametrize("description", ["180° 反打，从沙发背后看向门口", "保持原机位和构图，改为雨夜"])
+@pytest.mark.parametrize("description", ["180° 反打，从沙发背后看向门口", "改为雨夜"])
 def test_scene_derivative_follows_described_view_and_lighting(description: str):
     prompt = build_derivative_prompt("scene", description)
     assert prompt.startswith(description)
@@ -97,6 +97,6 @@ def test_scene_derivative_follows_described_view_and_lighting(description: str):
     assert "方位关系" not in prompt
     assert "只按" not in prompt
     assert "同一物理场景" in prompt
-    assert "机位视角、取景构图、透视关系、光照和时段均以上述描述为准" in prompt
+    assert "机位视角、取景构图、透视关系、光照和时段均以上述描述为准，未提及的部分沿用参考图" in prompt
     assert "单张环境镜头，画面中没有人物出镜" in prompt
     assert "Avoid: 出镜人物、水印、多余文字、Logo" in prompt
