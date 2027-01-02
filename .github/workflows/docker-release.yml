@@ -156,6 +156,7 @@ jobs:
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
           retention-days: 1
+          overwrite: true
 
   publish-manifest:
     name: Publish multi-arch manifest
