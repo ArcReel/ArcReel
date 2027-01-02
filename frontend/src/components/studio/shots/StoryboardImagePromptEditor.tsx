@@ -12,7 +12,7 @@ import { RichPromptEditor } from "./RichPromptEditor";
 import { ShotAssetRefsStrip } from "./ShotAssetRefsStrip";
 import { useReferenceShots } from "./ShotReferencePicker";
 import { PromptPreviewReferences } from "./ShotReferencePromptEditor";
-import { changeShotAsset, deriveStoryboardReferenceSlots, mentionToText } from "./reference-slots";
+import { changeShotAsset, deriveStoryboardReferenceSlots, mentionToText, syncShotAssetsFromPrompt } from "./reference-slots";
 import { useViewSources } from "./shot-views";
 
 type Props = {
@@ -22,9 +22,8 @@ type Props = {
   disabled: boolean;
 };
 
-export function StoryboardPromptField({ kind, value, patch, disabled, model, removed }: Props & {
+export function StoryboardPromptField({ kind, value, patch, disabled, model }: Props & {
   model?: ReturnType<typeof deriveStoryboardReferenceSlots>;
-  removed?: ReadonlySet<string>;
 }) {
   const { t } = useTranslation("dashboard");
   const { location } = useStudio();
@@ -32,13 +31,14 @@ export function StoryboardPromptField({ kind, value, patch, disabled, model, rem
   const [query, setQuery] = useState<string | null>(null);
   const description = useId();
   const text = value.image_prompt ?? "";
-  const { candidates, lookup, slotIndexByName, unboundMentions, unknownMentions } =
+  const { candidates, lookup, slotIndexByName, assetsByKey, unboundMentions, unknownMentions } =
     model ?? deriveStoryboardReferenceSlots({ kind, value, project });
   const unknown = unknownMentions.filter(name => name !== normalizeAssetName(query ?? ""));
   const unbound = [...unboundMentions].filter(name => name !== normalizeAssetName(query ?? ""));
   return <div className="min-w-0">
-    <RichPromptEditor value={text} onChange={next => patch({ image_prompt: next || null })}
-      onSelectMention={(candidate, next) => patch({ image_prompt: next, ...changeShotAsset(kind, value, candidate, true) })}
+    <RichPromptEditor value={text}
+      onChange={next => patch({ image_prompt: next || null })}
+      onMentionsChange={(next, delta) => patch(syncShotAssetsFromPrompt(kind, value, next, delta.prev, delta.next, assetsByKey))}
       onActiveQueryChange={setQuery} lookup={lookup} candidates={candidates} slotIndexByName={slotIndexByName}
       unboundMentions={unboundMentions} enableMentions enableSpeech={false} projectName={location.project}
       placeholder={t("script_image_prompt")} ariaLabel={t("script_image_prompt")}
@@ -47,8 +47,8 @@ export function StoryboardPromptField({ kind, value, patch, disabled, model, rem
     {(unbound.length > 0 || unknown.length > 0) && <div id={description} role="status" className="mt-1.5 flex flex-wrap gap-1 text-xs wrap-anywhere">
       {unbound.map(name => <div key={name} className="flex flex-wrap items-center gap-1 rounded-md border border-warn/30 bg-warn/5 px-2 py-1">
         <span className="text-warn">{t("shots_mention_unbound", { name })}</span>
-        <Button variant="ghost" size="xs" disabled={disabled} onClick={() => patch(changeShotAsset(kind, value, { name, type: lookup[name] }, true))}>
-          {t(removed?.has(name) ? "shots_mention_readd" : "shots_mention_add")}
+        <Button variant="ghost" size="xs" disabled={disabled} onClick={() => patch(changeShotAsset(kind, value, assetsByKey.get(name) ?? { name, type: lookup[name] }, true))}>
+          {t("shots_mention_add")}
         </Button>
         <Button variant="ghost" size="xs" disabled={disabled} onClick={() => patch({ image_prompt: mentionToText(text, name) })}>
           {t("shots_mention_plain")}
@@ -97,7 +97,6 @@ export function StoryboardImagePromptEditor({ id, file, dirty, beforePreview, ex
   const { location } = useStudio();
   const project = useStudioProject();
   const { value, kind, disabled } = props;
-  const [removed, setRemoved] = useState(new Set<string>());
   const sources = useViewSources(location.project, project?.characters);
   const linkedChoices = useReferenceShots(value.shot_reference?.episode ?? null);
   const linkedImage = linkedChoices?.find(shot => shot.id === value.shot_reference?.shot_id)?.image;
@@ -115,8 +114,7 @@ export function StoryboardImagePromptEditor({ id, file, dirty, beforePreview, ex
           references={result.references.map(ref => ({ name: ref.label, path: ref.path }))} />} />
     </div>
     <ShotAssetRefsStrip {...props} id={id} extra={extra} setExtra={setExtra} linkedChoices={linkedChoices}
-      materialsLoading={materialsLoading} model={model}
-      onRemove={name => setRemoved(previous => new Set(previous).add(normalizeAssetName(name)))} />
-    <StoryboardPromptField {...props} model={model} removed={removed} />
+      materialsLoading={materialsLoading} model={model} />
+    <StoryboardPromptField {...props} model={model} />
   </div>;
 }

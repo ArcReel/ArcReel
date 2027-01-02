@@ -4,7 +4,7 @@ import { ArrowLeft, Check, Plus } from "lucide-react";
 import { API } from "@/api";
 import { ThumbnailPreviewGroup } from "@/components/shared/media/ThumbnailPreview";
 import { ReferenceStripCard } from "./ReferenceStripCard";
-import { changeShotAsset, type deriveStoryboardReferenceSlots } from "./reference-slots";
+import { changeShotAsset, removeShotAssetAndMentions, type deriveStoryboardReferenceSlots } from "./reference-slots";
 import type { AssetKind } from "@/types/generation/reference-video";
 import type { MaterialRecord } from "@/types/materials";
 import { Button } from "@/components/ui/button";
@@ -23,8 +23,7 @@ import { ShotReferencePicker, type useReferenceShots } from "./ShotReferencePick
 const action = "h-6 rounded-full px-2 text-xs text-muted-foreground hover:text-foreground";
 const segment = "h-7 flex-1 rounded-full px-2 text-xs font-medium text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-2xs";
 
-export function ShotAssetRefsStrip({ id, kind, value, patch, disabled, extra, setExtra, model, linkedChoices, materialsLoading, onRemove }: {
-  onRemove: (name: string) => void;
+export function ShotAssetRefsStrip({ id, kind, value, patch, disabled, extra, setExtra, model, linkedChoices, materialsLoading }: {
   model: ReturnType<typeof deriveStoryboardReferenceSlots>;
   linkedChoices: ReturnType<typeof useReferenceShots>;
   materialsLoading?: boolean;
@@ -58,8 +57,7 @@ export function ShotAssetRefsStrip({ id, kind, value, patch, disabled, extra, se
     ...field, options: model.candidates[field.type] ?? [], names: (value[field.key] as string[] | undefined) ?? [],
   }));
   const toggle = (type: AssetKind, name: string, add: boolean) => {
-    if (!add) onRemove(name);
-    patch(changeShotAsset(kind, value, { type, name }, add));
+    patch(add ? changeShotAsset(kind, value, { type, name }, true) : removeShotAssetAndMentions(kind, value, { type, name }));
   };
   const focusClass = "focus-ring min-w-0 rounded hover:text-primary";
   const results = groups.map(({ options, ...group }) => ({

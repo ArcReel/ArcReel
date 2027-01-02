@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent } from "@/components/ui/popover";
 import { assetColor } from "@/utils/asset-colors";
 import {
+  collectDocMentions,
   collectSaySpans,
   createMentionNode,
   createSayMark,
@@ -216,8 +217,7 @@ interface ActiveSuggestion {
 export interface RichPromptEditorProps {
   value: string;
   onChange: (next: string) => void;
-  /** When supplied, handles the insertion instead of onChange so callers can patch text and bindings together. */
-  onSelectMention?: (candidate: { type: AssetKind; name: string }, next: string) => void;
+  onMentionsChange?: (next: string, delta: { prev: string[]; next: string[] }) => void;
   unboundMentions?: ReadonlySet<string>;
   slotIndexByName?: ReadonlyMap<string, number>;
   onActiveQueryChange?: (query: string | null) => void;
@@ -284,7 +284,7 @@ function buildEditorAttributes(opts: {
 export function RichPromptEditor({
   value,
   onChange,
-  onSelectMention,
+  onMentionsChange,
   unboundMentions,
   slotIndexByName,
   onActiveQueryChange,
@@ -308,6 +308,7 @@ export function RichPromptEditor({
   const wrapSayBtnRef = useRef<HTMLButtonElement>(null);
 
   const lastEmittedRef = useRef<string>(value);
+  const lastMentionsRef = useRef<string[]>([]);
   const recentEmittedRef = useRef<Set<string>>(new Set([value]));
   const recordEmission = useCallback((emitted: string) => {
     lastEmittedRef.current = emitted;
@@ -318,6 +319,7 @@ export function RichPromptEditor({
     }
   }, []);
   const onChangeRef = useRef(onChange);
+  const onMentionsChangeRef = useRef(onMentionsChange);
   const disabledRef = useRef(disabled);
   const enableMentionsRef = useRef(enableMentions);
   const enableSpeechRef = useRef(enableSpeech);
@@ -339,8 +341,15 @@ export function RichPromptEditor({
   const emitChange = useCallback((doc: PMNode) => {
     const serialized = serializeDocToPrompt(doc);
     if (serialized === lastEmittedRef.current) return;
+    const prev = lastMentionsRef.current;
+    const next = collectDocMentions(doc);
+    lastMentionsRef.current = next;
     recordEmission(serialized);
-    onChangeRef.current(serialized);
+    if (onMentionsChangeRef.current) {
+      onMentionsChangeRef.current(serialized, { prev, next });
+    } else {
+      onChangeRef.current(serialized);
+    }
   }, [recordEmission]);
 
   const [suggestion, setSuggestion] = useState<ActiveSuggestion | null>(null);
@@ -354,6 +363,7 @@ export function RichPromptEditor({
 
   useLayoutEffect(() => {
     onChangeRef.current = onChange;
+    onMentionsChangeRef.current = onMentionsChange;
     onActiveQueryChangeRef.current = onActiveQueryChange;
     disabledRef.current = disabled;
     enableMentionsRef.current = enableMentions;
@@ -528,6 +538,7 @@ export function RichPromptEditor({
       },
       onCreate({ editor: instance }) {
         editorDomRef.current = instance.view.dom;
+        lastMentionsRef.current = collectDocMentions(instance.state.doc);
         syncRuntime(instance.storage);
         let tr = instance.state.tr.setMeta(DECORATION_PLUGIN_KEY, true);
         tr = tr.setSelection(TextSelection.atEnd(instance.state.doc)).setStoredMarks([]);
@@ -626,6 +637,7 @@ export function RichPromptEditor({
     recentEmittedRef.current.clear();
     recentEmittedRef.current.add(value);
     editor.commands.setContent(parsePromptToContent(value, { parseMentions: enableMentions }), { emitUpdate: false });
+    lastMentionsRef.current = collectDocMentions(editor.state.doc);
     const endTr = editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)).setStoredMarks([]);
     editor.view.updateState(editor.state.apply(endTr));
   }, [editor, enableMentions, recordEmission, value]);
@@ -666,17 +678,11 @@ export function RichPromptEditor({
       const space = editor.state.schema.text(" ");
       let tr = editor.state.tr.replaceWith(active.range.from, active.range.to, [pill, space]);
       tr = tr.setSelection(TextSelection.create(tr.doc, active.range.from + pill.nodeSize + space.nodeSize)).setStoredMarks([]);
-      if (onSelectMention) tr.setMeta("preventUpdate", true);
       editor.view.dispatch(tr.scrollIntoView());
-      if (onSelectMention) {
-        const next = serializeDocToPrompt(editor.state.doc);
-        recordEmission(next);
-        onSelectMention(ref, next);
-      }
       closeAtPicker();
       editor.commands.focus();
     },
-    [closeAtPicker, editor, onSelectMention, recordEmission],
+    [closeAtPicker, editor],
   );
 
   const handleMentionSelectSpeech = useCallback(

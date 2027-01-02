@@ -300,7 +300,6 @@ export default {
   shots_text_only: "Chỉ văn bản",
   shots_mention_unbound: "{{name}} chưa có trong ảnh tham chiếu",
   shots_mention_add: "Thêm vào ảnh tham chiếu",
-  shots_mention_readd: "Thêm lại vào ảnh tham chiếu",
   shots_mention_plain: "Chuyển thành văn bản thường",
   shots_references: "Ảnh tham chiếu",
   shots_add_reference: "Thêm ảnh tham chiếu",

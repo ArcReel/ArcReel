@@ -49,12 +49,74 @@ export function mentionToText(text: string, name: string) {
   });
 }
 
+export function removeMentionTokens(text: string, name: string): string {
+  const target = normalizeAssetName(name);
+  if (!target || !text) return text;
+  let changed = false;
+  const lines = text.split("\n").map((line) => {
+    let lineChanged = false;
+    const stripped = line.replace(MENTION_RE, (raw, wrapped: string | undefined, bare: string) => {
+      if (normalizeAssetName(wrapped ?? bare) !== target) return raw;
+      lineChanged = true;
+      changed = true;
+      return "";
+    });
+    if (!lineChanged) return line;
+    return stripped
+      .replace(/[ \t]{2,}/g, " ")
+      .replace(/([，。！？、；：（）【】《》])[ \t]+/g, "$1")
+      .replace(/[ \t]+([，。！？、；：])/g, "$1")
+      .trim();
+  });
+  return changed ? lines.join("\n").trim() : text;
+}
+
+export function removeShotAssetAndMentions(kind: Kind, value: Shot, selection: Selection): Shot {
+  const next = changeShotAsset(kind, value, selection, false);
+  const currentPrompt = value.image_prompt ?? "";
+  const updatedPrompt = removeMentionTokens(currentPrompt, selection.name);
+  if (updatedPrompt === currentPrompt) return next;
+  return { ...next, image_prompt: updatedPrompt || null };
+}
+
+export function syncShotAssetsFromPrompt(
+  kind: Kind,
+  value: Shot,
+  nextText: string,
+  prevMentions: readonly string[],
+  nextMentions: readonly string[],
+  assetsByKey: ReadonlyMap<string, Selection>,
+): Shot {
+  const prev = new Set(prevMentions.map(normalizeAssetName).filter(Boolean));
+  const next = new Set(nextMentions.map(normalizeAssetName).filter(Boolean));
+  let current: Shot = { ...value, image_prompt: nextText || null };
+  const patch: Shot = { image_prompt: nextText || null };
+  for (const key of next) {
+    if (prev.has(key)) continue;
+    const asset = assetsByKey.get(key);
+    if (!asset) continue;
+    const change = changeShotAsset(kind, current, asset, true);
+    Object.assign(patch, change);
+    current = { ...current, ...change };
+  }
+  for (const key of prev) {
+    if (next.has(key)) continue;
+    const asset = assetsByKey.get(key);
+    if (!asset) continue;
+    const change = changeShotAsset(kind, current, asset, false);
+    Object.assign(patch, change);
+    current = { ...current, ...change };
+  }
+  return patch;
+}
+
 // Match storyboard_image_input. Only actual, distinct images advance the model's numbering.
 export function deriveStoryboardReferenceSlots({ kind, value, project, sources, linkedImage, materials = [], extra = [] }: Inputs) {
   const slots: Slot[] = [];
   const paths = new Set<string>();
   const bound = new Set<string>();
   const slotIndexByName = new Map<string, number>();
+  const assetsByKey = new Map<string, Selection>();
   const lookup = Object.create(null) as MentionLookup;
   const candidates: Partial<Record<AssetKind, MentionCandidate[]>> = {};
   const all = buildMentionCandidates(project);
@@ -83,7 +145,10 @@ export function deriveStoryboardReferenceSlots({ kind, value, project, sources, 
     const options = all[type];
     candidates[type] = options;
     const assets = new Map(options.map(item => [normalizeAssetName(item.name), item]));
-    for (const name of assets.keys()) lookup[name] ??= type;
+    for (const [key, item] of assets) {
+      lookup[key] ??= type;
+      if (!assetsByKey.has(key)) assetsByKey.set(key, { type, name: item.name });
+    }
     const field = value[key];
     const names: string[] = typeof field === "string" ? [field] : (field as string[] | undefined) ?? [];
     for (const raw of new Set(names.map(normalizeAssetName).filter(Boolean))) {
@@ -145,5 +210,5 @@ export function deriveStoryboardReferenceSlots({ kind, value, project, sources, 
     if (!lookup[name]) unknownMentions.push(name);
     else if (!bound.has(name)) unboundMentions.add(name);
   }
-  return { slots, slotIndexByName, unboundMentions, unknownMentions, candidates, lookup };
+  return { slots, slotIndexByName, assetsByKey, unboundMentions, unknownMentions, candidates, lookup };
 }

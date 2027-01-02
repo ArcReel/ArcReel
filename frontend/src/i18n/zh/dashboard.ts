@@ -300,7 +300,6 @@ export default {
   shots_text_only: "仅文字",
   shots_mention_unbound: "{{name}} 未加入参考图",
   shots_mention_add: "加入参考图",
-  shots_mention_readd: "重新加入参考图",
   shots_mention_plain: "转为纯文本",
   shots_references: "参考图",
   shots_add_reference: "添加参考图",

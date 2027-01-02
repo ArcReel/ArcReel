@@ -304,7 +304,6 @@ export default {
   shots_text_only: "Только текст",
   shots_mention_unbound: "{{name}} нет в референсах",
   shots_mention_add: "Добавить в референсы",
-  shots_mention_readd: "Вернуть в референсы",
   shots_mention_plain: "Преобразовать в текст",
   shots_references: "Референсы",
   shots_add_reference: "Добавить референс",

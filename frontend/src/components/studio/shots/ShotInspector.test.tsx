@@ -1248,43 +1248,57 @@ it("保存角度草稿，切回正面时清空最后一个覆盖项", async () =
   })));
 });
 
-it("选择提及同步写入镜头，移除引用后能重新加入或只保留文字", async () => {
+it("选择提及同步加入参考图，移除参考图同步清除正文胶囊，删光正文提及同步移出参考图且不误删手动参考", async () => {
   const user = userEvent.setup();
   useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: viewProject });
-  inspector({ ...read, shots: [shotFacts({ ...original, image_prompt: null }, "segments")] });
+  inspector({ ...read, shots: [shotFacts({ ...original, characters_in_segment: ["林夏"], image_prompt: null }, "segments")] });
   const editor = screen.getByRole("combobox", { name: "分镜图提示词" });
   const patch = () => useShotDrafts.getState().drafts[shotDraftKey(target)]?.patch;
-  await user.type(editor, "@礼服");
+  await user.type(editor, "近景，@礼服");
   await user.click(await screen.findByRole("option", { name: /礼服/ }));
-  expect(patch()).toEqual({ image_prompt: "@[林夏/礼服] ", characters_in_segment: ["林夏/礼服"] });
+  expect(patch()).toEqual({ image_prompt: "近景，@[林夏/礼服] ", characters_in_segment: ["林夏", "林夏/礼服"] });
   const remove = () => screen.getByRole("button", { name: "移除参考图 · 林夏/礼服" });
   expect(remove()).toAppearBefore(editor);
+  // Clicking × removes both the reference card and its mention pill from the prompt (baseline 林夏 stays intact)
   await user.click(remove());
-  expect(patch()?.characters_in_segment).toEqual([]);
-  expect(screen.getByTestId("mention-pill-林夏/礼服")).toHaveClass("text-warn");
-  await user.click(screen.getByRole("button", { name: "重新加入参考图" }));
-  expect(screen.getByTestId("mention-pill-林夏/礼服")).not.toHaveClass("text-warn");
-  await user.click(remove());
-  await user.click(screen.getByRole("button", { name: "转为纯文本" }));
-  expect(patch()?.image_prompt).toBe("林夏/礼服 ");
+  expect(patch()?.characters_in_segment).toBeUndefined();
+  expect(patch()?.image_prompt).toBe("近景，");
+  expect(screen.getByRole("button", { name: "移除参考图 · 林夏" })).toBeInTheDocument();
   expect(screen.queryByTestId("mention-pill-林夏/礼服")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "加入参考图" })).not.toBeInTheDocument();
+  // Typing a mention and then deleting the last mention removes it while keeping manual non-mentioned 林夏
+  await user.type(editor, "@礼服");
+  await user.click(await screen.findByRole("option", { name: /礼服/ }));
+  expect(patch()?.characters_in_segment).toEqual(["林夏", "林夏/礼服"]);
+  await replacePrompt(editor, "近景，空镜");
+  expect(patch()).toEqual({ image_prompt: "近景，空镜" });
+  expect(screen.getByRole("button", { name: "移除参考图 · 林夏" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "移除参考图 · 林夏/礼服" })).not.toBeInTheDocument();
 });
 
-it("剪辑页粘贴未绑定和未知提及时分别提示，删除文字保留已添加的参考图", async () => {
+it("剪辑页粘贴已登记资产自动绑定、未知资产标红，历史未绑定提及可一键加入或转纯文本", async () => {
   useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: viewProject });
   inspector(read, target.id);
   const editor = screen.getByRole("combobox", { name: "分镜图提示词" });
   fireEvent.paste(editor, {
     clipboardData: { getData: (type: string) => type === "text/plain" ? "@[林夏/礼服]遇到@[旅人]" : "" },
   });
-  expect(screen.getByTestId("mention-pill-林夏/礼服")).toHaveClass("text-warn");
+  expect(screen.getByTestId("mention-pill-林夏/礼服")).not.toHaveClass("text-warn");
   expect(screen.getByTestId("mention-pill-旅人")).toHaveClass("text-destructive");
   expect(screen.getByText(/未注册：@旅人/)).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "加入参考图" }));
-  await replacePrompt(editor, "远景");
   expect(useShotDrafts.getState().drafts[shotDraftKey(target)]?.patch).toEqual({
-    characters_in_segment: ["林夏/礼服"], image_prompt: "远景",
+    characters_in_segment: ["林夏/礼服"], image_prompt: "@[林夏/礼服]遇到@[旅人]旧画面",
   });
+});
+
+it("历史脚本中已存在的未绑定提及显示黄色提示并可一键加入参考图或转为纯文本", async () => {
+  const user = userEvent.setup();
+  useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: viewProject });
+  inspector({ ...read, shots: [shotFacts({ ...original, characters_in_segment: [], image_prompt: "@[林夏/礼服] 回眸" }, "segments")] });
+  expect(screen.getByTestId("mention-pill-林夏/礼服")).toHaveClass("text-warn");
+  await user.click(screen.getByRole("button", { name: "加入参考图" }));
+  expect(useShotDrafts.getState().drafts[shotDraftKey(target)]?.patch).toEqual({ characters_in_segment: ["林夏/礼服"] });
+  expect(screen.getByTestId("mention-pill-林夏/礼服")).not.toHaveClass("text-warn");
 });
 
 it("分镜图预览先保存草稿，再按请求顺序展示临时构图素材", async () => {
@@ -1309,14 +1323,14 @@ it("分镜图预览先保存草稿，再按请求顺序展示临时构图素材"
   expect(dialog.getByText("图片1 · 样张")).toBeVisible();
 });
 
-it("完整输入方括号提及时只提示绑定，候选列表显示已有的图号", async () => {
+it("完整输入方括号提及时自动绑定，候选列表显示已有的图号", async () => {
   const user = userEvent.setup();
   useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: viewProject });
   inspector({ ...read, shots: [shotFacts({ ...original, image_prompt: null }, "segments")] });
   const editor = screen.getByRole("combobox", { name: "分镜图提示词" });
   await user.type(editor, "@[[林夏/礼服]");
-  expect(await screen.findByTestId("mention-pill-林夏/礼服")).toHaveClass("text-warn");
-  await user.click(screen.getByRole("button", { name: "加入参考图" }));
+  expect(await screen.findByTestId("mention-pill-林夏/礼服")).not.toHaveClass("text-warn");
+  expect(useShotDrafts.getState().drafts[shotDraftKey(target)]?.patch?.characters_in_segment).toEqual(["林夏/礼服"]);
   await user.type(editor, "@礼服");
   expect(await screen.findByRole("option", { name: /礼服/ })).toHaveTextContent("图 1");
 });

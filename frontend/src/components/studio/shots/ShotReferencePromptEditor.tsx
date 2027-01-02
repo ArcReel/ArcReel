@@ -3,7 +3,8 @@ import { Mic } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ReferenceStripCard } from "./ReferenceStripCard";
 import { CharacterViewPicker } from "./CharacterViewPicker";
-import { selectedViews, useViewSources, type ViewSource } from "./shot-views";
+import { removeMentionTokens } from "./reference-slots";
+import { selectedViews, setViews, useViewSources, type ViewSource } from "./shot-views";
 import type { ReferenceViews } from "@/types/assets/asset-sheet";
 import { buildMentionCandidates } from "./ShotMentionPicker";
 import { RichPromptEditor } from "./RichPromptEditor";
@@ -108,11 +109,13 @@ function CurrentReferencesStrip({
   projectName,
   referenceViews,
   onReferenceViewsChange,
+  onRemove,
   disabled,
 }: Pick<ShotReferencePromptEditorProps, "referenceViews" | "onReferenceViewsChange" | "disabled"> & {
   items: DerivedReferenceItem[];
   offscreenSpeakers: string[];
   projectName: string;
+  onRemove?: (item: DerivedReferenceItem) => void;
 }) {
   const { t } = useTranslation("dashboard");
 
@@ -150,8 +153,13 @@ function CurrentReferencesStrip({
             <ReferenceStripCard
               key={JSON.stringify([item.name, item.index])}
               item={item}
+              disabled={disabled}
               picker={item.source && onReferenceViewsChange && <CharacterViewPicker name={item.name} source={item.source}
                 selection={referenceViews} onChange={onReferenceViewsChange} disabled={disabled} />}
+              remove={onRemove && {
+                label: `${t("mat_remove_reference")} · ${item.name}`,
+                action: () => onRemove(item),
+              }}
               projectName={projectName}
             />
           ))}
@@ -236,6 +244,22 @@ export function ShotReferencePromptEditor({
     return items;
   }, [mentionedNames, candidates, lookup, referenceViews, sources]);
 
+  const slotIndexByName = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of currentReferences) {
+      if (item.kind !== "unknown" && !map.has(item.name)) map.set(item.name, item.index);
+    }
+    return map;
+  }, [currentReferences]);
+
+  const handleRemoveReference = (item: DerivedReferenceItem) => {
+    const nextText = removeMentionTokens(currentText, item.name);
+    if (nextText !== currentText) onChange(nextText);
+    if (item.kind === "character" && referenceViews && onReferenceViewsChange) {
+      onReferenceViewsChange(setViews(referenceViews, item.name, ["front"]));
+    }
+  };
+
   return (
     <div className="flex flex-1 flex-col">
       <div className="mb-1 flex flex-wrap items-center justify-end gap-1 text-xs text-muted-foreground">
@@ -273,6 +297,7 @@ export function ShotReferencePromptEditor({
         items={currentReferences}
         referenceViews={referenceViews}
         onReferenceViewsChange={onReferenceViewsChange}
+        onRemove={handleRemoveReference}
         disabled={disabled || saving}
         offscreenSpeakers={offscreenSpeakers}
         projectName={projectName}
@@ -284,6 +309,7 @@ export function ShotReferencePromptEditor({
         onActiveQueryChange={setActiveMentionQuery}
         lookup={lookup}
         candidates={candidates}
+        slotIndexByName={slotIndexByName}
         enableMentions
         projectName={projectName}
         placeholder={t(label ? "shots_manuscript_hint" : "reference_editor_placeholder")}

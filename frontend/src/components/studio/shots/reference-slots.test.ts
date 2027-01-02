@@ -1,6 +1,13 @@
 import { expect, it } from "vitest";
 import type { ProjectData } from "@/types";
-import { changeShotAsset, deriveStoryboardReferenceSlots, mentionToText } from "./reference-slots";
+import {
+  changeShotAsset,
+  deriveStoryboardReferenceSlots,
+  mentionToText,
+  removeMentionTokens,
+  removeShotAssetAndMentions,
+  syncShotAssetsFromPrompt,
+} from "./reference-slots";
 
 const project: ProjectData = {
   title: "Ad", style: "", episodes: [], content_mode: "ad",
@@ -59,4 +66,34 @@ it.each([["segments", "characters_in_segment"], ["scenes", "characters_in_scene"
 
 it("converts only the chosen mention to text, preserving punctuation and other names", () => {
   expect(mentionToText("看@[Lin/Coat]，@[Lin]！\n@[Lin/Coat]。", "Lin/Coat")).toBe("看Lin/Coat，@[Lin]！\nLin/Coat。");
+});
+
+it("removes mention tokens cleanly and syncs only prompt-mention deltas without touching manual refs", () => {
+  expect(removeMentionTokens("近景，@[Lin/Coat] 站在 @[Hall/Night]，手持 @[Café]", "Lin/Coat")).toBe(
+    "近景，站在 @[Hall/Night]，手持 @[Café]",
+  );
+  expect(removeMentionTokens("@[Lin/Coat]", "Lin/Coat")).toBe("");
+
+  const shot = {
+    characters_in_shot: ["Lin/Coat"],
+    scenes: ["Hall/Night"],
+    props: ["Café"],
+    image_prompt: "近景，@[Lin/Coat] 站在雨里",
+  };
+  expect(removeShotAssetAndMentions("shots", shot, { type: "character", name: "Lin/Coat" })).toEqual({
+    characters_in_shot: [],
+    image_prompt: "近景，站在雨里",
+  });
+
+  const { assetsByKey } = deriveStoryboardReferenceSlots({ project, kind: "shots", value: shot });
+  // Removing last mention removes that asset while leaving manual non-mentioned scenes/props intact
+  expect(syncShotAssetsFromPrompt("shots", shot, "近景，空镜", ["Lin/Coat"], [], assetsByKey)).toEqual({
+    image_prompt: "近景，空镜",
+    characters_in_shot: [],
+  });
+  // Adding a new mention binds it without touching existing manual refs
+  expect(syncShotAssetsFromPrompt("shots", shot, "近景，@[Lin/Coat] 遇到 @[Kai]", ["Lin/Coat"], ["Lin/Coat", "Kai"], assetsByKey)).toEqual({
+    image_prompt: "近景，@[Lin/Coat] 遇到 @[Kai]",
+    characters_in_shot: ["Lin/Coat", "Kai"],
+  });
 });

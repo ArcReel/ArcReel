@@ -299,7 +299,6 @@ export default {
   shots_text_only: "Text only",
   shots_mention_unbound: "{{name}} is not a reference",
   shots_mention_add: "Add to references",
-  shots_mention_readd: "Add back to references",
   shots_mention_plain: "Convert to plain text",
   shots_references: "References",
   shots_add_reference: "Add reference",
