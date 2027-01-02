@@ -23,7 +23,6 @@ from lib.config.resolver import (
     VideoGenerationType,
     payload_video_pinned_pair,
     project_image_quality,
-    project_resolution,
     video_bucket_for_generation_mode,
 )
 from lib.db.base import DEFAULT_USER_ID
@@ -42,7 +41,7 @@ from lib.telemetry.client import telemetry
 from lib.video_runtime.assembly import assemble_video
 from lib.video_runtime.audio import AudioRuntime, AudioTarget, assemble_audio, voice_options
 from lib.video_runtime.image_assembly import assemble_image
-from lib.video_runtime.image_resolution import ImageRuntime, ImageTarget
+from lib.video_runtime.image_resolution import ImageRuntime, ImageTarget, image_output_resolution
 from lib.video_runtime.resolution import VideoRuntime, VideoTarget
 
 rate_limiter = get_shared_rate_limiter()
@@ -167,6 +166,7 @@ class ImageLaneRequest:
 
     generation_type: Literal["t2i", "i2i"] = "t2i"
     references: tuple[ReferenceImageSlot, ...] = ()
+    asset: bool = False
 
 
 @dataclass(frozen=True)
@@ -411,10 +411,7 @@ async def resolve_generation_context(
             image_snapshot = image_target.snapshot
             image_backend = await _image_backend_for(image_target)
             image_provider_model = ProviderModel(image_snapshot.provider_id, image_snapshot.model_id)
-            image_resolution = (
-                project_resolution(project, image_snapshot.provider_id, image_backend.model)
-                or image_snapshot.default_resolution
-            )
+            image_resolution = image_output_resolution(project, image_snapshot, asset=image.asset)
             image_quality = effective_image_quality(
                 project_image_quality(project, image_snapshot.provider_id, image_backend.model),
                 tuple(image_snapshot.effective["qualities"]),

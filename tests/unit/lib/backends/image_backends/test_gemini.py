@@ -58,7 +58,7 @@ def _gemini_image_http_response(raw_png: bytes | None = None) -> httpx2.Response
     )
 
 
-@pytest.mark.parametrize(("image_size", "expect_size"), [(None, False), ("2K", True)])
+@pytest.mark.parametrize(("image_size", "expect_size"), [(None, False), ("2K", True), ("4K", True)])
 async def test_t2i_generate_usage_and_image_size_config(tmp_path: Path, image_size: str | None, expect_size: bool):
     output = tmp_path / "out.png"
     backend = _real_gemini_backend()
@@ -78,8 +78,8 @@ async def test_t2i_generate_usage_and_image_size_config(tmp_path: Path, image_si
     image_cfg = body["generationConfig"]["imageConfig"]
     assert image_cfg["aspectRatio"] == "9:16"
     if expect_size:
-        assert image_cfg["imageSize"] == "2K"
-        assert result.usage.dimensions == {"resolution": "2K"}
+        assert image_cfg["imageSize"] == image_size
+        assert result.usage.dimensions == {"resolution": image_size}
     else:
         assert "imageSize" not in image_cfg
         assert result.usage.dimensions == {}

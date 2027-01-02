@@ -2,6 +2,7 @@
 
 import os
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -337,6 +338,13 @@ class AssetAndGridPlannerMixin(PlannerBase):
                         self._record_formal_path(key, self._canonical_target(artifact_path, observed.artifact_path))
                 return
             basis = assembled.expected_basis()
+            if key.kind is ArtifactKind.ASSET_SHEET and assembled.canvas_ratio != "16:9":
+                registered = PlannerInputObservation(self).registered(key)
+                if registered and registered.basis_digest != basis.digest:
+                    # Match only an exact pre-portrait basis. Other changed inputs stay stale.
+                    legacy = replace(assembled, canvas_ratio="16:9").expected_basis()
+                    if registered.basis_digest == legacy.digest:
+                        basis = legacy
         except (OSError, TypeError, ValueError) as exc:
             self._skip(key, artifact_path, f"invalid {label} generation input: {exc}")
             return

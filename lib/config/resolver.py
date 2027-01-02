@@ -358,9 +358,16 @@ def _safe_dict(value: object, *, field: str) -> dict:
     return {}
 
 
-def reference_limits_from_config(cfg: Mapping[str, str | None]) -> tuple[int, int]:
-    total = _parse_int(cfg.get(_REFERENCE_TOTAL_MAX_BYTES_KEY), DEFAULT_REFERENCE_TOTAL_MAX_BYTES)
-    single = _parse_int(cfg.get(_REFERENCE_SINGLE_MAX_BYTES_KEY), DEFAULT_REFERENCE_SINGLE_MAX_BYTES)
+def reference_limits_from_config(cfg: Mapping[str, str | None], provider_id: str | None = None) -> tuple[int, int]:
+    from lib.references.reference_compression import GEMINI_INLINE_LIMITS
+
+    defaults = (
+        GEMINI_INLINE_LIMITS
+        if provider_id in {"gemini-aistudio", "gemini-vertex"}
+        else (DEFAULT_REFERENCE_TOTAL_MAX_BYTES, DEFAULT_REFERENCE_SINGLE_MAX_BYTES)
+    )
+    total = _parse_int(cfg.get(_REFERENCE_TOTAL_MAX_BYTES_KEY), defaults[0])
+    single = _parse_int(cfg.get(_REFERENCE_SINGLE_MAX_BYTES_KEY), defaults[1])
     return total, single
 
 
@@ -783,7 +790,7 @@ class ConfigResolver:
             cfg = await self._resolve_provider_config(svc, session, provider_id)
         except ValueError:
             return DEFAULT_REFERENCE_TOTAL_MAX_BYTES, DEFAULT_REFERENCE_SINGLE_MAX_BYTES
-        return reference_limits_from_config(cfg)
+        return reference_limits_from_config(cfg, provider_id)
 
     async def _resolve_all_provider_configs(
         self,

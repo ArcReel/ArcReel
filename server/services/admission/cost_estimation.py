@@ -323,6 +323,7 @@ async def estimate_image_batch_cost(
     lanes: Sequence[ImageLane],
     *,
     grid: bool = False,
+    asset: bool = False,
     reference_count: int | None = None,
     aspect_ratio: str,
     resolver: ConfigResolver,
@@ -348,6 +349,7 @@ async def estimate_image_batch_cost(
             resolver=resolver,
             session_factory=session_factory,
             grid=grid,
+            asset=asset,
             reference_count=reference_count,
         )
         if quote is None:
@@ -362,6 +364,7 @@ async def _quote_image_lane(
     lane: ImageLane,
     *,
     grid: bool,
+    asset: bool,
     reference_count: int | None,
     aspect_ratio: str,
     resolver: ConfigResolver,
@@ -371,12 +374,18 @@ async def _quote_image_lane(
 
     try:
         from lib.config.resolver import project_resolution
-        from lib.video_runtime.image_resolution import ImageRuntime
+        from lib.video_runtime.image_resolution import ImageRuntime, image_output_resolution
 
         async with resolver.session() as r:
-            resolved, default_resolution = await ImageRuntime(r).read_identity(project, lane)
-            provider, model = resolved.provider_id, resolved.model_id or ""
-            resolution = project_resolution(project, provider, model) or default_resolution
+            runtime = ImageRuntime(r)
+            if asset:
+                snapshot = await runtime.read_bucket(project, lane)
+                provider, model = snapshot.provider_id, snapshot.model_id
+                resolution = image_output_resolution(project, snapshot, asset=True)
+            else:
+                resolved, default_resolution = await runtime.read_identity(project, lane)
+                provider, model = resolved.provider_id, resolved.model_id or ""
+                resolution = project_resolution(project, provider, model) or default_resolution
             if grid:
                 from lib.script.grid.grid_resolution import grid_image_size
 

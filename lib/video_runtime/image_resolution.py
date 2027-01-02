@@ -14,7 +14,7 @@ from lib.backends.image_capabilities import builtin_image_snapshot_from_view
 from lib.capabilities.kernel import CapabilitySnapshot, bucket_fit
 from lib.catalog import query as catalog
 from lib.catalog.errors import ModelDiscontinuedError, ModelNotInCatalogError
-from lib.config.resolver import ConfigResolver, ImageBucketCapabilityError, ProviderModel
+from lib.config.resolver import ConfigResolver, ImageBucketCapabilityError, ProviderModel, project_resolution
 from lib.custom_provider import is_custom_provider, parse_provider_id
 from lib.custom_provider.capabilities import custom_image_snapshot_from_entry
 from lib.custom_provider.default_models import resolve_default_model
@@ -40,6 +40,14 @@ class ImageTarget:
     @property
     def snapshot(self) -> CapabilitySnapshot:
         return self.spec.snapshot
+
+
+def image_output_resolution(project: dict, snapshot: CapabilitySnapshot, *, asset: bool) -> str | None:
+    if configured := project_resolution(project, snapshot.provider_id, snapshot.model_id):
+        return configured
+    if asset and "2K" in snapshot.effective.get("resolutions", ()):
+        return "2K"
+    return snapshot.default_resolution
 
 
 class ImageRuntime:

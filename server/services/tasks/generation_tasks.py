@@ -1466,6 +1466,7 @@ async def execute_asset_sheet_task(
         project_path=project_path,
         user_id=user_id,
         image=ImageLaneRequest(
+            asset=True,
             generation_type="i2i" if generation_input.references else "t2i",
             references=tuple(ref.visual for ref in generation_input.references),
         ),

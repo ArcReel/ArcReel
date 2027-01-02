@@ -23,7 +23,6 @@ from lib.artifacts.artifact_activation import (
 from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactBasisDescriptor
 from lib.artifacts.artifact_version_provenance import IMAGE_ARTIFACT_BASIS_FIELD
 from lib.artifacts.generation_input import (
-    ASSET_SHEET_CANVAS_RATIO,
     DerivativeSheetInput,
     FrozenGenerationInput,
     StoryboardImageInput,
@@ -35,8 +34,8 @@ from lib.infra.async_thread import run_sync_transaction
 from lib.material.formal_objects import formal_commit
 from lib.material.frozen_images import freeze_protection_scope
 from lib.material.storage import ContentVersion
-from lib.project.asset_derivatives import DERIVATIVE_RESOURCE_TYPES
-from lib.project.asset_types import ASSET_SPECS, BUCKET_KEY, AssetSpec, resolve_asset_key
+from lib.project.asset_derivatives import derivative_asset_type_for_resource
+from lib.project.asset_types import ASSET_SPECS, BUCKET_KEY, AssetSpec, resolve_asset_key, resolve_asset_type
 from lib.project.project_manager import ProjectManager
 from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items
 from server.services.tasks.generation_context import (
@@ -84,8 +83,10 @@ def get_aspect_ratio(project: dict, resource_type: str) -> str:
 
     if ratio := generation_options.get().get("aspect_ratio"):
         return str(ratio)
-    if resource_type in DERIVATIVE_RESOURCE_TYPES or resource_type in BUCKET_KEY.values():
-        return ASSET_SHEET_CANVAS_RATIO
+    if asset_type := derivative_asset_type_for_resource(resource_type):
+        return ASSET_SPECS[asset_type].primary_canvas_ratio
+    if resource_type in BUCKET_KEY.values():
+        return ASSET_SPECS[resolve_asset_type(resource_type)].primary_canvas_ratio
     return resolve_video_aspect_ratio(project, resource_type)
 
 

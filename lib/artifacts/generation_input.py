@@ -71,8 +71,6 @@ DERIVATIVE_DESCRIPTION_REQUIRED_CODE = "derivative_description_required"
 
 DERIVATIVE_OWNER_SHEET_MISSING_CODE = "derivative_owner_sheet_missing"
 
-ASSET_SHEET_CANVAS_RATIO = "16:9"
-
 
 @dataclass(frozen=True, slots=True)
 class ObservedFile:
@@ -462,7 +460,7 @@ def asset_sheet_input(
             style=style,
             style_description=style_description,
         ),
-        canvas_ratio=ASSET_SHEET_CANVAS_RATIO,
+        canvas_ratio=spec.primary_canvas_ratio,
         references=tuple(assembly.references),
         gaps=tuple(assembly.gaps),
     )
@@ -501,7 +499,7 @@ def derivative_sheet_input(
         semantics=DerivativeSheetSemantics(
             asset_type=asset_type, owner=owner_name, derivative=derivative_name, description=description
         ),
-        canvas_ratio=ASSET_SHEET_CANVAS_RATIO,
+        canvas_ratio=spec.primary_canvas_ratio,
         references=tuple(assembly.references),
         gaps=tuple(assembly.gaps),
     )
@@ -880,7 +878,6 @@ def _freeze(
 
 __all__ = [
     "ASSET_DESCRIPTION_REQUIRED_CODE",
-    "ASSET_SHEET_CANVAS_RATIO",
     "DERIVATIVE_DESCRIPTION_REQUIRED_CODE",
     "DERIVATIVE_OWNER_SHEET_MISSING_CODE",
     "ORIGINAL_MISSING_CODE",

@@ -21,6 +21,7 @@ from lib.generation.generation_queue import get_generation_queue
 from lib.infra.api_errors import ApiError, NotFoundError
 from lib.infra.async_thread import run_sync_transaction
 from lib.project.asset_derivatives import split_derivative_artifact_id
+from lib.project.asset_types import ASSET_SPECS
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import get_project_manager
 from server.http.auth import CurrentUser
@@ -36,10 +37,9 @@ from server.services.admission.asset_sheet_batch import (
     load_asset_sheet_batch_plan,
     submit_asset_sheet_batch,
 )
-from server.services.admission.cost_estimation import estimate_image_batch_cost
+from server.services.admission.cost_estimation import BatchCostEstimate, estimate_image_batch_cost
 from server.services.assets.asset_sheets import KeepAssetSheetRequest, keep_asset_sheet
 from server.services.currency.asset_regeneration_impact import asset_regeneration_impact
-from server.services.tasks.formal_image_commit import get_aspect_ratio
 
 router = APIRouter()
 
@@ -151,13 +151,28 @@ async def preview_asset_sheet_batch(project_name: str, request: AssetSheetBatchR
         {**_unit_view(plan, item.unit_id), "reason": _skip_reason(item.problem.code if item.problem else "")}
         for item in plan.preflight.items
     )
-    estimated = await estimate_image_batch_cost(
-        project,
-        ["i2i" if plan.units[unit_id].image_to_image else "t2i" for unit_id in new_ids],
-        aspect_ratio=get_aspect_ratio(project, "characters"),
-        resolver=ConfigResolver(async_session_factory),
-        session_factory=async_session_factory,
-    )
+    estimated = BatchCostEstimate(total={}, unpriced_count=0)
+    units = [plan.units[key] for key in new_ids]
+    for ratio in sorted({ASSET_SPECS[unit.asset_type].primary_canvas_ratio for unit in units}):
+        price = await estimate_image_batch_cost(
+            project,
+            [
+                "i2i" if unit.image_to_image else "t2i"
+                for unit in units
+                if ASSET_SPECS[unit.asset_type].primary_canvas_ratio == ratio
+            ],
+            asset=True,
+            aspect_ratio=ratio,
+            resolver=ConfigResolver(async_session_factory),
+            session_factory=async_session_factory,
+        )
+        estimated = BatchCostEstimate(
+            total={
+                currency: estimated.total.get(currency, 0) + price.total.get(currency, 0)
+                for currency in estimated.total.keys() | price.total.keys()
+            },
+            unpriced_count=estimated.unpriced_count + price.unpriced_count,
+        )
     return {
         "targets": [{**_unit_view(plan, unit_id), "depends_on": plan.dependencies.get(unit_id)} for unit_id in new_ids],
         "skipped": skipped,

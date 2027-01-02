@@ -99,7 +99,7 @@ class TestAssetSheetReferences:
         assert not result.gaps, result
         assert _references(result) == expected
         assert all(ref.claim is None for ref in result.references)
-        assert result.canvas_ratio == "16:9"
+        assert result.canvas_ratio == ("3:4" if asset_type == "character" else "16:9")
 
 
 _ASSET_GAP_CASES: list[tuple[str, Callable[[_Fixture], object], str, str, list[InputGap]]] = [
@@ -172,7 +172,7 @@ class TestDerivativeSheet:
         assert reference.claim == ArtifactInputClaim(
             key=ArtifactKey.asset_sheet("character", "张三"), artifact_path=_OWNER_SHEET
         )
-        assert result.canvas_ratio == "16:9"
+        assert result.canvas_ratio == "3:4"
         assert "换上劲装" in result.render(max_reference_images=None, model="m").prompt
 
     @pytest.mark.parametrize(
