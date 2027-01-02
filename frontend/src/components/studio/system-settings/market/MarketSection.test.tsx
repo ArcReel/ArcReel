@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Router } from "wouter";
@@ -158,6 +158,21 @@ describe("MarketSection", () => {
     vi.spyOn(API, "getSystemConfig").mockResolvedValue(SYSTEM_CONFIG);
   });
 
+
+  it("市场源删除成功后退场期间不能再次确认", async () => {
+    const remove = vi.spyOn(API, "deleteMarketSource").mockResolvedValue(undefined);
+    renderMarket("settings");
+    await sourcesLoaded();
+    await chooseSourceAction(TEAM.display_name, "删除");
+    const dialog = await screen.findByRole("alertdialog");
+    dialog.getAnimations = () => [];
+    const confirm = within(dialog).getByRole("button", { name: "删除" });
+    await act(async () => { fireEvent.click(confirm); });
+    expect(dialog).toHaveAttribute("inert");
+    expect(confirm).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(remove).toHaveBeenCalledExactlyOnceWith(TEAM.id);
+  });
 
   it("官方源连接失败时从浏览页直接定位到 GitHub 代理前缀", async () => {
     vi.mocked(API.listMarketSources).mockResolvedValue({

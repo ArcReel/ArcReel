@@ -58,6 +58,7 @@ import {
   sseErrorHandler,
   sseHeaders,
   throwIfNotOk,
+  uploadWithProgress,
   withAuth,
   apiTransport,
 } from "./transport";
@@ -95,29 +96,14 @@ export function messageFiles(files: MessageAttachment[] = []) {
 }
 
 export const agentApi = {
-  uploadAssistantMedia(project: string, sessionId: string | null, file: File, signal: AbortSignal, progress: (percent: number) => void) {
+  async uploadAssistantMedia(project: string, sessionId: string | null, file: File, signal: AbortSignal, progress: (percent: number) => void) {
     const query = new URLSearchParams({ name: file.name });
     if (sessionId) query.set("session_id", sessionId);
-    return new Promise<MediaAttachment>((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open("POST", `${API_BASE}${assistantBase(project)}/attachments?${query}`);
-      const options = withAuth({ method: "POST", headers: { "Content-Type": file.type } });
-      new Headers(options.headers).forEach((value, key) => xhr.setRequestHeader(key, value));
-      xhr.responseType = "json";
-      xhr.upload.onprogress = event => {
-        if (event.lengthComputable) progress(Math.round(event.loaded / event.total * 100));
-      };
-      const abort = () => xhr.abort();
-      signal.addEventListener("abort", abort, { once: true });
-      xhr.onloadend = () => signal.removeEventListener("abort", abort);
-      xhr.onload = () => {
-        const item = xhr.response as MediaAttachment | null;
-        if (xhr.status === 200 && item?.attachment_id) resolve(item);
-        else reject(new Error(xhr.statusText));
-      };
-      xhr.onerror = xhr.onabort = () => reject(new Error(xhr.statusText));
-      xhr.send(file);
-    });
+    const item = await uploadWithProgress<MediaAttachment>(
+      `${assistantBase(project)}/attachments?${query}`, file, signal, progress,
+    );
+    if (!item?.attachment_id) throw new Error(i18n.t("errors:upload_failed"));
+    return item;
   },
 
   async previewAssistantMedia(url: string, signal: AbortSignal) {

@@ -40,6 +40,10 @@ export function toggleSetTarget(
     : [...current, target];
 }
 
+export type ComfyuiBindingChange =
+  | { kind: "targets"; targets: ComfyuiBindingTarget[] }
+  | { kind: "unsupported" };
+
 export type ComfyuiRowStatus =
   | "auto"
   | "manual"

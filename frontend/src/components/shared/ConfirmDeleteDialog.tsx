@@ -65,7 +65,7 @@ export function ConfirmDeleteDialog({
   const actionLabel = confirmLabel ?? t("delete");
 
   const handleConfirm = async () => {
-    if (busy || confirmDisabled) return;
+    if (!open || busy || confirmDisabled) return;
     setInternalPending(true);
     setError(null);
     try {
@@ -104,7 +104,7 @@ export function ConfirmDeleteDialog({
         </AlertDialogBody>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>{t("cancel")}</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" disabled={busy || confirmDisabled} onClick={() => void handleConfirm()}>
+          <AlertDialogAction variant="destructive" disabled={!open || busy || confirmDisabled} onClick={() => void handleConfirm()}>
             {busy && <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />}
             {busy && pendingLabel ? pendingLabel : actionLabel}
           </AlertDialogAction>

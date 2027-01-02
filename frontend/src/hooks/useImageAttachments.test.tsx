@@ -1,9 +1,12 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { agentApi } from "@/api/agent";
+import { useProjectsStore } from "@/stores/projects-store";
+import { createDeferred } from "@/test/deferred";
 import { base64OfSize } from "@/test/image-data";
 import { stubImageCanvas } from "@/test/imageCanvas";
 import { MAX_ENCODED_IMAGE_BYTES } from "@/utils/media/image-transcode";
-import { useImageAttachments } from "./useImageAttachments";
+import { useChatAttachments } from "./useChatAttachments";
 
 const OVER_FILE_LIMIT_BYTES = 5 * 1024 * 1024 + 1;
 
@@ -15,14 +18,61 @@ function attachedImage(id: string, data: string, mediaType = "image/png") {
   return { id, dataUrl: `data:${mediaType};base64,${data}`, mimeType: mediaType };
 }
 
-describe("useImageAttachments", () => {
+describe("chat image attachments", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    useProjectsStore.setState({ currentProjectName: null });
+  });
+
+  it("reserves mixed attachment slots synchronously and clears errors after either kind is removed", async () => {
+    const canvas = stubImageCanvas();
+    useProjectsStore.setState({ currentProjectName: "demo" });
+    const upload = vi.spyOn(agentApi, "uploadAssistantMedia").mockReturnValue(createDeferred<never>().promise);
+    const { result } = renderHook(() => useChatAttachments());
+    const clip = new File(["clip"], "a.mp4", { type: "video/mp4" });
+    act(() => {
+      result.current.addFiles([imageFile("first.png", "image/png"), clip]);
+      result.current.addFiles([clip, clip, clip, clip]);
+    });
+    expect(upload).toHaveBeenCalledTimes(4);
+    expect(result.current.error).toBe("最多附加 5 个文件");
+    await act(() => canvas.decodes[0].finish({ width: 8, height: 8 }));
+    expect(result.current.count).toBe(5);
+    act(() => result.current.removeImage(result.current.images[0].id));
+    expect(result.current.error).toBeNull();
+    act(() => result.current.addFiles([clip, clip]));
+    expect(result.current.error).toBe("最多附加 5 个文件");
+    act(() => result.current.removeMedia(result.current.uploads[0].id));
+    expect(result.current.error).toBeNull();
+    expect(result.current.count).toBe(4);
+  });
+
+  it("shows the later decode error even after a selection error", async () => {
+    const canvas = stubImageCanvas();
+    const { result } = renderHook(() => useChatAttachments());
+    act(() => result.current.addFiles([imageFile("bad.gif", "image/gif"), imageFile("broken.png", "image/png")]));
+    expect(result.current.error).toContain("bad.gif");
+    await act(() => canvas.decodes[0].fail());
+    expect(result.current.error).toContain("broken.png");
+  });
+
+  it("ignores unfinished transcodes from the previous draft and releases their slots", async () => {
+    const canvas = stubImageCanvas();
+    const { result, rerender } = renderHook((draftKey: string) => useChatAttachments({ draftKey }), { initialProps: "one" });
+    act(() => result.current.addFiles([imageFile("first.png", "image/png")]));
+    rerender("two");
+    expect(result.current.isReading).toBe(false);
+    act(() => result.current.addFiles(Array.from({ length: 5 }, () => imageFile("next.png", "image/png"))));
+    expect(result.current.error).toBeNull();
+    await act(() => canvas.decodes[0].finish({ width: 8, height: 8 }));
+    expect(result.current.images).toHaveLength(0);
+    expect(result.current.isReading).toBe(true);
   });
 
   it("reports an image as pending until its transcode completes", async () => {
     const canvas = stubImageCanvas();
-    const { result } = renderHook(() => useImageAttachments());
+    const { result } = renderHook(() => useChatAttachments());
 
     act(() => {
       result.current.addFiles([imageFile("image.png", "image/png")]);
@@ -38,7 +88,7 @@ describe("useImageAttachments", () => {
 
   it("re-encodes an oversized PNG as JPEG within the model's resize limits", async () => {
     const canvas = stubImageCanvas();
-    const { result } = renderHook(() => useImageAttachments());
+    const { result } = renderHook(() => useChatAttachments());
 
     act(() => {
       result.current.addFiles([imageFile("shot.png", "image/png")]);
@@ -56,7 +106,7 @@ describe("useImageAttachments", () => {
 
   it("keeps the pixel size of an image that already fits, and still re-encodes it as JPEG", async () => {
     const canvas = stubImageCanvas();
-    const { result } = renderHook(() => useImageAttachments());
+    const { result } = renderHook(() => useChatAttachments());
 
     act(() => {
       result.current.addFiles([imageFile("small.jpg", "image/jpeg")]);
@@ -71,7 +121,7 @@ describe("useImageAttachments", () => {
 
   it("rejects a file above the size gate before decoding it", () => {
     const canvas = stubImageCanvas();
-    const { result } = renderHook(() => useImageAttachments());
+    const { result } = renderHook(() => useChatAttachments());
 
     act(() => {
       result.current.addFiles([imageFile("huge.png", "image/png", OVER_FILE_LIMIT_BYTES)]);
@@ -84,7 +134,7 @@ describe("useImageAttachments", () => {
 
   it("rejects a GIF instead of uploading it unresized", () => {
     const canvas = stubImageCanvas();
-    const { result } = renderHook(() => useImageAttachments());
+    const { result } = renderHook(() => useChatAttachments());
 
     act(() => {
       result.current.addFiles([imageFile("loop.gif", "image/gif")]);
@@ -97,7 +147,7 @@ describe("useImageAttachments", () => {
 
   it("rejects a GIF whose MIME type claims it is a PNG", async () => {
     const canvas = stubImageCanvas();
-    const { result } = renderHook(() => useImageAttachments());
+    const { result } = renderHook(() => useChatAttachments());
 
     act(() => {
       result.current.addFiles([
@@ -116,7 +166,7 @@ describe("useImageAttachments", () => {
 
   it("stops transcoding queued files after unmount", async () => {
     const canvas = stubImageCanvas();
-    const { result, unmount } = renderHook(() => useImageAttachments());
+    const { result, unmount } = renderHook(() => useChatAttachments());
 
     act(() => {
       result.current.addFiles([imageFile("a.png", "image/png"), imageFile("b.png", "image/png")]);
@@ -132,7 +182,7 @@ describe("useImageAttachments", () => {
   });
 
   it("does not wedge the queue when the browser has no createImageBitmap", async () => {
-    const { result } = renderHook(() => useImageAttachments());
+    const { result } = renderHook(() => useChatAttachments());
 
     act(() => {
       result.current.addFiles([imageFile("shot.png", "image/png")]);
@@ -146,7 +196,7 @@ describe("useImageAttachments", () => {
 
   it("steps the JPEG quality down before giving up on an image that stays too large", async () => {
     const canvas = stubImageCanvas({ encodedBase64: () => base64OfSize(2 * 1024 * 1024) });
-    const { result } = renderHook(() => useImageAttachments());
+    const { result } = renderHook(() => useChatAttachments());
 
     act(() => {
       result.current.addFiles([imageFile("dense.png", "image/png")]);
@@ -165,7 +215,7 @@ describe("useImageAttachments", () => {
     const canvas = stubImageCanvas({
       encodedBase64: (quality) => base64OfSize(quality > 0.75 ? 2 * 1024 * 1024 : 1024),
     });
-    const { result } = renderHook(() => useImageAttachments());
+    const { result } = renderHook(() => useChatAttachments());
 
     act(() => {
       result.current.addFiles([imageFile("dense.png", "image/png")]);
@@ -180,7 +230,7 @@ describe("useImageAttachments", () => {
 
   it("rejects an image whose decode fails instead of falling back to the original file", async () => {
     const canvas = stubImageCanvas();
-    const { result } = renderHook(() => useImageAttachments());
+    const { result } = renderHook(() => useChatAttachments());
 
     act(() => {
       result.current.addFiles([imageFile("broken.png", "image/png")]);
@@ -197,7 +247,7 @@ describe("useImageAttachments", () => {
   it("rejects an image when canvas is unavailable instead of falling back to the original file", async () => {
     const canvas = stubImageCanvas();
     vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(null);
-    const { result } = renderHook(() => useImageAttachments());
+    const { result } = renderHook(() => useChatAttachments());
 
     act(() => {
       result.current.addFiles([imageFile("unsupported.png", "image/png")]);
@@ -213,7 +263,7 @@ describe("useImageAttachments", () => {
 
   it("does not let an invalidated transcode change the next generation's pending state", async () => {
     const canvas = stubImageCanvas();
-    const { result } = renderHook(() => useImageAttachments());
+    const { result } = renderHook(() => useChatAttachments());
 
     act(() => {
       result.current.addFiles([imageFile("old.png", "image/png")]);
@@ -241,7 +291,7 @@ describe("useImageAttachments", () => {
       dataUrl: `data:image/png;base64,${index}`,
       mimeType: "image/png",
     }));
-    const { result } = renderHook(() => useImageAttachments(initialImages));
+    const { result } = renderHook(() => useChatAttachments({ initialImages }));
 
     act(() => {
       result.current.addFiles([imageFile("first.png", "image/png")]);
@@ -259,7 +309,7 @@ describe("useImageAttachments", () => {
   it("keeps prefilled images within the encoded budget byte-for-byte", () => {
     const canvas = stubImageCanvas();
     const initialImages = [attachedImage("small", "AAAA")];
-    const { result } = renderHook(() => useImageAttachments(initialImages));
+    const { result } = renderHook(() => useChatAttachments({ initialImages }));
 
     expect(result.current.isReading).toBe(false);
     expect(canvas.decodes).toHaveLength(0);
@@ -273,7 +323,7 @@ describe("useImageAttachments", () => {
       attachedImage("large", base64OfSize(MAX_ENCODED_IMAGE_BYTES + 1)),
       attachedImage("last", "BBBB", "image/jpeg"),
     ];
-    const { result } = renderHook(() => useImageAttachments(initialImages));
+    const { result } = renderHook(() => useChatAttachments({ initialImages }));
 
     expect(result.current.isReading).toBe(true);
     expect(canvas.decodes).toHaveLength(1);
@@ -295,7 +345,7 @@ describe("useImageAttachments", () => {
       attachedImage("first", base64OfSize(MAX_ENCODED_IMAGE_BYTES + 1)),
       attachedImage("second", base64OfSize(MAX_ENCODED_IMAGE_BYTES + 1)),
     ];
-    const { result } = renderHook(() => useImageAttachments(initialImages));
+    const { result } = renderHook(() => useChatAttachments({ initialImages }));
 
     expect(canvas.decodes).toHaveLength(1);
     await act(async () => {
@@ -320,7 +370,7 @@ describe("useImageAttachments", () => {
       attachedImage("broken", base64OfSize(MAX_ENCODED_IMAGE_BYTES + 1)),
       attachedImage("last", "BBBB", "image/jpeg"),
     ];
-    const { result } = renderHook(() => useImageAttachments(initialImages));
+    const { result } = renderHook(() => useChatAttachments({ initialImages }));
 
     await act(async () => {
       await canvas.decodes[0].fail();
@@ -337,7 +387,7 @@ describe("useImageAttachments", () => {
       attachedImage("first", base64OfSize(MAX_ENCODED_IMAGE_BYTES + 1)),
       attachedImage("second", base64OfSize(MAX_ENCODED_IMAGE_BYTES + 1)),
     ];
-    const { unmount } = renderHook(() => useImageAttachments(initialImages));
+    const { unmount } = renderHook(() => useChatAttachments({ initialImages }));
 
     expect(canvas.decodes).toHaveLength(1);
     unmount();

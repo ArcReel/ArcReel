@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "@/i18n";
@@ -12,7 +12,7 @@ const fact: MemoryFact = {
 };
 const overview = { enabled: true, global_enabled: true, facts: [fact], archived_facts: [], archived_count: 0, total_active: 1, overflow_count: 0 };
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
 describe("MemoryWorkspace", () => {
   it("防抖后用服务端多词搜索结果，再按类型筛选", async () => {
@@ -31,6 +31,24 @@ describe("MemoryWorkspace", () => {
     expect(screen.getByText("没有匹配的记忆")).toBeInTheDocument();
     fireEvent.click(screen.getByText("清除筛选"));
     expect(field).toHaveValue("");
+  });
+
+  it("搜索后新增记忆只立即请求一次未筛选的列表", async () => {
+    const search = vi.spyOn(API, "getMemoryFacts").mockResolvedValue(overview);
+    vi.spyOn(API, "saveMemoryFact").mockResolvedValue(fact);
+    render(<MemoryWorkspace scope={{ level: "user" }} />);
+    const field = await screen.findByRole("searchbox");
+    vi.useFakeTimers();
+    fireEvent.change(field, { target: { value: "纪实" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    search.mockClear();
+    fireEvent.click(screen.getByText("手动补充"));
+    fireEvent.change(screen.getByLabelText("记忆内容"), { target: { value: "广角" } });
+    await act(async () => { fireEvent.click(screen.getByText("保存")); });
+    expect(field).toHaveValue("");
+    expect(search).toHaveBeenCalledExactlyOnceWith({ level: "user" }, expect.objectContaining({ q: "" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    expect(search).toHaveBeenCalledTimes(1);
   });
 
   it("全局关闭时项目不能开启或展示记忆", async () => {
@@ -101,6 +119,7 @@ describe("MemoryWorkspace", () => {
     fireEvent.change(within(popup).getByLabelText("记忆内容"), { target: { value: "保留到淡出结束" } });
     fireEvent.click(within(popup).getByText("取消"));
     expect(popup).toBeInTheDocument();
+    expect(popup).toHaveAttribute("inert");
     expect(within(popup).getByLabelText("记忆内容")).toHaveValue("保留到淡出结束");
     await waitFor(() => expect(popup).not.toBeInTheDocument());
   });

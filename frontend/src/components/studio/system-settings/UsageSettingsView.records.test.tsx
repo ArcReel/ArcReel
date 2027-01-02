@@ -190,6 +190,23 @@ describe("UsageSettingsView records", () => {
     expect(screen.queryByText(/1～0 \/ 1/)).not.toBeInTheDocument();
   });
 
+  it("keeps pending rows and retries after a failed poll without refreshing the whole page", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const pending = makeUsageRecord({ status: "pending", segment_id: null, purpose: "script_generation" });
+    pendingPage = { items: [pending], next_cursor: null, total: 1 };
+    renderUsageRecordsSection();
+    expect(await screen.findByText("剧本生成")).toBeVisible();
+    vi.mocked(API.getUsageRecords).mockRejectedValueOnce(new Error("offline"));
+    vi.mocked(API.getUsageSummary).mockClear();
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(screen.getByText("进行中的调用记录刷新失败，列表可能不是最新的。")).toBeVisible();
+    expect(screen.getByText("剧本生成")).toBeVisible();
+    expect(API.getUsageSummary).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(screen.queryByText("进行中的调用记录刷新失败，列表可能不是最新的。")).not.toBeInTheDocument();
+    expect(screen.getByText("剧本生成")).toBeVisible();
+  });
+
   it("keeps the pending poll on schedule while more in-progress rows arrive", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     seedTaskState({

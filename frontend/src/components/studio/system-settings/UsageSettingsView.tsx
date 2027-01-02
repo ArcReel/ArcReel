@@ -71,6 +71,7 @@ export function UsageSettingsView() {
   const records = useUsageRecordsStore((s) => s.records);
   const sessions = useUsageRecordsStore((s) => s.sessions);
   const [sessionRefresh, setSessionRefresh] = useState(0);
+  const pendingFailed = useUsageRecordsStore((s) => s.pendingFailed);
   const pendingRecords = useUsageRecordsStore((s) => s.pendingRecords);
   const recordsLoading = useUsageRecordsStore((s) => s.filters.view !== view || s.recordsLoading);
   const recordsFailed = useUsageRecordsStore((s) => s.recordsFailed);
@@ -261,6 +262,9 @@ export function UsageSettingsView() {
         <p role="status" className="text-sm text-muted-foreground">{t("common:loading")}</p>
       )}
 
+      {showInProgress && pendingFailed && (
+        <p role="status" className="text-sm text-destructive">{t("usage_pending_refresh_failed")}</p>
+      )}
       {showInProgress && truncated && <p role="status" className="text-sm text-warn">{t("usage_active_incomplete")}</p>}
       {filters.view === "agent" ? (
         <UsageSessionsCard

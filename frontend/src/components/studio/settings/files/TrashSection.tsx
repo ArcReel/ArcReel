@@ -351,9 +351,9 @@ export function TrashSection({ projectName, refreshKey }: { projectName: string;
         formatError={(err) => t("trash_action_failed", { message: errMsg(err) })}
         onClose={() => setPurge(null)}
         onConfirm={async () => {
-          if (!shownPurge) return;
-          await shownPurge.run();
-          dropRecords(shownPurge.recordId ? (item) => item.id !== shownPurge.recordId : () => false);
+          if (!purge) return;
+          await purge.run();
+          dropRecords(purge.recordId ? (item) => item.id !== purge.recordId : () => false);
           afterChange();
           setPurge(null);
         }}

@@ -47,7 +47,7 @@ export function MessageEditor({
     addFiles, handlePaste,
     removeImage,
     invalidatePendingTranscodes,
-  } = useChatAttachments(() => initialImages.map(imagePayloadToAttachment), initialMedia);
+  } = useChatAttachments({ initialImages: () => initialImages.map(imagePayloadToAttachment), initialMedia });
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const isComposingRef = useRef(false);

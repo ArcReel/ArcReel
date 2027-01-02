@@ -29,6 +29,7 @@ import {
   toggleListTarget,
   toggleSetTarget,
   type ComfyuiNodeEntry,
+  type ComfyuiBindingChange,
   type ComfyuiRowStatus,
 } from "./comfyui-bindings";
 
@@ -263,7 +264,7 @@ export interface ComfyuiBindingTableProps {
   inference: ComfyuiInferResponse;
   bindings: ComfyuiBindings;
   touched: ReadonlySet<ComfyuiBindingKey>;
-  onChange: (key: ComfyuiBindingKey, targets: ComfyuiBindingTarget[] | undefined) => void;
+  onChange: (key: ComfyuiBindingKey, change: ComfyuiBindingChange) => void;
   onReinfer: (key: ComfyuiBindingKey) => void;
   reinferring: ComfyuiBindingKey | null;
 }
@@ -281,6 +282,8 @@ export function ComfyuiBindingTable({
   const { t } = useTranslation("dashboard");
   const [toggled, setToggled] = useState<Partial<Record<ComfyuiBindingKey, boolean>>>({});
   const panelIdPrefix = useId();
+  const setTargets = (key: ComfyuiBindingKey, targets: ComfyuiBindingTarget[]) =>
+    onChange(key, { kind: "targets", targets });
 
   const defaultOpen = useMemo(() => {
     const open = new Set<string>();
@@ -424,15 +427,15 @@ export function ComfyuiBindingTable({
                         onToggle={(candidate) => {
                           if (isListBindingKey(key)) {
                             const ordered = toggleListTarget(key === "reference_audio" ? [] : candidates, targets ?? [], candidate.target);
-                            onChange(key, ordered.length > 0 ? ordered : undefined);
+                            setTargets(key, ordered);
                             return;
                           }
                           if (!isMultiTargetBindingKey(key)) {
-                            onChange(key, [candidate.target]);
+                            setTargets(key, [candidate.target]);
                             return;
                           }
                           const next = toggleSetTarget(targets ?? [], candidate.target);
-                          onChange(key, next.length > 0 ? next : undefined);
+                          setTargets(key, next);
                         }}
                       />
                     )}
@@ -443,9 +446,9 @@ export function ComfyuiBindingTable({
                         <Button size="xs" variant="ghost" disabled={targetIndex === 0} onClick={() => {
                           const next = [...targets];
                           [next[targetIndex - 1], next[targetIndex]] = [next[targetIndex], next[targetIndex - 1]];
-                          onChange(key, next);
+                          setTargets(key, next);
                         }}>{t("ce_cf_move_up")}</Button>
-                        <Button size="xs" variant="ghost" onClick={() => onChange(key, targets.filter((_, i) => i !== targetIndex))}>
+                        <Button size="xs" variant="ghost" onClick={() => setTargets(key, targets.filter((_, i) => i !== targetIndex))}>
                           {t("ce_cf_remove_target")}
                         </Button>
                       </div>
@@ -463,7 +466,7 @@ export function ComfyuiBindingTable({
                                 const values = { ...target.values };
                                 if (event.target.value) values[ratio] = event.target.value;
                                 else delete values[ratio];
-                                onChange(key, targets.map((item, i) => i === targetIndex ? { ...item, values } : item));
+                                setTargets(key, targets.map((item, i) => i === targetIndex ? { ...item, values } : item));
                               }}
                               className="w-48"
                             />
@@ -479,21 +482,21 @@ export function ComfyuiBindingTable({
                           const current = targets ?? [];
                           if (isListBindingKey(key)) {
                             if (current.some((entry) => sameTarget(entry, target))) return;
-                            onChange(key, toggleListTarget(key === "reference_audio" ? [] : candidates, current, target));
+                            setTargets(key, toggleListTarget(key === "reference_audio" ? [] : candidates, current, target));
                             return;
                           }
                           if (!isMultiTargetBindingKey(key)) {
-                            onChange(key, [target]);
+                            setTargets(key, [target]);
                             return;
                           }
                           if (current.some((entry) => sameTarget(entry, target))) return;
-                          onChange(key, [...current, target]);
+                          setTargets(key, [...current, target]);
                         }}
                       />
                       <BindingExtras
                         bindingKey={key}
                         targets={targets}
-                        onChange={(next) => onChange(key, next)}
+                        onChange={(next) => setTargets(key, next)}
                       />
                       <span className="ml-auto inline-flex items-center gap-1">
                         {!required && status !== "unsupported" && (
@@ -501,7 +504,7 @@ export function ComfyuiBindingTable({
                             variant="ghost"
                             size="xs"
                             title={t("ce_cf_mark_unsupported_hint")}
-                            onClick={() => onChange(key, [])}
+                            onClick={() => onChange(key, { kind: "unsupported" })}
                           >
                             <X aria-hidden data-icon="inline-start" />
                             {t("ce_cf_mark_unsupported")}

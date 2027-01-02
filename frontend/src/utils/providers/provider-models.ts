@@ -75,7 +75,6 @@ function lookupModel(
   providers: ProviderInfo[],
   backend: string,
   customProviders: CustomProviderInfo[] | undefined,
-  customIdMatch: "numeric" | "exact" = "numeric",
 ) {
   const slash = backend.indexOf("/");
   if (slash === -1) return { isCustom: false, model: undefined } as const;
@@ -83,12 +82,7 @@ function lookupModel(
   const modelId = backend.slice(slash + 1);
 
   if (customProviders && providerId.startsWith(CUSTOM_PREFIX)) {
-    // Audio declarations require the exact provider ID. Other lookups parse the numeric prefix.
-    const id = providerId.slice(CUSTOM_PREFIX.length);
-    const numericId = parseInt(id, 10);
-    const provider = customIdMatch === "exact"
-      ? customProviders.find((p) => String(p.id) === id)
-      : customProviders.find((p) => p.id === numericId);
+    const provider = customProviders.find((p) => `${CUSTOM_PREFIX}${p.id}` === providerId);
     const model = provider?.models?.find((m) => m.model_id === modelId);
     return { isCustom: true, model } as const;
   }
@@ -127,7 +121,7 @@ export function lookupCatalogVideoAudio(
   videoBackend: string,
   customProviders: CustomProviderInfo[] = [],
 ): CatalogVideoAudio | null {
-  const { model } = lookupModel(providers, videoBackend, customProviders, "exact");
+  const { model } = lookupModel(providers, videoBackend, customProviders);
   if (!model?.audio_track || !model.voice_consistency) return null;
   return { hasAudioTrack: model.audio_track !== "always_off", voiceConsistency: model.voice_consistency };
 }
@@ -138,7 +132,7 @@ export function lookupVideoAudioControl(
   route: VideoRoute,
   customProviders: CustomProviderInfo[] = [],
 ): VideoAudioControl | null {
-  const { model } = lookupModel(providers, videoBackend, customProviders, "exact");
+  const { model } = lookupModel(providers, videoBackend, customProviders);
   return (route === "r2v" ? model?.reference_route_audio_track : model?.audio_track) ?? null;
 }
 

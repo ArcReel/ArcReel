@@ -1,3 +1,4 @@
+import { startTransition, Suspense, use } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -7,7 +8,7 @@ import { createDeferred } from "@/test/deferred";
 import { stubImageCanvas } from "@/test/imageCanvas";
 import { makeNarrationSegment } from "@/test/factories";
 import { agentApi } from "@/api/agent";
-import { API } from "@/api";
+import { API, ApiRequestError } from "@/api";
 import { useAssistantStore, type DraftRef } from "@/stores/assistant-store";
 import { AgentComposer } from "./AgentComposer";
 
@@ -71,18 +72,55 @@ describe("AgentComposer 草稿", () => {
   it("上传失败显示文件名，切换会话取消未完成的上传", async () => {
     useProjectsStore.setState({ currentProjectName: "demo" });
     const upload = vi.spyOn(agentApi, "uploadAssistantMedia")
-      .mockRejectedValueOnce(new Error("network"))
+      .mockRejectedValueOnce(new ApiRequestError("格式不支持", undefined, 415))
       .mockReturnValueOnce(createDeferred<never>().promise);
     const view = renderComposer();
     const add = () => fireEvent.change(screen.getByLabelText("上传图片、音频或视频"), {
       target: { files: [new File(["clip"], "draft.mp4", { type: "video/mp4" })] },
     });
     add();
-    expect(await screen.findByRole("alert")).toHaveTextContent("draft.mp4");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/draft\.mp4.*格式不支持/);
     add();
     view.rerender(composer("demo:other"));
     expect(upload.mock.calls[1][3].aborted).toBe(true);
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  });
+
+  it("挂起的草稿切换不会取消当前上传或丢弃图片，提交切换后才清理附件", async () => {
+    const canvas = stubImageCanvas();
+    try {
+      useProjectsStore.setState({ currentProjectName: "demo" });
+      const upload = vi.spyOn(agentApi, "uploadAssistantMedia").mockReturnValue(createDeferred<never>().promise);
+      const ready = createDeferred<void>();
+      function WaitForDraft() {
+        use(ready.promise);
+        return null;
+      }
+      const view = (key: string) => (
+        <Suspense fallback="切换中">
+          {composer(key)}
+          {key === "next" && <WaitForDraft />}
+        </Suspense>
+      );
+      const { rerender } = render(view("first"));
+      const input = screen.getByRole("combobox", { name: "Agent 输入" });
+      fireEvent.change(screen.getByLabelText("上传图片、音频或视频"), { target: { files: [
+        new File(["clip"], "draft.mp4", { type: "video/mp4" }),
+        new File(["img"], "draft.png", { type: "image/png" }),
+      ] } });
+      const signal = upload.mock.calls[0][3];
+      await act(async () => { startTransition(() => rerender(view("next"))); });
+      expect(signal.aborted).toBe(false);
+      await act(() => canvas.decodes[0].finish({ width: 8, height: 8 }));
+      expect(screen.getByRole("button", { name: "移除图片附件 1" })).toBeVisible();
+      await act(async () => ready.resolve());
+      expect(signal.aborted).toBe(true);
+      expect(screen.getByRole("combobox", { name: "Agent 输入" })).toBe(input);
+      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "移除图片附件 1" })).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it.each([undefined, "[instructions]"])("选择 /compact 后按回车只发送一次，参数提示为 %s", async (hint) => {

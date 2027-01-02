@@ -137,7 +137,14 @@ describe("AssetLibraryPage", { timeout: 15_000 }, () => {
     await user.click(screen.getByRole("button", { name: "全部" }));
     await user.click(await screen.findByRole("button", { name: "「王小明」的更多操作" }));
     await user.click(await screen.findByRole("menuitem", { name: "删除" }));
-    await user.click(await screen.findByRole("button", { name: "删除" }));
+    const dialog = await screen.findByRole("alertdialog");
+    dialog.getAnimations = () => [];
+    const confirm = within(dialog).getByRole("button", { name: "删除" });
+    await act(async () => { fireEvent.click(confirm); });
+    expect(dialog).toHaveAttribute("inert");
+    expect(confirm).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(API.deleteAsset).toHaveBeenCalledExactlyOnceWith("a1");
     await screen.findByText("资产库还没有资产");
 
     await user.click(screen.getByRole("button", { name: "角色" }));

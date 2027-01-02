@@ -549,9 +549,10 @@ function CredentialDialog({
     Object.values(secrets).some(Boolean) ||
     (!editing && file !== null);
 
+  const canSubmit = !submitting && name.trim().length > 0;
   const handleSubmit = async (): Promise<boolean> => {
     if (formRef.current && !formRef.current.reportValidity()) return false;
-    if (!name.trim()) return false;
+    if (!canSubmit) return false;
     setSubmitting(true);
     setError(null);
     try {
@@ -567,7 +568,7 @@ function CredentialDialog({
     }
   };
 
-  useLeaveGuard({ scope: idPrefix, dirty, saving: submitting, save: handleSubmit, discard: onCancel });
+  useLeaveGuard({ scope: idPrefix, dirty, saving: submitting, save: canSubmit ? handleSubmit : null, discard: onCancel });
   const confirmLeave = useConfirmLeave();
   const requestClose = () => confirmLeave(onCancel, { scope: idPrefix });
 
@@ -705,7 +706,7 @@ function CredentialDialog({
             <Button variant="outline" disabled={submitting} onClick={requestClose}>
               {t("common:cancel")}
             </Button>
-            <Button type="submit" disabled={submitting || !name.trim()}>
+            <Button type="submit" disabled={!canSubmit}>
               {submitting && <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />}
               {editing ? t("common:save") : t("add_key")}
             </Button>
