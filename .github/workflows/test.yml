@@ -128,7 +128,7 @@ jobs:
           # dsession 断言并丢失违规清单。-qq 保留收集错误且避免输出上万条 nodeid。
           start "Classification marker gate (collect-only)" uv run --no-sync python -m pytest --collect-only --assert=plain -qq
           start "Lint & format check" bash -c 'set -euo pipefail; uv run --no-sync ruff check . && uv run --no-sync ruff format --check .'
-          start "Type check (basedpyright)" uv run --no-sync basedpyright --warnings --threads 4
+          start "Type check (ty)" uv run --no-sync ty check --error-on-warning
           start "Import layering (import-linter)" uv run --no-sync lint-imports
           start "Dependency hygiene (deptry)" uv run --no-sync deptry lib server alembic scripts tests
           start "Dependency hygiene (deptry, arcreel-market-core)" bash -c 'set -euo pipefail; cd packages/arcreel-market-core && uv run --no-sync deptry src tests'

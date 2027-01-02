@@ -28,7 +28,7 @@ cd ArcReel-links
 uv sync
 cd frontend && pnpm install && cd ..
 
-# 安装 pre-commit 钩子（ruff / eslint / actionlint / zizmor）
+# 安装 pre-commit 钩子（ruff / ty / oxlint / actionlint / zizmor）
 uv run --project .github/hooks --locked pre-commit install
 
 # 初始化数据库
