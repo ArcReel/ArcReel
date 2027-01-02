@@ -402,3 +402,31 @@ async def test_view_preview_queue_and_busy_lock(sheet_client, sheet_projects):
     assert submitted.json()["task_id"], submitted.text
     busy = await sheet_client.post(base + "/side/upload", files={"file": ("side.png", content, "image/png")})
     assert busy.status_code == 409, busy.text
+
+
+async def test_gemini_view_quotes_use_one_4k_pack_or_one_2k_angle(sheet_client, sheet_projects):
+    from server.services.currency.upload_finalize import install_manual_asset_sheet_upload
+    from tests.integration.server.derivative_sheet_support import solid_png_bytes
+
+    sheet_projects.add_character(PROJECT, "Alice", "hero")
+    install_manual_asset_sheet_upload(
+        project_manager=sheet_projects,
+        project_name=PROJECT,
+        asset_type="character",
+        name="Alice",
+        sheet_path="characters/Alice.png",
+        content=solid_png_bytes((77, 40, 80)),
+        original_filename="sheet.png",
+    )
+    sheet_projects.update_project(
+        PROJECT, lambda project: project.update(image_provider_i2i="gemini-aistudio/gemini-3.1-flash-image")
+    )
+    url = "/api/v1/projects/demo/characters/Alice/views/preview"
+    pack = await sheet_client.post(url, json={})
+    assert pack.status_code == 200, pack.text
+    assert pack.json()["calls"] == 1
+    assert pack.json()["estimated_cost"] == {"USD": 0.151}
+    assert "2×2" in pack.json()["prompts"][0]
+    single = await sheet_client.post(url + "?slot=back", json={})
+    assert single.json()["estimated_cost"] == {"USD": 0.101}
+    assert "背对镜头" in single.json()["prompts"][0]

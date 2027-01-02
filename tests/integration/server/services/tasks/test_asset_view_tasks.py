@@ -101,3 +101,50 @@ def test_upload_restore_and_delete_view(tmp_path, monkeypatch):
         ArtifactCurrencyResolver(root).compare(view.artifact_key, artifact_path=view.path).status
         == ArtifactStatus.CURRENT
     )
+
+
+def test_edit_derivative_view_keeps_its_history_and_primary(tmp_path, monkeypatch):
+    from server.services.tasks.image_edit_tasks import execute_image_edit_task
+    from tests.fakes import use_generation_context
+    from tests.integration.server.derivative_sheet_support import run_derivative_generation
+
+    pm, root = seed_derivative_project(tmp_path)
+    primary = run_derivative_generation(pm, root, monkeypatch)
+    app = FastAPI()
+    app.include_router(asset_views.router)
+    client = TestClient(app)
+    view = AssetViewTarget("character", "阿岚", "战斗装", "back")
+    image = solid_png_bytes((20, 40, 80))
+    result = client.post(
+        "/projects/demo/characters/阿岚/views/back/upload?derivative=战斗装",
+        files={"file": ("back.png", image, "image/png")},
+    )
+    assert result.status_code == 200, result.text
+    edited = solid_png_bytes((60, 70, 90))
+
+    class Generator:
+        versions = VersionManager(root)
+
+        async def generate_image_async(self, **kwargs):
+            await kwargs["before_submit"]()
+
+            def commit():
+                staged = root / "edited.png"
+                staged.write_bytes(edited)
+                kwargs["commit_formal_output"](staged, root / view.path, {"source": kwargs["source"]})
+
+            await asyncio.to_thread(commit)
+
+    use_generation_context(monkeypatch, fake_resolve_ctx(Generator()))
+    asyncio.run(
+        execute_image_edit_task(
+            "demo", view.resource_id, {"resource_type": "character_view", "prompt": "correct the sleeve"}
+        )
+    )
+    assert (root / view.path).read_bytes() == edited
+    assert (root / "characters/derivatives/阿岚/战斗装.png").read_bytes() == primary
+    assert VersionManager(root).get_current_version(view.resource_type, view.resource_id) == 2
+    assert (
+        ArtifactCurrencyResolver(root).compare(view.artifact_key, artifact_path=view.path).status
+        == ArtifactStatus.CURRENT
+    )
