@@ -24,8 +24,8 @@ import stat
 import tempfile
 import threading
 import time
-from collections import Counter
-from collections.abc import AsyncGenerator, Callable, Generator, Iterable, Mapping
+from collections import Counter, OrderedDict
+from collections.abc import AsyncGenerator, Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -55,7 +55,7 @@ from lib.material.storage import (
 from lib.object_storage.client import ObjectStorageClient, ObjectStorageError
 from lib.object_storage.connection import config_from_connection
 from lib.project.asset_types import ASSET_SPECS
-from lib.project.resource_paths import resource_relative_path
+from lib.project.resource_paths import formal_resource_keys_for_path, resource_relative_path
 
 if TYPE_CHECKING:
     from lib.artifacts.version_manager import VersionManager
@@ -557,6 +557,180 @@ def locked_remote_work_files(project_path: Path) -> list[RemoteWorkFile]:
     return _locked_work_files(Path(project_path))
 
 
+_SHEET_OWNERS_GUARD = threading.Lock()
+_SHEET_OWNERS_CACHE_MAX = 256
+_SHEET_OWNERS_CACHE: OrderedDict[str, tuple[FileDigestKey | None, dict[str, tuple[tuple[str, str], ...]]]] = (
+    OrderedDict()
+)
+
+
+def _file_stat_settled(stamp: FileDigestKey | None, now_ns: int) -> bool:
+    if os.name != "posix" or stamp is None:
+        return False
+    (_, inode, _, mtime), ctime = stamp
+    return bool(inode) and now_ns - max(mtime, ctime) > _SQLITE_SETTLED_AGE_NS
+
+
+def _project_asset_sheet_owners(project_path: Path) -> dict[str, tuple[tuple[str, str], ...]]:
+    """构造 ``project.json`` 中资产正式图路径到 ``(bucket_key, resource_id)`` 的反查表，稳定文件按 stat 缓存。"""
+    project_json = project_path / "project.json"
+    pre_stat = _file_version(project_json)
+    cache_key = os.path.realpath(project_path)
+    if pre_stat is not None:
+        with _SHEET_OWNERS_GUARD:
+            cached = _SHEET_OWNERS_CACHE.get(cache_key)
+            if cached is not None and cached[0] == pre_stat:
+                _SHEET_OWNERS_CACHE.move_to_end(cache_key)
+                return cached[1]
+    project = load_project_json(project_path)
+    owners: dict[str, list[tuple[str, str]]] = {}
+    for bucket_key, sheet_field in _ASSET_SHEET_FIELDS.items():
+        bucket = project.get(bucket_key)
+        if not isinstance(bucket, dict):
+            continue
+        for resource_id, entry in bucket.items():
+            if not isinstance(resource_id, str) or not isinstance(entry, dict):
+                continue
+            value = entry.get(sheet_field)
+            if not isinstance(value, str) or not value:
+                continue
+            try:
+                normalized = normalize_project_media_path(value)
+            except ValueError:
+                continue
+            owners.setdefault(normalized, []).append((bucket_key, resource_id))
+    result = {path: tuple(items) for path, items in owners.items()}
+    post_stat = _file_version(project_json)
+    if post_stat is not None and post_stat == pre_stat and _file_stat_settled(post_stat, time.time_ns()):
+        with _SHEET_OWNERS_GUARD:
+            _SHEET_OWNERS_CACHE[cache_key] = (post_stat, result)
+            _SHEET_OWNERS_CACHE.move_to_end(cache_key)
+            while len(_SHEET_OWNERS_CACHE) > _SHEET_OWNERS_CACHE_MAX:
+                _SHEET_OWNERS_CACHE.popitem(last=False)
+    return result
+
+
+def _formal_keys_for_relative(
+    relative: str, sheet_owners: Mapping[str, tuple[tuple[str, str], ...]]
+) -> tuple[tuple[str, str], ...]:
+    non_asset = formal_resource_keys_for_path(relative, exclude_types=_ASSET_SHEET_FIELDS)
+    asset = sheet_owners.get(relative, ())
+    if not asset:
+        return non_asset
+    if not non_asset:
+        return asset
+    return tuple(dict.fromkeys((*non_asset, *asset)))
+
+
+def _pick_remote_work_file(
+    relative: str,
+    locator: MediaLocator | None,
+    candidate_rows: Sequence[tuple[int, int, int, str, str, object, dict[str, Any]]],
+) -> _WorkFile | None:
+    """按与 :func:`_sqlite_work_files` 完全一致的优先顺序选出首个匹配 ``relative`` 的远端工作文件。"""
+    versioned: list[tuple[int, int, int, _WorkFile]] = []
+    for rid, position, is_formal, resource_type, resource_id, current, record in candidate_rows:
+        stored = ObjectLocator.from_record(record.get(STORAGE))
+        content_version_id, digest = record.get(CONTENT_VERSION_ID), record.get(CONTENT_DIGEST)
+        if stored is None or not isinstance(content_version_id, str) or not isinstance(digest, str):
+            continue
+        if is_formal == 0:
+            file_rel = record.get("file")
+            if isinstance(file_rel, str) and file_rel == relative:
+                versioned.append(
+                    (
+                        rid,
+                        position,
+                        0,
+                        _WorkFile(
+                            file_rel,
+                            resource_type,
+                            resource_id,
+                            content_version_id,
+                            digest,
+                            stored,
+                            False,
+                            record.get("created_at"),
+                        ),
+                    )
+                )
+        elif current == record.get("version"):
+            versioned.append(
+                (
+                    rid,
+                    position,
+                    1,
+                    _WorkFile(
+                        relative,
+                        resource_type,
+                        resource_id,
+                        content_version_id,
+                        digest,
+                        stored,
+                        True,
+                        record.get("created_at"),
+                    ),
+                )
+            )
+    if versioned:
+        return min(versioned, key=lambda item: (item[0], item[1], item[2]))[3]
+    if locator is not None and locator.stored is not None:
+        return work_file_from_media_locator(locator)
+    return None
+
+
+def _find_locked_remote_work_files(project_path: Path, relatives: Sequence[str]) -> dict[str, _WorkFile | None]:
+    """在项目锁内按路径定向反查远端工作文件，SQLite 后端走索引而非全量扫描。"""
+    from lib.artifacts.formal_write import project_metadata_lock
+    from lib.artifacts.version_manager import VersionManager
+
+    unique_rels = list(dict.fromkeys(relatives))
+    if not unique_rels:
+        return {}
+    manager = VersionManager(project_path)
+    if manager.sqlite.is_enabled():
+        with project_metadata_lock(project_path, journal=False), manager.sqlite.read_session():
+            sheet_owners = _project_asset_sheet_owners(project_path)
+            queries = [(rel, _formal_keys_for_relative(rel, sheet_owners)) for rel in unique_rels]
+            raw_results = manager.sqlite.lookup_remote_work_files(queries)
+        return {
+            rel: _pick_remote_work_file(rel, locator, rows)
+            for rel, (locator, rows) in zip(unique_rels, raw_results, strict=True)
+        }
+    wanted = set(unique_rels)
+    found: dict[str, _WorkFile | None] = dict.fromkeys(unique_rels, None)
+    remaining = len(wanted)
+    for work_file in _locked_work_files(project_path):
+        if work_file.path in wanted and found[work_file.path] is None:
+            found[work_file.path] = work_file
+            remaining -= 1
+            if remaining == 0:
+                break
+    return found
+
+
+def find_remote_work_files(paths: Sequence[Path]) -> dict[Path, tuple[Path, RemoteWorkFile] | None]:
+    """批量按路径反查远端工作文件：同项目路径共享单次项目锁、只读会话与 ``project.json`` 解析。"""
+    results: dict[Path, tuple[Path, RemoteWorkFile] | None] = {}
+    grouped: dict[Path, list[tuple[Path, str]]] = {}
+    for path in paths:
+        if path in results:
+            continue
+        absolute = Path(os.path.abspath(path))
+        project_path = _owning_project(absolute)
+        if project_path is None:
+            results[path] = None
+            continue
+        grouped.setdefault(project_path, []).append((path, absolute.relative_to(project_path).as_posix()))
+    for project_path in sorted(grouped):
+        entries = grouped[project_path]
+        matched = _find_locked_remote_work_files(project_path, [rel for _path, rel in entries])
+        for path, rel in entries:
+            work_file = matched.get(rel)
+            results[path] = (project_path, work_file) if work_file is not None else None
+    return results
+
+
 def find_remote_work_file(path: Path) -> tuple[Path, RemoteWorkFile] | None:
     """按路径反查所属项目内的远端内容版本工作文件，不触发对象存储下载。
 
@@ -568,10 +742,8 @@ def find_remote_work_file(path: Path) -> tuple[Path, RemoteWorkFile] | None:
     if project_path is None:
         return None
     relative = absolute.relative_to(project_path).as_posix()
-    for work_file in _locked_work_files(project_path):
-        if work_file.path == relative:
-            return project_path, work_file
-    return None
+    work_file = _find_locked_remote_work_files(project_path, (relative,)).get(relative)
+    return (project_path, work_file) if work_file is not None else None
 
 
 def _same_work_file(project_path: Path, work_file: _WorkFile, data: object) -> bool:
@@ -712,12 +884,12 @@ def _require_same_project(project_path: Path, project_stat: os.stat_result) -> N
 
 def _fetch_candidate(project_path: Path, project_stat: os.stat_result, relative: str) -> _WorkFile | None:
     try:
-        candidates = _locked_work_files(project_path)
+        candidate = _find_locked_remote_work_files(project_path, (relative,)).get(relative)
     except sqlite3.Error:
         _require_same_project(project_path, project_stat)
         raise
     _require_same_project(project_path, project_stat)
-    return next((item for item in candidates if item.path == relative), None)
+    return candidate
 
 
 async def ensure_work_file(
@@ -979,6 +1151,7 @@ __all__ = [
     "evict_idle_work_file",
     "fetch_object_content",
     "find_remote_work_file",
+    "find_remote_work_files",
     "formal_path",
     "held_work_files",
     "hold_work_file",

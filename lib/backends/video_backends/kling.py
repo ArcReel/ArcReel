@@ -390,7 +390,7 @@ class KlingVideoBackend(
         subpath, payload, frames, caps = self._prepare_payload(request)
         if subpath == _IMAGE2VIDEO:
             self._validate_last_frame(request, caps)
-        images = [await url_session.issue_url(frame) for frame in frames]
+        images = await url_session.issue_urls(frames)
         return self._assemble_payload(request, subpath, payload, images, caps)
 
     def _build_payload(self, request: VideoGenerationRequest) -> tuple[str, dict]:

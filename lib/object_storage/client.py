@@ -7,6 +7,7 @@
 """
 
 import asyncio
+import os
 import threading
 from collections import OrderedDict
 from collections.abc import Callable
@@ -18,7 +19,10 @@ from functools import partial
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-_STORAGE_IO_POOL = ThreadPoolExecutor(thread_name_prefix="storage-io")
+_STORAGE_IO_POOL = ThreadPoolExecutor(
+    max_workers=max(16, min(32, (os.cpu_count() or 1) * 2)),
+    thread_name_prefix="storage-io",
+)
 
 
 async def run_storage_io[**P, T](func: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs) -> T:

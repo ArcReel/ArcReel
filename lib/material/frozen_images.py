@@ -37,8 +37,10 @@ from lib.material.storage import ObjectLocator, normalize_media_extension
 from lib.material.work_files import (
     MaterialConnectionUnavailableError,
     MaterialFetchFailedError,
+    RemoteWorkFile,
     fetch_object_content,
     find_remote_work_file,
+    find_remote_work_files,
     hold_work_file,
     hold_work_file_leases,
 )
@@ -246,10 +248,18 @@ class InitialImageObservation:
     remote_locator: ObjectLocator | None
 
 
-def inspect_image_source_sync(source: Path) -> InitialImageObservation:
+def inspect_image_source_sync(
+    source: Path,
+    *,
+    _remote_lookup: Mapping[Path, tuple[Path, RemoteWorkFile] | None] | None = None,
+) -> InitialImageObservation:
     """第一阶段只读观测：记录本地字节摘要或已淘汰远端正式对象的不可变身份，不触发远端回源。"""
     with hold_work_file(source):
-        remote = find_remote_work_file(source)
+        remote = (
+            _remote_lookup[source]
+            if _remote_lookup is not None and source in _remote_lookup
+            else find_remote_work_file(source)
+        )
         work_file = remote[1] if remote is not None else None
         if source.is_file():
             resolved = source.resolve(strict=True)
@@ -390,11 +400,11 @@ def _freeze_direct_images(
     active_session = session if session is not None else active_freeze_protection_session()
     descriptors: dict[Path, FrozenImageDescriptor] = {}
     acquired_refs: list[AcquiredFreezeRef] = []
+    unique_sources = list(dict.fromkeys(sources))
+    remote_by_path = find_remote_work_files(unique_sources)
     try:
-        for source in sources:
-            if source in descriptors:
-                continue
-            initial = inspect_image_source_sync(source)
+        for source in unique_sources:
+            initial = inspect_image_source_sync(source, _remote_lookup=remote_by_path)
             acquired = try_acquire_remote_freeze_sync(initial, session=active_session)
             if acquired is not None:
                 acquired_refs.append(acquired)
@@ -424,12 +434,20 @@ def _freeze_direct_images(
     return descriptors
 
 
-def verify_frozen_observation_unchanged_sync(observation: FrozenImageObservation) -> None:
+def verify_frozen_observation_unchanged_sync(
+    observation: FrozenImageObservation,
+    *,
+    _remote_lookup: Mapping[Path, tuple[Path, RemoteWorkFile] | None] | None = None,
+) -> None:
     """同组图片冻结末尾复核：源图片在组内冻结窗口未发生替换或篡改。"""
     source = observation.descriptor.source_path
     expected_digest = observation.descriptor.content_digest
     if observation.remote_identity is not None:
-        current_remote = find_remote_work_file(source)
+        current_remote = (
+            _remote_lookup[source]
+            if _remote_lookup is not None and source in _remote_lookup
+            else find_remote_work_file(source)
+        )
         if current_remote is None:
             raise OSError("reference images changed while they were frozen")
         wf = current_remote[1]

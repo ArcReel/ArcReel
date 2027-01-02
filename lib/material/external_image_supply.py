@@ -58,7 +58,13 @@ from lib.material.formal_objects import (
 )
 from lib.material.storage import ObjectLocator
 from lib.object_storage.cleanup import aware, retry_delay
-from lib.object_storage.client import AUDIO_CONTENT_TYPES, IMAGE_CONTENT_TYPES, ObjectStorageClient, run_storage_io
+from lib.object_storage.client import (
+    AUDIO_CONTENT_TYPES,
+    IMAGE_CONTENT_TYPES,
+    ObjectStorageClient,
+    ObjectStorageError,
+    run_storage_io,
+)
 from lib.object_storage.connection import config_from_connection
 from lib.object_storage.relay import (
     RELAY_URL_TTL,
@@ -640,65 +646,118 @@ async def _issue_s3_relay(
     link_id = int(request.holder_id) if request.holder_kind == "ingest" and request.holder_id.isdigit() else None
 
     async def _run() -> IssuedExternalImageUrl:
-        async with connection_change_lock():
-            async with session_factory() as session:
-                current = await request.checked_connection(session, expected_conn)
-                key = relay_object_key(request.file_ext, now=prepared_at)
-                relay = RelayObject(
-                    connection_id=current.id,
-                    endpoint=current.endpoint,
-                    bucket=current.bucket,
-                    object_key=key,
-                    link_id=link_id,
-                    state="retained",
-                    delete_attempts=0,
-                    created_at=prepared_at,
-                    updated_at=prepared_at,
-                )
-                session.add(relay)
-                await session.flush()
-                lease = request.prepare_lease(
-                    "s3_relay",
-                    lease_id,
-                    prepared_at,
-                    content_version_id=request.source.content_version_id,
-                    size_bytes=len(data),
-                    connection_id=current.id,
-                    bucket=current.bucket,
-                    object_key=key,
-                    relay_object_id=relay.id,
-                )
-                session.add(lease)
-                await session.commit()
-                relay_pk = relay.id
-                lease_pk = lease.id
-                config = config_from_connection(current)
+        async with connection_change_lock(), session_factory() as session:
+            current = await request.checked_connection(session, expected_conn)
+            key = relay_object_key(request.file_ext, now=prepared_at)
+            relay = RelayObject(
+                connection_id=current.id,
+                endpoint=current.endpoint,
+                bucket=current.bucket,
+                object_key=key,
+                link_id=link_id,
+                state="retained",
+                delete_attempts=0,
+                created_at=prepared_at,
+                updated_at=prepared_at,
+            )
+            session.add(relay)
+            await session.flush()
+            lease = request.prepare_lease(
+                "s3_relay",
+                lease_id,
+                prepared_at,
+                content_version_id=request.source.content_version_id,
+                size_bytes=len(data),
+                connection_id=current.id,
+                bucket=current.bucket,
+                object_key=key,
+                relay_object_id=relay.id,
+            )
+            session.add(lease)
+            await session.commit()
+            relay_pk = relay.id
+            lease_pk = lease.id
+            config = config_from_connection(current)
 
-            client = ObjectStorageClient(config)
-            await client.put_bytes(key, data, content_type=request.content_type)
-            signed_at = request.now or utc_now()
-            expires_at = signed_at + request.ttl
-            url = await client.presign_get(key, expires_seconds=int(request.ttl.total_seconds()))
+        # 释放连接锁再执行对象存储上传与签名，让同任务多图及并发任务的 S3 PUT 并行推进；
+        # 阶段 1 已写入 RelayObject + preparing 租约，阶段 2 持锁复核连接与记录完整性后再激活。
+        client = ObjectStorageClient(config)
+        await client.put_bytes(key, data, content_type=request.content_type)
+        signed_at = request.now or utc_now()
+        expires_at = signed_at + request.ttl
+        url = await client.presign_get(key, expires_seconds=int(request.ttl.total_seconds()))
 
-            async with session_factory() as session:
-                stored_relay = await session.get(RelayObject, relay_pk)
-                if stored_relay is not None:
+        abort_error: Exception | None = None
+        should_delete_remote = False
+        async with connection_change_lock(), session_factory() as session:
+            current = await ObjectStorageConnectionRepository(session).get()
+            stored_relay = await session.get(RelayObject, relay_pk)
+            stored_lease = await session.get(ExternalImageLease, lease_pk)
+            if current is None or (current.id, current.endpoint, current.bucket) != (
+                expected_conn.id,
+                expected_conn.endpoint,
+                expected_conn.bucket,
+            ):
+                abort_error = ExternalImageConnectionChangedError()
+                should_delete_remote = True
+            elif current.relocating:
+                abort_error = ObjectStorageRelocatingError()
+                should_delete_remote = current.relocate_delete_remote is not False
+            elif (
+                stored_relay is None
+                or stored_relay.state != "retained"
+                or stored_lease is None
+                or stored_lease.state != "preparing"
+            ):
+                abort_error = ExternalImageConnectionChangedError()
+                should_delete_remote = True
+            else:
+                if request.pre_issue_check is not None:
+                    try:
+                        await request.pre_issue_check(session)
+                    except Exception as exc:
+                        abort_error = exc
+                        should_delete_remote = True
+                if abort_error is None:
                     stored_relay.url_expires_at = expires_at
                     stored_relay.updated_at = signed_at
-                stored_lease = await session.get(ExternalImageLease, lease_pk)
-                if stored_lease is not None:
                     _activate_lease(stored_lease, signed_at, expires_at)
-                await session.commit()
+                    await session.commit()
 
-            return IssuedExternalImageUrl(
-                lease_id=lease_id,
-                holder_key=request.holder_key,
-                mode="s3_relay",
-                url=url,
-                expires_at=expires_at,
-                content_digest=request.digest,
-                size_bytes=len(data),
-            )
+        if abort_error is not None:
+            deleted_remote = False
+            if should_delete_remote:
+                try:
+                    await client.delete(key)
+                    deleted_remote = True
+                except ObjectStorageError as exc:
+                    if exc.kind == "not_found":
+                        deleted_remote = True
+                    else:
+                        logger.warning("连接变更后清理在途 S3 中转对象失败 key=%s reason=%s", key, exc.kind)
+            if deleted_remote:
+                async with connection_change_lock(), session_factory() as session:
+                    stored_relay = await session.get(RelayObject, relay_pk)
+                    if stored_relay is not None and stored_relay.state == "retained":
+                        stored_relay.state = "deleted"
+                        stored_relay.deleted_at = signed_at
+                        stored_relay.updated_at = signed_at
+                    stored_lease = await session.get(ExternalImageLease, lease_pk)
+                    if stored_lease is not None and stored_lease.state == "preparing":
+                        await _commit_cleaned_lease(session, stored_lease, signed_at)
+                    else:
+                        await session.commit()
+            raise abort_error
+
+        return IssuedExternalImageUrl(
+            lease_id=lease_id,
+            holder_key=request.holder_key,
+            mode="s3_relay",
+            url=url,
+            expires_at=expires_at,
+            content_digest=request.digest,
+            size_bytes=len(data),
+        )
 
     return await run_noninterruptible_async(_run())
 
@@ -718,7 +777,7 @@ async def _issue_public_relay(
     relay_dir = await asyncio.to_thread(_resolve_relay_dir, data_root)
 
     async def _run() -> IssuedExternalImageUrl:
-        async with session_factory() as session:
+        async with connection_change_lock(), session_factory() as session:
             if await ObjectStorageConnectionRepository(session).get() is not None:
                 raise ExternalImageConnectionChangedError()
             public_base_url = await get_public_base_url(session)
@@ -753,7 +812,7 @@ async def _issue_public_relay(
         try:
             await run_sync_transaction(_write_frozen_relay_file, relay_dir, filename, data)
         except BaseException:
-            async with session_factory() as session:
+            async with connection_change_lock(), session_factory() as session:
                 await _discard(session)
             raise
 
@@ -817,7 +876,7 @@ async def issue_external_image_url(
     file_ext = _normalize_file_ext(source.file_ext)
     content_type = _RELAY_CONTENT_TYPES[file_ext]
 
-    async with session_factory() as session:
+    async with connection_change_lock(), session_factory() as session:
         connection = await ObjectStorageConnectionRepository(session).get()
         public_base_url = await get_public_base_url(session) if connection is None else None
 

@@ -331,7 +331,7 @@ class KlingModelPathVideoBackend(
     ) -> tuple[str, dict]:
         model_path, payload, items, caps = self._prepare_payload(request)
         self._validate_last_frame(request, caps)
-        images = [await url_session.issue_url(item.path) for item in items]
+        images = await url_session.issue_urls([item.path for item in items])
         return self._assemble_payload(model_path, payload, items, images)
 
     def _build_payload(self, request: VideoGenerationRequest) -> tuple[str, dict]:

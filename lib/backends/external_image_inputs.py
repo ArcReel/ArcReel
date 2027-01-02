@@ -313,8 +313,7 @@ class ExternalImageUrlSession:
     def mark_ambiguous(self) -> None:
         self._ambiguous = True
 
-    async def issue_url(self, path: Path) -> str:
-        """校验供给就绪（首次调用）并签发单张图片的外部 URL；远端正式对象直签做到 GET=0, PUT=0。"""
+    async def _ensure_ready(self) -> ExternalImageSupplyAdapter:
         adapter = require_external_image_supply_adapter()
         if not self._ready_checked:
             active_ctx = active_external_image_lease_context()
@@ -326,7 +325,11 @@ class ExternalImageUrlSession:
             self._holder_id = active_ctx.holder_id if active_ctx is not None else (self._task_id or uuid.uuid4().hex)
             await adapter.ensure_ready(self._resolved_factory)
             self._ready_checked = True
+        return adapter
 
+    async def issue_url(self, path: Path) -> str:
+        """校验供给就绪（首次调用）并签发单张图片的外部 URL；远端正式对象直签做到 GET=0, PUT=0。"""
+        adapter = await self._ensure_ready()
         assert self._resolved_factory is not None
         assert self._holder_id is not None
         url, lease_id = await adapter.issue_url_for_path(
@@ -338,6 +341,67 @@ class ExternalImageUrlSession:
         )
         self._lease_ids.append(lease_id)
         return url
+
+    async def issue_urls(self, paths: Sequence[Path], *, max_concurrency: int = 16) -> list[str]:
+        """并发签发多张图片的外部 URL，保持输入顺序并在失败或取消时记录全部已签发租约供收尾清理。"""
+        target_paths = [Path(path) for path in paths]
+        if not target_paths:
+            return []
+        if len(target_paths) == 1:
+            return [await self.issue_url(target_paths[0])]
+
+        adapter = await self._ensure_ready()
+        assert self._resolved_factory is not None
+        assert self._holder_id is not None
+        factory = self._resolved_factory
+        holder_kind = self._holder_kind
+        holder_id = self._holder_id
+        data_root = self._resolved_data_root
+
+        limit = max(1, min(max_concurrency, len(target_paths)))
+        semaphore = asyncio.Semaphore(limit)
+        issued_slots: list[tuple[str, str] | None] = [None] * len(target_paths)
+
+        async def _issue_one(index: int, path: Path) -> None:
+            async with semaphore:
+                url, lease_id = await adapter.issue_url_for_path(
+                    factory,
+                    path=path,
+                    holder_kind=holder_kind,
+                    holder_id=holder_id,
+                    data_root=data_root,
+                )
+                issued_slots[index] = (url, lease_id)
+
+        tasks = [asyncio.create_task(_issue_one(index, path)) for index, path in enumerate(target_paths)]
+        first_error: BaseException | None = None
+        try:
+            pending = set(tasks)
+            while pending:
+                done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_EXCEPTION)
+                for task in tasks:
+                    if task not in done:
+                        continue
+                    exc = asyncio.CancelledError() if task.cancelled() else task.exception()
+                    if exc is not None and first_error is None:
+                        first_error = exc
+                if first_error is not None:
+                    break
+        except BaseException as exc:
+            first_error = exc
+        finally:
+            if first_error is not None:
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await run_noninterruptible_async(asyncio.gather(*tasks, return_exceptions=True))
+            for slot in issued_slots:
+                if slot is not None:
+                    self._lease_ids.append(slot[1])
+
+        if first_error is not None:
+            raise first_error
+        return [slot[0] for slot in issued_slots if slot is not None]
 
     async def finalize(self, exc: BaseException | None) -> None:
         if not self._lease_ids:

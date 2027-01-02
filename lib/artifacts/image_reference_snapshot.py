@@ -29,7 +29,7 @@ from lib.material.frozen_images import (
     verify_frozen_observation_unchanged_sync,
     warn_on_freeze_release_error,
 )
-from lib.material.work_files import hold_work_file_leases
+from lib.material.work_files import find_remote_work_files, hold_work_file_leases
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,14 +95,15 @@ def _freeze_references(
     references: Sequence[object], visuals: Sequence[VisualReference], model: str | None
 ) -> FrozenImageReferences:
     session = active_freeze_protection_session()
+    source_list = [_reference_path(reference) for reference in references]
+    remote_by_path = find_remote_work_files(source_list)
     initial_observations: list[tuple[object, VisualReference, InitialImageObservation]] = []
     missing: list[str] = []
-    for index, (reference, visual) in enumerate(zip(references, visuals, strict=True), 1):
-        source = _reference_path(reference)
+    for index, (reference, visual, source) in enumerate(zip(references, visuals, source_list, strict=True), 1):
         try:
             if not _paths_identify_same_file(source, visual.path):
                 raise ValueError("provider image reference and visual evidence identify different files")
-            initial = inspect_image_source_sync(source)
+            initial = inspect_image_source_sync(source, _remote_lookup=remote_by_path)
         except OSError:
             if model is None:
                 raise
@@ -130,8 +131,12 @@ def _freeze_references(
             )
             observations.append((reference, visual, obs))
 
+        remote_verify_paths = [
+            obs.descriptor.source_path for _reference, _visual, obs in observations if obs.remote_identity is not None
+        ]
+        verified_remotes = find_remote_work_files(remote_verify_paths) if remote_verify_paths else None
         for _reference, _visual, obs in observations:
-            verify_frozen_observation_unchanged_sync(obs)
+            verify_frozen_observation_unchanged_sync(obs, _remote_lookup=verified_remotes)
     except BaseException:
         if directory_holder:
             shutil.rmtree(directory_holder[0], ignore_errors=True)

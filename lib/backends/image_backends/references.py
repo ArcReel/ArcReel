@@ -35,7 +35,7 @@ async def reference_values(
             count=len(paths),
         )
     if session is not None:
-        return [await session.issue_url(Path(path)) for path in paths]
+        return await session.issue_urls([Path(path) for path in paths])
 
     def encode() -> list[str]:
         return [image.base64() if raw_base64 else image.data_uri() for image in read_reference_images(paths, model)]

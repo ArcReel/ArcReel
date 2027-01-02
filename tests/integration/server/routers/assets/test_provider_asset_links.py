@@ -808,52 +808,40 @@ async def test_late_provider_poll_cannot_revive_ingest_failed_by_connection_disp
     assert bucket["objects"] == {}
 
 
-async def test_connection_disposal_waits_for_relay_upload_and_clears_its_records(
+async def test_connection_disposal_cleans_up_inflight_relay_upload_and_clears_its_records(
     api, bound_db_factory, bucket, monkeypatch
 ):
     account_id = await _configure(bound_db_factory)
     _upload_sheet(api, solid_png_bytes((3, 3, 3), size=(400, 400)))
     job = _start_upload(api, account_id)
-    entered, trying, acquired = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    entered = asyncio.Event()
     release = threading.Event()
     loop = asyncio.get_running_loop()
 
     class PausedS3(MemoryS3):
         def put_object(self, **kwargs):
-            result = super().put_object(**kwargs)
             loop.call_soon_threadsafe(entered.set)
             assert release.wait(timeout=10), "test did not release the upload"
-            return result
+            return super().put_object(**kwargs)
 
     use_object_storage_sdk(monkeypatch, lambda config: PausedS3(bucket))
-    from lib.material.formal_objects import connection_change_lock
-
-    shared_lock = connection_change_lock()
-
-    acquire = shared_lock.acquire
-
-    async def observed_acquire():
-        trying.set()
-        result = await acquire()
-        acquired.set()
-        return result
 
     uploading = asyncio.create_task(_run(bound_db_factory, ControlPlane(), utc_now()))
     async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=api.app), base_url="http://test") as client:
         try:
             await asyncio.wait_for(entered.wait(), 10)
-            monkeypatch.setattr(shared_lock, "acquire", observed_acquire)
-            deleting = asyncio.create_task(client.delete("/api/v1/object-storage/connection"))
-            await asyncio.wait_for(trying.wait(), 10)
-            assert not acquired.is_set()
+            # Two-phase lock: disposal completes without blocking on the slow in-flight S3 PUT,
+            # and phase 2 of _issue_s3_relay rejects and deletes the late-uploaded object.
+            response = await asyncio.wait_for(client.delete("/api/v1/object-storage/connection"), 10)
         finally:
             release.set()
-        response = await asyncio.wait_for(deleting, 10)
         await asyncio.wait_for(uploading, 10)
     assert response.status_code == 200, response.text
     assert await _relays(bound_db_factory) == []
     assert bucket["objects"] == {}
-    assert (await _link(bound_db_factory, job["id"])).state == "failed"
+    link = await _link(bound_db_factory, job["id"])
+    assert link.state == "failed"
+    assert link.error_code == "object_storage_changed"
 
 
 async def test_upload_requires_an_image_and_object_storage(api, bound_db_factory, bucket):
