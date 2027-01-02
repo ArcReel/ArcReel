@@ -4,7 +4,7 @@ import json
 import os
 import re
 from collections.abc import Callable, Generator, Iterable, Mapping
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -46,6 +46,13 @@ from lib.project.project_schema import (
 )
 from lib.project.resource_paths import resource_relative_path
 from lib.references.reference_catalog import ReferenceCatalog
+from lib.script.reference_video.reference_assets import (
+    FilesystemReferenceAssets,
+    MemoizedReferenceAssets,
+    ReferenceAssetAvailability,
+    ReferenceExpansionCache,
+    resolve_reference_assets,
+)
 from lib.script.script_editor import resolve_items
 from lib.speech.speech_composition import (
     SpeechPreparation,
@@ -163,6 +170,32 @@ class RuntimePlanningContext:
     episode_selected: dict[tuple[str, str], dict[str, Any] | None] = field(default_factory=dict)
     digest_cache: dict[Path, str] = field(default_factory=dict)
     record_gaps: bool | None = None
+    reference_expansion: ReferenceExpansionCache | None = None
+    reference_fs_assets: MemoizedReferenceAssets | None = None
+    reference_current_assets: MemoizedReferenceAssets | None = None
+    currency_resolver_ref: Callable[[], Any] | None = None
+
+    def get_reference_expansion(self, project: dict[str, Any], project_dir: Path) -> ReferenceExpansionCache:
+        if self.reference_expansion is None:
+            self.reference_expansion = ReferenceExpansionCache(project, project_dir)
+            if self.catalog is None:
+                self.catalog = self.reference_expansion.catalog
+        return self.reference_expansion
+
+    def get_filesystem_reference_assets(self, project_dir: Path) -> MemoizedReferenceAssets:
+        if self.reference_fs_assets is None:
+            self.reference_fs_assets = MemoizedReferenceAssets(FilesystemReferenceAssets(project_dir))
+        return self.reference_fs_assets
+
+    def get_current_reference_assets(self, project: dict[str, Any], project_dir: Path) -> MemoizedReferenceAssets:
+        if self.reference_current_assets is None:
+            from lib.script.reference_video.artifact_selection import CurrentReferenceAssets
+
+            resolver = self.currency_resolver_ref() if self.currency_resolver_ref is not None else None
+            self.reference_current_assets = MemoizedReferenceAssets(
+                CurrentReferenceAssets(project_dir, project, resolver=resolver)
+            )
+        return self.reference_current_assets
 
     def episode_bindings(self, project: Mapping[str, Any]) -> Mapping[int, EpisodeBinding]:
         if self.bindings is None:
@@ -475,6 +508,50 @@ class PlannerBase:
         self._selected_versions_cache: dict[tuple[str, str], Mapping[str, Any] | None] = {}
         self._proven_media_stats: dict[str, tuple[str, os.stat_result | None]] = {}
         self._preloaded_asset_versions: Mapping[str, Any] | None = None
+        self._reference_expansion: ReferenceExpansionCache | None = None
+        self._reference_fs_assets: MemoizedReferenceAssets | None = None
+        self._reference_current_assets: MemoizedReferenceAssets | None = None
+        self._reference_resolver_inspect_stack: ExitStack | None = None
+
+    def _get_reference_expansion(self) -> ReferenceExpansionCache:
+        if self.runtime is not None:
+            return self.runtime.get_reference_expansion(self.project, self.project_dir)
+        if self._reference_expansion is None:
+            self._reference_expansion = ReferenceExpansionCache(self.project, self.project_dir)
+        return self._reference_expansion
+
+    def _get_filesystem_reference_assets(self) -> MemoizedReferenceAssets:
+        if self.runtime is not None:
+            return self.runtime.get_filesystem_reference_assets(self.project_dir)
+        if self._reference_fs_assets is None:
+            self._reference_fs_assets = MemoizedReferenceAssets(FilesystemReferenceAssets(self.project_dir))
+        return self._reference_fs_assets
+
+    def _get_current_reference_assets(self) -> MemoizedReferenceAssets:
+        if self.runtime is not None:
+            return self.runtime.get_current_reference_assets(self.project, self.project_dir)
+        if self._reference_current_assets is None:
+            from lib.artifacts.artifact_currency import active_artifact_currency_resolver
+            from lib.script.reference_video.artifact_selection import CurrentReferenceAssets
+
+            resolver = active_artifact_currency_resolver(self.project_dir, self.project)
+            if self._reference_resolver_inspect_stack is not None:
+                self._reference_resolver_inspect_stack.enter_context(resolver.batch_inspect())
+            self._reference_current_assets = MemoizedReferenceAssets(
+                CurrentReferenceAssets(self.project_dir, self.project, resolver=resolver)
+            )
+        return self._reference_current_assets
+
+    def _reference_video_basis_caches(
+        self, item: Mapping[str, Any]
+    ) -> tuple[ReferenceExpansionCache, ReferenceAssetAvailability]:
+        expansion = self._get_reference_expansion()
+        resolved = resolve_reference_assets(
+            self.project, self.project_dir, cast(dict[str, Any], item), expansion=expansion
+        )
+        if any(asset.fallback_path is not None for asset in resolved):
+            return expansion, self._get_current_reference_assets()
+        return expansion, self._get_filesystem_reference_assets()
 
     def load_episode_bindings(self) -> None:
         if self._bindings_loaded:

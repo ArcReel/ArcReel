@@ -1,8 +1,8 @@
 """Cross-process admission guard for generation and media selection."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Generator
-from contextlib import asynccontextmanager, contextmanager
+from collections.abc import AsyncGenerator, Collection, Generator
+from contextlib import asynccontextmanager, contextmanager, suppress
 from pathlib import Path
 from typing import BinaryIO
 
@@ -37,6 +37,82 @@ async def generation_admission_lock(
 
     async with admission_file_lock(project_name, resource_id):
         yield
+
+
+@asynccontextmanager
+async def generation_admission_locks(
+    *,
+    project_name: str,
+    resource_ids: Collection[str],
+) -> AsyncGenerator[None]:
+    """Acquire non-blocking cross-process admission locks for a chunk of resources in sorted order.
+
+    Opens all lock files in a single worker-thread call and acquires them in deterministic sorted
+    order; if any lock is contended, all acquired locks are released before retrying so partial
+    holds can never deadlock concurrent lockers.
+    """
+
+    unique_ids = sorted(set(resource_ids))
+    if not unique_ids:
+        yield
+        return
+    if len(unique_ids) == 1:
+        async with admission_file_lock(project_name, unique_ids[0]):
+            yield
+        return
+
+    handles: list[BinaryIO] = []
+
+    def _open_all() -> list[BinaryIO]:
+        root = DataRootLayout.current().generation_admission_locks_dir
+        root.mkdir(parents=True, exist_ok=True)
+        opened: list[BinaryIO] = []
+        try:
+            for rid in unique_ids:
+                digest = canonical_json_digest([project_name, rid])
+                handle = (root / f"{digest}.lock").open("a+b")
+                opened.append(handle)
+                handles.append(handle)
+            return opened
+        except BaseException:
+            for handle in opened:
+                handle.close()
+            handles.clear()
+            raise
+
+    def _close_all(to_unlock: list[BinaryIO], to_close: list[BinaryIO]) -> None:
+        try:
+            for handle in reversed(to_unlock):
+                with suppress(Exception):
+                    portalocker.unlock(handle)
+        finally:
+            for handle in to_close:
+                with suppress(Exception):
+                    handle.close()
+
+    try:
+        opened = await run_sync_transaction(_open_all)
+    except BaseException:
+        for opened_handle in handles:
+            opened_handle.close()
+        raise
+
+    acquired: list[BinaryIO] = []
+    try:
+        while True:
+            try:
+                for handle in opened:
+                    portalocker.lock(handle, portalocker.LOCK_EX | portalocker.LOCK_NB)
+                    acquired.append(handle)
+                break
+            except portalocker.AlreadyLocked:
+                for handle in reversed(acquired):
+                    portalocker.unlock(handle)
+                acquired.clear()
+                await asyncio.sleep(_POLL_SECONDS)
+        yield
+    finally:
+        await run_sync_transaction(_close_all, list(acquired), opened)
 
 
 @asynccontextmanager
@@ -95,4 +171,4 @@ def generation_admission_lock_sync(
             handle.close()
 
 
-__all__ = ["generation_admission_lock", "generation_admission_lock_sync"]
+__all__ = ["generation_admission_lock", "generation_admission_lock_sync", "generation_admission_locks"]

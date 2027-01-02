@@ -25,6 +25,7 @@ from lib.generation.generation_queue import (
     TASK_POLL_INTERVAL_SEC,
     TASK_WORKER_LEASE_TTL_SEC,
     ActiveTaskRequestConflict,
+    BatchEnqueueSpec,
     GenerationQueue,
     cleanup_fresh_generation_batch,
     get_generation_queue,
@@ -152,6 +153,9 @@ async def enqueue_task_only(
         provider_id=advisory_provider_id,
         commit_guard=commit_guard,
     )
+
+
+_ORIGINAL_ENQUEUE_TASK_ONLY = enqueue_task_only
 
 
 async def get_active_tasks_for_resources(
@@ -395,6 +399,8 @@ async def _enqueue_sequentially(
     user_id: str = DEFAULT_USER_ID,
     batch_id: str | None = None,
     queue: GenerationQueue | None = None,
+    migration_checked: bool = False,
+    known_batch_units: tuple[frozenset[str], frozenset[str]] | None = None,
 ) -> tuple[list[EnqueuedTask], list[BatchTaskResult]]:
     """Queue *specs* in order, resolving each dependency against its predecessor.
 
@@ -410,6 +416,254 @@ async def _enqueue_sequentially(
     as interrupted — a repeated systemic failure (queue or DB down) would
     otherwise be retried once per remaining member.
     """
+    if not specs:
+        return [], []
+
+    resolved_queue = queue or get_generation_queue()
+    can_use_batch = (
+        enqueue_task_only is _ORIGINAL_ENQUEUE_TASK_ONLY
+        and isinstance(resolved_queue, GenerationQueue)
+        and type(resolved_queue).enqueue_task is GenerationQueue.enqueue_task
+        and "enqueue_task" not in resolved_queue.__dict__
+    )
+    if can_use_batch:
+        if require_worker:
+            try:
+                await _require_worker_online(resolved_queue)
+            except Exception as exc:
+                first_spec = specs[0]
+                failures = [
+                    BatchTaskResult(
+                        resource_id=first_spec.unit_id or first_spec.resource_id,
+                        task_id="",
+                        status="failed",
+                        error=str(exc),
+                        enqueue_interrupted=stop_on_failure,
+                        batch_unit_ids=first_spec.batch_unit_ids,
+                    )
+                ]
+                if stop_on_failure:
+                    failures.extend(
+                        BatchTaskResult(
+                            resource_id=pending.unit_id or pending.resource_id,
+                            task_id="",
+                            status="failed",
+                            error=f"batch enqueue stopped at '{first_spec.resource_id}'; this target was never queued",
+                            enqueue_interrupted=True,
+                            batch_unit_ids=pending.batch_unit_ids,
+                        )
+                        for pending in specs[1:]
+                    )
+                    return [], failures
+                # Without stop_on_failure, match legacy per-spec failure reporting.
+                failures.extend(
+                    BatchTaskResult(
+                        resource_id=pending.unit_id or pending.resource_id,
+                        task_id="",
+                        status="failed",
+                        error=str(exc),
+                        enqueue_interrupted=False,
+                        batch_unit_ids=pending.batch_unit_ids,
+                    )
+                    for pending in specs[1:]
+                )
+                return [], failures
+
+        batch_specs = [
+            BatchEnqueueSpec(
+                task_type=spec.task_type,
+                media_type=spec.media_type,
+                resource_id=spec.resource_id,
+                payload=spec.payload,
+                script_file=spec.script_file,
+                resource_type=(
+                    raw_rt
+                    if isinstance((raw_rt := (spec.payload or {}).get("resource_type")), str) and raw_rt
+                    else None
+                ),
+                source=spec.source,
+                dependency_resource_id=spec.dependency_resource_id,
+                dependency_group=spec.dependency_group,
+                dependency_index=spec.dependency_index,
+                unit_id=spec.unit_id,
+                batch_unit_ids=spec.batch_unit_ids,
+                advisory_provider_id=spec.advisory_provider_id,
+                commit_guard=spec.commit_guard,
+            )
+            for spec in specs
+        ]
+        try:
+            outcomes = await resolved_queue.enqueue_batch(
+                project_name=project_name,
+                specs=batch_specs,
+                stop_on_failure=stop_on_failure,
+                user_id=user_id,
+                batch_id=batch_id,
+                migration_checked=migration_checked,
+                known_batch_units=known_batch_units,
+            )
+        except Exception as exc:
+            from lib.infra.api_errors import ConflictError
+
+            if isinstance(exc, (ConflictError, EditTimelineError)):
+                raise
+            first_spec = specs[0]
+            failures = [
+                BatchTaskResult(
+                    resource_id=first_spec.unit_id or first_spec.resource_id,
+                    task_id="",
+                    status="failed",
+                    error=str(exc),
+                    enqueue_interrupted=stop_on_failure,
+                    batch_unit_ids=first_spec.batch_unit_ids,
+                )
+            ]
+            if stop_on_failure:
+                failures.extend(
+                    BatchTaskResult(
+                        resource_id=pending.unit_id or pending.resource_id,
+                        task_id="",
+                        status="failed",
+                        error=f"batch enqueue stopped at '{first_spec.resource_id}'; this target was never queued",
+                        enqueue_interrupted=True,
+                        batch_unit_ids=pending.batch_unit_ids,
+                    )
+                    for pending in specs[1:]
+                )
+            else:
+                for pending in specs[1:]:
+                    failures.append(
+                        BatchTaskResult(
+                            resource_id=pending.unit_id or pending.resource_id,
+                            task_id="",
+                            status="failed",
+                            error=str(exc),
+                            enqueue_interrupted=False,
+                            batch_unit_ids=pending.batch_unit_ids,
+                        )
+                    )
+            return [], failures
+
+        enqueued_fast: list[EnqueuedTask] = []
+        failures_fast: list[BatchTaskResult] = []
+        busy_error_fast: AssetResourceBusy | None = None
+        non_busy_error_fast = False
+        stopped_at_resource: str | None = None
+
+        for outcome in outcomes:
+            spec = specs[outcome.index]
+            if outcome.receipt is not None:
+                enqueue_result = outcome.receipt
+                enqueued_fast.append(
+                    EnqueuedTask(
+                        resource_id=spec.resource_id,
+                        task_id=enqueue_result["task_id"],
+                        deduped=bool(enqueue_result.get("deduped")),
+                        original_batch_id=(
+                            enqueue_result.get("batch_id") if enqueue_result.get("candidate_group_id") else None
+                        ),
+                        unit_id=spec.unit_id,
+                    )
+                )
+                continue
+            if outcome.dependency_failed_resource_id is not None:
+                failures_fast.append(
+                    BatchTaskResult(
+                        resource_id=spec.unit_id or spec.resource_id,
+                        task_id="",
+                        status="failed",
+                        error=f"dependency {outcome.dependency_failed_resource_id} failed to enqueue",
+                        batch_unit_ids=spec.batch_unit_ids,
+                    )
+                )
+                continue
+            if outcome.interrupted:
+                failures_fast.append(
+                    BatchTaskResult(
+                        resource_id=spec.unit_id or spec.resource_id,
+                        task_id="",
+                        status="failed",
+                        error=(
+                            f"batch enqueue stopped at '{stopped_at_resource}'; this target was never queued"
+                            if stopped_at_resource
+                            else "batch enqueue stopped; this target was never queued"
+                        ),
+                        enqueue_interrupted=True,
+                        batch_unit_ids=spec.batch_unit_ids,
+                    )
+                )
+                continue
+            exc = outcome.error
+            if isinstance(exc, TargetNoLongerMissing):
+                failures_fast.append(
+                    BatchTaskResult(resource_id=spec.unit_id or spec.resource_id, task_id="", status="skipped")
+                )
+                continue
+            if isinstance(exc, ActiveTaskRequestConflict):
+                from lib.generation.generation_queue import candidate_count
+                from lib.infra.api_errors import ConflictError
+
+                existing = await resolved_queue.get_task(exc.existing_task_id)
+                if not enqueued_fast and (
+                    candidate_count.get() > 1
+                    or (spec.payload or {}).get("count", 1) > 1
+                    or (existing and (existing.get("payload") or {}).get("count", 1) > 1)
+                ):
+                    raise ConflictError("generation_active_task_conflict", task_id=exc.existing_task_id) from exc
+                non_busy_error_fast = True
+                code = "generation_active_task_conflict"
+                problem = GenerationProblem(
+                    code=code,
+                    detail=translate_default(code),
+                    action=GenerationAction.WAIT_FOR_TASK,
+                    params={"task_id": exc.existing_task_id},
+                )
+                failures_fast.append(
+                    BatchTaskResult(
+                        resource_id=spec.unit_id or spec.resource_id,
+                        task_id="",
+                        status="failed",
+                        error=problem.detail,
+                        enqueue_problem=problem,
+                        batch_unit_ids=spec.batch_unit_ids,
+                    )
+                )
+                continue
+            if isinstance(exc, AssetResourceBusy):
+                busy_error_fast = busy_error_fast or exc
+                detail = translate_default(exc.key)
+                failures_fast.append(
+                    BatchTaskResult(
+                        resource_id=spec.unit_id or spec.resource_id,
+                        task_id="",
+                        status="failed",
+                        error=detail,
+                        enqueue_problem=GenerationProblem(
+                            code=exc.key,
+                            detail=detail,
+                            action=GenerationAction.WAIT_FOR_TASK,
+                        ),
+                        batch_unit_ids=spec.batch_unit_ids,
+                    )
+                )
+                continue
+            if isinstance(exc, EditTimelineError) and not enqueued_fast:
+                raise exc
+            non_busy_error_fast = True
+            stopped_at_resource = spec.resource_id
+            failures_fast.append(
+                BatchTaskResult(
+                    resource_id=spec.unit_id or spec.resource_id,
+                    task_id="",
+                    status="failed",
+                    error=str(exc),
+                    enqueue_interrupted=stop_on_failure,
+                    batch_unit_ids=spec.batch_unit_ids,
+                )
+            )
+        if not enqueued_fast and busy_error_fast is not None and not non_busy_error_fast:
+            raise busy_error_fast
+        return enqueued_fast, failures_fast
 
     enqueued: list[EnqueuedTask] = []
     task_ids: dict[str, str] = {}
@@ -565,6 +819,8 @@ async def batch_enqueue_only(
     user_id: str = DEFAULT_USER_ID,
     batch_id: str | None = None,
     queue: GenerationQueue | None = None,
+    migration_checked: bool = False,
+    known_batch_units: tuple[frozenset[str], frozenset[str]] | None = None,
 ) -> tuple[list[EnqueuedTask], list[BatchTaskResult]]:
     """Create the batch's tasks without waiting for their results.
 
@@ -582,6 +838,8 @@ async def batch_enqueue_only(
         user_id=user_id,
         batch_id=batch_id,
         queue=queue,
+        migration_checked=migration_checked,
+        known_batch_units=known_batch_units,
     )
 
 
@@ -660,6 +918,11 @@ async def submit_generation_batch(
             user_id=user_id,
             batch_id=batch_id,
             queue=queue,
+            migration_checked=True,
+            known_batch_units=(
+                frozenset(item.unit_id for item in requested.requested),
+                frozenset(item.item.unit_id for item in blocked),
+            ),
         )
         if enqueued and not failures and not origin_session_id and all(item.deduped for item in enqueued):
             owners = {item.original_batch_id for item in enqueued}

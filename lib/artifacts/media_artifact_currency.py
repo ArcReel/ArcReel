@@ -36,6 +36,8 @@ from lib.script.reference_video.duration_slots import resolve_duration_slot
 from lib.script.reference_video.prompt_render import resolve_reference_audio_paths
 from lib.script.reference_video.reference_assets import (
     FilesystemReferenceAssets,
+    ReferenceAssetAvailability,
+    ReferenceExpansionCache,
     clamp_reference_assets,
     hydrate_reference_assets,
     resolve_reference_assets,
@@ -124,6 +126,8 @@ def project_video_basis_components(
     resource_id: str,
     shape: VideoExecutionShape,
     record_gaps: bool = False,
+    expansion: ReferenceExpansionCache | None = None,
+    availability: ReferenceAssetAvailability | None = None,
 ) -> VideoBasisComponents:
     """Project the current script item through ``shape`` into the three video basis components.
 
@@ -153,15 +157,19 @@ def project_video_basis_components(
             record_gaps=record_gaps,
         )
     elif resource_type == "reference_videos":
-        declared = unit_reference_declarations(project, item)
-        resolved = resolve_reference_assets(project, project_path, item)
-        if any(asset.fallback_path is not None for asset in resolved):
-            from lib.script.reference_video.artifact_selection import CurrentReferenceAssets
+        catalog = expansion.catalog if expansion is not None else None
+        declared = unit_reference_declarations(project, item, catalog=catalog)
+        resolved = resolve_reference_assets(project, project_path, item, expansion=expansion)
+        if availability is None:
+            if any(asset.fallback_path is not None for asset in resolved):
+                from lib.script.reference_video.artifact_selection import CurrentReferenceAssets
 
-            availability = CurrentReferenceAssets(project_path, project)
+                resolved_availability: ReferenceAssetAvailability = CurrentReferenceAssets(project_path, project)
+            else:
+                resolved_availability = FilesystemReferenceAssets(project_path)
         else:
-            availability = FilesystemReferenceAssets(project_path)
-        hydration = hydrate_reference_assets(declared, resolved, availability)
+            resolved_availability = availability
+        hydration = hydrate_reference_assets(declared, resolved, resolved_availability)
         if hydration.missing and not record_gaps:
             raise ValueError("declared reference assets are missing")
         visual = build_reference_video_artifact_visual_basis(
@@ -291,6 +299,8 @@ def build_current_video_artifact_basis(
     version_metadata: Mapping[str, Any],
     item_index: int | None = None,
     record_gaps: bool | None = None,
+    expansion: ReferenceExpansionCache | None = None,
+    availability: ReferenceAssetAvailability | None = None,
 ) -> ArtifactBasisDescriptor | None:
     """Rebuild current video inputs using only frozen execution dependency shape."""
 
@@ -337,6 +347,8 @@ def build_current_video_artifact_basis(
             resource_id=resource_id,
             shape=shape,
             record_gaps=project_basis_records_gaps(project) if record_gaps is None else record_gaps,
+            expansion=expansion,
+            availability=availability,
         )
     except KeyError, OSError, TypeError, ValueError:
         return None

@@ -1,6 +1,7 @@
 """从项目规范状态投影产物目标态的门面。"""
 
 from collections.abc import Collection, Mapping
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -43,7 +44,9 @@ class TargetStatePlanner(MediaAndPresentationPlannerMixin):
         if previous_observations is None:
             self.shared_observations = {}
         try:
-            with self.adapter.batch_inspect():
+            with ExitStack() as inspect_stack:
+                self._reference_resolver_inspect_stack = inspect_stack
+                inspect_stack.enter_context(self.adapter.batch_inspect())
                 self.adapter.get_entry(ArtifactKey.episode_script(1))
                 script_records = control_file_names(self.project_dir / "scripts")
                 self.load_episodes()
@@ -59,6 +62,7 @@ class TargetStatePlanner(MediaAndPresentationPlannerMixin):
         except (ArtifactManifestError, ValueError) as exc:
             raise ProjectMigrationError(str(exc), file="project.json") from exc
         finally:
+            self._reference_resolver_inspect_stack = None
             self.shared_observations = previous_observations
         return ArtifactTargetStatePlan(
             entries=dict(self.entries),

@@ -231,6 +231,9 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
                     version_record=record,
                 )
             else:
+                expansion, availability = (
+                    self._reference_video_basis_caches(item) if resource_type == "reference_videos" else (None, None)
+                )
                 current_basis = build_current_video_artifact_basis(
                     project_path=self.project_dir,
                     project=self.project,
@@ -240,6 +243,8 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
                     resource_id=resource_id,
                     version_metadata=record,
                     record_gaps=self._records_gaps,
+                    expansion=expansion,
+                    availability=availability,
                 )
         except KeyError, OSError, TypeError, ValueError:
             current_basis = None

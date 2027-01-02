@@ -9,7 +9,7 @@ import logging
 import threading
 import uuid
 from collections.abc import AsyncGenerator, Callable, Collection, Mapping, Sequence
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import StrEnum
@@ -21,9 +21,19 @@ from lib.backends.backend_runtime import install_provider_job_id_store
 from lib.catalog.errors import ModelNotInCatalogError
 from lib.db import safe_session_factory
 from lib.db.base import DEFAULT_USER_ID
-from lib.db.repositories.task_repo import TaskCommitGuard, TaskRepository
-from lib.generation.asset_admission import asset_admission_locks, asset_task_target, require_asset_idle
-from lib.generation.generation_admission import generation_admission_lock
+from lib.db.repositories.task_repo import (
+    BatchEnqueueItem,
+    ChunkIntegrityConflict,
+    TaskCommitGuard,
+    TaskRepository,
+)
+from lib.generation.asset_admission import (
+    AssetResourceBusy,
+    asset_admission_locks,
+    asset_task_target,
+    require_asset_idle,
+)
+from lib.generation.generation_admission import generation_admission_lock, generation_admission_locks
 from lib.generation.generation_batch import (
     GenerationBatchBlockedItem,
     GenerationBatchCancelResult,
@@ -33,7 +43,7 @@ from lib.generation.generation_batch import (
     validate_blocked_items,
 )
 from lib.generation.render_lane import RENDER_MEDIA_TYPE, RENDER_PROVIDER_ID, is_render_task_type
-from lib.generation.request_identity import request_input
+from lib.generation.request_identity import BatchRequestInputContext, request_input
 from lib.generation.spec import GenerationSpec, generation_options, request_settings, resolve_target_settings
 from lib.generation.task_terminal_events import emit_task_terminal_events
 from lib.generation.usage_events import record_batch, record_terminal_tasks
@@ -523,6 +533,167 @@ async def _derive_execution_model_for_enqueue(
     return resolved, settings
 
 
+def _batch_enqueue_chunk_size() -> int:
+    try:
+        import resource
+
+        soft, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if soft > 0:
+            return min(500, max(32, soft // 8))
+    except Exception:
+        pass
+    return 100
+
+
+def _effective_project_cache_key(project: dict | None, media_type: str) -> tuple[Any, ...]:
+    if project is None:
+        return (None,)
+    if media_type == "video":
+        return (
+            "video",
+            project.get("video_provider_i2v"),
+            project.get("video_provider_r2v"),
+            project.get("video_backend"),
+            project.get("video_generate_audio"),
+            project.get("_target_video_resolution"),
+            id(project.get("model_settings")),
+            id(project.get("video_model_settings")),
+        )
+    if media_type == "audio":
+        return ("audio", project.get("audio_backend"))
+    return (
+        "image",
+        project.get("image_provider_t2i"),
+        project.get("image_provider_i2i"),
+        project.get("default_image_backend"),
+        project.get("_target_image_resolution"),
+        id(project.get("model_settings")),
+    )
+
+
+def _payload_model_cache_key(task_type: str, media_type: str, payload: dict[str, Any] | None) -> tuple[Any, ...] | None:
+    data = payload or {}
+    if media_type == "video" or task_type in ("video", "reference_video"):
+        if task_type in ("video", "reference_video"):
+            return ()
+        return (data.get("video_provider_i2v"), data.get("video_provider_r2v"))
+    if media_type == "audio" or task_type == "tts":
+        if isinstance(data.get("tts_settings"), dict):
+            return None
+        return (data.get("audio_provider"), data.get("audio_model"))
+    return (data.get("image_provider"), data.get("image_model"))
+
+
+async def _derive_execution_model_with_resolver(
+    *,
+    resolver: ConfigResolver,
+    project: dict | None,
+    has_references: bool,
+    hydrated_video_bucket: VideoGenerationType | None,
+    payload: dict[str, Any] | None,
+    task_type: str,
+    media_type: str,
+) -> tuple[ProviderModel, list[str | None] | None] | None:
+    if media_type == RENDER_MEDIA_TYPE:
+        from lib.config.resolver import ProviderModel
+
+        return ProviderModel(RENDER_PROVIDER_ID, ""), None
+    is_video = media_type == "video" or task_type in ("video", "reference_video")
+    is_audio = media_type == "audio" or task_type == "tts"
+    try:
+        from lib.config.resolver import VIDEO_BUCKET_BY_TASK_TYPE, ProviderModel, VideoBucketCapabilityError
+        from lib.video_runtime.audio import AudioRuntime
+        from lib.video_runtime.image_resolution import ImageRuntime
+        from lib.video_runtime.resolution import VideoRuntime
+
+        if is_video:
+            generation_type = (
+                hydrated_video_bucket
+                if task_type == "reference_video" and hydrated_video_bucket is not None
+                else VIDEO_BUCKET_BY_TASK_TYPE.get(task_type)
+            )
+            execution_payload = (
+                without_video_execution_identity(payload) if task_type in ("video", "reference_video") else payload
+            )
+            try:
+                read = await VideoRuntime(resolver).read_bucket(
+                    project, generation_type, payload=execution_payload or {}
+                )
+                resolved = ProviderModel(read.snapshot.provider_id, read.snapshot.model_id)
+            except VideoBucketCapabilityError as exc:
+                resolved = ProviderModel(exc.provider_id, exc.model_id)
+        elif is_audio:
+            resolved = await AudioRuntime(resolver).read_identity(project, payload or {})
+        else:
+            image_gen_type: Literal["i2i", "t2i"] = (
+                "i2i"
+                if has_references
+                or (payload or {}).get("generation_options", {}).get("reference_inputs")
+                or task_type in I2I_ONLY_TASK_TYPES
+                else "t2i"
+            )
+            resolved, _ = await ImageRuntime(resolver).read_identity(project, image_gen_type, payload=payload or {})
+        settings = _request_model_settings(project or {}, resolved, media_type)
+    except ModelNotInCatalogError as exc:
+        from lib.config.resolver import ProviderModel
+
+        return ProviderModel(exc.provider_id, exc.model_id), None
+    except Exception:
+        logger.debug("入队时派生执行身份失败，留 NULL 由 worker 兜底", exc_info=True)
+        return None
+    if not resolved.provider_id:
+        return None
+    return resolved, settings
+
+
+@dataclass(frozen=True, slots=True)
+class BatchEnqueueSpec:
+    task_type: str
+    media_type: str
+    resource_id: str
+    payload: dict[str, Any] | None = None
+    script_file: str | None = None
+    resource_type: str | None = None
+    source: str = "skill"
+    dependency_resource_id: str | None = None
+    dependency_group: str | None = None
+    dependency_index: int | None = None
+    unit_id: str | None = None
+    batch_unit_ids: tuple[str, ...] = ()
+    advisory_provider_id: str | None = None
+    commit_guard: TaskCommitGuard | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class BatchEnqueueResultItem:
+    index: int
+    receipt: dict[str, Any] | None = None
+    error: Exception | None = None
+    interrupted: bool = False
+    dependency_failed_resource_id: str | None = None
+
+
+@dataclass(slots=True)
+class _PreparedSpec:
+    index: int
+    spec: BatchEnqueueSpec
+    payload: dict[str, Any]
+    script_file: str | None
+    resource_type: str | None
+    count: int
+    unit_ids: tuple[str, ...]
+    dedupe_extractor: DedupeFactExtractor
+    basis: str | None = None
+    has_references: bool = False
+    hydrated_video_bucket: VideoGenerationType | None = None
+    effective_project: dict[str, Any] | None = None
+    provider_id: str | None = None
+    dedupe_matches: Callable[[dict[str, Any]], bool] | None = None
+    asset: Any = None
+    is_render: bool = False
+    prep_error: Exception | None = None
+
+
 I2I_ONLY_TASK_TYPES: frozenset[str] = frozenset({"image_edit", *DERIVATIVE_TASK_TYPES, *VIEW_TASK_TYPES})
 
 ACTIVE_TASK_STATUSES = ("queued", "running")
@@ -968,6 +1139,623 @@ class GenerationQueue:
             if result["status"] == "queued":
                 self._notify_enqueued()
             logger.info("任务入队 task_id=%s type=%s", result["task_id"], task_type)
+        else:
+            logger.debug("任务去重 task_id=%s", result["task_id"])
+        return result
+
+    async def enqueue_batch(
+        self,
+        *,
+        project_name: str,
+        specs: Sequence[BatchEnqueueSpec],
+        stop_on_failure: bool = True,
+        user_id: str = DEFAULT_USER_ID,
+        batch_id: str | None = None,
+        migration_checked: bool = False,
+        known_batch_units: tuple[frozenset[str], frozenset[str]] | None = None,
+    ) -> list[BatchEnqueueResultItem]:
+        """Batch-prepare and chunk-enqueue specs while preserving all dedupe, guard, and lock invariants."""
+        if not specs:
+            return []
+        if not migration_checked:
+            await self.assert_project_migration_ok(project_name)
+
+        # 1. Validate batch unit bounds ONCE in memory instead of per-task JSON deserialization.
+        batch_exists = False
+        requested_ids: frozenset[str] = frozenset()
+        blocked_ids: frozenset[str] = frozenset()
+        if batch_id is not None:
+            if known_batch_units is not None:
+                batch_exists = True
+                requested_ids, blocked_ids = known_batch_units
+            else:
+                async with self._task_repo() as repo:
+                    bounds = await repo.load_batch_unit_bounds(
+                        project_name=project_name, batch_id=batch_id, user_id=user_id
+                    )
+                if bounds is not None:
+                    batch_exists = True
+                    requested_ids, blocked_ids = bounds
+
+        opts = generation_options.get()
+        default_count = candidate_count.get()
+        origin = current_origin("webui")
+        origin_window_id = origin.window_id if isinstance(origin, WindowSource) and origin.window_id else None
+
+        prepared: list[_PreparedSpec] = []
+        for index, spec in enumerate(specs):
+            payload = dict(spec.payload or {})
+            script_file = _normalized_script_file(spec.script_file)
+            resource_type = spec.resource_type
+            if spec.task_type == "image_edit" and resource_type is None:
+                raw_rt = payload.get("resource_type")
+                resource_type = raw_rt if isinstance(raw_rt, str) and raw_rt else None
+            unit_ids = (
+                tuple(dict.fromkeys((spec.unit_id or spec.resource_id, *spec.batch_unit_ids)))
+                if batch_id is not None
+                else ()
+            )
+
+            prep_error: Exception | None = None
+            dedupe_extractor: DedupeFactExtractor = _media_request_facts
+            count = 1
+            if spec.task_type in ("free_image", "free_video"):
+                prep_error = ValueError("submit free generation through submit_free")
+            else:
+                if opts:
+                    payload = {**payload, "generation_options": opts}
+                raw_count = payload.get("count", default_count)
+                if type(raw_count) is not int or not 1 <= raw_count <= 8:
+                    prep_error = ValueError("invalid candidate count")
+                else:
+                    count = raw_count
+                    if count > 1:
+                        payload = {**payload, "count": count}
+                if prep_error is None:
+                    if spec.task_type == "reference_video":
+                        payload = reference_video_enqueue_payload(payload, script_file=script_file)
+                    try:
+                        dedupe_extractor = resolve_dedupe_fact_extractor(spec.task_type)
+                    except Exception as exc:
+                        prep_error = exc
+                if prep_error is None and batch_id is not None:
+                    if not unit_ids:
+                        prep_error = ValueError("batch_id and at least one batch unit id must be provided together")
+                    elif not batch_exists:
+                        prep_error = ValueError(
+                            f"batch '{batch_id}' does not own unit '{unit_ids[0]}' in project '{project_name}'"
+                        )
+                    else:
+                        invalid = next(
+                            (uid for uid in unit_ids if uid not in requested_ids or uid in blocked_ids),
+                            None,
+                        )
+                        if invalid is not None:
+                            prep_error = ValueError(
+                                f"batch '{batch_id}' does not own unit '{invalid}' in project '{project_name}'"
+                            )
+
+            asset = (
+                None if prep_error is not None else asset_task_target(spec.task_type, resource_type, spec.resource_id)
+            )
+            prepared.append(
+                _PreparedSpec(
+                    index=index,
+                    spec=spec,
+                    payload=payload,
+                    script_file=script_file,
+                    resource_type=resource_type,
+                    count=count,
+                    unit_ids=unit_ids,
+                    dedupe_extractor=dedupe_extractor,
+                    asset=asset,
+                    is_render=is_render_task_type(spec.task_type),
+                    prep_error=prep_error,
+                )
+            )
+
+        # 2. Load project/scripts and compute request_input digests in ONE worker-thread call.
+        def _prepare_project_inputs() -> None:
+            with BatchRequestInputContext(self._project_manager, project_name) as ctx:
+                for item in prepared:
+                    if item.prep_error is not None:
+                        continue
+                    spec = item.spec
+                    if item.dedupe_extractor is _media_request_facts:
+                        with suppress(KeyError, ValueError, FileNotFoundError):
+                            item.basis, item.has_references = ctx.request_input(
+                                spec.task_type,
+                                spec.resource_id,
+                                item.script_file,
+                                item.payload,
+                            )
+                    if (
+                        spec.advisory_provider_id is None or item.dedupe_extractor is _media_request_facts
+                    ) and spec.media_type != RENDER_MEDIA_TYPE:
+                        with suppress(Exception):
+                            item.effective_project = ctx.load_queued_task_project(
+                                task_type=spec.task_type,
+                                script_file=item.script_file,
+                                resource_id=spec.resource_id,
+                                payload=item.payload,
+                            )
+                        if spec.task_type == "reference_video":
+                            bucket = ctx.reference_video_hydrated_bucket(item.script_file, spec.resource_id)
+                            if bucket in ("i2v", "r2v"):
+                                item.hydrated_video_bucket = bucket
+
+        if any(item.prep_error is None for item in prepared):
+            await asyncio.to_thread(_prepare_project_inputs)
+
+        # 3. Derive execution models in ONE snapshotted ConfigResolver session with memoization.
+        needs_resolver = any(
+            item.prep_error is None
+            and item.spec.media_type != RENDER_MEDIA_TYPE
+            and (item.spec.advisory_provider_id is None or item.dedupe_extractor is _media_request_facts)
+            for item in prepared
+        )
+        from lib.config.resolver import ConfigResolver, ProviderModel
+
+        derived_cache: dict[tuple[Any, ...], tuple[ProviderModel, list[str | None] | None] | None] = {}
+        resolver_cm = (
+            ConfigResolver(self.session_factory).session(snapshot_settings=True)
+            if needs_resolver
+            else nullcontext(None)
+        )
+        async with resolver_cm as resolver:
+            for item in prepared:
+                if item.prep_error is not None:
+                    continue
+                spec = item.spec
+                provider_id = spec.advisory_provider_id
+                model: str | None = None
+                settings: list[str | None] | None = None
+                if provider_id is None or item.dedupe_extractor is _media_request_facts:
+                    if spec.media_type == RENDER_MEDIA_TYPE:
+                        derived: tuple[ProviderModel, list[str | None] | None] | None = (
+                            ProviderModel(RENDER_PROVIDER_ID, ""),
+                            None,
+                        )
+                    else:
+                        assert resolver is not None
+                        payload_key = _payload_model_cache_key(spec.task_type, spec.media_type, item.payload)
+                        img_bucket: str | None = None
+                        if (
+                            spec.media_type != "video"
+                            and spec.task_type not in ("video", "reference_video", "tts")
+                            and spec.media_type != "audio"
+                        ):
+                            img_bucket = (
+                                "i2i"
+                                if item.has_references
+                                or item.payload.get("generation_options", {}).get("reference_inputs")
+                                or spec.task_type in I2I_ONLY_TASK_TYPES
+                                else "t2i"
+                            )
+                        cache_key = (
+                            (
+                                spec.task_type,
+                                spec.media_type,
+                                _effective_project_cache_key(item.effective_project, spec.media_type),
+                                payload_key,
+                                item.hydrated_video_bucket if spec.task_type == "reference_video" else img_bucket,
+                            )
+                            if payload_key is not None
+                            else None
+                        )
+                        if cache_key is not None and cache_key in derived_cache:
+                            derived = derived_cache[cache_key]
+                        else:
+                            derived = await _derive_execution_model_with_resolver(
+                                resolver=resolver,
+                                project=item.effective_project,
+                                has_references=item.has_references,
+                                hydrated_video_bucket=item.hydrated_video_bucket,
+                                payload=item.payload,
+                                task_type=spec.task_type,
+                                media_type=spec.media_type,
+                            )
+                            if cache_key is not None:
+                                derived_cache[cache_key] = derived
+                    if derived is not None:
+                        execution_model, settings = derived
+                        provider_id = execution_model.provider_id
+                        model = execution_model.model_id
+
+                if item.dedupe_extractor is _media_request_facts:
+                    identity: Any = [provider_id, model, settings, item.basis]
+                    if provider_id and model and settings and spec.media_type in ("image", "video"):
+                        gen_spec = GenerationSpec(
+                            scope_kind="project",
+                            project_name=project_name,
+                            task_type=spec.task_type,
+                            media_type=spec.media_type,
+                            model=f"{provider_id}/{model}",
+                            resolution=settings[0],
+                            quality=settings[1],
+                            prompt=str(item.payload.get("prompt") or ""),
+                            count=item.count,
+                        )
+                        identity = gen_spec.request_identity(item.basis)
+                    item.payload = {**item.payload, "_request_identity": identity}
+
+                if spec.task_type == "grid" and spec.source == "webui" and origin_window_id:
+                    item.payload = {**item.payload, "_origin_window_id": origin_window_id}
+
+                extractor = item.dedupe_extractor
+                item_basis = item.basis
+                item_task_type = spec.task_type
+
+                def _make_facts(
+                    data: dict[str, Any] | None,
+                    *,
+                    _ext: DedupeFactExtractor = extractor,
+                    _basis: str | None = item_basis,
+                    _tt: str = item_task_type,
+                ) -> dict[str, Any]:
+                    facts = _ext(data)
+                    if _basis is not None:
+                        if _tt == "video":
+                            facts = without_video_execution_identity(facts)
+                            facts.pop("duration_seconds", None)
+                        if _tt in ("video", "storyboard", "tts"):
+                            facts.pop("prompt", None)
+                    return facts
+
+                requested_facts = _make_facts(item.payload)
+                item.dedupe_matches = lambda existing_payload, _fn=_make_facts, _req=requested_facts: (
+                    _fn(existing_payload) == _req
+                )
+                item.provider_id = spec.advisory_provider_id or provider_id
+
+        # 4. Execute in chunks for eligible items, with seamless single-task fallback for special guards/conflicts.
+        results: list[BatchEnqueueResultItem] = []
+        task_ids: dict[str, str] = {}
+        failed_resource_ids: set[str] = set()
+        enqueued_any = False
+        chunk_size = _batch_enqueue_chunk_size()
+
+        async def _run_single(item: _PreparedSpec) -> BatchEnqueueResultItem | None:
+            nonlocal enqueued_any
+            spec = item.spec
+            if spec.dependency_resource_id and spec.dependency_resource_id in failed_resource_ids:
+                failed_resource_ids.add(spec.resource_id)
+                return BatchEnqueueResultItem(
+                    index=item.index, dependency_failed_resource_id=spec.dependency_resource_id
+                )
+            if item.prep_error is not None:
+                failed_resource_ids.add(spec.resource_id)
+                return BatchEnqueueResultItem(index=item.index, error=item.prep_error)
+            dep_tid = task_ids.get(spec.dependency_resource_id) if spec.dependency_resource_id else None
+            try:
+                receipt = await self._enqueue_prepared_single(
+                    project_name=project_name,
+                    item=item,
+                    dependency_task_id=dep_tid,
+                    user_id=user_id,
+                    batch_id=batch_id,
+                )
+            except Exception as exc:
+                failed_resource_ids.add(spec.resource_id)
+                return BatchEnqueueResultItem(index=item.index, error=exc)
+            task_ids[spec.resource_id] = receipt["task_id"]
+            enqueued_any = True
+            return BatchEnqueueResultItem(index=item.index, receipt=receipt)
+
+        pos = 0
+        total = len(prepared)
+        while pos < total:
+            item = prepared[pos]
+            can_chunk = (
+                item.prep_error is None
+                and item.count == 1
+                and item.spec.commit_guard is None
+                and item.asset is None
+                and not item.is_render
+            )
+            if not can_chunk:
+                single_res = await _run_single(item)
+                assert single_res is not None
+                results.append(single_res)
+                pos += 1
+                if (
+                    single_res.error is not None
+                    and stop_on_failure
+                    and not isinstance(single_res.error, (ActiveTaskRequestConflict, AssetResourceBusy))
+                    and single_res.error.__class__.__name__ != "TargetNoLongerMissing"
+                ):
+                    results.extend(
+                        BatchEnqueueResultItem(index=pending.index, interrupted=True) for pending in prepared[pos:]
+                    )
+                    break
+                continue
+
+            chunk: list[_PreparedSpec] = []
+            seen_keys: set[tuple[str, str, str, str]] = set()
+            while pos < total and len(chunk) < chunk_size:
+                cand = prepared[pos]
+                if (
+                    cand.prep_error is not None
+                    or cand.count != 1
+                    or cand.spec.commit_guard is not None
+                    or cand.asset is not None
+                    or cand.is_render
+                ):
+                    break
+                dedupe_key = (
+                    cand.spec.task_type,
+                    cand.script_file or "",
+                    cand.resource_type or "",
+                    cand.spec.resource_id,
+                )
+                if dedupe_key in seen_keys:
+                    break
+                seen_keys.add(dedupe_key)
+                chunk.append(cand)
+                pos += 1
+
+            batch_items = [
+                BatchEnqueueItem(
+                    index=c.index,
+                    task_type=c.spec.task_type,
+                    media_type=c.spec.media_type,
+                    resource_id=c.spec.resource_id,
+                    payload=c.payload,
+                    script_file=c.script_file,
+                    resource_type=c.resource_type,
+                    source=c.spec.source,
+                    dependency_resource_id=c.spec.dependency_resource_id,
+                    dependency_task_id=task_ids.get(c.spec.dependency_resource_id)
+                    if c.spec.dependency_resource_id
+                    else None,
+                    dependency_group=c.spec.dependency_group,
+                    dependency_index=c.spec.dependency_index,
+                    provider_id=c.provider_id,
+                    unit_ids=c.unit_ids,
+                    dedupe_matches=c.dedupe_matches or (lambda _p: True),
+                )
+                for c in chunk
+            ]
+            lock_ids = [
+                c.spec.resource_id
+                for c in chunk
+                if c.script_file and c.spec.task_type in {"tts", "video", "reference_video", "storyboard", "image_edit"}
+            ]
+            lock_cm = (
+                generation_admission_locks(project_name=project_name, resource_ids=lock_ids)
+                if lock_ids
+                else nullcontext()
+            )
+            fallback_to_single = False
+            try:
+                async with lock_cm, self._task_repo() as repo:
+                    outcomes = await repo.enqueue_batch_chunk(
+                        project_name=project_name,
+                        user_id=user_id,
+                        batch_id=batch_id,
+                        items=batch_items,
+                        dependency_task_ids=task_ids,
+                        failed_resource_ids=failed_resource_ids,
+                        any_enqueued_before=enqueued_any,
+                        abort_on_first_candidate_conflict=default_count > 1,
+                    )
+            except ChunkIntegrityConflict:
+                fallback_to_single = True
+            except Exception as exc:
+                # Unexpected DB/lock failure on this chunk: report first item failed and interrupt rest if stop_on_failure.
+                first_item = chunk[0]
+                failed_resource_ids.add(first_item.spec.resource_id)
+                results.append(BatchEnqueueResultItem(index=first_item.index, error=exc))
+                if stop_on_failure:
+                    results.extend(
+                        BatchEnqueueResultItem(index=pending.index, interrupted=True) for pending in chunk[1:]
+                    )
+                    results.extend(
+                        BatchEnqueueResultItem(index=pending.index, interrupted=True) for pending in prepared[pos:]
+                    )
+                    break
+                for rest_item in chunk[1:]:
+                    single_res = await _run_single(rest_item)
+                    assert single_res is not None
+                    results.append(single_res)
+                continue
+
+            if fallback_to_single:
+                stopped = False
+                for idx_in_chunk, c in enumerate(chunk):
+                    single_res = await _run_single(c)
+                    assert single_res is not None
+                    results.append(single_res)
+                    if (
+                        single_res.error is not None
+                        and stop_on_failure
+                        and not isinstance(single_res.error, (ActiveTaskRequestConflict, AssetResourceBusy))
+                        and single_res.error.__class__.__name__ != "TargetNoLongerMissing"
+                    ):
+                        results.extend(
+                            BatchEnqueueResultItem(index=pending.index, interrupted=True)
+                            for pending in chunk[idx_in_chunk + 1 :]
+                        )
+                        results.extend(
+                            BatchEnqueueResultItem(index=pending.index, interrupted=True) for pending in prepared[pos:]
+                        )
+                        stopped = True
+                        break
+                if stopped:
+                    break
+                continue
+
+            any_newly_queued = False
+            by_index = {c.index: c for c in chunk}
+            for outcome in outcomes:
+                c = by_index[outcome.index]
+                if outcome.dependency_failed_resource_id is not None:
+                    failed_resource_ids.add(c.spec.resource_id)
+                    results.append(
+                        BatchEnqueueResultItem(
+                            index=c.index,
+                            dependency_failed_resource_id=outcome.dependency_failed_resource_id,
+                        )
+                    )
+                elif outcome.conflict_task_id is not None:
+                    if not enqueued_any and (
+                        default_count > 1
+                        or (c.spec.payload or {}).get("count", 1) > 1
+                        or (outcome.conflict_payload or {}).get("count", 1) > 1
+                    ):
+                        from lib.infra.api_errors import ConflictError
+
+                        raise ConflictError("generation_active_task_conflict", task_id=outcome.conflict_task_id)
+                    failed_resource_ids.add(c.spec.resource_id)
+                    results.append(
+                        BatchEnqueueResultItem(
+                            index=c.index,
+                            error=ActiveTaskRequestConflict(
+                                resource_id=c.spec.resource_id,
+                                existing_task_id=outcome.conflict_task_id,
+                            ),
+                        )
+                    )
+                else:
+                    assert outcome.receipt is not None
+                    receipt = outcome.receipt
+                    task_ids[c.spec.resource_id] = receipt["task_id"]
+                    enqueued_any = True
+                    if not receipt.get("deduped") and receipt.get("status") == "queued":
+                        any_newly_queued = True
+                    results.append(BatchEnqueueResultItem(index=c.index, receipt=receipt))
+
+            if any_newly_queued:
+                self._notify_enqueued()
+                logger.info("批次入队 chunk=%d project=%s", len(chunk), project_name)
+
+        return results
+
+    async def _enqueue_prepared_single(
+        self,
+        *,
+        project_name: str,
+        item: _PreparedSpec,
+        dependency_task_id: str | None,
+        user_id: str,
+        batch_id: str | None,
+    ) -> dict[str, Any]:
+        """Single-task enqueue using already-prepared payload/identity (preserves all special guards)."""
+        spec = item.spec
+        payload = item.payload
+        script_file = item.script_file
+        resource_type = item.resource_type
+        asset = item.asset
+        dedupe_matches = item.dedupe_matches or (lambda _p: True)
+
+        def _guard_deduped(existing_payload: dict[str, Any], existing_task_id: str) -> None:
+            if not dedupe_matches(existing_payload):
+                raise ActiveTaskRequestConflict(resource_id=spec.resource_id, existing_task_id=existing_task_id)
+
+        async def _guard_asset(session, new_task_id: str) -> None:
+            assert asset is not None
+            await require_asset_idle(
+                session,
+                project_name,
+                asset,
+                new_task_id=new_task_id,
+                batch_id=batch_id,
+                parent_task_id=dependency_task_id if spec.task_type in DERIVATIVE_TASK_TYPES else None,
+            )
+
+        pinned_task: str | None = None
+
+        async def _pin_render(session, new_task_id: str) -> None:
+            nonlocal pinned_task
+            if not await TaskRepository(session).try_lock_render_enqueue(new_task_id, after_flush=True):
+                raise RuntimeError("render enqueue lock unavailable")
+            await run_sync_transaction(self._render_reference, project_name, payload, new_task_id, action="pin")
+            pinned_task = new_task_id
+
+        guard = _guard_asset if asset is not None else None
+        if item.is_render:
+            guard = _pin_render
+
+        async def _enqueue() -> dict[str, Any]:
+            async with self._task_repo() as repo:
+                return await repo.enqueue(
+                    project_name=project_name,
+                    task_type=spec.task_type,
+                    media_type=spec.media_type,
+                    resource_id=spec.resource_id,
+                    payload=payload,
+                    script_file=script_file,
+                    resource_type=resource_type,
+                    source=spec.source,
+                    dependency_task_id=dependency_task_id,
+                    dependency_group=spec.dependency_group,
+                    dependency_index=spec.dependency_index,
+                    user_id=user_id,
+                    provider_id=item.provider_id,
+                    batch_id=batch_id,
+                    batch_unit_ids=item.unit_ids,
+                    commit_guard=spec.commit_guard,
+                    new_task_guard=guard,
+                    dedupe_guard=_guard_deduped,
+                    count=item.count,
+                )
+
+        async def _enqueue_render() -> dict[str, Any]:
+            try:
+                return await _enqueue()
+            except BaseException:
+                if pinned_task is not None:
+                    try:
+                        if await self.render_enqueue_absent(pinned_task):
+                            await run_sync_transaction(
+                                self._render_reference, project_name, payload, pinned_task, action="release"
+                            )
+                    except Exception:
+                        logger.warning("未能核对入队失败的渲染引用 task_id=%s", pinned_task, exc_info=True)
+                raise
+
+        if item.is_render:
+            result = await run_noninterruptible_async(_enqueue_render())
+        elif asset is not None:
+            async with asset_admission_locks(project_name, asset):
+                await asyncio.to_thread(asset.require_host, project_name, self._project_manager)
+                result = await _enqueue()
+        elif spec.commit_guard is not None and spec.task_type in {"video", "reference_video"} and script_file:
+            while True:
+                try:
+                    async with generation_admission_lock(project_name=project_name, resource_id=spec.resource_id):
+                        result = await _enqueue()
+                    break
+                except portalocker.AlreadyLocked:
+                    await asyncio.sleep(0.05)
+        elif spec.task_type in {"tts", "video", "reference_video", "storyboard", "image_edit"} and script_file:
+            async with generation_admission_lock(
+                project_name=project_name,
+                resource_id=spec.resource_id,
+            ):
+                if spec.task_type == "storyboard" or (spec.task_type == "image_edit" and resource_type == "storyboard"):
+                    editing = spec.task_type == "image_edit"
+                    other = await self.get_active_tasks_for_resources(
+                        project_name=project_name,
+                        user_id=user_id,
+                        script_file=script_file,
+                        resource_ids=[spec.resource_id],
+                        task_type="storyboard" if editing else "image_edit",
+                        resource_type=None if editing else "storyboard",
+                    )
+                    if other:
+                        raise ActiveTaskRequestConflict(
+                            resource_id=spec.resource_id, existing_task_id=other[0]["task_id"]
+                        )
+                result = await _enqueue()
+        else:
+            result = await _enqueue()
+
+        result.pop("_existing_payload", None)
+        if not result.get("deduped"):
+            if result["status"] == "queued":
+                self._notify_enqueued()
+            logger.info("任务入队 task_id=%s type=%s", result["task_id"], spec.task_type)
         else:
             logger.debug("任务去重 task_id=%s", result["task_id"])
         return result
