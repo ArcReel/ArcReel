@@ -242,6 +242,36 @@ def _attach_evaluations(
         )
         if record is not None:
             item["evaluation"]["version"] = result.get("version", 1)
+        if committed_views := result.get("committed_views"):
+            per_slot: dict[str, Any] = {}
+            for entry in committed_views:
+                if not isinstance(entry, dict):
+                    continue
+                slot = entry.get("slot")
+                v_kind = entry.get("resource_type")
+                v_id = entry.get("resource_id")
+                v_num = entry.get("version")
+                if not (
+                    isinstance(slot, str)
+                    and isinstance(v_kind, str)
+                    and isinstance(v_id, str)
+                    and isinstance(v_num, int)
+                ):
+                    continue
+                v_record = None
+                try:
+                    v_history = versions.get_versions(v_kind, v_id)
+                    v_row = next((v for v in v_history["versions"] if v["version"] == v_num), None)
+                    if v_row and v_row.get("evaluation"):
+                        v_record = MediaEvaluationRecord.model_validate(v_row["evaluation"])
+                except OSError, ValueError, LookupError, ApiError:
+                    logger.warning("Skipping unavailable view evaluation for %s/%s", task.get("task_id"), slot)
+                fields = evaluation_fields(v_record, task.get("eval_state"), None, summary=True)
+                if v_record is not None:
+                    fields["evaluation"]["version"] = v_num
+                per_slot[slot] = fields
+            if per_slot:
+                item["view_evaluations"] = per_slot
 
 
 @dataclass

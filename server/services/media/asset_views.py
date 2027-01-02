@@ -21,7 +21,7 @@ from lib.project.asset_types import ASSET_SPECS
 from lib.project.asset_views import AssetViewTarget
 from lib.project.project_manager import ProjectManager
 from lib.prompts.prompt_builders import build_asset_view_prompt, build_character_view_pack_prompt
-from lib.video_runtime.image_resolution import ImageRuntime
+from lib.video_runtime.image_resolution import ImageRuntime, image_output_resolution
 from server.services.admission.cost_estimation import BatchCostEstimate, estimate_image_batch_cost
 from server.services.media.batch_submission import GenerationToolValue, estimate_skip, submit_media_generation
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome
@@ -84,30 +84,42 @@ def plan_views(
     except (KeyError, ValueError) as exc:
         raise NotFoundError("asset_not_found", name=subject) from exc
     targets = requested_views(project, anchor, slots, overwrite, root)
+    effective_pack = pack and len(targets) > 1
     if not targets:
-        return ViewPlan(project, targets, "", pack, overwrite)
+        return ViewPlan(project, targets, "", effective_pack, overwrite)
     assembled = asset_view_input(project, target=targets[0], observation=project_input_observation(root))
     if assembled.refusal:
         raise BadRequestError("derivative_owner_sheet_missing", name=anchor.subject_id)
     prompt = (
         build_character_view_pack_prompt(anchor.subject_id, assembled.semantics.description)
-        if pack
+        if effective_pack
         else assembled.render(max_reference_images=None, model="").prompt
     )
-    return ViewPlan(project, targets, prompt, pack, overwrite)
+    return ViewPlan(project, targets, prompt, effective_pack, overwrite)
 
 
-async def quote_views(
-    plan: ViewPlan, resolver: ConfigResolver, sessions: AsyncSessionFactory
-) -> tuple[BatchCostEstimate, list[str]]:
+@dataclass(frozen=True)
+class ViewQuote:
+    price: BatchCostEstimate
+    prompts: list[str]
+    composite: bool
+    resolution: str | None
+
+    @property
+    def mode(self) -> Literal["grid_4k", "per_slot"]:
+        return "grid_4k" if self.composite else "per_slot"
+
+
+async def quote_views(plan: ViewPlan, resolver: ConfigResolver, sessions: AsyncSessionFactory) -> ViewQuote:
     try:
         snapshot = await ImageRuntime(resolver).read_bucket(plan.project, "i2i")
     except ValueError as exc:
         raise BadRequestError("image_edit_i2i_unavailable") from exc
     resolutions = snapshot.effective.get("resolutions", ())
     calls = view_calls(plan.targets, pack=plan.pack, resolutions=resolutions)
-    composite = plan.pack and "4K" in resolutions
+    composite = plan.pack and len(plan.targets) > 1 and "4K" in resolutions
     project = {**plan.project, "_target_image_resolution": "4K"} if composite else plan.project
+    resolution = "4K" if composite else image_output_resolution(plan.project, snapshot, asset=True)
     price = await estimate_image_batch_cost(
         project,
         ["i2i" for _ in calls],
@@ -117,7 +129,7 @@ async def quote_views(
         resolver=resolver,
         session_factory=sessions,
     )
-    return price, plan.prompts(composite)
+    return ViewQuote(price=price, prompts=plan.prompts(composite), composite=composite, resolution=resolution)
 
 
 async def generate_asset_views(
@@ -162,7 +174,8 @@ async def generate_asset_views(
             ):
                 skipped.append(estimate_skip(unit_id, "generating"))
                 continue
-            price, prompts = await quote_views(plan, services.capabilities, services.sessions)
+            quoted = await quote_views(plan, services.capabilities, services.sessions)
+            price, prompts = quoted.price, quoted.prompts
         except ApiError as exc:
             if exc.key == "project_not_found":
                 raise

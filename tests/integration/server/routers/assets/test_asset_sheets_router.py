@@ -425,11 +425,20 @@ async def test_gemini_view_quotes_use_one_4k_pack_or_one_2k_angle(sheet_client, 
     pack = await sheet_client.post(url, json={})
     assert pack.status_code == 200, pack.text
     assert pack.json()["calls"] == 1
+    assert pack.json()["mode"] == "grid_4k"
+    assert pack.json()["resolution"] == "4K"
     assert pack.json()["estimated_cost"] == {"USD": 0.151}
     assert "2×2" in pack.json()["prompts"][0]
     single = await sheet_client.post(url + "?slot=back", json={})
+    assert single.json()["mode"] == "per_slot"
+    assert single.json()["resolution"] == "2K"
     assert single.json()["estimated_cost"] == {"USD": 0.101}
     assert "背对镜头" in single.json()["prompts"][0]
+    single_via_slots = await sheet_client.post(url, json={"slots": ["back"], "overwrite_existing": True})
+    assert single_via_slots.json()["calls"] == 1
+    assert single_via_slots.json()["mode"] == "per_slot"
+    assert single_via_slots.json()["resolution"] == "2K"
+    assert single_via_slots.json()["estimated_cost"] == {"USD": 0.101}
 
 
 async def test_agent_view_status_quote_and_durable_deduped_receipt(sheet_client, sheet_projects, tmp_path):

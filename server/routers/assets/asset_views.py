@@ -81,9 +81,24 @@ async def preview_views(
 ):
     plan = await asyncio.to_thread(_plan, project_name, owner, derivative, request, slot)
     if not plan.targets:
-        return {"slots": [], "prompts": [], "calls": 0, "estimated_cost": None, "unpriced_count": 0}
-    price, prompts = await quote_views(plan, ConfigResolver(async_session_factory), async_session_factory)
-    return {"slots": plan.slots, "prompts": prompts, "calls": len(prompts), **price.to_payload()}
+        return {
+            "slots": [],
+            "prompts": [],
+            "calls": 0,
+            "mode": "per_slot",
+            "resolution": None,
+            "estimated_cost": None,
+            "unpriced_count": 0,
+        }
+    quoted = await quote_views(plan, ConfigResolver(async_session_factory), async_session_factory)
+    return {
+        "slots": plan.slots,
+        "prompts": quoted.prompts,
+        "calls": len(quoted.prompts),
+        "mode": quoted.mode,
+        "resolution": quoted.resolution,
+        **quoted.price.to_payload(),
+    }
 
 
 @router.post("/generate-pack")

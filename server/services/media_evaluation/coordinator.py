@@ -10,19 +10,25 @@ from weakref import WeakValueDictionary
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import aliased
 
+from lib.artifacts.version_manager import VersionManager
 from lib.db import async_session_factory
 from lib.db.base import utc_now
 from lib.db.engine import AsyncSessionFactory
 from lib.db.models.task import PENDING_EVALUATIONS, PENDING_PICKS, Task
 from lib.generation.generation_queue import BatchLifecycleEvent, add_batch_lifecycle_listener
 from lib.generation.task_terminal_events import TERMINAL_TASK_STATUSES
+from lib.infra.async_thread import run_sync_transaction
+from lib.project.project_manager import get_project_manager
 from lib.telemetry.client import telemetry
 from server.services.decision_service import DecisionService
 from server.services.media_evaluation.post_generation import (
     SavedMedia,
+    committed_view_entries,
+    evaluate_asset_views,
     evaluate_media,
     notify_evaluation,
     select_candidate,
+    snapshot_asset_view_pack,
 )
 
 logger = logging.getLogger(__name__)
@@ -206,6 +212,55 @@ class PostGenerationCoordinator:
             return "skipped"
         directory = await asyncio.to_thread(tempfile.TemporaryDirectory)
         try:
+            view_entries = committed_view_entries(task)
+            if len(view_entries) > 1 and task.project_name:
+                root = await asyncio.to_thread(get_project_manager().get_project_path, task.project_name)
+                async with project_file_permit(task.project_name):
+                    if not await self._active(task):
+                        return "skipped"
+                    snapshot = await snapshot_asset_view_pack(
+                        root, view_entries, Path(directory.name), target.capabilities
+                    )
+                if not snapshot.items:
+                    return "recorded"
+                records = await evaluate_asset_views(self.service, target, snapshot, task=task, mark_sending=sending)
+                if not records:
+                    return "skipped"
+                saved_any = False
+                async with project_file_permit(task.project_name):
+                    if not await self._active(task):
+                        return "skipped"
+                    vm = VersionManager(root)
+                    for entry, _ in snapshot.items:
+                        record = records.get(entry.slot)
+                        if record is None:
+                            continue
+                        if await run_sync_transaction(
+                            vm.put_evaluation_once, entry.resource_type, entry.resource_id, entry.version, record
+                        ):
+                            saved_any = True
+                            if telemetry.enabled:
+                                scores = (record.evidence or {}).get("scores", {})
+                                telemetry.media_evaluation(
+                                    phase="scored",
+                                    project_hash=telemetry.anon_ref(task.project_name),
+                                    target_hash=telemetry.anon_ref(entry.resource_id),
+                                    candidate_group_hash=telemetry.anon_ref(task.candidate_group_id),
+                                    resource_type=entry.resource_type,
+                                    purpose="asset_view",
+                                    input_mode=record.input_mode,
+                                    **telemetry.model_pair_properties(record.model),
+                                    score=record.score,
+                                    integrity_level=scores.get("integrity"),
+                                    fulfillment_level=scores.get("fulfillment"),
+                                    low_confidence=record.low_confidence,
+                                    speech_state=None,
+                                    references_attached=1 if snapshot.anchor is not None else 0,
+                                )
+                    if saved_any or await (await SavedMedia.resolve(task)).recorded():
+                        return "recorded"
+                return "skipped"
+
             video = task.media_type == "video"
             path = Path(str(directory.name)) / ("source.mp4" if video else "source.png")
             async with project_file_permit(task.project_name):

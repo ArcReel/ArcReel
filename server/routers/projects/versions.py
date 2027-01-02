@@ -15,7 +15,8 @@ from sqlalchemy import select
 from lib.db import async_session_factory
 from lib.db.models.task import PENDING_EVALUATIONS, Task
 from lib.project.asset_derivatives import DERIVATIVE_RESOURCE_TYPES, derivative_asset_type_for_resource
-from lib.project.asset_views import AssetViewTarget
+from lib.project.asset_types import DERIVATIVES_FIELD
+from lib.project.asset_views import VIEWS_FIELD, AssetViewTarget
 from server.services.admission.asset_sheet_batch import project_asset_sheet_units
 
 logger = logging.getLogger(__name__)
@@ -92,11 +93,21 @@ async def _pending(project_name: str) -> set[tuple[str, str, int]]:
         results = await session.scalars(
             select(Task.result_json).where(Task.project_name == project_name, Task.eval_state.in_(PENDING_EVALUATIONS))
         )
-        return {
-            (r["resource_type"], r["resource_id"], r["version"])
-            for r in results
-            if r and r.get("version") and r.get("resource_id") and r.get("resource_type")
-        }
+        pending: set[tuple[str, str, int]] = set()
+        for r in results:
+            if not r:
+                continue
+            if r.get("version") and r.get("resource_id") and r.get("resource_type"):
+                pending.add((r["resource_type"], r["resource_id"], r["version"]))
+            for entry in r.get("committed_views") or ():
+                if (
+                    isinstance(entry, dict)
+                    and entry.get("version")
+                    and entry.get("resource_id")
+                    and entry.get("resource_type")
+                ):
+                    pending.add((entry["resource_type"], entry["resource_id"], entry["version"]))
+        return pending
 
 
 async def _flags(project_name: str, keys: list[tuple[str, str]]) -> dict[str, list[dict[str, Any]]]:
@@ -121,10 +132,41 @@ async def shot_evaluations(project_name: str, episode: int) -> dict[str, list[di
     return await _flags(project_name, [(kind, unit.unit_id) for unit in script.units for kind in kinds])
 
 
+def _project_character_view_keys(project: dict[str, Any]) -> list[tuple[str, str]]:
+    keys: list[tuple[str, str]] = []
+    characters = project.get("characters")
+    if not isinstance(characters, dict):
+        return keys
+    for owner, entry in characters.items():
+        if not isinstance(entry, dict):
+            continue
+        for slot in entry.get(VIEWS_FIELD) or {}:
+            try:
+                target = AssetViewTarget("character", owner, None, slot)
+            except ValueError:
+                continue
+            keys.append((target.resource_type, target.resource_id))
+        derivatives = entry.get(DERIVATIVES_FIELD)
+        if not isinstance(derivatives, dict):
+            continue
+        for derivative, d_entry in derivatives.items():
+            if not isinstance(d_entry, dict):
+                continue
+            for slot in d_entry.get(VIEWS_FIELD) or {}:
+                try:
+                    target = AssetViewTarget("character", owner, derivative, slot)
+                except ValueError:
+                    continue
+                keys.append((target.resource_type, target.resource_id))
+    return keys
+
+
 @router.get("/projects/{project_name}/asset-evaluations")
 async def asset_evaluations(project_name: str) -> dict[str, list[dict[str, Any]]]:
     project = await asyncio.to_thread(get_project_manager().load_project, project_name)
-    return await _flags(project_name, [(unit.resource_type, unit.name) for unit in project_asset_sheet_units(project)])
+    keys = [(unit.resource_type, unit.name) for unit in project_asset_sheet_units(project)]
+    keys.extend(_project_character_view_keys(project))
+    return await _flags(project_name, keys)
 
 
 @router.get("/projects/{project_name}/versions/{resource_type}/{resource_id}")

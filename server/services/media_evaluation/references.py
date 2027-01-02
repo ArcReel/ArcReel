@@ -19,6 +19,7 @@ from lib.project.asset_derivatives import (
     derivative_resource_type,
 )
 from lib.project.asset_types import ASSET_SPECS
+from lib.project.asset_views import AssetViewTarget
 from lib.project.resource_paths import resource_relative_path
 from lib.prompts.reference_image_numbering import reference_image_label
 from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
@@ -143,3 +144,36 @@ def reference_images(
             if len(result) == limit:
                 break
     return tuple(result)
+
+
+def asset_view_anchor(
+    vm: VersionManager, resource_id: str, expected_sha256: str | None, *, size: int = 512
+) -> tuple[str, str, bytes] | None:
+    """Resolve the byte-verified primary front anchor image for a character view."""
+    if not expected_sha256:
+        return None
+    try:
+        target = AssetViewTarget.from_resource("character_views", resource_id)
+    except ValueError, KeyError:
+        return None
+    primary_kind, primary_id = target.primary_resource
+
+    def candidates() -> Iterator[str]:
+        yield resource_relative_path(primary_kind, primary_id)
+        for row in reversed(vm.get_versions(primary_kind, primary_id)["versions"]):
+            if row.get(VERSION_CONTENT_DIGEST) in (None, expected_sha256):
+                yield row["file"]
+
+    data = _thumbnail(vm.project_path, candidates(), expected_sha256, size)
+    if not data:
+        matched: list[str] = []
+        with vm.locked_rows() as rows:
+            for bucket, _, _, row in rows:
+                if row.get(VERSION_CONTENT_DIGEST) == expected_sha256 and vm.is_managed_snapshot_path(
+                    bucket, row.get("file")
+                ):
+                    matched.append(row["file"])
+        data = _thumbnail(vm.project_path, iter(matched), expected_sha256, size)
+    if not data:
+        return None
+    return ("anchor", f"primary front anchor ({target.subject_id})", data)

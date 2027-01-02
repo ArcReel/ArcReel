@@ -72,8 +72,8 @@ def view_commit_callback(
 def view_calls(
     targets: Sequence[AssetViewTarget], *, pack: bool, resolutions: Sequence[str]
 ) -> list[tuple[AssetViewTarget, ...]]:
-    if pack and "4K" in resolutions:
-        return [tuple(targets)] if targets else []
+    if pack and len(targets) > 1 and "4K" in resolutions:
+        return [tuple(targets)]
     return [(target,) for target in targets]
 
 
@@ -89,7 +89,11 @@ def requested_views(
     return targets
 
 
-def _split_commit(root: Path, commits: dict[AssetViewTarget, StagedImageCommit]) -> StagedImageCommit:
+def _split_commit(
+    root: Path,
+    commits: dict[AssetViewTarget, StagedImageCommit],
+    committed: list[dict[str, Any]],
+) -> StagedImageCommit:
     def commit(staged: Path, current: Path, metadata: Mapping[str, Any]) -> int:
         with Image.open(staged) as image:
             panels = split_grid_image(image, rows=2, cols=2, video_aspect_ratio="3:4")
@@ -99,8 +103,35 @@ def _split_commit(root: Path, commits: dict[AssetViewTarget, StagedImageCommit])
             for target, activate in commits.items():
                 path = Path(tmp) / f"{target.view_slot}.png"
                 panels[slots.index(target.view_slot) + 1].save(path)
-                versions.append(activate(path, safe_join(root, target.path), metadata))
+                version = activate(path, safe_join(root, target.path), metadata)
+                versions.append(version)
+                committed.append(
+                    {
+                        "slot": target.view_slot,
+                        "resource_type": target.resource_type,
+                        "resource_id": target.resource_id,
+                        "version": version,
+                    }
+                )
         return versions[0]
+
+    return commit
+
+
+def _record_single_commit(
+    target: AssetViewTarget, activate: StagedImageCommit, committed: list[dict[str, Any]]
+) -> StagedImageCommit:
+    def commit(staged: Path, current: Path, metadata: Mapping[str, Any]) -> int:
+        version = activate(staged, current, metadata)
+        committed.append(
+            {
+                "slot": target.view_slot,
+                "resource_type": target.resource_type,
+                "resource_id": target.resource_id,
+                "version": version,
+            }
+        )
+        return version
 
     return commit
 
@@ -149,11 +180,12 @@ async def execute_view_task(
     )
     lane = context.image
     ensure_dispatch_provider(claimed_provider_id, lane.provider_model.provider_id)
-    composite = pack and "4K" in lane.resolutions
+    composite = pack and len(inputs) > 1 and "4K" in lane.resolutions
     if composite:
         context = replace(context, image_lane=replace(lane, resolution="4K"))
 
-    results = {}
+    results: dict[str, Any] = {}
+    committed_views: list[dict[str, Any]] = []
 
     async def generate(group: tuple[AssetViewTarget, ...]) -> dict[str, Any]:
         first = group[0]
@@ -184,7 +216,9 @@ async def execute_view_task(
                     )
                     for target in group
                 }
-                return _split_commit(root, commits) if composite else commits[first]
+                if composite:
+                    return _split_commit(root, commits, committed_views)
+                return _record_single_commit(first, commits[first], committed_views)
 
             await check()
             return await run_formal_image_task(
@@ -208,5 +242,7 @@ async def execute_view_task(
             )
 
     for group in view_calls(list(inputs), pack=pack, resolutions=lane.resolutions):
-        results.update(await generate(group))
-    return {**results, "views": {v.view_slot: v.path for v in inputs}}
+        call_result = await generate(group)
+        if not results:
+            results = call_result
+    return {**results, "views": {v.view_slot: v.path for v in inputs}, "committed_views": committed_views}
