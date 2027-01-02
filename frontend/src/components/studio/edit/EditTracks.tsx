@@ -433,7 +433,7 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
         locate={(clip) => activate(clip, true)}
       />
       <div
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 可滚动的轨道区需能用键盘聚焦
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 可滚动的轨道区需能用键盘聚焦
         tabIndex={0}
         role="group"
         aria-label={t("edit_tracks_keys")}

@@ -244,7 +244,7 @@ function ReadyStage({ view, aspect }: { view: EditView; aspect: PreviewAspect })
   };
 
   return (
-    // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- 空格切换播放只是快捷键，播放按钮仍是主要入口
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- 空格切换播放只是快捷键，播放按钮仍是主要入口
     <div className="flex min-h-0 flex-1 flex-col gap-(--studio-gap) max-md:gap-1" onKeyDown={onKeyDown}>
       <div className="surface-island flex min-h-40 flex-1 flex-col overflow-hidden">
         <EditHeader />

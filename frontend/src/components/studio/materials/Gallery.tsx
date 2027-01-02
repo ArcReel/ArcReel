@@ -468,7 +468,7 @@ export function Gallery({
         aria-busy={fetching}
         role="region"
         aria-label={t("mat_materials")}
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 画廊独立滚动，需要键盘聚焦后翻页
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 画廊独立滚动，需要键盘聚焦后翻页
         tabIndex={0}
         className={cn("mat-gallery min-h-0 flex-1 overflow-y-auto px-5 pt-2 max-md:px-3", picker ? "pb-6" : "md:px-7")}
       >

@@ -63,7 +63,7 @@ export function FilePreview({ projectName, entry }: { projectName: string; entry
   if (state.status === "text") {
     return (
       <pre
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 只读长文本，须能用键盘聚焦后滚动
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 只读长文本，须能用键盘聚焦后滚动
         tabIndex={0}
         aria-label={label}
         className="focus-ring rounded-md border border-border bg-muted/40 p-3 font-mono text-xs whitespace-pre-wrap wrap-break-word"

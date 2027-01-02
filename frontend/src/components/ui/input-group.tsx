@@ -48,7 +48,7 @@ function InputGroupAddon({
 }: React.ComponentProps<"div"> & VariantProps<typeof inputGroupAddonVariants>) {
   return (
     // 点击附加区聚焦输入框只是指针便利；键盘用户直接 Tab 到输入框，附加区本身不需要键盘交互
-    // eslint-disable-next-line jsx-a11y/click-events-have-key-events -- 见上一行
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- 见上一行
     <div
       role="group"
       data-slot="input-group-addon"

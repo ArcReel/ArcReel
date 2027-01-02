@@ -67,7 +67,7 @@ export function AboutSettingsView() {
   }, [t, mountedRef]);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- mount 后异步拉取版本，回调内回写状态
+    // oxlint-disable-next-line react/set-state-in-effect -- mount 后异步拉取版本，回调内回写状态
     if (!desktop?.capabilities.appUpdater) void fetchVersion();
   }, [desktop, fetchVersion]);
 

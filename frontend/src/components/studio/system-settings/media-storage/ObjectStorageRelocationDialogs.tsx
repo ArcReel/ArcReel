@@ -143,7 +143,7 @@ export function RelocationDialog({
   }, []);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 弹层打开时拉取收敛影响评估，属于受控的初始化加载
+    // oxlint-disable-next-line react/set-state-in-effect -- 弹层打开时拉取收敛影响评估，属于受控的初始化加载
     void loadPlan();
     return () => planController.current?.abort();
   }, [loadPlan]);
@@ -470,7 +470,7 @@ export function ForceDisconnectDialog({
   }, [t]);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 未传清单时于弹层打开拉取无法拉回列表，属于受控的初始化加载
+    // oxlint-disable-next-line react/set-state-in-effect -- 未传清单时于弹层打开拉取无法拉回列表，属于受控的初始化加载
     if (initialItems == null || initialConnectionId == null) void fetchItems();
     return () => loadController.current?.abort();
   }, [initialItems, initialConnectionId, fetchItems]);

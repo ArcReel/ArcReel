@@ -56,7 +56,7 @@ export function AgentQueuedTray(props: AgentQueuedTrayProps) {
       <ul
         ref={listRef}
         aria-label={t("queued_messages_label")}
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 只读的滚动区域需要键盘聚焦才能滚动
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 只读的滚动区域需要键盘聚焦才能滚动
         tabIndex={0}
         className={cn(
           "surface-well relative flex flex-col gap-1 overflow-y-auto rounded-xl p-1 outline-none focus-visible:ring-3 focus-visible:ring-ring/50",

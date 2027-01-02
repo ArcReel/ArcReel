@@ -53,7 +53,7 @@ export function TruncatedText({ text, className, focusable = true }: TruncatedTe
         render={
           <span
             ref={ref}
-            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 截断时须能用键盘聚焦以显示全文；它没有可执行的动作，不渲染为 button
+            // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 截断时须能用键盘聚焦以显示全文；它没有可执行的动作，不渲染为 button
             tabIndex={truncated && focusable ? 0 : undefined}
             className={cn("block min-w-0 truncate", className)}
           />
