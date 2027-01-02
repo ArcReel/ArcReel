@@ -345,8 +345,6 @@ def resolve_artifact_episode(
     from lib.project.project_manager import ProjectManager, resolve_episode_script_binding
 
     episode = ProjectManager.resolve_episode_from_script(script, script_filename)
-    if episode < 1:
-        raise ValueError("script episode must be a positive integer")
     if (
         resolve_episode_script_binding(
             project,

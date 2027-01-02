@@ -478,3 +478,75 @@ def test_a_legacy_image_version_becomes_a_stable_content_version_once_referenced
     assert again == content_version
     assert vm.versions_file.read_bytes() == unchanged
     assert _record(vm, "characters", "Alice", v1)["content_version_id"] == content_version.id
+
+
+def test_failed_metadata_save_removes_only_the_uncommitted_snapshot(tmp_path):
+    vm, current, staged, selected = _stage_paid_video(tmp_path, "new")
+    snapshots = vm.versions_dir / "videos"
+    before = {p.name: p.read_bytes() for p in snapshots.iterdir()}
+    with pytest.raises(TypeError):
+        vm.add_version("videos", "E1S01", "bad metadata", staged, detail=object())
+    assert {p.name: p.read_bytes() for p in snapshots.iterdir()} == before
+    assert vm.get_current_version("videos", "E1S01") == selected
+    assert current.read_bytes() == b"selected-video"
+
+
+def test_paid_selection_sqlite_rollback_preserves_registration_failure(tmp_path):
+    import sqlite3
+
+    from lib.artifacts.formal_write import project_metadata_lock
+
+    VersionManager(tmp_path).enable_sqlite_history()
+    vm, current, staged, _ = _stage_paid_video(tmp_path, "new")
+    failure = ValueError("registration failed")
+
+    def reject_registration():
+        with vm.sqlite.connection() as db:
+            db.execute("""CREATE TRIGGER fail_rollback BEFORE UPDATE ON resource
+                BEGIN SELECT RAISE(ABORT, 'rollback denied'); END""")
+        raise failure
+
+    with (
+        project_metadata_lock(tmp_path),
+        pytest.raises(RuntimeError, match=r"paid version selection.*rollback was incomplete") as caught,
+    ):
+        vm.commit_staged_paid_version(
+            "videos",
+            "E1S01",
+            "new",
+            staged_file=staged,
+            current_file=current,
+            select_current=True,
+            on_select=reject_registration,
+        )
+    assert isinstance(caught.value.__cause__, sqlite3.IntegrityError)
+    assert caught.value.__cause__.__cause__ is failure
+    assert current.read_bytes() == b"selected-video"
+
+
+def test_failed_paid_selection_keeps_history_revision_and_unselected_result(tmp_path):
+    import sqlite3
+
+    from lib.artifacts.formal_write import project_metadata_lock
+
+    VersionManager(tmp_path).enable_sqlite_history()
+    vm, current, staged, selected = _stage_paid_video(tmp_path, "new")
+    paid_revision = None
+
+    def select():
+        nonlocal paid_revision
+        with vm.sqlite.connection() as db:
+            db.execute("""CREATE TRIGGER reject_selection BEFORE UPDATE ON resource
+                BEGIN SELECT RAISE(ABORT, 'selection denied'); END""")
+        paid_revision = vm.sqlite.revision()
+        return True
+
+    with project_metadata_lock(tmp_path), pytest.raises(sqlite3.IntegrityError, match="selection denied"):
+        vm.commit_staged_paid_version(
+            "videos", "E1S01", "new", staged_file=staged, current_file=current, select_current=select
+        )
+    assert vm.sqlite.revision() == paid_revision
+    assert current.read_bytes() == b"selected-video"
+    history = vm.get_versions("videos", "E1S01")
+    assert history["current_version"] == selected
+    assert (tmp_path / history["versions"][-1]["file"]).read_bytes() == b"new-paid-video"

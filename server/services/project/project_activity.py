@@ -25,8 +25,8 @@ from pathlib import Path
 from typing import Any
 
 from lib.agent.agent_memory_paths import project_memory_dir
-from lib.db.base import parse_iso_utc
 from lib.infra.project_write_journal import is_history_database_name
+from lib.infra.time_utils import parse_iso_utc
 from lib.project.project_activity import recorded_project_activity
 from lib.project.project_migrations.backups import is_kept_copy_name
 

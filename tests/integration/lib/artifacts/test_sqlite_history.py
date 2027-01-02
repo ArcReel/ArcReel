@@ -438,3 +438,33 @@ def test_failed_restore_removes_only_new_empty_directories(tmp_path, remote_conf
         assert not (existing / "refs/portraits").exists()
     else:
         assert not (existing / "refs").exists()
+
+
+@pytest.mark.parametrize("start_versioned", [True, False])
+def test_end_frame_ownership_transfer_rolls_back(tmp_path, start_versioned):
+    history = SQLiteHistory(tmp_path)
+    history.create({})
+    key = ("end_frames", "E01S01")
+    path = "end_frames/scene_E01S01.png"
+    record = {"version": 1, "file": "versions/end_frames/E01S01_v1.png"}
+    if start_versioned:
+        history.append_selected(key, record)
+    else:
+        history.put_media_locator(path, digest="a" * 64, extension=".png")
+    before = history.current_record(key), history.get_media_locator(path)
+
+    def transfer_and_abort():
+
+        if start_versioned:
+            batch = history.resources([key])
+            del batch[key[0]][key[1]]
+            history.save(batch)
+            history.put_media_locator(path, digest="b" * 64, extension=".png")
+        else:
+            history.delete_media_locator(path)
+            history.append_selected(key, record)
+        raise RuntimeError("abort")
+
+    with pytest.raises(RuntimeError, match="abort"), history.rollback_scope():
+        transfer_and_abort()
+    assert (history.current_record(key), history.get_media_locator(path)) == before

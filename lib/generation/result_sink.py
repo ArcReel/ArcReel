@@ -187,10 +187,11 @@ class MaterialSink:
                     )
                 )
         else:
+            root = await asyncio.to_thread(get_project_manager().resolve_live_project_path, task["project_name"])
+            if root is None:
+                return None
             try:
-                records = await asyncio.to_thread(
-                    lambda: read_index(get_project_manager().get_project_path(task["project_name"]))
-                )
+                records = await asyncio.to_thread(read_index, root)
             except FileNotFoundError:
                 return None
             item = next(

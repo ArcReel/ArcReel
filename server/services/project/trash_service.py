@@ -9,7 +9,7 @@ A remote history version whose local cache was cleared is fetched first, exactly
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -54,12 +54,15 @@ class RestoreTrashRecordRequest(BaseModel):
 async def _run(operation: str, write: bool, func: Callable[[], Any], *, project_name: str = "") -> ToolOutcome[Any]:
     """在线程里执行回收站操作；领域异常按默认语言转述，问题码沿用异常的 i18n key。"""
 
-    def guarded() -> Any:
-        with project_change_source("worker"):
-            return func()
+    return await _run_async(
+        operation, lambda: run_sync_transaction(func) if write else asyncio.to_thread(func), project_name=project_name
+    )
 
+
+async def _run_async(operation: str, func: Callable[[], Awaitable[Any]], *, project_name: str) -> ToolOutcome[Any]:
     try:
-        value = await (run_sync_transaction(guarded) if write else asyncio.to_thread(guarded))
+        with project_change_source("worker"):
+            value = await func()
     except ApiError as exc:
         return _problem(exc)
     except UnsupportedProjectSchemaError as exc:
@@ -116,24 +119,23 @@ async def delete_project_file(
 
     from lib.material.materials import delete_project_material, read_index
 
-    matched = next((m for m in await asyncio.to_thread(read_index, project_dir) if m.relative_path == path), None)
-    if matched is not None:
-        try:
-            record = await delete_project_material(
-                project_dir, matched.id, require_unreferenced=True, session_factory=services.sessions
-            )
-            return ToolOutcome(value={"record": record.to_dict()})
-        except ValueError, FileNotFoundError:
-            return _problem(NotFoundError("file_not_found", path=path))
-        except ApiError as exc:
-            return _problem(exc)
-    if path.startswith("materials/"):
-        return _problem(NotFoundError("file_not_found", path=path))
-    try:
+    async def delete_file() -> dict[str, Any]:
+        items = await asyncio.to_thread(read_index, project_dir)
+        matched = next((m for m in items if m.relative_path == path), None)
+        if matched is not None:
+            try:
+                record = await delete_project_material(
+                    project_dir, matched.id, require_unreferenced=True, session_factory=services.sessions
+                )
+            except (FileNotFoundError, NotADirectoryError) as exc:
+                raise NotFoundError("file_not_found", path=path) from exc
+            return {"record": record.to_dict()}
+        if path.startswith("materials/"):
+            raise NotFoundError("file_not_found", path=path)
         async with local_file(project_dir, path, deleting=True):
-            return await _run("delete_project_file", True, delete, project_name=scope.project_name)
-    except ApiError as exc:
-        return _problem(exc)
+            return await run_sync_transaction(delete)
+
+    return await _run_async("delete_project_file", delete_file, project_name=scope.project_name)
 
 
 async def list_trash_records(

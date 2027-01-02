@@ -1,6 +1,5 @@
 """资产设定图、分镜图与宫格图目标态规划。"""
 
-import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -273,25 +272,15 @@ class AssetAndGridPlannerMixin(PlannerBase):
         if snapshot_rel is None:
             return None
         artifact_source = self._pending_source(artifact_path)
-        artifact_obs = self.adapter.inspect_artifact_content(artifact_source)
-        if self.runtime is None and artifact_obs.blocker is None and not artifact_obs.present:
-            self.absent_paths.add(self.project_dir / artifact_obs.artifact_path)
+        artifact_obs = self._inspect_media_content(artifact_source)
         if artifact_obs.blocker is not None or not artifact_obs.present or artifact_obs.content_digest is None:
             return None
-        snapshot_obs = self.adapter.inspect_artifact_content(snapshot_rel)
-        if self.runtime is None and snapshot_obs.blocker is None and not snapshot_obs.present:
-            self.absent_paths.add(self.project_dir / snapshot_obs.artifact_path)
+        snapshot_obs = self._inspect_media_content(snapshot_rel)
         if snapshot_obs.blocker is not None or not snapshot_obs.present or snapshot_obs.content_digest is None:
             return None
         artifact = self.project_dir.joinpath(*Path(artifact_obs.artifact_path).parts)
         snapshot = self.project_dir.joinpath(*Path(snapshot_obs.artifact_path).parts)
-        if (
-            artifact_obs.file_stat is not None
-            and snapshot_obs.file_stat is not None
-            and os.path.samestat(artifact_obs.file_stat, snapshot_obs.file_stat)
-        ):
-            return None
-        if artifact_obs.file_stat is None and snapshot_obs.file_stat is None and same_present_file(artifact, snapshot):
+        if same_present_file(artifact_obs, snapshot_obs):
             return None
         artifact_digest = artifact_obs.content_digest
         snapshot_digest = snapshot_obs.content_digest
@@ -548,10 +537,11 @@ class AssetAndGridPlannerMixin(PlannerBase):
                 continue
             members = self._grid_visual_members(grid, episode)
             grid_references = self._grid_references(grid)
-            composite_path = self._safe_present_path(grid.grid_image_path)
-            if members is None or grid_references is None or composite_path is None:
+            composite = self._present_artifact(grid.grid_image_path)
+            if members is None or grid_references is None or composite is None:
                 continue
             references, gaps = grid_references
+            composite_path = self.project_dir / composite.artifact_path
             member_ratio = grid.video_aspect_ratio or self.project.get("aspect_ratio") or "9:16"
             if not isinstance(member_ratio, str):
                 continue
@@ -614,8 +604,8 @@ class AssetAndGridPlannerMixin(PlannerBase):
         references: list[VisualReference] = []
         gaps: list[InputGap] = []
         for raw in grid.reference_images or []:
-            path = self._safe_present_path(raw.path)
-            if path is None:
+            reference = self._present_artifact(raw.path)
+            if reference is None:
                 if not self._records_gaps:
                     return None
                 gaps.append(InputGap(SHEET_MISSING_CODE, raw.ref_type, raw.name))
@@ -623,7 +613,7 @@ class AssetAndGridPlannerMixin(PlannerBase):
             try:
                 references.append(
                     self._visual_reference(
-                        path=path,
+                        path=self.project_dir / reference.artifact_path,
                         role="asset_sheet",
                         logical_type=raw.ref_type,
                         logical_id=raw.name,

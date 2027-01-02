@@ -47,30 +47,16 @@ NON_RESUMABLE_VIDEO_PROVIDERS = frozenset({PROVIDER_GROK, PROVIDER_VIDU})
 def _cleanup_orphan_render_staging(project_name: str) -> None:
     """在工作线程里定位项目目录并清理中断渲染留下的临时文件。"""
 
-    cleanup_interrupted_render_staging(get_project_manager().get_project_path(project_name))
-
-
-async def _cleanup_free_image_staging(task: dict[str, Any]) -> None:
-    """清理自由图片任务的暂存目录（输出图与参考图副本）。"""
-    import shutil
-
-    from lib.script.reference_video.execution_checkpoint import free_staging_path
-
-    try:
-        stage = await asyncio.to_thread(free_staging_path, task)
-        await asyncio.to_thread(shutil.rmtree, stage, ignore_errors=True)
-    except Exception:
-        logger.warning("清理自由图片暂存目录失败 task_id=%s", task.get("task_id"), exc_info=True)
+    path = get_project_manager().resolve_live_project_path(project_name)
+    if path is not None:
+        cleanup_interrupted_render_staging(path)
 
 
 def _committed_video_result(task: dict[str, Any]) -> dict[str, Any] | None:
     if task.get("task_type") not in ("video", "reference_video") or task.get("resource_id") is None:
         return None
-    if is_deleted_project_name(task["project_name"]):
-        return None
-    try:
-        path = get_project_manager().get_project_path(task["project_name"])
-    except FileNotFoundError:
+    path = get_project_manager().resolve_live_project_path(task["project_name"])
+    if path is None:
         return None
     resource_type = "reference_videos" if task["task_type"] == "reference_video" else "videos"
     resource_id = str(task["resource_id"])
@@ -169,10 +155,7 @@ class RestartRecovery:
         if written is None:
             await fail_task_of_deleted_project(self._writes, task)
         elif written:
-            if task.get("task_type") == "free_image":
-                await _cleanup_free_image_staging(task)
-            else:
-                await cleanup_video_staging(task)
+            await cleanup_video_staging(task)
         else:
             self._request_rescan()
         return True
@@ -244,11 +227,10 @@ class RestartRecovery:
 
         pending_failures: list[tuple[str, str]] = []
         render_cleanup_projects: set[str] = set()
-        free_image_cleanups: list[dict[str, Any]] = []
         video_cleanups: list[dict[str, Any]] = []
 
         try:
-            running_ids: set[str] | None = None
+            running_rows: dict[str, dict[str, Any]] | None = None
             if can_batch_read:
                 try:
                     rows_by_id = await self._queue.get_tasks_by_id([task["task_id"] for task, _ in acquired])
@@ -256,16 +238,31 @@ class RestartRecovery:
                     logger.warning("孤儿自愈批量读取任务失败", exc_info=True)
                     self._request_rescan()
                     return
-                running_ids = {tid for tid, row in rows_by_id.items() if row["status"] == "running"}
+                running_rows = {tid: row for tid, row in rows_by_id.items() if row["status"] == "running"}
 
             for task, _lease in acquired:
                 task_id = task["task_id"]
-                still_running = (
-                    task_id in running_ids if running_ids is not None else await self._still_running(task_id)
-                )
-                if not still_running:
+                if running_rows is not None:
+                    fresh = running_rows.get(task_id)
+                    if fresh is None:
+                        continue
+                    task = fresh
+                elif not await self._still_running(task_id):
                     continue
                 try:
+                    project_name = task.get("project_name")
+                    if isinstance(project_name, str) and is_deleted_project_name(project_name):
+                        if await fail_task_of_deleted_project(self._writes, task):
+                            continue
+                        refreshed = await self._queue.get_task(task_id)
+                        if (
+                            refreshed is None
+                            or refreshed.get("status") != "running"
+                            or is_deleted_project_name(str(refreshed.get("project_name") or ""))
+                        ):
+                            self._request_rescan()
+                            continue
+                        task = refreshed
                     if await self._restore_committed(task):
                         continue
                     outcome = await self._classify_orphan_outcome(task)
@@ -284,9 +281,7 @@ class RestartRecovery:
                     pending_failures.append((task_id, failure_msg))
                     if cleanup_kind == "render" and task.get("project_name"):
                         render_cleanup_projects.add(str(task["project_name"]))
-                    elif cleanup_kind == "free_image":
-                        free_image_cleanups.append(task)
-                    elif cleanup_kind == "video":
+                    elif cleanup_kind in ("free_image", "video"):
                         video_cleanups.append(task)
 
             if render_cleanup_projects and not self._slots.occupied_providers(RENDER_MEDIA_TYPE):
@@ -306,8 +301,6 @@ class RestartRecovery:
                     for task_id, failure_msg in pending_failures:
                         await self._writes.failed(task_id, failure_msg)
 
-            for task in free_image_cleanups:
-                await _cleanup_free_image_staging(task)
             for task in video_cleanups:
                 await cleanup_video_staging(task)
         finally:

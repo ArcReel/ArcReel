@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -196,3 +197,15 @@ def test_projects_list_huge_account_100_projects_and_304(tmp_path, monkeypatch):
         r2 = client.get("/api/v1/projects", headers={"If-None-Match": etag})
         assert r2.status_code == 304
         assert r2.content == b""
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="requires tzset")
+def test_naive_metadata_is_utc_even_on_non_utc_host(tmp_path, monkeypatch):
+    try:
+        with monkeypatch.context() as patch:
+            patch.setenv("TZ", "UTC-8")
+            time.tzset()
+            project = {"metadata": {"updated_at": "2026-01-02T12:00:00"}}
+            assert project_last_activity_at(tmp_path, project, ()) == datetime(2026, 1, 2, 12, tzinfo=UTC)
+    finally:
+        time.tzset()

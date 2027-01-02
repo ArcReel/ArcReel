@@ -16,7 +16,7 @@ from arcreel_market_core.video_backend_contract import (
     DraftExpirySource,
     ProviderDraftOutput,
 )
-from lib.db.base import parse_iso_utc as parse_iso_utc
+from lib.infra.time_utils import parse_iso_utc as parse_iso_utc
 
 if TYPE_CHECKING:
     from lib.artifacts.version_manager import VersionManager

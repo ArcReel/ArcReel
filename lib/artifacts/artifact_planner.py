@@ -1,6 +1,5 @@
 """从项目规范状态投影产物目标态的门面。"""
 
-import json
 from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any
@@ -11,7 +10,6 @@ from lib.artifacts.artifact_manifest import (
     ArtifactManifestEntry,
     ArtifactManifestError,
 )
-from lib.artifacts.input_gap import GAP_TOLERANT_BASIS_SCHEMA_VERSION
 from lib.artifacts.planner_context import (
     ACTIVATION_SCHEMA_VERSIONS,
     ARTIFACT_MANIFEST_SCHEMA_VERSION,
@@ -164,9 +162,7 @@ def plan_artifact_target_state_by_gap_rule(
     可以补录的产物，见 :func:`gap_backfill_entries`。
     """
 
-    schema_version = GAP_TOLERANT_BASIS_SCHEMA_VERSION - (0 if record_gaps else 1)
-    project_bytes = json.dumps({**project, "schema_version": schema_version}, ensure_ascii=False).encode("utf-8")
-    return TargetStatePlanner(project_dir, project_bytes=project_bytes).plan()
+    return TargetStatePlanner(project_dir, parsed_project=dict(project), record_gaps=record_gaps).plan()
 
 
 def gap_backfill_entries(

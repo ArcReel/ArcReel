@@ -629,3 +629,83 @@ async def test_wait_dispatchers_returns_when_tracked_task_finished_before_callba
     worker._recovery._track(done_task)
     await worker._recovery.wait_dispatchers()
     assert not worker._recovery._dispatchers
+
+
+@pytest.mark.parametrize(("kind", "media"), [("free_image", "image"), ("free_video", "video"), ("video", "video")])
+async def test_retired_project_orphans_reach_terminal_state(bound_db_factory, staged_project, kind, media):
+    from lib.db.repositories.project_records import retire_project_records
+    from lib.generation.result_sink import MaterialSink
+    from lib.infra.data_root_layout import DataRootLayout
+    from lib.project import deleted_projects
+
+    await seed_running_task(bound_db_factory, "orphan", task_type=kind, media_type=media)
+    async with bound_db_factory() as session:
+        tombstone, _ = await retire_project_records(session, "demo")
+        await session.commit()
+    stage = ".arcreel/video_staging/orphan" if kind.startswith("free_") else ".arcreel/tasks/orphan/provider_media"
+    (staged_project / stage).mkdir(parents=True)
+    retired = deleted_projects.move_in(DataRootLayout(staged_project.parents[1]), staged_project, tombstone)
+    (staged_project / stage).mkdir(parents=True)
+    queue = db_queue(bound_db_factory)
+    worker = GenerationWorker(
+        queue=queue, executor=stub_executors.execute, resume_executor=stub_executors.execute_resume
+    )
+    await worker._recovery.handle_orphans()
+    row = await queue.get_task("orphan")
+    assert (row["status"], row["error_message"]) == ("failed", "[project_deleted_during_task]")
+    assert await queue.list_orphan_tasks_on_start() == []
+    assert not (retired / stage).exists()
+    assert (staged_project / stage).is_dir()
+    if kind.startswith("free_"):
+        assert await MaterialSink.committed(row) is None
+
+
+async def test_restored_project_orphan_between_scan_and_fail_succeeds_from_committed_material(
+    bound_db_factory, staged_project, tmp_path, monkeypatch
+):
+    from PIL import Image
+
+    from lib.db.repositories.project_records import restore_project_records, retire_project_records
+    from lib.material.materials import create_project_material_from_file
+    from lib.project.project_manager import ProjectManager
+
+    pm = ProjectManager(staged_project.parents[1])
+    monkeypatch.setattr("lib.project.project_manager.get_project_manager", lambda: pm)
+
+    await seed_running_task(bound_db_factory, "orphan-restored", task_type="free_image", media_type="image")
+    src = tmp_path / "shot.png"
+    Image.new("RGB", (4, 4), color=(10, 20, 30)).save(src)
+    created = await create_project_material_from_file(
+        staged_project,
+        src,
+        source_kind="generated",
+        generation_params={"task_id": "orphan-restored"},
+    )
+
+    async with bound_db_factory() as session:
+        tombstone, _ = await retire_project_records(session, "demo")
+        await session.commit()
+
+    queue = db_queue(bound_db_factory)
+    orig_mark_failed = queue.mark_task_failed
+    restored = False
+
+    async def restore_before_fail(task_id: str, error_message: str, *, expected_project_name: str | None = None) -> int:
+        nonlocal restored
+        if not restored:
+            restored = True
+            async with bound_db_factory() as session:
+                await restore_project_records(session, tombstone, "demo")
+                await session.commit()
+        return await orig_mark_failed(task_id, error_message, expected_project_name=expected_project_name)
+
+    monkeypatch.setattr(queue, "mark_task_failed", restore_before_fail)
+    worker = GenerationWorker(
+        queue=queue, executor=stub_executors.execute, resume_executor=stub_executors.execute_resume
+    )
+    await worker._recovery.handle_orphans()
+    row = await queue.get_task("orphan-restored")
+    assert row is not None
+    assert row["project_name"] == "demo"
+    assert row["status"] == "succeeded"
+    assert row["result"]["material_id"] == created.id

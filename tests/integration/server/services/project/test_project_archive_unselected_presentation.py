@@ -234,3 +234,27 @@ async def test_uploaded_presentation_claims_round_trip_with_their_selected_snaps
         entries = ProjectArtifactManifestAdapter(project_path).snapshot_entries()
         for key in (_SUBTITLE, _PRESENTATION):
             assert (key in entries) == (scope == "full" or not switch_to_generated), (scope, key)
+
+
+def test_evicted_media_still_proves_narrated_presentation(materialized_project):
+    from lib.artifacts.artifact_planner import TargetStatePlanner
+    from lib.material.storage import ObjectLocator
+    from lib.project.resource_paths import resource_relative_path
+
+    _, root, _ = materialized_project
+    store = VersionManager(root).sqlite
+    before = TargetStatePlanner(root).plan().entries
+    assert _PRESENTATION in before
+    for kind in ("videos", "audio"):
+        batch = store.resources([(kind, "E1S01")])
+        resource = batch[kind]["E1S01"]
+        record = next(r for r in resource["versions"] if r["version"] == resource["current_version"])
+        record["storage"] = ObjectLocator(1, "bucket", kind).to_record()
+        store.save(batch)
+        (root / record["file"]).unlink()
+        (root / resource_relative_path(kind, "E1S01")).unlink()
+
+    after = TargetStatePlanner(root).plan().entries
+    assert after[_PRESENTATION] == before[_PRESENTATION]
+    assert after[_SUBTITLE] == before[_SUBTITLE]
+    assert _PRESENTATION_PATH in {p for _, p, *_ in TargetStatePlanner(root).proven_narrated_presentations()}

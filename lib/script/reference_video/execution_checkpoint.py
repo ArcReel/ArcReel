@@ -1166,16 +1166,23 @@ class FreeVideoSubmissionCheckpoint(BaseModel):
         return cp
 
 
+def project_free_staging_path(project_path: Path, task_id: str) -> Path:
+    _require_task_id(task_id)
+    root = project_path.resolve()
+    path = safe_join(root, ".arcreel", "video_staging", task_id)
+    if path != root / ".arcreel" / "video_staging" / task_id:
+        raise ValueError("free staging cannot traverse a symlink or junction")
+    return path
+
+
 def free_staging_path(task: dict[str, Any]) -> Path:
     from lib.project.project_manager import get_project_manager
 
-    _require_task_id(task["task_id"])
     manager = get_project_manager()
     if task["scope_kind"] == "global":
-        root = manager.data_root / "runtime" / "global-video-staging"
-    else:
-        root = manager.get_project_path(task["project_name"]) / ".arcreel" / "video_staging"
-    return safe_join(root, task["task_id"])
+        _require_task_id(task["task_id"])
+        return safe_join(manager.data_root / "runtime" / "global-video-staging", task["task_id"])
+    return project_free_staging_path(manager.get_project_path(task["project_name"]), task["task_id"])
 
 
 FormalVideoSubmissionCheckpoint = ReferenceSubmissionCheckpoint | StoryboardSubmissionCheckpoint
@@ -1551,6 +1558,7 @@ __all__ = [
     "draft_upgrade_checkpoint_version_metadata",
     "free_staging_path",
     "load_task_video_checkpoint",
+    "project_free_staging_path",
     "stage_provider_media",
     "stage_provider_media_for_task",
     "staged_frozen_images",

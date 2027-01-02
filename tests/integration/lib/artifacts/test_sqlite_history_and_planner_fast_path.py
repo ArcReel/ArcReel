@@ -373,7 +373,7 @@ def _import_project(tmp_path: Path, png: bytes, *, include_bob: bool = False) ->
                         "scene_id": "E1S01",
                         "duration_seconds": 3,
                         "image_prompt": "Alice stands here",
-                        "characters_in_scene": ["Alice"],
+                        "characters_in_scene": ["Alice", "Bob"] if include_bob else ["Alice"],
                         "generated_assets": {"storyboard_image": sb_rel},
                     }
                 ],
@@ -704,7 +704,7 @@ def test_ensure_imported_selective_gap_backfill_and_mid_import_toctou_rejection(
     ensure_imported_artifact_target_state(proj, preserved_manifest=partial)
     restored = ProjectArtifactManifestAdapter(proj).snapshot_entries()
     assert ep_key in restored
-    assert sb_key in restored
+    assert restored[sb_key].basis_digest == plan.entries[sb_key].basis_digest
     assert bob_key not in restored
 
     # Mid-import TOCTOU: if absent characters/Alice.png appears after planning, fast-path import MUST reject
@@ -724,3 +724,52 @@ def test_ensure_imported_selective_gap_backfill_and_mid_import_toctou_rejection(
     with pytest.raises(RuntimeError, match="appeared after preflight"):
         ensure_imported_artifact_target_state(proj, preserved_manifest=full)
     assert not (proj / MANIFEST_FILENAME).exists()
+
+
+def test_ensure_imported_gap_backfill_ignores_unclaimed_non_completed_grid(tmp_path: Path) -> None:
+    from lib.artifacts.artifact_activation import _plan_preserved_artifact_target_state
+    from lib.artifacts.artifact_planner import plan_artifact_target_state
+    from lib.script.grid.grid_manager import GridManager
+    from lib.script.grid.models import GridGeneration
+
+    png = b"\x89PNG\r\n\x1a\n" + b"G" * 64
+    proj, _ = _import_project(tmp_path, png, include_bob=True)
+    grid_id = "grid_deadbeef0001"
+    grid_rel = resource_relative_path("grids", grid_id)
+    (proj / grid_rel).parent.mkdir(parents=True, exist_ok=True)
+    (proj / grid_rel).write_bytes(png)
+    GridManager(proj).save(
+        GridGeneration(
+            id=grid_id,
+            episode=1,
+            script_file="scripts/episode_1.json",
+            rows=1,
+            cols=1,
+            cell_count=1,
+            scene_ids=["E1S01"],
+            frame_chain=[],
+            provider="test",
+            model="test-model",
+            grid_size="1x1",
+            status="failed",
+            grid_image_path=grid_rel,
+            prompt="grid prompt",
+            created_at="2026-01-01T00:00:00Z",
+        )
+    )
+
+    plan = plan_artifact_target_state(proj)
+    preserved_plan = _plan_preserved_artifact_target_state(proj)
+    ep_key = ArtifactKey.episode_script(1)
+    sb_key = ArtifactKey.episode_storyboard(1, "E1S01")
+    grid_key = ArtifactKey.episode_grid(1, grid_id)
+    assert grid_key not in plan.entries
+    assert grid_key in preserved_plan.entries
+    assert sb_key in plan.entries
+
+    partial = snapshot_preserved_artifact_manifest(proj, {ep_key: plan.entries[ep_key]}, ships_unselected_versions=True)
+    ensure_imported_artifact_target_state(proj, preserved_manifest=partial)
+    restored = ProjectArtifactManifestAdapter(proj).snapshot_entries()
+    assert ep_key in restored
+    assert restored[sb_key].basis_digest == plan.entries[sb_key].basis_digest
+    assert grid_key not in restored

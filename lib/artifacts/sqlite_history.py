@@ -460,14 +460,20 @@ class SQLiteHistory:
         with self.connection() as db:
             self._journal_changes(db)
             db.execute("UPDATE history_state SET revision=randomblob(16)")
-            for key, before in frame.resources.items():
-                current = self._fetch_resource(db, key)
-                if current != before:
-                    self._update(db, key, current, before)
-            for path, before in frame.media_locators.items():
-                current = self._fetch_media_locator(db, path)
-                if current != before:
-                    self._write_media_locator_row(db, path, before)
+            # 同一路径可能在两个表间转移，先释放新占用，再恢复原归属。
+            for deleting in (True, False):
+                for key, before in frame.resources.items():
+                    if (before is None) != deleting:
+                        continue
+                    current = self._fetch_resource(db, key)
+                    if current != before:
+                        self._update(db, key, current, before)
+                for path, before in frame.media_locators.items():
+                    if (before is None) != deleting:
+                        continue
+                    current = self._fetch_media_locator(db, path)
+                    if current != before:
+                        self._write_media_locator_row(db, path, before)
 
     @staticmethod
     def _fetch_media_locator(

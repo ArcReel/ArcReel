@@ -1,7 +1,6 @@
 """类型化媒体、语音呈现、成片、BGM 与剪映草稿目标态规划。"""
 
 import json
-import os
 from collections.abc import Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -31,6 +30,7 @@ from lib.artifacts.planner_context import (
     PersistedPresentationProof,
     inspect_registered_media,
     normalize_script_binding,
+    same_present_file,
     selected_media_record,
 )
 from lib.artifacts.version_manager import VersionManager, selected_manual_upload_snapshot
@@ -40,7 +40,7 @@ from lib.artifacts.visual_artifact_provenance import (
 )
 from lib.bgm.library import bgm_basis, bgm_key, read_bgm_library
 from lib.edit_timeline.materials import project_sources
-from lib.infra.content_digest import prefixed_sha256_file, unprefixed
+from lib.infra.content_digest import prefixed
 from lib.jianying_draft.basis import (
     DraftNarration,
     DraftUnitBasis,
@@ -239,6 +239,7 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
                     resource_type=resource_type,
                     resource_id=resource_id,
                     version_metadata=record,
+                    record_gaps=self._records_gaps,
                 )
         except KeyError, OSError, TypeError, ValueError:
             current_basis = None
@@ -253,28 +254,20 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
     def _prove_media_snapshot(self, key: ArtifactKey, artifact_path: str, snapshot_rel: str) -> str | None:
         """激活与登记前的证明：正式文件与选中版本快照字节一致时返回其内容指纹；不成立时记账并返回 ``None``。"""
 
-        observation = self.adapter.inspect_artifact_content(artifact_path)
+        observation = self._inspect_media_content(artifact_path)
         if observation.blocker is not None:
             self._skip_blocked(key, artifact_path, observation.blocker)
             return None
-        if self.runtime is None and not observation.present:
-            self.absent_paths.add(self.project_dir / observation.artifact_path)
-        snapshot_observation = self.adapter.inspect_artifact_content(snapshot_rel)
+        snapshot_observation = self._inspect_media_content(snapshot_rel)
         if snapshot_observation.blocker is not None and snapshot_observation.blocker.code == "artifact_unreadable":
             self._skip(key, artifact_path, "selected version snapshot cannot be read", category="unreadable")
             return None
-        if self.runtime is None and snapshot_observation.blocker is None and not snapshot_observation.present:
-            self.absent_paths.add(self.project_dir / snapshot_observation.artifact_path)
         if not observation.present or snapshot_observation.blocker is not None or not snapshot_observation.present:
             self._skip(key, artifact_path, "current media file or its version snapshot is missing")
             return None
         artifact = self.project_dir.joinpath(*Path(observation.artifact_path).parts)
         snapshot = self.project_dir.joinpath(*Path(snapshot_observation.artifact_path).parts)
-        if (
-            observation.file_stat is not None
-            and snapshot_observation.file_stat is not None
-            and os.path.samestat(observation.file_stat, snapshot_observation.file_stat)
-        ):
+        if same_present_file(observation, snapshot_observation):
             self._skip(key, artifact_path, "current media file is the version snapshot itself")
             return None
         artifact_digest = observation.content_digest
@@ -475,7 +468,7 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
         from lib.edit_timeline.store import document_relpath, read_timeline_document
 
         relative = document_relpath(episode, timeline_id)
-        if self._safe_present_path(relative) is None:
+        if self._present_artifact(relative) is None:
             return None
         return read_timeline_document(
             self.project_dir,
@@ -843,20 +836,26 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
             or raw.get("artifact_path") != snapshot_path
         ):
             return None
-        snapshot = self._safe_present_path(cast(str, snapshot_path))
-        artifact = self._safe_present_path(canonical) if not unselected else None
-        if snapshot is None or (not unselected and artifact is None):
+        snapshot = self._inspect_media_content(cast(str, snapshot_path))
+        if snapshot.blocker is not None or not snapshot.present or snapshot.content_digest is None:
             return None
-        try:
-            content_digest = prefixed_sha256_file(snapshot)
-            if artifact is not None and (
-                snapshot.samefile(artifact) or prefixed_sha256_file(artifact) != content_digest
+        if not unselected:
+            artifact = self._inspect_media_content(canonical)
+            if (
+                artifact.blocker is not None
+                or not artifact.present
+                or same_present_file(artifact, snapshot)
+                or artifact.content_digest != snapshot.content_digest
             ):
                 return None
+            self._remember_dependency_digest(self.project_dir / canonical, snapshot.content_digest)
+        self._remember_dependency_digest(self.project_dir / snapshot.artifact_path, snapshot.content_digest)
+        content_digest = prefixed(snapshot.content_digest)
+        try:
             embedded_basis = ArtifactBasisDescriptor.from_dict(raw.get("basis"))
             if is_uploaded_video_version(resource_type, record):
                 expected_basis = ArtifactBasisDescriptor.from_basis(
-                    uploaded_video_version_basis(record, snapshot_digest=unprefixed(content_digest))
+                    uploaded_video_version_basis(record, snapshot_digest=snapshot.content_digest)
                 )
             else:
                 target = parse_typed_media_version_target(resource_type, record)
@@ -938,9 +937,10 @@ class MediaAndPresentationPlannerMixin(AssetAndGridPlannerMixin):
         return preparation
 
     def _read_optional_json_artifact(self, relative_path: str) -> Mapping[str, Any] | None:
-        path = self._safe_present_path(relative_path)
-        if path is None:
+        observation = self._present_artifact(relative_path)
+        if observation is None or observation.file_stat is None:
             return None
+        path = self.project_dir / observation.artifact_path
         try:
             raw = path.read_bytes()
             if self.runtime is None and self.dependencies.setdefault(path, raw) != raw:

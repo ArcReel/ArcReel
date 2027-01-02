@@ -162,6 +162,7 @@ class RuntimePlanningContext:
     asset_aliases: dict[int, dict[str, str]] = field(default_factory=dict)
     episode_selected: dict[tuple[str, str], dict[str, Any] | None] = field(default_factory=dict)
     digest_cache: dict[Path, str] = field(default_factory=dict)
+    record_gaps: bool | None = None
 
     def episode_bindings(self, project: Mapping[str, Any]) -> Mapping[int, EpisodeBinding]:
         if self.bindings is None:
@@ -378,13 +379,13 @@ class SharedVersionMetadata:
         return parsed
 
 
-def same_present_file(first: Path, second: Path) -> bool:
-    """两个在场路径是否同一个文件。缓存已清理的远端工作文件不在本地，不会与另一路径是同一文件。"""
-
-    try:
-        return first.samefile(second)
-    except FileNotFoundError:
-        return False
+def same_present_file(first: ArtifactObservation, second: ArtifactObservation) -> bool:
+    """远端缓存已清理时没有本地文件身份，不能按同一文件判定。"""
+    return (
+        first.file_stat is not None
+        and second.file_stat is not None
+        and os.path.samestat(first.file_stat, second.file_stat)
+    )
 
 
 def refusal_reason(refused: InputRefused) -> str:
@@ -403,6 +404,7 @@ class PlannerBase:
         *,
         episode_scope: int | None = None,
         project_bytes: bytes | None = None,
+        record_gaps: bool | None = None,
         allow_stale_formal_targets: bool = False,
         pending_renames: Mapping[str, str] | None = None,
         pending_entries: Mapping[ArtifactKey, ArtifactManifestEntry | None] | None = None,
@@ -462,7 +464,9 @@ class PlannerBase:
         self._activation_mode = False
         self._planned: set[str] = set()
         self._resolved_keys: set[ArtifactKey] = set()
-        self._records_gaps = project_basis_records_gaps(self.project)
+        if record_gaps is None and runtime is not None:
+            record_gaps = runtime.record_gaps
+        self._records_gaps = project_basis_records_gaps(self.project) if record_gaps is None else record_gaps
         self._unreadable_grid_ids: set[str] = set()
         self._grid_members: dict[
             tuple[int, str | None], dict[tuple[str, int, str], tuple[ArtifactKey, ArtifactBasis]]
@@ -689,11 +693,15 @@ class PlannerBase:
         if previous != digest:
             raise RuntimeError(f"artifact activation dependency changed during preflight: {path}")
 
-    def _safe_present_path(self, relative_path: str) -> Path | None:
+    def _present_artifact(self, relative_path: str) -> ArtifactObservation | None:
         observation = self.observe(relative_path)
-        if observation.blocker is not None or not observation.present:
-            return None
-        return self.project_dir.joinpath(*Path(observation.artifact_path).parts)
+        return observation if observation.blocker is None and observation.present else None
+
+    def _inspect_media_content(self, relative_path: str) -> ArtifactObservation:
+        observation = self.adapter.inspect_artifact_content(relative_path)
+        if self.runtime is None and observation.blocker is None and not observation.present:
+            self.absent_paths.add(self.project_dir / observation.artifact_path)
+        return observation
 
     def observe(self, relative_path: str) -> ArtifactObservation:
         """Inspect a formal path, through the owning resolver's request-scoped inspections when there is one."""

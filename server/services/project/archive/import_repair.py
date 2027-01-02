@@ -87,6 +87,7 @@ from server.services.project.archive.models import (
     resolve_existing_asset,
 )
 from server.services.project.project_retirement import RetireProject
+from server.services.project.style_reference import PUBLIC_ROOT_MEDIA_STEM, is_style_reference_path
 
 logger = logging.getLogger("server.services.project.project_archive")
 
@@ -127,7 +128,7 @@ class ProjectArchiveImportRepairer:
         return any(part.startswith(".") or part == "__MACOSX" for part in path.parts)
 
     def _materialize_current_file(self, source_path: Path, target_path: Path) -> bool:
-        if not source_path.exists() or source_path.resolve() == target_path.resolve():
+        if not source_path.is_file() or target_path.is_dir() or source_path.resolve() == target_path.resolve():
             return False
         target_path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source_path, target_path)
@@ -233,7 +234,14 @@ class ProjectArchiveImportRepairer:
         versions_payload = history if history.is_enabled() else self._load_versions_payload(project_dir)
         project_changed = False
 
-        style_image_rel = project.get("style_image") or "style_reference.png"
+        style = project.get("style_image")
+        suffix = Path(style.strip().replace("\\", "/")).suffix.lower() if isinstance(style, str) else ""
+        style_image_rel = f"{PUBLIC_ROOT_MEDIA_STEM}{suffix}"
+        if style and not is_style_reference_path(style_image_rel):
+            style_image_rel = next(
+                (p.name for p in sorted(project_dir.iterdir()) if is_style_reference_path(p.name) and p.is_file()),
+                f"{PUBLIC_ROOT_MEDIA_STEM}.png",
+            )
         if self._repair_path_to_canonical(
             project_dir,
             project,
@@ -918,23 +926,23 @@ class ProjectArchiveImportRepairer:
         if not isinstance(raw_value, str) or not raw_value.strip():
             return False
 
-        normalized_value = raw_value.strip().replace("\\", "/")
         canonical_path = self._repair_path(project_dir, canonical_rel)
-        resolved_raw = self._resolve_existing_relative(project_dir, normalized_value)
+        resolved_raw = self._resolve_existing_relative(project_dir, raw_value)
 
-        if canonical_path.exists():
-            if resolved_raw and resolved_raw != canonical_rel:
+        def normalize(target: str) -> bool:
+            if raw_value == target:
                 return False
-            if normalized_value != canonical_rel:
-                payload[field_name] = canonical_rel
-                diagnostics.add(
-                    "auto_fixed",
-                    "canonical_path_normalized",
-                    ValidationMessage("arch_canonical_path_normalized", {"location": location, "path": canonical_rel}),
-                    location=location,
-                )
-                return True
-            return False
+            payload[field_name] = target
+            diagnostics.add(
+                "auto_fixed",
+                "canonical_path_normalized",
+                ValidationMessage("arch_canonical_path_normalized", {"location": location, "path": target}),
+                location=location,
+            )
+            return True
+
+        if canonical_path.is_file():
+            return normalize(resolved_raw or canonical_rel)
 
         if resolved_raw:
             if (
@@ -957,7 +965,7 @@ class ProjectArchiveImportRepairer:
                     location=location,
                 )
                 return True
-            return False
+            return normalize(resolved_raw)
 
         if resource_type and resource_id and versions_payload is not None:
             version_rel = self._resolve_version_file(

@@ -33,6 +33,17 @@ from lib.project.script_store import (
 class ProjectManager(ProjectAssetOperations):
     """视频项目管理器门面，保持对外公共 API 兼容。"""
 
+    def resolve_live_project_path(self, name: str) -> Path | None:
+        """恢复任务时只定位仍在活动目录中的项目，不把墓碑名还原为可能已复用的原名。"""
+        from lib.db.repositories.project_records import is_deleted_project_name
+
+        if is_deleted_project_name(name):
+            return None
+        try:
+            return self.get_project_path(name)
+        except FileNotFoundError:
+            return None
+
 
 __all__ = [
     "PROJECT_SLUG_SANITIZER",

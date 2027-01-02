@@ -36,6 +36,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "RETENTION",
     "DeletedProject",
+    "find_directory",
     "list_entries",
     "migrate_restored",
     "move_in",
@@ -189,6 +190,13 @@ def purge_expired(layout: DataRootLayout, *, now: datetime | None = None) -> lis
     for leftover in layout.deleted_projects_dir.glob(f"{_PURGING_PREFIX}*"):
         shutil.rmtree(leftover, ignore_errors=True)
     return purged
+
+
+def find_directory(layout: DataRootLayout, entry_id: str) -> Path | None:
+    try:
+        return _require(layout, entry_id)[0]
+    except NotFoundError:
+        return None
 
 
 def _require(layout: DataRootLayout, entry_id: str) -> tuple[Path, str]:

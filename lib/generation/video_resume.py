@@ -6,6 +6,8 @@
 
 import asyncio
 import logging
+import shutil
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from arcreel_market_core.video_backend_contract import ResumeEndpointChangedError, ResumeExpiredError
@@ -24,7 +26,9 @@ from lib.script.reference_video.execution_checkpoint import (
     VideoResumeState,
     classify_video_resume_state,
     cleanup_staged_provider_media_async,
+    free_staging_path,
     load_task_video_checkpoint,
+    project_free_staging_path,
 )
 
 if TYPE_CHECKING:
@@ -73,27 +77,49 @@ def _task_may_hold_remote_freeze_refs(task: dict[str, Any]) -> bool:
     )
 
 
+def _staging_project_path(name: str) -> Path | None:
+    manager = get_project_manager()
+    if is_deleted_project_name(name):
+        from lib.project.deleted_projects import find_directory
+
+        return find_directory(manager.layout, name)
+    return manager.resolve_live_project_path(name)
+
+
+def _remove_free_staging(task: dict[str, Any]) -> None:
+    if task.get("scope_kind") == "global":
+        stage = free_staging_path(task)
+    else:
+        root = _staging_project_path(task["project_name"])
+        if root is None:
+            return
+        stage = project_free_staging_path(root, task["task_id"])
+    shutil.rmtree(stage, ignore_errors=True)
+
+
 async def cleanup_video_staging(task: dict[str, Any]) -> None:
-    """Best-effort cleanup when either video route becomes terminal outside normal finalization."""
+    """清理在常规收尾流程之外终止的视频或自由图片任务暂存。"""
 
-    if task.get("task_type") == "free_video":
-        import shutil
+    from lib.material.formal_objects import release_task_freeze_references
 
-        from lib.material.formal_objects import release_task_freeze_references
-        from lib.script.reference_video.execution_checkpoint import free_staging_path
-
-        try:
-            await asyncio.to_thread(lambda: shutil.rmtree(free_staging_path(task), ignore_errors=True))
-            await release_task_freeze_references(format_freeze_holder_key(task["task_id"]))
-        except Exception:
-            logger.warning("free video cleanup failed", exc_info=True)
-        return
-    if task.get("task_type") not in ("video", "reference_video"):
+    kind = task.get("task_type")
+    if kind not in ("video", "reference_video", "free_video", "free_image"):
         return
     try:
-        project_path = await asyncio.to_thread(get_project_manager().get_project_path, task["project_name"])
+        if kind in ("free_video", "free_image"):
+            try:
+                await asyncio.to_thread(_remove_free_staging, task)
+            finally:
+                if kind == "free_video":
+                    await release_task_freeze_references(format_freeze_holder_key(task["task_id"]))
+            return
+        project_path = await asyncio.to_thread(_staging_project_path, task["project_name"])
+        if project_path is None:
+            if _task_may_hold_remote_freeze_refs(task):
+                await release_task_freeze_references(format_freeze_holder_key(task["task_id"]))
+            return
     except Exception:
-        logger.warning("video staging project lookup failed task_id=%s", task.get("task_id"), exc_info=True)
+        logger.warning("staging cleanup failed task_id=%s", task.get("task_id"), exc_info=True)
         return
 
     resource_id = task.get("resource_id")
@@ -120,16 +146,33 @@ async def cleanup_video_staging(task: dict[str, Any]) -> None:
         logger.warning("video provider media cleanup failed task_id=%s", task.get("task_id"), exc_info=True)
 
 
-async def fail_task_of_deleted_project(writes: TaskWrites, task: dict[str, Any]) -> None:
-    """执行期间项目被删除的任务以 ``project_deleted_during_task`` 失败，并清掉按旧名补建出的空目录。"""
+async def fail_task_of_deleted_project(writes: TaskWrites, task: dict[str, Any]) -> bool:
+    """执行期间项目被删除的任务以 ``project_deleted_during_task`` 失败，并清掉按旧名补建出的空目录。
+
+    当墓碑名任务在写入前已改挂回活动项目时，不写失败、不删暂存并返回 ``False``。
+    """
 
     task_id = task["task_id"]
-    logger.warning("任务 %s 执行期间项目 %s 已删除，放弃落盘", task_id, task.get("project_name"))
-    await run_noninterruptible_async(writes.failed(task_id, encode_failure("project_deleted_during_task")))
+    project_name = task.get("project_name")
+    tombstoned = isinstance(project_name, str) and is_deleted_project_name(project_name)
+    logger.warning("任务 %s 执行期间项目 %s 已删除，放弃落盘", task_id, project_name)
+    affected = await run_noninterruptible_async(
+        writes.failed(
+            task_id,
+            encode_failure("project_deleted_during_task"),
+            expected_project_name=project_name if tombstoned else None,
+        )
+    )
+    if tombstoned:
+        if affected == 0 and await writes.running_project_changed(task_id, project_name):
+            return False
+        await cleanup_video_staging(task)
+        return True
     try:
         await run_sync_transaction(lambda: get_project_manager().remove_project_directory_residue(task["project_name"]))
     except Exception:
         logger.warning("已删除项目的残余目录清理失败 task_id=%s", task_id, exc_info=True)
+    return True
 
 
 class VideoResumeRunner:
@@ -161,10 +204,7 @@ class VideoResumeRunner:
         """
         project_name = task.get("project_name")
         if isinstance(project_name, str) and is_deleted_project_name(project_name):
-            logger.warning("任务 %s 的项目已删除，不再续跑", task["task_id"])
-            await run_noninterruptible_async(
-                self._writes.failed(task["task_id"], encode_failure("project_deleted_during_task"))
-            )
+            await fail_task_of_deleted_project(self._writes, task)
             await run_noninterruptible_async(
                 self.settle_unresumable_call(task, failure="project deleted before resume")
             )

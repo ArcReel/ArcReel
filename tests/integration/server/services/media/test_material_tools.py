@@ -12,6 +12,7 @@ from arcreel_catalog_core import DecisionFacts
 from lib.backends.decision_backends import BinaryAnswer, DecisionResponse, DecisionUsage, ScoreAnswer
 from lib.db.models.task import Task
 from lib.infra.ffmpeg import ffmpeg_executable
+from lib.project.project_change_hints import register_project_change_listener
 from lib.video_review import signals
 from lib.video_runtime.decision import EffectiveDecisionTarget
 from server.services import decision_service
@@ -113,9 +114,21 @@ async def test_material_import_inspection_and_scope(library):
         "manage_material", action="apply_to_target", material_id=key, target={"target_kind": "style_reference"}
     )
     assert not applied.problem
-    deletion = await call("delete_project_file", path=saved.value.relative_path)
+    sources_seen = []
+    unsubscribe = register_project_change_listener(lambda name, source, paths: sources_seen.append(source))
+    try:
+        deletion = await call("delete_project_file", path=saved.value.relative_path)
+    finally:
+        unsubscribe()
+    assert set(sources_seen) == {"worker"}
     assert deletion.value["record"]["object"]["kind"] == "project_material"
     assert not (root / saved.value.relative_path).exists()
+
+
+async def test_delete_with_unreadable_material_index_returns_problem(library):
+    (library.project_path / "materials/index.json").mkdir(parents=True)
+    outcome = await run_declared_tool("delete_project_file", library, {"path": "materials/images/a.png"})
+    assert outcome.problem.code == "internal_error"
 
 
 @pytest.fixture
