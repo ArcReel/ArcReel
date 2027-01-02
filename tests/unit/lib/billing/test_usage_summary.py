@@ -366,8 +366,10 @@ class TestUtcOffsetSegmentsAndDialects:
         end = datetime(2026, 12, 31, tzinfo=UTC)
 
         sqlite_expr = _local_day_sql_expr("sqlite", tz=tz, start=start, end=end)
-        sqlite_sql = str(select(sqlite_expr).compile(dialect=sqlite.dialect()))
-        assert "date(" in sqlite_sql.lower()
+        sqlite_sql = str(select(sqlite_expr).compile(dialect=sqlite.dialect(), compile_kwargs={"literal_binds": True}))
+        assert "date(substr(api_calls.started_at, 1, 19)" in sqlite_sql.lower()
+        if tz == ZoneInfo("America/New_York"):
+            assert "unixepoch(substr(api_calls.started_at, 1, 19))" in sqlite_sql.lower()
 
         pg_expr = _local_day_sql_expr("postgresql", tz=tz, start=start, end=end)
         pg_sql = str(select(pg_expr).compile(dialect=postgresql.asyncpg.dialect()))

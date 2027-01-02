@@ -1625,16 +1625,19 @@ def _local_day_sql_expr(
     """
     transitions, final_offset = utc_offset_segments(tz, start, end)
     if dialect_name == "sqlite":
+        # SQLite < 3.49 在 date()/unixepoch() 里会把 .9995 及以上的微秒进位到下一秒，
+        # 截断到整秒（YYYY-MM-DD HH:MM:SS）可保证跨所有 SQLite 版本不把 23:59:59.999999 推到次日。
+        started_sec = func.substr(ApiCall.started_at, 1, 19)
         if not transitions:
             if final_offset == 0:
-                return func.date(ApiCall.started_at)
-            return func.date(ApiCall.started_at, f"{final_offset:+d} seconds")
-        epoch_col = func.unixepoch(ApiCall.started_at)
+                return func.date(started_sec)
+            return func.date(started_sec, f"{final_offset:+d} seconds")
+        epoch_col = func.unixepoch(started_sec)
         modifier = case(
             *[(epoch_col < _utc_epoch_seconds(bound), f"{offset:+d} seconds") for bound, offset in transitions],
             else_=f"{final_offset:+d} seconds",
         )
-        return func.date(ApiCall.started_at, modifier)
+        return func.date(started_sec, modifier)
 
     if not transitions:
         shifted: Any = (
