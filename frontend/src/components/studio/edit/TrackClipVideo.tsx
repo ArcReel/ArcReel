@@ -1,14 +1,14 @@
-import { memo, useMemo, useState, type CSSProperties } from "react";
+import { memo, useMemo, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { Blend, ImageOff, Plus } from "lucide-react";
 import { API } from "@/api";
 import { Button } from "@/components/ui/button";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverContent } from "@/components/ui/popover";
 import { useProjectsStore } from "@/stores/projects-store";
 import { EDIT_TRANSITIONS, type EditClip } from "@/types/edit-timeline";
 import { useEpisodeScript } from "../shots/episode-shots";
 import { useEditSession } from "./edit-session";
-import { clipLabel, formatSeconds } from "./timeline-format";
+import { formatSeconds } from "./timeline-format";
 
 export function useThumbnails() {
   const { shots } = useEpisodeScript();
@@ -24,34 +24,109 @@ export function useThumbnails() {
 const CUT_HEIGHT = 18;
 export const TRIM_TOP = CUT_HEIGHT + 2;
 
-export const CutTransition = memo(function CutTransition({ clip, left, width, disabled, adjacent }: { adjacent: boolean; clip: EditClip; left: number; width: number; disabled: boolean }) {
+export const CutTransition = memo(function CutTransition({
+  clipId,
+  transitionType,
+  left,
+  width,
+  disabled,
+  adjacent,
+  open,
+  onToggle,
+}: {
+  clipId: string;
+  transitionType: string | null;
+  left: number;
+  width: number;
+  disabled: boolean;
+  adjacent: boolean;
+  open: boolean;
+  onToggle: (clipId: string, anchor: HTMLButtonElement) => void;
+}) {
   const { t } = useTranslation("dashboard");
-  const session = useEditSession();
-  const [open, setOpen] = useState(false);
+  const label = transitionType
+    ? t(`edit_transition_${transitionType}`, { defaultValue: transitionType })
+    : t("edit_view_transition_none");
+  const title = t("edit_view_field_transition") + " · " + label;
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      title={title}
+      aria-label={title}
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      data-cut-clip-id={clipId}
+      className="edit-cut tr focus-ring absolute top-0 grid -translate-x-1/2 cursor-pointer place-items-center overflow-hidden rounded-md border bg-card text-muted-foreground shadow-xs hover:text-primary disabled:cursor-not-allowed data-[active=true]:bg-primary data-[active=true]:text-primary-foreground"
+      data-active={!!transitionType}
+      data-reveal={!!transitionType || adjacent || open}
+      style={{ left: `${left}px`, height: `${CUT_HEIGHT}px`, width: `${width}px` }}
+      onClick={(event) => onToggle(clipId, event.currentTarget)}
+    >
+      {transitionType ? <Blend className="size-3.5" /> : <Plus className="size-3" />}
+    </button>
+  );
+});
+
+export const CutTransitionPopover = memo(function CutTransitionPopover({
+  clip,
+  anchor,
+  disabled,
+  onClose,
+  onCommitTransition,
+}: {
+  clip: EditClip;
+  anchor: HTMLButtonElement;
+  disabled: boolean;
+  onClose: () => void;
+  onCommitTransition: (clip: EditClip, type: (typeof EDIT_TRANSITIONS)[number] | null) => void;
+}) {
+  const { t } = useTranslation("dashboard");
   const current = clip.transition_to_next;
-  const label = (type: string | undefined) => type ? t(`edit_transition_${type}`, { defaultValue: type }) : t("edit_view_transition_none");
-  const title = t("edit_view_field_transition") + " · " + label(current?.type);
-  return <Popover open={open} onOpenChange={setOpen}>
-    <PopoverTrigger disabled={disabled} title={title} aria-label={title}
-      className="edit-cut tr focus-ring absolute top-0 left-(--x) grid h-(--h) w-(--w) -translate-x-1/2 cursor-pointer place-items-center overflow-hidden rounded-md border bg-card text-muted-foreground shadow-xs hover:text-primary disabled:cursor-not-allowed data-[active=true]:bg-primary data-[active=true]:text-primary-foreground"
-      data-active={!!current}
-      data-reveal={!!current || adjacent || open}
-      style={{ "--x": `${left}px`, "--h": `${CUT_HEIGHT}px`, "--w": `${width}px` } as CSSProperties}>
-      {current ? <Blend className="size-3.5" /> : <Plus className="size-3" />}
-    </PopoverTrigger>
-    <PopoverContent side="top" className="glass-surface w-auto gap-1 p-1.5">
-      {[null, ...EDIT_TRANSITIONS].map((type) =>
-        <Button key={type ?? "none"} variant="ghost" size="sm" aria-pressed={(current?.type ?? null) === type}
-          className="justify-start aria-pressed:bg-muted" disabled={disabled}
-          onClick={() => {
-            setOpen(false);
-            if ((current?.type ?? null) === type) return;
-            void session.commit(t("edit_summary_transition", { clip: clipLabel(clip) }), [{
-              op: "set_transition", clip: clip.id, transition: type ? { type, duration: current?.duration ?? 0.5 } : null,
-            }]);
-          }}>{label(type ?? undefined)}</Button>)}
-    </PopoverContent>
-  </Popover>;
+  const label = (type: string | undefined) =>
+    type ? t(`edit_transition_${type}`, { defaultValue: type }) : t("edit_view_transition_none");
+  return (
+    <Popover
+      open
+      onOpenChange={(nextOpen, details) => {
+        if (nextOpen) return;
+        if (details?.reason === "outside-press") {
+          const target = details.event instanceof Event ? details.event.target : null;
+          const cutButton = target instanceof Element ? target.closest<HTMLButtonElement>(".edit-cut") : null;
+          if (cutButton && !cutButton.disabled) return;
+        }
+        onClose();
+        if (details?.reason === "escape-key" && anchor.isConnected) {
+          anchor.focus({ preventScroll: true });
+        }
+      }}
+    >
+      <PopoverContent
+        anchor={anchor}
+        side="top"
+        finalFocus={() => (anchor.isConnected ? anchor : false)}
+        className="glass-surface w-auto gap-1 p-1.5"
+      >
+        {[null, ...EDIT_TRANSITIONS].map((type) => (
+          <Button
+            key={type ?? "none"}
+            variant="ghost"
+            size="sm"
+            aria-pressed={(current?.type ?? null) === type}
+            className="justify-start aria-pressed:bg-muted"
+            disabled={disabled}
+            onClick={() => {
+              onClose();
+              if ((current?.type ?? null) === type) return;
+              onCommitTransition(clip, type);
+            }}
+          >
+            {label(type ?? undefined)}
+          </Button>
+        ))}
+      </PopoverContent>
+    </Popover>
+  );
 });
 
 export const TrackClipVideo = memo(function TrackClipVideo({ clip, thumbnail, image }: {

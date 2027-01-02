@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cn } from "cn";
 import { useTranslation } from "react-i18next";
 import { Loader2, Music, Pause, Play, Plus, Upload } from "lucide-react";
@@ -52,23 +52,32 @@ function insertDisabled(session: EditSession) {
   return !session.view || session.readOnly || session.saving || !!session.draft || !!session.subtitleInput || !!session.numericInput;
 }
 
-function ShotList({ narrow, sheet }: { narrow: boolean; sheet: boolean }) {
+const ShotListGrid = memo(function ShotListGrid({
+  shots,
+  project,
+  fingerprints,
+  used,
+  disabled,
+  narrow,
+  sheet,
+  onInsert,
+}: {
+  shots: ReturnType<typeof useEpisodeScript>["shots"];
+  project: string;
+  fingerprints: Record<string, number | undefined>;
+  used: Set<string | null | undefined>;
+  disabled: boolean;
+  narrow: boolean;
+  sheet: boolean;
+  onInsert: (unitId: string) => void;
+}) {
   const { t } = useTranslation("dashboard");
-  const session = useEditSession();
-  const { shots } = useEpisodeScript();
-  const fingerprints = useProjectsStore((s) => s.assetFingerprints);
-  const after = useInsertPoint();
-  const used = useMemo(() => new Set(session.view?.readout.clips.map((clip) => clip.unit_id)), [session.view]);
-  const disabled = insertDisabled(session);
-  const insert = (unitId: string) =>
-    void session.commit(t("edit_summary_insert", { unit: unitId }), [{ op: "insert", unit_id: unitId, after }]);
-  if (!shots.length) return narrow ? null : <p className="text-xs text-muted-foreground">{t("edit_bin_no_shots")}</p>;
   return (
     <section aria-label={t("edit_bin_shots")}>
       {narrow ? null : <h3 className="mb-1 text-xs font-medium text-muted-foreground">{t("edit_bin_shots")}</h3>}
       <ul className={narrow ? "grid gap-2" : "grid grid-cols-2 gap-2"}>
         {shots.map((shot) => {
-          const thumb = shot.thumbnail ? API.getFileUrl(session.project, shot.thumbnail, fingerprints[shot.thumbnail] ?? null, { width: sheet ? 320 : 160 }) : null;
+          const thumb = shot.thumbnail ? API.getFileUrl(project, shot.thumbnail, fingerprints[shot.thumbnail] ?? null, { width: sheet ? 320 : 160 }) : null;
           const label = t("edit_bin_insert", { unit: shot.id });
           return (
             <li key={shot.id} title={shot.excerpt} draggable={!sheet && !disabled}
@@ -89,7 +98,7 @@ function ShotList({ narrow, sheet }: { narrow: boolean; sheet: boolean }) {
                 <span className="block truncate text-muted-foreground">{shot.excerpt}</span>
               </span>}
               <button type="button" disabled={disabled} title={label} aria-label={label} data-bin-shot={shot.id}
-                onClick={() => insert(shot.id)}
+                onClick={() => onInsert(shot.id)}
                 className="edit-insert focus-ring absolute top-1 left-1 grid size-7 cursor-pointer place-items-center rounded-md bg-black/70 text-white hover:bg-black/90 disabled:cursor-not-allowed">
                 <Plus aria-hidden className="size-4" />
               </button>
@@ -98,6 +107,37 @@ function ShotList({ narrow, sheet }: { narrow: boolean; sheet: boolean }) {
         })}
       </ul>
     </section>
+  );
+});
+
+function ShotList({ narrow, sheet }: { narrow: boolean; sheet: boolean }) {
+  const { t } = useTranslation("dashboard");
+  const session = useEditSession();
+  const { shots } = useEpisodeScript();
+  const fingerprints = useProjectsStore((s) => s.assetFingerprints);
+  const after = useInsertPoint();
+  const used = useMemo(() => new Set(session.view?.readout.clips.map((clip) => clip.unit_id)), [session.view]);
+  const disabled = insertDisabled(session);
+  const actionRef = useRef({ commit: session.commit, after, t });
+  useLayoutEffect(() => {
+    actionRef.current = { commit: session.commit, after, t };
+  });
+  const onInsert = useCallback((unitId: string) => {
+    const current = actionRef.current;
+    void current.commit(current.t("edit_summary_insert", { unit: unitId }), [{ op: "insert", unit_id: unitId, after: current.after }]);
+  }, []);
+  if (!shots.length) return narrow ? null : <p className="text-xs text-muted-foreground">{t("edit_bin_no_shots")}</p>;
+  return (
+    <ShotListGrid
+      shots={shots}
+      project={session.project}
+      fingerprints={fingerprints}
+      used={used}
+      disabled={disabled}
+      narrow={narrow}
+      sheet={sheet}
+      onInsert={onInsert}
+    />
   );
 }
 
