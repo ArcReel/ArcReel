@@ -378,6 +378,63 @@ describe("MediaStorageSection", () => {
     },
   } satisfies Awaited<ReturnType<typeof API.getObjectStorageRelocationPlan>>;
 
+  async function interruptRelocation() {
+    vi.mocked(API.getObjectStorageConnection).mockResolvedValue({
+      ...LOCAL_ONLY, connection: { ...CONNECTION, in_use_object_count: 2 },
+    });
+    vi.spyOn(API, "runObjectStorageRelocation").mockResolvedValue({
+      ...relocationPlan.progress, status: "incomplete", mode: "delete", connection: CONNECTION,
+      new_image_target: "local", cleanup_failures: {}, error_kind: null, error_message: "旧桶离线",
+      error_detail: null, unreachable: true, unrecoverable_items: [],
+    });
+    const user = userEvent.setup();
+    render(<MediaStorageSection />);
+    await user.click(await screen.findByRole("button", { name: "删除对象存储连接" }));
+    const dialog = within(await screen.findByRole("alertdialog"));
+    await user.click(await dialog.findByRole("button", { name: "拉回本地并删除" }));
+    return dialog;
+  }
+
+  it.each(["连接变更", "评估失败"])("拉回中断后%s，撤下旧计划和重试操作", async (reason) => {
+    const plan = vi.spyOn(API, "getObjectStorageRelocationPlan").mockResolvedValueOnce(relocationPlan);
+    if (reason === "评估失败") plan.mockRejectedValueOnce(new Error("评估失败"));
+    else plan.mockResolvedValueOnce({ ...relocationPlan, connection_id: 2 });
+    const dialog = await interruptRelocation();
+    expect(await dialog.findByText(reason === "连接变更" ? /对象存储连接已变更/ : /评估失败/)).toBeVisible();
+    expect(dialog.queryByText("旧桶离线")).not.toBeInTheDocument();
+    expect(dialog.queryByRole("button", { name: "继续重试" })).not.toBeInTheDocument();
+    expect(dialog.queryByRole("button", { name: "旧桶不可达？强制断开" })).not.toBeInTheDocument();
+    expect(dialog.queryByRole("button", { name: "取消拉回" })).not.toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "拉回本地并删除" })).toBeDisabled();
+  });
+
+  it("取消拉回失败时只显示取消错误，保留当前连接的取消入口", async () => {
+    vi.spyOn(API, "getObjectStorageRelocationPlan").mockResolvedValueOnce(relocationPlan)
+      .mockResolvedValueOnce({ ...relocationPlan, relocating: true });
+    const cancel = vi.spyOn(API, "cancelObjectStorageRelocation").mockRejectedValue(new Error("取消失败"));
+    const dialog = await interruptRelocation();
+    expect(await dialog.findByText("旧桶离线")).toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: "取消拉回" }));
+    expect(cancel).toHaveBeenCalledWith(CONNECTION.id);
+    expect(await dialog.findByText("取消失败")).toBeVisible();
+    expect(dialog.queryByText("旧桶离线")).not.toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "取消拉回" })).toBeEnabled();
+  });
+
+  it("从继续拉回转入强制断开时只保留一个确认弹窗", async () => {
+    vi.mocked(API.getObjectStorageConnection).mockResolvedValue({
+      ...LOCAL_ONLY, connection: { ...CONNECTION, relocating: true, relocate_mode: "delete" },
+    });
+    vi.spyOn(API, "getObjectStorageRelocationPlan").mockResolvedValue({ ...relocationPlan, relocating: true });
+    const user = userEvent.setup();
+    render(<MediaStorageSection />);
+    await user.click(await screen.findByRole("button", { name: "继续拉回并删除" }));
+    const relocation = await screen.findByRole("alertdialog");
+    await user.click(await within(relocation).findByRole("button", { name: "旧桶不可达？强制断开" }));
+    expect(await screen.findByRole("button", { name: "确认强制断开" })).toBeInTheDocument();
+    expect(relocation).not.toBeInTheDocument();
+    expect(screen.getAllByRole("alertdialog", { hidden: true })).toHaveLength(1);
+  });
 
   it("运行响应丢失后读取锁定状态，重试时清除上一轮进度", async () => {
     vi.mocked(API.getObjectStorageConnection)

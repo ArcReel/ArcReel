@@ -75,6 +75,21 @@ function RelocationProgress({ progress }: {
   );
 }
 
+type RelocationOutcome =
+  | { status: "ready" }
+  | { status: "incomplete"; result: ObjectStorageRelocationRunResult }
+  | { status: "run_error"; message: string };
+
+type RelocationPhase =
+  | { status: "loading"; outcome: RelocationOutcome }
+  | { status: "plan_error"; error: unknown }
+  | { status: "connection_changed" }
+  | ({ plan: ObjectStorageRelocationPlan } & (
+    | RelocationOutcome
+    | { status: "running"; progress: ObjectStorageRelocationProgress | null }
+    | { status: "cancelling" }
+  ));
+
 export function RelocationDialog({
   mode,
   target,
@@ -88,66 +103,46 @@ export function RelocationDialog({
 }: {
   mode: ObjectStorageRelocationMode;
   target?: ObjectStorageRelocationTargetPayload | null;
-  initialConnectionId?: number | null;
+  initialConnectionId: number;
   initialDeleteRemote?: boolean;
   onRun: () => void;
   onClose: (refresh: boolean) => void;
   onCompleted: (result: ObjectStorageRelocationRunResult) => void;
   onCancelled: (settings: ObjectStorageSettings) => void;
-  onRequestForceDisconnect: (items: ObjectStorageUnrecoverableItem[] | null, connectionId: number | null, needsRefreshOnClose: boolean) => void;
+  onRequestForceDisconnect: (items: ObjectStorageUnrecoverableItem[]) => void;
 }) {
   const { t } = useTranslation(["dashboard", "common"]);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const keepRemoteId = useId();
-  const [plan, setPlan] = useState<ObjectStorageRelocationPlan | null>(null);
-  const [loadingPlan, setLoadingPlan] = useState(true);
-  const [planError, setPlanError] = useState<unknown>(null);
+  const [phase, setPhase] = useState<RelocationPhase>({ status: "loading", outcome: { status: "ready" } });
   const [keepRemote, setKeepRemote] = useState(!initialDeleteRemote);
-  const [running, setRunning] = useState(false);
-  const [cancelling, setCancelling] = useState(false);
-  const [progress, setProgress] = useState<ObjectStorageRelocationProgress | null>(null);
-  const [incomplete, setIncomplete] = useState<(ObjectStorageRelocationRunResult & { connectionId: number }) | null>(null);
-  const [runError, setRunError] = useState<string | null>(null);
-
-  const confirmedConnectionId = useRef<number | null>(initialConnectionId ?? null);
   const refreshOnClose = useRef(false);
-  const [connectionChanged, setConnectionChanged] = useState(false);
   const close = () => onClose(refreshOnClose.current);
-  const planController = useRef<AbortController | null>(null);
-  const loadPlan = useCallback(async () => {
-    planController.current?.abort();
-    const controller = new AbortController();
-    planController.current = controller;
-    setLoadingPlan(true);
-    setPlanError(null);
-    try {
-      const next = await API.getObjectStorageRelocationPlan({ signal: controller.signal });
-      if (controller.signal.aborted) return;
-      if (confirmedConnectionId.current !== null && next.connection_id !== confirmedConnectionId.current) {
-        refreshOnClose.current = true;
-        setConnectionChanged(true);
-        return;
-      }
-      confirmedConnectionId.current = next.connection_id;
-      if (next.relocating) refreshOnClose.current = true;
-      setPlan(next);
-      if (next.relocating && next.relocate_delete_remote !== null) {
-        setKeepRemote(!next.relocate_delete_remote);
-      }
-    } catch (error) {
-      if (controller.signal.aborted) return;
-      setPlanError(error);
-    } finally {
-      if (!controller.signal.aborted) setLoadingPlan(false);
-    }
-  }, []);
+  const loadPlan = () => setPhase({ status: "loading", outcome: { status: "ready" } });
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 弹层打开时拉取收敛影响评估，属于受控的初始化加载
-    void loadPlan();
-    return () => planController.current?.abort();
-  }, [loadPlan]);
+    if (phase.status !== "loading") return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void API.getObjectStorageRelocationPlan({ signal }).then((plan) => {
+      if (signal.aborted) return;
+      if (plan.connection_id !== initialConnectionId) {
+        refreshOnClose.current = true;
+        setPhase({ status: "connection_changed" });
+        return;
+      }
+      if (plan.relocating) {
+        refreshOnClose.current = true;
+        if (plan.relocate_delete_remote !== null) setKeepRemote(!plan.relocate_delete_remote);
+      }
+      setPhase({ ...phase.outcome, plan });
+    }).catch((error: unknown) => {
+      if (!signal.aborted) setPhase({ status: "plan_error", error });
+    });
+    return () => controller.abort();
+  }, [phase, initialConnectionId]);
 
+  const running = phase.status === "running";
   useEffect(() => {
     if (!running) return;
     const controller = new AbortController();
@@ -155,7 +150,9 @@ export function RelocationDialog({
     const poll = async () => {
       try {
         const next = await API.getObjectStorageRelocationStatus({ signal: controller.signal });
-        if (!controller.signal.aborted) setProgress(next);
+        if (!controller.signal.aborted) {
+          setPhase((current) => current.status === "running" ? { ...current, progress: next } : current);
+        }
       } catch (err) {
         reportNonAbortError("object-storage:relocation-status", err, controller.signal);
       } finally {
@@ -171,18 +168,18 @@ export function RelocationDialog({
     };
   }, [running]);
 
-  const busy = running || cancelling;
+  const busy = running || phase.status === "cancelling";
+  const plan = "plan" in phase ? phase.plan : null;
+  const incomplete = phase.status === "incomplete" ? phase.result : null;
   const reusableCount = plan?.reusable_local_object_count ?? 0;
   const inFlight = plan?.in_flight_uploads ?? 0;
 
+  const canStart = !busy && plan !== null && inFlight === 0;
   const startOrRetry = async () => {
-    if (busy || loadingPlan || !plan || planError !== null || connectionChanged || inFlight > 0) return;
+    if (!canStart) return;
     refreshOnClose.current = true;
     onRun();
-    setProgress(null);
-    setRunning(true);
-    setRunError(null);
-    setIncomplete(null);
+    setPhase({ status: "running", plan, progress: null });
     try {
       const result = await API.runObjectStorageRelocation({
         mode,
@@ -194,33 +191,21 @@ export function RelocationDialog({
         onCompleted(result);
         return;
       }
-      setPlan(null);
-      setIncomplete({ ...result, connectionId: plan.connection_id });
-      void loadPlan();
+      setPhase({ status: "loading", outcome: { status: "incomplete", result } });
     } catch (error) {
-      setRunError(errMsg(error));
-      void loadPlan();
-    } finally {
-      setRunning(false);
+      setPhase({ status: "loading", outcome: { status: "run_error", message: errMsg(error) } });
     }
   };
 
   const handleCancelConvergence = async () => {
-    if (busy) return;
-    setCancelling(true);
-    setRunError(null);
+    if (busy || !plan?.relocating) return;
+    setPhase({ status: "cancelling", plan });
     try {
-      const settings = await API.cancelObjectStorageRelocation(confirmedConnectionId.current);
-      onCancelled(settings);
+      onCancelled(await API.cancelObjectStorageRelocation(plan.connection_id));
     } catch (error) {
-      setRunError(errMsg(error));
-    } finally {
-      setCancelling(false);
+      setPhase({ status: "run_error", plan, message: errMsg(error) });
     }
   };
-
-  const isRelocating = plan ? plan.relocating : Boolean(incomplete);
-  const canForceDisconnect = Boolean(incomplete?.unreachable || plan?.relocating);
 
   return (
     <AlertDialog
@@ -240,17 +225,17 @@ export function RelocationDialog({
             {t(mode === "switch" ? "object_storage_relocation_desc_switch" : "object_storage_relocation_desc_delete")}
           </AlertDialogDescription>
           <div className="flex flex-col gap-3">
-            {loadingPlan && !plan ? (
+            {phase.status === "loading" ? (
               <p className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Loader2 aria-hidden className="size-4 animate-spin text-primary" />
                 {t("object_storage_relocation_loading_plan")}
               </p>
-            ) : planError !== null ? (
+            ) : phase.status === "plan_error" ? (
               <StudioErrorBanner
-                error={planError}
-                action={{ label: t("common:retry"), onClick: () => void loadPlan() }}
+                error={phase.error}
+                action={{ label: t("common:retry"), onClick: loadPlan }}
               />
-            ) : connectionChanged ? (
+            ) : phase.status === "connection_changed" ? (
               <p role="alert" className="text-sm text-destructive">{t("object_storage_relocation_connection_changed")}</p>
             ) : (
               plan && (
@@ -297,7 +282,7 @@ export function RelocationDialog({
                       <p className="min-w-0 flex-1 wrap-break-word">
                         {t("object_storage_relocation_in_flight_warning", { count: inFlight })}
                       </p>
-                      <Button size="xs" variant="outline" disabled={busy || loadingPlan} onClick={() => void loadPlan()}>{t("common:refresh")}</Button>
+                      <Button size="xs" variant="outline" disabled={busy} onClick={loadPlan}>{t("common:refresh")}</Button>
                     </div>
                   )}
 
@@ -307,7 +292,7 @@ export function RelocationDialog({
                         id={keepRemoteId}
                         checked={keepRemote}
                         onCheckedChange={setKeepRemote}
-                        disabled={busy || isRelocating}
+                        disabled={busy || plan.relocating}
                       />
                       <label htmlFor={keepRemoteId} className="text-sm font-medium">
                         {t("object_storage_relocation_keep_remote_label")}
@@ -334,7 +319,7 @@ export function RelocationDialog({
                   <Loader2 aria-hidden className="size-3.5 animate-spin text-primary" />
                   {t("object_storage_relocation_running")}
                 </p>
-                <RelocationProgress progress={progress} />
+                <RelocationProgress progress={phase.progress} />
               </div>
             )}
 
@@ -370,43 +355,37 @@ export function RelocationDialog({
               </div>
             )}
 
-            {runError && (
+            {phase.status === "run_error" && (
               <p role="alert" className="text-sm wrap-break-word text-destructive">
-                {runError}
+                {phase.message}
               </p>
             )}
           </div>
         </AlertDialogBody>
         <AlertDialogFooter className="flex-wrap">
-          {canForceDisconnect && (
+          {plan && (plan.relocating || incomplete?.unreachable) && (
             <Button
               variant="destructive"
               size="sm"
               className="mr-auto"
-              disabled={busy || connectionChanged || loadingPlan || planError !== null}
-              onClick={() =>
-                onRequestForceDisconnect(
-                  plan?.unrecoverable_items ?? (incomplete?.unreachable ? incomplete.unrecoverable_items : null),
-                  incomplete?.connectionId ?? plan?.connection_id ?? null,
-                  refreshOnClose.current,
-                )
-              }
+              disabled={busy}
+              onClick={() => onRequestForceDisconnect(plan.unrecoverable_items)}
             >
               {t("object_storage_relocating_force_disconnect_entry")}
             </Button>
           )}
-          {isRelocating && (
-            <Button variant="outline" disabled={busy || connectionChanged || loadingPlan || planError !== null} onClick={() => void handleCancelConvergence()}>
-              {cancelling && <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />}
+          {plan?.relocating && (
+            <Button variant="outline" disabled={busy} onClick={() => void handleCancelConvergence()}>
+              {phase.status === "cancelling" && <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />}
               {t("object_storage_relocating_cancel")}
             </Button>
           )}
           <Button ref={cancelRef} variant="outline" disabled={busy} onClick={close}>
-            {t(isRelocating ? "common:close" : "common:cancel")}
+            {t(plan?.relocating ? "common:close" : "common:cancel")}
           </Button>
           <Button
             variant={mode === "delete" || !keepRemote ? "destructive" : "default"}
-            disabled={busy || loadingPlan || !plan || inFlight > 0 || planError !== null || connectionChanged}
+            disabled={!canStart}
             onClick={() => void startOrRetry()}
           >
             {running && <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />}
