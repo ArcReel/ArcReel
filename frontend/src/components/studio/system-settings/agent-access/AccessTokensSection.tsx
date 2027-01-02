@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useNowTick } from "@/hooks/useNowTick";
 import type { ApiKeyInfo } from "@/types";
 import { errMsg } from "@/utils/async";
 import { formatDate } from "@/utils/date-format";
@@ -27,14 +28,15 @@ const DATE_OPTS: Intl.DateTimeFormatOptions = { year: "numeric", month: "2-digit
 
 type LoadState = { status: "loading" } | { status: "error"; message: string } | { status: "ready" };
 
-function isExpired(expiresAt: string | null, now: Date): boolean {
-  return expiresAt !== null && new Date(expiresAt) <= now;
+function isExpired(expiresAt: string | null, nowMs: number): boolean {
+  return expiresAt !== null && new Date(expiresAt).getTime() <= nowMs;
 }
 
 export function useAccessTokens(onSecret: (id: number, key?: string) => void, onRevoke: (id: number) => void) {
   const [tokens, setTokens] = useState<ApiKeyInfo[]>([]);
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
   const [createOpen, setCreateOpen] = useState(false);
+  const now = useNowTick();
 
   const loadController = useRef<AbortController | null>(null);
   const fetchTokens = useCallback(async () => {
@@ -55,14 +57,13 @@ export function useAccessTokens(onSecret: (id: number, key?: string) => void, on
   }, []);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 挂载时拉取令牌列表后回写，属于受控的初始化加载
+    // oxlint-disable-next-line react/set-state-in-effect -- 挂载时拉取令牌列表后回写，属于受控的初始化加载
     void fetchTokens();
     return () => loadController.current?.abort();
   }, [fetchTokens]);
 
-  const now = new Date();
   return {
-    tokens, load, fetchTokens, createOpen, setCreateOpen,
+    tokens, load, now, fetchTokens, createOpen, setCreateOpen,
     active: tokens.filter((token) => !isExpired(token.expires_at, now)).length,
     openCreate: () => setCreateOpen(true),
     onCreated: (token: ApiKeyInfo, key?: string) => {
@@ -78,7 +79,7 @@ export function useAccessTokens(onSecret: (id: number, key?: string) => void, on
 
 export function AccessTokensSection({ access }: { access: ReturnType<typeof useAccessTokens> }) {
   const { t } = useTranslation(["dashboard", "common"]);
-  const { tokens, load, fetchTokens, createOpen, setCreateOpen, openCreate, onCreated, onRevoked } = access;
+  const { tokens, load, now, fetchTokens, createOpen, setCreateOpen, openCreate, onCreated, onRevoked } = access;
   const [revoking, setRevoking] = useState<ApiKeyInfo | null>(null);
 
   return (
@@ -117,7 +118,7 @@ export function AccessTokensSection({ access }: { access: ReturnType<typeof useA
           </div>
         </div>
       ) : (
-        <TokenTable tokens={tokens} onRevoke={setRevoking} />
+        <TokenTable tokens={tokens} now={now} onRevoke={setRevoking} />
       )}
 
       <CreateAccessTokenDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={onCreated} />
@@ -126,9 +127,8 @@ export function AccessTokensSection({ access }: { access: ReturnType<typeof useA
   );
 }
 
-function TokenTable({ tokens, onRevoke }: { tokens: ApiKeyInfo[]; onRevoke: (token: ApiKeyInfo) => void }) {
+function TokenTable({ tokens, now, onRevoke }: { tokens: ApiKeyInfo[]; now: number; onRevoke: (token: ApiKeyInfo) => void }) {
   const { t, i18n } = useTranslation("dashboard");
-  const now = new Date();
   return (
     <div className="surface-raised ring-1 ring-border/60 px-2">
       <Table aria-label={t("access_token_list")} className="table-fixed">

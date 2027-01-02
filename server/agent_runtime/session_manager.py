@@ -336,7 +336,7 @@ class SessionManager:
         """Once the log owns the input, only physical cleanup remains retryable."""
         if (recorded := self._queue_reads.get(sid)) is not None:
             recorded.add(message_id)
-        pending = managed and managed.accepted_pending_log.get(command)
+        pending = managed.accepted_pending_log.get(command) if managed is not None else None
         if pending:
             pending.logged = True
         try:

@@ -112,7 +112,7 @@ async def describe_style(
                 content = await asyncio.to_thread(read_image)
         tmp = await asyncio.to_thread(tempfile.TemporaryDirectory)
         try:
-            image = Path(tmp.name) / rel
+            image = Path(str(tmp.name)) / rel
             await asyncio.to_thread(image.write_bytes, content)
             description = await AuxiliaryTextService().generate(
                 name,

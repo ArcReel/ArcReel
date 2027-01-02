@@ -57,6 +57,8 @@ from lib.prompts.prompt_builders import (
 from lib.prompts.reference_image_numbering import require_reference_image_limit
 from lib.references.reference_admission import SHEET_MISSING_CODE, UNREGISTERED_REFERENCE_CODE
 from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
+from lib.script.script_models import ShotReference, get_generated_assets
+from lib.script.shot_references import ShotReferenceError, ShotReferences
 from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items
 
 ORIGINAL_MISSING_CODE = "asset_original_missing"
@@ -329,7 +331,7 @@ def storyboard_image_input(
     """按项目现状为一张分镜图备齐生成输入。
 
     装配序：商品（每件先资产图、再原图；没有资产图的商品只用原图）→ 角色、场景、道具资产图
-    （按字段序）→ 补充参考素材，按路径去重、保留首次出现。
+    （按字段序）→ 补充参考素材 → 连戏分镜图，按路径去重、保留首次出现。
 
     缺口：引用未登记；角色、场景、道具没有资产图或资产图不可用；商品声明了资产图但不可用；
     声明了原图但读不到；提示词待生成。商品既没有资产图也没有原图时
@@ -362,6 +364,8 @@ def storyboard_image_input(
     for name in _reference_names(item, "products_in_shot"):
         assembly.add_product(catalog, name)
     assembly.add_storyboard_references(catalog, item, char_field, scene_field, prop_field)
+    if item.get("shot_reference") is not None:
+        assembly.add_shot(ShotReferences(project, observation.project_dir, script), item["shot_reference"])
     return StoryboardImageInput(
         semantics=StoryboardImageSemantics(
             resource_id=resource_id,
@@ -644,6 +648,31 @@ class _Assembly:
                 )
         for original in _declared_originals(entry.asset, "reference_images"):
             self.add_original("product", name, original)
+
+    def add_shot(self, shots: ShotReferences, raw: object) -> None:
+        try:
+            target = ShotReference.model_validate(raw)
+            row = shots.resolve(target)
+        except ShotReferenceError as exc:
+            self.gap(InputGap(exc.code, name=exc.shot_id))
+            return
+        except ValueError:
+            self.gap(InputGap("shot_reference_missing"))
+            return
+        path = get_generated_assets(row).get("storyboard_image")
+        key = ArtifactKey.episode_storyboard(target.episode, target.shot_id)
+        available = self._available(key, path) if path else None
+        if available is None:
+            self.gap(InputGap("shot_reference_image_missing", name=target.shot_id))
+            return
+        observed, claim = available
+        self._append(
+            AssembledReference(
+                visual=_visual(observed, role="continuity", logical_type="storyboard", logical_id=target.shot_id),
+                artifact_path=observed.artifact_path,
+                claim=claim,
+            )
+        )
 
     def add_composition(self, item: Mapping[str, Any]) -> None:
         from lib.material.materials import get_project_material

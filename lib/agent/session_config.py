@@ -243,7 +243,7 @@ def normalize_agent_reasoning_effort(raw: str | None) -> ReasoningEffort | None:
         return None
     if cleaned not in REASONING_EFFORTS:
         raise InvalidAgentReasoningEffortError(cleaned)
-    return cast(ReasoningEffort, cleaned)
+    return cleaned
 
 
 def claude_reasoning_cli_args(
@@ -254,12 +254,12 @@ def claude_reasoning_cli_args(
         return None, None
     if effort == "off":
         return {"type": "disabled"}, None
-    return None, cast(AgentEffortArg, effort)
+    return None, effort
 
 
 def _normalize_billing(raw: str | None, *, default: BillingMode = "metered") -> BillingMode:
     if raw in ("metered", "subscription"):
-        return cast(BillingMode, raw)
+        return raw
     return default
 
 

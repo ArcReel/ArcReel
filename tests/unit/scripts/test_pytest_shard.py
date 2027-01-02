@@ -8,7 +8,7 @@ _INTEGRATION = Path(__file__).resolve().parents[2] / "integration"
 
 
 def test_integration_shards_cover_each_file_once() -> None:
-    shards = [shard_files(_INTEGRATION, index, 3) for index in range(1, 4)]
+    shards = [shard_files(_INTEGRATION, index, 6) for index in range(1, 7)]
     expected = {p for pattern in ("test_*.py", "*_test.py") for p in _INTEGRATION.rglob(pattern) if p.is_file()}
     assert sorted(path for shard in shards for path in shard) == sorted(expected)
     sizes = [len(shard) for shard in shards]

@@ -309,7 +309,7 @@ class McpServerRepository:
         previous_secret_env = row.secret_env_json or {}
         existing_secret_env = dict(previous_secret_env)
         protected_args, row.url, launch_secrets = protect_launch_credentials(
-            row.args_json,
+            row.args_json or [],
             row.url,
             reserved=(
                 *existing_secret_env,

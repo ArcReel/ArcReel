@@ -1612,8 +1612,8 @@ class AssistantService:
                     break
 
                 if isinstance(stream_event, Heartbeat):
-                    live_status = await self.session_manager.get_status(session_id) or status
-                    if live_status != status:
+                    live_status = await self.session_manager.get_status(session_id)
+                    if live_status is not None and live_status != status:
                         status = live_status
                         for event in self._status_change_events(status, session_id):
                             yield event

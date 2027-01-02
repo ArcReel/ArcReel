@@ -199,7 +199,7 @@ export function ObjectStorageBlock({ onConnectionChanged }: { onConnectionChange
   useEffect(() => {
     const controller = new AbortController();
     unmountController.current = controller;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 挂载时拉取连接配置后回写，属于受控的初始化加载
+    // oxlint-disable-next-line react/set-state-in-effect -- 挂载时拉取连接配置后回写，属于受控的初始化加载
     void fetchConnection();
     return () => {
       controller.abort();
@@ -751,7 +751,7 @@ function NewImageTargetField({
         className="@md:grid-cols-2"
       >
         {options.map((option) => (
-          // eslint-disable-next-line jsx-a11y/label-has-associated-control -- 控件是嵌套的 RadioGroupItem（Base UI 单选），规则识别不到
+          // oxlint-disable-next-line jsx-a11y/label-has-associated-control -- 控件是嵌套的 RadioGroupItem（Base UI 单选），规则识别不到
           <label
             key={option.value}
             className="sg-card-interactive flex cursor-pointer items-start gap-3 rounded-xl px-3 py-2.5 ring-1 ring-border hover:bg-muted/50 has-data-checked:ring-2 has-data-checked:ring-primary has-data-disabled:cursor-not-allowed has-data-disabled:opacity-60 has-data-disabled:hover:bg-transparent"

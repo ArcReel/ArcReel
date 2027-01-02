@@ -1027,7 +1027,7 @@ class ProjectArchiveImportRepairer:
         if resolved:
             return resolved
 
-        index = basename_index() if callable(basename_index) else basename_index
+        index = basename_index if isinstance(basename_index, dict) else basename_index()
 
         if "/" not in normalized:
             basename = Path(normalized).name

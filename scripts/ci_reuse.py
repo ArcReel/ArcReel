@@ -10,7 +10,15 @@ from pathlib import Path
 from typing import Any
 
 DOMAINS = {"backend", "frontend", "workflow", "website", "docker"}
-SUITES = ("unit", "integration-1", "integration-2", "integration-3", "market-core", "catalog-core")
+SUITES = (
+    "unit",
+    "integration-1",
+    "integration-2",
+    "integration-3",
+    "integration-4",
+    "integration-5",
+    "integration-6",
+)
 PR_CHECKOUT_STEP_PREFIX = "PR checkout"
 FAILURE_ONLY_OPTIONAL_STEPS = frozenset(
     {"Hang and crash diagnostics", "Upload Playwright report", "Upload live diagnostics"}
@@ -50,7 +58,8 @@ def required_job_ids(domains: dict[str, str], *, full: bool = False) -> set[str]
 def required_jobs(domains: dict[str, str]) -> set[str]:
     display_names = {
         "backend-tests": [f"Backend tests ({suite})" for suite in SUITES],
-        "e2e-live": ["e2e-live (1/2)", "e2e-live (2/2)"],
+        "frontend-tests": ["frontend-tests (1/2)", "frontend-tests (2/2)"],
+        "e2e-live": ["e2e-live (1/4)", "e2e-live (2/4)", "e2e-live (3/4)", "e2e-live (4/4)"],
         "postgres-compat": ["postgres-compat (16, lib)", "postgres-compat (16, application)"],
     }
     names = {"ci-required"}
@@ -78,8 +87,10 @@ def successful_attempt(jobs: list[dict[str, Any]], domains: dict[str, str]) -> b
         allowed_skips.update(
             {"Backend tests (${{ matrix.suite }})", "postgres-compat (${{ matrix.postgres }}, ${{ matrix.suite }})"}
         )
+    if "frontend" not in enabled:
+        allowed_skips.add("frontend-tests (${{ matrix.shard }}/2)")
     if not enabled & {"backend", "frontend"}:
-        allowed_skips.add("e2e-live (${{ matrix.shard }}/2)")
+        allowed_skips.add("e2e-live (${{ matrix.shard }}/4)")
     for name in by_name.keys() - expected:
         conclusion = by_name[name]["conclusion"]
         if conclusion != "success" and (conclusion != "skipped" or name not in allowed_skips):

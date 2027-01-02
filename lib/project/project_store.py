@@ -570,7 +570,7 @@ class ProjectStore(AgentProfileSync):
 
         with self._project_lock(project_name), ExitStack() as transaction:
             if on_commit is not None or formal_paths:
-                paths = formal_paths() if callable(formal_paths) else formal_paths
+                paths = formal_paths if isinstance(formal_paths, Sequence) else formal_paths()
                 transaction.enter_context(formal_write_transaction(project_file, *paths))
             project = self.update_project_locked(project_name, mutate_fn)
             if on_commit is not None:

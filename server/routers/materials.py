@@ -155,7 +155,7 @@ async def _upload(
     materials.media_type_for(extension)
     temp = await asyncio.to_thread(tempfile.TemporaryDirectory)
     try:
-        path = Path(temp.name) / ("upload" + extension)
+        path = Path(str(temp.name)) / ("upload" + extension)
 
         def stage():
             with path.open("wb") as out:

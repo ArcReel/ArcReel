@@ -208,6 +208,7 @@ export function CredentialList({
   }, [load, onChanged]);
 
   useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- 切换供应商或重载时立即清除旧测试态并拉取凭证
     setTestStates({});
     void load();
     return () => loadController.current?.abort();

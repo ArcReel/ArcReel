@@ -43,10 +43,14 @@ type Reply = TrialRunInfo | number | (() => Promise<Response>);
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
+function requestUrl(input: RequestInfo | URL): string {
+  return typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+}
+
 function stubTrialRunServer(replies: Partial<Record<Route, Reply[]>>) {
   const queues: Record<Route, Reply[]> = { create: [RUNNING], read: [], cancel: [], ...replies };
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
+    const url = requestUrl(input);
     const route: Route = url.endsWith("/cancel") ? "cancel" : init?.method === "POST" ? "create" : "read";
     const queue = queues[route];
     const reply = queue.length > 1 ? queue.shift() : queue[0];
@@ -62,10 +66,10 @@ function stubTrialRunServer(replies: Partial<Record<Route, Reply[]>>) {
     replies: queues,
     requested: (route: Route) =>
       fetchMock.mock.calls.filter(([input, init]) => {
-        const url = String(input);
+        const url = requestUrl(input);
         if (route === "cancel") return url.endsWith("/cancel");
         return !url.endsWith("/cancel") && (route === "create") === (init?.method === "POST");
-      }).map(([input]) => String(input)),
+      }).map(([input]) => requestUrl(input)),
   };
 }
 

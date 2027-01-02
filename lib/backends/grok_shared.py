@@ -15,7 +15,9 @@ from lib.infra.retry import BASE_RETRYABLE_ERRORS, should_retry
 
 if TYPE_CHECKING:
     import xai_sdk
-    from xai_sdk.aio import chat, image, video
+    from xai_sdk.aio import chat as _xai_chat
+    from xai_sdk.aio import image as _xai_image
+    from xai_sdk.aio import video as _xai_video
 
 
 def grok_should_retry(exc: Exception) -> bool:
@@ -120,15 +122,15 @@ class LazyGrokClient:
         await self._sdk()._api_channel.channel_ready()
 
     @property
-    def chat(self) -> chat.Client:
+    def chat(self) -> _xai_chat.Client:
         return self._sdk().chat
 
     @property
-    def image(self) -> image.Client:
+    def image(self) -> _xai_image.Client:
         return self._sdk().image
 
     @property
-    def video(self) -> video.Client:
+    def video(self) -> _xai_video.Client:
         return self._sdk().video
 
 

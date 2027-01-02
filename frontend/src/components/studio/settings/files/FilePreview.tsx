@@ -63,7 +63,7 @@ export function FilePreview({ projectName, entry }: { projectName: string; entry
   if (state.status === "text") {
     return (
       <pre
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 只读长文本，须能用键盘聚焦后滚动
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 只读长文本，须能用键盘聚焦后滚动
         tabIndex={0}
         aria-label={label}
         className="focus-ring rounded-md border border-border bg-muted/40 p-3 font-mono text-xs whitespace-pre-wrap wrap-break-word"
@@ -74,9 +74,7 @@ export function FilePreview({ projectName, entry }: { projectName: string; entry
   }
   if (kind === "image") return <img src={state.url} alt={label} className="max-h-120 max-w-full rounded-md border border-border object-contain" />;
   if (kind === "video") {
-    // eslint-disable-next-line jsx-a11y/media-has-caption -- 项目里的生成视频没有字幕轨，预览只用于确认内容
     return <video src={state.url} controls aria-label={label} className="max-h-120 max-w-full rounded-md border border-border" />;
   }
-  // eslint-disable-next-line jsx-a11y/media-has-caption -- 同上：音频预览没有字幕轨
   return <audio src={state.url} controls aria-label={label} className="w-full" />;
 }

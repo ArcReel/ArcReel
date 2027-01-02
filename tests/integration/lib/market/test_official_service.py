@@ -1,7 +1,7 @@
 """官方服务实例标识在并发首次请求之间保持一致。"""
 
 import asyncio
-from types import TracebackType
+from typing import Any
 
 import httpx2
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -20,11 +20,11 @@ async def test_concurrent_first_requests_keep_the_first_committed_instance_id(
     class PausedSession(AsyncSession):
         async def __aexit__(
             self,
-            exc_type: type[BaseException] | None,
-            exc_val: BaseException | None,
-            exc_tb: TracebackType | None,
+            type_: Any,
+            value: Any,
+            traceback: Any,
         ) -> None:
-            await super().__aexit__(exc_type, exc_val, exc_tb)
+            await super().__aexit__(type_, value, traceback)
             if asyncio.current_task() is first_open and not read_finished.is_set():
                 read_finished.set()
                 await resume.wait()

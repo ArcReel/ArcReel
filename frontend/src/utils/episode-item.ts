@@ -34,7 +34,7 @@ function itemBody(item: Item): string {
 }
 
 export function itemExcerpt(item: Item): string {
-  const chars = [...itemBody(item).replace(/\s+/g, " ")];
+  const chars = Array.from(itemBody(item).replace(/\s+/g, " "));
   return chars.length > EXCERPT_LENGTH ? `${chars.slice(0, EXCERPT_LENGTH).join("")}…` : chars.join("");
 }
 

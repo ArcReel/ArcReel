@@ -36,7 +36,7 @@ Install dependencies and start the dev servers:
 uv sync
 cd frontend && pnpm install && cd ..
 
-# Install pre-commit hooks (ruff / eslint / actionlint / zizmor)
+# Install pre-commit hooks (ruff / ty / oxlint / actionlint / zizmor)
 uv run --project .github/hooks --locked pre-commit install
 
 # Initialize the database

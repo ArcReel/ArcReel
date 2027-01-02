@@ -557,7 +557,7 @@ class Probe:
                     req["run"] += box["run"]
                     req["cpu"] += box["cpu"]
 
-        asyncio.to_thread = to_thread
+        asyncio.to_thread = to_thread  # ty: ignore[invalid-assignment]
 
     def _install_manifest_lock(self) -> None:
         import lib.artifacts.artifact_manifest as am
@@ -599,7 +599,7 @@ class Probe:
                             probe.lock_fail += 1
                         raise
 
-            manifest_storage.portalocker = _Counting()
+            manifest_storage.portalocker = _Counting()  # ty: ignore[invalid-assignment]
 
     def _enter(self, name: str) -> None:
         with self.lock:
@@ -721,8 +721,8 @@ class Probe:
                 return _CountingFile(handle, os.fsdecode(file))
             return handle
 
-        os.open, os.read, os.close = os_open, os_read, os_close
-        builtins.open = io.open = counting_open
+        os.open, os.read, os.close = os_open, os_read, os_close  # ty: ignore[invalid-assignment]
+        builtins.open = io.open = counting_open  # ty: ignore[invalid-assignment]
 
 
 def new_request(name: str, started: float) -> dict[str, Any]:

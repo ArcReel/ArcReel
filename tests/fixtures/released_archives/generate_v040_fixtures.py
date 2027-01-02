@@ -747,7 +747,8 @@ def _generate_prompt_archives(output_dir: Path, work_dir: Path) -> None:
         script = {"episode": 1, "title": "Harbor", "content_mode": content, kind: [item]}
         if mode == "drama":
             # The old text editor seeded the field with the entire rendered model request.
-            render = importlib.import_module("lib.prompts.prompt_utils").render_storyboard_video_prompt
+            # Runs inside a v0.40.0 checkout whose render_storyboard_video_prompt accepts `item` as the 2nd arg.
+            render: Any = importlib.import_module("lib.prompts.prompt_utils").render_storyboard_video_prompt
             text = render(
                 item["video_prompt"], item, content_mode="drama", voice_characters={"Lin": {"voice_style": "Soft"}}
             )

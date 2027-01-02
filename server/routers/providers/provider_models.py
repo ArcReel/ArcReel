@@ -398,7 +398,7 @@ async def reload_user_added_models(session: AsyncSession) -> None:
             catalog.UserAddedModel(
                 provider_id=row.provider_id,
                 model_id=row.model_id,
-                media_type=cast("MediaType", row.media_type),
+                media_type=row.media_type,
                 multiplier=row.multiplier,
                 entry_binding=row.entry_binding,
                 fallback_durations=tuple(infer_supported_durations(row.model_id)) if row.media_type == "video" else (),
@@ -509,9 +509,7 @@ async def _custom_items(session: AsyncSession, provider_id: str, db_id: int) -> 
             logger.warning("自定义供应商 %s 的模型 %s 的调用端点 %s 不存在", provider_id, row.model_id, row.endpoint)
             continue
         if media_type in MEDIA_TYPES:
-            items.append(
-                _custom_item(row, cast("MediaType", media_type), provider_multiplier, is_subscription=is_subscription)
-            )
+            items.append(_custom_item(row, media_type, provider_multiplier, is_subscription=is_subscription))
     return items
 
 

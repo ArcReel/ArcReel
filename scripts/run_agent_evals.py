@@ -171,7 +171,7 @@ async def _measure_session_mcp_schema_chars_async(
         try:
             entry = server.get_request_handler("tools/list")
             assert entry is not None
-            result = await entry.handler(None, None)  # type: ignore[arg-type]
+            result = await entry.handler(None, None)  # ty: ignore[invalid-argument-type]
             assert isinstance(result, mcp_types.ListToolsResult)
             tools = list(result.tools)
         finally:

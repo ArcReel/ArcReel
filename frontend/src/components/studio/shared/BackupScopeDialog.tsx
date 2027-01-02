@@ -64,7 +64,7 @@ export function BackupScopeDialog({
               onValueChange={(next) => setScope(next as ExportScope)}
             >
               {options.map((option) => (
-                // eslint-disable-next-line jsx-a11y/label-has-associated-control -- 控件是嵌套的 RadioGroupItem（Base UI 单选），规则识别不到
+                // oxlint-disable-next-line jsx-a11y/label-has-associated-control -- 控件是嵌套的 RadioGroupItem（Base UI 单选），规则识别不到
                 <label
                   key={option.value}
                   className="flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2.5 transition-colors duration-fast hover:bg-muted/50 has-data-checked:border-primary"

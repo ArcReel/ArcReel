@@ -102,6 +102,7 @@ jobs:
           version: latest-known
           require-checksums: true
           enable-cache: true
+          cache-dependency-glob: uv.lock
 
       - name: Lockfile consistency
         run: uv lock --check
@@ -109,33 +110,44 @@ jobs:
       - name: Install dependencies
         run: uv sync
 
-      - name: Classification marker gate (collect-only)
-        # 必须不带 -n：xdist 的收集发生在各 worker 内，conftest 的 UsageError 会撞上
-        # dsession 断言并丢失违规清单。-qq 保留收集错误且避免输出上万条 nodeid。
-        run: uv run python -m pytest --collect-only --assert=plain -qq
+      - name: Run static checks in parallel
+        shell: bash
+        run: |
+          set -uo pipefail
+          log_dir=$(mktemp -d)
+          pids=()
+          titles=()
+          start() {
+            titles+=("$1")
+            shift
+            "$@" > "$log_dir/${#pids[@]}" 2>&1 &
+            pids+=($!)
+          }
 
-      - name: Lint & format check
-        run: uv run ruff check . && uv run ruff format --check .
+          # collect-only 必须不带 -n：xdist 的收集发生在各 worker 内，conftest 的 UsageError 会撞上
+          # dsession 断言并丢失违规清单。-qq 保留收集错误且避免输出上万条 nodeid。
+          start "Classification marker gate (collect-only)" uv run --no-sync python -m pytest --collect-only --assert=plain -qq
+          start "Lint & format check" bash -c 'set -euo pipefail; uv run --no-sync ruff check . && uv run --no-sync ruff format --check .'
+          start "Type check (ty)" uv run --no-sync ty check --error-on-warning
+          start "Import layering (import-linter)" uv run --no-sync lint-imports
+          start "Dependency hygiene (deptry)" uv run --no-sync deptry lib server alembic scripts tests
+          start "Dependency hygiene (deptry, arcreel-market-core)" bash -c 'set -euo pipefail; cd packages/arcreel-market-core && uv run --no-sync deptry src tests'
+          start "Dependency hygiene (deptry, arcreel-catalog-core)" bash -c 'set -euo pipefail; cd packages/arcreel-catalog-core && uv run --no-sync deptry src tests'
+          start "Agent Runtime Profile integrity" uv run --no-sync python scripts/lint_agent_runtime_profile.py
 
-      - name: Type check (basedpyright)
-        run: uv run basedpyright --warnings
-
-      - name: Import layering (import-linter)
-        run: uv run lint-imports
-
-      - name: Dependency hygiene (deptry)
-        run: uv run deptry lib server alembic scripts tests
-
-      - name: Dependency hygiene (deptry, arcreel-market-core)
-        working-directory: packages/arcreel-market-core
-        run: uv run deptry src tests
-
-      - name: Dependency hygiene (deptry, arcreel-catalog-core)
-        working-directory: packages/arcreel-catalog-core
-        run: uv run deptry src tests
-
-      - name: Agent Runtime Profile integrity
-        run: uv run python scripts/lint_agent_runtime_profile.py
+          failed=0
+          for i in "${!pids[@]}"; do
+            status=0
+            wait "${pids[$i]}" || status=$?
+            echo "::group::${titles[$i]} (exit $status, ${SECONDS}s)"
+            cat "$log_dir/$i"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::${titles[$i]} failed with exit code $status"
+              failed=1
+            fi
+          done
+          exit "$failed"
 
   backend-tests:
     name: Backend tests (${{ matrix.suite }})
@@ -150,19 +162,25 @@ jobs:
           - suite: unit
             path: tests/unit
             extra_args: --blocking-guard-expect-all-exemptions
+            extra_paths: packages/arcreel-market-core/tests,packages/arcreel-catalog-core/tests
           - suite: integration-1
             path: tests/integration
-            shard: "1/3"
+            shard: "1/6"
           - suite: integration-2
             path: tests/integration
-            shard: "2/3"
+            shard: "2/6"
           - suite: integration-3
             path: tests/integration
-            shard: "3/3"
-          - suite: market-core
-            path: packages/arcreel-market-core/tests
-          - suite: catalog-core
-            path: packages/arcreel-catalog-core/tests
+            shard: "3/6"
+          - suite: integration-4
+            path: tests/integration
+            shard: "4/6"
+          - suite: integration-5
+            path: tests/integration
+            shard: "5/6"
+          - suite: integration-6
+            path: tests/integration
+            shard: "6/6"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -173,6 +191,7 @@ jobs:
           version: latest-known
           require-checksums: true
           enable-cache: true
+          cache-dependency-glob: uv.lock
 
       - name: Install dependencies
         run: uv sync
@@ -190,15 +209,37 @@ jobs:
         env:
           ARCREEL_TEST_HANG_DUMP_DIR: ${{ runner.temp }}/pytest-hang
           TEST_PATH: ${{ matrix.path }}
+          EXTRA_PATHS: ${{ matrix.extra_paths }}
           SHARD: ${{ matrix.shard }}
           EXTRA_ARGS: ${{ matrix.extra_args }}
         run: |
+          base_args=(-n 4 --dist loadfile --max-worker-restart=0)
           read -r -a args <<< "$EXTRA_ARGS"
-          args+=(-n 4 --dist loadfile --max-worker-restart=0 --junitxml="$RUNNER_TEMP/junit.xml")
+          args+=("${base_args[@]}")
           if [[ -n "$SHARD" ]]; then
-            uv run python scripts/pytest_shard.py "$TEST_PATH" "$SHARD" -- "${args[@]}"
+            uv run --no-sync python scripts/pytest_shard.py "$TEST_PATH" "$SHARD" -- "${args[@]}" --junitxml="$RUNNER_TEMP/junit.xml"
+          elif [[ -n "$EXTRA_PATHS" ]]; then
+            status=0
+            uv run --no-sync python -m pytest "$TEST_PATH" "${args[@]}" --junitxml="$RUNNER_TEMP/junit-0.xml" || status=$?
+            IFS=',' read -r -a extra_paths <<< "$EXTRA_PATHS"
+            for idx in "${!extra_paths[@]}"; do
+              uv run --no-sync python -m pytest "${extra_paths[$idx]}" "${base_args[@]}" --junitxml="$RUNNER_TEMP/junit-$((idx + 1)).xml" || status=$?
+            done
+            python3 - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          temp = Path(os.environ["RUNNER_TEMP"])
+          merged = ET.Element("testsuite")
+          for part in sorted(temp.glob("junit-*.xml")):
+              for case in ET.parse(part).iter("testcase"):
+                  merged.append(case)
+          ET.ElementTree(merged).write(temp / "junit.xml", encoding="utf-8")
+          PY
+            exit "$status"
           else
-            uv run python -m pytest "$TEST_PATH" "${args[@]}"
+            uv run --no-sync python -m pytest "$TEST_PATH" "${args[@]}" --junitxml="$RUNNER_TEMP/junit.xml"
           fi
 
       - name: Hang and crash diagnostics
@@ -232,11 +273,13 @@ jobs:
           POSTGRES_USER: arcreel
           POSTGRES_PASSWORD: arcreel
           POSTGRES_DB: arcreel_test
+          PGDATA: /tmp/pgdata
         options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
+          --tmpfs /tmp/pgdata:rw,noexec,nosuid,size=1024m
+          --health-cmd "pg_isready -h 127.0.0.1 -U arcreel -d arcreel_test"
+          --health-interval 2s
           --health-timeout 5s
-          --health-retries 5
+          --health-retries 15
         ports:
           - 5432:5432
     env:
@@ -252,18 +295,44 @@ jobs:
           version: latest-known
           require-checksums: true
           enable-cache: true
+          cache-dependency-glob: uv.lock
 
       - name: Install dependencies
         run: uv sync
 
+      - name: Tune ephemeral Postgres for CI
+        run: |
+          uv run --no-sync python - <<'PY'
+          import asyncio
+          import os
+          import asyncpg
+
+          async def main() -> None:
+              url = os.environ["DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://")
+              conn = await asyncpg.connect(url)
+              try:
+                  for stmt in (
+                      "ALTER SYSTEM SET fsync = off",
+                      "ALTER SYSTEM SET synchronous_commit = off",
+                      "ALTER SYSTEM SET full_page_writes = off",
+                      "ALTER SYSTEM SET max_wal_size = '256MB'",
+                      "SELECT pg_reload_conf()",
+                  ):
+                      await conn.execute(stmt)
+              finally:
+                  await conn.close()
+
+          asyncio.run(main())
+          PY
+
       - name: Validate alembic migrations (upgrade / idempotent / downgrade / re-upgrade)
         run: |
           set -e
-          uv run alembic upgrade head
+          uv run --no-sync alembic upgrade head
           if [[ "$PG_SUITE" != application ]]; then
-            uv run alembic upgrade head
-            uv run alembic downgrade base
-            uv run alembic upgrade head
+            uv run --no-sync alembic upgrade head
+            uv run --no-sync alembic downgrade base
+            uv run --no-sync alembic upgrade head
           fi
 
       - name: Run dialect-sensitive tests against Postgres
@@ -271,11 +340,11 @@ jobs:
           lib_tests=tests/integration/lib
           case "$PG_SUITE" in
             lib) args=("$lib_tests") ;;
-            application) args=("--ignore=$lib_tests") ;;
-            all) args=() ;;
+            application) args=(tests/integration "--ignore=$lib_tests") ;;
+            all) args=(tests/integration) ;;
             *) exit 1 ;;
           esac
-          uv run python -m pytest -v -m "uses_db and not sqlite_only" "${args[@]}" \
+          uv run --no-sync python -m pytest -v -m "uses_db and not sqlite_only" "${args[@]}" \
             -n 4 --dist loadfile --max-worker-restart=0 --junitxml="$RUNNER_TEMP/junit.xml"
 
       - uses: ./.github/actions/test-timings
@@ -315,10 +384,15 @@ jobs:
         run: pnpm lint:deps
 
   frontend-tests:
+    name: frontend-tests (${{ matrix.shard }}/2)
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -330,21 +404,23 @@ jobs:
 
       - name: Run tests
         working-directory: frontend
-        run: pnpm test --reporter=default --reporter=junit --outputFile.junit="$RUNNER_TEMP/junit.xml"
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: pnpm test --shard="$SHARD/2" --reporter=default --reporter=junit --outputFile.junit="$RUNNER_TEMP/junit.xml"
 
       - uses: ./.github/actions/test-timings
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         continue-on-error: true
         with:
-          suite: frontend
+          suite: frontend-${{ matrix.shard }}
 
   e2e-live:
-    name: e2e-live (${{ matrix.shard }}/2)
+    name: e2e-live (${{ matrix.shard }}/4)
     needs: changes
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -355,6 +431,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: latest-known
+          require-checksums: true
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
       - uses: ./.github/actions/frontend-setup
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -362,12 +445,6 @@ jobs:
       - name: Build
         working-directory: frontend
         run: pnpm exec vite build
-
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: latest-known
-          require-checksums: true
-          enable-cache: true
 
       - name: Install browser and backend dependencies
         uses: ./.github/actions/setup-playwright
@@ -382,7 +459,7 @@ jobs:
           PLAYWRIGHT_HTML_OPEN: never
         run: |
           set -o pipefail
-          node node_modules/@playwright/test/cli.js test --project=live --shard="$SHARD/2" --reporter=list,html,junit --global-timeout=180000 2>&1 | tee "$RUNNER_TEMP/e2e-live.log"
+          node node_modules/@playwright/test/cli.js test --project=live --shard="$SHARD/4" --reporter=list,html,junit --global-timeout=180000 2>&1 | tee "$RUNNER_TEMP/e2e-live.log"
 
       - name: Upload live diagnostics
         if: failure()

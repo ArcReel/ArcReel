@@ -15,19 +15,19 @@ repos:
         types: [python]
         pass_filenames: true
 
-      - id: basedpyright
-        name: basedpyright (full project type check)
-        entry: uv run basedpyright --warnings
+      - id: ty
+        name: ty (full project type check)
+        entry: uv run ty check --error-on-warning
         language: system
         pass_filenames: false
         always_run: true
         stages: [pre-push]
 
-      - id: frontend-eslint
-        name: eslint (frontend staged)
-        entry: bash -c 'files=(); for f in "$@"; do files+=("${f#frontend/}"); done; cd frontend && ./node_modules/.bin/eslint --fix "${files[@]}"' --
+      - id: frontend-oxlint
+        name: oxlint (frontend staged)
+        entry: bash -c 'files=(); for f in "$@"; do files+=("${f#frontend/}"); done; cd frontend && ./node_modules/.bin/oxlint --type-aware --deny-warnings --report-unused-disable-directives-severity=error --fix "${files[@]}"' --
         language: system
-        files: ^frontend/.*\.(ts|tsx|js|jsx)$
+        files: ^frontend/.*\.(ts|tsx|js|jsx|mjs)$
         pass_filenames: true
 
   - repo: https://github.com/rhysd/actionlint

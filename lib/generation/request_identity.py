@@ -102,7 +102,8 @@ def request_input(
     else:
         image_input = None
     if image_input is not None:
-        return image_input.expected_basis().digest, bool(image_input.references)
+        pending_shot = any(gap.code == "shot_reference_image_missing" for gap in image_input.gaps)
+        return image_input.expected_basis().digest, bool(image_input.references) or pending_shot
     if not script_file:
         return None, False
     # 首次生成时没有历史版本。直接投影本次请求的画面、发声和编排时长。

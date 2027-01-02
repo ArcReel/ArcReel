@@ -121,7 +121,7 @@ export function providerReasonOf(task: TaskItem): string | null {
 }
 
 function truncateProviderReason(reason: string): string {
-  const codePoints = [...reason];
+  const codePoints = Array.from(reason);
   return codePoints.length > PROVIDER_REASON_MAX_LENGTH
     ? `${codePoints.slice(0, PROVIDER_REASON_MAX_LENGTH).join("")}…`
     : reason;

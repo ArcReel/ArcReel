@@ -327,7 +327,7 @@ def create_gemini_client(
     else:
         resolved_key = ((api_key or "").strip() or "no-key") if allow_empty_api_key else resolve_gemini_api_key(api_key)
         effective_base_url = normalize_base_url(base_url) or OFFICIAL_GOOGLE_AISTUDIO_BASE_URL
-        client_kwargs = {"vertexai": False, "api_key": resolved_key}
+        client_kwargs: dict[str, Any] = {"vertexai": False, "api_key": resolved_key}
 
     options = gemini_http_options(
         effective_base_url,

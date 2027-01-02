@@ -78,13 +78,15 @@ class CapabilityUnsupportedError(EngineError):
         super().__init__(f"agent engine {engine_kind!r} does not support capability {capability!r}")
 
 
+def _default_permission_modes() -> list[PermissionMode]:
+    return ["approval-required", "auto-accept-edits", "auto", "full-access"]
+
+
 class EngineCapabilities(BaseModel):
     """Explicit observable capability matrix declared by each engine driver."""
 
     engine_kind: str
-    supported_permission_modes: list[PermissionMode] = Field(
-        default_factory=lambda: ["approval-required", "auto-accept-edits", "auto", "full-access"]
-    )
+    supported_permission_modes: list[PermissionMode] = Field(default_factory=_default_permission_modes)
     native_auto: bool = False
     enforces_approval_required: bool = True
     supports_input_receipt: bool = True

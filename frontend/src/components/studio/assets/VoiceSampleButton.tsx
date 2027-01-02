@@ -361,7 +361,6 @@ export function VoiceSampleButton({
 
                 {previewUrl && (
                   <div className="flex items-center gap-2 rounded-lg border border-border px-2.5 py-1.5">
-                    {/* eslint-disable-next-line jsx-a11y/media-has-caption -- TTS 试听样本，无对白内容，无字幕源 */}
                     <audio
                       ref={previewAudioRef}
                       src={previewUrl}

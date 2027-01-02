@@ -222,7 +222,7 @@ class GeminiVideoBackend(
         """在当前客户端上按 ``job_id`` 轮询并取件；提交域名的回放由 :meth:`resume_video` 处理。
 
         用 name 重建 GenerateVideosOperation：Operation 是 ABC，不可实例化；具体 LRO 子类通过
-        Pydantic v2 ``model_validate`` 接收 dict 构造（pyright 对 Pydantic 多继承的字段推断不全，用 model_validate 绕开）。
+        Pydantic v2 ``model_validate`` 接收 dict 构造（静态类型检查器对 Pydantic 多继承的字段推断不全，用 model_validate 绕开）。
         """
         op = self._types.GenerateVideosOperation.model_validate({"name": job_id, "done": False})
         try:

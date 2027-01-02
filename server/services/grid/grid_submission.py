@@ -581,6 +581,18 @@ class _Planner:
                 sid = self._id(item)
                 if sid not in self._targets:
                     continue
+                if item.get("shot_reference"):
+                    self._blocked.append(
+                        BlockedScene.from_state(
+                            self._targets[sid],
+                            GenerationProblem(
+                                code="shot_reference_grid",
+                                detail="引用其他镜头时请改用逐张生成",
+                                action=GenerationAction.FIX_INPUT,
+                            ),
+                        )
+                    )
+                    continue
                 if grid := unsplit_by_scene.get(sid):
                     unsplit_groups.setdefault(grid.id, (grid, []))[1].append(item)
                     continue

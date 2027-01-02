@@ -25,7 +25,7 @@ export const authTest = base.extend<{ authServer: LiveAuthServer }>({
     await provide(authServer.baseURL);
   },
   authServer: [
-    // eslint-disable-next-line no-empty-pattern -- Playwright fixtures require destructured first parameter
+    // oxlint-disable-next-line no-empty-pattern -- Playwright fixtures require destructured first parameter
     async ({}, provide) => {
       const username = "e2e-admin";
       const password = "e2e-live-secret-password";

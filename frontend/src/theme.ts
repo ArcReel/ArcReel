@@ -37,7 +37,7 @@ function applyTheme(initial = false) {
   root.classList.toggle("dark", dark);
   if (!initial) {
     // Commit the new palette before restoring hover transitions.
-    void window.getComputedStyle(root).opacity;
+    window.getComputedStyle(root).getPropertyValue("opacity");
     delete root.dataset.themeSwitching;
   }
 }

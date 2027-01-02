@@ -331,6 +331,10 @@ function formatScriptEditResult(result: ScriptEditResult): string {
       problems,
     });
   }
+  if (first.code === "shot_reference_no_previous") return i18n.t("dashboard:shot_reference_no_previous");
+  if (first.code === "shot_reference_cycle" || first.code === "shot_reference_missing") {
+    return i18n.t(`workflow:problem_${first.code}`);
+  }
   if (first.code === "references_invalid") {
     return i18n.t("dashboard:script_edit_references_invalid", { names: first.reason });
   }

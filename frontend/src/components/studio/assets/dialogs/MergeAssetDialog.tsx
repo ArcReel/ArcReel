@@ -269,7 +269,7 @@ export function MergeAssetDialog({
                   disabled={merging}
                 >
                   {(["asset", "derivative"] as const).map((mode) => (
-                    // eslint-disable-next-line jsx-a11y/label-has-associated-control -- 控件是嵌套的 RadioGroupItem（Base UI 单选），规则识别不到
+                    // oxlint-disable-next-line jsx-a11y/label-has-associated-control -- 控件是嵌套的 RadioGroupItem（Base UI 单选），规则识别不到
                     <label key={mode} className="flex cursor-pointer items-start gap-2.5">
                       <RadioGroupItem value={mode} className="mt-0.5" />
                       <span className="flex min-w-0 flex-col gap-0.5">

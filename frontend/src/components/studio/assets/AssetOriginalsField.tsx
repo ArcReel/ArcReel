@@ -48,7 +48,7 @@ export function AssetOriginalsField({
   const viewingIndex = viewing === null ? -1 : paths.indexOf(viewing);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- 外部刷新移除预览图时清除选择，避免同路径重新上传后自动打开
+    // oxlint-disable-next-line react/set-state-in-effect -- 外部刷新移除预览图时清除选择，避免同路径重新上传后自动打开
     if (viewing !== null && viewingIndex < 0) setViewing(null);
   }, [viewing, viewingIndex]);
 
@@ -165,6 +165,7 @@ export function AssetOriginalsField({
                 <Tooltip>
                   <TooltipTrigger
                     render={
+                      // oxlint-disable-next-line jsx-a11y/control-has-associated-label -- Base UI render 继承 TooltipTrigger 的 aria-label
                       <button
                         ref={(button) => { removeButtons.current[index] = button; }}
                         type="button"

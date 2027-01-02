@@ -23,7 +23,7 @@ export function AccountRow({ rail, global }: { rail?: boolean; global?: boolean 
         aria-label={t("studio_lobby_account", { name })}
         className="sg-press flex shrink-0 items-center justify-center gap-2 rounded-xl p-1.5 text-sm transition-transform duration-150 hover:bg-muted">
         <span className="grid size-8 shrink-0 place-items-center rounded-full bg-linear-to-br from-primary to-primary/75 font-semibold text-primary-foreground">
-          {rail ? <UserRound aria-hidden className="size-4" /> : [...name][0]?.toUpperCase()}
+          {rail ? <UserRound aria-hidden className="size-4" /> : Array.from(name)[0]?.toUpperCase()}
         </span>
         {!compact && <><span className="flex-1 truncate text-left">{name}</span><MoreHorizontal aria-hidden className="size-4" /></>}
       </PopoverTrigger>

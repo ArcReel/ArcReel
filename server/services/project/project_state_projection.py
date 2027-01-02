@@ -91,12 +91,13 @@ def build_snapshot_from_projections(
     script_projections: Mapping[str, tuple[dict[str, Any], str]],
 ) -> ProjectSnapshot:
     """Build a :class:`ProjectSnapshot` from pre-projected/pre-hashed scripts."""
+    episodes = _episode_entries(project)
     project_section = {
         "assets": _asset_entries(project),
         "derivatives": _derivative_entries(project),
         "settings": {key: value for key, value in project.items() if key not in _NON_SETTINGS_KEYS},
         "overview": project.get("overview"),
-        "episodes": _episode_entries(project),
+        "episodes": episodes,
     }
     ordered_scripts = sorted(script_projections.items())
     scripts_data = {name: proj for name, (proj, _digest) in ordered_scripts}
@@ -107,7 +108,7 @@ def build_snapshot_from_projections(
     }
     positions: dict[str, list[tuple[int, str, int]]] = {}
     missing = set()
-    for entry in data["episodes"].values():
+    for entry in episodes.values():
         filename = entry.get("script_file")
         if not isinstance(filename, str) or not filename:
             continue

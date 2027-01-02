@@ -172,7 +172,7 @@ describe("useAssistantSession summary branch", () => {
     mockIdleSession();
     const sentBodies: Array<Record<string, unknown>> = [];
     vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
-      sentBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      sentBodies.push(JSON.parse(typeof init?.body === "string" ? init.body : "{}") as Record<string, unknown>);
       throw new TypeError("Failed to fetch");
     });
     const { result } = await openSession();

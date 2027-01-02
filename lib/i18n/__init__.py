@@ -103,7 +103,14 @@ _GENERATION_INPUT_SUBJECT_PARAMS: dict[str, str] = {
 }
 
 _GENERATION_INPUT_LIST_CODES = frozenset(
-    {"reference_asset_unregistered", "reference_asset_missing", "asset_original_missing"}
+    {
+        "reference_asset_unregistered",
+        "reference_asset_missing",
+        "asset_original_missing",
+        "shot_reference_missing",
+        "shot_reference_image_missing",
+        "shot_reference_cycle",
+    }
 )
 
 

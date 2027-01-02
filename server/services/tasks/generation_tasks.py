@@ -74,7 +74,7 @@ from lib.generation.video_request_facts import (
 )
 from lib.generation.video_result import build_video_task_result
 from lib.i18n import _ as translate
-from lib.infra.api_errors import ConflictError
+from lib.infra.api_errors import BadRequestError, ConflictError
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.path_safety import PathTraversalError, try_safe_join
 from lib.infra.thumbnail import extract_video_thumbnail
@@ -417,6 +417,11 @@ async def execute_storyboard_task(
             resource_id=resource_id,
             observation=project_input_observation(_project_path),
         )
+        if "shot_reference" in payload:
+            rows, field, _ = resolve_items(_script)
+            row = next(row for row in rows if row[field] == resource_id)
+            if row.get("shot_reference") != payload["shot_reference"]:
+                raise BadRequestError("shot_reference_changed", missing_text=resource_id)
         if (_refusal := _generation_input.refusal) is not None:
             raise input_refusal_error(_refusal)
         return _StoryboardImageInputs(
@@ -640,7 +645,7 @@ async def execute_tts_task(
         should_select = False
         guarded_project: list[dict[str, Any]] = []
 
-        version_metadata = {
+        version_metadata: dict[str, Any] = {
             "tts_provider_id": settings.provider_id,
             "tts_model_id": settings.model_id,
             "tts_voice": settings.voice,
@@ -1799,14 +1804,17 @@ async def execute_grid_task(
     return grid_result
 
 
+_VIDEO_TASK_EXECUTORS = {
+    "video": execute_video_task,
+    "reference_video": execute_reference_video_task,
+}
+
 _TASK_EXECUTORS = {
     "storyboard": execute_storyboard_task,
-    "video": execute_video_task,
     "tts": execute_tts_task,
     "voice_sample": execute_character_voice_sample_task,
     **{t: partial(execute_asset_sheet_task, t) for t in ASSET_SPECS},
     "grid": execute_grid_task,
-    "reference_video": execute_reference_video_task,
     "image_edit": execute_image_edit_task,
     **{derivative_task_type(t): partial(execute_derivative_sheet_task, t) for t in DERIVATIVE_ASSET_TYPES},
 }
@@ -1830,10 +1838,11 @@ async def execute_generation_task(task: dict[str, Any], *, claimed_provider_id: 
     if not task_type:
         raise ValueError("task.task_type is required")
 
-    executor = _TASK_EXECUTORS.get(task_type)
     if is_render_task_type(task_type):
         return await execute_render_task(task)
-    if executor is None:
+    video_executor = _VIDEO_TASK_EXECUTORS.get(task_type)
+    executor = _TASK_EXECUTORS.get(task_type)
+    if video_executor is None and executor is None:
         raise ValueError(f"unsupported task_type: {task_type}")
 
     from lib.generation.free_generation import stage_formal_references
@@ -1845,8 +1854,8 @@ async def execute_generation_task(task: dict[str, Any], *, claimed_provider_id: 
     ):
         try:
             async with stage_formal_references(project_name):
-                if task_type in ("video", "reference_video"):
-                    result = await executor(
+                if video_executor is not None:
+                    result = await video_executor(
                         project_name,
                         resource_id,
                         payload,
@@ -1857,6 +1866,7 @@ async def execute_generation_task(task: dict[str, Any], *, claimed_provider_id: 
                         poll_timeout_seconds=video_poll_timeout_seconds,
                     )
                 else:
+                    assert executor is not None
                     result = await executor(
                         project_name,
                         resource_id,
