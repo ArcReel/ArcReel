@@ -37,6 +37,7 @@ _EDGE_CASES: list[str | None] = [
     "   ",
     "\t",
     "{broken",
+    "损坏\x00尾部",
     "NaN",
     '{"x": Infinity}',
     "null",
@@ -119,17 +120,21 @@ async def _verify_post_upgrade_via_repo(db_path: Path, samples: list[str | None]
         await engine.dispose()
 
 
-# 每个样本按 task_id 独立核对。常规运行把 12 × 1–8 个样本合为 4 × 24–32 个，
-# 减少整库重建。夜间继续随机覆盖小批量和大批量，常规运行也保留单行和混合小库。
+# 常规生成批次每批使用不同的文本，避免整库都生成 NULL。固定样例保留单行、重复值和混排。
+# 夜间仍生成 40 个有 1–32 项的混合批次。
 @settings(
-    max_examples=40 if is_nightly_profile() else 4,
+    max_examples=40 if is_nightly_profile() else 2,
     deadline=None,
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
-@given(samples=st.lists(_CHECKPOINT_STRATEGY, min_size=1 if is_nightly_profile() else 24, max_size=32))
+@given(
+    samples=st.lists(_CHECKPOINT_STRATEGY, min_size=1, max_size=32)
+    if is_nightly_profile()
+    else st.lists(st.text(min_size=1, max_size=40), min_size=56, max_size=64, unique=True)
+)
 @example(samples=[None])
 @example(samples=[_VALID_CP_TEXT, "{broken", None])
-@example(samples=_EDGE_CASES)
+@example(samples=[*_EDGE_CASES, None, "{broken"])
 def test_checkpoint_upgrade_write_guard_and_downgrade_invariants(
     pre_unification_template: Path,
     samples: list[str | None],
