@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type SyntheticEvent } from "react";
 import { cn } from "cn";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
@@ -8,54 +8,99 @@ interface TruncatedTextProps {
   focusable?: boolean;
 }
 
-let sharedResizeObserver: ResizeObserver | null = null;
-const resizeCallbacks = new WeakMap<Element, () => void>();
-let observedCount = 0;
-
-function observeResize(el: Element, callback: () => void): () => void {
-  if (!sharedResizeObserver) {
-    sharedResizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        resizeCallbacks.get(entry.target)?.();
-      }
-    });
-  }
-  resizeCallbacks.set(el, callback);
-  sharedResizeObserver.observe(el);
-  observedCount += 1;
-  return () => {
-    resizeCallbacks.delete(el);
-    sharedResizeObserver?.unobserve(el);
-    observedCount = Math.max(0, observedCount - 1);
-    if (observedCount === 0) {
-      sharedResizeObserver?.disconnect();
-      sharedResizeObserver = null;
-    }
-  };
+function isElementTruncated(el: HTMLElement | null): boolean {
+  return Boolean(el && el.scrollWidth - el.clientWidth > 1);
 }
 
-export function TruncatedText({ text, className, focusable = true }: TruncatedTextProps) {
+export const TruncatedText = memo(function TruncatedText({
+  text,
+  className,
+  focusable = true,
+}: TruncatedTextProps) {
   const ref = useRef<HTMLSpanElement>(null);
-  const [truncated, setTruncated] = useState(false);
+  const restoreFocusRef = useRef(false);
+  const openedByLazyMountRef = useRef(false);
+  const prevTextRef = useRef(text);
+  const [mounted, setMounted] = useState(false);
+  const [open, setOpen] = useState(false);
+
+  // 仅在用户实际悬停或聚焦并确认发生截断后才挂载 Tooltip，避免列表挂载时对每个元素
+  // 同步读写 scrollWidth/clientWidth、注册 ResizeObserver 及预建数百个 Tooltip 子树。
+  const activateIfTruncated = useCallback((event: SyntheticEvent<HTMLSpanElement>) => {
+    const el = event.currentTarget;
+    if (!isElementTruncated(el)) return;
+    restoreFocusRef.current = document.activeElement === el;
+    openedByLazyMountRef.current = true;
+    setMounted(true);
+    setOpen(true);
+  }, []);
 
   useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const measure = () => setTruncated(el.scrollWidth - el.clientWidth > 1);
-    measure();
-    return observeResize(el, measure);
-  }, [text]);
+    if (!mounted || !restoreFocusRef.current) return;
+    restoreFocusRef.current = false;
+    ref.current?.focus({ preventScroll: true });
+  }, [mounted]);
+
+  useEffect(() => {
+    if (prevTextRef.current === text) return;
+    prevTextRef.current = text;
+    if (open && !isElementTruncated(ref.current)) {
+      openedByLazyMountRef.current = false;
+      setOpen(false);
+    }
+  }, [open, text]);
+
+  const handleOpenChange = useCallback((nextOpen: boolean) => {
+    openedByLazyMountRef.current = false;
+    if (!nextOpen) {
+      setOpen(false);
+      return;
+    }
+    setOpen(isElementTruncated(ref.current));
+  }, []);
+
+  const handleLeave = useCallback((event: SyntheticEvent<HTMLElement>) => {
+    if (openedByLazyMountRef.current && document.activeElement !== event.currentTarget) {
+      openedByLazyMountRef.current = false;
+      setOpen(false);
+    }
+  }, []);
+
+  const handleBlur = useCallback((_event: FocusEvent<HTMLElement>) => {
+    if (openedByLazyMountRef.current) {
+      openedByLazyMountRef.current = false;
+      setOpen(false);
+    }
+  }, []);
+
+  const mergedClassName = cn("block min-w-0 truncate", className);
+  const tabIndex = focusable ? 0 : undefined;
+
+  if (!mounted) {
+    return (
+      <span
+        ref={ref}
+        tabIndex={tabIndex}
+        onPointerEnter={activateIfTruncated}
+        onFocus={activateIfTruncated}
+        className={mergedClassName}
+      >
+        {text}
+      </span>
+    );
+  }
 
   return (
-    <Tooltip>
+    <Tooltip open={open} onOpenChange={handleOpenChange}>
       <TooltipTrigger
-        disabled={!truncated}
+        onPointerLeave={handleLeave}
+        onMouseLeave={handleLeave}
+        onBlur={handleBlur}
         render={
           <span
             ref={ref}
-            // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 截断时须能用键盘聚焦以显示全文；它没有可执行的动作，不渲染为 button
-            tabIndex={truncated && focusable ? 0 : undefined}
-            className={cn("block min-w-0 truncate", className)}
+            tabIndex={tabIndex}
+            className={mergedClassName}
           />
         }
       >
@@ -64,4 +109,4 @@ export function TruncatedText({ text, className, focusable = true }: TruncatedTe
       <TooltipContent>{text}</TooltipContent>
     </Tooltip>
   );
-}
+});

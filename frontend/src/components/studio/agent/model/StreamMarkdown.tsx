@@ -143,7 +143,9 @@ interface SanitizeSchema {
 }
 
 // 传入自定义 rehypePlugins 后，Streamdown 不再把 allowedTags 合进清洗白名单（只在默认插件时合并），
-// 这里照它的做法补上：raw → 放行 app-link 的 sanitize → harden；滚动区标记随语言在渲染时接上。
+// 且向 Streamdown 传入非空 allowedTags 会关闭增量补全缓存并在每次增量上全量扫描 HTML 标签。
+// 这里直接把 app-link 合进 rehypeSanitize 白名单（raw → sanitize → harden），不再向组件透传 allowedTags；
+// 滚动区标记随语言在渲染时接上。
 function buildRehypePlugins(defaults: Record<string, unknown>): unknown[] {
   const { raw, sanitize, harden } = defaults;
   const [rehypeSanitize, schema] = sanitize as [unknown, SanitizeSchema];
@@ -236,6 +238,12 @@ export const StreamMarkdown = memo(function StreamMarkdown({
   const delegated = useContext(CodeBlockFocusDelegatedContext);
   const [streamdown, setStreamdown] = useState<LoadedStreamdown | null>(() => cachedStreamdown);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  // 历史消息首次以非流式挂载时使用 static 模式跳过分块开销；曾流式渲染过的消息保持 streaming 模式，
+  // 避免流式结束切回 static 时整篇卸载并同步全量重解析造成长任务毛刺。
+  const [everStreamed, setEverStreamed] = useState(streaming);
+  if (streaming && !everStreamed) {
+    setEverStreamed(true);
+  }
   useKeepCodeBlockFocus(delegated ? null : root);
   const codeLabel = t("chat_code_block_label");
   const tableLabel = t("chat_table_label");
@@ -298,10 +306,10 @@ export const StreamMarkdown = memo(function StreamMarkdown({
     <div ref={delegated ? undefined : setRoot} className="contents">
       <streamdown.Component
         className={size === "compact" ? "markdown-body text-xs leading-5" : "markdown-body text-sm leading-6"}
+        mode={everStreamed ? "streaming" : "static"}
         parseIncompleteMarkdown={streaming}
         remarkPlugins={streamdown.remarkPlugins}
         rehypePlugins={rehypePlugins}
-        allowedTags={ALLOWED_TAGS}
         components={COMPONENTS}
         translations={translations}
       >

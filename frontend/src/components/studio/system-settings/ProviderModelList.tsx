@@ -1,9 +1,10 @@
 import { MODEL_MEDIA_TYPES as MEDIA_ORDER } from "@/types/providers/custom-provider";
 import { ModelBatchBar, type BatchAction } from "./ModelBatchBar";
 import { ProviderModelsSkeleton } from "../shared/StudioSkeleton";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { AlertTriangle, ChevronRight, CloudDownload, Loader2, Play, Plus, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { cn } from "cn";
 import { TruncatedText } from "@/components/shared/TruncatedText";
 import { API } from "@/api";
@@ -32,9 +33,145 @@ import { ModelTestStatusBadge } from "./ModelTestStatusBadge";
 import { ProviderModelFlags } from "./ProviderModelFlags";
 import { MEDIA_COLOR, MEDIA_LABEL_KEY, priceSummaryText } from "./providerModelDisplay";
 import { ProviderModelSheet, type CustomProviderContext, type OpenProviderModel } from "./ProviderModelSheet";
-import { useModelConnectionTests } from "./useModelConnectionTests";
+import { useModelConnectionTests, type ModelTestRowState } from "./useModelConnectionTests";
 
 type Filter = "all" | "enabled";
+
+const MODEL_ROW_STYLE: CSSProperties = {
+  contentVisibility: "auto",
+  containIntrinsicSize: "auto 60px",
+};
+
+interface ProviderModelRowProps {
+  model: ProviderModelItem;
+  selected: boolean;
+  isPending: boolean;
+  rowTestState: ModelTestRowState | undefined;
+  saving: boolean;
+  testingRunning: boolean;
+  subscription: boolean;
+  isCustom: boolean;
+  endpointLabel: string | undefined;
+  t: TFunction<["dashboard", "common"]>;
+  onToggleSelected: (modelId: string, checked: boolean) => void;
+  onToggleEnabled: (model: ProviderModelItem, checked: boolean) => void;
+  onOpenSheet: (modelId: string) => void;
+  onRequestTest: (model: ProviderModelItem) => void;
+}
+
+const ProviderModelRow = memo(function ProviderModelRow({
+  model,
+  selected,
+  isPending,
+  rowTestState,
+  saving,
+  testingRunning,
+  subscription,
+  isCustom,
+  endpointLabel,
+  t,
+  onToggleSelected,
+  onToggleEnabled,
+  onOpenSheet,
+  onRequestTest,
+}: ProviderModelRowProps) {
+  const name = model.display_name ?? model.model_id;
+  const price = !subscription && model.price ? priceSummaryText(t, model.price) : "";
+  const versionUnmet = !model.min_app_version_satisfied;
+  const rowBusy = rowTestState?.status === "running" || rowTestState?.status === "queued";
+
+  const details = (
+    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <TruncatedText
+          text={name}
+          focusable={versionUnmet}
+          className={cn("text-sm", !model.enabled && "text-muted-foreground")}
+        />
+        {isCustom && model.media_type !== "decision" && model.is_default && (
+          <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-primary/15 px-1.5 text-xs text-primary">
+            {t("pm_default_badge")}
+          </span>
+        )}
+        {versionUnmet && (
+          <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full border border-warn/50 px-1.5 text-xs whitespace-nowrap text-warn">
+            <AlertTriangle aria-hidden className="size-3" />
+            {t("pm_requires_app", { version: model.min_app_version })}
+          </span>
+        )}
+        <ProviderModelFlags flags={model.flags} shutdownDate={model.lifecycle.shutdown_date} />
+      </span>
+      <span className="flex min-w-0 flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
+        {name !== model.model_id && (
+          <TruncatedText text={model.model_id} focusable={versionUnmet} className="font-mono" />
+        )}
+        {price && <span>{price}</span>}
+        {endpointLabel && endpointLabel !== name && (
+          <span className="wrap-anywhere">{endpointLabel}</span>
+        )}
+      </span>
+    </span>
+  );
+
+  return (
+    <li
+      style={MODEL_ROW_STYLE}
+      className={cn(
+        "flex min-h-15 flex-col justify-center gap-1.5 py-2 pr-3 pl-3.5 transition-colors hover:bg-muted/45",
+        selected && "bg-primary/5",
+      )}
+    >
+      <div className="flex items-center gap-2.5">
+        {versionUnmet ? <span aria-hidden className="size-4 shrink-0" /> : (
+          <Checkbox
+            className="border-muted-foreground/70"
+            checked={selected}
+            disabled={saving || testingRunning}
+            aria-label={t("pm_select_model", { name })}
+            onCheckedChange={(checked) => onToggleSelected(model.model_id, checked === true)}
+          />
+        )}
+        <Switch
+          size="sm"
+          checked={model.enabled}
+          disabled={versionUnmet || saving || isPending}
+          aria-label={t("pm_enable_model", { name })}
+          onCheckedChange={(checked) => onToggleEnabled(model, checked)}
+        />
+        {versionUnmet ? (
+          <div className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1">{details}</div>
+        ) : (
+          <>
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              onClick={() => onOpenSheet(model.model_id)}
+              className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left focus-ring"
+            >
+              {details}
+              <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            </button>
+            <Button
+              size="xs"
+              variant="ghost"
+              className="text-muted-foreground hover:text-foreground"
+              disabled={saving || testingRunning || rowBusy}
+              onClick={() => onRequestTest(model)}
+            >
+              {rowBusy ? (
+                <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />
+              ) : <Play aria-hidden data-icon="inline-start" />}
+              {t("pm_test_row_button")}
+            </Button>
+          </>
+        )}
+      </div>
+      {!versionUnmet && rowTestState && rowTestState.status !== "idle" && (
+        <ModelTestStatusBadge state={rowTestState} className="ml-6" />
+      )}
+    </li>
+  );
+});
 
 interface Props {
   takeInitial?: () => ReturnType<typeof API.listProviderModels> | null;
@@ -207,6 +344,14 @@ export function ProviderModelList({
     },
     [testRunner.running],
   );
+  const handleToggleEnabled = useCallback(
+    (model: ProviderModelItem, checked: boolean) => voidCall(setEnabled(model, checked)),
+    [setEnabled],
+  );
+  const handleRequestSingleTest = useCallback(
+    (model: ProviderModelItem) => requestTest([model], { isBatch: false }),
+    [requestTest],
+  );
 
   const selectedModels = useMemo(
     () => (models ?? []).filter((m) => m.min_app_version_satisfied && selectedIds.has(m.model_id)),
@@ -368,14 +513,47 @@ export function ProviderModelList({
     </>
   );
 
-  const endpointLabel = (key: string) => {
-    const endpoint = endpoints.find((e) => e.key === key);
-    if (!endpoint) return key;
-    return endpoint.display_name ?? t(endpoint.display_name_key);
-  };
+  const endpointLabels = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const endpoint of endpoints) {
+      map.set(endpoint.key, endpoint.display_name ?? t(endpoint.display_name_key));
+    }
+    return map;
+  }, [endpoints, t]);
+  const hasComfyuiEndpoint = useMemo(() => endpoints.some((e) => e.kind === "comfyui"), [endpoints]);
 
+  const deferredQuery = useDeferredValue(query);
   const showToolbar = !loadError && !!models?.length;
   const showSearch = showToolbar && (models.length >= 6 || query.length > 0);
+  const enabledCount = useMemo(() => (models ? models.filter((m) => m.enabled).length : 0), [models]);
+  const mediaOptions = useMemo(
+    () => (models ? MEDIA_ORDER.filter((type) => models.some((m) => m.media_type === type)) : []),
+    [models],
+  );
+  const needle = showSearch ? deferredQuery.trim().toLowerCase() : "";
+  const media = mediaOptions.length > 1 && mediaFilter !== "all" && mediaOptions.includes(mediaFilter)
+    ? mediaFilter : "all";
+  const visible = useMemo(() => {
+    if (!models) return [];
+    return models.filter((m) =>
+      (filter === "all" || m.enabled) &&
+      (media === "all" || m.media_type === media) &&
+      (!needle || m.model_id.toLowerCase().includes(needle) || m.display_name?.toLowerCase().includes(needle)),
+    );
+  }, [models, filter, media, needle]);
+  const groupedVisible = useMemo(() => {
+    const groups = new Map<ProviderModelItem["media_type"], ProviderModelItem[]>();
+    for (const model of visible) {
+      const list = groups.get(model.media_type);
+      if (list) list.push(model);
+      else groups.set(model.media_type, [model]);
+    }
+    return MEDIA_ORDER.flatMap((type) => {
+      const group = groups.get(type);
+      return group?.length ? [[type, group] as const] : [];
+    });
+  }, [visible]);
+
   const actions = (
     <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
       {comfyui && (
@@ -390,7 +568,7 @@ export function ProviderModelList({
           {t("pm_fetch_models")}
         </Button>
       )}
-      <Button size="sm" variant="outline" disabled={comfyui && !endpoints.some((e) => e.kind === "comfyui")} onClick={() => setAddOpen(true)}>
+      <Button size="sm" variant="outline" disabled={comfyui && !hasComfyuiEndpoint} onClick={() => setAddOpen(true)}>
         <Plus aria-hidden data-icon="inline-start" />
         {t(comfyui ? "provider_choose_workflow" : "pm_add_model")}
       </Button>
@@ -469,16 +647,9 @@ export function ProviderModelList({
     );
   }
 
-  const enabledCount = models.filter((m) => m.enabled).length;
-  const mediaOptions = MEDIA_ORDER.filter((type) => models.some((m) => m.media_type === type));
-  const needle = showSearch ? query.trim().toLowerCase() : "";
-  const media = mediaOptions.length > 1 && mediaFilter !== "all" && mediaOptions.includes(mediaFilter)
-    ? mediaFilter : "all";
-  const visible = models.filter((m) =>
-    (filter === "all" || m.enabled) &&
-    (media === "all" || m.media_type === media) &&
-    (!needle || m.model_id.toLowerCase().includes(needle) || m.display_name?.toLowerCase().includes(needle)),
-  );
+  const isCustom = Boolean(custom);
+  const isSubscription = Boolean(subscription);
+
   return withSheet(
     <section aria-labelledby={headingId} className="flex flex-col gap-3">
       {header}
@@ -530,111 +701,34 @@ export function ProviderModelList({
         </p>
       )}
 
-      {MEDIA_ORDER.map((media) => {
-        const group = visible.filter((m) => m.media_type === media);
-        if (group.length === 0) return null;
-        const groupHeadingId = `${headingId}-${media}`;
+      {groupedVisible.map(([groupMedia, group]) => {
+        const groupHeadingId = `${headingId}-${groupMedia}`;
         return (
-          <div key={media} className="flex flex-col gap-1">
+          <div key={groupMedia} className="flex flex-col gap-1">
             <h4 id={groupHeadingId} className="px-1 text-xs text-muted-foreground">
-              {t(MEDIA_LABEL_KEY[media])}
+              {t(MEDIA_LABEL_KEY[groupMedia])}
               <span className="ml-1.5 tabular-nums">{group.length}</span>
             </h4>
             <ul aria-labelledby={groupHeadingId} className="surface-raised flex flex-col divide-y divide-border/60 overflow-hidden ring-1 ring-border/60">
-              {group.map((model) => {
-                const name = model.display_name ?? model.model_id;
-                const price = !subscription && model.price ? priceSummaryText(t, model.price) : "";
-                const versionUnmet = !model.min_app_version_satisfied;
-                const details = (
-                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                      <TruncatedText
-                        text={name}
-                        focusable={versionUnmet}
-                        className={cn("text-sm", !model.enabled && "text-muted-foreground")}
-                      />
-                      {custom && model.media_type !== "decision" && model.is_default && (
-                        <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-primary/15 px-1.5 text-xs text-primary">
-                          {t("pm_default_badge")}
-                        </span>
-                      )}
-                      {versionUnmet && (
-                        <span className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full border border-warn/50 px-1.5 text-xs whitespace-nowrap text-warn">
-                          <AlertTriangle aria-hidden className="size-3" />
-                          {t("pm_requires_app", { version: model.min_app_version })}
-                        </span>
-                      )}
-                      <ProviderModelFlags flags={model.flags} shutdownDate={model.lifecycle.shutdown_date} />
-                    </span>
-                    <span className="flex min-w-0 flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
-                      {name !== model.model_id && (
-                        <TruncatedText text={model.model_id} focusable={versionUnmet} className="font-mono" />
-                      )}
-                      {price && <span>{price}</span>}
-                      {model.endpoint && endpointLabel(model.endpoint) !== name && (
-                        <span className="wrap-anywhere">{endpointLabel(model.endpoint)}</span>
-                      )}
-                    </span>
-                  </span>
-                );
-                const rowTestState = testRunner.rowStates[model.model_id];
-                const rowBusy = rowTestState?.status === "running" || rowTestState?.status === "queued";
-                return (
-                  <li key={model.model_id} className={cn(
-                    "flex min-h-15 flex-col justify-center gap-1.5 py-2 pr-3 pl-3.5 transition-colors hover:bg-muted/45",
-                    selectedIds.has(model.model_id) && "bg-primary/5",
-                  )}>
-                    <div className="flex items-center gap-2.5">
-                      {versionUnmet ? <span aria-hidden className="size-4 shrink-0" /> : (
-                        <Checkbox
-                          className="border-muted-foreground/70"
-                          checked={selectedIds.has(model.model_id)}
-                          disabled={saving || testRunner.running}
-                          aria-label={t("pm_select_model", { name })}
-                          onCheckedChange={(checked) => toggleSelected(model.model_id, checked === true)}
-                        />
-                      )}
-                      <Switch
-                        size="sm"
-                        checked={model.enabled}
-                        disabled={versionUnmet || saving || pending.has(model.model_id)}
-                        aria-label={t("pm_enable_model", { name })}
-                        onCheckedChange={(checked) => voidCall(setEnabled(model, checked))}
-                      />
-                      {versionUnmet ? (
-                        <div className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1">{details}</div>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            aria-haspopup="dialog"
-                            onClick={() => openSheet(model.model_id)}
-                            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left focus-ring"
-                          >
-                            {details}
-                            <ChevronRight aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-                          </button>
-                          <Button
-                            size="xs"
-                            variant="ghost"
-                            className="text-muted-foreground hover:text-foreground"
-                            disabled={saving || testRunner.running || rowBusy}
-                            onClick={() => requestTest([model], { isBatch: false })}
-                          >
-                            {rowBusy ? (
-                              <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" />
-                            ) : <Play aria-hidden data-icon="inline-start" />}
-                            {t("pm_test_row_button")}
-                          </Button>
-                        </>
-                      )}
-                    </div>
-                    {!versionUnmet && rowTestState && rowTestState.status !== "idle" && (
-                      <ModelTestStatusBadge state={rowTestState} className="ml-6" />
-                    )}
-                  </li>
-                );
-              })}
+              {group.map((model) => (
+                <ProviderModelRow
+                  key={model.model_id}
+                  model={model}
+                  selected={selectedIds.has(model.model_id)}
+                  isPending={pending.has(model.model_id)}
+                  rowTestState={testRunner.rowStates[model.model_id]}
+                  saving={saving}
+                  testingRunning={testRunner.running}
+                  subscription={isSubscription}
+                  isCustom={isCustom}
+                  endpointLabel={model.endpoint ? (endpointLabels.get(model.endpoint) ?? model.endpoint) : undefined}
+                  t={t}
+                  onToggleSelected={toggleSelected}
+                  onToggleEnabled={handleToggleEnabled}
+                  onOpenSheet={openSheet}
+                  onRequestTest={handleRequestSingleTest}
+                />
+              ))}
             </ul>
           </div>
         );
