@@ -37,6 +37,7 @@ from tests.integration.lib.episode_media_support import write_artifact as _write
 from tests.integration.lib.episode_media_support import write_registered_script as _write_registered_script
 from tests.integration.lib.episode_media_support import write_source as _write_source
 from tests.integration.lib.manifest_parse_support import count_manifest_parses
+from tests.integration.project_samples import copy_projects
 
 
 def _plan_one_episode(pm: ProjectManager) -> None:
@@ -201,10 +202,10 @@ def test_registered_currency_never_reads_artifact_content(tmp_path: Path, monkey
     service = ProjectSummaryService(pm)
 
     get_manifest_read_cache().clear()
-    verified_counts = _count_artifact_opens(monkeypatch, project_path)
-    verified_parses = count_manifest_parses(monkeypatch)
-    verified = service.get_project_summary("demo", currency="verified")
-    monkeypatch.undo()
+    with monkeypatch.context() as probe:
+        verified_counts = _count_artifact_opens(probe, project_path)
+        verified_parses = count_manifest_parses(probe)
+        verified = service.get_project_summary("demo", currency="verified")
 
     registered_counts = _count_artifact_opens(monkeypatch, project_path)
     registered = service.get_project_summary("demo", currency="registered")
@@ -235,9 +236,19 @@ def _episode_with_storyboards(pm: ProjectManager, project_path: Path, count: int
     _register_produced_artifacts(project_path)
 
 
+@pytest.fixture(scope="module")
+def storyboard_templates(tmp_path_factory: pytest.TempPathFactory) -> dict[int, Path]:
+    templates = {}
+    for count in (4, 8):
+        pm, project_path = _make_project(tmp_path_factory.mktemp(f"storyboards-{count}"), "narration")
+        _episode_with_storyboards(pm, project_path, count)
+        templates[count] = pm.projects_dir
+    return templates
+
+
 @pytest.mark.parametrize("lock_file", [True, False], ids=("locked-read", "lockless-read"))
 def test_verified_manifest_parses_do_not_grow_with_the_artifact_count(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lock_file: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lock_file: bool, storyboard_templates: dict[int, Path]
 ) -> None:
     """完整口径逐件比对产物，但清单整份解析的次数与产物件数无关：分镜数翻倍，解析次数不变。
 
@@ -245,18 +256,18 @@ def test_verified_manifest_parses_do_not_grow_with_the_artifact_count(
     """
 
     parses: dict[int, int] = {}
-    for count in (4, 8):
-        pm, project_path = _make_project(tmp_path / f"storyboards-{count}", "narration")
-        _episode_with_storyboards(pm, project_path, count)
+    for count, template in storyboard_templates.items():
+        pm = copy_projects(template, tmp_path / f"storyboards-{count}")
+        project_path = pm.get_project_path("demo")
         lock_path = project_path / LOCK_FILENAME
         if not lock_file:
             lock_path.unlink()
 
         get_manifest_read_cache().clear()
-        counts = _count_artifact_opens(monkeypatch, project_path)
-        manifest_parses = count_manifest_parses(monkeypatch)
-        summary = ProjectSummaryService(pm).get_project_summary("demo", currency="verified")
-        monkeypatch.undo()
+        with monkeypatch.context() as probe:
+            counts = _count_artifact_opens(probe, project_path)
+            manifest_parses = count_manifest_parses(probe)
+            summary = ProjectSummaryService(pm).get_project_summary("demo", currency="verified")
 
         episode = summary.episodes[0]
         assert (episode.videos.total, episode.videos.available) == (count, count)

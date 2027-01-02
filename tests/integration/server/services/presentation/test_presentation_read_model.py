@@ -37,7 +37,10 @@ from server.services.presentation.presentation_read_model import (
 )
 from tests.factories import make_test_video, make_test_video_with_audio_tail, run_bundled_ffmpeg, wav_bytes
 from tests.fakes import use_private_tempdir
+from tests.integration.project_samples import copy_projects
 from tests.integration.server.services.presentation.timeline_render_support import write_json
+
+type NarratorProject = tuple[ProjectManager, Path]
 
 
 def _register_narrator_video(project_path: Path, item: dict, *, request_digest: str) -> SpeechPreparation:
@@ -91,7 +94,7 @@ def _setup_narrator_project(
     *,
     video_bytes: bytes = b"provider-video-v1",
     audio_bytes: bytes = b"tts-audio-v1",
-) -> tuple[ProjectManager, Path]:
+) -> NarratorProject:
     projects_root = tmp_path / "projects"
     project_path = projects_root / "demo"
     for subdir in ("scripts", "storyboards", "videos", "audio"):
@@ -154,6 +157,18 @@ def _setup_narrator_project(
     return ProjectManager(tmp_path), project_path
 
 
+@pytest.fixture(scope="module")
+def narrator_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    pm, _ = _setup_narrator_project(tmp_path_factory.mktemp("narrator"))
+    return pm.projects_dir
+
+
+@pytest.fixture
+def narrator_project(tmp_path: Path, narrator_template: Path) -> NarratorProject:
+    pm = copy_projects(narrator_template, tmp_path)
+    return pm, pm.get_project_path("demo")
+
+
 def _add_second_narrator_video(project_path: Path) -> None:
     script_path = project_path / "scripts" / "episode_1.json"
     script = json.loads(script_path.read_text(encoding="utf-8"))
@@ -180,8 +195,10 @@ async def _narrator_duration(path: Path) -> float | None:
     return 4.5 if path.suffix == ".wav" else 6.25
 
 
-async def test_current_tts_presentation_materializes_manifest_and_actual_media_boundaries(tmp_path: Path) -> None:
-    pm, project_path = _setup_narrator_project(tmp_path)
+async def test_current_tts_presentation_materializes_manifest_and_actual_media_boundaries(
+    narrator_project: NarratorProject,
+) -> None:
+    pm, project_path = narrator_project
 
     service = PresentationReadModelService(
         pm,
@@ -209,8 +226,10 @@ async def test_current_tts_presentation_materializes_manifest_and_actual_media_b
 
 
 @pytest.mark.parametrize("uploaded", [False, True])
-async def test_history_read_does_not_replace_current_presentation_or_manifest(tmp_path: Path, uploaded: bool) -> None:
-    pm, project_path = _setup_narrator_project(tmp_path)
+async def test_history_read_does_not_replace_current_presentation_or_manifest(
+    narrator_project: NarratorProject, uploaded: bool
+) -> None:
+    pm, project_path = narrator_project
     if uploaded:
         _mark_e1s01_manual_upload(project_path)
 
@@ -275,8 +294,10 @@ async def test_history_read_does_not_replace_current_presentation_or_manifest(tm
         assert bundled_model["video"]["version"] == 1
 
 
-async def test_episode_materialization_skips_units_with_only_paid_history(tmp_path: Path) -> None:
-    pm, project_path = _setup_narrator_project(tmp_path)
+async def test_episode_materialization_skips_units_with_only_paid_history(
+    narrator_project: NarratorProject,
+) -> None:
+    pm, project_path = narrator_project
     script_path = project_path / "scripts" / "episode_1.json"
     script = json.loads(script_path.read_text(encoding="utf-8"))
     history_only_item = {
@@ -318,8 +339,10 @@ async def test_episode_materialization_skips_units_with_only_paid_history(tmp_pa
     assert [result.presentation.unit_id for result in materialized.presentations] == ["E1S01"]
 
 
-async def test_episode_materialization_restarts_as_one_snapshot_after_script_edit(tmp_path: Path) -> None:
-    pm, project_path = _setup_narrator_project(tmp_path)
+async def test_episode_materialization_restarts_as_one_snapshot_after_script_edit(
+    narrator_project: NarratorProject,
+) -> None:
+    pm, project_path = narrator_project
     _add_second_narrator_video(project_path)
 
     video_probes = 0
@@ -360,8 +383,10 @@ async def test_episode_materialization_restarts_as_one_snapshot_after_script_edi
     ]
 
 
-async def test_editable_bundle_contains_exact_selected_media_model_and_subtitles(tmp_path: Path) -> None:
-    pm, project_path = _setup_narrator_project(tmp_path)
+async def test_editable_bundle_contains_exact_selected_media_model_and_subtitles(
+    narrator_project: NarratorProject,
+) -> None:
+    pm, project_path = narrator_project
 
     read_model = PresentationReadModelService(
         pm,
@@ -401,9 +426,9 @@ async def test_editable_bundle_contains_exact_selected_media_model_and_subtitles
 
 
 async def test_cancelling_a_bundle_export_settles_the_packaging_and_removes_its_temp_dir(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    narrator_project: NarratorProject, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    pm, _project_path = _setup_narrator_project(tmp_path)
+    pm, _project_path = narrator_project
 
     read_model = PresentationReadModelService(
         pm,
@@ -491,8 +516,10 @@ async def test_real_media_presents_without_system_ffmpeg_or_ffprobe(
     assert model["narration_audio"]["duration_microseconds"] == audio_microseconds
 
 
-async def test_tts_longer_than_its_video_is_presented_whole_for_preview_and_bundle(tmp_path: Path) -> None:
-    pm, project_path = _setup_narrator_project(tmp_path)
+async def test_tts_longer_than_its_video_is_presented_whole_for_preview_and_bundle(
+    narrator_project: NarratorProject,
+) -> None:
+    pm, project_path = narrator_project
 
     async def probe(path: Path) -> float | None:
         return 7.0 if path.suffix == ".wav" else 6.25
@@ -560,8 +587,10 @@ def _add_planned_episode_without_script(project_path: Path) -> None:
     assert not (project_path / "scripts" / "episode_2.json").exists()
 
 
-async def test_uploaded_video_with_conflicting_record_digest_is_rejected(tmp_path: Path) -> None:
-    pm, project_path = _setup_narrator_project(tmp_path)
+async def test_uploaded_video_with_conflicting_record_digest_is_rejected(
+    narrator_project: NarratorProject,
+) -> None:
+    pm, project_path = narrator_project
     _mark_e1s01_manual_upload(project_path)
     versions_file = VersionManager(project_path).versions_file
     versions = json.loads(versions_file.read_text())
@@ -576,8 +605,10 @@ async def test_uploaded_video_with_conflicting_record_digest_is_rejected(tmp_pat
         )
 
 
-async def test_duplicate_uploaded_unit_is_rejected_for_single_and_episode_requests(tmp_path: Path) -> None:
-    pm, project_path = _setup_narrator_project(tmp_path)
+async def test_duplicate_uploaded_unit_is_rejected_for_single_and_episode_requests(
+    narrator_project: NarratorProject,
+) -> None:
+    pm, project_path = narrator_project
     _mark_e1s01_manual_upload(project_path)
     _add_planned_episode_without_script(project_path)
     script = pm.load_script("demo", "episode_1.json")
@@ -591,8 +622,10 @@ async def test_duplicate_uploaded_unit_is_rejected_for_single_and_episode_reques
         await reader.materialize_episode(project_name="demo", episode=1, variant="use_tts")
 
 
-async def test_generated_video_without_typed_provenance_fails_closed(tmp_path: Path) -> None:
-    pm, project_path = _setup_narrator_project(tmp_path)
+async def test_generated_video_without_typed_provenance_fails_closed(
+    narrator_project: NarratorProject,
+) -> None:
+    pm, project_path = narrator_project
     _strip_video_provenance(project_path)
 
     read_model = PresentationReadModelService(
@@ -608,8 +641,10 @@ async def test_generated_video_without_typed_provenance_fails_closed(tmp_path: P
         )
 
 
-async def test_current_presentation_reselects_when_version_changes_during_media_probe(tmp_path: Path) -> None:
-    pm, project_path = _setup_narrator_project(tmp_path)
+async def test_current_presentation_reselects_when_version_changes_during_media_probe(
+    narrator_project: NarratorProject,
+) -> None:
+    pm, project_path = narrator_project
     versions = VersionManager(project_path)
     switched = False
 
@@ -663,14 +698,14 @@ async def test_current_presentation_reselects_when_version_changes_during_media_
 
 
 async def test_materialize_unit_rolls_back_presentation_when_replace_succeeds_then_raises(
-    tmp_path: Path,
+    narrator_project: NarratorProject,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import os
 
     import lib.infra.json_io as json_io_mod
 
-    pm, project_path = _setup_narrator_project(tmp_path)
+    pm, project_path = narrator_project
 
     service = PresentationReadModelService(pm, duration_probe=_narrator_duration)
     first = await service.materialize_unit(

@@ -63,6 +63,7 @@ from tests.fakes import (
     use_object_storage_sdk,
     use_project_manager,
 )
+from tests.integration.project_samples import copy_projects
 from tests.integration.s3_support import MemoryS3
 
 OLD_BUCKET = "unversioned-old-bucket"
@@ -150,9 +151,21 @@ class _Env:
         return asyncio.run(_load())
 
 
+@pytest.fixture(scope="module")
+def media_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    pm = ProjectManager(tmp_path_factory.mktemp("remote-media"))
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo", "Anime", "narration")
+    pm.add_character("demo", "Alice", "Hero")
+    pm.add_product("demo", "Mug", "Ceramic mug")
+    _seed_episode_script(pm, "demo")
+    return pm.projects_dir
+
+
 @pytest.fixture
 def media_env(
     tmp_path: Path,
+    media_template: Path,
     monkeypatch: pytest.MonkeyPatch,
     file_db_factory: async_sessionmaker[AsyncSession],
 ) -> _Env:
@@ -160,9 +173,7 @@ def media_env(
     session_factory = file_db_factory
     bind_session_factory(monkeypatch, session_factory)
 
-    pm = ProjectManager(tmp_path / "data")
-    pm.create_project("demo")
-    pm.create_project_metadata("demo", "Demo", "Anime", "narration")
+    pm = copy_projects(media_template, tmp_path / "data")
     project_dir = pm.get_project_path("demo")
     use_project_manager(monkeypatch, pm)
 
@@ -193,15 +204,6 @@ def media_env(
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="u1", sub="admin", role="admin")
 
     client = TestClient(app, raise_server_exceptions=False)
-    assert (
-        client.post("/api/v1/projects/demo/characters", json={"name": "Alice", "description": "Hero"}).status_code
-        == 200
-    )
-    assert (
-        client.post("/api/v1/projects/demo/products", json={"name": "Mug", "description": "Ceramic mug"}).status_code
-        == 200
-    )
-    _seed_episode_script(pm, "demo")
     return _Env(client, pm, project_dir, bucket, session_factory)
 
 

@@ -25,7 +25,21 @@ from server.routers.projects import project_trash as trash_router
 from tests.auth_deps import override_auth
 from tests.factories import install_uploaded_video
 from tests.fakes import use_project_manager
+from tests.integration.project_samples import copy_projects
 from tests.integration.server.routers.projects.timeline_support import install_timeline_videos
+
+
+@pytest.fixture(scope="module")
+def uploaded_template(_timeline_template: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    pm = ProjectManager(tmp_path_factory.mktemp("uploaded-template"))
+    shutil.copytree(_timeline_template, pm.projects_dir / "demo")
+    install_uploaded_video(pm.get_project_path("demo"), "reference_videos", "E1U1", seconds=0.5)
+    return pm.projects_dir
+
+
+@pytest.fixture
+def timeline_project(tmp_path: Path, uploaded_template: Path) -> ProjectManager:
+    return copy_projects(uploaded_template, tmp_path / "projects")
 
 
 @pytest.fixture
@@ -35,7 +49,6 @@ async def timeline_client(
     from tests.fakes import bind_session_factory
 
     bind_session_factory(monkeypatch, file_db_factory)
-    install_uploaded_video(timeline_project.get_project_path("demo"), "reference_videos", "E1U1", seconds=0.5)
     use_project_manager(monkeypatch, timeline_project)
     app = FastAPI()
     register_error_handlers(app)
