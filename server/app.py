@@ -192,7 +192,7 @@ def _log_profile_sync_outcome(stats: dict, *, log: logging.Logger = logger) -> N
 
 
 _STARTUP_MAINTENANCE_DELAY_SECONDS = 2.0
-_STARTUP_BACKUP_CLEANUP_DELAY_SECONDS = 3.0
+_STARTUP_BACKUP_CLEANUP_DELAY_SECONDS = 60.0
 
 
 async def _run_cancellable_thread[T](
@@ -260,7 +260,7 @@ class _StartupMaintenance:
                 from lib.project.project_manager import get_project_manager
 
                 def _sync_profiles(*, stop_event: threading.Event) -> dict:
-                    return get_project_manager().sync_all_agent_profiles(stop_event=stop_event)
+                    return get_project_manager().sync_all_agent_profiles_if_needed(stop_event=stop_event)
 
                 stats = await _run_cancellable_thread(
                     _sync_profiles,
@@ -299,17 +299,24 @@ class _StartupMaintenance:
         self._task = None
 
 
-async def _migrate_source_encoding_on_startup(projects_dir: Path) -> dict[str, dict]:
-    """对每个项目执行幂等编码迁移。失败被捕获并写日志，不阻塞启动。"""
+def _migrate_source_encoding_on_startup_sync(projects_dir: Path) -> dict[str, dict]:
     summary: dict[str, dict] = {}
-    if not projects_dir.exists():  # noqa: ASYNC240 -- 启动期一次性存在性检查，本地元数据
+    if not projects_dir.exists():
         return summary
 
     for project_dir in list_project_dirs(projects_dir):
+        if (project_dir / ".arcreel" / "source_encoding_migrated").exists():
+            summary[project_dir.name] = {"skipped": True}
+            continue
         if not project_dir_has_supported_schema(project_dir):
             continue
-        summary[project_dir.name] = await asyncio.to_thread(migrate_project_source_encoding_once, project_dir)
+        summary[project_dir.name] = migrate_project_source_encoding_once(project_dir)
     return summary
+
+
+async def _migrate_source_encoding_on_startup(projects_dir: Path) -> dict[str, dict]:
+    """对每个项目执行幂等编码迁移。失败被捕获并写日志，不阻塞启动。"""
+    return await asyncio.to_thread(_migrate_source_encoding_on_startup_sync, projects_dir)
 
 
 @asynccontextmanager

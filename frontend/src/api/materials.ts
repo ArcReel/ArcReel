@@ -71,12 +71,19 @@ export const materialsApi = {
   generate: (project: Project, body: FreeGenerationRequest) =>
     post<FreeGenerationResponse>(root(project) + "/generate", body),
   subscribe(refresh: () => void) {
+    let seenReady = false;
     return openSseStream({
       url: API_BASE + "/events/stream",
       headers: sseHeaders,
       onError: sseErrorHandler(),
       onMessage({ event }) {
-        if (event === "ready" || event === "change") refresh();
+        if (event === "ready") {
+          // 首次建连时调用方已经发起首屏拉取，跳过重复刷新；断线重连后的 ready 仍触发刷新以补齐断连窗口。
+          if (seenReady) refresh();
+          seenReady = true;
+          return;
+        }
+        if (event === "change") refresh();
       },
     });
   },

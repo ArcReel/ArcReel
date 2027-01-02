@@ -103,6 +103,7 @@ const themePath = join(profile, "theme");
 const boundsPath = join(profile, "window.json");
 const mac = process.platform === "darwin";
 let win: BrowserWindow;
+let loadingStatusFor: BrowserWindow | undefined;
 let machine: BootStateMachine;
 const targets = new TargetStore(profile);
 const active = targets.getActive();
@@ -330,14 +331,16 @@ async function launch() {
       if (snapshot.state === "ready") activity.start(loopback());
       else activity.stop();
       if (snapshot.state === "ready") {
+        loadingStatusFor = undefined;
         void win.loadURL(LOCAL_APP_ORIGIN + localLanding).catch(console.error);
         localLanding = "/";
       } else if (contents.getURL() === statusURL)
         contents.send(BOOT_EVENT, statusSnapshot());
       else if (
-        snapshot.state === "stopping" ||
-        snapshot.state === "retrying" ||
-        snapshot.state === "maintenance"
+        loadingStatusFor !== win &&
+        (snapshot.state === "stopping" ||
+          snapshot.state === "retrying" ||
+          snapshot.state === "maintenance")
       )
         void win.loadURL(statusURL).catch(console.error);
     },
@@ -521,8 +524,20 @@ async function openTarget(probe?: RemoteProbeResult) {
     return;
   }
   const owner = win;
-  await owner.loadURL(statusURL);
-  if (!quitting && owner === win) await machine.start();
+  loadingStatusFor = owner;
+  const statusLoad = owner
+    .loadURL(statusURL)
+    .catch((error: unknown) => {
+      // Starting the sidecar in parallel can supersede the initial status page load.
+      if ((error as { code?: string } | null)?.code !== "ERR_ABORTED")
+        throw error;
+    })
+    .finally(() => {
+      if (loadingStatusFor === owner) loadingStatusFor = undefined;
+    });
+  const bootStart =
+    !quitting && owner === win ? machine.start() : Promise.resolve();
+  await Promise.all([statusLoad, bootStart]);
 }
 
 // Native actions bypass the SPA leave guard. Ask the current document before

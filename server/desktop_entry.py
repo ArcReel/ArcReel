@@ -7,19 +7,21 @@ if __name__ == "__main__":
 
 import argparse
 import asyncio
+import gc
 import json
 import os
 import re
 import signal
 import socket
 import threading
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Generator
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal
 
 if TYPE_CHECKING:
     import uvicorn
+    from fastapi import FastAPI
     from starlette.types import ASGIApp, Receive, Scope, Send
 
 if __name__ == "__main__" and not __package__:
@@ -213,18 +215,39 @@ class StdinShutdownWatchdog(threading.Thread):
         timer.start()
 
 
+@contextmanager
+def _gc_paused_for_import() -> Generator[None]:
+    """Disable cyclic GC during heavy cold-start module imports to avoid redundant collections."""
+    was_enabled = gc.isenabled()
+    if was_enabled:
+        gc.disable()
+    try:
+        yield
+    finally:
+        if was_enabled:
+            gc.enable()
+
+
+def _import_server_app() -> FastAPI:
+    with _gc_paused_for_import():
+        from server.app import app
+
+        return app
+
+
 async def _serve(sock: socket.socket, host: str, port: int, watchdog: StdinShutdownWatchdog | None) -> None:
     emit_boot_event("importing")
-    import uvicorn
+    with _gc_paused_for_import():
+        import uvicorn
 
-    from lib.app_version import app_version
-    from lib.config.env_keys import PROVIDER_SECRET_KEYS
-    from lib.market.official_service import get_official_service_gateway
+        from lib.app_version import app_version
+        from lib.config.env_keys import PROVIDER_SECRET_KEYS
+        from lib.market.official_service import get_official_service_gateway
 
-    for key in PROVIDER_SECRET_KEYS:
-        os.environ.pop(key, None)
+        for key in PROVIDER_SECRET_KEYS:
+            os.environ.pop(key, None)
 
-    from server.app import app
+        app = _import_server_app()
 
     app.state.desktop_boot_reporter = emit_boot_event
     engine_version = app_version()

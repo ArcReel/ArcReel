@@ -142,3 +142,33 @@ def test_windows_watchdog_exits_if_job_termination_fails(monkeypatch, terminated
         windows._exit.assert_not_called()
     else:
         windows._exit.assert_called_once_with(0)
+
+
+def test_gc_paused_for_import_disables_and_restores_gc_even_on_error():
+    import gc
+
+    was_enabled = gc.isenabled()
+    gc.enable()
+    try:
+        with entry._gc_paused_for_import():
+            assert not gc.isenabled()
+        assert gc.isenabled()
+
+        def _raise_inside_pause() -> None:
+            with entry._gc_paused_for_import():
+                assert not gc.isenabled()
+                raise RuntimeError("boom")
+
+        with pytest.raises(RuntimeError, match="boom"):
+            _raise_inside_pause()
+        assert gc.isenabled()
+
+        gc.disable()
+        with entry._gc_paused_for_import():
+            assert not gc.isenabled()
+        assert not gc.isenabled()
+    finally:
+        if was_enabled:
+            gc.enable()
+        else:
+            gc.disable()

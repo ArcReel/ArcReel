@@ -53,6 +53,16 @@ i18n.on('languageChanged', (language) => {
   document.documentElement.lang = resolved === 'zh' ? 'zh-CN' : resolved;
 });
 
+// 构建期 localeBundles 插件校验所有支持语言与 en 键集完全对齐，
+// 因此已支持的完整语言无需再预加载 zh 兜底包；未知语言回退到 zh。
+const COMPLETE_LOCALE_FALLBACKS: Record<string, string[]> = {
+  zh: [],
+  en: [],
+  vi: [],
+  ru: [],
+  default: ['zh'],
+};
+
 export const i18nReady = i18n
   .use(
     resourcesToBackend(async (lang: string, ns: string) => {
@@ -71,8 +81,9 @@ export const i18nReady = i18n
   .use(LanguageDetector)
   .use(initReactI18next)
   .init({
-    fallbackLng: 'zh',
+    fallbackLng: COMPLETE_LOCALE_FALLBACKS,
     supportedLngs: SUPPORTED_LANGUAGES,
+    load: 'languageOnly',
     debug: false,
     interpolation: { escapeValue: false },
     defaultNS: 'common',

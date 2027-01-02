@@ -10,10 +10,6 @@ key = "server/app.py::_running_app"
 reason = "应用生命周期本身：启动时的日志文件处理器挂载、首次生成鉴权密码写 .env，关停时的收尾；每个进程各执行一次。"
 
 [[exemption]]
-key = "server/app.py::_migrate_source_encoding_on_startup"
-reason = "只由 lifespan 启动步骤调用：扫描项目目录、迁移旧源文件编码，每个进程一次。"
-
-[[exemption]]
 key = "lib/infra/data_root_layout_migration.py::_move_projects_into_projects_dir"
 reason = "数据根布局迁移步骤，只经 lifespan 调用的 migrate_data_root_layout 在启动时执行一次。"
 
