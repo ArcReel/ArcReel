@@ -580,7 +580,7 @@ class TestGenerationTasks:
             description="hero",
             style="Anime",
             style_description="cinematic",
-            aspect_ratio="16:9",
+            aspect_ratio="3:4",
             references=references,
         )
         latest = build_asset_sheet_visual_basis(
@@ -589,7 +589,7 @@ class TestGenerationTasks:
             description="latest definition",
             style="Anime",
             style_description="cinematic",
-            aspect_ratio="16:9",
+            aspect_ratio="3:4",
             references=references,
         )
         assert captured == [expected]
