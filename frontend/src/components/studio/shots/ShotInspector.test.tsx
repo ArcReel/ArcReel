@@ -1298,7 +1298,7 @@ it("分镜图预览先保存草稿，再按请求顺序展示临时构图素材"
     <ShotReadContext.Provider value={read}>
       <StoryboardImagePromptEditor file={read.file!} dirty beforePreview={beforePreview} id={target.id} kind="segments"
         value={original} patch={vi.fn()} disabled={false} setExtra={vi.fn()}
-        extra={[{ id: "m1", name: "样张", relative_path: "materials/ref.png" } as Awaited<ReturnType<typeof materialsApi.save>>]} />
+        extra={[{ id: "m1", name: "样张", relative_path: "materials/ref.png" } as Awaited<ReturnType<typeof materialsApi.saveFromTarget>>]} />
     </ShotReadContext.Provider>
   </StudioContext.Provider>);
   fireEvent.click(screen.getByRole("button", { name: "保存并查看最终提示词" }));

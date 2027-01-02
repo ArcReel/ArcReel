@@ -1,11 +1,14 @@
 """分镜与资产按目标模型校验参考图和说话人。"""
 
+import asyncio
+from pathlib import Path
+
 import pytest
 
 from lib.artifacts.artifact_activation import active_artifact_currency_resolver
 from lib.config.resolver import ConfigResolver
 from lib.generation.spec import generation_options
-from lib.material.materials import create_project_material_from_bytes
+from lib.material.materials import create_project_material_from_file
 from server.services.admission.asset_prompt_preview import render_asset_prompt
 from server.services.admission.prompt_preview import preview_item_prompts
 from server.services.admission.storyboard_batch import plan_storyboard_image_batch
@@ -19,6 +22,12 @@ from tests.integration.server.services.tasks.generation_tasks_support import (
     seed_current_storyboard,
     seed_real_task_project,
 )
+
+
+async def _create_material(root: Path, tmp_path: Path, data: bytes, filename: str):
+    source = tmp_path / filename
+    await asyncio.to_thread(source.write_bytes, data)
+    return await create_project_material_from_file(root, source, name=source.stem)
 
 
 @pytest.fixture
@@ -72,8 +81,8 @@ async def test_storyboard_limit_reports_only_overflow_in_combined_order(tmp_path
     project = pm.load_project("demo")
     script = pm.load_script("demo", "episode_1.json")
     script["segments"][1]["props"] = []
-    a = await create_project_material_from_bytes(root, image_bytes(1), "A.png")
-    b = await create_project_material_from_bytes(root, image_bytes(2), "B.png")
+    a = await _create_material(root, tmp_path, image_bytes(1), "A.png")
+    b = await _create_material(root, tmp_path, image_bytes(2), "B.png")
     overflow = overflow.replace("A", a.id).replace("B", b.id)
     with generation_options.set(
         {"reference_inputs": [{"kind": "material", "material_id": item.id} for item in (a, b, a)]}
@@ -136,7 +145,7 @@ async def test_storyboard_preview_numbers_all_images_including_continuity_and_te
             image_prompt="@[Alice]在@[祠堂]展示@[保温杯]和@[玉佩]",
         ),
     )
-    material = await create_project_material_from_bytes(root, image_bytes(3), "ref.png")
+    material = await _create_material(root, tmp_path, image_bytes(3), "ref.png")
     use_image_admission_context(monkeypatch, fake_resolve_ctx(FakeGenerator(), image_max_reference_images=7))
     preview = await preview_item_prompts(
         "demo", "episode_1.json", "E1S02", projects=pm, extra_ref_material_ids=[material.id]
