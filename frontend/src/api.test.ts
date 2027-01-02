@@ -506,7 +506,16 @@ describe("API", () => {
       expect(API.getAssistantEntriesStreamUrl("demo", "session-1")).toBe("/api/v1/projects/demo/assistant/sessions/session-1/entries/stream");
       expect(API.getAssistantEntriesStreamUrl("demo", "session-1", 7)).toBe("/api/v1/projects/demo/assistant/sessions/session-1/entries/stream?after=7");
       expect(API.getGlobalAssetUrl("global_assets/character/abc.png", "123")).toBe("/api/v1/global-assets/character/abc.png?fp=123");
-      expect(API.getGlobalAssetUrl(null)).toBeNull();
+      expect(API.getGlobalAssetUrl("global_assets/character/abc.png", "123", { width: 320 })).toBe(
+        "/api/v1/global-assets/character/abc.png?fp=123&w=320",
+      );
+      expect(API.getGlobalAssetUrl("global_assets/character/abc.png", null, { width: 1280 })).toBe(
+        "/api/v1/global-assets/character/abc.png?w=1280",
+      );
+      expect(API.getGlobalAssetUrl("global_assets/character/abc.png", "123", {})).toBe(
+        "/api/v1/global-assets/character/abc.png?fp=123",
+      );
+      expect(API.getGlobalAssetUrl(null, null, { width: 320 })).toBeNull();
       expect(API.getGlobalAssetUrl("regular/path.png")).toBeNull();
     });
 

@@ -35,6 +35,7 @@ import type {
   AssetDeletionPreview,
   AssetMergeResult,
   AssetRenameResult,
+  FileUrlOptions,
   MergeableAssetType,
   ProjectAssetType,
   ShotUploadResult,
@@ -563,13 +564,20 @@ export const assetsApi = {
     });
   },
 
-  getGlobalAssetUrl(path: string | null, fp?: string | null): string | null {
+  getGlobalAssetUrl(path: string | null, fp?: string | null, options: FileUrlOptions = {}): string | null {
     if (!path) return null;
     const parts = path.split("/");
     if (parts.length < 3 || parts[0] !== "global_assets") return null;
     const type = parts[1];
     const filename = parts.slice(2).join("/");
-    const qs = fp ? `?fp=${encodeURIComponent(fp)}` : "";
+    const params: string[] = [];
+    if (fp) {
+      params.push(`fp=${encodeURIComponent(fp)}`);
+    }
+    if (options.width != null) {
+      params.push(`w=${options.width}`);
+    }
+    const qs = params.length ? `?${params.join("&")}` : "";
     return `${API_BASE}/global-assets/${type}/${filename}${qs}`;
   },
 };

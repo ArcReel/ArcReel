@@ -32,11 +32,12 @@ function LibraryViews({ views, updated }: { views?: AssetViews; updated: string 
     <h3 className="text-xs font-medium text-muted-foreground">{t("views_title")}</h3>
     <div className="grid grid-cols-3 gap-1">
       {VIEW_SLOTS.map(slot => {
-        const src = API.getGlobalAssetUrl(views[slot] ?? null, updated);
+        const thumbSrc = API.getGlobalAssetUrl(views[slot] ?? null, updated, { width: 320 });
+        const fullSrc = API.getGlobalAssetUrl(views[slot] ?? null, updated);
         const title = t(`views_${slot}`);
-        return src && <button type="button" key={slot} title={title} onClick={() => setPreview({ src, title })}
+        return thumbSrc && fullSrc && <button type="button" key={slot} title={title} onClick={() => setPreview({ src: fullSrc, title })}
           className="focus-ring overflow-hidden rounded-md border border-border bg-muted/30">
-          <img src={src} alt={title} loading="lazy" className="aspect-[3/4] w-full object-contain" />
+          <img src={thumbSrc} alt={title} loading="lazy" className="aspect-[3/4] w-full object-contain" />
         </button>;
       })}
     </div>
@@ -131,7 +132,7 @@ export function LibraryInspector({
         <div className="flex flex-col gap-5">
           <div className="flex flex-col gap-2">
             <AssetThumb type={asset.type} preview eager
-              imageUrl={API.getGlobalAssetUrl(asset.image_path, asset.updated_at)}
+              imageUrl={API.getGlobalAssetUrl(asset.image_path, asset.updated_at, { width: 1280 })}
               alt={t("asset_image_alt", { name: asset.name })}
               fallback={<Icon aria-hidden className="size-10" />}
               className="rounded-lg border border-border"
@@ -173,7 +174,7 @@ export function LibraryInspector({
                 {asset.derivatives.map((derivative) => (
                   <li key={derivative.name} className="flex min-w-0 flex-col gap-1">
                     <AssetThumb type={asset.type}
-                      imageUrl={API.getGlobalAssetUrl(derivative.image_path, asset.updated_at)}
+                      imageUrl={API.getGlobalAssetUrl(derivative.image_path, asset.updated_at, { width: 320 })}
                       alt={t(`${config.prefix}library_derivative_thumb`, { name: derivative.name })}
                       fallback={<span className="px-2 text-center text-xs">{t(`${config.prefix}derivative_no_sheet`)}</span>}
                       className="rounded-md border border-border"

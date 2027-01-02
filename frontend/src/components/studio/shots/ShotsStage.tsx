@@ -3,7 +3,7 @@ import { ShotViewfinder } from "./ShotViewfinder";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Expand, FileText, Grid2X2 } from "lucide-react";
-import { API } from "@/api";
+import { API, type FileUrlOptions } from "@/api";
 import { CrossfadeImage } from "@/components/studio/shared/CrossfadeImage";
 import { useLeaveGuard } from "@/components/shared/edit-unit/LeaveGuard";
 import { Button } from "@/components/ui/button";
@@ -231,9 +231,13 @@ function ShotPreview({ read, videoRef, onStep }: { onStep: (delta: number) => vo
   const compare = preview === "compare";
   const aspect = video ? videoAspect : imageAspect;
   const overlay = hasShotTaskOverlay(shot);
-  const mediaUrl = (path?: string | null) => path ? API.getFileUrl(location.project, path, fingerprint(path)) : null;
-  const imageUrl = video ? null : mediaUrl(shot?.image);
+  const mediaUrl = (path?: string | null, options?: FileUrlOptions) =>
+    path ? API.getFileUrl(location.project, path, fingerprint(path), options) : null;
+  const imageUrl = video ? null : mediaUrl(shot?.image, { width: 1280 });
+  const imagePreviewUrl = video ? null : mediaUrl(shot?.image, { width: 320 });
   const clipUrl = video || compare ? mediaUrl(shot?.video) : null;
+  const videoThumbPath = (shot?.row.generated_assets as { video_thumbnail?: string | null } | undefined)?.video_thumbnail ?? null;
+  const videoPosterUrl = video ? mediaUrl(videoThumbPath, { width: 160 }) : null;
 
   const resource = video ? videoResource(read.kind) : "storyboards";
   const boardScore = shot?.flags?.find(item => item.resource_type === "storyboards");
@@ -265,7 +269,7 @@ function ShotPreview({ read, videoRef, onStep }: { onStep: (delta: number) => vo
         <PreviewGrid compare={compare} portrait={aspectValue(aspect) < 1}>
           {imageUrl && <StageFrame key="image" aspect={imageAspect} tag={compare ? t("shots_preview_image") : undefined}>
             <button type="button" data-preview-media className="relative size-full cursor-zoom-in" aria-label={t("shots_view", { id })} onClick={openImage}>
-              <CrossfadeImage src={imageUrl} alt={shot.id} className="object-contain" fallback={null} />
+              <CrossfadeImage src={imageUrl} previewSrc={imagePreviewUrl} alt={shot.id} className="object-contain" fallback={null} />
             </button>
           </StageFrame>}
           {clipUrl && <StageFrame key="video" aspect={videoAspect} tag={compare ? t("shots_preview_video") : undefined}>
@@ -317,7 +321,7 @@ function ShotPreview({ read, videoRef, onStep }: { onStep: (delta: number) => vo
       <Button size="sm" variant="ghost" aria-label={t("shots_view_short")} aria-keyshortcuts="Space" disabled={!imageUrl && !clipUrl && !unselected} onClick={open}>
         <Expand className="max-md:size-5" /><span className="max-md:hidden">{t("shots_view_short")}</span>
       </Button>
-      {shot && <ShotVersionPopover key={resource + shot.id} resource={resource} id={shot.id} history={history} disabled={disabled}
+      {shot && <ShotVersionPopover key={resource + shot.id} resource={resource} id={shot.id} history={history} disabled={disabled} currentPoster={videoPosterUrl}
         compare={candidateGroup => updateView({ candidateGroup, viewing: true, viewerMode: video ? "video" : "image", compareVersions: true })} />}
     </div>
   </>;

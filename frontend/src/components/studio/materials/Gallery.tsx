@@ -92,6 +92,26 @@ function MediaFrame({ src, video }: { src: string; video: boolean }) {
   const [state, setState] = useState<"loading" | "ready" | "error">(() =>
     decodedMediaUrls.has(src) ? "ready" : "loading",
   );
+  const [inView, setInView] = useState(
+    () => !video || decodedMediaUrls.has(src) || typeof IntersectionObserver === "undefined",
+  );
+  const sentinelRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (inView || typeof IntersectionObserver === "undefined") return;
+    const node = sentinelRef.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setInView(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "200px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [inView]);
   const ready = state === "ready";
   function loaded() {
     decodedMediaUrls.add(src);
@@ -109,13 +129,13 @@ function MediaFrame({ src, video }: { src: string; video: boolean }) {
   };
   return (
     <>
-      <span aria-hidden className="mat-skeleton-layer absolute inset-0" data-loading={state === "loading"} />
+      <span ref={sentinelRef} aria-hidden className="mat-skeleton-layer absolute inset-0" data-loading={state === "loading"} />
       {state === "error" ? (
         <span role="img" aria-label={t("load_failed")} className="mat-failed absolute inset-0 grid place-items-center text-muted-foreground">
           <ImageOff aria-hidden />
         </span>
       ) : video ? (
-        <video {...frame} onLoadedData={loaded} muted playsInline preload="metadata" />
+        inView ? <video {...frame} onLoadedData={loaded} muted playsInline preload="metadata" /> : null
       ) : (
         <img
           {...frame}

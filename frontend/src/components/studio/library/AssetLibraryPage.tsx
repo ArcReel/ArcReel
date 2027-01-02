@@ -42,7 +42,7 @@ function useLibraryGrid(type: Category, q: string, { items, loading, refreshing,
   useEffect(() => {
     if (!preparing) return;
     const images = items.slice(0, EAGER_CARDS).flatMap((asset) => {
-      const src = API.getGlobalAssetUrl(asset.image_path, asset.updated_at);
+      const src = API.getGlobalAssetUrl(asset.image_path, asset.updated_at, { width: 320 });
       if (!src) return [];
       const image = new Image();
       image.src = src;

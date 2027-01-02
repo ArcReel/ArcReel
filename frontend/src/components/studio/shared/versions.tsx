@@ -1,12 +1,22 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { API, type VersionInfo } from "@/api";
+import { API, type FileUrlOptions, type FileUrlWidth, type VersionInfo } from "@/api";
 import { Button } from "@/components/ui/button";
 import { useTasksStore } from "@/stores/tasks-store";
 import { useProjectsStore } from "@/stores/projects-store";
 
-export function versionUrl(project: string, info?: VersionInfo) {
-  return info?.file_url ?? (info?.file ? API.getFileUrl(project, info.file, info.version) : null);
+function appendWidth(url: string, width?: FileUrlWidth): string {
+  if (width == null || url.startsWith("data:") || url.startsWith("blob:")) return url;
+  const [base, hash = ""] = url.split("#", 2);
+  const [path, query = ""] = base.split("?", 2);
+  const params = new URLSearchParams(query);
+  params.set("w", String(width));
+  return `${path}?${params.toString()}${hash ? `#${hash}` : ""}`;
+}
+
+export function versionUrl(project: string, info?: VersionInfo, options: FileUrlOptions = {}) {
+  if (info?.file) return API.getFileUrl(project, info.file, info.version, options);
+  return info?.file_url ? appendWidth(info.file_url, options.width) : null;
 }
 
 export function useVersions(project: string, resource: string, id: string | null, enabled = true) {

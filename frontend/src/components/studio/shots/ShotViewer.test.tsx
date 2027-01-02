@@ -173,3 +173,73 @@ it("pinches around the moving midpoint, then pans without switching shots until 
   view.rerender(viewer(true, "B"));
   expect(await screen.findByText("100%")).toBeVisible();
 });
+
+it("uses 160px thumbnails in ShotVersionPopover and avoids eager video decoders in the trigger", async () => {
+  const id = "E1S05";
+  const context = { location: { project: "probe", episode: 1, selection: { kind: "shot", shot_id: id } }, go: vi.fn() } as unknown as StudioContextValue;
+  const storyboardVersions = [3, 2, 1].map((version) => ({
+    version,
+    filename: `v${version}.png`,
+    file: `versions/storyboards/${id}_v${version}.png`,
+    file_url: `/api/v1/files/probe/versions/storyboards/${id}_v${version}.png`,
+    file_size: 1000,
+    created_at: "2026-08-01",
+    is_current: version === 3,
+  }));
+  const first = render(
+    <StudioContext.Provider value={context}>
+      <ShotVersionPopover
+        id={id}
+        resource="storyboards"
+        history={{ list: storyboardVersions, retry: undefined, refresh: vi.fn() }}
+        disabled={false}
+        compare={vi.fn()}
+      />
+    </StudioContext.Provider>,
+  );
+  const triggerImgs = Array.from(first.container.querySelectorAll("button img"));
+  expect(triggerImgs).toHaveLength(3);
+  for (const img of triggerImgs) {
+    expect(img).toHaveAttribute("src", expect.stringContaining("w=160"));
+  }
+  fireEvent.click(screen.getByRole("button", { name: "历史版本" }));
+  const dialog = await screen.findByRole("dialog");
+  const rowImgs = Array.from(dialog.querySelectorAll("img"));
+  expect(rowImgs).toHaveLength(3);
+  for (const img of rowImgs) {
+    expect(img).toHaveAttribute("src", expect.stringContaining("w=160"));
+  }
+  first.unmount();
+
+  const videoVersions = [2, 1].map((version) => ({
+    version,
+    filename: `v${version}.mp4`,
+    file: `versions/videos/${id}_v${version}.mp4`,
+    file_url: `/api/v1/files/probe/versions/videos/${id}_v${version}.mp4`,
+    file_size: 4000,
+    created_at: "2026-08-01",
+    is_current: version === 2,
+  }));
+  const second = render(
+    <StudioContext.Provider value={context}>
+      <ShotVersionPopover
+        id={id}
+        resource="videos"
+        currentPoster="/api/v1/files/probe/videos/thumbs/E1S05.jpg?w=160"
+        history={{ list: videoVersions, retry: undefined, refresh: vi.fn() }}
+        disabled={false}
+        compare={vi.fn()}
+      />
+    </StudioContext.Provider>,
+  );
+  expect(second.container.querySelectorAll("video")).toHaveLength(0);
+  const posterImgs = Array.from(second.container.querySelectorAll("button img"));
+  expect(posterImgs).toHaveLength(1);
+  expect(posterImgs[0]).toHaveAttribute("src", "/api/v1/files/probe/videos/thumbs/E1S05.jpg?w=160");
+  fireEvent.click(screen.getByRole("button", { name: "历史版本" }));
+  const videoDialog = await screen.findByRole("dialog");
+  expect(videoDialog.querySelectorAll("img")).toHaveLength(1);
+  expect(videoDialog.querySelectorAll("video")).toHaveLength(1);
+  expect(videoDialog.querySelector("video")?.getAttribute("src")).not.toContain("w=");
+  second.unmount();
+});

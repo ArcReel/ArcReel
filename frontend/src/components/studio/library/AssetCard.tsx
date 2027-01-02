@@ -40,7 +40,7 @@ export const AssetCard = memo(function AssetCard({
     >
       <AssetThumb
         eager={eager}
-        imageUrl={API.getGlobalAssetUrl(asset.image_path, asset.updated_at)}
+        imageUrl={API.getGlobalAssetUrl(asset.image_path, asset.updated_at, { width: 320 })}
         type={asset.type}
         alt=""
         fallback={<Icon aria-hidden className="size-8" />}

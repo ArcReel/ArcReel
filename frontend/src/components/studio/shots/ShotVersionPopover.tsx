@@ -76,8 +76,13 @@ export function useRestore(resource: Resource, id: string, disabled: boolean, ve
   return { restore, blocked };
 }
 
-export function ShotVersionPopover({ id, resource, history, disabled, compare }: {
-  id: string; resource: Resource; history: ReturnType<typeof useVersions>; disabled: boolean; compare: (group?: string) => void;
+export function ShotVersionPopover({ id, resource, history, disabled, compare, currentPoster }: {
+  id: string;
+  resource: Resource;
+  history: ReturnType<typeof useVersions>;
+  disabled: boolean;
+  compare: (group?: string) => void;
+  currentPoster?: string | null;
 }) {
   const { t } = useTranslation("dashboard");
   const { location } = useStudio();
@@ -85,11 +90,28 @@ export function ShotVersionPopover({ id, resource, history, disabled, compare }:
   const list = history.list ?? [];
   const current = list.find((v) => v.is_current);
   const { restore, blocked } = useRestore(resource, id, disabled, list);
+  const isImageResource = resource === "storyboards" || resource === "grids";
   const thumb = (v: VersionInfo, mini: boolean) => {
+    const className = mini
+      ? "-ml-1 grid h-6 w-4 place-items-center overflow-hidden rounded border bg-muted"
+      : "surface-media grid h-14 w-16 shrink-0 place-items-center overflow-hidden rounded-lg";
+    if (isImageResource) {
+      const url = versionUrl(location.project, v, { width: 160 });
+      return <span key={v.version} className={className}>
+        {url ? <img alt="" loading="lazy" className="size-full object-cover" src={url} /> : <Film className="size-3" />}
+      </span>;
+    }
+    if (v.is_current && currentPoster) {
+      return <span key={v.version} className={className}>
+        <img alt="" loading="lazy" className="size-full object-cover" src={currentPoster} />
+      </span>;
+    }
+    if (mini) {
+      return <span key={v.version} className={className}><Film className="size-3" /></span>;
+    }
     const url = versionUrl(location.project, v);
-    return <span key={v.version} className={mini ? "-ml-1 grid h-6 w-4 place-items-center overflow-hidden rounded border bg-muted" : "surface-media grid h-14 w-16 shrink-0 place-items-center overflow-hidden rounded-lg"}>
-      {url && (resource === "storyboards" || resource === "grids") ? <img alt="" loading="lazy" className="size-full object-cover" src={url} />
-        : url ? <video aria-hidden muted preload="metadata" className="size-full object-cover" src={url} /> : <Film className="size-3" />}
+    return <span key={v.version} className={className}>
+      {url ? <video aria-hidden muted preload="metadata" className="size-full object-cover" src={url} /> : <Film className="size-3" />}
     </span>;
   };
   return <Popover open={open} onOpenChange={setOpen}>
