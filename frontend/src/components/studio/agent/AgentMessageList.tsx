@@ -26,6 +26,7 @@ import { ThinkingTimelineRow, TimelineWorkRow, WorkingTimelineRow } from "./Time
 const INITIAL_VISIBLE_FROZEN_ROWS = 36;
 const LOAD_MORE_FROZEN_STEP = 36;
 const LOAD_MORE_SCROLL_THRESHOLD_PX = 80;
+const SCROLL_AWAY_THRESHOLD_PX = 8;
 const EMPTY_ARRIVED: ReadonlySet<string> = new Set();
 
 export interface AgentMessageListHandle {
@@ -440,12 +441,35 @@ function AgentMessageListBody({ ref, onSubmitEdit, onRetryStartup }: AgentMessag
 
   // Render the recent tail window initially so long transcripts don't mount tens of thousands
   // of DOM nodes on open; scrolling near the top seamlessly prepends older rows with scroll anchor preservation.
+  // When the user scrolls away from the bottom or actively edits a message, pin the window start by row key
+  // so newly committed replies never shift the reading anchor or unmount an open MessageEditor.
   const [extraLoaded, setExtraLoaded] = useState(0);
-  const visibleFrozenStart = Math.max(0, committed.frozen.length - (INITIAL_VISIBLE_FROZEN_ROWS + extraLoaded));
+  const [pinnedStartKey, setPinnedStartKey] = useState<string | null>(null);
+
+  const editingRowIndex = useMemo(() => {
+    if (!editingTurnUuid) return -1;
+    return committed.frozen.findIndex((row) => row.kind === "user" && row.turn.uuid === editingTurnUuid);
+  }, [committed.frozen, editingTurnUuid]);
+
+  const tailStart = Math.max(0, committed.frozen.length - (INITIAL_VISIBLE_FROZEN_ROWS + extraLoaded));
+  const pinnedIdx = useMemo(
+    () => (pinnedStartKey ? committed.frozen.findIndex((row) => row.key === pinnedStartKey) : -1),
+    [committed.frozen, pinnedStartKey],
+  );
+  let visibleFrozenStart = pinnedIdx >= 0 ? Math.min(tailStart, pinnedIdx) : tailStart;
+  if (editingRowIndex >= 0) {
+    visibleFrozenStart = Math.min(visibleFrozenStart, editingRowIndex);
+  }
+
   const visibleFrozen = useMemo(
     () => (visibleFrozenStart === 0 ? committed.frozen : committed.frozen.slice(visibleFrozenStart)),
     [committed.frozen, visibleFrozenStart],
   );
+
+  const windowMetaRef = useRef({ frozen: committed.frozen, start: visibleFrozenStart, editingTurnUuid });
+  useLayoutEffect(() => {
+    windowMetaRef.current = { frozen: committed.frozen, start: visibleFrozenStart, editingTurnUuid };
+  });
 
   const prependAnchorHeightRef = useRef<number | null>(null);
   const loadEarlier = useCallback(() => {
@@ -453,8 +477,12 @@ function AgentMessageListBody({ ref, onSubmitEdit, onRetryStartup }: AgentMessag
     if (node && prependAnchorHeightRef.current === null) {
       prependAnchorHeightRef.current = node.scrollHeight;
     }
+    const { frozen, start } = windowMetaRef.current;
+    const nextStart = Math.max(0, start - LOAD_MORE_FROZEN_STEP);
+    const nextPinKey = frozen[nextStart]?.key ?? null;
     startTransition(() => {
       setExtraLoaded((n) => n + LOAD_MORE_FROZEN_STEP);
+      if (nextPinKey) setPinnedStartKey(nextPinKey);
     });
   }, []);
 
@@ -469,19 +497,46 @@ function AgentMessageListBody({ ref, onSubmitEdit, onRetryStartup }: AgentMessag
 
   const handleViewportScroll = useCallback(
     (event: UIEvent<HTMLDivElement>) => {
-      if (visibleFrozenStart <= 0 || prependAnchorHeightRef.current !== null) return;
       const node = event.currentTarget;
+      const { frozen, start, editingTurnUuid: activeEdit } = windowMetaRef.current;
+      const awayFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight > SCROLL_AWAY_THRESHOLD_PX;
+      if (awayFromBottom) {
+        const currentAnchorKey = frozen[start]?.key ?? null;
+        if (currentAnchorKey) {
+          setPinnedStartKey((prev) => prev ?? currentAnchorKey);
+        }
+      } else if (!activeEdit) {
+        setPinnedStartKey((prev) => (prev === null ? prev : null));
+      }
+      if (start <= 0 || prependAnchorHeightRef.current !== null) return;
       if (node.scrollHeight <= node.clientHeight) return;
       if (node.scrollTop < LOAD_MORE_SCROLL_THRESHOLD_PX) {
         loadEarlier();
       }
     },
-    [visibleFrozenStart, loadEarlier],
+    [loadEarlier],
   );
 
   const clockAnchor = sending && !running ? null : committed.anchor;
   const { startedAtMs, settledDurations } = useRunClock(active, clockAnchor);
-  const handleCancelEdit = useCallback(() => setEditingTurnUuid(null), []);
+  const handleStartEdit = useCallback((turnUuid: string) => {
+    const { frozen, start } = windowMetaRef.current;
+    const currentAnchorKey = frozen[start]?.key ?? null;
+    if (currentAnchorKey) {
+      setPinnedStartKey((prev) => prev ?? currentAnchorKey);
+    }
+    setEditingTurnUuid(turnUuid);
+  }, []);
+  const handleCancelEdit = useCallback(() => {
+    setEditingTurnUuid(null);
+    const node = viewportRef.current;
+    const awayFromBottom = node
+      ? node.scrollHeight - node.scrollTop - node.clientHeight > SCROLL_AWAY_THRESHOLD_PX
+      : false;
+    if (!awayFromBottom) {
+      setPinnedStartKey(null);
+    }
+  }, []);
 
   const hasVisibleCommitted = committed.frozen.length > 0 || committed.tail.length > 0 || committed.interrupt;
   if (!hasVisibleCommitted && !active && !hasDraft && !startupFailure) {
@@ -519,7 +574,7 @@ function AgentMessageListBody({ ref, onSubmitEdit, onRetryStartup }: AgentMessag
                 sending={sending}
                 hasPendingQuestion={hasPendingQuestion}
                 hasQueuedMessages={hasQueuedMessages}
-                onStartEdit={setEditingTurnUuid}
+                onStartEdit={handleStartEdit}
                 onCancelEdit={handleCancelEdit}
                 onSubmitEdit={onSubmitEdit}
               />

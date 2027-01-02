@@ -1,5 +1,5 @@
 import { Profiler, type ProfilerOnRenderCallback } from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
@@ -163,5 +163,68 @@ describe("Storyboard stage render isolation and windowing (400 shots)", () => {
     expect(gridShot3).toHaveAttribute("aria-checked", "true");
     expect(commits).toBeGreaterThanOrEqual(1);
     expect(sortableSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("locates target shots and consumes pendingShotHref on notification jump A -> B (in-window and offscreen) on an already-mounted filmstrip", async () => {
+    const scrollIntoViewSpy = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+    const router = memoryLocation({ path: "/app/studio/mega/episodes/1/shots?shot=E1S001", record: true });
+
+    await act(async () => {
+      render(
+        <Router hook={router.hook} searchHook={router.searchHook}>
+          <StudioWorkbench />
+        </Router>,
+      );
+    });
+
+    await screen.findByRole("button", { name: "E1S001" }, { timeout: 10000 });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const openNotificationForShot = async (shotId: string) => {
+      act(() => {
+        useAppStore.getState().clearWorkspaceNotifications();
+        useAppStore.getState().pushNotification(`镜头 ${shotId} 已完成`, "info", {
+          target: { kind: "shot", episode_id: 1, shot_id: shotId },
+        });
+      });
+      const topBar = within(screen.getByTestId("studio-topbar"));
+      fireEvent.click(topBar.getByRole("button", { name: /工作区通知/ }));
+      return screen.findByRole("button", { name: "查看" });
+    };
+
+    // 1) In-window notification jump: E1S001 -> E1S008 on already-mounted filmstrip
+    scrollIntoViewSpy.mockClear();
+    const viewBtnInWindow = await openNotificationForShot("E1S008");
+    await act(async () => {
+      fireEvent.click(viewBtnInWindow);
+    });
+    const shot8 = document.querySelector('[data-testid="shot-strip-scroll"] [data-shot-id="E1S008"]') as HTMLButtonElement;
+    expect(shot8).toBeTruthy();
+    expect(shot8).toHaveAttribute("aria-pressed", "true");
+    expect(scrollIntoViewSpy.mock.contexts).toContain(shot8);
+    expect(useStudioStore.getState().pendingShotHref).toBeNull();
+
+    // 2) Offscreen notification jump: E1S008 -> E1S250 in a 400-shot windowed filmstrip
+    scrollIntoViewSpy.mockClear();
+    const viewBtnOffscreen = await openNotificationForShot("E1S250");
+    await act(async () => {
+      fireEvent.click(viewBtnOffscreen);
+    });
+    const shot250 = document.querySelector('[data-testid="shot-strip-scroll"] [data-shot-id="E1S250"]') as HTMLButtonElement;
+    expect(shot250).toBeTruthy();
+    expect(shot250).toHaveAttribute("aria-pressed", "true");
+    expect(scrollIntoViewSpy.mock.contexts).toContain(shot250);
+    expect(useStudioStore.getState().pendingShotHref).toBeNull();
+
+    // Subsequent re-render keeps E1S250 mounted in the filmstrip window (does not snap back to index 0)
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "ArrowRight" });
+    });
+    expect(document.querySelector('[data-testid="shot-strip-scroll"] [data-shot-id="E1S251"]')).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
   });
 });

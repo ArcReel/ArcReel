@@ -149,4 +149,106 @@ describe("AgentMessageList render isolation and windowing", () => {
     expect(assistantRenderSpy.mock.calls.length).toBeLessThanOrEqual(1);
     expect(workRenderSpy.mock.calls.length).toBeLessThanOrEqual(1);
   });
+
+  it("preserves the reading anchor and keeps an active MessageEditor mounted with unsaved text when new frozen rows arrive", () => {
+    // 20 turn pairs = 60 frozen rows (> 36 initial window), so initial window starts at row index 24 (turn 9).
+    const { entries, nextSeq } = buildLongTranscript(20);
+    let seq = nextSeq;
+    useAssistantStore.getState().setEntries(entries);
+    useAssistantStore.getState().setSessionStatus("running");
+
+    const onSubmitEdit = vi.fn();
+    const view = render(<AgentMessageList onSubmitEdit={onSubmitEdit} />);
+
+    const viewport = view.container.querySelector('[data-slot="message-scroller-viewport"]') as HTMLDivElement;
+    expect(viewport).toBeTruthy();
+
+    // Simulate scrolling away from the bottom (distanceToBottom = 2000 - 300 - 400 = 1300 > 8).
+    Object.defineProperty(viewport, "scrollHeight", { value: 2000, configurable: true });
+    Object.defineProperty(viewport, "clientHeight", { value: 400, configurable: true });
+    viewport.scrollTop = 300;
+    fireEvent.wheel(viewport, { deltaY: -120 });
+    fireEvent.scroll(viewport);
+
+    // Confirm the "jump to latest" button activates when scrolled away from bottom.
+    const jumpBtn = view.container.querySelector('[data-slot="message-scroller-button"]') as HTMLButtonElement;
+    expect(jumpBtn).toHaveAttribute("data-active", "true");
+
+    const itemsBefore = view.container.querySelectorAll('[data-slot="message-scroller-item"]');
+    const topAnchorIdBefore = itemsBefore[0]?.getAttribute("data-message-id");
+    expect(topAnchorIdBefore).toBeTruthy();
+
+    // Open MessageEditor on the top visible user row and type unsaved text.
+    const firstEditBtn = screen.getAllByRole("button", { name: "停止并从此处继续" })[0];
+    fireEvent.click(firstEditBtn);
+    const editorInput = screen.getByLabelText("改写消息内容") as HTMLTextAreaElement;
+    fireEvent.change(editorInput, { target: { value: "未保存的草稿修改" } });
+    expect(editorInput).toHaveValue("未保存的草稿修改");
+
+    // Append 2 new settled turns (6 new frozen rows) while editor is open and user is scrolled up.
+    act(() => {
+      for (let extra = 21; extra <= 22; extra += 1) {
+        const ts = new Date().toISOString();
+        useAssistantStore.getState().appendEntry({
+          seq: seq++,
+          type: "user",
+          uuid: `u-${extra}`,
+          timestamp: ts,
+          content: [{ type: "text", text: `新用户消息 ${extra}` }],
+        });
+        useAssistantStore.getState().appendEntry({
+          seq: seq++,
+          type: "assistant",
+          uuid: `a-${extra}-1`,
+          message_id: `m-${extra}-1`,
+          timestamp: ts,
+          content: [{ type: "tool_use", id: `tu-${extra}`, name: "read_script", input: { episode: 1 } }],
+        });
+        useAssistantStore.getState().appendEntry({
+          seq: seq++,
+          type: "tool_result",
+          tool_use_id: `tu-${extra}`,
+          content: '{"ok":true}',
+          timestamp: ts,
+        });
+        useAssistantStore.getState().appendEntry({
+          seq: seq++,
+          type: "assistant",
+          uuid: `a-${extra}-2`,
+          message_id: `m-${extra}-2`,
+          timestamp: ts,
+          content: [{ type: "text", text: `新回复 ${extra}` }],
+        });
+      }
+      useAssistantStore.getState().setSessionStatus("idle");
+    });
+
+    // Top reading anchor must NOT shift, and MessageEditor must remain mounted with unsaved text intact.
+    const itemsAfter = view.container.querySelectorAll('[data-slot="message-scroller-item"]');
+    expect(itemsAfter[0]?.getAttribute("data-message-id")).toBe(topAnchorIdBefore);
+    expect(screen.getByLabelText("改写消息内容")).toHaveValue("未保存的草稿修改");
+    expect(screen.getByText("新回复 22")).toBeInTheDocument();
+
+    // Even after cancelling the editor while still scrolled away from bottom, reading anchor stays pinned.
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    act(() => {
+      useAssistantStore.getState().appendEntry({
+        seq: seq++,
+        type: "user",
+        uuid: "u-23",
+        timestamp: new Date().toISOString(),
+        content: [{ type: "text", text: "又一条消息" }],
+      });
+      useAssistantStore.getState().appendEntry({
+        seq: seq++,
+        type: "assistant",
+        uuid: "a-23",
+        message_id: "m-23",
+        timestamp: new Date().toISOString(),
+        content: [{ type: "text", text: "又一条回复" }],
+      });
+    });
+    const itemsAfterCancel = view.container.querySelectorAll('[data-slot="message-scroller-item"]');
+    expect(itemsAfterCancel[0]?.getAttribute("data-message-id")).toBe(topAnchorIdBefore);
+  });
 });

@@ -249,6 +249,7 @@ function ShotFilmstripActive({
   const windowed = visible.length > FILMSTRIP_WINDOW_THRESHOLD;
   const [viewportWidth, setViewportWidth] = useState(() => Math.max(320, layout.stagePx || 1200));
   const [scrollAnchorIndex, setScrollAnchorIndex] = useState(() => (selectedIndex > 0 ? Math.max(0, selectedIndex - 2) : 0));
+  const [draggingId, setDraggingId] = useState<string | null>(null);
 
   const strideRef = useRef(stridePx);
   const moveRef = useRef(move);
@@ -349,17 +350,24 @@ function ShotFilmstripActive({
     setScrollAnchorIndex((prev) => (prev === nextIndex ? prev : nextIndex));
   }, [windowed, savedScrollLeftRef]);
 
+  const currentHref = buildStudioPath(location);
   const pendingShotHref = useStudioStore((s) => s.pendingShotHref);
+  // Capture currentHref in closure so ref attachment on an already-mounted filmstrip
+  // sees the committed destination before parent layout effects update refs.
   const revealShot = useCallback(
     (button: HTMLButtonElement | null) => {
       const store = useStudioStore.getState();
-      if (!button || store.pendingShotHref !== buildStudioPath(locationRef.current)) return;
+      if (!button || store.pendingShotHref !== currentHref) return;
       // 返回时脚本可能仍在加载。新目标就绪后，旧位置不能再覆盖此次定位。
       store.consumePendingScroll(scrollKey);
       store.setPendingShotHref(null);
       button.scrollIntoView({ block: "nearest", inline: "nearest" });
+      if (windowed && selectedIndex >= 0) {
+        const nextAnchor = Math.max(0, selectedIndex - 2);
+        setScrollAnchorIndex((prev) => (prev === nextAnchor ? prev : nextAnchor));
+      }
     },
-    [scrollKey],
+    [currentHref, scrollKey, selectedIndex, windowed],
   );
 
   const handleSelect = useCallback((id: string) => {
@@ -369,6 +377,11 @@ function ShotFilmstripActive({
   const handleMove = useCallback((next: SortableMove<string>) => {
     void moveRef.current(next);
   }, []);
+
+  const draggingIndex = useMemo(
+    () => (draggingId ? visible.findIndex((shot) => shot.id === draggingId) : -1),
+    [visible, draggingId],
+  );
 
   const visibleCount = Math.max(1, Math.ceil(viewportWidth / Math.max(1, stridePx)));
   let startIdx = 0;
@@ -380,6 +393,10 @@ function ShotFilmstripActive({
     if (pendingShotHref && selectedIndex >= 0 && (selectedIndex < startIdx || selectedIndex >= endIdx)) {
       startIdx = Math.max(0, selectedIndex - FILMSTRIP_OVERSCAN);
       endIdx = Math.min(visible.length, selectedIndex + visibleCount + FILMSTRIP_OVERSCAN);
+    }
+    if (draggingIndex >= 0) {
+      startIdx = Math.min(startIdx, draggingIndex);
+      endIdx = Math.max(endIdx, draggingIndex + 1);
     }
   }
 
@@ -406,6 +423,7 @@ function ShotFilmstripActive({
             disabled={sortDisabled}
             getName={identityId}
             onMove={handleMove}
+            onActiveChange={setDraggingId}
           >
             <ul
               className="flex w-max gap-2"

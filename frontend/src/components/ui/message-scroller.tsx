@@ -73,7 +73,7 @@ interface MessageScrollerContextValue {
   setContentElement: (node: HTMLDivElement | null) => void
   syncAfterScroll: () => void
   handleContentResize: () => void
-  userScrollIntent: () => void
+  userScrollIntent: (upward?: boolean) => void
   stateStore: SnapshotStore<MessageScrollerScrollable>
   pendingDefaultScrollStore: SnapshotStore<boolean>
   visibilityStore: SnapshotStore<MessageScrollerVisibilityState>
@@ -147,7 +147,9 @@ function MessageScrollerProvider({
     autoScroll ? "following-bottom" : "free-scrolling"
   )
   const lastScrollTopRef = React.useRef(0)
-  const programmaticScrollRef = React.useRef(false)
+  const programmaticTargetRef = React.useRef<number | null>(null)
+  const autoscrollingRef = React.useRef(false)
+  const autoscrollTimerRef = React.useRef<number | null>(null)
   const stateFrameRef = React.useRef<number | null>(null)
 
   React.useLayoutEffect(() => {
@@ -186,12 +188,23 @@ function MessageScrollerProvider({
     const movedUp = scrollTop < lastScrollTopRef.current - 0.5
     lastScrollTopRef.current = scrollTop
 
+    const matchesProgrammaticTarget =
+      programmaticTargetRef.current !== null && Math.abs(scrollTop - programmaticTargetRef.current) <= 2
+    if (matchesProgrammaticTarget) {
+      programmaticTargetRef.current = null
+    }
+
     if (autoScrollRef.current && !raw.end) {
       modeRef.current = "following-bottom"
-    } else if (modeRef.current === "following-bottom" && raw.end && movedUp && !programmaticScrollRef.current) {
+    } else if (
+      modeRef.current === "following-bottom" &&
+      raw.end &&
+      movedUp &&
+      !matchesProgrammaticTarget &&
+      !autoscrollingRef.current
+    ) {
       modeRef.current = "free-scrolling"
     }
-    programmaticScrollRef.current = false
 
     const effective = modeRef.current === "following-bottom" ? { ...raw, end: false } : raw
     applyScrollableAttrs(effective)
@@ -206,19 +219,33 @@ function MessageScrollerProvider({
     })
   }, [commitScrollState])
 
+  const beginAutoscroll = React.useCallback(() => {
+    autoscrollingRef.current = true
+    if (autoscrollTimerRef.current !== null) window.clearTimeout(autoscrollTimerRef.current)
+    autoscrollTimerRef.current = window.setTimeout(() => {
+      autoscrollTimerRef.current = null
+      autoscrollingRef.current = false
+    }, 180)
+  }, [])
+
   const scrollToEnd = React.useCallback(
     ({ behavior = "auto" }: MessageScrollerScrollOptions = {}) => {
       const viewport = viewportRef.current
       if (!viewport) return false
       modeRef.current = autoScrollRef.current ? "following-bottom" : "free-scrolling"
-      programmaticScrollRef.current = true
       const target = Math.max(0, viewport.scrollHeight - viewport.clientHeight)
+      if (behavior === "smooth") {
+        programmaticTargetRef.current = null
+        beginAutoscroll()
+      } else if (Math.abs(viewport.scrollTop - target) > 0.5) {
+        programmaticTargetRef.current = target
+      }
       scrollViewportTo(viewport, target, behavior)
       lastScrollTopRef.current = viewport.scrollTop
       commitScrollState()
       return true
     },
-    [commitScrollState]
+    [beginAutoscroll, commitScrollState]
   )
 
   const scrollToStart = React.useCallback(
@@ -226,7 +253,7 @@ function MessageScrollerProvider({
       const viewport = viewportRef.current
       if (!viewport) return false
       modeRef.current = "free-scrolling"
-      programmaticScrollRef.current = true
+      programmaticTargetRef.current = behavior === "smooth" ? null : 0
       scrollViewportTo(viewport, 0, behavior)
       lastScrollTopRef.current = viewport.scrollTop
       commitScrollState()
@@ -243,7 +270,7 @@ function MessageScrollerProvider({
       const target = content.querySelector<HTMLElement>(`[data-message-id="${escaped}"]`)
       if (!target) return false
       modeRef.current = "free-scrolling"
-      programmaticScrollRef.current = true
+      programmaticTargetRef.current = null
       target.scrollIntoView?.({ block: align, behavior })
       scheduleStateCommit()
       return true
@@ -273,9 +300,9 @@ function MessageScrollerProvider({
       return
     }
     if (modeRef.current === "following-bottom" && autoScrollRef.current) {
-      programmaticScrollRef.current = true
       const target = Math.max(0, viewport.scrollHeight - viewport.clientHeight)
       if (Math.abs(viewport.scrollTop - target) > 0.5) {
+        programmaticTargetRef.current = target
         viewport.scrollTop = target
       }
       lastScrollTopRef.current = target
@@ -287,8 +314,16 @@ function MessageScrollerProvider({
     scheduleStateCommit()
   }, [applyDefaultScroll, applyScrollableAttrs, scheduleStateCommit, stores.stateStore])
 
-  const userScrollIntent = React.useCallback(() => {
-    programmaticScrollRef.current = false
+  const userScrollIntent = React.useCallback((upward?: boolean) => {
+    programmaticTargetRef.current = null
+    autoscrollingRef.current = false
+    if (autoscrollTimerRef.current !== null) {
+      window.clearTimeout(autoscrollTimerRef.current)
+      autoscrollTimerRef.current = null
+    }
+    if (upward && modeRef.current === "following-bottom") {
+      modeRef.current = "free-scrolling"
+    }
   }, [])
 
   const setRootElement = React.useCallback(
@@ -323,6 +358,10 @@ function MessageScrollerProvider({
       if (stateFrameRef.current !== null) {
         window.cancelAnimationFrame(stateFrameRef.current)
         stateFrameRef.current = null
+      }
+      if (autoscrollTimerRef.current !== null) {
+        window.clearTimeout(autoscrollTimerRef.current)
+        autoscrollTimerRef.current = null
       }
     }
   }, [])
@@ -472,17 +511,22 @@ function MessageScrollerViewport({
   React.useEffect(() => {
     const node = localRef.current
     if (!node) return
-    const handleWheel = () => userScrollIntent()
+    const handleWheel = (event: WheelEvent) => userScrollIntent(event.deltaY < 0)
     const handleTouchMove = () => userScrollIntent()
+    const handlePointerDown = () => userScrollIntent()
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (SCROLL_KEYS.has(event.key)) userScrollIntent()
+      if (SCROLL_KEYS.has(event.key)) {
+        userScrollIntent(event.key === "ArrowUp" || event.key === "PageUp" || event.key === "Home")
+      }
     }
     node.addEventListener("wheel", handleWheel, { passive: true })
     node.addEventListener("touchmove", handleTouchMove, { passive: true })
+    node.addEventListener("pointerdown", handlePointerDown, { passive: true })
     node.addEventListener("keydown", handleKeyDown)
     return () => {
       node.removeEventListener("wheel", handleWheel)
       node.removeEventListener("touchmove", handleTouchMove)
+      node.removeEventListener("pointerdown", handlePointerDown)
       node.removeEventListener("keydown", handleKeyDown)
     }
   }, [userScrollIntent])

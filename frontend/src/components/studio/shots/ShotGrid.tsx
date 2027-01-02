@@ -219,15 +219,16 @@ function GridContent({ read }: { read: EpisodeScriptRead }) {
     const row = Math.floor(idx / colCount);
     return row > 2 ? Math.max(0, row - 1) : 0;
   });
+  const [draggingId, setDraggingId] = useState<string | null>(null);
 
   const rowStrideRef = useRef(rowStride);
   const moveRef = useRef(move);
-  const initialRevealRef = useRef({ visible, windowed, colCount, rowStride });
+  const initialRevealRef = useRef({ visible, windowed, colCount, rowStride, selected });
   const actionRef = useRef({ location, go, selecting: view.selecting, shots: read.shots, episode: location.episode });
   useLayoutEffect(() => {
     rowStrideRef.current = rowStride;
     moveRef.current = move;
-    initialRevealRef.current = { visible, windowed, colCount, rowStride };
+    initialRevealRef.current = { visible, windowed, colCount, rowStride, selected };
     actionRef.current = { location, go, selecting: view.selecting, shots: read.shots, episode: location.episode };
   });
 
@@ -263,10 +264,11 @@ function GridContent({ read }: { read: EpisodeScriptRead }) {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     heading.current?.focus({ preventScroll: true });
     // 长集打开时把当前镜头滚进视野，不必从顶部找起。
-    const shot = new URLSearchParams(window.location.search).get("shot");
+    const { visible: currentVisible, windowed: isWindowed, colCount: cols, rowStride: stride, selected: currentSelected } =
+      initialRevealRef.current;
+    const shot = new URLSearchParams(window.location.search).get("shot") ?? currentSelected;
     if (shot && !restoring) {
       const box = scrollContainerRef.current;
-      const { visible: currentVisible, windowed: isWindowed, colCount: cols, rowStride: stride } = initialRevealRef.current;
       const idx = currentVisible.findIndex((item) => item.id === shot);
       if (isWindowed && box && idx >= 0) {
         const row = Math.floor(idx / cols);
@@ -310,11 +312,21 @@ function GridContent({ read }: { read: EpisodeScriptRead }) {
     void moveRef.current(next);
   }, []);
 
+  const draggingRow = useMemo(() => {
+    if (!draggingId) return -1;
+    const idx = visible.findIndex((shot) => shot.id === draggingId);
+    return idx >= 0 ? Math.floor(idx / colCount) : -1;
+  }, [visible, draggingId, colCount]);
+
   const totalRows = Math.ceil(visible.length / colCount);
   const visibleRowCount = Math.max(1, Math.ceil(viewportSize.height / rowStride));
   const clampedTopRow = Math.min(topRow, Math.max(0, totalRows - 1));
-  const startRow = windowed ? Math.max(0, clampedTopRow - GRID_OVERSCAN_ROWS) : 0;
-  const endRow = windowed ? Math.min(totalRows, clampedTopRow + visibleRowCount + GRID_OVERSCAN_ROWS) : totalRows;
+  let startRow = windowed ? Math.max(0, clampedTopRow - GRID_OVERSCAN_ROWS) : 0;
+  let endRow = windowed ? Math.min(totalRows, clampedTopRow + visibleRowCount + GRID_OVERSCAN_ROWS) : totalRows;
+  if (windowed && draggingRow >= 0) {
+    startRow = Math.min(startRow, draggingRow);
+    endRow = Math.max(endRow, draggingRow + 1);
+  }
   const startIdx = windowed ? startRow * colCount : 0;
   const endIdx = windowed ? Math.min(visible.length, endRow * colCount) : visible.length;
   const windowedShots = windowed ? visible.slice(startIdx, endIdx) : visible;
@@ -374,6 +386,7 @@ function GridContent({ read }: { read: EpisodeScriptRead }) {
             ids={visibleIds}
             getName={identityId}
             onMove={handleMove}
+            onActiveChange={setDraggingId}
           >
             <ul
               className="grid gap-3"

@@ -8,6 +8,7 @@ import {
   useSensors,
   type Announcements,
   type DragEndEvent,
+  type DragStartEvent,
   type Modifier,
   type UniqueIdentifier,
 } from "@dnd-kit/core";
@@ -72,6 +73,7 @@ interface SortableListProps<Id extends UniqueIdentifier> {
   getName: (id: Id) => string;
   orientation?: "vertical" | "horizontal" | "grid";
   disabled?: boolean;
+  onActiveChange?: (id: Id | null) => void;
   children: ReactNode;
 }
 
@@ -80,12 +82,14 @@ function ActiveSortableDnd<Id extends UniqueIdentifier>({
   getName,
   orientation,
   context,
+  onActiveChange,
   children,
 }: {
   ids: readonly Id[];
   getName: (id: Id) => string;
   orientation: "vertical" | "horizontal" | "grid";
   context: SortableListContextValue;
+  onActiveChange?: (id: Id | null) => void;
   children: ReactNode;
 }) {
   const { t } = useTranslation("common");
@@ -98,10 +102,12 @@ function ActiveSortableDnd<Id extends UniqueIdentifier>({
   const getNameRef = useRef(getName);
   const contextRef = useRef(context);
   const idsRef = useRef(ids);
+  const onActiveChangeRef = useRef(onActiveChange);
   useLayoutEffect(() => {
     getNameRef.current = getName;
     contextRef.current = context;
     idsRef.current = ids;
+    onActiveChangeRef.current = onActiveChange;
   });
 
   const lastOverId = useRef<UniqueIdentifier | null>(null);
@@ -134,9 +140,18 @@ function ActiveSortableDnd<Id extends UniqueIdentifier>({
     };
   }, [t]);
 
+  const handleDragStart = useCallback(({ active }: DragStartEvent) => {
+    onActiveChangeRef.current?.(active.id as Id);
+  }, []);
+
   const handleDragEnd = useCallback(({ active, over }: DragEndEvent) => {
+    onActiveChangeRef.current?.(null);
     if (!over || over.id === active.id) return;
     contextRef.current.tryMove(active.id, idsRef.current.indexOf(over.id as Id));
+  }, []);
+
+  const handleDragCancel = useCallback(() => {
+    onActiveChangeRef.current?.(null);
   }, []);
 
   const sortableItems = useMemo(() => [...ids], [ids]);
@@ -154,7 +169,9 @@ function ActiveSortableDnd<Id extends UniqueIdentifier>({
       collisionDetection={closestCenter}
       modifiers={modifiers}
       accessibility={accessibility}
+      onDragStart={handleDragStart}
       onDragEnd={handleDragEnd}
+      onDragCancel={handleDragCancel}
     >
       <SortableContext items={sortableItems} strategy={strategy}>
         {children}
@@ -170,6 +187,7 @@ export function SortableList<Id extends UniqueIdentifier>({
   getName,
   orientation = "vertical",
   disabled = false,
+  onActiveChange,
   children,
 }: SortableListProps<Id>) {
   const onMoveRef = useRef(onMove);
@@ -205,7 +223,13 @@ export function SortableList<Id extends UniqueIdentifier>({
 
   return (
     <SortableListContext.Provider value={context}>
-      <ActiveSortableDnd ids={ids} getName={getName} orientation={orientation} context={context}>
+      <ActiveSortableDnd
+        ids={ids}
+        getName={getName}
+        orientation={orientation}
+        context={context}
+        onActiveChange={onActiveChange}
+      >
         {children}
       </ActiveSortableDnd>
     </SortableListContext.Provider>
