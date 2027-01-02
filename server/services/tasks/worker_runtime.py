@@ -5,7 +5,10 @@ worker 的真实下载续传能力（``retry_artifact_download``），确保嵌�
 共享同一运行期取件链路，不落成内存占位实现。
 """
 
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
+
+if TYPE_CHECKING:
+    from lib.generation.generation_worker import GenerationWorker
 
 
 class ArtifactDownloadRetrier(Protocol):
@@ -14,16 +17,16 @@ class ArtifactDownloadRetrier(Protocol):
     async def retry_artifact_download(self, task_id: str) -> dict[str, Any]: ...
 
 
-_active_generation_worker: ArtifactDownloadRetrier | None = None
+_active_generation_worker: GenerationWorker | None = None
 
 
-def register_active_generation_worker(worker: ArtifactDownloadRetrier | None) -> None:
+def register_active_generation_worker(worker: GenerationWorker | None) -> None:
     """登记或清空当前进程活跃的 GenerationWorker。"""
     global _active_generation_worker
     _active_generation_worker = worker
 
 
-def get_active_generation_worker() -> ArtifactDownloadRetrier | None:
+def get_active_generation_worker() -> GenerationWorker | None:
     """返回当前进程活跃的 GenerationWorker；未启动或已关停时返回 None。"""
     return _active_generation_worker
 

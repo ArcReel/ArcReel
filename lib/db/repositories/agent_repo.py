@@ -2,11 +2,11 @@ from collections.abc import Sequence
 
 from sqlalchemy import delete, select, update
 
+from lib.backends.providers import agent_provider_id, parse_agent_provider_id
 from lib.db.base import DEFAULT_USER_ID
 from lib.db.models.agent import Agent
 from lib.db.models.api_call import ApiCall
 from lib.db.repositories.base import BaseRepository
-from lib.i18n.display_names import agent_provider_id
 
 
 class AgentRepository(BaseRepository):
@@ -60,6 +60,14 @@ class AgentRepository(BaseRepository):
         stmt = select(Agent).where(Agent.id == agent_id, Agent.user_id == user_id)
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
+
+    async def provider_billing_mode(self, provider_id: str) -> str:
+        agent = await self.get(parse_agent_provider_id(provider_id))
+        return (
+            "subscription"
+            if agent and agent.source_kind == "oauth" and agent.billing_mode == "subscription"
+            else "metered"
+        )
 
     async def list_for_user(self, user_id: str = DEFAULT_USER_ID) -> list[Agent]:
         stmt = select(Agent).where(Agent.user_id == user_id).order_by(Agent.id)

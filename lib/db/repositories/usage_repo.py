@@ -15,6 +15,7 @@ from lib.backends.providers import (
     CallPurpose,
     CallStatus,
     CallType,
+    is_agent_provider,
     is_custom_provider,
     parse_provider_id,
 )
@@ -33,6 +34,7 @@ from lib.db.base import DEFAULT_USER_ID, as_utc, utc_now
 from lib.db.models.api_call import ApiCall
 from lib.db.models.session import AgentSession
 from lib.db.models.task import Task
+from lib.db.repositories.agent_repo import AgentRepository
 from lib.db.repositories.base import BaseRepository, rowcount
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 from lib.db.repositories.display_names import provider_display_names
@@ -232,6 +234,8 @@ class UsageRepository(BaseRepository):
         billing_mode = explicit_billing_mode
         provider_id = provider or ""
         snapshot: dict[str, Any] = {}
+        if is_agent_provider(provider_id):
+            return await AgentRepository(self.session).provider_billing_mode(provider_id), None
         if provider_id and is_builtin_provider(provider_id):
             if billing_mode is None:
                 from lib.config.registry import PROVIDER_REGISTRY

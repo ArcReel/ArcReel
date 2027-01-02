@@ -103,10 +103,13 @@ from server.agent_runtime.driver import (
     OAuthLoginStart,
 )
 from server.agent_runtime.drivers.acp import AcpEngineDriver
+from server.agent_runtime.image_adapters import codex_images
 from server.agent_runtime.oauth_callback import OAuthCallbackForwardError
 from server.agent_runtime.session_models import build_process_env_overrides, content_text
 from server.http.auth import reject_embedded_agent
 from server.http.i18n import Locale, Translator
+from server.services.tasks.generation_context import invalidate_backend_cache
+from server.services.tasks.worker_runtime import get_active_generation_worker
 
 logger = logging.getLogger(__name__)
 
@@ -663,10 +666,17 @@ async def _response(session: AsyncSession, registry: DriverRegistry, agent_id: i
     return _agent_response(next(o for o in await _options(session, registry) if o.agent.id == agent_id))
 
 
+async def _refresh_agent_images() -> None:
+    codex_images.invalidate()
+    invalidate_backend_cache()
+    if worker := get_active_generation_worker():
+        await worker.reload_limits()
+
+
 async def _commit_agent(session: AsyncSession, registry: DriverRegistry, agent_id: int) -> AgentResponse:
     result = await _response(session, registry, agent_id)
     await session.commit()
-    telemetry.configuration_changed()
+    await _refresh_agent_images()
     return result
 
 
@@ -919,7 +929,7 @@ async def delete_agent(
                 await repo.set_default(option.agent.id)
                 break
     await session.commit()
-    telemetry.configuration_changed()
+    await _refresh_agent_images()
 
 
 class SetDefaultResponse(BaseModel):
@@ -1005,12 +1015,15 @@ async def start_oauth_login(
     try:
         driver = registry.require(body.engine_kind)
         with _cli_path_errors_as_422(_t):
-            return await driver.start_oauth_login(
+            login = await driver.start_oauth_login(
                 # The web client owns navigation even on loopback (Docker can also look local).
                 mode="remote_callback",
                 cli_path=validated_cli_path or cli_paths.get(body.engine_kind),
                 state_dir=state_dir,
             )
+        if login.status == "completed":
+            await _refresh_agent_images()
+        return login
     except EngineError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -1023,7 +1036,10 @@ async def poll_oauth_login(
 ) -> OAuthLoginStart:
     try:
         driver = registry.require(engine_kind)
-        return await driver.poll_oauth_login(login_id)
+        login = await driver.poll_oauth_login(login_id)
+        if login.status == "completed":
+            await _refresh_agent_images()
+        return login
     except (KeyError, EngineError) as exc:
         raise NotFoundError("agent_login_expired") from exc
 
@@ -1038,11 +1054,14 @@ async def complete_oauth_callback(
 ) -> OAuthLoginStart:
     try:
         driver = registry.require(body.engine_kind)
-        return await driver.complete_oauth_callback(
+        login = await driver.complete_oauth_callback(
             login_id,
             callback_url=body.callback_url,
             code=body.code,
         )
+        if login.status == "completed":
+            await _refresh_agent_images()
+        return login
     except (KeyError, OAuthCallbackForwardError, httpx2.HTTPError, OSError, ValueError, EngineError) as exc:
         detail = redact_diagnostic_text(exc)
         # OAuth query parameters and pasted codes are outside the generic credential patterns.

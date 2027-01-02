@@ -61,3 +61,48 @@ async def test_agent_selection(db_factory, monkeypatch):
                 await runtime.read_bucket(project, "t2i")
             with pytest.raises(AgentImageUnavailableError):
                 await runtime.resolve(project, None, bucket="t2i")
+
+
+async def test_subscription_image_lane_and_costs(bound_db_factory, monkeypatch):
+    from lib.backends.providers import CallStatus
+    from lib.db.models.api_call import ApiCall
+    from lib.db.repositories.usage_repo import SettlementInput, UsageRepository
+    from lib.generation.generation_worker import CapacityTable
+    from server.services.admission.cost_estimation import estimate_image_batch_cost
+    from server.services.media.free_generation import FreeRequest, resolve
+
+    monkeypatch.setattr(image_adapters.codex_images, "check_available", AsyncMock(return_value=True))
+    async with bound_db_factory() as session:
+        row = await AgentRepository(session).create(display_name="Studio", engine_kind="codex")
+        provider = f"agent-{row.id}"
+        repo = UsageRepository(session)
+        call_id = await repo.start_call(project_name="demo", call_type="image", provider=provider, model="gpt-image")
+        await repo.finish_call(call_id, status=CallStatus.SUCCESS, settlement=SettlementInput())
+        call = await session.get(ApiCall, call_id)
+        assert call.billing_mode == "subscription"
+        assert call.cost_amount is None
+        assert call.api_equivalent_cost is None
+        assert call.unpriced_reason is None
+        await session.commit()
+    capacity = await CapacityTable.from_db()
+    assert capacity.get(provider, "image") == 1
+    assert capacity.get(provider, "video") == 0
+    assert capacity.get(provider, "audio") == 0
+    option = f"{provider}/gpt-image"
+    with bind_agent_image_resolver(resolve_agent_image_spec):
+        batch = await estimate_image_batch_cost(
+            {"default_image_backend": option},
+            ["i2i", "t2i"],
+            aspect_ratio="4:3",
+            resolver=ConfigResolver(bound_db_factory),
+            session_factory=bound_db_factory,
+        )
+        assert batch.unpriced_count == 0
+        assert batch.lane_quotes == {"i2i": (0.0, ""), "t2i": (0.0, "")}
+        spec, estimate = await resolve(
+            FreeRequest.model_validate({"media_type": "image", "model": option, "prompt": "Sunset"}), None
+        )
+        assert spec.model == option
+        assert estimate["billing_mode"] == "subscription"
+        assert estimate["estimated_cost"] is None
+        assert estimate["capabilities"]["max_reference_images"] == 5
