@@ -87,13 +87,15 @@ export function WorkRow({
   return (
     <Collapsible data-testid={testId} open={isOpen} onOpenChange={onOpenChange ?? setExpanded} className="min-w-0">
       <CollapsibleTrigger className={className}>{head}</CollapsibleTrigger>
-      <CollapsibleContent className="sg-agent-fold" inert={!isOpen}>
-        <div className="min-h-0 overflow-hidden">
-          <div className="my-1 ml-3 flex min-w-0 flex-col gap-1 border-l border-border pl-2">
-            {children}
+      {isOpen && (
+        <CollapsibleContent className="sg-agent-fold">
+          <div className="min-h-0 overflow-hidden">
+            <div className="my-1 ml-3 flex min-w-0 flex-col gap-1 border-l border-border pl-2">
+              {children}
+            </div>
           </div>
-        </div>
-      </CollapsibleContent>
+        </CollapsibleContent>
+      )}
     </Collapsible>
   );
 }

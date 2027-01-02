@@ -134,24 +134,33 @@ function UserBlock({ block, index }: { block: ContentBlock; index: number }) {
   }
 }
 
-export function AssistantTextRow({ row }: { row: Extract<TimelineRow, { kind: "assistant-text" }> }) {
-  const time = formatClockTime(row.timestamp);
-  return (
-    <Message align="start">
-      <MessageContent className="gap-1">
-        <div className="max-w-[40em]">
-          <TextBlock text={row.block.text} streaming={row.streaming} />
-        </div>
-        {row.showActions && (
-          <ActionRow align="start">
-            <CopyButton text={row.copyText} />
-            {time && <time className="ml-1 text-xs text-muted-foreground tabular-nums">{time}</time>}
-          </ActionRow>
-        )}
-      </MessageContent>
-    </Message>
-  );
-}
+export const AssistantTextRow = memo(
+  function AssistantTextRow({ row }: { row: Extract<TimelineRow, { kind: "assistant-text" }> }) {
+    const time = formatClockTime(row.timestamp);
+    return (
+      <Message align="start">
+        <MessageContent className="gap-1">
+          <div className="max-w-[40em]">
+            <TextBlock text={row.block.text} streaming={row.streaming} />
+          </div>
+          {row.showActions && (
+            <ActionRow align="start">
+              <CopyButton text={row.copyText} />
+              {time && <time className="ml-1 text-xs text-muted-foreground tabular-nums">{time}</time>}
+            </ActionRow>
+          )}
+        </MessageContent>
+      </Message>
+    );
+  },
+  (prev, next) =>
+    prev.row === next.row ||
+    (prev.row.block === next.row.block &&
+      prev.row.streaming === next.row.streaming &&
+      prev.row.showActions === next.row.showActions &&
+      prev.row.copyText === next.row.copyText &&
+      prev.row.timestamp === next.row.timestamp),
+);
 
 function ActionRow({ align, children }: { align: "start" | "end"; children: React.ReactNode }) {
   return (

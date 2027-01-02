@@ -4333,4 +4333,5 @@ export default {
   video_upgrade_skip_already_upgraded: "已转过该分辨率正片",
   export_draft_video_warning: "当前时间线仍有 {{count}} 个镜头使用低清样片。你可以继续导出预览成片，或先转为高清正片。",
   export_draft_video_jump: "前往分镜转正片",
+  chat_load_earlier: "加载更早消息（还有 {{count}} 条）",
 } satisfies Record<keyof typeof enDashboard | "usage_tokens_amount_10k" | "usage_tokens_amount_100m", string>;

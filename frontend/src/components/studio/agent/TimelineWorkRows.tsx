@@ -1,4 +1,4 @@
-import { memo, useMemo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { cn } from "cn";
 import { Brain, ChevronRight, CircleAlert, ListChecks } from "lucide-react";
 import type { TFunction } from "i18next";
@@ -63,13 +63,15 @@ function TurnFoldRow({ row, observedMs, open, onOpenChange }: {
         </CollapsibleTrigger>
         {time && <time className="ml-auto shrink-0 tabular-nums text-muted-foreground/80">{time}</time>}
       </div>
-      <CollapsibleContent className="sg-agent-fold" inert={!open}>
-        <div className="min-h-0 overflow-hidden">
-          <div className="mt-1 mb-0.5 ml-1.5 flex min-w-0 flex-col gap-1 border-l border-border pl-2">
-            <Steps row={row} />
+      {open && (
+        <CollapsibleContent className="sg-agent-fold">
+          <div className="min-h-0 overflow-hidden">
+            <div className="mt-1 mb-0.5 ml-1.5 flex min-w-0 flex-col gap-1 border-l border-border pl-2">
+              <Steps row={row} />
+            </div>
           </div>
-        </div>
-      </CollapsibleContent>
+        </CollapsibleContent>
+      )}
     </Collapsible>
   );
 }
@@ -155,25 +157,70 @@ function Steps({ row }: { row: Group }) {
   ));
 }
 
-export function TimelineWorkRow({ row, observedMs, ...expansion }: {
+type TimelineWorkRowItem = Group | Extract<TimelineRow, { kind: "work-single" }>;
+
+interface TimelineWorkRowProps {
   observedMs?: number;
-  row: Group | Extract<TimelineRow, { kind: "work-single" }>;
-} & Expansion) {
-  const receipts = row.kind === "work-single" ? (row.editReceipt ? [row.editReceipt] : []) : row.editReceipts;
-  return (
-    <>
-      {row.kind === "work-single" ? (
-        <ContentBlockRenderer {...row.item} />
-      ) : row.kind === "work-live" ? (
-        <LiveWorkRow row={row} {...expansion} />
-      ) : row.kind === "turn-fold" ? (
-        <TurnFoldRow row={row} observedMs={observedMs} {...expansion} />
-      ) : (
-        <SettledWorkGroupRow row={row} {...expansion} />
-      )}
-      {receipts.map(receipt => (
-        <EditReceiptInlineRow key={`${receipt.script}:${receipt.revision}`} receipt={receipt} />
-      ))}
-    </>
-  );
+  row: TimelineWorkRowItem;
+  open: boolean;
+  groupKey: string;
+  onToggleOpen: (key: string, open: boolean) => void;
 }
+
+function sameWorkRow(a: TimelineWorkRowItem, b: TimelineWorkRowItem): boolean {
+  if (a === b) return true;
+  if (a.kind !== b.kind || a.key !== b.key) return false;
+  if (a.kind === "work-single" && b.kind === "work-single") {
+    return a.item.block === b.item.block && a.item.index === b.item.index && a.editReceipt === b.editReceipt;
+  }
+  if (a.kind === "work-single" || b.kind === "work-single") return false;
+  if (a.groupKey !== b.groupKey || a.items.length !== b.items.length) return false;
+  if (a.kind === "turn-fold" && b.kind === "turn-fold") {
+    if (a.hasError !== b.hasError || a.durationMs !== b.durationMs || a.timestamp !== b.timestamp || a.anchor !== b.anchor) {
+      return false;
+    }
+  } else if (a.kind === "work-group" && b.kind === "work-group") {
+    if (a.hasError !== b.hasError) return false;
+  } else if (a.kind === "work-live" && b.kind === "work-live") {
+    if (a.streaming !== b.streaming || a.currentItem.block !== b.currentItem.block) return false;
+  }
+  for (let i = 0; i < a.items.length; i += 1) {
+    if (a.items[i].block !== b.items[i].block || a.items[i].index !== b.items[i].index) return false;
+  }
+  if (a.editReceipts.length !== b.editReceipts.length) return false;
+  for (let i = 0; i < a.editReceipts.length; i += 1) {
+    if (a.editReceipts[i].revision !== b.editReceipts[i].revision || a.editReceipts[i].script !== b.editReceipts[i].script) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export const TimelineWorkRow = memo(
+  function TimelineWorkRow({ row, observedMs, open, groupKey, onToggleOpen }: TimelineWorkRowProps) {
+    const onOpenChange = useCallback((nextOpen: boolean) => onToggleOpen(groupKey, nextOpen), [groupKey, onToggleOpen]);
+    const receipts = row.kind === "work-single" ? (row.editReceipt ? [row.editReceipt] : []) : row.editReceipts;
+    return (
+      <>
+        {row.kind === "work-single" ? (
+          <ContentBlockRenderer {...row.item} />
+        ) : row.kind === "work-live" ? (
+          <LiveWorkRow row={row} open={open} onOpenChange={onOpenChange} />
+        ) : row.kind === "turn-fold" ? (
+          <TurnFoldRow row={row} observedMs={observedMs} open={open} onOpenChange={onOpenChange} />
+        ) : (
+          <SettledWorkGroupRow row={row} open={open} onOpenChange={onOpenChange} />
+        )}
+        {receipts.map(receipt => (
+          <EditReceiptInlineRow key={`${receipt.script}:${receipt.revision}`} receipt={receipt} />
+        ))}
+      </>
+    );
+  },
+  (prev, next) =>
+    prev.open === next.open &&
+    prev.observedMs === next.observedMs &&
+    prev.groupKey === next.groupKey &&
+    prev.onToggleOpen === next.onToggleOpen &&
+    sameWorkRow(prev.row, next.row),
+);

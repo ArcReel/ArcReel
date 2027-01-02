@@ -27,10 +27,12 @@ function Harness({
   onMove,
   canMove,
   disabled,
+  onActiveChange,
 }: {
   onMove?: (move: SortableMove<string>) => void;
   canMove?: (move: SortableMove<string>) => boolean;
   disabled?: boolean;
+  onActiveChange?: (id: string | null) => void;
 }) {
   const [ids, setIds] = useState(["甲", "乙", "丙"]);
   return (
@@ -39,6 +41,7 @@ function Harness({
       getName={(id) => id}
       canMove={canMove}
       disabled={disabled}
+      onActiveChange={onActiveChange}
       onMove={(move) => {
         onMove?.(move);
         setIds(move.ids);
@@ -129,5 +132,36 @@ describe("SortableList", () => {
     await waitFor(() => expect(screen.getByText(/「乙」不能移到这里，已回到第 2 项/)).toBeInTheDocument());
     expect(onMove).not.toHaveBeenCalled();
     expect(order()).toEqual(["甲", "乙", "丙"]);
+  });
+
+  it("renders plain items and disabled handles without DnD overhead when disabled", () => {
+    const onMove = vi.fn();
+    render(<Harness disabled onMove={onMove} />);
+    expect(order()).toEqual(["甲", "乙", "丙"]);
+    expect(screen.getByRole("button", { name: "调整「甲」的顺序" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "下移 甲" })).toBeDisabled();
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it("restores keyboard drag reordering and active drag notifications after toggling disabled false -> true -> false", async () => {
+    const onMove = vi.fn();
+    const onActiveChange = vi.fn();
+    const { rerender } = render(<Harness disabled={false} onMove={onMove} onActiveChange={onActiveChange} />);
+
+    rerender(<Harness disabled={true} onMove={onMove} onActiveChange={onActiveChange} />);
+    expect(screen.getByRole("button", { name: "调整「甲」的顺序" })).toBeDisabled();
+
+    rerender(<Harness disabled={false} onMove={onMove} onActiveChange={onActiveChange} />);
+    const handle = screen.getByRole("button", { name: "调整「甲」的顺序" });
+    expect(handle).toBeEnabled();
+    handle.focus();
+    fireEvent.keyDown(handle, { code: "Space", key: " " });
+    fireEvent.keyDown(handle, { code: "ArrowDown", key: "ArrowDown" });
+    fireEvent.keyDown(handle, { code: "Space", key: " " });
+
+    await waitFor(() => expect(order()).toEqual(["乙", "甲", "丙"]));
+    expect(onMove).toHaveBeenCalledWith({ id: "甲", from: 0, to: 1, ids: ["乙", "甲", "丙"] });
+    expect(onActiveChange).toHaveBeenCalledWith("甲");
+    expect(onActiveChange).toHaveBeenLastCalledWith(null);
   });
 });

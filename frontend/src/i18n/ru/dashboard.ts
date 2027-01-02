@@ -4405,4 +4405,5 @@ export default {
   video_upgrade_skip_already_upgraded: "Уже улучшено до этого разрешения",
   export_draft_video_warning: "На таймлайне остаётся {{count}} фрагм. с черновым видео. Вы можете экспортировать предпросмотр или сначала улучшить их до HD.",
   export_draft_video_jump: "Перейти к черновикам",
+  chat_load_earlier: "Загрузить ранние сообщения (ещё {{count}})",
 } satisfies Record<keyof typeof enDashboard, string> & Record<string, string>;
