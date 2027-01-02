@@ -343,7 +343,7 @@ class FinalCutService:
                     f"剪辑片段 {narration.clip_id} 的旁白配音已不在：{narration.audio_path}",
                     clip_id=narration.clip_id,
                 ) from exc
-            narrations.append(NarrationInput(path=path, start_us=narration.start_us))
+            narrations.append(NarrationInput(path=path, start_us=narration.start_us, duration_us=narration.duration_us))
         _verify_snapshots(VersionManager(project_dir), "audio", {item.audio_path for item in placement.narrations})
         return tuple(narrations)
 
