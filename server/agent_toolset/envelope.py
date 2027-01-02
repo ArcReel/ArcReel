@@ -12,7 +12,13 @@ from typing import Any
 
 from lib.infra.logging_utils import redact_url_credentials
 from lib.project.project_migration_failure import MIGRATION_FAILURE_CODE
-from server.agent_toolset.declaration import AgentToolDeclaration, ToolAudio, ToolDeclaration, ToolImage
+from server.agent_toolset.declaration import (
+    AgentToolDeclaration,
+    ToolAudio,
+    ToolDeclaration,
+    ToolImage,
+    validation_error_detail,
+)
 from server.services.runtime import ToolOutcome, ToolProblem, json_value
 
 
@@ -42,6 +48,8 @@ class ToolEnvelope:
     is_error: bool
     images: tuple[ToolImage, ...] = ()
     audio: tuple[ToolAudio, ...] = ()
+    error_code: str | None = None
+    error_detail: str | None = None
 
 
 def problem_summary(problem: ToolProblem) -> str | None:
@@ -51,10 +59,14 @@ def problem_summary(problem: ToolProblem) -> str | None:
 def encode_outcome(declaration: AgentToolDeclaration, outcome: ToolOutcome[Any]) -> ToolEnvelope:
     images: tuple[ToolImage, ...] = ()
     audio: tuple[ToolAudio, ...] = ()
+    error_code = None
+    error_detail = None
     if outcome.problem is not None:
         structured = {"problem": outcome.problem.model_dump(mode="json")}
         summary = problem_summary(outcome.problem)
         is_error = True
+        error_code = outcome.problem.code
+        error_detail = validation_error_detail(declaration.request_model, outcome.problem)
     else:
         value = outcome.value
         scoped = declaration if isinstance(declaration, ToolDeclaration) else None
@@ -65,6 +77,10 @@ def encode_outcome(declaration: AgentToolDeclaration, outcome: ToolOutcome[Any])
         )
         summary = declaration.summary(value) if declaration.summary is not None else None
         is_error = scoped.is_error(value) if scoped is not None and scoped.is_error is not None else False
+        if is_error:
+            error_code = (
+                scoped.error_code(value) if scoped is not None and scoped.error_code is not None else None
+            ) or "tool_error"
         if scoped is not None and scoped.images is not None:
             images = tuple(scoped.images(value))
         if scoped is not None and scoped.audio is not None:
@@ -77,6 +93,8 @@ def encode_outcome(declaration: AgentToolDeclaration, outcome: ToolOutcome[Any])
         structured=structured,
         texts=(summary, encoded) if summary else (encoded,),
         is_error=is_error,
+        error_code=error_code,
+        error_detail=error_detail,
         images=images,
         audio=audio,
     )

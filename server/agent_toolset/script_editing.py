@@ -26,6 +26,8 @@ def _script_patch_summary(result: ScriptPatchResult) -> str:
             ),
         ]
         return "\n".join(lines)
+    if not result.problems:
+        return "patch_episode_script 失败"
     problem = result.problems[0]
     locations = ", ".join(
         ".".join(str(part) for part in location.path) for location in problem.locations if location.path
@@ -34,6 +36,12 @@ def _script_patch_summary(result: ScriptPatchResult) -> str:
         f"patch_episode_script 失败: code={problem.code}, operation_index={problem.operation_index}, "
         f"reason={problem.reason}, unit_id={problem.unit_id}, location={locations or None}, action={problem.action}, revision={result.revision}"
     )
+
+
+def _script_patch_error_code(result: ScriptPatchResult) -> str | None:
+    if result.success:
+        return None
+    return result.problems[0].code if result.problems else "tool_error"
 
 
 def _patch_risk(request: PatchEpisodeScriptRequest) -> ToolRisk:
@@ -59,6 +67,7 @@ PATCH_EPISODE_SCRIPT = ToolDeclaration(
     handler=patch_episode_script,
     summary=_script_patch_summary,
     is_error=lambda result: not result.success,
+    error_code=_script_patch_error_code,
 )
 
 

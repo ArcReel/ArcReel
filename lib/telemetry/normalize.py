@@ -304,6 +304,23 @@ def normalize_error_type(value: str | None) -> str | None:
     return value
 
 
+def normalize_mcp_error_code(value: str | None) -> str | None:
+    code = (value or "").strip()
+    if not code:
+        return None
+    if not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", code) or _SECRET.search(code) or _IDENTIFIER.search(code):
+        return "tool_error"
+    return code
+
+
+def normalize_mcp_error_detail(value: str | None) -> str | None:
+    if not value or len(value) > 80 or not re.fullmatch(r"[a-z0-9_]+(?:\.[a-z0-9_]+){0,2}:[a-z][a-z0-9_]{0,47}", value):
+        return None
+    if _SECRET.search(value) or _IDENTIFIER.search(value):
+        return None
+    return value
+
+
 def anon_ref(instance_id: str, value: str) -> str:
     return hmac.new(instance_id.encode(), value.encode(), hashlib.sha256).hexdigest()[:12]
 

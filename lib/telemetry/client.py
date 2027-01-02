@@ -162,7 +162,7 @@ class UsageAggregator(_WindowedAggregator[tuple]):
                 group.setdefault(field, None)
 
 
-class McpToolAggregator(_WindowedAggregator[tuple[str, str, str, bool, str | None]]):
+class McpToolAggregator(_WindowedAggregator[tuple[str, str, str, bool, str | None, str | None]]):
     def add(
         self,
         *,
@@ -171,9 +171,10 @@ class McpToolAggregator(_WindowedAggregator[tuple[str, str, str, bool, str | Non
         tool_name: str,
         ok: bool,
         error_code: str | None,
+        error_detail: str | None = None,
         duration_ms: int,
     ) -> None:
-        key = (source, client_name, tool_name, ok, error_code)
+        key = (source, client_name, tool_name, ok, error_code, error_detail)
         if key not in self._groups and len(self._groups) == 200:
             return
         group = self._groups.setdefault(
@@ -184,6 +185,7 @@ class McpToolAggregator(_WindowedAggregator[tuple[str, str, str, bool, str | Non
                 "tool_name": tool_name,
                 "ok": ok,
                 "error_code": error_code,
+                **({"error_detail": error_detail} if error_detail is not None else {}),
                 "call_count": 0,
                 "duration_ms_sum": 0,
             },
@@ -316,6 +318,7 @@ class TelemetryClient:
         *,
         ok: bool,
         error_code: str | None = None,
+        error_detail: str | None = None,
         duration_ms: int = 0,
         source: str = "mcp",
         client_name: str = "unknown",
@@ -323,6 +326,8 @@ class TelemetryClient:
         if not self._enabled:
             return
         with suppress(Exception):
+            from lib.telemetry.normalize import normalize_mcp_error_code, normalize_mcp_error_detail
+
             for group in self._mcp.drain():
                 self.record("mcp_tool_rollup", group)
             self._mcp.add(
@@ -330,7 +335,8 @@ class TelemetryClient:
                 client_name=client_name,
                 tool_name=tool_name,
                 ok=ok,
-                error_code=error_code,
+                error_code=normalize_mcp_error_code(error_code) if error_code is not None else None,
+                error_detail=normalize_mcp_error_detail(error_detail) if error_detail is not None else None,
                 duration_ms=duration_ms,
             )
 

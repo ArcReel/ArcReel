@@ -32,7 +32,9 @@ from server.agent_toolset.declaration import (
     invoke_declaration,
     invoke_unscoped_declaration,
 )
+from server.agent_toolset.envelope import encode_outcome
 from server.mcp.tool_metadata import tool_annotations, tool_description
+from server.mcp.tool_result import mcp_call_result
 from server.mcp.tool_result import mcp_result as remote_result
 from server.services.media.material_upload import fingerprint
 from server.services.runtime import CallerContext, ProjectScope, Services, ToolOutcome, ToolProblem
@@ -126,7 +128,9 @@ remote_mcp_call_observation: ContextVar[RemoteMcpCallObservation | None] = Conte
 )
 
 
-def _record_remote_call(tool_name: str, *, ok: bool, error_code: str | None, duration_ms: int) -> None:
+def _record_remote_call(
+    tool_name: str, *, ok: bool, error_code: str | None, error_detail: str | None = None, duration_ms: int
+) -> None:
     obs = remote_mcp_call_observation.get()
     client_name = obs.client_name if obs is not None else "unknown"
     if obs is not None:
@@ -135,6 +139,7 @@ def _record_remote_call(tool_name: str, *, ok: bool, error_code: str | None, dur
         tool_name,
         ok=ok,
         error_code=error_code,
+        error_detail=error_detail,
         duration_ms=duration_ms,
         client_name=client_name,
     )
@@ -172,14 +177,13 @@ def remote_tool(
                 duration_ms=round((time.monotonic() - started) * 1000),
             )
             raise
-        result = remote_result(declaration, outcome)
-        error_code = (
-            outcome.problem.code if outcome.problem is not None else ("tool_error" if result.is_error else None)
-        )
+        envelope = encode_outcome(declaration, outcome)
+        result = mcp_call_result(envelope)
         _record_remote_call(
             declaration.name,
-            ok=not result.is_error,
-            error_code=error_code,
+            ok=not envelope.is_error,
+            error_code=envelope.error_code,
+            error_detail=envelope.error_detail,
             duration_ms=round((time.monotonic() - started) * 1000),
         )
         return result

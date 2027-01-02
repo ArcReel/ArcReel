@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 from enum import StrEnum
+from functools import lru_cache
 from typing import Any, Literal
 
 from pydantic import BaseModel, ValidationError
@@ -22,6 +23,7 @@ from pydantic_core import core_schema
 
 from lib.project.focus import AgentSource, McpSource
 from lib.project.project_change_hints import change_origin
+from lib.telemetry.normalize import normalize_mcp_error_detail
 from server.services.runtime import (
     CallerContext,
     ProjectScope,
@@ -136,6 +138,7 @@ class ToolDeclaration[RequestT: BaseModel, ResultT]:
     - ``summary``：人类可读的摘要文本，返回空值时不出摘要块；
     - ``projection``：结构化结果，缺省为 ``{domain_key: 值的 JSON 投影}``；
     - ``is_error``：值本身表示失败时（如批次全部被阻断）返回 True，缺省恒为 False；
+    - ``error_code``：从失败值中提取错误码，缺省为 ``tool_error``；
     - ``images`` 与 ``audio``：随结果交给 Agent 的媒体，排在文本块之后。
     """
 
@@ -153,6 +156,7 @@ class ToolDeclaration[RequestT: BaseModel, ResultT]:
     summary: Callable[[ResultT], str | None] | None = None
     projection: Callable[[ResultT], dict[str, Any]] | None = None
     is_error: Callable[[ResultT], bool] | None = None
+    error_code: Callable[[ResultT], str | None] | None = None
     images: Callable[[ResultT], Sequence[ToolImage]] | None = None
     audio: Callable[[ResultT], Sequence[ToolAudio]] | None = None
     request_error: Callable[[ValidationError], ToolProblem] | None = None
@@ -197,6 +201,43 @@ def invalid_request_problem(exc: ValidationError) -> ToolProblem:
         f"{'.'.join(str(part) for part in error['loc']) or '<root>'}: {error['msg']}" for error in errors
     )
     return ToolProblem("invalid_request", detail, params={"errors": errors})
+
+
+@lru_cache(maxsize=128)
+def _declared_schema_fields(model: type[BaseModel]) -> frozenset[str]:
+    fields: set[str] = set()
+
+    def visit(node: object) -> None:
+        if isinstance(node, Mapping):
+            if isinstance(properties := node.get("properties"), Mapping):
+                fields.update(properties)
+            for child in node.values():
+                visit(child)
+        elif isinstance(node, list):
+            for child in node:
+                visit(child)
+
+    visit(model.model_json_schema())
+    return frozenset(fields)
+
+
+def validation_error_detail(request_model: type[BaseModel], problem: ToolProblem) -> str | None:
+    if problem.code != "invalid_request" or not isinstance(problem.params, Mapping):
+        return None
+    errors = problem.params.get("errors")
+    if not isinstance(errors, list) or not errors or not all(isinstance(error, Mapping) for error in errors):
+        return None
+    first = errors[0]
+    err_type = first.get("type")
+    loc = first.get("loc")
+    if not isinstance(err_type, str) or not isinstance(loc, (list, tuple)):
+        return None
+    declared_fields = _declared_schema_fields(request_model)
+    parts = [part for part in loc if isinstance(part, str) and part in declared_fields]
+    if len(parts) > 3:
+        parts = [parts[0], parts[-1]]
+    field_path = ".".join(parts) or "root"
+    return normalize_mcp_error_detail(f"{field_path}:{err_type}")
 
 
 def _validated_request[RequestT: BaseModel](
@@ -270,4 +311,5 @@ __all__ = [
     "invoke_declaration",
     "invoke_unscoped_declaration",
     "request_json_schema",
+    "validation_error_detail",
 ]
