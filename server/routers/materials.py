@@ -266,15 +266,14 @@ async def delete_global(root: Root, material_id: str):
 
 
 async def _batch(root: Path, body: DeleteBatch, *, scope: materials.Scope):
+    if scope == "project":
+        return await materials.delete_project_materials_batch(root, body.material_ids)
     deleted = []
     missing = []
     trash_ids = []
     for key in dict.fromkeys(body.material_ids):
         try:
-            if scope == "global":
-                await global_materials.delete_global_material(root, key)
-            else:
-                trash_ids.append((await materials.delete_project_material(root, key)).id)
+            await global_materials.delete_global_material(root, key)
             deleted.append(key)
         except FileNotFoundError:
             missing.append(key)

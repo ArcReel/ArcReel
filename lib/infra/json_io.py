@@ -85,8 +85,9 @@ def atomic_write_json(path: Path, data: Any) -> None:
     替换前 fsync 临时文件：否则断电时目标可能被换成尚未落盘的空文件或半截文件，
     项目文件、剧本与版本记录读不出会拒绝整个项目。
     """
+    payload = json.dumps(data, ensure_ascii=False, indent=2)
     with _atomic_writer(path, binary=False) as tmp:
-        json.dump(data, tmp, ensure_ascii=False, indent=2)
+        tmp.write(payload)
 
 
 def atomic_write_bytes(path: Path, data: bytes, *, journal: bool = True) -> None:

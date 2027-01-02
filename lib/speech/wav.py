@@ -10,6 +10,9 @@ _SIZE = struct.Struct("<I")
 _FORMAT = struct.Struct("<HHIIHH")
 _FOURCC = re.compile(rb"[ -~]{4}")
 _TRAILING_FOURCC = re.compile(rb"[A-Za-z0-9]{2,4} *")
+_TRAILING_FOURCC_BYTES = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 "
+_TRAILING_FOURCC_TABLE = bytes(ord("A") if byte in _TRAILING_FOURCC_BYTES else 0 for byte in range(256))
+_SCAN_WINDOW = 1 << 20
 _EMPTY_FILLER_IDS = {b"JUNK", b"PAD "}
 _PCM_SUBFORMAT = bytes.fromhex("01000000 0000 1000 8000 00aa00389b71")
 
@@ -57,29 +60,44 @@ def _find_data_size(content: bytes, start: int, frame_size: int) -> int:
     end = len(content)
     boundaries = {end: False}
     structured_boundary = None
-    for offset in range((end - _CHUNK.size) & ~1, start - 1, -2):
-        size = _SIZE.unpack_from(content, offset + 4)[0]
-        chunk_end = offset + _CHUNK.size + size
-        if chunk_end == end:
-            next_chunk = end
-        else:
-            next_chunk = chunk_end + (size & 1)
-            if size & 1 and (next_chunk > end or content[next_chunk - 1] != 0):
+    scan_start = start + (start & 1)
+    win_hi = (end - _CHUNK.size) & ~1
+    while win_hi >= scan_start:
+        win_lo = max(scan_start, (win_hi - _SCAN_WINDOW) & ~1)
+        masked = content[win_lo : win_hi + 4].translate(_TRAILING_FOURCC_TABLE)
+        limit = len(masked)
+        while limit >= 4:
+            idx = masked.rfind(b"AAAA", 0, limit)
+            if idx < 0:
+                break
+            if idx & 1:
+                limit = idx + 3
                 continue
-        has_list = boundaries.get(next_chunk)
-        if has_list is None or not _TRAILING_FOURCC.fullmatch(content, offset, offset + 4):
-            continue
-        name = content[offset : offset + 4]
-        if size == 0 and name not in _EMPTY_FILLER_IDS:
-            continue
-        if name == b"LIST":
-            list_start = offset + _CHUNK.size
-            if size < 4 or not _TRAILING_FOURCC.fullmatch(content, list_start, list_start + 4):
+            limit = idx + 2
+            offset = win_lo + idx
+            size = _SIZE.unpack_from(content, offset + 4)[0]
+            chunk_end = offset + _CHUNK.size + size
+            if chunk_end == end:
+                next_chunk = end
+            else:
+                next_chunk = chunk_end + (size & 1)
+                if size & 1 and (next_chunk > end or content[next_chunk - 1] != 0):
+                    continue
+            has_list = boundaries.get(next_chunk)
+            if has_list is None or not _TRAILING_FOURCC.fullmatch(content, offset, offset + 4):
                 continue
-            has_list = has_list or _has_list_subchunks(content, list_start, chunk_end)
-        boundaries[offset] = has_list
-        if has_list:
-            structured_boundary = offset
+            name = content[offset : offset + 4]
+            if size == 0 and name not in _EMPTY_FILLER_IDS:
+                continue
+            if name == b"LIST":
+                list_start = offset + _CHUNK.size
+                if size < 4 or not _TRAILING_FOURCC.fullmatch(content, list_start, list_start + 4):
+                    continue
+                has_list = has_list or _has_list_subchunks(content, list_start, chunk_end)
+            boundaries[offset] = has_list
+            if has_list:
+                structured_boundary = offset
+        win_hi = win_lo - 2
 
     candidate_boundaries = boundaries if structured_boundary is None else (structured_boundary,)
     sizes = []

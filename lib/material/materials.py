@@ -1,11 +1,19 @@
 """Owned project materials. Unversioned image locators participate in the same journal as the index."""
 
 import asyncio
+import hashlib
+import json
 import math
 import os
 import secrets
 import shutil
 import tempfile
+import threading
+import time
+from collections import OrderedDict
+from collections.abc import Sequence
+from contextlib import AsyncExitStack, suppress
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -170,6 +178,51 @@ class MaterialIndex(BaseModel):
         return self
 
 
+_INDEX_CACHE_MAX_ENTRIES = 64
+_RACY_MTIME_WINDOW_NS = 50_000_000
+_INDEX_CACHE_LOCK = threading.Lock()
+
+
+@dataclass(frozen=True, slots=True)
+class _IndexCacheEntry:
+    stamp: tuple[int, int, int, int, int]
+    content_hash: bytes
+    items: tuple[MaterialRecord, ...]
+
+
+_INDEX_CACHE: OrderedDict[Path, _IndexCacheEntry] = OrderedDict()
+
+
+def _file_stamp(st: os.stat_result) -> tuple[int, int, int, int, int]:
+    return (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+
+
+def _needs_content_verification(st: os.stat_result) -> bool:
+    if st.st_mtime_ns % 1_000_000 == 0 and st.st_ctime_ns % 1_000_000 == 0:
+        return True
+    now_ns = time.time_ns()
+    return abs(now_ns - st.st_mtime_ns) < _RACY_MTIME_WINDOW_NS or abs(now_ns - st.st_ctime_ns) < _RACY_MTIME_WINDOW_NS
+
+
+def _invalidate_index_cache(path: Path) -> None:
+    with _INDEX_CACHE_LOCK:
+        _INDEX_CACHE.pop(path, None)
+
+
+def _store_index_cache(path: Path, entry: _IndexCacheEntry) -> None:
+    with _INDEX_CACHE_LOCK:
+        _INDEX_CACHE[path] = entry
+        _INDEX_CACHE.move_to_end(path)
+        while len(_INDEX_CACHE) > _INDEX_CACHE_MAX_ENTRIES:
+            _INDEX_CACHE.popitem(last=False)
+
+
+def clear_index_cache() -> None:
+    """Clear the bounded in-process MaterialIndex cache."""
+    with _INDEX_CACHE_LOCK:
+        _INDEX_CACHE.clear()
+
+
 def _index_path(root: Path) -> Path:
     path = safe_join(root, INDEX)
     if path != root.resolve() / INDEX:
@@ -179,15 +232,61 @@ def _index_path(root: Path) -> Path:
 
 def read_index(root: Path) -> list[MaterialRecord]:
     path = _index_path(root)
-    if not path.exists():
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        _invalidate_index_cache(path)
         return []
-    return MaterialIndex.model_validate(load_json(path)).items
+    stamp = _file_stamp(st)
+    with _INDEX_CACHE_LOCK:
+        cached = _INDEX_CACHE.get(path)
+        if cached is not None and cached.stamp == stamp:
+            _INDEX_CACHE.move_to_end(path)
+        else:
+            cached = None
+
+    if cached is not None and not _needs_content_verification(st):
+        return list(cached.items)
+
+    try:
+        with path.open("rb") as handle:
+            st_read = os.fstat(handle.fileno())
+            raw = handle.read()
+    except FileNotFoundError:
+        _invalidate_index_cache(path)
+        return []
+
+    read_stamp = _file_stamp(st_read)
+    content_hash = hashlib.blake2b(raw, digest_size=16).digest()
+    if cached is not None and cached.stamp == read_stamp and cached.content_hash == content_hash:
+        return list(cached.items)
+
+    data = json.loads(raw.decode("utf-8"))
+    items = tuple(MaterialIndex.model_validate(data).items)
+    _store_index_cache(path, _IndexCacheEntry(stamp=read_stamp, content_hash=content_hash, items=items))
+    return list(items)
 
 
 def write_index(root: Path, items: list[MaterialRecord]) -> None:
     path = _index_path(root)
     path.parent.mkdir(exist_ok=True)
-    atomic_write_json(path, MaterialIndex(items=items).model_dump(mode="json"))
+    index = MaterialIndex(items=items)
+    payload = index.model_dump(mode="json")
+    before_stamp: tuple[int, int, int, int, int] | None = None
+    with suppress(OSError):
+        before_stamp = _file_stamp(path.stat())
+    _invalidate_index_cache(path)
+    atomic_write_json(path, payload)
+    try:
+        with path.open("rb") as handle:
+            st_after = os.fstat(handle.fileno())
+            after_stamp = _file_stamp(st_after)
+            if after_stamp == before_stamp:
+                return
+            content_hash = hashlib.blake2b(handle.read(), digest_size=16).digest()
+    except OSError:
+        return
+    _store_index_cache(path, _IndexCacheEntry(stamp=after_stamp, content_hash=content_hash, items=tuple(index.items)))
 
 
 def prepare_legacy_bgm(root: Path, project: dict[str, Any]) -> list[MaterialRecord] | None:
@@ -516,3 +615,100 @@ async def delete_project_material(
     await reconcile_and_collect(project_dir.name, project_dir)
     emit_project_change_hint(project_dir.name, changed_paths=[INDEX, "project.json"])
     return record
+
+
+async def delete_project_materials_batch(
+    project_dir: Path,
+    material_ids: Sequence[str],
+) -> dict[str, list[str]]:
+    from lib.generation.generation_admission import admission_file_lock
+
+    unique_ids = list(dict.fromkeys(material_ids))
+    if not unique_ids:
+        return {"deleted": [], "missing": [], "trash_ids": []}
+
+    def delete_batch() -> tuple[list[str], list[str], list[str]]:
+        root = project_dir
+        with project_metadata_lock(root):
+            items = _items(root)
+            by_id = {item.id: item for item in items}
+            targets: list[MaterialRecord] = []
+            missing: list[str] = []
+            for mid in unique_ids:
+                item = by_id.get(mid)
+                if item is None:
+                    missing.append(mid)
+                else:
+                    targets.append(item)
+            if not targets:
+                return [], missing, []
+
+            resolved_root = root.resolve()
+            has_legacy_bgm = any(item.source_kind == "legacy_bgm" for item in targets)
+            tx_paths = [root / INDEX]
+            if has_legacy_bgm:
+                tx_paths.extend([root / "project.json", root / ".arcreel_artifacts.json"])
+
+            with formal_write_transaction(*tx_paths):
+                project: dict[str, Any] | None = load_json(root / "project.json") if has_legacy_bgm else None
+                manifest = None
+                bgm_key_fn = None
+                if has_legacy_bgm:
+                    from lib.artifacts.manifest_storage import ProjectArtifactManifestAdapter
+                    from lib.bgm.library import bgm_key
+
+                    manifest = ProjectArtifactManifestAdapter(root)
+                    bgm_key_fn = bgm_key
+
+                history = SQLiteHistory(root)
+                records: list[project_trash.TrashRecord] = []
+                deleted_ids: list[str] = []
+                deleted_set: set[str] = set()
+                last_idx = len(targets) - 1
+                try:
+                    for idx, item in enumerate(targets):
+                        rel = item.relative_path
+                        path = safe_join(root, rel)
+                        if path != resolved_root / rel:
+                            raise ValueError("invalid material path")
+                        obj: dict[str, Any] = {"kind": "project_material", "material": item.model_dump(mode="json")}
+                        if item.source_kind == "legacy_bgm":
+                            assert project is not None
+                            assert manifest is not None
+                            assert bgm_key_fn is not None
+                            key = (item.source_detail or {})["bgm_id"]
+                            obj["bgm"] = project["bgm"].pop(key)
+                            manifest.delete_entry(bgm_key_fn(key))
+                        loc = history.delete_media_locator(rel)
+                        if item.storage and loc is None:
+                            loc = item.locator()
+                        record = project_trash.record_deletion(
+                            root,
+                            obj,
+                            [rel] if path.is_file() else [],
+                            media_locators=[loc] if loc else [],
+                            notify=idx == last_idx,
+                        )
+                        records.append(record)
+                        deleted_ids.append(item.id)
+                        deleted_set.add(item.id)
+                    if has_legacy_bgm and project is not None:
+                        atomic_write_json(root / "project.json", project)
+                    write_index(root, [m for m in items if m.id not in deleted_set])
+                except BaseException:
+                    _invalidate_index_cache(_index_path(root))
+                    for record in reversed(records):
+                        with suppress(Exception):
+                            project_trash.withdraw(root, record.id)
+                    raise
+                return deleted_ids, missing, [record.id for record in records]
+
+    async with AsyncExitStack() as locks:
+        for mid in sorted(unique_ids):
+            await locks.enter_async_context(admission_file_lock("material", project_dir.name, mid))
+        deleted, missing, trash_ids = await run_sync_transaction(delete_batch)
+
+    if deleted:
+        await reconcile_and_collect(project_dir.name, project_dir)
+        emit_project_change_hint(project_dir.name, changed_paths=[INDEX, "project.json"])
+    return {"deleted": deleted, "missing": missing, "trash_ids": trash_ids}
