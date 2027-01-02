@@ -157,7 +157,7 @@ it("场景变体单独加载设定图、评分、历史和出场镜头，切换�
   expect(screen.getByText("@[客厅/夜景]")).toBeVisible();
   expect(screen.getByText("脚本中已引用")).toBeVisible();
   expect(await screen.findByText("81分")).toBeVisible();
-  expect(screen.getByRole("textbox", { name: "「夜景」的场景变化" })).toHaveValue("月光");
+  expect(screen.getByRole("textbox", { name: "变体描述" })).toHaveValue("月光");
   expect(screen.getByRole("img", { name: "变体「客厅/夜景」的设定图" })).toHaveAttribute("src", expect.stringContaining("night.png"));
   expect(screen.getByRole("button", { name: "第 1 集 · S1" })).toBeVisible();
   expect(API.getVersions).toHaveBeenCalledWith("demo", "scene_derivatives", "客厅/夜景", expect.anything());
@@ -174,7 +174,7 @@ it("从基础场景新增变体，按场景名和变体名保存", async () => {
   const dialog = within(screen.getByRole("dialog"));
   expect(dialog.getByText(/反打视角/)).toBeInTheDocument();
   fireEvent.change(dialog.getByRole("textbox", { name: "变体名" }), { target: { value: "夜景" } });
-  fireEvent.change(dialog.getByRole("textbox", { name: "场景变化" }), { target: { value: "月光" } });
+  fireEvent.change(dialog.getByRole("textbox", { name: "变体描述" }), { target: { value: "月光" } });
   await act(async () => { fireEvent.click(dialog.getByRole("button", { name: "添加" })); });
   expect(add).toHaveBeenCalledWith("demo", "scene", "客厅", "夜景", "月光");
 });
@@ -192,7 +192,7 @@ it("生成变体设定图时只提交所选场景变体", async () => {
 
 const staleSheets = [
   { derivative: null, description: "少女", field: "描述", generate: /重新生成设定图 ·/ },
-  { derivative: "便装", description: "白衣", field: "「便装」的外观变化", generate: /重新生成 ·/ },
+  { derivative: "便装", description: "白衣", field: "造型描述", generate: /重新生成 ·/ },
 ];
 
 async function openStaleSheet({ derivative, description }: typeof staleSheets[number]) {
@@ -625,7 +625,7 @@ it("设定图和造型共用项目评分，版本历史尚未刷新时显示同�
 
 it.each([
   { id: "林夕", field: "描述", label: "上传设定图" },
-  { id: "林夕/便装", field: "「便装」的外观变化", label: "上传「林夕/便装」的造型设定图" },
+  { id: "林夕/便装", field: "造型描述", label: "上传「林夕/便装」的造型设定图" },
 ])("编辑区按图、描述、生成排序，直接上传和编辑当前图 $id", async ({ id, field, label }) => {
   const base = vi.spyOn(API, "uploadFile").mockResolvedValue({ success: true });
   const look = vi.spyOn(API, "uploadAssetDerivativeSheet").mockResolvedValue({
@@ -657,7 +657,7 @@ it("切换造型前可取消离开，保存时将描述写入造型并将声音�
   const owner = vi.spyOn(API, "updateCharacter").mockResolvedValue({ success: true });
   vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
   await openStage();
-  const input = screen.getByRole("textbox", { name: "「便装」的外观变化" });
+  const input = screen.getByRole("textbox", { name: "造型描述" });
   fireEvent.change(input, { target: { value: "外套" } });
   fireEvent.change(screen.getByRole("textbox", { name: "声音风格" }), { target: { value: "沙哑" } });
   await userEvent.click(screen.getByRole("button", { name: "基础造型" }));
@@ -672,7 +672,7 @@ it("切换造型前可取消离开，保存时将描述写入造型并将声音�
 
 it("外部删除造型保留草稿，放弃后可返回基础造型", async () => {
   const project = await openStage();
-  const input = screen.getByRole("textbox", { name: "「便装」的外观变化" });
+  const input = screen.getByRole("textbox", { name: "造型描述" });
   fireEvent.change(input, { target: { value: "未保存" } });
   delete project.characters.林夕.derivatives!.便装;
   act(() => useProjectsStore.setState({ currentProjectData: project }));

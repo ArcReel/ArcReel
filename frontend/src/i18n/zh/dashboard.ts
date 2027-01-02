@@ -1299,6 +1299,7 @@ export default {
   'queued_message_up': "上移",
   'queued_message_down': "下移",
   'queued_message_save': "保存",
+  'queued_skill_invalid': "所选技能已更改或不可用，请编辑去掉引用或删除后在输入框用 / 菜单重新选择。",
   'queued_message_changed': "这条消息已更改，请取消后重新编辑。",
   'queued_message_update_failed': "未能更新排队消息，请核对队列。",
   'queued_message_images_one': '{{count}} 张图片',

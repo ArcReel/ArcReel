@@ -14,6 +14,7 @@ import type {
   QueuedMessage,
   QueuedMessageAction,
   SkillInfo,
+  SkillReference,
   CliEngineStatus,
   CliJob,
   CliStatusListResponse,
@@ -230,10 +231,12 @@ export const agentApi = {
     sessionConfig?: AgentSessionConfigPatch,
     references?: DraftRef[],
     title?: string,
+    skillRefs?: SkillReference[],
   ): Promise<AcceptedMessageResponse> {
     const body: Record<string, unknown> = {
       content,
       title,
+      skill_refs: skillRefs,
       references: references?.length ? references : undefined,
       session_id: sessionId || undefined,
       ...messageFiles(files),

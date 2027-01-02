@@ -35,6 +35,7 @@ from lib.agent.permissions import (
     classify_tool_approval_category,
 )
 from lib.agent.session_config import set_cached_acp_models
+from lib.i18n import _ as translate
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.logging_utils import redact_diagnostic_text
@@ -54,6 +55,7 @@ from server.agent_runtime.driver import (
     EngineSessionSpec,
     InputReceipt,
     OAuthLoginStart,
+    SkillInvocation,
 )
 from server.agent_runtime.drivers.acp_host import AcpHost
 from server.agent_runtime.drivers.base import (
@@ -73,8 +75,8 @@ from server.agent_runtime.drivers.base import (
 )
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.process_env import build_agent_cli_env
-from server.agent_runtime.skill_discovery import record_commands
-from server.agent_runtime.slash_commands import is_non_steerable_command, translate_skill_command
+from server.agent_runtime.skill_discovery import cached_command_names, record_commands
+from server.agent_runtime.slash_commands import is_non_steerable_command, split_skill_content
 
 logger = logging.getLogger(__name__)
 
@@ -852,6 +854,9 @@ def _derive_acp_account_ref(
 class _TurnAccumulator:
     message_uuid: str
     message_id: str
+    skill: SkillInvocation | None = None
+    activation_id: str | None = None
+    activated: bool = False
     accepted: bool = False
     prompt_sent: bool = False
     cancelled_before_send: bool = False
@@ -861,6 +866,29 @@ class _TurnAccumulator:
     emitted_tool_ids: set[str] = field(default_factory=set)
     completed_tool_ids: set[str] = field(default_factory=set)
     usage: dict[str, int] | None = None
+
+    def observe_activation(self, tool_id: str, status: str, update: dict[str, Any]) -> None:
+        skill = self.skill
+        if not skill or self.activated:
+            return
+        call = _resolve_acp_tool_call(update)
+        if skill.activation == "read_file":
+            if call.tool_name == "read_file" and call.tool_input.get("Path") == skill.path:
+                self.activation_id = tool_id
+        elif (
+            call.tool_name == "activate_skill" and call.tool_input.get("name") == skill.name
+        ) or call.title.startswith(f'"{skill.name}":'):
+            # Gemini CLI can send just a display title and the formatted activation result.
+            self.activation_id = tool_id
+        if status != "completed" or tool_id != self.activation_id:
+            return
+        output = _extract_tool_output_text(update)
+        if skill.activation == "read_file":
+            self.activated = bool(output.strip())
+        else:
+            self.activated = (
+                f"Skill **{skill.name}** activated" in output or f'<activated_skill name="{skill.name}">' in output
+            )
 
 
 class AcpSessionHandle(SubprocessSessionHandleBase):
@@ -892,6 +920,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         self._close_task: asyncio.Task[None] | None = None
         self._suppressing_replay = False
         self._is_antigravity = False
+        self._commands: set[str] = cached_command_names(spec, engine="acp")
         self._capabilities: EngineCapabilities = ACP_BASE_CAPABILITIES
         self._features: AcpNegotiatedFeatures = AcpNegotiatedFeatures()
         self._effective_permission_mode: PermissionMode = self._resolve_permission_mode(spec.permission_mode)
@@ -902,7 +931,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         self._context_usage: dict[str, Any] | None = None
         self._active_turn: _TurnAccumulator | None = None
         self._system_prompt_pending: bool = bool(
-            (spec.append_system_prompt or spec.deferred_system_prompt)
+            (spec.append_system_prompt or spec.deferred_system_prompt or spec.deferred_runtime_context)
             and not spec.resume_thread_id
             and not spec.fork_from_thread_id
         )
@@ -1273,7 +1302,8 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         kind = str(update.get("sessionUpdate") or update.get("type") or "")
 
         if kind == "available_commands_update":
-            record_commands(self._spec, update.get("availableCommands"), engine="acp")
+            rows = record_commands(self._spec, update.get("availableCommands"), engine="acp")
+            self._commands = {"/" + row["name"] for row in rows}
             return
         if self._suppressing_replay:
             return
@@ -1308,6 +1338,8 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             tool_id = str(update.get("toolCallId") or f"tool-{uuid.uuid4().hex[:8]}")
             status = str(update.get("status") or "").lower()
             terminal = status in {"completed", "failed"}
+            if turn.skill:
+                turn.observe_activation(tool_id, status, update)
             if tool_id not in turn.emitted_tool_ids:
                 # ACP updates can supply rawInput later without repeating the wrapper name.
                 pending = turn.pending_mcp_calls.pop(tool_id, None)
@@ -1395,6 +1427,7 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
         *,
         message_uuid: str,
         priority: Literal["now"] | None = None,
+        skills: tuple[SkillInvocation, ...] = (),
     ) -> InputReceipt:
         if priority == "now" and is_non_steerable_command(content):
             raise EngineInputNotSentError("ACP /compact cannot steer into an active turn")
@@ -1404,27 +1437,48 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
             raise EngineInputNotSentError("ACP session has not been initialized")
 
         task = asyncio.create_task(
-            self._run_prompt_turn(content, message_uuid=message_uuid),
+            self._run_prompt_turn(content, message_uuid=message_uuid, skills=skills),
             name=f"acp-turn-{message_uuid[:8]}",
         )
         self._turn_tasks.add(task)
         task.add_done_callback(self._turn_tasks.discard)
         return InputReceipt(message_uuid=message_uuid, accepted_by_engine=False, queued=True)
 
-    async def _run_prompt_turn(self, content: str | list[dict[str, Any]], *, message_uuid: str) -> None:
+    async def _run_prompt_turn(
+        self, content: str | list[dict[str, Any]], *, message_uuid: str, skills: tuple[SkillInvocation, ...] = ()
+    ) -> None:
         async with self._turn_lock:
             if self._closed:
                 return
             turn = _TurnAccumulator(
                 message_uuid=message_uuid,
                 message_id=f"acp-msg-{uuid.uuid4().hex[:10]}",
+                skill=skills[0] if skills else None,
             )
             self._active_turn = turn
             self._event_queue.put_nowait({"type": "system", "subtype": "session_state_changed", "state": "running"})
             model_name = self._active_model or self._features.agent_name or "acp"
             try:
-                prefix = await asyncio.to_thread(self._resolve_system_prompt) if self._system_prompt_pending else ""
-                wire_content = translate_skill_command(content, engine_kind="acp")
+                wire_content = content
+                if skills:
+                    (skill,) = skills
+                    text, blocks = split_skill_content(content)
+                    if skill.activation == "read_file":
+                        instruction = f"Load the selected skill using read_file on {json.dumps(skill.path, ensure_ascii=False)} and follow its instructions."
+                    else:
+                        instruction = f'First call activate_skill with {{"name":"{skill.name}"}}.'
+                    instruction += " Only proceed if activation succeeds.\n"
+                    blocks.append({"type": "text", "text": instruction + text})
+                    wire_content = blocks
+                # Gemini joins consecutive text parts for command parsing and handles
+                # commands locally. Keep context pending until the first model prompt.
+                parts = wire_content.split(maxsplit=1) if isinstance(wire_content, str) else []
+                command = bool(parts and parts[0] in self._commands)
+                prefix = (
+                    await asyncio.to_thread(self._resolve_system_prompt)
+                    if self._system_prompt_pending and not command
+                    else ""
+                )
                 prompt = await asyncio.to_thread(
                     _content_to_acp_blocks,
                     wire_content,
@@ -1437,7 +1491,8 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                     )
                     resp = {"stopReason": "cancelled"}
                 else:
-                    self._system_prompt_pending = False
+                    if not command:
+                        self._system_prompt_pending = False
                     turn.prompt_sent = True
                     resp = await self._send_rpc(
                         "session/prompt",
@@ -1506,6 +1561,12 @@ class AcpSessionHandle(SubprocessSessionHandleBase):
                 "session_id": self._engine_thread_id,
                 "timestamp": utc_now_iso(),
             }
+            if turn.skill and not turn.activated and stop_reason != "cancelled":
+                result_frame.update(
+                    subtype="error_during_execution",
+                    is_error=True,
+                    result=translate("skill_activation_failed", self._spec.locale, name=turn.skill.name),
+                )
             if stop_reason == "cancelled":
                 result_frame.update(subtype="interrupted", session_status="interrupted")
             if final_usage is not None:

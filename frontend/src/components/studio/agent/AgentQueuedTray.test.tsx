@@ -35,6 +35,22 @@ it.each(["/compact", "  /COMPACT\nkeep notes "])("排队的 %s 不允许插话�
   expect(screen.getByRole("button", { name: "插话" })).toBeEnabled();
 });
 
+it("排队编辑保留未修改的技能，删除后重新输入相同文字不恢复调用", async () => {
+  const { message, action } = tray();
+  const queued: QueuedMessage = {
+    ...message, content: [{ type: "text", text: "/demo /next" }],
+    skill_refs: [{ skill_id: "a", start: 0, end: 5 }, { skill_id: "b", start: 6, end: 11 }],
+  };
+  act(() => useAssistantStore.getState().upsertQueuedMessage(queued));
+  fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "/next", selectionStart: 0, selectionEnd: 0 } });
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "use /demo /next" } });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "保存" })); });
+  expect(action).toHaveBeenCalledWith(queued, {
+    text: "use /demo /next", images: [], skill_refs: [{ skill_id: "b", start: 10, end: 15 }],
+  });
+});
+
 it("等待中断时不能插话", () => {
   tray();
   const steer = screen.getByRole("button", { name: "插话" });

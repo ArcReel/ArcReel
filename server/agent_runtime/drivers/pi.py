@@ -44,6 +44,8 @@ from server.agent_runtime.driver import (
     EngineSessionSpec,
     InputReceipt,
     OAuthLoginStart,
+    SkillInvocation,
+    SkillUnavailableError,
 )
 from server.agent_runtime.drivers.base import (
     SubprocessSessionHandleBase,
@@ -59,7 +61,7 @@ from server.agent_runtime.drivers.base import (
 from server.agent_runtime.message_serialization import utc_now_iso
 from server.agent_runtime.process_env import build_agent_cli_env
 from server.agent_runtime.skill_discovery import record_commands
-from server.agent_runtime.slash_commands import is_non_steerable_command, parse_compact_command
+from server.agent_runtime.slash_commands import is_non_steerable_command, parse_compact_command, split_skill_content
 
 logger = logging.getLogger(__name__)
 
@@ -247,6 +249,15 @@ def _pi_thinking_level(effort: str | None) -> str | None:
     return None
 
 
+def _norm_path(value: str) -> str:
+    if not value:
+        return ""
+    try:
+        return str(Path(value).resolve())
+    except OSError:
+        return value
+
+
 def _split_content_for_pi(content: str | list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
     if isinstance(content, str):
         return content, []
@@ -354,6 +365,8 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         self._write_lock = asyncio.Lock()
         self._pending_rpc: dict[str, asyncio.Future[dict[str, Any]]] = {}
         self._rpc_counter = 0
+        self._skills_ready = asyncio.Event()
+        self._skill_paths: dict[str, str] = {}
         self._event_queue: asyncio.Queue[dict[str, Any] | BaseException | None] = asyncio.Queue()
         self._closed = False
         self._close_task: asyncio.Task[None] | None = None
@@ -635,8 +648,15 @@ class PiSessionHandle(SubprocessSessionHandleBase):
                 ftype = frame.get("type")
                 if ftype == "response":
                     req_id = frame.get("id")
-                    if req_id == "skill-discovery" and isinstance(frame.get("data"), dict):
-                        record_commands(self._spec, frame["data"].get("commands"), engine="pi")
+                    if req_id == "skill-discovery":
+                        if isinstance(data := frame.get("data"), dict):
+                            rows = record_commands(self._spec, data.get("commands"), engine="pi")
+                            self._skill_paths = {
+                                r["native_name"]: r["path"]
+                                for r in rows
+                                if r["kind"] == "skill" and r["user_invocable"]
+                            }
+                        self._skills_ready.set()
                         continue
                     if isinstance(req_id, str):
                         fut = self._pending_rpc.get(req_id)
@@ -894,10 +914,11 @@ class PiSessionHandle(SubprocessSessionHandleBase):
         *,
         message_uuid: str,
         priority: Literal["now"] | None = None,
+        skills: tuple[SkillInvocation, ...] = (),
     ) -> InputReceipt:
         if priority == "now" and is_non_steerable_command(content):
             raise EngineInputNotSentError("Pi /compact cannot steer into an active turn")
-        compact, instructions = parse_compact_command(content)
+        compact, instructions = (False, None) if skills else parse_compact_command(content)
         # SessionQueueOps owns pending turns. Pi cannot accept even a steer during compaction.
         if self._compact_task is not None or (compact and self._is_streaming):
             raise EngineInputNotSentError("Pi session is busy")
@@ -910,7 +931,24 @@ class PiSessionHandle(SubprocessSessionHandleBase):
             req_id = await self._start_rpc(compact_cmd)
             self._compact_task = asyncio.create_task(self._run_compact_turn(message_uuid, content, req_id))
             return InputReceipt(message_uuid=message_uuid, accepted_by_engine=True, queued=False)
-        text, images = _split_content_for_pi(content)
+        if skills:
+            (skill,) = skills
+            # A project skill may be on disk but excluded by Pi's trust policy.
+            try:
+                await asyncio.wait_for(self._skills_ready.wait(), timeout=4)
+            except TimeoutError as exc:
+                raise SkillUnavailableError(skill.name) from exc
+            path = self._skill_paths.get(skill.native_name)
+            if path is None or (path and _norm_path(path) != _norm_path(skill.path)):
+                raise SkillUnavailableError(skill.name)
+            original, attachments = split_skill_content(content)
+            args = original[skill.end :].lstrip()
+            prefix = original[: skill.start].rstrip()
+            media_text, images = _split_content_for_pi(attachments)
+            tail = "\n\n".join(part for part in (args, prefix, media_text) if part)
+            text = f"/{skill.native_name}" + (f" {tail}" if tail else "")
+        else:
+            text, images = _split_content_for_pi(content)
         cmd: dict[str, Any] = {"type": "prompt", "message": text}
         if images:
             cmd["images"] = images

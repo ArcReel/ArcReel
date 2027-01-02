@@ -17,6 +17,7 @@ def payload(row: SessionInput) -> dict[str, Any]:
     return {
         "id": row.id,
         "content": row.entry["content"],
+        **({"skill_refs": row.entry["skill_refs"]} if row.entry.get("skill_refs") else {}),
         "timestamp": row.entry["timestamp"],
         "state": row.state,
         "revision": row.revision,
@@ -91,6 +92,7 @@ class SessionInputs:
         mid: str,
         *,
         blocks: list[dict[str, Any]] | None = None,
+        skill_refs: list[dict[str, Any]] | None = None,
         position: int | None = None,
         remove: bool = False,
         revision: int | None = None,
@@ -108,7 +110,7 @@ class SessionInputs:
                 await db.delete(row)
                 return
             if blocks is not None:
-                row.entry = {**row.entry, "content": blocks}
+                row.entry = {**row.entry, "content": blocks, "skill_refs": skill_refs or []}
             if position is not None:
                 rows = list(
                     await db.scalars(

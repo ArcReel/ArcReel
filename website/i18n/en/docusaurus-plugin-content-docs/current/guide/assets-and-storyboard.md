@@ -29,16 +29,16 @@ Open **Project assets** in the left sidebar to create and manage characters, sce
 
 Manage alternate outfits or forms under **Character looks** inside a character's details. Reference a look in scripts and reference-to-video text as `@[character/look]`.
 
-- **Generate a look sheet.** Generated from the base look's sheet using the **Appearance change** text. The base look must have a sheet first, and regenerating the base sheet marks generated look sheets stale.
-- **Upload a look sheet.** Choose **Upload look sheet** from the look menu. Uploaded sheets do not require a base sheet and do not go stale when you edit descriptions or regenerate the base sheet. The appearance change text still combines with the base description in shot prompts.
+- **Generate a look sheet.** Generated from the base look's sheet using the **Look description** text. The base look must have a sheet first, and regenerating the base sheet marks generated look sheets stale.
+- **Upload a look sheet.** Choose **Upload look sheet** from the look menu. Uploaded sheets do not require a base sheet and do not go stale when you edit descriptions or regenerate the base sheet. The look description still combines with the base description in shot prompts.
 
 Tasks for a character's base sheet and look sheets serialize on that character. Wait for an active generation or image edit to finish before starting another conflicting sheet task.
 
 ### Scene variants {#scene-variants}
 
-When one scene needs another camera angle, a corner of the room, or different light for time of day or weather, open the scene's details, click **Add variant** under **Scene variants**, and fill in **Variant name** and **Scene changes**. In **Scene changes**, describe only what differs from the base scene, such as "Look toward the door from behind the sofa. Keep the furniture in place." Reference a variant in scripts and reference-to-video text as `@[scene/variant]`, such as `@[Living Room/Reverse Angle]` or `@[Living Room/Night]`. To rename a variant, select it and click the **Rename variant** button next to the variant menu.
+When one scene needs another camera angle, a corner of the room, or different light for time of day or weather, open the scene's details, click **Add variant** under **Scene variants**, and fill in **Variant name** and **Variant description**. In **Variant description**, describe the camera angle, framing, lighting, or time of day for the same physical scene, such as "Reverse angle looking from behind the counter toward the door, slight high angle"; unmentioned architecture and art style follow the base scene. Reference a variant in scripts and reference-to-video text as `@[scene/variant]`, such as `@[Living Room/Reverse Angle]` or `@[Living Room/Night]`. To rename a variant, select it and click the **Rename variant** button next to the variant menu.
 
-- **Generate a variant sheet.** Click **Generate variant sheet** to edit the base scene sheet using the **Scene changes** text. The project style is not added to this prompt because the base sheet already carries it, and the sheet shows no people. The base scene must have a sheet first, and regenerating the base sheet marks generated variant sheets stale.
+- **Generate a variant sheet.** Click **Generate variant sheet** to edit the base scene sheet using the **Variant description** text. The project style is not added to this prompt because the base sheet already carries it, and the sheet shows no people. The base scene must have a sheet first, and regenerating the base sheet marks generated variant sheets stale.
 - **Upload a variant sheet.** Choose **Upload variant sheet** from the variant menu. Uploaded sheets do not require a base scene sheet and do not go stale when you edit descriptions or regenerate the base scene sheet.
 
 Tasks for a scene's base sheet and variant sheets are mutually exclusive, while different variants of the same scene do not block each other. In batch fills, a variant waits until its scene's sheet is ready before it is submitted.

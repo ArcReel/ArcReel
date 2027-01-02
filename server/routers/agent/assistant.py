@@ -36,7 +36,13 @@ from lib.infra.logging_utils import redact_diagnostic_text
 from lib.project.focus import AssetTarget, EpisodeTarget, ShotTarget
 from server.agent_runtime.attachments import MediaAttachmentRef, UnsupportedMedia, UploadTooLarge
 from server.agent_runtime.delegation import DelegatedTaskOrchestrator, DelegateTaskResult
-from server.agent_runtime.driver import ApprovalResolution, CapabilityUnsupportedError, EngineAccountMismatchError
+from server.agent_runtime.driver import (
+    ApprovalResolution,
+    CapabilityUnsupportedError,
+    EngineAccountMismatchError,
+    SkillReference,
+    SkillUnavailableError,
+)
 from server.agent_runtime.failure_observation import build_startup_failure_observation
 from server.agent_runtime.models import ActiveSession, SessionMeta
 from server.agent_runtime.service import (
@@ -179,6 +185,7 @@ class ImageRequest(BaseModel):
 
 
 class SendRequest(ImageRequest):
+    skill_refs: list[SkillReference] = Field(default_factory=list, max_length=32)
     references: list[EpisodeTarget | ShotTarget | AssetTarget] = Field(default_factory=list)
     model_config = ConfigDict(extra="forbid")
     content: str = ""
@@ -235,6 +242,8 @@ def _session_errors(
     """会话操作共用的领域错误映射，保留配置切换和队列的独立错误语义。"""
     try:
         yield
+    except SkillUnavailableError as exc:
+        raise UnprocessableError("skill_reference_invalid") from exc
     except SessionArchivedError as exc:
         raise ConflictError("agent_session_archived_readonly") from exc
     except SessionBusyError as exc:
@@ -343,6 +352,8 @@ async def send_message(
                 kwargs["attachments"] = req.attachments
             if req.title is not None:
                 kwargs["title"] = req.title
+            if req.skill_refs:
+                kwargs["skill_refs"] = req.skill_refs
             if req.references:
                 kwargs["references"] = req.references
                 episodes = {ref.episode_id for ref in req.references if isinstance(ref, EpisodeTarget | ShotTarget)}
@@ -615,6 +626,7 @@ async def _act_on_queued_message(
 
 
 class QueuedMessageChange(ImageRequest):
+    skill_refs: list[SkillReference] = Field(default_factory=list, max_length=32)
     text: str | None = None
     position: int | None = Field(default=None, ge=0)
     revision: int = Field(ge=0)
@@ -634,6 +646,7 @@ async def change_queued_message(
             session_id,
             message_id,
             text=body.text,
+            skill_refs=body.skill_refs,
             images=body.images,
             attachments=body.attachments,
             position=body.position,
@@ -716,6 +729,6 @@ async def respond_approval(
 async def list_skills(project_name: str, agent_id: int | None = None, fresh: bool = False):
     try:
         skills = await get_assistant_service().list_available_skills(project_name, agent_id=agent_id, fresh=fresh)
-        return {"skills": skills}
+        return {"skills": [{**s, "path": ""} for s in skills]}
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=project_name) from exc

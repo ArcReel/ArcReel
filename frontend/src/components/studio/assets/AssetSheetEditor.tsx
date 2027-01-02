@@ -212,7 +212,7 @@ export function AssetSheetEditor({
         disabled={imageBusy || !imageUrl || row?.current_text !== description.trim()} />
       <div className="flex min-h-7 items-center justify-between gap-2">
         <Label htmlFor={descriptionId} className="min-w-0 wrap-anywhere">
-          {derivative ? t(`assets:${prefix}derivative_description_of`, { name: derivative.name }) : t("assets:field.description")}
+          {derivative ? t(`assets:${prefix}derivative_description`) : t("assets:field.description")}
         </Label>
         <PromptPreview title={t("assets:prompt_preview_title", { name: resourceId })}
           beforeOpen={unit.save} saveFirst={unit.dirty} disabled={busy}
