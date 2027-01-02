@@ -93,9 +93,13 @@ interface AssistantState {
   isDraftSession: boolean;
 
   sessionResumeSignals: SessionResumeSignal[];
-  /** 读列表时用对象身份识别请求发出后到达的活动。 */
+  /** 按会话缓存最近活动与标题（LRU 有界），供列表刷新对齐请求期间到达的事件。 */
   sessionActivities: Record<string, AssistantSessionActivityPayload>;
   sessionTitles: Record<string, { title: string }>;
+  getSessionActivitySeq: () => number;
+  getSessionActivitySince: (id: string, sinceSeq: number) => AssistantSessionActivityPayload | undefined;
+  getSessionTitleSince: (id: string, sinceSeq: number) => { title: string } | undefined;
+  clearSessionActivityCache: () => void;
   applySessionTitle: (id: string, title: string) => void;
 
   setSessions: (sessions: SessionMeta[]) => void;
@@ -152,12 +156,114 @@ export function composerDraftKey(project: string | null, sessionId: string | nul
   return `${project ?? ""}:${sessionId ?? "draft"}`;
 }
 
+const MAX_SESSION_ACTIVITY_CACHE = 256;
+const MAX_SESSION_TITLE_CACHE = 256;
+const MAX_SESSION_RESUME_SIGNALS = 64;
+
+function resumeSignalKey(signal: SessionResumeSignal): string {
+  if (signal.kind === "resumed") return `resumed:${signal.projectName}:${signal.sessionId}`;
+  if (signal.kind === "resync") return `resync:${signal.projectName}:${signal.refreshList ? "1" : "0"}`;
+  return `list:${signal.projectName}`;
+}
+
 export const useAssistantStore = create<AssistantState>((set, get) => {
   let projector = createTimelineProjector();
   let projectorSource: TimelineEntry[] | null = null;
   let committedIds = new Set<string>();
   let committedSource: TimelineEntry[] | null = null;
   let settledQueuedIds = new Set<string>();
+  let activitySeq = 0;
+  let activitySeqById = new Map<string, number>();
+  let titleSeqById = new Map<string, number>();
+  let activitiesOwner: Record<string, AssistantSessionActivityPayload> | null = null;
+  let titlesOwner: Record<string, { title: string }> | null = null;
+  let resumeSignalKeys = new Set<string>();
+  let resumeSignalsOwner: SessionResumeSignal[] | null = null;
+
+  const syncActivityCache = (activities: Record<string, AssistantSessionActivityPayload>) => {
+    if (activitiesOwner === activities) return;
+    activitySeqById = new Map<string, number>();
+    const keys = Object.keys(activities);
+    if (keys.length > 0) {
+      const seq = ++activitySeq;
+      for (const key of keys) activitySeqById.set(key, seq);
+    }
+    activitiesOwner = activities;
+  };
+
+  const syncTitleCache = (titles: Record<string, { title: string }>) => {
+    if (titlesOwner === titles) return;
+    titleSeqById = new Map<string, number>();
+    const keys = Object.keys(titles);
+    if (keys.length > 0) {
+      const seq = ++activitySeq;
+      for (const key of keys) titleSeqById.set(key, seq);
+    }
+    titlesOwner = titles;
+  };
+
+  const syncResumeSignals = (signals: SessionResumeSignal[]) => {
+    if (resumeSignalsOwner === signals) return;
+    resumeSignalKeys = new Set(signals.map(resumeSignalKey));
+    resumeSignalsOwner = signals;
+  };
+
+  const recordActivity = (
+    activities: Record<string, AssistantSessionActivityPayload>,
+    id: string,
+    activity: AssistantSessionActivityPayload,
+  ) => {
+    syncActivityCache(activities);
+    activitySeq += 1;
+    activitySeqById.delete(id);
+    activitySeqById.set(id, activitySeq);
+    activities[id] = activity;
+    while (activitySeqById.size > MAX_SESSION_ACTIVITY_CACHE) {
+      const oldest = activitySeqById.keys().next().value;
+      if (oldest === undefined) break;
+      activitySeqById.delete(oldest);
+      delete activities[oldest];
+    }
+  };
+
+  const recordTitle = (titles: Record<string, { title: string }>, id: string, title: string) => {
+    syncTitleCache(titles);
+    activitySeq += 1;
+    titleSeqById.delete(id);
+    titleSeqById.set(id, activitySeq);
+    titles[id] = { title };
+    while (titleSeqById.size > MAX_SESSION_TITLE_CACHE) {
+      const oldest = titleSeqById.keys().next().value;
+      if (oldest === undefined) break;
+      titleSeqById.delete(oldest);
+      delete titles[oldest];
+    }
+  };
+
+  const enqueueResumeSignals = (
+    current: SessionResumeSignal[],
+    incoming: SessionResumeSignal[],
+  ): SessionResumeSignal[] | null => {
+    syncResumeSignals(current);
+    const additions: SessionResumeSignal[] = [];
+    for (const signal of incoming) {
+      const key = resumeSignalKey(signal);
+      if (resumeSignalKeys.has(key)) continue;
+      resumeSignalKeys.add(key);
+      additions.push(signal);
+    }
+    if (additions.length === 0) return null;
+    let next = current.length === 0 ? additions : [...current, ...additions];
+    if (next.length > MAX_SESSION_RESUME_SIGNALS) {
+      const overflow = next.length - MAX_SESSION_RESUME_SIGNALS;
+      for (let i = 0; i < overflow; i += 1) {
+        resumeSignalKeys.delete(resumeSignalKey(next[i]));
+      }
+      next = next.slice(overflow);
+    }
+    resumeSignalsOwner = next;
+    return next;
+  };
 
   const withoutQueued = (messages: QueuedMessage[], id: string): QueuedMessage[] => {
     settledQueuedIds.add(id);
@@ -218,10 +324,43 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     sessionResumeSignals: [],
     sessionActivities: {},
     sessionTitles: {},
-    applySessionTitle: (id, title) => set(({ sessions, sessionTitles }) => ({
-      sessionTitles: { ...sessionTitles, [id]: { title } },
-      sessions: sessions.map(s => s.id === id ? { ...s, title } : s),
-    })),
+    getSessionActivitySeq: () => {
+      const state = get();
+      syncActivityCache(state.sessionActivities);
+      syncTitleCache(state.sessionTitles);
+      return activitySeq;
+    },
+    getSessionActivitySince: (id, sinceSeq) => {
+      const state = get();
+      syncActivityCache(state.sessionActivities);
+      const seq = activitySeqById.get(id);
+      return seq !== undefined && seq > sinceSeq ? state.sessionActivities[id] : undefined;
+    },
+    getSessionTitleSince: (id, sinceSeq) => {
+      const state = get();
+      syncTitleCache(state.sessionTitles);
+      const seq = titleSeqById.get(id);
+      return seq !== undefined && seq > sinceSeq ? state.sessionTitles[id] : undefined;
+    },
+    clearSessionActivityCache: () => {
+      activitySeqById = new Map();
+      titleSeqById = new Map();
+      const sessionActivities: Record<string, AssistantSessionActivityPayload> = {};
+      const sessionTitles: Record<string, { title: string }> = {};
+      activitiesOwner = sessionActivities;
+      titlesOwner = sessionTitles;
+      set({ sessionActivities, sessionTitles });
+    },
+    applySessionTitle: (id, title) => {
+      const state = get();
+      recordTitle(state.sessionTitles, id, title);
+      const idx = state.sessions.findIndex((s) => s.id === id);
+      if (idx >= 0 && state.sessions[idx].title !== title) {
+        const nextSessions = state.sessions.slice();
+        nextSessions[idx] = { ...state.sessions[idx], title };
+        set({ sessions: nextSessions });
+      }
+    },
 
     setSessions: (sessions) => set({ sessions }),
     setCurrentSessionId: (id) => set({ currentSessionId: id }),
@@ -438,23 +577,58 @@ export const useAssistantStore = create<AssistantState>((set, get) => {
     setRespondingApprovalId: (respondingApprovalId) => set({ respondingApprovalId }),
     setSkills: (skills) => set({ skills: skills.filter((skill) => skill.user_invocable !== false) }),
     setIsDraftSession: (draft) => set({ isDraftSession: draft }),
-    requestSessionResync: (projectName, refreshList = true) =>
-      set((s) => ({ sessionResumeSignals: [...s.sessionResumeSignals, { kind: "resync", projectName, refreshList }] })),
+    requestSessionResync: (projectName, refreshList = true) => {
+      const next = enqueueResumeSignals(get().sessionResumeSignals, [
+        { kind: "resync", projectName, refreshList },
+      ]);
+      if (next !== null) set({ sessionResumeSignals: next });
+    },
     applySessionActivity: (activity) => {
       const { project_name: projectName, session_id: id, resumed, ...runtime } = activity;
-      const { sessions, sessionResumeSignals, sessionActivities, sessionTitles } = get();
-      const signals: SessionResumeSignal[] = resumed ? [{ kind: "resumed", projectName, sessionId: id }] : [];
-      if (!sessions.some((s) => s.id === id)) signals.push({ kind: "list", projectName });
-      set({
-        sessionActivities: { ...sessionActivities, [id]: activity },
-        ...(activity.title !== undefined && { sessionTitles: { ...sessionTitles, [id]: { title: activity.title } } }),
-        sessions: sessions.map((s) => (s.id === id ? { ...s, ...runtime } : s)),
-        ...(signals.length > 0 ? { sessionResumeSignals: [...sessionResumeSignals, ...signals] } : {}),
-      });
+      const state = get();
+      recordActivity(state.sessionActivities, id, activity);
+      if (activity.title !== undefined) {
+        recordTitle(state.sessionTitles, id, activity.title);
+      }
+
+      const { sessions, sessionResumeSignals } = state;
+      const idx = sessions.findIndex((s) => s.id === id);
+      let nextSessions: SessionMeta[] | null = null;
+      if (idx >= 0) {
+        const existing = sessions[idx];
+        let changed = false;
+        for (const [key, value] of Object.entries(runtime)) {
+          if ((existing as unknown as Record<string, unknown>)[key] !== value) {
+            changed = true;
+            break;
+          }
+        }
+        if (changed) {
+          nextSessions = sessions.slice();
+          nextSessions[idx] = { ...existing, ...runtime };
+        }
+      }
+
+      const incoming: SessionResumeSignal[] = [];
+      if (resumed) incoming.push({ kind: "resumed", projectName, sessionId: id });
+      if (idx < 0) incoming.push({ kind: "list", projectName });
+      const nextSignals = incoming.length > 0 ? enqueueResumeSignals(sessionResumeSignals, incoming) : null;
+
+      if (nextSessions !== null || nextSignals !== null) {
+        set({
+          ...(nextSessions !== null ? { sessions: nextSessions } : {}),
+          ...(nextSignals !== null ? { sessionResumeSignals: nextSignals } : {}),
+        });
+      }
     },
     takeSessionResumeSignals: () => {
       const signals = get().sessionResumeSignals;
-      if (signals.length > 0) set({ sessionResumeSignals: [] });
+      if (signals.length > 0) {
+        const empty: SessionResumeSignal[] = [];
+        resumeSignalKeys = new Set();
+        resumeSignalsOwner = empty;
+        set({ sessionResumeSignals: empty });
+      }
       return signals;
     },
   };

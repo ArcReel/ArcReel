@@ -1529,27 +1529,40 @@ class AssistantService:
             if not isinstance(ready, SubscriptionReady):
                 return
             self.wakeup_coordinator.schedule_session_reconcile(session_id)
-            history = asyncio.create_task(self.event_log.list_entries(session_id, after_seq=last_seq))
-            stopping = asyncio.create_task(stopped.wait())
-            try:
-                await asyncio.wait((history, stopping), return_when=asyncio.FIRST_COMPLETED)
-            finally:
-                history.cancel()
-                stopping.cancel()
-                await asyncio.gather(history, stopping, return_exceptions=True)
-            if stopped.is_set():
-                return
             # Subscription starts before the history read. Queued frames buffered
             # in that interval can predate a user entry already replayed below.
             replayed_users: set[str] = set()
-            for entry in history.result():
-                if stopped.is_set():
-                    return
-                if entry.get("type") == "user" and entry.get("uuid"):
-                    replayed_users.add(entry["uuid"])
-                last_seq = max(last_seq, self._entry_seq(entry))
-                yield self._entry_sse_event(entry)
-            del history
+            stopping = asyncio.create_task(stopped.wait())
+            batches = self.event_log.iter_entry_batches(session_id, after_seq=last_seq)
+            try:
+                while not stopped.is_set():
+                    next_batch = asyncio.create_task(anext(batches, None))
+                    try:
+                        await asyncio.wait((next_batch, stopping), return_when=asyncio.FIRST_COMPLETED)
+                    except BaseException:
+                        next_batch.cancel()
+                        await asyncio.gather(next_batch, return_exceptions=True)
+                        raise
+                    if stopped.is_set():
+                        next_batch.cancel()
+                        await asyncio.gather(next_batch, return_exceptions=True)
+                        return
+                    batch = next_batch.result()
+                    if batch is None:
+                        break
+                    for entry in batch:
+                        if stopped.is_set():
+                            return
+                        if entry.get("type") == "user" and entry.get("uuid"):
+                            replayed_users.add(entry["uuid"])
+                        last_seq = max(last_seq, self._entry_seq(entry))
+                        yield self._entry_sse_event(entry)
+                    if request is not None and await request.is_disconnected():
+                        return
+            finally:
+                stopping.cancel()
+                await asyncio.gather(stopping, return_exceptions=True)
+                await batches.aclose()
 
             if stopped.is_set():
                 return

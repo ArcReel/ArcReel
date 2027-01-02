@@ -2,17 +2,19 @@
 
 import logging
 import re
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from lib.agent.agent_memory_paths import project_memory_dir
 from lib.agent.agent_memory_store import AgentMemoryStore, parse_memory_frontmatter, strip_memory_frontmatter
-from lib.agent.memory_search import search_facts
+from lib.agent.memory_search import bump_fact_mutation_epoch, fact_mutation_epoch, search_facts
 from lib.infra.api_errors import BadRequestError, ConflictError, NotFoundError
 from lib.infra.data_root_layout import DataRootLayout
 from lib.infra.json_io import atomic_write_json
@@ -58,11 +60,38 @@ class ScopedFact(Fact):
     scope: Scope
     project_name: str | None
 
+    def __setattr__(self, name: str, value: Any) -> None:
+        bump_fact_mutation_epoch()
+        super().__setattr__(name, value)
+
 
 class Snapshot(BaseModel):
     version: Literal[1] = 1
     enabled: bool = Field(default=True, strict=True)
     facts: list[Fact] = Field(default_factory=list)
+
+
+type _FileStatKey = tuple[int, int, int, int]
+
+
+@dataclass(slots=True)
+class _CachedSnapshotEntry:
+    stat_key: _FileStatKey
+    snapshot: Snapshot
+    scoped_all: dict[tuple[Scope, str | None], tuple[ScopedFact, ...]]
+    scoped_active: dict[tuple[Scope, str | None], tuple[ScopedFact, ...]]
+    mutation_epoch: int
+
+
+_SNAPSHOT_CACHE_MAXSIZE = 32
+_snapshot_cache_lock = threading.Lock()
+_snapshot_cache: OrderedDict[str, _CachedSnapshotEntry] = OrderedDict()
+
+
+def _invalidate_snapshot_cache(path: Path) -> None:
+    key = str(path)
+    with _snapshot_cache_lock:
+        _snapshot_cache.pop(key, None)
 
 
 def _key(text: str) -> str:
@@ -108,16 +137,55 @@ class FactStore:
         self.scope: Scope = "project" if project_dir else "global"
         self.project_name = project_dir.name if project_dir else None
 
-    def _read(self) -> Snapshot | None:
+    def _check_safe_paths(self) -> None:
         if self.path.parent.is_symlink() or self.path.is_symlink() or self.legacy.directory.is_symlink():
             raise ValueError("Unsafe memory path")
+
+    def _read(self) -> Snapshot | None:
+        self._check_safe_paths()
         try:
             return Snapshot.model_validate_json(self.path.read_bytes())
         except FileNotFoundError:
             return None
 
+    def _read_cached_entry(self) -> _CachedSnapshotEntry | None:
+        self._check_safe_paths()
+        try:
+            st = self.path.stat()
+        except FileNotFoundError:
+            _invalidate_snapshot_cache(self.path)
+            return None
+        stat_key: _FileStatKey = (st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+        path_key = str(self.path)
+        epoch = fact_mutation_epoch()
+        with _snapshot_cache_lock:
+            entry = _snapshot_cache.get(path_key)
+            if entry is not None and entry.stat_key == stat_key and entry.mutation_epoch == epoch:
+                _snapshot_cache.move_to_end(path_key)
+                return entry
+        try:
+            raw = self.path.read_bytes()
+        except FileNotFoundError:
+            _invalidate_snapshot_cache(self.path)
+            return None
+        snapshot = Snapshot.model_validate_json(raw)
+        entry = _CachedSnapshotEntry(
+            stat_key=stat_key,
+            snapshot=snapshot,
+            scoped_all={},
+            scoped_active={},
+            mutation_epoch=epoch,
+        )
+        with _snapshot_cache_lock:
+            _snapshot_cache[path_key] = entry
+            _snapshot_cache.move_to_end(path_key)
+            while len(_snapshot_cache) > _SNAPSHOT_CACHE_MAXSIZE:
+                _snapshot_cache.popitem(last=False)
+        return entry
+
     def _write(self, state: Snapshot) -> None:
         atomic_write_json(self.path, state.model_dump(mode="json"))
+        _invalidate_snapshot_cache(self.path)
 
     def _load_locked(self) -> Snapshot:
         state = self._read()
@@ -127,9 +195,9 @@ class FactStore:
         return state
 
     def load(self) -> Snapshot:
-        state = self._read()
-        if state is not None:
-            return state
+        entry = self._read_cached_entry()
+        if entry is not None:
+            return entry.snapshot.model_copy(deep=True)
         if not self.legacy.directory.exists():
             return Snapshot()
         with self.legacy.mutation_lock():
@@ -137,8 +205,8 @@ class FactStore:
 
     def enabled(self) -> bool:
         try:
-            state = self._read()
-            return state is None or state.enabled
+            entry = self._read_cached_entry()
+            return entry is None or entry.snapshot.enabled
         except OSError, ValueError:
             logger.warning("Cannot verify memory settings", exc_info=True)
             return False
@@ -164,7 +232,25 @@ class FactStore:
         return ScopedFact(**fact.model_dump(), scope=self.scope, project_name=self.project_name)
 
     def facts(self, *, include_archived: bool = False) -> list[ScopedFact]:
-        return [self._scoped(f) for f in self.load().facts if include_archived or f.status == "active"]
+        entry = self._read_cached_entry()
+        if entry is None:
+            if not self.legacy.directory.exists():
+                return []
+            with self.legacy.mutation_lock():
+                self._load_locked()
+            entry = self._read_cached_entry()
+            if entry is None:
+                return []
+        scope_key = (self.scope, self.project_name)
+        target = entry.scoped_all if include_archived else entry.scoped_active
+        with _snapshot_cache_lock:
+            cached = target.get(scope_key)
+            if cached is not None:
+                return list(cached)
+        scoped = tuple(self._scoped(f) for f in entry.snapshot.facts if include_archived or f.status == "active")
+        with _snapshot_cache_lock:
+            target[scope_key] = scoped
+        return list(scoped)
 
     def active(self) -> list[ScopedFact]:
         return self.facts()

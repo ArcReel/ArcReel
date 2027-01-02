@@ -347,6 +347,49 @@ class TestEventLogStore:
         assert [e["uuid"] for e in entries] == ["b", "c"]
         assert await log_store.list_after("s1", after_seq=2) == []
 
+    async def test_iter_after_matches_list_after_across_chunks_and_retractions(self, log_store: EventLogStore):
+        await log_store.append(
+            "s-chunk",
+            [{"type": "user" if i % 2 == 0 else "assistant", "uuid": f"e-{i}"} for i in range(10)],
+        )
+        await log_store.retract_unsent_entry("s-chunk", 2)
+        await log_store.retract_unsent_entry("s-chunk", 6)
+
+        expected_all = await log_store.list_after("s-chunk")
+        for batch_size in (1, 3, 4, 8, 20):
+            streamed = [entry async for entry in log_store.iter_after("s-chunk", batch_size=batch_size)]
+            assert streamed == expected_all
+        streamed_tail = [entry async for entry in log_store.iter_after("s-chunk", after_seq=4, batch_size=2)]
+        assert streamed_tail == await log_store.list_after("s-chunk", after_seq=4)
+        with pytest.raises(ValueError, match="batch_size"):
+            _ = [entry async for entry in log_store.iter_after("s-chunk", batch_size=0)]
+
+    async def test_copy_prefix_before_anchor_bulk_chunks_preserve_entries_and_links(self, log_store: EventLogStore):
+        entries = [{"type": "user" if i % 3 == 0 else "assistant", "uuid": f"u-{i}"} for i in range(1100)]
+        entries.append({"type": "user", "uuid": "anchor"})
+        entries.append({"type": "assistant", "uuid": "after-anchor"})
+        await log_store.append("origin", entries)
+        await log_store.record_user_message_link("origin", "u-0", "sdk-0")
+        await log_store.record_user_message_link("origin", "u-600", "sdk-600")
+        await log_store.record_user_message_link("origin", "anchor", "sdk-anchor")
+
+        copied = await log_store.copy_prefix_before_anchor("origin", "clone-native", "anchor", native=True)
+        assert copied == 1100
+        cloned = await log_store.list_after("clone-native")
+        assert len(cloned) == 1100
+        assert [e["seq"] for e in cloned] == list(range(1100))
+        assert cloned[0]["uuid"] == "u-0"
+        assert cloned[-1]["uuid"] == "u-1099"
+        assert await log_store.find_user_message_link("clone-native", "u-0") == "sdk-0"
+        assert await log_store.find_user_message_link("clone-native", "u-600") == "sdk-600"
+        assert await log_store.find_user_message_link("clone-native", "anchor") is None
+
+        copied_handoff = await log_store.copy_prefix_before_anchor("origin", "clone-handoff", "anchor", native=False)
+        assert copied_handoff == 1100
+        handoff_entries = await log_store.list_after("clone-handoff")
+        assert all(e.get("handoff_history") is True for e in handoff_entries)
+        assert await log_store.find_user_message_link("clone-handoff", "u-0") is None
+
     async def test_append_user_entry_idempotent_by_client_key(self, log_store: EventLogStore):
         entry = build_user_entry([{"type": "text", "text": "hi"}])
         first, created_first = await log_store.append_user_entry("s1", entry, client_key="ck-1")

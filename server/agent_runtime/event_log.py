@@ -9,11 +9,13 @@
 import asyncio
 import random
 import re
+from collections.abc import AsyncGenerator
 from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import exists, func, select, update
+from sqlalchemy import insert as sa_insert
 from sqlalchemy.exc import IntegrityError
 
 from lib.agent.event_log_normalizer import (
@@ -48,6 +50,8 @@ ENTRY_SUBTYPE_AGENT_TURN_FAILURE = "agent_turn_failure"
 ENTRY_SUBTYPE_SUBAGENT_OUTCOME = "subagent_outcome"
 _MAX_APPEND_RETRY = 16
 _APPEND_BACKOFF_CAP_S = 0.05
+_STREAM_BATCH_SIZE = 200
+_BULK_INSERT_CHUNK_SIZE = 500
 
 _PG_UNIQUE_VIOLATION_SQLSTATE = "23505"
 
@@ -383,6 +387,50 @@ class EventLogStore:
             rows = result.all()
         return [{"seq": int(row.seq), **row.payload} for row in rows]
 
+    async def iter_after_batches(
+        self,
+        session_id: str,
+        after_seq: int = -1,
+        *,
+        batch_size: int = _STREAM_BATCH_SIZE,
+    ) -> AsyncGenerator[list[dict[str, Any]]]:
+        """Cursor-chunked replay batches so SSE streaming holds O(batch_size) entries in memory."""
+        if batch_size <= 0:
+            raise ValueError("batch_size must be positive")
+        cursor = after_seq
+        while True:
+            async with self._session_factory() as session:
+                result = await session.execute(
+                    select(AgentSessionEventLogEntry.seq, AgentSessionEventLogEntry.payload)
+                    .where(
+                        AgentSessionEventLogEntry.session_id == session_id,
+                        AgentSessionEventLogEntry.seq > cursor,
+                        AgentSessionEventLogEntry.entry_type != _RETRACTED,
+                    )
+                    .order_by(AgentSessionEventLogEntry.seq)
+                    .limit(batch_size)
+                )
+                rows = result.all()
+            if not rows:
+                break
+            batch = [{"seq": int(row.seq), **row.payload} for row in rows]
+            cursor = batch[-1]["seq"]
+            yield batch
+            if len(rows) < batch_size:
+                break
+
+    async def iter_after(
+        self,
+        session_id: str,
+        after_seq: int = -1,
+        *,
+        batch_size: int = _STREAM_BATCH_SIZE,
+    ) -> AsyncGenerator[dict[str, Any]]:
+        """Stream event-log entries after ``after_seq`` in cursor-bounded batches."""
+        async for batch in self.iter_after_batches(session_id, after_seq, batch_size=batch_size):
+            for entry in batch:
+                yield entry
+
     async def record_user_message_link(
         self,
         session_id: str,
@@ -490,32 +538,37 @@ class EventLogStore:
             prefix_rows: list[tuple[str, dict[str, Any]]] = []
             anchor_found = False
             for row in rows:
-                payload = dict(row.payload or {})
-                if payload.get("uuid") == anchor_entry_uuid:
+                raw_payload = row.payload or {}
+                if raw_payload.get("uuid") == anchor_entry_uuid:
                     anchor_found = True
                     break
-                if not native:
-                    payload["handoff_history"] = True
+                payload = raw_payload if native else {**raw_payload, "handoff_history": True}
                 prefix_rows.append((str(row.entry_type or ""), payload))
             if not anchor_found:
                 return -1
 
             copied_uuids: set[str] = set()
+            entry_values: list[dict[str, Any]] = []
             for seq, (entry_type, payload) in enumerate(prefix_rows):
                 entry_uuid = payload.get("uuid")
                 if isinstance(entry_uuid, str) and entry_uuid:
                     copied_uuids.add(entry_uuid)
-                session.add(
-                    AgentSessionEventLogEntry(
-                        session_id=new_session_id,
-                        seq=seq,
-                        entry_type=entry_type,
-                        payload=payload,
-                        client_key=None,
-                        user_id=self._user_id,
-                        created_at=now_dt,
-                        updated_at=now_dt,
-                    )
+                entry_values.append(
+                    {
+                        "session_id": new_session_id,
+                        "seq": seq,
+                        "entry_type": entry_type,
+                        "payload": payload,
+                        "client_key": None,
+                        "user_id": self._user_id,
+                        "created_at": now_dt,
+                        "updated_at": now_dt,
+                    }
+                )
+            for start in range(0, len(entry_values), _BULK_INSERT_CHUNK_SIZE):
+                await session.execute(
+                    sa_insert(AgentSessionEventLogEntry),
+                    entry_values[start : start + _BULK_INSERT_CHUNK_SIZE],
                 )
 
             if native and copied_uuids:
@@ -523,21 +576,24 @@ class EventLogStore:
                     select(
                         AgentSessionUserMessageLink.user_entry_uuid,
                         AgentSessionUserMessageLink.sdk_entry_uuid,
-                    ).where(
-                        AgentSessionUserMessageLink.session_id == origin_session_id,
-                        AgentSessionUserMessageLink.user_entry_uuid.in_(copied_uuids),
-                    )
+                    ).where(AgentSessionUserMessageLink.session_id == origin_session_id)
                 )
-                for link_row in links_res.all():
-                    session.add(
-                        AgentSessionUserMessageLink(
-                            session_id=new_session_id,
-                            user_entry_uuid=str(link_row.user_entry_uuid),
-                            sdk_entry_uuid=str(link_row.sdk_entry_uuid),
-                            user_id=self._user_id,
-                            created_at=now_dt,
-                            updated_at=now_dt,
-                        )
+                link_values = [
+                    {
+                        "session_id": new_session_id,
+                        "user_entry_uuid": str(link_row.user_entry_uuid),
+                        "sdk_entry_uuid": str(link_row.sdk_entry_uuid),
+                        "user_id": self._user_id,
+                        "created_at": now_dt,
+                        "updated_at": now_dt,
+                    }
+                    for link_row in links_res.all()
+                    if str(link_row.user_entry_uuid) in copied_uuids
+                ]
+                for start in range(0, len(link_values), _BULK_INSERT_CHUNK_SIZE):
+                    await session.execute(
+                        sa_insert(AgentSessionUserMessageLink),
+                        link_values[start : start + _BULK_INSERT_CHUNK_SIZE],
                     )
 
             await session.commit()
@@ -561,6 +617,26 @@ class EventLogService:
         after_seq: int = -1,
     ) -> list[dict[str, Any]]:
         return await self._store.list_after(session_id, after_seq)
+
+    async def iter_entry_batches(
+        self,
+        session_id: str,
+        *,
+        after_seq: int = -1,
+        batch_size: int = _STREAM_BATCH_SIZE,
+    ) -> AsyncGenerator[list[dict[str, Any]]]:
+        async for batch in self._store.iter_after_batches(session_id, after_seq, batch_size=batch_size):
+            yield batch
+
+    async def iter_entries(
+        self,
+        session_id: str,
+        *,
+        after_seq: int = -1,
+        batch_size: int = _STREAM_BATCH_SIZE,
+    ) -> AsyncGenerator[dict[str, Any]]:
+        async for entry in self._store.iter_after(session_id, after_seq, batch_size=batch_size):
+            yield entry
 
     async def resolve_prefix_anchor(self, session_id: str, prefix: list[dict[str, Any]]) -> str | None:
         """Return the last top-level transcript message represented by the selected prefix."""
