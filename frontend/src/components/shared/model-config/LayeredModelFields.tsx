@@ -44,7 +44,8 @@ export interface LayeredModelFieldsProps {
   defaultValue: string;
   defaultOptions: string[];
   onDefaultChange: (next: string) => void;
-  emptyLabel: string;
+  allowEmptyDefault?: boolean;
+  emptyLabel?: string;
   emptyHint?: string;
   defaultEffective?: string;
   defaultAuto?: string | null;
@@ -66,6 +67,7 @@ export function LayeredModelFields({
   defaultValue,
   defaultOptions,
   onDefaultChange,
+  allowEmptyDefault = true,
   emptyLabel,
   emptyHint,
   defaultEffective,
@@ -104,10 +106,9 @@ export function LayeredModelFields({
         providerNames={providerNames}
         modelNames={modelNames}
         onChange={onDefaultChange}
-        allowDefault
+        allowDefault={allowEmptyDefault}
         defaultLabel={emptyLabel}
         defaultHint={emptyHint}
-        placeholder={emptyLabel}
         fallbackValue={defaultEffective}
         autoValue={defaultAuto}
         aria-label={defaultLabel}
@@ -158,7 +159,6 @@ export function LayeredModelFields({
                       onChange={field.onChange}
                       allowDefault
                       defaultLabel={t("follow_model_default")}
-                      placeholder={t("follow_model_default")}
                       fallbackValue={field.effective}
                       fallbackLabel={t("follow_model_default")}
                       autoValue={field.auto}

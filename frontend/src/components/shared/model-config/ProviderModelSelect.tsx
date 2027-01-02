@@ -157,19 +157,21 @@ export function ProviderModelSelect({
   };
 
   const showFallback = !value && !!fallbackValue;
-  const autoText =
-    autoValue === null
+  const autoText = autoValue
+    ? t("auto_select_current", { model: describe(autoValue) })
+    : autoValue === null && options.length === 0
       ? t("auto_select_unavailable")
-      : autoValue
-        ? t("auto_select_current", { model: describe(autoValue) })
-        : undefined;
+      : undefined;
+  const emptyText = allowDefault
+    ? (defaultLabel ?? t("follow_global_default"))
+    : (placeholder ?? t("select_model_placeholder"));
   const displayText = value
     ? (compactTrigger ? shortName(value) : describe(value))
     : showFallback
       ? compactTrigger
         ? `${shortName(fallbackValue)}${fallbackLabel ? ` · ${fallbackLabel}` : ""}`
         : `${fallbackLabel ?? t("follow_global_default")} · ${describe(fallbackValue)}`
-      : (autoText ?? placeholder ?? t("select_model_placeholder"));
+      : (autoText ?? emptyText);
 
   return (
     <Combobox<string>

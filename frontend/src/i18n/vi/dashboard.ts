@@ -1085,7 +1085,6 @@ export default {
   'default_models_channel_image': 'Hình ảnh',
   'default_models_channel_audio': 'Lồng tiếng thuyết minh',
   'default_video_model': 'Mô hình video mặc định',
-  'auto_select': 'Tự chọn',
   'auto_select_current': 'Tự chọn (hiện tại: {{model}})',
   'auto_select_unavailable': 'Tự chọn (không có nhà cung cấp khả dụng)',
   'no_video_providers_hint': 'Chưa có nhà cung cấp nào tạo được video.',

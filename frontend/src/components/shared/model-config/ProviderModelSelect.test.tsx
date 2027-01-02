@@ -23,3 +23,16 @@ it("explains subscription aspect ratios and keeps the agent identity on selectio
   await user.click(item);
   expect(onChange).toHaveBeenCalledWith(option);
 });
+
+it("distinguishes an unresolved default from a lack of providers", () => {
+  const props = { value: "", options: ["relay/art"], providerNames: {}, onChange: vi.fn(), autoValue: null };
+  const { rerender } = render(<ProviderModelSelect {...props} placeholder="请选择图片模型" />);
+  const trigger = screen.getByRole("combobox");
+  expect(trigger).toHaveTextContent("请选择图片模型");
+  rerender(<ProviderModelSelect {...props} allowDefault />);
+  expect(trigger).toHaveTextContent("跟随全局默认");
+  rerender(<ProviderModelSelect {...props} options={[]} />);
+  expect(trigger).toHaveTextContent("自动选择（没有可用的供应商）");
+  rerender(<ProviderModelSelect {...props} allowDefault fallbackValue="relay/art" />);
+  expect(trigger).toHaveTextContent("跟随全局默认 · relay · art");
+});

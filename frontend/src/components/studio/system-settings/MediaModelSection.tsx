@@ -490,8 +490,7 @@ export function MediaModelSection() {
             defaultValue={currentVideo}
             defaultOptions={videoBackends}
             onDefaultChange={(v) => setFields((prev) => ({ ...prev, default_video_backend: v }))}
-            emptyLabel={t("auto_select")}
-            emptyHint={t("auto")}
+            allowEmptyDefault={false}
             defaultAuto={auto?.i2v}
             providerNames={allProviderNames}
             modelNames={allModelNames}
@@ -583,8 +582,7 @@ export function MediaModelSection() {
             defaultValue={currentImage}
             defaultOptions={imageBackends}
             onDefaultChange={(v) => setFields((prev) => ({ ...prev, default_image_backend: v }))}
-            emptyLabel={t("auto_select")}
-            emptyHint={t("auto")}
+            allowEmptyDefault={false}
             defaultAuto={auto?.t2i}
             providerNames={allProviderNames}
             modelNames={allModelNames}
@@ -607,9 +605,6 @@ export function MediaModelSection() {
               providerNames={allProviderNames}
               modelNames={allModelNames}
               onChange={changeAudioBackend}
-              allowDefault
-              defaultLabel={t("auto_select")}
-              defaultHint={t("auto")}
               aria-label={t("default_audio_model")}
             />
             <ModelLifecycleNotice
