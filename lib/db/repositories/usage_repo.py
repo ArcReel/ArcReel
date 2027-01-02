@@ -5,10 +5,10 @@ import binascii
 import json
 import logging
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import ColumnElement, and_, case, func, null, or_, select, update
+from sqlalchemy import ColumnElement, Date, Interval, and_, case, cast, func, literal, null, or_, select, update
 
 from lib.backends.providers import (
     CALL_TYPE_TEXT,
@@ -28,7 +28,20 @@ from lib.billing.catalog_pricing import (
 )
 from lib.billing.metering import Priced, UnpricedReason, Usage
 from lib.billing.multipliers import get_provider_multiplier
-from lib.billing.usage_summary import UsageFilterOptions, UsageSummaryRow
+from lib.billing.usage_summary import (
+    MAX_DAILY_BUCKETS,
+    MIN_ATTENTION_FAILED,
+    UsageConsecutiveFailureRow,
+    UsageDailyRow,
+    UsageDimensionRow,
+    UsageFilterOptions,
+    UsageSummaryAggregates,
+    UsageSummaryRow,
+    UsageWindowTooWideError,
+    summarize_dimension_bounds,
+    utc_offset_segments,
+    validate_explicit_window,
+)
 from lib.catalog import query as catalog
 from lib.db.base import DEFAULT_USER_ID, as_utc, utc_now
 from lib.db.models.api_call import ApiCall
@@ -982,6 +995,328 @@ class UsageRepository(BaseRepository):
             "api_equivalent_cost": {currency: round(amount, 6) for currency, amount in sorted(equivalent_cost.items())},
         }
 
+    async def fetch_summary_aggregates(
+        self,
+        *,
+        filters: UsageFilters | None = None,
+        tz: tzinfo = UTC,
+    ) -> UsageSummaryAggregates:
+        """在 SQL 侧按维度、本地日与连续失败段三次轻聚合，避免把全表 ``api_calls`` 拉进 Python 内存。
+
+        结果经 :func:`lib.billing.usage_summary.build_summary_from_aggregates` 组装后，
+        与 ``build_summary(fetch_summary_rows(...))`` 保持逐字段同口径。
+        """
+        flt = filters or UsageFilters()
+        since_day, until_day = validate_explicit_window(tz=tz, since=flt.since, until=flt.until)
+        base_clauses = [ApiCall.status != CallStatus.PENDING, *usage_filter_clauses(flt)]
+
+        dimensions = await self._fetch_summary_dimensions(base_clauses)
+        if not dimensions:
+            return UsageSummaryAggregates(dimensions=[], daily=[], consecutive_failures=[])
+
+        _, primary_currency, min_started_at, max_started_at, non_agent_failed = summarize_dimension_bounds(dimensions)
+
+        daily: list[UsageDailyRow] = []
+        if (
+            min_started_at is not None
+            and max_started_at is not None
+            and not (since_day is not None and until_day is not None and since_day > until_day)
+        ):
+            approx_first = since_day or min_started_at.astimezone(tz).date()
+            approx_last = until_day or max_started_at.astimezone(tz).date()
+            # DST 午夜回拨至多使单个本地日偏移 ±1 天；超过上限 + 2 天必然超限，跳过日桶查询。
+            if (approx_last - approx_first).days + 1 > MAX_DAILY_BUCKETS + 2:
+                raise UsageWindowTooWideError(f"窗口 {approx_first} ~ {approx_last} 超过 {MAX_DAILY_BUCKETS} 个日桶")
+            daily = await self._fetch_summary_daily(
+                base_clauses,
+                tz=tz,
+                start=min_started_at,
+                end=max_started_at,
+                primary_currency=primary_currency,
+            )
+
+        consecutive_failures: list[UsageConsecutiveFailureRow] = []
+        if flt.agent is not True and non_agent_failed >= MIN_ATTENTION_FAILED:
+            consecutive_failures = await self._fetch_consecutive_failures(base_clauses)
+
+        return UsageSummaryAggregates(
+            dimensions=dimensions,
+            daily=daily,
+            consecutive_failures=consecutive_failures,
+        )
+
+    async def _fetch_summary_dimensions(self, base_clauses: list[ColumnElement[bool]]) -> list[UsageDimensionRow]:
+        is_sub = ApiCall.billing_mode == "subscription"
+        not_sub = or_(ApiCall.billing_mode.is_(None), ~is_sub)
+        unpriced = and_(not_sub, ApiCall.cost_amount.is_(None))
+        metered_positive_cost = case((and_(not_sub, ApiCall.cost_amount > 0), ApiCall.cost_amount), else_=0.0)
+        sub_positive_equiv = case(
+            (and_(is_sub, ApiCall.api_equivalent_cost > 0), ApiCall.api_equivalent_cost), else_=0.0
+        )
+        currency_col = func.coalesce(func.nullif(ApiCall.currency, ""), "USD")
+        is_agent_col = case((ApiCall.purpose == CallPurpose.ASSISTANT_SESSION, 1), else_=0)
+        provider_key_col = case((ApiCall.purpose == CallPurpose.ASSISTANT_SESSION, ""), else_=ApiCall.provider)
+
+        inner = self._scope_query(
+            select(
+                ApiCall.scope_kind.label("scope_kind"),
+                ApiCall.project_name.label("project_name"),
+                is_agent_col.label("is_agent"),
+                provider_key_col.label("provider_key"),
+                ApiCall.model.label("model"),
+                currency_col.label("currency"),
+                ApiCall.status.label("status"),
+                ApiCall.call_type.label("call_type"),
+                ApiCall.started_at.label("started_at"),
+                case((unpriced, 1), else_=0).label("is_unpriced"),
+                case((is_sub, 1), else_=0).label("is_sub"),
+                metered_positive_cost.label("metered_cost"),
+                sub_positive_equiv.label("equivalent_cost"),
+                case((is_sub, func.coalesce(ApiCall.input_tokens, 0)), else_=0).label("sub_input_tokens"),
+                case((is_sub, func.coalesce(ApiCall.output_tokens, 0)), else_=0).label("sub_output_tokens"),
+                case((is_sub, func.coalesce(ApiCall.cache_read_tokens, 0)), else_=0).label("sub_cache_read_tokens"),
+                case(
+                    (
+                        is_sub,
+                        func.coalesce(ApiCall.cache_write_5m_tokens, 0)
+                        + func.coalesce(ApiCall.cache_write_1h_tokens, 0),
+                    ),
+                    else_=0,
+                ).label("sub_cache_write_tokens"),
+            ).where(*base_clauses),
+            ApiCall,
+        ).subquery()
+
+        stmt = select(
+            inner.c.scope_kind,
+            inner.c.project_name,
+            inner.c.is_agent,
+            inner.c.provider_key,
+            inner.c.model,
+            inner.c.currency,
+            func.count().label("row_count"),
+            func.sum(case((inner.c.status == CallStatus.SUCCESS, 1), else_=0)).label("success"),
+            func.sum(case((inner.c.status == CallStatus.FAILED, 1), else_=0)).label("failed"),
+            func.sum(case((inner.c.status == CallStatus.CANCELLED, 1), else_=0)).label("cancelled"),
+            func.sum(inner.c.is_unpriced).label("unpriced"),
+            func.sum(inner.c.is_sub).label("subscription_calls"),
+            func.sum(inner.c.metered_cost).label("metered_cost"),
+            func.sum(inner.c.equivalent_cost).label("equivalent_cost"),
+            func.sum(case((and_(inner.c.is_sub == 1, inner.c.call_type == "text"), 1), else_=0)).label(
+                "sub_text_calls"
+            ),
+            func.sum(case((and_(inner.c.is_sub == 1, inner.c.call_type == "image"), 1), else_=0)).label(
+                "sub_image_calls"
+            ),
+            func.sum(case((and_(inner.c.is_sub == 1, inner.c.call_type == "video"), 1), else_=0)).label(
+                "sub_video_calls"
+            ),
+            func.sum(case((and_(inner.c.is_sub == 1, inner.c.call_type == "audio"), 1), else_=0)).label(
+                "sub_audio_calls"
+            ),
+            func.sum(case((and_(inner.c.is_sub == 1, inner.c.call_type == "decision"), 1), else_=0)).label(
+                "sub_decision_calls"
+            ),
+            func.sum(inner.c.sub_input_tokens).label("sub_input_tokens"),
+            func.sum(inner.c.sub_output_tokens).label("sub_output_tokens"),
+            func.sum(inner.c.sub_cache_read_tokens).label("sub_cache_read_tokens"),
+            func.sum(inner.c.sub_cache_write_tokens).label("sub_cache_write_tokens"),
+            func.min(inner.c.started_at).label("min_started_at"),
+            func.max(inner.c.started_at).label("max_started_at"),
+        ).group_by(
+            inner.c.scope_kind,
+            inner.c.project_name,
+            inner.c.is_agent,
+            inner.c.provider_key,
+            inner.c.model,
+            inner.c.currency,
+        )
+
+        rows = (await self.session.execute(stmt)).all()
+        return [
+            UsageDimensionRow(
+                scope_kind=str(row.scope_kind or "project"),
+                project_name=row.project_name,
+                agent=bool(row.is_agent),
+                provider=str(row.provider_key or ""),
+                model=str(row.model),
+                currency=str(row.currency or "USD"),
+                row_count=int(row.row_count or 0),
+                success=int(row.success or 0),
+                failed=int(row.failed or 0),
+                cancelled=int(row.cancelled or 0),
+                unpriced=int(row.unpriced or 0),
+                subscription_calls=int(row.subscription_calls or 0),
+                metered_cost=float(row.metered_cost or 0.0),
+                equivalent_cost=float(row.equivalent_cost or 0.0),
+                sub_text_calls=int(row.sub_text_calls or 0),
+                sub_image_calls=int(row.sub_image_calls or 0),
+                sub_video_calls=int(row.sub_video_calls or 0),
+                sub_audio_calls=int(row.sub_audio_calls or 0),
+                sub_decision_calls=int(row.sub_decision_calls or 0),
+                sub_input_tokens=int(row.sub_input_tokens or 0),
+                sub_output_tokens=int(row.sub_output_tokens or 0),
+                sub_cache_read_tokens=int(row.sub_cache_read_tokens or 0),
+                sub_cache_write_tokens=int(row.sub_cache_write_tokens or 0),
+                min_started_at=as_utc(row.min_started_at) if row.min_started_at is not None else None,
+                max_started_at=as_utc(row.max_started_at) if row.max_started_at is not None else None,
+            )
+            for row in rows
+        ]
+
+    async def _fetch_summary_daily(
+        self,
+        base_clauses: list[ColumnElement[bool]],
+        *,
+        tz: tzinfo,
+        start: datetime,
+        end: datetime,
+        primary_currency: str | None,
+    ) -> list[UsageDailyRow]:
+        dialect_name = self.session.get_bind().dialect.name
+        local_day_expr = _local_day_sql_expr(dialect_name, tz=tz, start=start, end=end)
+        is_sub = ApiCall.billing_mode == "subscription"
+        not_sub = or_(ApiCall.billing_mode.is_(None), ~is_sub)
+        unpriced = and_(not_sub, ApiCall.cost_amount.is_(None))
+        currency_col = func.coalesce(func.nullif(ApiCall.currency, ""), "USD")
+
+        inner_cols: list[Any] = [
+            local_day_expr.label("local_day"),
+            ApiCall.call_type.label("call_type"),
+            ApiCall.status.label("status"),
+            case((unpriced, 1), else_=0).label("is_unpriced"),
+            case((is_sub, 1), else_=0).label("is_sub"),
+        ]
+        if primary_currency is not None:
+            inner_cols.append(
+                case(
+                    (
+                        and_(not_sub, ApiCall.cost_amount.is_not(None), currency_col == primary_currency),
+                        ApiCall.cost_amount,
+                    ),
+                    else_=None,
+                ).label("priced_cost")
+            )
+
+        inner = self._scope_query(select(*inner_cols).where(*base_clauses), ApiCall).subquery()
+
+        outer_cols: list[Any] = [
+            inner.c.local_day,
+            inner.c.call_type,
+            func.sum(case((inner.c.status == CallStatus.SUCCESS, 1), else_=0)).label("success"),
+            func.sum(case((inner.c.status == CallStatus.FAILED, 1), else_=0)).label("failed"),
+            func.sum(case((inner.c.status == CallStatus.CANCELLED, 1), else_=0)).label("cancelled"),
+            func.sum(inner.c.is_unpriced).label("unpriced"),
+            func.sum(inner.c.is_sub).label("subscription_calls"),
+        ]
+        if primary_currency is not None:
+            outer_cols.append(func.sum(inner.c.priced_cost).label("priced_cost"))
+
+        stmt = select(*outer_cols).group_by(inner.c.local_day, inner.c.call_type)
+
+        rows = (await self.session.execute(stmt)).all()
+        return [
+            UsageDailyRow(
+                day=row.local_day if isinstance(row.local_day, date) else date.fromisoformat(str(row.local_day)),
+                media_type=str(row.call_type),
+                success=int(row.success or 0),
+                failed=int(row.failed or 0),
+                cancelled=int(row.cancelled or 0),
+                unpriced=int(row.unpriced or 0),
+                subscription_calls=int(row.subscription_calls or 0),
+                priced_cost=float(row.priced_cost)
+                if primary_currency is not None and row.priced_cost is not None
+                else None,
+            )
+            for row in rows
+        ]
+
+    async def _fetch_consecutive_failures(
+        self,
+        base_clauses: list[ColumnElement[bool]],
+    ) -> list[UsageConsecutiveFailureRow]:
+        target_clauses: list[ColumnElement[bool]] = [
+            *base_clauses,
+            ApiCall.status != CallStatus.CANCELLED,
+            or_(ApiCall.purpose.is_(None), ApiCall.purpose != CallPurpose.ASSISTANT_SESSION),
+            ApiCall.project_name.is_not(None),
+            ApiCall.project_name != "",
+            ApiCall.segment_id.is_not(None),
+            ApiCall.segment_id != "",
+        ]
+        # 先走 idx_api_calls_status 筛出失败次数 ≥ 2 的候选目标，避免对所有成功分镜做窗口排序。
+        failed_candidates = (
+            self._scope_query(
+                select(ApiCall.project_name, ApiCall.call_type, ApiCall.segment_id)
+                .where(*target_clauses, ApiCall.status == CallStatus.FAILED)
+                .group_by(ApiCall.project_name, ApiCall.call_type, ApiCall.segment_id)
+                .having(func.count() >= MIN_ATTENTION_FAILED),
+                ApiCall,
+            )
+        ).cte("failed_candidates")
+
+        partition = (ApiCall.project_name, ApiCall.call_type, ApiCall.segment_id)
+        order = (ApiCall.started_at.desc(), ApiCall.id.desc())
+        non_failed_after = func.sum(case((ApiCall.status != CallStatus.FAILED, 1), else_=0)).over(
+            partition_by=partition,
+            order_by=order,
+            rows=(None, 0),
+        )
+        rn = func.row_number().over(partition_by=partition, order_by=order)
+
+        ranked = (
+            self._scope_query(
+                select(
+                    ApiCall.project_name.label("project_name"),
+                    ApiCall.call_type.label("call_type"),
+                    ApiCall.segment_id.label("segment_id"),
+                    ApiCall.started_at.label("started_at"),
+                    ApiCall.error_code.label("error_code"),
+                    non_failed_after.label("non_failed_after"),
+                    rn.label("rn"),
+                )
+                .join(
+                    failed_candidates,
+                    and_(
+                        ApiCall.project_name == failed_candidates.c.project_name,
+                        ApiCall.call_type == failed_candidates.c.call_type,
+                        ApiCall.segment_id == failed_candidates.c.segment_id,
+                    ),
+                )
+                .where(*target_clauses),
+                ApiCall,
+            )
+        ).subquery()
+
+        stmt = (
+            select(
+                ranked.c.project_name,
+                ranked.c.call_type,
+                ranked.c.segment_id,
+                func.count().label("streak_count"),
+                func.min(ranked.c.started_at).label("first_failed_at"),
+                func.max(ranked.c.started_at).label("last_failed_at"),
+                func.max(case((ranked.c.rn == 1, ranked.c.error_code), else_=None)).label("last_error_code"),
+            )
+            .where(ranked.c.non_failed_after == 0)
+            .group_by(ranked.c.project_name, ranked.c.call_type, ranked.c.segment_id)
+            .having(func.count() >= MIN_ATTENTION_FAILED)
+        )
+
+        rows = (await self.session.execute(stmt)).all()
+        return [
+            UsageConsecutiveFailureRow(
+                project_name=str(row.project_name),
+                media_type=str(row.call_type),
+                segment_id=str(row.segment_id),
+                count=int(row.streak_count),
+                first_failed_at=as_utc(row.first_failed_at),
+                last_failed_at=as_utc(row.last_failed_at),
+                last_error_code=row.last_error_code,
+            )
+            for row in rows
+        ]
+
     async def fetch_summary_rows(self, *, filters: UsageFilters | None = None) -> list[UsageSummaryRow]:
         """期间内可聚合的调用行（轻投影）；pending 行不参与任何汇总口径。"""
         stmt = select(
@@ -1267,6 +1602,56 @@ class UsageFilters:
     since: datetime | None = None
     until: datetime | None = None
     agent: bool | None = None
+
+
+_UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def _utc_epoch_seconds(value: datetime) -> int:
+    return int((as_utc(value) - _UNIX_EPOCH).total_seconds())
+
+
+def _local_day_sql_expr(
+    dialect_name: str,
+    *,
+    tz: tzinfo,
+    start: datetime,
+    end: datetime,
+) -> ColumnElement[Any]:
+    """构造 SQLite / PostgreSQL 兼容的本地日分组表达式。
+
+    用 :func:`utc_offset_segments` 算出时间窗内 ``tz`` 的精确 UTC 偏移分段，两端方言按同一套
+    跳变点做秒级偏移，保证与 Python ``ZoneInfo`` 在 DST 切换、半小时/45 分钟偏移上完全一致。
+    """
+    transitions, final_offset = utc_offset_segments(tz, start, end)
+    if dialect_name == "sqlite":
+        if not transitions:
+            if final_offset == 0:
+                return func.date(ApiCall.started_at)
+            return func.date(ApiCall.started_at, f"{final_offset:+d} seconds")
+        epoch_col = func.unixepoch(ApiCall.started_at)
+        modifier = case(
+            *[(epoch_col < _utc_epoch_seconds(bound), f"{offset:+d} seconds") for bound, offset in transitions],
+            else_=f"{final_offset:+d} seconds",
+        )
+        return func.date(ApiCall.started_at, modifier)
+
+    if not transitions:
+        shifted: Any = (
+            ApiCall.started_at
+            if final_offset == 0
+            else ApiCall.started_at + literal(timedelta(seconds=final_offset), type_=Interval())
+        )
+    else:
+        offset_interval = case(
+            *[
+                (ApiCall.started_at < bound, literal(timedelta(seconds=offset), type_=Interval()))
+                for bound, offset in transitions
+            ],
+            else_=literal(timedelta(seconds=final_offset), type_=Interval()),
+        )
+        shifted = ApiCall.started_at + offset_interval
+    return cast(func.timezone("UTC", shifted), Date)
 
 
 def _view_clauses(agent: bool | None) -> list[ColumnElement[bool]]:

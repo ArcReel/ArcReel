@@ -6,13 +6,15 @@
 
 from collections import Counter
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
+from sqlalchemy import select
+from sqlalchemy.dialects import postgresql, sqlite
 
 from lib.backends.providers import CallStatus
 from lib.billing.usage_summary import (
@@ -23,6 +25,7 @@ from lib.billing.usage_summary import (
     UsageSummaryRow,
     UsageWindowTooWideError,
     build_summary,
+    utc_offset_segments,
     wilson_lower_bound,
 )
 
@@ -304,3 +307,69 @@ def test_decision_cost_and_subscription_calls():
     assert body["daily"][0]["cost_by_media_type"]["decision"] == 0.25
     assert body["subscription"]["decision_calls"] == 1
     assert body["subscription"]["input_tokens"] == 50
+
+
+class TestUtcOffsetSegmentsAndDialects:
+    @pytest.mark.parametrize(
+        ("tz", "start", "end", "expected_min_transitions"),
+        [
+            (UTC, datetime(2025, 1, 1, tzinfo=UTC), datetime(2027, 1, 1, tzinfo=UTC), 0),
+            (
+                timezone(timedelta(hours=5, minutes=30)),
+                datetime(2025, 1, 1, tzinfo=UTC),
+                datetime(2027, 1, 1, tzinfo=UTC),
+                0,
+            ),
+            (ZoneInfo("Asia/Kolkata"), datetime(2025, 1, 1, tzinfo=UTC), datetime(2027, 1, 1, tzinfo=UTC), 0),
+            (ZoneInfo("Asia/Kathmandu"), datetime(2025, 1, 1, tzinfo=UTC), datetime(2027, 1, 1, tzinfo=UTC), 0),
+            (ZoneInfo("America/New_York"), datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 12, 31, tzinfo=UTC), 2),
+            (ZoneInfo("Australia/Lord_Howe"), datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 12, 31, tzinfo=UTC), 2),
+            (ZoneInfo("Pacific/Chatham"), datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 12, 31, tzinfo=UTC), 2),
+            (ZoneInfo("America/Havana"), datetime(2025, 1, 1, tzinfo=UTC), datetime(2025, 12, 31, tzinfo=UTC), 2),
+            (ZoneInfo("Pacific/Apia"), datetime(2011, 12, 28, tzinfo=UTC), datetime(2012, 1, 3, tzinfo=UTC), 1),
+        ],
+    )
+    def test_segments_match_zoneinfo_around_every_transition(self, tz, start, end, expected_min_transitions):
+        transitions, final_offset = utc_offset_segments(tz, start, end)
+        assert len(transitions) >= expected_min_transitions
+
+        def local_day(ts: datetime):
+            for bound, offset in transitions:
+                if ts < bound:
+                    return (ts + timedelta(seconds=offset)).date()
+            return (ts + timedelta(seconds=final_offset)).date()
+
+        probe_points = [start, end]
+        for bound, _ in transitions:
+            probe_points.extend(
+                bound + delta
+                for delta in (
+                    timedelta(seconds=-1),
+                    timedelta(microseconds=-1),
+                    timedelta(0),
+                    timedelta(microseconds=1),
+                    timedelta(seconds=1),
+                )
+            )
+
+        for ts in probe_points:
+            assert local_day(ts) == ts.astimezone(tz).date()
+
+    @pytest.mark.parametrize(
+        "tz",
+        [UTC, ZoneInfo("Asia/Kolkata"), ZoneInfo("America/New_York")],
+    )
+    def test_local_day_sql_expr_compiles_for_sqlite_and_postgresql(self, tz):
+        from lib.db.repositories.usage_repo import _local_day_sql_expr
+
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        end = datetime(2026, 12, 31, tzinfo=UTC)
+
+        sqlite_expr = _local_day_sql_expr("sqlite", tz=tz, start=start, end=end)
+        sqlite_sql = str(select(sqlite_expr).compile(dialect=sqlite.dialect()))
+        assert "date(" in sqlite_sql.lower()
+
+        pg_expr = _local_day_sql_expr("postgresql", tz=tz, start=start, end=end)
+        pg_sql = str(select(pg_expr).compile(dialect=postgresql.asyncpg.dialect()))
+        assert "timezone(" in pg_sql.lower()
+        assert "as date" in pg_sql.lower()
