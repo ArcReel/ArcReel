@@ -218,19 +218,19 @@ describe("SystemSettingsLayout", () => {
     ["section=storage&focus=deleted-projects", "回收站", "已删除项目"],
     ["section=storage", "媒体存储", "媒体存储"],
     ["section=media-storage", "媒体存储", "媒体存储"],
-  ])("存储链接 %s 只展示对应分区", (search, tab, title) => {
+  ])("存储链接 %s 只展示对应分区", async (search, tab, title) => {
     renderPage("/app/settings", search);
     expect(screen.getByRole("link", { name: "存储与回收站" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("link", { name: tab })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("link", { name: tab })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("heading", { name: title })).toBeVisible();
     expect(screen.getAllByRole("heading", { name: /^(媒体存储|已删除项目|诊断包)$/ })).toHaveLength(1);
   });
 
   it.each(["section=diagnostics", "tab=diagnostics", "section=storage&focus=diagnostics", "section=about"])(
-    "诊断链接 %s 在关于页提供导出", (search) => {
+    "诊断链接 %s 在关于页提供导出", async (search) => {
       renderPage("/app/settings", search);
       expect(screen.getByRole("link", { name: "关于" })).toHaveAttribute("aria-current", "page");
-      expect(screen.getByRole("heading", { name: "诊断包" })).toBeVisible();
+      expect(await screen.findByRole("heading", { name: "诊断包" })).toBeVisible();
     },
   );
 
@@ -239,8 +239,8 @@ describe("SystemSettingsLayout", () => {
     vi.spyOn(API, "listProjects").mockResolvedValue({ projects: [] });
     vi.spyOn(API, "listMcpServers").mockResolvedValue({ servers: [], effective: [] });
     renderPage("/app/settings", "section=agent-tools-memory");
-    expect(screen.getByRole("link", { name: "MCP 服务" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("combobox", { name: "服务生效范围" })).toHaveTextContent("整个实例（所有项目）");
+    expect(await screen.findByRole("link", { name: "MCP 服务" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("combobox", { name: "服务生效范围" })).toHaveTextContent("整个实例（所有项目）");
     expect(await screen.findByText("暂未登记第三方 MCP 服务。")).toBeVisible();
     const memory = screen.getByRole("link", { name: "记忆" });
     await user.click(memory);
@@ -251,8 +251,8 @@ describe("SystemSettingsLayout", () => {
   it("通过旧的令牌地址同时访问自动配置提示词与令牌管理", async () => {
     vi.spyOn(API, "listApiKeys").mockResolvedValue([]);
     renderPage("/app/settings", "section=access-tokens");
-    expect(screen.getByRole("link", { name: "外部接入" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByText(/agent-installation-guide.md/)).toBeVisible();
+    expect(await screen.findByRole("link", { name: "外部接入" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByText(/agent-installation-guide.md/)).toBeVisible();
     expect(document.activeElement).toContainElement(screen.getByRole("heading", { name: "访问令牌", level: 3 }));
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "手动配置" }));
@@ -268,7 +268,7 @@ describe("SystemSettingsLayout", () => {
     }]);
     const user = userEvent.setup();
     renderPage("/app/settings", "section=external-agent");
-    await user.click(screen.getByRole("button", { name: "手动配置" }));
+    await user.click(await screen.findByRole("button", { name: "手动配置" }));
     expect(await screen.findByText("已有 1 个有效令牌")).toBeVisible();
     const url = `${window.location.origin}/mcp`;
     expect(screen.getByText(url)).toBeVisible();

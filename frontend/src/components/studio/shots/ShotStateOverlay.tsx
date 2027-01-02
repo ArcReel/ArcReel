@@ -10,7 +10,7 @@ import { taskPercent, useShotAgent } from "./ShotFilmstripDock";
 import type { ShotFacts } from "./episode-shots";
 import { ShotPresence } from "./ShotPresence";
 import { UpgradeRetryButton } from "./DraftUpgradeControls";
-import { GenerateButton } from "./ShotInspector";
+import { GenerateButton } from "./ShotGenerateButton";
 
 export function ShotStateOverlay({ shot, video, disabled, comparingMedia }: {
   shot: ShotFacts; video: boolean; disabled: boolean; comparingMedia?: boolean;

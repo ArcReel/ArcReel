@@ -183,7 +183,7 @@ it.each([false, true])("关闭 Agent 后焦点回原会话，已折叠时回组�
   const row = screen.getByRole("button", { name: "拟稿 · 空闲" });
   fireEvent.click(row);
   if (collapsed) fireEvent.click(group);
-  const close = screen.getByRole("button", { name: "关闭 Agent 面板" });
+  const close = await screen.findByRole("button", { name: "关闭 Agent 面板" });
   close.focus();
   fireEvent.click(close);
   expect(collapsed ? group : row).toHaveFocus();

@@ -29,13 +29,23 @@ import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { SettingsNextStep } from "@/onboarding/SettingsNextStep";
 import { FileRowsSkeleton } from "../shared/StudioSkeleton";
 import { useRevealSettingsLink } from "./useRevealSettingsLink";
-import { AboutSettingsView } from "./AboutSettingsView";
-import { AgentSettingsView } from "./AgentSettingsView";
-import { GeneralSettingsView, StorageSettingsView } from "./GeneralSettingsView";
-import { MarketSection } from "./market/MarketSection";
-import { ProvidersSettingsView } from "./ProvidersSettingsView";
+import { GeneralSettingsView } from "./GeneralSettingsView";
 
+const StorageSettingsView = lazyNamed(() => import("./StorageSettingsView"), "StorageSettingsView");
+const ProvidersSettingsView = lazyNamed(() => import("./ProvidersSettingsView"), "ProvidersSettingsView");
+const AgentSettingsView = lazyNamed(() => import("./AgentSettingsView"), "AgentSettingsView");
+const MarketSection = lazyNamed(() => import("./market/MarketSection"), "MarketSection");
 const UsageSettingsView = lazyNamed(() => import("./UsageSettingsView"), "UsageSettingsView");
+const AboutSettingsView = lazyNamed(() => import("./AboutSettingsView"), "AboutSettingsView");
+
+const PRELOADERS: Partial<Record<SettingsPage, () => void>> = {
+  storage: StorageSettingsView.preload,
+  providers: ProvidersSettingsView.preload,
+  agent: AgentSettingsView.preload,
+  market: MarketSection.preload,
+  usage: UsageSettingsView.preload,
+  about: AboutSettingsView.preload,
+};
 
 interface PageDef {
   labelKey: string;
@@ -112,8 +122,8 @@ export function SystemSettingsLayout() {
                 <Link
                   ref={active ? reveal : undefined}
                   href={settingsSectionPath(def.section)}
-                  onPointerEnter={id === "usage" ? UsageSettingsView.preload : undefined}
-                  onFocus={id === "usage" ? UsageSettingsView.preload : undefined}
+                  onPointerEnter={PRELOADERS[id]}
+                  onFocus={PRELOADERS[id]}
                   onClick={active ? (event) => event.preventDefault() : undefined}
                   replace
                   aria-current={active ? "page" : undefined}
@@ -165,13 +175,31 @@ function SettingsPageContent({ page, section }: { page: SettingsPage; section: S
         </SettingsBody>
       );
     case "storage":
-      return <StorageSettingsView section={section} />;
+      return (
+        <LazyBoundary variant="pane" fallback={<SettingsBody tier="constrained"><FileRowsSkeleton /></SettingsBody>}>
+          <StorageSettingsView section={section} />
+        </LazyBoundary>
+      );
     case "providers":
-      return <ProvidersSettingsView section={section} />;
+      return (
+        <LazyBoundary variant="pane" fallback={<SettingsBody tier="constrained"><FileRowsSkeleton /></SettingsBody>}>
+          <ProvidersSettingsView section={section} />
+        </LazyBoundary>
+      );
     case "agent":
-      return <AgentSettingsView section={section} />;
+      return (
+        <LazyBoundary variant="pane" fallback={<SettingsBody tier="constrained"><FileRowsSkeleton /></SettingsBody>}>
+          <AgentSettingsView section={section} />
+        </LazyBoundary>
+      );
     case "market":
-      return <SettingsBody tier="full"><MarketSection /></SettingsBody>;
+      return (
+        <SettingsBody tier="full">
+          <LazyBoundary variant="pane" fallback={<FileRowsSkeleton />}>
+            <MarketSection />
+          </LazyBoundary>
+        </SettingsBody>
+      );
     case "usage":
       return (
         <SettingsBody tier="full">
@@ -183,7 +211,9 @@ function SettingsPageContent({ page, section }: { page: SettingsPage; section: S
     case "about":
       return (
         <SettingsBody tier="constrained">
-          <AboutSettingsView />
+          <LazyBoundary variant="pane" fallback={<FileRowsSkeleton />}>
+            <AboutSettingsView />
+          </LazyBoundary>
         </SettingsBody>
       );
   }

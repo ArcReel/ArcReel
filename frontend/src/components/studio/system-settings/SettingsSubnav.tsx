@@ -28,11 +28,13 @@ export function SubnavPage({
   label,
   items,
   active,
+  onPrefetch,
   children,
 }: {
   label: string;
   items: SubnavItem[];
   active: SettingsSection;
+  onPrefetch?: (section: SettingsSection) => void;
   children: React.ReactNode;
 }) {
   const { t } = useTranslation("dashboard");
@@ -59,6 +61,8 @@ export function SubnavPage({
                 <Link
                   ref={selected ? reveal : undefined}
                   href={settingsSectionPath(item.section)}
+                  onPointerEnter={onPrefetch ? () => onPrefetch(item.section) : undefined}
+                  onFocus={onPrefetch ? () => onPrefetch(item.section) : undefined}
                   onClick={selected ? (event) => event.preventDefault() : undefined}
                   replace
                   aria-current={selected ? "page" : undefined}

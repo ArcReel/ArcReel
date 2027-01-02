@@ -24,8 +24,11 @@ import { errMsg, isAbortError } from "@/utils/async";
 import { getProjectDisplayName } from "@/utils/projects/project-display";
 import { GlobalBodySkeleton } from "./shared/StudioSkeleton";
 import { markSampleTourPending } from "@/onboarding/fresh-project";
-import { NewProjectDialog } from "./lobby/NewProjectDialog";
+import { LazyBoundary } from "@/components/shared/LazyBoundary";
+import { lazyNamed } from "@/utils/lazy-component";
 import { studioProjectPath } from "./studio-location";
+
+const NewProjectDialog = lazyNamed(() => import("./lobby/NewProjectDialog"), "NewProjectDialog");
 
 type ListState = { projects: ProjectSummary[] } | { error: string } | null;
 
@@ -160,7 +163,9 @@ export function StudioLobby() {
             {openingSample ? <Loader2 aria-hidden data-icon="inline-start" className="animate-spin" /> : <Film aria-hidden data-icon="inline-start" />}
             {t("onboarding:sample_open")}
           </Button>
-          <Button data-onboarding="new-project" variant={needsSetup ? "outline" : "default"} onClick={() => setCreating(true)}>
+          <Button data-onboarding="new-project" variant={needsSetup ? "outline" : "default"}
+            onPointerEnter={NewProjectDialog.preload} onFocus={NewProjectDialog.preload}
+            onClick={() => setCreating(true)}>
             <Plus aria-hidden data-icon="inline-start" />
             {t("lobby_new_project")}
           </Button>
@@ -221,7 +226,9 @@ export function StudioLobby() {
                     <kbd aria-hidden>⌘K</kbd>
                   </InputGroupAddon>
                 </InputGroup>
-                <Button data-onboarding="new-project" onClick={() => setCreating(true)}>
+                <Button data-onboarding="new-project"
+                  onPointerEnter={NewProjectDialog.preload} onFocus={NewProjectDialog.preload}
+                  onClick={() => setCreating(true)}>
                   <Plus aria-hidden data-icon="inline-start" />
                   {t("lobby_new_project")}
                 </Button>
@@ -252,11 +259,13 @@ export function StudioLobby() {
         </div>
       </main>
       {creating && (
-        <NewProjectDialog
-          onClose={() => setCreating(false)}
-          onImportBackup={projectImport.openPicker}
-          importing={projectImport.importing}
-        />
+        <LazyBoundary variant="none">
+          <NewProjectDialog
+            onClose={() => setCreating(false)}
+            onImportBackup={projectImport.openPicker}
+            importing={projectImport.importing}
+          />
+        </LazyBoundary>
       )}
       {projectImport.element}
       {cardActions.element}

@@ -12,17 +12,20 @@ import { useStudio, useStudioProject } from "./studio-context";
 import { STUDIO_STAGES } from "./studio-location";
 import { useStudioScrollMemory, useStudioStore } from "./studio-store";
 
-function PendingRow({ item, close }: { item: PendingItem; close?: () => void }) {
+function PendingRow({ item, close, onPrefetch }: { item: PendingItem; close?: () => void; onPrefetch?: (stage: PendingItem["stage"]) => void }) {
   const { t } = useTranslation("dashboard");
   const { openFocus } = useStudio();
   const { target } = item;
   const episodes = useStudioProject()?.episodes ?? [];
   const subject = target.kind === "asset" ? target.asset_id
     : "episode_id" in target ? t("studio_episode_number", { episode: episodePosition(episodes, target.episode_id) ?? target.episode_id }) : "";
+  const preloadTarget = onPrefetch ? () => onPrefetch(item.stage) : undefined;
   return (
     <button
       type="button"
       className="flex w-full items-center justify-between gap-3 rounded-lg p-2 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+      onPointerEnter={preloadTarget}
+      onFocus={preloadTarget}
       onClick={() => {
         close?.();
         openFocus(target, item.stage === "assets" ? undefined : item.stage);
@@ -98,7 +101,7 @@ export function StudioPendingProvider({ children }: { children: ReactNode }) {
   return <PendingContext.Provider value={{ items, retry: () => retry(attempt + 1) }}>{children}</PendingContext.Provider>;
 }
 
-function PendingList(props: { close: () => void } | { scriptOnly: boolean; fallback?: ReactNode }) {
+function PendingList(props: { close: () => void; onPrefetch?: (stage: PendingItem["stage"]) => void } | { scriptOnly: boolean; fallback?: ReactNode }) {
   const { t } = useTranslation("dashboard");
   const { items, retry } = useContext(PendingContext);
 
@@ -111,14 +114,14 @@ function PendingList(props: { close: () => void } | { scriptOnly: boolean; fallb
     />
   );
   if ("scriptOnly" in props) return <CanvasItems items={items} {...props} />;
-  const { close } = props;
+  const { close, onPrefetch } = props;
   if (!items.length) return <p className="text-muted-foreground">{t("pending_empty")}</p>;
   return (["assets", ...STUDIO_STAGES] as const).map((stage) => {
     const group = items.filter((item) => item.stage === stage);
     return group.length ? (
       <section key={stage}>
         <h3 className="mb-1 rounded-lg bg-(--sg-idle-soft) px-2 py-1 text-xs font-semibold text-muted-foreground">{t(`studio_stage_${stage}`)} · {group.length}</h3>
-        {group.map((item) => <PendingRow key={rowKey(item)} item={item} close={close} />)}
+        {group.map((item) => <PendingRow key={rowKey(item)} item={item} close={close} onPrefetch={onPrefetch} />)}
       </section>
     ) : null;
   });
@@ -129,7 +132,7 @@ export function StudioFailureCanvas({ scriptOnly = false, fallback }: { scriptOn
   return <PendingList key={JSON.stringify([location.project, location.episode])} scriptOnly={scriptOnly} fallback={fallback} />;
 }
 
-export function StudioNextStep() {
+export function StudioNextStep({ onPrefetch }: { onPrefetch?: (stage: PendingItem["stage"]) => void }) {
   const { t } = useTranslation("dashboard");
   const [open, setOpen] = useState(false);
   const { location } = useStudio();
@@ -166,7 +169,7 @@ export function StudioNextStep() {
       <PopoverContent align="end" className="glass-surface max-h-[min(70vh,var(--available-height))] w-96 max-w-[90vw] overflow-hidden rounded-2xl p-3">
         <PopoverTitle className="mx-2 text-base font-semibold">{t("pending_title")}</PopoverTitle>
         <div className="relative min-h-0 space-y-2 overflow-y-auto">
-          <PendingList close={() => setOpen(false)} />
+          <PendingList close={() => setOpen(false)} onPrefetch={onPrefetch} />
         </div>
         {next && <p className="border-t px-2 pt-2 text-xs text-muted-foreground">{t("studio_pending_cost")}</p>}
       </PopoverContent>

@@ -92,7 +92,7 @@ describe("返回原处恢复滚动位置", () => {
   });
 });
 
-function renderWorkbench(path: string) {
+async function renderWorkbench(path: string) {
   useProjectsStore.getState().setCurrentProject(PROJECT, {
     title: "故事", content_mode: "narration", style: "",
     characters: { 爱丽丝: { description: "女孩" } },
@@ -108,6 +108,12 @@ function renderWorkbench(path: string) {
       <StudioWorkbench />
     </Router>,
   );
+  if (path.includes("/shots") && path.includes("episodes/1/")) {
+    await screen.findByTestId("shot-strip", {}, { timeout: 4000 });
+  }
+  if (path.includes("session=")) {
+    await screen.findByTestId("studio-agent", {}, { timeout: 4000 });
+  }
   return router;
 }
 
@@ -142,7 +148,7 @@ describe("工作台定位", () => {
   });
 
   it("查看筛选外的镜头再返回，恢复原筛选；已删除的镜头不改变位置", async () => {
-    const router = renderWorkbench("episodes/1/shots?shot=E1S3");
+    const router = await renderWorkbench("episodes/1/shots?shot=E1S3");
     fireEvent.click(shotStrip().getByRole("button", { name: "筛选" }));
     fireEvent.change(screen.getByTestId("shot-filter-query"), { target: { value: "E1S3" } });
     fireEvent.keyDown(screen.getByTestId("shot-filter-query"), { key: "Escape" });
@@ -159,7 +165,7 @@ describe("工作台定位", () => {
 
   it("普通选中和收到通知不滚动，显式查看已选镜头仍滚到该卡片且不重复入栈", async () => {
     const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
-    const router = renderWorkbench("episodes/1/shots");
+    const router = await renderWorkbench("episodes/1/shots");
     const shot = shotStrip().getByRole("button", { name: /^E1S3/ });
     fireEvent.click(shot);
     const historyLength = router.history.length;
@@ -173,7 +179,7 @@ describe("工作台定位", () => {
 
   it("跨集查看参考生视频镜头，等脚本就绪后按稳定 ID 滚动一次，刷新不再滚动", async () => {
     const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
-    renderWorkbench("episodes/2/shots");
+    await renderWorkbench("episodes/2/shots");
     act(() => useProjectsStore.setState({ currentScripts: {} }));
     const currentScripts = {
       "E1.json": { episode: 1, video_units: [{ unit_id: "E1U2" }, { unit_id: "E1U9" }] } as unknown as EpisodeScript,
@@ -193,7 +199,7 @@ describe("工作台定位", () => {
 
   it("加载中切走后再回到同一镜头地址，不补做已取消的定位", async () => {
     const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
-    const router = renderWorkbench("episodes/2/shots");
+    const router = await renderWorkbench("episodes/2/shots");
     const { currentScripts } = useProjectsStore.getState();
     act(() => useProjectsStore.setState({ currentScripts: {} }));
     const action = await openShotNotification("E1S3");
@@ -208,7 +214,7 @@ describe("工作台定位", () => {
 
   it("返回点与当前地址相同时，返回也取消待定位的镜头并只恢复胶片条位置", async () => {
     const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
-    const router = renderWorkbench("episodes/1/shots?shot=E1S3");
+    const router = await renderWorkbench("episodes/1/shots?shot=E1S3");
     screen.getByTestId("shot-strip-scroll").scrollLeft = 320;
     act(() => useStudioStore.getState().pushReturnPoint(router.history[0]));
     const { currentScripts } = useProjectsStore.getState();
@@ -223,7 +229,7 @@ describe("工作台定位", () => {
 
   it("返回时脚本尚未加载，新通知的镜头定位优先于原胶片条滚动位置", async () => {
     const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
-    const router = renderWorkbench("episodes/1/shots");
+    const router = await renderWorkbench("episodes/1/shots");
     screen.getByTestId("shot-strip-scroll").scrollLeft = 320;
     act(() => useStudioStore.getState().pushReturnPoint(router.history[0]));
     const { currentScripts } = useProjectsStore.getState();
@@ -238,7 +244,7 @@ describe("工作台定位", () => {
 
   it("点击通知跨集定位，返回后等原集脚本就绪再恢复选中镜头和滚动", async () => {
     const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
-    const router = renderWorkbench("episodes/1/shots");
+    const router = await renderWorkbench("episodes/1/shots");
     fireEvent.click(shotStrip().getByRole("button", { name: /^E1S3/ }));
     const list = screen.getByTestId("shot-strip-scroll");
     list.scrollLeft = 320;
@@ -264,7 +270,7 @@ describe("工作台定位", () => {
   });
 
   it("旧分集资产地址重定向到项目资产后选中角色，检查器保留造型规范键", async () => {
-    const router = renderWorkbench("episodes/1/assets?asset=" + encodeURIComponent("character:爱丽丝/礼服%20蓝"));
+    const router = await renderWorkbench("episodes/1/assets?asset=" + encodeURIComponent("character:爱丽丝/礼服%20蓝"));
     expect(router.history.at(-1)).toContain("/assets?");
     expect(await screen.findByRole("button", { name: "爱丽丝", pressed: true })).toBeInTheDocument();
     expect(screen.getByTestId("studio-inspector")).toHaveTextContent("爱丽丝/礼服%20蓝");
@@ -272,8 +278,8 @@ describe("工作台定位", () => {
     expect(router.history.at(-1)).toContain("/episodes/1/script");
   });
 
-  it("其他集的失败不替换本集的加载状态", () => {
-    renderWorkbench("episodes/1/shots");
+  it("其他集的失败不替换本集的加载状态", async () => {
+    await renderWorkbench("episodes/1/shots");
     act(() => useProjectsStore.setState((state) => ({
       currentScripts: {},
       activeEpisodeScript: {
@@ -284,8 +290,8 @@ describe("工作台定位", () => {
     expect(screen.queryByRole("button", { name: "重试" })).not.toBeInTheDocument();
   });
 
-  it("从分镜切到尚未写稿的集，结束加载并提示本集没有脚本", () => {
-    renderWorkbench("episodes/1/shots");
+  it("从分镜切到尚未写稿的集，结束加载并提示本集没有脚本", async () => {
+    await renderWorkbench("episodes/1/shots");
     fireEvent.click(within(screen.getByTestId("studio-episode-list")).getByRole("button", { name: /^第 2 集/ }));
     expect(screen.getByTestId("studio-stage")).toHaveTextContent("本集还没有脚本");
   });
@@ -299,8 +305,8 @@ describe("工作台抽屉", () => {
     vi.restoreAllMocks();
   });
 
-  it.each(["关闭检查器", /工作区通知/])("焦点在 %s 时，Escape 关闭检查器并保留会话和审批", (name) => {
-    const router = renderWorkbench("episodes/1/shots?session=s1&approval=a1");
+  it.each(["关闭检查器", /工作区通知/])("焦点在 %s 时，Escape 关闭检查器并保留会话和审批", async (name) => {
+    const router = await renderWorkbench("episodes/1/shots?session=s1&approval=a1");
     fireEvent.click(topBar().getByRole("button", { name: "打开检查器" }));
     const target = screen.getByRole("button", { name });
     target.focus();
@@ -314,7 +320,7 @@ describe("工作台抽屉", () => {
     ["delegate_task", { title: "检查光线", task: "检查视频" }, "检查光线"],
     ["mcp__arcreel__delegate_task", { task: "检查视频" }, "检查视频"],
   ] as const)("在 %s 收到子消息前进入详情并取消任务", async (name, input, label) => {
-    renderWorkbench("episodes/2/shots?session=s1");
+    await renderWorkbench("episodes/2/shots?session=s1");
     const store = useAssistantStore.getState();
     act(() => {
       store.setCurrentSessionId("s1");
@@ -354,8 +360,8 @@ describe("工作台抽屉", () => {
     expect(agentPanel().getByRole("button", { name: new RegExp(label) })).toHaveTextContent("已停止");
   });
 
-  it("Escape 从子 Agent 返回父会话，保留抽屉和草稿", () => {
-    renderWorkbench("episodes/2/shots?session=new");
+  it("Escape 从子 Agent 返回父会话，保留抽屉和草稿", async () => {
+    await renderWorkbench("episodes/2/shots?session=new");
     const input = () => agentPanel().getByRole("combobox", { name: "Agent 输入" });
     fireEvent.change(input(), { target: { value: "留在这里" } });
     act(() => useAssistantStore.setState({ turns: [{ type: "assistant", content: [
@@ -369,8 +375,8 @@ describe("工作台抽屉", () => {
     expect(input()).toHaveValue("留在这里");
   });
 
-  it("查看子会话期间收到审批，点击标题栏的等你确认返回主会话处理", () => {
-    renderWorkbench("episodes/2/shots?session=s1");
+  it("查看子会话期间收到审批，点击标题栏的等你确认返回主会话处理", async () => {
+    await renderWorkbench("episodes/2/shots?session=s1");
     act(() => useAssistantStore.setState({ turns: [{ type: "assistant", content: [
       { type: "tool_use", id: "child", name: "Agent", input: { description: "检查光线" }, result: "光线一致" },
     ] }] }));
@@ -388,8 +394,8 @@ describe("工作台抽屉", () => {
     expect(screen.getByRole("region", { name: "待审批操作" })).toBeVisible();
   });
 
-  it("焦点在 Agent 内时，Escape 只关闭 Agent 并清除会话和审批", () => {
-    const router = renderWorkbench("episodes/1/shots?session=s1&approval=a1");
+  it("焦点在 Agent 内时，Escape 只关闭 Agent 并清除会话和审批", async () => {
+    const router = await renderWorkbench("episodes/1/shots?session=s1&approval=a1");
     fireEvent.click(topBar().getByRole("button", { name: "打开检查器" }));
     const target = screen.getByRole("button", { name: "关闭 Agent 面板" });
     target.focus();
@@ -399,8 +405,8 @@ describe("工作台抽屉", () => {
     expect(router.history.at(-1)).toMatch(/\/shots\?shot=E1S1$/);
   });
 
-  it("焦点在抽屉外时先关闭后打开的 Agent，下一次 Escape 再关闭检查器", () => {
-    const router = renderWorkbench("episodes/1/shots");
+  it("焦点在抽屉外时先关闭后打开的 Agent，下一次 Escape 再关闭检查器", async () => {
+    const router = await renderWorkbench("episodes/1/shots");
     fireEvent.click(topBar().getByRole("button", { name: "打开检查器" }));
     act(() => router.navigate(`/app/studio/${PROJECT}/episodes/1/shots?session=s1`));
     fireEvent.keyDown(window, { key: "Escape" });
@@ -411,7 +417,7 @@ describe("工作台抽屉", () => {
   });
 
   it("通知浮层消费 Escape 时不关闭抽屉", async () => {
-    renderWorkbench("episodes/1/shots?session=s1");
+    await renderWorkbench("episodes/1/shots?session=s1");
     fireEvent.click(topBar().getByRole("button", { name: "打开检查器" }));
     const target = await openShotNotification("E1S3");
     target.focus();

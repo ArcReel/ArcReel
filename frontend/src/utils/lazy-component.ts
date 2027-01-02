@@ -95,12 +95,3 @@ export function lazyNamed<K extends string, P extends object>(
     },
   }) as LazyExoticComponent<ComponentType<P>> & { preload: () => void };
 }
-
-export function preloadOnIdle(preload: () => void) {
-  if (typeof window.requestIdleCallback === "function") {
-    const id = window.requestIdleCallback(preload);
-    return () => window.cancelIdleCallback(id);
-  }
-  const id = window.setTimeout(preload, 150);
-  return () => window.clearTimeout(id);
-}

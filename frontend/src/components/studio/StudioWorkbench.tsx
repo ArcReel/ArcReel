@@ -1,10 +1,10 @@
 import { useWindowChrome } from "@/desktop/host";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Redirect, useLocation, useRouter } from "wouter";
 import { useHistoryState } from "wouter/use-browser-location";
 import { useConfirmLeave } from "@/components/shared/edit-unit/LeaveGuard";
 import { useTaskFailureNotifications } from "@/hooks/useTaskFailureNotifications";
-import { NotFoundPage } from "@/components/studio/auth/NotFoundPage";
+import { NotFoundPage } from "@/not-found-chunk";
 import { useProjectEventsSSE } from "@/hooks/useProjectEventsSSE";
 import { useTaskRefresh } from "@/hooks/useTaskRefresh";
 import { useWorkspaceProjection } from "@/hooks/useWorkspaceProjection";
@@ -19,7 +19,7 @@ import { BrandOrb } from "@/components/ui/orb";
 import { cancelAgentMorph, transitionAgentPanel } from "./agent/panel-morph";
 import { useAgentPanelShortcut } from "./agent/useAgentPanelShortcut";
 import { NEW_SESSION, useStudioSessionRoute } from "./agent/useStudioSessionRoute";
-import { StudioAgentPanel } from "./StudioAgentPanel";
+import { StudioAgentPanel } from "./studio-stage-chunks";
 import { StudioAgentContext, StudioContext, type StudioContextValue } from "./studio-context";
 import { buildStudioPath, parseStudioLocation, resolveStudioFocus, switchEpisode, type StudioLocation } from "./studio-location";
 import { useStudioChanges } from "./useStudioChanges";
@@ -265,7 +265,26 @@ function StudioProject({
     "--studio-cols": [...outer, "minmax(0,1fr)"].join(" "),
   } as CSSProperties;
 
+  const agentOpen = location.session !== null;
+  const [mobileAgentMounted, setMobileAgentMounted] = useState(agentOpen);
+  if (mobile && agentOpen && !mobileAgentMounted) setMobileAgentMounted(true);
+
   if (missing) return <NotFoundPage />;
+  const agentFallback = (drawer = false) => (
+    <aside
+      aria-busy="true"
+      className={
+        drawer
+          ? `surface-island absolute left-(--studio-drawer-left) z-sticky w-(--studio-drawer-w) ${chrome ? "top-[50px] bottom-(--studio-gap)" : "inset-y-(--studio-gap)"}`
+          : "surface-island min-h-0 min-w-0"
+      }
+      style={
+        drawer
+          ? ({ "--studio-drawer-left": `${layout.sidebarPx + 2 * layout.gap}px`, "--studio-drawer-w": `${layout.agentDrawerPx}px` } as CSSProperties)
+          : undefined
+      }
+    />
+  );
   return (
     <StudioContext.Provider value={value}>
       <StudioAgentContext.Provider value={agent}>
@@ -292,15 +311,19 @@ function StudioProject({
           <StudioWorkArea key="workarea" />
           <MobileStudioDock />
           <StudioSidebar />
-          <StudioAgentPanel drawer />
+          {mobileAgentMounted ? <Suspense fallback={null}><StudioAgentPanel drawer /></Suspense> : null}
         </> : <>
           {chrome && <StudioTopBar />}
           <StudioSidebar />
           <div hidden data-agent-echo><BrandOrb size="sm" /></div>
-          {layout.agent === "pref" || layout.agent === "min" ? <StudioAgentPanel /> : null}
+          {layout.agent === "pref" || layout.agent === "min" ? (
+            <Suspense fallback={agentFallback(false)}><StudioAgentPanel /></Suspense>
+          ) : null}
           {layout.agentPx > 0 && <ColumnResize column="agent" />}
           <StudioWorkArea key="workarea" />
-          {layout.agent === "drawer" ? <StudioAgentPanel drawer /> : null}
+          {layout.agent === "drawer" ? (
+            <Suspense fallback={agentFallback(true)}><StudioAgentPanel drawer /></Suspense>
+          ) : null}
         </>}
       </div>
       </StudioPendingProvider>

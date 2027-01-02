@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { AppRoutes } from "./router";
+import { AppRoutes, preloadInitialRoute } from "./router";
 import { useAuthStore } from "@/stores/auth-store";
 import { i18nReady } from "@/i18n";
 import { BRAND, BRAND_DOCUMENT_TITLE } from "@/branding";
@@ -22,6 +22,7 @@ if (metaDescription) {
 initTheme();
 
 useAuthStore.getState().initialize();
+preloadInitialRoute(window.location.pathname, window.location.search);
 
 const root = document.getElementById("app-root");
 if (root) {

@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { readFrontmatterIcon, resolveSkillIcon, writeFrontmatterIcon } from "./skill-icons";
+import { readFrontmatterIcon, writeFrontmatterIcon } from "./skill-frontmatter";
+import { resolveSkillIcon } from "./skill-icons";
 
 it("edits metadata without touching comments, examples, line endings or the body", () => {
   const text = "\uFEFF---\r\nname: demo\r\ndescription: |\r\n  icon: code\r\nmetadata:\r\n  icon: ' MIC ' # keep\r\n---\r\nicon: scissors";

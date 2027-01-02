@@ -5,6 +5,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { ArtifactCount, EpisodeMeta } from "@/types/project";
 import { useStudio, useStudioProject } from "./studio-context";
 import { STUDIO_STAGES, switchStage } from "./studio-location";
+import { warmStudioStage } from "./studio-stage-chunks";
 
 export function StudioStageNavigation() {
   const { t } = useTranslation("dashboard");
@@ -16,6 +17,7 @@ export function StudioStageNavigation() {
       <SegmentedControl navigation label={t("studio_stages")} value={location.stage}
         className={mobile ? "flex w-full [&>button]:h-10 [&>button]:min-w-0 [&>button]:flex-1 [&>button]:gap-1 [&>button]:px-1 [&_.sg-seg-label]:truncate" : undefined}
         onChange={(stage) => go(switchStage(location, stage))}
+        onPrefetch={warmStudioStage}
         options={STUDIO_STAGES.map((stage, index) => {
           const current = stage === location.stage;
           const done = stageComplete(stage, episode);

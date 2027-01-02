@@ -2,20 +2,27 @@ import { DesktopWindowBridge } from "@/desktop/DesktopWindowBridge";
 import { useEffect } from "react";
 import { Route, Switch, Redirect, useLocation } from "wouter";
 import { parseAppLink } from "@/utils/app-link";
-import { LoginPage } from "@/components/studio/auth/LoginPage";
-import { NotFoundPage } from "@/components/studio/auth/NotFoundPage";
 import { parseStudioLocation } from "@/components/studio/studio-location";
-import { GlobalShell } from "@/components/studio/shared/GlobalShell";
 import { StudioLobbySkeleton, StudioWorkbenchSkeleton } from "@/components/studio/shared/StudioSkeleton";
 import { StudioToastOverlay } from "@/components/studio/shared/StudioToastOverlay";
 import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { LoadingState } from "@/components/shared/LoadingState";
 import { LeaveGuardProvider } from "@/components/shared/edit-unit/LeaveGuard";
 import { useTrackReturnTo } from "@/components/studio/shared/return-to";
+import { onboardingSurface } from "@/onboarding/milestones";
 import { useAuthStore } from "@/stores/auth-store";
 import { useConfigStatusStore } from "@/stores/config-status-store";
+import { useOnboardingStore } from "@/stores/onboarding-store";
 import { useStudioGlassScope } from "@/studio-glass";
-import { LibraryPage, StudioLobby, StudioWorkbench, SystemSettingsLayout } from "@/route-chunks";
+import {
+  LibraryPage,
+  LoginPage,
+  StudioLobby,
+  SystemSettingsLayout,
+} from "@/route-chunks";
+import { NotFoundPage } from "@/not-found-chunk";
+import { StudioWorkbench } from "@/workbench-chunk";
+import { warmAgentPanel, warmStudioStage, warmStudioView } from "@/components/studio/studio-stage-chunks";
 import { lazyNamed } from "@/utils/lazy-component";
 import {
   ROUTE_APP,
@@ -25,7 +32,66 @@ import {
   ROUTE_APP_STUDIO,
 } from "@/app-routes";
 
+const GlobalShell = lazyNamed(() => import("@/components/studio/shared/GlobalShell"), "GlobalShell");
 const OnboardingTour = lazyNamed(() => import("@/onboarding/OnboardingTour"), "OnboardingTour");
+
+/** 在 i18n 和鉴权初始化期间并行预取当前路由分块，避免首屏串行瀑布。 */
+export function preloadInitialRoute(pathname: string, search: string) {
+  const clean = pathname.replace(/\/$/, "") || "/";
+  if (clean === "/login") {
+    LoginPage.preload();
+    return;
+  }
+  if (clean === "/" || clean === ROUTE_APP || clean === ROUTE_APP_STUDIO) {
+    GlobalShell.preload();
+    StudioLobby.preload();
+    return;
+  }
+  if (clean === ROUTE_APP_ASSETS) {
+    GlobalShell.preload();
+    LibraryPage.preload();
+    return;
+  }
+  if (clean === ROUTE_APP_SETTINGS) {
+    GlobalShell.preload();
+    SystemSettingsLayout.preload();
+    return;
+  }
+  const studio = parseStudioLocation(pathname, search);
+  if (studio) {
+    StudioWorkbench.preload();
+    if (studio.view === "workbench") {
+      if (studio.episode !== null) warmStudioStage(studio.stage);
+    } else {
+      warmStudioView(studio.view);
+    }
+    if (studio.session !== null) warmAgentPanel();
+  }
+}
+
+function OnboardingTourGate() {
+  const [path] = useLocation();
+  const authenticated = useAuthStore((s) => s.isAuthenticated);
+  const surface = authenticated ? onboardingSurface(path) : null;
+  const seen = useOnboardingStore((s) => s.seen);
+  const active = useOnboardingStore((s) => s.active);
+  const loadStatus = useOnboardingStore((s) => s.loadStatus);
+
+  useEffect(() => {
+    if (!authenticated || seen !== null) return;
+    const controller = new AbortController();
+    void loadStatus({ signal: controller.signal });
+    return () => controller.abort();
+  }, [authenticated, loadStatus, seen]);
+
+  // 仅在需要展示新手清单（未看过或主动回放）且位于受支持页面时再加载 driver.js 及其样式。
+  if (!surface || (!active && seen !== false)) return null;
+  return (
+    <LazyBoundary variant="none">
+      <OnboardingTour />
+    </LazyBoundary>
+  );
+}
 
 function ReturnToTracker() {
   useTrackReturnTo();
@@ -95,9 +161,7 @@ export function AppRoutes({ initializing = false }: { initializing?: boolean }) 
     <LeaveGuardProvider>
       <ConfigStatusLoader />
       <ReturnToTracker />
-      <LazyBoundary variant="none">
-        <OnboardingTour />
-      </LazyBoundary>
+      <OnboardingTourGate />
       <LazyBoundary variant="screen" fallback={<RouteLoading />}>
         <Switch>
           <Route path="/login" component={LoginPage} />
