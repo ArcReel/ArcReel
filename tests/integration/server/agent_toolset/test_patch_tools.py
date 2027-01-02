@@ -742,3 +742,25 @@ async def test_scene_view_tools_preview_list_and_edit_the_same_image(tmp_path, m
     stored = await queue.get_task(task["task_id"])
     assert stored
     assert stored["payload"]["resource_type"] == "scene_derivative"
+
+
+async def test_shot_references_are_explicit_and_checked_atomically(ctx):
+    async def change(shot, reference):
+        return await _patch(ctx, _updates({shot: {"shot_reference": reference}}))
+
+    first = {"episode": 1, "shot_id": "E1S01"}
+    assert _rejected(await change("E1S01", "previous")).problems[0].code == "shot_reference_no_previous"
+    assert _rejected(await change("E1S01", first)).problems[0].code == "shot_reference_cycle"
+    saved = await change("E1S02", "previous")
+    assert saved.value
+    assert saved.value.regeneration_required_ids == ("E1S02",)
+    assert _load(ctx)["segments"][1]["shot_reference"] == first
+    cycle = await change("E1S01", {"episode": 1, "shot_id": "E1S02"})
+    assert _rejected(cycle).problems[0].code == "shot_reference_cycle"
+    other = {"episode": 2, "shot_id": "E2S01"}
+    assert _rejected(await change("E1S02", other)).problems[0].code == "shot_reference_missing"
+    ctx.pm.save_script("demo", {**_script(), "episode": 2, "segments": [_segment("E2S01")]}, "episode_2.json")
+    await change("E1S02", other)
+    assert _load(ctx)["segments"][1]["shot_reference"] == other
+    await change("E1S02", None)
+    assert _load(ctx)["segments"][1].get("shot_reference") is None

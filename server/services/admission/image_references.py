@@ -19,6 +19,7 @@ from lib.config.resolver import ConfigResolver, ImageBucketCapabilityError
 from lib.generation.generation_queue import GenerationQueue
 from lib.generation.generation_result import GenerationAction, GenerationProblem
 from lib.i18n import _
+from lib.infra.api_errors import BadRequestError
 from lib.prompts.reference_image_numbering import require_reference_image_limit
 from lib.script.grid.layout import GridLayout, max_cell_count, plan_grid_chunks, video_aspect_ratio_of
 from lib.script.storyboard_sequence import get_storyboard_items
@@ -212,6 +213,7 @@ def storyboard_reference_images(
     *,
     resource_id: str,
     observation: InputObservation | None = None,
+    pending_shot: str | None = None,
 ) -> list[VisualReference]:
     assembled = storyboard_image_input(
         project,
@@ -219,6 +221,11 @@ def storyboard_reference_images(
         resource_id=resource_id,
         observation=observation if observation is not None else project_input_observation(project_path),
     )
+    for gap in assembled.gaps:
+        if gap.code == "shot_reference_image_missing" and pending_shot == gap.name:
+            continue
+        if gap.code.startswith("shot_reference_"):
+            raise BadRequestError(gap.code, missing_text=gap.name or resource_id)
     return [ref.visual for ref in assembled.references]
 
 

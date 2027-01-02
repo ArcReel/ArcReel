@@ -74,7 +74,7 @@ from lib.generation.video_request_facts import (
 )
 from lib.generation.video_result import build_video_task_result
 from lib.i18n import _ as translate
-from lib.infra.api_errors import ConflictError
+from lib.infra.api_errors import BadRequestError, ConflictError
 from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.path_safety import PathTraversalError, try_safe_join
 from lib.infra.thumbnail import extract_video_thumbnail
@@ -417,6 +417,11 @@ async def execute_storyboard_task(
             resource_id=resource_id,
             observation=project_input_observation(_project_path),
         )
+        if "shot_reference" in payload:
+            rows, field, _ = resolve_items(_script)
+            row = next(row for row in rows if row[field] == resource_id)
+            if row.get("shot_reference") != payload["shot_reference"]:
+                raise BadRequestError("shot_reference_changed", missing_text=resource_id)
         if (_refusal := _generation_input.refusal) is not None:
             raise input_refusal_error(_refusal)
         return _StoryboardImageInputs(

@@ -32,6 +32,12 @@ def is_pending_authoring(item: object) -> bool:
     return isinstance(item, Mapping) and item.get(PENDING_AUTHORING_FIELD) is True
 
 
+class ShotReference(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    episode: int = Field(strict=True, gt=0, description="同项目的集 ID")
+    shot_id: str = Field(min_length=1, description="该集正式镜号")
+
+
 class GeneratedAssets(BaseModel):
     """生成资源状态（初始化为空）"""
 
@@ -107,6 +113,7 @@ class NarrationSegment(BaseModel):
     video_model: SkipJsonSchema[ShotModel | None] = None
     image_resolution: SkipJsonSchema[str | None] = None
     video_resolution: SkipJsonSchema[str | None] = None
+    shot_reference: SkipJsonSchema[ShotReference | None] = Field(default=None, exclude_if=lambda value: value is None)
     extra_reference_materials: SkipJsonSchema[list[str] | None] = None
     image_prompt: PromptText | PendingPrompt = Field(default=None, description="分镜图生成提示词")
     video_prompt: PromptText | PendingPrompt = Field(default=None, description="视频生成提示词")
@@ -178,6 +185,7 @@ class DramaScene(BaseModel):
     video_model: SkipJsonSchema[ShotModel | None] = None
     image_resolution: SkipJsonSchema[str | None] = None
     video_resolution: SkipJsonSchema[str | None] = None
+    shot_reference: SkipJsonSchema[ShotReference | None] = Field(default=None, exclude_if=lambda value: value is None)
     extra_reference_materials: SkipJsonSchema[list[str] | None] = None
     image_prompt: PromptText | PendingPrompt = Field(default=None, description="分镜图生成提示词")
     video_prompt: PromptText | PendingPrompt = Field(default=None, description="视频生成提示词")
@@ -244,6 +252,7 @@ class AdShot(BaseModel):
     video_model: SkipJsonSchema[ShotModel | None] = None
     image_resolution: SkipJsonSchema[str | None] = None
     video_resolution: SkipJsonSchema[str | None] = None
+    shot_reference: SkipJsonSchema[ShotReference | None] = Field(default=None, exclude_if=lambda value: value is None)
     extra_reference_materials: SkipJsonSchema[list[str] | None] = None
     image_prompt: PromptText | PendingPrompt = Field(description="分镜图生成提示词")
     video_prompt: PromptText | PendingPrompt = Field(description="视频生成提示词")
