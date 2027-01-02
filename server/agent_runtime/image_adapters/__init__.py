@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.backends.generation_type_buckets import image_bucket_fit
 from lib.backends.providers import agent_provider_id, parse_agent_provider_id
+from lib.config.recommended_models import needs_default_model_seed, seed_default_model_if_empty
 from lib.config.repository import SystemSettingRepository
 from lib.config.resolver import ProviderModel
 from lib.db.models.agent import Agent
@@ -35,6 +36,24 @@ def invalidate_agent_image_adapters() -> None:
 
 def get_adapter_for_agent(agent: Agent) -> AgentImageAdapter | None:
     return next((a for a in AGENT_IMAGE_ADAPTERS if a.supports_agent(agent)), None)
+
+
+async def seed_agent_image_default_if_empty(session: AsyncSession, agent_id: int) -> bool:
+    """Seed global default_image_backend when a saved subscription image Agent is available and empty."""
+    if not await needs_default_model_seed(session, "image"):
+        return False
+    row = await AgentRepository(session).get(agent_id)
+    connections = await _connections(session, [row] if row else [])
+    if not connections:
+        return False
+    agent, adapter = connections[0]
+    descriptors = adapter.models_for_agent(agent)
+    if not descriptors:
+        return False
+    adapter.invalidate()
+    if not await adapter.check_available(agent):
+        return False
+    return await seed_default_model_if_empty(session, "image", agent_provider_id(agent.id), descriptors[0].model_id)
 
 
 async def _connections(session: AsyncSession, agents: list[Agent]) -> list[tuple[Agent, AgentImageAdapter]]:

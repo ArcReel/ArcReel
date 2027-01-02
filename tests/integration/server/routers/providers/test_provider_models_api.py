@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from arcreel_catalog_core import EntryKey
 from lib.catalog import builtin_discovery
 from lib.catalog import query as catalog
+from lib.config.recommended_models import FROZEN_SETTING_KEY
 from lib.config.service import ConfigService
 from lib.db import bind_runtime_database, get_async_session
 from lib.db.repositories.credential_repository import CredentialRepository
@@ -295,6 +296,42 @@ async def _custom_provider(db_factory: async_sessionmaker[AsyncSession], models:
         )
         await session.commit()
         return provider.id
+
+
+@pytest.mark.parametrize("action", ["add", "patch", "enable", "batch", "sync"])
+async def test_enabling_custom_media_fills_only_empty_defaults(
+    models_client, db_factory, db_session, monkeypatch, action
+):
+    model = {"model_id": "canvas", "endpoint": "openai-images"}
+    existing = [] if action in ("add", "sync") else [{**model, "display_name": "Canvas", "is_enabled": False}]
+    db_id = await _custom_provider(db_factory, existing)
+    path = f"/api/v1/providers/custom-{db_id}/models"
+    svc = ConfigService(db_session)
+    await svc.set_setting(FROZEN_SETTING_KEY, "[]")
+    await db_session.commit()
+
+    if action == "add":
+        response = models_client.post(path, json=model)
+    elif action == "patch":
+        response = models_client.patch(f"{path}/canvas", json={"enabled": True})
+    elif action == "enable":
+        response = models_client.put(f"{path}/enabled", json={"model_id": "canvas", "enabled": True})
+    elif action == "batch":
+        response = models_client.post(f"{path}/batch", json={"action": "enable", "model_ids": ["canvas"]})
+    else:
+        discovery = provider_models.DiscoverProviderModelsResponse(
+            models=[
+                provider_models.DiscoveredModelItem(
+                    **model, display_name="Canvas", media_type="image", recognized=False
+                )
+            ]
+        )
+        monkeypatch.setattr(provider_models, "discover_provider_models", AsyncMock(return_value=discovery))
+        response = models_client.post(f"{path}/sync")
+    assert response.is_success, response.text
+    assert await svc.get_setting("default_image_backend") == f"custom-{db_id}/canvas"
+    assert models_client.post(path, json={**model, "model_id": "another"}).status_code == 201
+    assert await svc.get_setting("default_image_backend") == f"custom-{db_id}/canvas"
 
 
 async def test_custom_model_rename_rewrites_and_remove_clears_references(

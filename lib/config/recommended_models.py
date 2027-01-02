@@ -1,4 +1,6 @@
-"""内置供应商的推荐模型：写进用户自己的默认模型设置，推荐变化时只提示（ADR 0013）。
+"""全局媒体默认模型只在首次配置时补缺，推荐变化时只提示（ADR 0013）。
+
+自定义供应商按模型顺序挑选可调用的模型，优先选该供应商标为默认的模型。
 
 内置供应商按媒体类型取目录中排名第一的可调用官方模型作为推荐，运行时解析不读它。推荐进入用户设置只有三个入口：
 
@@ -17,12 +19,15 @@
 import json
 import logging
 from dataclasses import dataclass
+from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.backends.audio_profiles import AudioCapabilities
+from lib.backends.providers import is_custom_provider
 from lib.catalog import builtin_models
 from lib.config import pre_upgrade_recommendations
+from lib.config.model_setting_keys import GLOBAL_MODEL_SETTING_KEYS
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.config.repository import SystemSettingRepository
 from lib.config.resolver import ProviderModel, split_provider_model_pair
@@ -68,10 +73,14 @@ async def _read_seen(repo: SystemSettingRepository) -> dict[tuple[str, str], str
     return seen
 
 
+# 与全局设置一次保存多个媒体类型时的写入顺序一致，避免并发配置反向取锁。
+DEFAULT_MODEL_SEED_ORDER = ("audio", "video", "image")
+
+
 async def _recommendations(session: AsyncSession, provider_id: str) -> dict[str, str]:
     """供应商当前各媒体类型下可用的推荐模型：已下线、被用户停用或低于最低应用版本的不算。"""
     found: dict[str, str] = {}
-    for media_type in GLOBAL_DEFAULT_KEYS:
+    for media_type in DEFAULT_MODEL_SEED_ORDER:
         model = await builtin_models.recommended_builtin_model(session, provider_id, media_type)
         if model is not None:
             found[media_type] = model
@@ -106,23 +115,47 @@ def _audio_profile(provider: str, model: str) -> AudioCapabilities:
         return AudioCapabilities()
 
 
-async def _write_recommendation(
-    repo: SystemSettingRepository, media_type: str, provider: str, model: str, *, only_if_empty: bool = False
-) -> bool:
-    key = GLOBAL_DEFAULT_KEYS[media_type]
-    profile = _audio_profile(provider, model) if media_type == "audio" else None
-    if profile and (not profile.supports_narration_tts or not profile.accepts_voice(profile.first_voice)):
-        return False
-    if profile or only_if_empty:
-        await repo.lock_setting(key)
-    if only_if_empty and split_provider_model_pair(await repo.get(key)) is not None:
+async def _default_already_covered(repo: SystemSettingRepository, key: str) -> bool:
+    if split_provider_model_pair(await repo.get(key)) is not None:
         return True
-    if profile:
-        await repo.upsert("narration_voice", profile.first_voice)
+    overrides = [await repo.get(k) for k in GLOBAL_MODEL_SETTING_KEYS if k.startswith(f"{key}_")]
+    return bool(overrides) and all(split_provider_model_pair(value) for value in overrides)
+
+
+async def _write_default(
+    repo: SystemSettingRepository, media_type: str, provider: str, model: str, *, only_if_empty: bool = False
+) -> Literal["written", "preserved", "unusable"]:
+    key = GLOBAL_DEFAULT_KEYS[media_type]
+    profile = _audio_profile(provider, model) if media_type == "audio" and not is_custom_provider(provider) else None
+    if profile and (not profile.supports_narration_tts or not profile.accepts_voice(profile.first_voice)):
+        return "unusable"
+    await repo.lock_setting(key)
+    if only_if_empty and await _default_already_covered(repo, key):
+        return "preserved"
+    if media_type == "audio":
+        # 自定义端点可能要求用户填写音色，不能沿用之前无模型时残留的旁白参数。
+        await repo.upsert("narration_voice", profile.first_voice if profile else "")
         await repo.upsert("narration_direction", "")
         await repo.upsert("narration_speed", "")
     await repo.upsert(key, ProviderModel(provider, model).pair_key)
-    return True
+    return "written"
+
+
+async def needs_default_model_seed(session: AsyncSession, media_type: str) -> bool:
+    """升级固化完成后，该媒体类型的全局默认模型或用途层是否仍有空缺。"""
+    if media_type not in GLOBAL_DEFAULT_KEYS or not await is_frozen(session):
+        return False
+    return not await _default_already_covered(SystemSettingRepository(session), GLOBAL_DEFAULT_KEYS[media_type])
+
+
+async def seed_default_model_if_empty(session: AsyncSession, media_type: str, provider_id: str, model_id: str) -> bool:
+    """为已可调用的模型补全空缺的全局默认值。仅实际写入时返回真，由调用方提交事务。"""
+    if media_type not in GLOBAL_DEFAULT_KEYS or not await is_frozen(session):
+        return False
+    result = await _write_default(
+        SystemSettingRepository(session), media_type, provider_id, model_id, only_if_empty=True
+    )
+    return result == "written"
 
 
 async def _complete_frozen_audio_group(repo: SystemSettingRepository) -> None:
@@ -155,7 +188,7 @@ async def seed_provider_recommendations(session: AsyncSession, provider_id: str)
         return
     repo = SystemSettingRepository(session)
     for media_type, model in (await _recommendations(session, provider_id)).items():
-        if not await _write_recommendation(repo, media_type, provider_id, model, only_if_empty=True):
+        if await _write_default(repo, media_type, provider_id, model, only_if_empty=True) == "unusable":
             continue
         await repo.insert_if_absent(_seen_key(provider_id, media_type), model)
 
@@ -248,12 +281,13 @@ async def acknowledge_recommendation(
     if recommended is None or recommended != model:
         raise StaleRecommendationError(model)
     repo = SystemSettingRepository(session)
-    if apply and not await _write_recommendation(repo, media_type, provider_id, model):
+    if apply and await _write_default(repo, media_type, provider_id, model) == "unusable":
         raise UnprocessableError("narration_tts_voice_required")
     await repo.upsert(_seen_key(provider_id, media_type), model)
 
 
 __all__ = [
+    "DEFAULT_MODEL_SEED_ORDER",
     "FROZEN_SETTING_KEY",
     "GLOBAL_DEFAULT_KEYS",
     "SEEN_KEY_PREFIX",
@@ -263,6 +297,8 @@ __all__ = [
     "auto_fallback_allowed",
     "freeze_effective_defaults",
     "is_frozen",
+    "needs_default_model_seed",
     "recommendation_changes",
+    "seed_default_model_if_empty",
     "seed_provider_recommendations",
 ]

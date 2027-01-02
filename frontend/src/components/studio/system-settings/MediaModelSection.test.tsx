@@ -61,6 +61,49 @@ describe("MediaModelSection", () => {
     vi.spyOn(API, "listCustomProviders").mockResolvedValue({ providers: [] });
   });
 
+  it("requires explicit global media choices while allowing each purpose to follow its default", async () => {
+    const user = userEvent.setup();
+    vi.mocked(API.getSystemConfig).mockResolvedValue({
+      options: { ...CONFIG.options, audio_backends: ["custom-1/reader"] },
+      settings: { ...CONFIG.settings, default_video_backend: "", default_image_backend: "", default_audio_backend: "" },
+    });
+    render(<MediaModelSection />);
+    for (const [name, model] of [
+      ["默认视频模型", "veo-3"],
+      ["默认图片模型", "nano-banana"],
+      ["默认旁白配音模型", "reader"],
+    ]) {
+      const picker = await screen.findByRole("combobox", { name });
+      expect(picker).toHaveTextContent("选择模型…");
+      await user.click(picker);
+      expect(await screen.findByRole("option", { name: new RegExp(model) })).toBeVisible();
+      expect(screen.queryByRole("option", { name: /自动选择|跟随/ })).not.toBeInTheDocument();
+      await user.keyboard("{Escape}");
+    }
+
+    for (const toggle of screen.getAllByRole("button", { name: "按用途指定模型" })) await user.click(toggle);
+    for (const name of ["文生图", "图生图", "图生视频", "参考生视频"]) {
+      const picker = await screen.findByRole("combobox", { name });
+      expect(picker).toHaveTextContent("跟随默认");
+      await user.click(picker);
+      expect(await screen.findByRole("option", { name: "跟随默认" })).toBeVisible();
+      await user.keyboard("{Escape}");
+    }
+  });
+
+  it("shows the resolved legacy custom default until an explicit model is selected", async () => {
+    const user = userEvent.setup();
+    mockConfig({ default_image_backend: "" });
+    vi.mocked(API.getAutoBackends).mockResolvedValue({ ...NO_AUTO, t2i: "custom-1/legacy" });
+    render(<MediaModelSection />);
+    const picker = await screen.findByRole("combobox", { name: "默认图片模型" });
+    expect(picker).toHaveTextContent("自动选择（当前：custom-1 · legacy）");
+    await user.click(picker);
+    await user.click(await screen.findByRole("option", { name: /nano-banana/ }));
+    expect(picker).toHaveTextContent("nano-banana");
+    expect(picker).not.toHaveTextContent("自动选择");
+  });
+
   it("auditions unsaved settings, refreshes personal voices and stops playback without saving", async () => {
     const user = userEvent.setup();
     const model = "custom-2/reader/2";

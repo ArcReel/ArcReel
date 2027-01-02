@@ -218,3 +218,92 @@ async def test_agent_image_settings_to_material(tmp_path, monkeypatch, bound_db_
                 await session.commit()
             unavailable = await client.post(url + "/estimate", json=data)
             assert unavailable.status_code == 422, unavailable.text
+
+
+@pytest.mark.parametrize(
+    ("engine", "preset", "model"), [("codex", None, "gpt-image"), ("acp", "antigravity", "nano-banana")]
+)
+async def test_agent_creation_seeds_empty_global_image_default(monkeypatch, bound_db_factory, engine, preset, model):
+    from fastapi import FastAPI
+    from httpx2 import ASGITransport, AsyncClient
+
+    from lib.config.recommended_models import FROZEN_SETTING_KEY
+    from lib.config.repository import SystemSettingRepository
+    from server.agent_runtime.driver import DriverRegistry
+    from server.agent_runtime.fake_driver import FakeEngineDriver
+    from server.http.auth import CurrentUserInfo, get_current_user
+    from server.http.error_handlers import register_error_handlers
+    from server.routers.agent import agent_config
+
+    codex_probe = AsyncMock(return_value=True)
+    antigravity_probe = AsyncMock(return_value=True)
+    monkeypatch.setattr(image_adapters.codex_images, "check_available", codex_probe)
+    monkeypatch.setattr(image_adapters.antigravity_images, "check_available", antigravity_probe)
+
+    registry = DriverRegistry()
+    registry.register(FakeEngineDriver(engine_kind="codex"))
+    registry.register(FakeEngineDriver(engine_kind="acp"))
+
+    async with bound_db_factory() as session:
+        await SystemSettingRepository(session).upsert(FROZEN_SETTING_KEY, "[]")
+        await session.commit()
+
+    app = FastAPI()
+    app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="default", sub="test", role="admin")
+    app.dependency_overrides[agent_config.get_driver_registry] = lambda: registry
+    app.include_router(agent_config.router, prefix="/api/v1")
+    register_error_handlers(app)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test/api/v1/") as client:
+        # Free-tier Codex cannot generate images and must not seed a global default.
+        free = await client.post(
+            "agent/agents",
+            json={
+                "source_kind": "oauth",
+                "engine_kind": "codex",
+                "plan_tier": "free",
+                "account_ref": "free-acct",
+                "account_label": "free@example.com",
+            },
+        )
+        assert free.status_code == 201, free.text
+        async with bound_db_factory() as session:
+            assert await SystemSettingRepository(session).get("default_image_backend", "") == ""
+
+        # First eligible subscription image agent seeds default_image_backend.
+        first = await client.post(
+            "agent/agents",
+            json={
+                "source_kind": "oauth",
+                "engine_kind": engine,
+                "preset_id": preset,
+                "plan_tier": "pro",
+                "account_ref": "paid-acct",
+                "account_label": "paid@example.com",
+            },
+        )
+        assert first.status_code == 201, first.text
+        expected = f"agent-{first.json()['id']}/{model}"
+        async with bound_db_factory() as session:
+            assert await SystemSettingRepository(session).get("default_image_backend", "") == expected
+
+        # Second eligible subscription image agent preserves the existing default without probing.
+        codex_probe.reset_mock()
+        antigravity_probe.reset_mock()
+        other_engine, other_preset = ("acp", "antigravity") if engine == "codex" else ("codex", None)
+        second = await client.post(
+            "agent/agents",
+            json={
+                "source_kind": "oauth",
+                "engine_kind": other_engine,
+                "preset_id": other_preset,
+                "plan_tier": "pro",
+                "account_ref": "second-acct",
+                "account_label": "second@example.com",
+            },
+        )
+        assert second.status_code == 201, second.text
+        async with bound_db_factory() as session:
+            assert await SystemSettingRepository(session).get("default_image_backend", "") == expected
+        codex_probe.assert_not_awaited()
+        antigravity_probe.assert_not_awaited()

@@ -16,10 +16,13 @@
 from typing import TYPE_CHECKING
 
 from lib.backends.generation_type_buckets import (
+    BUCKETS_BY_MEDIA_TYPE,
     GenerationTypeBucket,
     custom_model_buckets,
 )
+from lib.backends.providers import make_provider_id
 from lib.catalog.lifecycle import Lifecycle, entry_lifecycle
+from lib.config.recommended_models import DEFAULT_MODEL_SEED_ORDER, seed_default_model_if_empty
 from lib.custom_provider.endpoint_resolution import resolve_endpoint_spec
 from lib.custom_provider.model_facts import model_entry
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
@@ -28,6 +31,7 @@ from lib.db.repositories.custom_provider_repo import CustomProviderRepository
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
+    from lib.custom_provider.endpoints import EndpointSpec
     from lib.db.models.custom_provider import CustomProviderModel
 
 
@@ -47,6 +51,12 @@ async def model_buckets(session: AsyncSession, model: CustomProviderModel) -> fr
         endpoint_spec = await resolve_endpoint_spec(model.endpoint, CustomEndpointRepository(session).get)
     except ValueError:
         endpoint_spec = None
+    return _buckets_for_endpoint(model, endpoint_spec)
+
+
+def _buckets_for_endpoint(
+    model: CustomProviderModel, endpoint_spec: EndpointSpec | None
+) -> frozenset[GenerationTypeBucket]:
     return custom_model_buckets(
         endpoint=model.endpoint,
         model_id=model.model_id,
@@ -92,3 +102,31 @@ async def resolve_default_model(
         conflict = ", ".join(model.model_id for model in candidates)
         raise ValueError(f"自定义供应商 {provider_id} 有多个默认 {label} 模型：{conflict}")
     return candidates[0]
+
+
+async def seed_custom_provider_defaults(session: AsyncSession, provider_id: int) -> None:
+    """保存自定义模型后按供应商内的默认标记、添加顺序选取各媒体类型的首个可用模型。"""
+    rows = await CustomProviderRepository(session).list_models(provider_id)
+    endpoints = CustomEndpointRepository(session)
+    picks: dict[str, str] = {}
+    for row in sorted(rows, key=lambda row: not row.is_default):
+        if not row.is_enabled or not row.model_id.strip():
+            continue
+        try:
+            spec = await resolve_endpoint_spec(row.endpoint, endpoints.get)
+        except ValueError:
+            continue
+        media_type = spec.media_type
+        if (
+            media_type not in DEFAULT_MODEL_SEED_ORDER
+            or media_type in picks
+            or model_lifecycle(row, media_type).discontinued
+        ):
+            continue
+        if media_type in BUCKETS_BY_MEDIA_TYPE and not _buckets_for_endpoint(row, spec):
+            continue
+        picks[media_type] = row.model_id
+
+    for media_type in DEFAULT_MODEL_SEED_ORDER:
+        if model := picks.get(media_type):
+            await seed_default_model_if_empty(session, media_type, make_provider_id(provider_id), model)

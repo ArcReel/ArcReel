@@ -1103,7 +1103,6 @@ export default {
   'default_models_channel_image': 'Изображения',
   'default_models_channel_audio': 'Озвучка закадрового текста',
   'default_video_model': 'Видеомодель по умолчанию',
-  'auto_select': 'Автовыбор',
   'auto_select_current': 'Автовыбор (текущая: {{model}})',
   'auto_select_unavailable': 'Автовыбор (нет доступного провайдера)',
   'no_video_providers_hint': 'Пока нет провайдера, который умеет генерировать видео.',

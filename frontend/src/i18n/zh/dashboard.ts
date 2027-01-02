@@ -1082,7 +1082,6 @@ export default {
   'default_models_channel_image': '图片',
   'default_models_channel_audio': '旁白配音',
   'default_video_model': '默认视频模型',
-  'auto_select': '自动选择',
   'auto_select_current': '自动选择（当前：{{model}}）',
   'auto_select_unavailable': '自动选择（没有可用的供应商）',
   'no_video_providers_hint': '还没有可生成视频的供应商。',
