@@ -1,8 +1,8 @@
-import { Suspense, type CSSProperties } from "react";
+import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
 import { useWindowChrome } from "@/desktop/host";
-import { LoadingState } from "@/components/shared/LoadingState";
+import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { MobileSheet } from "./mobile/MobileSheet";
 import { useStudio } from "./studio-context";
 import { AgentPanelContent } from "./studio-stage-chunks";
@@ -13,9 +13,9 @@ export function StudioAgentPanel({ drawer = false }: { drawer?: boolean }) {
   const { location, layout, closeAgent } = useStudio();
   const content = (
     <div className="flex min-h-0 flex-1 flex-col">
-      <Suspense fallback={<LoadingState variant="pane" />}>
+      <LazyBoundary variant="pane">
         <AgentPanelContent />
-      </Suspense>
+      </LazyBoundary>
     </div>
   );
   if (layout.mode === "mobile") {

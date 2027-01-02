@@ -1,5 +1,5 @@
 import { useWindowChrome } from "@/desktop/host";
-import { Suspense } from "react";
+import { LazyBoundary } from "@/components/shared/LazyBoundary";
 import { useTranslation } from "react-i18next";
 import { useStudio } from "./studio-context";
 import { InspectorSkeleton, ProjectSettingsSkeleton, ShotsStageSkeleton, SourceDeskSkeleton } from "./shared/StudioSkeleton";
@@ -37,17 +37,17 @@ export function StudioWorkArea() {
     <div data-testid="studio-workarea" className={`relative flex min-h-0 min-w-0 flex-col ${mobile ? "flex-1" : chrome ? "gap-0" : "gap-(--studio-gap)"}`}>
       {(mobile || chrome === null) && <StudioTopBar />}
       {location.view === "settings" ? (
-        <Suspense fallback={<ProjectSettingsSkeleton />}><StudioProjectSettings key={location.project} /></Suspense>
+        <LazyBoundary variant="pane" fallback={<ProjectSettingsSkeleton />}><StudioProjectSettings key={location.project} /></LazyBoundary>
       ) : location.view === "source" ? (
-        <Suspense fallback={<StageLoading source />}><SourceWorkspace /></Suspense>
+        <LazyBoundary variant="pane" fallback={<StageLoading source />}><SourceWorkspace /></LazyBoundary>
       ) : location.view === "materials" ? (
-        <Suspense fallback={<StageLoading />}><MaterialLibrary projectName={location.project} /></Suspense>
+        <LazyBoundary variant="pane" fallback={<StageLoading />}><MaterialLibrary projectName={location.project} /></LazyBoundary>
       ) : location.view === "assets" ? (
-        <Suspense fallback={<StageLoading />}><AssetWorkspace /></Suspense>
+        <LazyBoundary variant="pane" fallback={<StageLoading />}><AssetWorkspace /></LazyBoundary>
       ) : location.episode === null ? (
         <StageLoading />
       ) : (
-        <Suspense key={location.stage} fallback={<StageLoading />}>
+        <LazyBoundary variant="pane" key={location.stage} fallback={<StageLoading />}>
           {location.stage === "script" ? (
             <ScriptWorkspace episode={location.episode} />
           ) : location.stage === "shots" ? (
@@ -55,7 +55,7 @@ export function StudioWorkArea() {
           ) : (
             <EditWorkspace episode={location.episode} />
           )}
-        </Suspense>
+        </LazyBoundary>
       )}
     </div>
   );
