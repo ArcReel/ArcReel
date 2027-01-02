@@ -1,15 +1,14 @@
-"""`GET /usage/summary` 的纯聚合：轻投影调用行 → KPI、日桶、构成与需要关注。
+"""`GET /usage/summary` 的纯聚合：轻投影调用行或 SQL 预聚合行 → KPI、日桶、构成与需要关注。
 
-仓储只负责按筛选取回行，切天、补零桶、主币种与两类异常判定都在这里完成——聚合不碰数据库
-也不碰 HTTP，因此边界（时区跨日、并列币种、Wilson 下界、末尾连续失败）可直接以行列表驱动。
-在 Python 侧聚合还回避了 SQLite 与 PostgreSQL 日期函数的方言差异。
+切天、补零桶、主币种与两类异常判定都在这里完成——聚合不碰数据库也不碰 HTTP，因此边界
+（时区跨日、并列币种、Wilson 下界、末尾连续失败）可直接以行列表或预聚合行驱动。
 """
 
 import math
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from typing import Literal, TypedDict
 
 from arcreel_catalog_core import MEDIA_TYPES
@@ -61,6 +60,73 @@ class UsageFilterOptions:
     models: list[tuple[str, str]]
 
 
+@dataclass(frozen=True, slots=True)
+class UsageDimensionRow:
+    """SQL 按维度预聚合的一行：覆盖 KPI、订阅平面、三维度构成与失败率异常。"""
+
+    scope_kind: str
+    project_name: str | None
+    agent: bool
+    provider: str
+    model: str
+    currency: str
+    row_count: int
+    success: int
+    failed: int
+    cancelled: int
+    unpriced: int
+    subscription_calls: int
+    metered_cost: float
+    equivalent_cost: float
+    sub_text_calls: int
+    sub_image_calls: int
+    sub_video_calls: int
+    sub_audio_calls: int
+    sub_decision_calls: int
+    sub_input_tokens: int
+    sub_output_tokens: int
+    sub_cache_read_tokens: int
+    sub_cache_write_tokens: int
+    min_started_at: datetime | None
+    max_started_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class UsageDailyRow:
+    """SQL 按本地日与媒体类型预聚合的一行。"""
+
+    day: date
+    media_type: str
+    success: int
+    failed: int
+    cancelled: int
+    unpriced: int
+    subscription_calls: int
+    priced_cost: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class UsageConsecutiveFailureRow:
+    """SQL 窗口函数筛出的末尾连续失败段（长度 ≥ ``MIN_ATTENTION_FAILED``）。"""
+
+    project_name: str
+    media_type: str
+    segment_id: str
+    count: int
+    first_failed_at: datetime
+    last_failed_at: datetime
+    last_error_code: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class UsageSummaryAggregates:
+    """仓储 SQL 预聚合产出的三组结果；供 :func:`build_summary_from_aggregates` 组装响应。"""
+
+    dimensions: list[UsageDimensionRow]
+    daily: list[UsageDailyRow]
+    consecutive_failures: list[UsageConsecutiveFailureRow]
+
+
 def wilson_lower_bound(failures: int, total: int, z: float = WILSON_Z_95) -> float:
     """失败率的 Wilson 置信下界。
 
@@ -87,6 +153,56 @@ def _local_date(value: datetime, tz: tzinfo) -> date:
 
 def _iso_utc(value: datetime) -> str:
     return _as_utc(value).astimezone(UTC).isoformat()
+
+
+def _utc_offset_seconds(dt: datetime, tz: tzinfo) -> int:
+    offset = dt.astimezone(tz).utcoffset()
+    return int(offset.total_seconds()) if offset is not None else 0
+
+
+def utc_offset_segments(
+    tz: tzinfo,
+    start: datetime,
+    end: datetime,
+) -> tuple[tuple[tuple[datetime, int], ...], int]:
+    """返回 ``tz`` 在 ``[start, end]`` 内的精确 UTC 偏移分段 ``(transitions, final_offset_seconds)``。
+
+    每条 ``(bound_utc, offset_before_bound)`` 表示 ``started_at < bound_utc`` 使用 ``offset_before_bound``；
+    不落入任何跳变前区间的使用 ``final_offset_seconds``。用于把任意 IANA 时区（含 DST、半小时/45 分钟偏移）
+    精确下推到 SQLite / PostgreSQL 的本地日分组表达式。
+    """
+    start_utc = _as_utc(start).astimezone(UTC).replace(microsecond=0)
+    end_utc = _as_utc(end).astimezone(UTC).replace(microsecond=0)
+    if end_utc < start_utc:
+        end_utc = start_utc
+    off_curr = _utc_offset_seconds(start_utc, tz)
+    if isinstance(tz, timezone) or start_utc == end_utc:
+        return (), off_curr
+
+    max_utc = datetime.max.replace(tzinfo=UTC)
+    probe_end = end_utc if end_utc >= max_utc - timedelta(seconds=1) else end_utc + timedelta(seconds=1)
+    step = timedelta(days=1)
+    transitions: list[tuple[datetime, int]] = []
+    t_prev = start_utc
+    while t_prev < probe_end:
+        t_next = probe_end if probe_end - t_prev <= step else t_prev + step
+        off_next = _utc_offset_seconds(t_next, tz)
+        if off_next != off_curr:
+            lo = 0
+            hi = int((t_next - t_prev).total_seconds())
+            while lo + 1 < hi:
+                mid = (lo + hi) // 2
+                if _utc_offset_seconds(t_prev + timedelta(seconds=mid), tz) == off_curr:
+                    lo = mid
+                else:
+                    hi = mid
+            t_trans = t_prev + timedelta(seconds=hi)
+            transitions.append((t_trans, off_curr))
+            off_curr = _utc_offset_seconds(t_trans, tz)
+            t_prev = t_trans
+            continue
+        t_prev = t_next
+    return tuple(transitions), off_curr
 
 
 @dataclass
@@ -136,6 +252,17 @@ class _StatsAccumulator(_CallCounts):
         if row.billing_mode == "subscription" and row.api_equivalent_cost is not None and row.api_equivalent_cost > 0:
             self.equivalent_cost[row.currency] += row.api_equivalent_cost
 
+    def add_dimension(self, row: UsageDimensionRow) -> None:
+        self.success += row.success
+        self.failed += row.failed
+        self.cancelled += row.cancelled
+        self.unpriced += row.unpriced
+        self.subscription_calls += row.subscription_calls
+        if row.metered_cost > 0:
+            self.cost[row.currency] = self.cost.get(row.currency, 0.0) + row.metered_cost
+        if row.equivalent_cost > 0:
+            self.equivalent_cost[row.currency] += row.equivalent_cost
+
     @property
     def calls(self) -> int:
         return self.success + self.failed + self.cancelled
@@ -163,8 +290,22 @@ def _primary_currency(cost: dict[str, float]) -> str | None:
     return "USD" if "USD" in tied else tied[0]
 
 
-def _window(
-    rows: list[UsageSummaryRow],
+def validate_explicit_window(
+    *,
+    tz: tzinfo,
+    since: datetime | None,
+    until: datetime | None,
+) -> tuple[date | None, date | None]:
+    """校验显式起止时刻对应的本地日边界；两端都给定时先于查库拦截超宽窗口。"""
+    since_day = _local_date(since, tz) if since else None
+    until_day = _local_date(until - timedelta(microseconds=1), tz) if until else None
+    if since_day and until_day:
+        _check_bucket_count(since_day, until_day)
+    return since_day, until_day
+
+
+def _window_from_dates(
+    local_dates: Sequence[date],
     *,
     tz: tzinfo,
     since: datetime | None,
@@ -175,13 +316,9 @@ def _window(
     窗口超过 ``MAX_DAILY_BUCKETS`` 天抛 ``UsageWindowTooWideError``：桶数由调用方的两个时刻
     直接决定，不能让它无上界地摊开。两端都显式给定时先于行校验，结果不随数据有无而变。
     """
-    since_day = _local_date(since, tz) if since else None
-    until_day = _local_date(until - timedelta(microseconds=1), tz) if until else None
-    if since_day and until_day:
-        _check_bucket_count(since_day, until_day)
-    if not rows:
+    since_day, until_day = validate_explicit_window(tz=tz, since=since, until=until)
+    if not local_dates:
         return None
-    local_dates = [_local_date(row.started_at, tz) for row in rows]
     first = since_day or min(local_dates)
     last = until_day or max(local_dates)
     if first > last:
@@ -190,26 +327,26 @@ def _window(
     return first, last
 
 
+def _window(
+    rows: list[UsageSummaryRow],
+    *,
+    tz: tzinfo,
+    since: datetime | None,
+    until: datetime | None,
+) -> tuple[date, date] | None:
+    return _window_from_dates([_local_date(row.started_at, tz) for row in rows], tz=tz, since=since, until=until)
+
+
 def _check_bucket_count(first: date, last: date) -> None:
     if (last - first).days + 1 > MAX_DAILY_BUCKETS:
         raise UsageWindowTooWideError(f"窗口 {first} ~ {last} 超过 {MAX_DAILY_BUCKETS} 个日桶")
 
 
-def _daily_buckets(
-    rows: list[UsageSummaryRow],
-    *,
-    tz: tzinfo,
+def _emit_daily_buckets(
+    counts: dict[date, _CallCounts],
+    costs: dict[date, dict[str, float]],
     window: tuple[date, date],
-    primary_currency: str | None,
 ) -> list[dict[str, object]]:
-    counts: dict[date, _CallCounts] = defaultdict(_CallCounts)
-    costs: dict[date, dict[str, float]] = defaultdict(lambda: defaultdict(float))
-    for row in rows:
-        day = _local_date(row.started_at, tz)
-        amount = counts[day].record_call(row)
-        if amount is not None and row.currency == primary_currency and row.media_type in MEDIA_TYPES:
-            costs[day][row.media_type] += amount
-
     first, last = window
     buckets: list[dict[str, object]] = []
     day = first
@@ -226,16 +363,48 @@ def _daily_buckets(
     return buckets
 
 
-def _breakdown_dimension(
+def _daily_buckets(
     rows: list[UsageSummaryRow],
     *,
-    key_of: Callable[[UsageSummaryRow], tuple[str, ...]],
+    tz: tzinfo,
+    window: tuple[date, date],
+    primary_currency: str | None,
+) -> list[dict[str, object]]:
+    counts: dict[date, _CallCounts] = defaultdict(_CallCounts)
+    costs: dict[date, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    for row in rows:
+        day = _local_date(row.started_at, tz)
+        amount = counts[day].record_call(row)
+        if amount is not None and row.currency == primary_currency and row.media_type in MEDIA_TYPES:
+            costs[day][row.media_type] += amount
+    return _emit_daily_buckets(counts, costs, window)
+
+
+def _daily_buckets_from_rows(
+    daily_rows: list[UsageDailyRow],
+    *,
+    window: tuple[date, date],
+) -> list[dict[str, object]]:
+    counts: dict[date, _CallCounts] = defaultdict(_CallCounts)
+    costs: dict[date, dict[str, float]] = defaultdict(dict)
+    for row in daily_rows:
+        bucket = counts[row.day]
+        bucket.success += row.success
+        bucket.failed += row.failed
+        bucket.cancelled += row.cancelled
+        bucket.unpriced += row.unpriced
+        bucket.subscription_calls += row.subscription_calls
+        if row.priced_cost is not None and row.media_type in MEDIA_TYPES:
+            day_costs = costs[row.day]
+            day_costs[row.media_type] = day_costs.get(row.media_type, 0.0) + row.priced_cost
+    return _emit_daily_buckets(counts, costs, window)
+
+
+def _finalize_breakdown(
+    grouped: dict[tuple[str, ...], _StatsAccumulator],
+    *,
     fields_of: Callable[[tuple[str, ...]], dict[str, object]],
 ) -> dict[str, object]:
-    grouped: dict[tuple[str, ...], _StatsAccumulator] = {}
-    for row in rows:
-        grouped.setdefault(key_of(row), _StatsAccumulator()).add(row)
-
     ordered = sorted(grouped.items(), key=lambda item: (-item[1].calls, item[0]))
     listed = ordered[:MAX_BREAKDOWN_ROWS]
     overflow = ordered[MAX_BREAKDOWN_ROWS:]
@@ -257,6 +426,30 @@ def _breakdown_dimension(
     else:
         result["other"] = None
     return result
+
+
+def _breakdown_dimension(
+    rows: list[UsageSummaryRow],
+    *,
+    key_of: Callable[[UsageSummaryRow], tuple[str, ...]],
+    fields_of: Callable[[tuple[str, ...]], dict[str, object]],
+) -> dict[str, object]:
+    grouped: dict[tuple[str, ...], _StatsAccumulator] = {}
+    for row in rows:
+        grouped.setdefault(key_of(row), _StatsAccumulator()).add(row)
+    return _finalize_breakdown(grouped, fields_of=fields_of)
+
+
+def _breakdown_dimension_from_aggregates(
+    dimensions: list[UsageDimensionRow],
+    *,
+    key_of: Callable[[UsageDimensionRow], tuple[str, ...]],
+    fields_of: Callable[[tuple[str, ...]], dict[str, object]],
+) -> dict[str, object]:
+    grouped: dict[tuple[str, ...], _StatsAccumulator] = {}
+    for row in dimensions:
+        grouped.setdefault(key_of(row), _StatsAccumulator()).add_dimension(row)
+    return _finalize_breakdown(grouped, fields_of=fields_of)
 
 
 _AGENT_MARK = "1"
@@ -291,6 +484,28 @@ def _breakdown(rows: list[UsageSummaryRow]) -> dict[str, object]:
     }
 
 
+def _breakdown_from_aggregates(dimensions: list[UsageDimensionRow]) -> dict[str, object]:
+    return {
+        "project": _breakdown_dimension_from_aggregates(
+            dimensions,
+            key_of=lambda row: (row.scope_kind, row.project_name or row.scope_kind),
+            fields_of=lambda key: {"project_name": key[1] if key[0] == "project" else None, "scope_kind": key[0]},
+        ),
+        "provider": _breakdown_dimension_from_aggregates(
+            dimensions,
+            key_of=lambda row: (_AGENT_MARK, "") if row.agent else (_GENERATION_MARK, row.provider),
+            fields_of=lambda key: {"provider": key[1], "agent": key[0] == _AGENT_MARK},
+        ),
+        "model": _breakdown_dimension_from_aggregates(
+            dimensions,
+            key_of=lambda row: (
+                (_AGENT_MARK, "", row.model) if row.agent else (_GENERATION_MARK, row.provider, row.model)
+            ),
+            fields_of=lambda key: {"provider": key[1], "model": key[2], "agent": key[0] == _AGENT_MARK},
+        ),
+    }
+
+
 class _FailureRate(TypedDict):
     type: Literal["failure_rate"]
     provider: str
@@ -312,24 +527,13 @@ class _ConsecutiveFailures(TypedDict):
     last_error_code: str | None
 
 
-def _failure_rate_attention(rows: list[UsageSummaryRow]) -> list[_FailureRate]:
-    """失败率偏高：分组失败率的 Wilson 95% 下界高于总体失败率，且分组失败 ≥ 2 次。"""
-    by_provider: dict[str, list[int]] = defaultdict(lambda: [0, 0])
-    by_model: dict[tuple[str, str], list[int]] = defaultdict(lambda: [0, 0])
-    total_success = 0
-    total_failed = 0
-    for row in rows:
-        if row.status == CallStatus.SUCCESS:
-            index = 0
-        elif row.status == CallStatus.FAILED:
-            index = 1
-        else:
-            continue
-        by_provider[row.provider][index] += 1
-        by_model[(row.provider, row.model)][index] += 1
-        total_success += index == 0
-        total_failed += index == 1
-
+def _build_failure_rate_items(
+    by_provider: dict[str, list[int]],
+    by_model: dict[tuple[str, str], list[int]],
+    *,
+    total_success: int,
+    total_failed: int,
+) -> list[_FailureRate]:
     decided = total_success + total_failed
     overall = total_failed / decided if decided else 0.0
 
@@ -363,6 +567,43 @@ def _failure_rate_attention(rows: list[UsageSummaryRow]) -> list[_FailureRate]:
         if provider not in flagged_providers and _triggered(ok, bad)
     )
     return items
+
+
+def _failure_rate_attention(rows: list[UsageSummaryRow]) -> list[_FailureRate]:
+    """失败率偏高：分组失败率的 Wilson 95% 下界高于总体失败率，且分组失败 ≥ 2 次。"""
+    by_provider: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    by_model: dict[tuple[str, str], list[int]] = defaultdict(lambda: [0, 0])
+    total_success = 0
+    total_failed = 0
+    for row in rows:
+        if row.status == CallStatus.SUCCESS:
+            index = 0
+        elif row.status == CallStatus.FAILED:
+            index = 1
+        else:
+            continue
+        by_provider[row.provider][index] += 1
+        by_model[(row.provider, row.model)][index] += 1
+        total_success += index == 0
+        total_failed += index == 1
+    return _build_failure_rate_items(by_provider, by_model, total_success=total_success, total_failed=total_failed)
+
+
+def _failure_rate_attention_from_aggregates(dimensions: list[UsageDimensionRow]) -> list[_FailureRate]:
+    by_provider: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    by_model: dict[tuple[str, str], list[int]] = defaultdict(lambda: [0, 0])
+    total_success = 0
+    total_failed = 0
+    for row in dimensions:
+        if row.agent or (row.success == 0 and row.failed == 0):
+            continue
+        by_provider[row.provider][0] += row.success
+        by_provider[row.provider][1] += row.failed
+        by_model[(row.provider, row.model)][0] += row.success
+        by_model[(row.provider, row.model)][1] += row.failed
+        total_success += row.success
+        total_failed += row.failed
+    return _build_failure_rate_items(by_provider, by_model, total_success=total_success, total_failed=total_failed)
 
 
 def _consecutive_failure_attention(rows: list[UsageSummaryRow]) -> list[_ConsecutiveFailures]:
@@ -412,6 +653,122 @@ def _attention(rows: list[UsageSummaryRow]) -> list[_FailureRate | _ConsecutiveF
     items = _failure_rate_attention(rows) + _consecutive_failure_attention(rows)
 
     return sorted(items, key=lambda item: (-_failure_count(item), repr(item)))[:MAX_ATTENTION_ITEMS]
+
+
+def _attention_from_aggregates(
+    dimensions: list[UsageDimensionRow],
+    consecutive_failures: list[UsageConsecutiveFailureRow],
+) -> list[_FailureRate | _ConsecutiveFailures]:
+    consecutive_items: list[_ConsecutiveFailures] = [
+        {
+            "type": "consecutive_failures",
+            "project_name": row.project_name,
+            "media_type": row.media_type,
+            "segment_id": row.segment_id,
+            "count": row.count,
+            "first_failed_at": _iso_utc(row.first_failed_at),
+            "last_failed_at": _iso_utc(row.last_failed_at),
+            "last_error_code": row.last_error_code,
+        }
+        for row in consecutive_failures
+        if row.count >= MIN_ATTENTION_FAILED
+    ]
+    items: list[_FailureRate | _ConsecutiveFailures] = [
+        *_failure_rate_attention_from_aggregates(dimensions),
+        *consecutive_items,
+    ]
+    return sorted(items, key=lambda item: (-_failure_count(item), repr(item)))[:MAX_ATTENTION_ITEMS]
+
+
+def _subscription_plane_from_aggregates(
+    dimensions: list[UsageDimensionRow],
+    kpi: _StatsAccumulator,
+) -> dict[str, object]:
+    input_tokens = 0
+    output_tokens = 0
+    cache_read_tokens = 0
+    cache_write_tokens = 0
+    text_calls = 0
+    image_calls = 0
+    video_calls = 0
+    audio_calls = 0
+    decision_calls = 0
+    for row in dimensions:
+        input_tokens += row.sub_input_tokens
+        output_tokens += row.sub_output_tokens
+        cache_read_tokens += row.sub_cache_read_tokens
+        cache_write_tokens += row.sub_cache_write_tokens
+        text_calls += row.sub_text_calls
+        image_calls += row.sub_image_calls
+        video_calls += row.sub_video_calls
+        audio_calls += row.sub_audio_calls
+        decision_calls += row.sub_decision_calls
+    media_calls = image_calls + video_calls + audio_calls + decision_calls
+    return {
+        "calls": kpi.subscription_calls,
+        "text_calls": text_calls,
+        "media_calls": media_calls,
+        "image_calls": image_calls,
+        "video_calls": video_calls,
+        "audio_calls": audio_calls,
+        "decision_calls": decision_calls,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "cache_read_tokens": cache_read_tokens,
+        "cache_write_tokens": cache_write_tokens,
+        "api_equivalent_cost": kpi.rounded_equivalent_cost(),
+    }
+
+
+def summarize_dimension_bounds(
+    dimensions: list[UsageDimensionRow],
+) -> tuple[_StatsAccumulator, str | None, datetime | None, datetime | None, int]:
+    """从维度预聚合行算一次 KPI、主币种、时间跨度与非 Agent 失败总数。"""
+    kpi = _StatsAccumulator()
+    min_started_at: datetime | None = None
+    max_started_at: datetime | None = None
+    non_agent_failed = 0
+    for row in dimensions:
+        kpi.add_dimension(row)
+        if not row.agent:
+            non_agent_failed += row.failed
+        if row.min_started_at is not None:
+            row_min = _as_utc(row.min_started_at)
+            if min_started_at is None or row_min < min_started_at:
+                min_started_at = row_min
+        if row.max_started_at is not None:
+            row_max = _as_utc(row.max_started_at)
+            if max_started_at is None or row_max > max_started_at:
+                max_started_at = row_max
+    return kpi, _primary_currency(kpi.cost), min_started_at, max_started_at, non_agent_failed
+
+
+def build_summary_from_aggregates(
+    aggregates: UsageSummaryAggregates,
+    *,
+    tz: tzinfo,
+    since: datetime | None,
+    until: datetime | None,
+    filter_options: UsageFilterOptions,
+) -> dict[str, object]:
+    """把 SQL 预聚合行组装成与 :func:`build_summary` 完全一致的 `/usage/summary` 响应体。"""
+    kpi, primary_currency, _, _, _ = summarize_dimension_bounds(aggregates.dimensions)
+    window = _window_from_dates([row.day for row in aggregates.daily], tz=tz, since=since, until=until)
+
+    return {
+        "range": {"since": window[0].isoformat(), "until": window[1].isoformat()} if window else None,
+        "primary_currency": primary_currency,
+        "kpi": kpi.to_dict(),
+        "subscription": _subscription_plane_from_aggregates(aggregates.dimensions, kpi),
+        "daily": _daily_buckets_from_rows(aggregates.daily, window=window) if window else [],
+        "breakdown": _breakdown_from_aggregates(aggregates.dimensions),
+        "attention": _attention_from_aggregates(aggregates.dimensions, aggregates.consecutive_failures),
+        "filter_options": {
+            "projects": filter_options.projects,
+            "providers": [{"provider": provider, "label": label} for provider, label in filter_options.providers],
+            "models": [{"provider": provider, "model": model} for provider, model in filter_options.models],
+        },
+    }
 
 
 def _subscription_plane(rows: list[UsageSummaryRow], kpi: _StatsAccumulator) -> dict[str, object]:

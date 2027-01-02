@@ -15,7 +15,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.backends.providers import CallStatus, CallType
-from lib.billing.usage_summary import UsageFilterOptions, UsageWindowTooWideError, build_summary
+from lib.billing.usage_summary import (
+    UsageFilterOptions,
+    UsageWindowTooWideError,
+    build_summary_from_aggregates,
+    validate_explicit_window,
+)
 from lib.config.registry import PROVIDER_REGISTRY
 from lib.custom_provider import is_custom_provider, parse_provider_id
 from lib.db import async_session_factory
@@ -484,9 +489,17 @@ async def get_usage_summary(
         until=until_utc,
     )
 
+    try:
+        validate_explicit_window(tz=zone, since=since_utc, until=until_utc)
+    except UsageWindowTooWideError as exc:
+        raise UnprocessableError("usage_range_too_wide") from exc
+
     async with async_session_factory() as session:
         repo = UsageRepository(session)
-        rows = await repo.fetch_summary_rows(filters=filters)
+        try:
+            aggregates = await repo.fetch_summary_aggregates(filters=filters, tz=zone)
+        except UsageWindowTooWideError as exc:
+            raise UnprocessableError("usage_range_too_wide") from exc
         options = await repo.fetch_usage_filter_options(agent=_view_filter(view), locale=locale)
 
     localized = UsageFilterOptions(
@@ -498,7 +511,13 @@ async def get_usage_summary(
         models=options.models,
     )
     try:
-        summary = build_summary(rows, tz=zone, since=since_utc, until=until_utc, filter_options=localized)
+        summary = build_summary_from_aggregates(
+            aggregates,
+            tz=zone,
+            since=since_utc,
+            until=until_utc,
+            filter_options=localized,
+        )
     except UsageWindowTooWideError as exc:
         raise UnprocessableError("usage_range_too_wide") from exc
     summary["attention"] = await asyncio.to_thread(_with_segment_refs, cast(list[dict[str, Any]], summary["attention"]))
