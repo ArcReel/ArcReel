@@ -2,7 +2,7 @@
 
 import asyncio
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from fastapi import APIRouter, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
@@ -14,7 +14,6 @@ from lib.config.resolver import ConfigResolver
 from lib.db import async_session_factory
 from lib.generation.asset_admission import AssetTarget, idle_asset_write
 from lib.generation.generation_queue import get_generation_queue
-from lib.generation.generation_queue_client import TaskSpec
 from lib.generation.spec import resolve_target_settings
 from lib.infra.api_errors import ApiError, BadRequestError, NotFoundError
 from lib.infra.async_thread import run_sync_transaction
@@ -22,26 +21,22 @@ from lib.infra.image_utils import convert_image_bytes_to_png
 from lib.infra.path_safety import safe_join
 from lib.infra.project_write_journal import track_write
 from lib.material.formal_objects import formal_commit
-from lib.project.asset_types import ASSET_SPECS
 from lib.project.asset_views import VIEWS_FIELD, AssetViewTarget
 from lib.project.project_change_hints import project_change_source
 from lib.project.project_manager import get_project_manager
-from lib.prompts.prompt_builders import build_character_view_pack_prompt
-from lib.video_runtime.image_resolution import ImageRuntime
 from server.http.auth import CurrentUser
 from server.routers.generation.generate import _require_i2i_image_provider_configured
-from server.services.admission.cost_estimation import estimate_image_batch_cost
 from server.services.currency.upload_finalize import (
     UploadTooLargeError,
     UploadValidationError,
     stage_uploaded_bytes,
     validate_upload,
 )
+from server.services.media.asset_views import Slot, plan_views, quote_views
 from server.services.media.batch_submission import submit_web_task
-from server.services.tasks.asset_view_tasks import requested_views, view_calls, view_commit_callback
+from server.services.tasks.asset_view_tasks import view_commit_callback
 
 router = APIRouter(prefix="/projects/{project_name}/characters/{owner}/views")
-Slot = Literal["closeup", "side", "back"]
 
 
 class ViewRequest(BaseModel):
@@ -69,62 +64,26 @@ def _load(project_name: str, target: AssetViewTarget) -> tuple[dict, Path]:
 
 
 def _plan(project_name: str, owner: str, derivative: str | None, request: ViewRequest, slot: Slot | None):
-    slots = [slot] if slot else request.slots or ASSET_SPECS["character"].view_slots
-    anchor = _target(owner, derivative, slots[0])
-    project, root = _load(project_name, anchor)
-    targets = requested_views(project, anchor, slots, request.overwrite_existing or slot is not None, root)
-    if not targets:
-        return project, targets, ""
-    assembled = asset_view_input(project, target=targets[0], observation=project_input_observation(root))
-    if assembled.refusal:
-        raise BadRequestError("derivative_owner_sheet_missing", name=anchor.subject_id)
-    prompt = (
-        assembled.render(max_reference_images=None, model="").prompt
-        if slot
-        else build_character_view_pack_prompt(anchor.subject_id, assembled.semantics.description)
+    anchor = _target(owner, derivative, slot or "closeup")
+    return plan_views(
+        get_project_manager(),
+        project_name,
+        anchor.subject_id,
+        [slot] if slot else request.slots,
+        overwrite=request.overwrite_existing or slot is not None,
+        pack=slot is None,
     )
-    return project, targets, prompt
 
 
 @router.post("/preview")
 async def preview_views(
     project_name: str, owner: str, request: ViewRequest, derivative: str | None = None, slot: Slot | None = None
 ):
-    project, targets, prompt = await asyncio.to_thread(_plan, project_name, owner, derivative, request, slot)
-    if not targets:
+    plan = await asyncio.to_thread(_plan, project_name, owner, derivative, request, slot)
+    if not plan.targets:
         return {"slots": [], "prompts": [], "calls": 0, "estimated_cost": None, "unpriced_count": 0}
-    resolver = ConfigResolver(async_session_factory)
-    try:
-        snapshot = await ImageRuntime(resolver).read_bucket(project, "i2i")
-    except ValueError as exc:
-        raise BadRequestError("image_edit_i2i_unavailable") from exc
-    resolutions = snapshot.effective.get("resolutions", ())
-    calls = view_calls(targets, pack=slot is None, resolutions=resolutions)
-    composite = slot is None and "4K" in resolutions
-    if composite:
-        project = {**project, "_target_image_resolution": "4K"}
-    price = await estimate_image_batch_cost(
-        project,
-        ["i2i" for _ in calls],
-        asset=True,
-        reference_count=1,
-        aspect_ratio="3:4",
-        resolver=resolver,
-        session_factory=async_session_factory,
-    )
-    from lib.prompts.prompt_builders import build_asset_view_prompt
-
-    prompts = (
-        [prompt]
-        if composite
-        else [
-            build_asset_view_prompt(
-                v.asset_type, v.view_slot, v.subject_id, str(v.entry(project).get("description") or "").strip()
-            )
-            for v in targets
-        ]
-    )
-    return {"slots": [v.view_slot for v in targets], "prompts": prompts, "calls": len(calls), **price.to_payload()}
+    price, prompts = await quote_views(plan, ConfigResolver(async_session_factory), async_session_factory)
+    return {"slots": plan.slots, "prompts": prompts, "calls": len(prompts), **price.to_payload()}
 
 
 @router.post("/generate-pack")
@@ -138,21 +97,13 @@ async def generate_views(
     slot: Slot | None = None,
 ):
     options = request or ViewRequest()
-    project, targets, prompt = await asyncio.to_thread(_plan, project_name, owner, derivative, options, slot)
-    if not targets:
+    plan = await asyncio.to_thread(_plan, project_name, owner, derivative, options, slot)
+    if not plan.targets:
         return {"success": True, "task_id": None, "slots": []}
-    provider = await _require_i2i_image_provider_configured(project)
-    spec = TaskSpec.from_request(
-        task_type="character_view" if slot else "character_view_pack",
-        media_type="image",
-        resource_id=targets[0].resource_id,
-        prompt=prompt,
-        extra_payload={
-            "slots": [v.view_slot for v in targets],
-            "overwrite_existing": options.overwrite_existing or slot is not None,
-        },
+    provider = await _require_i2i_image_provider_configured(plan.project)
+    return await submit_web_task(
+        get_generation_queue(), project_name, user.id, plan.task("webui"), provider_id=provider
     )
-    return await submit_web_task(get_generation_queue(), project_name, user.id, spec, provider_id=provider)
 
 
 def _lock(project_name: str, target: AssetViewTarget):

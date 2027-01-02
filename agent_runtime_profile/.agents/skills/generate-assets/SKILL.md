@@ -26,6 +26,8 @@ description: 登记角色、造型、场景、道具与商品，复用、生成�
 
 全局资产库只在本地复用。供应商素材库会把图片发到第三方，解除关联后远端仍保留。遇到审核拒绝或关联异常，先用 `mcp__arcreel__query_provider_assets` 核对实际输入与状态。原图有问题就修图或换图，处理中就等待。入库、解除关联与付费重生成分别按委托和权限处理。
 
+常驻角色的主图通过审阅后，用 `get_asset_sheet_status` 查看每套造型的 `views`。按委托先估价再提交 `target="asset_views"`，沿用状态行的 `unit_ids`，如 `["character/林夏/礼服"]`。省略 `slots` 补齐缺图，或指定 `["closeup","side","back"]` 中需要的角度。单角度单独生成，多角度可合成一次请求，以估价结果为准。只在点名重画时传 `force=true`。
+
 ## 角色声音
 
 用 `mcp__arcreel__generate_character_voice_sample` 生成候选。仅要求试听时保留候选，说明如何在工作台试听。委托采用指定样例时，用成功任务的 ID 调用 `mcp__arcreel__confirm_character_voice_sample`，这会替换角色现有参考音频。需要音画绑定时，再核对项目设置和视频模型支持的参考音频数。

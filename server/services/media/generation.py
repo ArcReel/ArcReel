@@ -58,6 +58,7 @@ from server.services.grid.grid_submission import (
     plan_grid_submission,
     queue_active_grid_tasks,
 )
+from server.services.media.asset_views import Slot, generate_asset_views
 from server.services.media.batch_submission import GenerationToolValue, estimate_skip, submit_media_generation
 from server.services.media.free_generation import FreeRequest
 from server.services.media.free_generation import resolve as resolve_free
@@ -91,6 +92,7 @@ class GenerationRequest(BaseModel):
     target: (
         Literal[
             "asset_sheets",
+            "asset_views",
             "storyboards",
             "image_edits",
             "narration_audio",
@@ -113,6 +115,7 @@ class GenerationRequest(BaseModel):
         Literal[
             "storyboard",
             "asset",
+            "asset_views",
             "video",
             "video_upgrade",
             "image_edits",
@@ -188,6 +191,12 @@ class GenerationRequest(BaseModel):
     timeline_id: str | None = Field(default=None, min_length=1)
     revision: PositiveInt | None = Field(default=None, description="补片所依据的剪辑修订，unit_ids 限定已选镜头")
     force: bool = Field(default=False, description="重做指定目标，默认只补缺失")
+    slots: list[Slot] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=3,
+        description="asset_views 的角度，省略补齐全部。如只需一张，传单个角度。",
+    )
     storyboard_method: Literal["single", "grid"] | None = Field(
         default=None, description="分镜图默认逐张生成。批量可选 grid 生成联合图，审阅后再切分"
     )
@@ -210,6 +219,23 @@ class GenerationRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_scope(self) -> Self:
+        if self.action == "asset_views":
+            ids = self._checked_unit_ids()
+            if not ids or any(
+                not key.startswith("character/") or not key.removeprefix("character/").strip() for key in ids
+            ):
+                raise ValueError("asset_views requires unit_ids from get_asset_sheet_status: character/name[/look]")
+            if self.slots and len(set(self.slots)) != len(self.slots):
+                raise ValueError("asset_views slots must be distinct")
+            if self.scope == "export" or self.model_dump(
+                exclude_defaults=True,
+                exclude_none=True,
+                exclude={"target", "action", "scope", "unit_ids", "slots", "force", "client_request_id"},
+            ):
+                raise ValueError("asset_views accepts unit_ids, slots, force and client_request_id")
+            return self
+        if self.slots is not None:
+            raise ValueError("slots applies only to asset_views")
         if self.episode_id and self.script_file:
             raise ValueError("choose episode_id or script_file")
         if self.draft and self.action != "video":
@@ -920,6 +946,14 @@ async def _special(
     return await generate_narration_audio(ToolRequest(narration), scope, caller, services, preview=preview)
 
 
+async def _views(
+    args: GenerationRequest, scope: ProjectScope, caller: CallerContext, services: Services, *, preview: bool
+) -> ToolOutcome[GenerationToolValue]:
+    return await generate_asset_views(
+        args.unit_ids or [], args.slots, args.force, scope, caller, services, preview=preview
+    )
+
+
 async def _run(
     request: ToolRequest[GenerationRequest],
     scope: ProjectScope,
@@ -979,6 +1013,8 @@ async def _run(
             if args.storyboard_method == "grid"
             else _special
             if args.action in ("image_edits", "narration_audio")
+            else _views
+            if args.action == "asset_views"
             else _images
         )
         options = args.model_dump(

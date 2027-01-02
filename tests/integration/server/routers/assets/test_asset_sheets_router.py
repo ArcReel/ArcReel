@@ -430,3 +430,56 @@ async def test_gemini_view_quotes_use_one_4k_pack_or_one_2k_angle(sheet_client, 
     single = await sheet_client.post(url + "?slot=back", json={})
     assert single.json()["estimated_cost"] == {"USD": 0.101}
     assert "背对镜头" in single.json()["prompts"][0]
+
+
+async def test_agent_view_status_quote_and_durable_deduped_receipt(sheet_client, sheet_projects, tmp_path):
+    from dataclasses import replace
+
+    from lib.generation.generation_queue import get_generation_queue
+    from server.services.currency.upload_finalize import install_manual_asset_sheet_upload
+    from tests.integration.server.agent_tool_support import ToolHarness, run_declared_tool
+    from tests.integration.server.derivative_sheet_support import solid_png_bytes
+
+    sheet_projects.add_character(PROJECT, "Alice", "hero")
+    _add_derivative(sheet_projects, "Alice", "礼服", "red")
+    install_manual_asset_sheet_upload(
+        project_manager=sheet_projects,
+        project_name=PROJECT,
+        asset_type="character",
+        name="Alice",
+        sheet_path="characters/Alice.png",
+        content=solid_png_bytes((77, 40, 80)),
+        original_filename="sheet.png",
+    )
+    ctx = ToolHarness(PROJECT, tmp_path, sheet_projects, queue=get_generation_queue())
+    ctx.caller = replace(ctx.caller, source="mcp", batch_waiter=None)
+    status = await run_declared_tool("get_asset_sheet_status", ctx, {})
+    assert status.value
+    assert len(status.value.assets) == 2
+    for row in status.value.assets:
+        assert {k: v["status"] for k, v in row["views"].items()} == {
+            "closeup": "missing",
+            "side": "missing",
+            "back": "missing",
+        }
+    args = {"target": "asset_views", "unit_ids": ["character/Alice"]}
+    quote = await run_declared_tool("estimate_generation", ctx, args)
+    assert quote.value, quote
+    assert quote.value["total_calls"] == 3
+    sheet_projects.update_project(
+        PROJECT, lambda project: project.update(image_provider_i2i="gemini-aistudio/gemini-3.1-flash-image")
+    )
+    pack = await run_declared_tool("estimate_generation", ctx, args)
+    assert pack.value
+    assert pack.value["total_calls"] == 1
+    assert pack.value["estimated_cost"] == {"USD": 0.151}
+    single = await run_declared_tool("estimate_generation", ctx, {**args, "slots": ["back"], "force": True})
+    assert single.value
+    assert single.value["estimated_cost"] == {"USD": 0.101}
+    first = await run_declared_tool("submit_generation", ctx, args)
+    assert first.value, first
+    assert first.value.members[0].task_id
+    repeat = await run_declared_tool("submit_generation", ctx, args)
+    assert repeat.value
+    assert repeat.value.members[0].deduped
+    assert repeat.value.members[0].task_id == first.value.members[0].task_id

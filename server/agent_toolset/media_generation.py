@@ -26,7 +26,7 @@ GET_ASSET_SHEET_STATUS = ToolDeclaration(
     risk=ToolRisk.READ_ONLY,
     description=(
         "查询全项目资产图状态（角色/场景/道具/商品及衍生：current / stale / missing / blocked、generating 与缺描述统计），"
-        "支持按 type / episode_id / only_pending 筛选。用 derivatives_only=true 列出全部或指定 asset_name 的角色造型或场景变体（角色也可用 character_name）。"
+        "角色与造型行含 views 各角度状态。支持按 type / episode_id / only_pending 筛选。用 derivatives_only=true 列出全部或指定 asset_name 的角色造型或场景变体（角色也可用 character_name）。"
     ),
     request_model=AssetSheetStatusRequest,
     migration=READ_CHECK,
@@ -63,7 +63,7 @@ ESTIMATE_GENERATION = ToolDeclaration(
     name="estimate_generation",
     risk=ToolRisk.READ_ONLY,
     migration=BLOCKED,
-    description="按 target（asset_sheets/storyboards/videos/reference_videos/video_upgrades/narration_audio/image_edits/free_image/free_video）估算费用与阻断，勿与 action 同传。分镜/视频传 episode_id，支持样片的模型可传 draft=true 预估样片，转高清正片传 target=video_upgrades（可选 unit_ids、source_versions、resolution），自由生成只传 prompt。不提交任务；返回 submit_arguments 可直接传 submit_generation，跨档时长另传 confirmed_request_durations。",
+    description="按 target（asset_sheets/asset_views/storyboards/videos/reference_videos/video_upgrades/narration_audio/image_edits/free_image/free_video）估算费用与阻断，勿与 action 同传。asset_views 传角色 unit_ids（character/名称[/造型]）和可选 slots（closeup、side、back）。分镜/视频传 episode_id，支持样片的模型可传 draft=true 预估样片，转高清正片传 target=video_upgrades（可选 unit_ids、source_versions、resolution），自由生成只传 prompt。不提交任务；返回 submit_arguments 可直接传 submit_generation，跨档时长另传 confirmed_request_durations。",
     request_model=GenerationRequest,
     domain_key="generation_estimate",
     handler=estimate_generation,
@@ -80,7 +80,7 @@ SUBMIT_GENERATION = ToolDeclaration(
     is_error=generation_is_error,
     error_code=generation_error_code,
     name="submit_generation",
-    description="提交付费生成。可直接传入 estimate_generation 返回的 submit_arguments 中的字段。支持样片的视频模型可先传 draft=true 生成低成本样片，审片通过后再以 target=video_upgrades 将指定或当前样片版本一键转为高清正片（独立计费）。free_image/free_video 进入当前项目素材库。按目标返回任务和提交回执。force 只用于点名重做。批量出图用 storyboard_method=grid 生成联合图，经审阅后用 split_grids 切分。",
+    description="提交付费生成。可直接传入 estimate_generation 返回的 submit_arguments 中的字段。支持样片的视频模型可先传 draft=true 生成低成本样片，审片通过后再以 target=video_upgrades 将指定或当前样片版本一键转为高清正片（独立计费）。free_image/free_video 进入当前项目素材库。asset_views 按角色或造型补齐指定角度。按目标返回任务和提交回执。force 只用于点名重做。批量出图用 storyboard_method=grid 生成联合图，经审阅后用 split_grids 切分。",
     request_model=GenerationRequest,
     handler=submit_generation,
 )
