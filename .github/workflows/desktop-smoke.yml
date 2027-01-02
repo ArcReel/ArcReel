@@ -87,19 +87,29 @@ jobs:
             wait "$pi_checks" || status=$?
           fi
           exit "$status"
-      - run: pnpm --dir desktop verify:packaged
-      - if: runner.os == 'macOS'
-        run: pnpm --dir desktop smoke:packaged --dmg
-      - name: Smoke-test the Windows installer and verify the relocated runtime
+      - name: Verify packaged artifacts and smoke-test DMG
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          pnpm --dir desktop verify:packaged &
+          verify=$!
+          status=0
+          pnpm --dir desktop smoke:packaged --dmg || status=$?
+          wait "$verify" || status=$?
+          exit "$status"
+      - name: Verify packaged artifacts, smoke-test the Windows installer and check the relocated runtime
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          # The installer uses a separate copy. This check only reads win-unpacked.
+          # The installer uses a separate copy. Both read-only checks only inspect dist/.
+          pnpm --dir desktop verify:packaged &
+          verify=$!
           uv run --no-project --python 3.14 python desktop/scripts/verify_runtime.py \
             --runtime-dir desktop/dist/win-unpacked/resources/runtime &
           runtime_check=$!
 
           status=0
           pnpm --dir desktop smoke:packaged --installer || status=$?
+          wait "$verify" || status=$?
           wait "$runtime_check" || status=$?
           exit "$status"

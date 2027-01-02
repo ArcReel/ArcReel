@@ -7,14 +7,51 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Configure Windows Defender exclusions for runner workspace and caches
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $paths = @(
+          $env:GITHUB_WORKSPACE,
+          $env:RUNNER_TEMP,
+          (Join-Path $env:LOCALAPPDATA 'pnpm'),
+          (Join-Path $env:LOCALAPPDATA 'uv'),
+          (Join-Path $env:LOCALAPPDATA 'electron')
+        ) | Where-Object { $_ }
+        foreach ($path in $paths) {
+          try {
+            Add-MpPreference -ExclusionPath $path -ErrorAction Stop
+          } catch {
+            Write-Warning "Could not exclude $path from Defender: $($_.Exception.Message)"
+          }
+        }
+
+    - name: Cache Electron binaries
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/Library/Caches/electron
+          ~/AppData/Local/electron/Cache
+          ~/.cache/electron
+        key: desktop-electron-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/pnpm-lock.yaml') }}
+
+    - name: Cache pinned Python and Pi runtime archives
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: desktop/.cache/downloads
+        key: desktop-runtime-downloads-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('desktop/scripts/runtime_manifest.py') }}
+
     - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       with:
         version: latest-known
         require-checksums: true
         enable-cache: true
+        cache-dependency-glob: uv.lock
+
     - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       with:
         package_json_file: desktop/package.json
+
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: "26"
@@ -25,6 +62,7 @@ runs:
         cache-dependency-path: |
           desktop/pnpm-lock.yaml
           frontend/pnpm-lock.yaml
+
     - name: Install locked dependencies
       shell: bash
       env:
@@ -43,6 +81,7 @@ runs:
           wait "$frontend" || status=$?
           exit "$status"
         fi
+
     - name: Check the shell and build the runtime
       if: inputs.prepare-runtime == 'true'
       shell: bash
