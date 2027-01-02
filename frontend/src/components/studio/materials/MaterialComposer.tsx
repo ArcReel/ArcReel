@@ -196,6 +196,7 @@ export function useComposer(project?: string) {
         (bound.generate_audio !== undefined && quote.resolved_params.generate_audio !== bound.generate_audio) ||
         (confirmed &&
           (quote.model !== confirmed.model ||
+            quote.billing_mode !== confirmed.billing_mode ||
             quote.estimated_cost !== confirmed.estimated_cost ||
             quote.currency !== confirmed.currency ||
             quote.resolved_params.resolution?.toLowerCase() !== confirmed.resolved_params.resolution?.toLowerCase() ||
@@ -594,10 +595,12 @@ export function MaterialComposer({ composer }: { composer: ReturnType<typeof use
                 (estimate && (
                   <>
                     {t("mat_calls", { n: estimate.total_calls })}
-                    {estimate.estimated_cost != null && estimate.currency &&
-                      " · " + formatCurrencyAmount(estimate.currency, Number(estimate.estimated_cost), {
-                        maximumFractionDigits: 6,
-                      })}
+                    {estimate.billing_mode === "subscription"
+                      ? " · " + t("usage_cost_subscription_included")
+                      : estimate.estimated_cost != null && estimate.currency &&
+                        " · " + formatCurrencyAmount(estimate.currency, Number(estimate.estimated_cost), {
+                          maximumFractionDigits: 6,
+                        })}
                   </>
                 ))}
             </output>

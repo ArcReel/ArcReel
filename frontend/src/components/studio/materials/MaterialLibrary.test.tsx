@@ -678,3 +678,22 @@ it("resolves renamed references from later pages of a historical draft without c
     ),
   );
 });
+
+it("shows subscription coverage in the material composer instead of a zero price", async () => {
+  const config = await API.getSystemConfig();
+  const model = "agent-7/gpt-image";
+  vi.mocked(API.getSystemConfig).mockResolvedValue({
+    ...config,
+    settings: { ...config.settings, default_image_backend: model },
+    options: { ...config.options, image_backends: [model] },
+  });
+  vi.mocked(materialsApi.estimate).mockResolvedValue({
+    model, billing_mode: "subscription", target_count: 1, count_per_target: 1, total_calls: 1,
+    estimated_cost: null, currency: null,
+    resolved_params: { model, media_type: "image", count: 1, aspect_ratio: "16:9", resolution: null, duration_seconds: null, generate_audio: null, references: [] },
+    capabilities: { resolutions: [], durations: [], max_reference_images: 5 },
+  });
+  render(<MaterialLibrary projectName="demo" />);
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "海面" } });
+  expect(await screen.findByText("预计 1 次 · 订阅内")).toBeVisible();
+});

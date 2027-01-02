@@ -106,6 +106,8 @@ export default {
   mat_selected: "已选 {{n}} 项",
   mat_clear_selection: "清空选择",
   mat_remove_reference: "移除参考图",
+  agent_image_option_hint: "订阅内 · 比例由提示词控制",
+  agent_image_connect: "连接 Codex 订阅账号",
   mat_calls: "预计 {{n}} 次",
   mat_reference_short: "参考图",
   mat_empty: "暂无匹配内容",

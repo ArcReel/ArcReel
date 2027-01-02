@@ -106,6 +106,8 @@ export default {
   mat_selected: "Выбрано {{n}}",
   mat_clear_selection: "Снять выделение",
   mat_remove_reference: "Удалить образец",
+  agent_image_option_hint: "В подписке · Пропорции задаются в промпте",
+  agent_image_connect: "Подключить подписку Codex",
   mat_calls: "Ожидается запросов · {{n}}",
   mat_reference_short: "Образец",
   mat_empty: "Ничего не найдено",

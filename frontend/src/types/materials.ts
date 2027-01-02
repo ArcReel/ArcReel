@@ -44,6 +44,7 @@ interface ParametersSnapshot
   evaluation?: import("./media-evaluation").MediaEvaluation;
 }
 export interface FreeGenerationEstimateResponse {
+  billing_mode?: "metered" | "subscription";
   target_count: number;
   count_per_target: number;
   total_calls: number;

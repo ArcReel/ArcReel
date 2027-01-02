@@ -302,8 +302,8 @@ it("keeps disabled actions during loading and links missing providers to global 
   expect(router.history.at(-1)).toBe("/app/settings?section=providers");
 });
 
-it("offers inline overrides when backends exist without defaults", async () => {
-  catalogWithoutDefaults(["openai/gpt-image-2"], ["google/veo"]);
+it.each(["openai/gpt-image-2", "agent-7/gpt-image"])("offers %s as a shot override without defaults", async (model) => {
+  catalogWithoutDefaults([model], ["google/veo"]);
   const edit = vi.spyOn(episodesApi, "editScriptBatch").mockResolvedValue({
     success: true, revision: 4, before_revision: 3, affected_ids: [target.id], script: read.file!, episode: 1, problems: [],
   });
@@ -321,12 +321,12 @@ it("offers inline overrides when backends exist without defaults", async () => {
   expect(context.go).toHaveBeenCalledWith(expect.objectContaining({ view: "settings", settingsTab: "models" }));
   fireEvent.click(screen.getByRole("button", { name: /选择图像模型/ }));
   fireEvent.click(await screen.findByLabelText("图像模型"));
-  fireEvent.click(await screen.findByRole("option", { name: /gpt-image-2/ }));
+  fireEvent.click(await screen.findByRole("option", { name: /gpt-image/ }));
   await waitFor(() => expect(edit).toHaveBeenCalledWith("demo", expect.objectContaining({
-    operations: [{ op: "update", id: target.id, fields: { image_model: "openai/gpt-image-2" } }],
+    operations: [{ op: "update", id: target.id, fields: { image_model: model } }],
   })));
   await userEvent.keyboard("{Escape}");
-  update({ ...read, revision: 4, shots: [shotFacts({ ...original, image_model: "openai/gpt-image-2" }, "segments")] });
+  update({ ...read, revision: 4, shots: [shotFacts({ ...original, image_model: model }, "segments")] });
   await waitFor(() => expect(screen.getByRole("button", { name: /生成分镜图/ })).toBeEnabled());
   expect(screen.getByText("需要配置视频模型")).toBeVisible();
   expect(screen.queryByText("请先选择图像模型")).not.toBeInTheDocument();

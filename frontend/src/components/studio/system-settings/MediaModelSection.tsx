@@ -124,6 +124,11 @@ function NoProviders({ cap }: { cap: string }) {
   return <p className="text-sm text-muted-foreground">
     {t(`no_${cap}_providers_hint`)}{" "}
     <Link className="text-primary hover:underline" href={settingsSectionPath("providers", { cap })}>{t("provider_enable")} →</Link>
+    {cap === "image" && (
+      <Link className="ml-3 inline-block text-primary hover:underline" href={settingsSectionPath("arcreel-agent")}>
+        {t("agent_image_connect")} →
+      </Link>
+    )}
   </p>;
 }
 
