@@ -115,6 +115,7 @@ def render_reference_mentions(
     replacements = mention_replacements(references)
     # Grid panels share one numbered list but may request different angles.
     if reference_views is not None:
+        matched = set()
         for index, slot in enumerate(references):
             if slot.logical_type != "character" or not slot.logical_id:
                 continue
@@ -122,6 +123,9 @@ def render_reference_mentions(
             angle = reference_views.get(name, ["front"])[0]
             kind = getattr(slot, "kind", None) or "sheet"
             if kind == ("sheet" if angle == "front" else f"view:{angle}"):
+                replacements[name] = reference_image_label(index)
+                matched.add(name)
+            elif kind == "sheet" and name not in matched:
                 replacements[name] = reference_image_label(index)
     return render_mentions(text, lambda name: replacements.get(name, name))
 

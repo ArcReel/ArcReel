@@ -1694,12 +1694,7 @@ async def execute_grid_task(
             await run_sync_transaction(_save_refs)
 
             members = tuple(
-                GridStoryboardVisual(
-                    resource_id=scene_id,
-                    image_prompt=item_by_id[scene_id].get("image_prompt"),
-                    video_prompt=item_by_id[scene_id].get("video_prompt"),
-                )
-                for scene_id in grid.scene_ids
+                GridStoryboardVisual.from_item(scene_id, item_by_id[scene_id]) for scene_id in grid.scene_ids
             )
             member_aspect_ratio = grid.video_aspect_ratio or get_aspect_ratio(project, "storyboards")
             grid_aspect_ratio = grid_aspect_ratio_for(grid.rows, grid.cols, member_aspect_ratio)

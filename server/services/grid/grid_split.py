@@ -257,7 +257,7 @@ async def _apply_grid_split(
                             role="asset_sheet",
                             logical_type=reference.ref_type,
                             logical_id=reference.name,
-                            kind="sheet",
+                            kind=reference.kind,
                         )
                     )
                 except OSError, TypeError, ValueError:
@@ -285,10 +285,7 @@ async def _apply_grid_split(
                     resource_id in item_by_id for resource_id in grid.scene_ids
                 ):
                     members = tuple(
-                        GridStoryboardVisual(
-                            resource_id=resource_id,
-                            image_prompt=item_by_id[resource_id].get("image_prompt"),
-                        )
+                        GridStoryboardVisual.from_item(resource_id, item_by_id[resource_id])
                         for resource_id in grid.scene_ids
                     )
 

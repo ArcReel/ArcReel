@@ -380,3 +380,25 @@ def test_character_views_drive_claims_grid_numbering_and_currency(tmp_path):
     assert "图2回头" in prompt
     fixture.remove_file(path)
     assert _admitted(fixture).expected_basis() == base.expected_basis()
+
+
+def test_grid_cell_angle_is_part_of_the_basis_even_with_the_same_image_union():
+    from lib.artifacts.visual_artifact_provenance import GridStoryboardVisual, build_grid_composite_visual_basis
+
+    def basis(first, second):
+        return build_grid_composite_visual_basis(
+            group_id="grid",
+            members=[
+                GridStoryboardVisual.from_item(
+                    str(i), _shot(str(i), characters_in_shot=["张三"], reference_views={"张三": [slot]} if slot else {})
+                )
+                for i, slot in enumerate((first, second))
+            ],
+            rows=1,
+            columns=2,
+            style="",
+            grid_aspect_ratio="3:2",
+        )
+
+    assert basis(None, "side") == basis("front", "side")
+    assert basis("front", "side") != basis("side", "front")

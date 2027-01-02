@@ -125,9 +125,7 @@ def request_input(
         refs = grid_references(project, script, member_ids=ids, observation=project_input_observation(path))
         basis = build_grid_composite_visual_basis(
             group_id=resource_id,
-            members=[
-                GridStoryboardVisual(key, by_id[key].get("image_prompt"), by_id[key].get("video_prompt")) for key in ids
-            ],
+            members=[GridStoryboardVisual.from_item(key, by_id[key]) for key in ids],
             rows=payload["rows"],
             columns=payload["cols"],
             grid_aspect_ratio=payload["grid_aspect_ratio"],

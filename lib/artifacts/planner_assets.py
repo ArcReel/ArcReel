@@ -603,12 +603,7 @@ class AssetAndGridPlannerMixin(PlannerBase):
             if item is None:
                 return None
             try:
-                members.append(
-                    GridStoryboardVisual(
-                        resource_id=resource_id,
-                        image_prompt=item.get("image_prompt"),
-                    )
-                )
+                members.append(GridStoryboardVisual.from_item(resource_id, item))
             except TypeError, ValueError:
                 return None
         return tuple(members)

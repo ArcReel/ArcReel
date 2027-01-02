@@ -1044,3 +1044,44 @@ def test_pending_authoring_reference_unit_blocks_preview_batch_and_single_until_
     queued_items = _list_tasks(reference_videos_client)
     assert len(queued_items) == 1
     assert queued_items[0]["resource_id"] == "E1U1"
+
+
+def test_prompt_preview_uses_unsaved_views_and_manifest_fallback(reference_videos_client, monkeypatch):
+    from functools import partial
+
+    from lib.project.asset_views import AssetViewTarget
+    from lib.script.reference_video.request_projection import project_reference_unit_request
+    from server.routers.generation import reference_videos
+    from tests.fakes import fake_reference_request_facts
+    from tests.integration.server.services.tasks.generation_tasks_support import register_stale_visual_claim
+
+    use_reference_projection(
+        monkeypatch,
+        partial(
+            project_reference_unit_request,
+            request_facts_lookup=fake_reference_request_facts(durations=(3, 6, 9)),
+            check_asset_links=False,
+        ),
+    )
+    uid = _seed_unit(reference_videos_client)
+    pm = reference_videos.get_project_manager()
+    root = pm.get_project_path("demo")
+    target = AssetViewTarget("character", "张三", None, "back")
+    path = root / target.path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"back")
+    pm.update_project("demo", target.select)
+    url = f"/api/v1/projects/demo/reference-videos/episodes/1/units/{uid}/prompt-preview"
+    draft = {"prompt": "@[张三]转身", "reference_views": {"张三": ["back", "front"]}}
+
+    def preview():
+        response = reference_videos_client.post(url, json=draft)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    assert [item["path"] for item in preview()["references"]] == ["characters/张三.png"]
+    register_stale_visual_claim(root, target.artifact_key, target.path)
+    result = preview()
+    assert [item["path"] for item in result["references"]] == [target.path, "characters/张三.png"]
+    assert "<张三（背面）>@图片1、<张三（正面）>@图片2" in result["text"]
+    assert "reference_views" not in pm.load_script("demo", "episode_1.json")["video_units"][0]
