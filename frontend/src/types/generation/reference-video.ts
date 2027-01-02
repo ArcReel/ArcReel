@@ -1,3 +1,4 @@
+import type { ReferenceViews } from "@/types/assets/asset-sheet";
 import type { RenderedPromptPreview, SourceAnchor } from "../projects/script-shared";
 
 export type AssetKind = "product" | "character" | "scene" | "prop";
@@ -19,6 +20,7 @@ export interface UnitGeneratedAssets {
 }
 
 export interface ReferenceVideoUnit {
+  reference_views?: ReferenceViews | null;
   video_model?: string | null;
   image_resolution?: string | null;
   video_resolution?: string | null;

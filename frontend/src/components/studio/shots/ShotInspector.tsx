@@ -165,6 +165,7 @@ const storyboardImageFields = new Set([
   "products_in_shot",
   "extra_reference_materials",
   "shot_reference",
+  "reference_views",
 ]);
 
 function VoiceoverField({
@@ -258,6 +259,8 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
   const splitting = isShotDraftPending(draft, "split");
   const videoReady = checkVideo && !caps.videoModelUnresolved && !caps.loading && (reference || (!!shot.image && shot.status?.storyboard_status !== "stale"));
   const dirty = isDirty(draft);
+  const previewDraftViews = draft?.patch.reference_views !== undefined
+    && Object.keys(draft.patch).every((key) => key === "reference_views" || key === "text");
   const storyboardDirty = Boolean(draft && Object.keys(draft.patch).some((key) => storyboardImageFields.has(key)));
   const patch = (fields: Shot) => {
     if (readOnly || read.revision === null) return;
@@ -293,8 +296,10 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
       episode={target.episode}
       value={value.text ?? ""}
       onChange={(text) => patch({ text })}
+      referenceViews={value.reference_views}
+      onReferenceViewsChange={(reference_views) => patch({ reference_views })}
       label={t("reference_editor_view_script")}
-      dirty={dirty}
+      dirty={dirty && !previewDraftViews}
       saving={pending}
       disabled={readOnly || splitting}
       beforePreview={() => saveShotDraft(target)}

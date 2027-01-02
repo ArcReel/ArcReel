@@ -1,6 +1,13 @@
 import type enAssets from '../en/assets';
 
 export default {
+  "views_front": "正面",
+  "views_choose": "选择{{name}}的参考角度",
+  "views_limit": "最多选两个角度",
+  "views_add": "叠加{{angle}}",
+  "views_remove": "移除{{angle}}",
+  "views_missing": "空缺角度需先生成",
+  "views_open": "前往资产",
   "views_title": "多角度参考图",
   "views_closeup": "正脸特写",
   "views_side": "侧面",

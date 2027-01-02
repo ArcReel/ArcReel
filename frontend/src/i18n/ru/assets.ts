@@ -1,6 +1,13 @@
 import type enAssets from '../en/assets';
 
 export default {
+  "views_front": "Спереди",
+  "views_choose": "Выбрать ракурсы для {{name}}",
+  "views_limit": "До двух ракурсов",
+  "views_add": "Добавить {{angle}}",
+  "views_remove": "Убрать {{angle}}",
+  "views_missing": "Сначала создайте недостающие ракурсы",
+  "views_open": "К ресурсу",
   "views_title": "Ракурсы",
   "views_closeup": "Лицо крупно",
   "views_side": "Профиль",

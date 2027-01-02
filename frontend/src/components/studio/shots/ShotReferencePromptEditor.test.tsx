@@ -538,3 +538,25 @@ it("refreshes the speaker warning when the first asset arrives or changes kind",
   view.rerender(<RichPromptEditor {...props} lookup={{ 主角: "character" }} />);
   expect(badge()).not.toHaveAttribute("data-invalid");
 });
+
+it("参考图按草稿角度展开并重新编号，预览收到未保存的选择", async () => {
+  const { API } = await import("@/api");
+  const preview = vi.spyOn(API, "previewReferenceUnitPrompt").mockResolvedValue({ text: "preview", references: [], warnings: [], unavailable: null });
+  useProjectsStore.setState({ currentProjectData: { ...PROJECT,
+    characters: { 主角: { description: "", character_sheet: "front.png", views: { back: "back.png" } } },
+    props: { 长剑: { description: "", prop_sheet: "sword.png" } },
+  } });
+  const selection = { 主角: ["back", "front"] } satisfies NonNullable<ReferenceVideoUnit["reference_views"]>;
+  render(<ShotReferencePromptEditor unit={mkUnit()} projectName="proj" episode={1}
+    value="@[主角] 拿起 @[长剑]" onChange={vi.fn()} referenceViews={selection} />);
+  const items = screen.getAllByRole("listitem");
+  expect(items).toHaveLength(3);
+  for (const [index, path] of ["back.png", "front.png", "sword.png"].entries()) {
+    expect(items[index]).toHaveTextContent(`图 ${index + 1}`);
+    expect(within(items[index]).getByRole("img")).toHaveAttribute("src", expect.stringContaining(path));
+  }
+  fireEvent.click(screen.getByTitle("参考生视频提示词"));
+  await screen.findByText("preview");
+  expect(preview).toHaveBeenCalledWith("proj", 1, "E1U1", "@[主角] 拿起 @[长剑]", expect.objectContaining({ reference_views: selection }));
+  preview.mockRestore();
+});

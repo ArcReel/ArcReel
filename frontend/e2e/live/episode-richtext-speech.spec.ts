@@ -82,6 +82,9 @@ test("富文本镜头编辑器：@资产胶囊、行内角色台词、画外音�
     ).ok(),
   ).toBe(true);
 
+  await expect(await request.post(`${projectApi}/characters/${encodeURIComponent("林晓")}/views/back/upload`, {
+    params: { derivative: "劲装" }, multipart: { file: createReadStream(PNG) },
+  })).toBeOK();
   await postOk(request, `${projectApi}/episodes`, { title: "第一集", source_text: "雨夜站台告别。" });
   await postOk(request, `${projectApi}/episodes/1/blank-script`, {});
   const initialSnap = (await (await request.get(`${projectApi}/scripts/episode_1.json`)).json()) as {
@@ -176,6 +179,19 @@ test("富文本镜头编辑器：@资产胶囊、行内角色台词、画外音�
   await expect(page.getByTestId("studio-stage")).not.toContainText("<say");
   await expect(page.getByTestId("studio-stage")).toContainText("林晓：“快上车”");
 
+  const views = inspector.getByTestId("shot-view-picker-trigger-林晓/劲装");
+  await views.click();
+  await page.getByTestId("shot-view-toggle-multi-back").click();
+  await expect(refItems).toHaveCount(3);
+  await inspector.getByRole("button", { name: /查看最终提示词/ }).click();
+  await expect(previewDialog).toContainText("<林晓/劲装（正面）>@图片2、<林晓/劲装（背面）>@图片3");
+  await page.keyboard.press("Escape");
+  await expect(inspector.getByTestId("shot-inspector-footer")).toBeVisible();
+  await inspector.getByTestId("shot-inspector-footer").getByRole("button", { name: "保存" }).click();
+  await expect(inspector.getByTestId("shot-inspector-footer")).toHaveCount(0);
+  await openShot("E1U1", true);
+  await expect(views).toHaveText("正面+背面");
+
   const voBox = inspector.getByRole("textbox", { name: "画外音" });
   await voBox.fill("这一别便是三年。");
   await expect(inspector.getByTestId("mixed-speech-alert")).toBeVisible();
@@ -201,8 +217,8 @@ test("富文本镜头编辑器：@资产胶囊、行内角色台词、画外音�
   await expect(inspector.getByTestId("mention-pill-站台")).toBeVisible();
   await expect(inspector.getByTestId("mention-pill-林晓/劲装")).toBeVisible();
   await expect(inspector.getByTestId("say-speaker-badge")).toHaveCount(2);
-  await expect(inspector.getByTitle("林晓")).toHaveText("快上车");
-  await expect(inspector.getByTitle("陆远")).toHaveText("别等我了");
+  await expect(inspector.getByTitle("林晓", { exact: true })).toHaveText("快上车");
+  await expect(inspector.getByTitle("陆远", { exact: true })).toHaveText("别等我了");
 
   await page.getByRole("navigation", { name: "阶段", exact: true }).getByRole("button", { name: /脚本/ }).click();
   await expect(page.getByTestId("studio-stage")).not.toContainText("<say");

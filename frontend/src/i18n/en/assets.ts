@@ -1,4 +1,11 @@
 export default {
+  "views_front": "Front",
+  "views_choose": "Choose reference views for {{name}}",
+  "views_limit": "Choose up to two views",
+  "views_add": "Add {{angle}}",
+  "views_remove": "Remove {{angle}}",
+  "views_missing": "Generate missing views first",
+  "views_open": "Open asset",
   "views_title": "Reference views",
   "views_closeup": "Face close-up",
   "views_side": "Side",

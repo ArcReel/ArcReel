@@ -360,3 +360,36 @@ test("character views stay with the selected look and open independently", async
   await expect(strip.getByTestId("asset-views-generate-pack")).toBeDisabled();
   await expect(strip.getByTestId("asset-view-slot-side").getByRole("img")).toHaveCount(0);
 });
+
+test("shot inspector saves a character view and falls back after its removal", async ({ page, request }) => {
+  const project = "shot-character-views";
+  const api = await createProject(request, project, "视图选择");
+  const character = await addCharacter(request, api, HERO, true);
+  await expect(await request.post(`${character}/views/side/upload`, {
+    multipart: { file: createReadStream(PNG) },
+  })).toBeOK();
+  await post(request, `${api}/episodes`, { title: "第一集" });
+  const { script_file } = await post<{ script_file: string }>(request, `${api}/episodes/1/blank-script`, {});
+  const script = `${api}/scripts/episode_1.json`;
+  const { revision } = await (await request.get(script)).json() as { revision: number };
+  const { item, edit_result } = await post<{ item: { segment_id: string }; edit_result: { revision: number } }>(
+    request, `${api}/script-items`, { script_file, base_revision: revision, novel_text: "他侧过身。" });
+  await expect(await request.patch(`${api}/segments/${item.segment_id}`, {
+    data: { script_file, base_revision: edit_result.revision, characters_in_segment: [HERO], image_prompt: "侧脸", video_prompt: "转身" },
+  })).toBeOK();
+  await page.goto(`/app/studio/${project}/episodes/1/shots?shot=${item.segment_id}`);
+  const picker = page.getByTestId(`shot-view-picker-trigger-${HERO}`);
+  await picker.click();
+  await expect(page.getByTestId("shot-view-option-back")).toBeDisabled();
+  await page.getByTestId("shot-view-option-side").click();
+  await expect(picker).toHaveText("侧面");
+  await submit(page.getByTestId("shot-inspector-footer").getByRole("button", { name: "保存" }), `${api}/script-edits`);
+  await page.reload();
+  await expect(picker).toHaveText("侧面");
+  expect(await (await request.get(script)).json()).toMatchObject({ script: { segments: [{ reference_views: { [HERO]: ["side"] } }] } });
+  await expect(await request.delete(`${character}/views/side`)).toBeOK();
+  await page.reload();
+  await picker.click();
+  await expect(page.getByTestId("shot-view-option-front")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("shot-view-option-side")).toBeDisabled();
+});

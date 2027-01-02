@@ -1,6 +1,13 @@
 import type enAssets from '../en/assets';
 
 export default {
+  "views_front": "Chính diện",
+  "views_choose": "Chọn góc tham chiếu cho {{name}}",
+  "views_limit": "Chọn tối đa hai góc",
+  "views_add": "Thêm {{angle}}",
+  "views_remove": "Bỏ {{angle}}",
+  "views_missing": "Tạo góc còn thiếu trước",
+  "views_open": "Mở tài sản",
   "views_title": "Ảnh tham chiếu đa góc",
   "views_closeup": "Cận mặt",
   "views_side": "Góc nghiêng",

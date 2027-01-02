@@ -1200,3 +1200,50 @@ it("镜头已删除时仍可从参考图中清除已保存的连戏引用", asyn
   fireEvent.click(screen.getByRole("button", { name: "清除镜头引用" }));
   expect(useShotDrafts.getState().drafts[shotDraftKey(target)]?.patch.shot_reference).toBeNull();
 });
+
+const viewProject = {
+  title: "Demo", content_mode: "narration" as const, style: "", episodes: [],
+  characters: { 林夏: { description: "", character_sheet: "primary.png", derivatives: {
+    礼服: { description: "", character_sheet: "dress.png", views: { side: "side.png", back: "back.png" } },
+  } } },
+};
+
+it("角色造型可叠选第二个角度，缺图时可直接前往该造型", async () => {
+  const openFocus = vi.fn();
+  const patch = vi.fn();
+  useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: viewProject });
+  render(<StudioContext.Provider value={{ ...context, openFocus }}>
+    <ShotReadContext.Provider value={read}>
+      <ShotAssetRefsStrip id={target.id} kind="segments" value={{ characters_in_segment: ["林夏/礼服"], reference_views: { "林夏/礼服": ["side"] } }}
+        patch={patch} disabled={false} extra={[]} setExtra={vi.fn()} />
+    </ShotReadContext.Provider>
+  </StudioContext.Provider>);
+  const chip = screen.getByRole("button", { name: "林夏/礼服" });
+  expect(within(chip).getByRole("presentation")).toHaveAttribute("src", expect.stringContaining("side.png"));
+  const trigger = screen.getByTestId("shot-view-picker-trigger-林夏/礼服");
+  fireEvent.click(trigger);
+  expect(await screen.findByTestId("shot-view-option-closeup")).toBeDisabled();
+  fireEvent.click(screen.getByTestId("shot-view-toggle-multi-back"));
+  expect(patch).toHaveBeenCalledWith({ reference_views: { "林夏/礼服": ["side", "back"] } });
+  fireEvent.click(trigger);
+  fireEvent.click(await screen.findByRole("button", { name: "前往资产" }));
+  expect(openFocus).toHaveBeenCalledWith({ kind: "asset", asset_type: "character", asset_id: "林夏/礼服" });
+});
+
+it("保存角度草稿，切回正面时清空最后一个覆盖项", async () => {
+  useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: viewProject });
+  const edit = vi.spyOn(episodesApi, "editScriptBatch").mockResolvedValue({
+    success: true, revision: 4, before_revision: 3, affected_ids: [target.id], script: read.file!, episode: 1, problems: [],
+  });
+  vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
+  inspector({ ...read, shots: [shotFacts({ ...original, characters_in_segment: ["林夏/礼服"],
+    reference_views: { "林夏/礼服": ["front", "back"] } }, "segments")] });
+  fireEvent.click(screen.getByTestId("shot-view-picker-trigger-林夏/礼服"));
+  expect(await screen.findByTestId("shot-view-option-back")).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByTestId("shot-view-toggle-multi-side")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByTestId("shot-view-option-front"));
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(edit).toHaveBeenCalledWith("demo", expect.objectContaining({
+    expected_revision: 3, operations: [{ op: "update", id: target.id, fields: { reference_views: null } }],
+  })));
+});

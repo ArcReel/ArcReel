@@ -6,6 +6,8 @@ export type AssetSheetStatus = "current" | "stale" | "missing" | "blocked";
 
 export const VIEW_SLOTS = ["closeup", "side", "back"] as const;
 export type ViewSlot = (typeof VIEW_SLOTS)[number];
+export type ShotViewChoice = "front" | ViewSlot;
+export type ReferenceViews = Record<string, ShotViewChoice[]>;
 export type AssetViews = Partial<Record<ViewSlot, string>>;
 export type ViewOwner = { projectName: string; name: string; derivative?: string };
 export type ViewPreview = {
