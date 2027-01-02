@@ -172,6 +172,26 @@ async def test_agent_turn_captures_assistant_error_and_buckets_acp_tool_titles()
         assert "alice" not in str(turn_event)
 
 
+def test_mcp_rollups_group_by_sanitized_error_detail():
+    with _capture_telemetry():
+        for detail in ("script:missing", "script:value_error", "script:missing"):
+            telemetry.record_mcp_tool(
+                "get_episode_script", ok=False, error_code=" invalid_request ", error_detail=detail, duration_ms=5
+            )
+        telemetry.record_mcp_tool("get_episode_script", ok=False, error_code="/private/path", error_detail="raw text")
+        telemetry.record_mcp_tool("get_episode_script", ok=True)
+
+        rollups = telemetry._mcp.drain(force=True)
+        assert len(rollups) == 4
+        by_key = {(r["ok"], r["error_code"], r.get("error_detail")): r for r in rollups}
+        missing = by_key[False, "invalid_request", "script:missing"]
+        assert missing["call_count"] == 2
+        assert missing["duration_ms_sum"] == 10
+        assert by_key[False, "invalid_request", "script:value_error"]["call_count"] == 1
+        assert "error_detail" not in by_key[False, "tool_error", None]
+        assert "error_detail" not in by_key[True, None, None]
+
+
 async def test_remote_mcp_tool_rolls_up_outcomes_and_error_codes(tmp_path):
     from pydantic import BaseModel
 

@@ -4,6 +4,8 @@ import pytest
 from lib.telemetry.normalize import (
     classify_transport_error,
     normalize_mcp_client_name,
+    normalize_mcp_error_code,
+    normalize_mcp_error_detail,
     normalize_model_id,
     normalize_provider_host,
 )
@@ -185,3 +187,46 @@ def test_decision_catalog_binding_replaces_private_deployment_id(monkeypatch):
     entry = new_entry(maker="sample", name="inspector", media_type="decision")
     install_catalog(monkeypatch, catalog_of((entry,), {}))
     assert normalize_model_id("ep-private", entry_binding="sample/inspector") == ("sample/inspector", True)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, None),
+        ("  ", None),
+        (" revision_conflict ", "revision_conflict"),
+        ("x-2_" + "z" * 60, "x-2_" + "z" * 60),
+        ("x" * 65, "tool_error"),
+        ("sk-" + "z" * 16, "tool_error"),
+        ("id_12345678901", "tool_error"),
+        ("error_deadbeefabcd", "tool_error"),
+        ("1bad", "tool_error"),
+        ("Bad input", "tool_error"),
+        ("/tmp/private.json", "tool_error"),
+    ],
+)
+def test_normalize_mcp_error_code(value, expected):
+    assert normalize_mcp_error_code(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, None),
+        (" ", None),
+        ("root:extra_forbidden", "root:extra_forbidden"),
+        ("items.shot_1.id:missing", "items.shot_1.id:missing"),
+        ("x" * 31 + ":" + "z" * 48, "x" * 31 + ":" + "z" * 48),
+        ("x" * 32 + ":" + "z" * 48, None),
+        ("root:" + "z" * 49, None),
+        ("one.two.three.four:missing", None),
+        ("root:1bad", None),
+        ("root:bad-type", None),
+        ("sk-" + "z" * 16 + ":missing", None),
+        ("deadbeefabcd:missing", None),
+        ("script:/tmp/private.json", None),
+        ("arbitrary message", None),
+    ],
+)
+def test_normalize_mcp_error_detail(value, expected):
+    assert normalize_mcp_error_detail(value) == expected
