@@ -21,6 +21,7 @@ export interface RenderArtifactState {
   submitting: boolean;
   requesting: boolean;
   submitError: string | null;
+  conflict: string | null;
   submit: (checkSelection?: () => Promise<boolean>) => Promise<void>;
 }
 
@@ -60,6 +61,53 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+type ArtifactRead =
+  | { status: "checking" }
+  | { status: "reading"; lookupError: string | null }
+  | { status: "ready"; artifact: RenderArtifactView; lookupError: string | null }
+  | { status: "failed"; error: string; lookupError: string | null };
+
+type Watch = { id: string; task: TaskItem | null; conflict: string | null };
+
+type RenderJob =
+  | { phase: "idle"; result: TaskItem | null }
+  | { phase: "requesting" }
+  | { phase: "rejected"; error: string }
+  | { phase: "watching"; watch: Watch }
+  | { phase: "poll_failed"; watch: Watch; error: string };
+
+interface RenderArtifactMachine {
+  refresh?: number;
+  read: ArtifactRead;
+  job: RenderJob;
+  finished: ReadonlySet<string>;
+}
+
+function watching(id: string, task: TaskItem | null = null, conflict: string | null = null): RenderJob {
+  return { phase: "watching", watch: { id, task, conflict } };
+}
+
+function reconcileLookup(state: RenderArtifactMachine, latest?: TaskItem): RenderJob {
+  const { job, finished } = state;
+  if (job.phase !== "idle" && job.phase !== "rejected") return job;
+  if (!latest || finished.has(latest.task_id)) return job;
+  if (!isTerminalStatus(latest.status)) return watching(latest.task_id, latest);
+  if (job.phase === "idle" && job.result && job.result.updated_at >= latest.updated_at) return job;
+  return { phase: "idle", result: latest.status === "succeeded" ? null : latest };
+}
+
+function receiveTask(state: RenderArtifactMachine, task: TaskItem): RenderArtifactMachine {
+  const { job, read } = state;
+  if (job.phase !== "watching" || job.watch.id !== task.task_id) return state;
+  if (!isTerminalStatus(task.status)) return { ...state, job: watching(task.task_id, task, job.watch.conflict) };
+  return {
+    ...state,
+    finished: new Set(state.finished).add(task.task_id),
+    job: { phase: "idle", result: task },
+    read: read.status === "checking" ? read : { status: "reading", lookupError: read.lookupError },
+  };
+}
+
 export function useRenderArtifact(
   projectName: string,
   timelineId: string,
@@ -69,18 +117,12 @@ export function useRenderArtifact(
   revision?: number,
   refresh?: number,
 ): RenderArtifactState {
-  const [lookup, setLookup] = useState<{ refresh?: number; error?: string; latest?: TaskItem }>();
-  const [read, setRead] = useState<{ key: string; artifact?: RenderArtifactView; error?: string }>();
-  const [task, setTask] = useState<TaskItem | null>(null);
-  const [requesting, setRequesting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [watchId, setWatchId] = useState<string>();
-  // 轮询终态比 store 的下一次活跃任务快照更早到达时，不能重新接回已经结束的任务。
-  const [finished, setFinished] = useState<ReadonlySet<string>>(() => new Set());
-  const [pollError, setPollError] = useState<{ id: string; refresh?: number; message: string }>();
+  const [machine, setMachine] = useState<RenderArtifactMachine>(() => ({
+    refresh, read: { status: "checking" }, job: { phase: "idle", result: null }, finished: new Set(),
+  }));
+  const { read, job, finished } = machine;
   const scopeRef = useRef<AbortController | null>(null);
 
-  // 队列按产物占用，不按修订占用。渲染任务不在普通素材的 ResourceKind 列表中。
   const resourceId = kind === "final_cut" ? `${timelineId}.${narration}.${subtitles}`
     : kind === "jianying_draft" ? `${timelineId}.jianying_draft.${narration}` : `${timelineId}.${kind}`;
   const taskType = kind === "final_cut" || kind === "jianying_draft" ? `render_${kind}` : "render_storyboard_export";
@@ -90,17 +132,14 @@ export function useRenderArtifact(
     [projectName, taskType, resourceId, finished],
   );
   const active = useTasksStore((s) => selectActiveTasks(s).find(matches));
-  const checking = !lookup || lookup.refresh !== refresh;
-  const latest = lookup?.latest;
-  const queuedId = latest && !isTerminalStatus(latest.status) ? latest.task_id : undefined;
-  const taskId = [watchId, active?.task_id, queuedId].find((id) => id && !finished.has(id));
-  const terminal = task && isTerminalStatus(task.status) ? task : null;
-  // 刷新、任务切换或结束时，旧文件与错误立即退出当前操作，直到新一轮查询完成。
-  const key = JSON.stringify([refresh, taskId, terminal?.task_id]);
-  const artifact = read?.key === key ? read.artifact ?? null : null;
-  const loading = checking || read?.key !== key;
-  const pollingFailed = pollError && pollError.id === taskId && pollError.refresh === refresh;
-  const loadError = (pollingFailed ? pollError.message : null) ?? lookup?.error ?? (loading ? null : read?.error) ?? null;
+  if (machine.refresh !== refresh) {
+    setMachine({
+      ...machine, refresh, read: { status: "checking" },
+      job: job.phase === "poll_failed" ? { phase: "watching", watch: job.watch } : job,
+    });
+  } else if (active && (job.phase === "idle" || job.phase === "rejected")) {
+    setMachine({ ...machine, job: watching(active.task_id, active) });
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -113,78 +152,86 @@ export function useRenderArtifact(
     const { signal } = controller;
     void API.listTasks({ projectName, taskType, resourceId, pageSize: 1 }, { signal }).then(({ items }) => {
       if (signal.aborted) return;
-      const row = items[0];
-      setLookup({ refresh, latest: row });
-      // 即使下一轮列表暂时为空，也要等本次接回的任务返回终态。
-      if (row && !isTerminalStatus(row.status)) {
-        setWatchId((id) => id ?? row.task_id);
-        setTask((current) => current ?? row);
-      }
+      setMachine((state) => ({
+        ...state, read: { status: "reading", lookupError: null }, job: reconcileLookup(state, items[0]),
+      }));
     }).catch((err: unknown) => {
-      if (!signal.aborted) setLookup({ refresh, error: errMsg(err) });
+      if (!signal.aborted) setMachine((state) => ({ ...state, read: { status: "reading", lookupError: errMsg(err) } }));
     });
     return () => controller.abort();
   }, [projectName, taskType, resourceId, refresh]);
 
   useEffect(() => {
-    if (checking) return;
+    if (read.status !== "reading") return;
     const controller = new AbortController();
     const { signal } = controller;
+    const complete = (next: ArtifactRead) => {
+      if (!signal.aborted) setMachine((state) => state.read === read ? { ...state, read: next } : state);
+    };
     void fetchArtifact(projectName, timelineId, kind, { narration, subtitles, revision }, signal)
-      .then((next) => { if (!signal.aborted) setRead({ key, artifact: next }); })
-      .catch((err: unknown) => { if (!signal.aborted) setRead({ key, error: errMsg(err) }); });
+      .then((artifact) => complete({ status: "ready", artifact, lookupError: read.lookupError }))
+      .catch((err: unknown) => complete({ ...read, status: "failed", error: errMsg(err) }));
     return () => controller.abort();
-  }, [projectName, timelineId, kind, narration, subtitles, revision, checking, key]);
+  }, [projectName, timelineId, kind, narration, subtitles, revision, read]);
 
+  const pollId = job.phase === "watching" ? job.watch.id : null;
   useEffect(() => {
-    if (!taskId || requesting || pollingFailed) return;
+    if (!pollId) return;
     const controller = new AbortController();
     const { signal } = controller;
     const poll = async () => {
       for (;;) {
-        const current = await API.getTask(taskId);
+        const task = await API.getTask(pollId);
         if (signal.aborted) return;
-        setTask(current);
-        if (isTerminalStatus(current.status)) {
-          setFinished((ids) => new Set(ids).add(taskId));
-          setWatchId(undefined);
-          return;
-        }
-        setWatchId(taskId);
+        setMachine((state) => receiveTask(state, task));
+        if (isTerminalStatus(task.status)) return;
         await sleep(RENDER_TASK_POLL_MS, signal);
       }
     };
     void poll().catch((err: unknown) => {
-      if (!signal.aborted) setPollError({ id: taskId, refresh, message: errMsg(err) });
+      if (signal.aborted) return;
+      setMachine((state) => state.job.phase === "watching" && state.job.watch.id === pollId
+        ? { ...state, job: { phase: "poll_failed", watch: state.job.watch, error: errMsg(err) } }
+        : state);
     });
     return () => controller.abort();
-  }, [taskId, refresh, requesting, pollingFailed]);
+  }, [pollId, refresh]);
+
+  const watch = job.phase === "watching" || job.phase === "poll_failed" ? job.watch : null;
+  const requesting = job.phase === "requesting";
+  const submitting = requesting || !!watch;
+  const artifact = read.status === "ready" ? read.artifact : null;
+  const loading = read.status === "checking" || read.status === "reading";
+  const loadError = job.phase === "poll_failed" ? job.error : read.status === "checking" ? null
+    : read.lookupError ?? (read.status === "failed" ? read.error : null);
 
   const submit = async (checkSelection?: () => Promise<boolean>) => {
     const signal = scopeRef.current?.signal;
-    if (!signal || signal.aborted || loading || loadError || taskId || requesting) return;
-    setRequesting(true);
-    setSubmitError(null);
+    if (!signal || signal.aborted || loading || loadError || submitting) return;
+    const transition = (next: RenderJob) => {
+      if (!signal.aborted) setMachine((state) => ({ ...state, job: next }));
+    };
+    transition({ phase: "requesting" });
     try {
-      if (checkSelection && !await checkSelection()) return;
-      if (signal.aborted || selectActiveTasks(useTasksStore.getState()).some(matches)) return;
+      if ((checkSelection && !await checkSelection()) || signal.aborted || selectActiveTasks(useTasksStore.getState()).some(matches)) {
+        transition({ phase: "idle", result: null });
+        return;
+      }
       const result = await submitRender(projectName, timelineId, kind, { narration, subtitles, revision });
-      if (!signal.aborted) setWatchId(result.task_id);
+      transition(watching(result.task_id));
     } catch (err) {
-      if (signal.aborted) return;
-      setSubmitError(errMsg(err));
-      if (err instanceof TaskSubmissionError && err.waitForTaskId) setWatchId(err.waitForTaskId);
-    } finally {
-      if (!signal.aborted) setRequesting(false);
+      transition(err instanceof TaskSubmissionError && err.waitForTaskId
+        ? watching(err.waitForTaskId, null, errMsg(err))
+        : { phase: "rejected", error: errMsg(err) });
     }
   };
 
-  const running = [task, active, latest].find((row) => row && row.task_id === taskId);
-  const result = latest && terminal && latest.updated_at > terminal.updated_at ? latest : terminal ?? latest;
-  const showResult = result && isTerminalStatus(result.status) && (!revision || result.payload.revision === revision)
-    && !checking && (result.status !== "succeeded" || (result === terminal && artifact?.status === "current" && !loadError));
+  const result = job.phase === "idle" ? job.result : null;
+  const showResult = result && (!revision || result.payload.revision === revision) && read.status !== "checking"
+    && (result.status !== "succeeded" || (artifact?.status === "current" && !loadError));
   return {
-    artifact, loading, loadError, task: taskId ? running ?? null : !requesting && showResult ? result : null,
-    submitting: requesting || !!taskId, requesting, submitError, submit,
+    artifact, loading, loadError, task: watch?.task ?? (showResult ? result : null),
+    submitting, requesting, submitError: job.phase === "rejected" ? job.error : null,
+    conflict: watch?.conflict ?? null, submit,
   };
 }

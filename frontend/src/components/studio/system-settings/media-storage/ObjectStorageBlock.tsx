@@ -44,7 +44,6 @@ import type {
   ObjectStorageProbeStep,
   ObjectStorageProbeStepName,
   ObjectStorageProbeStepStatus,
-  ObjectStorageRelocationMode,
   ObjectStorageRelocationRunResult,
   ObjectStorageRelocationTargetPayload,
   ObjectStorageSettings,
@@ -115,18 +114,28 @@ function normalizedEndpoint(value: string): string {
   return candidate.replace(/^([^/]+:\/\/[^/]+)/, (authority) => authority.toLowerCase()).replace(/\/+$/, "");
 }
 
-type RelocationModalState = {
-  connectionId: number;
-  mode: ObjectStorageRelocationMode;
-  target?: ObjectStorageRelocationTargetPayload | null;
-  initialDeleteRemote?: boolean;
+type StorageEditor = {
+  status: "editing";
+  baselineConnection: ObjectStorageConnection | null;
+  draft: StorageDraft | null;
 };
 
-type ForceDisconnectModalState = {
-  needsRefreshOnClose: boolean;
-  connectionId?: number | null;
-  items?: ObjectStorageUnrecoverableItem[] | null;
-};
+type StorageModal =
+  | { status: "closed" }
+  | StorageEditor
+  | { status: "delete"; connectionId: number }
+  | { status: "relocation"; connectionId: number; initialDeleteRemote: boolean; mode: "delete" }
+  | {
+    status: "relocation"; connectionId: number; initialDeleteRemote: boolean; mode: "switch";
+    target: ObjectStorageRelocationTargetPayload;
+    returnTo: StorageEditor | null;
+  }
+  | {
+    status: "force_disconnect";
+    connectionId: number;
+    items: ObjectStorageUnrecoverableItem[] | null;
+    needsRefreshOnClose: boolean;
+  };
 
 export function ObjectStorageBlock({ onConnectionChanged }: { onConnectionChanged?: () => void } = {}) {
   const { t } = useTranslation(["dashboard", "common"]);
@@ -135,12 +144,7 @@ export function ObjectStorageBlock({ onConnectionChanged }: { onConnectionChange
   const [cleanupFailures, setCleanupFailures] = useState<Record<string, number>>({});
   const [relocationResult, setRelocationResult] = useState<ObjectStorageRelocationRunResult | null>(null);
   const [forceDisconnectResult, setForceDisconnectResult] = useState<ObjectStorageForceDisconnectResult | null>(null);
-  const [editing, setEditing] = useState(false);
-  const [baselineConnection, setBaselineConnection] = useState<ObjectStorageConnection | null>(null);
-  const [deleteConnectionId, setDeleteConnectionId] = useState<number | null>(null);
-  const [draft, setDraft] = useState<StorageDraft | null>(null);
-  const [relocationModal, setRelocationModal] = useState<RelocationModalState | null>(null);
-  const [forceDisconnectModal, setForceDisconnectModal] = useState<ForceDisconnectModalState | null>(null);
+  const [modal, setModal] = useState<StorageModal>({ status: "closed" });
   const [cancellingRelocation, setCancellingRelocation] = useState(false);
   const [relocationCancelError, setRelocationCancelError] = useState<unknown>(null);
   const [test, setTest] = useState<TestState>({ status: "idle" });
@@ -207,14 +211,12 @@ export function ObjectStorageBlock({ onConnectionChanged }: { onConnectionChange
     const seq = ++dialogActionSeq.current;
     const settings = await fetchConnection();
     if (!settings || seq !== dialogActionSeq.current || settings.connection?.id !== connection?.id) return;
-    setBaselineConnection(settings.connection);
-    setEditing(true);
+    setModal({ status: "editing", baselineConnection: settings.connection, draft: null });
   };
 
-  const closeEditor = useCallback(() => {
+  const closeModal = useCallback(() => {
     dialogActionSeq.current += 1;
-    setEditing(false);
-    setDraft(null);
+    setModal({ status: "closed" });
   }, []);
   const patchSettings = useCallback((patch: Partial<ObjectStorageSettings>) => {
     setLoad((prev) => (prev.status === "ready" ? { status: "ready", settings: { ...prev.settings, ...patch } } : prev));
@@ -224,8 +226,7 @@ export function ObjectStorageBlock({ onConnectionChanged }: { onConnectionChange
       setCleanupFailures(saved.cleanup_failures);
       setRelocationResult(null);
       setForceDisconnectResult(null);
-      setDraft(null);
-      setEditing(false);
+      setModal({ status: "closed" });
       resetTest();
       invalidateReads();
       patchSettings({ connection: saved });
@@ -235,10 +236,7 @@ export function ObjectStorageBlock({ onConnectionChanged }: { onConnectionChange
     [resetTest, patchSettings, fetchConnection, invalidateReads, onConnectionChanged],
   );
   const reloadAfterConnectionChange = useCallback(() => {
-    setRelocationModal(null);
-    setDraft(null);
-    setEditing(false);
-    setDeleteConnectionId(null);
+    setModal({ status: "closed" });
     resetTest();
     setForceDisconnectResult(null);
     setRelocationResult(null);
@@ -261,8 +259,7 @@ export function ObjectStorageBlock({ onConnectionChanged }: { onConnectionChange
     (nextSettings: ObjectStorageSettings) => {
       const connectionChanged = latestSettings.current?.connection?.id !== nextSettings.connection?.id;
       invalidateReads();
-      setDraft(null);
-      setRelocationModal(null);
+      setModal((current) => current.status === "relocation" ? { status: "closed" } : current);
       setRelocationCancelError(null);
       if (connectionChanged) {
         onConnectionChanged?.();
@@ -276,7 +273,6 @@ export function ObjectStorageBlock({ onConnectionChanged }: { onConnectionChange
   );
   const handleForceDisconnected = useCallback(
     async (result: ObjectStorageForceDisconnectResult) => {
-      setForceDisconnectModal(null);
       if (await reloadAfterConnectionChange()) setForceDisconnectResult(result);
     },
     [reloadAfterConnectionChange],
@@ -308,13 +304,14 @@ export function ObjectStorageBlock({ onConnectionChanged }: { onConnectionChange
     const latest = (await fetchConnection())?.connection;
     if (seq !== dialogActionSeq.current || !latest || latest.id !== connectionId) return;
     if ((latest.in_use_object_count ?? 0) > 0 || latest.relocating) {
-      setRelocationModal({
+      setModal({
+        status: "relocation",
         connectionId: latest.id,
         mode: "delete",
         initialDeleteRemote: latest.relocate_delete_remote ?? true,
       });
     } else {
-      setDeleteConnectionId(latest.id);
+      setModal({ status: "delete", connectionId: latest.id });
     }
   };
   const runTest = async () => {
@@ -345,8 +342,7 @@ export function ObjectStorageBlock({ onConnectionChanged }: { onConnectionChange
         {load.status === "ready" && !connection && (
           <Button variant="outline" size="sm" className="shrink-0" onClick={() => {
             dialogActionSeq.current += 1;
-            setBaselineConnection(null);
-            setEditing(true);
+            setModal({ status: "editing", baselineConnection: null, draft: null });
           }}>
             <Plus data-icon="inline-start" />
             {t("object_storage_configure")}
@@ -377,7 +373,8 @@ export function ObjectStorageBlock({ onConnectionChanged }: { onConnectionChange
           onResumeRelocation={() => {
             dialogActionSeq.current += 1;
             if (connection.relocate_mode === "delete") {
-              setRelocationModal({
+              setModal({
+                status: "relocation",
                 connectionId: connection.id,
                 mode: "delete",
                 initialDeleteRemote: connection.relocate_delete_remote ?? true,
@@ -389,7 +386,7 @@ export function ObjectStorageBlock({ onConnectionChanged }: { onConnectionChange
           onCancelRelocation={() => void handleBannerCancelRelocation()}
           onForceDisconnect={() => {
             dialogActionSeq.current += 1;
-            setForceDisconnectModal({ items: null, connectionId: connection.id, needsRefreshOnClose: false });
+            setModal({ status: "force_disconnect", items: null, connectionId: connection.id, needsRefreshOnClose: false });
           }}
         />
       )}
@@ -403,35 +400,33 @@ export function ObjectStorageBlock({ onConnectionChanged }: { onConnectionChange
         />
       )}
 
-      {editing && (
+      {modal.status === "editing" && (
         <ObjectStorageDialog
-          draft={draft}
-          baselineConnection={baselineConnection}
+          draft={modal.draft}
+          baselineConnection={modal.baselineConnection}
           connection={connection}
           pendingIngestTasks={settings?.pending_ingest_tasks ?? 0}
-          onCancel={closeEditor}
+          onCancel={closeModal}
           onConflict={() => void fetchConnection(true)}
           onSaved={handleSaved}
           onStartRelocation={(connectionId, target, nextDraft) => {
             dialogActionSeq.current += 1;
-            setDraft(nextDraft);
-            setEditing(false);
-            setRelocationModal({ connectionId, mode: "switch", target, initialDeleteRemote: nextDraft.deleteRemote });
+            setModal({
+              status: "relocation", connectionId, mode: "switch", target, initialDeleteRemote: nextDraft.deleteRemote,
+              returnTo: { ...modal, draft: nextDraft },
+            });
           }}
         />
       )}
-      {deleteConnectionId !== null && (
+      {modal.status === "delete" && (
         <DeleteObjectStorageDialog
-          expectedConnectionId={deleteConnectionId}
+          expectedConnectionId={modal.connectionId}
           pendingIngestTasks={settings?.pending_ingest_tasks ?? 0}
           newImageTarget={settings?.new_image_target ?? "local"}
-          onClose={() => {
-            dialogActionSeq.current += 1;
-            setDeleteConnectionId(null);
-          }}
+          onClose={closeModal}
           onDeleted={(result, resetTarget) => {
             invalidateReads();
-            setDeleteConnectionId(null);
+            setModal({ status: "closed" });
             resetTest();
             setRelocationResult(null);
             setForceDisconnectResult(null);
@@ -445,41 +440,35 @@ export function ObjectStorageBlock({ onConnectionChanged }: { onConnectionChange
           }}
         />
       )}
-      {relocationModal && (
+      {modal.status === "relocation" && (
         <RelocationDialog
-          initialConnectionId={relocationModal.connectionId}
-          mode={relocationModal.mode}
-          target={relocationModal.target}
-          initialDeleteRemote={relocationModal.initialDeleteRemote}
+          initialConnectionId={modal.connectionId}
+          mode={modal.mode}
+          target={modal.mode === "switch" ? modal.target : null}
+          initialDeleteRemote={modal.initialDeleteRemote}
           onClose={(refresh) => {
             dialogActionSeq.current += 1;
-            setRelocationModal(null);
-            if (refresh) {
-              setDraft(null);
-              void fetchConnection();
-            } else if (draft) {
-              setEditing(true);
-            }
+            setModal(!refresh && modal.mode === "switch" && modal.returnTo ? modal.returnTo : { status: "closed" });
+            if (refresh) void fetchConnection();
           }}
-          onRun={() => setDraft(null)}
+          onRun={() => {
+            if (modal.mode === "switch") setModal({ ...modal, returnTo: null });
+          }}
           onCompleted={(result) => void handleRelocationCompleted(result)}
           onCancelled={handleRelocationCancelled}
-          onRequestForceDisconnect={(items, connectionId, needsRefreshOnClose) => {
+          onRequestForceDisconnect={(items) => {
             dialogActionSeq.current += 1;
-            setRelocationModal(null);
-            setDraft(null);
-            setForceDisconnectModal({ items, connectionId, needsRefreshOnClose });
+            setModal({ status: "force_disconnect", items, connectionId: modal.connectionId, needsRefreshOnClose: true });
           }}
         />
       )}
-      {forceDisconnectModal && (
+      {modal.status === "force_disconnect" && (
         <ForceDisconnectDialog
-          initialItems={forceDisconnectModal.items}
-          initialConnectionId={forceDisconnectModal.connectionId}
+          initialItems={modal.items}
+          initialConnectionId={modal.connectionId}
           onClose={() => {
-            dialogActionSeq.current += 1;
-            setForceDisconnectModal(null);
-            if (forceDisconnectModal.needsRefreshOnClose) void fetchConnection();
+            closeModal();
+            if (modal.needsRefreshOnClose) void fetchConnection();
           }}
           onDisconnected={(result) => void handleForceDisconnected(result)}
         />

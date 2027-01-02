@@ -58,7 +58,7 @@ it("旁白只估算已保存的勾选镜头，保留跳过原因，按模式切�
   const shots = ["S01", "S02", "S03", "S04", "S05"].map(shot_id => shotFacts({ shot_id, voiceover_text: "新品上市" }, "shots"));
   const context = { location: { project: "demo", episode: 1 } } as StudioContextValue;
   const key = shotDraftKey({ project: "demo", episode: 1, id: "S02" });
-  useShotDrafts.getState().put(key, { base: 1, original: shots[1].row, patch: { voiceover_text: "换新季" } });
+  useShotDrafts.getState().put(key, { base: 1, sync: { status: "editing" }, original: shots[1].row, patch: { voiceover_text: "换新季" } });
   const estimate = vi.spyOn(API, "estimateGeneration").mockImplementation(async (_, req) => ({
     targets: [{ unit_id: "S01" }, ...(req.force ? [{ unit_id: "S03", kind: "redo" as const }] : [])],
     skipped: [{ unit_id: "S04", reason: "tts_not_applicable" }, ...(req.force ? [] : [{ unit_id: "S03", reason: "reuse" }])],
