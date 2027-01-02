@@ -59,6 +59,12 @@ from lib.prompts.prompt_builders import (
 from lib.prompts.reference_image_numbering import require_reference_image_limit
 from lib.references.reference_admission import SHEET_MISSING_CODE, UNREGISTERED_REFERENCE_CODE
 from lib.references.reference_catalog import ReferenceCatalog, build_reference_catalog
+from lib.references.subject_references import (
+    PRIMARY_VIEW_SLOT,
+    SubjectReferenceImage,
+    normalize_reference_views,
+    subject_references,
+)
 from lib.script.script_models import ShotReference, get_generated_assets
 from lib.script.shot_references import ShotReferenceError, ShotReferences
 from lib.script.storyboard_sequence import find_storyboard_item, get_storyboard_items
@@ -631,32 +637,57 @@ class _Assembly:
         scene_field: str,
         prop_field: str,
     ) -> None:
+        views = normalize_reference_views(item.get("reference_views"))
         for asset_type, field in (("character", char_field), ("scene", scene_field), ("prop", prop_field)):
             for name in _reference_names(item, field):
-                self.add_sheet(catalog, asset_type, name)
+                slots = views.get(asset_name_comparison_key(name), []) if asset_type == "character" else ()
+                self.add_sheet(catalog, asset_type, name, slots)
         self.add_composition(item)
 
-    def add_sheet(self, catalog: ReferenceCatalog, asset_type: str, name: str) -> None:
+    def _subject_image(self, key: ArtifactKey, path: str, slot: str) -> SubjectReferenceImage | None:
+        if available := self._available(key, path):
+            observed, _ = available
+            return SubjectReferenceImage(
+                slot,
+                observed.path,
+                observed.artifact_path,
+                key,
+                "sheet" if slot == PRIMARY_VIEW_SLOT else f"view:{slot}",
+                observed.content_digest,
+            )
+        return None
+
+    def add_sheet(self, catalog: ReferenceCatalog, asset_type: str, name: str, slots: Sequence[str] = ()) -> None:
         entry = catalog.lookup(asset_type, name)
         if entry is None:
             self.gap(InputGap(UNREGISTERED_REFERENCE_CODE, asset_type, name))
             return
         name = entry.name
         sheet = _declared_path(entry.asset, entry.spec.sheet_field)
-        available = (
-            self._available(ArtifactKey.asset_sheet(asset_type, entry.name), sheet) if sheet is not None else None
-        )
-        if available is None:
+        if not sheet:
             self.gap(InputGap(SHEET_MISSING_CODE, asset_type, name))
             return
-        observed, claim = available
-        self._append(
-            AssembledReference(
-                visual=_visual(observed, role="asset_sheet", logical_type=asset_type, logical_id=name, kind="sheet"),
-                artifact_path=observed.artifact_path,
-                claim=claim,
+        views = entry.asset.get(VIEWS_FIELD) if isinstance(entry.asset, Mapping) else None
+        group = subject_references(asset_type, name, sheet, views, slots, self._subject_image)
+        if not group.images:
+            self.gap(InputGap(SHEET_MISSING_CODE, asset_type, name))
+        for image in group.images:
+            assert image.artifact_path
+            assert image.artifact_key
+            self._append(
+                AssembledReference(
+                    visual=VisualReference(
+                        path=image.path,
+                        role="asset_sheet",
+                        logical_type=asset_type,
+                        logical_id=name,
+                        kind=image.kind,
+                        content_digest=image.content_digest,
+                    ),
+                    artifact_path=image.artifact_path,
+                    claim=ArtifactInputClaim(key=image.artifact_key, artifact_path=image.artifact_path),
+                )
             )
-        )
 
     def add_product(self, catalog: ReferenceCatalog, name: str) -> None:
         entry = catalog.lookup("product", name)

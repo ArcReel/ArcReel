@@ -1,9 +1,13 @@
 """Ordered per-look references shared by storyboard, grid and reference video."""
 
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Annotated
 
 from pydantic import BeforeValidator, Field
 
+from lib.artifacts.manifest_types import ArtifactKey
 from lib.project.asset_types import ASSET_SPECS, asset_name_comparison_key, validate_asset_name
 
 PRIMARY_VIEW_SLOT = "front"
@@ -46,3 +50,43 @@ ReferenceViews = Annotated[
         description="角色名或角色名/造型名对应的有序参考视图，每项 1–2 个不同的 front、closeup、side、back。省略默认 front。"
     ),
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class SubjectReferenceImage:
+    view_slot: str
+    path: Path
+    artifact_path: str | None
+    artifact_key: ArtifactKey | None
+    kind: str
+    content_digest: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SubjectReferenceGroup:
+    asset_type: str
+    logical_id: str
+    images: tuple[SubjectReferenceImage, ...]
+
+
+def subject_references(
+    asset_type: str,
+    name: str,
+    sheet: str,
+    views: object,
+    slots: Sequence[str],
+    resolve: Callable[[ArtifactKey, str, str], SubjectReferenceImage | None],
+) -> SubjectReferenceGroup:
+    """The primary sheet anchors the look. Missing optional views use that same sheet."""
+    primary = resolve(ArtifactKey.asset_sheet(asset_type, name), sheet, PRIMARY_VIEW_SLOT)
+    images: dict[Path, SubjectReferenceImage] = {}
+    if primary is not None:
+        for slot in slots or (PRIMARY_VIEW_SLOT,):
+            image = None
+            if slot != PRIMARY_VIEW_SLOT and isinstance(views, Mapping):
+                path = views.get(slot)
+                if isinstance(path, str) and path:
+                    image = resolve(ArtifactKey.asset_view(asset_type, name, slot), path, slot)
+            selected = image or primary
+            images.setdefault(selected.path, selected)
+    return SubjectReferenceGroup(asset_type, name, tuple(images.values()))

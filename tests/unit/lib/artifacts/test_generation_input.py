@@ -334,3 +334,49 @@ class TestGridReferences:
             key=ArtifactKey.asset_sheet("character", "张三/劲装"),
             artifact_path="characters/derivatives/张三/劲装.png",
         )
+
+
+def test_character_views_drive_claims_grid_numbering_and_currency(tmp_path):
+    from lib.script.grid.prompt_builder import build_grid_prompt
+
+    fixture = _Fixture(tmp_path)
+    name = "张三/劲装"
+    key = ArtifactKey.asset_view("character", name, "back")
+    path = "characters/back.png"
+    fixture.project["characters"]["张三"]["derivatives"]["劲装"]["views"] = {"back": path}
+    fixture.target().update(products_in_shot=[], scenes=[], props=[], image_prompt="@[张三/劲装]回头")
+    base = _admitted(fixture)
+    fixture.target()["reference_views"] = {name: ["front", "back"]}
+    (tmp_path / path).write_bytes(b"first")
+    assert _admitted(fixture).expected_basis() == base.expected_basis()
+    fixture.registered[key] = path
+    fixture.files.add(path)
+    selected = _admitted(fixture)
+    assert selected.references[1].claim == ArtifactInputClaim(key=key, artifact_path=path)
+    prompt = selected.render(max_reference_images=None, model="test").prompt
+    assert "图1（正面）、图2（背面）为同一角色参考图" in prompt
+    assert "图1回头" in prompt
+    basis = selected.expected_basis()
+    (tmp_path / path).write_bytes(b"changed")
+    assert _admitted(fixture).expected_basis() != basis
+    fixture.target()["reference_views"] = {name: ["back"]}
+    assert "图1为角色参考图（背面）" in _admitted(fixture).render(max_reference_images=None, model="test").prompt
+    first = fixture.script["shots"][0]
+    first.update(characters_in_shot=[name], image_prompt="@[张三/劲装]看镜头")
+    grid = grid_references(
+        fixture.project, fixture.script, member_ids=["E1S01", TARGET], observation=fixture.observation()
+    )
+    assert [ref.visual.kind for ref in grid.references] == ["sheet", "view:back"]
+    prompt = build_grid_prompt(
+        scenes=[first, fixture.target()],
+        id_field="shot_id",
+        rows=1,
+        cols=2,
+        style="",
+        style_description="",
+        references=[ref.visual for ref in grid.references],
+    )
+    assert "图1看镜头" in prompt
+    assert "图2回头" in prompt
+    fixture.remove_file(path)
+    assert _admitted(fixture).expected_basis() == base.expected_basis()

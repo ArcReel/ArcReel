@@ -632,7 +632,7 @@ class AssetAndGridPlannerMixin(PlannerBase):
                         role="asset_sheet",
                         logical_type=raw.ref_type,
                         logical_id=raw.name,
-                        kind="sheet",
+                        kind=raw.kind,
                     )
                 )
             except TypeError, ValueError:

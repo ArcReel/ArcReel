@@ -13,6 +13,7 @@ from lib.prompts.reference_image_numbering import (
     reference_images_declaration,
     render_reference_mentions,
 )
+from lib.references.subject_references import normalize_reference_views
 
 
 def pending_grid_prompt_ids(scenes: Sequence[Mapping[str, object]], id_field: str) -> list[str]:
@@ -32,7 +33,11 @@ def project_grid_image_prompt(image_prompt: object) -> str:
 
 
 def _extract_image_desc(scene: dict, references: Sequence[ReferenceImageSlot] = ()) -> str:
-    return render_reference_mentions(project_grid_image_prompt(scene.get("image_prompt", "")), references)
+    return render_reference_mentions(
+        project_grid_image_prompt(scene.get("image_prompt", "")),
+        references,
+        reference_views=normalize_reference_views(scene.get("reference_views")),
+    )
 
 
 def _compute_panel_aspect(grid_aspect_ratio: str, rows: int, cols: int) -> str:

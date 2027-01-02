@@ -1676,7 +1676,12 @@ async def execute_grid_task(
                 if visual.logical_type is None or visual.logical_id is None:
                     raise ValueError(f"grid reference has no asset identity: {reference.artifact_path}")
                 grid_refs.append(
-                    ReferenceImage(path=reference.artifact_path, name=visual.logical_id, ref_type=visual.logical_type)
+                    ReferenceImage(
+                        path=reference.artifact_path,
+                        name=visual.logical_id,
+                        ref_type=visual.logical_type,
+                        kind=visual.kind or "sheet",
+                    )
                 )
 
             def _save_refs() -> None:
