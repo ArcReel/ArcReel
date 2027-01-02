@@ -386,6 +386,8 @@ def test_cold_backend_needs_a_test_for_each_changed_module_or_its_caller(tmp_pat
     consumers = {
         "tests/unit/test_time.py": "from lib.episode.timing import duration",
         "tests/integration/test_view.py": "from server import clock as c",
+        "tests/integration/test_route.py": "def client():\n    from server import clock as router",
+        "tests/unit/test_nested.py": "class TestTime:\n    async def test_clock(self):\n        import server.clock",
         "tests/integration/test_other.py": "import server.clock as clock",
         "tests/unit/test_decoy.py": "if False:\n    import server.clock",
         edited: "pass",
@@ -405,6 +407,8 @@ def test_cold_backend_needs_a_test_for_each_changed_module_or_its_caller(tmp_pat
     # 只要一项源码找不到测试，不能拿不相关的改动测试充当证据。
     sources.append("server/uncovered.py")
     (tmp_path / sources[-1]).touch()
+    # 函数内导入只能补选。未调用的辅助函数不能让缺少测试的模块跳过全量采集。
+    (tmp_path / "tests/unit/test_local.py").write_text("def helper():\n    import server.uncovered")
     (cold,) = run()
     assert "--testmon-noselect" in cold
     # 经应用入口才调用的逻辑也能找到对应的集成测试。没有入口测试时仍需要完整采集。
@@ -413,7 +417,8 @@ def test_cold_backend_needs_a_test_for_each_changed_module_or_its_caller(tmp_pat
     (tmp_path / "tests/integration/test_api.py").write_text("from server.api import submit")
     (via_api,) = run()
     assert {arg for arg in via_api if arg.endswith(".py")} == (set(consumers) - {"tests/unit/test_decoy.py"}) | {
-        "tests/integration/test_api.py"
+        "tests/integration/test_api.py",
+        "tests/unit/test_local.py",
     }
 
 

@@ -573,23 +573,37 @@ def _run_selected(step: Step, root: Path = ROOT) -> tuple[int, bool]:
         return 0, ran_tests
 
 
-def _importers(root: Path, modules: set[str], files: Iterable[Path]) -> dict[str, set[str]]:
-    """只读顶层绝对导入。按模块末段过滤后再解析，避免执行仓库代码。"""
+def _absolute_imports(body: list[ast.stmt]) -> set[str]:
+    imports: set[str] = set()
+    for node in body:
+        if isinstance(node, ast.Import):
+            imports.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            imports.add(node.module)
+            imports.update(f"{node.module}.{alias.name}" for alias in node.names)
+    return imports
+
+
+def _importers(
+    root: Path, modules: set[str], files: Iterable[Path], *, extra_tests: set[str] | None = None
+) -> dict[str, set[str]]:
+    """顶层导入用于判断覆盖入口。测试或夹具内的局部导入只补选，不取代调用方或全量回退。"""
     targets: dict[str, set[str]] = {module: set() for module in modules}
     stems = {name.rsplit(".", 1)[-1].encode() for name in modules}
     for file in files:
         source = file.read_bytes()
         if not any(stem in source for stem in stems):
             continue
-        for node in ast.parse(source, filename=str(file)).body:
-            if isinstance(node, ast.Import):
-                imports = {alias.name for alias in node.names}
-            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-                imports = {node.module, *(f"{node.module}.{alias.name}" for alias in node.names)}
-            else:
-                continue
-            for module in modules & imports:
-                targets[module].add(file.relative_to(root).as_posix())
+        tree = ast.parse(source, filename=str(file))
+        path = file.relative_to(root).as_posix()
+        for module in modules & _absolute_imports(tree.body):
+            targets[module].add(path)
+        if extra_tests is not None and any(
+            not modules.isdisjoint(_absolute_imports(node.body))
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        ):
+            extra_tests.add(path)
     return targets
 
 
@@ -604,12 +618,14 @@ def _cold_backend_tests(root: Path, sources: tuple[str, ...], paths: list[str]) 
     selected = {path for path in paths if _matches(path, BACKEND_TESTS) and path.startswith("tests/")}
     try:
         tests = [p for p in (root / "tests").rglob("*.py") if p.name.startswith("test_") or p.name.endswith("_test.py")]
-        direct = _importers(root, {module(path) for path in sources}, tests)
+        direct = _importers(root, {module(path) for path in sources}, tests, extra_tests=selected)
         selected.update(*direct.values())
         missing = {name for name, hits in direct.items() if not hits}
         if missing:
             callers = _importers(root, missing, (f for pkg in ("lib", "server") for f in (root / pkg).rglob("*.py")))
-            consumers = _importers(root, {module(p) for group in callers.values() for p in group}, tests)
+            consumers = _importers(
+                root, {module(p) for group in callers.values() for p in group}, tests, extra_tests=selected
+            )
             for group in callers.values():
                 if not any(consumers[module(p)] for p in group):
                     return []
@@ -663,7 +679,7 @@ def _run_quick_tests(
         elif cold.publish_testmon_seed and not os.environ.get("CI"):
             selected = _cold_backend_tests(root, cold.testmon_sources, paths)
             if selected:
-                print("[gate] 无增量索引，按顶层导入选测并运行已改测试，推送前仍需 --full", flush=True)
+                print("[gate] 无增量索引，按静态导入选测并运行已改测试，推送前仍需 --full", flush=True)
                 command = BACKEND_SUITE.argv if len(selected) >= 8 else PYTEST
                 steps = [Step((*command, *selected), junit_runner="pytest")]
     if len(steps) == 1 and steps[0].heavy:
