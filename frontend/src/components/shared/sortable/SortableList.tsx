@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useRef, type ComponentProps, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, type ComponentProps, type ReactNode } from "react";
 import {
   DndContext,
   MouseSensor,
@@ -58,6 +58,12 @@ function movedIds<Id extends UniqueIdentifier>(ids: readonly Id[], from: number,
 
 const lockToVertical: Modifier = ({ transform }) => ({ ...transform, x: 0 });
 const lockToHorizontal: Modifier = ({ transform }) => ({ ...transform, y: 0 });
+const VERTICAL_MODIFIERS: Modifier[] = [lockToVertical];
+const HORIZONTAL_MODIFIERS: Modifier[] = [lockToHorizontal];
+const GRID_MODIFIERS: Modifier[] = [];
+const MOUSE_SENSOR_OPTIONS = { activationConstraint: { distance: 4 } };
+const TOUCH_SENSOR_OPTIONS = { activationConstraint: { delay: 220, tolerance: 6 } };
+const KEYBOARD_SENSOR_OPTIONS = { coordinateGetter: sortableKeyboardCoordinates };
 
 interface SortableListProps<Id extends UniqueIdentifier> {
   ids: readonly Id[];
@@ -69,6 +75,94 @@ interface SortableListProps<Id extends UniqueIdentifier> {
   children: ReactNode;
 }
 
+function ActiveSortableDnd<Id extends UniqueIdentifier>({
+  ids,
+  getName,
+  orientation,
+  context,
+  children,
+}: {
+  ids: readonly Id[];
+  getName: (id: Id) => string;
+  orientation: "vertical" | "horizontal" | "grid";
+  context: SortableListContextValue;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation("common");
+  const sensors = useSensors(
+    useSensor(MouseSensor, MOUSE_SENSOR_OPTIONS),
+    useSensor(TouchSensor, TOUCH_SENSOR_OPTIONS),
+    useSensor(BufferedKeyboardSensor, KEYBOARD_SENSOR_OPTIONS),
+  );
+
+  const getNameRef = useRef(getName);
+  const contextRef = useRef(context);
+  const idsRef = useRef(ids);
+  useLayoutEffect(() => {
+    getNameRef.current = getName;
+    contextRef.current = context;
+    idsRef.current = ids;
+  });
+
+  const lastOverId = useRef<UniqueIdentifier | null>(null);
+  const accessibility = useMemo(() => {
+    const name = (id: UniqueIdentifier) => getNameRef.current(id as Id);
+    const position = (id: UniqueIdentifier) => idsRef.current.indexOf(id as Id) + 1;
+    const announcements: Announcements = {
+      onDragStart: ({ active }) => {
+        lastOverId.current = active.id;
+        return t("sortable_picked_up", { name: name(active.id), position: position(active.id), total: idsRef.current.length });
+      },
+      onDragOver: ({ active, over }) => {
+        if (!over || over.id === lastOverId.current) return undefined;
+        lastOverId.current = over.id;
+        return t("sortable_moved", { name: name(active.id), position: position(over.id), total: idsRef.current.length });
+      },
+      onDragEnd: ({ active, over }) => {
+        if (!over) return t("sortable_cancelled", { name: name(active.id), position: position(active.id) });
+        const to = idsRef.current.indexOf(over.id as Id);
+        if (over.id !== active.id && !contextRef.current.allows(active.id, to)) {
+          return t("sortable_rejected", { name: name(active.id), position: position(active.id) });
+        }
+        return t("sortable_dropped", { name: name(active.id), position: to + 1, total: idsRef.current.length });
+      },
+      onDragCancel: ({ active }) => t("sortable_cancelled", { name: name(active.id), position: position(active.id) }),
+    };
+    return {
+      announcements,
+      screenReaderInstructions: { draggable: t("sortable_instructions") },
+    };
+  }, [t]);
+
+  const handleDragEnd = useCallback(({ active, over }: DragEndEvent) => {
+    if (!over || over.id === active.id) return;
+    contextRef.current.tryMove(active.id, idsRef.current.indexOf(over.id as Id));
+  }, []);
+
+  const sortableItems = useMemo(() => [...ids], [ids]);
+  const modifiers = orientation === "grid" ? GRID_MODIFIERS : orientation === "vertical" ? VERTICAL_MODIFIERS : HORIZONTAL_MODIFIERS;
+  const strategy =
+    orientation === "grid"
+      ? rectSortingStrategy
+      : orientation === "vertical"
+        ? verticalListSortingStrategy
+        : horizontalListSortingStrategy;
+
+  return (
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      modifiers={modifiers}
+      accessibility={accessibility}
+      onDragEnd={handleDragEnd}
+    >
+      <SortableContext items={sortableItems} strategy={strategy}>
+        {children}
+      </SortableContext>
+    </DndContext>
+  );
+}
+
 export function SortableList<Id extends UniqueIdentifier>({
   ids,
   onMove,
@@ -78,19 +172,20 @@ export function SortableList<Id extends UniqueIdentifier>({
   disabled = false,
   children,
 }: SortableListProps<Id>) {
-  const { t } = useTranslation("common");
-  const sensors = useSensors(
-    useSensor(MouseSensor, { activationConstraint: { distance: 4 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 220, tolerance: 6 } }),
-    useSensor(BufferedKeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
-  );
+  const onMoveRef = useRef(onMove);
+  const canMoveRef = useRef(canMove);
+  useLayoutEffect(() => {
+    onMoveRef.current = onMove;
+    canMoveRef.current = canMove;
+  });
 
   const context = useMemo<SortableListContextValue>(() => {
     const plan = (id: UniqueIdentifier, to: number): SortableMove<Id> | null => {
       const from = ids.indexOf(id as Id);
       if (disabled || from < 0 || to < 0 || to >= ids.length || from === to) return null;
       const move = { id: id as Id, from, to, ids: movedIds(ids, from, to) };
-      return canMove && !canMove(move) ? null : move;
+      const check = canMoveRef.current;
+      return check && !check(move) ? null : move;
     };
     return {
       ids,
@@ -98,59 +193,21 @@ export function SortableList<Id extends UniqueIdentifier>({
       allows: (id, to) => plan(id, to) !== null,
       tryMove: (id, to) => {
         const move = plan(id, to);
-        if (move) onMove(move);
+        if (move) onMoveRef.current(move);
         return move !== null;
       },
     };
-  }, [ids, disabled, canMove, onMove]);
+  }, [ids, disabled]);
 
-  const lastOverId = useRef<UniqueIdentifier | null>(null);
-  const name = (id: UniqueIdentifier) => getName(id as Id);
-  const position = (id: UniqueIdentifier) => ids.indexOf(id as Id) + 1;
-  const total = ids.length;
-  const announcements: Announcements = {
-    onDragStart: ({ active }) => {
-      lastOverId.current = active.id;
-      return t("sortable_picked_up", { name: name(active.id), position: position(active.id), total });
-    },
-    onDragOver: ({ active, over }) => {
-      if (!over || over.id === lastOverId.current) return undefined;
-      lastOverId.current = over.id;
-      return t("sortable_moved", { name: name(active.id), position: position(over.id), total });
-    },
-    onDragEnd: ({ active, over }) => {
-      if (!over) return t("sortable_cancelled", { name: name(active.id), position: position(active.id) });
-      const to = ids.indexOf(over.id as Id);
-      if (over.id !== active.id && !context.allows(active.id, to)) {
-        return t("sortable_rejected", { name: name(active.id), position: position(active.id) });
-      }
-      return t("sortable_dropped", { name: name(active.id), position: to + 1, total });
-    },
-    onDragCancel: ({ active }) => t("sortable_cancelled", { name: name(active.id), position: position(active.id) }),
-  };
-
-  const handleDragEnd = ({ active, over }: DragEndEvent) => {
-    if (!over || over.id === active.id) return;
-    context.tryMove(active.id, ids.indexOf(over.id as Id));
-  };
+  if (disabled) {
+    return <SortableListContext.Provider value={context}>{children}</SortableListContext.Provider>;
+  }
 
   return (
     <SortableListContext.Provider value={context}>
-      <DndContext
-        sensors={sensors}
-        collisionDetection={closestCenter}
-        modifiers={orientation === "grid" ? [] : [orientation === "vertical" ? lockToVertical : lockToHorizontal]}
-        accessibility={{ announcements, screenReaderInstructions: { draggable: t("sortable_instructions") } }}
-        onDragEnd={handleDragEnd}
-      >
-        <SortableContext
-          items={[...ids]}
-          strategy={orientation === "grid" ? rectSortingStrategy : orientation === "vertical" ? verticalListSortingStrategy : horizontalListSortingStrategy}
-          disabled={disabled}
-        >
-          {children}
-        </SortableContext>
-      </DndContext>
+      <ActiveSortableDnd ids={ids} getName={getName} orientation={orientation} context={context}>
+        {children}
+      </ActiveSortableDnd>
     </SortableListContext.Provider>
   );
 }
@@ -161,7 +218,16 @@ const SortableItemContext = createContext<SortableState | null>(null);
 
 type SortableItemProps = Omit<useRender.ComponentProps<"li">, "id"> & { id: UniqueIdentifier };
 
-export function SortableItem({ id, render, ...props }: SortableItemProps) {
+function SortableItemPlain({ render, ...props }: Omit<SortableItemProps, "id">) {
+  const element = useRender({
+    defaultTagName: "li",
+    render,
+    props: mergeProps<"li">({ style: { position: "relative" } } as ComponentProps<"li">, props),
+  });
+  return <SortableItemContext.Provider value={null}>{element}</SortableItemContext.Provider>;
+}
+
+function SortableItemDraggable({ id, render, ...props }: SortableItemProps) {
   const { t } = useTranslation("common");
   const sortable = useSortable({ id, attributes: { roleDescription: t("sortable_role_description") } });
   const element = useRender({
@@ -184,10 +250,31 @@ export function SortableItem({ id, render, ...props }: SortableItemProps) {
   return <SortableItemContext.Provider value={sortable}>{element}</SortableItemContext.Provider>;
 }
 
+export function SortableItem({ id, render, ...props }: SortableItemProps) {
+  const list = useContext(SortableListContext);
+  if (list?.disabled) {
+    return <SortableItemPlain render={render} {...props} />;
+  }
+  return <SortableItemDraggable id={id} render={render} {...props} />;
+}
+
 export function SortableHandle({ label }: { label: string }) {
   const sortable = useContext(SortableItemContext);
-  if (!sortable) throw new Error("SortableHandle 必须放在 SortableItem 内");
   const { disabled } = useListContext("SortableHandle");
+  if (!sortable) {
+    if (!disabled) throw new Error("SortableHandle 必须放在 SortableItem 内");
+    return (
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={label}
+        disabled
+        className="cursor-grab data-dragging:cursor-grabbing"
+      >
+        <GripVertical aria-hidden />
+      </Button>
+    );
+  }
   const { setActivatorNodeRef, attributes, listeners, isDragging } = sortable;
   return (
     <Button
@@ -200,7 +287,6 @@ export function SortableHandle({ label }: { label: string }) {
       data-dragging={isDragging ? "" : undefined}
       {...attributes}
       {...listeners}
-
     >
       <GripVertical aria-hidden />
     </Button>

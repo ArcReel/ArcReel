@@ -130,4 +130,13 @@ describe("SortableList", () => {
     expect(onMove).not.toHaveBeenCalled();
     expect(order()).toEqual(["甲", "乙", "丙"]);
   });
+
+  it("renders plain items and disabled handles without DnD overhead when disabled", () => {
+    const onMove = vi.fn();
+    render(<Harness disabled onMove={onMove} />);
+    expect(order()).toEqual(["甲", "乙", "丙"]);
+    expect(screen.getByRole("button", { name: "调整「甲」的顺序" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "下移 甲" })).toBeDisabled();
+    expect(onMove).not.toHaveBeenCalled();
+  });
 });

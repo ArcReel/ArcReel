@@ -4333,4 +4333,5 @@ export default {
   video_upgrade_skip_already_upgraded: "Đã nâng cấp độ phân giải này",
   export_draft_video_warning: "Dòng thời gian này vẫn còn {{count}} cảnh đang dùng video nháp. Bạn vẫn có thể xuất bản xem trước hoặc nâng cấp lên HD trước.",
   export_draft_video_jump: "Đi tới cảnh bản nháp",
+  chat_load_earlier: "Tải tin nhắn cũ hơn (còn {{count}})",
 } satisfies Record<keyof typeof enDashboard, string>;

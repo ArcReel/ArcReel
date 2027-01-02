@@ -4331,4 +4331,5 @@ export default {
   video_upgrade_skip_already_upgraded: "Already upgraded to this resolution",
   export_draft_video_warning: "{{count}} clip(s) on this timeline are still draft videos. You can still export a preview, or upgrade them to HD first.",
   export_draft_video_jump: "Go to draft shots",
+  chat_load_earlier: "Load earlier messages ({{count}} more)",
 };

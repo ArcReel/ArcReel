@@ -45,7 +45,10 @@ export function ShotsStage() {
   const ready = read.status === "ready";
   const [instantGrid, setInstantGrid] = useState(false);
   const covered = view.grid || view.viewing;
-  const visible = useMemo(() => read.shots.filter(shot => matchesShot(shot, view)), [read.shots, view]);
+  const visible = useMemo(
+    () => read.shots.filter((shot) => matchesShot(shot, { filter: view.filter, query: view.query })),
+    [read.shots, view.filter, view.query],
+  );
   const selectedId = location.selection?.kind === "shot" ? location.selection.shot_id : null;
   const selectedExists = selectedId !== null && read.shots.some(shot => shot.id === selectedId);
   const index = visible.findIndex(shot => shot.id === selectedId);
@@ -170,7 +173,7 @@ export function ShotsStage() {
         const next = visible[index + delta];
         if (next) go({ ...location, selection: { kind: "shot", shot_id: next.id } });
       }} />
-      <ShotFilmstripDock read={read} />
+      <ShotFilmstripDock read={read} paused={view.grid} />
     </div>
     <ShotGrid read={read} open={view.grid} instant={instantGrid} />
     {viewerMounted && (
