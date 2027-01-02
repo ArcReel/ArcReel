@@ -35,7 +35,6 @@ export function ShotClip({ src, videoRef, covered = false, previewRef, onExpand 
   };
 
   const showControls = () => setControlsFor(src);
-  // eslint-disable-next-line jsx-a11y/media-has-caption -- 单镜片段与历史版本的原始媒体；对白字幕在成片读取器里叠加
   const clip = <video ref={ref} key={src} src={src} onLoadedMetadata={(event) => sync(event.currentTarget)} preload="metadata"
     controls={!previewRef && (!onExpand || controlsFor === src)} onError={showControls} onSuspend={showControls}
     playsInline className="size-full object-contain" />;

@@ -35,7 +35,7 @@ export function useModelCandidates(): ModelCandidatesState {
     } finally {
       if (!controller.signal.aborted) setRetrying(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- language 不进函数体，只用来在语言切换时换掉 reload 的标识，驱动调用点的 effect 重取
+    // oxlint-disable-next-line react/exhaustive-deps -- language 不进函数体，只用来在语言切换时换掉 reload 的标识，驱动调用点的 effect 重取
   }, [language]);
 
   useEffect(() => () => abortRef.current?.abort(), []);

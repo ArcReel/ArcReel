@@ -79,4 +79,4 @@ def compose_catalog(
     entries = tuple(copies.get(entry.key, entry) for entry in official.entries)
     entries += tuple(entry for key, entry in copies.items() if key not in official_by_key)
     data = replace(official, entries=entries) if copies else official
-    return ComposedCatalog(official, data, official_by_key, frozenset(copies), frozenset(created) & copies.keys())
+    return ComposedCatalog(official, data, official_by_key, frozenset(copies), frozenset(created) & frozenset(copies))

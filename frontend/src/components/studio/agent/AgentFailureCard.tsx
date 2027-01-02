@@ -146,7 +146,7 @@ export function AgentFailureCard({ failure, engineKind, announce = false, onRetr
               </div>
               <pre
                 data-testid="failure-observation-json"
-                // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 诊断信息可用键盘滚动
+                // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- 诊断信息可用键盘滚动
                 tabIndex={0}
                 className="max-h-56 overflow-auto rounded-md bg-background/80 p-2 font-mono break-all whitespace-pre-wrap text-foreground"
               >

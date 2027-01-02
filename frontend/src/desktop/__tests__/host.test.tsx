@@ -60,7 +60,9 @@ it("keeps the bridge invisible and routes native requests and the update pill", 
   expect(container.querySelector('[data-desktop-chrome="1"]')).toHaveAttribute("hidden");
   expect(screen.queryByRole("banner")).not.toBeInTheDocument();
   expect(screen.queryByText("本机")).not.toBeInTheDocument();
-  act(() => host.window.onNavigateRequest.mock.calls[0][0]("/app/assets"));
+  act(() => {
+    host.window.onNavigateRequest.mock.calls[0][0]("/app/assets");
+  });
   expect(router.history.at(-1)).toBe("/app/assets");
   await userEvent.click(await screen.findByRole("button", { name: /更新已就绪/ }));
   expect(router.history.at(-1)).toBe("/app/settings?section=about");

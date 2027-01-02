@@ -189,7 +189,7 @@ def _timeline_errors[**P, T](
         except EditTimelineError as exc:
             return tool_problem(str(exc), code=exc.code, action=exc.params.get("action"), params=exc.params or None)
         except Exception as exc:
-            return tool_error(handler.__name__, exc)
+            return tool_error(getattr(handler, "__name__", repr(handler)), exc)
 
     return invoke
 

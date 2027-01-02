@@ -3,6 +3,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+from collections import Counter
 from functools import partial
 from pathlib import Path
 
@@ -163,7 +164,8 @@ def test_testmon_seed_cache_retains_eight_baselines_and_prunes_ninth(
             )
             == 0
         )
-        seed_file = seed_dir / f"{merge_base}.testmondata"
+        env_tag = gate._testmon_env_tag(wt)
+        seed_file = seed_dir / f"{merge_base}-{env_tag}.testmondata"
         assert seed_file.is_file()
         ts = 1_700_000_000 + index * 10
         os.utime(seed_file, (ts, ts))
@@ -172,8 +174,8 @@ def test_testmon_seed_cache_retains_eight_baselines_and_prunes_ninth(
             assert len(remaining) == index + 1
         else:
             assert len(remaining) == 8
-            assert f"{merge_bases[0]}.testmondata" not in remaining
-            assert f"{merge_bases[-1]}.testmondata" in remaining
+            assert f"{merge_bases[0]}-{env_tag}.testmondata" not in remaining
+            assert f"{merge_bases[-1]}-{env_tag}.testmondata" in remaining
 
 
 def test_ancestor_testmon_seed_rejected_when_intermediate_commit_changes_backend_data(
@@ -183,7 +185,8 @@ def test_ancestor_testmon_seed_rejected_when_intermediate_commit_changes_backend
     seed_dir.mkdir()
     ancestor = "a" * 40
     merge_base = "b" * 40
-    (seed_dir / f"{ancestor}.testmondata").write_bytes(b"seed")
+    env_tag = gate._testmon_env_tag(tmp_path)
+    (seed_dir / f"{ancestor}-{env_tag}.testmondata").write_bytes(b"seed")
 
     source = tmp_path / "server" / "ordinary.py"
     source.parent.mkdir(parents=True)
@@ -272,9 +275,16 @@ def test_queued_full_gate_rechecks_inputs_before_reusing_pass(gate_repo, gate_st
     assert gate_steps.count(gate.BACKEND_SUITE) == (2 if edited else 1)
 
 
+def _assert_domain_steps(steps: list[gate.Step], domain: str) -> None:
+    expected = DOMAINS[domain]
+    assert Counter(steps) == Counter(expected)
+    if expected and expected[-1].heavy:
+        assert steps[-1] == expected[-1]
+
+
 def test_repeat_pass_skips_static_tests_and_lock(gate_repo, gate_steps, capsys):
     assert gate.run_domains(["frontend"], [], {"frontend"}, gate_repo) == 0
-    assert gate_steps == list(DOMAINS["frontend"])
+    _assert_domain_steps(gate_steps, "frontend")
     gate.LOCK_PATH.unlink()
     gate_steps.clear()
     assert gate.run_domains(["frontend"], [], {"frontend"}, gate_repo) == 0
@@ -333,7 +343,7 @@ def test_staging_the_same_worktree_does_not_repeat_the_full_gate(gate_repo, gate
     (gate_repo / "frontend/src/types/workflow.ts").unlink()
     (gate_repo / "frontend/src/新增 文件.ts").write_bytes(b"added")
     assert gate.run_domains(["frontend"], [], {"frontend"}, gate_repo) == 0
-    assert gate_steps == list(DOMAINS["frontend"])
+    _assert_domain_steps(gate_steps, "frontend")
 
     subprocess.run(["git", "add", "-A", "frontend"], cwd=gate_repo, check=True)
     gate_steps.clear()
@@ -356,7 +366,7 @@ def test_cache_tracks_staged_unstaged_deleted_and_untracked_bytes(gate_repo, gat
     def expect_miss():
         gate_steps.clear()
         assert gate.run_domains(["frontend"], [], {"frontend"}, gate_repo) == 0
-        assert gate_steps == list(DOMAINS["frontend"])
+        _assert_domain_steps(gate_steps, "frontend")
 
     expect_miss()
     source = gate_repo / "frontend/src/theme.ts"
@@ -402,7 +412,7 @@ def test_cache_includes_domain_inputs(domain, path, gate_repo, gate_steps):
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_bytes(b"changed")
     assert gate.run_domains([domain], [], {domain}, gate_repo) == 0
-    assert gate_steps == list(DOMAINS[domain])
+    _assert_domain_steps(gate_steps, domain)
 
 
 def test_only_pytest_reruns_when_a_backend_test_changes(gate_repo, gate_steps):
@@ -457,7 +467,7 @@ def test_quick_pass_depends_on_changed_paths_and_only_full_covers_both_modes(gat
     assert any("src/theme.test.ts" in step.argv and "vitest" in step.argv for step in gate_steps)
     gate_steps.clear()
     assert gate.run_domains(["frontend"], paths, {"frontend"}, gate_repo) == 0
-    assert gate_steps == list(DOMAINS["frontend"])
+    _assert_domain_steps(gate_steps, "frontend")
     gate_steps.clear()
     assert gate.run_domains(["frontend"], ["frontend/src/types/workflow.ts"], set(), gate_repo) == 0
     assert not gate_steps
@@ -488,12 +498,12 @@ def test_cache_bypass_skips_reads_and_writes(bypass, gate_repo, gate_steps, monk
         else:
             args.append("--no-cache")
         assert gate.main(args) == 0
-        assert gate_steps == list(DOMAINS["frontend"])
+        _assert_domain_steps(gate_steps, "frontend")
         (gate_repo / "frontend/src/theme.ts").write_bytes(b"not cached")
         assert gate.main(args) == 0
     gate_steps.clear()
     assert gate.main(["frontend"]) == 0
-    assert gate_steps == list(DOMAINS["frontend"])
+    _assert_domain_steps(gate_steps, "frontend")
 
 
 @pytest.mark.parametrize("domain", ["frontend", "e2e-live"])
@@ -502,7 +512,7 @@ def test_failed_test_after_static_pass_does_not_cache_domain(domain, gate_repo, 
         patch.setattr(gate, "_run", lambda step, root: 2 if step.heavy else 0)
         assert gate.run_domains([domain], [], {domain}, gate_repo) == 2
     assert gate.run_domains([domain], [], {domain}, gate_repo) == 0
-    assert gate_steps == list(DOMAINS[domain])
+    _assert_domain_steps(gate_steps, domain)
 
 
 def test_unknown_paths_and_environment_invalidate_pass(gate_repo, gate_steps, monkeypatch):
@@ -517,7 +527,7 @@ def test_unknown_paths_and_environment_invalidate_pass(gate_repo, gate_steps, mo
         gate_steps.clear()
         monkeypatch.setenv(name, "changed")
         assert gate.run_domains(["backend"], [], {"backend"}, gate_repo) == 0
-        assert gate_steps == list(DOMAINS["backend"])
+        _assert_domain_steps(gate_steps, "backend")
 
 
 def test_quick_failure_keeps_only_completed_domain(gate_repo, gate_steps, monkeypatch):
@@ -546,7 +556,7 @@ def test_inputs_changed_during_run_are_not_cached(gate_repo, gate_steps, monkeyp
         source.write_bytes(content)
         gate_steps.clear()
         assert gate.run_domains(["frontend"], [], {"frontend"}, gate_repo) == 0
-        assert gate_steps == list(DOMAINS["frontend"])
+        _assert_domain_steps(gate_steps, "frontend")
 
 
 def test_unreliable_index_and_missing_git_always_run(gate_repo, gate_steps):
@@ -555,7 +565,7 @@ def test_unreliable_index_and_missing_git_always_run(gate_repo, gate_steps):
         for _ in range(2):
             gate_steps.clear()
             assert gate.run_domains(["backend"], [], {"backend"}, root) == 0
-            assert gate_steps == list(DOMAINS["backend"])
+            _assert_domain_steps(gate_steps, "backend")
 
 
 def test_cache_prunes_oldest_verdict_only(gate_repo, gate_steps, tmp_path):

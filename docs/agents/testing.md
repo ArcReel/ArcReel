@@ -2,7 +2,7 @@
 
 开发期间运行 `uv run python scripts/gate.py --changed [BASE]`（也可用 `--base <REF>` 显式指定对比基线，默认 `origin/main`）按相对共同祖先的改动选域快检；push 前运行 `uv run python scripts/gate.py --changed --full`。各域的触发路径与执行步骤通过 `uv run python scripts/gate.py --list` 查看。门禁先完成所有命中域的静态检查，再为全量后端测试、全量前端测试和 `e2e-live` 的 Playwright 步骤申请跨 worktree 的机器锁；多 worktree 并行时可传 `--no-wait`（锁被占用时立即退出）或 `--lock-timeout <秒>` 限制等锁时长，避免长时间阻塞。
 
-运行 `scripts/gate.py` 前，先对改动文件执行本地格式化与静态检查，避免因格式或类型告警反复重跑完整门禁：Python 改动执行 `uv run ruff format <改动文件>` 与 `uv run basedpyright --warnings <改动文件>`；前端改动执行 `pnpm --dir frontend exec eslint --fix <改动文件>` 与 `pnpm --dir frontend typecheck`（完整前端静态检查为 `pnpm --dir frontend check:static`）。
+运行 `scripts/gate.py` 前，先对改动文件执行本地格式化与静态检查，避免因格式或类型告警反复重跑完整门禁：Python 改动执行 `uv run ruff format <改动文件>` 与 `uv run ty check --error-on-warning`；前端改动执行 `pnpm --dir frontend lint:fix` 与 `pnpm --dir frontend typecheck`（完整前端静态检查为 `pnpm --dir frontend check:static`）。
 
 本地门禁按域缓存通过结果。默认快检发现当前提交的所有命中域均已完整通过，且有新的工作区改动时，只检查相对该提交的增量，包含暂存、未暂存与未跟踪文件。只有快检记录、证据不全或存在未知路径时，仍从 `origin/main` 的共同祖先选测。显式指定基线、点名域、`--full`、`--no-cache` 和 CI 不自动调整基线。
 
@@ -10,9 +10,9 @@
 
 实机服务独立于 pytest 启动。仅修改 `tests/*/test_*.py` 时仍检查后端，若其余输入未变，可复用上次完整实机结果。单纯暂存已检查的改动不会导致同一套测试重跑。工作流检查依赖 Git 跟踪的文件列表，存在未跟踪的工作流输入时不复用该域。域内文件（含未暂存和未跟踪的非忽略文件）、依赖锁文件、门禁脚本及相关环境变量未变时，命中缓存的域跳过检查和排队。完整检查结果可供快检复用，仅运行定向检查的结果只能用于相同路径的快检。如果快检因共享改动而执行了某个域的全部静态检查和同一套完整测试，该域记录完整结果。推送前仍要运行 `--full`，补齐快检未运行的实机等检查。设置了非空 `CI` 或传入 `--no-cache` 时不读写通过结果。默认目录为 `~/.cache/arcreel/gate-pass-cache/`，可用 `ARCREEL_GATE_CACHE_DIR` 覆盖，最多保留 128 份。
 
-前后端都要执行完整检查时，两组静态检查并行运行。任一组失败都不会启动全量测试。本地完整后端套件在至少 8 个可用逻辑核上使用 6 个 worker，其余环境使用 4 个。按文件收集顺序运行，避免耗时长但用例数少的迁移测试集中在最后。
+命中域的非重型步骤（独立静态检查以及 `market-core`、`catalog-core`、`desktop` 的测试）并行运行（仅 `workflows` 内的 pre-commit 钩子同域串行）；任一项失败都不会进入后续后端、前端与 `e2e-live` 的重型测试阶段。本地完整后端套件在至少 8 个可用逻辑核上使用 6 个 worker，其余环境使用 4 个。按文件收集顺序运行，避免耗时长但用例数少的迁移测试集中在最后。
 
-普通 Python 源码和测试的快检只对改动文件运行 basedpyright。如果改动函数签名或返回类型，改动文件之外的调用方类型错误可能要等到完整闸门才会暴露，可提前运行 `uv run basedpyright --warnings`。普通前端源码、组件测试和实机脚本的快检运行完整类型检查及改动文件的 ESLint。Vitest 关联测试最多用 3 个 worker，显式改动的测试文件单独跑。共享入口、删除文件、配置改动和未知路径保留完整静态检查。推送前的完整闸门和 CI 仍检查全部受影响域，包括 Knip 和依赖关系。
+后端与前端的快检均运行各自域的完整静态检查（Python 含 `ruff`、`ty`、`lint-imports`、`deptry`；前端含 `tsc`、`oxlint --type-aware`、`knip`、`depcruise`），避免单文件裁剪漏掉调用方类型错误或未使用导出。测试阶段按改动收敛：普通 Python 源码走 `testmon`，显式改动测试文件单独跑；前端 Vitest 关联测试最多用 3 个 worker，显式改动测试文件单独跑。共享入口、删除文件、配置改动和未知路径回退完整测试套件。推送前的完整闸门另补齐实机等未运行域。
 
 快检仅在改动 `frontend/e2e/`、`frontend/playwright.config.ts` 或未知路径时运行实机用例。若实机触发文件都是现有的 `frontend/e2e/live/*.spec.ts`，只跑这些文件。若触发前端域的也只有这些文件，快检保留前端静态检查，跳过 Vitest。`--full` 命中前后端任一域或显式点名 `e2e-live` 时运行全部实机用例。
 
@@ -82,7 +82,7 @@
 
 - 新 worktree 在根目录执行 `uv sync`，在 `frontend/` 和 `website/` 各自执行 `pnpm install --frozen-lockfile`。新建 worktree 不会整拷 `projects/` 数据目录；自动化测试与 `scripts/local_instance.py` 均使用独立临时数据目录。若需在独立 worktree 中手工调试真实项目，先停止正在写入原目录的后端实例，复制一份独占的数据目录副本并通过 `ARCREEL_DATA_DIR` 指定，不可让多个实例直接共用主检出的默认数据根，以免共用 SQLite 文件并引发启动迁移冲突。
 - `scripts/gate.py --changed` 在本地缺少 `.testmondata` 时优先复用当前 `merge-base` 的种子。未命中时，沿第一父提交链从近到远查找最近的种子（含 `merge-base` 在内最多 64 个提交）。找不到种子或无法读取 Git 历史时，回退到冷启动全量采集。
-- 共享目录默认为 `~/.cache/arcreel/testmon-seeds/`，可用 `ARCREEL_TESTMON_SEED_DIR` 覆盖。普通 Python 源码触发的冷启动全量采集通过后，门禁通过 SQLite 在线备份和原子替换按 `merge-base` 发布种子，保留最近 8 份。随同修改文档或普通前端源码不影响发布。`--full`、共享边界或配置与数据文件改动不发布种子。
+- 共享目录默认为 `~/.cache/arcreel/testmon-seeds/`，可用 `ARCREEL_TESTMON_SEED_DIR` 覆盖。种子文件名同时绑定 `merge-base` 提交与当前 Python 版本、`uv.lock` 指纹，避免跨依赖环境误用旧种子触发全量重采。普通 Python 源码触发的冷启动全量采集通过后，门禁通过 SQLite 在线备份和原子替换发布种子，保留最近 8 份。随同修改文档或普通前端源码不影响发布。`--full`、共享边界或配置与数据文件改动不发布种子。
 - 根 [conftest](../../tests/conftest.py) 设置 `PYTHON_DOTENV_DISABLED=1`，测试环境无需空 `.env`。涉及 `local_port` 的用例需在允许绑定本地回环端口的环境运行。
 - 进入真实应用 lifespan 的测试（包括以 `with TestClient(app)` 启动应用的 fixture）可显式依赖 `app_lifespan_stubs`，将官方目录同步、素材入库、远端素材维护和会话 MCP 回环替换为空任务。
 - 模型目录测试使用 [catalog fixture](../../tests/fixtures/catalog.json)，按 fixture 日期判定关停等生命周期。用 [catalog_support](../../tests/catalog_support.py) 构造用例数据或切换日期；验证出厂快照本身用 [test_factory_snapshot](../../tests/integration/lib/catalog/test_factory_snapshot.py)。

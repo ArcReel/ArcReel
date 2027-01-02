@@ -23,7 +23,7 @@ from collections.abc import Generator, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
-from typing import Literal, assert_never, cast
+from typing import Literal, assert_never
 
 import arcreel_catalog_data
 from packaging.version import InvalidVersion, Version
@@ -1012,7 +1012,7 @@ def binding_key(ref: str | None, media_type: str) -> EntryKey | None:
     maker, sep, name = ref.partition("/")
     if not sep or not maker or not name:
         return None
-    return EntryKey(maker, name, cast("MediaType", media_type))
+    return EntryKey(maker, name, media_type)
 
 
 def find_bound_entry(ref: str, media_type: str) -> CatalogEntry | None:

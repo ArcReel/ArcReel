@@ -242,7 +242,9 @@ def test_credential_migration_failure_hides_bound_parameters(alembic_at):
             )
         )
     engine.dispose()
-    with pytest.raises(sa.exc.IntegrityError, match="refused") as error:
+    from sqlalchemy.exc import IntegrityError
+
+    with pytest.raises(IntegrityError, match="refused") as error:
         command.upgrade(cfg, "head")
     assert "fixture-key-redaction" not in str(error.value)
     assert "parameters hidden" in str(error.value)

@@ -1,7 +1,7 @@
 import json
 import unicodedata
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import pytest
 
@@ -380,7 +380,7 @@ def test_reference_video_visual_basis_uses_unit_visual_text_and_actual_request_a
 
     def build(
         *,
-        current_unit: dict[str, object] = unit,
+        current_unit: dict[str, Any] = unit,
         current_assets: tuple[ResolvedReferenceAsset, ...] = request_assets,
         style: str = "水墨",
         aspect_ratio: str = "9:16",

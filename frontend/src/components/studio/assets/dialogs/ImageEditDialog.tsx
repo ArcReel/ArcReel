@@ -108,7 +108,7 @@ export function ImageEditDialog({
                 }
               }}
               rows={3}
-              // eslint-disable-next-line jsx-a11y/no-autofocus -- 对话框打开即聚焦指令输入，符合“点开就写”的心智
+              // oxlint-disable-next-line jsx-a11y/no-autofocus -- 对话框打开即聚焦指令输入，符合“点开就写”的心智
               autoFocus
               placeholder={t("image_edit_instruction_placeholder")}
             />

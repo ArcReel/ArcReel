@@ -35,13 +35,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock
 
-import aiosqlite
 import pytest
 from sqlalchemy import create_mock_engine, event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
-
-from tests.http_capture import HttpMockRouter, capture_http
-from tests.memory_db_guard import install_shared_connection_write_guard
 
 _OWNED_TEST_HOME_DIR = tempfile.mkdtemp(prefix="arcreel-test-home-")
 _OWNED_TEST_HOME_OWNER_PID = os.getpid()
@@ -93,9 +89,12 @@ def _fail_on_unbound_default_database(caller: str) -> None:
 set_default_database_access_guard(_fail_on_unbound_default_database)
 
 if TYPE_CHECKING:
+    import aiosqlite
+
     from lib.generation.video_request_facts import VideoRequestFacts, VideoRequestFactsFailure
     from server.agent_runtime.session_manager import SessionManager
     from server.agent_runtime.session_store import SessionMetaStore
+    from tests.http_capture import HttpMockRouter
 
 pytest_plugins = ["tests.pytest_selection", "tests.blocking_guard", "tests.hang_watchdog", "tests.invariant_profiles"]
 
@@ -450,6 +449,8 @@ def pytest_runtest_protocol(item: pytest.Item):
 
 @pytest.fixture
 def http_mock() -> Generator[HttpMockRouter]:
+    from tests.http_capture import capture_http
+
     with capture_http() as router:
         yield router
 
@@ -570,6 +571,7 @@ def _worker_sqlite_template_bytes() -> bytes:
 
 async def _open_memory_sqlite_connection() -> aiosqlite.Connection:
     """在 aiosqlite 工作线程中将空库模板装入新的内存连接。"""
+    import aiosqlite
 
     def connect() -> sqlite3.Connection:
         connection = sqlite3.connect(":memory:")
@@ -624,6 +626,8 @@ async def make_test_engine(*, dialect_aware: bool = True, file_path: Path | None
             async_creator=_open_memory_sqlite_connection if use_memory_template else None,
         )
         # 内存库所有 session 共用一个连接，多个任务并发写时直接失败并指向对应的文件库夹具。
+        from tests.memory_db_guard import install_shared_connection_write_guard
+
         write_guard = install_shared_connection_write_guard(
             engine, file_fixture="concurrent_session_factory" if dialect_aware else "file_db_factory"
         )

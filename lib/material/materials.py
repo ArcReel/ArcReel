@@ -446,7 +446,7 @@ async def from_bytes(create, root: Path, data: bytes, filename: str, **metadata:
     media_type_for(ext)
     temp = await asyncio.to_thread(tempfile.TemporaryDirectory)
     try:
-        path = Path(temp.name) / ("upload" + ext)
+        path = Path(str(temp.name)) / ("upload" + ext)
         await run_sync_transaction(path.write_bytes, data)
         metadata["name"] = metadata.get("name") or Path(filename).stem
         return await create(root, path, **metadata)

@@ -159,7 +159,7 @@ class OpenAIChatImageBackend(StaticImageBackend):
             lambda: self._client.chat.completions.create(
                 model=self._model,
                 messages=[{"role": "user", "content": content}],
-                modalities=["image", "text"],  # type: ignore[list-item]  # SDK 类型只列 text / audio
+                modalities=["image", "text"],  # ty: ignore[invalid-argument-type]  # SDK 类型只列 text / audio
                 extra_body={"image_config": _image_config(request)},
             ),
             transport_errors=OPENAI_TRANSPORT_ERRORS,

@@ -39,7 +39,6 @@ export function InlineAudioPlayer({ src, label, description }: { src: string; la
       </Button>
       <Progress value={Math.round(progress * 100)} aria-label={label} className="min-w-0 flex-1" />
       <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{formatAudioDuration(duration)}</span>
-      {/* eslint-disable-next-line jsx-a11y/media-has-caption -- 试听没有定时字幕轨，旁白原文由播放按钮描述。 */}
       <audio
         ref={audioRef}
         src={src}

@@ -95,7 +95,9 @@ class HttpMockRoute:
                 raise AssertionError(f"No more responses for {request.method} {request.url}") from exc
         if isinstance(reply, BaseException):
             raise reply
-        return reply(request) if callable(reply) else reply
+        if isinstance(reply, httpx2.Response):
+            return reply
+        return reply(request)
 
 
 @dataclass(frozen=True)

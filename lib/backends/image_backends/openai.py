@@ -4,7 +4,7 @@ import asyncio
 import logging
 import math
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from arcreel_catalog_core import ImageFacts, ScaledOutputTokenBase
 from arcreel_market_core.aspect_size import IMAGE_TIER_SHORT_EDGE, aspect_size, resolution_to_short_edge
@@ -233,7 +233,7 @@ class OpenAIImageBackend(UrlImageInputMixin):
     async def _generate_create(self, request: ImageGenerationRequest) -> ImageGenerationResult:
         from lib.backends.openai_shared import OPENAI_TRANSPORT_ERRORS
 
-        kwargs = {
+        kwargs: dict[str, Any] = {
             "model": self._model,
             "prompt": request.prompt,
             "n": 1,

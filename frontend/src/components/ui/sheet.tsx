@@ -54,7 +54,13 @@ function SheetContent({
       <SheetOverlay />
       <SheetPrimitive.Popup
         data-slot="sheet-content"
-        style={chromeStyle ? { ...chromeStyle, ...style } : style}
+        style={
+          chromeStyle
+            ? typeof style === "function"
+              ? (state) => ({ ...chromeStyle, ...style(state) })
+              : { ...chromeStyle, ...style }
+            : style
+        }
         data-side={side}
         data-desktop-inset={chromeStyle ? "true" : undefined}
         className={cn(

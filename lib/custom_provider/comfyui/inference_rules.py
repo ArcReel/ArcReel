@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator
+from jsonschema.protocols import Validator
 
 from arcreel_market_core.comfyui.bindings import BINDING_KEYS_BY_MEDIA_TYPE
 
@@ -308,7 +309,7 @@ def semantic_key_names(document: Mapping[str, Any]) -> frozenset[str]:
 
 
 @cache
-def _validator() -> Draft202012Validator:
+def _validator() -> Validator:
     schema = load_rules_schema()
     Draft202012Validator.check_schema(schema)
     return Draft202012Validator(schema)

@@ -136,7 +136,7 @@ def test_capture_stable_visible_tree_avoids_redundant_second_hash_pass(
                 st,
                 {
                     "st_mtime_ns": int(st.st_mtime) * 1_000_000_000,
-                    "st_ctime_ns": int(st.st_ctime) * 1_000_000_000,
+                    "st_ctime_ns": (st.st_ctime_ns // 1_000_000_000) * 1_000_000_000,
                 },
             )
 

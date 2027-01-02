@@ -1153,7 +1153,7 @@ class UsageRepository(BaseRepository):
             acc = totals.get(sid)
             first_seen_utc = as_utc(row.first_started_at)
             if acc is None:
-                acc = {
+                acc: dict[str, Any] = {
                     "project_name": row.project_name,
                     "calls": 0,
                     "input_tokens": 0,

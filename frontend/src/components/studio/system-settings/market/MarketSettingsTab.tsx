@@ -87,7 +87,7 @@ function GithubProxySettings({ active, focusProxyRef }: { active: boolean; focus
   }, []);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- mount 后异步拉取配置，回调内回写状态
+    // oxlint-disable-next-line react/set-state-in-effect -- mount 后异步拉取配置，回调内回写状态
     void load();
     return () => loadController.current?.abort();
   }, [load]);

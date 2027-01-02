@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Any, Final, Literal, cast
+from typing import Any, Final, Literal
 
 from arcreel_catalog_core import REASONING_EFFORTS, ReasoningEffort
 from lib.capabilities.kernel import CapabilitySnapshot, Endpoint
@@ -132,7 +132,7 @@ def validate_reasoning_effort(
                 model=model,
                 reason="model",
             )
-    return cast(ReasoningEffort, effort)
+    return effort
 
 
 def encode_openai_chat_reasoning(endpoint: str, effort: ReasoningEffort) -> tuple[str | None, dict[str, Any]]:

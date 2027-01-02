@@ -84,7 +84,7 @@ class GrokTextBackend:
             chat_kwargs["max_tokens"] = request.max_output_tokens
         if request.response_schema is not None:
             chat_kwargs["response_format"] = chat_pb2.ResponseFormat(
-                format_type=chat_pb2.FORMAT_TYPE_JSON_SCHEMA,
+                format_type=chat_pb2.FORMAT_TYPE_JSON_SCHEMA,  # ty: ignore[invalid-argument-type]  # xai_sdk re-exports v5|v6 proto union
                 schema=json.dumps(resolve_schema(request.response_schema)),
             )
         if effort is not None:

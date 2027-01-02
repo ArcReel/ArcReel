@@ -16,11 +16,15 @@ function restoreResult(
   return { object, restored, degraded, download_only };
 }
 
+function requestUrl(input: RequestInfo | URL): string {
+  return typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+}
+
 it("previews a file in a mobile sheet and returns to the expanded directory", async () => {
   const mobile = vi.spyOn(viewport, "useIsMobile").mockReturnValue(true);
   onTestFinished(() => mobile.mockRestore());
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
-    const path = new URL(String(input), "http://localhost").searchParams.get("path");
+    const path = new URL(requestUrl(input), "http://localhost").searchParams.get("path");
     if (path === "constructor/notes.txt") return new Response("场景说明");
     const entry = path
       ? { name: "notes.txt", path: "constructor/notes.txt", type: "file" }
@@ -56,7 +60,7 @@ it("deletes checked files individually, retains a failed selection and restores 
     if (state.toast && state.toast !== previous.toast) toasts.push(state.toast);
   }));
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(String(input), "http://localhost");
+    const url = new URL(requestUrl(input), "http://localhost");
     const path = url.searchParams.get("path") ?? "";
     if (init?.method === "DELETE") {
       deleted.push(path);
@@ -138,7 +142,7 @@ it("keeps each in-flight restore protected until its own request finishes", asyn
   });
   const pending = new Map<string, () => void>();
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(String(input), "http://localhost");
+    const url = new URL(requestUrl(input), "http://localhost");
     if (init?.method === "POST") {
       const id = url.pathname.split("/").at(-2) ?? "";
       return new Promise<Response>((resolve) => {
