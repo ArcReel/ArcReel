@@ -115,6 +115,13 @@ def _audio_profile(provider: str, model: str) -> AudioCapabilities:
         return AudioCapabilities()
 
 
+async def _default_already_covered(repo: SystemSettingRepository, key: str) -> bool:
+    if split_provider_model_pair(await repo.get(key)) is not None:
+        return True
+    overrides = [await repo.get(k) for k in GLOBAL_MODEL_SETTING_KEYS if k.startswith(f"{key}_")]
+    return bool(overrides) and all(split_provider_model_pair(value) for value in overrides)
+
+
 async def _write_default(
     repo: SystemSettingRepository, media_type: str, provider: str, model: str, *, only_if_empty: bool = False
 ) -> Literal["written", "preserved", "unusable"]:
@@ -123,12 +130,8 @@ async def _write_default(
     if profile and (not profile.supports_narration_tts or not profile.accepts_voice(profile.first_voice)):
         return "unusable"
     await repo.lock_setting(key)
-    if only_if_empty:
-        if split_provider_model_pair(await repo.get(key)) is not None:
-            return "preserved"
-        overrides = [await repo.get(k) for k in GLOBAL_MODEL_SETTING_KEYS if k.startswith(f"{key}_")]
-        if overrides and all(split_provider_model_pair(value) for value in overrides):
-            return "preserved"
+    if only_if_empty and await _default_already_covered(repo, key):
+        return "preserved"
     if media_type == "audio":
         # 自定义端点可能要求用户填写音色，不能沿用之前无模型时残留的旁白参数。
         await repo.upsert("narration_voice", profile.first_voice if profile else "")
@@ -136,6 +139,13 @@ async def _write_default(
         await repo.upsert("narration_speed", "")
     await repo.upsert(key, ProviderModel(provider, model).pair_key)
     return "written"
+
+
+async def needs_default_model_seed(session: AsyncSession, media_type: str) -> bool:
+    """升级固化完成后，该媒体类型的全局默认模型或用途层是否仍有空缺。"""
+    if media_type not in GLOBAL_DEFAULT_KEYS or not await is_frozen(session):
+        return False
+    return not await _default_already_covered(SystemSettingRepository(session), GLOBAL_DEFAULT_KEYS[media_type])
 
 
 async def seed_default_model_if_empty(session: AsyncSession, media_type: str, provider_id: str, model_id: str) -> bool:
@@ -287,6 +297,7 @@ __all__ = [
     "auto_fallback_allowed",
     "freeze_effective_defaults",
     "is_frozen",
+    "needs_default_model_seed",
     "recommendation_changes",
     "seed_default_model_if_empty",
     "seed_provider_recommendations",

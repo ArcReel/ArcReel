@@ -103,7 +103,7 @@ from server.agent_runtime.driver import (
     OAuthLoginStart,
 )
 from server.agent_runtime.drivers.acp import AcpEngineDriver
-from server.agent_runtime.image_adapters import invalidate_agent_image_adapters
+from server.agent_runtime.image_adapters import invalidate_agent_image_adapters, seed_agent_image_default_if_empty
 from server.agent_runtime.oauth_callback import OAuthCallbackForwardError
 from server.agent_runtime.session_models import build_process_env_overrides, content_text
 from server.http.auth import reject_embedded_agent
@@ -674,6 +674,7 @@ async def _refresh_agent_images() -> None:
 
 
 async def _commit_agent(session: AsyncSession, registry: DriverRegistry, agent_id: int) -> AgentResponse:
+    await seed_agent_image_default_if_empty(session, agent_id)
     result = await _response(session, registry, agent_id)
     await session.commit()
     await _refresh_agent_images()
