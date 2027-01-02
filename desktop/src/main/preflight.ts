@@ -24,13 +24,19 @@ export function preflight(
   if (isOneDrivePath(dataDir, env)) warnings.push("OneDrive: " + dataDir);
   if (runtime.piExe && !isFile(runtime.piExe))
     warnings.push("Missing pi: " + runtime.piExe);
-  for (const file of [runtime.python, runtime.entry]) {
+  for (const [label, file] of [
+    ["python", runtime.python],
+    ["entry", runtime.entry],
+  ] as const) {
     try {
       if (!statSync(file).isFile())
-        return { hardFailure: "Missing runtime file: " + file, warnings };
+        return {
+          hardFailure: `Missing runtime ${label}: ${file}`,
+          warnings,
+        };
     } catch (error) {
       return {
-        hardFailure: "Missing runtime file: " + String(error),
+        hardFailure: `Missing runtime ${label}: ${String(error)}`,
         warnings,
       };
     }

@@ -92,36 +92,104 @@ it.each([
     "data_dir",
     "EPERM",
     "mkdir",
+    undefined,
   ],
   [
     "Data directory: Error: EACCES: permission denied, open '/secret'",
     "data_dir",
     "EACCES",
     "probe",
+    undefined,
   ],
-  ["Error: spawn /private/python ENOENT", "blocked_spawn", "ENOENT", "spawn"],
-  ["spawn EAGAIN", "stall_timeout", "EAGAIN", "spawn"],
+  [
+    "Error: spawn /private/python ENOENT",
+    "blocked_spawn",
+    "ENOENT",
+    "spawn",
+    undefined,
+  ],
+  ["spawn EAGAIN", "stall_timeout", "EAGAIN", "spawn", undefined],
   [
     "ModuleNotFoundError: No module named 'uvicorn'",
     "missing_module",
     undefined,
     undefined,
+    "third_party_missing",
   ],
   [
-    "Missing runtime file: Error: ENOENT: no such file, stat '/private'",
+    "ModuleNotFoundError: No module named 'encodings'",
+    "missing_module",
+    undefined,
+    undefined,
+    "stdlib_missing",
+  ],
+  [
+    "ModuleNotFoundError: No module named 'server.desktop_entry'",
+    "missing_module",
+    undefined,
+    undefined,
+    "app_module_missing",
+  ],
+  [
+    "ImportError: cannot import name 'secret_symbol' from 'foo'",
+    "missing_module",
+    undefined,
+    undefined,
+    "import_symbol_error",
+  ],
+  [
+    "ImportError: DLL load failed while importing _ssl: Access is denied.",
+    "dll_load_failed",
+    undefined,
+    undefined,
+    "dll_access_denied",
+  ],
+  [
+    "ImportError: DLL load failed while importing _ssl: Operation did not complete successfully because the file contains a virus or potentially unwanted software.",
+    "dll_load_failed",
+    undefined,
+    undefined,
+    "dll_blocked_av",
+  ],
+  [
+    "ImportError: DLL load failed while importing _ctypes: 找不到指定的模块。",
+    "dll_load_failed",
+    undefined,
+    undefined,
+    "dll_not_found",
+  ],
+  [
+    "Missing runtime python: Error: ENOENT: no such file, stat '/private/python.exe'",
     "missing_runtime",
     "ENOENT",
     "stat",
+    "python_missing",
+  ],
+  [
+    "Missing runtime entry: Error: ENOENT: no such file, stat '/private/desktop_entry.py'",
+    "missing_runtime",
+    "ENOENT",
+    "stat",
+    "entry_missing",
   ],
   [
     "Error: ENOENT: no such file, open '/private/runtime-manifest.json'",
     "missing_runtime",
     "ENOENT",
     "open",
+    "manifest_missing",
+  ],
+  [
+    "Error: Invalid runtime-manifest.json: SyntaxError: Unexpected end of JSON input",
+    "missing_runtime",
+    undefined,
+    undefined,
+    "manifest_invalid",
   ],
   [
     "sqlite3.DatabaseError: database disk image is malformed",
     "db_corrupt",
+    undefined,
     undefined,
     undefined,
   ],
@@ -130,14 +198,55 @@ it.each([
     "data_dir",
     undefined,
     undefined,
+    undefined,
   ],
   [
     "sqlalchemy.exc.OperationalError: no such column: projects.legacy",
     "migration_failed",
     undefined,
     undefined,
+    undefined,
   ],
-  ["Error: ESECRET: /private/token", "unknown", undefined, undefined],
-])("only returns known diagnostic codes for %s", (error, cause, errno, op) => {
-  expect(classifyFailure(error)).toMatchObject({ cause, errno, op });
-});
+  [
+    "Error: ESECRET: /private/token",
+    "unknown",
+    undefined,
+    undefined,
+    undefined,
+  ],
+])(
+  "only returns known diagnostic codes for %s",
+  (error, cause, errno, op, detail) => {
+    const result = classifyFailure(error);
+    expect(result).toMatchObject({ cause, errno, op, detail });
+    expect(JSON.stringify(result)).not.toMatch(/private|secret_symbol|_ssl/);
+  },
+);
+
+it.each([
+  [
+    "Sidecar exited (1)\nTraceback:\nFile 'C:\\Users\\alice\\API_KEY\\x.py'\nImportError: DLL load failed while importing _ssl: Access is denied.",
+    "dll_load_failed",
+    "dll_access_denied",
+  ],
+  [
+    "Sidecar exited (1)\nFatal Python error: init_fs_encoding\nModuleNotFoundError: No module named 'encodings'",
+    "missing_module",
+    "stdlib_missing",
+  ],
+  [
+    "Sidecar exited (1)\nFatal Python error: init_sys_streams: can't initialize sys standard streams",
+    "early_exit",
+    "python_init_error",
+  ],
+  ["Sidecar exited (3221225781)", "early_exit", "ntstatus_dll_not_found"],
+  ["Sidecar exited (3221225506)", "early_exit", "ntstatus_access_denied"],
+  ["Sidecar exited (1)\nC:\\Users\\alice\\API_KEY\\runtime", "early_exit", undefined],
+] as const)(
+  "classifies pre-boot exit without leaking paths or matching traceback text: %s",
+  (error, cause, detail) => {
+    const result = classifyFailure(error, true);
+    expect(result).toMatchObject({ cause, detail });
+    expect(JSON.stringify(result)).not.toMatch(/alice|API_KEY|_ssl|encodings/);
+  },
+);

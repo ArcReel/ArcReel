@@ -106,6 +106,9 @@ export class BootTelemetry {
             outcome: "failed",
             stage: snapshot.failedStage,
             failure_cause: snapshot.failureCause,
+            ...(snapshot.failureDetail
+              ? { failure_detail: snapshot.failureDetail }
+              : {}),
             failure_errno: snapshot.failureErrno,
             failure_op: snapshot.failureOp,
           }),

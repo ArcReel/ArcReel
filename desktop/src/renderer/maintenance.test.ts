@@ -1,5 +1,9 @@
 import { expect, it } from "vitest";
-import { maintenance } from "./maintenance";
+import {
+  createRetryGate,
+  maintenance,
+  retryButtonLabel,
+} from "./maintenance";
 import type { LocalStatusSnapshot } from "../shared/desktop-bridge";
 
 const failure: LocalStatusSnapshot = {
@@ -67,28 +71,57 @@ it("shows the override and failed path but no ineffective folder actions", () =>
   expect(info.reason).toContain("unset");
 });
 
-it("retains the diagnosis and offers the installer when runtime files are missing", () => {
-  expect(
-    maintenance(
-      {
-        ...failure,
-        failureCause: "missing_runtime",
-        conclusion: { zh: "缺少运行环境", en: "Missing runtime" },
-      },
-      true,
-    ),
-  ).toMatchObject({
-    path: undefined,
-    choose: false,
-    reset: false,
-    retry: true,
-    installer: true,
-    reason: "缺少运行环境",
-  });
+it("retains the diagnosis and offers the installer when runtime files or DLLs fail to load", () => {
+  for (const failureCause of ["missing_runtime", "dll_load_failed"]) {
+    expect(
+      maintenance(
+        {
+          ...failure,
+          failureCause,
+          conclusion: { zh: "缺少运行环境", en: "Missing runtime" },
+        },
+        true,
+      ),
+    ).toMatchObject({
+      path: undefined,
+      choose: false,
+      reset: false,
+      retry: true,
+      installer: true,
+      reason: "缺少运行环境",
+    });
+  }
 });
 
 it("warns against modifying a damaged database in both languages", () => {
   const state = { ...failure, failureCause: "db_corrupt" };
   expect(maintenance(state, true).hint).toContain("备份");
   expect(maintenance(state, false).hint).toContain("backup");
+});
+
+it("keeps initial retry enabled, blocks rapid retries during cooldown, and resets cleanly", () => {
+  let now = 1000;
+  const gate = createRetryGate(2500, () => now);
+  expect(gate.disabled()).toBe(false);
+  expect(retryButtonLabel("Restart", gate.remainingMs())).toBe("Restart");
+
+  expect(gate.begin()).toBe(true);
+  expect(gate.disabled()).toBe(true);
+  expect(gate.begin()).toBe(false);
+
+  now = 1600;
+  gate.settle();
+  expect(gate.disabled()).toBe(true);
+  expect(gate.remainingMs()).toBe(1900);
+  expect(retryButtonLabel("Restart", gate.remainingMs())).toBe("Restart (2s)");
+  expect(gate.begin()).toBe(false);
+
+  now = 3500;
+  expect(gate.disabled()).toBe(false);
+  expect(retryButtonLabel("Restart", gate.remainingMs())).toBe("Restart");
+  expect(gate.begin()).toBe(true);
+
+  gate.reset();
+  expect(gate.disabled()).toBe(false);
+  expect(gate.remainingMs()).toBe(0);
 });

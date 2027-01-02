@@ -1,7 +1,14 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import pkg from "../../../package.json";
 import {
@@ -100,4 +107,44 @@ it("requires longPathAware inside the manifest", async () => {
     'MZ<assembly xmlns="test"></assembly><longPathAware>true</longPathAware>',
   );
   await expect(verify(dist, "win32")).rejects.toThrow(/longPathAware/);
+});
+
+it("stages Windows NSIS extraction on the target volume and shows progress on auto-update", () => {
+  const require = createRequire(import.meta.url);
+  const appBuilderRoot = dirname(
+    require.resolve("app-builder-lib/package.json"),
+  );
+  const extractNsh = readFileSync(
+    join(appBuilderRoot, "templates/nsis/include/extractAppPackage.nsh"),
+    "utf8",
+  );
+  expect(extractNsh).not.toContain("$PLUGINSDIR\\7z-out");
+  expect(extractNsh).toContain('SetOutPath "$OUTDIR\\_s"');
+  expect(extractNsh).toContain(
+    'Rename "$OUTDIR\\_s\\${APP_EXECUTABLE_FILENAME}" "$OUTDIR\\_app.tmp"',
+  );
+  expect(extractNsh).toContain(
+    'Rename "$OUTDIR\\_s\\resources" "$OUTDIR\\resources"',
+  );
+  expect(extractNsh).toContain(
+    'Rename "$OUTDIR\\_app.tmp" "$OUTDIR\\${APP_EXECUTABLE_FILENAME}"',
+  );
+  // Publish resources before placing the executable in its final path.
+  expect(extractNsh.indexOf('Rename "$OUTDIR\\_s\\resources"')).toBeLessThan(
+    extractNsh.indexOf('Rename "$OUTDIR\\_app.tmp"'),
+  );
+
+  const installerNsh = readFileSync(
+    join(import.meta.dirname, "../../../build/installer.nsh"),
+    "utf8",
+  );
+  expect(installerNsh).toContain("!ifndef BUILD_UNINSTALLER");
+  expect(installerNsh).not.toContain("SetSilent");
+  expect(installerNsh).toContain("!macro customInstallMode");
+  expect(installerNsh).toContain("!macro customInstall");
+  expect(installerNsh).toContain(
+    '${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" "--updated"',
+  );
+  // Never expand StartApp twice (common.nsh declares a global variable inside it).
+  expect(installerNsh).not.toMatch(/!insertmacro\s+(?:do)?StartApp\b/i);
 });

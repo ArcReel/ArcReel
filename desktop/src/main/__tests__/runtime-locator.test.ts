@@ -23,6 +23,10 @@ it("uses the checkout only in development and checks the bundled target", ({
   );
   mkdirSync(root);
   const manifest = join(root, "runtime-manifest.json");
+  writeFileSync(manifest, "{");
+  expect(() => locateRuntime(repo, repo, root)).toThrow(
+    /Invalid runtime-manifest\.json/,
+  );
   writeFileSync(manifest, JSON.stringify({ target: "other" }));
   expect(() => locateRuntime(repo, repo, root)).toThrow(
     /Invalid runtime target/,

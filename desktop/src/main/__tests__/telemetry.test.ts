@@ -251,3 +251,37 @@ it.each([
     expect(JSON.stringify(samples)).not.toMatch(/private|SQL|Error:/);
   },
 );
+
+it("reports bounded failure_detail for pre-boot DLL and runtime failures without leaking paths", async () => {
+  const boot = new BootTelemetry();
+  const samples: unknown[] = [];
+  const reports: Array<(event: BootEvent) => void> = [];
+  const machine = new BootStateMachine({
+    preflight: () => ({ warnings: [], hardFailure: null }),
+    spawn(report) {
+      reports.push(report);
+      return { tail: [], async stop() {} };
+    },
+    publish(snapshot) {
+      const sample = boot.observe(snapshot);
+      if (sample) samples.push(sample);
+    },
+  });
+  await machine.start();
+  reports[0]({
+    stage: "exit",
+    message:
+      "Sidecar exited (1)\nFile 'D:\\Users\\secret\\ArcReel\\python\\Lib\\_ssl.py'\nImportError: DLL load failed while importing _ssl: [WinError 225] virus",
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(samples).toMatchObject([
+    {
+      outcome: "failed",
+      stage: "spawning",
+      failure_cause: "dll_load_failed",
+      failure_detail: "dll_blocked_av",
+      retry_count: 0,
+    },
+  ]);
+  expect(JSON.stringify(samples)).not.toMatch(/secret|_ssl|WinError|ArcReel/);
+});

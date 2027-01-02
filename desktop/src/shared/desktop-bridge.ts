@@ -23,6 +23,7 @@ export interface BootStatusSnapshot {
   engineVersion?: string;
   instanceId?: string;
   failureCause?: string;
+  failureDetail?: string;
   failureErrno?: string;
   failureOp?: string;
   failedStage?: string;
