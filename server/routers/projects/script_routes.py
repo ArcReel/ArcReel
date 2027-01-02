@@ -20,6 +20,7 @@ from lib.script.blank_script import BlankScriptError, start_blank_script
 from lib.script.script_batch_edit import ScriptBatchEditCommand, ScriptBatchEditor, blank_item, script_revision
 from lib.script.script_editor import resolve_items
 from lib.script.script_history import ScriptRevisionNotFound, read_history
+from server.http.conditional_json import DEFAULT_VARY, json_etag_response
 from server.http.dependencies import require_project_migration_ok
 from server.http.i18n import DisplayNamesCatalog, Translator
 from server.routers.episodes._script_edits import (
@@ -38,6 +39,7 @@ from server.services.project.episode_display import with_problem_locations
 
 router = APIRouter()
 
+_SCRIPT_VARY: tuple[str, ...] = (*DEFAULT_VARY, "X-ArcReel-Script-Version", "X-ArcReel-Optional-Read")
 _STORYBOARD_ITEM_KINDS = frozenset({"segments", "scenes", "shots"})
 _SHOT_UPDATABLE_FIELDS = (
     "section",
@@ -96,13 +98,20 @@ async def get_script(name: str, script_file: str, request: Request, _t: Translat
                     before = file_identity(path.stat())
                     script = manager.load_script(name, script_file)
                     if before == file_identity(path.stat()):
-                        return JSONResponse(
+                        response = json_etag_response(
+                            request,
                             {"script": script, "revision": script_revision(script)},
-                            headers={"X-ArcReel-Script-Version": file_version(before), "Cache-Control": "no-store"},
+                            vary=_SCRIPT_VARY,
                         )
+                        response.headers["X-ArcReel-Script-Version"] = file_version(before)
+                        return response
                 raise HTTPException(status_code=409, detail=_t("script_conversion_conflict"))
             script = manager.load_script(name, script_file)
-            return {"script": script, "revision": script_revision(script)}
+            return json_etag_response(
+                request,
+                {"script": script, "revision": script_revision(script)},
+                vary=_SCRIPT_VARY,
+            )
 
         return await run_sync_transaction(read)
     except FileNotFoundError as exc:

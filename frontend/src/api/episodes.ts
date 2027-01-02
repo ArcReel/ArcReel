@@ -42,7 +42,7 @@ export const episodesApi = {
     if (options.onVersion) {
       return requestJson(endpoint, {
         signal: options.signal,
-        cache: "no-store",
+        cache: "no-cache",
         headers: { "X-ArcReel-Optional-Read": "1", "X-ArcReel-Script-Version": "include" },
       }, (headers) => {
         const version = headers.get("X-ArcReel-Script-Version");

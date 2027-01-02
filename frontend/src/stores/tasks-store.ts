@@ -73,6 +73,7 @@ function emptyRows(): TaskRows {
 interface TasksState extends TaskRows {
   stats: TaskStats;
   connected: boolean;
+  consecutiveFailures: number;
   refreshScope: TasksRefreshScope | null;
   setRefreshScope: (scope: TasksRefreshScope | null) => void;
   refreshTasks: () => Promise<void>;
@@ -442,7 +443,7 @@ export const useTasksStore = create<TasksState>((set, get) => {
         protectedIds,
       );
       const nextStats = statsEqual(prev.stats, stats.stats) ? prev.stats : stats.stats;
-      if (next !== prev || nextStats !== prev.stats || !prev.connected) {
+      if (next !== prev || nextStats !== prev.stats || !prev.connected || prev.consecutiveFailures !== 0) {
         set({
           rowsById: next.rowsById,
           recentTaskIds: next.recentTaskIds,
@@ -453,13 +454,16 @@ export const useTasksStore = create<TasksState>((set, get) => {
           tracked: next.tracked,
           stats: nextStats,
           connected: true,
+          consecutiveFailures: 0,
         });
       }
       emitTaskSnapshot();
       observedActive = active.items;
     } catch {
       controller.abort();
-      if (generation === epoch) set({ connected: false });
+      if (generation === epoch) {
+        set((s) => ({ connected: false, consecutiveFailures: s.consecutiveFailures + 1 }));
+      }
     } finally {
       clearTimeout(timeout);
       if (requestAbort === controller) requestAbort = undefined;
@@ -495,7 +499,7 @@ export const useTasksStore = create<TasksState>((set, get) => {
   }
 
   return {
-    ...emptyRows(), stats: defaultTaskStats, connected: false, refreshScope: null,
+    ...emptyRows(), stats: defaultTaskStats, connected: false, consecutiveFailures: 0, refreshScope: null,
     setRefreshScope(scope) {
       if (scope && get().refreshScope?.projectName === scope.projectName) return;
       generation++;
@@ -504,7 +508,7 @@ export const useTasksStore = create<TasksState>((set, get) => {
       flight = null;
       requestAbort?.abort();
       writeRevisions = new Map();
-      set({ ...emptyRows(), refreshScope: scope, stats: defaultTaskStats, connected: false });
+      set({ ...emptyRows(), refreshScope: scope, stats: defaultTaskStats, connected: false, consecutiveFailures: 0 });
     },
     refreshTasks() {
       if (!flight) return startRefresh();

@@ -85,7 +85,10 @@ from server.routers.episodes._episode_source_errors import episode_source_http_e
 from server.routers.projects._file_responses import cached_file_response, guess_media_type
 from server.routers.projects._source_uploads import source_loader_http_error
 from server.services.auxiliary_text import schedule_auxiliary
-from server.services.currency.upload_finalize import install_manual_asset_sheet_upload
+from server.services.currency.upload_finalize import (
+    UPLOAD_IMAGE_MAX_BYTES,
+    install_manual_asset_sheet_upload,
+)
 from server.services.project.source_import import SourceUploadRole, import_source
 from server.services.project.story_overview import generate_overview
 from server.services.project.style_reference import PUBLIC_ROOT_MEDIA_STEM, save_style_reference
@@ -238,12 +241,14 @@ UPLOAD_SPECS: dict[str, UploadSpec] = {
         subdir=(ASSET_SPECS["character"].subdir,),
         naming="stable_png",
         content_check="normalize_image",
+        max_bytes=UPLOAD_IMAGE_MAX_BYTES,
     ),
     "character_ref": UploadSpec(
         allowed_exts=_IMAGE_EXTS,
         subdir=(ASSET_SPECS["character"].subdir, "refs"),
         naming="stable_png",
         content_check="normalize_image",
+        max_bytes=UPLOAD_IMAGE_MAX_BYTES,
     ),
     "character_audio_ref": UploadSpec(
         allowed_exts=(".wav", ".mp3"),
@@ -261,18 +266,21 @@ UPLOAD_SPECS: dict[str, UploadSpec] = {
         subdir=(ASSET_SPECS["scene"].subdir,),
         naming="stable_png",
         content_check="normalize_image",
+        max_bytes=UPLOAD_IMAGE_MAX_BYTES,
     ),
     "prop": UploadSpec(
         allowed_exts=_IMAGE_EXTS,
         subdir=(ASSET_SPECS["prop"].subdir,),
         naming="stable_png",
         content_check="normalize_image",
+        max_bytes=UPLOAD_IMAGE_MAX_BYTES,
     ),
     "product": UploadSpec(
         allowed_exts=_IMAGE_EXTS,
         subdir=(ASSET_SPECS["product"].subdir,),
         naming="stable_png",
         content_check="normalize_image",
+        max_bytes=UPLOAD_IMAGE_MAX_BYTES,
     ),
     "bgm": UploadSpec(
         allowed_exts=BGM_EXTENSIONS,
@@ -287,10 +295,43 @@ UPLOAD_SPECS: dict[str, UploadSpec] = {
         subdir=(ASSET_SPECS["product"].subdir, "refs"),
         naming="sequenced",
         content_check="validate_image",
+        max_bytes=UPLOAD_IMAGE_MAX_BYTES,
         host_bucket=ASSET_SPECS["product"].bucket_key,
         host_not_found_key="product_not_found",
     ),
 }
+
+_UPLOAD_READ_CHUNK_SIZE = 64 * 1024
+
+
+async def _read_upload_bounded(file: UploadFile, max_bytes: int | None, _t: Callable[..., str]) -> bytes:
+    """按字节上限分块读取上传内容：已知超限时零拷贝立拒，未知长度时按块计数超限即停。"""
+    if max_bytes is None:
+        return await file.read()
+    if file.size is not None and file.size > max_bytes:
+        raise HTTPException(
+            status_code=400,
+            detail=_t("upload_too_large", max_mb=max_bytes // (1024 * 1024)),
+        )
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        remaining = max_bytes + 1 - total
+        chunk = await file.read(min(_UPLOAD_READ_CHUNK_SIZE, remaining))
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            chunks.clear()
+            raise HTTPException(
+                status_code=400,
+                detail=_t("upload_too_large", max_mb=max_bytes // (1024 * 1024)),
+            )
+        chunks.append(chunk)
+    if len(chunks) == 1:
+        return chunks[0]
+    return b"".join(chunks)
+
 
 _FORMAL_SHEET_UPLOAD_TYPES = frozenset(ASSET_SPECS)
 _UNVERSIONED_IMAGE_UPLOAD_TYPES = frozenset({"character_ref", "product_ref"})
@@ -510,13 +551,7 @@ async def upload_file(
         )
 
     try:
-        content = await file.read(spec.max_bytes + 1) if spec.max_bytes is not None else await file.read()
-
-        if spec.max_bytes is not None and len(content) > spec.max_bytes:
-            raise HTTPException(
-                status_code=400,
-                detail=_t("upload_too_large", max_mb=spec.max_bytes // (1024 * 1024)),
-            )
+        content = await _read_upload_bounded(file, spec.max_bytes, _t)
 
         if upload_type == "bgm":
             return await _handle_bgm_upload(project_name, original_filename, content, _t)
@@ -910,7 +945,7 @@ async def upload_style_image(
             detail=_t("unsupported_image_type", ext=ext, allowed=", ".join(_IMAGE_EXTS)),
         )
 
-    content = await file.read()
+    content = await _read_upload_bounded(file, UPLOAD_IMAGE_MAX_BYTES, _t)
     try:
         normalized, raw_ext = await asyncio.to_thread(normalize_uploaded_image, content, ext)
     except ValueError as exc:

@@ -25,7 +25,7 @@ import tempfile
 import threading
 import time
 from collections import Counter
-from collections.abc import AsyncGenerator, Callable, Generator, Iterable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator, Iterable, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -52,7 +52,7 @@ from lib.material.storage import (
     ObjectLocator,
     normalize_project_media_path,
 )
-from lib.object_storage.client import ObjectStorageClient, ObjectStorageError
+from lib.object_storage.client import DEFAULT_STREAM_CHUNK_SIZE, ObjectStorageClient, ObjectStorageError
 from lib.object_storage.connection import config_from_connection
 from lib.project.asset_types import ASSET_SPECS
 from lib.project.resource_paths import resource_relative_path
@@ -219,6 +219,48 @@ async def fetch_archived_file(item: _WorkFile) -> bytes:
     if (await asyncio.to_thread(hashlib.sha256, data)).hexdigest() != item.digest:
         raise MaterialFetchFailedError("content_mismatch")
     return data
+
+
+async def open_archived_file_stream(
+    item: _WorkFile,
+    *,
+    session_factory: AsyncSessionFactory | None = None,
+    chunk_size: int = DEFAULT_STREAM_CHUNK_SIZE,
+) -> tuple[int | None, AsyncIterator[bytes]]:
+    """按固定块大小流式打开回收站里的远端归档文件，避免整文件缓冲入内存。
+
+    在返回流之前先复核连接归属并打开 S3 对象，连接不可用或对象读取错误照常在响应头发出前
+    抛出 ``MaterialConnectionUnavailableError`` / ``MaterialFetchFailedError``。流式读完后
+    校验 SHA-256 摘要；无论正常读完、出错还是客户端提前断开，均保证关闭底层对象流。
+    """
+    factory = session_factory or async_session_factory
+    async with factory() as session:
+        connection = await ObjectStorageConnectionRepository(session).get()
+    if connection is None or connection.id != item.stored.connection_id or connection.bucket != item.stored.bucket:
+        raise MaterialConnectionUnavailableError()
+    try:
+        size, raw_stream = await ObjectStorageClient(config_from_connection(connection)).stream_object(
+            item.stored.key, chunk_size=chunk_size
+        )
+    except ObjectStorageError as exc:
+        raise MaterialFetchFailedError(exc.kind) from exc
+
+    async def _verified_chunks() -> AsyncIterator[bytes]:
+        hasher = hashlib.sha256()
+        completed = False
+        try:
+            async for chunk in raw_stream:
+                hasher.update(chunk)
+                yield chunk
+            completed = True
+        except ObjectStorageError as exc:
+            raise MaterialFetchFailedError(exc.kind) from exc
+        finally:
+            await raw_stream.aclose()
+        if completed and hasher.hexdigest() != item.digest:
+            raise MaterialFetchFailedError("content_mismatch")
+
+    return size, _verified_chunks()
 
 
 def _work_files_from_rows(rows, project, lookup_locator=None):

@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import logging
 import uuid
+from collections import OrderedDict, deque
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -48,9 +49,83 @@ logger = logging.getLogger(__name__)
 
 PROJECT_EVENTS_POLL_SECONDS = 0.5
 _PROJECT_QUEUE_SIZE = 100
+_EVENT_HISTORY_MAXLEN = 256
+_MAX_RETAINED_HISTORIES = 64
 
 PROJECT_DELETED_EVENT = "project_deleted"
+PROJECT_RESUMED_EVENT = "resumed"
 ASSISTANT_SESSION_ACTIVITY_EVENT = "assistant_session_activity"
+
+
+class _BroadcastEvent(tuple[str, Any]):
+    """兼容既有二元组解包 ``(event_name, payload)`` 的 SSE 广播项，附带重放序号与事件 ID。"""
+
+    seq: int
+    event_id: str
+
+    def __new__(cls, event_name: str, payload: Any, *, seq: int, event_id: str) -> _BroadcastEvent:
+        self = super().__new__(cls, (event_name, payload))
+        self.seq = seq
+        self.event_id = event_id
+        return self
+
+
+@dataclass
+class _ProjectEventHistory:
+    """单项目的有界 SSE 事件环形缓冲，用于断线重连时按 ``Last-Event-ID`` 增量补发。"""
+
+    stream_epoch: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+    latest_seq: int = 0
+    base_seq: int = 0
+    events: deque[_BroadcastEvent] = field(default_factory=lambda: deque(maxlen=_EVENT_HISTORY_MAXLEN))
+    last_fingerprint: str = ""
+    stale: bool = False
+
+    def make_id(self, seq: int) -> str:
+        return f"{self.stream_epoch}:{seq}"
+
+    def allocate_baseline(self, fingerprint: str) -> str:
+        if self.latest_seq == 0:
+            self.latest_seq = 1
+            self.base_seq = 1
+            self.last_fingerprint = fingerprint
+            self.stale = False
+        elif self.stale or self.last_fingerprint != fingerprint:
+            self.latest_seq += 1
+            self.events.clear()
+            self.base_seq = self.latest_seq
+            self.last_fingerprint = fingerprint
+            self.stale = False
+        return self.make_id(self.latest_seq)
+
+    def record(self, event_name: str, payload: Any, *, fingerprint: str | None = None) -> _BroadcastEvent:
+        if len(self.events) == self.events.maxlen:
+            evicted = self.events[0]
+            self.base_seq = max(self.base_seq, evicted.seq)
+        self.latest_seq += 1
+        event = _BroadcastEvent(event_name, payload, seq=self.latest_seq, event_id=self.make_id(self.latest_seq))
+        self.events.append(event)
+        if fingerprint is not None:
+            self.last_fingerprint = fingerprint
+        self.stale = False
+        return event
+
+    def replay_since(self, last_event_id: str | None, *, current_fingerprint: str) -> list[_BroadcastEvent] | None:
+        if not last_event_id or self.stale or self.latest_seq == 0:
+            return None
+        if current_fingerprint and self.last_fingerprint and current_fingerprint != self.last_fingerprint:
+            return None
+        epoch, sep, raw_seq = last_event_id.partition(":")
+        if not sep or epoch != self.stream_epoch:
+            return None
+        try:
+            client_seq = int(raw_seq)
+        except ValueError:
+            return None
+        if client_seq < self.base_seq or client_seq > self.latest_seq:
+            return None
+        return [ev for ev in self.events if ev.seq > client_seq]
+
 
 ProjectStateReader = Callable[[str], ProjectState]
 _ExplicitBatch = tuple[ChangeSource, tuple[ProjectChangeBatch, ...]]
@@ -215,6 +290,7 @@ class ProjectEventService:
         self._read_state: ProjectStateReader = read_state or (lambda name: read_project_state(self.pm, name))
         self.poll_interval = max(0.1, float(poll_interval))
         self._channels: dict[str, _ProjectChannel] = {}
+        self._histories: OrderedDict[str, _ProjectEventHistory] = OrderedDict()
         self._stopping = False
         self._listener_unregister = None
         self._batch_listener_unregister = None
@@ -252,7 +328,25 @@ class ProjectEventService:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._pending_batch_tasks.clear()
         self._channels.clear()
+        self._histories.clear()
         self._loop = None
+
+    def _get_or_create_history(self, project_name: str) -> _ProjectEventHistory:
+        history = self._histories.get(project_name)
+        if history is not None:
+            self._histories.move_to_end(project_name)
+            return history
+        history = _ProjectEventHistory()
+        self._histories[project_name] = history
+        while len(self._histories) > _MAX_RETAINED_HISTORIES:
+            oldest_name, _ = next(iter(self._histories.items()))
+            if oldest_name in self._channels:
+                self._histories.move_to_end(oldest_name)
+                if all(name in self._channels for name in self._histories):
+                    break
+                continue
+            self._histories.popitem(last=False)
+        return history
 
     def _create_channel(self, project_name: str) -> _ProjectChannel:
         """构造项目通道：溢出策略「移除订阅者」，首/末订阅者钩子启停后台扫描。"""
@@ -304,14 +398,14 @@ class ProjectEventService:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
-    async def _subscribe(
-        self, project_name: str, episode: int | None = None
-    ) -> tuple[SseChannel, asyncio.Queue, dict[str, Any]]:
-        """Register a queue for *project_name* and return it with the initial snapshot.
-
-        Private: the only consumer is :meth:`stream_events`, which owns the
-        deterministic unsubscribe via its context-manager ``__aexit__``.
-        """
+    async def _subscribe_stream(
+        self,
+        project_name: str,
+        *,
+        episode: int | None = None,
+        last_event_id: str | None = None,
+    ) -> tuple[SseChannel, asyncio.Queue, int, list[_BroadcastEvent] | None, dict[str, Any], str]:
+        """订阅项目事件流，并在 ``last_event_id`` 命中环形缓冲时返回待回放的增量事件。"""
         channel = self._channels.get(project_name)
         if channel is None:
             channel = self._create_channel(project_name)
@@ -321,6 +415,19 @@ class ProjectEventService:
 
         try:
             await channel.ready_event.wait()
+            history = self._get_or_create_history(project_name)
+            fingerprint = channel.snapshot.fingerprint if channel.snapshot is not None else ""
+            replay = history.replay_since(last_event_id, current_fingerprint=fingerprint)
+            if replay is not None:
+                cutoff_seq = history.latest_seq
+                resumed_payload = {
+                    "project_name": project_name,
+                    "fingerprint": fingerprint,
+                    "replayed": len(replay),
+                    "generated_at": _utc_now_iso(),
+                }
+                return channel.sse, queue, cutoff_seq, replay, resumed_payload, history.make_id(cutoff_seq)
+
             payload = self._build_snapshot_payload(project_name, channel)
             if episode is not None and channel.snapshot is not None:
                 entry = channel.snapshot.data["episodes"].get(str(episode), {})
@@ -341,12 +448,25 @@ class ProjectEventService:
                     "filename": filename,
                     "file_version": await asyncio.to_thread(current_file_version),
                 }
-            return channel.sse, queue, payload
+            # 在 await 之后取最新基线序号与指纹，确保与 live 队列的衔接无空洞也不重复。
+            latest_fp = channel.snapshot.fingerprint if channel.snapshot is not None else fingerprint
+            payload["fingerprint"] = latest_fp
+            baseline_id = history.allocate_baseline(latest_fp)
+            return channel.sse, queue, history.latest_seq, None, payload, baseline_id
         except BaseException:
             if channel.sse.unsubscribe_nowait(queue) and channel.task is not None:
                 channel.task.cancel()
                 self._channels.pop(project_name, None)
             raise
+
+    async def _subscribe(
+        self, project_name: str, episode: int | None = None
+    ) -> tuple[SseChannel, asyncio.Queue, dict[str, Any]]:
+        """Register a queue for *project_name* and return it with the initial snapshot."""
+        sse, queue, _cutoff_seq, _replay, payload, _baseline_id = await self._subscribe_stream(
+            project_name, episode=episode
+        )
+        return sse, queue, payload
 
     async def _unsubscribe(self, project_name: str, queue: asyncio.Queue) -> None:
         """Remove a queue; the last-subscriber hook stops the watch task."""
@@ -356,38 +476,50 @@ class ProjectEventService:
         await channel.sse.unsubscribe(queue)
 
     @contextlib.asynccontextmanager
-    async def stream_events(
-        self, project_name: str, *, idle_timeout: float = 1.0, episode: int | None = None
-    ) -> AsyncGenerator[AsyncIterator[tuple[str, Any] | dict[str, Any]]]:
-        """Subscribe to a project's events as a self-cleaning async iterator.
+    async def stream_sse_events(
+        self,
+        project_name: str,
+        *,
+        idle_timeout: float = 1.0,
+        episode: int | None = None,
+        last_event_id: str | None = None,
+    ) -> AsyncGenerator[AsyncIterator[tuple[str, Any, str | None] | dict[str, Any]]]:
+        """订阅项目事件流，产出 ``(event_name, payload, event_id)`` 与 ``{"type": "_idle"}``。
 
-        Yields an async iterator producing, in order:
-
-        - a ``("snapshot", payload)`` tuple as the first event (initial state),
-        - live ``(event_name, payload)`` tuples as changes are broadcast,
-        - a ``{"type": "_idle"}`` sentinel whenever *idle_timeout* elapses with no
-          event (consumers poll disconnect on it).
-
-        When the subscriber's queue fills, :class:`DropSubscriber` removes it and
-        the iterator ends; the client reconnects and the fresh snapshot realigns
-        it. Subscription and unsubscribe live behind this seam; cleanup is
-        carried by ``__aexit__``. Consume as
-        ``async with stream_events(...) as stream: async for item in stream``.
+        ``last_event_id`` 命中项目事件环形缓冲时，仅按序补发遗漏事件并发送 ``resumed``，
+        不再触发整工作台快照重载；未命中（首次连接、缓冲溢出、离线变更或服务重启）时发送
+        完整 ``snapshot`` 令客户端对齐。
         """
         if not self._stopping:
             await asyncio.to_thread(self.pm.get_project_path, project_name)
         if self._stopping:
             yield empty_stream()
             return
-        sse, queue, snapshot = await self._subscribe(project_name, episode)
+        sse, queue, cutoff_seq, replay, opening_payload, opening_id = await self._subscribe_stream(
+            project_name, episode=episode, last_event_id=last_event_id
+        )
 
-        async def _iter() -> AsyncIterator[tuple[str, Any] | dict[str, Any]]:
+        async def _iter() -> AsyncIterator[tuple[str, Any, str | None] | dict[str, Any]]:
             if self._stopping:
                 return
-            yield ("snapshot", snapshot)
+            if replay is not None:
+                for ev in replay:
+                    yield (ev[0], ev[1], ev.event_id)
+                yield (PROJECT_RESUMED_EVENT, opening_payload, opening_id)
+            else:
+                yield ("snapshot", opening_payload, opening_id)
             async for item in sse.iterate(queue, idle_timeout=idle_timeout):
-                yield {"type": "_idle"} if item is IDLE else item
-                if isinstance(item, tuple) and item[0] == PROJECT_DELETED_EVENT:
+                if item is IDLE:
+                    yield {"type": "_idle"}
+                    continue
+                if isinstance(item, _BroadcastEvent):
+                    if item.seq <= cutoff_seq:
+                        continue
+                    yield (item[0], item[1], item.event_id)
+                    continue
+                event_name, payload = item
+                yield (event_name, payload, None)
+                if event_name == PROJECT_DELETED_EVENT:
                     return
 
         try:
@@ -395,16 +527,46 @@ class ProjectEventService:
         finally:
             await self._unsubscribe(project_name, queue)
 
+    @contextlib.asynccontextmanager
+    async def stream_events(
+        self,
+        project_name: str,
+        *,
+        idle_timeout: float = 1.0,
+        episode: int | None = None,
+        last_event_id: str | None = None,
+    ) -> AsyncGenerator[AsyncIterator[tuple[str, Any] | dict[str, Any]]]:
+        """Subscribe to a project's events as a self-cleaning async iterator.
+
+        Yields ``(event_name, payload)`` 2-tuples and ``{"type": "_idle"}`` sentinels.
+        """
+        async with self.stream_sse_events(
+            project_name, idle_timeout=idle_timeout, episode=episode, last_event_id=last_event_id
+        ) as stream:
+
+            async def _strip_ids() -> AsyncIterator[tuple[str, Any] | dict[str, Any]]:
+                async for item in stream:
+                    if isinstance(item, dict):
+                        yield item
+                    else:
+                        yield (item[0], item[1])
+
+            yield _strip_ids()
+
     def locate_items(self, project_name: str, ids: list[str]) -> list[dict[str, Any]]:
         channel = self._channels.get(project_name)
         return locate_items(channel.snapshot if channel else None, ids)
 
     def publish_assistant_session_activity(self, project_name: str, payload: dict[str, Any]) -> None:
-        """向项目订阅者广播会话状态与待确认事项；没有订阅者时丢弃。须在事件循环线程调用。"""
+        """向项目订阅者广播会话状态与待确认事项；无活跃订阅但保留缓冲时写入缓冲待重放。须在事件循环线程调用。"""
         channel = self._channels.get(project_name)
-        if channel is None:
+        history = self._histories.get(project_name)
+        if channel is None and history is None:
             return
-        channel.sse.broadcast((ASSISTANT_SESSION_ACTIVITY_EVENT, {"project_name": project_name, **payload}))
+        target_history = history or self._get_or_create_history(project_name)
+        event = target_history.record(ASSISTANT_SESSION_ACTIVITY_EVENT, {"project_name": project_name, **payload})
+        if channel is not None:
+            channel.sse.broadcast(event)
 
     def _on_hint(
         self,
@@ -446,6 +608,9 @@ class ProjectEventService:
     ) -> None:
         channel = self._channels.get(project_name)
         if channel is None:
+            history = self._histories.get(project_name)
+            if history is not None:
+                history.stale = True
             return
         channel.pending_sources.add(source)
         channel.scan_now.set()
@@ -462,8 +627,13 @@ class ProjectEventService:
         origin: ChangeSource,
         changes: tuple[ProjectChangeBatch, ...],
     ) -> None:
+        if not changes:
+            return
         channel = self._channels.get(project_name)
-        if channel is None or not channel.sse.has_subscribers or not changes:
+        if channel is None or not channel.sse.has_subscribers:
+            history = self._histories.get(project_name)
+            if history is not None:
+                history.stale = True
             return
 
         channel.scan_now.clear()
@@ -566,7 +736,10 @@ class ProjectEventService:
             "changes": changes,
         }
         batch = ProjectChangeBatchPayload.model_validate(payload)
-        channel.sse.broadcast(("changes", batch.model_dump(exclude_unset=True)))
+        event = self._get_or_create_history(project_name).record(
+            "changes", batch.model_dump(exclude_unset=True), fingerprint=fingerprint
+        )
+        channel.sse.broadcast(event)
 
     def _sweep_uncovered_changes(
         self,
@@ -695,6 +868,7 @@ class ProjectEventService:
         if self._channels.get(project_name) is not channel:
             return
         self._channels.pop(project_name, None)
+        self._histories.pop(project_name, None)
         channel.sse.broadcast((PROJECT_DELETED_EVENT, {"project_name": project_name}))
         logger.info("项目已被删除，终止事件流 project=%s", project_name)
         task = channel.task

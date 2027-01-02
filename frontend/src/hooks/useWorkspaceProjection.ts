@@ -9,8 +9,8 @@ import { errMsg } from "@/utils/async";
 /**
  * 工作台的项目与按集投影加载（#4044）。
  *
- * - 进入项目：读 `/workspace` 广度投影（不含各集脚本正文）；直接打开某集时并行推测读取该集脚本，
- *   冷开时只请求该集的 `workspace?episodes=N`。
+ * - 进入项目：读一次 `/workspace` 广度投影（不含各集脚本正文）；直接打开某集时并行推测读取该集脚本，
+ *   不再同时重复请求 `/workspace` 与 `/workspace?episodes=N`。
  * - 切集：只加载本集绑定的脚本文件，不读取其他集，也不回退到全项目详情接口。
  * - overview 为 true 且没有当前集时走首页轻量快照（`include_episodes=false`）。
  */
@@ -82,9 +82,10 @@ export function useWorkspaceProjection(projectName: string | null, routeEpisode:
       void store.loadEpisodeScript(projectName, routeEpisode, `episode_${routeEpisode}.json`, {
         speculative: true,
       });
+      return;
     }
-    const epMeta = currentProjectData?.episodes.find((entry) => entry.episode === routeEpisode);
-    if (!currentProjectData || (!currentProjectData.status && epMeta && epMeta.script_status === undefined)) {
+    const epMeta = currentProjectData.episodes.find((entry) => entry.episode === routeEpisode);
+    if (!currentProjectData.status && epMeta && epMeta.script_status === undefined) {
       void store.hydrateEpisodeWorkspace(projectName, routeEpisode, {
         onError: (error) =>
           useAppStore.getState().pushToast(tRef.current("dashboard:project_load_failed", { message: errMsg(error) }), "error"),

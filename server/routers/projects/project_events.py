@@ -7,7 +7,7 @@ import logging
 from collections.abc import AsyncIterator
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, Field
 
@@ -75,18 +75,24 @@ async def stream_project_events(
     request: Request,
     service: ProjectEventService = Depends(_project_events_service),
     episode: Annotated[int | None, Header(alias="X-ArcReel-Active-Episode", ge=1)] = None,
+    last_event_id_header: Annotated[str | None, Header(alias="Last-Event-ID")] = None,
+    last_event_id_query: Annotated[str | None, Query(alias="last_event_id")] = None,
 ) -> AsyncIterator[ServerSentEvent]:
+    last_event_id = last_event_id_header or last_event_id_query
     try:
-        async with service.stream_events(
-            project_name, idle_timeout=PROJECT_EVENTS_SSE_POLL_SECONDS, episode=episode
+        async with service.stream_sse_events(
+            project_name,
+            idle_timeout=PROJECT_EVENTS_SSE_POLL_SECONDS,
+            episode=episode,
+            last_event_id=last_event_id,
         ) as stream:
             async for item in stream:
                 if await request.is_disconnected():
                     break
                 if isinstance(item, dict) and item.get("type") == "_idle":
                     continue
-                event_name, payload = item
-                yield ServerSentEvent(event=event_name, data=payload)
+                event_name, payload, event_id = item
+                yield ServerSentEvent(event=event_name, data=payload, id=event_id)
     except FileNotFoundError:
         # Race: project deleted between the Depends check and stream start. The
         # EventSourceResponse has already begun, so we cannot raise HTTP — log and

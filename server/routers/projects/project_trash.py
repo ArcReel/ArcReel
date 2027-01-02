@@ -1,7 +1,6 @@
 """项目回收站：列出删除记录、恢复、下载记录里的文件、彻底删除与清空。彻底删除与清空只开放给创作者：不给 Agent 工具，服务端也拒绝内嵌 Agent 的令牌。"""
 
 import asyncio
-import io
 import logging
 from pathlib import Path
 
@@ -10,11 +9,11 @@ from fastapi import APIRouter, Depends, Query
 from lib.infra.api_errors import NotFoundError
 from lib.infra.async_thread import run_sync_transaction
 from lib.material.formal_objects import reconcile_and_collect, reconcile_project_references
-from lib.material.work_files import fetch_archived_file
+from lib.material.work_files import open_archived_file_stream
 from lib.project import project_trash
 from lib.project.project_change_hints import project_change_source
 from server.http.auth import reject_embedded_agent
-from server.routers.projects.file_view import content_media_type, resolve_project_dir, stream_file
+from server.routers.projects.file_view import content_media_type, resolve_project_dir, stream_chunks, stream_file
 
 logger = logging.getLogger(__name__)
 
@@ -79,8 +78,8 @@ async def download_trash_record_file(project_name: str, record_id: str, path: st
 
     handle, size, remote, media_type = await asyncio.to_thread(_sync)
     if remote is not None:
-        data = await fetch_archived_file(remote)
-        handle, size = io.BytesIO(data), len(data)
+        remote_size, chunks = await open_archived_file_stream(remote)
+        return stream_chunks(chunks, remote_size, name, media_type, download=True)
     assert handle is not None
     return stream_file(handle, size, name, media_type, download=True)
 

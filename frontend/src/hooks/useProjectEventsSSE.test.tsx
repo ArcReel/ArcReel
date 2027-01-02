@@ -104,6 +104,115 @@ describe("useProjectEventsSSE", () => {
     useTasksStore.getState().setRefreshScope(null);
   });
 
+  it("avoids the reconnect reload storm when Last-Event-ID resumes cleanly", async () => {
+    const activeTasksSpy = vi.spyOn(API, "getActiveTasks").mockResolvedValue({ items: [], truncated: false });
+    const listTasksSpy = vi.spyOn(API, "listTasks").mockResolvedValue({ items: [], total: 0, page: 1, page_size: 200 });
+    const statsSpy = vi.spyOn(API, "getTaskStats").mockResolvedValue({ stats: useTasksStore.getInitialState().stats });
+    const materialsListener = vi.fn();
+    window.addEventListener("project-materials-change", materialsListener);
+    useTasksStore.getState().setRefreshScope({ projectName: "demo" });
+    try {
+      const stream = mockProjectEventStream();
+      renderHarness();
+      act(() => {
+        stream.options?.onSnapshot?.({
+          project_name: "demo",
+          fingerprint: "fp-1",
+          generated_at: "2026-03-01T00:00:00Z",
+        });
+      });
+
+      const trashRevBefore = useAppStore.getState().trashRevision;
+      const gridRevBefore = useAppStore.getState().gridsRevision;
+
+      // 5 clean Last-Event-ID flaps emit `resumed` instead of full `snapshot` -> zero extra HTTP calls.
+      for (let flap = 0; flap < 5; flap++) {
+        await act(async () => {
+          stream.options?.onResumed?.({
+            project_name: "demo",
+            fingerprint: "fp-1",
+            replayed: 0,
+            generated_at: "2026-03-01T00:00:01Z",
+          });
+        });
+      }
+
+      expect(API.getWorkspace).not.toHaveBeenCalled();
+      expect(activeTasksSpy).not.toHaveBeenCalled();
+      expect(listTasksSpy).not.toHaveBeenCalled();
+      expect(statsSpy).not.toHaveBeenCalled();
+      expect(materialsListener).not.toHaveBeenCalled();
+      expect(useAppStore.getState().trashRevision).toBe(trashRevBefore);
+      expect(useAppStore.getState().gridsRevision).toBe(gridRevBefore);
+    } finally {
+      window.removeEventListener("project-materials-change", materialsListener);
+      useTasksStore.getState().setRefreshScope(null);
+    }
+  });
+
+  it("coalesces 50-shot completion bursts into leading + trailing task and workspace refreshes", async () => {
+    vi.useFakeTimers();
+    const activeTasksSpy = vi.spyOn(API, "getActiveTasks").mockResolvedValue({ items: [], truncated: false });
+    vi.spyOn(API, "listTasks").mockResolvedValue({ items: [], total: 0, page: 1, page_size: 200 });
+    vi.spyOn(API, "getTaskStats").mockResolvedValue({ stats: useTasksStore.getInitialState().stats });
+    useTasksStore.getState().setRefreshScope({ projectName: "demo" });
+    useProjectsStore.getState().setCurrentProject("demo", {
+      ...makeGetWorkspaceResult("Demo").project,
+      episodes: [{ episode: 1, title: "EP1", script_file: "scripts/episode_1.json" }],
+    });
+    try {
+      const stream = mockProjectEventStream();
+      renderHarness("/episodes/1");
+
+      for (let i = 1; i <= 50; i++) {
+        await act(async () => {
+          stream.options?.onChanges?.({
+            project_name: "demo",
+            batch_id: `burst-${i}`,
+            fingerprint: `fp-${i}`,
+            generated_at: "2026-03-01T00:00:00Z",
+            source: "worker",
+            origin: { kind: "worker", task_id: `t-${i}` },
+            changes: [
+              {
+                entity_type: "task",
+                action: "task_succeeded",
+                entity_id: `t-${i}`,
+                label: `t-${i}`,
+                important: false,
+                task_type: "storyboard",
+              },
+              {
+                entity_type: "shot",
+                action: "storyboard_ready",
+                entity_id: `E1S${String(i).padStart(2, "0")}`,
+                episode: 1,
+                label: `镜头 ${i}`,
+                important: true,
+              },
+            ],
+          });
+        });
+      }
+
+      // Leading edge fired once immediately; remaining 49 burst events coalesced pending trailing flush.
+      expect(activeTasksSpy).toHaveBeenCalledTimes(1);
+      expect(API.getWorkspace).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(350);
+      });
+
+      // Trailing edge flushed once -> 2 rounds total instead of 50!
+      expect(activeTasksSpy).toHaveBeenCalledTimes(2);
+      expect(API.getWorkspace).toHaveBeenCalledTimes(2);
+      expect(changes).toHaveBeenCalledTimes(50);
+    } finally {
+      vi.useRealTimers();
+      useTasksStore.getState().setRefreshScope(null);
+    }
+  });
+
   it("reports the failure without navigating when refresh fails with a non-null focus target", async () => {
     vi.spyOn(API, "getWorkspace")
       .mockRejectedValueOnce(new Error("network down"))

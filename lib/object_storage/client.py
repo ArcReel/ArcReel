@@ -9,7 +9,7 @@
 import asyncio
 import threading
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, suppress
 from contextvars import copy_context
@@ -33,6 +33,7 @@ OBJECT_STORAGE_KIND_S3: ObjectStorageKind = "s3"
 AddressingStyle = Literal["auto", "virtual", "path"]
 ADDRESSING_STYLES: tuple[AddressingStyle, ...] = ("auto", "virtual", "path")
 DEFAULT_ADDRESSING_STYLE: AddressingStyle = "auto"
+DEFAULT_STREAM_CHUNK_SIZE = 64 * 1024
 
 ObjectStorageErrorKind = Literal["auth", "not_found", "denied", "network", "invalid_config", "provider"]
 
@@ -239,6 +240,25 @@ class ObjectStorageClient:
     async def get_bytes(self, key: str) -> bytes:
         return await run_storage_io(self._get_bytes_sync, key)
 
+    def _open_object_sync(self, key: str) -> tuple[Any, int | None]:
+        try:
+            output = self._client().get_object(Bucket=self.config.bucket, Key=key)
+            body = output["Body"]
+            raw_length = output.get("ContentLength")
+            size = int(raw_length) if raw_length is not None else None
+            return body, size
+        except ObjectStorageError:
+            raise
+        except Exception as exc:
+            raise _classify(exc) from exc
+
+    async def stream_object(
+        self, key: str, *, chunk_size: int = DEFAULT_STREAM_CHUNK_SIZE
+    ) -> tuple[int | None, ObjectBodyStream]:
+        """打开对象并以固定块大小异步流式产出字节；结束、出错或调用方断开时保证关闭底层流。"""
+        body, size = await run_storage_io(self._open_object_sync, key)
+        return size, ObjectBodyStream(body, chunk_size=chunk_size)
+
     async def head(self, key: str) -> ObjectInfo:
         return _object_info(await self._run("head_object", Key=key))
 
@@ -280,6 +300,59 @@ def _object_info(output: Any) -> ObjectInfo:
         etag=str(mapping.get("ETag") or ""),
         content_type=mapping.get("ContentType"),
     )
+
+
+class ObjectBodyStream:
+    """S3 响应体的分块异步迭代器：按块在存储线程池读取，正常结束、异常或断开均关闭底层流。"""
+
+    def __init__(self, body: Any, *, chunk_size: int = DEFAULT_STREAM_CHUNK_SIZE) -> None:
+        self._body = body
+        self._chunk_size = max(1, int(chunk_size))
+        self._chunk_iter: Iterator[bytes] | None = None
+        self._iter_checked = False
+        self._closed = False
+
+    def _next_chunk_sync(self) -> bytes:
+        try:
+            if not self._iter_checked:
+                self._iter_checked = True
+                iter_fn = getattr(self._body, "iter_chunks", None)
+                if callable(iter_fn):
+                    self._chunk_iter = iter_fn(chunk_size=self._chunk_size)
+            if self._chunk_iter is not None:
+                return next(self._chunk_iter, b"")
+            return self._body.read(self._chunk_size)
+        except ObjectStorageError:
+            raise
+        except Exception as exc:
+            raise _classify(exc) from exc
+
+    def _close_sync(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        close = getattr(self._body, "close", None)
+        if callable(close):
+            with suppress(Exception):
+                close()
+
+    async def aclose(self) -> None:
+        if self._closed:
+            return
+        await asyncio.shield(run_storage_io(self._close_sync))
+
+    def __aiter__(self) -> AsyncIterator[bytes]:
+        return self._iterate()
+
+    async def _iterate(self) -> AsyncIterator[bytes]:
+        try:
+            while True:
+                chunk = await run_storage_io(self._next_chunk_sync)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            await self.aclose()
 
 
 IMAGE_CONTENT_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}

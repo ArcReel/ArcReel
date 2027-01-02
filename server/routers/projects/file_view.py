@@ -6,8 +6,9 @@
 """
 
 import asyncio
+from collections.abc import AsyncIterable
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO
 from urllib.parse import quote
 
 from fastapi import APIRouter, Query
@@ -88,14 +89,42 @@ def content_media_type(name: str) -> str:
     return "text/plain; charset=utf-8" if Path(name).suffix.lower() in _TEXT_SUFFIXES else guess_media_type(name)
 
 
-def stream_file(handle: BinaryIO, size: int, name: str, media_type: str, *, download: bool) -> StreamingResponse:
-    """把已打开的文件流式返回；项目回收站的下载共用。"""
+def _stream_headers(size: int | None, name: str, *, download: bool) -> dict[str, str]:
     disposition = "attachment" if download else "inline"
     headers = {
-        "Content-Length": str(size),
         "Content-Disposition": f"{disposition}; filename*=utf-8''{quote(name)}",
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "sandbox",
     }
-    return StreamingResponse(iter_file_chunks(handle), media_type=media_type, headers=headers)
+    if size is not None:
+        headers["Content-Length"] = str(size)
+    return headers
+
+
+def stream_file(handle: BinaryIO, size: int, name: str, media_type: str, *, download: bool) -> StreamingResponse:
+    """把已打开的文件流式返回；项目回收站的下载共用。"""
+    return StreamingResponse(
+        iter_file_chunks(handle), media_type=media_type, headers=_stream_headers(size, name, download=download)
+    )
+
+
+class _ClosingStreamingResponse(StreamingResponse):
+    """在响应结束、异常或客户端中途断开取消任务时确定性调用 ``body_iterator.aclose()``。"""
+
+    async def stream_response(self, send: Any) -> None:
+        try:
+            await super().stream_response(send)
+        finally:
+            aclose = getattr(self.body_iterator, "aclose", None)
+            if callable(aclose):
+                await aclose()
+
+
+def stream_chunks(
+    chunks: AsyncIterable[bytes], size: int | None, name: str, media_type: str, *, download: bool
+) -> StreamingResponse:
+    """把异步字节块流式返回；供远端对象下载避免整文件缓冲入内存。"""
+    return _ClosingStreamingResponse(
+        chunks, media_type=media_type, headers=_stream_headers(size, name, download=download)
+    )
