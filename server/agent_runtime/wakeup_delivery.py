@@ -316,6 +316,8 @@ class WakeupDeliveryCoordinator:
         while self._tasks:
             batch = list(self._tasks)
             await asyncio.gather(*batch, return_exceptions=True)
+            # 全部已完成时 gather 可能同步返回，不能依赖下一轮事件循环才执行的清理回调。
+            self._tasks.difference_update(batch)
 
     def _schedule(self, coro: Any, *, name: str) -> asyncio.Task[Any] | None:
         if self._stopped:
