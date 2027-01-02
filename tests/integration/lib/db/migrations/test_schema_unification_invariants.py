@@ -12,7 +12,6 @@ from alembic.config import Config
 from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.pool import NullPool
 
 from alembic import command
 from lib.db.repositories.task_repo import TaskRepository
@@ -88,7 +87,8 @@ def pre_unification_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 async def _verify_post_upgrade_via_repo(db_path: Path, samples: list[str | None]) -> None:
-    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", poolclass=NullPool)
+    # 每个样本库有独占引擎。写保护每行都会提交或回滚，串行核对时复用同一连接。
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
     try:
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         async with sessions() as session:
@@ -190,14 +190,18 @@ def test_checkpoint_upgrade_write_guard_and_downgrade_invariants(
 
         conn2 = sqlite3.connect(db_path)
         try:
+            checkpoints = dict(conn2.execute("SELECT task_id, execution_checkpoint_json FROM tasks"))
             for idx, raw_cp in enumerate(samples):
-                restored = conn2.execute(
-                    "SELECT execution_checkpoint_json FROM tasks WHERE task_id = ?",
-                    (f"inv-rt-{idx}",),
-                ).fetchone()[0]
+                restored = checkpoints[f"inv-rt-{idx}"]
+                guarded = checkpoints[f"inv-guard-{idx}"]
                 if raw_cp is None:
                     assert restored is None
-                elif not _is_plain_object_without_marker(raw_cp):
+                    assert guarded is not None, f"inv-guard-{idx} checkpoint was not committed"
+                    assert json.loads(guarded) == {"kind": "fresh"}
+                    continue
+                # 降级后从独立连接读回。拒写的任务应和同输入、未尝试写入的对照行一致。
+                assert guarded == restored
+                if not _is_plain_object_without_marker(raw_cp):
                     assert restored == raw_cp
                 else:
                     assert json.dumps(json.loads(restored), sort_keys=True) == json.dumps(
