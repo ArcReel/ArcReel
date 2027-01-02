@@ -20,6 +20,10 @@ logger = logging.getLogger(__name__)
 _GRID_ID_RE = re.compile(r"grid_[0-9a-f]{12}")
 
 
+class InvalidGridIdError(ValueError):
+    """The supplied identifier does not name a grid record."""
+
+
 class GridManager:
     """File-based CRUD for GridGeneration records, stored in {project}/grids/."""
 
@@ -36,7 +40,7 @@ class GridManager:
         混入最终文件名。
         """
         if _GRID_ID_RE.fullmatch(grid_id) is None:
-            raise ValueError(f"非法宫格 ID: {grid_id!r}")
+            raise InvalidGridIdError(f"非法宫格 ID: {grid_id!r}")
         return safe_join(self._dir, f"{grid_id}{suffix}")
 
     def image_path(self, grid_id: str) -> Path:

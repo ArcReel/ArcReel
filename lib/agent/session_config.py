@@ -5,6 +5,7 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Literal, cast
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from arcreel_catalog_core import REASONING_EFFORTS, ReasoningEffort, TextFacts
@@ -569,20 +570,29 @@ def preferred_engine_for_provider_group(group: AgentProviderGroup) -> EngineKind
 
 async def seed_starter_agent(session: AsyncSession, provider_id: str) -> None:
     repo = AgentRepository(session)
-    if await repo.list_for_user():
+    # Flush pending caller writes before begin_nested so a savepoint rollback cannot undo them.
+    await session.flush()
+    try:
+        async with session.begin_nested():
+            if await repo.list_for_user():
+                return
+            options = await list_agent_model_options(session)
+            group = next((g for g in options.provider_groups if g.provider_id == provider_id), None)
+            if group is None:
+                return
+            await repo.create(
+                display_name=group.provider_name,
+                provider_id=provider_id,
+                source_kind="provider",
+                billing_mode=group.billing_mode,
+                engine_kind=preferred_engine_for_provider_group(group),
+                is_default=True,
+            )
+    except IntegrityError:
+        if await repo.get_default() is None:
+            raise
         return
-    options = await list_agent_model_options(session)
-    group = next((g for g in options.provider_groups if g.provider_id == provider_id), None)
-    if group:
-        agent = await repo.create(
-            display_name=group.provider_name,
-            provider_id=provider_id,
-            source_kind="provider",
-            billing_mode=group.billing_mode,
-            engine_kind=preferred_engine_for_provider_group(group),
-        )
-        await repo.set_default(agent.id)
-        await clear_agent_session_model_defaults(session)
+    await clear_agent_session_model_defaults(session)
 
 
 async def has_any_agent_source(

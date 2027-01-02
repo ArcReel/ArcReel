@@ -65,6 +65,10 @@ def supports_reference_audio(caps: VideoCapabilities, inputs: frozenset[str]) ->
     )
 
 
+def video_route_for_resource_type(resource_type: str) -> VideoRoute:
+    return "r2v" if resource_type == "reference_videos" else "i2v"
+
+
 def billed_audio_for_request(
     provider: str | None, caps: VideoCapabilities | None, bucket: VideoRoute, requested: bool
 ) -> bool | None:

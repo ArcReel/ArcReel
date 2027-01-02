@@ -79,6 +79,10 @@ async def i2i_external_image_supply_problem(project: Mapping[str, Any]) -> Gener
     """若当前项目 i2i 通道需要外部图片 URL 且供给未就绪，返回对应的阻断问题。"""
     if not await i2i_uses_external_image_url(project):
         return None
+    return await external_image_supply_problem()
+
+
+async def external_image_supply_problem(config_resolver: ConfigResolver | None = None) -> GenerationProblem | None:
     from lib.db import async_session_factory
     from lib.material.external_image_supply import (
         ExternalImageSupplyUnavailableError,
@@ -86,8 +90,9 @@ async def i2i_external_image_supply_problem(project: Mapping[str, Any]) -> Gener
     )
     from lib.material.formal_objects import ObjectStorageRelocatingError
 
+    resolver = config_resolver or ConfigResolver(async_session_factory)
     try:
-        async with async_session_factory() as session:
+        async with resolver._open_session() as (session, _settings):
             await ensure_external_image_supply_ready(session)
     except (ExternalImageSupplyUnavailableError, ObjectStorageRelocatingError) as exc:
         return GenerationProblem(

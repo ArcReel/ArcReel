@@ -84,6 +84,7 @@ from server.services.admission.cost_estimation import (
     quote_video_request,
     quote_video_request_from_price,
 )
+from server.services.admission.image_references import external_image_supply_problem
 
 _DEFAULT_QUOTE_VIDEO_REQUEST = quote_video_request
 from server.services.admission.reference_admission import prompt_pending_problem, reference_admission_problems
@@ -782,27 +783,6 @@ async def _storyboard_external_url_slots(
     return frozenset(slot for slot in ("start_image", "end_image") if video_spec_uses_image_url(target.spec, slot))
 
 
-async def _check_external_image_supply_problem(config_resolver: ConfigResolver | None) -> GenerationProblem | None:
-    """校验外部图片 URL 供给是否就绪；不可用或收敛阻断时折成阻断问题。"""
-    from lib.material.external_image_supply import (
-        ExternalImageSupplyUnavailableError,
-        ensure_external_image_supply_ready,
-    )
-    from lib.material.formal_objects import ObjectStorageRelocatingError
-
-    resolver = config_resolver or ConfigResolver(async_session_factory)
-    try:
-        async with resolver._open_session() as (session, _):
-            await ensure_external_image_supply_ready(session)
-    except (ExternalImageSupplyUnavailableError, ObjectStorageRelocatingError) as exc:
-        return GenerationProblem(
-            code=exc.key,
-            detail=exc.key,
-            action=GenerationAction.CONFIGURE_PROVIDER,
-        )
-    return None
-
-
 async def admit_storyboard_video_batch(
     *,
     project_name: str,
@@ -860,7 +840,7 @@ async def admit_storyboard_video_batch(
         "start_image" in external_url_slots or (bool(item.get("end_frame_image")) and "end_image" in external_url_slots)
         for _, item in items
     ):
-        external_url_problem = await _check_external_image_supply_problem(config_resolver)
+        external_url_problem = await external_image_supply_problem(config_resolver)
 
     for resource_id, item in items:
         if resource_id in conflicts:

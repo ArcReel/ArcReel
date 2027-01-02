@@ -62,6 +62,8 @@ class TestViduImageWireContract:
             ("viduq1", "3:2", None),
             ("viduq1", "9:16", "9:16"),
             ("viduq2", "auto", "auto"),
+            ("viduq2-pro", "9:16", "9:16"),
+            ("custom", "5:4", "5:4"),
         ],
     )
     async def test_aspect_ratio_whitelist_and_prompt_truncation(

@@ -46,9 +46,8 @@ _POLL_INTERVAL_SECONDS = 3.0
 _POLL_MAX_WAIT_SECONDS = 600.0
 _PROMPT_MAX_LEN = 2000
 
-_ASPECT_RATIO_WHITELIST: dict[str, list[str]] = {
+_ASPECT_RATIO_LIMITS: dict[str, list[str]] = {
     "viduq1": ["16:9", "9:16", "1:1", "3:4", "4:3"],
-    "viduq2": ["16:9", "9:16", "1:1", "3:4", "4:3", "21:9", "2:3", "3:2", "auto"],
 }
 
 
@@ -98,10 +97,10 @@ class ViduImageBackend(StaticImageBackend):
         }
 
         if request.aspect_ratio:
-            ar_allowed = _ASPECT_RATIO_WHITELIST.get(self._model)
-            if ar_allowed and request.aspect_ratio in ar_allowed:
+            ar_allowed = _ASPECT_RATIO_LIMITS.get(self._model)
+            if ar_allowed is None or request.aspect_ratio in ar_allowed:
                 body["aspect_ratio"] = request.aspect_ratio
-            elif ar_allowed:
+            else:
                 logger.warning(
                     "Vidu image aspect_ratio %s 不在 model=%s 白名单 %s，丢弃",
                     request.aspect_ratio,

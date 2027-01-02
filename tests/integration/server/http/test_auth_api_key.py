@@ -110,3 +110,41 @@ async def test_last_used_write_survives_collection_until_finished(api_key_db, mo
     assert resume is not None
     resume.set_result(None)
     await asyncio.wait_for(finished.wait(), timeout=2)
+
+
+@pytest.mark.parametrize("race", ["during_delete", "late_read"])
+async def test_revoked_key_cannot_repopulate_cache(api_key_db, monkeypatch, race):
+    from lib.db.repositories.api_key_repository import ApiKeyRepository
+    from server.routers.system.api_keys import delete_api_key
+
+    key = "arc-revoked"
+    await _seed_api_key(api_key_db, "revoked", key)
+    user = auth_module.CurrentUserInfo(id="default", sub="admin")
+    async with api_key_db() as session:
+        row = await ApiKeyRepository(session).get_by_hash(auth_module.hash_api_key(key))
+        assert row
+
+    async def revoke():
+        await delete_api_key(row["id"], user, str)
+
+    if race == "during_delete":
+        delete = ApiKeyRepository.delete
+
+        async def concurrent_fill(self, key_id):
+            auth_module.get_auth_runtime().set_api_key_payload(auth_module.hash_api_key(key), {"via": "apikey"})
+            return await delete(self, key_id)
+
+        monkeypatch.setattr(ApiKeyRepository, "delete", concurrent_fill)
+        await revoke()
+    else:
+        get_by_hash = ApiKeyRepository.get_by_hash
+
+        async def delayed_read(self, key_hash):
+            result = await get_by_hash(self, key_hash)
+            await revoke()
+            return result
+
+        with monkeypatch.context() as patch:
+            patch.setattr(ApiKeyRepository, "get_by_hash", delayed_read)
+            await auth_module.verify_api_key(key)
+    assert await auth_module.verify_api_key(key) is None

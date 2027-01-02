@@ -9,7 +9,6 @@ user reviewed the composite and agreed to split it.
 """
 
 import asyncio
-import json
 import logging
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -46,9 +45,10 @@ from lib.i18n import DEFAULT_LOCALE
 from lib.i18n import _ as translate
 from lib.infra.api_errors import ApiError
 from lib.infra.async_thread import run_sync_transaction
+from lib.infra.path_safety import PathTraversalError
 from lib.project.project_change_hints import project_change_source
 from lib.script.grid.grid_access import ensure_grid_writable
-from lib.script.grid.grid_manager import GridManager
+from lib.script.grid.grid_manager import GridManager, InvalidGridIdError
 from lib.script.grid.models import GridGeneration
 from server.services.grid.grid_error import present_grid_for_agent, sanitize_grid_error_message
 from server.services.grid.grid_split import GridImageNotReadyError, GridReviewConflictError, apply_grid_split
@@ -427,12 +427,11 @@ async def _split_one(
     async with grid_submission_section(project_name):
         try:
             grid = await asyncio.to_thread(gm.get, grid_id)
-        except Exception as exc:
-            if isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError):
-                grid = None
-            else:
-                logger.exception("宫格记录读取失败: grid_id=%s", grid_id)
-                return {"grid_id": grid_id, "status": "failed", "detail": "宫格记录无法读取，分镜图未改动"}
+        except InvalidGridIdError, PathTraversalError:
+            grid = None
+        except Exception:
+            logger.exception("宫格记录读取失败: grid_id=%s", grid_id)
+            return {"grid_id": grid_id, "status": "failed", "detail": "宫格记录无法读取，分镜图未改动"}
         if grid is None:
             return {"grid_id": grid_id, "status": "not_found", "detail": "宫格不存在"}
         if await grid_is_in_flight(grid, queue=queue, project_name=project_name, user_id=user_id):
@@ -501,7 +500,7 @@ async def list_grids(
             def _get_one() -> GridGeneration | None:
                 try:
                     return GridManager(project_path).get(value.grid_id or "")
-                except ValueError:
+                except InvalidGridIdError, PathTraversalError:
                     return None
 
             grid = await asyncio.to_thread(_get_one)

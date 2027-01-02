@@ -1082,3 +1082,50 @@ async def test_split_grids_tool_writes_all_members(monkeypatch, tmp_path, bound_
     for path in paths.values():
         with Image.open(project / path) as image:
             image.verify()
+
+
+def test_regenerate_refuses_in_flight_grid_without_resetting_metadata(monkeypatch, tmp_path, bound_db_factory):
+    _, project, queue, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
+    grid = _create_grid(project, status="generating")
+    _enqueue_active_grid_task(queue, "demo", grid.id)
+    with client:
+        response = client.post(f"/api/v1/projects/demo/grids/{grid.id}/regenerate", json={"count": 2})
+    assert response.status_code == 409
+    assert GridManager(project).get(grid.id) == grid
+    assert len(_list_tasks(queue)) == 1
+
+
+@pytest.mark.parametrize("conflict", [True, False])
+def test_regenerate_restores_grid_when_no_task_submitted(monkeypatch, tmp_path, bound_db_factory, conflict):
+    from types import SimpleNamespace
+
+    from lib.infra.api_errors import ConflictError
+    from server.services.media import batch_submission
+
+    _, project, queue, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
+    grid = _create_grid(project, status="failed", error_message="previous failure", video_aspect_ratio=None)
+
+    async def refuse(**kwargs):
+        if conflict:
+            raise ConflictError("grid_generation_in_progress", grid_id=grid.id)
+        member = SimpleNamespace(task_id=None, deduped=False, receipt=None)
+        return SimpleNamespace(members=[member]), [], []
+
+    monkeypatch.setattr(batch_submission, "submit_generation_batch", refuse)
+    with client:
+        response = client.post(f"/api/v1/projects/demo/grids/{grid.id}/regenerate")
+    if conflict:
+        assert response.status_code == 409
+    else:
+        assert response.json()["success"] is False
+    assert GridManager(project).get(grid.id) == grid
+    assert not _list_tasks(queue)
+
+
+def test_corrupt_grid_is_not_reported_as_missing(monkeypatch, tmp_path, bound_db_factory):
+    _, project, _, client = _setup_grid_env(monkeypatch, tmp_path, bound_db_factory)
+    grid = _create_grid(project)
+    (project / "grids" / f"{grid.id}.json").write_text("{", encoding="utf-8")
+    with client:
+        assert client.get(f"/api/v1/projects/demo/grids/{grid.id}").status_code == 500
+        assert client.get("/api/v1/projects/demo/grids/bad").status_code == 404

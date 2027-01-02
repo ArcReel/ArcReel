@@ -1438,3 +1438,33 @@ class TestResumeChannel:
                 segment_id="E1S01",
             ),
         )
+
+
+async def test_resumed_reference_video_bills_reference_route_without_reference_files(tmp_path, acct, monkeypatch):
+    from arcreel_market_core.video_backend_contract import VideoAudioMode
+    from lib.backends.video_capabilities import billed_audio_for_request
+
+    def price_with_distinct_routes(provider, caps, bucket, requested):
+        return billed_audio_for_request(
+            provider, replace(caps, reference_route_audio_track=VideoAudioMode.ALWAYS_OFF), bucket, requested
+        )
+
+    backend = _FakeVideoBackend(provider="kling", model="kling-4.5-preview")
+    gen = _media_generator(tmp_path, acct, video_backend=backend)
+    monkeypatch.setattr("lib.generation.media_generator.billed_audio_for_request", price_with_distinct_routes)
+    requests = []
+
+    async def resume(job_id, request):
+        requests.append(request)
+        raise OSError("poll interrupted")
+
+    monkeypatch.setattr(backend, "resume_video", resume)
+    with pytest.raises(OSError, match="poll interrupted"):
+        await gen.resume_video_async(
+            job_id="job",
+            resource_type="reference_videos",
+            resource_id="E1U1",
+            reference_images=None,
+            audio_track=VideoAudioMode.ALWAYS_ON,
+        )
+    assert requests[0].billed_audio is False

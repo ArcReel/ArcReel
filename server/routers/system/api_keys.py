@@ -134,8 +134,8 @@ async def delete_api_key(
         if row is None:
             raise HTTPException(status_code=404, detail=_t("api_key_not_found", key_id=key_id))
         key_hash = row["key_hash"]
-        invalidate_api_key_cache(key_hash)
         deleted = await repo.delete(key_id)
 
+    invalidate_api_key_cache(key_hash)
     if not deleted:
         raise HTTPException(status_code=404, detail=_t("api_key_not_found", key_id=key_id))

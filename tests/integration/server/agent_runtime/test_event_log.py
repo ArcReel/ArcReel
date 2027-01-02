@@ -80,6 +80,19 @@ class TestNormalizeTaskNotificationXml:
         "<summary>子智能体完成</summary>\n</task-notification>"
     )
 
+    @pytest.mark.parametrize(
+        "content",
+        [
+            [{"type": "text", "text": f"Explain {XML} please"}],
+            [{"type": "text", "text": XML}, {"type": "image", "source": {"data": "image"}}],
+            [{"type": "text", "text": "<task-notification>quoted</task-notification>"}],
+        ],
+    )
+    def test_quoted_notification_preserves_entire_message(self, content):
+        [entry] = SdkMessageNormalizer().normalize({"type": "user", "content": content})
+        assert entry["type"] == "user"
+        assert entry["content"] == content
+
     def test_subagent_notification_carries_parent_tool_use_id(self):
         """subagent 内产生的后台任务通知需带 parent_tool_use_id，前端时间线才能
         把它路由进对应 subagent 卡片，而不是退化到顶层时间线。"""

@@ -253,7 +253,7 @@ class SessionQueueOps:
                 if confirmed:
                     managed.last_user_prompt = content_text(content)
                 managed.enter_running()
-                await self._host.persist_status(session_id, "running")
+                await self._persist_running(session_id)
 
             try:
                 await self._send_turn(managed, content, cli_uuid, episode_id, skills)
@@ -266,6 +266,13 @@ class SessionQueueOps:
                 raise
             await record_send(confirmed=True)
             return {"entry": authoritative}
+
+    async def _persist_running(self, session_id: str, *, resumed: bool = False) -> None:
+        """A metadata write failure cannot undo an input already sent to the engine."""
+        try:
+            await self._host.persist_status(session_id, "running", resumed=resumed)
+        except SQLAlchemyError, OSError:
+            logger.exception("消息发送后会话状态写入失败 session_id=%s", session_id)
 
     async def send_wakeup_message(
         self,
@@ -298,15 +305,12 @@ class SessionQueueOps:
                 managed.last_user_prompt = content
                 managed.enter_running()
                 await self._host._event_loop.record_accepted_input(managed, queued)
-                try:
-                    await self._host.persist_status(session_id, "running")
-                except SQLAlchemyError, OSError:
-                    logger.exception("已接纳唤醒的会话状态写入失败 session_id=%s", session_id)
+                await self._persist_running(session_id)
                 return receipt
 
             managed.awaiting_receipts[cli_uuid] = queued
             managed.enter_running()
-            await self._host.persist_status(session_id, "running")
+            await self._persist_running(session_id)
             return InputReceipt(message_uuid=cli_uuid, accepted_by_engine=False, queued=True)
 
     async def answer_user_question(self, session_id: str, question_id: str, answers: dict[str, str]) -> None:
@@ -496,7 +500,7 @@ class SessionQueueOps:
         if receipt.message_uuid == command and receipt.accepted_by_engine and not receipt.queued:
             await self._host._event_loop.record_accepted_input(managed, msg)
         if not steer:
-            await self._host.persist_status(sid, "running", resumed=True)
+            await self._persist_running(sid, resumed=True)
             managed.channel.broadcast({"type": "runtime_status", "session_id": sid, "status": "running"})
         return "sent"
 

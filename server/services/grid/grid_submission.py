@@ -32,6 +32,7 @@ from lib.backends.image_errors import ImageCapabilityError
 from lib.config.resolver import ConfigResolver
 from lib.generation.batch_admission import batch_admission_withheld_problem
 from lib.generation.generation_queue import GenerationQueue
+from lib.generation.generation_queue_client import TaskSpec
 from lib.generation.generation_result import (
     GenerationAction,
     GenerationCandidate,
@@ -44,14 +45,15 @@ from lib.generation.generation_result import (
     select_generation_targets,
 )
 from lib.generation.spec import resolve_target_settings
-from lib.infra.api_errors import BadRequestError
+from lib.infra.api_errors import BadRequestError, ConflictError
+from lib.infra.async_thread import settle_transaction
 from lib.prompts.prompt_style import normalize_style_value
 from lib.references.reference_admission import admit_storyboard_items
 from lib.references.reference_catalog import build_reference_catalog
 from lib.script.grid.grid_access import ensure_grid_writable
 from lib.script.grid.grid_manager import GridManager
 from lib.script.grid.grid_resolution import resolve_large_grid_allowed
-from lib.script.grid.layout import GridLayout, plan_grid_chunks, video_aspect_ratio_of
+from lib.script.grid.layout import GridLayout, grid_aspect_ratio_for, plan_grid_chunks, video_aspect_ratio_of
 from lib.script.grid.models import GridGeneration, build_grid_task_payload
 from lib.script.grid.prompt_builder import build_grid_prompt, pending_grid_prompt_ids
 from lib.script.script_models import get_generated_assets, resolve_content_mode
@@ -66,6 +68,7 @@ from server.services.admission.image_references import (
     reference_image_limit,
 )
 from server.services.admission.reference_admission import reference_admission_problems
+from server.services.media.batch_submission import submit_web_task
 
 GRID_IN_FLIGHT_STATUSES = ("pending", "generating")
 
@@ -158,6 +161,59 @@ def grid_submission_section(project_name: str) -> GridSubmissionSection:
 
     locks = _SECTION_LOCKS.setdefault(asyncio.get_running_loop(), {})
     return GridSubmissionSection(locks.setdefault(project_name, asyncio.Lock()))
+
+
+async def ensure_grid_idle(grid: GridGeneration, *, queue: GenerationQueue, project_name: str, user_id: str) -> None:
+    if await grid_is_in_flight(grid, queue=queue, project_name=project_name, user_id=user_id):
+        raise ConflictError("grid_generation_in_progress", grid_id=grid.id)
+
+
+async def submit_grid_regeneration(
+    grid: GridGeneration,
+    *,
+    project_path: Path,
+    project_name: str,
+    user_id: str,
+    queue: GenerationQueue,
+    aspect_ratio: str,
+    count: int,
+    section: GridSubmissionSection,
+) -> dict[str, Any]:
+    """Publish pending before the worker can start and restore the snapshot on refusal."""
+    if not section.held:
+        raise RuntimeError("grid submission section is not held")
+    pending = replace(
+        grid, status="pending", error_message=None, provider="", model="", video_aspect_ratio=aspect_ratio
+    )
+    spec = TaskSpec(
+        task_type="grid",
+        media_type="image",
+        resource_id=grid.id,
+        script_file=grid.script_file,
+        payload=build_grid_task_payload(
+            prompt=grid.prompt,
+            script_file=grid.script_file,
+            scene_ids=grid.scene_ids,
+            grid_size=grid.grid_size,
+            rows=grid.rows,
+            cols=grid.cols,
+            grid_aspect_ratio=grid_aspect_ratio_for(grid.rows, grid.cols, aspect_ratio),
+            video_aspect_ratio=aspect_ratio,
+        ),
+    )
+
+    async def submit() -> dict[str, Any]:
+        manager = await asyncio.to_thread(GridManager, project_path)
+        await asyncio.to_thread(manager.save, pending)
+        result = None
+        try:
+            result = await submit_web_task(queue, project_name, user_id, spec, count=count)
+            return result
+        finally:
+            if not result or not result.get("task_id"):
+                await asyncio.to_thread(manager.save, grid)
+
+    return await settle_transaction(submit())
 
 
 def ensure_grid_submittable(project: dict[str, Any], script: dict[str, Any]) -> None:
