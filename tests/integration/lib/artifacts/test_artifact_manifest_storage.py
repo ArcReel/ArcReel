@@ -645,3 +645,60 @@ def test_batch_inspect_matches_direct_inspect_across_artifact_states() -> None:
             assert _signature(batched_second) == _signature(direct)
 
     _check()
+
+
+def test_project_adapter_handles_oversized_manifest_and_concurrent_read_write_delete_race(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    scripts = project / "scripts"
+    scripts.mkdir(parents=True)
+    for ep in range(1, 9):
+        (scripts / f"episode_{ep}.json").write_text("{}", encoding="utf-8")
+
+    # 1) Tiny byte budget smaller than any single manifest: reads/writes still succeed with 0 bytes pinned.
+    tiny_cache = ManifestReadCache(limit=16, max_bytes=100)
+    with bind_manifest_read_cache(tiny_cache):
+        adapter = ProjectArtifactManifestAdapter(project)
+        key = ArtifactKey.episode_script(1)
+        basis_v1 = ArtifactBasis.build("test/script", kind_version=1, inputs={"v": 1})
+        basis_v2 = ArtifactBasis.build("test/script", kind_version=1, inputs={"v": 2})
+        assert adapter.put_entry(key, ArtifactManifestEntry("scripts/episode_1.json", basis_v1.digest)) is True
+        assert adapter.get_entry(key) == ArtifactManifestEntry("scripts/episode_1.json", basis_v1.digest)
+        assert tiny_cache.total_bytes == 0
+        assert adapter.put_entry(key, ArtifactManifestEntry("scripts/episode_1.json", basis_v2.digest)) is True
+        assert adapter.read_snapshot().entries[key].basis_digest == basis_v2.digest
+        assert tiny_cache.total_bytes == 0
+        assert adapter.delete_entry(key) is True
+        assert adapter.get_entry(key) is None
+        assert tiny_cache.total_bytes == 0
+
+    # 2) Concurrent writers & readers under normal cache + final delete discards cache slot cleanly.
+    cache = ManifestReadCache(limit=16, max_bytes=4096)
+    with bind_manifest_read_cache(cache):
+
+        def _write(ep: int) -> None:
+            ad = ProjectArtifactManifestAdapter(project)
+            b = ArtifactBasis.build("test/script", kind_version=1, inputs={"ep": ep})
+            ad.put_entry(ArtifactKey.episode_script(ep), ArtifactManifestEntry(f"scripts/episode_{ep}.json", b.digest))
+
+        def _read(_idx: int) -> int:
+            ad = ProjectArtifactManifestAdapter(project)
+            snap = ad.read_snapshot()
+            for k, entry in snap.entries.items():
+                assert entry.artifact_path.startswith("scripts/episode_")
+                assert k.episode_number is not None
+            return len(snap.entries)
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            f_writes = [pool.submit(_write, ep) for ep in range(1, 9)]
+            f_reads = [pool.submit(_read, idx) for idx in range(24)]
+            for fut in f_writes + f_reads:
+                fut.result()
+
+        adapter = ProjectArtifactManifestAdapter(project)
+        assert len(adapter.snapshot_entries()) == 8
+        assert 0 <= cache.total_bytes <= cache.max_bytes
+
+        for ep in range(1, 9):
+            assert adapter.delete_entry(ArtifactKey.episode_script(ep)) is True
+        assert adapter.snapshot_entries() == {}
+        assert cache.total_bytes == 0

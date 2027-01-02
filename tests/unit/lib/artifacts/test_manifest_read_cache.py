@@ -11,10 +11,13 @@ from lib.artifacts.manifest_read_cache import (
     ParsedManifest,
 )
 from lib.artifacts.manifest_types import (
+    HASH_ALGORITHM,
     ArtifactBasis,
     ArtifactContentFacts,
     ArtifactKey,
     ArtifactManifestEntry,
+    ArtifactManifestError,
+    parse_manifest,
     parse_manifest_decoded,
     serialize_manifest,
 )
@@ -179,3 +182,41 @@ def test_manifest_read_cache_concurrent_thread_safety() -> None:
     cache.clear()
     assert cache.total_bytes == 0
     assert len(cache._slots) == 0
+
+
+def test_parse_manifest_decoded_parity_for_empty_valid_windows_and_unicode_cases() -> None:
+    empty_raw = serialize_manifest({})
+    assert parse_manifest(empty_raw) == {}
+    assert parse_manifest_decoded(empty_raw) == {}
+    empty_parsed = ParsedManifest.from_decoded(empty_raw, {})
+    assert empty_parsed.matches_raw(empty_raw) is True
+    assert empty_parsed.decoded() == {}
+    assert empty_parsed.encoded_entries() == {}
+    assert empty_parsed.estimated_bytes == 256
+
+    raw, decoded = _sample_manifest("parity", 5, with_content=True)
+    encoded = parse_manifest(raw)
+    assert {ArtifactKey.decode(k): v for k, v in encoded.items()} == decoded
+
+    basis_digest = ArtifactBasis.build("test/parity", kind_version=1, inputs={"v": 1}).digest
+    key_a = ArtifactKey.episode_video(1, "E1S01").encode()
+    key_b = ArtifactKey.episode_video(2, "E1S01").encode()
+    invalid_payloads = [
+        # Windows backslash & drive letter & trailing space/dot & reserved names
+        f'{{"entries": {{"{key_a}": {{"artifact_path": "videos\\\\a.mp4", "basis_digest": "{basis_digest}"}}}}, "hash_algorithm": "{HASH_ALGORITHM}", "schema_version": 1}}',
+        f'{{"entries": {{"{key_a}": {{"artifact_path": "C:videos/a.mp4", "basis_digest": "{basis_digest}"}}}}, "hash_algorithm": "{HASH_ALGORITHM}", "schema_version": 1}}',
+        f'{{"entries": {{"{key_a}": {{"artifact_path": "videos/a.mp4 ", "basis_digest": "{basis_digest}"}}}}, "hash_algorithm": "{HASH_ALGORITHM}", "schema_version": 1}}',
+        f'{{"entries": {{"{key_a}": {{"artifact_path": ".ARTIFACT_MANIFEST.LOCK", "basis_digest": "{basis_digest}"}}}}, "hash_algorithm": "{HASH_ALGORITHM}", "schema_version": 1}}',
+        # Duplicate JSON key
+        f'{{"entries": {{"{key_a}": {{"artifact_path": "videos/a.mp4", "basis_digest": "{basis_digest}"}}, "{key_a}": {{"artifact_path": "videos/b.mp4", "basis_digest": "{basis_digest}"}}}}, "hash_algorithm": "{HASH_ALGORITHM}", "schema_version": 1}}',
+        # Case-alias and Unicode NFC duplicate path ownership
+        f'{{"entries": {{"{key_a}": {{"artifact_path": "videos/E1S01.mp4", "basis_digest": "{basis_digest}"}}, "{key_b}": {{"artifact_path": "videos/e1s01.mp4", "basis_digest": "{basis_digest}"}}}}, "hash_algorithm": "{HASH_ALGORITHM}", "schema_version": 1}}',
+        f'{{"entries": {{"{key_a}": {{"artifact_path": "videos/\\u00e9.mp4", "basis_digest": "{basis_digest}"}}, "{key_b}": {{"artifact_path": "videos/e\\u0301.mp4", "basis_digest": "{basis_digest}"}}}}, "hash_algorithm": "{HASH_ALGORITHM}", "schema_version": 1}}',
+    ]
+    for raw_text in invalid_payloads:
+        raw_bytes = raw_text.encode("utf-8")
+        with pytest.raises(ArtifactManifestError) as err_encoded:
+            parse_manifest(raw_bytes)
+        with pytest.raises(ArtifactManifestError) as err_decoded:
+            parse_manifest_decoded(raw_bytes)
+        assert str(err_decoded.value) == str(err_encoded.value)

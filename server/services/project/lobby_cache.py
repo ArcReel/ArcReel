@@ -7,18 +7,24 @@
 
 - 未变项目跳过 ``project.json`` / ``scripts/*.json`` 重解析、跳过 ``RegisteredArtifactResolver``
   的逐件文件探测与 ``ManifestReadCache`` 填充、跳过 31k 文件的 ``_latest_content_mtime`` 递归遍历；
+- 对刚写入且尚未度过粗粒度文件系统时间戳窗口（2 秒）的关键文件，附带 16 字节 BLAKE2b
+  内容指纹校验，捕获同大小、同时间戳刻度内的就地覆写；度过稳定窗口后自动晋升为纯 ``lstat`` 校验；
+- 遇到符号链接或非 ``ENOENT``/``ENOTDIR`` 的 ``OSError``（如权限错误）时不缓存该条目，始终现读；
 - 任一项目变更只重算该项目，其余项目全部命中缓存；
-- 全量响应按 ``(解析后的 projects_dir, locale)`` 缓存预编码 JSON 字节与强 ETag，
-  未变时的 ``If-None-Match`` 请求在服务端直接短路返回 ``304 Not Modified``。
+- 全量响应按 ``(解析后的 projects_dir, locale)`` 缓存预编码 JSON 字节与强 ETag，并受条目数
+  与总字节数双上限约束，未变时的 ``If-None-Match`` 请求在服务端直接短路返回 ``304 Not Modified``。
 """
 
+import errno
 import hashlib
 import json
 import logging
 import os
+import stat
+import time
 from collections import OrderedDict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
@@ -32,6 +38,7 @@ from lib.edit_timeline.store import EDIT_TIMELINES_DIRNAME
 from lib.infra.path_safety import try_safe_join
 from lib.infra.project_write_journal import HISTORY_DB_FILENAME
 from lib.material.materials import INDEX as MATERIALS_INDEX_RELPATH
+from lib.material.materials import MEDIA_DIRS as MATERIAL_MEDIA_DIRS
 from lib.project.project_activity import ACTIVITY_FILENAME
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_failure import MIGRATION_FAILURE_FILENAME
@@ -49,17 +56,43 @@ logger = logging.getLogger(__name__)
 _NO_ACTIVITY = datetime.min.replace(tzinfo=UTC)
 _PROJECT_CACHE_LIMIT = 1024
 _RESPONSE_CACHE_LIMIT = 32
+_RESPONSE_CACHE_MAX_BYTES = 8 * 1024 * 1024
+_UNSETTLED_WINDOW_NS = 2_000_000_000
+_UNSETTLED_DIGEST_MAX_BYTES = 1024 * 1024
+_ABSENT_ERRNOS = frozenset({errno.ENOENT, errno.ENOTDIR})
 
 type PathStamp = tuple[int, int, int, int, int, int]
 type WatchedPaths = tuple[tuple[str, PathStamp | None], ...]
+type ContentFingerprint = tuple[int, bytes]
+type UnsettledFileCheck = tuple[str, int, ContentFingerprint]
+
+_UNREADABLE_STAMP: PathStamp = (-1, -1, -1, -1, -1, -1)
 
 
 def _lstat_stamp(path: str) -> PathStamp | None:
     try:
         st = os.lstat(path)
+    except OSError as exc:
+        if exc.errno in _ABSENT_ERRNOS:
+            return None
+        return _UNREADABLE_STAMP
+    return (st.st_mode, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _stamp_last_change_ns(stamp: PathStamp) -> int:
+    changed_ns = stamp[5] if os.name == "posix" else 0
+    return max(stamp[4], changed_ns)
+
+
+def _file_content_fingerprint(path: str) -> ContentFingerprint | None:
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read(_UNSETTLED_DIGEST_MAX_BYTES + 1)
     except OSError:
         return None
-    return (st.st_mode, st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    if len(raw) > _UNSETTLED_DIGEST_MAX_BYTES:
+        return None
+    return len(raw), hashlib.blake2b(raw, digest_size=16).digest()
 
 
 def _matches_watched_paths(watched_paths: WatchedPaths) -> bool:
@@ -75,14 +108,36 @@ def _matches_watched_paths(watched_paths: WatchedPaths) -> bool:
                 st.st_mtime_ns,
                 st.st_ctime_ns,
             )
-        except OSError:
-            current = None
+        except OSError as exc:
+            current = None if exc.errno in _ABSENT_ERRNOS else _UNREADABLE_STAMP
         if current != expected:
             return False
     return True
 
 
-def _stamp_digest(name: str, watched_paths: WatchedPaths) -> bytes:
+def _matches_unsettled_files(
+    unsettled_files: tuple[UnsettledFileCheck, ...],
+    *,
+    now_ns: int,
+) -> tuple[bool, bool]:
+    """核验尚未度过稳定窗口的文件内容指纹；返回 ``(全部匹配, 是否可晋升为已稳定)``。"""
+    if not unsettled_files:
+        return True, False
+    latest_change_ns = 0
+    for path_str, last_change_ns, expected_fp in unsettled_files:
+        if _file_content_fingerprint(path_str) != expected_fp:
+            return False, False
+        if last_change_ns > latest_change_ns:
+            latest_change_ns = last_change_ns
+    can_promote = (now_ns - latest_change_ns) > _UNSETTLED_WINDOW_NS
+    return True, can_promote
+
+
+def _stamp_digest(
+    name: str,
+    watched_paths: WatchedPaths,
+    unsettled_files: tuple[UnsettledFileCheck, ...],
+) -> bytes:
     hasher = hashlib.blake2b(digest_size=16)
     hasher.update(name.encode("utf-8"))
     for path_str, stamp in watched_paths:
@@ -91,6 +146,12 @@ def _stamp_digest(name: str, watched_paths: WatchedPaths) -> bytes:
         hasher.update(b"\x01")
         if stamp is not None:
             hasher.update(repr(stamp).encode("ascii"))
+    for path_str, _last_change_ns, (size, digest) in unsettled_files:
+        hasher.update(b"\x02")
+        hasher.update(path_str.encode("utf-8", errors="surrogateescape"))
+        hasher.update(b"\x03")
+        hasher.update(size.to_bytes(8, "big", signed=False))
+        hasher.update(digest)
     return hasher.digest()
 
 
@@ -105,6 +166,7 @@ def _default_compute_etag(body: bytes) -> str:
 @dataclass(frozen=True, slots=True)
 class _CachedProjectLobbyEntry:
     watched_paths: WatchedPaths
+    unsettled_files: tuple[UnsettledFileCheck, ...]
     stamp_digest: bytes
     row: dict[str, Any]
     activity: datetime | None
@@ -128,6 +190,7 @@ class _CachedResponseSlot:
 
 def _collect_timeline_and_render_paths(project_dir: Path, add_path: Callable[[str], None]) -> None:
     timelines_root = project_dir / EDIT_TIMELINES_DIRNAME
+    has_timelines = False
     if timelines_root.is_dir():
         add_path(str(timelines_root))
         try:
@@ -142,6 +205,7 @@ def _collect_timeline_and_render_paths(project_dir: Path, add_path: Callable[[st
                             for tl_entry in tl_entries:
                                 if tl_entry.name.endswith(".json") and is_timeline_id(tl_entry.name[:-5]):
                                     add_path(tl_entry.path)
+                                    has_timelines = True
                     except OSError:
                         continue
         except OSError:
@@ -150,6 +214,20 @@ def _collect_timeline_and_render_paths(project_dir: Path, add_path: Callable[[st
     materials_index = project_dir / MATERIALS_INDEX_RELPATH
     if materials_index.exists():
         add_path(str(materials_index))
+        if has_timelines:
+            materials_root = project_dir / "materials"
+            for subdir in MATERIAL_MEDIA_DIRS.values():
+                media_dir = materials_root / subdir
+                if not media_dir.is_dir():
+                    continue
+                add_path(str(media_dir))
+                try:
+                    with os.scandir(media_dir) as media_entries:
+                        for media_entry in media_entries:
+                            if media_entry.is_file(follow_symlinks=False):
+                                add_path(media_entry.path)
+                except OSError:
+                    continue
 
     renders_root = project_dir / RENDERS_DIRNAME
     if renders_root.is_dir():
@@ -246,6 +324,37 @@ def _collect_watched_paths(
     return tuple((path_str, _lstat_stamp(path_str)) for path_str in ordered_paths)
 
 
+def _collect_unsettled_files(
+    watched_paths: WatchedPaths,
+    *,
+    now_ns: int,
+    prefetched_digests: dict[str, ContentFingerprint] | None = None,
+) -> tuple[tuple[UnsettledFileCheck, ...], bool]:
+    """为最近写入的普通文件采集内容指纹，同时拦截符号链接或不可读路径。
+
+    返回 ``(unsettled_files, cacheable)``。
+    """
+    unsettled: list[UnsettledFileCheck] = []
+    for path_str, stamp in watched_paths:
+        if stamp is None:
+            continue
+        if stamp == _UNREADABLE_STAMP or stat.S_ISLNK(stamp[0]):
+            return (), False
+        if not stat.S_ISREG(stamp[0]):
+            continue
+        last_change_ns = _stamp_last_change_ns(stamp)
+        if (now_ns - last_change_ns) <= _UNSETTLED_WINDOW_NS:
+            if stamp[3] > _UNSETTLED_DIGEST_MAX_BYTES:
+                return (), False
+            fingerprint = prefetched_digests.get(path_str) if prefetched_digests is not None else None
+            if fingerprint is None:
+                fingerprint = _file_content_fingerprint(path_str)
+            if fingerprint is None:
+                return (), False
+            unsettled.append((path_str, last_change_ns, fingerprint))
+    return tuple(unsettled), True
+
+
 def _render_row(
     entry: _CachedProjectLobbyEntry,
     translate: Callable[..., str],
@@ -262,6 +371,8 @@ def _build_project_entry(
     manager: ProjectManager,
     summaries: ProjectSummaryService,
     name: str,
+    *,
+    clock_ns: Callable[[], int] = time.time_ns,
 ) -> tuple[_CachedProjectLobbyEntry | None, bool]:
     """计算单个项目的大厅条目，返回 ``(entry, cacheable_entry)``；项目已删除时返回 ``(None, False)``。"""
     project_dir = manager.get_project_path(name)
@@ -281,12 +392,24 @@ def _build_project_entry(
         return None, False
 
     preloaded_scripts: dict[str, dict[str, Any]] = {}
+    prefetched_digests: dict[str, ContentFingerprint] = {}
+    scripts_dir = project_dir / "scripts"
     for ep in project.get("episodes") or []:
         script_file = ep.get("script_file") if isinstance(ep, dict) else None
         if not script_file:
             continue
         try:
-            preloaded_scripts[script_file] = manager.load_script(name, script_file)
+            script_path = try_safe_join(scripts_dir, ProjectManager.normalize_script_filename(script_file))
+            if script_path is not None and not script_path.is_symlink() and script_path.is_file():
+                raw_script = script_path.read_bytes()
+                if len(raw_script) <= _UNSETTLED_DIGEST_MAX_BYTES:
+                    prefetched_digests[str(script_path)] = (
+                        len(raw_script),
+                        hashlib.blake2b(raw_script, digest_size=16).digest(),
+                    )
+                preloaded_scripts[script_file] = manager.load_script(name, script_file, snapshot=raw_script)
+            else:
+                preloaded_scripts[script_file] = manager.load_script(name, script_file)
         except (OSError, ValueError) as load_err:
             logger.debug(
                 "list_projects 预加载剧本失败 project=%s script=%s err=%s",
@@ -358,10 +481,16 @@ def _build_project_entry(
         tracked_content_files=content_scan.tracked_files,
     )
     post_core_stamps = tuple(stamp for _path, stamp in watched_paths[: len(core_paths)])
-    stable = post_core_stamps == pre_stamps
+    unsettled_files, paths_cacheable = _collect_unsettled_files(
+        watched_paths,
+        now_ns=clock_ns(),
+        prefetched_digests=prefetched_digests,
+    )
+    stable = paths_cacheable and post_core_stamps == pre_stamps
     entry = _CachedProjectLobbyEntry(
         watched_paths=watched_paths,
-        stamp_digest=_stamp_digest(name, watched_paths),
+        unsettled_files=unsettled_files,
+        stamp_digest=_stamp_digest(name, watched_paths, unsettled_files),
         row=row,
         activity=activity,
         diag_project=diag_project,
@@ -377,12 +506,38 @@ class ProjectLobbyCache:
         *,
         project_limit: int = _PROJECT_CACHE_LIMIT,
         response_limit: int = _RESPONSE_CACHE_LIMIT,
+        response_max_bytes: int = _RESPONSE_CACHE_MAX_BYTES,
+        clock_ns: Callable[[], int] = time.time_ns,
     ) -> None:
-        self._project_limit = max(1, project_limit)
-        self._response_limit = max(1, response_limit)
+        if project_limit < 0:
+            raise ValueError(f"ProjectLobbyCache project_limit must be non-negative, got {project_limit}")
+        if response_limit < 0:
+            raise ValueError(f"ProjectLobbyCache response_limit must be non-negative, got {response_limit}")
+        if response_max_bytes < 0:
+            raise ValueError(f"ProjectLobbyCache response_max_bytes must be non-negative, got {response_max_bytes}")
+        self._project_limit = project_limit
+        self._response_limit = response_limit
+        self._response_max_bytes = response_max_bytes
+        self._clock_ns = clock_ns
         self._lock = Lock()
         self._projects: OrderedDict[tuple[str, str], _CachedProjectLobbyEntry] = OrderedDict()
         self._responses: OrderedDict[tuple[str, str], _CachedResponseSlot] = OrderedDict()
+        self._response_bytes = 0
+
+    @property
+    def project_count(self) -> int:
+        with self._lock:
+            return len(self._projects)
+
+    @property
+    def response_count(self) -> int:
+        with self._lock:
+            return len(self._responses)
+
+    @property
+    def response_bytes(self) -> int:
+        with self._lock:
+            return self._response_bytes
 
     def _get_project(self, key: tuple[str, str]) -> _CachedProjectLobbyEntry | None:
         with self._lock:
@@ -393,14 +548,31 @@ class ProjectLobbyCache:
 
     def _put_project(self, key: tuple[str, str], entry: _CachedProjectLobbyEntry) -> None:
         with self._lock:
+            if self._project_limit == 0:
+                self._projects.pop(key, None)
+                return
             self._projects[key] = entry
             self._projects.move_to_end(key)
             while len(self._projects) > self._project_limit:
                 self._projects.popitem(last=False)
 
+    def _promote_settled(self, key: tuple[str, str], expected: _CachedProjectLobbyEntry) -> _CachedProjectLobbyEntry:
+        promoted = replace(expected, unsettled_files=())
+        with self._lock:
+            if self._projects.get(key) is expected:
+                self._projects[key] = promoted
+                self._projects.move_to_end(key)
+        return promoted
+
     def _evict_project(self, key: tuple[str, str]) -> None:
         with self._lock:
             self._projects.pop(key, None)
+
+    def _prune_deleted_projects(self, root_key: str, live_names: set[str]) -> None:
+        with self._lock:
+            stale_keys = [key for key in self._projects if key[0] == root_key and key[1] not in live_names]
+            for key in stale_keys:
+                self._projects.pop(key, None)
 
     def _get_response(
         self,
@@ -418,16 +590,39 @@ class ProjectLobbyCache:
             return slot.response
 
     def _put_response(self, key: tuple[str, str], slot: _CachedResponseSlot) -> None:
+        body_size = len(slot.response.body)
         with self._lock:
+            previous = self._responses.pop(key, None)
+            if previous is not None:
+                self._response_bytes -= len(previous.response.body)
+            if self._response_limit == 0 or body_size > self._response_max_bytes:
+                return
             self._responses[key] = slot
             self._responses.move_to_end(key)
-            while len(self._responses) > self._response_limit:
-                self._responses.popitem(last=False)
+            self._response_bytes += body_size
+            while len(self._responses) > self._response_limit or self._response_bytes > self._response_max_bytes:
+                _, evicted = self._responses.popitem(last=False)
+                self._response_bytes -= len(evicted.response.body)
+
+    def invalidate(self, projects_dir: Path | str, project_name: str | None = None) -> None:
+        """显式失效某个数据根下的单项目或全部项目大厅缓存。"""
+        root_key = os.path.realpath(projects_dir)
+        with self._lock:
+            if project_name is None:
+                for key in [k for k in self._projects if k[0] == root_key]:
+                    self._projects.pop(key, None)
+            else:
+                self._projects.pop((root_key, project_name), None)
+            for resp_key in [k for k in self._responses if k[0] == root_key]:
+                evicted = self._responses.pop(resp_key, None)
+                if evicted is not None:
+                    self._response_bytes -= len(evicted.response.body)
 
     def clear(self) -> None:
         with self._lock:
             self._projects.clear()
             self._responses.clear()
+            self._response_bytes = 0
 
     def list_response(
         self,
@@ -441,23 +636,34 @@ class ProjectLobbyCache:
     ) -> CachedLobbyResponse:
         root_key = os.path.realpath(manager.projects_dir)
         project_names = manager.list_projects()
+        self._prune_deleted_projects(root_key, set(project_names))
         resolved_names: list[str] = []
         resolved_digests: list[bytes] = []
         resolved_entries: list[_CachedProjectLobbyEntry] = []
         fallback_rows: list[dict[str, Any]] = []
         all_cacheable = True
+        now_ns = self._clock_ns()
 
         for name in project_names:
             proj_key = (root_key, name)
             cached = self._get_project(proj_key)
             if cached is not None and _matches_watched_paths(cached.watched_paths):
-                resolved_names.append(name)
-                resolved_digests.append(cached.stamp_digest)
-                resolved_entries.append(cached)
-                continue
+                unsettled_ok, can_promote = _matches_unsettled_files(cached.unsettled_files, now_ns=now_ns)
+                if unsettled_ok:
+                    if can_promote:
+                        cached = self._promote_settled(proj_key, cached)
+                    resolved_names.append(name)
+                    resolved_digests.append(cached.stamp_digest)
+                    resolved_entries.append(cached)
+                    continue
 
             try:
-                entry, stable = _build_project_entry(manager, summaries, name)
+                entry, stable = _build_project_entry(
+                    manager,
+                    summaries,
+                    name,
+                    clock_ns=self._clock_ns,
+                )
             except Exception as exc:
                 logger.warning("加载项目 '%s' 元数据失败: %s", name, exc)
                 self._evict_project(proj_key)
@@ -529,6 +735,11 @@ def get_project_lobby_cache() -> ProjectLobbyCache:
     return _LOBBY_CACHE
 
 
+def invalidate_project_lobby_cache(projects_dir: Path | str, project_name: str | None = None) -> None:
+    """显式失效某个数据根下单个或全部项目的大厅缓存。"""
+    _LOBBY_CACHE.invalidate(projects_dir, project_name)
+
+
 def clear_project_lobby_cache() -> None:
     """清空项目大厅缓存（供测试或显式重置使用）。"""
     _LOBBY_CACHE.clear()
@@ -558,5 +769,6 @@ __all__ = [
     "ProjectLobbyCache",
     "clear_project_lobby_cache",
     "get_project_lobby_cache",
+    "invalidate_project_lobby_cache",
     "list_projects_lobby_response",
 ]

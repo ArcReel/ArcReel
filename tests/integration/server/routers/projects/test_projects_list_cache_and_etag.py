@@ -13,13 +13,19 @@ import pytest
 
 from lib.artifacts.artifact_manifest import ArtifactKey
 from lib.artifacts.manifest_storage import ProjectArtifactManifestAdapter
+from lib.artifacts.rendered_artifact import timeline_renders_dir
 from lib.edit_timeline.service import EditTimelineService
+from lib.i18n import _
 from lib.project.project_activity import record_project_activity
 from lib.project.project_manager import ProjectManager
 from lib.project.project_migration_failure import clear_migration_failure, record_migration_failure
 from lib.project.project_summary import ProjectSummaryService
 from lib.project.revision_store import RevisionAuthor
-from server.services.project.lobby_cache import clear_project_lobby_cache
+from server.services.project.lobby_cache import (
+    ProjectLobbyCache,
+    clear_project_lobby_cache,
+    invalidate_project_lobby_cache,
+)
 from server.services.project.project_activity import project_last_activity_at
 from tests.integration.lib.episode_media_support import (
     register_produced_artifacts,
@@ -375,3 +381,198 @@ def test_projects_list_cache_isolates_data_root_switches(tmp_path, monkeypatch):
         r_a2 = client_a_again.get("/api/v1/projects", headers={"If-None-Match": etag_a})
         assert r_a2.status_code == 304
         assert r_a2.content == b""
+
+
+def test_projects_list_catches_same_size_same_tick_inplace_overwrite_and_promotes_when_settled(tmp_path, monkeypatch):
+    pm = ProjectManager(tmp_path)
+    alpha_dir = _seed_project(pm, "alpha", title="Alpha v1")
+    project_file = alpha_dir / "project.json"
+    orig_stat = os.lstat(project_file)
+    now_ns = [max(orig_stat.st_mtime_ns, orig_stat.st_ctime_ns) + 50_000_000]  # 50 ms after write (unsettled)
+    cache = ProjectLobbyCache(clock_ns=lambda: now_ns[0])
+    summaries = ProjectSummaryService(pm)
+
+    # Simulate a coarse-timestamp filesystem where an in-place same-size overwrite leaves lstat unchanged.
+    real_lstat = os.lstat
+    pinned_path = str(project_file)
+
+    def coarse_lstat(path, *args, **kwargs):
+        if str(path) == pinned_path:
+            return orig_stat
+        return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr("server.services.project.lobby_cache.os.lstat", coarse_lstat)
+
+    resp1 = cache.list_response(manager=pm, summaries=summaries, locale="zh", translate=_)
+    assert json.loads(resp1.body)["projects"][0]["title"] == "Alpha v1"
+
+    # Unchanged unsettled hit still skips get_project_summary.
+    with patch.object(ProjectSummaryService, "get_project_summary", side_effect=AssertionError("should hit cache")):
+        resp1_hit = cache.list_response(manager=pm, summaries=summaries, locale="zh", translate=_)
+    assert resp1_hit.etag == resp1.etag
+
+    # Same-size in-place overwrite with pinned lstat (same size, mtime, ctime, inode).
+    raw_v1 = project_file.read_bytes()
+    raw_v2 = raw_v1.replace(b'"Alpha v1"', b'"Alpha v2"')
+    assert len(raw_v2) == len(raw_v1)
+    with project_file.open("r+b") as handle:
+        handle.write(raw_v2)
+
+    resp2 = cache.list_response(manager=pm, summaries=summaries, locale="zh", translate=_)
+    assert resp2.etag != resp1.etag
+    assert json.loads(resp2.body)["projects"][0]["title"] == "Alpha v2"
+
+    # Advance clock past the 2s settle window -> next hit promotes entry to settled (unsettled_files == ()).
+    now_ns[0] += 5_000_000_000
+    with patch.object(ProjectSummaryService, "get_project_summary", side_effect=AssertionError("should hit cache")):
+        resp2_settled = cache.list_response(manager=pm, summaries=summaries, locale="zh", translate=_)
+    assert resp2_settled.etag == resp2.etag
+    root_key = os.path.realpath(pm.projects_dir)
+    assert cache._projects[(root_key, "alpha")].unsettled_files == ()
+
+
+def test_projects_list_invalidates_on_nested_subdir_and_render_mutations(tmp_path, monkeypatch):
+    clear_project_lobby_cache()
+    pm = ProjectManager(tmp_path)
+    alpha_dir = _seed_project(pm, "alpha", title="Alpha")
+    timeline_readout = asyncio.run(
+        EditTimelineService(pm).create_from_script(
+            "alpha",
+            episode=1,
+            name="Cut 1",
+            author=RevisionAuthor(kind="creator", user_id="u1"),
+        )
+    )
+    timeline_id = timeline_readout.timeline.id
+
+    with build_projects_client(monkeypatch, pm) as client:
+        r1 = client.get("/api/v1/projects")
+        assert r1.status_code == 200
+        assert r1.json()["projects"][0]["status"]["pipeline"]["state"] == "in_progress"
+        etag1 = r1.headers["etag"]
+
+        # 1) Add file in nested subdirectory under storyboards/ -> invalidates & updates last_activity_at
+        nested = alpha_dir / "storyboards" / "ep1" / "extra.png"
+        nested.parent.mkdir(parents=True, exist_ok=True)
+        nested.write_bytes(b"nested-img")
+        future_ts = datetime.now(UTC) + timedelta(minutes=20)
+        os.utime(nested, (future_ts.timestamp(), future_ts.timestamp()))
+        r2 = client.get("/api/v1/projects", headers={"If-None-Match": etag1})
+        assert r2.status_code == 200
+        assert r2.headers["etag"] != etag1
+        assert (
+            abs((datetime.fromisoformat(r2.json()["projects"][0]["last_activity_at"]) - future_ts).total_seconds())
+            < 1.0
+        )
+        etag2 = r2.headers["etag"]
+
+        # 2) Delete file in nested subdirectory -> invalidates immediately
+        nested.unlink()
+        r3 = client.get("/api/v1/projects", headers={"If-None-Match": etag2})
+        assert r3.status_code == 200
+        assert r3.headers["etag"] != etag2
+        etag3 = r3.headers["etag"]
+
+        # 3) Write final_cut + .render.json under renders/episode_1/<tl_id>/ -> pipeline state becomes exported
+        render_dir = alpha_dir / timeline_renders_dir(1, timeline_id)
+        render_dir.mkdir(parents=True, exist_ok=True)
+        (render_dir / "final_cut.no_subtitles.mp4").write_bytes(b"mp4")
+        (render_dir / "final_cut.no_subtitles.render.json").write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "rendered_at": datetime.now(UTC).isoformat(),
+                    "basis_digest": "sha256-v1:" + "0" * 64,
+                }
+            ),
+            encoding="utf-8",
+        )
+        r4 = client.get("/api/v1/projects", headers={"If-None-Match": etag3})
+        assert r4.status_code == 200
+        assert r4.headers["etag"] != etag3
+        assert r4.json()["projects"][0]["status"]["pipeline"]["state"] == "exported"
+
+
+def test_projects_list_corrupt_project_json_recovery_and_symlink_not_cached(tmp_path, monkeypatch):
+    clear_project_lobby_cache()
+    pm = ProjectManager(tmp_path)
+    alpha_dir = _seed_project(pm, "alpha", title="Healthy")
+    project_file = alpha_dir / "project.json"
+    healthy_bytes = project_file.read_bytes()
+
+    with build_projects_client(monkeypatch, pm) as client:
+        r1 = client.get("/api/v1/projects")
+        assert r1.status_code == 200
+        assert r1.json()["projects"][0]["title"] == "Healthy"
+        etag1 = r1.headers["etag"]
+
+        # Corrupt project.json -> fallback row returned and never cached.
+        project_file.write_text("{corrupt json", encoding="utf-8")
+        r_bad = client.get("/api/v1/projects", headers={"If-None-Match": etag1})
+        assert r_bad.status_code == 200
+        assert r_bad.json()["projects"][0]["title"] == ""
+        assert r_bad.json()["projects"][0]["status"] == {}
+
+        # Restore valid project.json -> immediately recovers healthy payload.
+        project_file.write_bytes(healthy_bytes)
+        r_ok = client.get("/api/v1/projects", headers={"If-None-Match": r_bad.headers["etag"]})
+        assert r_ok.status_code == 200
+        assert r_ok.json()["projects"][0]["title"] == "Healthy"
+
+    # A project containing a symlinked watched file must never be pinned in the lobby cache.
+    sym_root = tmp_path / "sym-root"
+    sym_pm = ProjectManager(sym_root)
+    sym_dir = _seed_project(sym_pm, "linked", title="Target v1")
+    outside = tmp_path / "outside_activity"
+    ts_v1 = datetime.now(UTC) + timedelta(hours=1)
+    ts_v2 = datetime.now(UTC) + timedelta(hours=2)
+    outside.write_text(ts_v1.isoformat(), encoding="utf-8")
+    (sym_dir / ".last_activity").symlink_to(outside)
+
+    sym_cache = ProjectLobbyCache()
+    sym_summaries = ProjectSummaryService(sym_pm)
+    r_sym1 = sym_cache.list_response(manager=sym_pm, summaries=sym_summaries, locale="zh", translate=_)
+    assert sym_cache.project_count == 0
+    assert sym_cache.response_count == 0
+
+    outside.write_text(ts_v2.isoformat(), encoding="utf-8")
+    r_sym2 = sym_cache.list_response(manager=sym_pm, summaries=sym_summaries, locale="zh", translate=_)
+    assert r_sym2.etag != r_sym1.etag
+
+
+def test_project_lobby_cache_bounds_and_explicit_invalidation(tmp_path):
+    pm = ProjectManager(tmp_path)
+    for name in ("p1", "p2", "p3", "p4"):
+        _seed_project(pm, name, title=name.upper())
+    summaries = ProjectSummaryService(pm)
+
+    # 1) Project entry LRU bound
+    bounded_projects = ProjectLobbyCache(project_limit=2, response_limit=4)
+    bounded_projects.list_response(manager=pm, summaries=summaries, locale="zh", translate=_)
+    assert bounded_projects.project_count == 2
+
+    # 2) Response count bound across many locales
+    bounded_responses = ProjectLobbyCache(project_limit=10, response_limit=2)
+    for loc in ("zh", "en", "ja", "ko"):
+        bounded_responses.list_response(manager=pm, summaries=summaries, locale=loc, translate=_)
+    assert bounded_responses.response_count == 2
+
+    # 3) Response byte budget bound + oversized response rejection
+    sample = bounded_responses.list_response(manager=pm, summaries=summaries, locale="zh", translate=_)
+    body_len = len(sample.body)
+    byte_bounded = ProjectLobbyCache(project_limit=10, response_limit=10, response_max_bytes=body_len + 10)
+    byte_bounded.list_response(manager=pm, summaries=summaries, locale="zh", translate=_)
+    byte_bounded.list_response(manager=pm, summaries=summaries, locale="en", translate=_)
+    assert byte_bounded.response_count == 1
+    assert byte_bounded.response_bytes == body_len
+
+    too_small = ProjectLobbyCache(project_limit=10, response_limit=10, response_max_bytes=body_len - 1)
+    too_small.list_response(manager=pm, summaries=summaries, locale="zh", translate=_)
+    assert too_small.response_count == 0
+    assert too_small.response_bytes == 0
+
+    # 4) Explicit invalidation evicts only the named project + root responses
+    bounded_responses.invalidate(pm.projects_dir, "p1")
+    assert bounded_responses.project_count == 3
+    assert bounded_responses.response_count == 0
+    invalidate_project_lobby_cache(pm.projects_dir)

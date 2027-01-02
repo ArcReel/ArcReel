@@ -62,7 +62,7 @@ from server.routers.projects.workspace_routes import (
     merge_episode_summaries,
     project_status_payload,
 )
-from server.services.project.lobby_cache import list_projects_lobby_response
+from server.services.project.lobby_cache import invalidate_project_lobby_cache, list_projects_lobby_response
 from server.services.project.narration_settings import (
     NarrationSettingsInput,
     new_project_narration_fields,
@@ -293,6 +293,7 @@ async def create_project(
                     )
             except FileExistsError as exc:
                 raise HTTPException(status_code=400, detail=_t("project_exists", name=project_name)) from exc
+            invalidate_project_lobby_cache(manager.projects_dir, project_name)
             return {"success": True, "name": project_name, "project": project}
 
         result = await run_sync_transaction(_sync)
@@ -383,13 +384,15 @@ async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
     try:
         patch = req.model_dump(exclude_unset=True, exclude={"episodes"})
         episodes_patch = req.episodes if "episodes" in req.model_fields_set else None
+        manager = get_project_manager()
         result = await patch_project_settings(
-            manager=get_project_manager(),
+            manager=manager,
             project_name=name,
             patch=patch,
             episodes_patch=episodes_patch,
             change_source="webui",
         )
+        await asyncio.to_thread(invalidate_project_lobby_cache, manager.projects_dir, name)
         return {"success": True, "project": result.project}
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
@@ -413,6 +416,7 @@ async def delete_project(name: str, _t: Translator):
             if tombstone is not None:
                 await run_sync_transaction(deleted_projects.move_back, manager.layout, project_dir, tombstone)
             raise
+        await asyncio.to_thread(invalidate_project_lobby_cache, manager.projects_dir, name)
         return {"success": True, "message": _t("project_deleted", name=name)}
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
@@ -446,6 +450,7 @@ async def _restore_deleted_project(layout: DataRootLayout, deleted_id: str) -> P
         deleted_projects.migrate_restored,
         project_dir,
     )
+    await asyncio.to_thread(invalidate_project_lobby_cache, layout.projects_dir, project_dir.name)
     return project_dir
 
 

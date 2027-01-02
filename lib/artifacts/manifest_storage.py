@@ -1099,6 +1099,7 @@ class ProjectArtifactManifestAdapter:
             pass
         except OSError as exc:
             raise ArtifactManifestError(f"cannot remove empty artifact manifest: {exc}") from exc
+        get_manifest_read_cache().discard(self._project_identity)
 
     def _atomic_replace(self, content: bytes, root_fd: int | None) -> None:
         track_write(self._project_dir / MANIFEST_FILENAME)
