@@ -551,6 +551,7 @@ def _effective_project_cache_key(project: dict | None, media_type: str) -> tuple
     if media_type == "video":
         return (
             "video",
+            project.get("video_provider_t2v"),
             project.get("video_provider_i2v"),
             project.get("video_provider_r2v"),
             project.get("video_backend"),
@@ -568,6 +569,7 @@ def _effective_project_cache_key(project: dict | None, media_type: str) -> tuple
         project.get("default_image_backend"),
         project.get("_target_image_resolution"),
         id(project.get("model_settings")),
+        id(project.get("video_model_settings")),
     )
 
 
@@ -1415,6 +1417,23 @@ class GenerationQueue:
         enqueued_any = False
         chunk_size = _batch_enqueue_chunk_size()
 
+        async def _maybe_abort_first_error(exc: Exception, item: _PreparedSpec) -> None:
+            if enqueued_any:
+                return
+            if isinstance(exc, ActiveTaskRequestConflict):
+                from lib.infra.api_errors import ConflictError
+
+                if default_count > 1 or item.count > 1:
+                    raise ConflictError("generation_active_task_conflict", task_id=exc.existing_task_id) from exc
+                existing = await self.get_task(exc.existing_task_id)
+                if existing and (existing.get("payload") or {}).get("count", 1) > 1:
+                    raise ConflictError("generation_active_task_conflict", task_id=exc.existing_task_id) from exc
+                return
+            from lib.edit_timeline.errors import EditTimelineError
+
+            if isinstance(exc, EditTimelineError):
+                raise exc
+
         async def _run_single(item: _PreparedSpec) -> BatchEnqueueResultItem | None:
             nonlocal enqueued_any
             spec = item.spec
@@ -1436,6 +1455,7 @@ class GenerationQueue:
                     batch_id=batch_id,
                 )
             except Exception as exc:
+                await _maybe_abort_first_error(exc, item)
                 failed_resource_ids.add(spec.resource_id)
                 return BatchEnqueueResultItem(index=item.index, error=exc)
             task_ids[spec.resource_id] = receipt["task_id"]
@@ -1472,6 +1492,7 @@ class GenerationQueue:
 
             chunk: list[_PreparedSpec] = []
             seen_keys: set[tuple[str, str, str, str]] = set()
+            seen_storyboard_slots: set[tuple[str, str]] = set()
             while pos < total and len(chunk) < chunk_size:
                 cand = prepared[pos]
                 if (
@@ -1490,7 +1511,20 @@ class GenerationQueue:
                 )
                 if dedupe_key in seen_keys:
                     break
+                storyboard_slot = (
+                    (cand.script_file, cand.spec.resource_id)
+                    if cand.script_file
+                    and (
+                        cand.spec.task_type == "storyboard"
+                        or (cand.spec.task_type == "image_edit" and cand.resource_type == "storyboard")
+                    )
+                    else None
+                )
+                if storyboard_slot is not None and storyboard_slot in seen_storyboard_slots:
+                    break
                 seen_keys.add(dedupe_key)
+                if storyboard_slot is not None:
+                    seen_storyboard_slots.add(storyboard_slot)
                 chunk.append(cand)
                 pos += 1
 

@@ -8,7 +8,7 @@ from typing import BinaryIO
 
 import portalocker
 
-from lib.infra.async_thread import run_sync_transaction
+from lib.infra.async_thread import run_noninterruptible_sync, run_sync_transaction
 from lib.infra.content_digest import canonical_json_digest
 from lib.infra.data_root_layout import DataRootLayout
 
@@ -112,7 +112,7 @@ async def generation_admission_locks(
                 await asyncio.sleep(_POLL_SECONDS)
         yield
     finally:
-        await run_sync_transaction(_close_all, list(acquired), opened)
+        await run_noninterruptible_sync(_close_all, list(acquired), opened)
 
 
 @asynccontextmanager

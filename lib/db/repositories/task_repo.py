@@ -755,7 +755,9 @@ class TaskRepository(BaseRepository):
             )
             if slot_keys:
                 key_values = values(column("k", String), name="slot_keys").data([(k,) for k in slot_keys])
-                await self.session.execute(select(func.pg_advisory_xact_lock(func.hashtext(key_values.c.k))))
+                lock_id_expr = func.hashtext(key_values.c.k)
+                ordered_locks = select(lock_id_expr.label("lock_id")).distinct().order_by(lock_id_expr).subquery()
+                await self.session.execute(select(func.pg_advisory_xact_lock(ordered_locks.c.lock_id)))
         else:
             # Acquires SQLite RESERVED write lock for the whole chunk transaction so dedupe
             # checks and BatchTask membership inserts serialize cleanly with terminal updates.
@@ -990,8 +992,10 @@ class TaskRepository(BaseRepository):
                 outcomes.append(BatchEnqueueOutcome(index=item.index, receipt=receipt))
                 continue
 
-            dep_tid = item.dependency_task_id or (
-                chunk_task_ids.get(item.dependency_resource_id) if item.dependency_resource_id else None
+            dep_tid = (
+                chunk_task_ids.get(item.dependency_resource_id, item.dependency_task_id)
+                if item.dependency_resource_id
+                else item.dependency_task_id
             )
             group = "cg_" + uuid.uuid4().hex[:16] if (item.task_type in _FORMAL_TASK_TYPES and batch_id) else None
             task_id = uuid.uuid4().hex

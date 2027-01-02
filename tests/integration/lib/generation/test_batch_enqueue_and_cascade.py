@@ -764,3 +764,238 @@ async def test_single_root_cancel_preview_and_fail_cascade_use_chunked_bfs(sessi
     assert [item["task_id"] for item in cyc_preview["cascaded"]] == ["cyc-b"]
     cyc_res = await queue.cancel_task("cyc-a")
     assert {item["task_id"] for item in cyc_res["cancelled"]} == {"cyc-a", "cyc-b"}
+
+
+async def test_first_item_multi_candidate_conflict_aborts_before_enqueueing_second_item(
+    session_factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """首项多候选冲突（直连单条与 ChunkIntegrityConflict 回退）必须立即抛 409，且绝不入队后续项。"""
+    from lib.db.models.task import GenerationBatch
+    from lib.infra.api_errors import ConflictError
+
+    queue = GenerationQueue(session_factory=session_factory)
+
+    # 1. Direct multi-candidate first item (count=2) conflicting with an active task on E1S01.
+    active = await queue.enqueue_task(
+        project_name="demo",
+        task_type="storyboard",
+        media_type="image",
+        resource_id="E1S01",
+        script_file="scripts/episode_1.json",
+        payload={"prompt": "original prompt"},
+    )
+    specs_direct = [
+        TaskSpec.from_request(
+            task_type="storyboard",
+            media_type="image",
+            resource_id="E1S01",
+            prompt="conflicting prompt",
+            script_file="scripts/episode_1.json",
+            extra_payload={"count": 2},
+            unit_id="E1S01",
+        ),
+        TaskSpec.from_request(
+            task_type="storyboard",
+            media_type="image",
+            resource_id="E1S02",
+            prompt="must never be enqueued",
+            script_file="scripts/episode_1.json",
+            unit_id="E1S02",
+        ),
+    ]
+    with pytest.raises(ConflictError) as exc_info:
+        await submit_generation_batch(
+            project_name="demo",
+            operation="generate_storyboards",
+            requested=explicit_snapshot("E1S01", "E1S02"),
+            blocked=[],
+            specs=specs_direct,
+            source="webui",
+            queue=queue,
+        )
+    assert exc_info.value.key == "generation_active_task_conflict"
+    assert exc_info.value.params == {"task_id": active["task_id"]}
+
+    async with session_factory() as s:
+        e1s02_rows = (await s.scalars(select(Task).where(Task.resource_id == "E1S02"))).all()
+        batches = (await s.scalars(select(GenerationBatch))).all()
+    assert e1s02_rows == []
+    assert batches == []
+
+    # 2. ChunkIntegrityConflict fallback where item #1 (count=1) conflicts with an existing count=2 active task.
+    existing_multi = await queue.enqueue_task(
+        project_name="demo",
+        task_type="storyboard",
+        media_type="image",
+        resource_id="E1S10",
+        script_file="scripts/episode_1.json",
+        payload={"prompt": "multi original", "count": 2},
+    )
+
+    async def _force_fallback(self: Any, *args: Any, **kwargs: Any) -> Any:
+        raise ChunkIntegrityConflict
+
+    monkeypatch.setattr(TaskRepository, "enqueue_batch_chunk", _force_fallback)
+    specs_fallback = [
+        TaskSpec.from_request(
+            task_type="storyboard",
+            media_type="image",
+            resource_id="E1S10",
+            prompt="conflicting prompt",
+            script_file="scripts/episode_1.json",
+            unit_id="E1S10",
+        ),
+        TaskSpec.from_request(
+            task_type="storyboard",
+            media_type="image",
+            resource_id="E1S11",
+            prompt="must never be enqueued in fallback",
+            script_file="scripts/episode_1.json",
+            unit_id="E1S11",
+        ),
+    ]
+    with pytest.raises(ConflictError) as exc_fallback:
+        await submit_generation_batch(
+            project_name="demo",
+            operation="generate_storyboards",
+            requested=explicit_snapshot("E1S10", "E1S11"),
+            blocked=[],
+            specs=specs_fallback,
+            source="webui",
+            queue=queue,
+        )
+    assert exc_fallback.value.key == "generation_active_task_conflict"
+    assert exc_fallback.value.params == {"task_id": existing_multi["task_id"]}
+
+    async with session_factory() as s:
+        e1s11_rows = (await s.scalars(select(Task).where(Task.resource_id == "E1S11"))).all()
+    assert e1s11_rows == []
+
+
+async def test_same_batch_storyboard_and_image_edit_cross_conflict_is_enforced(session_factory) -> None:
+    """同一批内包含同镜头的 storyboard 与 image_edit(storyboard) 时必须拆分 chunk 并检出互斥冲突。"""
+    queue = GenerationQueue(session_factory=session_factory)
+    specs = [
+        TaskSpec.from_request(
+            task_type="storyboard",
+            media_type="image",
+            resource_id="E1S01",
+            prompt="draw shot",
+            script_file="scripts/episode_1.json",
+            unit_id="E1S01:sb",
+        ),
+        TaskSpec.from_request(
+            task_type="image_edit",
+            media_type="image",
+            resource_id="E1S01",
+            prompt="edit shot",
+            script_file="scripts/episode_1.json",
+            extra_payload={"resource_type": "storyboard"},
+            unit_id="E1S01:edit",
+        ),
+    ]
+    _, enqueued, failures = await submit_generation_batch(
+        project_name="demo",
+        operation="generate_mixed",
+        requested=explicit_snapshot("E1S01:sb", "E1S01:edit"),
+        blocked=[],
+        specs=specs,
+        source="webui",
+        queue=queue,
+    )
+    assert [(e.unit_id, e.resource_id) for e in enqueued] == [("E1S01:sb", "E1S01")]
+    assert len(failures) == 1
+    assert failures[0].resource_id == "E1S01:edit"
+    assert failures[0].enqueue_problem is not None
+    assert failures[0].enqueue_problem.code == "generation_active_task_conflict"
+    assert failures[0].enqueue_problem.params == {"task_id": enqueued[0].task_id}
+
+
+async def test_intra_chunk_dependency_uses_latest_producer_over_earlier_chunk_task(session_factory) -> None:
+    """同一 resource_id 跨 chunk 再次产出上游任务时，同 chunk 下游依赖绑定最新任务而非旧 chunk 的任务。"""
+    from contextlib import nullcontext
+
+    queue = GenerationQueue(session_factory=session_factory)
+    specs = [
+        TaskSpec.from_request(
+            task_type="tts",
+            media_type="audio",
+            resource_id="E1S01",
+            prompt="narration",
+            script_file="scripts/episode_1.json",
+            unit_id="E1S01:tts",
+        ),
+        # Non-chunkable boundary item forces storyboard + video into a separate subsequent chunk.
+        TaskSpec.from_request(
+            task_type="storyboard",
+            media_type="image",
+            resource_id="E1S99",
+            prompt="boundary",
+            script_file="scripts/episode_1.json",
+            unit_id="E1S99:sb",
+        ),
+        TaskSpec.from_request(
+            task_type="storyboard",
+            media_type="image",
+            resource_id="E1S01",
+            prompt="fresh storyboard",
+            script_file="scripts/episode_1.json",
+            unit_id="E1S01:sb",
+        ),
+        TaskSpec.from_request(
+            task_type="video",
+            media_type="video",
+            resource_id="E1S01",
+            prompt="animate storyboard",
+            script_file="scripts/episode_1.json",
+            dependency_resource_id="E1S01",
+            unit_id="E1S01:vid",
+        ),
+    ]
+    specs[1].commit_guard = lambda _rid: nullcontext()
+    _, enqueued, failures = await submit_generation_batch(
+        project_name="demo",
+        operation="generate_pipeline",
+        requested=explicit_snapshot("E1S01:tts", "E1S99:sb", "E1S01:sb", "E1S01:vid"),
+        blocked=[],
+        specs=specs,
+        source="webui",
+        queue=queue,
+    )
+    assert failures == []
+    by_unit = {e.unit_id: e.task_id for e in enqueued}
+    vid_row = await queue.get_task(by_unit["E1S01:vid"])
+    assert vid_row is not None
+    assert vid_row["dependency_task_id"] == by_unit["E1S01:sb"]
+    assert vid_row["dependency_task_id"] != by_unit["E1S01:tts"]
+
+
+async def test_generation_admission_locks_contention_and_cancellation_release() -> None:
+    """乱序重叠批量锁不死锁，且取消持锁方后锁与文件句柄干净释放。"""
+    from lib.generation.generation_admission import generation_admission_locks
+
+    holder_ready = asyncio.Event()
+    release_holder = asyncio.Event()
+
+    async def _holder() -> None:
+        async with generation_admission_locks(project_name="demo", resource_ids=["E1S03", "E1S01", "E1S02"]):
+            holder_ready.set()
+            await release_holder.wait()
+
+    async def _contender() -> bool:
+        async with generation_admission_locks(project_name="demo", resource_ids=["E1S02", "E1S04", "E1S01"]):
+            return True
+
+    holder_task = asyncio.create_task(_holder())
+    await asyncio.wait_for(holder_ready.wait(), timeout=2.0)
+
+    contender_task = asyncio.create_task(_contender())
+    await asyncio.sleep(0.08)
+    assert not contender_task.done()
+
+    # Cancel holder mid-hold; its non-interruptible teardown must release all locks immediately.
+    holder_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await holder_task
+
+    assert await asyncio.wait_for(contender_task, timeout=2.0) is True
