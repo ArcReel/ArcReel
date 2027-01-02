@@ -47,7 +47,7 @@ export function StudioWorkArea() {
       ) : location.episode === null ? (
         <StageLoading />
       ) : (
-        <Suspense fallback={<StageLoading />}>
+        <Suspense key={location.stage} fallback={<StageLoading />}>
           {location.stage === "script" ? (
             <ScriptWorkspace episode={location.episode} />
           ) : location.stage === "shots" ? (

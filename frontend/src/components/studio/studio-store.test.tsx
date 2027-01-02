@@ -112,7 +112,7 @@ async function renderWorkbench(path: string) {
     await screen.findByTestId("shot-strip", {}, { timeout: 4000 });
   }
   if (path.includes("session=")) {
-    await screen.findByTestId("studio-agent", {}, { timeout: 4000 });
+    await screen.findByRole("button", { name: "关闭 Agent 面板" }, { timeout: 4000 });
   }
   return router;
 }

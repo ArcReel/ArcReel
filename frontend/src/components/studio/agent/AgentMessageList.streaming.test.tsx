@@ -9,7 +9,7 @@ import { StudioAgentContext, StudioContext, type StudioContextValue } from "../s
 import { planStudioLayout } from "../layout/plan-layout";
 
 import { AgentMessageList } from "./AgentMessageList";
-import { StudioAgentPanel } from "../StudioAgentPanel";
+import { AgentPanelContent } from "../AgentPanelContent";
 
 function makeConversationEntries(pairCount: number): TimelineEntry[] {
   const entries: TimelineEntry[] = [];
@@ -307,7 +307,7 @@ describe("AgentMessageList streaming isolation and delegated observer", () => {
     return render(
       <StudioContext.Provider value={studioCtx}>
         <StudioAgentContext.Provider value={agentApi}>
-          <StudioAgentPanel />
+          <AgentPanelContent />
         </StudioAgentContext.Provider>
       </StudioContext.Provider>,
     );

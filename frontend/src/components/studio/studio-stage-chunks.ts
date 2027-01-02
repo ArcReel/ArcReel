@@ -12,10 +12,10 @@ export const AssetWorkspace = lazyNamed(() => import("./assets/AssetWorkspace"),
 export const ScriptWorkspace = lazyNamed(() => import("./script/ScriptWorkspace"), "ScriptWorkspace");
 export const ShotsWorkspace = lazyNamed(() => import("./shots/ShotsWorkspace"), "ShotsWorkspace");
 export const EditWorkspace = lazyNamed(() => import("./edit/EditWorkspace"), "EditWorkspace");
-export const StudioAgentPanel = lazyNamed(() => import("./StudioAgentPanel"), "StudioAgentPanel");
+export const AgentPanelContent = lazyNamed(() => import("./AgentPanelContent"), "AgentPanelContent");
 
 export const warmProjectSettings = StudioProjectSettings.preload;
-export const warmAgentPanel = StudioAgentPanel.preload;
+export const warmAgentPanel = AgentPanelContent.preload;
 
 export function warmStudioStage(stage: StudioStage) {
   if (stage === "script") ScriptWorkspace.preload();
