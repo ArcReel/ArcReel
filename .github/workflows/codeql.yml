@@ -29,56 +29,33 @@ jobs:
           persist-credentials: false
       - uses: dorny/paths-filter@7b450fff21473bca461d4b92ce414b9d0420d706 # v4.0.2
         if: ${{ github.event_name != 'schedule' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--')) }}
-        id: filter
+        id: config
         with:
           filters: |
             codeql_config:
               - '.github/codeql/**'
               - '.github/workflows/codeql.yml'
+      - uses: dorny/paths-filter@7b450fff21473bca461d4b92ce414b9d0420d706 # v4.0.2
+        if: ${{ github.event_name != 'schedule' && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--')) }}
+        id: source
+        with:
+          predicate-quantifier: every
+          filters: |
             python:
-              - 'lib/**'
-              - 'server/**'
-              - 'scripts/**'
-              - 'packages/*/src/**'
-              - 'desktop/scripts/**/*.py'
-              - 'alembic/**'
+              - '{lib/**,server/**,scripts/**,packages/*/src/**,desktop/scripts/**/*.py,alembic/**,agent_runtime_profile/**/*.py}'
               - '!alembic/versions/**'
-              - 'agent_runtime_profile/**/*.py'
             javascript:
-              - 'frontend/src/**'
+              - '{frontend/src/**,frontend/index.html,frontend/*.js,frontend/*.mjs,frontend/*.cjs,frontend/*.ts,frontend/oxlint-plugins/**,desktop/src/**,desktop/scripts/**/*.js,desktop/scripts/**/*.mjs,desktop/scripts/**/*.cjs,desktop/scripts/**/*.ts,desktop/*.js,desktop/*.mjs,desktop/*.cjs,desktop/*.ts,website/src/**,website/scripts/**,website/*.js,website/*.mjs,website/*.cjs,website/*.ts,server/agent_runtime/**/*.js,server/agent_runtime/**/*.mjs,server/agent_runtime/**/*.cjs,server/agent_runtime/**/*.ts}'
               - '!frontend/src/test/**'
               - '!frontend/src/**/*.test.ts'
               - '!frontend/src/**/*.test.tsx'
-              - 'frontend/*.js'
-              - 'frontend/*.mjs'
-              - 'frontend/*.cjs'
-              - 'frontend/*.ts'
-              - 'desktop/src/**'
               - '!desktop/src/**/__tests__/**'
-              - 'desktop/scripts/**/*.js'
-              - 'desktop/scripts/**/*.mjs'
-              - 'desktop/scripts/**/*.cjs'
-              - 'desktop/scripts/**/*.ts'
-              - 'desktop/*.js'
-              - 'desktop/*.mjs'
-              - 'desktop/*.cjs'
-              - 'desktop/*.ts'
-              - 'website/src/**'
-              - 'website/scripts/**'
-              - 'website/*.js'
-              - 'website/*.mjs'
-              - 'website/*.cjs'
-              - 'website/*.ts'
-              - 'server/agent_runtime/**/*.js'
-              - 'server/agent_runtime/**/*.mjs'
-              - 'server/agent_runtime/**/*.cjs'
-              - 'server/agent_runtime/**/*.ts'
       - id: languages
         env:
           FULL: ${{ github.event_name == 'schedule' || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--')) }}
-          CONFIG_CHANGED: ${{ steps.filter.outputs.codeql_config || 'false' }}
-          PYTHON_CHANGED: ${{ steps.filter.outputs.python || 'false' }}
-          JS_CHANGED: ${{ steps.filter.outputs.javascript || 'false' }}
+          CONFIG_CHANGED: ${{ steps.config.outputs.codeql_config || 'false' }}
+          PYTHON_CHANGED: ${{ steps.source.outputs.python || 'false' }}
+          JS_CHANGED: ${{ steps.source.outputs.javascript || 'false' }}
         run: |
           langs=()
           if [[ "$FULL" == "true" || "$CONFIG_CHANGED" == "true" || "$PYTHON_CHANGED" == "true" ]]; then
