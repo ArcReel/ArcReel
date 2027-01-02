@@ -1,13 +1,13 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { GripVertical } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useProjectsStore } from "@/stores/projects-store";
 import { API } from "@/api";
 import { cn } from "cn";
 import { TimelineToolbar, ZOOMS } from "./TimelineToolbar";
-import { CutTransition, TrackClipVideo, TRIM_TOP, useThumbnails } from "./TrackClipVideo";
+import { CutTransition, CutTransitionPopover, TrackClipVideo, TRIM_TOP, useThumbnails } from "./TrackClipVideo";
 import { TrackClipAudio } from "./TrackClipAudio";
-import type { AudioClip, EditClip, EditTimelinePreviewMedia, TimelineOperation } from "@/types/edit-timeline";
+import type { AudioClip, EDIT_TRANSITIONS, EditClip, EditTimelinePreviewMedia, TimelineOperation } from "@/types/edit-timeline";
 import { MIN_PICTURE, canSplit, roundMs, splitOperations } from "./edit-operations";
 import { useEditSession, type EditView } from "./edit-session";
 import { clipLabel, formatSeconds, rulerStep, timecode, unitHue } from "./timeline-format";
@@ -18,6 +18,10 @@ import type { PreviewPlayer } from "./usePreviewPlayer";
  * 松手时把整个手势作为一批操作提交一次；Esc 或指针被系统取消时放弃，不落稿。
  */
 const FIT_PADDING_SECONDS = 1;
+// 横向视窗分桶与预渲染缓冲：无布局宽度（如 jsdom）时回退到典型桌面视口宽。
+const FALLBACK_VIEWPORT_WIDTH = 1200;
+const MIN_OVERSCAN_PX = 240;
+const OVERSCAN_RATIO = 0.35;
 
 /** 让整条时间线（另留 1 秒）放进轨道内容区可见宽度的最大缩放档；宽度未知时取中档。 */
 function fitZoom(width: number, duration: number): number {
@@ -138,14 +142,21 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
   const session = useEditSession();
   // 首次挂载时按轨道区宽度自适应；作者手动缩放后以手动档为准。
   const [manualZoom, setManualZoom] = useState<number | null>(null);
+  const manualZoomRef = useRef<number | null>(null);
   const [trackWidth, setTrackWidth] = useState(0);
+  const trackWidthRef = useRef(0);
   // 内容区与标签列同源：可见宽度取滚动容器宽度减去内容区实际偏移（标签列随根字号变化）。
   const origin = useRef<HTMLDivElement | null>(null);
+  const videoLaneRef = useRef<HTMLDivElement | null>(null);
   const measure = useCallback((node: HTMLDivElement | null) => {
     origin.current = node;
     const scroller = node?.closest<HTMLElement>('[data-testid="edit-tracks"]');
     if (!node || !scroller) return;
-    const update = () => setTrackWidth(scroller.clientWidth - node.offsetLeft);
+    const update = () => {
+      const nextWidth = Math.max(0, scroller.clientWidth - node.offsetLeft);
+      trackWidthRef.current = nextWidth;
+      setTrackWidth((prev) => (prev === nextWidth ? prev : nextWidth));
+    };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(scroller);
@@ -153,6 +164,13 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
   }, []);
   const [gesture, setGesture] = useState<Gesture | null>(null);
   const gestureRef = useRef<Gesture | null>(null);
+  const trimThresholdRef = useRef<{ trimmable: boolean; touchTrim: boolean } | null>(null);
+  const trimDomRef = useRef<{
+    dragged: { el: HTMLElement; baseWidth: string } | null;
+    shifted: HTMLElement[];
+    canvasExpanded: boolean;
+  }>({ dragged: null, shifted: [], canvasExpanded: false });
+  const [openCut, setOpenCut] = useState<{ clipId: string; anchor: HTMLButtonElement } | null>(null);
   const scrub = useRef<{ pointer: number; offset: number } | null>(null);
   const pagingSuppressedRef = useRef(false);
   // 试排和松手都按手势开始时的顺序、区间和像素比例计算。SSE 重读仍在后台进行。
@@ -164,16 +182,40 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
   const pps = pixelsPerSecond(zoom);
   const selected = session.selection;
   const scroller = useRef<HTMLDivElement>(null);
+  const scrollLeftRef = useRef(0);
+  const [scrollWindowLeft, setScrollWindowLeft] = useState(0);
+  const pendingZoomScrollRef = useRef<{ pps: number; scrollLeft: number } | null>(null);
   const previousScale = useRef(pps);
   const { getTime, subscribeTime, playing } = player;
 
-  // Keep the same time under the playhead while zooming.
+  const syncScrollWindow = useCallback((left: number) => {
+    const clamped = Math.max(0, left);
+    scrollLeftRef.current = clamped;
+    const width = trackWidthRef.current > 0 ? trackWidthRef.current : FALLBACK_VIEWPORT_WIDTH;
+    const overscan = Math.max(MIN_OVERSCAN_PX, Math.round(width * OVERSCAN_RATIO));
+    const bucket = Math.max(120, Math.floor(overscan / 2));
+    const quantized = Math.floor(clamped / bucket) * bucket;
+    setScrollWindowLeft((prev) => (prev === quantized ? prev : quantized));
+  }, []);
+
+  // Keep the same time under the playhead while zooming without forcing synchronous layout reads.
   useLayoutEffect(() => {
     const node = scroller.current;
     if (!node || previousScale.current === pps) return;
-    const at = getTime();
-    node.scrollLeft += at * pps - at * previousScale.current;
+    const prevPps = previousScale.current;
     previousScale.current = pps;
+    const pending = pendingZoomScrollRef.current;
+    pendingZoomScrollRef.current = null;
+    if (pending && pending.pps === pps) {
+      node.scrollLeft = pending.scrollLeft;
+      return;
+    }
+    const at = getTime();
+    const delta = at * pps - at * prevPps;
+    if (delta === 0) return;
+    const nextLeft = Math.max(0, scrollLeftRef.current + delta);
+    scrollLeftRef.current = nextLeft;
+    node.scrollLeft = nextLeft;
   }, [getTime, pps]);
 
   // Page ahead during playback without triggering React re-renders.
@@ -183,14 +225,16 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
       const node = scroller.current;
       if (!node || gestureRef.current || scrub.current || pagingSuppressedRef.current) return;
       const x = at * pps;
-      const visible = node.clientWidth - (origin.current?.offsetLeft ?? 0);
+      const visible = trackWidthRef.current || (node.clientWidth - (origin.current?.offsetLeft ?? 0));
       if (x < node.scrollLeft || x > node.scrollLeft + visible - 10) {
-        node.scrollLeft = Math.max(0, x - visible / 4);
+        const nextLeft = Math.max(0, x - visible / 4);
+        node.scrollLeft = nextLeft;
+        syncScrollWindow(nextLeft);
       }
     };
     pageAhead(getTime());
     return subscribeTime(pageAhead);
-  }, [getTime, playing, pps, subscribeTime]);
+  }, [getTime, playing, pps, subscribeTime, syncScrollWindow]);
 
   const schedule = useMemo(() => new Map(media.schedule.clips.map((clip) => [clip.clip_id, clip])), [media]);
   const sounds = useMemo(() => new Map(media.schedule.audio_clips.map((clip) => [clip.clip_id, clip])), [media]);
@@ -201,21 +245,171 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
     return buckets;
   }, [readout.audio_clips]);
 
-  // 拖动中的本地试排：被拖片段的新宽度，以及其后片段随之平移的量。
-  const draggedIndex = gesture && (gesture.kind === "trim-in" || gesture.kind === "trim-out")
+  // 拖动中的本地试排：仅用于手势起手/手柄阈值跨越时同步 React 状态；日常拖动直接走 DOM/GPU。
+  const isTrimGesture = gesture?.dragging && (gesture.kind === "trim-in" || gesture.kind === "trim-out");
+  const draggedIndex = isTrimGesture
     ? readout.clips.findIndex((clip) => clip.id === gesture.id)
     : -1;
   const draggedClip = draggedIndex >= 0 ? readout.clips[draggedIndex] : null;
   const trimPreview = draggedClip && gesture ? trimmed(draggedClip, gesture.kind, gesture.dx / pps) : null;
-  const trimShift = draggedClip?.trim && trimPreview
-    ? trimPreview.source_out - trimPreview.source_in - (draggedClip.trim.source_out - draggedClip.trim.source_in)
-    : 0;
-  // 自适应画布与选档共用尾部留白，手动缩放保留原有的拖动空间。
-  const end = duration + Math.max(trimShift, 0);
-  const canvasSeconds = manualZoom === null ? end + FIT_PADDING_SECONDS : Math.max(end + 4, 10);
-  const totalWidth = canvasSeconds * pps;
+  // 自适应画布与选档共用尾部留白，手动缩放保留原有的拖动空间；修剪期间冻结 --tracks-w 避免祖先自定义属性失效风暴。
+  const baseCanvasSeconds = manualZoom === null ? duration + FIT_PADDING_SECONDS : Math.max(duration + 4, 10);
+  const totalWidth = baseCanvasSeconds * pps;
 
-  const moveTarget = gesture && Math.abs(gesture.dx) >= CLICK_SLOP && moveDestination(gesture);
+  // 横向视窗裁剪窗口（像素 -> 秒）
+  const viewportWidth = trackWidth > 0 ? trackWidth : FALLBACK_VIEWPORT_WIDTH;
+  const overscanPx = Math.max(MIN_OVERSCAN_PX, Math.round(viewportWidth * OVERSCAN_RATIO));
+  const winStartSec = Math.max(0, scrollWindowLeft - overscanPx) / pps;
+  const winEndSec = (scrollWindowLeft + viewportWidth + overscanPx) / pps;
+
+  const selectedClipId = selected?.kind === "clip" ? selected.id : selected?.kind === "subtitle" ? selected.clipId : null;
+  const gestureClipId = gesture && !gesture.kind.startsWith("audio") ? gesture.id : null;
+  const openCutId = openCut?.clipId ?? null;
+
+  const visibleClips = useMemo(() => {
+    const clips = readout.clips;
+    const pinnedIndices = new Set<number>();
+    if (selectedClipId || gestureClipId || openCutId) {
+      for (let i = 0; i < clips.length; i++) {
+        const id = clips[i].id;
+        if (id === selectedClipId || id === gestureClipId || id === openCutId) {
+          pinnedIndices.add(i);
+          if (i > 0) pinnedIndices.add(i - 1);
+          if (i + 1 < clips.length) pinnedIndices.add(i + 1);
+        }
+      }
+    }
+    const items: Array<{ clip: EditClip; index: number }> = [];
+    for (let i = 0; i < clips.length; i++) {
+      const clip = clips[i];
+      if ((clip.start + clip.duration >= winStartSec && clip.start <= winEndSec) || pinnedIndices.has(i)) {
+        items.push({ clip, index: i });
+      }
+    }
+    return items;
+  }, [gestureClipId, openCutId, readout.clips, selectedClipId, winEndSec, winStartSec]);
+
+  const visibleNarrations = useMemo(() => {
+    const list = media.schedule.narrations;
+    const out: typeof list = [];
+    for (const item of list) {
+      const startSec = item.start_us / 1e6;
+      const endSec = startSec + item.duration_us / 1e6;
+      if ((endSec >= winStartSec && startSec <= winEndSec) || (selected?.kind === "clip" && item.clip_id === selected.id)) {
+        out.push(item);
+      }
+    }
+    return out;
+  }, [media.schedule.narrations, selected, winEndSec, winStartSec]);
+
+  const visibleSubtitles = useMemo(() => {
+    const list = media.schedule.subtitles;
+    const out: typeof list = [];
+    for (const item of list) {
+      const startSec = item.start_us / 1e6;
+      const endSec = startSec + item.duration_us / 1e6;
+      if (
+        (endSec >= winStartSec && startSec <= winEndSec) ||
+        (selected?.kind === "subtitle" && item.clip_id === selected.clipId && item.sentence === selected.index)
+      ) {
+        out.push(item);
+      }
+    }
+    return out;
+  }, [media.schedule.subtitles, selected, winEndSec, winStartSec]);
+
+  const selectedAudioId = selected?.kind === "audio" ? selected.id : null;
+  const gestureAudioId = gesture && gesture.kind.startsWith("audio") ? gesture.id : null;
+  const visibleAudioLanes = useMemo(
+    () =>
+      audioLanes.map((laneItems) =>
+        laneItems.filter(
+          (item) =>
+            (item.end >= winStartSec && item.start <= winEndSec) ||
+            item.id === selectedAudioId ||
+            item.id === gestureAudioId,
+        ),
+      ),
+    [audioLanes, gestureAudioId, selectedAudioId, winEndSec, winStartSec],
+  );
+
+  const moveTarget = gesture?.dragging && Math.abs(gesture.dx) >= CLICK_SLOP && moveDestination(gesture);
+
+  const clearTrimDom = useCallback(() => {
+    const state = trimDomRef.current;
+    if (state.dragged) {
+      state.dragged.el.style.width = state.dragged.baseWidth;
+      state.dragged = null;
+    }
+    if (state.shifted.length) {
+      for (const el of state.shifted) el.style.transform = "";
+      state.shifted = [];
+    }
+    if (state.canvasExpanded && origin.current) {
+      origin.current.style.width = "";
+      state.canvasExpanded = false;
+    }
+  }, []);
+
+  const applyTrimDom = useCallback((active: Gesture) => {
+    if (!active.dragging || (active.kind !== "trim-in" && active.kind !== "trim-out")) return;
+    const lane = videoLaneRef.current;
+    if (!lane) return;
+    const { readout: activeReadout } = active.view;
+    const activePps = pixelsPerSecond(active.zoom);
+    const index = activeReadout.clips.findIndex((clip) => clip.id === active.id);
+    if (index < 0) return;
+    const clip = activeReadout.clips[index];
+    const preview = trimmed(clip, active.kind, active.dx / activePps);
+    if (!preview || !clip.trim) return;
+    const shift = preview.source_out - preview.source_in - (clip.trim.source_out - clip.trim.source_in);
+    const shiftPx = shift * activePps;
+    const newWidth = (preview.source_out - preview.source_in + clip.hold) * activePps;
+    const baseWidth = `${blockWidth(clip.duration * activePps)}px`;
+
+    const state = trimDomRef.current;
+    const buttons = lane.querySelectorAll<HTMLButtonElement>("button[data-clip-index]");
+    const nextShifted: HTMLElement[] = [];
+    for (const button of buttons) {
+      const buttonIndex = Number(button.dataset.clipIndex);
+      if (buttonIndex === index) {
+        button.style.width = `${blockWidth(newWidth)}px`;
+        state.dragged = { el: button, baseWidth };
+      } else if (buttonIndex > index) {
+        button.style.transform = shiftPx ? `translate3d(${shiftPx}px, 0, 0)` : "";
+        nextShifted.push(button);
+      }
+    }
+    state.shifted = nextShifted;
+
+    if (origin.current) {
+      const baseSeconds = manualZoomRef.current === null
+        ? activeReadout.duration + FIT_PADDING_SECONDS
+        : Math.max(activeReadout.duration + 4, 10);
+      const expandedEnd = activeReadout.duration + Math.max(shift, 0);
+      const expandedSeconds = manualZoomRef.current === null
+        ? expandedEnd + FIT_PADDING_SECONDS
+        : Math.max(expandedEnd + 4, 10);
+      if (expandedSeconds > baseSeconds) {
+        origin.current.style.width = `${expandedSeconds * activePps}px`;
+        state.canvasExpanded = true;
+      } else if (state.canvasExpanded) {
+        origin.current.style.width = "";
+        state.canvasExpanded = false;
+      }
+    }
+  }, []);
+
+  // Re-apply trim DOM preview if React re-renders mid-drag (e.g. handle threshold crossing or scroll window update),
+  // and guarantee clean restoration when trim ends.
+  useLayoutEffect(() => {
+    const active = gestureRef.current;
+    if (active?.dragging && (active.kind === "trim-in" || active.kind === "trim-out")) {
+      applyTrimDom(active);
+      return;
+    }
+    clearTrimDom();
+  }, [applyTrimDom, clearTrimDom, gesture, pps, visibleClips]);
 
   const finish = useCallback(async (done: Gesture) => {
     const { readout: doneReadout } = done.view;
@@ -253,15 +447,33 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
   const activate = useCallback((clip: EditClip, scroll = false) => {
     session.select({ kind: "clip", id: clip.id }, () => {
       player.seek(clip.start, "clip");
-      if (scroll && scroller.current) scroller.current.scrollLeft = Math.max(0, clip.start * pps - 24);
+      if (scroll && scroller.current) {
+        const nextLeft = Math.max(0, clip.start * pps - 24);
+        scroller.current.scrollLeft = nextLeft;
+        syncScrollWindow(nextLeft);
+      }
     });
-  }, [player, pps, session]);
+  }, [player, pps, session, syncScrollWindow]);
 
   const interaction = { view, readout, zoom, pps, duration, snap, editable, session, player, finish, activate };
   const interactionRef = useRef(interaction);
   useLayoutEffect(() => {
     interactionRef.current = interaction;
+    manualZoomRef.current = manualZoom;
   });
+
+  const onSetZoom = useCallback((nextZoom: number) => {
+    const current = interactionRef.current;
+    const nextPps = pixelsPerSecond(nextZoom);
+    const at = current.player.getTime();
+    const delta = at * nextPps - at * current.pps;
+    // Read scrollLeft before React mutates DOM styles so zoom never triggers forced synchronous layout reads.
+    const currentLeft = scroller.current?.scrollLeft ?? scrollLeftRef.current;
+    const nextLeft = delta !== 0 ? Math.max(0, currentLeft + delta) : currentLeft;
+    pendingZoomScrollRef.current = delta !== 0 ? { pps: nextPps, scrollLeft: nextLeft } : null;
+    syncScrollWindow(nextLeft);
+    setManualZoom(nextZoom);
+  }, [syncScrollWindow]);
 
   const onActivateClip = useCallback((clip: EditClip) => {
     interactionRef.current.activate(clip);
@@ -279,6 +491,23 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
     interactionRef.current.session.select({ kind: "audio", id });
   }, []);
 
+  const onToggleCut = useCallback((clipId: string, anchor: HTMLButtonElement) => {
+    setOpenCut((prev) => (prev?.clipId === clipId ? null : { clipId, anchor }));
+  }, []);
+
+  const onCloseCut = useCallback(() => {
+    setOpenCut(null);
+  }, []);
+
+  const onCommitTransition = useCallback((clip: EditClip, type: (typeof EDIT_TRANSITIONS)[number] | null) => {
+    const current = interactionRef.current;
+    void current.session.commit(t("edit_summary_transition", { clip: clipLabel(clip) }), [{
+      op: "set_transition",
+      clip: clip.id,
+      transition: type ? { type, duration: clip.transition_to_next?.duration ?? 0.5 } : null,
+    }]);
+  }, [t]);
+
   const onBeginGesture = useCallback((kind: GestureKind, id: string, event: PointerEvent<HTMLElement>) => {
     if (event.button !== 0 || gestureRef.current || scrub.current) return;
     event.stopPropagation();
@@ -295,7 +524,8 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
       if (!block) return;
       block.focus({ preventScroll: true });
       block.setPointerCapture(event.pointerId);
-      const next: Gesture = {
+      setOpenCut((prev) => (prev ? null : prev));
+      gestureRef.current = {
         view: current.view,
         zoom: current.zoom,
         kind,
@@ -305,8 +535,6 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
         dragging: false,
         pointer: event.pointerId,
       };
-      gestureRef.current = next;
-      setGesture(next);
     } finally {
       pagingSuppressedRef.current = false;
     }
@@ -318,39 +546,89 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
     const ctx = interactionRef.current;
     let dx = event.clientX - current.originX;
     const reachedSlop = Math.abs(dx) >= CLICK_SLOP;
-    if (reachedSlop && !current.dragging) ctx.session.setTrial(true);
-    if (ctx.snap && !event.altKey && reachedSlop && current.kind !== "move") {
-      const clip = ctx.readout.clips.find((item) => item.id === current.id);
-      const item = ctx.readout.audio_clips.find((item) => item.id === current.id);
+    const startingDrag = reachedSlop && !current.dragging;
+    if (startingDrag) ctx.session.setTrial(true);
+    if (ctx.snap && !event.altKey && (reachedSlop || current.dragging) && current.kind !== "move") {
+      const activeReadout = current.view.readout;
+      const activePps = pixelsPerSecond(current.zoom);
+      const clip = activeReadout.clips.find((item) => item.id === current.id);
+      const item = activeReadout.audio_clips.find((sound) => sound.id === current.id);
       const edge = clip ? clip.start + (current.kind === "trim-out" ? clip.duration - clip.hold : 0)
         : current.kind === "audio-out" ? item?.end : item?.start;
       if (edge !== undefined) {
-        const points = [ctx.player.getTime(), ctx.duration, ...ctx.readout.clips.map((c) => c.start)];
-        const closest = points.map((p) => (p - edge) * ctx.pps).reduce((a, b) => Math.abs(a - dx) < Math.abs(b - dx) ? a : b);
-        if (Math.abs(closest - dx) < 5) dx = closest;
+        let closest = (ctx.player.getTime() - edge) * activePps;
+        let bestDist = Math.abs(closest - dx);
+        const endCandidate = (activeReadout.duration - edge) * activePps;
+        const endDist = Math.abs(endCandidate - dx);
+        if (endDist < bestDist) {
+          closest = endCandidate;
+          bestDist = endDist;
+        }
+        for (const c of activeReadout.clips) {
+          const candidate = (c.start - edge) * activePps;
+          const dist = Math.abs(candidate - dx);
+          if (dist < bestDist) {
+            closest = candidate;
+            bestDist = dist;
+          }
+        }
+        if (bestDist < 5) dx = closest;
       }
     }
-    const next = { ...current, dx, dragging: current.dragging || reachedSlop };
+    const next: Gesture = { ...current, dx, dragging: current.dragging || reachedSlop };
     gestureRef.current = next;
+    if (!next.dragging) return;
+
+    if (next.kind === "trim-in" || next.kind === "trim-out") {
+      const activePps = pixelsPerSecond(next.zoom);
+      const clip = next.view.readout.clips.find((item) => item.id === next.id);
+      const preview = clip ? trimmed(clip, next.kind, next.dx / activePps) : null;
+      const nextWidth = clip && preview ? (preview.source_out - preview.source_in + clip.hold) * activePps : clip ? clip.duration * activePps : 0;
+      const nextThresholds = {
+        trimmable: nextWidth >= HANDLE_THRESHOLD,
+        touchTrim: nextWidth >= TOUCH_TRIM_WIDTH,
+      };
+      const prevThresholds = trimThresholdRef.current;
+      const thresholdChanged = !prevThresholds ||
+        prevThresholds.trimmable !== nextThresholds.trimmable ||
+        prevThresholds.touchTrim !== nextThresholds.touchTrim;
+      if (startingDrag || thresholdChanged) {
+        trimThresholdRef.current = nextThresholds;
+        setGesture(next);
+      }
+      applyTrimDom(next);
+      return;
+    }
+
     setGesture(next);
-  }, []);
+  }, [applyTrimDom]);
 
   const onUp = useCallback((event: PointerEvent<HTMLElement>) => {
     const current = gestureRef.current;
     if (!current || current.pointer !== event.pointerId) return;
     gestureRef.current = null;
-    setGesture(null);
+    trimThresholdRef.current = null;
+    clearTrimDom();
     const ctx = interactionRef.current;
-    ctx.session.setTrial(false);
+    if (current.dragging) {
+      setGesture(null);
+      ctx.session.setTrial(false);
+    }
     if (Math.abs(current.dx) >= CLICK_SLOP) void ctx.finish(current);
-  }, []);
+  }, [clearTrimDom]);
 
   const cancel = useCallback((event?: PointerEvent<HTMLElement>) => {
-    if (event && event.pointerId !== gestureRef.current?.pointer) return;
+    const current = gestureRef.current;
+    if (!current) return;
+    if (event && event.pointerId !== current.pointer) return;
     gestureRef.current = null;
-    setGesture(null);
-    interactionRef.current.session.setTrial(false);
-  }, []);
+    trimThresholdRef.current = null;
+    clearTrimDom();
+    if (current.dragging) {
+      setGesture(null);
+      interactionRef.current.session.setTrial(false);
+    }
+  }, [clearTrimDom]);
 
   const { setTrial } = session;
   useEffect(() => () => setTrial(false), [setTrial]);
@@ -413,16 +691,26 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
   };
 
   const ticks = useMemo(() => {
-    // 刻度至少相隔约 48 像素，标签不重叠：rulerStep 在 12 格内取最小的整齐间隔。
+    // 刻度至少相隔约 48 像素，标签不重叠：rulerStep 在 12 格内取最小的整齐间隔，仅渲染可见窗口。
     const step = rulerStep((48 / pps) * 12);
-    return Array.from({ length: Math.floor(canvasSeconds / step) + 1 }, (_, index) => index * step);
-  }, [canvasSeconds, pps]);
+    const maxIndex = Math.floor(baseCanvasSeconds / step);
+    const startIndex = Math.max(0, Math.floor(winStartSec / step));
+    const endIndex = Math.min(maxIndex, Math.ceil(winEndSec / step));
+    const out: number[] = [];
+    for (let i = startIndex; i <= endIndex; i++) out.push(i * step);
+    return out;
+  }, [baseCanvasSeconds, pps, winEndSec, winStartSec]);
+
+  const showCuts = !gesture || !gesture.dragging;
+  const openCutClip = openCut && editable && showCuts
+    ? readout.clips.find((clip) => clip.id === openCut.clipId) ?? null
+    : null;
 
   return (
     <section aria-label={t("edit_tracks_aria")} className="surface-island @container flex min-h-0 flex-col overflow-hidden pb-1 max-md:flex-[0_1_min(40%,320px)]">
       <TimelineToolbar
         zoom={zoom}
-        setZoom={setManualZoom}
+        setZoom={onSetZoom}
         snap={snap}
         toggleSnap={() => setSnap(!snap)}
         player={player}
@@ -438,6 +726,7 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
         role="group"
         aria-label={t("edit_tracks_keys")}
         onKeyDown={onKeyDown}
+        onScroll={(event) => syncScrollWindow(event.currentTarget.scrollLeft)}
         ref={scroller}
         data-testid="edit-tracks"
         className="focus-ring relative min-h-0 flex-1 overflow-auto max-md:overscroll-contain"
@@ -462,31 +751,32 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
           <Lane className="h-7 max-md:h-10">
             <div data-testid="edit-ruler" title={t("edit_track_ruler")} className="edit-ruler absolute inset-0 touch-none cursor-col-resize overflow-hidden select-none">
               {ticks.map((tick) => (
-                <span key={tick} className="num absolute top-0.5 left-(--x) text-[11px] leading-none text-muted-foreground" style={{ "--x": `${tick * pps + (tick === 0 ? 4 : 2)}px` } as CSSProperties}>
+                <span key={tick} className="num absolute top-0.5 text-[11px] leading-none text-muted-foreground" style={{ left: `${tick * pps + (tick === 0 ? 4 : 2)}px` }}>
                   {formatSeconds(tick)}s
                 </span>
               ))}
             </div>
           </Lane>
-          <Lane label={t("edit_view_track_video")} className="h-[76px] max-md:h-[104px]">
-            {readout.clips.map((clip, index) => {
-              const shift = draggedIndex >= 0 && draggedIndex < index ? trimShift : 0;
+          <Lane label={t("edit_view_track_video")} className="h-[76px] max-md:h-[104px]" contentRef={videoLaneRef}>
+            {visibleClips.map(({ clip, index }) => {
               const width = clip.id === draggedClip?.id && trimPreview ? (trimPreview.source_out - trimPreview.source_in + clip.hold) * pps : clip.duration * pps;
-              const moving = gesture?.kind === "move" && gesture.id === clip.id && Math.abs(gesture.dx) >= CLICK_SLOP;
+              const moving = gesture?.dragging && gesture.kind === "move" && gesture.id === clip.id && Math.abs(gesture.dx) >= CLICK_SLOP;
               const scheduled = schedule.get(clip.id);
               return (
                 <ClipBlock
                   key={clip.id}
                   clip={clip}
-                  left={(clip.start + shift) * pps + (moving ? gesture.dx : 0)}
+                  clipIndex={index}
+                  left={clip.start * pps}
                   width={width}
+                  moveDx={moving ? gesture.dx : 0}
                   missing={(scheduled?.missing_us ?? 0) / 1e6}
                   thumbnail={clip.unit_id ? thumbs.get(clip.unit_id) : clip.media_type === "image" && scheduled?.video_path
                     ? API.getFileUrl(session.project, scheduled.video_path, clip.content_version_id, { width: 160 }) : null}
                   image={!!scheduled?.is_image}
                   pps={pps}
                   selected={selected?.kind === "clip" && selected.id === clip.id}
-                  moving={moving}
+                  moving={!!moving}
                   editable={editable}
                   onActivate={onActivateClip}
                   onBegin={onBeginGesture}
@@ -494,16 +784,28 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
                 />
               );
             })}
-            {(!gesture || Math.abs(gesture.dx) < CLICK_SLOP) && readout.clips.slice(1).map((next, index) => {
-              const clip = readout.clips[index];
+            {showCuts && visibleClips.map(({ clip, index }) => {
+              const next = readout.clips[index + 1];
+              if (!next) return null;
               const width = Math.min(24, Math.min(clip.duration, next.duration) * pps - 2);
-              return (width >= 12 || clip.transition_to_next) && <CutTransition key={clip.id} clip={clip} disabled={!editable} left={next.start * pps} width={Math.max(14, width)}
-                adjacent={selected?.kind === "clip" && (selected.id === clip.id || selected.id === next.id)} />;
+              return (width >= 12 || clip.transition_to_next) && (
+                <CutTransition
+                  key={clip.id}
+                  clipId={clip.id}
+                  transitionType={clip.transition_to_next?.type ?? null}
+                  disabled={!editable}
+                  left={next.start * pps}
+                  width={Math.max(14, width)}
+                  adjacent={selected?.kind === "clip" && (selected.id === clip.id || selected.id === next.id)}
+                  open={openCut?.clipId === clip.id && !!openCutClip}
+                  onToggle={onToggleCut}
+                />
+              );
             })}
-            {moveTarget ? <span aria-hidden className="absolute inset-y-0 left-(--x) w-0.5 bg-primary" style={{ "--x": `${moveTarget.x}px` } as CSSProperties} /> : null}
+            {moveTarget ? <span aria-hidden className="absolute inset-y-0 w-0.5 bg-primary" style={{ left: `${moveTarget.x}px` }} /> : null}
           </Lane>
           <Lane label={t("edit_view_track_narration")} className="h-10">
-            {media.schedule.narrations.map((item) => {
+            {visibleNarrations.map((item) => {
               const startSec = item.start_us / 1e6;
               return (
                 <NarrationTrackItem
@@ -521,7 +823,7 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
             })}
           </Lane>
           <Lane label={t("edit_view_track_subtitles")} className="h-9">
-            {media.schedule.subtitles.map((item) => (
+            {visibleSubtitles.map((item) => (
               <SubtitleTrackItem
                 key={`s-${item.clip_id}-${item.sentence}`}
                 item={item}
@@ -532,10 +834,10 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
               />
             ))}
           </Lane>
-          {audioLanes.map((laneItems, lane) => (
+          {visibleAudioLanes.map((laneItems, lane) => (
           <Lane key={lane} label={t("edit_audio") + " " + (lane + 1)} className="h-11">
             {laneItems.map((item) => {
-              const active = gesture && gesture.id === item.id ? audioMoved(item, gesture.kind, gesture.dx / pps, duration) : null;
+              const active = gesture?.dragging && gesture.id === item.id ? audioMoved(item, gesture.kind, gesture.dx / pps, duration) : null;
               const start = active?.start ?? item.start;
               const audio = sounds.get(item.id);
               const sourceIn = active?.source_in ?? item.source_in;
@@ -564,18 +866,27 @@ export const EditTracks = memo(function EditTracks({ view, player }: {
         </div>
         </div>
       </div>
+      {openCut && openCutClip ? (
+        <CutTransitionPopover
+          clip={openCutClip}
+          anchor={openCut.anchor}
+          disabled={!editable}
+          onClose={onCloseCut}
+          onCommitTransition={onCommitTransition}
+        />
+      ) : null}
     </section>
   );
 });
 
-function Lane({ label, className, children }: {
-  label?: string; className: string; children: ReactNode;
+function Lane({ label, className, contentRef, children }: {
+  label?: string; className: string; contentRef?: RefObject<HTMLDivElement | null>; children: ReactNode;
 }) {
   return <div className={cn("relative -ml-24 border-b border-border max-md:-ml-12", className)}>
     <div className="sticky left-0 z-sticky flex h-full w-24 items-center border-r bg-card px-2 text-xs text-muted-foreground max-md:w-12 max-md:justify-center max-md:px-0.5">
       <span className="truncate" title={label}>{label}</span>
     </div>
-    <div className="absolute inset-y-0 right-0 left-24 max-md:left-12">{children}</div>
+    <div ref={contentRef} className="absolute inset-y-0 right-0 left-24 max-md:left-12">{children}</div>
   </div>;
 }
 
@@ -599,8 +910,10 @@ function useClipPress(activate: () => void, begin: (event: PointerEvent<HTMLElem
 
 const ClipBlock = memo(function ClipBlock({
   clip,
+  clipIndex,
   left,
   width,
+  moveDx,
   missing, thumbnail, image,
   pps,
   selected,
@@ -611,8 +924,10 @@ const ClipBlock = memo(function ClipBlock({
   handlers,
 }: {
   clip: EditClip;
+  clipIndex: number;
   left: number;
   width: number;
+  moveDx: number;
   missing: number; thumbnail?: string | null; image: boolean;
   pps: number;
   selected: boolean;
@@ -639,11 +954,12 @@ const ClipBlock = memo(function ClipBlock({
       aria-label={label}
       title={label}
       data-clip-id={clip.id}
+      data-clip-index={clipIndex}
       data-touch-trim={width >= TOUCH_TRIM_WIDTH || undefined}
       data-status={clip.status}
       {...handlers}
       className={cn(
-        "absolute top-(--trim-top) max-md:top-[42px] bottom-1 left-(--x) w-(--w) select-none overflow-hidden rounded-sm border text-left text-xs text-white",
+        "absolute top-(--trim-top) max-md:top-[42px] bottom-1 select-none overflow-hidden rounded-sm border text-left text-xs text-white",
         width === 0 && "z-sticky h-3 min-w-3",
         problem ? "border-dashed border-warn bg-muted" : "border-black/30 bg-unit-clip",
         selected && "ring-2 ring-primary",
@@ -651,18 +967,24 @@ const ClipBlock = memo(function ClipBlock({
         moving && "z-sticky opacity-80 shadow-overlay",
         "cursor-pointer",
       )}
-      style={{ "--x": `${left}px`, "--w": `${blockWidth(width)}px`, "--unit-hue": unitHue(clip.unit_id ?? clip.material_id ?? clip.id), "--trim-top": `${TRIM_TOP}px` } as CSSProperties}
+      style={{
+        left: `${left}px`,
+        width: `${blockWidth(width)}px`,
+        transform: moveDx ? `translate3d(${moveDx}px, 0, 0)` : undefined,
+        "--unit-hue": unitHue(clip.unit_id ?? clip.material_id ?? clip.id),
+        "--trim-top": `${TRIM_TOP}px`,
+      } as CSSProperties}
     >
       <TrackClipVideo clip={clip} thumbnail={thumbnail} image={image} />
       {missing > 0 && missing < clip.duration - clip.hold && !image && clip.trim ? (
         <span
           aria-hidden
-          className="pointer-events-none absolute inset-y-0 left-(--mx) w-(--mw) bg-warn/40"
-          style={{ "--mx": `${(clip.duration - clip.hold - missing) * pps}px`, "--mw": `${missing * pps}px` } as CSSProperties}
+          className="pointer-events-none absolute inset-y-0 bg-warn/40"
+          style={{ left: `${(clip.duration - clip.hold - missing) * pps}px`, width: `${missing * pps}px` }}
         />
       ) : null}
       {clip.hold > 0 ? (
-        <span aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-(--hw) border-l border-white/60 bg-white/15" style={{ "--hw": `${clip.hold * pps}px` } as CSSProperties} />
+        <span aria-hidden className="pointer-events-none absolute inset-y-0 right-0 border-l border-white/60 bg-white/15" style={{ width: `${clip.hold * pps}px` }} />
       ) : null}
       {selected && editable && width >= TOUCH_MOVE_WIDTH && <span aria-hidden className="edit-move"><GripVertical /></span>}
       {trimmable ? (
@@ -716,13 +1038,13 @@ const AudioBlock = memo(function AudioBlock({
       data-audio-id={item.id} data-lane={item.lane} data-status={item.status}
       {...handlers}
       className={cn(
-        "absolute inset-y-1 left-(--x) w-(--w) select-none overflow-hidden flex items-center rounded-sm border border-border bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 text-xs",
+        "absolute inset-y-1 select-none overflow-hidden flex items-center rounded-sm border border-border bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 text-xs",
         item.status === "missing" && "border-dashed border-warn bg-muted",
         selected && "ring-2 ring-primary",
         "focus-visible:z-sticky",
         "cursor-pointer",
       )}
-      style={{ "--x": `${left}px`, "--w": `${blockWidth(width)}px` } as CSSProperties}
+      style={{ left: `${left}px`, width: `${blockWidth(width)}px` }}
     >
       <TrackClipAudio url={url} sourceIn={sourceIn} width={width} duration={duration} fadeIn={fadeIn} fadeOut={fadeOut} />
       <span className="pointer-events-none relative mx-2 min-w-0 truncate rounded bg-card/85 px-1.5"><b>{t(`edit_role_${item.role}`)}</b> · {item.name || t("edit_clip_status_missing")}</span>
@@ -738,7 +1060,7 @@ const AudioBlock = memo(function AudioBlock({
 });
 
 const TRACK_ITEM_BASE_CLASS =
-  "absolute inset-y-1 left-(--x) w-(--w) cursor-pointer truncate rounded-xs border border-border px-1 text-left text-xs leading-4 focus-visible:z-sticky";
+  "absolute inset-y-1 cursor-pointer truncate rounded-xs border border-border px-1 text-left text-xs leading-4 focus-visible:z-sticky";
 
 const NarrationTrackItem = memo(function NarrationTrackItem({
   clipId,
@@ -767,7 +1089,7 @@ const NarrationTrackItem = memo(function NarrationTrackItem({
       aria-pressed={selected}
       onClick={() => onSelect(clipId)}
       className={cn(TRACK_ITEM_BASE_CLASS, selected && "ring-2 ring-primary", "bg-sky-500/20 text-sky-800 dark:text-sky-200")}
-      style={{ "--x": `${left}px`, "--w": `${Math.max(width - 1, 4)}px` } as CSSProperties}
+      style={{ left: `${left}px`, width: `${Math.max(width - 1, 4)}px` }}
     >
       <TrackClipAudio url={audioUrl} duration={duration} width={width} />
     </button>
@@ -800,7 +1122,7 @@ const SubtitleTrackItem = memo(function SubtitleTrackItem({
         selected && "ring-2 ring-primary",
         item.source_text ? "border-primary bg-primary/15" : "bg-violet-500/15 text-violet-900 dark:text-violet-200",
       )}
-      style={{ "--x": `${left}px`, "--w": `${Math.max(width - 1, 4)}px` } as CSSProperties}
+      style={{ left: `${left}px`, width: `${Math.max(width - 1, 4)}px` }}
     >
       {item.text}
     </button>

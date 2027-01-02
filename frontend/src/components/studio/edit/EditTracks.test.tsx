@@ -1,9 +1,11 @@
+import { Profiler } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { API } from "@/api";
 import { useProjectsStore } from "@/stores/projects-store";
 import * as episode from "../shots/episode-shots";
-import type { EditTimelineSummary } from "@/types/edit-timeline";
+import type { EditTimelinePreviewMedia, EditTimelineReadout, EditTimelineSummary } from "@/types/edit-timeline";
+import { parseStudioLocation } from "../studio-location";
 import { StudioContext, type StudioContextValue } from "../studio-context";
 import { EditInspector } from "./EditInspector";
 import { EditTracks } from "./EditTracks";
@@ -132,4 +134,318 @@ it("脚本未变时轨道缩略图跟随同路径的指纹更新", async () => {
   } finally {
     act(() => useProjectsStore.setState({ assetFingerprints: previous }));
   }
+});
+
+function buildLargeTimeline(clipCount = 250) {
+  const timeline = { id: "tl-large", name: "长片剪辑", episode: 1 };
+  const clips: EditTimelineReadout["clips"] = [];
+  const scheduleClips: EditTimelinePreviewMedia["schedule"]["clips"] = [];
+  const narrations: EditTimelinePreviewMedia["schedule"]["narrations"] = [];
+  const subtitles: EditTimelinePreviewMedia["schedule"]["subtitles"] = [];
+  let t = 0;
+  for (let i = 1; i <= clipCount; i++) {
+    const dur = 4;
+    const id = `c${i}`;
+    const unitId = `E1S${String(i).padStart(3, "0")}`;
+    clips.push({
+      id,
+      start: t,
+      duration: dur,
+      source_kind: "shot",
+      unit_id: unitId,
+      status: "ready",
+      video_version: 1,
+      source_duration: dur + 2,
+      trim: { source_in: 0, source_out: dur, basis_version: 1 },
+      source_volume: 1,
+      hold: 0,
+      carries_narration: true,
+      narration: { start: 0, end: dur - 0.2 },
+      reason: null,
+      transition_to_next: i % 5 === 0 ? { type: "dissolve", duration: 0.5 } : null,
+      subtitles: [
+        { index: 0, source: `旁白 ${i}A`, text: `旁白 ${i}A` },
+        { index: 1, source: `旁白 ${i}B`, text: `旁白 ${i}B` },
+      ],
+    });
+    scheduleClips.push({
+      clip_id: id,
+      unit_id: unitId,
+      video_path: `videos/${unitId}.mp4`,
+      video_version: 1,
+      content_version_id: `v1-${i}`,
+      is_image: false,
+      media_duration_us: (dur + 2) * 1e6,
+      missing_us: 0,
+      start_us: t * 1e6,
+      source_in_us: 0,
+      source_duration_us: dur * 1e6,
+      volume: 1,
+      hold_us: 0,
+      fade_in_us: 0,
+      fade_out_us: 0,
+      transition_to_next: i % 5 === 0 ? { type: "dissolve", duration_us: 500000 } : null,
+    });
+    narrations.push({
+      clip_id: id,
+      start_us: t * 1e6,
+      duration_us: (dur - 0.2) * 1e6,
+      audio_path: `nar/${unitId}.wav`,
+    });
+    subtitles.push(
+      { clip_id: id, sentence: 0, text: `旁白 ${i}A`, start_us: t * 1e6, duration_us: 1.5e6 },
+      { clip_id: id, sentence: 1, text: `旁白 ${i}B`, start_us: (t + 2) * 1e6, duration_us: 1.5e6 },
+    );
+    t += dur;
+  }
+  const audioClips: EditTimelineReadout["audio_clips"] = Array.from({ length: 20 }, (_, i) => {
+    const start = i * 50;
+    return {
+      id: `a${i + 1}`,
+      material_id: `mat-${i + 1}`,
+      content_version_id: `av-${i + 1}`,
+      role: i % 2 === 0 ? "music" : "sfx",
+      lane: i % 2,
+      status: "ready",
+      name: `BGM ${i + 1}`,
+      source_duration: 60,
+      start,
+      end: start + 20,
+      source_in: 0,
+      source_out: 20,
+      volume: 0.7,
+      fade_in: 0.5,
+      fade_out: 0.5,
+    };
+  });
+  const readout: EditTimelineReadout = {
+    timeline,
+    schema_version: 3,
+    revision: 1,
+    latest_revision: 1,
+    duration: t,
+    clips,
+    audio_clips: audioClips,
+    issues: [],
+  };
+  const media: EditTimelinePreviewMedia = {
+    timeline_id: timeline.id,
+    revision: 1,
+    narration: "with_narration",
+    schedule: {
+      duration_us: t * 1e6,
+      clips: scheduleClips,
+      narrations,
+      subtitles,
+      audio_clips: audioClips.map((a) => ({
+        clip_id: a.id,
+        material_id: a.material_id,
+        role: a.role,
+        start_us: a.start * 1e6,
+        duration_us: 20e6,
+        audio_path: `materials/${a.id}.mp3`,
+        source_in_us: 0,
+        volume: 0.7,
+        fade_in_us: 500000,
+        fade_out_us: 500000,
+      })),
+    },
+  };
+  return { timeline, readout, media };
+}
+
+function renderLargeTimeline({
+  onTracksRender,
+  onPlayerReady,
+}: {
+  onTracksRender?: () => void;
+  onPlayerReady?: (player: ReturnType<typeof usePreviewPlayer>) => void;
+} = {}) {
+  const fixture = buildLargeTimeline(250);
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1200);
+  vi.spyOn(HTMLElement.prototype, "offsetLeft", "get").mockReturnValue(96);
+  vi.spyOn(API, "listEditTimelines").mockResolvedValue({
+    timelines: [{ ...fixture.timeline, revision: 1, updated_at: "2026-12-25T00:00:00Z" } as EditTimelineSummary],
+  });
+  vi.spyOn(API, "getEditTimeline").mockResolvedValue(fixture.readout);
+  vi.spyOn(API, "getEditTimelinePreviewMedia").mockResolvedValue(fixture.media);
+
+  let currentLocation = parseStudioLocation("/app/studio/demo/episodes/1/edit", `?tl=${fixture.timeline.id}&clip=c1`)!;
+  let rerenderApp: () => void = () => {};
+  const go: StudioContextValue["go"] = (next) => {
+    currentLocation = next;
+    rerenderApp();
+  };
+
+  function Harness() {
+    const { view, exportRevision } = useEditSession();
+    const player = usePreviewPlayer(view?.media ?? null, () => null, [], () => null);
+    onPlayerReady?.(player);
+    if (!view) return null;
+    return (
+      <>
+        <span data-testid="export-rev">{exportRevision ?? "none"}</span>
+        <Profiler id="large-edit-tracks" onRender={() => { onTracksRender?.(); }}>
+          <EditTracks view={view} player={player} />
+        </Profiler>
+      </>
+    );
+  }
+
+  const ui = () => (
+    <StudioContext.Provider value={{ location: currentLocation, go } as StudioContextValue}>
+      <EditSessionProvider episode={1}>
+        <Harness />
+        <EditInspector />
+      </EditSessionProvider>
+    </StudioContext.Provider>
+  );
+  const rendered = render(ui());
+  rerenderApp = () => rendered.rerender(ui());
+  return { ...rendered, fixture };
+}
+
+it("250 片段时间线按横向视窗裁剪各轨 DOM，滚屏时按需挂载并始终固定选中片段", async () => {
+  renderLargeTimeline();
+  const scroller = await screen.findByTestId("edit-tracks");
+  await screen.findByRole("button", { name: /^片段 E1S001/ });
+
+  const initialClips = scroller.querySelectorAll("[data-clip-id]").length;
+  const initialCuts = scroller.querySelectorAll(".edit-cut").length;
+  expect(initialClips).toBeGreaterThan(10);
+  expect(initialClips).toBeLessThan(60);
+  expect(initialCuts).toBeLessThan(60);
+  // 未打开任何转场弹层时不预挂载 249 个 Popover 内容节点
+  expect(document.querySelectorAll('[data-slot="popover-content"]')).toHaveLength(0);
+  expect(scroller.querySelector('[data-clip-id="c200"]')).toBeNull();
+
+  // 横向滚动到中段（约 4000px / 12pps ≈ 333s，对应 c80..c95 附近）
+  scroller.scrollLeft = 4000;
+  fireEvent.scroll(scroller);
+
+  expect(scroller.querySelector('[data-clip-id="c85"]')).not.toBeNull();
+  // 当前选中片段 c1 仍固定保留在 DOM 中，保证键盘操作与焦点不丢失
+  expect(scroller.querySelector('[data-clip-id="c1"]')).not.toBeNull();
+  expect(scroller.querySelectorAll("[data-clip-id]").length).toBeLessThan(70);
+});
+
+it("共享单个转场弹层：点切点只打开一个 Popover，支持选择提交与再次点击关闭", async () => {
+  const editSpy = vi.spyOn(API, "editTimeline").mockResolvedValue({ revision: 2 } as never);
+  renderLargeTimeline();
+  const scroller = await screen.findByTestId("edit-tracks");
+  await screen.findByRole("button", { name: /^片段 E1S001/ });
+
+  const firstCut = scroller.querySelector<HTMLButtonElement>('[data-cut-clip-id="c1"]')!;
+  expect(firstCut).toBeTruthy();
+  expect(document.querySelectorAll('[data-slot="popover-content"]')).toHaveLength(0);
+
+  fireEvent.click(firstCut);
+  expect(document.querySelectorAll('[data-slot="popover-content"]')).toHaveLength(1);
+  expect(firstCut).toHaveAttribute("aria-expanded", "true");
+
+  // 再次点击同一切点按钮应关闭弹层
+  fireEvent.click(firstCut);
+  expect(document.querySelectorAll('[data-slot="popover-content"]')).toHaveLength(0);
+  expect(firstCut).toHaveAttribute("aria-expanded", "false");
+
+  // 重新打开并选择“叠化”提交转场操作
+  fireEvent.click(firstCut);
+  fireEvent.click(screen.getByRole("button", { name: "叠化" }));
+  expect(document.querySelectorAll('[data-slot="popover-content"]')).toHaveLength(0);
+  expect(editSpy).toHaveBeenCalledWith(
+    "demo",
+    "tl-large",
+    expect.objectContaining({
+      operations: [{ op: "set_transition", clip: "c1", transition: { type: "dissolve", duration: 0.5 } }],
+    }),
+  );
+});
+
+it("250 片段修剪拖动在稳态 pointermove 期间零 React 重渲染，松手提交精确裁切且 Esc 干净复位", async () => {
+  let tracksCommits = 0;
+  const editSpy = vi.spyOn(API, "editTimeline").mockResolvedValue({ revision: 2 } as never);
+  renderLargeTimeline({ onTracksRender: () => { tracksCommits++; } });
+  const scroller = await screen.findByTestId("edit-tracks");
+  const c1 = await screen.findByRole("button", { name: /^片段 E1S001/ });
+  const c2 = scroller.querySelector<HTMLElement>('[data-clip-id="c2"]')!;
+  const canvas = c1.closest<HTMLElement>("[style*='--tracks-w']")!;
+  c1.setPointerCapture = vi.fn();
+
+  const initialTracksW = canvas.style.getPropertyValue("--tracks-w");
+  const initialC1Width = c1.style.width;
+  const outHandle = c1.querySelector<HTMLElement>('[data-handle="out"]')!;
+
+  // 1) 按下并跨越 4px 阈值进入试排
+  expect(screen.getByTestId("export-rev")).toHaveTextContent("1");
+  fireEvent.pointerDown(outHandle, { pointerId: 10, button: 0, clientX: 100 });
+  fireEvent.pointerMove(c1, { pointerId: 10, clientX: 106 });
+  expect(screen.getByTestId("export-rev")).toHaveTextContent("none");
+  expect(scroller.querySelectorAll(".edit-cut")).toHaveLength(0);
+  expect(c2.style.transform).toContain("translate3d(");
+
+  // 2) 后续连续 8 次稳态 pointermove：零 EditTracks React 重渲染，且 --tracks-w 不抖动
+  tracksCommits = 0;
+  for (let step = 1; step <= 8; step++) {
+    fireEvent.pointerMove(c1, { pointerId: 10, clientX: 106 + step * 2 });
+  }
+  expect(tracksCommits).toBe(0);
+  expect(canvas.style.getPropertyValue("--tracks-w")).toBe(initialTracksW);
+  expect(c1.style.width).not.toBe(initialC1Width);
+
+  // 3) Esc 取消：恢复 c1 宽度与 c2 transform，且不提交
+  fireEvent.keyDown(scroller, { key: "Escape" });
+  expect(screen.getByTestId("export-rev")).toHaveTextContent("1");
+  expect(c1.style.width).toBe(initialC1Width);
+  expect(c2.style.transform).toBe("");
+  expect(editSpy).not.toHaveBeenCalled();
+
+  // 4) 真正修剪并松手：按最新 dx 提交 set_trim
+  fireEvent.pointerDown(outHandle, { pointerId: 11, button: 0, clientX: 100 });
+  fireEvent.pointerMove(c1, { pointerId: 11, clientX: 112 }); // +12px @ 12pps = +1s
+  fireEvent.pointerUp(c1, { pointerId: 11, clientX: 112 });
+  expect(editSpy).toHaveBeenCalledWith(
+    "demo",
+    "tl-large",
+    expect.objectContaining({
+      operations: [{ op: "set_trim", clip: "c1", trim: { source_in: 0, source_out: 5 } }],
+    }),
+  );
+});
+
+it("250 片段时间线点击切换选中片段不会触发额外手势重渲染或挂载转场弹层", async () => {
+  let tracksCommits = 0;
+  renderLargeTimeline({ onTracksRender: () => { tracksCommits++; } });
+  const scroller = await screen.findByTestId("edit-tracks");
+  await screen.findByRole("button", { name: /^片段 E1S001/ });
+
+  const c2 = scroller.querySelector<HTMLButtonElement>('[data-clip-id="c2"]')!;
+  c2.setPointerCapture = vi.fn();
+  tracksCommits = 0;
+
+  fireEvent.pointerDown(c2, { pointerId: 20, button: 0, clientX: 80 });
+  fireEvent.pointerUp(c2, { pointerId: 20, clientX: 80 });
+
+  expect(c2).toHaveAttribute("aria-pressed", "true");
+  // pointerDown/pointerUp 不再为未拖动点击触发额外 gesture state 重渲染，仅 1 次选中提交
+  expect(tracksCommits).toBe(1);
+  expect(document.querySelectorAll('[data-slot="popover-content"]')).toHaveLength(0);
+  expect(scroller.querySelectorAll(".edit-cut").length).toBeLessThan(60);
+});
+
+it("缩放时保持播放头在视口内同一水平位置并同步更新可见窗口", async () => {
+  let playerRef: ReturnType<typeof usePreviewPlayer> | null = null;
+  renderLargeTimeline({ onPlayerReady: (player) => { playerRef = player; } });
+  const scroller = await screen.findByTestId("edit-tracks");
+  await screen.findByRole("button", { name: /^片段 E1S001/ });
+
+  // 将播放头定位到 t = 100s（12pps 下位于 1200px），滚到 scrollLeft = 1000（播放头距左 200px）
+  act(() => { playerRef!.seek(100); });
+  scroller.scrollLeft = 1000;
+  fireEvent.scroll(scroller);
+
+  // 从 zoom=0 (12pps) 放大到 zoom=1 (24pps)：scrollLeft 应增加 100 * (24 - 12) = 1200 -> 2200
+  fireEvent.click(screen.getByRole("button", { name: "放大" }));
+  expect(scroller.scrollLeft).toBe(2200);
+  // 100s 处片段 c26 应在缩放后的视窗中立即挂载
+  expect(scroller.querySelector('[data-clip-id="c26"]')).not.toBeNull();
 });
