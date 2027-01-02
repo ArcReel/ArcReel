@@ -60,7 +60,7 @@ def required_jobs(domains: dict[str, str]) -> set[str]:
     display_names = {
         "backend-tests": [f"Backend tests ({suite})" for suite in SUITES],
         "frontend-tests": ["frontend-tests (1/2)", "frontend-tests (2/2)"],
-        "e2e-live": ["e2e-live (1/2)", "e2e-live (2/2)"],
+        "e2e-live": ["e2e-live (1/4)", "e2e-live (2/4)", "e2e-live (3/4)", "e2e-live (4/4)"],
         "postgres-compat": ["postgres-compat (16, lib)", "postgres-compat (16, application)"],
     }
     names = {"ci-required"}
@@ -91,7 +91,7 @@ def successful_attempt(jobs: list[dict[str, Any]], domains: dict[str, str]) -> b
     if "frontend" not in enabled:
         allowed_skips.add("frontend-tests (${{ matrix.shard }}/2)")
     if not enabled & {"backend", "frontend"}:
-        allowed_skips.add("e2e-live (${{ matrix.shard }}/2)")
+        allowed_skips.add("e2e-live (${{ matrix.shard }}/4)")
     for name in by_name.keys() - expected:
         conclusion = by_name[name]["conclusion"]
         if conclusion != "success" and (conclusion != "skipped" or name not in allowed_skips):
