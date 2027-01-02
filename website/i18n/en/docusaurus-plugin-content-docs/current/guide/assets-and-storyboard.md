@@ -76,6 +76,10 @@ In an episode's **Storyboard** stage, the bottom **Filmstrip** lists shots in sc
 
 ### Single-shot storyboards and video {#single-shot-generation}
 
+In the script or the **Image prompt** field, type `@` and select an asset to insert `@[name]` and add the asset to the shot’s references. Deleting the mention keeps the reference. Click **×** on the reference to remove it. Any remaining mention turns amber, as does a mention you type or paste for an asset that isn’t attached. Click **Add to references** or **Add back to references** to attach it, or **Convert to plain text** to keep just the name. Red means the project has no matching asset. Check the spelling.
+
+In the Inspector, click **View final prompt** to compare the text and numbered thumbnails the model will receive. If you have unsaved edits, click **Save and view final prompt**. Product sheets and originals come first, followed by characters, scenes, props, saved supplementary images, the continuity image, and temporary materials. Duplicate images count once. Missing images and text-only products take no numbered slots.
+
 1. Select a shot and check prompts, references, duration, and model in the **Inspector**. Under **References**, click **Add → Assets** to search for and select one or more assets. Shots follow project defaults unless you override the model per shot. Save changes before generating.
 2. Click **Generate storyboard image**, click **Pick storyboard** to reuse an existing image, or drag an image into the frame. For temporary framing guides, go to **References → Add → Materials** and select one or more images. The list clears when you switch shots.
 3. Once approved, click **Generate video**. When the selected video model supports end frames, use **Pick end frame** to set the ending image. Requests with an end frame are rejected if the model does not support them. When the model supports draft videos, the inspector shows a **Draft / Final** output switch (defaulting to **Final** and remembering your last choice) so you can preview motion at lower cost before rendering HD.
