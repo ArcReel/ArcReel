@@ -125,8 +125,8 @@ it("counts narration as speech even without a dialogue row", async () => {
 
 it("rebases the edited prompt on the remote revision and retries only the local change", async () => {
   useShotDrafts.getState().put(shotDraftKey(target), {
-    base: 3, original, patch: { image_prompt: "我的画面" }, notice: "conflict",
-    conflict: { revision: 7, current: { ...original, novel_text: "新版正文" } },
+    base: 3, original, patch: { image_prompt: "我的画面" },
+    sync: { status: "conflict", notice: "conflict", revision: 7, current: { ...original, novel_text: "新版正文" } },
   });
   const edit = vi.spyOn(episodesApi, "editScriptBatch").mockResolvedValue({
     success: true, revision: 8, before_revision: 7, affected_ids: [target.id], script: read.file!, episode: 1, problems: [],

@@ -5,7 +5,7 @@ import { ScriptEditCommandError } from "@/api/errors";
 import { useProjectsStore } from "@/stores/projects-store";
 import { createDeferred } from "@/test/deferred";
 import { makeWorkspaceResponse } from "@/test/factories";
-import { adoptLatest, editShotDraft, isShotDraftPending, reloadShotDraft, saveShotDraft, shotDraftKey, useShotDrafts, type ShotTarget } from "./shot-draft";
+import { adoptLatest, editShotDraft, isShotDraftPending, reloadShotDraft, saveShotDraft, settleWrittenDraft, shotDraftKey, splitShotDraft, useShotDrafts, type ShotTarget } from "./shot-draft";
 
 const target: ShotTarget = { project: "demo", episode: 1, file: "episode_1.json", kind: "segments", id: "E1S02" };
 const original = { segment_id: "E1S02", novel_text: "旧文", note: "旧备注", duration_seconds: 4 };
@@ -64,6 +64,29 @@ describe("单镜草稿保存", () => {
     expect(edit).toHaveBeenCalledTimes(1);
   });
 
+  it("拆镜读回前锁定全文，读到回执修订后保留新差异并允许再次保存", async () => {
+    const shot = { ...target, kind: "video_units", id: "E1U4" } as const;
+    const row = { unit_id: shot.id, text: "开门。转身。" };
+    const key = shotDraftKey(shot);
+    const draft = () => useShotDrafts.getState().drafts[key];
+    const edit = vi.spyOn(episodesApi, "editScriptBatch").mockResolvedValue({
+      success: true, revision: 5, before_revision: 3, affected_ids: [shot.id], script: shot.file, episode: 1, problems: [],
+    });
+    vi.mocked(API.getWorkspace).mockRejectedValueOnce(new Error("503"));
+    await expect(splitShotDraft(shot, row, 3)).resolves.toBe(false);
+    editShotDraft(shot, row, 3, { text: "改写全文" });
+    expect(draft().patch).toEqual({});
+    useShotDrafts.getState().put(key, { ...draft(), patch: { text: "敲门。" } });
+    settleWrittenDraft(shot, 4);
+    expect(isShotDraftPending(draft())).toBe(true);
+    settleWrittenDraft(shot, 5);
+    expect(isShotDraftPending(draft())).toBe(false);
+    await expect(saveShotDraft(shot)).resolves.toBe(true);
+    expect(edit.mock.calls[1][1]).toMatchObject({
+      expected_revision: 5, operations: [{ op: "update", id: shot.id, fields: { text: "敲门。" } }],
+    });
+  });
+
   it("修订冲突时不换修订重提；采用最新版只提交自己与现状不同的字段，改回的字段不覆盖别人", async () => {
     editShotDraft(target, original, 3, { note: "临时" });
     editShotDraft(target, original, 3, { note: "旧备注" });
@@ -113,6 +136,6 @@ describe("单镜草稿保存", () => {
     expect(edit).toHaveBeenCalledTimes(1);
     const draft = useShotDrafts.getState().drafts[shotDraftKey(target)];
     expect(draft?.patch).toEqual({ novel_text: "新文" });
-    expect(draft?.conflict).toEqual({ revision: 5, current: { ...original, novel_text: "别人改的" } });
+    expect(draft?.sync).toMatchObject({ status: "conflict", revision: 5, current: { ...original, novel_text: "别人改的" } });
   });
 });

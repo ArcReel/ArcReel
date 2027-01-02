@@ -207,13 +207,11 @@ export function useShotDraftGuard(read: EpisodeScriptRead, inlineId?: string) {
     },
     [location, inlineId],
   );
-  // 回执只确认写入。刷新失败时保留挂起的导航，手动重读或后台读到新修订后再检查有无后续输入。
   useLeaveGuard({ scope: inlineId ? "edit-prompt" : undefined, dirty: isDirty(draft), saving: isShotDraftPending(draft), save, discard, allowNavigation });
-  // 写入后刷新失败的草稿：别处刷新读到写入后的修订时撤掉。
   const revision = read.revision;
   useEffect(() => {
     if (target) settleWrittenDraft(target, revision);
-  }, [target, revision, draft?.written]);
+  }, [target, revision, draft?.sync.status]);
 }
 
 function ShotPreview({ read, videoRef, onStep }: { onStep: (delta: number) => void; read: EpisodeScriptRead; videoRef: React.RefObject<HTMLVideoElement | null> }) {

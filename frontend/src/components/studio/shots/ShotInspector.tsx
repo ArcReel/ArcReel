@@ -255,7 +255,9 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
   const visible = read.shots.filter((item) => matchesShot(item, view));
   const outside = !inlineId && isFiltered(view) && !matchesShot(shot, view);
   const readOnly = outside || read.revision === null;
+  const sync = draft?.sync;
   const pending = isShotDraftPending(draft);
+  const splitting = isShotDraftPending(draft, "split");
   const videoReady = checkVideo && !caps.videoModelUnresolved && !caps.loading && (reference || (!!shot.image && shot.status?.storyboard_status !== "stale"));
   const dirty = isDirty(draft);
   const storyboardDirty = Boolean(draft && Object.keys(draft.patch).some((key) => storyboardImageFields.has(key)));
@@ -296,7 +298,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
       label={t("reference_editor_view_script")}
       dirty={dirty}
       saving={pending}
-      disabled={readOnly || draft?.saving === "split"}
+      disabled={readOnly || splitting}
       beforePreview={() => saveShotDraft(target)}
     />
   );
@@ -336,20 +338,20 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
           <ShotGridSplit key={`${target.project}:${target.episode}`} shot={shot} shots={read.shots} disabled={readOnly || pending}
             stageVisible={!view.grid && !shot.image && shotPreviewMode(view.preview, shot) === "image" && !hasShotTaskOverlay(shot)} />
         )}
-        {draft?.notice && (
+        {sync && "notice" in sync && sync.notice && (
           <div role="alert" className="space-y-2 rounded-xl bg-warn/10 p-3 text-sm wrap-anywhere">
-            <p>{draft.notice}</p>
-            {draft.written !== undefined && (
+            <p>{sync.notice}</p>
+            {sync.status === "awaiting_readback" && (
               <Button size="sm" variant="outline" onClick={() => void reloadShotDraft(target)}>{t("common:refresh")}</Button>
             )}
-            {draft.conflict && (
+            {sync.status === "conflict" && (
               <>
-                <p className="font-medium">{t("script_current", { number: draft.conflict.revision })}</p>
-                <ShotSummary kind={read.kind} shot={draft.conflict.current ?? undefined} />
-                {draft.conflict.current && (
+                <p className="font-medium">{t("script_current", { number: sync.revision })}</p>
+                <ShotSummary kind={read.kind} shot={sync.current ?? undefined} />
+                {sync.current && (
                   <>
-                    {!reference && <p>{t("shots_image_model")} · {draft.conflict.current.image_model || t("shots_model_inherit")}</p>}
-                    <p>{t("shots_video_model")} · {draft.conflict.current.video_model || t("shots_model_inherit")}</p>
+                    {!reference && <p>{t("shots_image_model")} · {sync.current.image_model || t("shots_model_inherit")}</p>}
+                    <p>{t("shots_video_model")} · {sync.current.video_model || t("shots_model_inherit")}</p>
                     <Button size="sm" variant="outline" disabled={readOnly} onClick={() => adoptLatest(target)}>{t("script_adopt")}</Button>
                   </>
                 )}
@@ -405,7 +407,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
             <VideoCard key={shotDraftKey(target)} {...modelMeta} kind={read.kind} file={target.file} shot={shot} value={value} patch={patch}
               disabled={readOnly || pending} dirty={dirty} videoReady={videoReady} caps={caps}
               reference snap={(duration_seconds) => patch({ duration_seconds })}>
-              <fieldset disabled={readOnly || draft?.saving === "split"} className="min-w-0">
+              <fieldset disabled={readOnly || splitting} className="min-w-0">
                 {referenceEditor}
               </fieldset>
             </VideoCard>
