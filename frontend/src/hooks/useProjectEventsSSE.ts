@@ -110,6 +110,8 @@ function mergePendingScope(
   };
 }
 
+const BURST_COALESCE_MS = 300;
+
 interface PendingHiddenSync {
   notifications: Array<() => void>;
   workspace: boolean;
@@ -151,6 +153,25 @@ export function useProjectEventsSSE(
   const clearWorkspaceNotifications = useAppStore((s) => s.clearWorkspaceNotifications);
   const lastFingerprintRef = useRef<string | null>(null);
   const hiddenSyncRef = useRef<PendingHiddenSync | null>(null);
+  const taskRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingTaskRefreshRef = useRef(false);
+  const workspaceRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingWorkspaceScopeRef = useRef<ProjectRefreshScope | null>(null);
+  const pendingWorkspaceDeliveriesRef = useRef<Array<() => void>>([]);
+
+  const clearCoalescedTimers = useCallback(() => {
+    if (taskRefreshTimerRef.current !== null) {
+      clearTimeout(taskRefreshTimerRef.current);
+      taskRefreshTimerRef.current = null;
+    }
+    pendingTaskRefreshRef.current = false;
+    if (workspaceRefreshTimerRef.current !== null) {
+      clearTimeout(workspaceRefreshTimerRef.current);
+      workspaceRefreshTimerRef.current = null;
+    }
+    pendingWorkspaceScopeRef.current = null;
+    pendingWorkspaceDeliveriesRef.current = [];
+  }, []);
 
   const refreshProject = useCallback(
     async (scope: ProjectRefreshScope): Promise<RefreshProjectResult> => {
@@ -187,12 +208,14 @@ export function useProjectEventsSSE(
   useEffect(() => {
     lastFingerprintRef.current = null;
     hiddenSyncRef.current = emptyHiddenSync();
+    clearCoalescedTimers();
     clearWorkspaceNotifications();
     return () => {
+      clearCoalescedTimers();
       hiddenSyncRef.current = emptyHiddenSync();
       clearWorkspaceNotifications();
     };
-  }, [clearWorkspaceNotifications, projectName]);
+  }, [clearCoalescedTimers, clearWorkspaceNotifications, projectName]);
 
   useEffect(() => {
     if (!projectName || typeof document === "undefined") return;
@@ -230,14 +253,98 @@ export function useProjectEventsSSE(
   useEffect(() => {
     if (!projectName) return;
     let disposed = false;
+    const scheduleTaskRefresh = () => {
+      if (taskRefreshTimerRef.current !== null) {
+        pendingTaskRefreshRef.current = true;
+        return;
+      }
+      void useTasksStore.getState().refreshTasks();
+      const armCooldown = () => {
+        taskRefreshTimerRef.current = setTimeout(() => {
+          taskRefreshTimerRef.current = null;
+          if (disposed || !pendingTaskRefreshRef.current) return;
+          pendingTaskRefreshRef.current = false;
+          if (isDocumentHidden()) {
+            const pending = hiddenSyncRef.current ??= emptyHiddenSync();
+            pending.tasks = true;
+            return;
+          }
+          void useTasksStore.getState().refreshTasks();
+          armCooldown();
+        }, BURST_COALESCE_MS);
+      };
+      armCooldown();
+    };
+
+    const runWorkspaceAndNotify = (scope: ProjectRefreshScope, deliveries: Array<() => void>) => {
+      void refreshProject(scope).then((result) => {
+        if (disposed || result !== "success") return;
+        deliveries.forEach((deliver) => deliver());
+      });
+    };
+
+    const scheduleWorkspaceRefresh = (
+      scope: ProjectRefreshScope,
+      delivery: (() => void) | null,
+      immediate: boolean,
+    ) => {
+      if (!immediate && workspaceRefreshTimerRef.current !== null) {
+        pendingWorkspaceScopeRef.current = mergePendingScope(pendingWorkspaceScopeRef.current, scope);
+        if (delivery) pendingWorkspaceDeliveriesRef.current.push(delivery);
+        return;
+      }
+      if (immediate && workspaceRefreshTimerRef.current !== null) {
+        clearTimeout(workspaceRefreshTimerRef.current);
+        workspaceRefreshTimerRef.current = null;
+        if (pendingWorkspaceScopeRef.current) {
+          scope = mergePendingScope(pendingWorkspaceScopeRef.current, scope);
+          pendingWorkspaceScopeRef.current = null;
+        }
+        const mergedDeliveries = pendingWorkspaceDeliveriesRef.current.splice(0);
+        if (delivery) mergedDeliveries.push(delivery);
+        runWorkspaceAndNotify(scope, mergedDeliveries);
+        return;
+      }
+      runWorkspaceAndNotify(scope, delivery ? [delivery] : []);
+      const armCooldown = () => {
+        workspaceRefreshTimerRef.current = setTimeout(() => {
+          workspaceRefreshTimerRef.current = null;
+          if (disposed || !pendingWorkspaceScopeRef.current) return;
+          const nextScope = pendingWorkspaceScopeRef.current;
+          const nextDeliveries = pendingWorkspaceDeliveriesRef.current.splice(0);
+          pendingWorkspaceScopeRef.current = null;
+          if (isDocumentHidden()) {
+            const pending = hiddenSyncRef.current ??= emptyHiddenSync();
+            pending.workspace = true;
+            pending.scope = mergePendingScope(pending.scope, nextScope);
+            pending.notifications.push(...nextDeliveries);
+            return;
+          }
+          runWorkspaceAndNotify(nextScope, nextDeliveries);
+          armCooldown();
+        }, BURST_COALESCE_MS);
+      };
+      armCooldown();
+    };
+
     const source = API.openProjectEventStream({
       projectName,
       activeEpisode: () => {
         const active = useProjectsStore.getState().activeEpisodeScript;
         return active.projectName === projectName ? active.episode : null;
       },
+      onResumed(payload) {
+        if (disposed) return;
+        lastFingerprintRef.current = payload.fingerprint;
+        if (!isDocumentHidden() && hiddenSyncRef.current?.workspace && hiddenSyncRef.current.scope) {
+          void refreshProject(hiddenSyncRef.current.scope);
+        }
+      },
       onSnapshot(payload) {
         if (disposed) return;
+        const queuedScope = pendingWorkspaceScopeRef.current;
+        const queuedDeliveries = pendingWorkspaceDeliveriesRef.current.splice(0);
+        clearCoalescedTimers();
         useProjectsStore.getState().receiveScriptBaseline(projectName, payload.episode_script);
         const previousFingerprint = lastFingerprintRef.current;
         lastFingerprintRef.current = payload.fingerprint;
@@ -247,6 +354,11 @@ export function useProjectEventsSSE(
         if (isDocumentHidden()) {
           const pending = hiddenSyncRef.current ??= emptyHiddenSync();
           pending.snapshotReady = true;
+          if (queuedScope) {
+            pending.workspace = true;
+            pending.scope = mergePendingScope(pending.scope, queuedScope);
+            pending.notifications.push(...queuedDeliveries);
+          }
           if (fingerprintChanged) {
             useItemLocationsStore.getState().invalidateEpisodes(projectName);
             pending.workspace = true;
@@ -264,9 +376,12 @@ export function useProjectEventsSSE(
 
         useItemLocationsStore.getState().notifySnapshotReady(projectName, fingerprintChanged);
         if (fingerprintChanged) {
-          void refreshProject({ projectWide: true, assets: true });
-        } else if (hiddenSyncRef.current?.scope) {
-          void refreshProject(hiddenSyncRef.current.scope);
+          runWorkspaceAndNotify({ projectWide: true, assets: true }, queuedDeliveries);
+        } else if (hiddenSyncRef.current?.scope || queuedScope) {
+          const combined = hiddenSyncRef.current?.scope && queuedScope
+            ? mergePendingScope(hiddenSyncRef.current.scope, queuedScope)
+            : (hiddenSyncRef.current?.scope ?? queuedScope)!;
+          runWorkspaceAndNotify(combined, queuedDeliveries);
         }
         if (reconnected) {
           void useTasksStore.getState().refreshTasks();
@@ -369,14 +484,12 @@ export function useProjectEventsSSE(
         }
 
         if (taskChanges.length > 0) {
-          void useTasksStore.getState().refreshTasks();
+          scheduleTaskRefresh();
         }
 
         if (refreshScope) {
-          void refreshProject(refreshScope).then((result) => {
-            if (!notifyChanges || result !== "success") return;
-            deliverNotifications();
-          });
+          const hasGridReady = entityChanges.some((c) => c.action === "grid_ready");
+          scheduleWorkspaceRefresh(refreshScope, notifyChanges ? deliverNotifications : null, hasGridReady);
         }
 
         if (hasGridEvent) {
@@ -397,9 +510,11 @@ export function useProjectEventsSSE(
     return () => {
       if (disposed) return;
       disposed = true;
+      clearCoalescedTimers();
       source.close();
     };
   }, [
+    clearCoalescedTimers,
     markChanges,
     onTerminal,
     invalidateEntities,

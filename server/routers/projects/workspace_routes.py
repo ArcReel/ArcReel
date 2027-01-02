@@ -6,8 +6,7 @@ from collections.abc import Callable
 from time import perf_counter
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +29,7 @@ from lib.project.project_manager import get_project_manager
 from lib.project.project_migration_report import visible_migration_report
 from lib.project.project_summary import ProjectSummary, ProjectSummaryRequestError, ProjectSummaryService
 from server.http.auth import CurrentUser
+from server.http.conditional_json import json_etag_response
 from server.http.dependencies import ProjectReads, require_project_migration_ok
 from server.http.i18n import Translator
 from server.routers._validators import split_video_backend_query
@@ -186,6 +186,7 @@ async def get_pending_items(name: str, current_user: CurrentUser) -> dict[str, l
 @router.get("/projects/{name}/workspace", response_model=WorkspaceResponse)
 async def get_workspace(
     name: str,
+    request: Request,
     _t: Translator,
     summaries: ProjectSummaryServiceDep,
     current_user: CurrentUser,
@@ -259,7 +260,7 @@ async def get_workspace(
         payload = {"project": project, "summary": summary, "asset_fingerprints": fingerprints}
         if report is not None:
             payload["migration_report"] = report.public_payload()
-        response = JSONResponse(payload)
+        response = json_etag_response(request, payload)
         logger.info(
             "workspace %s summary=%.4fs fingerprints=%.4fs serialization=%.4fs",
             name,

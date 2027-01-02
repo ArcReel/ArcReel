@@ -70,6 +70,13 @@ export interface ProjectEventSnapshotPayload {
   generated_at: string;
 }
 
+export interface ProjectEventResumedPayload {
+  project_name: string;
+  fingerprint: string;
+  replayed: number;
+  generated_at: string;
+}
+
 export interface ProjectDeletedPayload {
   project_name: string;
 }

@@ -815,6 +815,34 @@ describe("API", () => {
       handle.close();
     });
 
+    it("openProjectEventStream forwards Last-Event-ID on reconnect and dispatches resumed event", async () => {
+      vi.useFakeTimers();
+      const fake = stubSseFetch();
+      const onSnapshot = vi.fn();
+      const onResumed = vi.fn();
+      const handle = API.openProjectEventStream({ projectName: "demo", onSnapshot, onResumed });
+      await flushStream();
+      fake.latest.write('id: epoch1:7\nevent: snapshot\ndata: {"project_name":"demo","fingerprint":"f1","generated_at":"2026-03-01T00:00:00Z"}\n\n');
+      fake.latest.end();
+      await flushStream();
+
+      await vi.advanceTimersByTimeAsync(1250);
+      await flushStream();
+      expect(fake.connections).toHaveLength(2);
+      expect(fake.latest.headers.get("Last-Event-ID")).toBe("epoch1:7");
+      fake.latest.write('id: epoch1:7\nevent: resumed\ndata: {"project_name":"demo","fingerprint":"f1","replayed":0,"generated_at":"2026-03-01T00:00:01Z"}\n\n');
+      await flushStream();
+
+      expect(onSnapshot).toHaveBeenCalledTimes(1);
+      expect(onResumed).toHaveBeenCalledWith({
+        project_name: "demo",
+        fingerprint: "f1",
+        replayed: 0,
+        generated_at: "2026-03-01T00:00:01Z",
+      });
+      handle.close();
+    });
+
     it("openAssistantEntriesStream resumes with Last-Event-ID after a drop and stops permanently on 401", async () => {
       vi.useFakeTimers();
       setToken("jwt-1");

@@ -26,17 +26,6 @@ vi.mock("@/components/studio/StudioWorkbench", async () => {
   };
 });
 
-function episodeProjection(ws: ReturnType<typeof makeWorkspaceResponse>, episode: number) {
-  return {
-    ...ws,
-    project: {
-      ...ws.project,
-      episodes: ws.project.episodes.map(({ script_status: _status, ...row }) => row),
-    },
-    summary: { ...ws.summary, episodes_summary: null, episodes: ws.summary.episodes.filter((row) => row.episode === episode) },
-  };
-}
-
 function renderAt(path: string) {
   const { hook, searchHook } = memoryLocation({ path });
   return render(
@@ -94,7 +83,7 @@ describe("AppRoutes", () => {
     expect(screen.queryByText("加载中…")).not.toBeInTheDocument();
   });
 
-  it("直达单集页时并行拉取 workspace 与当前集剧本，快速切集丢弃过期响应", async () => {
+  it("直达单集页时仅发一次全量 workspace 并行推测拉取当前集剧本，快速切集丢弃过期响应", async () => {
     const ws = makeWorkspaceResponse({
       title: "Demo",
       content_mode: "narration",
@@ -107,12 +96,8 @@ describe("AppRoutes", () => {
       scenes: {},
       props: {},
     });
-    const workspace = createDeferred<typeof ws>();
     const broad = createDeferred<typeof ws>();
-    vi.spyOn(API, "getWorkspace").mockImplementation((_name, options) => {
-      if (options?.episodes?.[0] === 2) return Promise.resolve(episodeProjection(ws, 2));
-      return options?.episodes ? workspace.promise : broad.promise;
-    });
+    const getWorkspaceSpy = vi.spyOn(API, "getWorkspace").mockImplementation(() => broad.promise);
     const ep1Deferred = createDeferred<Awaited<ReturnType<typeof API.getScript>>>();
     const ep2Deferred = createDeferred<Awaited<ReturnType<typeof API.getScript>>>();
     let ep1Signal: AbortSignal | undefined;
@@ -132,19 +117,17 @@ describe("AppRoutes", () => {
     );
 
     await waitFor(() => {
-      expect(API.getWorkspace).toHaveBeenCalledWith("demo", { episodes: [1], signal: expect.any(AbortSignal) });
+      expect(getWorkspaceSpy).toHaveBeenCalledTimes(1);
+      expect(getWorkspaceSpy).toHaveBeenCalledWith("demo", { signal: expect.any(AbortSignal) });
       expect(getScriptSpy).toHaveBeenCalledWith("demo", "episode_1.json", { speculative: true, onVersion: expect.any(Function), signal: expect.any(AbortSignal) });
     });
 
-    await act(async () => workspace.resolve(episodeProjection(ws, 1)));
-    expect(useProjectsStore.getState().currentProjectData?.status).toBeUndefined();
+    await act(async () => broad.resolve(ws));
     expect(useProjectsStore.getState().currentProjectData?.episodes[0].script_status).toBe("generated");
     act(() => navigate("/app/studio/demo/episodes/2"));
     await waitFor(() => {
       expect(getScriptSpy).toHaveBeenCalledWith("demo", "episode_2.json", { signal: expect.any(AbortSignal) });
     });
-    expect(useProjectsStore.getState().currentProjectData?.status).toBeUndefined();
-    expect(useProjectsStore.getState().currentProjectData?.episodes[0].script_status).toBe("generated");
     expect(useProjectsStore.getState().currentProjectData?.episodes[1].script_status).toBe("generated");
     expect(ep1Signal?.aborted).toBe(true);
 
@@ -156,14 +139,14 @@ describe("AppRoutes", () => {
       expect(Object.keys(useProjectsStore.getState().currentScripts)).toEqual(["episode_2.json"]);
       expect(useProjectsStore.getState().activeEpisodeScript.episode).toBe(2);
     });
-    await act(async () => broad.resolve(ws));
+    expect(getWorkspaceSpy).toHaveBeenCalledTimes(1);
     expect(getScriptSpy).toHaveBeenCalledTimes(2);
     await act(async () => ep1Deferred.resolve({ script: { episode: 1, segments: [] }, revision: 1 } as never));
     expect(Object.keys(useProjectsStore.getState().currentScripts)).toEqual(["episode_2.json"]);
     expect(useProjectsStore.getState().activeEpisodeScript.episode).toBe(2);
   });
 
-  it.each([true, false])("切到未生成剧本分集后更新状态并清空旧脚本（先切集：%s）", async (switchFirst) => {
+  it("切到未生成剧本分集后更新状态并清空旧脚本且不重发重复 workspace", async () => {
     const ws = makeWorkspaceResponse({
       title: "Demo",
       content_mode: "narration",
@@ -176,14 +159,11 @@ describe("AppRoutes", () => {
       scenes: {},
       props: {},
     });
-    const broad = createDeferred<typeof ws>();
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, options) => {
       expect(options?.signal).toBeInstanceOf(AbortSignal);
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       switch (url) {
-        case "/api/v1/projects/demo/workspace?episodes=1": return Response.json(episodeProjection(ws, 1));
-        case "/api/v1/projects/demo/workspace?episodes=2": return Response.json(episodeProjection(ws, 2));
-        case "/api/v1/projects/demo/workspace": return Response.json(await broad.promise);
+        case "/api/v1/projects/demo/workspace": return Response.json(ws);
         case "/api/v1/projects/demo/scripts/episode_1.json":
           return Response.json({ script: { episode: 1, segments: [] }, revision: 1 });
         default: throw new Error(`Unexpected request ${url}`);
@@ -198,13 +178,13 @@ describe("AppRoutes", () => {
       expect(useProjectsStore.getState().activeEpisodeScript.episode).toBe(1);
     });
 
-    if (switchFirst) await act(async () => navigate("/app/studio/demo/episodes/2"));
-    const episodeTwoRequests = fetchSpy.mock.calls.filter(([url]) => url === "/api/v1/projects/demo/workspace?episodes=2");
-    expect(episodeTwoRequests).toHaveLength(switchFirst ? 1 : 0);
-    expect(useProjectsStore.getState().currentProjectData?.episodes[1].script_status).toBe(switchFirst ? "segmented" : undefined);
-    await act(async () => broad.reject(new Error("timeout")));
-    await waitFor(() => expect(useProjectsStore.getState().projectDetailLoading).toBe(false));
-    if (!switchFirst) act(() => navigate("/app/studio/demo/episodes/2"));
+    const workspaceCalls = fetchSpy.mock.calls.filter(([input]) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      return url.includes("/workspace");
+    });
+    expect(workspaceCalls).toHaveLength(1);
+
+    act(() => navigate("/app/studio/demo/episodes/2"));
     await waitFor(() => {
       expect(useProjectsStore.getState().currentProjectData?.episodes[1].script_status).toBe("segmented");
       expect(useProjectsStore.getState().activeEpisodeScript.episode).toBeNull();
@@ -212,23 +192,12 @@ describe("AppRoutes", () => {
     });
   });
 
-  it("全量 workspace 先于按集预览失败时丢弃迟到的按集预览", async () => {
-    const ws = makeWorkspaceResponse({
-      title: "Demo",
-      content_mode: "narration",
-      style: "Anime",
-      episodes: [{ episode: 1, title: "EP1", script_file: "scripts/episode_1.json", script_status: "generated" }],
-      characters: {},
-      scenes: {},
-      props: {},
-    });
-    const partial = createDeferred<typeof ws>();
-    const broad = createDeferred<typeof ws>();
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, options) => {
+  it("全量 workspace 失败时清空加载态且不触发重复的按集预览请求", async () => {
+    const broad = createDeferred<ReturnType<typeof makeWorkspaceResponse>>();
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, options) => {
       expect(options?.signal).toBeInstanceOf(AbortSignal);
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       switch (url) {
-        case "/api/v1/projects/demo/workspace?episodes=1": return Response.json(await partial.promise);
         case "/api/v1/projects/demo/workspace": return Response.json(await broad.promise);
         case "/api/v1/projects/demo/scripts/episode_1.json":
           return Response.json({ script: { episode: 1, segments: [] }, revision: 1 });
@@ -239,13 +208,13 @@ describe("AppRoutes", () => {
     const { hook } = memoryLocation({ path: "/app/studio/demo/episodes/1" });
     render(<Router hook={hook}><AppRoutes /></Router>);
 
+    await waitFor(() => {
+      expect(fetchSpy.mock.calls.some(([url]) => url === "/api/v1/projects/demo/workspace")).toBe(true);
+    });
+    expect(fetchSpy.mock.calls.some(([url]) => url === "/api/v1/projects/demo/workspace?episodes=1")).toBe(false);
+
     await act(async () => broad.reject(new Error("boom")));
     await waitFor(() => expect(useProjectsStore.getState().projectDetailLoading).toBe(false));
-
-    await act(async () => partial.resolve({
-      ...ws,
-      summary: { ...ws.summary, episodes_summary: null },
-    }));
     expect(useProjectsStore.getState().currentProjectData).toBeNull();
   });
 

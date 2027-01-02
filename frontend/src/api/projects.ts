@@ -17,6 +17,7 @@ import type {
   SubtitleMode,
   ImportFailureDiagnostics,
   ProjectChangeBatchPayload,
+  ProjectEventResumedPayload,
   ProjectEventSnapshotPayload,
   ProjectDeletedPayload,
   AssistantSessionActivityPayload,
@@ -679,6 +680,9 @@ export const projectsApi = {
         switch (message.event) {
           case "snapshot":
             options.onSnapshot?.(payload as unknown as ProjectEventSnapshotPayload);
+            break;
+          case "resumed":
+            options.onResumed?.(payload as unknown as ProjectEventResumedPayload);
             break;
           case "changes":
             options.onChanges?.(payload as unknown as ProjectChangeBatchPayload);

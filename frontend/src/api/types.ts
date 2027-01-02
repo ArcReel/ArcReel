@@ -6,6 +6,7 @@ import type {
   NarrationDelivery,
   ProjectChangeBatchPayload,
   ProjectDeletedPayload,
+  ProjectEventResumedPayload,
   ProjectEventSnapshotPayload,
 } from "@/types";
 import type { GenerationRoute } from "@/utils/generation-mode";
@@ -149,6 +150,7 @@ export interface ProjectEventStreamOptions {
   activeEpisode?: () => number | null;
   projectName: string;
   onSnapshot?: (payload: ProjectEventSnapshotPayload) => void;
+  onResumed?: (payload: ProjectEventResumedPayload) => void;
   onChanges?: (payload: ProjectChangeBatchPayload) => void;
   onProjectDeleted?: (payload: ProjectDeletedPayload) => void;
   onAssistantSessionActivity?: (payload: AssistantSessionActivityPayload) => void;

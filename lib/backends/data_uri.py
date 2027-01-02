@@ -11,10 +11,13 @@
 import base64
 from collections.abc import Mapping
 from pathlib import Path
+from typing import BinaryIO
 
 from lib.backends.container_sniff import sniff_container
 
 _DEFAULT_IMAGE_MIME = "image/png"
+# 3 字节对齐块（192 KiB）：中间块不产生 '=' 填充，分块拼接避免整文件字节 + base64 字节 + 字符串三份并存。
+_B64_CHUNK_BYTES = 3 * 64 * 1024
 
 
 def image_mime_from_bytes(content: bytes) -> str | None:
@@ -25,9 +28,28 @@ def image_mime_from_bytes(content: bytes) -> str | None:
     return mime if mime in {"image/png", "image/jpeg", "image/webp", "image/heic", "image/heif"} else None
 
 
+def _encode_stream_to_data_uri(stream: BinaryIO, mime: str, first_chunk: bytes = b"") -> str:
+    out = f"data:{mime};base64,"
+    chunk = first_chunk
+    while True:
+        if chunk:
+            while len(chunk) % 3 != 0:
+                needed = 3 - (len(chunk) % 3)
+                extra = stream.read(needed)
+                if not extra:
+                    break
+                chunk += extra
+            out += base64.b64encode(chunk).decode("ascii")
+        chunk = stream.read(_B64_CHUNK_BYTES)
+        if not chunk:
+            break
+    return out
+
+
 def file_to_data_uri(path: Path, mime: str) -> str:
     """本地文件 → base64 data URI；读不到时 OSError 向上冒泡由调用方决定语义。"""
-    return f"data:{mime};base64,{base64.b64encode(path.read_bytes()).decode('ascii')}"
+    with path.open("rb") as stream:
+        return _encode_stream_to_data_uri(stream, mime)
 
 
 def image_to_data_uri(image_path: Path, mime_types: Mapping[str, str]) -> str:
@@ -37,6 +59,7 @@ def image_to_data_uri(image_path: Path, mime_types: Mapping[str, str]) -> str:
     供应商会将这种 Data URL 作为格式伪造而拒绝。无法从文件头识别时，保留按供应商
     `mime_types` 查扩展名、未登记回落 PNG 的既有兼容行为。
     """
-    content = image_path.read_bytes()
-    mime = image_mime_from_bytes(content) or mime_types.get(image_path.suffix.lower(), _DEFAULT_IMAGE_MIME)
-    return f"data:{mime};base64,{base64.b64encode(content).decode('ascii')}"
+    with image_path.open("rb") as stream:
+        first_chunk = stream.read(_B64_CHUNK_BYTES)
+        mime = image_mime_from_bytes(first_chunk) or mime_types.get(image_path.suffix.lower(), _DEFAULT_IMAGE_MIME)
+        return _encode_stream_to_data_uri(stream, mime, first_chunk)
