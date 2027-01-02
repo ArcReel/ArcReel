@@ -221,3 +221,66 @@ def test_sync_all_agent_profiles_invalidates_shared_cache_when_skill_manager_dis
 
     for pdir in project_dirs:
         assert not (pdir / ".agents" / "skills" / "custom-global").exists(), f"resurrected after remove in {pdir.name}"
+
+
+def test_sync_all_agent_profiles_if_needed_caches_warm_restarts_and_invalidates_on_change(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data_root = tmp_path / "data"
+    layout = DataRootLayout(data_root)
+    layout.projects_dir.mkdir(parents=True)
+    _seed_project(layout.projects_dir, "proj-00", "narration")
+    _seed_project(layout.projects_dir, "proj-01", "drama")
+
+    pm = ProjectManager(data_root)
+    real_sync_all = pm.sync_all_agent_profiles
+    full_sync_calls = 0
+
+    def _counting_sync_all(*, stop_event: threading.Event | None = None):
+        nonlocal full_sync_calls
+        full_sync_calls += 1
+        return real_sync_all(stop_event=stop_event)
+
+    monkeypatch.setattr(pm, "sync_all_agent_profiles", _counting_sync_all)
+
+    # 1. Cold start runs full sync and writes stamp.
+    first = pm.sync_all_agent_profiles_if_needed()
+    assert full_sync_calls == 1
+    assert not first.get("stamp_hit")
+
+    # 2. Unchanged warm restart hits stamp without scanning projects.
+    second = pm.sync_all_agent_profiles_if_needed()
+    assert full_sync_calls == 1
+    assert second.get("stamp_hit") is True
+
+    # 3. Adding a project invalidates the stamp and triggers full sync.
+    _seed_project(layout.projects_dir, "proj-02", "narration")
+    third = pm.sync_all_agent_profiles_if_needed()
+    assert full_sync_calls == 2
+    assert not third.get("stamp_hit")
+    assert (layout.projects_dir / "proj-02" / ".arcreel_profile_manifest.json").is_file()
+
+    # 4. Adding a global skill invalidates the stamp and propagates to all projects.
+    _seed_global_skill(layout)
+    fourth = pm.sync_all_agent_profiles_if_needed()
+    assert full_sync_calls == 3
+    assert not fourth.get("stamp_hit")
+    assert (layout.projects_dir / "proj-00" / ".agents" / "skills" / "custom-global" / "SKILL.md").is_file()
+
+    # 5. App version bump invalidates the stamp.
+    monkeypatch.setattr(sync_mod, "app_version", lambda: "9.9.9-test")
+    fifth = pm.sync_all_agent_profiles_if_needed()
+    assert full_sync_calls == 4
+    assert not fifth.get("stamp_hit")
+
+    # 6. Cancelled sync does not persist a stamp, so the next restart still runs full sync.
+    _seed_project(layout.projects_dir, "proj-03", "narration")
+    stop_event = threading.Event()
+    stop_event.set()
+    pm.sync_all_agent_profiles_if_needed(stop_event=stop_event)
+    assert full_sync_calls == 5
+    sixth = pm.sync_all_agent_profiles_if_needed()
+    assert full_sync_calls == 6
+    assert not sixth.get("stamp_hit")
+    assert (layout.projects_dir / "proj-03" / ".arcreel_profile_manifest.json").is_file()

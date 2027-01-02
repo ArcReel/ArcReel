@@ -34,6 +34,42 @@ export default defineConfig({
         emptyOutDir: true,
         // Keep unicode-range font subsets lazy, including the smallest woff2 files.
         assetsInlineLimit: file => file.endsWith(".woff2") ? false : undefined,
+        rolldownOptions: {
+            preserveEntrySignatures: false,
+            output: {
+                format: "es",
+                codeSplitting: {
+                    inlineChunks: {
+                        maxSize: 16 * 1024,
+                    },
+                    groups: [
+                        {
+                            name: "vendor-react",
+                            test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler|use-sync-external-store|wouter|zustand|i18next|react-i18next|i18next-browser-languagedetector|i18next-resources-to-backend|eventsource-parser)[\\/]/,
+                            includeDependenciesRecursively: false,
+                            priority: 40,
+                        },
+                        {
+                            name: "vendor-ui",
+                            test: /[\\/]node_modules[\\/](?:@base-ui[\\/]|@floating-ui[\\/]|lucide-react[\\/]|tabbable[\\/]|class-variance-authority[\\/]|clsx[\\/]|tailwind-merge[\\/]|cn[\\/])/,
+                            includeDependenciesRecursively: false,
+                            priority: 30,
+                        },
+                        {
+                            name: "locale-keys",
+                            test: /^\0virtual:locale-keys\//,
+                            priority: 20,
+                        },
+                        {
+                            name: "app-core",
+                            test: /[\\/]src[\\/](?:api[\\/]|i18n[\\/]index\.ts$|utils[\\/](?:async\.ts$|sse-stream\.ts$|tasks[\\/]task-target\.ts$)|stores[\\/](?:(?:auth|app|tasks|projects|config-status|onboarding|endpoint-catalog|item-locations|assistant)-store\.ts$|projects[\\/])|components[\\/]studio[\\/]shared[\\/](?:TaskCenterPopover\.tsx$|CancelConfirmDialog\.tsx$|use-task-cancellation\.ts$)|components[\\/]ui[\\/](?:dialog|dropdown-menu|button|popover|tooltip|badge|input|label|select|tabs|separator|skeleton|scroll-area|card|switch|textarea|checkbox|alert-dialog|sheet)\.tsx$)/,
+                            includeDependenciesRecursively: false,
+                            priority: 15,
+                        },
+                    ],
+                },
+            },
+        },
     },
 });
 

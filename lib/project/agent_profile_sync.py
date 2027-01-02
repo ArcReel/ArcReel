@@ -1,9 +1,11 @@
 """项目级 Agent Profile 物化与同步。"""
 
+import hashlib
 import logging
+import os
 import threading
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from lib.agent.agent_profile import agent_profile_dir
 from lib.agent.profile_manifest import (
@@ -25,12 +27,41 @@ from lib.agent.skill_files import (
     global_skills_lock_mtime_ns,
     skill_management_lock,
 )
+from lib.app_version import app_version
 from lib.infra.data_root_layout import PROJECT_FILENAME, DataRootLayout, is_project_dir, list_project_dirs
-from lib.infra.json_io import load_json
+from lib.infra.json_io import atomic_write_json, load_json
 from lib.project.project_migration_failure import assert_project_dir_schema_compatible
 from lib.project.project_schema import inspect_project_schema
 
 logger = logging.getLogger(__name__)
+
+_STARTUP_PROFILE_SYNC_STAMP_FILENAME = "startup_profile_sync_stamp.json"
+_STARTUP_PROFILE_SYNC_STAMP_VERSION = 1
+
+
+def _dir_tree_metadata_digest(root: Path, *, require_non_empty: bool = False) -> str | None:
+    """Compute a fast stat-only digest of a small directory tree (profile or global skills)."""
+    if not root.is_dir():
+        return None
+    entries: list[tuple[str, int, int]] = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames.sort()
+        filenames.sort()
+        current = Path(dirpath)
+        for name in filenames:
+            path = current / name
+            try:
+                st = path.lstat()
+            except OSError:
+                continue
+            rel = path.relative_to(root).as_posix()
+            entries.append((rel, st.st_size, st.st_mtime_ns))
+    if require_non_empty and not entries:
+        return None
+    digest = hashlib.sha256()
+    for rel, size, mtime_ns in entries:
+        digest.update(f"{rel}\0{size}\0{mtime_ns}\n".encode())
+    return digest.hexdigest()
 
 
 class AgentProfileSync:
@@ -228,3 +259,72 @@ class AgentProfileSync:
                 logger.exception("profile sync failed for %s", project_dir.name)
                 totals["failed_projects"] += 1
         return totals
+
+    def _compute_startup_profile_sync_stamp(self, layout: DataRootLayout) -> dict[str, Any]:
+        profile_dir = agent_profile_dir()
+        try:
+            resolved_profile_dir = str(profile_dir.resolve())
+        except OSError:
+            resolved_profile_dir = str(profile_dir)
+        profile_digest = _dir_tree_metadata_digest(profile_dir, require_non_empty=True)
+        global_skills_digest = _dir_tree_metadata_digest(layout.global_skills_dir, require_non_empty=False)
+        try:
+            projects_dir_mtime_ns: int | None = self.projects_dir.stat().st_mtime_ns
+        except OSError:
+            projects_dir_mtime_ns = None
+        project_names = [p.name for p in list_project_dirs(self.projects_dir)]
+        return {
+            "version": _STARTUP_PROFILE_SYNC_STAMP_VERSION,
+            "app_version": app_version(),
+            "profile_dir": resolved_profile_dir,
+            "profile_digest": profile_digest,
+            "global_skills_lock_mtime_ns": global_skills_lock_mtime_ns(layout.global_skills_dir),
+            "global_skills_digest": global_skills_digest,
+            "projects_dir_mtime_ns": projects_dir_mtime_ns,
+            "project_names": project_names,
+        }
+
+    def sync_all_agent_profiles_if_needed(self, *, stop_event: threading.Event | None = None) -> dict:
+        """Warm-restart fast path for startup maintenance.
+
+        Skips the O(N projects) disk scan when app version, built-in profile files,
+        global skills, and the project directory set are unchanged since the last
+        clean full sync. Individual sessions still lazily call ``sync_session_profile``.
+        """
+        layout = DataRootLayout(self.projects_dir.parent)
+        stamp_path = layout.runtime_dir / _STARTUP_PROFILE_SYNC_STAMP_FILENAME
+        stamp = self._compute_startup_profile_sync_stamp(layout)
+
+        if stamp["profile_digest"] is not None:
+            try:
+                cached = load_json(stamp_path)
+            except OSError, ValueError:
+                cached = None
+            if cached == stamp:
+                return {
+                    "created": 0,
+                    "repaired": 0,
+                    "skipped": 0,
+                    "errors": 0,
+                    "failed_projects": 0,
+                    "aborted": False,
+                    "stamp_hit": True,
+                }
+
+        stats = self.sync_all_agent_profiles(stop_event=stop_event)
+        cancelled = stop_event is not None and stop_event.is_set()
+        if (
+            not cancelled
+            and not stats.get("aborted")
+            and stats.get("failed_projects", 0) == 0
+            and stats.get("errors", 0) == 0
+            and stamp["profile_digest"] is not None
+        ):
+            post_stamp = self._compute_startup_profile_sync_stamp(layout)
+            if post_stamp == stamp:
+                try:
+                    layout.runtime_dir.mkdir(parents=True, exist_ok=True)
+                    atomic_write_json(stamp_path, stamp)
+                except OSError:
+                    logger.debug("写入启动 profile 同步缓存标记失败（忽略）", exc_info=True)
+        return stats

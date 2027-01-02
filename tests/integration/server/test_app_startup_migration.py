@@ -247,3 +247,42 @@ async def test_lifespan_yields_immediately_and_cancels_inflight_slow_maintenance
         if manifest_path.exists():
             parsed = json.loads(manifest_path.read_text(encoding="utf-8"))
             assert parsed["schema_version"] == 2
+
+
+async def test_migrate_source_encoding_on_startup_skips_schema_parse_when_marker_exists(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Warm restarts skip parsing project.json for projects already marked as migrated."""
+    projects_dir = tmp_path / "projects"
+    migrated_dir = projects_dir / "already-migrated"
+    (migrated_dir / ".arcreel").mkdir(parents=True)
+    (migrated_dir / ".arcreel" / "source_encoding_migrated").touch()
+    (migrated_dir / "project.json").write_text(
+        json.dumps({"schema_version": CURRENT_SCHEMA_VERSION, "name": "already-migrated"}),
+        encoding="utf-8",
+    )
+
+    pending_dir = projects_dir / "needs-migration"
+    (pending_dir / "source").mkdir(parents=True)
+    (pending_dir / "project.json").write_text(
+        json.dumps({"schema_version": CURRENT_SCHEMA_VERSION, "name": "needs-migration"}),
+        encoding="utf-8",
+    )
+    (pending_dir / "source" / "chapter.txt").write_bytes("你好世界".encode("gbk"))
+
+    inspected: list[str] = []
+    real_has_supported = app_module.project_dir_has_supported_schema
+
+    def _spy_has_supported(pdir: Path) -> bool:
+        inspected.append(pdir.name)
+        return real_has_supported(pdir)
+
+    monkeypatch.setattr(app_module, "project_dir_has_supported_schema", _spy_has_supported)
+
+    summary = await app_module._migrate_source_encoding_on_startup(projects_dir)
+
+    assert inspected == ["needs-migration"]
+    assert summary["already-migrated"] == {"skipped": True}
+    assert summary["needs-migration"]["migrated"] == ["chapter.txt"]
+    assert (pending_dir / "source" / "chapter.txt").read_text(encoding="utf-8") == "你好世界"

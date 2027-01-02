@@ -110,24 +110,34 @@ describe("useTaskRefresh", () => {
   });
 });
 
-it("refreshes global tasks and materials on user events and closes the stream",async()=>{
-  const list=vi.spyOn(API,"listTasks").mockResolvedValue({items:[],total:0,page:1,page_size:200});
-  vi.spyOn(API,"getActiveTasks").mockResolvedValue({items:[],truncated:false});
-  vi.spyOn(API,"getTaskStats").mockResolvedValue({stats:useTasksStore.getInitialState().stats});
-  const stream=new FakeSseStream();
-  const open=vi.spyOn(sse,"openSseStream").mockReturnValue(stream);
-  const changed=vi.fn();
-  window.addEventListener("global-materials-change",changed);
-  const {unmount}=renderHook(()=>useTaskRefresh(null));
-  const options=open.mock.calls[0][0];
+it("skips initial SSE ready burst, refreshes on change and reconnect ready, and closes the stream", async () => {
+  const list = vi.spyOn(API, "listTasks").mockResolvedValue({ items: [], total: 0, page: 1, page_size: 200 });
+  vi.spyOn(API, "getActiveTasks").mockResolvedValue({ items: [], truncated: false });
+  vi.spyOn(API, "getTaskStats").mockResolvedValue({ stats: useTasksStore.getInitialState().stats });
+  const stream = new FakeSseStream();
+  const open = vi.spyOn(sse, "openSseStream").mockReturnValue(stream);
+  const changed = vi.fn();
+  window.addEventListener("global-materials-change", changed);
+  const { unmount } = renderHook(() => useTaskRefresh(null));
+  const options = open.mock.calls[0][0];
   expect(options.url).toBe("/api/v1/events/stream");
-  for(const event of ["ready","change"]) {
+
+  // Initial mount already triggered task fetches; the initial SSE `ready` must not duplicate them.
+  await waitFor(() => expect(list).toHaveBeenCalled());
+  await act(async () => {});
+  list.mockClear();
+  await act(async () => options.onMessage({ event: "ready", data: "{}" }));
+  expect(list).not.toHaveBeenCalled();
+  expect(changed).not.toHaveBeenCalled();
+
+  // Subsequent `change` events and reconnect `ready` events refresh global tasks and materials.
+  for (const event of ["change", "ready"]) {
     list.mockClear();
-    await act(async()=>options.onMessage({event,data:"{}"}));
-    await waitFor(()=>expect(list).toHaveBeenCalledWith(expect.objectContaining({scope:"global"}),expect.anything()));
+    await act(async () => options.onMessage({ event, data: "{}" }));
+    await waitFor(() => expect(list).toHaveBeenCalledWith(expect.objectContaining({ scope: "global" }), expect.anything()));
   }
   expect(changed).toHaveBeenCalledTimes(2);
   unmount();
   expect(stream.closed).toBe(true);
-  window.removeEventListener("global-materials-change",changed);
+  window.removeEventListener("global-materials-change", changed);
 });
