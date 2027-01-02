@@ -11,6 +11,7 @@ import os
 import re
 from unittest.mock import patch
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
@@ -99,19 +100,24 @@ def _all_operations() -> list[str]:
     return [f"{m.upper()} {path}" for path, ops in spec["paths"].items() for m in ops if m in _HTTP_METHODS]
 
 
-def test_every_protected_endpoint_rejects_anonymous(auth_coverage_client):
+async def test_every_protected_endpoint_rejects_anonymous():
     """豁免清单之外的操作，无 token 请求一律 401。"""
+    from server.app import app
+
     operations = _all_operations()
     assert len(operations) > 100, "枚举结果异常，覆盖断言会变成空跑"
 
     unprotected = []
-    for op in operations:
-        if op in EXEMPT_OPERATIONS:
-            continue
-        method, path = op.split(" ", 1)
-        resp = auth_coverage_client.request(method, _fill(path), json={})
-        if resp.status_code != 401:
-            unprotected.append(f"{op} -> {resp.status_code}")
+    # 只在这一轮匿名请求中共用事件循环，不运行应用的 lifespan。
+    transport = httpx2.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx2.AsyncClient(transport=transport, base_url="http://testserver", follow_redirects=True) as client:
+        for op in operations:
+            if op in EXEMPT_OPERATIONS:
+                continue
+            method, path = op.split(" ", 1)
+            resp = await client.request(method, _fill(path), json={})
+            if resp.status_code != 401:
+                unprotected.append(f"{op} -> {resp.status_code}")
 
     assert not unprotected, "以下端点未被认证保护：\n" + "\n".join(sorted(unprotected))
 

@@ -1,5 +1,6 @@
 import asyncio
 import json
+from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
@@ -35,7 +36,7 @@ def _get_task(client: TestClient, task_id: str) -> dict[str, Any]:
 
 
 @pytest.fixture
-def reference_videos_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bound_db_factory) -> TestClient:
+def reference_videos_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bound_db_factory) -> Iterator[TestClient]:
     projects_root = tmp_path / "projects"
     projects_root.mkdir()
     proj_dir = projects_root / "demo"
@@ -97,9 +98,9 @@ def reference_videos_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bou
     app.include_router(router_mod.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     app.include_router(storyboard_batches.router, prefix="/api/v1", dependencies=AUTH_DEPENDENCIES)
     app.dependency_overrides[get_current_user] = lambda: CurrentUserInfo(id="u1", sub="test", role="admin")
-    client = TestClient(app)
-    client.queue = queue
-    return client
+    with TestClient(app) as client:
+        client.queue = queue
+        yield client
 
 
 def test_add_unit_creates_minimal_entry_not_pending_authoring(reference_videos_client: TestClient):

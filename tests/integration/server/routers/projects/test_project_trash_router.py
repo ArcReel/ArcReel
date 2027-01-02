@@ -71,7 +71,8 @@ def trash_client(trash_project_dir, monkeypatch):
         )
     register_error_handlers(app)
     override_auth(app)
-    return TestClient(app)
+    with TestClient(app) as test_client:
+        yield test_client
 
 
 def _records(trash_client) -> list[dict]:
