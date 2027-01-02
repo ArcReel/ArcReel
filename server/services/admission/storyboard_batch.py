@@ -234,14 +234,24 @@ async def plan_storyboard_image_batch(
                     detail=str(exc),
                     action=GenerationAction.FIX_INPUT,
                 )
+        same_episode_parent: str | None = None
+        if problem is None:
+            ref = item.get("shot_reference")
+            same_episode_parent = (
+                ref["shot_id"]
+                if isinstance(ref, dict) and ref.get("episode") == episode and isinstance(ref.get("shot_id"), str)
+                else None
+            )
+            if same_episode_parent and same_episode_parent not in pending and same_episode_parent in active_ids:
+                problem = GenerationProblem(
+                    code=GenerationProblemCode.DEPENDENCY_FAILED,
+                    detail=f"引用镜头 {same_episode_parent} 正在生成，请待完成后再试",
+                    action=GenerationAction.GENERATE_DEPENDENCY,
+                    params={"dependency": same_episode_parent},
+                )
         if problem is None:
             try:
-                ref = item.get("shot_reference")
-                dependency = (
-                    ref["shot_id"]
-                    if isinstance(ref, dict) and ref.get("episode") == episode and ref.get("shot_id") in pending
-                    else None
-                )
+                dependency = same_episode_parent if same_episode_parent in pending else None
                 slots: list[ReferenceImageSlot] = list(
                     await asyncio.to_thread(
                         storyboard_reference_images,
@@ -350,11 +360,24 @@ async def load_storyboard_image_batch_plan(
 ) -> tuple[StoryboardImageBatchPlan, ArtifactCurrencyResolver]:
     """检查本批的在途任务，重读脚本后再按当前镜头模型规划。"""
 
+    items, id_field, *_ = get_storyboard_items(loaded.script)
     if unit_ids is None:
-        items, id_field, *_ = get_storyboard_items(loaded.script)
         resource_ids = [str(item[id_field]) for item in items if item.get(id_field)]
     else:
-        resource_ids = unit_ids
+        resource_ids = list(unit_ids)
+        selected = set(resource_ids)
+        for item in items:
+            sid = item.get(id_field)
+            ref = item.get("shot_reference")
+            if (
+                sid in selected
+                and isinstance(ref, dict)
+                and ref.get("episode") == loaded.episode
+                and isinstance(ref.get("shot_id"), str)
+                and ref["shot_id"] not in selected
+            ):
+                resource_ids.append(ref["shot_id"])
+                selected.add(ref["shot_id"])
     active_ids = await active_storyboard_ids(
         queue,
         project_name=project_name,

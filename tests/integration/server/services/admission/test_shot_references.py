@@ -180,3 +180,17 @@ async def test_estimate_blocks_dependents_of_generating_parent(boards, db_factor
         "E1S02": "generation_dependency_failed",
         "E1S03": "generation_dependency_failed",
     }
+    seed_current_storyboard(root)
+    only_child = GenerationRequest.model_validate({"target": "storyboards", "episode_id": 1, "unit_ids": ["E1S02"]})
+    child_outcome = await estimate_generation(
+        ToolRequest(only_child),
+        ProjectScope(project_name="demo", data_root=root.parent),
+        CallerContext(source="webui", user_id="default"),
+        fake_services,
+    )
+    assert child_outcome.problem is None
+    assert isinstance(child_outcome.value, dict)
+    assert child_outcome.value["targets"] == []
+    assert {item["unit_id"]: item["reason"] for item in child_outcome.value["skipped"]} == {
+        "E1S02": "generation_dependency_failed",
+    }

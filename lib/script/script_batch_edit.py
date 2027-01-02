@@ -563,6 +563,8 @@ class ScriptBatchEditor:
                 try:
                     validate_shot_references(project, project_dir, original, candidate)
                 except ShotReferenceError as exc:
+                    rows, key, kind = resolve_items(candidate)
+                    row_index = next((i for i, row in enumerate(rows) if row.get(key) == exc.shot_id), 0)
                     raise _AbortEdit(
                         self._failure(
                             script=resolved_script,
@@ -573,7 +575,7 @@ class ScriptBatchEditor:
                             action="请选择同项目内其他镜头或清除引用",
                             unit_id=exc.shot_id,
                             operation_index=_responsible_operation(
-                                exc.shot_id, ("shot_reference",), operations, created_by
+                                exc.shot_id, (kind, row_index, "shot_reference"), operations, created_by
                             ),
                         )
                     ) from exc
