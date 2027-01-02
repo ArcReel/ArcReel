@@ -177,6 +177,7 @@ function FocusedInspector({
   const imageBusy = writingBusy || generating || occupied;
 
   const gallery = toGalleryAsset(assetType, name, asset);
+  const ownerHasSheet = !!gallery.sheetPath && sheetStatus?.status !== "missing";
   const row = derivative ? studio.byId.get(`${assetType}/${name}/${derivative.name}`) : sheetStatus;
   const setField = <K extends keyof AssetFields>(key: K, next: AssetFields[K]) =>
     setValue((prev) => ({ ...prev, [key]: next }));
@@ -212,6 +213,7 @@ function FocusedInspector({
           <AssetDialogs
             projectName={projectName}
             asset={gallery}
+            hasImage={ownerHasSheet}
             generating={generating}
             busy={saving || writes.writing || importing || unit.dirty}
             onWritingChange={setMenuBusy}
@@ -237,7 +239,7 @@ function FocusedInspector({
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-2 pb-4">
         <AssetSheetEditor projectName={projectName} assetType={assetType} name={name} asset={asset}
           derivative={derivative} evaluations={evaluations} row={row} studio={studio} unit={unit} busy={writingBusy}
-          ownerHasSheet={!!gallery.sheetPath && sheetStatus?.status !== "missing"}
+          ownerHasSheet={ownerHasSheet}
           ownerGenerating={generating} batchAvailable={batchAvailable} onImportingChange={setImporting} />
         <div className="mt-4 flex flex-col gap-4 border-t border-border pt-4">
           <AssetAppearances row={row} />

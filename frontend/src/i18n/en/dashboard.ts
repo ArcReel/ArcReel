@@ -140,6 +140,8 @@ export default {
   eval_auto_selected: "Auto-picked",
   mat_save: "Save as material",
   mat_apply: "Apply to",
+  mat_save_global: "Save to global materials",
+  mat_saved_global: "Saved to global materials",
   mat_promote: "Save to global library",
   mat_adopt: "Add to project",
   mat_rename: "Rename",

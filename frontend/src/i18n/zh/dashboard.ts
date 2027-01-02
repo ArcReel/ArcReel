@@ -141,6 +141,8 @@ export default {
   eval_auto_selected: "自动优选",
   mat_save: "另存为素材",
   mat_apply: "应用到",
+  mat_save_global: "保存到全局素材库",
+  mat_saved_global: "已保存到全局素材库",
   mat_promote: "保存到全局",
   mat_adopt: "添加到项目",
   mat_rename: "改名",

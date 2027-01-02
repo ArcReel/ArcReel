@@ -102,6 +102,12 @@ it("opens the historical group from the popover and saves a specific successful 
   </StudioContext.Provider>);
   fireEvent.click(screen.getByRole("button", { name: "历史版本" }));
   expect(await screen.findByText(/2 个失败或取消/)).toBeVisible();
+  const direct = vi.spyOn(materialsApi, "saveToGlobal").mockResolvedValue({} as Awaited<ReturnType<typeof materialsApi.saveToGlobal>>);
+  fireEvent.click(screen.getByRole("button", { name: "保存到全局素材库 · v1" }));
+  expect(direct).toHaveBeenCalledWith("probe", {
+    resource_type: "storyboards", resource_id: id, version: 1, operation_id: expect.any(String),
+  });
+  expect(save).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "另存为素材 · v1" }));
   expect(save).toHaveBeenCalledWith("probe", { resource_type: "storyboards", resource_id: id, version: 1 });
   fireEvent.click(screen.getByRole("button", { name: "比较同组" }));

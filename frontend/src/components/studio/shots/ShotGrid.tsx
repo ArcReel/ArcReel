@@ -1,3 +1,4 @@
+import { ShotMaterialMenu } from "./ShotMaterialMenu";
 import { aspectValue, previewAspect } from "@/utils/preview-aspect";
 import { useCanvasAgentMarkers } from "../agent/useCanvasAgentMarkers";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -173,6 +174,11 @@ function GridContent({ read }: { read: EpisodeScriptRead }) {
                         </span>
                       </span>
                     </button>
+                    {!view.selecting && <ShotMaterialMenu project={location.project} shot={shot}
+                      className={cn(
+                        "glass-media absolute top-1 rounded-full md:[@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 aria-expanded:opacity-100",
+                        shot.task?.status === "failed" || shot.status?.storyboard_status === "stale" || shot.task?.status === "queued" ? "right-5" : "right-1",
+                      )} />}
                     {!sortDisabled && <span className="shot-grip glass-media absolute top-1 left-1 rounded-md [@media(hover:hover)_and_(pointer:fine)]:opacity-0 focus-within:opacity-100 group-hover:opacity-100">
                       <SortableHandle label={t("shots_reorder", { id: shot.id })} /></span>}
                   </SortableItem>

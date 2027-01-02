@@ -141,6 +141,8 @@ export default {
   eval_auto_selected: "Đã tự động chọn",
   mat_save: "Lưu thành tư liệu",
   mat_apply: "Áp dụng cho",
+  mat_save_global: "Lưu vào kho tư liệu chung",
+  mat_saved_global: "Đã lưu vào kho tư liệu chung",
   mat_promote: "Lưu vào thư viện chung",
   mat_adopt: "Thêm vào dự án",
   mat_rename: "Đổi tên",

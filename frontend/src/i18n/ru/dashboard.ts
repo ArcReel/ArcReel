@@ -141,6 +141,8 @@ export default {
   eval_auto_selected: "Автовыбор",
   mat_save: "Сохранить как материал",
   mat_apply: "Применить к",
+  mat_save_global: "Сохранить в общую медиатеку",
+  mat_saved_global: "Сохранено в общей медиатеке",
   mat_promote: "В общую медиатеку",
   mat_adopt: "Добавить в проект",
   mat_rename: "Переименовать",

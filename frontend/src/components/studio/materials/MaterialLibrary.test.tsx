@@ -363,6 +363,42 @@ it("keeps read-only sources out of deletion and saves the selected version", asy
   expect(save).toHaveBeenCalledWith("demo", source);
 });
 
+it("我的素材仍按素材 ID 保存到全局", async () => {
+  const promote = vi.spyOn(materialsApi, "promote").mockResolvedValue({ ...photo, scope: "global" });
+  render(<MaterialLibrary projectName="demo" />);
+  await userEvent.click(await screen.findByRole("button", { name: "更多操作 · 月色" }));
+  await userEvent.click(await screen.findByRole("button", { name: "保存到全局" }));
+  expect(promote).toHaveBeenCalledWith("demo", photo.id);
+});
+
+it("直接保存项目已有的指定版本，提交防重，失败重试沿用操作 ID，成功后可另存", async () => {
+  const user = userEvent.setup();
+  const pending = createDeferred<MaterialRecord>();
+  const save = vi.spyOn(materialsApi, "saveToGlobal").mockReturnValueOnce(pending.promise).mockResolvedValue({ ...photo, scope: "global" });
+  const open = async () => {
+    await user.click(await screen.findByRole("button", { name: "更多操作 · Shot3" }));
+    return screen.findByRole("button", { name: "保存到全局素材库" });
+  };
+  render(<MaterialLibrary projectName="demo" />);
+  await user.click(screen.getByRole("button", { name: "项目已有" }));
+  await user.click(await open());
+  expect(save).toHaveBeenCalledWith("demo", {
+    resource_type: "storyboards", resource_id: "Shot3", version: 2, operation_id: expect.any(String),
+  });
+  const retry = await open();
+  expect(retry).toBeDisabled();
+  await user.click(retry);
+  expect(save).toHaveBeenCalledTimes(1);
+  await act(async () => pending.reject(new Error("存储不可用")));
+  expect(useAppStore.getState().toast).toMatchObject({ tone: "error", text: "存储不可用" });
+  await user.click(retry);
+  expect(useAppStore.getState().toast).toMatchObject({ tone: "success", text: "已保存到全局素材库" });
+  await user.click(await open());
+  const [first, again, next] = save.mock.calls.map(([, request]) => request.operation_id);
+  expect(first).toBe(again);
+  expect(next).not.toBe(first);
+});
+
 function reorderedProject() {
   useProjectsStore.setState({
     currentProjectName: "demo",

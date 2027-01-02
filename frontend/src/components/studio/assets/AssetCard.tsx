@@ -1,3 +1,4 @@
+import { MaterialMenu, SaveToGlobal } from "../shared/SaveToGlobal";
 import { memo, useCallback, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "cn";
@@ -17,7 +18,7 @@ import { CanvasAgentMarker } from "../agent/CanvasAgentMarker";
 import type { AgentMarker } from "../agent/useCanvasAgentMarkers";
 import { GalleryStatusMarker } from "./GalleryStatusMarker";
 import { ASSET_SHEET_TYPE_ICON, assetAspect } from "./model/asset-type-icons";
-import { GALLERY_THUMB_WIDTH, markerOf, type GalleryAsset } from "./model/gallery-model";
+import { GALLERY_THUMB_WIDTH, VERSION_RESOURCE, markerOf, type GalleryAsset } from "./model/gallery-model";
 
 export const AssetCard = memo(function AssetCard({ asset, project, row, agentStatus, generating, selected, episode, onSelect }: {
   asset: GalleryAsset; project: string; row?: AssetSheetStatusRow; agentStatus?: AgentMarker; generating: boolean;
@@ -57,6 +58,10 @@ export const AssetCard = memo(function AssetCard({ asset, project, row, agentSta
           {asset.description && <span className="line-clamp-2 text-xs leading-relaxed text-muted-foreground wrap-anywhere">{asset.description}</span>}
         </span>
       </button>
+      {image && <MaterialMenu name={name}
+        className={cn("glass-media absolute top-2 rounded-full md:[@media(hover:hover)]:opacity-0 group-hover/asset:opacity-100 group-focus-within/asset:opacity-100 aria-expanded:opacity-100", agentStatus ? "right-9" : "right-2")}>
+        <SaveToGlobal project={project} resource={VERSION_RESOURCE[type]} id={name} />
+      </MaterialMenu>}
       {quick && <QuickSheet asset={asset} project={project} />}
     </div>
   );

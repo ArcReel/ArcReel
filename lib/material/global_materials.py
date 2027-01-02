@@ -9,6 +9,7 @@ from lib.db.models.material import GlobalMaterial
 from lib.db.repositories.material_repo import MaterialRepository
 from lib.generation.user_events import emit_user_event
 from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
+from lib.infra.content_digest import canonical_json_digest
 from lib.material.formal_objects import add_reference, formal_commit, global_material_holder, release_holder
 from lib.material.global_library import ensure_global_material_file, library_entry_lock
 from lib.material.materials import (
@@ -20,6 +21,7 @@ from lib.material.materials import (
     install_copy,
     probe_record,
 )
+from lib.material.sources import prepare_target_material
 from lib.material.storage import ObjectLocator
 from lib.material.work_files import ensure_work_file, hold_work_file
 
@@ -147,6 +149,45 @@ async def adopt_global_to_project(
         with hold_work_file(data_root / source.relative_path) as path:
             await ensure_global_material_file(data_root, source.relative_path)
             return await append_project_material(project_dir, item, path)
+
+
+async def save_target_to_global(
+    data_root: Path,
+    project_dir: Path,
+    resource_type: str,
+    resource_id: str,
+    *,
+    operation_id: str,
+    created_by_user_id: str,
+    version: int | None = None,
+    name: str | None = None,
+) -> MaterialRecord:
+    # Use the request, not the resolved current version: a retry may arrive after a replacement.
+    key = canonical_json_digest(
+        [created_by_user_id, project_dir.name, resource_type, resource_id, version, name, operation_id]
+    )
+    material_id = "mat_" + key[:16]
+    async with library_entry_lock("save:" + material_id):
+        try:
+            return await get_global_material(material_id)
+        except FileNotFoundError:
+            pass
+        async with prepare_target_material(
+            project_dir,
+            resource_type,
+            resource_id,
+            scope="global",
+            version=version,
+            name=name,
+            material_id=material_id,
+            created_by_user_id=created_by_user_id,
+        ) as (item, path):
+            if item.storage:
+                try:
+                    return await run_noninterruptible_async(_publish(data_root, item, None))
+                except ReferenceUnavailable:
+                    pass
+            return await run_noninterruptible_async(_publish(data_root, item, path))
 
 
 async def promote_project_to_global(

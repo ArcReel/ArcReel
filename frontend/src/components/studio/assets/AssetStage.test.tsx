@@ -59,6 +59,21 @@ afterEach(() => {
   useStudioStore.setState(useStudioStore.getInitialState(), true);
 });
 
+it.each([
+  ["更多操作 · 林夕", "characters", "林夕"],
+  ["「便装」的更多操作", "character_derivatives", "林夕/便装"],
+  ["「夜景」的更多操作", "scene_derivatives", "客厅/夜景"],
+])("从%s直接保存设定图，不为缺图资产提供入口", async (menu, resource_type, resource_id) => {
+  const save = vi.spyOn(materialsApi, "saveToGlobal").mockResolvedValue({} as Awaited<ReturnType<typeof materialsApi.saveToGlobal>>);
+  await openStage({ scenes: { 客厅: { description: "客厅", scene_sheet: "base.png", derivatives: {
+    夜景: { description: "月光", scene_sheet: "night.png" },
+  } } } }, [], resource_type === "scene_derivatives" ? "?asset=scene:客厅/夜景" : undefined);
+  expect(screen.queryByRole("button", { name: "更多操作 · 苏白" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: menu }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "保存到全局素材库" }));
+  expect(save).toHaveBeenCalledWith("demo", { resource_type, resource_id, operation_id: expect.any(String) });
+});
+
 it("场景变体单独加载设定图、评分、历史和出场镜头，切换回基础场景", async () => {
   vi.spyOn(apiTransport, "request").mockImplementation(async path => {
     if (path.endsWith("/asset-evaluations")) return {

@@ -1,3 +1,4 @@
+import { SaveToGlobal } from "./SaveToGlobal";
 import { useContext, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BookmarkPlus, FlaskConical } from "lucide-react";
@@ -94,6 +95,8 @@ export function VersionButtons({ project, resource, id, info, compact }: Version
   return <>
     <Button size={size} variant="ghost" title={t("mat_save")} aria-label={t("mat_save") + " · v" + info.version}
       disabled={busy} onClick={() => void save()}><BookmarkPlus aria-hidden />{!compact && t("mat_save")}</Button>
+    {(info.file_url || info.file) && <SaveToGlobal project={project} resource={resource} id={id}
+      version={info.version} variant={compact ? "compact" : "button"} />}
     {continueInMaterials && <Button size={size} variant="ghost" title={t("candidate_continue")} aria-label={t("candidate_continue") + " · v" + info.version}
       className="h-auto min-h-7 whitespace-normal" onClick={continueInMaterials}>
       <FlaskConical aria-hidden />{!compact && t("candidate_continue")}</Button>}
