@@ -10,8 +10,10 @@ import stat
 import sys
 import tempfile
 import time
+import unicodedata
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import BinaryIO, cast
@@ -92,6 +94,147 @@ def _retry_while_held_open(operation: Callable[[], None], sleep: Callable[[float
     operation()
 
 
+_SCANDIR_SUPPORTS_FD = os.scandir in os.supports_fd
+_O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
+_O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+
+
+class _ScandirFallbackSentinel:
+    """Marker for a directory entry that must fall back to direct ``openat`` inspection."""
+
+
+_SCANDIR_FALLBACK = _ScandirFallbackSentinel()
+
+
+@dataclass(slots=True)
+class _DirSnapshot:
+    """Point-in-time confined ``os.scandir`` metadata snapshot for one open directory fd."""
+
+    entries: dict[str, os.stat_result | _ScandirFallbackSentinel]
+    folded_names: frozenset[str] | None = None
+
+
+@dataclass(slots=True)
+class _BatchInspectContext:
+    """Per-batch confined POSIX directory descriptors and point-in-time scandir snapshots."""
+
+    dir_fds: dict[tuple[str, ...], int | None]
+    dir_snapshots: dict[tuple[str, ...], _DirSnapshot | None]
+    scandir_enabled: bool
+    euid: int | None
+    effective_gids: frozenset[int] | None = None
+
+    def resolve_effective_gids(self) -> frozenset[int] | None:
+        """Lazily fetch effective + supplementary GIDs (avoiding macOS ``getgroups`` when owner matches)."""
+        if self.effective_gids is None:
+            self.effective_gids = _current_posix_gids()
+        return self.effective_gids
+
+    def close(self) -> None:
+        self.dir_snapshots.clear()
+        for fd in self.dir_fds.values():
+            if fd is not None:
+                with contextlib.suppress(OSError):
+                    os.close(fd)
+        self.dir_fds.clear()
+
+    def invalidate_snapshots(self) -> None:
+        """Drop cached directory snapshots and negative parent lookups after a write boundary."""
+        self.dir_snapshots.clear()
+        missing_parents = [parts for parts, fd in self.dir_fds.items() if fd is None]
+        for parts in missing_parents:
+            del self.dir_fds[parts]
+
+
+def _current_posix_euid() -> int | None:
+    """Return effective UID on POSIX, or ``None`` when unavailable."""
+    if sys.platform == "win32":
+        return None
+    try:
+        return os.geteuid()
+    except AttributeError, OSError:
+        return None
+
+
+def _current_posix_gids() -> frozenset[int] | None:
+    """Return effective + supplementary GIDs on POSIX, or ``None`` when unavailable."""
+    if sys.platform == "win32":
+        return None
+    try:
+        return frozenset(os.getgroups()) | {os.getegid()}
+    except AttributeError, OSError:
+        return None
+
+
+def _posix_stat_proven_readable(
+    file_stat: os.stat_result,
+    euid: int | None,
+    effective_gids: frozenset[int] | Callable[[], frozenset[int] | None] | None,
+) -> bool:
+    """Return ``True`` only when POSIX mode bits prove the current non-root user can read the file.
+
+    Falls back (returns ``False``) for ``euid == 0`` (where POSIX mode bits do not govern
+    readability reliably, e.g. dropped container capabilities or immutable flags) and whenever
+    the applicable owner/group/other read bit is not set.
+    """
+    if euid is None or euid == 0:
+        return False
+    mode = file_stat.st_mode
+    if file_stat.st_uid == euid:
+        return bool(mode & stat.S_IRUSR)
+    gids = effective_gids if effective_gids is None or isinstance(effective_gids, frozenset) else effective_gids()
+    if gids is None:
+        return False
+    if file_stat.st_gid in gids:
+        return bool(mode & stat.S_IRGRP)
+    return bool(mode & stat.S_IROTH)
+
+
+def _fold_entry_name(name: str) -> str:
+    if name.isascii():
+        return name.casefold()
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def _has_folded_alias(snapshot: _DirSnapshot, filename: str) -> bool:
+    """Check whether a directory snapshot contains a case/Unicode-folded alias for ``filename``.
+
+    On case-insensitive or Unicode-normalizing filesystems (e.g. macOS APFS/HFS+ or bind mounts),
+    a miss by exact name may still resolve via ``openat``; falling back preserves kernel semantics.
+    """
+    if snapshot.folded_names is None:
+        snapshot.folded_names = frozenset(_fold_entry_name(name) for name in snapshot.entries)
+    return _fold_entry_name(filename) in snapshot.folded_names
+
+
+def _scan_confined_directory_fd(parent_fd: int) -> _DirSnapshot | None:
+    """Populate a confined ``os.scandir`` metadata snapshot from an already-opened directory fd.
+
+    Python's ``os.scandir(fd)`` duplicates ``fd`` internally for ``fdopendir`` and closes its
+    duplicate on exit without taking ownership of ``parent_fd``.  Non-regular entries
+    (symlinks, directories, FIFOs, special files) and entries whose ``stat`` fails are recorded
+    as fallback sentinels so direct ``openat`` produces byte-identical blocker codes and messages.
+    """
+    with contextlib.suppress(OSError):
+        os.lseek(parent_fd, 0, os.SEEK_SET)
+    entries: dict[str, os.stat_result | _ScandirFallbackSentinel] = {}
+    try:
+        with os.scandir(parent_fd) as scandir_it:
+            for entry in scandir_it:
+                try:
+                    if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+                        entries[entry.name] = _SCANDIR_FALLBACK
+                        continue
+                    entries[entry.name] = entry.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    entries[entry.name] = _SCANDIR_FALLBACK
+    except OSError:
+        return None
+    return _DirSnapshot(entries=entries)
+
+
 class ProjectArtifactManifestAdapter:
     """Safe project-directory adapter backed by a versioned JSON manifest."""
 
@@ -148,24 +291,26 @@ class ProjectArtifactManifestAdapter:
             raise ArtifactManifestError(f"project directory changed during adapter initialization: {project_dir}")
         self._project_dir = resolved
         self._project_identity = initial_identity
-        self._batch_dir_fds: dict[tuple[str, ...], int | None] | None = None
+        self._batch_context: _BatchInspectContext | None = None
 
     @contextlib.contextmanager
     def batch_inspect(self) -> Generator[None]:
-        """在单次只读快照内复用 POSIX ``O_NOFOLLOW`` 目录描述符、SQLite 只读连接与远端工作文件摘要表。
+        """在单次只读快照内复用 POSIX ``O_NOFOLLOW`` 目录描述符、目录元数据快照、SQLite 只读连接与远端工作文件摘要表。
 
         每个目录描述符均从已核验身份的项目根以 ``O_NOFOLLOW | O_DIRECTORY`` 打开，
-        保持对项目根的约束；不支持 ``O_NOFOLLOW`` 或非 POSIX 平台自动回退为逐件路径，
-        但仍共享 SQLite 只读连接与远端工作文件摘要缓存。
+        保持对项目根的约束；presence-only 检查在支持 ``os.scandir(fd)`` 且能证明当前非 root 用户可读时
+        复用受约束目录描述符上的单次 ``os.scandir`` 元数据快照，遇到符号链接、非普通文件、权限不足、
+        root 用户、大小写/Unicode 别名或 ``scandir`` 异常时一律回退到直接 ``openat(O_NOFOLLOW)`` 路径。
+        不支持 ``O_NOFOLLOW`` 或非 POSIX 平台自动回退为逐件路径，但仍共享 SQLite 只读连接与远端工作文件摘要缓存。
         """
         with (
             SQLiteHistory(self._project_dir).read_session(),
             batch_remote_work_file_digests(self._project_dir, history=self._legacy_history),
         ):
-            if os.name != "posix" or not self._nofollow_flag or self._batch_dir_fds is not None:
+            if os.name != "posix" or not self._nofollow_flag or self._batch_context is not None:
                 yield
                 return
-            directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | self._nofollow_flag
+            directory_flags = os.O_RDONLY | _O_DIRECTORY | self._nofollow_flag
             try:
                 root_fd = os.open(self._project_dir, directory_flags)
             except OSError:
@@ -182,25 +327,33 @@ class ProjectArtifactManifestAdapter:
                 with contextlib.suppress(OSError):
                     os.close(root_fd)
                 raise
-            dir_fds: dict[tuple[str, ...], int | None] = {(): root_fd}
-            self._batch_dir_fds = dir_fds
+            scandir_enabled = _SCANDIR_SUPPORTS_FD
+            euid: int | None = None
+            if scandir_enabled:
+                euid = _current_posix_euid()
+                if euid is None or euid == 0:
+                    scandir_enabled = False
+            batch = _BatchInspectContext(
+                dir_fds={(): root_fd},
+                dir_snapshots={},
+                scandir_enabled=scandir_enabled,
+                euid=euid,
+            )
+            self._batch_context = batch
             try:
                 yield
             finally:
-                self._batch_dir_fds = None
-                for fd in dir_fds.values():
-                    if fd is not None:
-                        with contextlib.suppress(OSError):
-                            os.close(fd)
+                self._batch_context = None
+                batch.close()
 
     def _resolve_batch_parent_fd(
         self,
+        batch: _BatchInspectContext,
         normalized: str,
         parent_parts: tuple[str, ...],
         directory_flags: int,
     ) -> tuple[int | None, ArtifactObservation | None]:
-        dir_fds = self._batch_dir_fds
-        assert dir_fds is not None
+        dir_fds = batch.dir_fds
         if parent_parts in dir_fds:
             fd = dir_fds[parent_parts]
             if fd is None:
@@ -233,6 +386,55 @@ class ProjectArtifactManifestAdapter:
             dir_fds[prefix] = next_fd
             current_fd = next_fd
         return current_fd, None
+
+    @staticmethod
+    def _get_batch_dir_snapshot(
+        batch: _BatchInspectContext,
+        parent_parts: tuple[str, ...],
+        parent_fd: int,
+    ) -> _DirSnapshot | None:
+        if not batch.scandir_enabled:
+            return None
+        if parent_parts in batch.dir_snapshots:
+            return batch.dir_snapshots[parent_parts]
+        snapshot = _scan_confined_directory_fd(parent_fd)
+        batch.dir_snapshots[parent_parts] = snapshot
+        return snapshot
+
+    def _try_batch_scandir_inspect(
+        self,
+        batch: _BatchInspectContext,
+        normalized: str,
+        parent_parts: tuple[str, ...],
+        parent_fd: int,
+        filename: str,
+    ) -> ArtifactObservation | None:
+        """Fast presence-only inspection via confined ``os.scandir(parent_fd)`` metadata snapshot.
+
+        Returns an ``ArtifactObservation`` when the target is proven absent or proven to be a
+        readable regular file; returns ``None`` to fall back to the direct ``openat(O_NOFOLLOW)``
+        path for symlinks, non-regular files, unreadable/ambiguous permission modes, root users,
+        case/Unicode aliases, or scandir failures.
+        """
+        snapshot = self._get_batch_dir_snapshot(batch, parent_parts, parent_fd)
+        if snapshot is None:
+            return None
+        entry = snapshot.entries.get(filename)
+        if entry is None:
+            if _has_folded_alias(snapshot, filename):
+                return None
+            return ArtifactObservation(artifact_path=normalized, present=False)
+        if isinstance(entry, _ScandirFallbackSentinel):
+            return None
+        if not stat.S_ISREG(entry.st_mode) or entry.st_size < 0:
+            return None
+        if not _posix_stat_proven_readable(entry, batch.euid, batch.resolve_effective_gids):
+            return None
+        return ArtifactObservation(
+            artifact_path=normalized,
+            present=True,
+            file_stat=entry,
+        )
 
     @property
     def _nofollow_flag(self) -> int:
@@ -354,16 +556,25 @@ class ProjectArtifactManifestAdapter:
         include_content_bytes: bool = False,
         chunk_observer: Callable[[bytes], None] | None = None,
     ) -> ArtifactObservation:
-        parts = PurePosixPath(normalized).parts
-        directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | self._nofollow_flag
-        file_flags = os.O_RDONLY | self._nofollow_flag | getattr(os, "O_NONBLOCK", 0) | _binary_open_flag()
+        parts = tuple(normalized.split("/"))
+        directory_flags = os.O_RDONLY | _O_DIRECTORY | self._nofollow_flag
+        batch = self._batch_context
+        parent_parts = parts[:-1]
+        filename = parts[-1]
+        if batch is not None and self._nofollow_flag:
+            parent_fd, parent_result = self._resolve_batch_parent_fd(batch, normalized, parent_parts, directory_flags)
+            if parent_result is not None:
+                return parent_result
+            assert parent_fd is not None
+            if not include_content_digest and not include_content_bytes and chunk_observer is None:
+                fast_observation = self._try_batch_scandir_inspect(batch, normalized, parent_parts, parent_fd, filename)
+                if fast_observation is not None:
+                    return fast_observation
+        else:
+            parent_fd = None
+        file_flags = os.O_RDONLY | self._nofollow_flag | _O_NONBLOCK | _binary_open_flag()
         with contextlib.ExitStack() as stack:
-            if self._batch_dir_fds is not None and self._nofollow_flag:
-                parent_parts = parts[:-1]
-                parent_fd, parent_result = self._resolve_batch_parent_fd(normalized, parent_parts, directory_flags)
-                if parent_result is not None:
-                    return parent_result
-                assert parent_fd is not None
+            if parent_fd is not None:
                 directory_fd = parent_fd
                 cursor = self._project_dir.joinpath(*parent_parts) if parent_parts else self._project_dir
             else:
@@ -798,15 +1009,22 @@ class ProjectArtifactManifestAdapter:
         encoded = encode_target_entries(entries)
         new_bytes = serialize_manifest(encoded)
         with self._locked() as root_fd:
-            # An enclosing read batch may have observed remote versions before we acquired the lock.
+            # An enclosing read batch may have observed remote versions or directory snapshots before we acquired the lock.
             invalidate_batch_remote_work_file_digests(self._project_dir)
-            with self.batch_inspect():
-                for entry in encoded.values():
-                    observation = self.inspect_artifact(entry.artifact_path)
-                    if observation.blocker is not None:
-                        raise ArtifactRegistrationError(observation.blocker.detail)
-                    if not observation.present:
-                        raise ArtifactRegistrationError(f"artifact is not present: {entry.artifact_path}")
+            enclosing_batch = self._batch_context
+            self._batch_context = None
+            try:
+                with self.batch_inspect():
+                    for entry in encoded.values():
+                        observation = self.inspect_artifact(entry.artifact_path)
+                        if observation.blocker is not None:
+                            raise ArtifactRegistrationError(observation.blocker.detail)
+                        if not observation.present:
+                            raise ArtifactRegistrationError(f"artifact is not present: {entry.artifact_path}")
+            finally:
+                if enclosing_batch is not None:
+                    enclosing_batch.invalidate_snapshots()
+                self._batch_context = enclosing_batch
             _current, original_bytes = self._load_unlocked(root_fd)
             if original_bytes == new_bytes:
                 return False

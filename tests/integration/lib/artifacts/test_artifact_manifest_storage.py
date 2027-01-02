@@ -645,3 +645,447 @@ def test_batch_inspect_matches_direct_inspect_across_artifact_states() -> None:
             assert _signature(batched_second) == _signature(direct)
 
     _check()
+
+
+def _observation_fields(obs: Any) -> dict[str, Any]:
+    file_stat = obs.file_stat
+    stat_fields = (
+        None
+        if file_stat is None
+        else (
+            file_stat.st_dev,
+            file_stat.st_ino,
+            file_stat.st_mode,
+            file_stat.st_size,
+            file_stat.st_mtime_ns,
+            file_stat.st_ctime_ns,
+            file_stat.st_uid,
+            file_stat.st_gid,
+        )
+    )
+    return {
+        "artifact_path": obs.artifact_path,
+        "present": obs.present,
+        "content_digest": obs.content_digest,
+        "content_bytes": obs.content_bytes,
+        "blocker_code": obs.blocker.code if obs.blocker is not None else None,
+        "blocker_path": obs.blocker.path if obs.blocker is not None else None,
+        "file_stat": stat_fields,
+    }
+
+
+def _open_fd_count() -> int:
+    fd_dir = "/proc/self/fd" if os.path.isdir("/proc/self/fd") else "/dev/fd"
+    return len(os.listdir(fd_dir))
+
+
+@pytest.mark.invariant
+@pytest.mark.skipif(os.name != "posix", reason="POSIX scandir batch inspection fast path")
+def test_batch_inspect_field_for_field_parity_across_all_artifact_edge_cases(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project = tmp_path / "project"
+    outside = tmp_path / "outside"
+    project.mkdir()
+    outside.mkdir()
+    outside_file = outside / "secret.bin"
+    outside_file.write_bytes(b"outside-secret")
+
+    # Normal regular file, 0-byte regular file, root-level file, missing file in existing dir, missing parent dir
+    (project / "normal").mkdir()
+    (project / "normal" / "regular.png").write_bytes(b"\x89PNG\r\n\x1a\ncontent")
+    (project / "normal" / "empty.png").write_bytes(b"")
+    (project / "root_item.png").write_bytes(b"root-bytes")
+
+    # Symlinked file & symlinked parent directory
+    (project / "links").mkdir()
+    (project / "links" / "file_link.png").symlink_to(outside_file)
+    (project / "linked_parent").symlink_to(outside, target_is_directory=True)
+
+    # Directory at file path & FIFO special file
+    (project / "special" / "dir_at_path.png").mkdir(parents=True)
+    fifo_path = project / "special" / "fifo_at_path.png"
+    os.mkfifo(fifo_path)
+
+    # Permission edge cases: chmod 000, chmod 044 (owner lacks read bit), 0-byte chmod 000
+    perms_dir = project / "perms"
+    perms_dir.mkdir()
+    chmod_000 = perms_dir / "unreadable_000.png"
+    chmod_044 = perms_dir / "owner_no_read_044.png"
+    chmod_empty_000 = perms_dir / "unreadable_empty_000.png"
+    chmod_000.write_bytes(b"cannot-read")
+    chmod_044.write_bytes(b"owner-cannot-read")
+    chmod_empty_000.write_bytes(b"")
+
+    paths = [
+        "normal/regular.png",
+        "normal/empty.png",
+        "normal/missing.png",
+        "missing_dir/nested/item.png",
+        "root_item.png",
+        "links/file_link.png",
+        "linked_parent/secret.bin",
+        "special/dir_at_path.png",
+        "special/fifo_at_path.png",
+        "perms/unreadable_000.png",
+        "perms/owner_no_read_044.png",
+        "perms/unreadable_empty_000.png",
+    ]
+    fast_path_only = [
+        "normal/regular.png",
+        "normal/empty.png",
+        "normal/missing.png",
+        "missing_dir/nested/item.png",
+        "root_item.png",
+    ]
+
+    chmod_000.chmod(0o000)
+    chmod_044.chmod(0o044)
+    chmod_empty_000.chmod(0o000)
+    try:
+        adapter = ProjectArtifactManifestAdapter(project)
+        direct = {path: adapter.inspect_artifact(path) for path in paths}
+
+        with adapter.batch_inspect():
+            batched_first = {path: adapter.inspect_artifact(path) for path in paths}
+            batched_second = {path: adapter.inspect_artifact(path) for path in paths}
+            # Content digest inspection inside batch_inspect still hashes via openat
+            content_obs = adapter.inspect_artifact_content("normal/regular.png")
+
+        for path in paths:
+            assert _observation_fields(batched_first[path]) == _observation_fields(direct[path]), path
+            assert _observation_fields(batched_second[path]) == _observation_fields(direct[path]), path
+
+        # Verify specific blocker codes for security edge cases
+        assert batched_first["links/file_link.png"].blocker is not None
+        assert batched_first["links/file_link.png"].blocker.code == "artifact_symlink"
+        assert batched_first["linked_parent/secret.bin"].blocker is not None
+        assert batched_first["linked_parent/secret.bin"].blocker.code == "artifact_symlink"
+        assert batched_first["special/dir_at_path.png"].blocker is not None
+        assert batched_first["special/dir_at_path.png"].blocker.code == "artifact_not_regular_file"
+        assert batched_first["special/fifo_at_path.png"].blocker is not None
+        assert batched_first["special/fifo_at_path.png"].blocker.code == "artifact_not_regular_file"
+        if hasattr(os, "geteuid") and os.geteuid() != 0:
+            for unreadable_path in (
+                "perms/unreadable_000.png",
+                "perms/owner_no_read_044.png",
+                "perms/unreadable_empty_000.png",
+            ):
+                assert batched_first[unreadable_path].present is False
+                assert batched_first[unreadable_path].blocker is not None
+                assert batched_first[unreadable_path].blocker.code == "artifact_unreadable"
+
+        # Content digest inspection is unaffected by the presence-only scandir fast path
+        assert content_obs.present is True
+        assert content_obs.content_digest == hashlib.sha256(b"\x89PNG\r\n\x1a\ncontent").hexdigest()
+
+        # Verify presence-only batch inspection performs zero per-file open/read syscalls on fast-path files
+        if hasattr(os, "geteuid") and os.geteuid() != 0:
+            orig_open = os.open
+            orig_read = os.read
+            file_opens: list[str] = []
+            reads = 0
+
+            def spy_open(path: Any, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+                if not (flags & getattr(os, "O_DIRECTORY", 0)):
+                    file_opens.append(os.fsdecode(path))
+                return orig_open(path, flags, mode, dir_fd=dir_fd)
+
+            def spy_read(fd: int, length: int) -> bytes:
+                nonlocal reads
+                reads += 1
+                return orig_read(fd, length)
+
+            monkeypatch.setattr("lib.artifacts.manifest_storage.os.open", spy_open)
+            monkeypatch.setattr("lib.artifacts.manifest_storage.os.read", spy_read)
+            with adapter.batch_inspect():
+                for path in fast_path_only:
+                    assert _observation_fields(adapter.inspect_artifact(path)) == _observation_fields(direct[path])
+            assert file_opens == []
+            assert reads == 0
+    finally:
+        for path in (chmod_000, chmod_044, chmod_empty_000):
+            if path.exists():
+                path.chmod(0o600)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX scandir batch inspection fallback invariants")
+def test_batch_inspect_scandir_fallback_invariants(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import stat as stat_mod
+
+    import lib.artifacts.manifest_storage as storage_mod
+
+    project = tmp_path / "project"
+    (project / "characters").mkdir(parents=True)
+    sample = project / "characters" / "Alice.png"
+    sample.write_bytes(b"alice-image")
+    adapter = ProjectArtifactManifestAdapter(project)
+
+    # 1. Unit checks for _posix_stat_proven_readable across owner/group/other/root boundaries
+    class _FakeStat:
+        def __init__(self, mode: int, uid: int, gid: int) -> None:
+            self.st_mode = stat_mod.S_IFREG | mode
+            self.st_uid = uid
+            self.st_gid = gid
+
+    check_readable = storage_mod._posix_stat_proven_readable
+    assert check_readable(_FakeStat(0o777, 1000, 100), 0, frozenset({0})) is False  # type: ignore[arg-type]
+    assert check_readable(_FakeStat(0o777, 1000, 100), None, frozenset({100})) is False  # type: ignore[arg-type]
+    assert check_readable(_FakeStat(0o044, 1000, 100), 1000, frozenset({100})) is False  # type: ignore[arg-type]
+    assert check_readable(_FakeStat(0o400, 1000, 100), 1000, frozenset({100})) is True  # type: ignore[arg-type]
+    assert check_readable(_FakeStat(0o004, 2000, 100), 1000, frozenset({100})) is False  # type: ignore[arg-type]
+    assert check_readable(_FakeStat(0o040, 2000, 100), 1000, frozenset({100})) is True  # type: ignore[arg-type]
+    assert check_readable(_FakeStat(0o004, 2000, 200), 1000, frozenset({100})) is True  # type: ignore[arg-type]
+    assert check_readable(_FakeStat(0o000, 2000, 200), 1000, frozenset({100})) is False  # type: ignore[arg-type]
+    assert check_readable(_FakeStat(0o040, 2000, 100), 1000, lambda: None) is False  # type: ignore[arg-type]
+
+    direct_exact = adapter.inspect_artifact("characters/Alice.png")
+    direct_alias = adapter.inspect_artifact("characters/alice.png")
+
+    # 2. Case-alias fallback matches OS kernel semantics on both case-insensitive (macOS) and case-sensitive (Linux)
+    with adapter.batch_inspect():
+        assert _observation_fields(adapter.inspect_artifact("characters/Alice.png")) == _observation_fields(
+            direct_exact
+        )
+        assert _observation_fields(adapter.inspect_artifact("characters/alice.png")) == _observation_fields(
+            direct_alias
+        )
+
+    # 3. Root user (euid == 0) disables scandir fast path and falls back to direct openat
+    scandir_calls = 0
+    orig_scandir = os.scandir
+
+    def counting_scandir(path: Any = ".") -> Any:
+        nonlocal scandir_calls
+        scandir_calls += 1
+        return orig_scandir(path)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(storage_mod.os, "geteuid", lambda: 0)
+        mp.setattr(storage_mod.os, "scandir", counting_scandir)
+        with adapter.batch_inspect():
+            obs = adapter.inspect_artifact("characters/Alice.png")
+        assert _observation_fields(obs) == _observation_fields(direct_exact)
+        assert scandir_calls == 0
+
+    # 4. os.scandir raising OSError falls back cleanly without leaking fds
+    def failing_scandir(path: Any = ".") -> Any:
+        raise OSError("injected scandir failure")
+
+    before_fds = _open_fd_count()
+    with monkeypatch.context() as mp:
+        mp.setattr(storage_mod.os, "scandir", failing_scandir)
+        with adapter.batch_inspect():
+            obs = adapter.inspect_artifact("characters/Alice.png")
+        assert _observation_fields(obs) == _observation_fields(direct_exact)
+    assert _open_fd_count() == before_fds
+
+    # 5. Unsupported os.scandir(fd) falls back cleanly to direct openat
+    with monkeypatch.context() as mp:
+        mp.setattr(storage_mod, "_SCANDIR_SUPPORTS_FD", False)
+        with adapter.batch_inspect():
+            obs = adapter.inspect_artifact("characters/Alice.png")
+        assert _observation_fields(obs) == _observation_fields(direct_exact)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX scandir batch inspection concurrency and write boundary")
+def test_batch_inspect_concurrent_deletion_replacement_and_write_boundary(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project = tmp_path / "project"
+    outside = tmp_path / "outside"
+    (project / "shots").mkdir(parents=True)
+    outside.mkdir()
+    outside_file = outside / "escape.png"
+    outside_file.write_bytes(b"outside")
+
+    shot = project / "shots" / "E1S01.png"
+    shot.write_bytes(b"v1")
+    adapter = ProjectArtifactManifestAdapter(project)
+
+    # 1. File replacement, symlink swap, and deletion across consecutive batch_inspect sessions
+    with adapter.batch_inspect():
+        obs_v1 = adapter.inspect_artifact("shots/E1S01.png")
+    assert obs_v1.present
+    assert obs_v1.file_stat is not None
+
+    staged = project / "shots" / "E1S01.tmp"
+    staged.write_bytes(b"v2-longer-payload")
+    staged.replace(shot)
+    with adapter.batch_inspect():
+        obs_v2 = adapter.inspect_artifact("shots/E1S01.png")
+    assert obs_v2.present
+    assert obs_v2.file_stat is not None
+    assert obs_v2.file_stat.st_size == len(b"v2-longer-payload")
+
+    shot.unlink()
+    shot.symlink_to(outside_file)
+    with adapter.batch_inspect():
+        obs_symlink = adapter.inspect_artifact("shots/E1S01.png")
+    assert not obs_symlink.present
+    assert obs_symlink.blocker is not None
+    assert obs_symlink.blocker.code == "artifact_symlink"
+
+    shot.unlink()
+    with adapter.batch_inspect():
+        obs_deleted = adapter.inspect_artifact("shots/E1S01.png")
+    assert not obs_deleted.present
+    assert obs_deleted.blocker is None
+
+    # 2. Local file deleted inside an enclosing batch_inspect before replace_entries_atomically acquires lock
+    shot.write_bytes(b"present-before-lock")
+    key = ArtifactKey.episode_storyboard(1, "E1S01")
+    entry = ArtifactManifestEntry(
+        artifact_path="shots/E1S01.png",
+        basis_digest=ArtifactBasis.build("shot", kind_version=1, inputs={"v": 1}).digest,
+    )
+    orig_locked = adapter._locked
+
+    def delete_shot_before_lock() -> Any:
+        shot.unlink(missing_ok=True)
+        return orig_locked()
+
+    monkeypatch.setattr(adapter, "_locked", delete_shot_before_lock)
+    with adapter.batch_inspect():
+        assert adapter.inspect_artifact("shots/E1S01.png").present is True
+        with pytest.raises(ArtifactRegistrationError, match="artifact is not present"):
+            adapter.replace_entries_atomically({key: entry})
+        # Enclosing batch snapshot was invalidated by the write boundary too
+        assert adapter.inspect_artifact("shots/E1S01.png").present is False
+
+    # 3. Concurrent file creation/deletion/replacement while another thread runs batch_inspect
+    concurrent_dir = project / "concurrent"
+    concurrent_dir.mkdir()
+    names = [f"item_{i}.bin" for i in range(24)]
+    for name in names:
+        (concurrent_dir / name).write_bytes(b"init")
+
+    stop = False
+
+    def mutator() -> None:
+        idx = 0
+        while not stop:
+            target = concurrent_dir / names[idx % len(names)]
+            tmp = concurrent_dir / f".tmp_{idx % 4}"
+            try:
+                if idx % 3 == 0:
+                    target.unlink(missing_ok=True)
+                else:
+                    tmp.write_bytes(f"rev-{idx}".encode())
+                    tmp.replace(target)
+            except OSError:
+                pass
+            idx += 1
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        fut = pool.submit(mutator)
+        try:
+            for _ in range(15):
+                reader = ProjectArtifactManifestAdapter(project)
+                with reader.batch_inspect():
+                    for name in names:
+                        obs = reader.inspect_artifact(f"concurrent/{name}")
+                        assert obs.artifact_path == f"concurrent/{name}"
+                        assert isinstance(obs.present, bool)
+        finally:
+            stop = True
+            fut.result(timeout=10)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file descriptor leak verification")
+def test_batch_inspect_leaks_zero_file_descriptors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import lib.artifacts.manifest_storage as storage_mod
+
+    project = tmp_path / "project"
+    for folder in ("a", "b/nested", "c/deep/leaf"):
+        target = project / folder
+        target.mkdir(parents=True)
+        for i in range(5):
+            (target / f"file_{i}.bin").write_bytes(b"data")
+
+    adapter = ProjectArtifactManifestAdapter(project)
+    paths = [
+        "a/file_0.bin",
+        "b/nested/file_1.bin",
+        "c/deep/leaf/file_2.bin",
+        "c/deep/leaf/missing.bin",
+        "nonexistent/file.bin",
+    ]
+
+    # Warm up once to avoid one-time lazy imports/locks affecting fd counts
+    with adapter.batch_inspect():
+        for path in paths:
+            adapter.inspect_artifact(path)
+
+    baseline_fds = _open_fd_count()
+
+    # 1. Normal completion
+    with adapter.batch_inspect():
+        for path in paths:
+            adapter.inspect_artifact(path)
+    assert _open_fd_count() == baseline_fds
+
+    # 2. Exception raised inside batch_inspect context
+    def _inspect_then_raise() -> None:
+        with adapter.batch_inspect():
+            adapter.inspect_artifact("a/file_0.bin")
+            adapter.inspect_artifact("c/deep/leaf/file_2.bin")
+            raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        _inspect_then_raise()
+    assert _open_fd_count() == baseline_fds
+
+    # 3. os.scandir raises OSError (must not leak fds)
+    with monkeypatch.context() as mp:
+        mp.setattr(storage_mod.os, "scandir", lambda _fd: (_ for _ in ()).throw(OSError("scandir fail")))
+        with adapter.batch_inspect():
+            for path in paths:
+                adapter.inspect_artifact(path)
+    assert _open_fd_count() == baseline_fds
+
+    # 4. Mid-iteration OSError inside scandir iterator (must close iterator & dup'd fd)
+    orig_scandir = os.scandir
+
+    class _ExplodingIterator:
+        def __init__(self, real: Any) -> None:
+            self._real = real
+
+        def __enter__(self) -> _ExplodingIterator:
+            self._real.__enter__()
+            return self
+
+        def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+            self._real.__exit__(exc_type, exc, tb)
+
+        def __iter__(self) -> _ExplodingIterator:
+            return self
+
+        def __next__(self) -> Any:
+            raise OSError("mid-scan error")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(storage_mod.os, "scandir", lambda fd: _ExplodingIterator(orig_scandir(fd)))
+        with adapter.batch_inspect():
+            for path in paths:
+                adapter.inspect_artifact(path)
+    assert _open_fd_count() == baseline_fds
+
+    # 5. Root identity check failure on batch_inspect entry (must close root_fd)
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            adapter,
+            "_assert_open_project_root_identity",
+            lambda _fd: (_ for _ in ()).throw(ArtifactManifestError("root replaced")),
+        )
+        with adapter.batch_inspect():
+            pass
+    assert _open_fd_count() == baseline_fds
