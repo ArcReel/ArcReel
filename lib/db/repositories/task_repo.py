@@ -1066,14 +1066,17 @@ class TaskRepository(BaseRepository):
         await self.session.commit()
         return affected
 
-    async def mark_failed(self, task_id: str, error_message: str) -> int:
+    async def mark_failed(self, task_id: str, error_message: str, *, expected_project_name: str | None = None) -> int:
         """SQL `WHERE status='running'` 守卫；返回受影响行数。
 
         rows=0 表示任务已不在 running（已由别的路径落终态），该写入不生效，调用方只记录。
         级联失败（依赖 task）走独立路径。
         """
         affected = await self._mark_failed_from_status(
-            task_id=task_id, error_message=error_message, expected_status="running"
+            task_id=task_id,
+            error_message=error_message,
+            expected_status="running",
+            expected_project_name=expected_project_name,
         )
         if affected == 0:
             return 0
@@ -1260,14 +1263,20 @@ class TaskRepository(BaseRepository):
         return _task_to_dict(refreshed.scalar_one())
 
     async def _mark_failed_from_status(
-        self, *, task_id: str, error_message: str, expected_status: Literal["running", "queued"]
+        self,
+        *,
+        task_id: str,
+        error_message: str,
+        expected_status: Literal["running", "queued"],
+        expected_project_name: str | None = None,
     ) -> int:
         """按预期前态把 task 标 failed 并记终态事件；返回受影响行数，不 commit。"""
         now = utc_now()
+        statement = update(Task).where(Task.task_id == task_id, Task.status == expected_status)
+        if expected_project_name is not None:
+            statement = statement.where(Task.project_name == expected_project_name)
         update_result = await self.session.execute(
-            update(Task)
-            .where(Task.task_id == task_id, Task.status == expected_status)
-            .values(
+            statement.values(
                 status="failed",
                 error_message=bound_reason(error_message, FAILURE_MESSAGE_LIMIT),
                 finished_at=now,

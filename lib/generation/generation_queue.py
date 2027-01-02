@@ -1274,10 +1274,12 @@ class GenerationQueue:
             logger.info("mark_succeeded 0 rows task_id=%s (任务不再符合写回条件)", task_id)
         return affected
 
-    async def mark_task_failed(self, task_id: str, error_message: str) -> int:
+    async def mark_task_failed(
+        self, task_id: str, error_message: str, *, expected_project_name: str | None = None
+    ) -> int:
         """Returns rows_affected (0 = 任务已不在 running，该写入不生效)."""
         async with self._task_repo() as repo:
-            affected = await repo.mark_failed(task_id, error_message)
+            affected = await repo.mark_failed(task_id, error_message, expected_project_name=expected_project_name)
         if affected > 0:
             logger.warning("任务失败 task_id=%s", task_id)
         else:

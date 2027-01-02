@@ -146,19 +146,33 @@ async def cleanup_video_staging(task: dict[str, Any]) -> None:
         logger.warning("video provider media cleanup failed task_id=%s", task.get("task_id"), exc_info=True)
 
 
-async def fail_task_of_deleted_project(writes: TaskWrites, task: dict[str, Any]) -> None:
-    """执行期间项目被删除的任务以 ``project_deleted_during_task`` 失败，并清掉按旧名补建出的空目录。"""
+async def fail_task_of_deleted_project(writes: TaskWrites, task: dict[str, Any]) -> bool:
+    """执行期间项目被删除的任务以 ``project_deleted_during_task`` 失败，并清掉按旧名补建出的空目录。
+
+    当墓碑名任务在写入前已改挂回活动项目时，不写失败、不删暂存并返回 ``False``。
+    """
 
     task_id = task["task_id"]
-    logger.warning("任务 %s 执行期间项目 %s 已删除，放弃落盘", task_id, task.get("project_name"))
-    await run_noninterruptible_async(writes.failed(task_id, encode_failure("project_deleted_during_task")))
-    if is_deleted_project_name(task["project_name"]):
+    project_name = task.get("project_name")
+    tombstoned = isinstance(project_name, str) and is_deleted_project_name(project_name)
+    logger.warning("任务 %s 执行期间项目 %s 已删除，放弃落盘", task_id, project_name)
+    affected = await run_noninterruptible_async(
+        writes.failed(
+            task_id,
+            encode_failure("project_deleted_during_task"),
+            expected_project_name=project_name if tombstoned else None,
+        )
+    )
+    if tombstoned:
+        if affected == 0 and await writes.running_project_changed(task_id, project_name):
+            return False
         await cleanup_video_staging(task)
-        return
+        return True
     try:
         await run_sync_transaction(lambda: get_project_manager().remove_project_directory_residue(task["project_name"]))
     except Exception:
         logger.warning("已删除项目的残余目录清理失败 task_id=%s", task_id, exc_info=True)
+    return True
 
 
 class VideoResumeRunner:

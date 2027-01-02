@@ -128,7 +128,7 @@ class ProjectArchiveImportRepairer:
         return any(part.startswith(".") or part == "__MACOSX" for part in path.parts)
 
     def _materialize_current_file(self, source_path: Path, target_path: Path) -> bool:
-        if not source_path.exists() or source_path.resolve() == target_path.resolve():
+        if not source_path.is_file() or target_path.is_dir() or source_path.resolve() == target_path.resolve():
             return False
         target_path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source_path, target_path)

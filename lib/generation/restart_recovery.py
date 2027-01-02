@@ -230,7 +230,7 @@ class RestartRecovery:
         video_cleanups: list[dict[str, Any]] = []
 
         try:
-            running_ids: set[str] | None = None
+            running_rows: dict[str, dict[str, Any]] | None = None
             if can_batch_read:
                 try:
                     rows_by_id = await self._queue.get_tasks_by_id([task["task_id"] for task, _ in acquired])
@@ -238,20 +238,31 @@ class RestartRecovery:
                     logger.warning("孤儿自愈批量读取任务失败", exc_info=True)
                     self._request_rescan()
                     return
-                running_ids = {tid for tid, row in rows_by_id.items() if row["status"] == "running"}
+                running_rows = {tid: row for tid, row in rows_by_id.items() if row["status"] == "running"}
 
             for task, _lease in acquired:
                 task_id = task["task_id"]
-                still_running = (
-                    task_id in running_ids if running_ids is not None else await self._still_running(task_id)
-                )
-                if not still_running:
+                if running_rows is not None:
+                    fresh = running_rows.get(task_id)
+                    if fresh is None:
+                        continue
+                    task = fresh
+                elif not await self._still_running(task_id):
                     continue
                 try:
                     project_name = task.get("project_name")
                     if isinstance(project_name, str) and is_deleted_project_name(project_name):
-                        await fail_task_of_deleted_project(self._writes, task)
-                        continue
+                        if await fail_task_of_deleted_project(self._writes, task):
+                            continue
+                        refreshed = await self._queue.get_task(task_id)
+                        if (
+                            refreshed is None
+                            or refreshed.get("status") != "running"
+                            or is_deleted_project_name(str(refreshed.get("project_name") or ""))
+                        ):
+                            self._request_rescan()
+                            continue
+                        task = refreshed
                     if await self._restore_committed(task):
                         continue
                     outcome = await self._classify_orphan_outcome(task)

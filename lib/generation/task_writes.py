@@ -36,14 +36,26 @@ class TaskWrites:
             logger.error("任务状态写入失败 task_id=%s error_type=%s", task_id, type(exc).__name__)
             raise
 
-    async def failed(self, task_id: str, error: str, *, cause: BaseException | None = None) -> int:
+    async def failed(
+        self,
+        task_id: str,
+        error: str,
+        *,
+        cause: BaseException | None = None,
+        expected_project_name: str | None = None,
+    ) -> int:
         hint = None
         if telemetry.enabled and cause is not None:
             # SDK 属性读取失败也不能阻断任务落库。上下文只带分类，不持有原始异常。
             with suppress(Exception):
                 hint = (task_id, observe_failure(cause))
         with failed_task_hint.set(hint):
-            return await self.retry(task_id, lambda: self.queue.mark_task_failed(task_id, error))
+            if expected_project_name is None:
+                return await self.retry(task_id, lambda: self.queue.mark_task_failed(task_id, error))
+            return await self.retry(
+                task_id,
+                lambda: self.queue.mark_task_failed(task_id, error, expected_project_name=expected_project_name),
+            )
 
     async def succeeded(
         self,

@@ -756,10 +756,10 @@ async def test_terminal_write_retries_keep_claim_until_recovery(bound_db_factory
                 raise TimeoutError("database busy")
             return await super().mark_task_succeeded(task_id, result, **kwargs)
 
-        async def mark_task_failed(self, task_id, error_message):
+        async def mark_task_failed(self, task_id, error_message, **kwargs):
             if not writes_allowed:
                 raise TimeoutError("database busy")
-            return await super().mark_task_failed(task_id, error_message)
+            return await super().mark_task_failed(task_id, error_message, **kwargs)
 
     async def backoff(_delay):
         backoff_entered.set()

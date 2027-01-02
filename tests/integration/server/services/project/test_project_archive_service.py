@@ -1395,3 +1395,16 @@ def test_repair_normalizes_resolved_sheet(tmp_path, path):
     ProjectArchiveService(manager)._repair_project_tree(staging)
     project = json.loads((staging / "project.json").read_text())
     assert project["characters"]["Hero"]["character_sheet"] == path
+
+
+def test_repair_preserves_valid_snapshot_when_canonical_target_is_directory(tmp_path):
+    manager = ProjectManager(tmp_path)
+    staging = manager.projects_dir / "staging"
+    snapshot_rel = "versions/characters/Hero_v1_20260101T000000.png"
+    _write_json(staging / "project.json", {"characters": {"Hero": {"character_sheet": snapshot_rel}}})
+    (staging / "characters/Hero.png").mkdir(parents=True)
+    _write_bytes(staging / snapshot_rel, b"sheet")
+    ProjectArchiveService(manager)._repair_project_tree(staging)
+    project = json.loads((staging / "project.json").read_text())
+    assert project["characters"]["Hero"]["character_sheet"] == snapshot_rel
+    assert list((staging / "characters/Hero.png").iterdir()) == []

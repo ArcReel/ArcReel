@@ -658,3 +658,54 @@ async def test_retired_project_orphans_reach_terminal_state(bound_db_factory, st
     assert (staged_project / stage).is_dir()
     if kind.startswith("free_"):
         assert await MaterialSink.committed(row) is None
+
+
+async def test_restored_project_orphan_between_scan_and_fail_succeeds_from_committed_material(
+    bound_db_factory, staged_project, tmp_path, monkeypatch
+):
+    from PIL import Image
+
+    from lib.db.repositories.project_records import restore_project_records, retire_project_records
+    from lib.material.materials import create_project_material_from_file
+    from lib.project.project_manager import ProjectManager
+
+    pm = ProjectManager(staged_project.parents[1])
+    monkeypatch.setattr("lib.project.project_manager.get_project_manager", lambda: pm)
+
+    await seed_running_task(bound_db_factory, "orphan-restored", task_type="free_image", media_type="image")
+    src = tmp_path / "shot.png"
+    Image.new("RGB", (4, 4), color=(10, 20, 30)).save(src)
+    created = await create_project_material_from_file(
+        staged_project,
+        src,
+        source_kind="generated",
+        generation_params={"task_id": "orphan-restored"},
+    )
+
+    async with bound_db_factory() as session:
+        tombstone, _ = await retire_project_records(session, "demo")
+        await session.commit()
+
+    queue = db_queue(bound_db_factory)
+    orig_mark_failed = queue.mark_task_failed
+    restored = False
+
+    async def restore_before_fail(task_id: str, error_message: str, *, expected_project_name: str | None = None) -> int:
+        nonlocal restored
+        if not restored:
+            restored = True
+            async with bound_db_factory() as session:
+                await restore_project_records(session, tombstone, "demo")
+                await session.commit()
+        return await orig_mark_failed(task_id, error_message, expected_project_name=expected_project_name)
+
+    monkeypatch.setattr(queue, "mark_task_failed", restore_before_fail)
+    worker = GenerationWorker(
+        queue=queue, executor=stub_executors.execute, resume_executor=stub_executors.execute_resume
+    )
+    await worker._recovery.handle_orphans()
+    row = await queue.get_task("orphan-restored")
+    assert row is not None
+    assert row["project_name"] == "demo"
+    assert row["status"] == "succeeded"
+    assert row["result"]["material_id"] == created.id
