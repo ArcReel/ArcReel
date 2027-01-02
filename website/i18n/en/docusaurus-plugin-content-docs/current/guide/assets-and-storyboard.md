@@ -29,6 +29,8 @@ Open **Project assets** in the left sidebar to create and manage characters, sce
 
 The primary character sheet is a 3:4 full-length front view. Select the base look or another look and click **Generate views** to fill in the face close-up, side, and back views. A 4K model generates one grid. ArcReel splits out the three views and keeps the original sheet. Other models generate each view separately. You can upload, regenerate, edit, or switch versions for each view. Check for stale views after replacing the primary sheet. Adding a character to the library includes these views.
 
+In **Shots**, open the menu next to a character name to choose reference views for that shot. The default is the front view alone. Click a thumbnail to switch to one view. Click **+** on another thumbnail to add a second view, such as the back view for a turn. Save your changes. Both storyboard and reference-to-video shots use the selected views. Each image counts toward the model’s reference limit. A missing view falls back to the front, and duplicate images count only once. Click **Open asset** to add missing views.
+
 Manage alternate outfits or forms under **Character looks** inside a character's details. Reference a look in scripts and reference-to-video text as `@[character/look]`.
 
 - **Generate a look sheet.** Generated from the base look's sheet using the **Look description** text. The base look must have a sheet first, and regenerating the base sheet marks generated look sheets stale.
