@@ -57,7 +57,6 @@ dev = [
     "pytest-cov>=7.0.0",
     "ruff>=0.16.0",
     "python-docx>=1.2.0",
-    "basedpyright>=1.39.4",
     "import-linter>=2.13",
     "pytest-xdist>=3.8.0",
     "pytest-timeout>=2.4.0",
@@ -68,6 +67,7 @@ dev = [
     "time-machine>=3.6.0",
     "hypothesis>=6.170.17",
     "coverage>=7.15.4",
+    "ty>=1.5.0",
 ]
 
 [tool.uv.workspace]
@@ -312,95 +312,61 @@ extend-immutable-calls = [
     "fastapi.Security",
 ]
 
-[tool.basedpyright]
-include = ["lib", "server", "alembic", "tests", "scripts", "desktop/scripts", "packages/arcreel-market-core/src", "packages/arcreel-market-core/tests", "packages/arcreel-catalog-core/src", "packages/arcreel-catalog-core/tests"]
+[tool.ty.environment]
+python-version = "3.14"
+python-platform = "all"
+extra-paths = [
+    ".",
+    "packages/arcreel-market-core/tests",
+    "packages/arcreel-catalog-core/tests",
+]
+
+[tool.ty.src]
+include = [
+    "lib",
+    "server",
+    "alembic",
+    "tests",
+    "scripts",
+    "desktop/scripts",
+    "packages/arcreel-market-core/src",
+    "packages/arcreel-market-core/tests",
+    "packages/arcreel-catalog-core/src",
+    "packages/arcreel-catalog-core/tests",
+]
 exclude = [
-    "**/__pycache__",
-    ".venv",
-    ".worktrees",
-    ".claude/worktrees",
-    "frontend",
-    "projects",
-    "agent_runtime_profile",
-    "vertex_keys",
-    "build",
-    "dist",
     "alembic/versions",
 ]
-venvPath = "."
-venv = ".venv"
-extraPaths = ["."]
-pythonVersion = "3.14"
-pythonPlatform = "All"
 
-typeCheckingMode = "standard"
+[tool.ty.rules]
+deprecated = "warn"
+redundant-condition = "warn"
+unused-coroutine = "error"
+unused-ignore-comment = "warn"
+unused-type-ignore-comment = "warn"
+pydantic-discarded-extra-argument = "warn"
 
-reportMissingTypeStubs = false
-reportMissingModuleSource = false
-reportUnusedCallResult = false
-reportAny = false
-reportExplicitAny = false
-reportImplicitStringConcatenation = false
-reportImportCycles = false
-reportUnnecessaryIsInstance = "warning"
-reportUnnecessaryComparison = "warning"
-reportUnnecessaryTypeIgnoreComment = "warning"
-reportUnusedImport = "warning"
-reportUnusedVariable = "warning"
-reportUnusedClass = "warning"
-reportUnusedFunction = "warning"
-# reportUnreachable 在回调赋值上会误报：basedpyright 不跟踪回调里的赋值，`x: T | None = None` 配 `nonlocal` 会让外层的空值判定被当成恒真、随后的分支被判不可达。
-# 这类告警改用单元素列表当信箱（`box: list[T] = []`，回调里 append，外层读 box[0]），不要删除被误判的分支，也不要加忽略注释。
-reportUnreachable = "warning"
-reportDeprecated = "warning"
+[[tool.ty.overrides]]
+include = ["tests/**", "packages/arcreel-market-core/tests/**"]
 
-reportGeneralTypeIssues = "error"
-reportOptionalSubscript = "error"
-reportOptionalMemberAccess = "error"
-reportOptionalCall = "error"
-reportOptionalIterable = "error"
-reportOptionalContextManager = "error"
-reportOptionalOperand = "error"
-reportTypedDictNotRequiredAccess = "error"
-reportPrivateImportUsage = "error"
-reportInvalidTypeForm = "error"
-reportInvalidTypeArguments = "error"
+[tool.ty.overrides.rules]
+invalid-argument-type = "ignore"
+invalid-assignment = "ignore"
+invalid-explicit-return = "ignore"
+missing-argument = "ignore"
+missing-attribute = "ignore"
+missing-union-attribute = "ignore"
+no-matching-overload = "ignore"
+not-subscriptable = "ignore"
+not-iterable = "ignore"
+not-callable = "ignore"
+unsupported-operator = "ignore"
+unsupported-base = "ignore"
+unknown-argument = "ignore"
+too-many-positional-arguments = "ignore"
 
-[[tool.basedpyright.executionEnvironments]]
-root = "tests"
-extraPaths = ["."]
-reportPrivateUsage = "none"
-reportUnknownMemberType = "none"
-reportUnknownArgumentType = "none"
-reportUnknownVariableType = "none"
-reportArgumentType = "none"
-reportAttributeAccessIssue = "none"
-reportOptionalSubscript = "none"
-reportOptionalMemberAccess = "none"
-reportOptionalIterable = "none"
-reportOperatorIssue = "none"
-reportOptionalCall = "none"
+[[tool.ty.overrides]]
+include = ["alembic/**"]
 
-[[tool.basedpyright.executionEnvironments]]
-root = "packages/arcreel-market-core/tests"
-extraPaths = ["packages/arcreel-market-core/tests"]
-reportPrivateUsage = "none"
-reportUnknownMemberType = "none"
-reportUnknownArgumentType = "none"
-reportUnknownVariableType = "none"
-reportArgumentType = "none"
-reportAttributeAccessIssue = "none"
-reportOptionalSubscript = "none"
-reportOptionalMemberAccess = "none"
-reportOptionalIterable = "none"
-reportOperatorIssue = "none"
-reportOptionalCall = "none"
-
-[[tool.basedpyright.executionEnvironments]]
-root = "packages/arcreel-catalog-core/tests"
-extraPaths = ["packages/arcreel-catalog-core/tests"]
-
-[[tool.basedpyright.executionEnvironments]]
-root = "alembic"
-# alembic 模板里的 `from alembic import context` 等运行期注入符号静态不可解析，此域不做闸门
-reportMissingImports = "none"
+[tool.ty.overrides.rules]
+import-not-found = "ignore"

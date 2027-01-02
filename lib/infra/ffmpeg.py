@@ -91,9 +91,9 @@ class FfmpegRuntime:
         with self._lock:
             if self._status is None:
                 resolved_dir = (
-                    self._binaries_dir()
-                    if callable(self._binaries_dir)
-                    else self._binaries_dir
+                    self._binaries_dir
+                    if isinstance(self._binaries_dir, Path)
+                    else self._binaries_dir()
                     if self._binaries_dir is not None
                     else Path(str(importlib.resources.files(binaries)))
                 )

@@ -398,7 +398,7 @@ async def run_saved_model_test(
                 error_code="unsupported",
                 message=_t("model_test_unsupported_no_backend"),
             )
-        media_type = cast("MediaType", endpoint_spec.media_type)
+        media_type = endpoint_spec.media_type
         if not row.is_enabled:
             return ModelTestResult(
                 success=False,

@@ -187,7 +187,7 @@ async def execute_resume_video_task(
             reference_images = [
                 Path(item.source_locator) for item in checkpoint.media if item.role == "reference_image"
             ]
-            optional_kwargs = {
+            optional_kwargs: dict[str, Any] = {
                 "generate_audio": checkpoint.generate_audio,
                 "audio_track": checkpoint.audio_track,
                 "reference_images": reference_images or None,

@@ -84,7 +84,7 @@ async def stage_formal_references(project_name: str):
         paths = []
         for i, ref in enumerate(refs):
             paths.append(
-                await reference_path(ReferenceInput.model_validate(ref), root, Path(directory.name) / f"ref-{i}")
+                await reference_path(ReferenceInput.model_validate(ref), root, Path(str(directory.name)) / f"ref-{i}")
             )
         with formal_references.set(tuple(paths)):
             yield

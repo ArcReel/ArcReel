@@ -5,7 +5,7 @@ from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import TYPE_CHECKING
 
-from sqlalchemy import String, cast, delete, select, update
+from sqlalchemy import String, cast, delete, literal, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import Select
 
@@ -41,7 +41,7 @@ def _ingest_links(connection_id: int) -> Select[int]:
         ExternalImageLease.mode == "public_relay",
         ExternalImageLease.state.in_(("preparing", "active")),
     )
-    holder_key_expr = INGEST_HOLDER_PREFIX + cast(ProviderAssetLink.id, String)
+    holder_key_expr = literal(INGEST_HOLDER_PREFIX) + cast(ProviderAssetLink.id, String)
     return select(ProviderAssetLink.id).where(
         ProviderAssetLink.state.in_(IN_FLIGHT_STATES),
         ((ProviderAssetLink.state == "pending") & (~holder_key_expr.in_(public_relay_holders)))

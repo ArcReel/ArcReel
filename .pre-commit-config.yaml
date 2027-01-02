@@ -15,9 +15,9 @@ repos:
         types: [python]
         pass_filenames: true
 
-      - id: basedpyright
-        name: basedpyright (full project type check)
-        entry: uv run basedpyright --warnings
+      - id: ty
+        name: ty (full project type check)
+        entry: uv run ty check --error-on-warning
         language: system
         pass_filenames: false
         always_run: true

@@ -354,7 +354,7 @@ class CatalogReader:
             if media_type:
                 self.flag(_at(path, "media_type"), "unknown_media_type", "不认识的媒体类型")
             return None
-        known_media_type = cast(MediaType, media_type)
+        known_media_type = media_type
         facts = self.facts(data.get("facts"), known_media_type, _at(path, "facts"))
         price = None
         if data.get("price") is not None:

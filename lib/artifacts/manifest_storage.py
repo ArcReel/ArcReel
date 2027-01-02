@@ -7,6 +7,7 @@ import errno
 import os
 import secrets
 import stat
+import sys
 import tempfile
 import time
 from collections.abc import Callable, Generator, Mapping
@@ -1145,6 +1146,8 @@ def _is_linkish(path: Path) -> bool:
 
 
 def _open_windows_directory_handle(path: Path) -> int:
+    if sys.platform != "win32":
+        raise RuntimeError("Windows directory handles are only supported on Windows")
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     create_file = kernel32.CreateFileW
     create_file.argtypes = [
@@ -1173,6 +1176,8 @@ def _open_windows_directory_handle(path: Path) -> int:
 
 
 def _close_windows_handle(handle: int) -> None:
+    if sys.platform != "win32":
+        raise RuntimeError("Windows directory handles are only supported on Windows")
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     close_handle = kernel32.CloseHandle
     close_handle.argtypes = [wintypes.HANDLE]

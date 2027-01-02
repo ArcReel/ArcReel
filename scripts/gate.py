@@ -61,7 +61,7 @@ BACKEND_SUITE = Step(
     (*PYTEST, "-n", _BACKEND_WORKERS, "--dist", "loadfile", "--no-loadscope-reorder", "--max-worker-restart=0"),
     heavy=True,
 )
-BACKEND_TYPECHECK = Step((*UV, "basedpyright", "--threads", "--warnings"))
+BACKEND_TYPECHECK = Step((*UV, "ty", "check", "--error-on-warning"))
 FRONT = ROOT / "frontend"
 FRONTEND_SUITE = Step(("pnpm", "test"), FRONT, heavy=True)
 FULL_SUITES: dict[str, Step] = {
@@ -594,17 +594,6 @@ def _run_quick_tests(
     return 0
 
 
-def _quick_static_steps(name: str, paths: list[str], root: Path) -> tuple[Step, ...]:
-    steps = tuple(step for step in DOMAINS[name] if not step.heavy)
-    if name != "backend":
-        return steps
-    changed = [p for p in paths if name in select_domains([p])]
-    if not changed or not all(_is_backend_seed_safe_path(p, root) for p in changed):
-        return steps
-    scoped = Step((*BACKEND_TYPECHECK.argv, *changed))
-    return tuple(scoped if step == BACKEND_TYPECHECK else step for step in steps)
-
-
 def _website_doc_subdirs(path: str) -> tuple[str, ...]:
     if path.startswith("website/docs/"):
         base = "website/docs"
@@ -840,9 +829,9 @@ def run_domains(
                 print("[gate] 快检跳过 e2e-live", flush=True)
                 continue
         elif name in FULL_SUITES and name not in complete:
-            steps = _quick_static_steps(name, paths, root)
+            steps = tuple(step for step in DOMAINS[name] if not step.heavy)
             suite = FULL_SUITES[name]
-            if (*steps, suite) == DOMAINS[name] and select_tests(name, paths, root) == [suite]:
+            if select_tests(name, paths, root) == [suite]:
                 steps = DOMAINS[name]
         # 快检可能实际执行完整域。按执行步骤复用，定向选测和部分静态检查仍只记快检。
         if steps == DOMAINS[name]:

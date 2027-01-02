@@ -1396,7 +1396,7 @@ class _MessageProbe:
                 spec = EngineSessionSpec(
                     session_id=str(uuid.uuid4()),
                     project_name="connection-test",
-                    project_cwd=Path(tmp.name),
+                    project_cwd=Path(str(tmp.name)),
                     data_root=(await asyncio.to_thread(DataRootLayout.current)).root,
                     user_id=conn.user_id,
                     role="probe",

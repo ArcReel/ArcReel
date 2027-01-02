@@ -252,8 +252,7 @@ def test_cli_depth_for_changed_test(args, full, monkeypatch, commands):
     assert gate.main(args) == 0
     assert (gate.BACKEND_SUITE.argv in commands) == full
     assert any(path in argv and "pytest" in argv for argv in commands) != full
-    pyright = gate.BACKEND_TYPECHECK.argv
-    assert (pyright if full else (*pyright, path)) in commands
+    assert gate.BACKEND_TYPECHECK.argv in commands
     assert gate.DOMAINS["backend"][0].argv in commands
 
 
@@ -614,7 +613,7 @@ def test_package_test_runs_in_its_own_suite_only_in_quick_mode(domain, test, tmp
     domains = gate.select_domains([test])
     assert gate.run_domains(domains, [test], set(), tmp_path) == 0
     assert domain in domains
-    assert (*gate.BACKEND_TYPECHECK.argv, test) in commands
+    assert gate.BACKEND_TYPECHECK.argv in commands
     assert [argv for argv in commands if "pytest" in argv] == [gate.PYTEST]
     assert gate.run_domains(domains, [test], set(domains), tmp_path) == 0
     assert gate.BACKEND_SUITE.argv in commands
@@ -633,10 +632,10 @@ def test_package_source_uses_testmon_but_shared_files_run_full_suite(tmp_path):
     assert gate.select_tests("backend", [source, shared], tmp_path) == [gate.BACKEND_SUITE]
 
 
-def test_quick_typecheck_covers_changed_sources_and_tests(commands):
+def test_quick_typecheck_runs_full_project_check(commands):
     paths = ["lib/infra/content_digest.py", "tests/unit/scripts/test_gate.py"]
     assert gate.run_domains(["backend"], paths, set()) == 0
-    assert (*gate.BACKEND_TYPECHECK.argv, *paths) in commands
+    assert gate.BACKEND_TYPECHECK.argv in commands
 
 
 @pytest.mark.parametrize("extra", ["server/app.py", "tests/unit/deleted/test_gone.py", "unknown/file"])

@@ -207,7 +207,7 @@ class PostGenerationCoordinator:
         directory = await asyncio.to_thread(tempfile.TemporaryDirectory)
         try:
             video = task.media_type == "video"
-            path = Path(directory.name) / ("source.mp4" if video else "source.png")
+            path = Path(str(directory.name)) / ("source.mp4" if video else "source.png")
             async with project_file_permit(task.project_name):
                 if not await self._active(task):
                     return "skipped"

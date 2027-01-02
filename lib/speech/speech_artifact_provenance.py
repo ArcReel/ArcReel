@@ -482,9 +482,11 @@ def _basis_descriptor(value: ArtifactBasis | ArtifactBasisDescriptor) -> Artifac
 
 
 def _variant(value: object) -> RenditionVariant:
-    if value not in (POST_PRODUCTION, USE_TTS):
-        raise ValueError(f"unsupported rendition variant: {value!r}")
-    return value
+    if value == POST_PRODUCTION:
+        return POST_PRODUCTION
+    if value == USE_TTS:
+        return USE_TTS
+    raise ValueError(f"unsupported rendition variant: {value!r}")
 
 
 def _canonical_text(value: object) -> str:

@@ -1,7 +1,7 @@
 """Multi-engine ordered permission model and unified approval contracts."""
 
 from collections.abc import Collection
-from typing import Literal, cast
+from typing import Literal
 
 PermissionMode = Literal["approval-required", "auto-accept-edits", "auto", "full-access"]
 PERMISSION_MODES: tuple[PermissionMode, ...] = (
@@ -60,7 +60,7 @@ def normalize_permission_mode(raw: str | None, *, default: PermissionMode = DEFA
         return default
     if cleaned not in _PERMISSION_RANK:
         raise InvalidPermissionModeError(cleaned)
-    return cast(PermissionMode, cleaned)
+    return cleaned
 
 
 def permission_fallback_reason(
