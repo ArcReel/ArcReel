@@ -259,7 +259,7 @@ export function ObjectStorageBlock({ onConnectionChanged }: { onConnectionChange
     (nextSettings: ObjectStorageSettings) => {
       const connectionChanged = latestSettings.current?.connection?.id !== nextSettings.connection?.id;
       invalidateReads();
-      setModal({ status: "closed" });
+      setModal((current) => current.status === "relocation" ? { status: "closed" } : current);
       setRelocationCancelError(null);
       if (connectionChanged) {
         onConnectionChanged?.();

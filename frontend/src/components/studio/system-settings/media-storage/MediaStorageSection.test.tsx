@@ -521,6 +521,25 @@ describe("MediaStorageSection", () => {
     await waitFor(() => expect(screen.queryByText("旧桶图片还没有全部拉回本地")).not.toBeInTheDocument());
   });
 
+  it("横幅取消拉回的响应迟到时保留已打开的编辑弹窗和输入", async () => {
+    vi.mocked(API.getObjectStorageConnection).mockResolvedValue({
+      ...LOCAL_ONLY, connection: { ...CONNECTION, relocating: true, relocate_mode: "delete" },
+    });
+    const cancel = createDeferred<Awaited<ReturnType<typeof API.cancelObjectStorageRelocation>>>();
+    vi.spyOn(API, "cancelObjectStorageRelocation").mockReturnValue(cancel.promise);
+    const user = userEvent.setup();
+    render(<MediaStorageSection />);
+
+    await user.click(await screen.findByRole("button", { name: "取消拉回" }));
+    await user.click(screen.getByRole("button", { name: "编辑对象存储" }));
+    const editor = await screen.findByRole("dialog", { name: "编辑对象存储" });
+    await user.type(within(editor).getByLabelText("桶名"), "-draft");
+
+    await act(async () => cancel.resolve({ ...LOCAL_ONLY, connection: { ...CONNECTION, relocating: false } }));
+    expect(screen.queryByText("旧桶图片还没有全部拉回本地")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("dialog", { name: "编辑对象存储" })).getByLabelText("桶名")).toHaveValue("old-relay-draft");
+  });
+
   it("无法读取影响清单时禁用强制断开确认", async () => {
     vi.mocked(API.getObjectStorageConnection).mockResolvedValue({
       connection: { ...CONNECTION, relocating: true },
