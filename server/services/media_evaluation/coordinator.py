@@ -219,7 +219,7 @@ class PostGenerationCoordinator:
                     if not await self._active(task):
                         return "skipped"
                     snapshot = await snapshot_asset_view_pack(
-                        root, view_entries, Path(directory.name), target.capabilities
+                        root, view_entries, Path(str(directory.name)), target.capabilities
                     )
                 if not snapshot.items:
                     return "recorded"

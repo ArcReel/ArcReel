@@ -161,8 +161,8 @@ class AssetRepository(BaseRepository):
         await self.session.flush()
         return rows
 
-    async def views_by_asset(self, asset_ids: Sequence[str]) -> dict[str, list[AssetView]]:
-        result: dict[str, list[AssetView]] = {}
+    async def views_by_asset(self, asset_ids: Sequence[str]) -> dict[str, builtins.list[AssetView]]:
+        result: dict[str, builtins.list[AssetView]] = {}
         if asset_ids:
             rows = await self.session.scalars(
                 select(AssetView)
@@ -173,7 +173,7 @@ class AssetRepository(BaseRepository):
                 result.setdefault(row.asset_id, []).append(row)
         return result
 
-    async def list_views(self, asset_id: str) -> list[AssetView]:
+    async def list_views(self, asset_id: str) -> builtins.list[AssetView]:
         return (await self.views_by_asset([asset_id])).get(asset_id, [])
 
     async def replace_views(self, asset_id: str, rows: Sequence[tuple[str, str, dict[str, Any]]]) -> None:
