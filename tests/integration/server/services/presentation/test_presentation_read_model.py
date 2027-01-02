@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from lib.artifacts.artifact_manifest import (
+    MANIFEST_FILENAME,
     ArtifactBasisDescriptor,
     ArtifactKey,
     ArtifactManifest,
@@ -17,6 +18,9 @@ from lib.artifacts.artifact_manifest import (
 )
 from lib.artifacts.version_manager import VersionManager
 from lib.artifacts.visual_artifact_provenance import build_uploaded_video_basis
+from lib.edit_timeline.errors import EditTimelineError
+from lib.edit_timeline.model import EditClip, EditTimelineContent
+from lib.jianying_draft.placement import UnitMaterialUnavailableError
 from lib.project.project_manager import ProjectManager
 from lib.project.project_schema import CURRENT_PROJECT_SCHEMA_VERSION
 from lib.speech.narration_delivery import TtsSynthesisSettings, build_narration_audio_basis, canonical_narration_text
@@ -25,6 +29,7 @@ from server.services.presentation.presentation_read_model import (
     PresentationReadModelService,
     PresentationUnavailableError,
 )
+from server.services.presentation.timeline_units import TimelineUnitMaterials
 from tests.factories import make_test_video, make_test_video_with_audio_tail, run_bundled_ffmpeg, wav_bytes
 from tests.fakes import use_private_tempdir
 from tests.integration.project_samples import copy_projects
@@ -701,3 +706,212 @@ async def test_materialize_unit_rolls_back_presentation_when_replace_succeeds_th
     assert injected is True
     assert subtitle_file.read_bytes() == original_subtitle
     assert presentation_file.read_bytes() == original_presentation
+
+
+async def test_batch_materialization_uses_single_manifest_commit_and_skips_writes_when_warm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """冷批量物化将多个单元的 Manifest 登记合并为一次原子替换；热命中时文件与 Manifest 均零写入。"""
+    source_video = tmp_path / "src.mp4"
+    make_test_video(source_video, duration_sec=2, fps=10)
+    pm, project_path = _setup_narrator_project(
+        tmp_path,
+        video_bytes=source_video.read_bytes(),
+        audio_bytes=wav_bytes(1.5),
+    )
+    # 切换到 SQLite 历史并追加两个单元，模拟真实多单元批量物化。
+    versions_data = json.loads((project_path / "versions" / "versions.json").read_text(encoding="utf-8"))
+    (project_path / "versions" / "versions.json").unlink()
+    VersionManager(project_path).enable_sqlite_history(versions_data)
+
+    script_path = project_path / "scripts" / "episode_1.json"
+    script = json.loads(script_path.read_text(encoding="utf-8"))
+    for uid in ("E1S02", "E1S03"):
+        item = {
+            **script["segments"][0],
+            "segment_id": uid,
+            "novel_text": f"旁白 {uid}",
+            "generated_assets": {
+                "storyboard_image": f"storyboards/scene_{uid}.png",
+                "video_clip": f"videos/scene_{uid}.mp4",
+                "narration_audio": f"audio/segment_{uid}.wav",
+            },
+        }
+        script["segments"].append(item)
+        (project_path / f"storyboards/scene_{uid}.png").write_bytes(b"storyboard")
+        (project_path / f"videos/scene_{uid}.mp4").write_bytes(source_video.read_bytes())
+        (project_path / f"audio/segment_{uid}.wav").write_bytes(wav_bytes(1.5))
+    write_json(script_path, script)
+    settings = TtsSynthesisSettings("openai", "tts-1", "alloy", 1.0)
+    versions = VersionManager(project_path)
+    manifest = ArtifactManifest(ProjectArtifactManifestAdapter(project_path))
+    for item in script["segments"][1:]:
+        uid = item["segment_id"]
+        prep = register_storyboard_video(
+            project_path, item, duration_seconds=8, duration_tiers=(4, 8, 12), request_digest="e" * 64
+        )
+        audio_basis = build_narration_audio_basis(prep)
+        versions.add_version(
+            "audio",
+            uid,
+            canonical_narration_text(prep),
+            source_file=project_path / f"audio/segment_{uid}.wav",
+            execution_script_file="episode_1.json",
+            artifact_episode=1,
+            artifact_audio_basis=ArtifactBasisDescriptor.from_basis(audio_basis).to_dict(),
+            tts_basis_digest=audio_basis.digest,
+            tts_actual_duration_seconds=1.5,
+            tts_provider_id=settings.provider_id,
+            tts_model_id=settings.model_id,
+            tts_voice=settings.voice,
+            tts_speed=settings.speed,
+        )
+        manifest.register(
+            ArtifactKey.episode_audio(1, uid),
+            artifact_path=f"audio/segment_{uid}.wav",
+            basis=audio_basis,
+        )
+
+    replace_calls = 0
+    real_atomic_replace = ProjectArtifactManifestAdapter._atomic_replace
+
+    def counting_atomic_replace(self: ProjectArtifactManifestAdapter, content: bytes, root_fd: int | None) -> None:
+        nonlocal replace_calls
+        replace_calls += 1
+        real_atomic_replace(self, content, root_fd)
+
+    monkeypatch.setattr(ProjectArtifactManifestAdapter, "_atomic_replace", counting_atomic_replace)
+
+    content = EditTimelineContent(
+        clips=tuple(
+            EditClip.model_validate(
+                {
+                    "id": f"c{i}",
+                    "source": {"kind": "shot", "unit_id": uid},
+                    "trim": {"in_us": 0, "out_us": 1_500_000},
+                    "source_volume": 1.0,
+                    "carries_narration": True,
+                }
+            )
+            for i, uid in enumerate(("E1S01", "E1S02", "E1S03"), start=1)
+        )
+    )
+
+    # 1. 冷跑：3 个单元 × 2 个产物（6 条 Manifest 登记）合并为 1 次 Manifest 原子替换。
+    tum = TimelineUnitMaterials(pm)
+    cold = await tum("demo", episode=1, content=content, narration="with_narration")
+    assert list(cold.materials) == ["E1S01", "E1S02", "E1S03"]
+    assert replace_calls == 1
+
+    # 记录磁盘文件与 Manifest 的 inode / mtime，验证热跑零写盘。
+    manifest_file = project_path / MANIFEST_FILENAME
+    before_stats = {
+        p: (p.stat().st_ino, p.stat().st_mtime_ns)
+        for p in [
+            manifest_file,
+            *(project_path / "subtitles" / "episode_1").glob("*.json"),
+            *(project_path / "presentations" / "episode_1").glob("*.json"),
+        ]
+    }
+    assert len(before_stats) == 7
+
+    # 2. 热跑（TimelineUnitMaterials 与 materialize_episode）：零写盘、结果完全一致。
+    warm = await tum("demo", episode=1, content=content, narration="with_narration")
+    ep_warm = await PresentationReadModelService(pm).materialize_episode(
+        project_name="demo", episode=1, variant="use_tts"
+    )
+    assert warm == cold
+    assert [p.presentation.unit_id for p in ep_warm.presentations] == ["E1S01", "E1S02", "E1S03"]
+    assert replace_calls == 1
+    after_stats = {p: (p.stat().st_ino, p.stat().st_mtime_ns) for p in before_stats}
+    assert after_stats == before_stats
+
+
+async def test_batch_materialization_rolls_back_all_units_on_mid_batch_replace_failure(
+    narrator_project: NarratorProject, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    import lib.infra.json_io as json_io_mod
+
+    pm, project_path = narrator_project
+    _add_second_narrator_video(project_path)
+
+    service = PresentationReadModelService(pm, duration_probe=_narrator_duration)
+    baseline = await service.materialize_episode(project_name="demo", episode=1, variant="post_production")
+    assert len(baseline.presentations) == 2
+
+    tracked_files = [
+        project_path / path
+        for item in baseline.presentations
+        for path in (item.subtitle_artifact_path, item.presentation_artifact_path)
+        if path is not None
+    ]
+    before_bytes = {p: p.read_bytes() for p in tracked_files}
+    manifest_before = (project_path / MANIFEST_FILENAME).read_bytes()
+
+    async def changed_probe(path: Path) -> float | None:
+        return 4.5 if path.suffix == ".wav" else 9.0
+
+    failing_target = project_path / baseline.presentations[1].presentation_artifact_path
+    real_replace = os.replace
+    injected = False
+
+    def fail_on_second_unit(src: os.PathLike[str] | str, dst: os.PathLike[str] | str) -> None:
+        nonlocal injected
+        real_replace(src, dst)
+        if not injected and Path(dst) == failing_target:
+            injected = True
+            raise OSError("mid-batch disk error")
+
+    monkeypatch.setattr(json_io_mod.os, "replace", fail_on_second_unit)
+
+    with pytest.raises(OSError, match="mid-batch disk error"):
+        await PresentationReadModelService(pm, duration_probe=changed_probe).materialize_episode(
+            project_name="demo", episode=1, variant="post_production"
+        )
+
+    assert injected is True
+    assert {p: p.read_bytes() for p in tracked_files} == before_bytes
+    assert (project_path / MANIFEST_FILENAME).read_bytes() == manifest_before
+
+
+async def test_timeline_unit_materials_preserves_error_and_fake_reader_contracts(
+    narrator_project: NarratorProject,
+) -> None:
+    pm, project_path = narrator_project
+    content = EditTimelineContent(
+        clips=(
+            EditClip.model_validate(
+                {
+                    "id": "c1",
+                    "source": {"kind": "shot", "unit_id": "E1S01"},
+                    "trim": {"in_us": 0, "out_us": 1_000_000},
+                    "source_volume": 1.0,
+                }
+            ),
+        )
+    )
+    tum = TimelineUnitMaterials(pm)
+    with pytest.raises(EditTimelineError) as missing_ep:
+        await tum("demo", episode=99, content=content, narration="without_narration")
+    assert missing_ep.value.code == "episode_not_found"
+
+    _strip_video_provenance(project_path)
+    with pytest.raises(UnitMaterialUnavailableError) as bad_unit:
+        await tum("demo", episode=1, content=content, narration="without_narration")
+    assert bad_unit.value.unit_id == "E1S01"
+
+    # 自定义子类覆写 materialize_unit 时仍走原逐单元路径，不绕过注入点。
+    called: list[str] = []
+
+    class _RecordingReader(PresentationReadModelService):
+        async def materialize_unit(self, **kwargs: object):
+            called.append(str(kwargs["resource_id"]))
+            raise PresentationUnavailableError("custom-reader-stop")
+
+    with pytest.raises(UnitMaterialUnavailableError, match="custom-reader-stop"):
+        await TimelineUnitMaterials(pm, presentation_reader=_RecordingReader(pm))(
+            "demo", episode=1, content=content, narration="without_narration"
+        )
+    assert called == ["E1S01"]

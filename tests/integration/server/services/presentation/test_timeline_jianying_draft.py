@@ -1,16 +1,22 @@
 """由剪辑时间线生成剪映草稿：字段级映射、下载时代入本机目录与剪映版本、产物时效、登记版本与导出前阻断。"""
 
+import asyncio
 import json
+import os
 import shutil
+import struct
 import zipfile
 from pathlib import Path
 from typing import Any
 
 import pytest
 from PIL import Image
+from pyJianYingDraft import AudioMaterial, VideoMaterial
 from pyJianYingDraft import TransitionType as JianyingTransition
 
 from lib.artifacts.artifact_manifest import (
+    ArtifactBasis,
+    ArtifactKey,
     ArtifactStatus,
 )
 from lib.bgm.service import BgmLibraryService
@@ -26,12 +32,18 @@ from lib.edit_timeline.operations import (
 )
 from lib.edit_timeline.store import EditTimelineStore
 from lib.edit_timeline.subtitles import PlacedSubtitle
-from lib.jianying_draft.archive import write_jianying_draft
+from lib.jianying_draft.archive import verify_jianying_draft, write_jianying_draft
 from lib.jianying_draft.errors import JianyingDraftError
-from lib.jianying_draft.placement import DraftPlacement
+from lib.jianying_draft.media_probe import probe_audio_media, probe_video_media
+from lib.jianying_draft.placement import DraftPlacement, PlacedClip, PlacedNarration
 from lib.material.materials import find_bgm_material
-from server.services.presentation.timeline_jianying_draft import TimelineJianyingDraftService
-from tests.factories import run_bundled_ffmpeg, wav_bytes
+from server.services.presentation.timeline_jianying_draft import JianyingDraftJob, TimelineJianyingDraftService
+from tests.factories import (
+    make_test_video,
+    make_test_video_with_audio_tail,
+    run_bundled_ffmpeg,
+    wav_bytes,
+)
 from tests.integration.server.services.presentation.timeline_render_support import (
     CREATOR,
     _install_narration,
@@ -462,3 +474,200 @@ async def test_bgm_track_maps_placement_trim_gain_volume_and_fades_and_cuts_at_t
         )
         for segment in segments
     ] == [(300_000, 200_000), (500_000, 1_000_000)]
+
+
+def test_fast_probe_matches_pymediainfo_across_real_video_image_and_audio_formats(tmp_path: Path) -> None:
+    """快速头探测对真实 MP4（CFR/VFR/音尾/音频在前）、静图（PNG/JPEG+EXIF）和音频（WAV/M4A/FLAC）与 pymediainfo 逐字段一致，旋转 MP4 自动回退。"""
+    cfr = tmp_path / "cfr.mp4"
+    make_test_video(cfr, duration_sec=2, fps=10)
+    tail = tmp_path / "tail.mp4"
+    make_test_video_with_audio_tail(tail, video_duration_sec=1, audio_duration_sec=1.5)
+    vfr = tmp_path / "vfr.mp4"
+    run_bundled_ffmpeg(
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=128x72:rate=30:duration=2",
+        "-vf",
+        r"select=if(lt(t\,1)\,not(mod(n\,2))\,not(mod(n\,5)))",
+        "-fps_mode",
+        "vfr",
+        "-c:v",
+        "libx264",
+        str(vfr),
+    )
+    audio_first = tmp_path / "audio_first.mp4"
+    run_bundled_ffmpeg(
+        "-f",
+        "lavfi",
+        "-i",
+        "anullsrc=r=44100:cl=stereo",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=black:s=320x180:d=1.333:r=30000/1001",
+        "-map",
+        "0:a",
+        "-map",
+        "1:v",
+        "-shortest",
+        "-c:a",
+        "aac",
+        "-c:v",
+        "libx264",
+        str(audio_first),
+    )
+    png = tmp_path / "frame.png"
+    Image.new("RGB", (128, 72), "red").save(png)
+    jpg = tmp_path / "photo_exif.jpg"
+    im = Image.new("RGB", (120, 80), "blue")
+    exif = im.getexif()
+    exif[0x0112] = 6
+    im.save(jpg, exif=exif)
+
+    for path in (cfr, tail, vfr, audio_first, png, jpg):
+        fast = probe_video_media(path)
+        assert fast is not None, f"expected fast probe for {path.name}"
+        ref = VideoMaterial(str(path))
+        assert (fast.material_type, fast.width, fast.height, fast.duration_us) == (
+            ref.material_type,
+            ref.width,
+            ref.height,
+            ref.duration,
+        )
+
+    # 旋转 MP4（tkhd 含 90° 变换矩阵）须回退到 pymediainfo，并经 write_jianying_draft 产出一致字段。
+    rot_bytes = bytearray(cfr.read_bytes())
+    tkhd_idx = rot_bytes.find(b"tkhd")
+    assert tkhd_idx != -1
+    body = tkhd_idx + 4
+    base = 24 if rot_bytes[body] == 0 else 36
+    rot_bytes[body + base + 16 : body + base + 52] = struct.pack(">9i", 0, 0x10000, 0, -0x10000, 0, 0, 0, 0, 0x40000000)
+    rotated = tmp_path / "versions" / "videos" / "rotated.mp4"
+    rotated.parent.mkdir(parents=True)
+    rotated.write_bytes(rot_bytes)
+    assert probe_video_media(rotated) is None
+
+    wav = tmp_path / "versions" / "audio" / "n1.wav"
+    wav.parent.mkdir(parents=True)
+    wav.write_bytes(wav_bytes(1.234))
+    m4a = tmp_path / "n1.m4a"
+    run_bundled_ffmpeg("-i", str(wav), "-c:a", "aac", str(m4a))
+    flac = tmp_path / "n1.flac"
+    run_bundled_ffmpeg("-i", str(wav), "-c:a", "flac", str(flac))
+    mp3 = tmp_path / "n1.mp3"
+    run_bundled_ffmpeg("-i", str(wav), "-c:a", "libmp3lame", str(mp3))
+
+    for path in (wav, m4a, flac):
+        fast_audio = probe_audio_media(path)
+        assert fast_audio is not None, f"expected fast audio probe for {path.name}"
+        assert fast_audio.duration_us == AudioMaterial(str(path)).duration
+    assert probe_audio_media(mp3) is None
+
+    # 端到端验证：旋转 MP4（回退）+ WAV（快路径）写入剪映草稿并验收，且字段与 pymediainfo 一致。
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    out = tmp_path / "rotated_draft.zip"
+    write_jianying_draft(
+        DraftPlacement(
+            duration_us=1_000_000,
+            clips=(PlacedClip("c1", "E1S01", "versions/videos/rotated.mp4", 0, 0, 1_000_000, 1.0, 0),),
+            narrations=(PlacedNarration("c1", "versions/audio/n1.wav", 0, 1_000_000),),
+            subtitles=(),
+        ),
+        project_dir=tmp_path,
+        width=1080,
+        height=1920,
+        hold_frames={},
+        with_narration_track=True,
+        output=out,
+        workspace=ws,
+    )
+    verify_jianying_draft(out, project_dir=tmp_path, expected_duration_us=1_000_000)
+    content = _draft_content(out)
+    ref_rot = VideoMaterial(str(rotated))
+    mat_v = content["materials"]["videos"][0]
+    assert (mat_v["type"], mat_v["width"], mat_v["height"], mat_v["duration"]) == (
+        ref_rot.material_type,
+        ref_rot.width,
+        ref_rot.height,
+        ref_rot.duration,
+    )
+
+
+async def test_parallel_hold_frame_extraction_bounds_concurrency_and_cleans_up_on_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import server.services.presentation.timeline_jianying_draft as draft_mod
+
+    proj = tmp_path / "proj"
+    (proj / "versions" / "videos").mkdir(parents=True)
+    src = proj / "versions" / "videos" / "clip.mp4"
+    make_test_video(src, duration_sec=2, fps=10)
+    clips = tuple(
+        PlacedClip(f"c{i}", f"E1S{i:02d}", "versions/videos/clip.mp4", i * 1_500_000, 0, 1_000_000, 1.0, 500_000)
+        for i in range(6)
+    )
+    placement = DraftPlacement(duration_us=9_000_000, clips=clips, narrations=(), subtitles=())
+    job = JianyingDraftJob(
+        project_dir=proj,
+        episode=1,
+        key=ArtifactKey.episode_jianying_draft(1, "tl-12345678", "without_narration"),
+        artifact_path="renders/episode_1/tl-12345678/jianying_draft.without_narration.zip",
+        basis=ArtifactBasis.build("test", kind_version=1, inputs={"v": 1}),
+        timeline_id="tl-12345678",
+        revision=1,
+        narration="without_narration",
+        placement=placement,
+        canvas=(1080, 1920),
+        warnings=(),
+    )
+
+    # 1. 验证并发上限受 Semaphore(min(cpu_count, 4)) 约束且多帧确实并行。
+    monkeypatch.setattr(os, "cpu_count", lambda: 2)
+    sample_png_path = tmp_path / "sample.png"
+    Image.new("RGB", (64, 64), "red").save(sample_png_path)
+    sample_png = sample_png_path.read_bytes()
+    active = 0
+    max_active = 0
+
+    async def fake_extract(video: Path, output: Path, _end_sec: float) -> Path | None:
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        try:
+            await asyncio.sleep(0.03)
+            await asyncio.to_thread(output.write_bytes, sample_png)
+            return output
+        finally:
+            active -= 1
+
+    monkeypatch.setattr(draft_mod, "extract_video_frame_before", fake_extract)
+    ws = tmp_path / "ws_ok"
+    ws.mkdir()
+    out = tmp_path / "ok.zip"
+    await job.render(out, ws)
+    assert max_active == 2
+    verify_jianying_draft(out, project_dir=proj, expected_duration_us=9_000_000)
+
+    # 2. 任一定格帧失败时直接抛 JianyingDraftError（非 ExceptionGroup）并取消其余在途任务。
+    cancelled_siblings = 0
+
+    async def failing_extract(video: Path, output: Path, _end_sec: float) -> Path | None:
+        nonlocal cancelled_siblings
+        if output.stem == "c0":
+            return None
+        try:
+            await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            cancelled_siblings += 1
+            raise
+        return output
+
+    monkeypatch.setattr(draft_mod, "extract_video_frame_before", failing_extract)
+    ws_fail = tmp_path / "ws_fail"
+    ws_fail.mkdir()
+    with pytest.raises(JianyingDraftError) as exc_info:
+        await job.render(tmp_path / "fail.zip", ws_fail)
+    assert exc_info.value.code == "jianying_draft_hold_frame_unavailable"
+    assert cancelled_siblings >= 1

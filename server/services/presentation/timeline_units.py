@@ -11,10 +11,17 @@ from lib.artifacts.version_manager import VersionManager
 from lib.edit_timeline import EditTimelineError
 from lib.edit_timeline.model import EditTimelineContent
 from lib.final_cut.basis import video_resource_type_for
-from lib.jianying_draft.basis import DraftNarration, DraftUnitBasis, draft_unit_ids, effective_unit_variant
+from lib.jianying_draft.basis import (
+    WITH_NARRATION,
+    DraftNarration,
+    DraftUnitBasis,
+    draft_unit_ids,
+    effective_unit_variant,
+)
 from lib.jianying_draft.placement import UnitCue, UnitMaterial, UnitMaterials, UnitMaterialUnavailableError
 from lib.project.project_manager import ProjectManager
 from lib.script.script_editor import resolve_items
+from lib.speech.narration_delivery import POST_PRODUCTION, USE_TTS
 from lib.speech.speech_artifact_provenance import RenditionVariant
 from lib.speech.speech_composition import admit_script_unit
 from server.services.presentation.presentation_read_model import (
@@ -94,6 +101,11 @@ class TimelineUnitMaterials:
     async def __call__(
         self, project_name: str, *, episode: int, content: EditTimelineContent, narration: DraftNarration
     ) -> UnitMaterials:
+        if (
+            isinstance(self._presentations, PresentationReadModelService)
+            and type(self._presentations).materialize_unit is PresentationReadModelService.materialize_unit
+        ):
+            return await self._materialize_batched(project_name, episode=episode, content=content, narration=narration)
         project = await asyncio.to_thread(self._projects.load_project, project_name)
         project_dir = await asyncio.to_thread(self._projects.get_project_path, project_name)
         kind, items = await asyncio.to_thread(load_episode_items, self._projects, project_name, project, episode)
@@ -116,6 +128,31 @@ class TimelineUnitMaterials:
                 raise UnitMaterialUnavailableError(unit_id, str(exc)) from exc
             material, basis = unit_material_and_basis(presented)
             materials[unit_id] = material
+            bases.append(basis)
+        return UnitMaterials(materials=materials, bases=tuple(bases))
+
+    async def _materialize_batched(
+        self, project_name: str, *, episode: int, content: EditTimelineContent, narration: DraftNarration
+    ) -> UnitMaterials:
+        variant: RenditionVariant = USE_TTS if narration == WITH_NARRATION else POST_PRODUCTION
+        try:
+            materialized = await self._presentations.materialize_episode_units(
+                project_name=project_name,
+                episode=episode,
+                variant=variant,
+                select_units=lambda _kind, items: draft_unit_ids(content, items),
+            )
+        except PresentationUnavailableError as exc:
+            if exc.resource_id is None and str(exc) == f"episode script is unavailable: {episode}":
+                raise EditTimelineError(
+                    "episode_not_found", f"集（id={episode}）不存在或尚无脚本", episode=episode
+                ) from exc
+            raise UnitMaterialUnavailableError(exc.resource_id or "", str(exc)) from exc
+        materials: dict[str, UnitMaterial] = {}
+        bases: list[DraftUnitBasis] = []
+        for presented in materialized.presentations:
+            material, basis = unit_material_and_basis(presented)
+            materials[material.unit_id] = material
             bases.append(basis)
         return UnitMaterials(materials=materials, bases=tuple(bases))
 
