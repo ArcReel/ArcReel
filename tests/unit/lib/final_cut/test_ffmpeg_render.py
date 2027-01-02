@@ -13,9 +13,14 @@ from lib.final_cut.ffmpeg_render import (
     _MAX_INLINE_GAP_SAMPLES,
     _NARRATION_TAIL_MARGIN_SAMPLES,
     AUDIO_SAMPLE_RATE,
+    AudioInput,
+    NarrationInput,
     _AudioEvent,
+    _concat_entry,
     _pack_audio_lanes,
     _plan_lane_chunks,
+    _render_concurrency,
+    audio_mix_args,
     render_plan_to_file,
     segment_args,
 )
@@ -113,11 +118,148 @@ def test_segment_args_only_adds_threads_flag_when_requested(tmp_path: Path) -> N
     plan = plan_render([clip], OutputProfile(width=64, height=64, fps=30))
 
     default_args = segment_args("ffmpeg", plan.segments[0], plan, tmp_path / "seg.mp4")
+    zero_args = segment_args("ffmpeg", plan.segments[0], plan, tmp_path / "seg.mp4", threads=0)
     bounded_args = segment_args("ffmpeg", plan.segments[0], plan, tmp_path / "seg.mp4", threads=2)
 
     assert "-threads" not in default_args
+    assert "-threads" not in zero_args
     idx = bounded_args.index("-threads")
     assert bounded_args[idx + 1] == "2"
+
+
+def test_concat_entry_escapes_single_quotes_spaces_non_ascii_and_rejects_newlines() -> None:
+    assert _concat_entry("segment_0000.mp4") == "file 'segment_0000.mp4'\n"
+    assert _concat_entry("clip '测试' (1).wav") == "file 'clip '\\''测试'\\'' (1).wav'\n"
+    assert _concat_entry("a''b c.wav") == "file 'a'\\'''\\''b c.wav'\n"
+    with pytest.raises(ValueError, match="line breaks"):
+        _concat_entry("bad\nname.wav")
+    with pytest.raises(ValueError, match="line breaks"):
+        _concat_entry("bad\rname.wav")
+
+
+@pytest.mark.parametrize(
+    ("cpu_count", "segment_count", "max_workers", "expected_workers", "expected_threads"),
+    [
+        (None, 1, None, 2, None),
+        (None, 6, None, 2, 1),
+        (0, 6, None, 2, 1),
+        (1, 6, None, 1, None),
+        (2, 6, None, 2, 1),
+        (4, 6, None, 4, 1),
+        (8, 1, None, 4, None),
+        (8, 6, None, 4, 2),
+        (16, 6, None, 4, 4),
+        (8, 6, 0, 1, None),
+        (8, 6, 2, 2, 4),
+    ],
+)
+def test_render_concurrency_handles_low_core_unknown_cpu_and_caps_workers(
+    monkeypatch: pytest.MonkeyPatch,
+    cpu_count: int | None,
+    segment_count: int,
+    max_workers: int | None,
+    expected_workers: int,
+    expected_threads: int | None,
+) -> None:
+    monkeypatch.setattr("lib.final_cut.ffmpeg_render.os.cpu_count", lambda: cpu_count)
+    workers, threads = _render_concurrency(segment_count, max_workers=max_workers)
+
+    assert workers == expected_workers
+    assert threads == expected_threads
+    if max_workers is None:
+        assert 1 <= workers <= 4
+    if threads is not None:
+        assert threads >= 1
+
+
+def test_audio_mix_args_skips_zero_duration_and_past_end_items_and_clamps_fade_out(tmp_path: Path) -> None:
+    clip = PlacedClip(
+        clip_id="c1",
+        unit_id="U1",
+        video_path=str(tmp_path / "in.mp4"),
+        start_us=0,
+        source_in_us=0,
+        source_duration_us=1_000_000,
+        hold_us=0,
+        volume=0.0,
+        media_duration_us=1_000_000,
+    )
+    plan = plan_render([clip], OutputProfile(width=64, height=64, fps=30))
+
+    silent_args = audio_mix_args(
+        "ffmpeg",
+        plan,
+        tmp_path / "silent.m4a",
+        narrations=[
+            NarrationInput(path=tmp_path / "zero.wav", start_us=0, duration_us=0),
+            NarrationInput(path=tmp_path / "late.wav", start_us=1_500_000, duration_us=500_000),
+        ],
+        audio_clips=[
+            AudioInput(
+                path=tmp_path / "zero_bgm.wav",
+                start_us=0,
+                source_in_us=0,
+                duration_us=0,
+                volume=1.0,
+                fade_in_us=0,
+                fade_out_us=0,
+            ),
+            AudioInput(
+                path=tmp_path / "late_bgm.wav",
+                start_us=1_000_000,
+                source_in_us=0,
+                duration_us=500_000,
+                volume=1.0,
+                fade_in_us=0,
+                fade_out_us=0,
+            ),
+        ],
+    )
+    graph = silent_args[silent_args.index("-filter_complex") + 1]
+    assert graph == f"[0:a]atrim=end_sample={AUDIO_SAMPLE_RATE}[mix]"
+
+    clamped_args = audio_mix_args(
+        "ffmpeg",
+        plan,
+        tmp_path / "clamped.m4a",
+        audio_clips=[
+            AudioInput(
+                path=tmp_path / "overfade.wav",
+                start_us=0,
+                source_in_us=0,
+                duration_us=500_000,
+                volume=1.0,
+                fade_in_us=0,
+                fade_out_us=800_000,
+            )
+        ],
+    )
+    clamped_graph = clamped_args[clamped_args.index("-filter_complex") + 1]
+    assert "afade=t=out:st=0.000000:d=0.800000" in clamped_graph
+
+
+def test_plan_lane_chunks_zero_cumulative_sample_drift_across_250_clips_with_fractional_long_gaps() -> None:
+    events: list[_AudioEvent] = []
+    cursor = 0
+    for i in range(250):
+        dur = 16_000 + (i % 7) * 137  # 非整帧采样长度
+        events.append(_clip_event(cursor, dur, f"c{i}.mp4"))
+        # 交替穿插短间隔与超过 8s 且带非整秒余数的长静音间隔，验证 250 段累计零采样漂移。
+        gap = (8 + (i % 4)) * AUDIO_SAMPLE_RATE + (i * 1973) % AUDIO_SAMPLE_RATE if i % 10 == 9 else (i % 5) * 313
+        cursor += dur + gap
+    total_samples = cursor
+
+    chunks = _plan_lane_chunks(events, total_samples)
+    assert any(chunk.silence_seconds_after >= 8 for chunk in chunks)
+
+    reconstructed = chunks[0].events[0].start_sample
+    for index, chunk in enumerate(chunks):
+        assert reconstructed == chunk.events[0].start_sample
+        emitted = chunk.slot_ends[-1] - chunk.events[0].start_sample
+        reconstructed += emitted + chunk.silence_seconds_after * AUDIO_SAMPLE_RATE
+        if index + 1 < len(chunks):
+            assert reconstructed == chunks[index + 1].events[0].start_sample
+    assert reconstructed == events[-1].end_sample
 
 
 class _FakeProcess:

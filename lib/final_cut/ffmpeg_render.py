@@ -72,8 +72,29 @@ _MAX_RENDER_WORKERS = 4
 """单次成片渲染的默认并发上限，兼顾多核吞吐与内存/CPU 占用。"""
 
 
-def _default_max_workers() -> int:
-    return min(max(os.cpu_count() or 2, 1), _MAX_RENDER_WORKERS)
+def _default_max_workers(cpu_count: int | None = None) -> int:
+    detected = os.cpu_count() if cpu_count is None else cpu_count
+    return min(max(detected or 2, 1), _MAX_RENDER_WORKERS)
+
+
+def _render_concurrency(
+    segment_count: int, *, max_workers: int | None = None, cpu_count: int | None = None
+) -> tuple[int, int | None]:
+    """计算并发上限与单段 libx264 线程数：避免未知核数或单核异常，也避免多段并发超订 CPU。"""
+    detected = os.cpu_count() if cpu_count is None else cpu_count
+    effective_cpus = max(detected or 2, 1)
+    workers = _default_max_workers(effective_cpus) if max_workers is None else max(max_workers, 1)
+    active_video = min(max(segment_count, 0), workers)
+    segment_threads = max(1, effective_cpus // active_video) if active_video > 1 else None
+    return workers, segment_threads
+
+
+def _concat_entry(name: str) -> str:
+    """按 ffmpeg concat 解复用器规则转义单引号，写出一条 ``file '...'`` 记录。"""
+    if "\n" in name or "\r" in name:
+        raise ValueError(f"concat entry name must not contain line breaks: {name!r}")
+    escaped = name.replace("'", "'\\''")
+    return f"file '{escaped}'\n"
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,18 +187,19 @@ class AudioInput:
     fade_out_us: int
 
 
-def _audio_clip_chain(index: int, clip: AudioInput, start_sample: int) -> str:
+def _audio_clip_chain(index: int, clip: AudioInput, start_sample: int, trim_samples: int) -> str:
     filters = [
         f"aresample={AUDIO_SAMPLE_RATE}",
         "aformat=sample_fmts=fltp:channel_layouts=stereo",
-        f"atrim=end_sample={clip.duration_us * AUDIO_SAMPLE_RATE // 1_000_000}",
+        f"atrim=end_sample={trim_samples}",
         "asetpts=PTS-STARTPTS",
         f"volume={clip.volume:.6f}",
     ]
     if clip.fade_in_us > 0:
         filters.append(f"afade=t=in:st=0:d={_seconds(clip.fade_in_us)}")
     if clip.fade_out_us > 0:
-        filters.append(f"afade=t=out:st={_seconds(clip.duration_us - clip.fade_out_us)}:d={_seconds(clip.fade_out_us)}")
+        fade_out_start = max(clip.duration_us - clip.fade_out_us, 0)
+        filters.append(f"afade=t=out:st={_seconds(fade_out_start)}:d={_seconds(clip.fade_out_us)}")
     if start_sample > 0:
         filters.append(f"adelay=delays={start_sample}S:all=1")
     return f"[{index}:a:0]{','.join(filters)}[a{index}]"
@@ -221,7 +243,7 @@ def segment_args(
             "setpts=PTS-STARTPTS[subtitled]"
         )
         label = "[subtitled]"
-    thread_args = ["-threads", str(threads)] if threads is not None else []
+    thread_args = ["-threads", str(threads)] if threads is not None and threads > 0 else []
     return [
         *_base_args(ffmpeg),
         *inputs,
@@ -511,9 +533,8 @@ def _event_filters(
         if event.fade_in_us > 0:
             filters.append(f"afade=t=in:st=0:d={_seconds(event.fade_in_us)}")
         if event.fade_out_us > 0:
-            filters.append(
-                f"afade=t=out:st={_seconds(event.clip_duration_us - event.fade_out_us)}:d={_seconds(event.fade_out_us)}"
-            )
+            fade_out_start = max(event.clip_duration_us - event.fade_out_us, 0)
+            filters.append(f"afade=t=out:st={_seconds(fade_out_start)}:d={_seconds(event.fade_out_us)}")
         if pad_to_slot:
             assert slot_samples is not None
             filters.append(f"apad=whole_len={slot_samples}")
@@ -697,25 +718,31 @@ def audio_mix_args(
     """整集混音参数：以静音垫底，每个有声片段按帧边界落位、按原声音量缩放；旁白配音从起点所在的帧边界起
     原音量叠加；音频按采样点落位并淡入淡出，相加后限幅，整体截到成片时长。"""
     fps = plan.profile.fps
-    total_samples = _samples(plan.total_frames, fps)
+    total_samples = max(_samples(plan.total_frames, fps), 1)
     inputs: list[str] = ["-f", "lavfi", "-i", f"anullsrc=r={AUDIO_SAMPLE_RATE}:cl=stereo"]
     chains = [f"[0:a]atrim=end_sample={total_samples}[base]"]
     labels = ["[base]"]
     for planned in (item for item in plan.clips if _audible(item)):
+        start = _samples(planned.start_frame, fps)
+        dur = _samples(planned.source_frames, fps)
+        if start >= total_samples or dur <= 0:
+            continue
+        trim_samples = min(dur, total_samples - start)
         index = len(labels)
         inputs += ["-ss", _seconds(planned.clip.source_in_us), *local_file_input(Path(planned.clip.video_path))]
-        start = _samples(planned.start_frame, fps)
         delay = f",adelay=delays={start}S:all=1" if start > 0 else ""
         chains.append(
             f"[{index}:a:0]aresample={AUDIO_SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,"
-            f"atrim=end_sample={_samples(planned.source_frames, fps)},asetpts=PTS-STARTPTS,"
+            f"atrim=end_sample={trim_samples},asetpts=PTS-STARTPTS,"
             f"volume={planned.clip.volume:.4f}{delay}[a{index}]"
         )
         labels.append(f"[a{index}]")
     for narration in narrations:
+        start = _samples(plan.profile.frame_at(narration.start_us), fps)
+        if start >= total_samples or (narration.duration_us is not None and narration.duration_us <= 0):
+            continue
         index = len(labels)
         inputs += local_file_input(narration.path)
-        start = _samples(plan.profile.frame_at(narration.start_us), fps)
         delay = f",adelay=delays={start}S:all=1" if start > 0 else ""
         chains.append(
             f"[{index}:a:0]aresample={AUDIO_SAMPLE_RATE},aformat=sample_fmts=fltp:channel_layouts=stereo,"
@@ -723,9 +750,14 @@ def audio_mix_args(
         )
         labels.append(f"[a{index}]")
     for item in audio_clips:
+        start = item.start_us * AUDIO_SAMPLE_RATE // 1_000_000
+        dur = item.duration_us * AUDIO_SAMPLE_RATE // 1_000_000
+        if start >= total_samples or dur <= 0:
+            continue
+        trim_samples = min(dur, total_samples - start)
         index = len(labels)
         inputs += ["-ss", _seconds(item.source_in_us), *local_file_input(item.path)]
-        chains.append(_audio_clip_chain(index, item, item.start_us * AUDIO_SAMPLE_RATE // 1_000_000))
+        chains.append(_audio_clip_chain(index, item, start, trim_samples))
         labels.append(f"[a{index}]")
     if len(labels) == 1:
         chains = [f"[0:a]atrim=end_sample={total_samples}[mix]"]
@@ -922,9 +954,9 @@ async def render_audio_mix(
             temp_paths.append(list_path)
             lines: list[str] = []
             for chunk, chunk_path in zip(chunks, chunk_paths, strict=True):
-                lines.append(f"file '{chunk_path.name}'\n")
+                lines.append(_concat_entry(chunk_path.name))
                 if chunk.silence_seconds_after > 0:
-                    lines.extend([f"file '{silence_path.name}'\n"] * chunk.silence_seconds_after)
+                    lines.extend([_concat_entry(silence_path.name)] * chunk.silence_seconds_after)
             concat_writes.append((list_path, "".join(lines)))
             mix_sources.append(_MixSource(start_sample=lane[0].start_sample, path=list_path, is_concat=True))
 
@@ -1006,10 +1038,7 @@ async def render_plan_to_file(
     """
     fps = plan.profile.fps
     burn = subtitles is not None
-    workers = _default_max_workers() if max_workers is None else max(max_workers, 1)
-    cpu_count = max(os.cpu_count() or 2, 1)
-    active_video = min(len(plan.segments), workers)
-    segment_threads = max(1, cpu_count // active_video) if active_video > 1 else None
+    workers, segment_threads = _render_concurrency(len(plan.segments), max_workers=max_workers)
     semaphore = asyncio.Semaphore(workers)
 
     segment_files = [workspace / f"segment_{index:04d}.mp4" for index in range(len(plan.segments))]
@@ -1056,7 +1085,7 @@ async def render_plan_to_file(
         await _run_concurrent(factories)
 
         await run_sync_transaction(
-            concat_list.write_text, "".join(f"file '{path.name}'\n" for path in segment_files), encoding="utf-8"
+            concat_list.write_text, "".join(_concat_entry(path.name) for path in segment_files), encoding="utf-8"
         )
         await _run(
             mux_args(ffmpeg, concat_list, audio_file, output),
