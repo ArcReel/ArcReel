@@ -252,7 +252,7 @@ def test_cli_depth_for_changed_test(args, full, monkeypatch, commands):
     assert gate.main(args) == 0
     assert (gate.BACKEND_SUITE.argv in commands) == full
     assert any(path in argv and "pytest" in argv for argv in commands) != full
-    pyright = (*gate.UV, "basedpyright", "--warnings")
+    pyright = gate.BACKEND_TYPECHECK.argv
     assert (pyright if full else (*pyright, path)) in commands
     assert gate.DOMAINS["backend"][0].argv in commands
 
@@ -361,10 +361,10 @@ def test_zero_hits_upgrade_and_assertion_failures_stop(code, expected, full, tmp
 def test_frontend_source_and_changed_test_both_run_at_limited_concurrency(commands):
     paths = ["frontend/src/theme.ts", "frontend/src/api.test.ts"]
     assert gate.run_domains(["frontend"], paths, set()) == 0
-    assert commands[:2] == [
+    assert set(commands[:2]) == {
         ("pnpm", "typecheck"),
         ("pnpm", "exec", "eslint", "src/theme.ts", "src/api.test.ts"),
-    ]
+    }
     assert ("pnpm", "check:static") not in commands
     assert any(
         argv[:7] == ("pnpm", "exec", "vitest", "related", "--run", "--maxWorkers=3", "src/theme.ts")
@@ -423,9 +423,10 @@ def test_restore_seed_prefers_exact_then_nearest_first_parent(tmp_path, monkeypa
     base, parent, older = (c * 40 for c in "abc")
     seeds = tmp_path / "seeds"
     seeds.mkdir()
+    env_tag = gate._testmon_env_tag(tmp_path)
     # 较远的祖先故意更新时间更晚，选种子应按提交距离，不能按文件时间。
     for index, marker in enumerate(available):
-        path = seeds / f"{marker * 40}.testmondata"
+        path = seeds / f"{marker * 40}-{env_tag}.testmondata"
         path.write_text(marker)
         stamp = 1_700_000_000 + index * 10
         os.utime(path, (stamp, stamp))
@@ -444,6 +445,20 @@ def test_restore_seed_prefers_exact_then_nearest_first_parent(tmp_path, monkeypa
         assert not target.exists()
     else:
         assert target.read_text() == expected
+
+
+def test_restore_seed_ignores_seed_from_different_lockfile(tmp_path, monkeypatch):
+    base = "a" * 40
+    seeds = tmp_path / "seeds"
+    seeds.mkdir()
+    (tmp_path / "uv.lock").write_text("lock-v1\n", encoding="utf-8")
+    old_tag = gate._testmon_env_tag(tmp_path)
+    (seeds / f"{base}-{old_tag}.testmondata").write_text("old")
+
+    monkeypatch.setattr(gate, "_vcs", lambda *args: base)
+    (tmp_path / "uv.lock").write_text("lock-v2\n", encoding="utf-8")
+    assert not gate._restore_testmon_seed(tmp_path, base, seeds)
+    assert not (tmp_path / ".testmondata").exists()
 
 
 @pytest.mark.parametrize("error", [OSError(), subprocess.CalledProcessError(128, "git")])
@@ -537,9 +552,11 @@ def test_only_live_specs_keep_static_checks_and_targeted_playwright_without_vite
         (tmp_path / "frontend" / spec).touch()
     paths = ["docs/guide.md", *(f"frontend/{spec}" for spec in specs)]
     assert gate.run_domains(select_domains(paths), paths, set(), root=tmp_path) == 0
-    assert commands == [
+    assert set(commands[:2]) == {
         ("pnpm", "typecheck"),
         ("pnpm", "exec", "eslint", *specs),
+    }
+    assert commands[2:] == [
         ("pnpm", "exec", "vite", "build"),
         ("env", "E2E_PREBUILT=1", "pnpm", "e2e:live", *specs),
     ]
@@ -594,7 +611,7 @@ def test_package_test_runs_in_its_own_suite_only_in_quick_mode(domain, test, tmp
     domains = gate.select_domains([test])
     assert gate.run_domains(domains, [test], set(), tmp_path) == 0
     assert domain in domains
-    assert (*gate.UV, "basedpyright", "--warnings", test) in commands
+    assert (*gate.BACKEND_TYPECHECK.argv, test) in commands
     assert [argv for argv in commands if "pytest" in argv] == [gate.PYTEST]
     assert gate.run_domains(domains, [test], set(domains), tmp_path) == 0
     assert gate.BACKEND_SUITE.argv in commands
@@ -622,7 +639,7 @@ def test_quick_typecheck_covers_changed_sources_and_tests(commands):
 @pytest.mark.parametrize("extra", ["server/app.py", "tests/unit/deleted/test_gone.py", "unknown/file"])
 def test_backend_shared_or_deleted_files_keep_full_typecheck(extra, commands):
     assert gate.run_domains(["backend"], ["tests/unit/scripts/test_gate.py", extra], set()) == 0
-    assert (*gate.UV, "basedpyright", "--warnings") in commands
+    assert gate.BACKEND_TYPECHECK.argv in commands
 
 
 @pytest.mark.parametrize(

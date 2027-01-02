@@ -61,7 +61,7 @@ BACKEND_SUITE = Step(
     (*PYTEST, "-n", _BACKEND_WORKERS, "--dist", "loadfile", "--no-loadscope-reorder", "--max-worker-restart=0"),
     heavy=True,
 )
-BACKEND_TYPECHECK = Step((*UV, "basedpyright", "--warnings"))
+BACKEND_TYPECHECK = Step((*UV, "basedpyright", "--threads", "--warnings"))
 FRONT = ROOT / "frontend"
 FRONTEND_SUITE = Step(("pnpm", "test"), FRONT, heavy=True)
 FULL_SUITES: dict[str, Step] = {
@@ -392,10 +392,25 @@ def _is_hex_sha(value: str) -> bool:
     return len(value) in {40, 64} and all(ch in _HEX_DIGITS for ch in value)
 
 
-def _seed_path(seed_dir: Path, merge_base: str) -> Path | None:
+def _is_seed_stem(stem: str) -> bool:
+    if _is_hex_sha(stem):
+        return True
+    sha, sep, tag = stem.partition("-")
+    return bool(sep) and _is_hex_sha(sha) and len(tag) == 12 and all(ch in _HEX_DIGITS for ch in tag)
+
+
+def _testmon_env_tag(root: Path) -> str:
+    """结合 Python 版本与 uv.lock 计算环境指纹，避免跨依赖版本复用种子触发全量重采。"""
+    digest = hashlib.sha256(repr(sys.version_info[:3]).encode())
+    with contextlib.suppress(OSError):
+        digest.update((root / "uv.lock").read_bytes())
+    return digest.hexdigest()[:12]
+
+
+def _seed_path(seed_dir: Path, merge_base: str, *, env_tag: str) -> Path | None:
     if not _is_hex_sha(merge_base):
         return None
-    return seed_dir / f"{merge_base}{_TESTMON_SEED_SUFFIX}"
+    return seed_dir / f"{merge_base}-{env_tag}{_TESTMON_SEED_SUFFIX}"
 
 
 @contextlib.contextmanager
@@ -438,7 +453,7 @@ def _prune_testmon_seeds(seed_dir: Path, *, keep: int = TESTMON_SEED_KEEP, prese
         return
     candidates: list[tuple[int, str, Path]] = []
     for entry in seed_dir.glob(f"*{_TESTMON_SEED_SUFFIX}"):
-        if not _is_hex_sha(entry.name.removesuffix(_TESTMON_SEED_SUFFIX)):
+        if not _is_seed_stem(entry.name.removesuffix(_TESTMON_SEED_SUFFIX)):
             continue
         if preserve is not None and entry == preserve:
             continue
@@ -457,7 +472,8 @@ def _prune_testmon_seeds(seed_dir: Path, *, keep: int = TESTMON_SEED_KEEP, prese
 def _restore_testmon_seed(root: Path, merge_base: str | None, seed_dir: Path) -> bool:
     if not merge_base:
         return False
-    seed = _seed_path(seed_dir, merge_base)
+    env_tag = _testmon_env_tag(root)
+    seed = _seed_path(seed_dir, merge_base, env_tag=env_tag)
     if seed is None or not seed_dir.is_dir():
         return False
     if not seed.is_file():
@@ -466,7 +482,7 @@ def _restore_testmon_seed(root: Path, merge_base: str | None, seed_dir: Path) ->
         except subprocess.CalledProcessError, OSError:
             return False
         for sha in history.splitlines():
-            candidate = _seed_path(seed_dir, sha)
+            candidate = _seed_path(seed_dir, sha, env_tag=env_tag)
             if candidate is None or not candidate.is_file():
                 continue
             if sha != merge_base:
@@ -506,7 +522,7 @@ def _publish_testmon_seed(
     if not merge_base:
         return None
     source = root / ".testmondata"
-    seed = _seed_path(seed_dir, merge_base)
+    seed = _seed_path(seed_dir, merge_base, env_tag=_testmon_env_tag(root))
     if seed is None or not source.is_file():
         return None
     try:
@@ -771,24 +787,32 @@ def _record_pass(directory: Path, key: str) -> None:
 
 
 def _run_static(checks: dict[str, list[Step]], complete: set[str], root: Path) -> int:
-    def run_steps(steps: list[Step]) -> int:
-        for step in steps:
+    del complete
+    tasks: list[list[Step]] = []
+    for domain, domain_steps in checks.items():
+        if not domain_steps:
+            continue
+        # pre-commit 钩子共享本机 pre-commit 缓存库，同域串行避免并发建环境竞争。
+        if domain == "workflows":
+            tasks.append(domain_steps)
+        else:
+            tasks.extend([step] for step in domain_steps)
+    if len(tasks) <= 1:
+        for step in tasks[0] if tasks else ():
             if code := _run(step, root):
                 return code
         return 0
 
-    # 两个全仓扫描互不依赖。只重叠这两组，其他域和需要机器锁的测试仍串行。
-    if {"frontend", "backend"} <= complete and checks.get("frontend") and checks.get("backend"):
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            frontend = pool.submit(run_steps, checks.pop("frontend"))
-            backend = run_steps(checks.pop("backend"))
-            frontend_code = frontend.result()
-        if backend or frontend_code:
-            return backend or frontend_code
-    for steps in checks.values():
-        if code := run_steps(steps):
-            return code
-    return 0
+    def run_group(group: list[Step]) -> int:
+        for step in group:
+            if code := _run(step, root):
+                return code
+        return 0
+
+    with ThreadPoolExecutor(max_workers=min(8, len(tasks))) as pool:
+        futures = [pool.submit(run_group, group) for group in tasks]
+        codes = [future.result() for future in futures]
+    return next((code for code in codes if code), 0)
 
 
 def run_domains(

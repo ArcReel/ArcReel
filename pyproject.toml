@@ -235,7 +235,7 @@ source_modules = [
 ]
 forbidden_modules = ["mcp", "anthropic", "openai", "claude_agent_sdk"]
 # 仅豁免远程 MCP 宿主适配器本身；其余工具声明与服务层包级全覆盖，新增模块不再漏网。
-ignore_imports = [
+ignored_imports = [
     "server.agent_toolset.remote -> mcp",
 ]
 
