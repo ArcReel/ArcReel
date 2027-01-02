@@ -157,3 +157,37 @@ def test_current_package_carries_only_the_selected_applied_derivatives_and_keeps
     assert {name: source_statuses[name] for name in _ALL_CURRENT} == _ALL_CURRENT
     _edit_descriptions_and_style(pm)
     assert {name: status for name, status in _statuses(pm).items() if name in _ALL_CURRENT} == _ALL_CURRENT
+
+
+def test_library_round_trip_includes_views_for_both_looks(library_client):
+    from lib.artifacts.artifact_activation import ArtifactCurrencyResolver
+    from lib.project.asset_views import AssetViewTarget
+    from tests.integration.server.asset_library_support import store_project_character
+
+    client, pm = library_client
+    store_character_with_derivatives(client, pm, owner_description="蓝衣")
+    views = [AssetViewTarget("character", "王", look, "closeup") for look in (None, "战斗装")]
+    data = solid_png_bytes((30, 80, 90))
+    for target in views:
+        path = pm.get_project_path("source") / target.path
+        path.parent.mkdir(parents=True)
+        path.write_bytes(data)
+        pm.update_project("source", lambda p, target=target: target.entry(p).update(views={"closeup": target.path}))
+    saved = store_project_character(client, "source", "王", overwrite=True)
+    assert saved["views"]["closeup"]
+    assert next(d for d in saved["derivatives"] if d["name"] == "战斗装")["views"]["closeup"]
+    pm.create_project("demo")
+    pm.create_project_metadata("demo", "Demo", "Anime", "narration")
+    applied = client.post(
+        "/api/v1/assets/apply-to-project", json={"asset_ids": [saved["id"]], "target_project": "demo"}
+    )
+    assert applied.status_code == 200, applied.text
+    root = pm.get_project_path("demo")
+    for view in views:
+        assert view.entry(pm.load_project("demo"))["views"]["closeup"] == view.path
+        assert (root / view.path).read_bytes() == data
+        assert (
+            ArtifactCurrencyResolver(root).compare(view.artifact_key, artifact_path=view.path).status
+            == ArtifactStatus.CURRENT
+        )
+        assert VersionManager(root).has_versions(view.resource_type, view.resource_id)

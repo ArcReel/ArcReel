@@ -32,7 +32,7 @@ from lib.artifacts.formal_write import project_metadata_lock
 from lib.artifacts.sqlite_history import SQLiteHistory
 from lib.artifacts.version_manager import UnmanagedSnapshotPathError, VersionManager
 from lib.db.engine import AsyncSessionFactory
-from lib.db.models.asset import Asset, AssetDerivative
+from lib.db.models.asset import Asset, AssetDerivative, AssetView
 from lib.db.models.material import GlobalMaterial
 from lib.db.models.object_storage import FormalObject, FormalObjectRef
 from lib.infra.api_errors import ConflictError
@@ -1175,7 +1175,7 @@ class GlobalAssetLibraryHolder:
                     )
                 )
             )
-            for model in (Asset, AssetDerivative):
+            for model in (Asset, AssetDerivative, AssetView):
                 rows = await session.scalars(select(model).where(model.image_digest.in_(missing)))
                 paths.extend(
                     (row.image_digest, row.image_path)
@@ -1221,13 +1221,14 @@ class GlobalAssetLibraryHolder:
                     await session.execute(select(AssetDerivative).where(AssetDerivative.image_storage.is_not(None)))
                 ).scalars()
             )
-            missing_parent_ids = {d.asset_id for d in derivatives if d.asset_id not in asset_names}
+            views = list(await session.scalars(select(AssetView).where(AssetView.image_storage.is_not(None))))
+            missing_parent_ids = {d.asset_id for d in chain(derivatives, views) if d.asset_id not in asset_names}
             if missing_parent_ids:
                 parents = (
                     await session.execute(select(Asset.id, Asset.name).where(Asset.id.in_(missing_parent_ids)))
                 ).all()
                 asset_names.update((pid, pname) for pid, pname in parents)
-            for row in chain(assets, derivatives):
+            for row in chain(assets, derivatives, views):
                 image = GlobalImage.of(row)
                 if (
                     image is None
@@ -1238,6 +1239,11 @@ class GlobalAssetLibraryHolder:
                 assert image.stored is not None
                 if isinstance(row, Asset):
                     asset_id, model, label = row.id, "asset", row.name
+                elif isinstance(row, AssetView):
+                    asset_id, model = row.asset_id, "view"
+                    label = " / ".join(
+                        filter(None, (asset_names.get(asset_id, asset_id), row.derivative_name, row.slot))
+                    )
                 else:
                     asset_id, model = row.asset_id, "derivative"
                     label = f"{asset_names.get(asset_id, asset_id)} / {row.name}"
@@ -1259,11 +1265,13 @@ class GlobalAssetLibraryHolder:
     async def promote_item(self, item: RemoteContentItem, data: bytes) -> PromoteResult:
         asset_id = str(item.metadata["asset_id"])
         row_id = str(item.metadata["row_id"])
-        model: type[Asset] | type[AssetDerivative] | type[GlobalMaterial] = (
+        model: type[Asset] | type[AssetDerivative] | type[AssetView] | type[GlobalMaterial] = (
             GlobalMaterial
             if item.holder_kind == "global_material"
             else Asset
             if item.metadata["model"] == "asset"
+            else AssetView
+            if item.metadata["model"] == "view"
             else AssetDerivative
         )
         target = self._data_root / item.path

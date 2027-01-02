@@ -7,7 +7,7 @@ from typing import Any
 
 from sqlalchemy import Select, delete, func, select
 
-from lib.db.models.asset import Asset, AssetDerivative
+from lib.db.models.asset import Asset, AssetDerivative, AssetView
 from lib.db.repositories.base import BaseRepository
 
 
@@ -100,6 +100,7 @@ class AssetRepository(BaseRepository):
         if asset:
             # 显式删衍生行而非依赖 FK CASCADE：级联只在开启 foreign_keys pragma 的连接上
             # 生效，应用引擎虽统一开启（engine.py），脚本或外部工具直连时不保证。
+            await self.session.execute(delete(AssetView).where(AssetView.asset_id == asset_id))
             await self.session.execute(delete(AssetDerivative).where(AssetDerivative.asset_id == asset_id))
             await self.session.delete(asset)
             await self.session.flush()
@@ -159,3 +160,27 @@ class AssetRepository(BaseRepository):
         self.session.add_all(rows)
         await self.session.flush()
         return rows
+
+    async def views_by_asset(self, asset_ids: Sequence[str]) -> dict[str, list[AssetView]]:
+        result: dict[str, list[AssetView]] = {}
+        if asset_ids:
+            rows = await self.session.scalars(
+                select(AssetView)
+                .where(AssetView.asset_id.in_(asset_ids))
+                .order_by(AssetView.derivative_name, AssetView.slot)
+            )
+            for row in rows:
+                result.setdefault(row.asset_id, []).append(row)
+        return result
+
+    async def list_views(self, asset_id: str) -> list[AssetView]:
+        return (await self.views_by_asset([asset_id])).get(asset_id, [])
+
+    async def replace_views(self, asset_id: str, rows: Sequence[tuple[str, str, dict[str, Any]]]) -> None:
+        await self.session.execute(delete(AssetView).where(AssetView.asset_id == asset_id))
+        self.session.add_all(
+            [
+                AssetView(id=str(uuid.uuid4()), asset_id=asset_id, derivative_name=look, slot=slot, **columns)
+                for look, slot, columns in rows
+            ]
+        )

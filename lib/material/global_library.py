@@ -39,7 +39,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from lib.db.engine import AsyncSessionFactory, async_session_factory
-from lib.db.models.asset import Asset, AssetDerivative
+from lib.db.models.asset import Asset, AssetDerivative, AssetView
 from lib.db.models.material import GlobalMaterial
 from lib.infra.async_thread import run_noninterruptible_async, run_sync_transaction
 from lib.infra.content_digest import sha256_file
@@ -120,7 +120,7 @@ class GlobalImage:
     stored: ObjectLocator | None = None
 
     @classmethod
-    def of(cls, row: Asset | AssetDerivative | GlobalMaterial) -> GlobalImage | None:
+    def of(cls, row: Asset | AssetDerivative | AssetView | GlobalMaterial) -> GlobalImage | None:
         if isinstance(row, GlobalMaterial):
             return cls(
                 row.relative_path, row.content_digest, row.content_version_id, ObjectLocator.from_record(row.storage)
@@ -285,7 +285,7 @@ async def _remote_image(session_factory: AsyncSessionFactory, rel_path: str) -> 
                 return None
             image = GlobalImage.of(material)
             return (material.id, image) if image else None
-        for model in (Asset, AssetDerivative):
+        for model in (Asset, AssetDerivative, AssetView):
             stmt = select(model).where(model.image_path == rel_path, model.image_storage.is_not(None)).limit(1)
             row = (await session.execute(stmt)).scalars().first()
             if row is not None:
@@ -380,11 +380,13 @@ async def cleanup_global_work_files(
 
     session_factory = session_factory or async_session_factory
     idle_before = time.time() - min_idle.total_seconds()
-    candidates: list[tuple[type[Asset] | type[AssetDerivative] | type[GlobalMaterial], str, str, GlobalImage]] = []
+    candidates: list[
+        tuple[type[Asset] | type[AssetDerivative] | type[AssetView] | type[GlobalMaterial], str, str, GlobalImage]
+    ] = []
     async with session_factory() as session:
         active_conn = await ObjectStorageConnectionRepository(session).get()
         relocating_conn_id = active_conn.id if active_conn is not None and active_conn.relocating else None
-        for model in (Asset, AssetDerivative):
+        for model in (Asset, AssetDerivative, AssetView):
             rows = (await session.execute(select(model).where(model.image_storage.is_not(None)))).scalars()
             for row in rows:
                 image = GlobalImage.of(row)

@@ -1196,7 +1196,7 @@ _TOMBSTONE_GRACE = timedelta(days=1)
 
 async def reconcile_global_references(session_factory: AsyncSessionFactory) -> set[int]:
     """按条目重读全局引用。未结算的上传由正式提交负责，不在这里撤下。"""
-    from lib.db.models.asset import Asset, AssetDerivative
+    from lib.db.models.asset import Asset, AssetDerivative, AssetView
     from lib.db.models.material import GlobalMaterial
     from lib.material.global_library import GlobalImage, library_entry_lock
 
@@ -1227,6 +1227,7 @@ async def reconcile_global_references(session_factory: AsyncSessionFactory) -> s
                 AssetDerivative.image_content_id,
                 AssetDerivative.image_storage,
             ),
+            (asset_library_holder, AssetView.asset_id, AssetView.image_content_id, AssetView.image_storage),
             (global_material_holder, GlobalMaterial.id, GlobalMaterial.content_version_id, GlobalMaterial.storage),
         ):
             for row_id, version, raw in await session.execute(select(owner, cv, storage).where(storage.is_not(None))):
@@ -1252,9 +1253,10 @@ async def reconcile_global_references(session_factory: AsyncSessionFactory) -> s
                     select(FormalObjectRef.id).where(holder.matches(), FormalObjectRef.state == REF_PENDING).limit(1)
                 ):
                     continue
-                rows: list[Asset | AssetDerivative | GlobalMaterial] = []
+                rows: list[Asset | AssetDerivative | AssetView | GlobalMaterial] = []
                 if holder.kind == "asset_library":
                     rows.extend(await session.scalars(select(Asset).where(Asset.id == holder.id)))
+                    rows.extend(await session.scalars(select(AssetView).where(AssetView.asset_id == holder.id)))
                     rows.extend(
                         await session.scalars(select(AssetDerivative).where(AssetDerivative.asset_id == holder.id))
                     )

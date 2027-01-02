@@ -27,7 +27,7 @@ from lib.artifacts.artifact_manifest import ArtifactKey
 from lib.artifacts.version_manager import MANUAL_UPLOAD_VERSION_SOURCE, InstalledVersionCommit, VersionManager
 from lib.asset_library.links import LinkHolder, copy_usable_links, delete_holder_links
 from lib.db.engine import AsyncSessionFactory
-from lib.db.models.asset import Asset, AssetDerivative
+from lib.db.models.asset import Asset, AssetDerivative, AssetView
 from lib.db.models.asset_library import ProviderAssetLink
 from lib.db.repositories.asset_repo import AssetRepository
 from lib.generation.asset_admission import (
@@ -70,6 +70,7 @@ from lib.project.asset_types import (
     resolve_asset_key,
     validate_asset_name,
 )
+from lib.project.asset_views import VIEWS_FIELD, AssetViewTarget, view_targets
 from lib.project.project_change_hints import ProjectChangeSource, project_change_source
 from lib.project.project_manager import ProjectManager
 from server.services.project.project_titles import project_titles
@@ -118,6 +119,7 @@ class GlobalAssetConflictError(RuntimeError):
 def serialize_global_asset(
     asset: Asset,
     derivatives: Sequence[AssetDerivative] = (),
+    views: Sequence[AssetView] = (),
     *,
     include_source_title: bool = False,
     source_project_title: str | None = None,
@@ -135,8 +137,19 @@ def serialize_global_asset(
     if include_source_title:
         payload["source_project_title"] = source_project_title
     payload["updated_at"] = asset.updated_at.isoformat() if asset.updated_at else None
+    by_look: dict[str, dict[str, str]] = {}
+    for view in views:
+        by_look.setdefault(view.derivative_name, {})[view.slot] = view.image_path
+    if "" in by_look:
+        payload[VIEWS_FIELD] = by_look[""]
     payload["derivatives"] = [
-        {"name": d.name, "description": d.description, "image_path": d.image_path} for d in derivatives
+        {
+            "name": d.name,
+            "description": d.description,
+            "image_path": d.image_path,
+            **({VIEWS_FIELD: by_look[d.name]} if d.name in by_look else {}),
+        }
+        for d in derivatives
     ]
     return payload
 
@@ -156,6 +169,7 @@ async def _serialize_one(
     return serialize_global_asset(
         asset,
         derivatives,
+        await repo.list_views(asset.id),
         include_source_title=include_source_title,
         source_project_title=title,
     )
@@ -179,8 +193,10 @@ def _content_ids(images: Iterable[GlobalImage | None]) -> list[str]:
     return [image.content_id for image in images if image is not None and image.content_id]
 
 
-def _row_images(asset: Asset, derivatives: Iterable[AssetDerivative]) -> list[GlobalImage | None]:
-    return [GlobalImage.of(asset), *(GlobalImage.of(d) for d in derivatives)]
+def _row_images(
+    asset: Asset, derivatives: Iterable[AssetDerivative], views: Iterable[AssetView]
+) -> list[GlobalImage | None]:
+    return [GlobalImage.of(asset), *(GlobalImage.of(d) for d in derivatives), *(GlobalImage.of(v) for v in views)]
 
 
 async def _forget_after_commit(
@@ -225,12 +241,28 @@ class _Source:
     content_version_id: str | None
 
 
+def _declared_views(kind: str, owner: str, resource: dict[str, Any]) -> Iterable[AssetViewTarget]:
+    if not ASSET_SPECS[kind].view_slots:
+        return
+    for look, row in [(None, resource), *derivative_table(resource).items()]:
+        views = row.get(VIEWS_FIELD) if isinstance(row, dict) else None
+        if isinstance(views, dict):
+            for target in view_targets(kind, owner, look):
+                if views.get(target.view_slot) == target.path:
+                    yield target
+
+
+type _LocatedSources = tuple[
+    _Source, list[tuple[str, str, _Source]], Path | None, list[tuple[AssetViewTarget, _Source]]
+]
+
+
 def _locate_sources(
     source_project_dir: Path,
     resource_type: str,
     resource_key: str,
     resource: dict[str, Any],
-) -> tuple[_Source, list[tuple[str, str, _Source]], Path | None]:
+) -> _LocatedSources:
     sheet_key = SHEET_KEY[resource_type]
     bucket_key = BUCKET_KEY[resource_type]
 
@@ -273,7 +305,11 @@ def _locate_sources(
         audio_refs_dir = source_project_dir / "characters" / "refs_audio"
         if candidate is not None and os.path.realpath(candidate.parent) == os.path.realpath(audio_refs_dir):
             source_audio_path = candidate
-    return sheet, derivative_sources, source_audio_path
+    views = [
+        (v, _source(v.path, v.resource_type, v.resource_id))
+        for v in _declared_views(resource_type, resource_key, resource)
+    ]
+    return sheet, derivative_sources, source_audio_path, views
 
 
 async def _copy_into_global_pool(
@@ -348,6 +384,7 @@ async def list_global_assets_service(
         repo = AssetRepository(session)
         items = await repo.list(type=asset_type, q=query, limit=limit, offset=offset)
         by_asset = await repo.list_derivatives_by_asset_ids([a.id for a in items])
+        views = await repo.views_by_asset([a.id for a in items])
         matched = await repo.count_by_type(q=query)
     counts = {kind: matched.get(kind, 0) for kind in sorted(GLOBAL_LIBRARY_ASSET_TYPES)}
     titles: dict[str, str] = {}
@@ -360,6 +397,7 @@ async def list_global_assets_service(
             serialize_global_asset(
                 a,
                 by_asset.get(a.id, ()),
+                views.get(a.id, ()),
                 include_source_title=include_source_title,
                 source_project_title=titles.get(a.source_project) if a.source_project else None,
             )
@@ -414,7 +452,10 @@ async def save_project_asset_to_global_library_service(
             ) from exc
 
         sheet_key = SHEET_KEY[resource_type]
-        source_rels = [resource.get(sheet_key)]
+        source_rels = [
+            resource.get(sheet_key),
+            *(v.path for v in _declared_views(resource_type, resource_key, resource)),
+        ]
         if ASSET_SPECS[resource_type].supports_derivatives:
             source_rels.extend(
                 raw.get(sheet_key) for raw in derivative_table(resource).values() if isinstance(raw, dict)
@@ -469,26 +510,29 @@ async def _write_from_project(
     project_name: str,
     resource_type: str,
     resource: dict[str, Any],
-    located: tuple[_Source, list[tuple[str, str, _Source]], Path | None],
+    located: _LocatedSources,
     asset_name: str,
     overwrite: bool,
     overwrite_asset_id: str | None,
     locked_id: str | None,
     include_source_title: bool,
 ) -> dict[str, Any]:
-    sheet_source, derivative_sources, source_audio_path = located
+    sheet_source, derivative_sources, source_audio_path, view_sources = located
     description = str(resource.get("description") or "")
     voice_style = str(resource.get("voice_style") or "") if resource_type == "character" else ""
 
     async with session_factory() as session:
         repo = AssetRepository(session)
         existing = await repo.get_by_type_name(resource_type, asset_name)
+        stale_views = await repo.list_views(existing.id) if existing else []
         stale_derivatives = await repo.list_derivatives(existing.id) if existing is not None else []
     if existing is not None and not overwrite:
         raise GlobalAssetConflictError(
             "asset_already_exists",
             f"本地全局资产库中已存在同名 {resource_type}「{asset_name}」；如需覆盖请传 overwrite=true",
-            existing=serialize_global_asset(existing, stale_derivatives, include_source_title=include_source_title),
+            existing=serialize_global_asset(
+                existing, stale_derivatives, stale_views, include_source_title=include_source_title
+            ),
             asset_name=asset_name,
         )
     if overwrite and overwrite_asset_id is not None and (existing is None or existing.id != overwrite_asset_id):
@@ -496,7 +540,9 @@ async def _write_from_project(
             "asset_overwrite_target_changed",
             f"本地全局资产库覆盖目标「{asset_name}」已变化，请重新查询后确认",
             existing=(
-                serialize_global_asset(existing, stale_derivatives, include_source_title=include_source_title)
+                serialize_global_asset(
+                    existing, stale_derivatives, stale_views, include_source_title=include_source_title
+                )
                 if existing is not None
                 else None
             ),
@@ -506,13 +552,17 @@ async def _write_from_project(
     if existing is not None and existing.id != locked_id:
         raise _LockExistingEntry(existing.id)
 
-    has_images = sheet_source.path is not None or any(src.path is not None for _n, _d, src in derivative_sources)
+    has_images = (
+        bool(view_sources)
+        or sheet_source.path is not None
+        or any(src.path is not None for _n, _d, src in derivative_sources)
+    )
     data_root = project_manager.data_root
     asset_id = existing.id if existing is not None else str(uuid.uuid4())
     holder = library_holder(asset_id)
     bucket_key = BUCKET_KEY[resource_type]
 
-    stale_images = _row_images(existing, stale_derivatives) if existing is not None else []
+    stale_images = _row_images(existing, stale_derivatives, stale_views) if existing is not None else []
     committed = False
     async with global_image_commit(
         data_root, asset_library_holder(asset_id), saves_images=has_images, session_factory=session_factory
@@ -546,6 +596,11 @@ async def _write_from_project(
                 columns = derivative_image.columns() if derivative_image else dict(NO_IMAGE_COLUMNS)
                 derivative_rows.append((derivative_name, derivative_description, columns.pop("image_path")))
                 derivative_fields[derivative_name] = columns
+            view_images = []
+            for view, source in view_sources:
+                if source.path is not None:
+                    image = await run_sync_transaction(writer.save, source.path, resource_type, ".png")
+                    view_images.append((view, source, image))
             await writer.hold()
 
             try:
@@ -578,6 +633,15 @@ async def _write_from_project(
                             **image_columns,
                         )
                     await repo.replace_derivatives(asset_row.id, derivative_rows, derivative_fields)
+                    await repo.replace_views(
+                        asset_row.id,
+                        [(v.derivative_key or "", v.view_slot, img.columns()) for v, _, img in view_images],
+                    )
+                    for v, src, img in view_images:
+                        library_view = AssetViewTarget(resource_type, asset_row.id, v.derivative_key, v.view_slot)
+                        await _copy_links(
+                            session, project_name, src, (holder, img), v.resource_type, library_view.resource_id
+                        )
                     await _copy_links(
                         session, project_name, sheet_source, (holder, sheet_image), bucket_key, asset_row.id
                     )
@@ -635,7 +699,8 @@ async def _write_from_project(
                 await delete_global_asset_files(
                     project_manager,
                     [path for path in (existing.image_path, existing.audio_path) if path]
-                    + [d.image_path for d in stale_derivatives if d.image_path],
+                    + [d.image_path for d in stale_derivatives if d.image_path]
+                    + [v.image_path for v in stale_views],
                 )
 
     return {"asset": payload}
@@ -711,6 +776,7 @@ async def apply_global_assets_to_project_service(
                 async with session_factory() as session:
                     repo = AssetRepository(session)
                     a = await repo.get_by_id(asset_id)
+                    views = await repo.list_views(asset_id) if a is not None else []
                     derivatives = await repo.list_derivatives(asset_id) if a is not None else []
                 if a is None:
                     failed.append({"id": asset_id, "reason": "not_found"})
@@ -743,7 +809,7 @@ async def apply_global_assets_to_project_service(
                 entry_stage_dir = staging_root / str(idx)
                 with contextlib.ExitStack() as holds:
                     fetch_failed = False
-                    for image in _row_images(a, derivatives):
+                    for image in _row_images(a, derivatives, views):
                         if image is not None:
                             holds.enter_context(hold_work_file(data_root / image.path))
                             try:
@@ -761,9 +827,10 @@ async def apply_global_assets_to_project_service(
                     def _stage_entry_files(
                         asset_row: Asset = a,
                         asset_derivatives: Sequence[AssetDerivative] = derivatives,
+                        asset_views: Sequence[AssetView] = views,
                         stage_dir: Path = entry_stage_dir,
                     ) -> tuple[dict[str, Path], str | None]:
-                        required_paths: list[tuple[str, str]] = []
+                        required_paths: list[tuple[str, str]] = [(v.image_path, "image_missing") for v in asset_views]
                         if asset_row.image_path:
                             required_paths.append((asset_row.image_path, "image_missing"))
                         if asset_row.type == "character" and asset_row.audio_path:
@@ -878,6 +945,7 @@ async def apply_global_assets_to_project_service(
                     "copy_src": copy_src,
                     "copy_audio_src": copy_audio_src,
                     "derivatives": derivative_plans,
+                    "views": [(v, staged_files[v.image_path]) for v in views],
                     "image": GlobalImage.of(a),
                 }
             )
@@ -995,6 +1063,25 @@ async def apply_global_assets_to_project_service(
                         merged[sk] = derivative_sheet
                         table[derivative_key] = merged
                     payload[DERIVATIVES_FIELD] = table
+                plan["view_keys"] = []
+                for view, staged in plan["views"]:
+                    look = (
+                        find_derivative_name(payload[DERIVATIVES_FIELD], view.derivative_name)
+                        if view.derivative_name
+                        else None
+                    )
+                    if view.derivative_name and not look:
+                        raise ValueError("Library view has no matching look")
+                    target = AssetViewTarget(a_.type, key, look, view.slot)
+                    row = payload[DERIVATIVES_FIELD][look] if look else payload
+                    row.setdefault(VIEWS_FIELD, {})[view.slot] = target.path
+                    destination = Path(ProjectManager._safe_subpath(project_dir, target.path))
+                    file_copies.append((staged, destination))
+                    plan["installed_sheets"].append(
+                        _applied_sheet_version(target.resource_type, target.resource_id, destination)
+                    )
+                    plan["link_targets"].append((target.resource_type, target.resource_id, GlobalImage.of(view)))
+                    plan["view_keys"].append(target.artifact_key)
                 data[bk][key] = payload
                 applied_plans.append(plan)
 
@@ -1016,7 +1103,11 @@ async def apply_global_assets_to_project_service(
                     key: resolve_current_artifact_target(project_dir, key, pending_entries=owner_entries)
                     for key in derivative_keys
                 }
-                register_artifact_entries_atomically(project_dir, owner_entries | derivative_entries)
+                entries = owner_entries | derivative_entries
+                for plan in plans:
+                    for key in plan["view_keys"]:
+                        entries[key] = resolve_current_artifact_target(project_dir, key, pending_entries=entries)
+                register_artifact_entries_atomically(project_dir, entries)
 
             copied_links: list[int] = []
 
