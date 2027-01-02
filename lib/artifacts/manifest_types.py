@@ -906,7 +906,11 @@ def decode_artifact_manifest_payload(payload: object) -> ArtifactManifestArchive
     return ArtifactManifestArchiveSnapshot(entries=entries, content_digests=content_digests)
 
 
-def parse_manifest(raw: bytes, *, validate_path_ownership: bool = True) -> dict[str, ArtifactManifestEntry]:
+def _parse_manifest_raw_entries(
+    raw: bytes,
+    *,
+    validate_path_ownership: bool = True,
+) -> list[tuple[str, ArtifactKey, ArtifactManifestEntry]]:
     try:
         payload = json.loads(raw.decode("utf-8"), object_pairs_hook=_reject_duplicate_json_keys)
     except ValueError as exc:
@@ -922,10 +926,11 @@ def parse_manifest(raw: bytes, *, validate_path_ownership: bool = True) -> dict[
     raw_entries = payload["entries"]
     if not isinstance(raw_entries, dict):
         raise ArtifactManifestError("artifact manifest entries must be an object")
-    entries: dict[str, ArtifactManifestEntry] = {}
+    parsed: list[tuple[str, ArtifactKey, ArtifactManifestEntry]] = []
+    owners: dict[str, str] | None = {} if validate_path_ownership else None
     for encoded_key, raw_entry in raw_entries.items():
         try:
-            ArtifactKey.decode(encoded_key)
+            decoded_key = ArtifactKey.decode(encoded_key)
         except ValueError as exc:
             raise ArtifactManifestError(f"artifact manifest contains an invalid key: {encoded_key!r}") from exc
         if not isinstance(raw_entry, dict) or set(raw_entry) not in {
@@ -955,14 +960,50 @@ def parse_manifest(raw: bytes, *, validate_path_ownership: bool = True) -> dict[
                 raise ArtifactManifestError(
                     f"artifact manifest entry has invalid content facts: {encoded_key}"
                 ) from exc
-        entries[encoded_key] = ArtifactManifestEntry(
-            artifact_path=normalized_path,
-            basis_digest=basis_digest,
-            content=content,
+        if owners is not None:
+            filesystem_identity = unicodedata.normalize("NFC", normalized_path).casefold()
+            owner = owners.get(filesystem_identity)
+            if owner is not None and owner != encoded_key:
+                raise ArtifactManifestError(
+                    f"formal artifact path is claimed by multiple keys: {normalized_path} ({owner}, {encoded_key})"
+                )
+            owners[filesystem_identity] = encoded_key
+        parsed.append(
+            (
+                encoded_key,
+                decoded_key,
+                ArtifactManifestEntry(
+                    artifact_path=normalized_path,
+                    basis_digest=basis_digest,
+                    content=content,
+                ),
+            )
         )
-    if validate_path_ownership:
-        assert_unique_artifact_paths(entries)
-    return entries
+    return parsed
+
+
+def parse_manifest(raw: bytes, *, validate_path_ownership: bool = True) -> dict[str, ArtifactManifestEntry]:
+    return {
+        encoded_key: entry
+        for encoded_key, _decoded_key, entry in _parse_manifest_raw_entries(
+            raw,
+            validate_path_ownership=validate_path_ownership,
+        )
+    }
+
+
+def parse_manifest_decoded(
+    raw: bytes,
+    *,
+    validate_path_ownership: bool = True,
+) -> dict[ArtifactKey, ArtifactManifestEntry]:
+    return {
+        decoded_key: entry
+        for _encoded_key, decoded_key, entry in _parse_manifest_raw_entries(
+            raw,
+            validate_path_ownership=validate_path_ownership,
+        )
+    }
 
 
 def _reject_duplicate_json_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -1018,6 +1059,7 @@ __all__ = [
     "entries_match",
     "normalize_artifact_path",
     "parse_manifest",
+    "parse_manifest_decoded",
     "same_entry_records",
     "serialize_manifest",
 ]

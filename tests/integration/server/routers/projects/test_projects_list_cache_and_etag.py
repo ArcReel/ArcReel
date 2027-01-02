@@ -1,16 +1,25 @@
 """Tests for GET /api/v1/projects ETag/304, freshness on in-place overwrites, and versions/ exclusion."""
 
+import asyncio
 import json
 import os
+import shutil
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from lib.artifacts.artifact_manifest import ArtifactKey
 from lib.artifacts.manifest_storage import ProjectArtifactManifestAdapter
+from lib.edit_timeline.service import EditTimelineService
+from lib.project.project_activity import record_project_activity
 from lib.project.project_manager import ProjectManager
+from lib.project.project_migration_failure import clear_migration_failure, record_migration_failure
+from lib.project.project_summary import ProjectSummaryService
+from lib.project.revision_store import RevisionAuthor
+from server.services.project.lobby_cache import clear_project_lobby_cache
 from server.services.project.project_activity import project_last_activity_at
 from tests.integration.lib.episode_media_support import (
     register_produced_artifacts,
@@ -209,3 +218,160 @@ def test_naive_metadata_is_utc_even_on_non_utc_host(tmp_path, monkeypatch):
             assert project_last_activity_at(tmp_path, project, ()) == datetime(2026, 1, 2, 12, tzinfo=UTC)
     finally:
         time.tzset()
+
+
+def test_projects_list_cache_hit_and_304_short_circuit_skips_project_summary(tmp_path, monkeypatch):
+    clear_project_lobby_cache()
+    pm = ProjectManager(tmp_path)
+    _seed_project(pm, "alpha", title="Alpha")
+    _seed_project(pm, "beta", title="Beta")
+
+    called_projects: list[str] = []
+    original_summary = ProjectSummaryService.get_project_summary
+
+    def counted_summary(self, project_name: str, *args, **kwargs):
+        called_projects.append(project_name)
+        return original_summary(self, project_name, *args, **kwargs)
+
+    with (
+        patch.object(ProjectSummaryService, "get_project_summary", counted_summary),
+        build_projects_client(monkeypatch, pm) as client,
+    ):
+        # Cold request computes both projects once.
+        r1 = client.get("/api/v1/projects")
+        assert r1.status_code == 200
+        assert sorted(called_projects) == ["alpha", "beta"]
+        etag1 = r1.headers["etag"]
+
+        # Warm 304 short-circuits without calling get_project_summary at all.
+        called_projects.clear()
+        r_304 = client.get("/api/v1/projects", headers={"If-None-Match": etag1})
+        assert r_304.status_code == 304
+        assert r_304.content == b""
+        assert r_304.headers["etag"] == etag1
+        assert called_projects == []
+
+        # Warm 200 reuses pre-encoded response without calling get_project_summary.
+        r_warm = client.get("/api/v1/projects")
+        assert r_warm.status_code == 200
+        assert r_warm.headers["etag"] == etag1
+        assert r_warm.content == r1.content
+        assert called_projects == []
+
+        # Mutating only alpha recomputes ONLY alpha; beta stays a cache hit.
+        pm.update_project("alpha", lambda p: p.update(title="Alpha Updated"))
+        r_partial = client.get("/api/v1/projects", headers={"If-None-Match": etag1})
+        assert r_partial.status_code == 200
+        assert r_partial.headers["etag"] != etag1
+        assert called_projects == ["alpha"]
+        titles = {p["name"]: p["title"] for p in r_partial.json()["projects"]}
+        assert titles == {"alpha": "Alpha Updated", "beta": "Beta"}
+
+        # Next 304 with the refreshed ETag again does zero summary work.
+        called_projects.clear()
+        r_304_again = client.get("/api/v1/projects", headers={"If-None-Match": r_partial.headers["etag"]})
+        assert r_304_again.status_code == 304
+        assert called_projects == []
+
+
+def test_projects_list_invalidates_on_lifecycle_and_external_disk_changes(tmp_path, monkeypatch):
+    clear_project_lobby_cache()
+    pm = ProjectManager(tmp_path)
+    alpha_dir = _seed_project(pm, "alpha", title="Alpha")
+
+    with build_projects_client(monkeypatch, pm) as client:
+        r0 = client.get("/api/v1/projects")
+        assert r0.status_code == 200
+        assert [p["name"] for p in r0.json()["projects"]] == ["alpha"]
+        etag = r0.headers["etag"]
+
+        # 1) Create a new project -> immediately visible & new ETag
+        beta_dir = _seed_project(pm, "beta", title="Beta")
+        r_create = client.get("/api/v1/projects", headers={"If-None-Match": etag})
+        assert r_create.status_code == 200
+        assert {p["name"] for p in r_create.json()["projects"]} == {"alpha", "beta"}
+        etag = r_create.headers["etag"]
+
+        # 2) External deletion of a registered artifact file -> storyboards ready drops to 0
+        (alpha_dir / "storyboards" / "E1S01.png").unlink()
+        r_unlink = client.get("/api/v1/projects", headers={"If-None-Match": etag})
+        assert r_unlink.status_code == 200
+        alpha_row = next(p for p in r_unlink.json()["projects"] if p["name"] == "alpha")
+        assert alpha_row["status"]["pipeline"]["storyboards"]["ready"] == 0
+        etag = r_unlink.headers["etag"]
+
+        # 3) .last_activity ledger write -> updates last_activity_at
+        record_project_activity(alpha_dir)
+        future_activity = datetime.now(UTC) + timedelta(minutes=30)
+        (alpha_dir / ".last_activity").write_text(future_activity.isoformat(), encoding="utf-8")
+        r_act = client.get("/api/v1/projects", headers={"If-None-Match": etag})
+        assert r_act.status_code == 200
+        alpha_row = next(p for p in r_act.json()["projects"] if p["name"] == "alpha")
+        assert abs((datetime.fromisoformat(alpha_row["last_activity_at"]) - future_activity).total_seconds()) < 1.0
+        etag = r_act.headers["etag"]
+
+        # 4) Edit timeline created -> pipeline edit clips reflects new document
+        asyncio.run(
+            EditTimelineService(pm).create_from_script(
+                "beta",
+                episode=1,
+                name="Cut 1",
+                author=RevisionAuthor(kind="creator", user_id="u1"),
+            )
+        )
+        r_tl = client.get("/api/v1/projects", headers={"If-None-Match": etag})
+        assert r_tl.status_code == 200
+        beta_row = next(p for p in r_tl.json()["projects"] if p["name"] == "beta")
+        assert beta_row["status"]["pipeline"]["edit"]["clips"] == 1
+        etag = r_tl.headers["etag"]
+
+        # 5) .migration_failure.json added -> needs_repair=True and locale-aware repair_reason
+        record_migration_failure(alpha_dir, RuntimeError("broken scripts/episode_1.json"), schema_version=23)
+        r_fail_zh = client.get("/api/v1/projects", headers={"If-None-Match": etag, "Accept-Language": "zh"})
+        assert r_fail_zh.status_code == 200
+        alpha_zh = next(p for p in r_fail_zh.json()["projects"] if p["name"] == "alpha")
+        assert alpha_zh["status"]["needs_repair"] is True
+        r_fail_en = client.get("/api/v1/projects", headers={"Accept-Language": "en"})
+        assert r_fail_en.status_code == 200
+        alpha_en = next(p for p in r_fail_en.json()["projects"] if p["name"] == "alpha")
+        assert alpha_en["status"]["needs_repair"] is True
+        assert alpha_en["status"]["repair_reason"] != alpha_zh["status"]["repair_reason"]
+        clear_migration_failure(alpha_dir)
+        r_repaired = client.get("/api/v1/projects", headers={"If-None-Match": r_fail_zh.headers["etag"]})
+        assert r_repaired.status_code == 200
+        alpha_repaired = next(p for p in r_repaired.json()["projects"] if p["name"] == "alpha")
+        assert alpha_repaired["status"]["needs_repair"] is False
+        etag = r_repaired.headers["etag"]
+
+        # 6) Delete project directory -> removed from lobby list immediately
+        shutil.rmtree(beta_dir)
+        r_del = client.get("/api/v1/projects", headers={"If-None-Match": etag})
+        assert r_del.status_code == 200
+        assert [p["name"] for p in r_del.json()["projects"]] == ["alpha"]
+
+
+def test_projects_list_cache_isolates_data_root_switches(tmp_path, monkeypatch):
+    clear_project_lobby_cache()
+    root_a = tmp_path / "root-a"
+    root_b = tmp_path / "root-b"
+    pm_a = ProjectManager(root_a)
+    pm_b = ProjectManager(root_b)
+    _seed_project(pm_a, "demo", title="From Root A")
+    _seed_project(pm_b, "demo", title="From Root B")
+
+    with build_projects_client(monkeypatch, pm_a) as client_a:
+        r_a1 = client_a.get("/api/v1/projects")
+        assert r_a1.status_code == 200
+        assert r_a1.json()["projects"][0]["title"] == "From Root A"
+        etag_a = r_a1.headers["etag"]
+
+    with build_projects_client(monkeypatch, pm_b) as client_b:
+        r_b = client_b.get("/api/v1/projects", headers={"If-None-Match": etag_a})
+        assert r_b.status_code == 200
+        assert r_b.json()["projects"][0]["title"] == "From Root B"
+        assert r_b.headers["etag"] != etag_a
+
+    with build_projects_client(monkeypatch, pm_a) as client_a_again:
+        r_a2 = client_a_again.get("/api/v1/projects", headers={"If-None-Match": etag_a})
+        assert r_a2.status_code == 304
+        assert r_a2.content == b""

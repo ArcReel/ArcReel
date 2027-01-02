@@ -28,6 +28,7 @@
 """
 
 import logging
+from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
@@ -54,21 +55,39 @@ def resolve_project_cover(
     项目摘要投影，避免两路重复 JSON I/O。key 为 ``episode['script_file']``
     原值，value 为剧本 JSON dict；缺失集 (key 不在 map) 回退到 ``manager.load_script``。
     """
+    thumbnail, _cover_path = resolve_project_cover_target(
+        manager,
+        project_name,
+        project,
+        preloaded_scripts=preloaded_scripts,
+    )
+    return thumbnail
 
-    def _url(rel: str) -> str:
+
+def resolve_project_cover_target(
+    manager: ProjectManager,
+    project_name: str,
+    project: dict,
+    *,
+    preloaded_scripts: dict[str, dict] | None = None,
+) -> tuple[str | None, Path | None]:
+    """解析封面 URL 以及对应的本地文件路径（供大厅缓存按文件身份失效）。"""
+
+    def _url(rel: str) -> tuple[str, Path | None]:
         url = f"/api/v1/files/{quote(project_name, safe='')}/{quote(rel.lstrip('/'))}"
         try:
             project_dir = manager.get_project_path(project_name)
         except OSError, ValueError:
-            return url
+            return url, None
+        candidate = try_safe_join(project_dir, rel)
         resolved = try_safe_join(project_dir, rel, require_file=True)
         if resolved is None:
-            return url
+            return url, candidate
         try:
             mtime_ns = resolved.stat().st_mtime_ns
         except OSError:
-            return url
-        return f"{url}?v={mtime_ns}"
+            return url, resolved
+        return f"{url}?v={mtime_ns}", resolved
 
     scripts: list[dict] = []
     for ep in project.get("episodes") or []:
@@ -114,4 +133,4 @@ def resolve_project_cover(
         if sheet:
             return _url(sheet)
 
-    return None
+    return None, None

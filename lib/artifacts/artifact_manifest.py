@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
 from lib.artifacts.manifest_read_cache import (
+    MANIFEST_READ_CACHE_MAX_BYTES,
     MANIFEST_READ_CACHE_PROJECT_LIMIT,
     ManifestReadCache,
     bind_manifest_read_cache,
@@ -478,6 +479,7 @@ __all__ = [
     "LOCK_TIMEOUT_SECONDS",
     "MANIFEST_FILENAME",
     "MANIFEST_OPEN_RACE_RETRIES",
+    "MANIFEST_READ_CACHE_MAX_BYTES",
     "MANIFEST_READ_CACHE_PROJECT_LIMIT",
     "MANIFEST_REPLACE_RETRY_DELAYS_SECONDS",
     "MANIFEST_SCHEMA_VERSION",

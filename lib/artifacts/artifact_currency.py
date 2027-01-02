@@ -107,7 +107,7 @@ class RegisteredArtifactResolver:
         if not project_schema_is_current(project):
             raise ProjectMigrationError("Artifact Manifest is not activated for this project schema")
         self._adapter = ProjectArtifactManifestAdapter(Path(project_dir).resolve(strict=True))
-        self._entries = self._adapter.snapshot_entries()
+        self._entries = self._adapter.read_snapshot().entries
 
     def batch_inspect(self) -> AbstractContextManager[None]:
         return self._adapter.batch_inspect()

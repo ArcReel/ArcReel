@@ -20,6 +20,7 @@
 import logging
 import os
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -34,21 +35,34 @@ logger = logging.getLogger(__name__)
 
 _PROFILE_SYNCED_ROOT_FILES = frozenset({"AGENTS.md", "CLAUDE.md"})
 _SKIP_CONTENT_DIRS = frozenset({"versions"})
+DEFAULT_MAX_TRACKED_CONTENT_FILES = 16
+
+
+@dataclass(frozen=True, slots=True)
+class ContentActivityScan:
+    """一次内容目录扫描得到的最大修改时间及用于缓存失效检验的目录/文件集合。"""
+
+    latest_mtime: float | None
+    dir_paths: tuple[str, ...]
+    tracked_files: tuple[str, ...]
 
 
 def project_last_activity_at(
     project_dir: Path,
     project: Mapping[str, Any],
     scripts: Iterable[Mapping[str, Any]],
+    *,
+    content_mtime: float | None = None,
+    content_mtime_scanned: bool = False,
 ) -> datetime | None:
     """项目内容最近一次修改的时刻（UTC）；没有任何可用的时间时为 None。"""
     candidates = [stamp for stamp in (_metadata_updated_at(doc) for doc in (project, *scripts)) if stamp is not None]
     recorded = recorded_project_activity(project_dir)
     if recorded is not None:
         candidates.append(recorded)
-    content_mtime = _latest_content_mtime(project_dir)
-    if content_mtime is not None:
-        candidates.append(datetime.fromtimestamp(content_mtime, UTC))
+    resolved_mtime = content_mtime if content_mtime_scanned else _latest_content_mtime(project_dir)
+    if resolved_mtime is not None:
+        candidates.append(datetime.fromtimestamp(resolved_mtime, UTC))
     return max(candidates, default=None)
 
 
@@ -58,13 +72,27 @@ def _metadata_updated_at(doc: Mapping[str, Any]) -> datetime | None:
     return parse_iso_utc(raw)
 
 
-def _latest_content_mtime(project_dir: Path) -> float | None:
+def scan_project_content_activity(
+    project_dir: Path,
+    *,
+    max_tracked_files: int = DEFAULT_MAX_TRACKED_CONTENT_FILES,
+) -> ContentActivityScan:
+    """单趟扫描项目内容文件，返回最新 mtime 及需要参与缓存校验的目录与文件。
+
+    所有扫描到的目录均纳入 ``dir_paths``，因此任何创建、删除、重命名或原子替换都会立即
+    使缓存失效；内容文件数不超过 ``max_tracked_files`` 时逐个纳入 ``tracked_files``
+    以识别就地覆盖，更大项目则跟踪贡献最新 mtime 的文件以保持 O(目录数) 校验开销。
+    """
     latest: float | None = None
+    latest_file: str | None = None
+    dir_paths: list[str] = []
+    content_files: list[str] | None = [] if max_tracked_files > 0 else None
     pending: list[tuple[str, bool]] = [(str(project_dir), True), (str(project_memory_dir(project_dir)), False)]
     while pending:
         directory, is_root = pending.pop()
         try:
             with os.scandir(directory) as entries:
+                dir_paths.append(directory)
                 for entry in entries:
                     name = entry.name
                     if not _counts_as_content(name, is_root=is_root):
@@ -77,12 +105,28 @@ def _latest_content_mtime(project_dir: Path) -> float | None:
                             mtime = entry.stat(follow_symlinks=False).st_mtime
                             if latest is None or mtime > latest:
                                 latest = mtime
+                                latest_file = entry.path
+                            if content_files is not None:
+                                if len(content_files) < max_tracked_files:
+                                    content_files.append(entry.path)
+                                else:
+                                    content_files = None
                     except OSError:
                         continue
         except OSError as exc:
             logger.debug("读取项目目录失败 dir=%s err=%s", directory, exc)
             continue
-    return latest
+    if content_files is not None:
+        tracked = tuple(content_files)
+    elif latest_file is not None:
+        tracked = (latest_file,)
+    else:
+        tracked = ()
+    return ContentActivityScan(latest_mtime=latest, dir_paths=tuple(dir_paths), tracked_files=tracked)
+
+
+def _latest_content_mtime(project_dir: Path) -> float | None:
+    return scan_project_content_activity(project_dir, max_tracked_files=0).latest_mtime
 
 
 def _counts_as_content(name: str, *, is_root: bool) -> bool:
