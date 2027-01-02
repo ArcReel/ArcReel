@@ -210,6 +210,7 @@ async def preview_script_item_prompts(
     _t: Translator,
     names: DisplayNamesCatalog,
     script_file: str = Query(..., description="剧本文件名"),
+    extra_ref_material_ids: list[str] | None = Query(default=None),
 ):
     """渲染该条目当前会送进图像 / 视频模型的最终提示词文本。
 
@@ -221,7 +222,7 @@ async def preview_script_item_prompts(
     此时报「先修复」比渲染一份不会被发出的文本诚实。
     """
     try:
-        preview = await preview_item_prompts(name, script_file, item_id)
+        preview = await preview_item_prompts(name, script_file, item_id, extra_ref_material_ids=extra_ref_material_ids)
     except ScriptItemNotFound as exc:
         raise NotFoundError("script_item_not_found", id=item_id) from exc
     except FileNotFoundError as exc:
@@ -252,7 +253,7 @@ async def preview_script_item_prompts(
     return {
         "item_id": preview.item_id,
         "content_mode": preview.content_mode,
-        "storyboard_image": _side(preview.storyboard_image),
+        "storyboard_image": {**_side(preview.storyboard_image), "references": preview.storyboard_image.references},
         "video": _side(preview.video),
     }
 

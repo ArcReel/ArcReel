@@ -7,6 +7,7 @@ import copy
 import logging
 import math
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -64,7 +65,7 @@ from lib.generation.generation_queue import (
 from lib.generation.generation_result import GenerationAction, GenerationProblem, QueuedGenerationError
 from lib.generation.render_lane import is_render_task_type
 from lib.generation.request_identity import video_request_components
-from lib.generation.spec import generation_options, resolve_target_settings
+from lib.generation.spec import ReferenceInput, generation_options, resolve_target_settings
 from lib.generation.video_request_facts import (
     DEFAULT_PLANNED_DURATION_SECONDS,
     VideoRequestFactsError,
@@ -443,8 +444,15 @@ async def execute_storyboard_task(
             generation_input=_generation_input,
         )
 
+    from lib.generation.free_generation import storyboard_extra_slots
+
     inputs = await run_sync_transaction(_load)
     project, project_path = inputs.project, inputs.project_path
+    extra_slots = await storyboard_extra_slots(
+        project_path,
+        [ReferenceInput.model_validate(ref) for ref in generation_options.get().get("reference_inputs", ())],
+    )
+    visuals = inputs.generation_input.visuals_for_request(None, extra_slots)
     context = await resolve_generation_context(
         project_name,
         payload,
@@ -452,14 +460,16 @@ async def execute_storyboard_task(
         project_path=project_path,
         user_id=user_id,
         image=ImageLaneRequest(
-            generation_type="i2i" if inputs.generation_input.references else "t2i",
-            references=tuple(ref.visual for ref in inputs.generation_input.references),
+            generation_type="i2i" if visuals else "t2i",
+            references=visuals,
         ),
     )
     ensure_dispatch_provider(claimed_provider_id, context.image.provider_model.provider_id)
 
     def _freeze() -> FrozenGenerationInput:
-        return freeze_claimed_image(inputs.generation_input, inputs.currency_resolver, context.image)
+        return freeze_claimed_image(
+            inputs.generation_input, inputs.currency_resolver, context.image, extra_slots=extra_slots
+        )
 
     artifact_path = f"storyboards/scene_{resource_id}.png"
     async with frozen_generation_input(_freeze, task_id=task_id) as frozen:
@@ -1867,7 +1877,8 @@ async def execute_generation_task(task: dict[str, Any], *, claimed_provider_id: 
         generation_options.set(payload.get("generation_options", {})),
     ):
         try:
-            async with stage_formal_references(project_name):
+            # 分镜图的临时素材已纳入生成输入，不能再由媒体层追加。
+            async with nullcontext() if task_type == "storyboard" else stage_formal_references(project_name):
                 if video_executor is not None:
                     result = await video_executor(
                         project_name,

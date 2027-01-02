@@ -267,6 +267,31 @@ class TestGaps:
 
 
 class TestFreeze:
+    def test_temporary_material_is_declared_and_frozen_once_without_changing_basis(self, tmp_path):
+        from lib.artifacts.visual_artifact_provenance import VisualReference
+        from lib.backends.image_errors import ImageCapabilityError
+
+        generation_input = _admitted(_Fixture(tmp_path))
+        extra = VisualReference(tmp_path / _ORIGINALS[1], "source", "material", "temporary", kind="original")
+        slots = (generation_input.references[0].visual, extra, extra)
+        rendered = generation_input.render(max_reference_images=6, model="m", extra_slots=slots)
+        assert len(rendered.references) == 6
+        assert rendered.references[-1] == extra
+        assert "图6为补充参考图" in rendered.prompt
+        with generation_input.freeze(
+            max_reference_images=6, model="m", bind_claims=bind_claims, extra_slots=slots
+        ) as frozen:
+            assert frozen.prompt == rendered.prompt
+            assert len(frozen.references.reference_images or []) == 6
+            assert frozen.references.visual_references[-1].path.read_bytes() == extra.path.read_bytes()
+            assert frozen.basis == generation_input.expected_basis()
+        with pytest.raises(ImageCapabilityError) as preview:
+            generation_input.render(max_reference_images=5, model="m", extra_slots=slots)
+        with pytest.raises(ImageCapabilityError) as execution:
+            generation_input.freeze(max_reference_images=5, model="m", bind_claims=bind_claims, extra_slots=slots)
+        assert preview.value.params == execution.value.params
+        assert preview.value.params["names"] == "temporary"
+
     def test_claims_are_bound_to_the_frozen_bytes(self, tmp_path):
         fixture = _Fixture(tmp_path)
         generation_input = _admitted(fixture)

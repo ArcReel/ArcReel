@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from arcreel_market_core.video_backend_contract import DEFAULT_VIDEO_POLL_TIMEOUT_SECONDS, VideoGenerationRequest
+from lib.artifacts.visual_artifact_provenance import VisualReference
 from lib.backends.image_backends.base import ImageGenerationRequest, ReferenceImage
 from lib.backends.providers import CallPurpose
 from lib.backends.video_backends.registry import backend_metered_usage
@@ -64,6 +65,15 @@ async def reference_path(ref: ReferenceInput, project: Path | None, stage: Path 
         dest = stage.with_suffix(path.suffix)
         await asyncio.to_thread(shutil.copyfile, path, dest)
         return dest
+
+
+async def storyboard_extra_slots(project: Path, references: list[ReferenceInput]) -> tuple[VisualReference, ...]:
+    """分镜图在自身冻结阶段统一快照，预览与执行都用原始路径去重。"""
+    slots = []
+    for ref in references:
+        path = await reference_path(ref, project)
+        slots.append(VisualReference(path, "source", "material", ref.material_id or ref.locator, kind="original"))
+    return tuple(slots)
 
 
 formal_references: ContextVar[tuple[Path, ...]] = ContextVar("formal_references", default=())

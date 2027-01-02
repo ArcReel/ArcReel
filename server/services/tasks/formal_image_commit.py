@@ -30,6 +30,7 @@ from lib.artifacts.generation_input import (
 )
 from lib.artifacts.image_reference_snapshot import FrozenImageReferences
 from lib.artifacts.video_visual_provenance import resolve_video_aspect_ratio
+from lib.artifacts.visual_artifact_provenance import VisualReference
 from lib.generation.generation_queue import ensure_dispatch_provider, get_generation_queue
 from lib.infra.async_thread import run_sync_transaction
 from lib.material.formal_objects import formal_commit
@@ -444,6 +445,8 @@ def freeze_claimed_image(
     generation_input: StoryboardImageInput | DerivativeSheetInput | AssetViewInput,
     resolver: ArtifactCurrencyResolver,
     lane: ImageLaneResult,
+    *,
+    extra_slots: Sequence[VisualReference] = (),
 ) -> FrozenGenerationInput:
     def _bind_claims(
         claims: Sequence[ArtifactInputClaim], content_digests: Mapping[str, str]
@@ -455,7 +458,10 @@ def freeze_claimed_image(
         )
 
     return generation_input.freeze(
-        max_reference_images=lane.max_reference_images, model=lane.backend_model, bind_claims=_bind_claims
+        max_reference_images=lane.max_reference_images,
+        model=lane.backend_model,
+        bind_claims=_bind_claims,
+        extra_slots=extra_slots,
     )
 
 

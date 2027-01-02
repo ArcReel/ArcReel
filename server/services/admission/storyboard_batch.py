@@ -13,7 +13,7 @@ from lib.artifacts.artifact_activation import (
     resolve_artifact_episode,
 )
 from lib.artifacts.artifact_manifest import ArtifactKey
-from lib.artifacts.generation_input import project_input_observation
+from lib.artifacts.generation_input import append_reference_slots, project_input_observation
 from lib.backends.image_errors import ImageCapabilityError
 from lib.config.resolver import ConfigResolver
 from lib.generation.generation_queue import GenerationQueue
@@ -31,7 +31,7 @@ from lib.generation.generation_result import (
     artifact_is_reusable,
     select_generation_targets,
 )
-from lib.generation.spec import generation_options, resolve_target_settings
+from lib.generation.spec import ReferenceInput, generation_options, resolve_target_settings
 from lib.infra.api_errors import BadRequestError
 from lib.infra.async_thread import run_sync_transaction
 from lib.infra.validation_messages import default_translate
@@ -210,7 +210,13 @@ async def plan_storyboard_image_batch(
     admitted: dict[str, GenerationTargetState] = {}
     pending = {state.unit_id for state in selection.targets if not missing_only or not artifact_is_reusable(state)}
     dependencies: dict[str, str] = {}
+    from lib.generation.free_generation import storyboard_extra_slots
+
     observation = await asyncio.to_thread(project_input_observation, project_path)
+    extra = await storyboard_extra_slots(
+        project_path,
+        [ReferenceInput.model_validate(ref) for ref in generation_options.get().get("reference_inputs", ())],
+    )
     limits: dict[str | None, tuple[int | None, str]] = {}
     problems: dict[tuple[str | None, ImageLane], GenerationProblem | None] = {}
     for state in sorted(selection.targets, key=lambda state: index_by_id[state.unit_id]):
@@ -252,35 +258,29 @@ async def plan_storyboard_image_batch(
         if problem is None:
             try:
                 dependency = same_episode_parent if same_episode_parent in pending else None
-                slots: list[ReferenceImageSlot] = list(
-                    await asyncio.to_thread(
-                        storyboard_reference_images,
-                        project,
-                        script,
-                        project_path,
-                        resource_id=state.unit_id,
-                        observation=observation,
-                        pending_shot=dependency,
-                    )
+                visuals = await asyncio.to_thread(
+                    storyboard_reference_images,
+                    project,
+                    script,
+                    project_path,
+                    resource_id=state.unit_id,
+                    observation=observation,
+                    pending_shot=dependency,
                 )
+                slots: list[ReferenceImageSlot] = list(append_reference_slots(visuals, extra))
                 if dependency:
                     dependencies[state.unit_id] = dependency
                     if not any(slot.logical_type == "storyboard" for slot in slots):
-                        slots.append(_ExtraReference(dependency, "storyboard"))
+                        slots.insert(len(visuals), _ExtraReference(dependency, "storyboard"))
                 model = generation_options.get().get("model") or item.get("image_model")
-                extra = generation_options.get().get("reference_inputs", ())
-                lane: ImageLane = "i2i" if slots or extra else "t2i"
-                if slots or extra:
+                lane: ImageLane = "i2i" if slots else "t2i"
+                if slots:
                     if model not in limits:
                         limits[model] = await reference_image_limit(
                             project_name, resolve_target_settings(project, item), project_path
                         )
                     maximum, name = limits[model]
-                    require_reference_image_limit(
-                        [*slots, *(_ExtraReference(ref.get("material_id") or ref.get("locator")) for ref in extra)],
-                        maximum,
-                        model=name,
-                    )
+                    require_reference_image_limit(slots, maximum, model=name)
                 if (model, lane) not in problems:
                     problems[model, lane] = await image_lane_problem(
                         resolve_target_settings(project, item), lane, capabilities
