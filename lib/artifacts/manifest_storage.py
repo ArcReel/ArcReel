@@ -44,6 +44,7 @@ from lib.artifacts.manifest_types import (
     encode_target_entries,
     normalize_artifact_path,
     parse_manifest,
+    parse_manifest_decoded,
     same_entry_records,
     serialize_manifest,
 )
@@ -645,7 +646,7 @@ class ProjectArtifactManifestAdapter:
 
     def get_entry(self, key: ArtifactKey) -> ArtifactManifestEntry | None:
         read = self._load_readonly()
-        return None if read is None else read[0].entries.get(key.encode())
+        return None if read is None else read[0].get(key)
 
     def snapshot_entries(self) -> Mapping[ArtifactKey, ArtifactManifestEntry]:
         read = self._load_readonly()
@@ -1034,8 +1035,8 @@ class ProjectArtifactManifestAdapter:
         with handle:
             raw = self._read_open_manifest(handle)
         slot = get_manifest_read_cache().get(self._project_identity)
-        if slot is not None and slot.parsed.raw == raw:
-            return dict(slot.parsed.entries), raw
+        if slot is not None and slot.parsed.matches_raw(raw):
+            return slot.parsed.encoded_entries(), raw
         return parse_manifest(raw, validate_path_ownership=validate_path_ownership), raw
 
     def _load_cached(self, root_fd: int | None) -> tuple[ParsedManifest, os.stat_result] | None:
@@ -1066,10 +1067,10 @@ class ProjectArtifactManifestAdapter:
         file_stat = self._fstat_open_manifest(handle)
         if identity is not None and ManifestFileIdentity.of(file_stat) != identity:
             identity = None
-        if slot is not None and slot.parsed.raw == raw:
+        if slot is not None and slot.parsed.matches_raw(raw):
             parsed = slot.parsed
         else:
-            parsed = ParsedManifest(raw, parse_manifest(raw))
+            parsed = ParsedManifest.from_decoded(raw, parse_manifest_decoded(raw))
         if identity is not None:
             settled = self._clock_ns() - identity.last_change_ns > MANIFEST_SETTLED_AGE_NS
             get_manifest_read_cache().put(self._project_identity, ManifestCacheSlot(identity, settled, parsed))
@@ -1098,6 +1099,7 @@ class ProjectArtifactManifestAdapter:
             pass
         except OSError as exc:
             raise ArtifactManifestError(f"cannot remove empty artifact manifest: {exc}") from exc
+        get_manifest_read_cache().discard(self._project_identity)
 
     def _atomic_replace(self, content: bytes, root_fd: int | None) -> None:
         track_write(self._project_dir / MANIFEST_FILENAME)

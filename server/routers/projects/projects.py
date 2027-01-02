@@ -25,7 +25,7 @@ from lib.material.formal_objects import deleted_project_holder, release_holder
 from lib.project import deleted_projects
 from lib.project.asset_fingerprints import compute_asset_fingerprints
 from lib.project.project_change_hints import project_change_source
-from lib.project.project_manager import get_project_manager
+from lib.project.project_manager import ProjectManager, get_project_manager
 from lib.project.project_summary import ProjectSummaryService
 from lib.prompts.style_templates import is_known_template, resolve_template_prompt
 from lib.script.script_references import annotate_derivative_references
@@ -36,7 +36,7 @@ from lib.speech.narration_config import (
 from lib.speech.speech_rate import SPEECH_RATE_FIELD
 from lib.telemetry.project_events import record_project_event
 from server.http.auth import CurrentUser, reject_embedded_agent
-from server.http.conditional_json import json_etag_response
+from server.http.conditional_json import compute_json_etag, encode_json_bytes, json_etag_response
 from server.http.dependencies import ProjectReads, require_project_migration_ok
 from server.http.i18n import Translator, get_locale
 from server.routers._validators import validate_backend_value
@@ -62,6 +62,7 @@ from server.routers.projects.workspace_routes import (
     merge_episode_summaries,
     project_status_payload,
 )
+from server.services.project.lobby_cache import invalidate_project_lobby_cache, list_projects_lobby_response
 from server.services.project.narration_settings import (
     NarrationSettingsInput,
     new_project_narration_fields,
@@ -99,6 +100,27 @@ async def list_projects(
     """列出所有项目，最近有活动的在前。"""
     manager = get_project_manager()
     locale = get_locale(request)
+    cacheable = (
+        type(manager) is ProjectManager
+        and getattr(manager, "_script_reader", None) is None
+        and type(summaries) is ProjectSummaryService
+        and summaries.pm is manager
+    )
+    if cacheable:
+        cached = await coalescer.run(
+            ("projects-list", id(manager), locale, id(summaries.pm)),
+            lambda: run_sync_transaction(
+                lambda: list_projects_lobby_response(
+                    manager=manager,
+                    summaries=summaries,
+                    locale=locale,
+                    translate=_t,
+                    encode_body=encode_json_bytes,
+                    compute_etag=compute_json_etag,
+                )
+            ),
+        )
+        return json_etag_response(request, None, etag=cached.etag, body=cached.body)
 
     def _sync():
         projects = []
@@ -271,6 +293,7 @@ async def create_project(
                     )
             except FileExistsError as exc:
                 raise HTTPException(status_code=400, detail=_t("project_exists", name=project_name)) from exc
+            invalidate_project_lobby_cache(manager.projects_dir, project_name)
             return {"success": True, "name": project_name, "project": project}
 
         result = await run_sync_transaction(_sync)
@@ -361,13 +384,15 @@ async def update_project(name: str, req: UpdateProjectRequest, _t: Translator):
     try:
         patch = req.model_dump(exclude_unset=True, exclude={"episodes"})
         episodes_patch = req.episodes if "episodes" in req.model_fields_set else None
+        manager = get_project_manager()
         result = await patch_project_settings(
-            manager=get_project_manager(),
+            manager=manager,
             project_name=name,
             patch=patch,
             episodes_patch=episodes_patch,
             change_source="webui",
         )
+        await asyncio.to_thread(invalidate_project_lobby_cache, manager.projects_dir, name)
         return {"success": True, "project": result.project}
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
@@ -391,6 +416,7 @@ async def delete_project(name: str, _t: Translator):
             if tombstone is not None:
                 await run_sync_transaction(deleted_projects.move_back, manager.layout, project_dir, tombstone)
             raise
+        await asyncio.to_thread(invalidate_project_lobby_cache, manager.projects_dir, name)
         return {"success": True, "message": _t("project_deleted", name=name)}
     except FileNotFoundError as exc:
         raise NotFoundError("project_not_found", name=name) from exc
@@ -424,6 +450,7 @@ async def _restore_deleted_project(layout: DataRootLayout, deleted_id: str) -> P
         deleted_projects.migrate_restored,
         project_dir,
     )
+    await asyncio.to_thread(invalidate_project_lobby_cache, layout.projects_dir, project_dir.name)
     return project_dir
 
 
