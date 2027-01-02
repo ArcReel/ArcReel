@@ -10,6 +10,7 @@ import { EditSessionProvider, useEditSession } from "@/components/studio/edit/ed
 import type { EditTimelineIssue, EditTimelinePreviewMedia, EditTimelineReadout, EditTimelineSummary } from "@/types/edit-timeline";
 import { buildEntityRevisionKey } from "@/utils/projects/project-changes";
 import { createDeferred } from "@/test/deferred";
+import { seedTasks } from "@/test/task-state";
 import { useAppStore } from "@/stores/app-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { EpisodeScript, FinalCutStatus, JianyingDraftStatus, TaskItem } from "@/types";
@@ -193,6 +194,28 @@ describe("ExportCompositionDialog", () => {
     await waitFor(() => expect(button).toBeEnabled());
     expect(screen.queryByText(/无法提交：已有其他任务/)).not.toBeInTheDocument();
     expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["2026-11-03T00:00:01Z", "polled"],
+    ["2026-11-03T00:00:03Z", "listed"],
+  ])("初始任务列表迟到时按更新时间保留较新的终态（列表时间 %s）", async (updatedAt, expectedId) => {
+    const resource = { project_name: "demo", resource_id: "tl-1.without_narration.burned_subtitles" };
+    const running = task("running", { ...resource, task_id: "polled" });
+    const listed = task("failed", { ...resource, task_id: "listed", updated_at: updatedAt });
+    const lookup = createDeferred<Awaited<ReturnType<typeof API.listTasks>>>();
+    vi.mocked(API.listTasks).mockReturnValue(lookup.promise);
+    vi.spyOn(API, "getTask").mockResolvedValue({ ...running, status: "failed", updated_at: "2026-11-03T00:00:02Z" });
+    vi.spyOn(API, "getFinalCutStatus").mockResolvedValue(finalCut());
+    seedTasks([running]);
+    const { result } = renderHook(() => useRenderArtifact(
+      "demo", "tl-1", "final_cut", "without_narration", "burned_subtitles", 1,
+    ));
+    await waitFor(() => expect(result.current.submitting).toBe(false));
+    act(() => seedTasks([]));
+
+    await act(async () => lookup.resolve({ items: [listed], total: 1, page: 1, page_size: 1 }));
+    expect(result.current.task?.task_id).toBe(expectedId);
   });
 
   it("轮询失败后刷新继续跟踪，旧任务列表不能重新占用已结束的产物", async () => {

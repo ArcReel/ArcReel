@@ -92,6 +92,7 @@ function reconcileLookup(state: RenderArtifactMachine, latest?: TaskItem): Rende
   if (job.phase !== "idle" && job.phase !== "rejected") return job;
   if (!latest || finished.has(latest.task_id)) return job;
   if (!isTerminalStatus(latest.status)) return watching(latest.task_id, latest);
+  if (job.phase === "idle" && job.result && job.result.updated_at >= latest.updated_at) return job;
   return { phase: "idle", result: latest.status === "succeeded" ? null : latest };
 }
 
