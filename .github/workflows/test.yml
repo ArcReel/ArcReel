@@ -102,6 +102,7 @@ jobs:
           version: latest-known
           require-checksums: true
           enable-cache: true
+          cache-dependency-glob: uv.lock
 
       - name: Lockfile consistency
         run: uv lock --check
@@ -109,33 +110,44 @@ jobs:
       - name: Install dependencies
         run: uv sync
 
-      - name: Classification marker gate (collect-only)
-        # 必须不带 -n：xdist 的收集发生在各 worker 内，conftest 的 UsageError 会撞上
-        # dsession 断言并丢失违规清单。-qq 保留收集错误且避免输出上万条 nodeid。
-        run: uv run python -m pytest --collect-only --assert=plain -qq
+      - name: Run static checks in parallel
+        shell: bash
+        run: |
+          set -uo pipefail
+          log_dir=$(mktemp -d)
+          pids=()
+          titles=()
+          start() {
+            titles+=("$1")
+            shift
+            "$@" > "$log_dir/${#pids[@]}" 2>&1 &
+            pids+=($!)
+          }
 
-      - name: Lint & format check
-        run: uv run ruff check . && uv run ruff format --check .
+          # collect-only 必须不带 -n：xdist 的收集发生在各 worker 内，conftest 的 UsageError 会撞上
+          # dsession 断言并丢失违规清单。-qq 保留收集错误且避免输出上万条 nodeid。
+          start "Classification marker gate (collect-only)" uv run --no-sync python -m pytest --collect-only --assert=plain -qq
+          start "Lint & format check" bash -c 'set -euo pipefail; uv run --no-sync ruff check . && uv run --no-sync ruff format --check .'
+          start "Type check (basedpyright)" uv run --no-sync basedpyright --warnings --threads 4
+          start "Import layering (import-linter)" uv run --no-sync lint-imports
+          start "Dependency hygiene (deptry)" uv run --no-sync deptry lib server alembic scripts tests
+          start "Dependency hygiene (deptry, arcreel-market-core)" bash -c 'set -euo pipefail; cd packages/arcreel-market-core && uv run --no-sync deptry src tests'
+          start "Dependency hygiene (deptry, arcreel-catalog-core)" bash -c 'set -euo pipefail; cd packages/arcreel-catalog-core && uv run --no-sync deptry src tests'
+          start "Agent Runtime Profile integrity" uv run --no-sync python scripts/lint_agent_runtime_profile.py
 
-      - name: Type check (basedpyright)
-        run: uv run basedpyright --warnings
-
-      - name: Import layering (import-linter)
-        run: uv run lint-imports
-
-      - name: Dependency hygiene (deptry)
-        run: uv run deptry lib server alembic scripts tests
-
-      - name: Dependency hygiene (deptry, arcreel-market-core)
-        working-directory: packages/arcreel-market-core
-        run: uv run deptry src tests
-
-      - name: Dependency hygiene (deptry, arcreel-catalog-core)
-        working-directory: packages/arcreel-catalog-core
-        run: uv run deptry src tests
-
-      - name: Agent Runtime Profile integrity
-        run: uv run python scripts/lint_agent_runtime_profile.py
+          failed=0
+          for i in "${!pids[@]}"; do
+            status=0
+            wait "${pids[$i]}" || status=$?
+            echo "::group::${titles[$i]} (exit $status, ${SECONDS}s)"
+            cat "$log_dir/$i"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::${titles[$i]} failed with exit code $status"
+              failed=1
+            fi
+          done
+          exit "$failed"
 
   backend-tests:
     name: Backend tests (${{ matrix.suite }})
