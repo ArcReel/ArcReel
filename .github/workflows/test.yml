@@ -223,11 +223,11 @@ jobs:
       fail-fast: false
       matrix:
         postgres: ${{ fromJSON(needs.changes.outputs.full == 'true' && '[16,17,18,19]' || '[16]') }}
-        # 普通 PR 按领域层和其余代码分库并行，避免建表开销集中在同一组。全版本巡检仍每个版本跑一套。
-        suite: ${{ fromJSON(needs.changes.outputs.full == 'true' && '["all"]' || '["lib","application"]') }}
+        # 按领域层和其余代码分库并行，避免建表与收集开销集中在同一组（含全版本巡检）。
+        suite: ["lib", "application"]
     services:
       postgres:
-        image: postgres:${{ matrix.postgres }}
+        image: postgres:${{ matrix.postgres }}-alpine
         env:
           POSTGRES_USER: arcreel
           POSTGRES_PASSWORD: arcreel
@@ -252,6 +252,7 @@ jobs:
           version: latest-known
           require-checksums: true
           enable-cache: true
+          cache-dependency-glob: uv.lock
 
       - name: Install dependencies
         run: uv sync
@@ -271,8 +272,7 @@ jobs:
           lib_tests=tests/integration/lib
           case "$PG_SUITE" in
             lib) args=("$lib_tests") ;;
-            application) args=("--ignore=$lib_tests") ;;
-            all) args=() ;;
+            application) args=(tests/integration "--ignore=$lib_tests") ;;
             *) exit 1 ;;
           esac
           uv run python -m pytest -v -m "uses_db and not sqlite_only" "${args[@]}" \
@@ -427,9 +427,40 @@ jobs:
         working-directory: website
         run: pnpm install --frozen-lockfile
 
-      - name: Website checks including translation consistency
+      - name: Website checks including translation consistency (parallel)
         working-directory: website
-        run: pnpm check
+        shell: bash
+        run: |
+          set -uo pipefail
+          log_dir=$(mktemp -d)
+          pids=()
+          titles=()
+          start() {
+            titles+=("$1")
+            shift
+            "$@" > "$log_dir/${#pids[@]}" 2>&1 &
+            pids+=($!)
+          }
+
+          start "Typecheck" pnpm typecheck
+          start "Lint" pnpm lint
+          start "Format check" pnpm format:check
+          start "Script tests" bash -c 'node --test scripts/*.test.mjs'
+          start "Translation & link consistency" pnpm check-consistency
+
+          failed=0
+          for i in "${!pids[@]}"; do
+            status=0
+            wait "${pids[$i]}" || status=$?
+            echo "::group::${titles[$i]} (exit $status, ${SECONDS}s)"
+            cat "$log_dir/$i"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::${titles[$i]} failed with exit code $status"
+              failed=1
+            fi
+          done
+          exit "$failed"
 
       - name: Build (zh-Hans + en)
         working-directory: website
