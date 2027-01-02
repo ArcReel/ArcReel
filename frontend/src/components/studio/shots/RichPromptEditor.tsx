@@ -42,6 +42,7 @@ const MENTION_SUGGESTION_KEY = new PluginKey("rich-prompt-mention-suggestion");
 
 interface PromptRuntimeStorage {
   lookup: MentionLookup;
+  unboundMentions?: ReadonlySet<string>;
   hasAnyAssets: boolean;
   enableMentions: boolean;
   disabled: boolean;
@@ -145,7 +146,7 @@ function createSpeakerBadgeElement(
   return btn;
 }
 
-function buildDecorations(doc: PMNode, lookup: MentionLookup, hasAnyAssets: boolean): DecorationSet {
+function buildDecorations(doc: PMNode, { lookup, hasAnyAssets, unboundMentions }: PromptRuntimeStorage): DecorationSet {
   const decorations: Decoration[] = [];
   doc.descendants((node, pos) => {
     if (node.type.name === "mention") {
@@ -154,7 +155,7 @@ function buildDecorations(doc: PMNode, lookup: MentionLookup, hasAnyAssets: bool
       const palette = assetColor(kind);
       decorations.push(
         Decoration.node(pos, pos + node.nodeSize, {
-          class: `${palette.textClass} ${palette.bgClass} ${palette.borderClass}`,
+          class: unboundMentions?.has(name) ? "bg-warn/15 text-warn border-warn/30" : `${palette.textClass} ${palette.bgClass} ${palette.borderClass}`,
         }),
       );
       return false;
@@ -185,10 +186,10 @@ const RichPromptRuntimeExtension = Extension.create<Record<string, never>, Promp
       new Plugin({
         key: DECORATION_PLUGIN_KEY,
         state: {
-          init: (_, state) => buildDecorations(state.doc, runtime.lookup, runtime.hasAnyAssets),
+          init: (_, state) => buildDecorations(state.doc, runtime),
           apply: (tr, oldSet, _oldState, newState) =>
             tr.docChanged || tr.getMeta(DECORATION_PLUGIN_KEY)
-              ? buildDecorations(newState.doc, runtime.lookup, runtime.hasAnyAssets)
+              ? buildDecorations(newState.doc, runtime)
               : oldSet,
         },
         props: {
@@ -215,6 +216,10 @@ interface ActiveSuggestion {
 export interface RichPromptEditorProps {
   value: string;
   onChange: (next: string) => void;
+  /** When supplied, handles the insertion instead of onChange so callers can patch text and bindings together. */
+  onSelectMention?: (candidate: { type: AssetKind; name: string }, next: string) => void;
+  unboundMentions?: ReadonlySet<string>;
+  slotIndexByName?: ReadonlyMap<string, number>;
   onActiveQueryChange?: (query: string | null) => void;
   lookup?: MentionLookup;
   candidates?: Partial<Record<AssetKind, MentionCandidate[]>>;
@@ -279,6 +284,9 @@ function buildEditorAttributes(opts: {
 export function RichPromptEditor({
   value,
   onChange,
+  onSelectMention,
+  unboundMentions,
+  slotIndexByName,
   onActiveQueryChange,
   lookup = EMPTY_LOOKUP,
   candidates = EMPTY_CANDIDATES,
@@ -325,8 +333,8 @@ export function RichPromptEditor({
   );
 
   const syncRuntime = useCallback((storage: unknown) => {
-    Object.assign(getRuntimeStorage(storage), { lookup, hasAnyAssets, enableMentions, disabled });
-  }, [lookup, hasAnyAssets, enableMentions, disabled]);
+    Object.assign(getRuntimeStorage(storage), { lookup, unboundMentions, hasAnyAssets, enableMentions, disabled });
+  }, [lookup, unboundMentions, hasAnyAssets, enableMentions, disabled]);
 
   const emitChange = useCallback((doc: PMNode) => {
     const serialized = serializeDocToPrompt(doc);
@@ -428,6 +436,15 @@ export function RichPromptEditor({
             .setStoredMarks([activeSay]);
           view.dispatch(tr.scrollIntoView());
           return true;
+        }
+        if (enableMentionsRef.current && !enableSpeechRef.current && text.endsWith("]")) {
+          const prefix = view.state.doc.resolve(from).nodeBefore?.text ?? "";
+          const match = /(?<!\w)@\[([^\]\n]+)\]$/.exec(prefix + text);
+          if (match && match.index <= prefix.length) {
+            const pill = createMentionNode(match[1], match[0], view.state.schema);
+            view.dispatch(view.state.tr.replaceWith(from - prefix.length + match.index, to, pill).scrollIntoView());
+            return true;
+          }
         }
         if (to > from && view.state.doc.rangeHasMark(from, to, sayType)) {
           const tr = view.state.tr
@@ -649,11 +666,17 @@ export function RichPromptEditor({
       const space = editor.state.schema.text(" ");
       let tr = editor.state.tr.replaceWith(active.range.from, active.range.to, [pill, space]);
       tr = tr.setSelection(TextSelection.create(tr.doc, active.range.from + pill.nodeSize + space.nodeSize)).setStoredMarks([]);
+      if (onSelectMention) tr.setMeta("preventUpdate", true);
       editor.view.dispatch(tr.scrollIntoView());
+      if (onSelectMention) {
+        const next = serializeDocToPrompt(editor.state.doc);
+        recordEmission(next);
+        onSelectMention(ref, next);
+      }
       closeAtPicker();
       editor.commands.focus();
     },
-    [closeAtPicker, editor],
+    [closeAtPicker, editor, onSelectMention, recordEmission],
   );
 
   const handleMentionSelectSpeech = useCallback(
@@ -832,6 +855,7 @@ export function RichPromptEditor({
 
       {enableMentions && suggestion && (
         <MentionPicker
+          slotIndexByName={slotIndexByName}
           open
           query={suggestion.query}
           candidates={candidates}

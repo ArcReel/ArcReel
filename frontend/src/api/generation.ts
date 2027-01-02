@@ -4,6 +4,7 @@ import type {
   TaskItem,
   TaskStats,
   ReferenceUnitPromptPreview,
+  RenderedPromptPreview,
   VideoCapabilities,
   EpisodeItemRef,
   GenerationEstimate,
@@ -325,6 +326,22 @@ export const generationApi = {
       options
         ? { method: "POST", body: JSON.stringify({ expected_sha256: options.expectedSha256 }) }
         : { method: "POST" }
+    );
+  },
+
+  async previewPrompt(projectName: string, file: string, itemId: string, options?: { signal?: AbortSignal; extraRefMaterialIds?: string[] }): Promise<{
+    item_id: string;
+    content_mode: string;
+    storyboard_image: RenderedPromptPreview & {
+      references: { index: number; label: string; path: string; logical_type: string; material_id?: string }[];
+    };
+    video: RenderedPromptPreview;
+  }> {
+    const params = new URLSearchParams({ script_file: file });
+    for (const id of options?.extraRefMaterialIds ?? []) params.append("extra_ref_material_ids", id);
+    return apiTransport.request(
+      `/projects/${encodeURIComponent(projectName)}/script-items/${encodeURIComponent(itemId)}/prompt-preview?${params}`,
+      { signal: options?.signal },
     );
   },
 

@@ -16,7 +16,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
-import { ShotAssetRefsStrip } from "./ShotAssetRefsStrip";
+import { StoryboardImagePromptEditor } from "./StoryboardImagePromptEditor";
 import { useShotOrder } from "./ShotFilmstripDock";
 import { TargetCatalog, useVideoOutput } from "../shared/TargetOverrideControls";
 import { MediaSpecControl, type MediaSpecProps } from "./MediaSpecControl";
@@ -376,7 +376,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
             </div>
             {needsBoard && <ShotStaleBanner shot={shot} disabled={readOnly || pending} dirty={storyboardDirty}
               onRefresh={read.retryStatus} onKeepingChange={setKeeping} />}
-            {needsBoard && <InlineStoryboard key={shotDraftKey(target)} {...fields} {...modelMeta} shot={shot}
+            {needsBoard && <InlineStoryboard key={shotDraftKey(target)} file={target.file} beforePreview={() => saveShotDraft(target)} {...fields} {...modelMeta} shot={shot}
               disabled={readOnly || pending} keeping={keeping} dirty={storyboardDirty} videoReady={videoReady} />}
             {(!needsBoard || shot.status?.current_video_role === "draft") && (
               <VideoCard key={shotDraftKey(target)} {...modelMeta} inline shot={shot} file={target.file} kind={read.kind} value={value} patch={patch}
@@ -408,7 +408,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
             {narration}
           </div>
         ) : (
-          <StoryboardFields key={shotDraftKey(target)} file={target.file} narration={narration} lookup={lookup} characterOptions={characterOptions}
+          <StoryboardFields key={shotDraftKey(target)} beforePreview={() => saveShotDraft(target)} file={target.file} narration={narration} lookup={lookup} characterOptions={characterOptions}
             {...fields}
             {...modelMeta}
             shot={shot}
@@ -464,28 +464,22 @@ function useStoryboardReferences(model: ModelProps) {
   return { extra, setExtra, extraIds, defaultImage };
 }
 
-function InlineStoryboard({ kind, keeping, ...dock }: DockProps & { kind: EditorProps["kind"]; keeping: boolean }) {
-  const { t } = useTranslation("dashboard");
+function InlineStoryboard({ kind, keeping, file, beforePreview, ...dock }: DockProps & { kind: EditorProps["kind"]; keeping: boolean; file: string; beforePreview: () => Promise<boolean> }) {
   const { shot, value, patch, disabled, options } = dock;
   const { extra, setExtra, extraIds, defaultImage } = useStoryboardReferences(dock);
   return <>
     <ModelSetupStrip image={modelSetup(value.image_model || defaultImage, options?.image_backends)} />
-    <label className="grid gap-2 text-sm font-medium">
-      {t("script_image_prompt")}
-      <Textarea disabled={disabled} className="min-h-36 leading-relaxed" value={value.image_prompt ?? ""}
-        onChange={(event) => patch({ image_prompt: event.target.value || null })} />
-    </label>
-    <fieldset disabled={disabled} className="min-w-0">
-      <ShotAssetRefsStrip id={shot.id} kind={kind} value={value} patch={patch} disabled={disabled} extra={extra} setExtra={setExtra} />
-    </fieldset>
+    <StoryboardImagePromptEditor id={shot.id} kind={kind} value={value} patch={patch} disabled={disabled}
+      extra={extra} setExtra={setExtra} file={file} dirty={dock.dirty} beforePreview={beforePreview} />
     <MediaActionDock {...dock} media="image" extraIds={extraIds} defaultImage={defaultImage} disabled={disabled || keeping} />
   </>;
 }
 
 function StoryboardFields({
-  file, narration, lookup, characterOptions, kind, value, patch, disabled, caps, shot, dirty, storyboardDirty, videoReady, statusFailed, onRefreshStatus, ...modelMeta
+  file, beforePreview, narration, lookup, characterOptions, kind, value, patch, disabled, caps, shot, dirty, storyboardDirty, videoReady, statusFailed, onRefreshStatus, ...modelMeta
 }: EditorProps & ModelProps & Pick<RichPromptEditorProps, "lookup" | "characterOptions"> & {
   file: string;
+  beforePreview: () => Promise<boolean>;
   narration: ReactNode;
   storyboardDirty: boolean;
   disabled: boolean; caps: ModelCapabilities; shot: ShotFacts; dirty: boolean; videoReady: boolean;
@@ -493,7 +487,6 @@ function StoryboardFields({
 }) {
   const { t } = useTranslation("dashboard");
   const { body } = shapes[kind];
-  const well = "rounded-xl border border-border/55 bg-card leading-relaxed shadow-2xs focus-visible:border-primary/55 dark:bg-background/75";
   const { location } = useStudio();
   const [keeping, setKeeping] = useState(false);
   const project = location.project;
@@ -539,11 +532,8 @@ function StoryboardFields({
       )}
       <ShotStaleBanner shot={shot} disabled={disabled} dirty={storyboardDirty}
         onRefresh={onRefreshStatus} onKeepingChange={setKeeping} />
-      <fieldset disabled={disabled} className="min-w-0 space-y-2.5">
-        <Textarea aria-label={t("script_image_prompt")} placeholder={t("script_image_prompt")} className={`${well} min-h-24`}
-          value={value.image_prompt ?? ""} onChange={(e) => patch({ image_prompt: e.target.value || null })} />
-        <ShotAssetRefsStrip id={shot.id} kind={kind} value={value} patch={patch} disabled={disabled} extra={extra} setExtra={setExtra} />
-      </fieldset>
+      <StoryboardImagePromptEditor id={shot.id} kind={kind} value={value} patch={patch} disabled={disabled}
+        extra={extra} setExtra={setExtra} file={file} dirty={dirty} beforePreview={beforePreview} />
       <MediaActionDock extraIds={extraIds} media="image" {...dock} dirty={storyboardDirty} disabled={disabled || keeping} secondary={hasGrid}
         library={<PickerButton compact projectName={project} purpose="storyboard" label={t("shots_pick_storyboard_short")}
           disabled={disabled || storyboardDirty} onPick={([item]) => apply("storyboard", item)} />} />

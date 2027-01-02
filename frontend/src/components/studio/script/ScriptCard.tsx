@@ -6,6 +6,7 @@ import { Textarea } from "@/components/ui/textarea";
 import type { AssetKind } from "@/types/generation/reference-video";
 import { humanizePromptText, type MentionLookup } from "@/utils/reference-mentions";
 import { useStudio } from "../studio-context";
+import { StoryboardPromptField } from "../shots/StoryboardImagePromptEditor";
 import { RichPromptEditor } from "../shots/RichPromptEditor";
 import type { MentionCandidate } from "../shots/ShotMentionPicker";
 import { ShotPresence } from "../shots/ShotPresence";
@@ -133,10 +134,9 @@ export const ScriptCard = memo(function ScriptCard({ id, row, part, kind, active
                   />
                 </div>
               ) : (
-                <label key={field} className="sb-field"><span>{t("script_visual")}</span>
-                  <Textarea rows={1} aria-label={t(`script_${field}`)} value={row[field] ?? ""} placeholder={t(`script_${field}`)}
-                    onChange={e => edit({ [field]: e.target.value || null })}/>
-                </label>
+                <div key={field} className="sb-field"><span>{t("script_visual")}</span>
+                  <StoryboardPromptField kind={kind} value={row} patch={edit} disabled={disabled} />
+                </div>
               ))}
           </ShotPresence>
         </div>

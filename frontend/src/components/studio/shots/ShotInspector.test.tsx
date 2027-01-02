@@ -1,3 +1,4 @@
+import { replacePrompt } from "@/test/replacePrompt";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { materialsApi } from "@/api/materials";
@@ -18,7 +19,7 @@ import { StudioContext, type StudioContextValue } from "../studio-context";
 import { useStudioStore } from "../studio-store";
 import { shotFacts, ShotReadContext, shotsViewKey, type EpisodeScriptRead } from "./episode-shots";
 import { shotDraftKey, useShotDrafts } from "./shot-draft";
-import { ShotAssetRefsStrip } from "./ShotAssetRefsStrip";
+import { StoryboardImagePromptEditor } from "./StoryboardImagePromptEditor";
 import { ShotInspector } from "./ShotInspector";
 
 const target = { project: "demo", episode: 1, id: "E1S01" };
@@ -64,11 +65,11 @@ it("分镜引用栏按场景变体加载缩略图，点击定位变体，添加�
   } });
   render(<StudioContext.Provider value={{ ...context, openFocus }}>
     <ShotReadContext.Provider value={read}>
-      <ShotAssetRefsStrip id={target.id} kind="segments" value={{ scenes: ["客厅/夜景"] }} patch={patch} disabled={false} extra={[]} setExtra={vi.fn()} />
+      <StoryboardImagePromptEditor file={read.file!} dirty={false} beforePreview={vi.fn()} id={target.id} kind="segments" value={{ scenes: ["客厅/夜景"] }} patch={patch} disabled={false} extra={[]} setExtra={vi.fn()} />
     </ShotReadContext.Provider>
   </StudioContext.Provider>);
   const linked = screen.getByRole("button", { name: "客厅/夜景" });
-  expect(within(linked).getByRole("presentation")).toHaveAttribute("src", expect.stringContaining("night.png"));
+  expect(screen.getByRole("img", { name: "客厅/夜景" })).toHaveAttribute("src", expect.stringContaining("night.png"));
   fireEvent.click(linked);
   expect(openFocus).toHaveBeenCalledWith({ kind: "asset", asset_type: "scene", asset_id: "客厅/夜景" });
   fireEvent.click(screen.getByRole("button", { name: "添加参考图" }));
@@ -112,11 +113,11 @@ it("protects a filtered-out shot until the editor explicitly resumes", async () 
   useStudioStore.getState().setViewState(shotsViewKey(1), { filter: "all", query: "E1S02", picked: [] });
   inspector();
   expect(screen.getByTestId("shot-filtered-out")).toHaveTextContent("只读");
-  const prompt = screen.getByRole("textbox", { name: "分镜图提示词" });
-  expect(prompt).toBeDisabled();
+  const prompt = screen.getByRole("combobox", { name: "分镜图提示词" });
+  expect(prompt).toHaveAttribute("contenteditable", "false");
   expect(await screen.findByRole("button", { name: /生成分镜图/ })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "继续编辑 E1S01" }));
-  expect(prompt).toBeEnabled();
+  expect(prompt).toHaveAttribute("contenteditable", "true");
   expect(screen.queryByTestId("shot-filtered-out")).not.toBeInTheDocument();
 });
 
@@ -139,7 +140,7 @@ it("rebases the edited prompt on the remote revision and retries only the local 
   inspector();
   fireEvent.click(screen.getByRole("button", { name: /基于此版/ }));
   expect(screen.getByDisplayValue("新版正文")).toBeInTheDocument();
-  expect(screen.getByDisplayValue("我的画面")).toBeInTheDocument();
+  expect(screen.getByRole("combobox", { name: "分镜图提示词" })).toHaveTextContent("我的画面");
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(edit).toHaveBeenCalledWith("demo", expect.objectContaining({
     expected_revision: 7, operations: [{ op: "update", id: target.id, fields: { image_prompt: "我的画面" } }],
@@ -166,10 +167,10 @@ it("用当前集脚本和镜号提交分镜图片编辑，提示词未保存或�
   expect(screen.queryByRole("button", { name: "图片编辑" })).not.toBeInTheDocument();
   update(withPreview);
   const trigger = screen.getByRole("button", { name: "图片编辑" });
-  const prompt = screen.getByRole("textbox", { name: "分镜图提示词" });
-  fireEvent.change(prompt, { target: { value: "新构图" } });
+  const prompt = screen.getByRole("combobox", { name: "分镜图提示词" });
+  await replacePrompt(prompt, "新构图");
   expect(trigger).toBeDisabled();
-  fireEvent.change(prompt, { target: { value: original.image_prompt } });
+  await replacePrompt(prompt, original.image_prompt);
   fireEvent.click(trigger);
   const dialog = within(await screen.findByRole("dialog"));
   fireEvent.change(dialog.getByRole("textbox"), { target: { value: "  去掉路人  " } });
@@ -205,8 +206,8 @@ it("resolves a stale storyboard inline even with a video and locks regeneration 
   vi.spyOn(API, "keepStoryboardImage").mockReturnValue(pending.promise);
   vi.spyOn(useProjectsStore.getState(), "refreshProject").mockResolvedValue("success");
   const retryStatus = staleStoryboard(target.id);
-  const prompt = screen.getByRole("textbox", { name: "分镜图提示词" });
-  expect(prompt).toHaveValue("旧画面");
+  const prompt = screen.getByRole("combobox", { name: "分镜图提示词" });
+  expect(prompt).toHaveTextContent("旧画面");
   expect(screen.getByRole("button", { name: "查看改动" })).toAppearBefore(prompt);
   const generate = screen.getByRole("button", { name: /更新分镜图/ });
   await waitFor(() => expect(generate).toBeEnabled());
@@ -237,7 +238,7 @@ it("only blocks storyboard writes for edits that affect the storyboard", async (
   expect(editTrigger).toBeDisabled();
   pendingKeep.reject(new Error("offline"));
   await waitFor(() => expect(editTrigger).toBeEnabled());
-  fireEvent.change(board.getByRole("textbox", { name: "分镜图提示词" }), { target: { value: "未保存" } });
+  await replacePrompt(board.getByRole("combobox", { name: "分镜图提示词" }), "未保存");
   expect(keep).toBeDisabled();
   expect(keep).toHaveAttribute("title", expect.stringContaining("保存"));
   const imageCount = board.queryAllByRole("img").length;
@@ -245,7 +246,7 @@ it("only blocks storyboard writes for edits that affect the storyboard", async (
   expect(board.queryAllByRole("img")).toHaveLength(imageCount);
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(board.getByText("旧画面")).toBeVisible();
-  expect(keep).toAppearBefore(board.getByRole("textbox", { name: "分镜图提示词" }));
+  expect(keep).toAppearBefore(board.getByRole("combobox", { name: "分镜图提示词" }));
   expect(keep).toBeDisabled();
 });
 
@@ -421,7 +422,7 @@ it("shows resolved project default models and effective project params in the me
   await user.type(screen.getByRole("textbox", { name: "视频提示词" }), "推近");
   expect(boardAction).toBeEnabled();
   expect(boardAction).toBeVisible();
-  fireEvent.change(screen.getByRole("textbox", { name: "分镜图提示词" }), { target: { value: "新画面" } });
+  await replacePrompt(screen.getByRole("combobox", { name: "分镜图提示词" }), "新画面");
   expect(boardAction).toBeDisabled();
 });
 
@@ -573,11 +574,11 @@ it("直接选择其他镜头的分镜图作为尾帧，构图参考只随分镜�
   expect(await screen.findByText(/参考图超出模型限制/)).toBeVisible();
   const references = within(screen.getByRole("region", { name: "参考图" }));
   expect(references.getByText("样张")).toBeVisible();
-  expect(references.getByRole("presentation")).toHaveAttribute("src", expect.stringContaining("materials/ref.png"));
+  expect(references.getByRole("img", { name: "样张" })).toHaveAttribute("src", expect.stringContaining("materials/ref.png"));
   fireEvent.click(references.getByRole("button", { name: "移除参考图 · 样张" }));
   expect(references.queryByText("样张")).not.toBeInTheDocument();
   expect(useShotDrafts.getState().drafts).toEqual({});
-  expect(screen.getByRole("textbox",{name:"分镜图提示词"})).toHaveValue(original.image_prompt);
+  expect(screen.getByRole("combobox",{name:"分镜图提示词"})).toHaveTextContent(original.image_prompt);
 });
 
 it("剪辑页分段镜头粘贴对白时仅保留文字", () => {
@@ -995,7 +996,7 @@ it("样片转正片时保留创作字段，切镜重置意图，修改后退出�
   const intent = within(screen.getByRole("group", { name: "视频生成方式" }));
   const upgrade = intent.getByRole("button", { name: "转为正片" });
   expect(upgrade).toHaveAttribute("aria-pressed", "true");
-  fireEvent.change(screen.getByLabelText("分镜图提示词"), { target: { value: "改稿" } });
+  await replacePrompt(screen.getByLabelText("分镜图提示词"), "改稿");
   expect(upgrade).toBeDisabled();
   expect(intent.getByRole("button", { name: "生成样片" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("button", { name: "重新生成样片" })).toBeDisabled();
@@ -1159,7 +1160,7 @@ it("按脚本顺序引用上一镜，跨集换镜后显示缺图并能清除", a
   await user.click(screen.getByRole("button", { name: "上一镜" }));
   expect(previous()).not.toBeInTheDocument();
   const chip = screen.getByRole("button", { name: "连戏 · E1S01" });
-  expect(within(chip).getByRole("presentation")).toHaveAttribute("src", expect.stringContaining("previous.png"));
+  expect(screen.getByRole("img", { name: "连戏 · E1S01" })).toHaveAttribute("src", expect.stringContaining("previous.png"));
   await user.click(chip);
   expect(screen.getByRole("button", { name: "镜头", pressed: true })).toBeVisible();
   expect(screen.getByRole("button", { name: /E1S01.*旧文/ })).toBeVisible();
@@ -1214,12 +1215,11 @@ it("角色造型可叠选第二个角度，缺图时可直接前往该造型", a
   useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: viewProject });
   render(<StudioContext.Provider value={{ ...context, openFocus }}>
     <ShotReadContext.Provider value={read}>
-      <ShotAssetRefsStrip id={target.id} kind="segments" value={{ characters_in_segment: ["林夏/礼服"], reference_views: { "林夏/礼服": ["side"] } }}
+      <StoryboardImagePromptEditor file={read.file!} dirty={false} beforePreview={vi.fn()} id={target.id} kind="segments" value={{ characters_in_segment: ["林夏/礼服"], reference_views: { "林夏/礼服": ["side"] } }}
         patch={patch} disabled={false} extra={[]} setExtra={vi.fn()} />
     </ShotReadContext.Provider>
   </StudioContext.Provider>);
-  const chip = screen.getByRole("button", { name: "林夏/礼服" });
-  expect(within(chip).getByRole("presentation")).toHaveAttribute("src", expect.stringContaining("side.png"));
+  expect(screen.getByRole("img", { name: "林夏/礼服" })).toHaveAttribute("src", expect.stringContaining("side.png"));
   const trigger = screen.getByTestId("shot-view-picker-trigger-林夏/礼服");
   fireEvent.click(trigger);
   expect(await screen.findByTestId("shot-view-option-closeup")).toBeDisabled();
@@ -1246,4 +1246,77 @@ it("保存角度草稿，切回正面时清空最后一个覆盖项", async () =
   await waitFor(() => expect(edit).toHaveBeenCalledWith("demo", expect.objectContaining({
     expected_revision: 3, operations: [{ op: "update", id: target.id, fields: { reference_views: null } }],
   })));
+});
+
+it("选择提及同步写入镜头，移除引用后能重新加入或只保留文字", async () => {
+  const user = userEvent.setup();
+  useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: viewProject });
+  inspector({ ...read, shots: [shotFacts({ ...original, image_prompt: null }, "segments")] });
+  const editor = screen.getByRole("combobox", { name: "分镜图提示词" });
+  const patch = () => useShotDrafts.getState().drafts[shotDraftKey(target)]?.patch;
+  await user.type(editor, "@礼服");
+  await user.click(await screen.findByRole("option", { name: /礼服/ }));
+  expect(patch()).toEqual({ image_prompt: "@[林夏/礼服] ", characters_in_segment: ["林夏/礼服"] });
+  const remove = () => screen.getByRole("button", { name: "移除参考图 · 林夏/礼服" });
+  expect(remove()).toAppearBefore(editor);
+  await user.click(remove());
+  expect(patch()?.characters_in_segment).toEqual([]);
+  expect(screen.getByTestId("mention-pill-林夏/礼服")).toHaveClass("text-warn");
+  await user.click(screen.getByRole("button", { name: "重新加入参考图" }));
+  expect(screen.getByTestId("mention-pill-林夏/礼服")).not.toHaveClass("text-warn");
+  await user.click(remove());
+  await user.click(screen.getByRole("button", { name: "转为纯文本" }));
+  expect(patch()?.image_prompt).toBe("林夏/礼服 ");
+  expect(screen.queryByTestId("mention-pill-林夏/礼服")).not.toBeInTheDocument();
+});
+
+it("剪辑页粘贴未绑定和未知提及时分别提示，删除文字保留已添加的参考图", async () => {
+  useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: viewProject });
+  inspector(read, target.id);
+  const editor = screen.getByRole("combobox", { name: "分镜图提示词" });
+  fireEvent.paste(editor, {
+    clipboardData: { getData: (type: string) => type === "text/plain" ? "@[林夏/礼服]遇到@[旅人]" : "" },
+  });
+  expect(screen.getByTestId("mention-pill-林夏/礼服")).toHaveClass("text-warn");
+  expect(screen.getByTestId("mention-pill-旅人")).toHaveClass("text-destructive");
+  expect(screen.getByText(/未注册：@旅人/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "加入参考图" }));
+  await replacePrompt(editor, "远景");
+  expect(useShotDrafts.getState().drafts[shotDraftKey(target)]?.patch).toEqual({
+    characters_in_segment: ["林夏/礼服"], image_prompt: "远景",
+  });
+});
+
+it("分镜图预览先保存草稿，再按请求顺序展示临时构图素材", async () => {
+  const beforePreview = vi.fn().mockResolvedValue(true);
+  const preview = vi.spyOn(API, "previewPrompt").mockResolvedValue({
+    item_id: target.id, content_mode: "narration", video: { text: null, unavailable: "pending", warnings: [] },
+    storyboard_image: { text: "Reference_Images: 图1为补充参考图。", warnings: [], unavailable: null,
+      references: [{ index: 1, label: "样张", logical_type: "material", material_id: "m1", path: "materials/ref.png" }] },
+  });
+  render(<StudioContext.Provider value={context}>
+    <ShotReadContext.Provider value={read}>
+      <StoryboardImagePromptEditor file={read.file!} dirty beforePreview={beforePreview} id={target.id} kind="segments"
+        value={original} patch={vi.fn()} disabled={false} setExtra={vi.fn()}
+        extra={[{ id: "m1", name: "样张", relative_path: "materials/ref.png" } as Awaited<ReturnType<typeof materialsApi.save>>]} />
+    </ShotReadContext.Provider>
+  </StudioContext.Provider>);
+  fireEvent.click(screen.getByRole("button", { name: "保存并查看最终提示词" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(beforePreview).toHaveBeenCalledBefore(preview);
+  expect(preview).toHaveBeenCalledWith("demo", read.file, target.id, expect.objectContaining({ extraRefMaterialIds: ["m1"] }));
+  expect(await dialog.findByText("Reference_Images: 图1为补充参考图。")).toBeVisible();
+  expect(dialog.getByText("图片1 · 样张")).toBeVisible();
+});
+
+it("完整输入方括号提及时只提示绑定，候选列表显示已有的图号", async () => {
+  const user = userEvent.setup();
+  useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: viewProject });
+  inspector({ ...read, shots: [shotFacts({ ...original, image_prompt: null }, "segments")] });
+  const editor = screen.getByRole("combobox", { name: "分镜图提示词" });
+  await user.type(editor, "@[[林夏/礼服]");
+  expect(await screen.findByTestId("mention-pill-林夏/礼服")).toHaveClass("text-warn");
+  await user.click(screen.getByRole("button", { name: "加入参考图" }));
+  await user.type(editor, "@礼服");
+  expect(await screen.findByRole("option", { name: /礼服/ })).toHaveTextContent("图 1");
 });
