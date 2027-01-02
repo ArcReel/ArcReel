@@ -200,6 +200,7 @@ async def test_an_edit_while_rendering_makes_the_final_cut_stale_on_arrival(rend
 
     async def spawn_after_edit(*args: Any, **kwargs: Any) -> Any:
         if not edited.is_set():
+            edited.set()
             await EditTimelineService(render_project).edit(
                 "demo",
                 timeline_id,
@@ -208,7 +209,6 @@ async def test_an_edit_while_rendering_makes_the_final_cut_stale_on_arrival(rend
                 operations=[SetVolume(op="set_volume", clip="c1", volume=0.6)],
                 author=CREATOR,
             )
-            edited.set()
         return await asyncio.create_subprocess_exec(*args, **kwargs)
 
     result = await FinalCutService(render_project, spawn=spawn_after_edit).render("demo", timeline_id, **PLAIN)
