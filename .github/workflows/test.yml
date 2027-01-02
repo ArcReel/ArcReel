@@ -385,12 +385,12 @@ jobs:
           suite: frontend-${{ matrix.shard }}
 
   e2e-live:
-    name: e2e-live (${{ matrix.shard }}/2)
+    name: e2e-live (${{ matrix.shard }}/4)
     needs: changes
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -401,6 +401,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: latest-known
+          require-checksums: true
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
       - uses: ./.github/actions/frontend-setup
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -408,12 +415,6 @@ jobs:
       - name: Build
         working-directory: frontend
         run: pnpm exec vite build
-
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: latest-known
-          require-checksums: true
-          enable-cache: true
 
       - name: Install browser and backend dependencies
         uses: ./.github/actions/setup-playwright
@@ -428,7 +429,7 @@ jobs:
           PLAYWRIGHT_HTML_OPEN: never
         run: |
           set -o pipefail
-          node node_modules/@playwright/test/cli.js test --project=live --shard="$SHARD/2" --reporter=list,html,junit --global-timeout=180000 2>&1 | tee "$RUNNER_TEMP/e2e-live.log"
+          node node_modules/@playwright/test/cli.js test --project=live --shard="$SHARD/4" --reporter=list,html,junit --global-timeout=180000 2>&1 | tee "$RUNNER_TEMP/e2e-live.log"
 
       - name: Upload live diagnostics
         if: failure()
