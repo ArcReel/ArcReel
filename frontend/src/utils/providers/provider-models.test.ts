@@ -123,6 +123,8 @@ describe("catalogDurations", () => {
       },
     ] as unknown as Parameters<typeof catalogDurations>[1];
     expect(catalogDurations(VEO_PROVIDERS, custom, "custom-3/relay-video")).toEqual([5, 10]);
+    expect(catalogDurations(VEO_PROVIDERS, custom, "custom-3x/relay-video")).toBeNull();
+    expect(catalogDurations(VEO_PROVIDERS, custom, "custom-03/relay-video")).toBeNull();
     expect(catalogDurations(VEO_PROVIDERS, custom, "custom-3/plain-video")).toBeNull();
   });
 });
@@ -200,6 +202,7 @@ describe("lookupResolutions", () => {
     };
     const catalog = { "openai-images": constraints };
     expect(lookupEndpointConstraints("custom-4/vendor/img", custom, catalog)).toEqual(constraints);
+    expect(lookupEndpointConstraints("custom-4x/vendor/img", custom, catalog)).toBeUndefined();
     expect(lookupEndpointConstraints("openai/vendor/img", custom, catalog)).toBeUndefined();
   });
 

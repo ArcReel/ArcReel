@@ -55,6 +55,25 @@ describe("usage-records-store", () => {
     vi.spyOn(API, "getUsageSummary").mockResolvedValue(makeUsageSummary());
   });
 
+  it("does not retain stale pending rows on filter changes or late errors on view changes", async () => {
+    const late = createDeferred<Page<UsageRecord>>();
+    const first = makeUsageRecord({ status: "pending" });
+    vi.spyOn(API, "getUsageSessions").mockResolvedValue(sessionPage(null));
+    vi.spyOn(API, "getUsageRecords").mockImplementation(async (query) => {
+      if (!isPending(query)) return EMPTY_RECORDS;
+      return query?.projectName ? late.promise : { items: [first], total: 1, next_cursor: null };
+    });
+    const { applyFilters } = useUsageRecordsStore.getState();
+    await applyFilters(GENERATION);
+    expect(useUsageRecordsStore.getState().pendingRecords).toEqual([first]);
+    const loading = applyFilters({ ...GENERATION, project: "other" });
+    expect(useUsageRecordsStore.getState().pendingRecords).toEqual([]);
+    const switching = applyFilters(AGENT);
+    late.reject(new Error("offline"));
+    await Promise.all([loading, switching]);
+    expect(useUsageRecordsStore.getState().pendingFailed).toBe(false);
+  });
+
   it("loads every pending trial page independently of the date range", async () => {
     const first = Array.from({ length: 20 }, (_, id) => makeUsageRecord({ id, status: "pending" }));
     vi.spyOn(API, "getUsageRecords").mockImplementation(async (query) => {

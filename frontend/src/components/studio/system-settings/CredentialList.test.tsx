@@ -81,6 +81,22 @@ describe("pages/CredentialList", () => {
     expect(reopened.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("does not offer save-and-leave for a whitespace-only name", async () => {
+    vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [] });
+    render(
+      <LeaveGuardProvider>
+        <CredentialList providerId="dashscope" supportsBaseUrl={false} secretFields={API_KEY_FIELDS}
+          secretFieldGroups={[["api_key"]]} />
+      </LeaveGuardProvider>,
+    );
+    const dialog = within(await openAddDialog());
+    fireEvent.change(dialog.getByLabelText("名称"), { target: { value: "   " } });
+    fireEvent.change(dialog.getByLabelText("密钥"), { target: { value: "sk-valid" } });
+    fireEvent.click(dialog.getByRole("button", { name: "取消" }));
+    const leave = within(await screen.findByRole("alertdialog"));
+    expect(leave.queryByRole("button", { name: "保存并离开" })).not.toBeInTheDocument();
+  });
+
   it("validates base_url on save-and-leave and keeps input open when invalid", async () => {
     const user = userEvent.setup();
     vi.spyOn(API, "listCredentials").mockResolvedValue({ credentials: [] });

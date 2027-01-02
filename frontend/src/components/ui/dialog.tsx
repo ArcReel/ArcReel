@@ -64,9 +64,10 @@ function DialogContent({
               : { ...chromeStyle, ...style }
             : style
         }
+        render={(props, state) => <div {...props} inert={!state.open || props.inert} />}
         data-size={size}
         className={cn(
-          "fixed top-[calc(50%+var(--desktop-chrome-top,0px)/2)] left-1/2 z-overlay flex max-h-[calc(100dvh-var(--desktop-chrome-top,0px)-2rem)] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl bg-popover text-sm text-popover-foreground shadow-overlay sg-popup origin-center outline-none data-[size=default]:max-w-lg data-[size=lg]:max-w-2xl data-[size=sm]:max-w-sm data-[size=xl]:max-w-4xl data-[size=wizard]:h-[min(760px,calc(100dvh-var(--desktop-chrome-top,0px)-48px))] data-[size=wizard]:max-w-180 data-[size=viewer]:h-[calc(100dvh-var(--desktop-chrome-top,0px)-2rem)]",
+          "fixed top-[calc(50%+var(--desktop-chrome-top,0px)/2)] left-1/2 z-overlay flex max-h-[calc(100dvh-var(--desktop-chrome-top,0px)-2rem)] w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl bg-popover text-sm text-popover-foreground shadow-overlay sg-popup origin-center outline-none data-closed:pointer-events-none data-[size=default]:max-w-lg data-[size=lg]:max-w-2xl data-[size=sm]:max-w-sm data-[size=xl]:max-w-4xl data-[size=wizard]:h-[min(760px,calc(100dvh-var(--desktop-chrome-top,0px)-48px))] data-[size=wizard]:max-w-180 data-[size=viewer]:h-[calc(100dvh-var(--desktop-chrome-top,0px)-2rem)]",
           "max-sm:w-[calc(100%-1rem)] max-sm:max-h-[calc(100dvh-1rem)] max-sm:data-[size=wizard]:h-[min(760px,calc(100dvh-1.5rem))]",
           className
         )}

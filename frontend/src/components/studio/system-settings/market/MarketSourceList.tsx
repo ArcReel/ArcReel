@@ -219,9 +219,9 @@ export function MarketSourceList({
         confirmLabel={t("market_source_delete_action")}
         onClose={() => setDeleting(null)}
         onConfirm={async () => {
-          if (!shownDeleting) return;
-          await API.deleteMarketSource(shownDeleting.id);
-          onSourcesChange((current) => current.filter((source) => source.id !== shownDeleting.id));
+          if (!deleting) return;
+          await API.deleteMarketSource(deleting.id);
+          onSourcesChange((current) => current.filter((source) => source.id !== deleting.id));
           setDeleting(null);
         }}
       />

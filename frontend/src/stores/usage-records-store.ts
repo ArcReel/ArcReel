@@ -2,6 +2,7 @@ import { CALL_TYPES as MEDIA_TYPES } from "@/types/providers/provider";
 import { create } from "zustand";
 
 import { API } from "@/api";
+import { isAbortError } from "@/utils/async";
 import type { UsageRecordsQuery, UsageSessionsQuery, UsageSummaryQuery } from "@/api";
 import type {
   CallType,
@@ -177,6 +178,7 @@ interface UsageRecordsState {
   nextCursor: string | null;
 
   pendingRecords: UsageRecord[];
+  pendingFailed: boolean;
 
   detailId: number | null;
   detail: UsageRecordDetail | null;
@@ -209,6 +211,7 @@ const INITIAL = {
   pageIndex: 0,
   nextCursor: null,
   pendingRecords: [],
+  pendingFailed: false,
   detailId: null,
   detail: null,
   detailLoading: false,
@@ -380,7 +383,11 @@ export const useUsageRecordsStore = create<UsageRecordsState>((set, get) => {
     return requestPage(target);
   };
 
-  const runPending = async (query: UsageRecordsQuery, signal: AbortSignal) => {
+  const pendingQuery = (filters: UsageRecordsFilters) => filters.view === "agent"
+    ? null
+    : recordQuery({ ...filters, status: "pending" }, null, undefined);
+  const runPending = async (query: UsageRecordsQuery | null, signal: AbortSignal) => {
+    if (!query) return;
     try {
       const pendingRecords: UsageRecord[] = [];
       let cursor: string | undefined;
@@ -390,15 +397,15 @@ export const useUsageRecordsStore = create<UsageRecordsState>((set, get) => {
         pendingRecords.push(...page.items);
         cursor = page.next_cursor ?? undefined;
       } while (cursor);
-      set({ pendingRecords });
-    } catch {
-      if (signal.aborted) return;
-      set({ pendingRecords: [] });
+      set({ pendingRecords, pendingFailed: false });
+    } catch (error) {
+      if (signal.aborted || isAbortError(error)) return;
+      set({ pendingFailed: true });
     }
   };
   const schedulePending = createRefreshCoordinator(runPending);
   const fetchPending = (filters: UsageRecordsFilters) => {
-    const query = recordQuery({ ...filters, status: "pending" }, null, undefined);
+    const query = pendingQuery(filters);
     return schedulePending(JSON.stringify(query), query);
   };
 
@@ -413,14 +420,16 @@ export const useUsageRecordsStore = create<UsageRecordsState>((set, get) => {
       const first = get().summary === null && !get().summaryLoading;
       set({
         filters, pageIndex: 0, cursors: [null], nextCursor: null,
-        ...(previous.view !== filters.view ? { summary: null, recordsLoading: true, records: [], sessions: [], total: 0, pendingRecords: [] } : {}),
+        ...(previous.view !== filters.view ? { summary: null, recordsLoading: true, records: [], sessions: [], total: 0 } : {}),
+        ...(JSON.stringify(pendingQuery(previous)) !== JSON.stringify(pendingQuery(filters))
+          ? { pendingRecords: [], pendingFailed: false } : {}),
       });
       await Promise.all([
         summaryStale || first || options.refetchSummary
           ? fetchSummary(filters)
           : Promise.resolve(),
         fetchPage(filters, null, 0, [null]),
-        filters.view === "agent" ? Promise.resolve() : fetchPending(filters),
+        fetchPending(filters),
       ]);
     },
 
@@ -437,7 +446,7 @@ export const useUsageRecordsStore = create<UsageRecordsState>((set, get) => {
       await Promise.all([
         fetchSummary(filters, since),
         refreshPage,
-        filters.view === "agent" ? Promise.resolve() : fetchPending(filters),
+        fetchPending(filters),
       ]);
     },
 

@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { useDebouncedValue } from "./useDebouncedValue";
 import { API } from "@/api";
 import type { MemoryOverview, AgentMemoryScope } from "@/types/agent/agent-memory";
 import { errMsg } from "@/utils/async";
@@ -10,7 +9,9 @@ export interface AgentMemoryState {
   loading: boolean;
   error: string | null;
   scope: AgentMemoryScope;
-  reload: () => Promise<void>;
+  query: string;
+  setQuery: (value: string) => void;
+  reload: (options?: { resetQuery?: boolean }) => Promise<void>;
   replace: (data: MemoryOverview | ((current: MemoryOverview) => MemoryOverview)) => void;
 }
 
@@ -20,8 +21,10 @@ interface LoadedMemory {
   error: string | null;
 }
 
-export function useAgentMemory(scope: AgentMemoryScope, query = ""): AgentMemoryState {
-  const q = useDebouncedValue(query.trim());
+export function useAgentMemory(scope: AgentMemoryScope): AgentMemoryState {
+  const [query, setQueryText] = useState("");
+  const queryRef = useRef("");
+  const debounce = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const level = scope.level;
   const projectName = scope.level === "project" ? scope.projectName : null;
   const target = useMemo<AgentMemoryScope>(
@@ -32,20 +35,16 @@ export function useAgentMemory(scope: AgentMemoryScope, query = ""): AgentMemory
   const [loaded, setLoaded] = useState<LoadedMemory | null>(null);
   const [reloadingToken, setReloadingToken] = useState<number | null>(null);
   const tokenRef = useRef(0);
-  const trimmedQuery = query.trim();
-  const queryRef = useRef(trimmedQuery);
-  useLayoutEffect(() => {
-    queryRef.current = trimmedQuery;
-  }, [trimmedQuery]);
   const requestRef = useRef<{ target: AgentMemoryScope; controller: AbortController } | null>(null);
 
   const fetchMemory = useCallback(
-    async (trackReloading: boolean, activeQuery?: string) => {
+    async (trackReloading: boolean) => {
+      clearTimeout(debounce.current);
       requestRef.current?.controller.abort();
       const controller = new AbortController();
       requestRef.current = { target, controller };
       const token = ++tokenRef.current;
-      const search = activeQuery ?? queryRef.current;
+      const search = queryRef.current;
       if (trackReloading) setReloadingToken(token);
       try {
         const next = await API.getMemoryFacts(target, { signal: controller.signal, q: search });
@@ -62,12 +61,34 @@ export function useAgentMemory(scope: AgentMemoryScope, query = ""): AgentMemory
     [target],
   );
 
-  const reload = useCallback(() => fetchMemory(true), [fetchMemory]);
+  const resetQuery = useCallback(() => {
+    clearTimeout(debounce.current);
+    queryRef.current = "";
+    setQueryText("");
+  }, []);
+
+  const setQuery = useCallback((value: string) => {
+    setQueryText(value);
+    const next = value.trim();
+    if (next === queryRef.current) return;
+    queryRef.current = next;
+    clearTimeout(debounce.current);
+    if (next) debounce.current = setTimeout(() => void fetchMemory(false), 250);
+    else void fetchMemory(false);
+  }, [fetchMemory]);
+
+  const reload = useCallback((options?: { resetQuery?: boolean }) => {
+    if (options?.resetQuery) resetQuery();
+    return fetchMemory(true);
+  }, [fetchMemory, resetQuery]);
 
   useEffect(() => {
-    void fetchMemory(false, q);
-    return () => requestRef.current?.controller.abort();
-  }, [fetchMemory, q]);
+    void fetchMemory(false);
+    return () => {
+      clearTimeout(debounce.current);
+      requestRef.current?.controller.abort();
+    };
+  }, [fetchMemory]);
 
   const current = loaded !== null && loaded.target === target ? loaded : null;
   return {
@@ -75,11 +96,14 @@ export function useAgentMemory(scope: AgentMemoryScope, query = ""): AgentMemory
     loading: current === null || reloadingToken !== null,
     error: current?.error ?? null,
     scope: target,
+    query,
+    setQuery,
     reload,
     replace: (data) => {
       const request = requestRef.current;
       if (request?.target !== target) return;
       request.controller.abort();
+      if (typeof data !== "function") resetQuery();
       setReloadingToken(null);
       setLoaded((previous) => {
         if (typeof data !== "function") return { target, data, error: null };

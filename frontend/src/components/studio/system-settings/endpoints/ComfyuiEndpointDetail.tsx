@@ -15,7 +15,6 @@ import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import type {
   ComfyuiBindingKey,
-  ComfyuiBindingTarget,
   ComfyuiBindings,
   ComfyuiEndpointDefinition,
   ComfyuiInferResponse,
@@ -32,6 +31,7 @@ import {
   saveBlockers,
   testRefused,
   workflowNodes,
+  type ComfyuiBindingChange,
   type ComfyuiSaveBlocker,
 } from "./comfyui-bindings";
 import { isComfyuiDefinition } from "./comfyui-import";
@@ -188,11 +188,12 @@ export function ComfyuiEndpointDetail(props: ComfyuiEndpointDetailProps | Workfl
   const blockers = inference ? saveBlockers(bindings, inference, definition, COMFYUI_PLACEHOLDER_NAME) : [];
   const pending = saving || inference === null || reinferring !== null;
 
-  const changeBinding = useCallback((key: ComfyuiBindingKey, targets: ComfyuiBindingTarget[] | undefined) => {
+  const changeBinding = useCallback((key: ComfyuiBindingKey, change: ComfyuiBindingChange) => {
     setBindings((current) => {
       const next = { ...current };
-      if (targets === undefined) delete next[key];
-      else next[key] = targets;
+      if (change.kind === "unsupported") next[key] = [];
+      else if (change.targets.length) next[key] = change.targets;
+      else delete next[key];
       return next;
     });
     manualSeq.current.set(key, (manualSeq.current.get(key) ?? 0) + 1);

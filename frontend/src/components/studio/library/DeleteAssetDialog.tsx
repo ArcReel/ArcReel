@@ -25,9 +25,9 @@ export function DeleteAssetDialog({
       formatError={(err) => t("delete_failed", { message: errMsg(err) })}
       onClose={onClose}
       onConfirm={async () => {
-        if (!shown) return;
-        await API.deleteAsset(shown.id);
-        onDeleted(shown);
+        if (!asset) return;
+        await API.deleteAsset(asset.id);
+        onDeleted(asset);
         onClose();
       }}
     />

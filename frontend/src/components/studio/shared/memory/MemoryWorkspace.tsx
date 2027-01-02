@@ -41,9 +41,8 @@ function KindPills({ value, onChange, filter = false }: {
 
 export function MemoryWorkspace({ scope }: { scope: AgentMemoryScope }) {
   const { t } = useTranslation("dashboard");
-  const [query, setQuery] = useState("");
   const [kind, setKind] = useState<MemoryKind | null>(null);
-  const { overview, error, reload, replace } = useAgentMemory(scope, query);
+  const { overview, error, query, setQuery, reload, replace } = useAgentMemory(scope);
   const [showArchive, setShowArchive] = useState(false);
   const [justArchived, setJustArchived] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -81,8 +80,7 @@ export function MemoryWorkspace({ scope }: { scope: AgentMemoryScope }) {
   const archived = showArchive && overview.archived_count > 0;
   const emptyActive = !archived && !overview.total_active && !query && !kind;
   const matches = (archived ? overview.archived_facts : overview.facts).filter((fact) => !kind || fact.kind === kind);
-  const reset = () => {
-    setQuery("");
+  const resetFilters = () => {
     setShowArchive(false);
     setJustArchived(null);
     setKind(null);
@@ -112,9 +110,9 @@ export function MemoryWorkspace({ scope }: { scope: AgentMemoryScope }) {
       setDuplicate(existing);
       return;
     }
-    if (!id) reset();
+    if (!id) resetFilters();
     close();
-    await reload();
+    await reload({ resetQuery: !id });
   });
   const change = (id: string, action: "archive" | "restore" | "undo") => run(async () => {
     if (action === "archive") {
@@ -154,7 +152,7 @@ export function MemoryWorkspace({ scope }: { scope: AgentMemoryScope }) {
         <Switch aria-label={title} checked={enabled} disabled={busy || blocked}
           onCheckedChange={(next) => void run(async () => {
             replace(await API.setMemoryEnabled(scope, next));
-            reset();
+            resetFilters();
           })} />
       </header>
       {retry}
@@ -207,7 +205,7 @@ export function MemoryWorkspace({ scope }: { scope: AgentMemoryScope }) {
               {emptyActive ? <p>{t(exampleKey)}</p> : (
                 <>
                   <p>{t("agent_memory_no_matches")}</p>
-                  <Button variant="link" onClick={reset}>{t("agent_memory_reset")}</Button>
+                  <Button variant="link" onClick={() => { resetFilters(); setQuery(""); }}>{t("agent_memory_reset")}</Button>
                 </>
               )}
             </div>

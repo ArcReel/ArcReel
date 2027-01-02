@@ -141,6 +141,22 @@ describe("ComfyuiEndpointDetail", () => {
     expect(create.mock.calls[0][0]).toMatchObject({ bindings: { duration: [duration, extra], frames: [] } });
   });
 
+  it("requires an explicit choice after removing the last audio target inline", async () => {
+    const audio = { node: "501", input: "audio", class_type: "LoadAudio" };
+    const create = vi.spyOn(API, "createCustomEndpoint").mockResolvedValue(savedRecord(definition()));
+    renderDetail({ inference: inference({ bindings: {
+      prompt: picked(PROMPT), output: picked(OUTPUT),
+      reference_audio: { state: "needs_confirmation", candidates: [candidate(audio)], notes: [] },
+    } }) });
+    await userEvent.click(screen.getByRole("checkbox"));
+    await userEvent.click(screen.getByRole("button", { name: "移除" }));
+    await userEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(create).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "标为不支持" }));
+    await userEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(create.mock.calls[0][0]).toMatchObject({ bindings: { reference_audio: [] } });
+  });
+
   const preview = {
     submit: { method: "POST", url: "/prompt", headers: {}, body: {} },
     poll: { method: "GET", url: "/history", headers: {}, body: null },

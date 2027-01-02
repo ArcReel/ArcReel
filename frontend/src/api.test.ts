@@ -62,6 +62,46 @@ describe("API", () => {
     await expect(API.getAuthStatus()).rejects.toThrow(/auth\/status/);
   });
 
+  describe("uploads", () => {
+    const file = new File(["clip"], "clip.mp4", { type: "video/mp4" });
+
+    function upload(status: number, response: unknown, progress = vi.fn()) {
+      vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (this: XMLHttpRequest) {
+        Object.defineProperties(this, {
+          status: { value: status }, statusText: { value: "" }, response: { value: response },
+        });
+        this.upload.dispatchEvent(new ProgressEvent("progress", { lengthComputable: true, loaded: 1, total: 4 }));
+        this.dispatchEvent(new Event("load"));
+      });
+      return API.uploadAssistantMedia("demo", null, file, new AbortController().signal, progress);
+    }
+
+    it("preserves progress and redirects expired media uploads back through login", async () => {
+      const location = { href: "", pathname: "/app/studio", search: "", hash: "" };
+      vi.stubGlobal("location", location);
+      setToken("expired");
+      const progress = vi.fn();
+      await expect(upload(401, null, progress)).rejects.toThrow(i18n.t("errors:session_expired"));
+      expect(progress).toHaveBeenCalledWith(25);
+      expect(location.href).toBe("/login?from=%2Fapp%2Fstudio");
+      expect(localStorage.getItem("arcreel_auth_token")).toBeNull();
+    });
+
+    it.each(["media", "asset"])("retains validation details and non-JSON status for %s", async kind => {
+      const detail = [{ msg: "Invalid format" }, { msg: "Missing name" }];
+      const body = { detail, code: "bad_file", diagnostic: { field: "file" } };
+      vi.stubGlobal("fetch", vi.fn()
+        .mockResolvedValueOnce(Response.json(body, { status: 422 }))
+        .mockResolvedValueOnce(new Response("<html/>", { status: 413 })));
+      const validation = kind === "media" ? upload(422, body) : API.createAsset({ type: "scene", name: "test" });
+      await expect(validation).rejects.toMatchObject({
+        name: "ApiRequestError", status: 422, message: "Invalid format; Missing name", ...body,
+      });
+      const tooLarge = kind === "media" ? upload(413, null) : API.replaceAssetImage("a1", file);
+      await expect(tooLarge).rejects.toMatchObject({ name: "ApiRequestError", status: 413, message: expect.stringContaining("413") });
+    });
+  });
+
   describe("request & error envelopes", () => {
     it("returns parsed JSON and applies default JSON header", async () => {
       const fetchMock = vi.fn().mockResolvedValue(mockResponse({ jsonData: { ok: true } }));

@@ -1,5 +1,5 @@
 import * as viewport from "@/hooks/useIsMobile";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 
@@ -135,11 +135,37 @@ it("ignores an older directory response after refresh has taken over", async () 
   expect(screen.queryByRole("button", { name: /old\.txt/ })).not.toBeInTheDocument();
 });
 
-it("keeps each in-flight restore protected until its own request finishes", async () => {
-  const record = (id: string) => ({
-    id, object: { kind: "file", path: `${id}.txt` }, files: [`${id}.txt`], schema_version: 1,
-    deleted_at: "2026-01-01T00:00:00Z", origin: "user", size: 1, has_snapshot: false, download_only: false,
+const record = (id: string) => ({
+  id, object: { kind: "file", path: `${id}.txt` }, files: [`${id}.txt`], schema_version: 1,
+  deleted_at: "2026-01-01T00:00:00Z", origin: "user", size: 1, has_snapshot: false, download_only: false,
+});
+
+it("prevents another purge while the confirmation is closing", async () => {
+  const purge = vi.fn();
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === "DELETE") {
+      purge();
+      return Response.json({ purged: 1 });
+    }
+    if (requestUrl(input).endsWith("/trash")) {
+      return Response.json({ records: [record("a")], total_size: 1, retention_days: 30 });
+    }
+    return Response.json({ path: "", entries: [] });
   });
+  render(<FileView projectName="demo" openOwner={() => null} />);
+  fireEvent.click(screen.getByRole("tab", { name: "项目回收站" }));
+  fireEvent.click(await screen.findByRole("button", { name: "清空项目回收站" }));
+  const dialog = screen.getByRole("alertdialog");
+  dialog.getAnimations = () => [];
+  const confirm = within(dialog).getByRole("button", { name: "清空项目回收站" });
+  await act(async () => { fireEvent.click(confirm); });
+  expect(dialog).toHaveAttribute("inert");
+  expect(confirm).toBeDisabled();
+  fireEvent.click(confirm);
+  expect(purge).toHaveBeenCalledTimes(1);
+});
+
+it("keeps each in-flight restore protected until its own request finishes", async () => {
   const pending = new Map<string, () => void>();
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(requestUrl(input), "http://localhost");

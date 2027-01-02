@@ -26,6 +26,7 @@ import type {
 import type { ViewOwner, ViewSlot, ViewPreview, AssetRegenerationImpact, AssetSheetStatusRow, AssetSheetType } from "@/types/assets/asset-sheet";
 import {
   API_BASE,
+  postFormData,
   apiTransport,
   postFileUpload,
 } from "./transport";
@@ -513,7 +514,7 @@ export const assetsApi = {
     form.append("description", payload.description ?? "");
     form.append("voice_style", payload.voice_style ?? "");
     if (payload.image) form.append("image", payload.image);
-    return apiTransport.request<{ asset: Asset }>("/assets", { method: "POST", headers: {}, body: form });
+    return postFormData<{ asset: Asset }>("/assets", form);
   },
 
   async updateAsset(id: string, patch: AssetUpdatePayload) {
@@ -526,11 +527,7 @@ export const assetsApi = {
   async replaceAssetImage(id: string, image: File) {
     const form = new FormData();
     form.append("image", image);
-    return apiTransport.request<{ asset: Asset }>(`/assets/${encodeURIComponent(id)}/image`, {
-      method: "POST",
-      headers: {},
-      body: form,
-    });
+    return postFormData<{ asset: Asset }>(`/assets/${encodeURIComponent(id)}/image`, form);
   },
 
   async deleteAsset(id: string): Promise<void> {

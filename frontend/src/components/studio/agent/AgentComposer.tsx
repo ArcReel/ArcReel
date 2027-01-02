@@ -135,23 +135,16 @@ export function AgentComposer({
     isReading,
     addFiles, handlePaste,
     removeImage,
-    removeImages, clearMedia,
+    removeImages,
     invalidatePendingTranscodes,
-  } = useChatAttachments();
-  // 换会话时就地换成该会话的草稿，不重挂输入框（附件区、斜杠菜单等状态跟着组件走）。
-  // 附件属于原会话：已完成的移除，转码中的作废，免得解码完成后落进新会话。
+  } = useChatAttachments({ draftKey });
   const input = useAssistantStore((s) => s.input);
   const [shownDraftKey, setShownDraftKey] = useState(draftKey);
   if (feedbackId || questionPending || input || draftKey !== shownDraftKey) {
     if (mention.token) mention.setToken(null);
     if (slash) closeSlash();
   }
-  if (draftKey !== shownDraftKey) {
-    setShownDraftKey(draftKey);
-    clearMedia();
-    if (images.length > 0) removeImages(images.map((image) => image.id));
-    invalidatePendingTranscodes();
-  }
+  if (draftKey !== shownDraftKey) setShownDraftKey(draftKey);
   const hasQueuedMessages = useAssistantStore(hasActiveQueuedMessages);
   const currentSessionId = useAssistantStore((s) => s.currentSessionId);
   const slashSkills = useSlashCommands(slash?.filter ?? null, {

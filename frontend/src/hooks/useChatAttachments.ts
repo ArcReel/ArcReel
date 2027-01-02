@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ApiRequestError } from "@/api/errors";
 import { agentApi } from "@/api/agent";
 import { useAssistantStore } from "@/stores/assistant-store";
 import { useProjectsStore } from "@/stores/projects-store";
 import type { MediaAttachment } from "@/types";
 import { uid } from "@/utils/id";
-import { imageFileError, MAX_ATTACHED_IMAGES, useImageAttachments, type AttachedImage } from "./useImageAttachments";
+import { imageFileError, MAX_ATTACHED_IMAGES, useAttachmentList, useImageAttachments, type AttachedImage } from "./useImageAttachments";
 
 const MEDIA_EXTENSIONS: Record<string, string[]> = {
   "audio/mpeg": ["mp3"],
@@ -29,35 +30,42 @@ export const isChatFile = (file: { type: string }) => /^(image|audio|video)\//.t
 
 export type MediaUpload = { id: string; name: string; percent: number };
 
-export function useChatAttachments(initialImages?: () => AttachedImage[], initialMedia: MediaAttachment[] = []) {
-  const imageState = useImageAttachments(initialImages);
+interface AttachmentOptions {
+  draftKey?: string;
+  initialImages?: AttachedImage[] | (() => AttachedImage[]);
+  initialMedia?: MediaAttachment[];
+}
+
+export function useChatAttachments({ draftKey, initialImages, initialMedia = [] }: AttachmentOptions = {}) {
   const { t } = useTranslation("dashboard");
-  const [files, setFiles] = useState<(MediaAttachment | MediaUpload)[]>(initialMedia);
-  const media = files.filter(item => "attachment_id" in item);
-  const uploads = files.filter(item => "percent" in item);
   const [error, setError] = useState<string | null>(null);
+  const imageState = useImageAttachments(setError, initialImages);
+  const { clearImages } = imageState;
+  const { items: files, update: setFiles, size: mediaCount } = useAttachmentList<MediaAttachment | MediaUpload>(initialMedia);
   const controllers = useRef(new Map<string, AbortController>());
-  const count = imageState.images.length + files.length;
+  const [owner, setOwner] = useState(draftKey);
 
-  const cancelUploads = useCallback(() => {
-    for (const controller of controllers.current.values()) controller.abort();
-    controllers.current.clear();
-  }, []);
-  useEffect(() => cancelUploads, [cancelUploads]);
-
-  const clearMedia = useCallback(() => {
-    cancelUploads();
-    setFiles([]);
-    setError(null);
-  }, [cancelUploads]);
+  useEffect(() => {
+    const active = controllers.current;
+    return () => {
+      for (const controller of active.values()) controller.abort();
+      active.clear();
+      if (draftKey !== undefined) {
+        setFiles(() => []);
+        clearImages();
+      }
+    };
+  }, [draftKey, clearImages, setFiles]);
 
   const removeMedia = useCallback((id: string) => {
     controllers.current.get(id)?.abort();
     controllers.current.delete(id);
     setFiles(items => items.filter(item => ("id" in item ? item.id : item.attachment_id) !== id));
-  }, []);
+    setError(null);
+  }, [setFiles]);
 
   const addFiles = (files: File[]) => {
+    setOwner(draftKey);
     const project = useProjectsStore.getState().currentProjectName;
     setError(null);
     const valid = files.filter(file => {
@@ -74,10 +82,10 @@ export function useChatAttachments(initialImages?: () => AttachedImage[], initia
       }
       return false;
     });
-    const capacity = Math.max(0, MAX_ATTACHED_IMAGES - count);
+    const capacity = Math.max(0, MAX_ATTACHED_IMAGES - imageState.occupiedSlots() - mediaCount());
     if (valid.length > capacity) setError(t("max_attachments_hint", { count: MAX_ATTACHED_IMAGES }));
     const selected = valid.slice(0, capacity);
-    imageState.addFiles(selected.filter(file => file.type.startsWith("image/")));
+    imageState.enqueueImages(selected.filter(file => file.type.startsWith("image/")));
     if (!project) return;
     const session = useAssistantStore.getState().currentSessionId;
     for (const file of selected) {
@@ -94,10 +102,12 @@ export function useChatAttachments(initialImages?: () => AttachedImage[], initia
           if (!controllers.current.delete(id)) return;
           setFiles(items => items.map(item => "id" in item && item.id === id ? uploaded : item));
         },
-        () => {
+        (err: unknown) => {
           if (controller.signal.aborted) return;
           removeMedia(id);
-          setError(t("chat_upload_failed", { name: file.name }));
+          setError(err instanceof ApiRequestError
+            ? `${file.name} — ${err.message}`
+            : t("chat_upload_failed", { name: file.name }));
         },
       );
     }
@@ -113,9 +123,17 @@ export function useChatAttachments(initialImages?: () => AttachedImage[], initia
     addFiles(files);
   };
 
+  const current = owner === draftKey;
+  const images = current ? imageState.images : [];
+  const media = current ? files.filter(item => "attachment_id" in item) : [];
+  const uploads = current ? files.filter(item => "percent" in item) : [];
   return {
-    ...imageState, media, uploads, addFiles, handlePaste, clearMedia, removeMedia, count,
-    isReading: imageState.isReading || uploads.length > 0,
-    error: error ?? imageState.error,
+    images, media, uploads, addFiles, handlePaste, removeMedia,
+    removeImage: imageState.removeImage,
+    removeImages: imageState.removeImages,
+    invalidatePendingTranscodes: imageState.invalidatePendingTranscodes,
+    count: images.length + media.length + uploads.length,
+    isReading: current && (imageState.isReading || uploads.length > 0),
+    error: current ? error : null,
   };
 }

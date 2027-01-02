@@ -103,12 +103,25 @@ export function imageFileError(file: File) {
   return null;
 }
 
-export function useImageAttachments(initialImages: AttachedImage[] | (() => AttachedImage[]) = []) {
+// 同一事件内可能连续添加附件，容量判断必须能读到尚未渲染的变更。
+export function useAttachmentList<T>(initial: T[]) {
+  const [items, setItems] = useState(initial);
+  const current = useRef(initial);
+  const update = useCallback((change: (items: T[]) => T[]) => {
+    current.current = change(current.current);
+    setItems(current.current);
+  }, []);
+  return { items, update, size: () => current.current.length };
+}
+
+export function useImageAttachments(
+  setError: (message: string | null) => void,
+  initialImages: AttachedImage[] | (() => AttachedImage[]) = [],
+) {
   const { t } = useTranslation("dashboard");
   const tRef = useRef(t);
   const [initialState] = useState(() => prepareInitialImages(initialImages));
-  const [images, setImages] = useState<AttachedImage[]>(initialState.images);
-  const [error, setError] = useState<string | null>(null);
+  const { items: images, update: setImages, size } = useAttachmentList(initialState.images);
   const [pendingTranscodes, setPendingTranscodes] = useState(initialState.pending.length);
   const generationRef = useRef(0);
   const pendingSlotsRef = useRef(0);
@@ -138,13 +151,10 @@ export function useImageAttachments(initialImages: AttachedImage[] | (() => Atta
       if (generationRef.current === pending.generation) {
         if ("dataUrl" in result) {
           if (pending.kind === "append") {
-            setImages((current) => {
-              if (current.length >= MAX_ATTACHED_IMAGES) return current;
-              return [
-                ...current,
-                { id: uid(), dataUrl: result.dataUrl, mimeType: TRANSCODED_IMAGE_MIME_TYPE },
-              ];
-            });
+            setImages((current) => [
+              ...current,
+              { id: uid(), dataUrl: result.dataUrl, mimeType: TRANSCODED_IMAGE_MIME_TYPE },
+            ]);
           } else {
             setImages((current) => current.map((image) => (
               image.id === pending.imageId
@@ -168,7 +178,7 @@ export function useImageAttachments(initialImages: AttachedImage[] | (() => Atta
       transcodingRef.current = false;
       processNextRef.current();
     })();
-  }, []);
+  }, [setImages, setError]);
 
   useEffect(() => {
     processNextRef.current = processNext;
@@ -186,41 +196,20 @@ export function useImageAttachments(initialImages: AttachedImage[] | (() => Atta
     };
   }, [initialState.pending, processNext]);
 
-  const addFiles = useCallback((files: File[]) => {
-    setError(null);
+  const enqueueImages = useCallback((files: File[]) => {
+    if (!files.length) return;
     const generation = generationRef.current;
-    const imageFiles = files.filter((file) => {
-      if (!file.type.startsWith("image/")) return false;
-      const hint = imageFileError(file);
-      if (!hint) return true;
-      setError(t(hint, { name: file.name }));
-      return false;
-    });
-    const remainingCapacity = Math.max(
-      0,
-      MAX_ATTACHED_IMAGES - images.length - pendingSlotsRef.current,
-    );
-    if (imageFiles.length > remainingCapacity) {
-      setError(t("max_images_hint", { count: MAX_ATTACHED_IMAGES }));
-    }
-    const filesToTranscode = imageFiles.slice(0, remainingCapacity);
-    pendingSlotsRef.current += filesToTranscode.length;
-    setPendingTranscodes((current) => current + filesToTranscode.length);
-    queueRef.current.push(...filesToTranscode.map((file) => ({ kind: "append" as const, file, generation })));
-
+    pendingSlotsRef.current += files.length;
+    setPendingTranscodes((current) => current + files.length);
+    queueRef.current.push(...files.map((file) => ({ kind: "append" as const, file, generation })));
     processNext();
-  }, [images.length, processNext, t]);
-
-  const removeImage = useCallback((id: string) => {
-    setImages((current) => current.filter((image) => image.id !== id));
-    setError(null);
-  }, []);
+  }, [processNext]);
 
   const removeImages = useCallback((ids: string[]) => {
     const removed = new Set(ids);
     setImages((current) => current.filter((image) => !removed.has(image.id)));
     setError(null);
-  }, []);
+  }, [setImages, setError]);
 
   const invalidatePendingTranscodes = useCallback(() => {
     generationRef.current += 1;
@@ -229,12 +218,19 @@ export function useImageAttachments(initialImages: AttachedImage[] | (() => Atta
     queueRef.current = [];
   }, []);
 
+  const clearImages = useCallback(() => {
+    invalidatePendingTranscodes();
+    setImages(() => []);
+    setError(null);
+  }, [invalidatePendingTranscodes, setImages, setError]);
+
   return {
     images,
-    error,
+    occupiedSlots: () => size() + pendingSlotsRef.current,
     isReading: pendingTranscodes > 0,
-    addFiles,
-    removeImage,
+    enqueueImages,
+    clearImages,
+    removeImage: (id: string) => removeImages([id]),
     removeImages,
     invalidatePendingTranscodes,
   };
