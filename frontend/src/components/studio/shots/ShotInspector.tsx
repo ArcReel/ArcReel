@@ -25,6 +25,7 @@ import { MediaSpecControl, ShotCountSelect, type MediaSpecProps } from "./MediaS
 import { Button } from "@/components/ui/button";
 import { safeLocalStorageGet, safeLocalStorageSet } from "@/utils/storage";
 import { RichPromptEditor, type RichPromptEditorProps } from "./RichPromptEditor";
+import { ShotReferencePicker } from "./ShotReferencePicker";
 import { ShotReferencePromptEditor } from "./ShotReferencePromptEditor";
 import {
   buildMentionLookup,
@@ -149,6 +150,7 @@ const storyboardImageFields = new Set([
   "props",
   "products_in_shot",
   "extra_reference_materials",
+  "shot_reference",
 ]);
 
 function VoiceoverField({
@@ -201,7 +203,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
     (castKey ? refList(value[castKey]) : false) ||
     refList(value.scenes) ||
     refList(value.props) ||
-    refList(value.extra_reference_materials) ||
+    refList(value.extra_reference_materials) || !!value.shot_reference ||
     refList(value.products_in_shot)
   );
   const defaultImage = defaultMediaModel("image", project, settings, reference, hasRefs);
@@ -361,6 +363,7 @@ export function ShotInspector({ inlineId }: { inlineId?: string }) {
                 <Textarea disabled={readOnly || pending} className="min-h-36 leading-relaxed" value={value.image_prompt ?? ""}
                   onChange={(event) => patch({ image_prompt: event.target.value || null })} />
               </label>
+              <div className="flex flex-wrap gap-1.5"><ShotReferencePicker key={shot.id} id={shot.id} value={value} patch={patch} disabled={readOnly || pending} /></div>
               <MediaActionDock {...modelMeta} media="image" shot={shot} value={value} patch={patch}
                 disabled={readOnly || pending || keeping} dirty={storyboardDirty} videoReady={videoReady} caps={caps} />
             </>}
@@ -505,6 +508,7 @@ function StoryboardFields({
         <Textarea aria-label={t("script_image_prompt")} placeholder={t("script_image_prompt")} className={`${well} min-h-24`}
           value={value.image_prompt ?? ""} onChange={(e) => patch({ image_prompt: e.target.value || null })} />
         <ShotAssetRefsStrip kind={kind} value={value} patch={patch} disabled={disabled}>
+          <ShotReferencePicker key={shot.id} id={shot.id} value={value} patch={patch} disabled={disabled} />
           {extra.map((item, i) => <Button key={i} size="xs" variant="secondary"
             className="h-7 max-w-full rounded-full border border-dashed border-primary/40 px-2 text-xs" disabled={disabled}
             onClick={() => setExtra(extra.filter((_, j) => j !== i))}><span className="truncate">{item.name}</span> ×</Button>)}

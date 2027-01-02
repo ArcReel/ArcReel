@@ -16,7 +16,13 @@ export interface GeneratedAssets {
   status: AssetStatus;
 }
 
+export interface ShotReference {
+  episode: number;
+  shot_id: string;
+}
+
 interface ShotFields {
+  shot_reference?: ShotReference | null;
   duration_seconds: DurationSeconds;
   source_anchor?: SourceAnchor;
   scenes?: string[];

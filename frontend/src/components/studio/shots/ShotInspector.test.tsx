@@ -1119,3 +1119,42 @@ it("分镜图未定价时按钮仅显示动作，规格弹层显示计费提示�
   await user.click(screen.getByRole("button", { name: /16:9 · 项目设置/ }));
   expect(context.go).toHaveBeenCalledWith(expect.objectContaining({ view: "settings", settingsTab: "models" }));
 });
+
+it("按脚本顺序引用上一镜，跨集换镜后显示缺图并能清除", async () => {
+  const user = userEvent.setup();
+  useProjectsStore.setState({ currentProjectName: "demo", currentProjectData: {
+    title: "Demo", content_mode: "narration", style: "", characters: {},
+    episodes: [
+      { episode: 1, title: "雨夜", script_file: "episode_1.json" },
+      { episode: 2, title: "未写稿", script_file: "episode_2.json", script_status: "none" },
+      { episode: 3, title: "清晨", script_file: "episode_3.json" },
+    ],
+  } });
+  const getScript = vi.spyOn(API, "getScript").mockResolvedValue({ revision: 1, script: {
+    episode: 3, title: "清晨", content_mode: "narration", novel: { title: "", chapter: "" },
+    segments: [{ episode: 3, segment_id: "E3S01", novel_text: "天亮", characters_in_segment: [],
+      duration_seconds: 4, image_prompt: "晨光", video_prompt: null }],
+  } });
+  const view = inspector();
+  expect(screen.getByRole("button", { name: "引用上一镜" })).toBeDisabled();
+  view.update(read, "E1S02");
+  await user.click(screen.getByRole("button", { name: "引用上一镜" }));
+  expect(screen.getByText(/雨夜 · E1S01/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "选择镜头" }));
+  expect(screen.getByRole("button", { name: /E1S01.*旧文/ })).toBeVisible();
+  await user.click(screen.getByRole("combobox", { name: "分集" }));
+  await user.click(await screen.findByRole("option", { name: /清晨/ }));
+  await user.click(await screen.findByRole("button", { name: /E3S01.*天亮/ }));
+  expect(screen.getByText(/清晨 · E3S01/)).toBeVisible();
+  expect(screen.getByText("引用镜头尚无分镜图")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "选择镜头" }));
+  expect(screen.getByRole("combobox", { name: "分集" })).toHaveTextContent(/清晨/);
+  await user.click(screen.getByRole("combobox", { name: "分集" }));
+  await user.click(await screen.findByRole("option", { name: /未写稿/ }));
+  expect(screen.getByText("本集没有其他可选镜头")).toBeVisible();
+  expect(screen.getByText("引用镜头尚无分镜图")).toBeVisible();
+  expect(getScript).not.toHaveBeenCalledWith("demo", "episode_2.json", expect.anything());
+  await user.keyboard("{Escape}");
+  await user.click(screen.getByRole("button", { name: "清除镜头引用" }));
+  expect(screen.queryByText(/清晨 · E3S01/)).not.toBeInTheDocument();
+});

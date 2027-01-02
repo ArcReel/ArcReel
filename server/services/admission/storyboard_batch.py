@@ -2,7 +2,8 @@
 
 import asyncio
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from graphlib import TopologicalSorter
 from pathlib import Path
 from typing import Any
 
@@ -31,10 +32,12 @@ from lib.generation.generation_result import (
     select_generation_targets,
 )
 from lib.generation.spec import generation_options, resolve_target_settings
+from lib.infra.api_errors import BadRequestError
 from lib.infra.async_thread import run_sync_transaction
+from lib.infra.validation_messages import default_translate
 from lib.project.project_manager import ProjectManager, find_episode, is_reference_video_project
 from lib.prompts.prompt_builders import render_storyboard_image_prompt
-from lib.prompts.reference_image_numbering import require_reference_image_limit
+from lib.prompts.reference_image_numbering import ReferenceImageSlot, require_reference_image_limit
 from lib.references.reference_admission import admit_storyboard_item
 from lib.references.reference_catalog import build_reference_catalog
 from lib.script.script_models import get_generated_assets, resolve_content_mode
@@ -130,6 +133,7 @@ class StoryboardImageBatchPlan:
     lanes: Mapping[str, ImageLane]
     models: Mapping[str, str | None]
     generating: frozenset[str] = frozenset()
+    dependencies: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def target_ids(self) -> list[str]:
@@ -155,6 +159,8 @@ class StoryboardImageBatchPlan:
                 prompt=items_by_id[unit_id].get("image_prompt"),
                 script_file=self.script_file,
                 unit_id=unit_id,
+                dependency_resource_id=self.dependencies.get(unit_id),
+                extra_payload={"shot_reference": items_by_id[unit_id].get("shot_reference")},
                 source=source,
             )
             for unit_id in self.target_ids
@@ -201,12 +207,14 @@ async def plan_storyboard_image_batch(
     catalog = build_reference_catalog(project)
     index_by_id = {str(item.get(id_field)): index for index, item in enumerate(items)}
     lanes: dict[str, ImageLane] = {}
-    targets: list[GenerationTargetState] = []
+    admitted: dict[str, GenerationTargetState] = {}
+    pending = {state.unit_id for state in selection.targets if not missing_only or not artifact_is_reusable(state)}
+    dependencies: dict[str, str] = {}
     observation = await asyncio.to_thread(project_input_observation, project_path)
     limits: dict[str | None, tuple[int | None, str]] = {}
     problems: dict[tuple[str | None, ImageLane], GenerationProblem | None] = {}
     for state in sorted(selection.targets, key=lambda state: index_by_id[state.unit_id]):
-        if missing_only and artifact_is_reusable(state):
+        if state.unit_id not in pending:
             builder.skip(state)
             continue
         item = items_by_id[state.unit_id]
@@ -228,25 +236,38 @@ async def plan_storyboard_image_batch(
                 )
         if problem is None:
             try:
-                visuals = await asyncio.to_thread(
-                    storyboard_reference_images,
-                    project,
-                    script,
-                    project_path,
-                    resource_id=state.unit_id,
-                    observation=observation,
+                ref = item.get("shot_reference")
+                dependency = (
+                    ref["shot_id"]
+                    if isinstance(ref, dict) and ref.get("episode") == episode and ref.get("shot_id") in pending
+                    else None
                 )
+                slots: list[ReferenceImageSlot] = list(
+                    await asyncio.to_thread(
+                        storyboard_reference_images,
+                        project,
+                        script,
+                        project_path,
+                        resource_id=state.unit_id,
+                        observation=observation,
+                        pending_shot=dependency,
+                    )
+                )
+                if dependency:
+                    dependencies[state.unit_id] = dependency
+                    if not any(slot.logical_type == "storyboard" for slot in slots):
+                        slots.append(_ExtraReference(dependency, "storyboard"))
                 model = generation_options.get().get("model") or item.get("image_model")
                 extra = generation_options.get().get("reference_inputs", ())
-                lane: ImageLane = "i2i" if visuals or extra else "t2i"
-                if visuals or extra:
+                lane: ImageLane = "i2i" if slots or extra else "t2i"
+                if slots or extra:
                     if model not in limits:
                         limits[model] = await reference_image_limit(
                             project_name, resolve_target_settings(project, item), project_path
                         )
                     maximum, name = limits[model]
                     require_reference_image_limit(
-                        [*visuals, *(_ExtraReference(ref.get("material_id") or ref.get("locator")) for ref in extra)],
+                        [*slots, *(_ExtraReference(ref.get("material_id") or ref.get("locator")) for ref in extra)],
                         maximum,
                         model=name,
                     )
@@ -257,6 +278,15 @@ async def plan_storyboard_image_batch(
                 problem = problems[model, lane]
                 if problem is None:
                     lanes[state.unit_id] = lane
+            except BadRequestError as exc:
+                problem = GenerationProblem(
+                    code=exc.key,
+                    detail=default_translate(exc.key, **exc.params),
+                    params=exc.params,
+                    action=GenerationAction.GENERATE_DEPENDENCY
+                    if exc.key == "shot_reference_image_missing"
+                    else GenerationAction.FIX_INPUT,
+                )
             except ImageCapabilityError as exc:
                 problem = limit_problem(exc)
         if problem is not None:
@@ -268,16 +298,41 @@ async def plan_storyboard_image_batch(
                 artifact_status=state.status,
             )
             continue
-        targets.append(state)
+        admitted[state.unit_id] = state
+
+    # 引用装配已拒绝环。按依赖顺序传播准入失败，避免下游误用上游的旧图。
+    graph = TopologicalSorter({key: [dependencies[key]] if key in dependencies else [] for key in admitted})
+    targets: list[GenerationTargetState] = []
+    for key in graph.static_order():
+        if key not in admitted:
+            continue
+        parent = dependencies.get(key)
+        if parent and parent in builder.recorded_ids:
+            state = admitted[key]
+            builder.block(
+                key,
+                problem=GenerationProblem(
+                    code=GenerationProblemCode.DEPENDENCY_FAILED,
+                    detail=f"引用镜头 {parent} 无法生成，已跳过",
+                    action=GenerationAction.GENERATE_DEPENDENCY,
+                    params={"dependency": parent},
+                ),
+                artifact_key=state.artifact_key,
+                artifact_path=state.artifact_path,
+                artifact_status=state.status,
+            )
+            continue
+        targets.append(admitted[key])
 
     return StoryboardImageBatchPlan(
+        dependencies={s.unit_id: dependencies[s.unit_id] for s in targets if s.unit_id in dependencies},
         script_file=script_file,
         items=items,
         id_field=id_field,
         targets=tuple(targets),
         preflight=builder.build(),
-        lanes=lanes,
-        models={key: items_by_id[key].get("image_model") for key in lanes},
+        lanes={s.unit_id: lanes[s.unit_id] for s in targets},
+        models={s.unit_id: items_by_id[s.unit_id].get("image_model") for s in targets},
         generating=active_ids.intersection(state.unit_id for state in targets),
     )
 

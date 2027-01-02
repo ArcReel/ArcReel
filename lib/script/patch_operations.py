@@ -3,7 +3,7 @@ from typing import Annotated, Any, Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from lib.script.script_models import PromptText, ShotModel, SourceAnchor
+from lib.script.script_models import PromptText, ShotModel, ShotReference, SourceAnchor
 
 Duration = Annotated[int, Field(strict=True, gt=0)]
 MENTIONS = "用 @[资产名]、@[角色名/造型名] 或 @[场景名/变体名] 提及已登记资产。"
@@ -20,6 +20,12 @@ class ShotInput(BaseModel):
     note: str | None = None
 
 
+ShotReferenceInput = Annotated[
+    ShotReference | Literal["previous"] | None,
+    Field(description="分镜图连戏参考。previous 固定引用本集上一镜，或指定同项目的 episode 和 shot_id，null 清除。"),
+]
+
+
 class StoryboardInput(ShotInput):
     scenes: list[str] = Field(default_factory=list, description="出场场景登记名或场景名/变体名")
     props: list[str] = Field(default_factory=list, description="出场道具登记名")
@@ -33,6 +39,7 @@ class StoryboardInput(ShotInput):
     image_model: ShotModel | None = None
     image_resolution: str | None = None
     extra_reference_materials: list[str] | None = None
+    shot_reference: ShotReferenceInput = None
 
 
 class NarrationSegmentInput(StoryboardInput):
@@ -111,6 +118,7 @@ class ShotFields(TypedDict, total=False):
     image_resolution: str | None
     video_resolution: str | None
     extra_reference_materials: list[str] | None
+    shot_reference: ShotReferenceInput
     note: str | None
 
 

@@ -49,6 +49,7 @@ PATCH_EPISODE_SCRIPT = ToolDeclaration(
     request_risk=_patch_risk,
     description=(
         "以 get_episode_script 返回的整数 revision 作为 base_revision。首次 append 可在无稿时建稿。支持 append / update / insert / move / remove / split；update 可用 fields 整字段改写或用 replacements 按 old_text -> new_text 精确局部替换字符串字段。整集覆盖 replace、undo、restore 须单独提交。"
+        '分镜图连戏时，shot_reference 填 "previous" 固定引用上一镜、{"episode":1,"shot_id":"E1S01"} 指定同项目镜头，或 null 清除。'
         "任一校验失败整批零写入并返回 problems（含 code、operation_index、location 与 action）；"
         "改了提示词的条目列在 regeneration_required_ids，remove 条目进回收站。"
     ),
