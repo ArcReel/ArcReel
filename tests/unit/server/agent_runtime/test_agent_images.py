@@ -241,3 +241,13 @@ def test_image_only_backend_validation():
     for field in ["video_backend", "audio_backend", "default_decision_backend", "text_model"]:
         with pytest.raises(BadRequestError):
             validate_backend_value("agent-7/gpt-image", field)
+
+
+@pytest.mark.parametrize(("suffix", "fmt"), [(".jpg", "JPEG"), (".JPEG", "JPEG"), (".webp", "WEBP"), ("", "PNG")])
+async def test_output_encoding_matches_destination(tmp_path, agent, saved, suffix, fmt):
+    Image.new("RGBA", (8, 8), "red").save(saved)
+    adapter, _, _ = fake_driver({"saved_path": str(saved)})
+    result = await adapter.generate(agent, "gpt-image", ImageGenerationRequest("x", tmp_path / f"out{suffix}"))
+    with Image.open(result.image_path) as image:
+        assert image.format == fmt
+        image.verify()
