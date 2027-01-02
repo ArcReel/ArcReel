@@ -1,10 +1,9 @@
-import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Ellipsis, LibraryBig } from "lucide-react";
+import { LibraryBig } from "lucide-react";
 import { create } from "zustand";
 import { materialsApi } from "@/api/materials";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { useAppStore } from "@/stores/app-store";
 import { useAuthStore } from "@/stores/auth-store";
 import { errMsg } from "@/utils/async";
@@ -28,7 +27,7 @@ export function SaveToGlobal({ project, resource, id, version, media, variant = 
   const session = useAuthStore(s => s.sessionVersion);
   const key = JSON.stringify([session, project, resource, id, version]);
   const pending = useSaves(s => s.get(key)?.pending);
-  const label = t("mat_save_global");
+  const label = media ? t("mat_save_global") + " · " + media : t("mat_save_global");
   const save = async () => {
     const previous = useSaves.getState().get(key);
     if (previous?.pending) return;
@@ -53,28 +52,19 @@ export function SaveToGlobal({ project, resource, id, version, media, variant = 
   const props = { disabled: pending, onClick: () => void save() };
   if (variant === "menu") return (
     <DropdownMenuItem {...props}>
-      <LibraryBig aria-hidden />{media ? label + " · " + media : label}
+      <LibraryBig aria-hidden />{label}
     </DropdownMenuItem>
   );
-  const compact = variant === "compact";
-  const popover = variant === "popover";
-  return (
-    <Button {...props} variant="ghost" size={compact ? "icon-sm" : popover ? "default" : "xs"}
-      className={popover ? "justify-start" : undefined} title={label} aria-label={version && !popover ? label + " · v" + version : label}>
-      {!popover && <LibraryBig aria-hidden />}{!compact && label}
+  if (variant === "popover") return (
+    <Button {...props} variant="ghost" className="h-auto min-h-8 justify-start py-1.5 text-left whitespace-normal wrap-anywhere">
+      {media && <LibraryBig aria-hidden />}{label}
     </Button>
   );
-}
-
-export function MaterialMenu({ name, className, children }: { name: string; className?: string; children: ReactNode }) {
-  const { t } = useTranslation("dashboard");
+  const compact = variant === "compact";
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" className={className} />}
-        aria-label={t("mat_actions") + " · " + name}>
-        <Ellipsis aria-hidden />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-auto">{children}</DropdownMenuContent>
-    </DropdownMenu>
+    <Button {...props} variant="ghost" size={compact ? "icon-sm" : "xs"}
+      title={label} aria-label={version ? label + " · v" + version : label}>
+      <LibraryBig aria-hidden />{!compact && label}
+    </Button>
   );
 }

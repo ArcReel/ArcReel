@@ -1,6 +1,6 @@
 import userEvent from "@testing-library/user-event";
 import { materialsApi } from "@/api/materials";
-import { ShotGrid } from "./ShotGrid";
+import { ShotInspectorTitle } from "./ShotInspector";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ShotViewfinder } from "./ShotViewfinder";
@@ -48,29 +48,39 @@ async function review() {
   fireEvent.load(await screen.findByRole("img", { name: "联合图待切分" }));
 }
 
-it("镜头卡片按媒体保存，缺图或缺视频时隐藏对应操作", async () => {
+it("分镜操作菜单只保存当前镜头可用的媒体，选择后关闭", async () => {
   const save = vi.spyOn(materialsApi, "saveToGlobal").mockResolvedValue({} as Awaited<ReturnType<typeof materialsApi.saveToGlobal>>);
   const shots = [
     shotFacts({ segment_id: first.id, end_frame_image: "end.png",
       generated_assets: { storyboard_image: "board.png", video_clip: "clip.mp4" } }, "segments"),
     second, other,
   ];
-  render(<StudioContext.Provider value={context}>
-    <EpisodeGridsProvider enabled>
-      <ShotGrid read={{ shots, kind: "segments", file: grid.script_file, revision: 1, status: "ready" }} />
-    </EpisodeGridsProvider>
-  </StudioContext.Provider>);
-  const menu = (id: string) => "更多操作 · " + id;
-  await userEvent.click(await screen.findByRole("button", { name: menu(second.id) }));
-  expect(await screen.findAllByRole("menuitem")).toHaveLength(1);
-  await userEvent.click(await screen.findByRole("menuitem", { name: "保存到全局素材库 · 联合图" }));
+  const title = (shot_id: string) => (
+    <StudioContext.Provider value={{ ...context, location: { ...context.location, selection: { kind: "shot", shot_id } } }}>
+      <ShotReadContext.Provider value={{ shots, kind: "segments", file: grid.script_file, revision: 1, status: "ready" }}>
+        <EpisodeGridsProvider enabled><ShotInspectorTitle /></EpisodeGridsProvider>
+      </ShotReadContext.Provider>
+    </StudioContext.Provider>
+  );
+  const view = render(title(second.id));
+  const menu = screen.getByRole("button", { name: "分镜操作" });
+  await userEvent.click(menu);
+  const gridSave = await screen.findByRole("button", { name: "保存到全局素材库 · 联合图" });
+  expect(screen.getAllByRole("button", { name: /保存到全局素材库/ })).toHaveLength(1);
+  await userEvent.click(gridSave);
   expect(save).toHaveBeenCalledWith("demo", expect.objectContaining({ resource_type: "grids", resource_id: grid.id }));
-  expect(screen.queryByRole("button", { name: menu(other.id) })).not.toBeInTheDocument();
+  view.rerender(title(first.id));
   for (const [label, resource_type] of [["分镜图", "storyboards"], ["尾帧", "end_frames"], ["镜头视频", "videos"]]) {
-    await userEvent.click(screen.getByRole("button", { name: menu(first.id) }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "保存到全局素材库 · " + label }));
-    expect(save).toHaveBeenLastCalledWith("demo", expect.objectContaining({ resource_type, resource_id: first.id }));
+    await userEvent.click(menu);
+    expect(await screen.findByRole("link", { name: "下载分镜图" })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "保存到全局素材库 · " + label }));
+    expect(save).toHaveBeenLastCalledWith("demo", { resource_type, resource_id: first.id, operation_id: expect.any(String) });
+    expect(menu).toHaveAttribute("aria-expanded", "false");
   }
+  view.rerender(title(other.id));
+  await userEvent.click(menu);
+  expect(await screen.findByRole("button", { name: "复制分镜" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /保存到全局素材库/ })).not.toBeInTheDocument();
 });
 
 it("检查器只显示一个入口并打开最新的联合图", async () => {

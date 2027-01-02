@@ -1,4 +1,3 @@
-import { SaveToGlobal } from "../shared/SaveToGlobal";
 import { useAssetDialog } from "./dialogs/useAssetDialog";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -183,7 +182,6 @@ export function AssetDerivativeContext({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-40">
               <DropdownMenuGroup>
-                {hasImage && <SaveToGlobal project={projectName} resource={resource} id={resourceId} />}
                 <DropdownMenuItem disabled={busy} onClick={onUpload}>
                   <ImageUp aria-hidden />
                   {t(`assets:${prefix}derivative_upload`)}

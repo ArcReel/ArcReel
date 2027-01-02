@@ -1,4 +1,3 @@
-import { SaveToGlobal } from "../shared/SaveToGlobal";
 import { useAssetDialog } from "./dialogs/useAssetDialog";
 import { Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -37,7 +36,6 @@ type DialogKey = "library" | "merge" | "delete" | "provider-assets" | "provider-
 interface MenuProps {
   projectName: string;
   asset: GalleryAsset;
-  hasImage: boolean;
   generating: boolean;
   busy: boolean;
   libraryPreview?: LibraryImportPreview;
@@ -45,7 +43,7 @@ interface MenuProps {
 }
 
 export function AssetDialogs({
-  projectName, asset, hasImage, generating, busy: externalBusy, libraryPreview, onWritingChange,
+  projectName, asset, generating, busy: externalBusy, libraryPreview, onWritingChange,
 }: MenuProps) {
   const { t } = useTranslation(["assets", "dashboard"]);
   const { type, name } = asset;
@@ -81,7 +79,6 @@ export function AssetDialogs({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-44">
           <DropdownMenuGroup>
-            {hasImage && <SaveToGlobal project={projectName} resource={VERSION_RESOURCE[type]} id={name} />}
             <DropdownMenuItem disabled={!asset.sheetPath} onClick={() => showDialog("provider-upload")}>
               <CloudUpload aria-hidden />
               {t("assets:provider_asset_upload")}

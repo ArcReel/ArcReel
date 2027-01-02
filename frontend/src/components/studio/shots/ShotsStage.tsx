@@ -1,4 +1,3 @@
-import { ShotMaterialMenu } from "./ShotMaterialMenu";
 import { aspectValue, previewAspect } from "@/utils/preview-aspect";
 import { ShotViewfinder } from "./ShotViewfinder";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -320,7 +319,6 @@ function ShotPreview({ read, videoRef, onStep }: { onStep: (delta: number) => vo
       <Button size="sm" variant="ghost" aria-label={t("shots_view_short")} aria-keyshortcuts="Space" disabled={!imageUrl && !clipUrl && !unselected} onClick={open}>
         <Expand className="max-md:size-5" /><span className="max-md:hidden">{t("shots_view_short")}</span>
       </Button>
-      {shot && <ShotMaterialMenu project={location.project} shot={shot} />}
       {shot && <ShotVersionPopover key={resource + shot.id} resource={resource} id={shot.id} history={history} disabled={disabled}
         compare={candidateGroup => updateView({ candidateGroup, viewing: true, viewerMode: video ? "video" : "image", compareVersions: true })} />}
     </div>
