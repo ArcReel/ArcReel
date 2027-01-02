@@ -17,7 +17,7 @@ from lib.backends.image_backends.gemini import GeminiImageBackend
 from lib.backends.image_errors import ImageCapabilityError
 from tests.factories import image_bytes
 from tests.http_capture import PathPrefixRewrite, capture_http, only_request, request_json
-from tests.unit.lib.backends.write_cancel_gate import WriteGate, cancel_during_write
+from tests.write_cancel_gate import WriteGate, cancel_during_write
 
 _GEMINI_MODEL = "gemini-3.1-flash-image"
 _GEMINI_URL = f"https://gemini.test/v1beta/models/{_GEMINI_MODEL}:generateContent"

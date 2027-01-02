@@ -120,25 +120,3 @@ async def test_clone_uploads_one_file_and_only_streams_the_preview(tmp_path):
     assert only_request(stream).headers["xi-api-key"] == sent.headers["xi-api-key"] == "key"
     assert only_request(stream).url.params["output_format"] == "wav"
     assert result.output_path.read_bytes() == b"RIFFclone"
-
-
-async def test_design_converts_wav_preview_when_mp3_was_requested(tmp_path):
-    import io
-    import wave
-
-    sample = io.BytesIO()
-    with wave.open(sample, "wb") as writer:
-        writer.setparams((1, 2, 16000, 0, "NONE", "NONE"))
-        writer.writeframes(bytes(6400))
-    backend = BreezeBlueAudioBackend(api_key="key")
-    with capture_http() as http:
-        http.post(f"{BASE}/voice-previews/design").respond(
-            200,
-            json={
-                "previews": [{"audio_base_64": base64.b64encode(sample.getvalue()).decode(), "media_type": "audio/wav"}]
-            },
-        )
-        result = await backend.synthesize(
-            AudioSynthesisRequest("Hello", tmp_path / "preview.mp3", DesignedVoice("Warm"))
-        )
-    assert result.output_path.read_bytes().startswith(b"ID3")

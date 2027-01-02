@@ -32,6 +32,12 @@ async def test_offloaded_read(tmp_path):
 
 def _make_session_dir(root: Path, exemptions: dict[str, str]) -> Path:
     write_probe(root, samples=_SAMPLES, tests=_PROBE, exemptions=exemptions)
+    # 这个临时项目只读写文本文件，无需为每个独立 pytest 会话加载产物清单和版本管理器。
+    # 只替换子进程内的项目锁注册，真实文件拦截和豁免结算照常运行。锁规则由 test_blocking_guard 覆盖。
+    (root / "conftest.py").write_text(
+        "from tests import blocking_guard\nblocking_guard._lock_rules = lambda restore: []\n",
+        encoding="utf-8",
+    )
     return root
 
 
@@ -65,10 +71,16 @@ def test_expect_all_exemptions_option_reports_untriggered_exemptions_on_selected
     tmp_path: Path, selection: tuple[str, ...]
 ):
     stale = "lib/blocking_samples.py::never_called"
-    root = _make_session_dir(tmp_path / "session", {stale: "样本：从未触发的豁免"})
+    exemptions = {stale: "样本：从未触发的豁免"}
+    if selection == ("tests",):
+        exemptions["lib/blocking_samples.py::exempted_read"] = "目录选择也会运行真实的阻塞样本"
+    root = _make_session_dir(tmp_path / "session", exemptions)
 
     run = run_probe(root, "--blocking-guard-expect-all-exemptions", *selection)
 
+    assert "PASSED tests/test_probe.py::test_offloaded_read" in run.stdout, run.stdout
+    if selection == ("tests",):
+        assert "PASSED tests/test_probe.py::test_exempted_read" in run.stdout, run.stdout
     assert run.returncode == pytest.ExitCode.TESTS_FAILED, run.stdout
     assert f"永久豁免未触发，请从 {EXEMPTIONS} 删除：{stale}" in run.stdout
 

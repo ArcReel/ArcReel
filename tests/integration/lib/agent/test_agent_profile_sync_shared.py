@@ -1,4 +1,4 @@
-"""Unit tests for shared profile catalog reuse and cooperative cancellation in sync_all_agent_profiles."""
+"""Tests for shared profile catalog reuse and cooperative cancellation in sync_all_agent_profiles."""
 
 import json
 import threading

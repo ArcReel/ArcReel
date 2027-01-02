@@ -837,6 +837,12 @@ class TestSourceMultiFormatUpload:
             )
 
             original = "第一章\n" * 30
+            preview = client.post(
+                "/api/v1/projects/demo/source/preview", files={"file": ("old.txt", original.encode("gbk"))}
+            )
+            assert preview.status_code == 200, preview.text
+            assert preview.json()["text"] == original
+            assert client.get("/api/v1/projects/demo/source/old.txt").status_code == 404
             gbk = _upload_source(client, "demo", "old.txt", original.encode("gbk"))
             assert gbk.status_code == 200, gbk.text
             assert gbk.json()["normalized"] is True

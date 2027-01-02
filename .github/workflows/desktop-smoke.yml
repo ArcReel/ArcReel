@@ -7,6 +7,7 @@ on:
       - lib/agent/cli_lifecycle.py
       - server/agent_runtime/cli_installer.py
       - tests/unit/server/agent_runtime/test_windows_pi_installer.py
+      - tests/integration/server/agent_runtime/test_windows_pi_installer.py
       - server/app.py
       - server/desktop_entry.py
       - pyproject.toml
@@ -75,6 +76,7 @@ jobs:
           if [[ "$RUNNER_OS" == 'Windows' ]]; then
             uv run --locked python -m pytest -q \
               tests/unit/server/agent_runtime/test_windows_pi_installer.py \
+              tests/integration/server/agent_runtime/test_windows_pi_installer.py \
               tests/integration/server/agent_runtime/test_mcp_and_cli_lifecycle.py::test_cli_jobs_start_poll_cancel_and_conflict &
             pi_checks=$!
           fi

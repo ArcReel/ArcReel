@@ -20,7 +20,6 @@ import stat
 import subprocess
 import sys
 import time
-from array import array
 from collections.abc import Generator, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
@@ -47,7 +46,6 @@ class Step:
     cwd: Path = ROOT
     heavy: bool = False
     junit_runner: Literal["pytest", "vitest"] | None = None
-    testmon_sources: tuple[str, ...] = ()
     publish_testmon_seed: bool = False
 
     def describe(self) -> str:
@@ -262,16 +260,24 @@ def _run(step: Step, root: Path = ROOT) -> int:
     return code
 
 
-def _execute(step: Step, root: Path = ROOT, *, lock_path: Path | None = None, lock_timeout: float | None = None) -> int:
-    if not step.heavy:
-        return _run(step, root)
+@contextlib.contextmanager
+def _locked_steps(steps: list[Step], root: Path, lock_path: Path | None, lock_timeout: float | None) -> Generator[None]:
+    if not any(step.heavy for step in steps):
+        yield
+        return
     lock = _acquire_gate_lock(LOCK_PATH if lock_path is None else lock_path, timeout=lock_timeout)
     try:
-        _write_holder(lock.fh, f"pid {os.getpid()} · {root} · {step.describe()}")
-        return _run(step, root)
+        commands = " && ".join(step.describe() for step in steps)
+        _write_holder(lock.fh, f"pid {os.getpid()} · {root} · {commands}")
+        yield
     finally:
         _write_holder(lock.fh, "")
         lock.release()
+
+
+def _execute(step: Step, root: Path = ROOT, *, lock_path: Path | None = None, lock_timeout: float | None = None) -> int:
+    with _locked_steps([step], root, lock_path, lock_timeout):
+        return _run(step, root)
 
 
 PACKAGE_TESTS = ("packages/*/tests/test_*.py", "packages/*/tests/*/test_*.py")
@@ -366,7 +372,11 @@ def select_tests(name: str, paths: list[str], root: Path = ROOT) -> list[Step]:
                 )
             ]
         if sources:
-            steps.append(Step((*PYTEST, "--testmon"), junit_runner="pytest", testmon_sources=tuple(sources)))
+            # 由 testmon 判断索引是否适用。即使环境发生变化，也能并行重采集。
+            argv = (*PYTEST, "--testmon")
+            if not os.environ.get("CI") and (os.process_cpu_count() or 1) >= 8:
+                argv = (*argv, "-n", "4", "--dist", "loadfile", "--max-worker-restart=0")
+            steps.append(Step(argv, junit_runner="pytest"))
         if tests:
             steps.append(Step((*PYTEST, *tests), junit_runner="pytest"))
     else:
@@ -376,49 +386,6 @@ def select_tests(name: str, paths: list[str], root: Path = ROOT) -> list[Step]:
         if tests:
             steps.append(Step((*vitest, "run", "--maxWorkers=1", *tests), FRONT, junit_runner="vitest"))
     return steps if steps or has_package_tests else [suite]
-
-
-def _source_fshas(path: Path) -> set[str]:
-    """计算与 testmon 兼容的文件指纹（覆盖 git blob 与 read_source_sha 两种格式）。"""
-    raw = path.read_bytes()
-    git_blob = hashlib.sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
-    normalized = raw.replace(b"\f", b" ").replace(b"\r\n", b"\n")
-    text = normalized.decode("utf-8", "replace")
-    testmon_blob = hashlib.sha1(b"blob %d\0" % len(text) + normalized, usedforsecurity=False).hexdigest()
-    return {git_blob, testmon_blob}
-
-
-def _testmon_covers_current_sources(sources: Iterable[str], root: Path = ROOT) -> bool:
-    """确认改动源码均已在 .testmondata 中以当前内容通过覆盖且库中无失败用例。"""
-    import sqlite3
-
-    pending = set(sources)
-    db_path = root / ".testmondata"
-    if not pending or not db_path.is_file():
-        return False
-    try:
-        with contextlib.closing(sqlite3.connect(db_path)) as con:
-            # pytest-testmon 2.4.2 将每条测试覆盖的 fp.id 存为无符号整数数组。
-            if con.execute("PRAGMA user_version").fetchone() != (17,):
-                return False
-            passing_fps: set[int] = set()
-            for failed, deps in con.execute("SELECT failed, deps FROM test"):
-                if failed != 0 or not isinstance(deps, bytes):
-                    return False
-                passing_fps.update(array("I", deps))
-            rows = con.execute(
-                """
-                SELECT f.path, f.fsha, fp.id, fp.stale
-                FROM file f JOIN fp ON fp.file_id = f.id
-                WHERE f.fsha IS NOT NULL
-                """
-            )
-            for path, fsha, fp_id, stale in rows:
-                if path in pending and stale == 0 and fp_id in passing_fps and fsha in _source_fshas(root / path):
-                    pending.remove(path)
-    except sqlite3.Error, OSError, ValueError:
-        return False
-    return not pending
 
 
 def _is_hex_sha(value: str) -> bool:
@@ -597,9 +564,6 @@ def _run_quick_tests(
             return code
         code, ran_tests = _run_selected(step, root)
         if code == 0 and ran_tests:
-            continue
-        if code == 0 and step.testmon_sources and _testmon_covers_current_sources(step.testmon_sources, root):
-            print(f"[gate] {name} 增量缓存已覆盖当前改动，无需重跑", flush=True)
             continue
         if code in {0, _PYTEST_NO_TESTS_COLLECTED}:
             print(f"[gate] {name} 零命中，运行完整测试", flush=True)
@@ -880,9 +844,6 @@ def run_domains(
     if code := _run_static(checks, complete, root):
         return code
     for name, deferred, keys in pending:
-        for step in deferred:
-            if code := _execute(step, root, lock_path=lock_path, lock_timeout=lock_timeout):
-                return code
         if name in FULL_SUITES and name not in complete:
             code = _run_quick_tests(
                 name,
@@ -895,9 +856,22 @@ def run_domains(
             )
             if code:
                 return code
-        # 等锁或执行期间输入可能已变，不能给未经验证的版本签发通过结果。
-        if keys and keys == _domain_fingerprint(name, root, full=name in complete, paths=paths):
-            _record_pass(cache_dir, keys[-1])
+        # 同一域的构建、测试和通过记录在一次持锁内完成，避免另一份实机构建覆盖 dist。
+        with _locked_steps(deferred, root, lock_path, lock_timeout):
+            if (
+                deferred
+                and keys
+                and (key := _cached_pass(cache_dir, keys))
+                and keys == _domain_fingerprint(name, root, full=name in complete, paths=paths)
+            ):
+                print(f"[gate] {name} 拿锁后复用已通过结果（{key[:12]}）", flush=True)
+                continue
+            for step in deferred:
+                if code := _run(step, root):
+                    return code
+            # 等锁或执行期间输入可能已变，不能给未经验证的版本签发通过结果。
+            if keys and keys == _domain_fingerprint(name, root, full=name in complete, paths=paths):
+                _record_pass(cache_dir, keys[-1])
     print(f"[gate] {' '.join(ran)} 全部通过，用时 {time.monotonic() - started:.0f}s", flush=True)
     return 0
 

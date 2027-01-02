@@ -29,7 +29,7 @@ from lib.backends.backend_runtime import VIDEO_POLL_MAX_CONSECUTIVE_FAILURES
 from lib.backends.providers import PROVIDER_DASHSCOPE
 from lib.backends.voice_sources import PresetVoice
 from tests.http_capture import HttpMockRoute, capture_http, only_request, request_json
-from tests.unit.lib.backends.write_cancel_gate import GatedWritePath, WriteGate, cancel_during_write
+from tests.write_cancel_gate import GatedWritePath, WriteGate, cancel_during_write
 
 _OPENAI_SPEECH_URL = "https://api.openai.com/v1/audio/speech"
 

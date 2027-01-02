@@ -28,6 +28,8 @@ def write_probe(root: Path, *, samples: str, tests: str, exemptions: dict[str, s
 
 def run_probe(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
+    env.pop("PYTEST_ADDOPTS", None)
+    env.pop("PYTEST_PLUGINS", None)
     env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(_REPO_ROOT), env.get("PYTHONPATH")]))
     return subprocess.run(
@@ -42,6 +44,7 @@ def run_probe(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
             "-p",
             "no:cacheprovider",
             "-rA",
+            "--color=no",
             *args,
         ],
         cwd=root,

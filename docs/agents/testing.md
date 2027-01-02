@@ -6,6 +6,8 @@
 
 本地门禁按域缓存通过结果。默认快检发现当前提交的所有命中域均已完整通过，且有新的工作区改动时，只检查相对该提交的增量，包含暂存、未暂存与未跟踪文件。只有快检记录、证据不全或存在未知路径时，仍从 `origin/main` 的共同祖先选测。显式指定基线、点名域、`--full`、`--no-cache` 和 CI 不自动调整基线。
 
+排队的完整后端、前端和实机检查拿到机器锁后，会再次查找相同输入的通过记录。如果另一份门禁刚刚通过，并且当前输入仍与排队前一致，就复用它的结果。排队期间输入发生变化、上一份检查失败或使用 `--no-cache` 时仍运行检查。实机构建和浏览器测试共用一次锁，避免其他门禁在测试期间重写 `frontend/dist`。
+
 实机服务独立于 pytest 启动。仅修改 `tests/*/test_*.py` 时仍检查后端，若其余输入未变，可复用上次完整实机结果。单纯暂存已检查的改动不会导致同一套测试重跑。工作流检查依赖 Git 跟踪的文件列表，存在未跟踪的工作流输入时不复用该域。域内文件（含未暂存和未跟踪的非忽略文件）、依赖锁文件、门禁脚本及相关环境变量未变时，命中缓存的域跳过检查和排队。完整检查结果可供快检复用，仅运行定向检查的结果只能用于相同路径的快检。如果快检因共享改动而执行了某个域的全部静态检查和同一套完整测试，该域记录完整结果。推送前仍要运行 `--full`，补齐快检未运行的实机等检查。设置了非空 `CI` 或传入 `--no-cache` 时不读写通过结果。默认目录为 `~/.cache/arcreel/gate-pass-cache/`，可用 `ARCREEL_GATE_CACHE_DIR` 覆盖，最多保留 128 份。
 
 前后端都要执行完整检查时，两组静态检查并行运行。任一组失败都不会启动全量测试。本地完整后端套件在至少 8 个可用逻辑核上使用 6 个 worker，其余环境使用 4 个。按文件收集顺序运行，避免耗时长但用例数少的迁移测试集中在最后。
@@ -56,6 +58,12 @@
 
 桌面端实机测试在构建前端后执行 `pnpm --dir desktop build` 和 `pnpm --dir desktop e2e`。8 核及以上的 macOS 默认按文件并行运行三个进程。其他环境、录像（`ARCREEL_DESKTOP_RECORD=1`）和原生窗口截图（`ARCREEL_DESKTOP_NATIVE_SCREENSHOTS=1`）保持串行。需要单进程调试时可加 `--workers=1`。桌面冒烟为 7-Zip 设置 1 级压缩，保留安装包、增量更新索引和安装后的检查。发布工作流仍使用默认压缩等级。
 
+## 后端单元层边界
+
+在仓库根目录运行 `uv run python -m pytest tests/unit -n 4 --dist loadfile --max-worker-restart=0 --blocking-guard-expect-all-exemptions`，可单独检查单元层及启动、关停路径上的阻塞豁免。推送前仍按改动域运行完整闸门。
+
+`tests/unit/` 适合规则、计算和隔离后的协议测试。可以读仓库样本、在 `tmp_path` 写文件。单元层夹具会拦截 `subprocess.Popen` 和 SQLite 连接。Linux 和 macOS 同时拦截端口绑定。Windows 的 asyncio 内部依赖本地端口，端口边界由 Linux 单元作业检查。内存 SQLite、临时 Git 仓库、调用 FFmpeg 和占用本地端口的测试放进 `tests/integration/` 对应目录。只需核对 SDK 请求内容时，隔离与断言无关的宿主探测。检查实际编解码、数据库提交或进程退出时，保留真实协作。
+
 ## 属性测试与反例重放
 
 后端不变量套件标记 `pytest.mark.invariant`，前端属性测试在仓库根目录运行 `pnpm --dir frontend exec vitest run .property.test`；随机深度探索分别设置 `HYPOTHESIS_PROFILE=nightly` 与 `FC_PROFILE=nightly`。
@@ -69,6 +77,8 @@
 任一已登记套件收集到零条用例或存在跳过用例时，命令均会失败。Nightly 运行告警会链接到失败作业，对应的诊断产物保留完整测试日志。复现时需在同一提交下，从仓库根目录执行日志中的 `Replay:` 重放命令：Hypothesis 使用该次探索生成的 `--hypothesis-seed` 固定随机种子，fast-check 则按失败报告中收缩后的种子与路径重放。
 
 ## Worktree 与测试数据
+
+已知受影响的测试时，先用 `uv run python -m pytest <测试文件>` 获得反馈。需要检查其他调用方时运行 `uv run python scripts/gate.py --changed`。普通后端源码由 testmon 根据执行记录选测，改过的测试文件另跑。已有索引时，本地至少 8 个可用逻辑核可用 4 个进程运行 testmon。环境变化时由 testmon 自行重新采集。定向测试没有实际执行用例时，门禁回退到完整套件。共享输入和推送前的检查范围不变。
 
 - 新 worktree 在根目录执行 `uv sync`，在 `frontend/` 和 `website/` 各自执行 `pnpm install --frozen-lockfile`。新建 worktree 不会整拷 `projects/` 数据目录；自动化测试与 `scripts/local_instance.py` 均使用独立临时数据目录。若需在独立 worktree 中手工调试真实项目，先停止正在写入原目录的后端实例，复制一份独占的数据目录副本并通过 `ARCREEL_DATA_DIR` 指定，不可让多个实例直接共用主检出的默认数据根，以免共用 SQLite 文件并引发启动迁移冲突。
 - `scripts/gate.py --changed` 在本地缺少 `.testmondata` 时优先复用当前 `merge-base` 的种子。未命中时，沿第一父提交链从近到远查找最近的种子（含 `merge-base` 在内最多 64 个提交）。找不到种子或无法读取 Git 历史时，回退到冷启动全量采集。

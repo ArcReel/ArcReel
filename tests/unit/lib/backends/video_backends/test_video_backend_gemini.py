@@ -33,7 +33,7 @@ from lib.infra.retry import bind_clock
 from tests.factories import image_bytes
 from tests.fakes import ManualClock, bounded_poll_clock, captured_provider_job_ids, captured_vertex_credentials
 from tests.http_capture import PathPrefixRewrite, capture_http, only_request, request_json
-from tests.unit.lib.backends.write_cancel_gate import GatedWritePath, WriteGate, cancel_during_write
+from tests.write_cancel_gate import GatedWritePath, WriteGate, cancel_during_write
 
 _RELAY = "https://relay-a.example.com"
 _MODEL = GEMINI_DEFAULT_VIDEO_MODEL
