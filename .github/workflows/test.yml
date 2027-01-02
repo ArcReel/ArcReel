@@ -275,7 +275,7 @@ jobs:
           POSTGRES_DB: arcreel_test
           PGDATA: /tmp/pgdata
         options: >-
-          --tmpfs /tmp/pgdata:rw,noexec,nosuid,size=512m
+          --tmpfs /tmp/pgdata:rw,noexec,nosuid,size=1024m
           --health-cmd "pg_isready -h 127.0.0.1 -U arcreel -d arcreel_test"
           --health-interval 2s
           --health-timeout 5s
@@ -315,6 +315,7 @@ jobs:
                       "ALTER SYSTEM SET fsync = off",
                       "ALTER SYSTEM SET synchronous_commit = off",
                       "ALTER SYSTEM SET full_page_writes = off",
+                      "ALTER SYSTEM SET max_wal_size = '256MB'",
                       "SELECT pg_reload_conf()",
                   ):
                       await conn.execute(stmt)
