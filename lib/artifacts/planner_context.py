@@ -90,6 +90,7 @@ def control_file_names(directory: Path) -> frozenset[str]:
 _FORMAL_IMAGE_KINDS = frozenset(
     {
         ArtifactKind.ASSET_SHEET,
+        ArtifactKind.ASSET_VIEW,
         ArtifactKind.EPISODE_GRID,
         ArtifactKind.EPISODE_STORYBOARD,
     }

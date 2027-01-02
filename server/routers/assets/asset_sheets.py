@@ -231,6 +231,7 @@ async def get_asset_regeneration_impact(
             "storyboards": impact.storyboards,
             "videos": impact.videos,
             "derivatives": impact.derivatives,
+            "views": impact.views,
         }
 
     return await asyncio.to_thread(_sync)

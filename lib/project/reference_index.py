@@ -46,6 +46,7 @@ from lib.project.asset_derivatives import (
 )
 from lib.project.asset_rename import named_file_fields
 from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD, normalize_asset_name
+from lib.project.asset_views import VIEW_RESOURCE_TYPES, VIEWS_FIELD, view_targets
 from lib.project.project_migrations.backups import is_versioned_backup_name
 from lib.project.resource_paths import END_FRAME_RESOURCE_TYPE
 from lib.script.script_models import get_generated_assets
@@ -357,6 +358,7 @@ class ReferenceIndex:
                 for field in file_fields:
                     for value in _as_list(asset.get(field)):
                         self._mark(value, FileRole.REFERENCED, owner)
+                self._index_views(asset_type, str(name), None, asset, owner)
                 derivatives = asset.get(DERIVATIVES_FIELD) if spec.supports_derivatives else None
                 for derivative_name, derivative in (
                     (derivatives or {}).items() if isinstance(derivatives, Mapping) else ()
@@ -366,6 +368,14 @@ class ReferenceIndex:
                     )
                     if isinstance(derivative, Mapping):
                         self._mark(derivative.get(spec.sheet_field), FileRole.REFERENCED, owner)
+                        self._index_views(asset_type, str(name), str(derivative_name), derivative, owner)
+
+    def _index_views(self, kind: str, name: str, look: str | None, row: Mapping[str, Any], owner: FileOwner) -> None:
+        views = row.get(VIEWS_FIELD)
+        if isinstance(views, Mapping):
+            for target in view_targets(kind, name, look):
+                self._resources.add((target.resource_type, target.resource_id))
+                self._mark(views.get(target.view_slot), FileRole.REFERENCED, owner)
 
     def _index_project_files(self, project: Mapping[str, Any]) -> None:
         self._mark(project.get("style_image"), FileRole.REFERENCED, _PROJECT)
@@ -482,7 +492,7 @@ class ReferenceIndex:
     def _version_owner(self, resource_type: str, resource_id: str) -> FileOwner | None:
         if resource_type in _ASSET_TYPE_BY_BUCKET:
             return FileOwner("asset", id=resource_id, asset_type=_ASSET_TYPE_BY_BUCKET[resource_type])
-        if asset_type := derivative_asset_type_for_resource(resource_type):
+        if asset_type := VIEW_RESOURCE_TYPES.get(resource_type) or derivative_asset_type_for_resource(resource_type):
             return FileOwner("asset", id=resource_id.partition("/")[0], asset_type=asset_type)
         episode = self._item_episodes.get(resource_id, item_id_episode(resource_id))
         if resource_type in _SEGMENT_RESOURCE_TYPES:
@@ -508,6 +518,10 @@ def _ledger(project: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 def _manifest_owner(kind: ArtifactKind, components: tuple[str | int, ...]) -> tuple[FileOwner | None, FileRole]:
+    if kind is ArtifactKind.ASSET_VIEW:
+        return FileOwner(
+            "asset", id=str(components[1]).partition("/")[0], asset_type=str(components[0])
+        ), FileRole.REFERENCED
     if kind is ArtifactKind.ASSET_SHEET:
         return FileOwner("asset", id=str(components[1]), asset_type=str(components[0])), FileRole.REFERENCED
     if kind is ArtifactKind.PROJECT_BGM:

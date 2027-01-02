@@ -59,6 +59,7 @@ from lib.project.asset_types import (
     normalize_asset_name,
     resolve_asset_key,
 )
+from lib.project.asset_views import AssetViewTarget, view_targets
 from lib.project.project_manager import ProjectManager
 from lib.project.trash_restore import Landing, Restoration, RestoreBlocked
 
@@ -144,6 +145,20 @@ def trash_asset_derivative(
     )
 
 
+def _views(resources: Sequence[tuple[str, str]]) -> list[AssetViewTarget]:
+    targets = []
+    for resource_type, subject in resources:
+        for kind, spec in ASSET_SPECS.items():
+            if spec.view_slots and resource_type in {spec.bucket_key, derivative_resource_type(kind)}:
+                owner, _, look = subject.partition("/")
+                targets.extend(view_targets(kind, owner, look or None))
+    return targets
+
+
+def _with_views(resources: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
+    return [*resources, *((view.resource_type, view.resource_id) for view in _views(resources))]
+
+
 def _record(
     project_dir: Path,
     obj: Mapping[str, Any],
@@ -155,6 +170,8 @@ def _record(
     media_locators: Sequence[MediaLocator] = (),
 ) -> project_trash.TrashRecord:
     """解除这些资源的清单登记与版本记录，把文件与版本快照记成一条删除记录，最后收掉空掉的衍生目录。"""
+    files = [*files, *_existing(project_dir, [view.path for view in _views(resources)])]
+    resources = _with_views(resources)
     for resource_type, resource_id in resources:
         forget_current_resource_artifact(project_dir, resource_type=resource_type, resource_id=resource_id)
     histories = _histories(project_dir, resources)
@@ -232,7 +249,8 @@ def take_asset(project_dir: Path, staged: Path, obj: Mapping[str, Any]) -> Resto
                     *named,
                     *media_paths,
                     *_existing(staged, derivatives),
-                    *_history_files(staged, _histories(staged, resources(name))),
+                    *_existing(staged, [view.path for view in _views(resources(name))]),
+                    *_history_files(staged, _histories(staged, _with_views(resources(name)))),
                 ]
             )
         )
@@ -317,7 +335,8 @@ def take_asset_derivative(project_dir: Path, staged: Path, obj: Mapping[str, Any
         resource = [(derivative_resource_type(spec.asset_type), derivative_artifact_id(owner, name))]
         return [
             *_existing(staged, [derivative_sheet_relative_path(spec.asset_type, owner, name)]),
-            *_history_files(staged, _histories(staged, resource)),
+            *_existing(staged, [view.path for view in _views(resource)]),
+            *_history_files(staged, _histories(staged, _with_views(resource))),
         ]
 
     def rename(old: str, new: str) -> None:
@@ -384,7 +403,8 @@ def _lift(
     add: Callable[[dict], None],
 ) -> None:
     """把文件、版本记录、清单登记与结构条目从临时项目加回当前项目；任一步失败时结构文件回到之前。"""
-    histories = _histories(staged, resources)
+    claims = [*claims, *(view.artifact_key for view in _views(resources))]
+    histories = _histories(staged, _with_views(resources))
     staged_manifest = ProjectArtifactManifestAdapter(staged)
     with formal_write_transaction(*state_paths(project_dir)):
         for rel in files:

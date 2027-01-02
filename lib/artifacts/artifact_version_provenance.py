@@ -58,6 +58,7 @@ _IMAGE_ASSET_TYPES = {
 }
 _IMAGE_VISUAL_KINDS: dict[str, frozenset[str]] = {
     **{resource_type: frozenset({"artifact-visual/asset-sheet"}) for resource_type in _IMAGE_ASSET_TYPES},
+    "character_views": frozenset({"artifact-visual/asset-view"}),
     "storyboards": frozenset(
         {
             "artifact-visual/storyboard-image",

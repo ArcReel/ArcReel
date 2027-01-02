@@ -325,6 +325,7 @@ def build_derivative_sheet_basis(
     description: str,
     aspect_ratio: str,
     source: VisualReference | None,
+    closeup: VisualReference | None = None,
     absent: Sequence[InputGap] = (),
 ) -> ArtifactBasis:
     """衍生资产图的规范依据：变化描述 + 本体资产图内容，不含项目画风。
@@ -345,6 +346,6 @@ def build_derivative_sheet_basis(
         style="",
         style_description="",
         aspect_ratio=aspect_ratio,
-        references=(source,) if source is not None else (),
+        references=tuple(image for image in (source, closeup) if image is not None),
         absent=absent,
     )

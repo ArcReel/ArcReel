@@ -237,3 +237,45 @@ def test_uploaded_derivative_sheet_survives_archive_round_trip_as_finished_conte
         asset_type, "demo", "阿岚", lambda entry: entry["derivatives"]["战斗装"].update(description="银色轻甲")
     )
     assert ArtifactCurrencyResolver(imported_dir).compare(key, artifact_path=sheet_path).status.value == "current"
+
+
+@pytest.mark.parametrize("scope", ["full", "current"])
+def test_view_round_trip_and_primary_currency(tmp_path, scope):
+    from lib.artifacts.artifact_activation import register_current_resource_artifact
+    from lib.project.asset_views import AssetViewTarget
+    from server.services.currency.asset_regeneration_impact import asset_regeneration_impact
+
+    pm = ProjectManager(tmp_path / "projects")
+    root = _backfilled_project(pm)
+    view = AssetViewTarget("character", "Bob", None, "side")
+    path = root / view.path
+    path.parent.mkdir(parents=True)
+    data = solid_png_bytes((0, 60, 100))
+    path.write_bytes(data)
+    VersionManager(root).add_version(view.resource_type, view.resource_id, "side", source_file=path)
+    pm.update_asset_entry("character", "demo", "Bob", lambda row: row.update(views={"side": view.path}))
+    assert register_current_resource_artifact(root, resource_type=view.resource_type, resource_id=view.resource_id)
+    round_trip_sheets(pm, tmp_path, scope=scope, envelope=True)
+    assert path.read_bytes() == data
+    assert VersionManager(root).has_versions(view.resource_type, view.resource_id)
+    assert asset_regeneration_impact(pm, "demo", "character", "Bob").views == 1
+    (root / "characters/Bob.png").write_bytes(solid_png_bytes((200, 3, 70)))
+    assert ArtifactCurrencyResolver(root).compare(view.artifact_key, artifact_path=view.path).status.value == "stale"
+
+
+def test_legacy_character_canvas_does_not_hide_description_changes(tmp_path):
+    from dataclasses import replace
+
+    from lib.artifacts.artifact_activation import register_current_resource_artifact
+    from lib.artifacts.generation_input import asset_sheet_input, project_input_observation
+
+    pm = ProjectManager(tmp_path / "projects")
+    root = _backfilled_project(pm)
+    assembled = asset_sheet_input(
+        pm.load_project("demo"), asset_type="character", name="Carol", observation=project_input_observation(root)
+    )
+    legacy = replace(assembled, canvas_ratio="16:9").expected_basis()
+    register_current_resource_artifact(root, resource_type="characters", resource_id="Carol", basis=legacy)
+    assert _statuses(root, ["Carol"]) == {"Carol": "current"}
+    pm.update_asset_entry("character", "demo", "Carol", lambda row: row.update(description="new"))
+    assert _statuses(root, ["Carol"]) == {"Carol": "stale"}

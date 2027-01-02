@@ -241,3 +241,36 @@ class TestFreeze:
             assert frozen.basis == result.expected_basis()
             [claim] = frozen.claims
             assert claim.content_digest == hashlib.sha256((tmp_path / _OWNER_SHEET).read_bytes()).hexdigest()
+
+
+def test_views_and_optional_face_anchor(tmp_path):
+    from lib.artifacts.generation_input import asset_view_input
+    from lib.project.asset_views import AssetViewTarget
+    from lib.project.resource_paths import resource_of_path
+
+    target = AssetViewTarget("character", "张三", None, "closeup")
+    derivative = AssetViewTarget("character", "张三", "closeup", "closeup")
+    assert target.path != derivative.path
+    for view in (target, derivative):
+        assert ArtifactKey.decode(view.artifact_key.encode()) == view.artifact_key
+        assert resource_of_path(view.path) == (view.resource_type, view.resource_id)
+        assert AssetViewTarget.from_resource(view.resource_type, view.resource_id) == view
+    with pytest.raises(ValueError, match="Invalid asset view slot"):
+        AssetViewTarget("scene", "家", None, "back")
+    fixtures = GenerationImages(
+        tmp_path, {ArtifactKey.asset_sheet("character", "张三"): _OWNER_SHEET, target.artifact_key: target.path}, []
+    )
+    project = _project()
+    project["characters"]["张三"]["views"] = {"closeup": target.path}
+    angle = asset_view_input(project, target=target, observation=fixtures.observation())
+    with angle.freeze(max_reference_images=1, model="m", bind_claims=bind_claims) as frozen:
+        assert frozen.basis == angle.expected_basis()
+        assert frozen.claims[0].key == ArtifactKey.asset_sheet("character", "张三")
+    look = derivative_sheet_input(
+        project, asset_type="character", owner="张三", derivative="劲装", observation=fixtures.observation()
+    )
+    for limit in (1, 2):
+        with look.freeze(max_reference_images=limit, model="m", bind_claims=bind_claims) as frozen:
+            assert frozen.basis == look.expected_basis(max_reference_images=limit)
+            assert len(frozen.claims) == limit
+            assert ("第二张图" in frozen.prompt) == (limit == 2)

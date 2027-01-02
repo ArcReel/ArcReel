@@ -23,6 +23,7 @@ from lib.artifacts.artifact_activation import (
 from lib.artifacts.artifact_manifest import ArtifactBasis, ArtifactBasisDescriptor
 from lib.artifacts.artifact_version_provenance import IMAGE_ARTIFACT_BASIS_FIELD
 from lib.artifacts.generation_input import (
+    AssetViewInput,
     DerivativeSheetInput,
     FrozenGenerationInput,
     StoryboardImageInput,
@@ -438,7 +439,7 @@ def storyboard_formal_image_callback(
 
 
 def freeze_claimed_image(
-    generation_input: StoryboardImageInput | DerivativeSheetInput,
+    generation_input: StoryboardImageInput | DerivativeSheetInput | AssetViewInput,
     resolver: ArtifactCurrencyResolver,
     lane: ImageLaneResult,
 ) -> FrozenGenerationInput:

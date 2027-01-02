@@ -22,7 +22,7 @@ from lib.infra.content_digest import (
     prefixed,
 )
 from lib.infra.schema_guards import is_str
-from lib.project.asset_types import ASSET_TYPES, asset_name_comparison_key
+from lib.project.asset_types import ASSET_SPECS, ASSET_TYPES, asset_name_comparison_key, validate_asset_name
 
 _KEY_PREFIX = "artifact-key-v1:"
 MANIFEST_FILENAME = ".arcreel_artifacts.json"
@@ -38,6 +38,7 @@ O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 class ArtifactKind(StrEnum):
     """Kinds supported by the project artifact manifest schema."""
 
+    ASSET_VIEW = "asset-view"
     ASSET_SHEET = "asset-sheet"
     EPISODE_SCRIPT_PLAN = "episode-script-plan"
     EPISODE_SCRIPT = "episode-script"
@@ -64,7 +65,7 @@ TIMELINE_ARTIFACT_KINDS = frozenset(
 )
 
 
-PROJECT_LEVEL_ARTIFACT_KINDS = frozenset({ArtifactKind.ASSET_SHEET, ArtifactKind.PROJECT_BGM})
+PROJECT_LEVEL_ARTIFACT_KINDS = frozenset({ArtifactKind.ASSET_SHEET, ArtifactKind.ASSET_VIEW, ArtifactKind.PROJECT_BGM})
 """不属于任何一集的产物种类。"""
 
 NARRATION_VERSIONS = frozenset({"without_narration", "with_narration"})
@@ -443,6 +444,21 @@ class ArtifactKey:
                 if canonical_asset_id:
                     object.__setattr__(self, "components", (asset_type, canonical_asset_id))
                     valid = True
+        elif self.kind is ArtifactKind.ASSET_VIEW and len(self.components) == 3:
+            kind, subject, slot = self.components
+            if (
+                isinstance(kind, str)
+                and kind in ASSET_SPECS
+                and isinstance(subject, str)
+                and isinstance(slot, str)
+                and slot in ASSET_SPECS[kind].view_slots
+            ):
+                parts = subject.split("/")
+                if len(parts) in (1, 2):
+                    object.__setattr__(
+                        self, "components", (kind, "/".join(validate_asset_name(part) for part in parts), slot)
+                    )
+                    valid = True
         elif self.kind in {ArtifactKind.EPISODE_SCRIPT_PLAN, ArtifactKind.EPISODE_SCRIPT} and len(self.components) == 1:
             episode = self.components[0]
             valid = type(episode) is int and episode > 0
@@ -502,6 +518,10 @@ class ArtifactKey:
             valid = isinstance(bgm_id, str) and _BGM_ID_RE.fullmatch(bgm_id) is not None
         if not valid:
             raise ValueError(f"artifact key components do not match {self.kind!r}: {self.components!r}")
+
+    @classmethod
+    def asset_view(cls, asset_type: str, subject_id: str, view_slot: str) -> Self:
+        return cls(ArtifactKind.ASSET_VIEW, (asset_type, subject_id, view_slot))
 
     @classmethod
     def asset_sheet(cls, asset_type: str, asset_id: str) -> Self:

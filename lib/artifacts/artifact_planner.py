@@ -105,7 +105,7 @@ class TargetStatePlanner(MediaAndPresentationPlannerMixin):
         if key in self._resolved_keys:
             return
         kind = key.kind.value
-        if kind == "asset-sheet":
+        if kind in {"asset-sheet", "asset-view"}:
             self._plan_asset_key(key)
         elif kind == "episode-script":
             self.load_episodes()

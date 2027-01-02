@@ -33,6 +33,7 @@ from lib.project.asset_derivatives import (
 )
 from lib.project.asset_rename import AssetRenameFileCollisionError
 from lib.project.asset_types import ASSET_SPECS, DERIVATIVES_FIELD, normalize_asset_name
+from lib.project.asset_views import VIEWS_FIELD, AssetViewTarget, view_targets
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,7 +46,7 @@ class DerivativeSheetRelocation:
 
     asset_type: str
     moves: tuple[tuple[Path, Path], ...]
-    version_renames: tuple[tuple[str, str], ...]
+    version_renames: tuple[tuple[str, str, str], ...]
     manifest_plans: tuple[ArtifactEntryRekeyPlan, ...]
     retired_dirs: tuple[Path, ...]
     files: int
@@ -58,8 +59,8 @@ class DerivativeSheetRelocation:
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 track_write(source, destination)
                 os.replace(source, destination)
-        for old_id, new_id in self.version_renames:
-            self._version_manager.rename_resource(derivative_resource_type(self.asset_type), old_id, new_id)
+        for resource_type, old_id, new_id in self.version_renames:
+            self._version_manager.rename_resource(resource_type, old_id, new_id)
         for directory in self.retired_dirs:
             with contextlib.suppress(OSError):
                 directory.rmdir()
@@ -121,7 +122,7 @@ def plan_derivative_sheet_relocation(
 
     version_manager = VersionManager(project_dir)
     manifest = ArtifactManifest(manifest_adapter) if manifest_adapter is not None else None
-    version_renames: list[tuple[str, str]] = []
+    version_renames: list[tuple[str, str, str]] = []
     manifest_plans: list[ArtifactEntryRekeyPlan] = []
     snapshots = 0
     for old_name, new_name in renames:
@@ -130,7 +131,7 @@ def plan_derivative_sheet_relocation(
         if old_id == new_id:
             continue
         snapshots += version_manager.rename_resource(derivative_resource_type(asset_type), old_id, new_id, dry_run=True)
-        version_renames.append((old_id, new_id))
+        version_renames.append((derivative_resource_type(asset_type), old_id, new_id))
         if manifest is not None:
             manifest_plans.append(
                 manifest.plan_entry_rekey(
@@ -143,6 +144,29 @@ def plan_derivative_sheet_relocation(
                     },
                 )
             )
+
+    looks: list[tuple[str | None, str | None]] = list(renames)
+    if owner_moved and carry_unlisted:
+        looks.append((None, None))
+    for old_look, new_look in looks:
+        for old in view_targets(asset_type, old_owner, old_look):
+            new = AssetViewTarget(asset_type, new_owner, new_look, old.view_slot)
+            if old == new:
+                continue
+            src, dst = project_dir / old.path, project_dir / new.path
+            if src.is_file():
+                if dst.exists() and not dst.samefile(src):
+                    raise AssetRenameFileCollisionError(dst)
+                moves.append((src, dst))
+            pair = old.resource_type, old.resource_id, new.resource_id
+            snapshots += version_manager.rename_resource(*pair, dry_run=True)
+            version_renames.append(pair)
+            if manifest is not None:
+                manifest_plans.append(
+                    manifest.plan_entry_rekey(
+                        old.artifact_key, new.artifact_key, artifact_path_rewrites={old.path: new.path}
+                    )
+                )
 
     return DerivativeSheetRelocation(
         asset_type=asset_type,
@@ -172,15 +196,27 @@ def rewrite_derivative_sheet_paths(
     只动值恰好等于旧坐标规范路径的字段——与 :func:`lib.project.asset_rename.rewrite_entry_paths`
     同一条判断：指到别处的路径不在搬迁范围内，改了字段反而把一条有效引用指空。
     """
+
+    def rewrite_views(row: Mapping[str, Any], old: str | None, new: str | None) -> int:
+        views = row.get(VIEWS_FIELD)
+        changed = 0
+        if isinstance(views, dict):
+            for target in view_targets(asset_type, old_owner, old):
+                if views.get(target.view_slot) == target.path:
+                    views[target.view_slot] = AssetViewTarget(asset_type, new_owner, new, target.view_slot).path
+                    changed += 1
+        return changed
+
+    count = rewrite_views(entry, None, None) if old_owner != new_owner else 0
     sheet_field = ASSET_SPECS[asset_type].sheet_field
     table = entry.get(DERIVATIVES_FIELD)
     if not isinstance(table, dict):
-        return 0
-    count = 0
+        return count
     for old_name, new_name in renames:
         derivative = table.get(new_name) if new_name in table else table.get(old_name)
         if not isinstance(derivative, dict):
             continue
+        count += rewrite_views(derivative, old_name, new_name)
         value = derivative.get(sheet_field)
         renamed = derivative_sheet_relative_path(asset_type, new_owner, new_name)
         if not isinstance(value, str) or not value or value == renamed:
