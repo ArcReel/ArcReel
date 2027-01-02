@@ -1,6 +1,6 @@
 """图片目标的配置读取、能力快照与通道装配（ADR 0015）。"""
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -11,6 +11,8 @@ from lib.backends.backend_assembly.assembler import load_builtin_config
 from lib.backends.backend_assembly.specs import builtin_endpoint_supports_image_url, get_provider_spec
 from lib.backends.builtin_endpoints import get_provider_endpoints
 from lib.backends.image_capabilities import builtin_image_snapshot_from_view
+from lib.backends.image_errors import AgentImageUnavailableError
+from lib.backends.providers import is_agent_provider
 from lib.capabilities.kernel import CapabilitySnapshot, bucket_fit
 from lib.catalog import query as catalog
 from lib.catalog.errors import ModelDiscontinuedError, ModelNotInCatalogError
@@ -26,10 +28,22 @@ from lib.db.models.custom_provider import CustomProvider, CustomProviderModel
 from lib.db.repositories.builtin_provider_model_repo import BuiltinProviderModelRepository
 from lib.db.repositories.custom_endpoint_repo import CustomEndpointRepository
 from lib.db.repositories.custom_provider_repo import CustomProviderRepository
+from lib.infra.runtime_context import get_agent_image_resolver
 from lib.video_runtime.custom_models import automatic_model_spec, resolve_model_row
-from lib.video_runtime.image_assembly import BuiltinImageSpec, CustomImageSpec, ImageAssemblySpec
+from lib.video_runtime.image_assembly import AgentImageSpec, BuiltinImageSpec, CustomImageSpec, ImageAssemblySpec
 
 ImageGenerationType = Literal["t2i", "i2i"]
+type AgentImageSpecResolver = Callable[[AsyncSession, ProviderModel, ImageGenerationType], Awaitable[AgentImageSpec]]
+
+
+async def _agent_image_spec(
+    resolver: ConfigResolver, selected: ProviderModel, bucket: ImageGenerationType
+) -> AgentImageSpec:
+    resolve_agent = get_agent_image_resolver()
+    if resolve_agent is None:
+        raise AgentImageUnavailableError(selected.provider_id)
+    async with resolver._open_session() as (session, _):
+        return await resolve_agent(session, selected, bucket)
 
 
 @dataclass(frozen=True)
@@ -57,6 +71,8 @@ class ImageRuntime:
             if selected is None:
                 async with resolver._open_session() as (session, _):
                     spec: ImageAssemblySpec = await automatic_image_spec(session, bucket)
+            elif is_agent_provider(selected.provider_id):
+                spec = await _agent_image_spec(resolver, selected, bucket)
             elif is_custom_provider(selected.provider_id):
                 async with resolver._open_session() as (session, _):
                     spec = await _custom_image_spec(session, selected, bucket=bucket)
@@ -72,6 +88,8 @@ class ImageRuntime:
             if selected is None:
                 async with resolver._open_session() as (session, _):
                     return (await automatic_image_spec(session, bucket)).snapshot
+            if is_agent_provider(selected.provider_id):
+                return (await _agent_image_spec(resolver, selected, bucket)).snapshot
             if is_custom_provider(selected.provider_id):
                 async with resolver._open_session() as (session, _):
                     return (await _custom_image_spec(session, selected, bucket=bucket)).snapshot
@@ -96,6 +114,9 @@ class ImageRuntime:
                 return ProviderModel(
                     spec.snapshot.provider_id, spec.snapshot.model_id
                 ), spec.snapshot.default_resolution
+            if is_agent_provider(selected.provider_id):
+                snapshot = (await _agent_image_spec(resolver, selected, bucket)).snapshot
+                return selected, snapshot.default_resolution
             if not is_custom_provider(selected.provider_id):
                 return selected, None
             try:

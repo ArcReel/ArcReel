@@ -79,12 +79,14 @@ from lib.infra.logging_config import (
 )
 from lib.infra.loop_stall_probe import start_loop_stall_probe, stop_loop_stall_probe
 from lib.infra.path_safety import try_safe_join
+from lib.infra.runtime_context import register_agent_image_resolver
 from lib.market.official_service import get_official_service_gateway
 from lib.material.maintenance import start_material_maintenance
 from lib.project.project_migrations import cleanup_stale_backups, run_project_migrations
 from lib.project.project_schema import project_dir_has_supported_schema
 from lib.script.source_loader.migration import migrate_project_source_encoding_once
 from lib.telemetry.client import telemetry
+from server.agent_runtime.image_adapters import resolve_agent_image_spec
 from server.http.auth import ensure_auth_password, ensure_token_secret, get_current_user, warn_if_auth_disabled
 from server.http.cors_config import resolve_cors_policy
 from server.http.dependencies import (
@@ -155,6 +157,8 @@ from server.services.tasks.generation_context import invalidate_backend_cache
 from server.services.tasks.generation_tasks import execute_generation_task
 from server.services.tasks.resume_executor import execute_resume_video_task
 from server.telemetry_snapshot import instance_snapshot
+
+register_agent_image_resolver(resolve_agent_image_spec)
 
 
 def assert_no_provider_secrets_in_environ() -> None:

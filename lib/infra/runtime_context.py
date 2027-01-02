@@ -10,7 +10,10 @@ import contextlib
 import contextvars
 import threading
 from collections.abc import Callable, Generator, Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from lib.video_runtime.image_resolution import AgentImageSpecResolver
 
 _defaults_lock = threading.RLock()
 _default_containers: dict[str, Any] = {}
@@ -80,3 +83,17 @@ def bind_default_runtime_containers(updates: Mapping[str, Any]) -> Generator[Non
                     _default_containers.pop(slot, None)
                 else:
                     _default_containers[slot] = old
+
+
+def register_agent_image_resolver(resolver: AgentImageSpecResolver | None) -> AgentImageSpecResolver | None:
+    return set_runtime_container("agent_image_resolver", resolver, lambda: None)
+
+
+def get_agent_image_resolver() -> AgentImageSpecResolver | None:
+    return get_runtime_container("agent_image_resolver", lambda: None)
+
+
+@contextlib.contextmanager
+def bind_agent_image_resolver(resolver: AgentImageSpecResolver | None) -> Generator[None]:
+    with bind_runtime_containers({"agent_image_resolver": resolver}):
+        yield

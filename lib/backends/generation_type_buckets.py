@@ -60,7 +60,7 @@ class BucketFit:
         return frozenset(b for b in BUCKETS_BY_MEDIA_TYPE.get(self.media_type, ()) if b not in self.unmet)
 
 
-def _image_fit(snapshot: CapabilitySnapshot | None) -> BucketFit:
+def image_bucket_fit(snapshot: CapabilitySnapshot | None) -> BucketFit:
     return BucketFit(
         "image", cast(dict[GenerationTypeBucket, tuple[BucketDimension, ...]], bucket_fit("image", snapshot))
     )
@@ -83,8 +83,8 @@ def builtin_model_bucket_fit(provider_id: str, model_id: str, model_info: Catalo
         try:
             image_caps = builtin_image_snapshot(provider_id, model_id, base_model=model_info)
         except ValueError:
-            return _image_fit(None)
-        return _image_fit(image_caps)
+            return image_bucket_fit(None)
+        return image_bucket_fit(image_caps)
     if model_info.media_type != "video":
         return BucketFit(model_info.media_type)
 
@@ -137,8 +137,8 @@ def custom_model_bucket_fit(
                 entry_binding=entry_binding,
             )
         except ValueError:
-            return _image_fit(None)
-        return _image_fit(image_caps)
+            return image_bucket_fit(None)
+        return image_bucket_fit(image_caps)
     if media_type != "video":
         return BucketFit(media_type)
 

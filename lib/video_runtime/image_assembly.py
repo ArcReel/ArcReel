@@ -1,7 +1,7 @@
 """只消费图片装配规格，构造该次解析选定的通道。"""
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -38,10 +38,22 @@ class CustomImageSpec:
     prefer_image_url: bool = False
 
 
-type ImageAssemblySpec = BuiltinImageSpec | CustomImageSpec
+@dataclass(frozen=True)
+class AgentImageSpec:
+    snapshot: CapabilitySnapshot
+    agent_id: int
+    engine_kind: str
+    build_backend: Callable[[], ImageBackend] = field(compare=False, repr=False)
+    prefer_image_url: bool = False
+    cache_fingerprint: tuple[object, ...] = ()
+
+
+type ImageAssemblySpec = BuiltinImageSpec | CustomImageSpec | AgentImageSpec
 
 
 def build_image(spec: ImageAssemblySpec) -> ImageBackend:
+    if isinstance(spec, AgentImageSpec):
+        return spec.build_backend()
     model = spec.snapshot.model_id
     if isinstance(spec, CustomImageSpec):
         backend = spec.build_backend(spec.connection, model, spec.paths)
@@ -69,6 +81,8 @@ async def assemble_image(spec: ImageAssemblySpec) -> ImageBackend:
 
 def image_spec_uses_image_url(spec: ImageAssemblySpec, slot: str) -> bool:
     """不构造完整客户端，直接按装配规格判定指定图片槽位是否走外部图片 URL。"""
+    if isinstance(spec, AgentImageSpec):
+        return False
     if isinstance(spec, CustomImageSpec) and spec.definition is not None:
         return definition_image_slot_uses_url(spec.definition, slot, prefer_image_url=spec.prefer_image_url)
     if isinstance(spec, BuiltinImageSpec):

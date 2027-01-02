@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from arcreel_catalog_core import REASONING_EFFORTS, DurationConstraints
 from lib.backends.audio_profiles import AudioCapabilities
 from lib.backends.input_limits import InputLimit
-from lib.backends.providers import is_custom_provider
+from lib.backends.providers import is_agent_provider, is_custom_provider
 from lib.capabilities.kernel import video_bucket_unmet
 from lib.catalog import query as catalog
 from lib.catalog.errors import ModelNotInCatalogError, ModelNotSelectedError
@@ -139,7 +139,7 @@ def _trusted_payload_provider(provider_id: object) -> str | None:
     provider_id = provider_id.strip()
     if not provider_id:
         return None
-    if provider_id in PROVIDER_REGISTRY or is_custom_provider(provider_id):
+    if provider_id in PROVIDER_REGISTRY or is_custom_provider(provider_id) or is_agent_provider(provider_id):
         return provider_id
     return None
 
