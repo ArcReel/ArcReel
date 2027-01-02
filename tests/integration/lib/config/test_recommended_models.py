@@ -23,6 +23,7 @@ from lib.config.recommended_models import (
     acknowledge_recommendation,
     freeze_effective_defaults,
     recommendation_changes,
+    seed_default_model_if_empty,
     seed_provider_recommendations,
 )
 from lib.config.resolver import ConfigResolver, NoAvailableProviderError, ProviderModel
@@ -158,6 +159,45 @@ def _synced(data=None, *, dataset_version: str = NEWER_THAN_ALL_SNAPSHOTS):
     return with_dataset_version(data or catalog.factory_snapshot(), dataset_version)
 
 
+class TestSeedDefaultModelIfEmpty:
+    async def test_waits_for_freeze_then_keeps_the_first_choice(self, session_factory):
+        async with session_factory() as session:
+            assert not await seed_default_model_if_empty(session, "image", "custom-1", "early")
+            assert not await ConfigService(session).get_setting("default_image_backend")
+        await _mark_frozen(session_factory)
+        async with session_factory() as session:
+            assert await seed_default_model_if_empty(session, "image", "custom-1", "art/v1")
+            assert not await seed_default_model_if_empty(session, "image", "custom-2", "other")
+            assert await ConfigService(session).get_setting("default_image_backend") == "custom-1/art/v1"
+
+    @pytest.mark.parametrize(("media", "first", "second"), [("image", "t2i", "i2i"), ("video", "i2v", "r2v")])
+    async def test_only_fills_a_default_when_a_purpose_is_uncovered(self, session_factory, media, first, second):
+        await _mark_frozen(session_factory)
+        key = f"default_{media}_backend"
+        async with session_factory() as session:
+            svc = ConfigService(session)
+            await svc.set_setting(f"{key}_{first}", "a/first")
+            await svc.set_setting(f"{key}_{second}", "b/second")
+            assert not await seed_default_model_if_empty(session, media, "custom-1", "both")
+            assert not await svc.get_setting(key)
+            await svc.set_setting(f"{key}_{second}", "")
+            assert await seed_default_model_if_empty(session, media, "custom-1", "both")
+            assert await svc.get_setting(key) == "custom-1/both"
+            assert await svc.get_setting(f"{key}_{first}") == "a/first"
+
+    async def test_audio_never_carries_an_orphan_voice_or_overwrites_a_saved_one(self, session_factory):
+        await _mark_frozen(session_factory)
+        async with session_factory() as session:
+            svc = ConfigService(session)
+            await svc.set_setting("narration_voice", "orphan")
+            assert await seed_default_model_if_empty(session, "audio", "custom-1", "reader")
+            assert not await svc.get_setting("narration_voice")
+            await svc.set_setting("narration_voice", "personal")
+            assert not await seed_default_model_if_empty(session, "audio", "dashscope", "qwen3-tts-flash")
+            assert await svc.get_setting("default_audio_backend") == "custom-1/reader"
+            assert await svc.get_setting("narration_voice") == "personal"
+
+
 class TestSeedProviderRecommendations:
     async def test_incomplete_pair_is_unconfigured(self, session_factory):
         await _mark_frozen(session_factory)
@@ -212,6 +252,7 @@ class TestSeedProviderRecommendations:
         settings = await _settings(session_factory)
         assert settings["default_video_backend"].startswith("ark/")
         assert settings["default_audio_backend"] == f"dashscope/{_recommended('dashscope', 'audio')}"
+        assert settings["narration_voice"] == "Cherry"
 
 
 def _install_new_ark_recommendation(monkeypatch: pytest.MonkeyPatch) -> None:
