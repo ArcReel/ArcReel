@@ -36,6 +36,12 @@ Open **Settings → Agent → My Agents** to create and manage Agents.
 
 Subscription and local program Agents stay pinned to their original Harness so existing sessions can resume. To use a different Harness, create another Agent. Provider-backed Agents can switch Harnesses while existing sessions keep their original setup.
 
+### Generate images with a Codex subscription {#codex-images}
+
+Connect Codex through **Subscription account** and sign in with a paid ChatGPT account that supports image generation. In **Settings → Providers and models → Default models** or the project image model picker, select **GPT Image (Codex)** under **Agent · your connection name**. Automatic model selection skips subscriptions. Codex connections that use API keys do not offer this option.
+
+Each generation uses your subscription quota and appears as **Included in subscription** in usage records. The prompt specifies the aspect ratio, so the result may vary. Image edits support up to 5 reference images. If the CLI cannot confirm that it used every reference in order, ArcReel stops generation. Update the Codex CLI and try again.
+
 ### CLI discovery and updates {#cli-setup}
 
 Open **Settings → Agent → Harness** to inspect installed versions, path sources, or set an explicit executable path. ArcReel searches custom path, environment variable, managed directory, bundled desktop Pi, and system `PATH` in that order.
