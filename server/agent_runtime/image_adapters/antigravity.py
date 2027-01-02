@@ -77,7 +77,12 @@ def _collect_images(brain_root: Path, session_id: str, existing: set[str], repor
             raise ImageOutputMissingError(model=NANO_BANANA.model_id)
         # Match text against the trusted filenames. Never open a path supplied by the model.
         for text in reports:
-            matches = [(pos, path) for path in paths if (pos := text.find(str(path))) >= 0]
+            matches = [
+                (pos, path)
+                for path in paths
+                for candidate in (str(path), str(path.resolve()))
+                if (pos := text.find(candidate)) >= 0
+            ]
             if matches:
                 source = min(matches)[1]
                 break
